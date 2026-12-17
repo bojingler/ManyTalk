@@ -106,7 +106,7 @@ TesseraWorldLogPort >> proposeInclusion: someFields [
 
 { #category : #checkpoints }
 TesseraWorldLogPort >> compactThrough: aCut [
-	"Have the voter's store drop its log's prefix through aCut, my home's inclusion record's cut, where its verified copy of my home covers it, and only as far as its copy of every home of the group covers (§2.4, §5.1, L1003; TesseraWorld compactThrough:replica:incarnation:); nobody waits."
+	"Have the voter's store drop its log's prefix through aCut, my home's inclusion record's cut, where its verified copy of my home covers it, and only as far as its copy of every home of the group covers (§2.4, §5.1, L1004; TesseraWorld compactThrough:replica:incarnation:); nobody waits."
 	world send: #compactThrough:replica:incarnation: withArguments: { aCut. replica. incarnation } asReadOnlyCopy
 ]
 
@@ -219,7 +219,7 @@ TesseraWorldLogPort >> wantDispatch: aRequest [
 
 { #category : #outbox }
 TesseraWorldLogPort >> reserveOutbox: someBytes quota: aQuota [
-	"Reserve the charge of my home's effectful transition within its group's outbox quota aQuota at the voter, as leader, before it is proposed (TesseraRaftNode reserveOutbox:home:quota:; §2.4 L1021; TM6's slice 6i): #reserved, #full, or #notLeader."
+	"Reserve the charge of my home's effectful transition within its group's outbox quota aQuota at the voter, as leader, before it is proposed (TesseraRaftNode reserveOutbox:home:quota:; §2.4 L1022; TM6's slice 6i): #reserved, #full, or #notLeader."
 	^ self ask: #reserveOutbox:quota:replica:incarnation:replyTo: with: { someBytes. aQuota. replica. incarnation }
 ]
 

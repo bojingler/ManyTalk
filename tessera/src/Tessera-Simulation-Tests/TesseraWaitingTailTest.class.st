@@ -1,4 +1,4 @@
-"§1.5's two examples of what a waiting tail samples, which §7.3 'Leaders that do not stay' runs (TESSERA L2503; TM6's slice 6d2b; the ground is TesseraChurnCase's), at the default tick interval of 60 seconds: a tail of 10 seconds whose tick at 7.5 seconds stays outstanding to the end of the term samples at least 3.75 seconds, and not half of L; a tail of 240 seconds whose tick at 120 seconds stays outstanding samples at least 60 seconds, and not L less one tick interval. Each tail is scripted (tailCutAt:endingAt:): the leader is cut off just before the tick that must stay outstanding and steps down once its own timer has run the tail's length. T_retire is 10 minutes here, longer than the tick interval; nothing is retired."
+"§1.5's two examples of what a waiting tail samples, which §7.3 'Leaders that do not stay' runs (TESSERA L2508; TM6's slice 6d2b; the ground is TesseraChurnCase's), at the default tick interval of 60 seconds: a tail of 10 seconds whose tick at 7.5 seconds stays outstanding to the end of the term samples at least 3.75 seconds, and not half of L; a tail of 240 seconds whose tick at 120 seconds stays outstanding samples at least 60 seconds, and not L less one tick interval. Each tail is scripted (tailCutAt:endingAt:): the leader is cut off just before the tick that must stay outstanding and steps down once its own timer has run the tail's length. T_retire is 10 minutes here, longer than the tick interval; nothing is retired."
 Class {
 	#name : #TesseraWaitingTailTest,
 	#superclass : #TesseraChurnCase,
@@ -25,7 +25,7 @@ TesseraWaitingTailTest >> electionTicks [
 
 { #category : #tests }
 TesseraWaitingTailTest >> testATailOfTenSecondsWhoseTickAtSevenAndAHalfStaysOutstanding [
-	"§1.5 'What sampling loses', L2503: a tail of 10 seconds, its ticks through 3.75 seconds committed at once, its tick at 7.5 seconds outstanding to the end of the term: c is about 2.5 seconds, and the sampled span, at least 3.75 seconds — a few milliseconds more, since each wake falls on a whole millisecond after the one before —, meets (L − c) / 2 and not half of L."
+	"§1.5 'What sampling loses', L2508: a tail of 10 seconds, its ticks through 3.75 seconds committed at once, its tick at 7.5 seconds outstanding to the end of the term: c is about 2.5 seconds, and the sampled span, at least 3.75 seconds — a few milliseconds more, since each wake falls on a whole millisecond after the one before —, meets (L − c) / 2 and not half of L."
 	| tail length c span |
 	tail := self tailCutAt: 7500000 endingAt: 10000000.
 	length := tail at: 3.
@@ -40,7 +40,7 @@ TesseraWaitingTailTest >> testATailOfTenSecondsWhoseTickAtSevenAndAHalfStaysOuts
 
 { #category : #tests }
 TesseraWaitingTailTest >> testATailOfFourMinutesWhoseTickAtTwoMinutesStaysOutstanding [
-	"§1.5 'What a change of leader costs', L2503: a tail of 240 seconds at a tick interval of 60 seconds, its ticks committed through second 60, its tick at second 120 outstanding to the end of the term: c is about 120 seconds, and the sampled span, at least 60 seconds (a few milliseconds more, as each wake falls on a whole millisecond), meets L less one tick interval and c, and not L less one tick interval."
+	"§1.5 'What a change of leader costs', L2508: a tail of 240 seconds at a tick interval of 60 seconds, its ticks committed through second 60, its tick at second 120 outstanding to the end of the term: c is about 120 seconds, and the sampled span, at least 60 seconds (a few milliseconds more, as each wake falls on a whole millisecond), meets L less one tick interval and c, and not L less one tick interval."
 	| tail length c span |
 	tail := self tailCutAt: 120000000 endingAt: 240000000.
 	length := tail at: 3.

@@ -6,7 +6,7 @@
 //! # What is modelled
 //!
 //! Invocation, refusal, proposal, commit, application, reply and retry are separate events
-//! (§7.8, L2776; §0.2). The group runs an abstract Raft: one log, each voter holding a prefix of
+//! (§7.8, L2781; §0.2). The group runs an abstract Raft: one log, each voter holding a prefix of
 //! it, an entry committed by its leader once a majority holds it and an entry of the leader's term
 //! stands at or after it (§2.1); an election of a voter whose prefix is at least as long as a
 //! majority's keeps that prefix — the proposals a majority held are inherited and the others
@@ -52,10 +52,10 @@
 //! extension of a spent reservation, while it is available, are weakly fair. Faults — elections,
 //! lost replies, retries sent while a delivery is outstanding, lookups in place of retries, a
 //! deposed leader's allocations, and the control entries — are bounded and never assumed. No
-//! premise says that a key is eventually admitted (L2789): a key is owed a decision only while its
+//! premise says that a key is eventually admitted (L2794): a key is owed a decision only while its
 //! dependencies hold (§2.5), and the model asserts the decision.
 //!
-//! # Assumptions, named (§7.8, L2791–L2793)
+//! # Assumptions, named (§7.8, L2796–L2798)
 //!
 //! The identity authority never issues an ID twice and never withdraws, moves or gives out again a
 //! reservation; the directory names one group for the home and routes a caller's delivery to the
@@ -69,8 +69,8 @@
 //!
 //! Each [`Defect`] is a switch; `every_seeded_defect_is_found` finds a counterexample with each,
 //! naming the property it breaks, and `the_seeded_progress_defect_is_found` one that breaks no
-//! safety property and only progress (the broken variants of L2442–L2469 and L2828–L2967 that one home
-//! in 0a can show).
+//! safety property and only progress (the broken variants of L2447–L2474 and L2833–L2973 that one
+//! home in 0a can show).
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -112,25 +112,25 @@ enum Op {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Defect {
     /// Admission before readiness: a new leader evaluates against a prefix without its inherited
-    /// proposals (L2443, L2150).
+    /// proposals (L2448, L2155).
     NoReadiness,
     /// Evaluation while the preceding entry is unresolved (§1.2's serialized admission).
     NoSerialization,
-    /// A new leader allocates above the highest committed ID, inside an earlier block (L2465).
+    /// A new leader allocates above the highest committed ID, inside an earlier block (L2470).
     HighWaterMark,
-    /// A new leader allocates from its predecessor's block, with no block of its own (L2873).
+    /// A new leader allocates from its predecessor's block, with no block of its own (L2879).
     NoOwnBlock,
     /// A voter elected without the election restriction: a log shorter than every other voter's
-    /// wins (§2.1; authority uniqueness, L2789).
+    /// wins (§2.1; authority uniqueness, L2794).
     NoElectionRestriction,
     /// A deposed leader answers its proposal's members as committed before anything commits.
     AnswerBeforeCommit,
-    /// A status lookup of an unrecorded key executes its request (L2458, L2845).
+    /// A status lookup of an unrecorded key executes its request (L2463, L2850).
     LookupExecutes,
     /// A mutating delivery of a recorded key made an attempt in progress and evaluated again
-    /// (L2892; a retry reserves twice).
+    /// (L2898; a retry reserves twice).
     NoRequestTableCheck,
-    /// Members received after an entry's evaluation left to wait for a further delivery (L2894):
+    /// Members received after an entry's evaluation left to wait for a further delivery (L2900):
     /// a progress defect, found by the progress check and by no safety property.
     LateMembersWait,
 }
@@ -1668,7 +1668,7 @@ fn every_status_with_lookups_retirement_and_sessions() {
     holds("statuses", cfg);
 }
 
-/// A strict read beside the race, with a change of leader (§2.3; L2151: a committed but unapplied
+/// A strict read beside the race, with a change of leader (§2.3; L2156: a committed but unapplied
 /// sale is not missed by a new leader's read).
 #[test]
 fn a_strict_read_across_a_change_of_leader() {

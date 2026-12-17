@@ -5,9 +5,9 @@
 //!
 //! **What the history shows.** An item is pending from the committed completion that enqueued
 //! it (its `effects`, each an item), and its home's `outboxControl` changes take it through the
-//! lifecycle of L1606: Pending → Registered → Dispatching (attempt n) → Resolved → compacted,
+//! lifecycle of L1607: Pending → Registered → Dispatching (attempt n) → Resolved → compacted,
 //! with UnresolvedDelivery beside Dispatching, which "is left only by reconciliation, which either
-//! resolves the item or authorizes one further attempt" (L1615). The leader's calls to the journal
+//! resolves the item or authorizes one further attempt" (L1616). The leader's calls to the journal
 //! and the recipient are events at the time the journal or the recipient handles them, with the
 //! answer the caller got; an entry is written once it is known committed, so its `seq` bounds its
 //! commit from above. A change seen committed before the journal's answer that allows it was
@@ -22,20 +22,20 @@
 //!   compacted before ("A compacted item has left the outbox ... and no change names it again");
 //! - `registered` before the journal answered `registered` to a `register` of the item's key at
 //!   its home that names the effect ID, or a `lookup` of it found it registered or later (§6.4.1
-//!   L1601: "home commit and atomic application → durable registration of complete association");
+//!   L1602: "home commit and atomic application → durable registration of complete association");
 //! - `dispatching` under attempt n before an `authorize` of the item answered `authorized` with
 //!   n, or a `lookup` found n its last attempt ("→ authorized external dispatch"); n above the
 //!   item's last attempt;
 //! - leaving `unresolvedDelivery`, to `dispatching` or to `resolved`, with no reconciliation of
-//!   the item after the authorization of its attempt (L1615, §6.4.2 L1631); and, for a recipient
-//!   without idempotency, a further attempt from `dispatching` with none (L1631: "Do not
+//!   the item after the authorization of its attempt (L1616, §6.4.2 L1636); and, for a recipient
+//!   without idempotency, a further attempt from `dispatching` with none (L1636: "Do not
 //!   authorize concurrent or replacement attempts automatically");
 //! - `resolved` before a `report` answered `resolved`, a `reconcile` resolved it or a `lookup`
 //!   found it resolved; `compacted` before an `acknowledge` answered `acknowledged` (the
 //!   compaction evidence) or a `lookup` found it acknowledged;
-//! - an item compacted other than from `resolved`: there is no discard (§6.4.5 L1780: "a
+//! - an item compacted other than from `resolved`: there is no discard (§6.4.5 L1785: "a
 //!   committed instruction leaves the outbox only by being resolved"; §1.5: "The item itself is
-//!   compacted only under §6.4.1"; §2.4 L1019). The format has no other record that removes an
+//!   compacted only under §6.4.1"; §2.4 L1020). The format has no other record that removes an
 //!   item, so a discard can show itself only so;
 //! - a `register` of a key no committed completion of the home holds; a call naming an effect ID
 //!   of no item, or of another home's; and the registrations of a key, judged by what the journal
@@ -43,35 +43,35 @@
 //! - an attempt authorized for an effect that no registration that took effect holds, once the
 //!   effect is resolved, or numbered at or below an attempt the journal had already given or
 //!   shown ("one more than the effect's last"); for a recipient without idempotency, attempt n
-//!   authorized with fewer than n − 1 reconciliations allowing another (§6.4.2 L1631: "durably
+//!   authorized with fewer than n − 1 reconciliations allowing another (§6.4.2 L1636: "durably
 //!   authorize at most one outbound attempt"): a second attempt while one is outstanding, or after
 //!   an unknown outcome without a reconciliation;
 //! - a dispatch to the recipient that is not under the effect's latest authorization still open:
 //!   no authorization answered before it, or one whose attempt a `report` or a reconciliation has
-//!   since closed (a blind retry, L1631: "suspends blind retry"); for a recipient without
+//!   since closed (a blind retry, L1636: "suspends blind retry"); for a recipient without
 //!   idempotency, a second call under one attempt that may have made a second order;
 //! - from an idempotent recipient (or the defect), a second `created` for one effect ID after a
 //!   call that made the order or may have, and an `exists` for an effect ID that no earlier call
-//!   created: the defect "seen before create" of §7.6 L2649 shows itself so (§6.4.2 L1623 to
-//!   L1629: `createIfAbsent` "atomically creates one durable order or recognizes the same one ...
+//!   created: the defect "seen before create" of §7.6 L2654 shows itself so (§6.4.2 L1628 to
+//!   L1634: `createIfAbsent` "atomically creates one durable order or recognizes the same one ...
 //!   Writing 'seen' before creating the order is not equivalent");
 //! - an op the profile's recipient does not have (`createIfAbsent` from an idempotent recipient
 //!   or the defect, `create` from one without idempotency), `crashed` from any but the defect,
-//!   and an instruction's `[homeId, revision, ordinal]` that is not its item's (L1619);
+//!   and an instruction's `[homeId, revision, ordinal]` that is not its item's (L1624);
 //! - in a run whose profile dispatches nothing, any `outboxControl`, journal call or dispatch.
 //!
 //! **One key, several items** (version 10's `stock-1` `sellOneFor:andOneFor:`, the first
-//! operation whose key owns two items; §6.4.1 L1595 to L1597, §7.6 L2650 and L2651). Every rule
+//! operation whose key owns two items; §6.4.1 L1596 to L1598, §7.6 L2655 and L2656). Every rule
 //! above holds per item, each item by its own effect ID, so neither item's journal answers,
 //! changes or dispatches stand for the other's. What the key adds, from what the journal holds of
 //! it: the association of the first `register` of the key that took effect (answered
 //! `registered`, `lost` or `ambiguous` while the journal held none of the key):
 //!
 //! - the first association that takes effect is the key's complete association, every item of the
-//!   key, in ordinal order, and none of another key or of none (L1595: "durably register the
-//!   complete association"; held otherwise, it would quarantine the complete one, L1597);
+//!   key, in ordinal order, and none of another key or of none (L1596: "durably register the
+//!   complete association"; held otherwise, it would quarantine the complete one, L1598);
 //! - a `register` of another association once the journal holds one is quarantined: answered
-//!   `registered`, it is a journal that "authorize[s] a second set" (L1597), and the items only it
+//!   `registered`, it is a journal that "authorize[s] a second set" (L1598), and the items only it
 //!   names hold no registration that took effect, so no attempt of theirs may be authorized;
 //! - a `register` of the association the journal holds is idempotent ("Re-registration of the same
 //!   association is idempotent"), never `quarantined`, and `quarantined` answers only another
@@ -80,7 +80,7 @@
 //!   one entry (the format: "The items of one key are registered together, in one entry").
 //!
 //! A `register` of another association that the journal quarantines, or that changed nothing
-//! (`unavailable`), is accepted: §7.6 L2651 has the gate attempt "to replace the binding or effect
+//! (`unavailable`), is accepted: §7.6 L2656 has the gate attempt "to replace the binding or effect
 //! set of a journaled key", and the history writes such an attempt as a call, which the oracle
 //! cannot tell from a leader's error. The binding a registration carries is not in the event, so
 //! another binding under the same effect set is not judged.
@@ -96,7 +96,7 @@ use super::super::history::{
 };
 use super::{Check, Finding, Verdict};
 
-/// What each group's log shows of its outbox (§2.4 L1021: a home's or its group's quota), by
+/// What each group's log shows of its outbox (§2.4 L1022: a home's or its group's quota), by
 /// group: its entries' `seq` and index in log order, and each item's effect ID with the index of
 /// the completion that enqueued it and of the change that compacted it.
 #[derive(Default)]
@@ -158,7 +158,7 @@ impl Backlog {
 }
 
 /// An outbox item, from the committed completion that enqueued it: its home, key, the
-/// completion's revision and the instruction's ordinal (§6.4.1 L1619: `(homeId, home revision,
+/// completion's revision and the instruction's ordinal (§6.4.1 L1624: `(homeId, home revision,
 /// ordinal)`).
 #[derive(Clone)]
 struct Item {
@@ -168,7 +168,7 @@ struct Item {
     ordinal: u64,
 }
 
-/// An item's home-side state as its home's changes have taken it so far (§6.4.1 L1606).
+/// An item's home-side state as its home's changes have taken it so far (§6.4.1 L1607).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum At {
     Pending,
@@ -298,7 +298,7 @@ struct Lifecycle {
     items: HashMap<Oid, Item>,
     /// Each key's complete association at its home: its effect IDs in ordinal order.
     associations: HashMap<(u64, Key), Vec<Oid>>,
-    /// The association the journal holds for each key at its home (§6.4.1 L1597: "The journal is
+    /// The association the journal holds for each key at its home (§6.4.1 L1598: "The journal is
     /// keyed by the stable logical request key"): the effect IDs of the first `register` of the
     /// key that took effect, and the `seq` of its answer.
     held: HashMap<(u64, Key), (u64, Vec<Oid>)>,
@@ -456,13 +456,13 @@ impl Lifecycle {
                     wrong.push(format!(
                         "the journal authorizes attempt {n} of effect ID {id}, which no \
                          registration that took effect holds: the order is durable registration, \
-                         then authorized external dispatch (§6.4.1 L1601)"
+                         then authorized external dispatch (§6.4.1 L1602)"
                     ));
                 }
                 if let Some(at) = s.resolved.first() {
                     wrong.push(format!(
                         "the journal authorizes attempt {n} of effect ID {id}, resolved at seq \
-                         {at}: a resolved effect has no further attempt (§6.4.1 L1606)"
+                         {at}: a resolved effect has no further attempt (§6.4.1 L1607)"
                     ));
                 }
                 if n <= s.highest {
@@ -492,7 +492,7 @@ impl Lifecycle {
                          recipient without idempotency, after {allowed} reconciliation(s) \
                          allowing another: \"durably authorize at most one outbound attempt. Do \
                          not authorize concurrent or replacement attempts automatically\" \
-                         (§6.4.2 L1631)"
+                         (§6.4.2 L1636)"
                     ));
                 }
                 s.authorize(seq, n);
@@ -571,7 +571,7 @@ impl Lifecycle {
             let msg = format!(
                 "home {home}'s leader registers key {key}, of which no committed completion with \
                  instructions is at the home: the order is home commit, then durable registration \
-                 of the complete association (§6.4.1 L1601)"
+                 of the complete association (§6.4.1 L1602)"
             );
             self.reject(Check::Journal, seq, msg);
         }
@@ -597,8 +597,8 @@ impl Lifecycle {
                          registration takes effect ({said}) as the association the journal holds \
                          of the key, where its complete association is {} in ordinal order: {}. \
                          The journal must register the complete association before dispatch \
-                         (§6.4.1 L1595); holding another, it quarantines the complete one (L1597; \
-                         §7.6 L2650: \"register the original complete association\")",
+                         (§6.4.1 L1596); holding another, it quarantines the complete one (L1598; \
+                         §7.6 L2655: \"register the original complete association\")",
                         hexes(named),
                         hexes(ids),
                         self.mismatch(home, key, ids, named)
@@ -609,7 +609,7 @@ impl Lifecycle {
             None if answer == JournalAnswer::Quarantined => wrong.push(format!(
                 "the journal answers quarantined to a register of key {key} at home {home} while \
                  it holds no association of the key: quarantine is for another association under \
-                 a registered key (the format's 'Events'; §6.4.1 L1597)"
+                 a registered key (the format's 'Events'; §6.4.1 L1598)"
             )),
             None => {}
             Some((at, first))
@@ -618,7 +618,7 @@ impl Lifecycle {
                 wrong.push(format!(
                     "the journal answers quarantined to a register of key {key} at home {home} \
                      naming {}, the association it holds since seq {at}: \"Re-registration of \
-                     the same association is idempotent\" (§6.4.1 L1597)",
+                     the same association is idempotent\" (§6.4.1 L1598)",
                     hexes(named)
                 ));
             }
@@ -629,13 +629,13 @@ impl Lifecycle {
                     "the journal answers registered to a register of key {key} at home {home} \
                      naming {}, where it holds the association {} since seq {at}: \"A \
                      different binding or effect set for that key is quarantined; it cannot \
-                     authorize a second set\" (§6.4.1 L1597; §7.6 L2651)",
+                     authorize a second set\" (§6.4.1 L1598; §7.6 L2656)",
                     hexes(named),
                     hexes(first)
                 ));
             }
             // The same association again, answered registered or a fault, is idempotent; another
-            // one answered quarantined or a fault is quarantined (L1597).
+            // one answered quarantined or a fault is quarantined (L1598).
             Some(_) => {}
         }
         // A registration takes effect for the effect IDs it names only as the association the
@@ -691,7 +691,7 @@ impl Lifecycle {
 
     /// An `outboxControl` seen committed at `seq`: every key with an item that it registers has
     /// all its items registered in it (the format, version 9: "The items of one key are
-    /// registered together, in one entry"; §6.4.1 L1595, the complete association).
+    /// registered together, in one entry"; §6.4.1 L1596, the complete association).
     fn together(&mut self, seq: u64, e: &Entry, changes: &[OutboxChange]) {
         let registered: HashSet<Oid> = changes
             .iter()
@@ -717,7 +717,7 @@ impl Lifecycle {
                 let msg = format!(
                     "home {}'s outboxControl registers {} of key {key} without {}: the items of \
                      one key are registered together, in one entry (the format, version 9), as \
-                     the journal registers the key's complete association (§6.4.1 L1595)",
+                     the journal registers the key's complete association (§6.4.1 L1596)",
                     e.home,
                     hexes(&with),
                     hexes(&left)
@@ -757,7 +757,7 @@ impl Lifecycle {
             wrong.push(format!(
                 "a dispatch answered crashed by a recipient of kind {}: only the defect that \
                  marks an effect ID seen before it creates the order stops between the two (the \
-                 format's 'Events'; §7.6 L2649)",
+                 format's 'Events'; §7.6 L2654)",
                 kind_name(kind)
             ));
         }
@@ -768,7 +768,7 @@ impl Lifecycle {
                     wrong.push(format!(
                         "a dispatch of effect ID {id} names the instruction {order:?}, where its \
                          item is [homeId, revision, ordinal] {instruction:?}, the revision that of \
-                         the completion that enqueued it (§6.4.1 L1619)"
+                         the completion that enqueued it (§6.4.1 L1624)"
                     ));
                 }
             }
@@ -786,12 +786,12 @@ impl Lifecycle {
             (None, _) => wrong.push(format!(
                 "a dispatch of effect ID {id} that no answer of the journal authorized before \
                  it: the order is durable registration, then authorized external dispatch \
-                 (§6.4.1 L1601), and each dispatch is under an authorized attempt (the format)"
+                 (§6.4.1 L1602), and each dispatch is under an authorized attempt (the format)"
             )),
             (Some(n), false) => wrong.push(format!(
                 "a dispatch of effect ID {id} once its latest attempt {n} is reported or \
                  reconciled, before another is authorized: a dispatch is under the effect's \
-                 latest authorization, and uncertainty \"suspends blind retry\" (§6.4.2 L1631)"
+                 latest authorization, and uncertainty \"suspends blind retry\" (§6.4.2 L1636)"
             )),
             (Some(_), true) => {}
         }
@@ -800,12 +800,12 @@ impl Lifecycle {
                 RecipientAnswer::Created if s.ordered => wrong.push(format!(
                     "a second order created for effect ID {id} by an idempotent recipient, after \
                      a dispatch that made it or may have: createIfAbsent \"atomically creates \
-                     one durable order or recognizes the same one\" (§6.4.2 L1625)"
+                     one durable order or recognizes the same one\" (§6.4.2 L1630)"
                 )),
                 RecipientAnswer::Exists if !s.ordered => wrong.push(format!(
                     "exists for effect ID {id}, which no earlier dispatch created: the recipient \
                      marked the ID seen before it created the order, which \"is not \
-                     equivalent\" to createIfAbsent (§6.4.2 L1629; §7.6 L2649)"
+                     equivalent\" to createIfAbsent (§6.4.2 L1634; §7.6 L2654)"
                 )),
                 _ => {}
             }
@@ -820,7 +820,7 @@ impl Lifecycle {
                 wrong.push(format!(
                     "a second dispatch of effect ID {id} under attempt {n}, to a recipient \
                      without idempotency, after one that made an order or may have: \"durably \
-                     authorize at most one outbound attempt\" (§6.4.2 L1631)"
+                     authorize at most one outbound attempt\" (§6.4.2 L1636)"
                 ));
             }
             if answer != RecipientAnswer::Fault(Fault::Unavailable) {
@@ -886,7 +886,7 @@ impl Lifecycle {
                     wrong.push(format!(
                         "registered before the journal answered registered to a register of its \
                          key {} at home {} that names it: the order is home commit, then durable \
-                         registration, then authorized dispatch (§6.4.1 L1601)",
+                         registration, then authorized dispatch (§6.4.1 L1602)",
                         item.key, item.home
                     ));
                 }
@@ -906,10 +906,10 @@ impl Lifecycle {
                 };
                 if replacing && !s.reconciled_after(cur.authorized_at, Resolution::Another) {
                     let why = if matches!(from, At::Unresolved(_)) {
-                        "UnresolvedDelivery is left only by reconciliation (§6.4.1 L1615)"
+                        "UnresolvedDelivery is left only by reconciliation (§6.4.1 L1616)"
                     } else {
                         "without recipient idempotency, \"Do not authorize concurrent or \
-                         replacement attempts automatically\" (§6.4.2 L1631)"
+                         replacement attempts automatically\" (§6.4.2 L1636)"
                     };
                     wrong.push(format!(
                         "dispatching under attempt {n} from {}, with no reconciliation allowing \
@@ -925,7 +925,7 @@ impl Lifecycle {
                             "dispatching under attempt {n} before the journal answered \
                              authorized with attempt {n} to an authorize of effect ID {id}: the \
                              order is durable registration, then authorized external dispatch \
-                             (§6.4.1 L1601)"
+                             (§6.4.1 L1602)"
                         ));
                         cur.authorized_at = seq;
                     }
@@ -944,7 +944,7 @@ impl Lifecycle {
                 if s.resolved.is_empty() {
                     wrong.push(format!(
                         "resolved before a report of effect ID {id} was answered resolved or a \
-                         reconciliation resolved it (§6.4.1 L1606)"
+                         reconciliation resolved it (§6.4.1 L1607)"
                     ));
                 }
                 at_last(&mut wrong, cur.last);
@@ -954,7 +954,7 @@ impl Lifecycle {
                     wrong.push(format!(
                         "resolved from unresolvedDelivery with no reconciliation resolving it \
                          after the authorization of attempt {}: UnresolvedDelivery is left only \
-                         by reconciliation (§6.4.1 L1615)",
+                         by reconciliation (§6.4.1 L1616)",
                         cur.last
                     ));
                 }
@@ -971,14 +971,14 @@ impl Lifecycle {
             }
             (from, ItemState::Compacted) => wrong.push(format!(
                 "compacted while {}: there is no discard, and a committed instruction leaves \
-                 the outbox only by being resolved (§6.4.5 L1780; §1.5: \"The item itself is \
+                 the outbox only by being resolved (§6.4.5 L1785; §1.5: \"The item itself is \
                  compacted only under §6.4.1\")",
                 from.name()
             )),
             (from, _) => wrong.push(format!(
                 "{to} from {}, which the lifecycle does not allow: Pending → Registered → \
                  Dispatching → Resolved → compacted, UnresolvedDelivery beside Dispatching \
-                 (§6.4.1 L1606)",
+                 (§6.4.1 L1607)",
                 from.name()
             )),
         }

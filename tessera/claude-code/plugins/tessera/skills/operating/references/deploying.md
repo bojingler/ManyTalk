@@ -53,7 +53,7 @@ answered, and a restart replays the journal. It answers three things on its port
 
 ## The non-production journal
 
-A deployment whose homes dispatch their outbox (§6.4.5's NonProduction mode, L1769) runs a test
+A deployment whose homes dispatch their outbox (§6.4.5's NonProduction mode, L1774) runs a test
 journal and a test recipient in a process of their own, started by `TesseraJournalMain` with a
 build directory, a data directory and a loopback port of its own (TM6's slice 6k2):
 
@@ -67,7 +67,7 @@ It writes `tessera journal ready`. The recipient is `#idempotent` (it offers `cr
 `#nonIdempotent` or `#seenBeforeCreate`, as the simulated runs' recipients are. Every call a
 home's leader makes — register, authorize, deliver, report, acknowledge, look up — is recorded in
 its data directory before it is answered, and a restart replays the records, so that the journal
-answers on as it would have, as a durable journal outside image rollback does (§6.4.1 L1593). It
+answers on as it would have, as a durable journal outside image rollback does (§6.4.1 L1594). It
 is a test journal: no fault is injected into it, and a production journal is not part of Phase 0.
 
 ## Starting a group of three
@@ -180,7 +180,7 @@ checker's history (`tessera/docs/testing.md`).
 - Loopback only, and no security layer until TM7: anyone on the machine may ask a node or the
   authority for a session, and the authority for the deployment's facts or a voter's lease. The
   authority's statements are TS-0's, signed by nothing.
-- A caller closes its session at the authority's process (its wire's record 3; §1.5 L822); the
+- A caller closes its session at the authority's process (its wire's record 3; §1.5 L823); the
   homes learn of it by their own requests for certification over the same wire (record 4), at the
   interval a run's fourth scaled interval gives (TM6's slice 6k).
 - Every home of a deployment is in one group (T52), a node running a replica of each.

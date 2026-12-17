@@ -1,4 +1,4 @@
-"The outbox lifecycle at the home on a simulated group of three, with the test journal and an idempotent test recipient of NonProduction mode (TESSERA §6.4.1 L1593–L1619, §6.4.2, §6.4.5; §7.3's drain test L2479–L2486; TM6's slice 6h; the ground is TesseraDispatchCase's). A sale enqueues a shipment, an outbox item; its leader registers the key's complete association, has each attempt authorized, dispatches it under its effect ID, reports its outcome, and compacts it once the journal acknowledges its resolution, each step an OutboxControl entry. The drain test runs items 1 to 4 with the journal made unavailable alone, every voter domain present (L2477): only the dispatch stops, and no committed result changes. A lost reply of the recipient is resolved by another attempt under the same effect ID, and a new leader reports an attempt it did not make as of unknown outcome, one it found recorded and one it found authorized and never made (crash point #afterDispatching). The recipient without idempotency is TesseraUnresolvedDeliveryTest's."
+"The outbox lifecycle at the home on a simulated group of three, with the test journal and an idempotent test recipient of NonProduction mode (TESSERA §6.4.1 L1594–L1624, §6.4.2, §6.4.5; §7.3's drain test L2484–L2491; TM6's slice 6h; the ground is TesseraDispatchCase's). A sale enqueues a shipment, an outbox item; its leader registers the key's complete association, has each attempt authorized, dispatches it under its effect ID, reports its outcome, and compacts it once the journal acknowledges its resolution, each step an OutboxControl entry. The drain test runs items 1 to 4 with the journal made unavailable alone, every voter domain present (L2482): only the dispatch stops, and no committed result changes. A lost reply of the recipient is resolved by another attempt under the same effect ID, and a new leader reports an attempt it did not make as of unknown outcome, one it found recorded and one it found authorized and never made (crash point #afterDispatching). The recipient without idempotency is TesseraUnresolvedDeliveryTest's."
 Class {
 	#name : #TesseraDispatchTest,
 	#superclass : #TesseraDispatchCase,
@@ -7,7 +7,7 @@ Class {
 
 { #category : #tests }
 TesseraDispatchTest >> testItemsAreRegisteredDispatchedResolvedAndCompacted [
-	"§6.4.1 L1602, L1606, L1615: each sale's item is registered with the journal, dispatched under its effect ID once its attempt is authorized, resolved and compacted, each step an OutboxControl entry; the recipient holds one order for each, with the order [home, revision, ordinal] (L1619); every replica's outbox ends empty."
+	"§6.4.1 L1603, L1607, L1616: each sale's item is registered with the journal, dispatched under its effect ID once its attempt is authorized, resolved and compacted, each step an OutboxControl entry; the recipient holds one order for each, with the order [home, revision, ordinal] (L1624); every replica's outbox ends empty."
 	| first second ids controls |
 	self assert: (self replenish: 5 token: 'r1') isCommitted.
 	first := self sell: 's1'.
@@ -28,7 +28,7 @@ TesseraDispatchTest >> testItemsAreRegisteredDispatchedResolvedAndCompacted [
 
 { #category : #tests }
 TesseraDispatchTest >> testTheDrainTest [
-	"§7.3 L2479–L2486: with the journal unavailable, sales are admitted until the outbox quota is reached; (1) each item is charged at its full self-contained size; (2) the next is NotAdmitted(OutboxBacklogExceeded) after its evaluation and nothing is recorded against its key; (3) a mutation without effects, one whose condition for an effect is false, a strict read, a retry lookup and a control transition (a session's close) go on; (4) once the journal recovers every item is registered, dispatched, resolved and compacted, and the refused key commits. The journal unavailable alone, every voter domain present (L2477): only the dispatch stops, and no committed result changes — each sale's lookup answers its receipt after the recovery as before."
+	"§7.3 L2484–L2491: with the journal unavailable, sales are admitted until the outbox quota is reached; (1) each item is charged at its full self-contained size; (2) the next is NotAdmitted(OutboxBacklogExceeded) after its evaluation and nothing is recorded against its key; (3) a mutation without effects, one whose condition for an effect is false, a strict read, a retry lookup and a control transition (a session's close) go on; (4) once the journal recovers every item is registered, dispatched, resolved and compacted, and the refused key commits. The journal unavailable alone, every voter domain present (L2482): only the dispatch stops, and no committed result changes — each sale's lookup answers its receipt after the recovery as before."
 	| var count var refused committed items backlog carol |
 	self fault: #(#journal #unavailable).
 	self assert: (self replenish: 20 token: 'r0') isCommitted.
@@ -72,7 +72,7 @@ TesseraDispatchTest >> testTheDrainTest [
 
 { #category : #tests }
 TesseraDispatchTest >> testALostReplyIsResolvedUnderTheSameEffectId [
-	"§6.4.2 L1623–L1626: the recipient creates the order and its reply is lost; the leader reports the outcome unknown, the journal allows another attempt under the same effect ID, the recipient recognizes the order, and the item is resolved and compacted: one order, two attempts, the item dispatching twice."
+	"§6.4.2 L1628–L1631: the recipient creates the order and its reply is lost; the leader reports the outcome unknown, the journal allows another attempt under the same effect ID, the recipient recognizes the order, and the item is resolved and compacted: one order, two attempts, the item dispatching twice."
 	| sale id record |
 	self fault: #(#recipient #loseReply).
 	self assert: (self replenish: 2 token: 'r1') isCommitted.
@@ -92,7 +92,7 @@ TesseraDispatchTest >> testALostReplyIsResolvedUnderTheSameEffectId [
 
 { #category : #tests }
 TesseraDispatchTest >> testANewLeaderReportsAnAttemptItDidNotMakeAsUnknown [
-	"§6.4.2 L1631 and the design's 6h: the recipient unavailable, the leader's attempts fail and the item stays dispatching; its voter crashes, and the new leader, knowing nothing of an earlier term's attempt, reports its outcome unknown, has another authorized under the same effect ID once the recipient is back, and resolves and compacts the item: one order, at every replica, the crashed voter's too once it is back."
+	"§6.4.2 L1636 and the design's 6h: the recipient unavailable, the leader's attempts fail and the item stays dispatching; its voter crashes, and the new leader, knowing nothing of an earlier term's attempt, reports its outcome unknown, has another authorized under the same effect ID once the recipient is back, and resolves and compacts the item: one order, at every replica, the crashed voter's too once it is back."
 	| sale id old record |
 	self fault: #(#recipient #unavailable).
 	self assert: (self replenish: 2 token: 'r1') isCommitted.
@@ -119,7 +119,7 @@ TesseraDispatchTest >> testANewLeaderReportsAnAttemptItDidNotMakeAsUnknown [
 
 { #category : #tests }
 TesseraDispatchTest >> testANewLeaderTakesUpAnAttemptAuthorizedAndNeverMade [
-	"The leader crashes after it commits Dispatching 1 and before it dispatches (crash point #afterDispatching): the attempt is authorized and recorded, and never made. The new leader reports its outcome unknown; the idempotent recipient's journal allows another attempt under the same effect ID, which creates the one order (§6.4.2 L1623)."
+	"The leader crashes after it commits Dispatching 1 and before it dispatches (crash point #afterDispatching): the attempt is authorized and recorded, and never made. The new leader reports its outcome unknown; the idempotent recipient's journal allows another attempt under the same effect ID, which creates the one order (§6.4.2 L1628)."
 	| sale id old record |
 	old := self leader.
 	self arm: #afterDispatching at: old.

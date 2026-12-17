@@ -1,4 +1,4 @@
-"A home asking the identity authority for certification, on a simulated group of three under leases (TESSERA §1.5 L870; Appendix A L3312; §7.3 steps 10 and 11, L2526–L2527, and 'Closed at the home, open at the authority', L2530; L2395; TM6's slice 6c). As a gate run may, the case scales the request's interval to 120 seconds and its count to 3 (decision T64), which it reports here. alice's and bob's sessions, issued in setUp and left open at the authority, split the runs below the sessions each case closes."
+"A home asking the identity authority for certification, on a simulated group of three under leases (TESSERA §1.5 L871; Appendix A L3318; §7.3 steps 10 and 11, L2531–L2532, and 'Closed at the home, open at the authority', L2535; L2400; TM6's slice 6c). As a gate run may, the case scales the request's interval to 120 seconds and its count to 3 (decision T64), which it reports here. alice's and bob's sessions, issued in setUp and left open at the authority, split the runs below the sessions each case closes."
 Class {
 	#name : #TesseraCertificationTest,
 	#superclass : #TesseraGroupCase,
@@ -29,7 +29,7 @@ TesseraCertificationTest >> closeAtTheHome: aSession [
 
 { #category : #running }
 TesseraCertificationTest >> configure: aConfiguration [
-	"A request for certification at least every 120 seconds, and at once past 3 sessions closed at the home outside coverage since the last (Appendix A L3312: 6 hours and 1,024; a gate run scales them and reports them)."
+	"A request for certification at least every 120 seconds, and at once past 3 sessions closed at the home outside coverage since the last (Appendix A L3318: 6 hours and 1,024; a gate run scales them and reports them)."
 	^ aConfiguration withCertificationEvery: 120000000 count: 3
 ]
 
@@ -58,7 +58,7 @@ TesseraCertificationTest >> report [
 
 { #category : #tests }
 TesseraCertificationTest >> testALeaderAsksOnceWhenReadyAndAgainAtItsInterval [
-	"L870: a new leader asks once when it is ready; then at least once every interval (Appendix A L3312, scaled to 120 s), with nothing closed meanwhile."
+	"L871: a new leader asks once when it is ready; then at least once every interval (Appendix A L3318, scaled to 120 s), with nothing closed meanwhile."
 	| first |
 	first := self report first.
 	self assert: first >= 1 description: 'the leader asked when it became ready'.
@@ -71,7 +71,7 @@ TesseraCertificationTest >> testALeaderAsksOnceWhenReadyAndAgainAtItsInterval [
 
 { #category : #tests }
 TesseraCertificationTest >> testARunClosedOneByOneIsRecordedAsCoverageOnceTheCountIsPassed [
-	"§7.3 step 10 (L2526), its core: four sessions, past the count of 3, closed one by one at the home at their callers' requests and closed at the authority too, none of those certifications presented: the count makes the home ask; it records the run as certified coverage although the closure closes no session, each session keeping the revision of its own closure, and the count clears; the home does not ask early again."
+	"§7.3 step 10 (L2531), its core: four sessions, past the count of 3, closed one by one at the home at their callers' requests and closed at the authority too, none of those certifications presented: the count makes the home ask; it records the run as certified coverage although the closure closes no session, each session keeping the revision of its own closure, and the count clears; the home does not ask early again."
 	| sessions asks closures closed |
 	sessions := (1 to: 4) collect: [ :each | self newSession: 'caller-' , each printString ].
 	sessions do: [ :each | self closeAtTheAuthority: each ].
@@ -91,7 +91,7 @@ TesseraCertificationTest >> testARunClosedOneByOneIsRecordedAsCoverageOnceTheCou
 
 { #category : #tests }
 TesseraCertificationTest >> testAnExpiredSessionTheHomeNeverSawIsClosedThereWithNoRelay [
-	"L2395, §7.3 step 11 (L2527): a session the home never saw expires at the authority (T_session scaled to 60 s); no caller relays anything, and the home's next request at its interval closes it there: a key of it that never ran answers ClosedSession. While the authority is down its requests are refused and nothing is committed; after its restart the next interval's request is answered."
+	"L2400, §7.3 step 11 (L2532): a session the home never saw expires at the authority (T_session scaled to 60 s); no caller relays anything, and the home's next request at its interval closes it there: a key of it that never ran answers ClosedSession. While the authority is down its requests are refused and nothing is committed; after its restart the next interval's request is answered."
 	| zed var answer |
 	(authority request: #sessionLifetime: with: 60000000) observation value.
 	zed := self newSession: 'zed'.
@@ -111,7 +111,7 @@ TesseraCertificationTest >> testAnExpiredSessionTheHomeNeverSawIsClosedThereWith
 
 { #category : #tests }
 TesseraCertificationTest >> testSessionsClosedAtTheHomeAndOpenAtTheAuthorityAreAskedForOnce [
-	"§7.3 L2530: four sessions closed at the home at their callers' requests and left open at the authority make the home ask once; the authority certifies none, and the home records no coverage; a further closure does not make it ask again, while the broken variant that keeps the count asks at every closure (L2947); once the sessions close at the authority, the next interval's request covers them."
+	"§7.3 L2535: four sessions closed at the home at their callers' requests and left open at the authority make the home ask once; the authority certifies none, and the home records no coverage; a further closure does not make it ask again, while the broken variant that keeps the count asks at every closure (L2953); once the sessions close at the authority, the next interval's request covers them."
 	| sessions asks extra more |
 	sessions := (1 to: 4) collect: [ :each | self newSession: 'caller-' , each printString ].
 	asks := self report first.

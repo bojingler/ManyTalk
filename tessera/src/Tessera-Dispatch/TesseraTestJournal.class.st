@@ -1,14 +1,14 @@
-"I am the test journal of NonProduction mode (TESSERA §6.4.5 L1769; §6.4.1 L1593–L1619; TM6's slice 6g): the independent journal outside image rollback that durably registers a key's complete association before any dispatch, authorizes each outbound attempt, records what each attempt's report says, and keeps the reconciliation, in which a test takes the operator's part. My state is what a durable journal keeps; whoever owns me (a simulated world, a process of its own) keeps me across the homes' crashes and restorations, and I perform no action outside the test environment.
+"I am the test journal of NonProduction mode (TESSERA §6.4.5 L1774; §6.4.1 L1594–L1624; TM6's slice 6g): the independent journal outside image rollback that durably registers a key's complete association before any dispatch, authorizes each outbound attempt, records what each attempt's report says, and keeps the reconciliation, in which a test takes the operator's part. My state is what a durable journal keeps; whoever owns me (a simulated world, a process of its own) keeps me across the homes' crashes and restorations, and I perform no action outside the test environment.
 
-Registration (register:): a JREG (edition 16 R8, [33, KEY, BIND, transition, H(RCPT), effects]; TesseraRecords journalRegistrationKey:binding:transition:receipt:effects:) keyed by the stable request key — H of its KEY, not placement or lineage (L1597). The same bytes again are #registered again (idempotent); other bytes for a registered key — another binding or effect set — are #quarantined, recorded apart, and authorize nothing (L1597, R8: accepted only if its bytes are the same). Each effect of a registration is then known by its effect ID, in state #registered.
+Registration (register:): a JREG (edition 16 R8, [33, KEY, BIND, transition, H(RCPT), effects]; TesseraRecords journalRegistrationKey:binding:transition:receipt:effects:) keyed by the stable request key — H of its KEY, not placement or lineage (L1598). The same bytes again are #registered again (idempotent); other bytes for a registered key — another binding or effect set — are #quarantined, recorded apart, and authorize nothing (L1598, R8: accepted only if its bytes are the same). Each effect of a registration is then known by its effect ID, in state #registered.
 
-Authorization (authorize:): durable before dispatch (L1602's order), attempt n + 1 of an effect at a time. For a recipient with atomic idempotency (createIfAbsent, L1623) an attempt whose outcome is unknown may be followed by another under the same effect ID; for one without, at most one attempt is ever outstanding: a second while one is unreported is #refused, and an unknown outcome leaves the effect #unresolved — UnresolvedDelivery, suspending blind retry (L1631) — until reconciliation.
+Authorization (authorize:): durable before dispatch (L1603's order), attempt n + 1 of an effect at a time. For a recipient with atomic idempotency (createIfAbsent, L1628) an attempt whose outcome is unknown may be followed by another under the same effect ID; for one without, at most one attempt is ever outstanding: a second while one is unreported is #refused, and an unknown outcome leaves the effect #unresolved — UnresolvedDelivery, suspending blind retry (L1636) — until reconciliation.
 
 Reports (report:attempt:outcome:evidence:): #created, #exists and #rejected are the recipient's definite answers, which resolve the effect with their evidence; #unknown — a lost reply, an ambiguous one, a crash — leaves it #retryable (idempotent recipient) or #unresolved. A report of an attempt that is not the latest is #stale.
 
-Reconciliation, the operator's part (L1615, L1776): reconcile:resolve: resolves an #unresolved effect with the operator's evidence; reconcileAuthorizingAnother: allows one further attempt. acknowledge: answers the compaction evidence for a resolved effect (L1771), H of its resolution, after which its home may compact the item; there is no discard (L1780).
+Reconciliation, the operator's part (L1616, L1781): reconcile:resolve: resolves an #unresolved effect with the operator's evidence; reconcileAuthorizingAnother: allows one further attempt. acknowledge: answers the compaction evidence for a resolved effect (L1776), H of its resolution, after which its home may compact the item; there is no discard (L1785).
 
-Faults (§6.4.5 L1773–L1776): beUnavailable refuses every call, recording nothing, until beAvailable; loseNextReply has the next call take effect and its answer lost; ambiguousNextReply has it take effect and answer #ambiguous. Every answer is a read-only Array, its first element the status."
+Faults (§6.4.5 L1778–L1781): beUnavailable refuses every call, recording nothing, until beAvailable; loseNextReply has the next call take effect and its answer lost; ambiguousNextReply has it take effect and answer #ambiguous. Every answer is a read-only Array, its first element the status."
 Class {
 	#name : #TesseraTestJournal,
 	#superclass : #IdentityObject,
@@ -24,7 +24,7 @@ TesseraTestJournal class >> forIdempotentRecipient: aBoolean [
 
 { #category : #reconciliation }
 TesseraTestJournal >> acknowledge: anEffectId [
-	"The home has the effect's item Resolved: { #acknowledged. evidence }, the compaction evidence (§1.5; §6.4.5 L1771), H of the resolution, after which the item may be compacted; the same again for an effect acknowledged already. { #refused. state } for one not resolved: there is no discard (L1780)."
+	"The home has the effect's item Resolved: { #acknowledged. evidence }, the compaction evidence (§1.5; §6.4.5 L1776), H of the resolution, after which the item may be compacted; the same again for an effect acknowledged already. { #refused. state } for one not resolved: there is no discard (L1785)."
 	^ self reply: [ self acknowledged: anEffectId ]
 ]
 
@@ -56,7 +56,7 @@ TesseraTestJournal >> anotherAuthorized: anEffectId [
 
 { #category : #dispatch }
 TesseraTestJournal >> authorize: anEffectId [
-	"Authorize the next outbound attempt of a registered effect, durably, before its dispatch (§6.4.1 L1602): { #authorized. n }. Refused { #refused. state } where its state allows none: resolved, unresolved, or — for a recipient without atomic idempotency — an attempt still unreported (§6.4.2 L1631); { #unknown } for an effect no registration names."
+	"Authorize the next outbound attempt of a registered effect, durably, before its dispatch (§6.4.1 L1603): { #authorized. n }. Refused { #refused. state } where its state allows none: resolved, unresolved, or — for a recipient without atomic idempotency — an attempt still unreported (§6.4.2 L1636); { #unknown } for an effect no registration names."
 	^ self reply: [ self authorized: anEffectId ]
 ]
 
@@ -102,13 +102,13 @@ TesseraTestJournal >> quarantined [
 
 { #category : #reconciliation }
 TesseraTestJournal >> reconcile: anEffectId resolve: someEvidence [
-	"The operator resolves an unresolved effect with its own evidence (§6.4.1 L1615; §6.4.5 L1776): { #resolved }, or { #refused. state } for an effect not unresolved."
+	"The operator resolves an unresolved effect with its own evidence (§6.4.1 L1616; §6.4.5 L1781): { #resolved }, or { #refused. state } for an effect not unresolved."
 	^ self reply: [ self reconciled: anEffectId resolve: someEvidence ]
 ]
 
 { #category : #reconciliation }
 TesseraTestJournal >> reconcileAuthorizingAnother: anEffectId [
-	"The operator allows one further attempt of an unresolved effect (§6.4.1 L1615: reconciliation either resolves the item or authorizes one further attempt): { #retryable }, or { #refused. state } for an effect not unresolved."
+	"The operator allows one further attempt of an unresolved effect (§6.4.1 L1616: reconciliation either resolves the item or authorizes one further attempt): { #retryable }, or { #refused. state } for an effect not unresolved."
 	^ self reply: [ self anotherAuthorized: anEffectId ]
 ]
 
@@ -124,7 +124,7 @@ TesseraTestJournal >> reconciled: anEffectId resolve: someEvidence [
 
 { #category : #registration }
 TesseraTestJournal >> register: someBytes [
-	"Register a key's complete association, a JREG's canonical bytes (§6.4.1 L1593, L1597): { #registered. H of the bytes } the first time and for the same bytes again; { #quarantined } for other bytes under a registered key, recorded apart, authorizing nothing; { #malformed } for what is no JREG."
+	"Register a key's complete association, a JREG's canonical bytes (§6.4.1 L1594, L1598): { #registered. H of the bytes } the first time and for the same bytes again; { #quarantined } for other bytes under a registered key, recorded apart, authorizing nothing; { #malformed } for what is no JREG."
 	^ self reply: [ self registered: someBytes ]
 ]
 
@@ -165,7 +165,7 @@ TesseraTestJournal >> reply: aBlock [
 
 { #category : #dispatch }
 TesseraTestJournal >> report: anEffectId attempt: anInteger outcome: anOutcome evidence: someEvidence [
-	"What attempt anInteger of an effect came to: #created, #exists or #rejected — the recipient's definite answers — resolve it with someEvidence, { #resolved }; #unknown — a lost or ambiguous reply, a crash — leaves it #retryable for a recipient with atomic idempotency, #unresolved otherwise (UnresolvedDelivery, §6.4.2 L1631). A report of the latest attempt again, once the effect has left #dispatching under it, answers the state that attempt left — #retryable, #unresolved, or #resolved, an acknowledged one too —, so that a leader whose answer was lost may report again (TM6's slice 6h). { #stale } for an attempt that is not the latest, or an effect not dispatching."
+	"What attempt anInteger of an effect came to: #created, #exists or #rejected — the recipient's definite answers — resolve it with someEvidence, { #resolved }; #unknown — a lost or ambiguous reply, a crash — leaves it #retryable for a recipient with atomic idempotency, #unresolved otherwise (UnresolvedDelivery, §6.4.2 L1636). A report of the latest attempt again, once the effect has left #dispatching under it, answers the state that attempt left — #retryable, #unresolved, or #resolved, an acknowledged one too —, so that a leader whose answer was lost may report again (TM6's slice 6h). { #stale } for an attempt that is not the latest, or an effect not dispatching."
 	^ self reply: [ self reported: anEffectId attempt: anInteger outcome: anOutcome evidence: someEvidence ]
 ]
 

@@ -251,7 +251,7 @@ pub(super) struct World {
     pub bound: BTreeMap<NodeKey, Oid>,
     pub by_oid: HashMap<Oid, NodeKey>,
     /// The group's deliveries of keyed requests, to every home, in order of invocation
-    /// ([`Sent`]: TESSERA v1.6 §2.3 L954, what arrived before what on one channel).
+    /// ([`Sent`]: TESSERA v1.6 §2.3 L955, what arrived before what on one channel).
     pub sent: Vec<Sent>,
     /// Version 6: the ranges of OIDs that the identity authority reserved to each home, a listed
     /// home's first the header's, and the further ones, of a listed home or not, as the history's
@@ -260,7 +260,7 @@ pub(super) struct World {
     /// log holds the range); `None` before version 6, where a home's [`HomeFacts::ranges`] do.
     pub authority: Option<BTreeMap<u64, Vec<Reserved>>>,
     /// Version 9: what each group's log shows of its outbox, for a refusal
-    /// `OutboxBacklogExceeded` (§2.4 L1021: a home's or its group's quota).
+    /// `OutboxBacklogExceeded` (§2.4 L1022: a home's or its group's quota).
     pub outbox: super::outbox::Backlog,
 }
 
@@ -1026,15 +1026,15 @@ impl<'h> Oracle<'h> {
     }
 
     /// `republish: x` (version 6): `publishDeeplyImmutable` sent to `x`, which answers what the
-    /// primitive answers (§1.1.3 'No in-place conversion', L315 to L316; L333; §1.1.4 L356). It
+    /// primitive answers (§1.1.3 'No in-place conversion', L316 to L317; L334; §1.1.4 L357). It
     /// needs `x`'s flag and reads none of its state, so it is decided as the flag test is
     /// ([`Mode::Test`]; §1.2 rule 2: a turn tests the object it sends `publishDeeplyImmutable`
     /// to): `x` deeply immutable, of the home or staged so under either kind of declaration, is
     /// answered unchanged and the turn commits, publishing nothing; `x` published mutable, of the
     /// home or of another home declared for reading or for testing, `ImmutabilityViolation` (4)
-    /// naming `x` in every home (L316: not `CrossHomeTransaction`); of another home declared for
+    /// naming `x` in every home (L317: not `CrossHomeTransaction`); of another home declared for
     /// neither, `UndeclaredRead` (9); nothing published under `x`'s OID, `NotYetPublished` or
-    /// `ObjectGone` (10, 11) as the flag test gives them (§7.2 L2215). The format defines it as a
+    /// `ObjectGone` (10, 11) as the flag test gives them (§7.2 L2220). The format defines it as a
     /// request alone: as a query (§1.1.3 'Context': the publishing primitives stop with
     /// `MutationRequiresRequest` outside a turn, while §1.1.4 has a query that tests a flag fail
     /// as a turn would be rejected) it is refused as unsupported.

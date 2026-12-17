@@ -285,7 +285,7 @@ TesseraNodeLogPort >> wantDispatch: aRequest [
 
 { #category : #outbox }
 TesseraNodeLogPort >> reserveOutbox: someBytes quota: aQuota [
-	"Reserve the charge of my home's effectful transition within its group's outbox quota aQuota at the voter, as leader, before it is proposed (TesseraRaftNode reserveOutbox:home:quota:; §2.4 L1021; TM6's slice 6i): #reserved, #full, or #notLeader, also when the loop is gone."
+	"Reserve the charge of my home's effectful transition within its group's outbox quota aQuota at the voter, as leader, before it is proposed (TesseraRaftNode reserveOutbox:home:quota:; §2.4 L1022; TM6's slice 6i): #reserved, #full, or #notLeader, also when the loop is gone."
 	^ self ask: #reserveOutbox with: { someBytes. home. aQuota } otherwise: #notLeader
 ]
 

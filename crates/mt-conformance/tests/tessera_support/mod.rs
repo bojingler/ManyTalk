@@ -22,8 +22,8 @@
 //!   sessions to a retired range, with its record of dispositions (§1.5); and in version 9 the
 //!   outbox lifecycle against the test journal and the test recipient (§6.4.1, §6.4.2, §6.4.5)
 //!   and the refusal `OutboxBacklogExceeded` (§2.4); in version 10 `stock-1`'s two sales in one
-//!   request, and a key whose association holds two items through the lifecycle (§6.4.1 L1595 to
-//!   L1597).
+//!   request, and a key whose association holds two items through the lifecycle (§6.4.1 L1596 to
+//!   L1598).
 
 #![allow(dead_code)]
 

@@ -8,76 +8,76 @@
 //!
 //! One home, or two homes of one group, each with its outbox and its leader. A home's callers
 //! send keyed requests, which the leader admits, evaluates and commits (§1.2): an effect-producing
-//! request whose completion enqueues one or two items (§6.4.1 L1589–L1593: one transition records
+//! request whose completion enqueues one or two items (§6.4.1 L1590–L1594: one transition records
 //! a key's complete association), a mutation whose turn enqueues an effect only on a condition
-//! that it finds false (§7.3 L2483), and a mutation without effects; a strict read and a retry
+//! that it finds false (§7.3 L2488), and a mutation without effects; a strict read and a retry
 //! answered from a key's record. Each item is charged at its full size, in bytes, to the outbox
 //! quota of its home and of the group when its transition is admitted, and the charge is released
-//! when the item is compacted (§1.5 L875; §2.4 L1008, L1019). An effect-producing request whose
+//! when the item is compacted (§1.5 L876; §2.4 L1009, L1020). An effect-producing request whose
 //! items do not fit what is left of either quota is refused with `NotAdmitted(…,
 //! OutboxBacklogExceeded)` after its evaluation, and nothing is recorded against its key (§2.4
-//! L1021). A general normal budget, apart from the outbox quota (§2.4 L1008: "strictly smaller"),
+//! L1022). A general normal budget, apart from the outbox quota (§2.4 L1009: "strictly smaller"),
 //! holds each completion until it is retired, and a read, a retry and an admission need room in it.
 //!
-//! The leader takes an item through the home-side lifecycle of §6.4.1 L1607–L1615, each change an
+//! The leader takes an item through the home-side lifecycle of §6.4.1 L1608–L1616, each change an
 //! `OutboxControl` transition of its own, except that a key's items are registered in one entry
 //! and a change that follows the journal past `Dispatching` carries `Dispatching` with it: it
 //! registers the key's complete association with the test journal from the outbox item alone
-//! (§1.5 L872–L874; §6.4.1 L1595), asks the journal to authorize an attempt, dispatches it to the
+//! (§1.5 L873–L875; §6.4.1 L1596), asks the journal to authorize an attempt, dispatches it to the
 //! test recipient (`createIfAbsent`, or a recipient without idempotency, §6.4.2), reports the
 //! recipient's answer, or that it is unknown, to the journal, asks the journal to acknowledge the
 //! resolution, and compacts the item on that acknowledgement, the compaction evidence of §6.4.5
-//! L1771. The journal and the recipient are abstract dependencies: the journal's rules are
-//! modelled, and what it keeps, and the recipient's contract, are assumptions (L2791, below).
+//! L1776. The journal and the recipient are abstract dependencies: the journal's rules are
+//! modelled, and what it keeps, and the recipient's contract, are assumptions (L2796, below).
 //! Their faults are events: the journal or the recipient unavailable
-//! for a while (§6.4.5 L1773), a journal call whose answer is lost or ambiguous (it took effect;
+//! for a while (§6.4.5 L1778), a journal call whose answer is lost or ambiguous (it took effect;
 //! the leader learns nothing, so the two are one event here), a dispatch lost before it arrives,
-//! a dispatch handled whose reply is lost or ambiguous (L1774), a timer that fires while a dispatch
-//! may still arrive (§6.4.2 L1631: "A worker lease expiring does not prove its earlier packet
+//! a dispatch handled whose reply is lost or ambiguous (L1779), a timer that fires while a dispatch
+//! may still arrive (§6.4.2 L1636: "A worker lease expiring does not prove its earlier packet
 //! cannot arrive"), and, for the recipient that marks an effect ID seen before it creates the
-//! order, a crash between the two (§6.4.2 L1629; §7.6 L2649). Where the journal answers an
+//! order, a crash between the two (§6.4.2 L1634; §7.6 L2654). Where the journal answers an
 //! unknown outcome at a recipient without idempotency it records `UnresolvedDelivery`, and only
-//! the operator's reconciliation, through the test journal's interface (§6.4.5 L1776), leaves it:
+//! the operator's reconciliation, through the test journal's interface (§6.4.5 L1781), leaves it:
 //! it resolves the effect where the recipient holds its order, and otherwise authorizes one
-//! further attempt (L1615). The gate's attempt to replace a journaled key's effect set is an event
-//! (§7.6 L2651). Raft is abstract: each home's committed log is its state, a change commits when
+//! further attempt (L1616). The gate's attempt to replace a journaled key's effect set is an event
+//! (§7.6 L2656). Raft is abstract: each home's committed log is its state, a change commits when
 //! the leader takes it, and a change of leader is an event that loses what the leader had learned
 //! and not committed; a new leader resumes from the committed state, looking each item up at the
 //! journal. A dispatch in flight survives its sender's deposition. Retirement of a completion,
 //! closure of a session once its keys are decided, and its compaction once its completions are
 //! retired are events whose conditions of §1.5 (checkpoints, delays, the ledger) are abstracted;
-//! they never inspect the outbox (§1.5 L876).
+//! they never inspect the outbox (§1.5 L877).
 //!
 //! # What is checked
 //!
 //! In every reachable state (`stateright`'s breadth-first search), each a property of its own:
 //!
 //! - **(G)** the association the journal holds for a key is the key's complete association, its
-//!   items and no others (§6.4.1 L1595, L1597): a replacement is quarantined;
+//!   items and no others (§6.4.1 L1596, L1598): a replacement is quarantined;
 //! - **(B)** an item is dispatched only once the journal holds the key's complete association and
 //!   has authorized the attempt, which is open, and after its home has committed `Registered`
-//!   (§6.4.1 L1599–L1605: "durable registration of complete association → authorized external
-//!   dispatch"; §7.6 L2721: "no dispatch before registration");
+//!   (§6.4.1 L1600–L1606: "durable registration of complete association → authorized external
+//!   dispatch"; §7.6 L2726: "no dispatch before registration");
 //! - **(N)** at a recipient without idempotency, at most one attempt outstanding: no dispatch while
 //!   another of the effect is in flight, no more dispatches than one and one for each
 //!   reconciliation that authorized a further attempt, and no automatic authorization of a
-//!   replacement attempt (§6.4.2 L1631);
-//! - **(O)** at most one order for an effect ID at the recipient (§6.4.2 L1626–L1629);
+//!   replacement attempt (§6.4.2 L1636);
+//! - **(O)** at most one order for an effect ID at the recipient (§6.4.2 L1631–L1634);
 //! - **(V)** the journal resolves an effect only while the recipient holds its order: "one durable
-//!   recipient order" (§6.4.2 L1629; §6.4.5 L1780: an instruction leaves only by being resolved);
+//!   recipient order" (§6.4.2 L1634; §6.4.5 L1785: an instruction leaves only by being resolved);
 //! - **(U)** a home leaves `UnresolvedDelivery` only after a reconciliation of that attempt
-//!   (§6.4.1 L1615; §6.4.2 L1631);
+//!   (§6.4.1 L1616; §6.4.2 L1636);
 //! - **(C)** an item is compacted only after the journal has acknowledged its resolution (§1.5
-//!   L877; §6.4.5 L1771; §2.4 L1019);
-//! - **(L)** each home-side change follows the lifecycle of L1610–L1613 and an answer of the
+//!   L878; §6.4.5 L1776; §2.4 L1020);
+//! - **(L)** each home-side change follows the lifecycle of L1611–L1614 and an answer of the
 //!   journal that allows it: `Registered` once the journal holds the association, `Dispatching(n)`
 //!   once it authorized attempt n, `UnresolvedDelivery(n)` once it answered n unresolved,
 //!   `Resolved` once it resolved the effect;
-//! - **(Q)** the outbox quota of each home and of the group is never exceeded (§2.4 L1008, L1021;
-//!   §1.5 L875);
+//! - **(Q)** the outbox quota of each home and of the group is never exceeded (§2.4 L1009, L1022;
+//!   §1.5 L876);
 //! - **(K)** `OutboxBacklogExceeded` only after evaluation, and only for a request whose items do
-//!   not fit what is left of a quota (§2.4 L1021, L1078); a mutation that adds no item is never
-//!   refused for the quota (L1022; L2859).
+//!   not fit what is left of a quota (§2.4 L1022, L1079); a mutation that adds no item is never
+//!   refused for the quota (L1023; L2865).
 //!
 //! And **progress**, over the reachable graph that the same model enumerates, for each obligation
 //! a configuration owes: in every strongly connected component in which the obligation stays
@@ -88,15 +88,15 @@
 //! (row 3: outbox headroom returns), a completion retired and a session compacted (row 5). Each
 //! configuration states which it owes: where a delivery is left unresolved for ever, row 3 is
 //! suspended for its item and row 2 for a key that the full quota refuses, and nothing else is
-//! (L1077, L2795). Witnesses (`stateright`'s `sometimes`) show each configuration reaching the case
-//! it is for: §7.3's drain test (L2479–L2486: a refusal, work without effects going on while the
+//! (L1078, L2800). Witnesses (`stateright`'s `sometimes`) show each configuration reaching the case
+//! it is for: §7.3's drain test (L2484–L2491: a refusal, work without effects going on while the
 //! quota is full, admission resumed once items drain, retirement and compaction while an item is
-//! pending or unresolved), §7.6's two effects in one request (L2650: the complete association
+//! pending or unresolved), §7.6's two effects in one request (L2655: the complete association
 //! registered after the result is retired, the session compacted and the leader replaced), a new
 //! leader that finds at the journal an attempt it did not get, an item left `UnresolvedDelivery`
 //! and resolved after a further attempt that a reconciliation allowed.
 //!
-//! # Fairness and dependencies, published (§7.8, L2789–L2793)
+//! # Fairness and dependencies, published (§7.8, L2794–L2798)
 //!
 //! **Fairness.** These are weakly fair: every step of a home's leader (a caller's delivery and its
 //! admission, evaluation and commit or refusal; each call to the journal; each dispatch; each
@@ -106,58 +106,58 @@
 //! retirement, session closure and compaction once their conditions hold; and, where a
 //! configuration says so, the operator's reconciliation of an `UnresolvedDelivery`. Not assumed,
 //! and bounded in number by each configuration, so that leadership and the dependencies are stable
-//! after the last of them (the point that L2789 asks to publish): a change of leader, the journal
+//! after the last of them (the point that L2794 asks to publish): a change of leader, the journal
 //! or the recipient going down, a journal answer lost or ambiguous, a dispatch lost, a reply lost
 //! or ambiguous, a timer that fires early, a crash between seen and create, the gate's replacement
 //! attempt, and the journal's loss. No premise says that a key is admitted, an item resolved or a
-//! delivery reconciled (L2789): the model asserts what is owed, and a configuration in which the
+//! delivery reconciled (L2794): the model asserts what is owed, and a configuration in which the
 //! operator never reconciles owes no resolution of an unresolved item. The model has no clock: the
 //! retry delays, the staging deadline, `T_retire` and the other delays of the profile (§1.3, §1.5)
 //! are events that come.
 //!
-//! **Dependencies, as assumptions** (L2791, by name). *The journal* keeps what it has registered:
-//! the association and with it the dispatch and reconciliation state (§6.4.1 L1595), outside image
-//! rollback (L1778). Its rules are modelled, and the faults that break them are checked: it is
+//! **Dependencies, as assumptions** (L2796, by name). *The journal* keeps what it has registered:
+//! the association and with it the dispatch and reconciliation state (§6.4.1 L1596), outside image
+//! rollback (L1783). Its rules are modelled, and the faults that break them are checked: it is
 //! keyed by the request key, re-registration of the same association is idempotent and another
-//! one is quarantined (L1597); it authorizes a further attempt of an effect only from a state that
+//! one is quarantined (L1598); it authorizes a further attempt of an effect only from a state that
 //! allows one (registered, an unknown outcome at an idempotent recipient, or a reconciliation that
 //! allowed another), records `UnresolvedDelivery` for an unknown outcome at a recipient without
-//! idempotency (L1631), resolves on a definite outcome of the latest attempt, and acknowledges a
+//! idempotency (L1636), resolves on a definite outcome of the latest attempt, and acknowledges a
 //! resolved effect. What is assumed is that it keeps all of it:
 //! `the_journal_assumption_and_its_failing_variant` runs the journal that loses an authorization
-//! it gave, and shows (N) and (O) falling ("An effect is dispatched twice", §6.3 L1541). *The
+//! it gave, and shows (N) and (O) falling ("An effect is dispatched twice", §6.3 L1542). *The
 //! recipient*: `createIfAbsent` atomically creates one order or recognizes it (§6.4.2), a
 //! recipient without idempotency makes one order for each dispatch it handles (a crash of it is a
 //! dispatch lost, with no order, or handled with its reply lost or ambiguous), and a dispatch in
 //! flight may arrive at any time until it is handled or lost.
 //! `the_recipient_assumption_and_its_failing_variant` runs the recipient that writes "seen" before
-//! it creates the order and crashes between, and shows (V) falling (§7.6 L2649). *The operator*,
+//! it creates the order and crashes between, and shows (V) falling (§7.6 L2654). *The operator*,
 //! through the reconciliation interface, sees the recipient's orders and decides only once no
-//! dispatch of the effect is in flight (L1631, L1765); `fault_a_reconciliation_on_a_timeout` runs
+//! dispatch of the effect is in flight (L1636, L1770); `fault_a_reconciliation_on_a_timeout` runs
 //! one that does not. *The identity authority*: effect IDs are unique and given with each item
 //! (allocation from reservations is the 0a model's). *The directory* names one group for the homes
 //! and a caller's delivery reaches the current leader. *A voter's storage* keeps what it
 //! acknowledged: a home's committed state is never lost. *The old lineage is fenced*: there is one
 //! lineage and no restoration. *The timer* plays no part (no delay is measured). *Machine trust*
-//! (L2793): every answer comes from the true journal, recipient or leader.
+//! (L2798): every answer comes from the true journal, recipient or leader.
 //!
 //! # Not modelled
 //!
-//! `Production` mode and the dispatch mode an item records (§6.4.5 L1769): every item is
+//! `Production` mode and the dispatch mode an item records (§6.4.5 L1774): every item is
 //! `NonProduction`, with the test journal and recipient. Restoration, and dispatch after it
-//! (§6.4.1 L1619; §6.4.3, §6.4.4; §7.6's restoration cases, L2679): `P0-default-22` enables
-//! none. Moves (§3): an item moves with its home's state, and L2795's "a move" is left to a
+//! (§6.4.1 L1624; §6.4.3, §6.4.4; §7.6's restoration cases, L2684): `P0-default-22` enables
+//! none. Moves (§3): an item moves with its home's state, and L2800's "a move" is left to a
 //! model of migration. The allocation of effect IDs from reservations and `AllocationExhausted`
-//! (§6.4.1 L1589): the 0a model's. Raft, readiness and batching (the 0a model's), and the
+//! (§6.4.1 L1590): the 0a model's. Raft, readiness and batching (the 0a model's), and the
 //! batching of several `OutboxControl` changes beyond a key's registration. A deposed leader
 //! that still dispatches: its dispatch is one sent before the change of leader and still in
 //! flight, which may arrive at any time. Staging, the attempt queue and `QueueFull` (the staging
 //! model's). The binding inside an association (another binding under the same effect set is
 //! another association, as a replacement is). Dispatch order and the triple `(homeId, revision,
-//! ordinal)` (L1619). Object references in instruction data as GC roots (§1.5 L877). The
+//! ordinal)` (L1624). Object references in instruction data as GC roots (§1.5 L878). The
 //! checkpoint, the ledger, `T_retire`, inclusion and the session records of §1.5 (the reclamation
 //! model's, `tessera_reclaim_model.rs`), here abstracted as retirement, closure and compaction
-//! that come. The answers of §2.4 L1024–L1028 when the general budget is full (a home that has no
+//! that come. The answers of §2.4 L1025–L1029 when the general budget is full (a home that has no
 //! room makes the delivery wait for it here). A recipient's `rejected` answer (other instruction
 //! data under an ID): no instruction is ever presented twice with other data.
 //!
@@ -165,21 +165,21 @@
 //!
 //! Each [`Fault`] is a switch whose run yields a counterexample, each asserted by a test of its own
 //! (`fails`, naming the properties it breaks, or `stuck`, finding the obligation that a fair
-//! behaviour leaves undischarged): L2849 (a pending item that blocks retirement and session
-//! compaction, by progress alone); L2859 (a refusal for the outbox quota at the slot's checks); a
-//! second automatic authorization at a recipient without idempotency (§6.4.2 L1631); a dispatch
-//! before registration (L1601, L2721); compaction before the journal's acknowledgement; a home
-//! that leaves `UnresolvedDelivery` without a reconciliation (L1615); the quota check skipped, at
-//! the home and at the group (§2.4 L1017, L1021); a new leader that dispatches under an attempt it
-//! found at the journal (L1631; §7.6 L2649's concurrent dispatch); a reconciliation on a timeout
-//! (L1631); a registration of each item on its own, which is not the complete association (L1595);
-//! a journal that accepts a replacement association (L1597, L2651); and outbox items charged to
-//! the general budget (§2.4 L1005–L1008, L1022: no isolation; by progress alone, L2795). Of the
-//! other faults of L2830–L2967 none involves an outbox item: they concern staging and queries, the
+//! behaviour leaves undischarged): L2854 (a pending item that blocks retirement and session
+//! compaction, by progress alone); L2865 (a refusal for the outbox quota at the slot's checks); a
+//! second automatic authorization at a recipient without idempotency (§6.4.2 L1636); a dispatch
+//! before registration (L1602, L2726); compaction before the journal's acknowledgement; a home
+//! that leaves `UnresolvedDelivery` without a reconciliation (L1616); the quota check skipped, at
+//! the home and at the group (§2.4 L1018, L1022); a new leader that dispatches under an attempt it
+//! found at the journal (L1636; §7.6 L2654's concurrent dispatch); a reconciliation on a timeout
+//! (L1636); a registration of each item on its own, which is not the complete association (L1596);
+//! a journal that accepts a replacement association (L1598, L2656); and outbox items charged to
+//! the general budget (§2.4 L1006–L1009, L1023: no isolation; by progress alone, L2800). Of the
+//! other faults of L2835–L2973 none involves an outbox item: they concern staging and queries, the
 //! session records and the ledger, allocation, restoration and fences, and are left to the models
-//! of those (the staging, query, 0a and reclamation models). L2847's second half (work that
+//! of those (the staging, query, 0a and reclamation models). L2852's second half (work that
 //! allocates nothing refused for a spent reservation) touches effect-ID reservations (§6.4.1
-//! L1589), which the 0a model's allocation covers; L2957–L2961 and §7.6 L2679 (no dispatch after a
+//! L1590), which the 0a model's allocation covers; L2963–L2967 and §7.6 L2684 (no dispatch after a
 //! restoration) need a restoration, which this model has not.
 
 use std::collections::hash_map::DefaultHasher;
@@ -236,11 +236,11 @@ const W_TWO: &str = "witness: both items of one key compacted";
 
 /// A change of leader at a home.
 const ELECT: usize = 0;
-/// The journal goes down (§6.4.5 L1773).
+/// The journal goes down (§6.4.5 L1778).
 const JDOWN: usize = 1;
 /// The recipient goes down.
 const RDOWN: usize = 2;
-/// A journal call takes effect and its answer is lost or ambiguous (L1774).
+/// A journal call takes effect and its answer is lost or ambiguous (L1779).
 const JLOST: usize = 3;
 /// A dispatch is handled and its reply lost.
 const RLOST: usize = 4;
@@ -248,13 +248,13 @@ const RLOST: usize = 4;
 const AMBIG: usize = 5;
 /// A dispatch is lost before it arrives.
 const PLOST: usize = 6;
-/// The leader's timer fires while a dispatch may still arrive (L1631).
+/// The leader's timer fires while a dispatch may still arrive (L1636).
 const EARLY: usize = 7;
-/// The recipient that writes "seen" first crashes before it creates the order (L1629).
+/// The recipient that writes "seen" first crashes before it creates the order (L1634).
 const CRASH: usize = 8;
-/// The gate's attempt to replace a journaled key's effect set (§7.6 L2651).
+/// The gate's attempt to replace a journaled key's effect set (§7.6 L2656).
 const REPLACE: usize = 9;
-/// The journal loses an authorization it gave (the failing variant of L2791).
+/// The journal loses an authorization it gave (the failing variant of L2796).
 const FORGET: usize = 10;
 const BUDGETS: usize = 11;
 
@@ -266,7 +266,7 @@ enum Kind {
     /// Its completion enqueues one item for each of its sizes.
     Effect,
     /// A mutation whose turn enqueues an effect only on a condition that it finds false (§7.3
-    /// L2483): nothing shows before its evaluation that it adds no item.
+    /// L2488): nothing shows before its evaluation that it adds no item.
     Conditional,
     /// A mutation without effects.
     Plain,
@@ -277,10 +277,10 @@ enum Kind {
 enum Recipient {
     /// `createIfAbsent`: one order created, or the same one recognized, atomically.
     Idempotent,
-    /// Each dispatch it handles makes an order (§6.4.5 L1775: "a non-idempotent mode").
+    /// Each dispatch it handles makes an order (§6.4.5 L1780: "a non-idempotent mode").
     NonIdempotent,
-    /// The broken recipient of §7.6 L2649: it offers `createIfAbsent`, but writes the effect ID
-    /// seen before it creates the order (§6.4.2 L1629: "not equivalent"), and answers `exists` for
+    /// The broken recipient of §7.6 L2654: it offers `createIfAbsent`, but writes the effect ID
+    /// seen before it creates the order (§6.4.2 L1634: "not equivalent"), and answers `exists` for
     /// an ID it has seen.
     SeenBeforeCreate,
 }
@@ -288,44 +288,44 @@ enum Recipient {
 /// A deliberate fault (the module's comment, 'Deliberate faults').
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Fault {
-    /// L2849: retirement and session compaction wait until the completion's items have left the
-    /// outbox (an item that is not self-contained, §1.5 L872–L876).
+    /// L2854: retirement and session compaction wait until the completion's items have left the
+    /// outbox (an item that is not self-contained, §1.5 L873–L877).
     PendingBlocksRetirement,
     /// The journal answers an unknown outcome at a recipient without idempotency as retryable and
-    /// authorizes a replacement attempt automatically (§6.4.2 L1631).
+    /// authorizes a replacement attempt automatically (§6.4.2 L1636).
     SecondAuthorization,
     /// The leader dispatches an item as soon as it is committed, before its registration
-    /// (§6.4.1 L1599–L1605; §7.6 L2721).
+    /// (§6.4.1 L1600–L1606; §7.6 L2726).
     DispatchBeforeRegistration,
-    /// The leader compacts a resolved item without the journal's acknowledgement (§1.5 L877;
-    /// §6.4.5 L1771).
+    /// The leader compacts a resolved item without the journal's acknowledgement (§1.5 L878;
+    /// §6.4.5 L1776).
     CompactBeforeAcknowledgement,
     /// The leader leaves `UnresolvedDelivery` on its own and dispatches the attempt again
-    /// (§6.4.1 L1615: "left only by reconciliation"; L1631: "suspends blind retry").
+    /// (§6.4.1 L1616: "left only by reconciliation"; L1636: "suspends blind retry").
     LeaveUnresolved,
     /// The evaluation admits an effect-producing request whatever is left of the quotas (§2.4
-    /// L1021; §1.5 L875).
+    /// L1022; §1.5 L876).
     QuotaUnchecked,
-    /// The evaluation checks the home's quota and not the group's (§2.4 L1007, L1017:
+    /// The evaluation checks the home's quota and not the group's (§2.4 L1008, L1018:
     /// "Accounting must include concurrent work across homes in the group").
     GroupQuotaUnchecked,
-    /// L2859: the quota checked at the slot, before the evaluation: a mutation that may add items
+    /// L2865: the quota checked at the slot, before the evaluation: a mutation that may add items
     /// is refused while the quota is exhausted.
     QuotaAtTheSlot,
     /// A leader that finds at the journal an open attempt it did not get takes it for its own and
-    /// dispatches under it (L1631: a predecessor's dispatch may still arrive).
+    /// dispatches under it (L1636: a predecessor's dispatch may still arrive).
     ResumeAsOwn,
     /// The operator reconciles an `UnresolvedDelivery` while a dispatch may still arrive, on a
-    /// timeout (L1631: "A worker lease expiring does not prove its earlier packet cannot
+    /// timeout (L1636: "A worker lease expiring does not prove its earlier packet cannot
     /// arrive").
     BlindReconciliation,
-    /// Each item registered on its own, not the key's complete association (§6.4.1 L1595).
+    /// Each item registered on its own, not the key's complete association (§6.4.1 L1596).
     PartialAssociation,
-    /// A journal that accepts another association for a journaled key (L1597: "it cannot
-    /// authorize a second set"; §7.6 L2651).
+    /// A journal that accepts another association for a journaled key (L1598: "it cannot
+    /// authorize a second set"; §7.6 L2656).
     ReplacementAccepted,
     /// Outbox items charged to the general normal budget, with no quota of their own (§2.4
-    /// L1005–L1008, L1022).
+    /// L1006–L1009, L1023).
     NoIsolation,
 }
 
@@ -366,7 +366,7 @@ struct Config {
     homes: u8,
     keys: Vec<KeyCfg>,
     recipient: Recipient,
-    /// Each home's outbox quota, in bytes (§2.4 L1008).
+    /// Each home's outbox quota, in bytes (§2.4 L1009).
     home_quota: u8,
     /// The group's outbox quota, in bytes.
     group_quota: u8,
@@ -415,7 +415,7 @@ impl Config {
 
 // ----- the state ---------------------------------------------------------------------------------
 
-/// An item's home-side state (§6.4.1 L1610–L1613), `None` before its completion commits.
+/// An item's home-side state (§6.4.1 L1611–L1614), `None` before its completion commits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Life {
     None,
@@ -428,7 +428,7 @@ enum Life {
 }
 
 impl Life {
-    /// Charged to the outbox quota: enqueued and not compacted (§2.4 L1019).
+    /// Charged to the outbox quota: enqueued and not compacted (§2.4 L1020).
     fn charged(self) -> bool {
         !matches!(self, Life::None | Life::Compacted)
     }
@@ -450,7 +450,7 @@ impl Life {
     }
 }
 
-/// The journal's state of an effect (§6.4.1 L1595: "dispatch and reconciliation state").
+/// The journal's state of an effect (§6.4.1 L1596: "dispatch and reconciliation state").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum J {
     None,
@@ -459,12 +459,12 @@ enum J {
     Open(u8),
     /// Attempt n's outcome unknown at an idempotent recipient: another may be authorized.
     Retryable(u8),
-    /// Attempt n's outcome unknown at a recipient without idempotency (§6.4.2 L1631).
+    /// Attempt n's outcome unknown at a recipient without idempotency (§6.4.2 L1636).
     Unresolved(u8),
-    /// A reconciliation of attempt n authorized one further attempt (L1615).
+    /// A reconciliation of attempt n authorized one further attempt (L1616).
     Another(u8),
     Resolved,
-    /// The resolution acknowledged: the compaction evidence (§6.4.5 L1771).
+    /// The resolution acknowledged: the compaction evidence (§6.4.5 L1776).
     Acked,
 }
 
@@ -768,7 +768,7 @@ impl Outbox {
     }
 
     /// The association the leader registers for key `k`, if it has a pending item to register:
-    /// the complete association, taken from the outbox item alone (§1.5 L872–L874).
+    /// the complete association, taken from the outbox item alone (§1.5 L873–L875).
     fn registrable(&self, s: &State, k: usize) -> Option<u8> {
         let first = self.items_of(k).find(|&i| {
             s.items[i].home == Life::Pending
@@ -917,8 +917,8 @@ impl Outbox {
             && kc.kind != Kind::Plain
             && self.full(s, h);
         if at_slot || (kc.kind == Kind::Effect && !self.admits(s, k)) {
-            // `NotAdmitted(…, OutboxBacklogExceeded)`: nothing recorded against the key (L1021),
-            // conforming only after the evaluation, and only while its items do not fit (L1078).
+            // `NotAdmitted(…, OutboxBacklogExceeded)`: nothing recorded against the key (L1022),
+            // conforming only after the evaluation, and only while its items do not fit (L1079).
             if kc.kind != Kind::Effect || self.fits(s, k) {
                 s.broke |= PK;
             }
@@ -955,7 +955,7 @@ impl Outbox {
                     it.journal = J::Registered;
                 }
             }
-            // (G): the first association that takes effect is the key's (§6.4.1 L1595).
+            // (G): the first association that takes effect is the key's (§6.4.1 L1596).
             if mask != self.key_mask[k] {
                 s.broke |= PG;
             }
@@ -965,7 +965,7 @@ impl Outbox {
             }
             true
         } else {
-            // The same association again is idempotent; another is quarantined (L1597).
+            // The same association again is idempotent; another is quarantined (L1598).
             s.assoc[k] == mask
         };
         if !lost {
@@ -1194,7 +1194,7 @@ impl Model for Outbox {
                 let allowed = s.assoc[k] & (1 << i) != 0
                     && matches!(it.journal, J::Registered | J::Retryable(_) | J::Another(_));
                 if allowed {
-                    // (N): no automatic replacement attempt without idempotency (L1631).
+                    // (N): no automatic replacement attempt without idempotency (L1636).
                     if self.cfg.recipient == Recipient::NonIdempotent
                         && matches!(it.journal, J::Retryable(_))
                     {
@@ -1218,14 +1218,14 @@ impl Model for Outbox {
                     Know::Auth(n) => n,
                     _ => 0,
                 };
-                // (B): registered, under the open authorization of this attempt (L1601).
+                // (B): registered, under the open authorization of this attempt (L1602).
                 if s.assoc[k] != self.key_mask[k]
                     || it.journal != J::Open(n)
                     || matches!(it.home, Life::None | Life::Pending)
                 {
                     s.broke |= PB;
                 }
-                // (N): one attempt outstanding (L1631).
+                // (N): one attempt outstanding (L1636).
                 if self.cfg.recipient == Recipient::NonIdempotent
                     && (it.sent > it.again || !it.packets.is_empty())
                 {
@@ -1256,7 +1256,7 @@ impl Model for Outbox {
                     }
                     Action::PacketLost(..) => s.budget[PLOST] -= 1,
                     _ => {
-                        // Seen written, and no order: the crash between the two (L1629).
+                        // Seen written, and no order: the crash between the two (L1634).
                         s.budget[CRASH] -= 1;
                         s.items[i].seen = true;
                     }
@@ -1398,7 +1398,7 @@ impl Model for Outbox {
                 }
             }
             Action::Forget(i) => {
-                // The journal loses the authorization it gave (L2791's failing variant).
+                // The journal loses the authorization it gave (L2796's failing variant).
                 s.budget[FORGET] -= 1;
                 let it = &mut s.items[usize::from(i)];
                 it.journal = J::Registered;
@@ -1866,7 +1866,7 @@ fn one_item(recipient: Recipient) -> Config {
     Config::new(recipient, vec![effect(0, &[1], Some(0))])
 }
 
-/// §7.3's drain test (L2479–L2484): the journal unavailable at the start, a quota of one item,
+/// §7.3's drain test (L2484–L2489): the journal unavailable at the start, a quota of one item,
 /// two effect-producing requests, a mutation that enqueues an effect only on a condition it finds
 /// false, a strict read and a retry of the first key.
 fn drain(recipient: Recipient) -> Config {
@@ -1886,7 +1886,7 @@ fn drain(recipient: Recipient) -> Config {
     c
 }
 
-/// L2795: a recipient without idempotency, one ambiguous reply, and no reconciliation ever: the
+/// L2800: a recipient without idempotency, one ambiguous reply, and no reconciliation ever: the
 /// item of key 0 may be left `UnresolvedDelivery` for ever. Its quota (two bytes, one item) is
 /// then full, and key 1's item, whose caller sends once key 0 is decided, never fits; key 2
 /// enqueues an effect only on a condition it finds false, key 3 has none. A general budget of two
@@ -1912,7 +1912,7 @@ fn scoped() -> Config {
     c.with(AMBIG, 1)
 }
 
-/// What L2795 owes with the delivery unresolved for ever: work without effects, the read, the
+/// What L2800 owes with the delivery unresolved for ever: work without effects, the read, the
 /// retry, and the reclamation of the completion that produced the item and of its session. Key
 /// 1 (row 2, its quota full) and the items (row 3, no reconciliation) are suspended.
 const SCOPED_OWED: [Owed; 10] = [
@@ -1928,7 +1928,7 @@ const SCOPED_OWED: [Owed; 10] = [
     Owed::SessionCompacted(1),
 ];
 
-/// Two homes of one group (L1095): key 0 at home 0 with an item, key 1 at home 1 with an item,
+/// Two homes of one group (L1096): key 0 at home 0 with an item, key 1 at home 1 with an item,
 /// key 2 at home 1 without; each home's quota one item, and the group's one item, so that home
 /// 0's outbox can refuse home 1's effects.
 fn two_homes() -> Config {
@@ -1950,7 +1950,7 @@ fn two_homes() -> Config {
 
 /// The lifecycle at an idempotent recipient with a change of leader, a lost journal answer, a
 /// lost dispatch, an ambiguous reply and a timer that fires early: every retry is safe by
-/// `createIfAbsent` (§6.4.2 L1629), and the item is resolved and compacted.
+/// `createIfAbsent` (§6.4.2 L1634), and the item is resolved and compacted.
 #[test]
 fn the_lifecycle_at_an_idempotent_recipient() {
     let cfg = one_item(Recipient::Idempotent)
@@ -1963,7 +1963,7 @@ fn the_lifecycle_at_an_idempotent_recipient() {
 }
 
 /// The lifecycle at an idempotent recipient with the journal and the recipient each down for a
-/// while, a lost reply and a change of leader (§6.4.5 L1773, L1774).
+/// while, a lost reply and a change of leader (§6.4.5 L1778, L1779).
 #[test]
 fn the_lifecycle_with_dependencies_down() {
     let cfg = one_item(Recipient::Idempotent)
@@ -1974,7 +1974,7 @@ fn the_lifecycle_with_dependencies_down() {
     holds("dependencies down", cfg, None, &[W_COMPACTED_PENDING]);
 }
 
-/// The lifecycle at a recipient without idempotency (§6.4.2 L1631, §7.6 L2649: "an ambiguous
+/// The lifecycle at a recipient without idempotency (§6.4.2 L1636, §7.6 L2654: "an ambiguous
 /// non-idempotent recipient"): an unknown outcome leaves the item `UnresolvedDelivery`, which the
 /// operator's reconciliation alone resolves, or answers with one further attempt; a change of
 /// leader and a lost journal answer, after which a leader finds an attempt it did not get.
@@ -2014,10 +2014,10 @@ fn the_lifecycle_at_a_recipient_without_idempotency() {
     );
 }
 
-/// §7.6 L2650: two effects in one request committed with the journal unavailable; the result
+/// §7.6 L2655: two effects in one request committed with the journal unavailable; the result
 /// retired and the session compacted; a change of leader; the journal back; then the original
 /// complete association registered from the outbox items alone, and both items resolved and
-/// compacted. With L2651's attempt to replace the journaled key's effect set, quarantined.
+/// compacted. With L2656's attempt to replace the journaled key's effect set, quarantined.
 #[test]
 fn two_effects_in_one_request() {
     let mut cfg = Config::new(Recipient::Idempotent, vec![effect(0, &[1, 1], Some(0))])
@@ -2052,7 +2052,7 @@ fn two_effects_in_one_request() {
     );
 }
 
-/// §7.3's drain test (L2479–L2484): with the journal unavailable, the first item fills the
+/// §7.3's drain test (L2484–L2489): with the journal unavailable, the first item fills the
 /// quota; the second effect-producing request is refused `OutboxBacklogExceeded` after its
 /// evaluation and nothing is recorded; the conditional mutation, the read and the retry go on;
 /// once the journal recovers and the item drains, the second request commits.
@@ -2066,7 +2066,7 @@ fn the_drain_test() {
     );
 }
 
-/// §7.3 L2486: the drain test repeated with an `UnresolvedDelivery`, during which completions are
+/// §7.3 L2491: the drain test repeated with an `UnresolvedDelivery`, during which completions are
 /// retired and sessions compacted, and then resolved through the reconciliation interface,
 /// after which admission resumes.
 #[test]
@@ -2079,9 +2079,9 @@ fn the_drain_test_with_an_unresolved_delivery() {
     );
 }
 
-/// L2795, scoped progress: with one `UnresolvedDelivery` left unresolved for ever, work without
+/// L2800, scoped progress: with one `UnresolvedDelivery` left unresolved for ever, work without
 /// effects, the strict read, the retry, and the retirement of the completion that produced the
-/// item and the compaction of its session all complete (L1077: it never suspends rows 1 or 5).
+/// item and the compaction of its session all complete (L1078: it never suspends rows 1 or 5).
 #[test]
 fn scoped_progress_with_a_delivery_unresolved_for_ever() {
     holds(
@@ -2092,7 +2092,7 @@ fn scoped_progress_with_a_delivery_unresolved_for_ever() {
     );
 }
 
-/// Two homes of one group (L1095, §2.4 L1007): home 0's item holds the group's quota, home 1's
+/// Two homes of one group (L1096, §2.4 L1008): home 0's item holds the group's quota, home 1's
 /// effect-producing request is refused although its own quota is empty, its request without
 /// effects goes on, and the reconciliation of home 0's item restores the capacity.
 #[test]
@@ -2189,12 +2189,12 @@ fn every_combination_of_faults_holds() {
     );
 }
 
-// ----- the dependencies' assumptions and their failing variants (L2791) --------------------------
+// ----- the dependencies' assumptions and their failing variants (L2796) --------------------------
 
-/// The journal keeps what it has registered, its dispatch state included (§6.4.1 L1595). A journal
+/// The journal keeps what it has registered, its dispatch state included (§6.4.1 L1596). A journal
 /// that loses an authorization it gave lets a second attempt be authorized and dispatched while the
 /// first may still arrive: (N) and (O) fall at a recipient without idempotency, as §6.3's row for
-/// the journal (L1541) says: "An effect is dispatched twice".
+/// the journal (L1542) says: "An effect is dispatched twice".
 #[test]
 fn the_journal_assumption_and_its_failing_variant() {
     holds(
@@ -2212,9 +2212,9 @@ fn the_journal_assumption_and_its_failing_variant() {
     );
 }
 
-/// The recipient's `createIfAbsent` is atomic (§6.4.2 L1626–L1629). The recipient that writes
+/// The recipient's `createIfAbsent` is atomic (§6.4.2 L1631–L1634). The recipient that writes
 /// "seen" before it creates the order and crashes between answers the retry `exists`, and the
-/// effect is resolved with no order (§7.6 L2649): (V) falls.
+/// effect is resolved with no order (§7.6 L2654): (V) falls.
 #[test]
 fn the_recipient_assumption_and_its_failing_variant() {
     holds(
@@ -2235,7 +2235,7 @@ fn the_recipient_assumption_and_its_failing_variant() {
 
 // ----- the deliberate faults ---------------------------------------------------------------------
 
-/// L2849: a pending outbox item that blocks retirement and session compaction. With the delivery
+/// L2854: a pending outbox item that blocks retirement and session compaction. With the delivery
 /// unresolved for ever, the completion is never retired and its session never compacted, and no
 /// safety property tells it: the progress check finds it.
 #[test]
@@ -2248,7 +2248,7 @@ fn fault_l2849_a_pending_item_blocks_retirement() {
     );
 }
 
-/// L2859: a refusal for the outbox quota at the slot's checks, before the evaluation. The
+/// L2865: a refusal for the outbox quota at the slot's checks, before the evaluation. The
 /// conditional mutation is refused while the quota is full (K), and, with the delivery
 /// unresolved for ever, is never decided.
 #[test]
@@ -2266,7 +2266,7 @@ fn fault_l2859_a_quota_refusal_at_the_slot() {
     );
 }
 
-/// A second authorization at a recipient without idempotency (§6.4.2 L1631): an ambiguous reply
+/// A second authorization at a recipient without idempotency (§6.4.2 L1636): an ambiguous reply
 /// taken as retryable dispatches the effect twice.
 #[test]
 fn fault_a_second_authorization() {
@@ -2279,7 +2279,7 @@ fn fault_a_second_authorization() {
     );
 }
 
-/// A dispatch before registration (L1601, L2721).
+/// A dispatch before registration (L1602, L2726).
 #[test]
 fn fault_a_dispatch_before_registration() {
     fails(
@@ -2289,7 +2289,7 @@ fn fault_a_dispatch_before_registration() {
     );
 }
 
-/// Compaction before the journal's acknowledgement (§1.5 L877, §6.4.5 L1771).
+/// Compaction before the journal's acknowledgement (§1.5 L878, §6.4.5 L1776).
 #[test]
 fn fault_compaction_before_acknowledgement() {
     fails(
@@ -2299,7 +2299,7 @@ fn fault_compaction_before_acknowledgement() {
     );
 }
 
-/// `UnresolvedDelivery` left without reconciliation (L1615): a blind retry, a second dispatch and
+/// `UnresolvedDelivery` left without reconciliation (L1616): a blind retry, a second dispatch and
 /// a second order.
 #[test]
 fn fault_unresolved_left_without_reconciliation() {
@@ -2312,8 +2312,8 @@ fn fault_unresolved_left_without_reconciliation() {
     );
 }
 
-/// The quota check skipped (§2.4 L1021, §1.5 L875): at the home, in the drain test; at the group,
-/// with two homes (L1017).
+/// The quota check skipped (§2.4 L1022, §1.5 L876): at the home, in the drain test; at the group,
+/// with two homes (L1018).
 #[test]
 fn fault_a_quota_check_skipped() {
     fails(
@@ -2328,7 +2328,7 @@ fn fault_a_quota_check_skipped() {
     );
 }
 
-/// A new leader that takes an open attempt it found at the journal for its own (L1631; §7.6 L2649:
+/// A new leader that takes an open attempt it found at the journal for its own (L1636; §7.6 L2654:
 /// concurrent dispatch): its predecessor's dispatch arrives as well.
 #[test]
 fn fault_a_new_leader_dispatches_under_an_attempt_it_found() {
@@ -2341,7 +2341,7 @@ fn fault_a_new_leader_dispatches_under_an_attempt_it_found() {
     );
 }
 
-/// A reconciliation on a timeout (L1631): the operator allows another attempt while the first
+/// A reconciliation on a timeout (L1636): the operator allows another attempt while the first
 /// dispatch is in flight, and both arrive.
 #[test]
 fn fault_a_reconciliation_on_a_timeout() {
@@ -2354,7 +2354,7 @@ fn fault_a_reconciliation_on_a_timeout() {
     );
 }
 
-/// Each item registered on its own (L1595): the journal holds an association that is not the
+/// Each item registered on its own (L1596): the journal holds an association that is not the
 /// key's complete one, and the second item's registration is quarantined.
 #[test]
 fn fault_a_partial_association() {
@@ -2366,7 +2366,7 @@ fn fault_a_partial_association() {
     );
 }
 
-/// A journal that accepts a replacement association for a journaled key (L1597, §7.6 L2651).
+/// A journal that accepts a replacement association for a journaled key (L1598, §7.6 L2656).
 #[test]
 fn fault_a_replacement_accepted() {
     fails(
@@ -2378,9 +2378,9 @@ fn fault_a_replacement_accepted() {
     );
 }
 
-/// Outbox items charged to the general budget (§2.4 L1005–L1008, L1022): with the delivery
+/// Outbox items charged to the general budget (§2.4 L1006–L1009, L1023): with the delivery
 /// unresolved for ever, the read, the retry and work without effects are refused for good, and no
-/// safety property tells it (L2795).
+/// safety property tells it (L2800).
 #[test]
 fn fault_no_isolation_of_the_outbox() {
     stuck(

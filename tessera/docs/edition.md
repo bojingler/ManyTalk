@@ -44,7 +44,7 @@ type 7 but `false`, `true` and `null`.
 
 ## 2. A retired request's disposition (decision T40, withdrawn)
 
-*Withdrawn in slice 5o (2026-12-06).* TESSERA v1.6 (L911) has a logged observation name the status
+*Withdrawn in slice 5o (2026-12-06).* TESSERA v1.6 (L912) has a logged observation name the status
 alone: `RetiredRequest` is edition 16's answer 4, and its disposition is the key's retirement
 evidence, home state at the observation's revision, which a checker that holds the log reads. The
 port logs answer 4 and writes neither 8 nor 9; histories written before keep them, and the checker
@@ -52,7 +52,7 @@ reads them (`history-format.md`). What follows is the section as it stood.
 
 A status observation (R8's `OBS`) answers 0 to 7 in edition 16. This edition adds answer 8,
 `RetiredRequest` with the disposition `WasCommitted`, and answer 9, `RetiredRequest` with
-`WasRejected` (§1.4 rule 2, L690), as R8 added answers 6 and 7 for `SessionRetired`'s
+`WasRejected` (§1.4 rule 2, L691), as R8 added answers 6 and 7 for `SessionRetired`'s
 dispositions. Edition 16's answer 4 carries no disposition, a finding against it.
 
 | Vector | Record | Bytes |

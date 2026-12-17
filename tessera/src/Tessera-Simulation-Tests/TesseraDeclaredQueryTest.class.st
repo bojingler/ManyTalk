@@ -1,4 +1,4 @@
-"Strict queries with declared dependencies on a simulated group of three with two homes (TESSERA §2.3, 'Queries that read across homes'; §1.1.4; §7.2 L2305–L2309; TM5's slice 5h1), the shop fixture of Tessera-Homes-Tests at the root of both. setUp opens a second home whose staging deadline is 500 ms; a catalogue of the first home is kept by reference in a field of the second home's root (TesseraShopFixture keep:), so that a query at the second home reaches it along a path its own state chooses, as a request's turn may (§1.2 rule 7). A query declares its dependencies as a request does (edition 16 R6, QUERY's fifth element) and is staged in the same way, at its query key's attempt in the attempt queue (§6.2): what it declares for reading is read from its staged copy; it fails, once a NoOp has committed in the observation's place, with UndeclaredRead, CrossHomeQuery (REJ reason 3, as a turn's CrossHomeTransaction), NotYetPublished or ObjectGone where a turn would be recorded so, and stops with MutationRequiresRequest where it would store, into a staged copy too; where its dependencies cannot be staged, or do not fit, it is answered Unavailable(UnstagedDependency) or Unavailable(LimitExceeded(stagedBytes)) at once, which logs nothing. A world query carries no classes for the stand-ins among its arguments, so these queries name the catalogue through the home's field, not as an argument."
+"Strict queries with declared dependencies on a simulated group of three with two homes (TESSERA §2.3, 'Queries that read across homes'; §1.1.4; §7.2 L2310–L2314; TM5's slice 5h1), the shop fixture of Tessera-Homes-Tests at the root of both. setUp opens a second home whose staging deadline is 500 ms; a catalogue of the first home is kept by reference in a field of the second home's root (TesseraShopFixture keep:), so that a query at the second home reaches it along a path its own state chooses, as a request's turn may (§1.2 rule 7). A query declares its dependencies as a request does (edition 16 R6, QUERY's fifth element) and is staged in the same way, at its query key's attempt in the attempt queue (§6.2): what it declares for reading is read from its staged copy; it fails, once a NoOp has committed in the observation's place, with UndeclaredRead, CrossHomeQuery (REJ reason 3, as a turn's CrossHomeTransaction), NotYetPublished or ObjectGone where a turn would be recorded so, and stops with MutationRequiresRequest where it would store, into a staged copy too; where its dependencies cannot be staged, or do not fit, it is answered Unavailable(UnstagedDependency) or Unavailable(LimitExceeded(stagedBytes)) at once, which logs nothing. A world query carries no classes for the stand-ins among its arguments, so these queries name the catalogue through the home's field, not as an argument."
 Class {
 	#name : #TesseraDeclaredQueryTest,
 	#superclass : #TesseraGroupCase,
@@ -38,7 +38,7 @@ TesseraDeclaredQueryTest >> deliverQuery: someBytes to: aConfiguration [
 
 { #category : #helpers }
 TesseraDeclaredQueryTest >> keep: anObject at: aConfiguration target: aRoot [
-	"Keep anObject, a stand-in of the first home's object, in the field of aRoot that the queries read (TesseraShopFixture keep:), and stock two widgets there; the requests declare nothing (§7.2 L2216)."
+	"Keep anObject, a stand-in of the first home's object, in the field of aRoot that the queries read (TesseraShopFixture keep:), and stock two widgets there; the requests declare nothing (§7.2 L2221)."
 	self submit: #keep: with: { anObject } at: aConfiguration target: aRoot token: 'keep'.
 	self submit: #stock:count: with: { 'widget'. 2 } at: aConfiguration target: aRoot token: 'stock'
 ]
@@ -119,7 +119,7 @@ TesseraDeclaredQueryTest >> submit: aSelector with: someArguments at: aConfigura
 
 { #category : #tests }
 TesseraDeclaredQueryTest >> testADeclaredQueryReturnsItsResultAndLogsOneObservation [
-	"§7.2 L2305–L2306 (§2.3, 'Queries that read across homes'; TM5's slice 5h1): a strict query at the second home that declares the kept catalogue for reading is staged as a request is — its leader fetches the catalogue's closure from the first home — and then evaluated on the staged copy: it returns the sum of the entries' labels beside the home's own count of widgets, and the log gains one observation."
+	"§7.2 L2310–L2311 (§2.3, 'Queries that read across homes'; TM5's slice 5h1): a strict query at the second home that declares the kept catalogue for reading is staged as a request is — its leader fetches the catalogue's closure from the first home — and then evaluated on the staged copy: it returns the sum of the entries' labels beside the home's own count of widgets, and the log gains one observation."
 	| catalogue reads read |
 	catalogue := self keepCatalogue.
 	reads := self readsAt: second.
@@ -131,7 +131,7 @@ TesseraDeclaredQueryTest >> testADeclaredQueryReturnsItsResultAndLogsOneObservat
 
 { #category : #tests }
 TesseraDeclaredQueryTest >> testWithoutTheDeclarationTheQueryFailsUndeclaredReadAfterANoOp [
-	"§7.2 L2307 (§1.1.4; §2.3, 'A failure is ordered as a result is'): the same query declaring nothing fails with UndeclaredRead, naming the first object it reached, the catalogue; it logs no observation, and it is answered once a NoOp has committed in the observation's place."
+	"§7.2 L2312 (§1.1.4; §2.3, 'A failure is ordered as a result is'): the same query declaring nothing fails with UndeclaredRead, naming the first object it reached, the catalogue; it logs no observation, and it is answered once a NoOp has committed in the observation's place."
 	| catalogue reads noOps failed |
 	catalogue := self keepCatalogue.
 	reads := self readsAt: second.
@@ -144,7 +144,7 @@ TesseraDeclaredQueryTest >> testWithoutTheDeclarationTheQueryFailsUndeclaredRead
 
 { #category : #tests }
 TesseraDeclaredQueryTest >> testWithItsSupplierSilentTheQueryIsUnavailable [
-	"§7.2 L2308 (§2.3, 'Queries that read across homes': 'A query whose declared dependencies cannot be staged returns Unavailable(UnstagedDependency)'): with the leader's replica of the first home silenced, the declared query is answered Unavailable(UnstagedDependency) once its staging ends, and logs nothing; once the supplier answers again, a new invocation is staged and read."
+	"§7.2 L2313 (§2.3, 'Queries that read across homes': 'A query whose declared dependencies cannot be staged returns Unavailable(UnstagedDependency)'): with the leader's replica of the first home silenced, the declared query is answered Unavailable(UnstagedDependency) once its staging ends, and logs nothing; once the supplier answers again, a new invocation is staged and read."
 	| catalogue reads noOps silent read |
 	catalogue := self keepCatalogue.
 	reads := self readsAt: second.
@@ -164,7 +164,7 @@ TesseraDeclaredQueryTest >> testWithItsSupplierSilentTheQueryIsUnavailable [
 
 { #category : #tests }
 TesseraDeclaredQueryTest >> testAChangeBetweenTwoInvocationsShowsInTheSecond [
-	"§7.2 L2309 (§2.3: a strict read is ordered at its observation's position): between two invocations of the declared query a transition changes the count it returns; the second shows the change, and it was read at a revision after the transition's, the first before it."
+	"§7.2 L2314 (§2.3: a strict read is ordered at its observation's position): between two invocations of the declared query a transition changes the count it returns; the second shows the change, and it was read at a revision after the transition's, the first before it."
 	| catalogue first stocked later at |
 	catalogue := self keepCatalogue.
 	first := self askSecond: #keptLabelsAnd: with: { 'widget' } reading: { catalogue } testing: #().
@@ -180,7 +180,7 @@ TesseraDeclaredQueryTest >> testAChangeBetweenTwoInvocationsShowsInTheSecond [
 
 { #category : #tests }
 TesseraDeclaredQueryTest >> testAQueryThatReachesADeclaredMutableObjectFailsCrossHomeQuery [
-	"§1.1.4 ('A query that reaches a mutable object of another home that it declared, for reading or for testing alone, fails with CrossHomeQuery'), §7.2 L2211–L2212: the first home's mutable root, kept at the second home, declared for reading and then for testing alone, is staged as that fact; a query that reads its count fails with CrossHomeQuery naming it — REJ reason 3, the reason a turn would be recorded with — after a NoOp, and logs no observation."
+	"§1.1.4 ('A query that reaches a mutable object of another home that it declared, for reading or for testing alone, fails with CrossHomeQuery'), §7.2 L2216–L2217: the first home's mutable root, kept at the second home, declared for reading and then for testing alone, is staged as that fact; a query that reads its count fails with CrossHomeQuery naming it — REJ reason 3, the reason a turn would be recorded with — after a NoOp, and logs no observation."
 	| reads failed tested |
 	self keep: target at: second target: secondTarget.
 	reads := self readsAt: second.

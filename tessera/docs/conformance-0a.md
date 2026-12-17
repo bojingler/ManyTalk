@@ -19,7 +19,7 @@ states (decision T38):
 - **The trust layer's part of 0a is not built.** The suite is TS-0, which checks structure and
   identities and signs nothing; there are no secure channels, and the issuer's credential and
   floor are TS-0 records the identity authority makes at initialization. §6.5's rules for 0a
-  (L2038–2044) are not claimed; they come with milestone TM7.
+  (L2043–2049) are not claimed; they come with milestone TM7.
 - **`CodeControl` and resident code are not built.** A home's manifest identity is the digest of
   its deployment's name, every node of a group running one corpus; code manifests are not claimed.
 
@@ -47,7 +47,7 @@ records (§7.1, "What a step claims").
 The fault budget is that of the home group's voters: one voter domain of three (Appendix A). It
 does not cover the trusted dependencies (§6.3); each is stated here with its own budget.
 
-- **The identity authority** (§6.4.1): a single instance, as Phase 0 allows (L3318): an actor on a
+- **The identity authority** (§6.4.1): a single instance, as Phase 0 allows (L3324): an actor on a
   simulated group, a process of its own across processes (T41), every act recorded in its journal
   before it is answered and its state what the journal's replay rebuilds. Its fault budget is
   none: it is one instance. An outage stops nothing while the leases a quorum holds last (with
@@ -59,7 +59,7 @@ does not cover the trusted dependencies (§6.3); each is stated here with its ow
 - **Storage**: a voter's store keeps what it acknowledged; every record carries a checksum
   verified on read, and damage stops the voter until it is rebuilt from its peers (§2.1, §7.3).
   A rebuilt voter keeps its term and vote where their record verifies; where it does not, the
-  rebuild is refused and the voter votes no more under its membership (L892, L2475; slice 5p).
+  rebuild is refused and the voter votes no more under its membership (L893, L2480; slice 5p).
   Its budget is the voter's: one voter's storage may fail.
 - **Timers**: the leader's monotonic timer for the ledger of elapsed time, assumed to run at no
   more than 1.01 times real time (Appendix A, an assumption); a lease holder's clock counts through
@@ -82,7 +82,7 @@ backup (restore activation is disabled, Appendix A).
 The inclusion lag bound is 1 hour (Appendix A), scaled in the gate runs that measure it: there
 `T_retire` is 60 s, ticks come every 6.4 s and the bound is 12.8 s. A leader cuts a checkpoint
 half the bound after a completion, and again every half bound while completions wait (§1.5,
-L801–802). Largest lag measured:
+L802–803). Largest lag measured:
 
 - **On the simulated group** (`TesseraRetirementTest`, its seven cases), from a completion's
   commit to the commit of the inclusion record that covers it, a bound from above: 6.8 s in the
@@ -143,26 +143,26 @@ other homes, declared dependencies and staging, observations of publication, enr
 key rotation and revocation; certified coverage, retired ranges, horizons, pins, and the outbox
 lifecycle against the journal and the recipient.
 
-**Since TESSERA v1.6** (2026-12-05), L2090 places in 0a the coverage of a range of one session that
-a close on the authority's certification records (L820); this report was written under v1.5, which
+**Since TESSERA v1.6** (2026-12-05), L2095 places in 0a the coverage of a range of one session that
+a close on the authority's certification records (L821); this report was written under v1.5, which
 left all certified coverage to 0c. TM6's slice 6a builds it (2026-12-15): a certification of one
 session now closes the range of one and records it as certified coverage
 ([ROADMAP.md](../ROADMAP.md), TM6). This report's next version claims it.
 
 **Since its second draft** (2026-12-15), v1.6 also bounds the sessions open at a home and at the
-authority, with the refusal `LimitExceeded(openSessions)` (L616, L812, L1092) and the case 'Open
-sessions at their bounds' (L2531); the bound at a home is §1.4's, so 0a's (L2089). TM6's slice 6b
+authority, with the refusal `LimitExceeded(openSessions)` (L617, L813, L1093) and the case 'Open
+sessions at their bounds' (L2536); the bound at a home is §1.4's, so 0a's (L2094). TM6's slice 6b
 builds the bound at the authority (2026-12-15: no session is issued while 100,000 are open there, a
 count the suites scale), and slice 6e the bound at a home. This report claims neither: its next
 version does, once both are built.
 
 **Two ledger cases were not run** (found 2026-12-16). "What was tested" below names the ledger's
-cases of §7.3 that 0a enables; two of them have no case: 'Leaders that do not stay' (L2501 to
-L2506: the leader changed at intervals, a new leader's timer started far from the last one's, each
-term's credit and each waiting tail's sampled span asserted) and 'A delayed anchor' (L2508 to
-L2513: a compaction's commit, or the leader's knowledge of it, held back past its period). The
+cases of §7.3 that 0a enables; two of them have no case: 'Leaders that do not stay' (L2506 to
+L2511: the leader changed at intervals, a new leader's timer started far from the last one's, each
+term's credit and each waiting tail's sampled span asserted) and 'A delayed anchor' (L2513 to
+L2518: a compaction's commit, or the leader's knowledge of it, held back past its period). The
 ledger's own cases (`TesseraLedgerTest`) and retirement across a change of leader are run. TM6's
-slice 6d2b builds them (2026-12-16; [ROADMAP.md](../ROADMAP.md)), but for L2512, the late commit
+slice 6d2b builds them (2026-12-16; [ROADMAP.md](../ROADMAP.md)), but for L2517, the late commit
 across a change of leader, which the simulated Raft node cannot yet hold back per entry; this
 report's next version claims what is built.
 
