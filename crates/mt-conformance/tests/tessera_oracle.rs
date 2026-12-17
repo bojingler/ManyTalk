@@ -18,8 +18,10 @@
 //! compaction of a run of sessions to a retired range (§1.5 L846, L857 to L859, L864 to L867),
 //! (`*-v9-*`, slice tessera-checker-v9) for version 9's outbox lifecycle against the test
 //! journal and recipient (§6.4.1, §6.4.2, §6.4.5) and the refusal OutboxBacklogExceeded (§2.4),
-//! and (`*-v10-*`, slice tessera-checker-v10) for version 10's two sales in one request and a key
-//! whose association holds two items (§6.4.1 L1596 to L1598, §7.6 L2655 and L2656);
+//! (`*-v10-*`, slice tessera-checker-v10) for version 10's two sales in one request and a key
+//! whose association holds two items (§6.4.1 L1596 to L1598, §7.6 L2655 and L2656), and
+//! (`*-v11-*`, slice tessera-checker-v11) for version 11's journal that does not know an item
+//! (§6.4.1 L1616, L1620);
 //! each test asserts that
 //! the oracle accepts it, or rejects it naming the check and the event
 //! (`seq`) the case states, and for an `m-*` history that the reader refuses it naming its line.
@@ -261,6 +263,16 @@ accept! {
     v10_l2650_two_effects_in_one_request: "a-v10-l2650-two-effects-in-one-request.jsonl",
     v10_replacement_quarantined: "a-v10-replacement-quarantined.jsonl",
     v10_items_apart: "a-v10-items-apart.jsonl",
+    // Version 11 (slice tessera-checker-v11; TESSERA v1.6's third draft, §6.4.1 L1616 to L1620,
+    // §6.3; the format's `forget`): a registered item the journal forgets, found unknown and
+    // committed unresolvedDelivery under attempt 0, and one dispatching under attempt 1, under 1,
+    // each with another key's item dispatched, resolved and compacted beside it; the journal's
+    // answers for an effect it does not know, a lost reconciliation allowing nothing; a resolved
+    // item forgotten before its acknowledgement and never compacted, one forgotten after it and
+    // compacted, and a pending item forgotten and registered as any pending item is.
+    v11_forgotten_registered: "a-v11-forgotten-registered.jsonl",
+    v11_forgotten_dispatching: "a-v11-forgotten-dispatching.jsonl",
+    v11_forgotten_resolved_and_pending: "a-v11-forgotten-resolved-and-pending.jsonl",
 }
 
 reject! {
@@ -629,6 +641,42 @@ reject! {
         "r-v10-resolved-on-the-others-report.jsonl" => Outbox at 18,
     v10_order_of_the_other_ordinal:
         "r-v10-order-of-the-other-ordinal.jsonl" => Recipient at 13,
+    // Version 11 (§6.4.1 L1616, L1618, L1620; the format's `forget`, "The change's evidence is a
+    // lookup of it answered unknown after a forget of it"): registered to unresolvedDelivery on a
+    // lookup answered unknown with no forget, on a forget with no lookup, on a lookup before the
+    // forget, from pending, and under attempt 1; a resolved item to unresolvedDelivery; the item
+    // registered again by its home, answered registered, and while dispatching, unavailable; a
+    // resolved item compacted after the journal forgot it unacknowledged; left on a lost
+    // reconciliation; and the journal's answers after a forget: a lookup registered, an
+    // authorize authorized, a report resolved, an acknowledge acknowledged, a reconcile
+    // retryable; a forget answered forgotten for an effect never registered and unknown for one
+    // registered; an authorize answered unknown for an effect registered.
+    v11_registered_unresolved_without_forget:
+        "r-v11-registered-unresolved-without-forget.jsonl" => Outbox at 17,
+    v11_registered_unresolved_without_lookup:
+        "r-v11-registered-unresolved-without-lookup.jsonl" => Outbox at 17,
+    v11_lookup_before_the_forget: "r-v11-lookup-before-the-forget.jsonl" => Outbox at 18,
+    v11_pending_unresolved: "r-v11-pending-unresolved.jsonl" => Outbox at 12,
+    v11_unresolved_under_another_attempt:
+        "r-v11-unresolved-under-another-attempt.jsonl" => Outbox at 18,
+    v11_resolved_to_unresolved: "r-v11-resolved-to-unresolved.jsonl" => Outbox at 23,
+    v11_registered_again: "r-v11-registered-again.jsonl" => Journal at 18,
+    v11_registered_again_while_dispatching:
+        "r-v11-registered-again-while-dispatching.jsonl" => Journal at 19,
+    v11_compacted_after_forget: "r-v11-compacted-after-forget.jsonl" => Outbox at 23,
+    v11_left_on_a_lost_reconcile: "r-v11-left-on-a-lost-reconcile.jsonl" => Outbox at 20,
+    v11_lookup_known_after_forget: "r-v11-lookup-known-after-forget.jsonl" => Journal at 17,
+    v11_authorized_after_forget: "r-v11-authorized-after-forget.jsonl" => Journal at 17,
+    v11_report_resolved_after_forget:
+        "r-v11-report-resolved-after-forget.jsonl" => Journal at 20,
+    v11_acknowledged_after_forget: "r-v11-acknowledged-after-forget.jsonl" => Journal at 22,
+    v11_reconciled_after_forget: "r-v11-reconciled-after-forget.jsonl" => Journal at 19,
+    v11_forgotten_never_registered:
+        "r-v11-forgotten-never-registered.jsonl" => Journal at 10,
+    v11_forget_of_a_known_effect_unknown:
+        "r-v11-forget-of-a-known-effect-unknown.jsonl" => Journal at 16,
+    v11_authorize_unknown_while_known:
+        "r-v11-authorize-unknown-while-known.jsonl" => Journal at 16,
 }
 
 /// One test per history the reader must refuse, naming the line.
@@ -669,6 +717,9 @@ malformed! {
     v8_journal_event: "m-v8-journal-event.jsonl" at line 10,
     v8_recipient_event: "m-v8-recipient-event.jsonl" at line 10,
     v8_dispatch_in_the_profile: "m-v8-dispatch-in-the-profile.jsonl" at line 1,
+    // Version 11's journal call forget and authorize's answer unknown in a version 10 history.
+    v10_forget_event: "m-v10-forget-event.jsonl" at line 12,
+    v10_authorize_unknown: "m-v10-authorize-unknown.jsonl" at line 12,
 }
 
 /// Appendix A: a gate run scales `T_retire` to no less than 60 seconds; the header's finding names
@@ -1148,7 +1199,7 @@ fn what_version_5_and_the_others_do_not_know_names_its_line() {
         (at_top("\"voters\": 3"), 1),
         (at_top("\"operations\": \"stock-1\""), 1),
         (at_top("\"initial\": {\"count\": 0}"), 1),
-        (v5.replacen("\"version\": 5", "\"version\": 11", 1), 1),
+        (v5.replacen("\"version\": 5", "\"version\": 12", 1), 1),
         (
             format!("{}}}", &v5[..v5.find(", \"groups\"").expect("groups")]),
             1,
@@ -1266,7 +1317,7 @@ fn what_version_6_and_the_others_do_not_know_names_its_line() {
             format!("{v6}\n{}\n", good.replacen(", \"home\": 2", "", 1)),
             2,
         ),
-        (v6.replacen("\"version\": 6", "\"version\": 11", 1), 1),
+        (v6.replacen("\"version\": 6", "\"version\": 12", 1), 1),
     ];
     for (text, line) in cases {
         let err = History::parse(&text).expect_err(&text);
@@ -1369,7 +1420,7 @@ fn v7_the_same_range_again_is_noted() {
 /// record `{"control": "compactRange", "range": [low, high], "admitted": [s, ...]}`, `low` ≤
 /// `high`, `admitted` ascending, each session once (the format's 'What version 8 changes from
 /// version 7'); version 7 knows no such record, every version 7 record reads as before in version
-/// 8, and no version is above 10 (version 9's and version 10's own tests follow).
+/// 8, and no version is above 11 (the own tests of versions 9, 10 and 11 follow).
 #[test]
 fn what_version_8_and_the_others_do_not_know_names_its_line() {
     use tessera_support::history::{Body, History, Record};
@@ -1403,7 +1454,7 @@ fn what_version_8_and_the_others_do_not_know_names_its_line() {
         in_v8(", \"range\": [5, 9], \"admitted\": [6, 6]"),
         in_v8(", \"range\": [5, 9], \"admitted\": [-6]"),
         in_v8(", \"range\": [5, 9], \"admitted\": [\"6\"]"),
-        (v8.replacen("\"version\": 8", "\"version\": 11", 1), 1),
+        (v8.replacen("\"version\": 8", "\"version\": 12", 1), 1),
     ];
     for (text, line) in cases {
         let err = History::parse(&text).expect_err(&text);
@@ -1504,7 +1555,7 @@ fn v8_compactions_name_their_rule() {
 /// change or more, each `{"effectId", "state", "attempt"}`, the state the lifecycle's), and the
 /// events `journal` (each op with the answers the format gives it, or a fault; a `reconcile`
 /// names no home) and `recipient` (`createIfAbsent` or `create`, `order` `[homeId, revision,
-/// ordinal]`); version 8 knows none of them, and no version is above 10. The refusal
+/// ordinal]`); version 8 knows none of them, and no version is above 11. The refusal
 /// `OutboxBacklogExceeded` is read in every version, as the version 1 reader read it.
 #[test]
 fn what_version_9_and_the_others_do_not_know_names_its_line() {
@@ -1567,7 +1618,7 @@ fn what_version_9_and_the_others_do_not_know_names_its_line() {
             with("\"dispatch\": \"production\", \"recipient\": \"idempotent\""),
             1,
         ),
-        (v9.replacen("\"version\": 9", "\"version\": 11", 1), 1),
+        (v9.replacen("\"version\": 9", "\"version\": 12", 1), 1),
         // The entry outboxControl.
         in_v9(obc("[]")),
         in_v9(obc(&format!(
@@ -1719,7 +1770,7 @@ fn v9_each_rejection_is_its_own() {
 /// `stock-1`'s `sellOneFor: a andOneFor: b`, an operation and no field or record of its own (the
 /// format: "Everything else is version 9's"). Every fixture of version 9 written as version 10
 /// reads to the same events and gets the same verdict, but the one with two sales in one
-/// request, which version 9 refuses as unsupported; no version is above 10.
+/// request, which version 9 refuses as unsupported; no version is above 11.
 #[test]
 fn version_10_is_version_9_with_two_sales() {
     use tessera_support::history::History;
@@ -1759,7 +1810,7 @@ fn version_10_is_version_9_with_two_sales() {
     let v10 = std::fs::read_to_string(fixture("a-v10-two-sales.jsonl")).expect("a fixture");
     let header = v10.lines().next().expect("a header");
     assert!(header.contains("\"version\": 10"), "{header}");
-    let above = header.replacen("\"version\": 10", "\"version\": 11", 1);
+    let above = header.replacen("\"version\": 10", "\"version\": 12", 1);
     let err = History::parse(&format!("{above}\n")).expect_err(&above);
     assert_eq!(err.line, 1, "{err}");
 }
@@ -1792,6 +1843,162 @@ fn v10_each_rejection_of_two_items_is_its_own() {
         n, 12,
         "the rejected fixtures of version 10's keys of two items"
     );
+}
+
+/// The reader (slice tessera-checker-v11): version 11 is version 10 with the journal event's op
+/// `forget` (an `effectId`, no home, answered `forgotten`, `unknown` or a fault) and
+/// `authorize`'s answer `unknown` (the format's 'What version 11 changes from version 10');
+/// version 10 knows neither, and no version is above 11.
+#[test]
+fn what_version_11_and_the_others_do_not_know_names_its_line() {
+    use tessera_support::history::{Body, Fault, History, JournalAnswer, JournalCall};
+    let header = |name: &str| -> String {
+        std::fs::read_to_string(fixture(name))
+            .expect("a fixture")
+            .lines()
+            .next()
+            .expect("a header")
+            .to_string()
+    };
+    let v11 = header("a-v11-forgotten-registered.jsonl");
+    let v10 = header("a-v10-two-sales.jsonl");
+    assert!(v11.contains("\"version\": 11"), "{v11}");
+    let e = "00000000000000020000000000000001";
+    let event =
+        |fields: &str| format!("{{\"seq\": 1, \"time\": 0, \"kind\": \"journal\", {fields}}}");
+    let forget = |answer: &str| {
+        event(&format!(
+            "\"op\": \"forget\", \"effectId\": \"{e}\", \"answer\": \"{answer}\""
+        ))
+    };
+    let unknown = event(&format!(
+        "\"op\": \"authorize\", \"home\": 2, \"effectId\": \"{e}\", \"answer\": \"unknown\""
+    ));
+    let in_v11 = |line: String| (format!("{v11}\n{line}\n"), 2);
+    let cases = [
+        // Version 10 knows neither.
+        (format!("{v10}\n{}\n", forget("forgotten")), 2),
+        (format!("{v10}\n{unknown}\n"), 2),
+        // A forget answered as no other op is, or without its effect ID.
+        in_v11(forget("registered")),
+        in_v11(forget("refused")),
+        in_v11(forget("stale")),
+        in_v11(event("\"op\": \"forget\", \"answer\": \"forgotten\"")),
+        // An answer unknown to an op other than authorize, forget and lookup.
+        in_v11(event(&format!(
+            "\"op\": \"report\", \"home\": 2, \"effectId\": \"{e}\", \"attempt\": 1, \
+             \"outcome\": \"created\", \"answer\": \"unknown\""
+        ))),
+        in_v11(event(&format!(
+            "\"op\": \"acknowledge\", \"home\": 2, \"effectId\": \"{e}\", \"answer\": \"unknown\""
+        ))),
+        in_v11(event(&format!(
+            "\"op\": \"reconcile\", \"effectId\": \"{e}\", \"resolution\": \"resolve\", \
+             \"answer\": \"unknown\""
+        ))),
+        // An authorize still names its home.
+        in_v11(unknown.replacen("\"home\": 2, ", "", 1)),
+        (v11.replacen("\"version\": 11", "\"version\": 12", 1), 1),
+    ];
+    for (text, line) in cases {
+        let err = History::parse(&text).expect_err(&text);
+        assert_eq!(err.line, line, "{err}");
+    }
+    let read = |line: &str| -> (Option<u64>, JournalCall, JournalAnswer) {
+        let h = History::parse(&format!("{v11}\n{line}\n")).unwrap_or_else(|e| panic!("{e}"));
+        match &h.events[0].body {
+            Body::Journal { home, call, answer } => (*home, call.clone(), *answer),
+            other => panic!("{line}: {other:?}"),
+        }
+    };
+    for (answer, read_as) in [
+        ("forgotten", JournalAnswer::Forgotten),
+        ("unknown", JournalAnswer::Unknown),
+        ("lost", JournalAnswer::Fault(Fault::Lost)),
+        ("ambiguous", JournalAnswer::Fault(Fault::Ambiguous)),
+        ("unavailable", JournalAnswer::Fault(Fault::Unavailable)),
+    ] {
+        let (home, call, got) = read(&forget(answer));
+        assert_eq!(home, None, "a forget names no home");
+        assert!(matches!(call, JournalCall::Forget { .. }), "{call:?}");
+        assert_eq!(call.name(), "forget");
+        assert_eq!(got, read_as, "{answer}");
+    }
+    let (home, call, got) = read(&unknown);
+    assert_eq!(home, Some(2));
+    assert!(matches!(call, JournalCall::Authorize { .. }), "{call:?}");
+    assert_eq!(got, JournalAnswer::Unknown);
+}
+
+/// The reader and the oracle (slice tessera-checker-v11): version 11 is version 10 with a journal
+/// that may forget (the format: "Everything else is version 10's"). Every fixture of versions 9
+/// and 10 written as version 11 reads to the same events and gets the same verdict, but the one
+/// with two sales in one request, which version 9 refuses as unsupported.
+#[test]
+fn version_11_is_version_10_with_a_journal_that_forgets() {
+    use tessera_support::history::History;
+    use tessera_support::oracle::check;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tessera");
+    let mut n = 0;
+    for entry in std::fs::read_dir(&dir).expect("the fixtures") {
+        let name = entry
+            .expect("an entry")
+            .file_name()
+            .to_string_lossy()
+            .to_string();
+        let version = if name.starts_with("a-v9-") || name.starts_with("r-v9-") {
+            "\"version\": 9"
+        } else if name.starts_with("a-v10-") || name.starts_with("r-v10-") {
+            "\"version\": 10"
+        } else {
+            continue;
+        };
+        let before = std::fs::read_to_string(dir.join(&name)).expect("a fixture");
+        let v11 = before.replacen(version, "\"version\": 11", 1);
+        assert_ne!(before, v11, "{name}: a version 9 or 10 header");
+        let (h, h11) = (
+            History::parse(&before).expect(&name),
+            History::parse(&v11).expect(&name),
+        );
+        assert_eq!(h.events, h11.events, "{name}");
+        let (c, c11) = (check(&h), check(&h11));
+        let found = |v: &Verdict| -> Vec<(Check, Option<u64>)> {
+            v.rejections.iter().map(|f| (f.check, f.seq)).collect()
+        };
+        if name == "r-v9-two-sales-before-version-10.jsonl" {
+            assert!(c11.accepted(), "{name} as version 11:\n{c11}");
+        } else {
+            assert_eq!(found(&c), found(&c11), "{name}:\n{c}\n{c11}");
+        }
+        n += 1;
+    }
+    assert_eq!(n, 35 + 24, "the fixtures of versions 9 and 10");
+}
+
+/// Version 11 (§6.4.1 L1616 to L1620; the format's `forget`): each rejected fixture is rejected
+/// once, for its own rule, so that judging a journal that forgets finds nothing the fixture does
+/// not seed.
+#[test]
+fn v11_each_rejection_is_its_own() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tessera");
+    let mut n = 0;
+    for entry in std::fs::read_dir(&dir).expect("the fixtures") {
+        let name = entry
+            .expect("an entry")
+            .file_name()
+            .to_string_lossy()
+            .to_string();
+        if !name.starts_with("r-v11-") {
+            continue;
+        }
+        n += 1;
+        let v = verdict(&name);
+        assert!(
+            v.rejections.len() == 1,
+            "{name} must be rejected once:\n{v}"
+        );
+    }
+    assert_eq!(n, 18, "the rejected fixtures of version 11");
 }
 
 /// A version 5 history of one shop-1 home: its creation, a price list of `listed` objects, a
@@ -1965,7 +2172,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 278, "the fixtures generate.py writes");
+    assert_eq!(n, 301, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

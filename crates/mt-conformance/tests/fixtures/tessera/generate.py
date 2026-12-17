@@ -9,11 +9,13 @@ group (§1.1.2), written by `Group`, each home with its own revision, keys, rece
 (TM5's slice 5e1) version 3's observations of publication (§2.3 'Observations of publication'),
 and (TM5's slice 5e2) the rejections NotYetPublished and ObjectGone at one home that name another
 home and the revision of an observation of publication there (§1.2 rule 5); and the later versions'
-fixtures (`*-v4-*` to `*-v9-*`), each section below naming its slice, version 7's (slice
+fixtures (`*-v4-*` to `*-v11-*`), each section below naming its slice, version 7's (slice
 tessera-checker-v7) the closure of a certified range of sessions (§1.5), version 8's (slice
-tessera-checker-v8) the compaction of a run of sessions to a retired range (§1.5), and version
+tessera-checker-v8) the compaction of a run of sessions to a retired range (§1.5), version
 9's (slice tessera-checker-v9) the outbox lifecycle against the test journal and recipient
-(§6.4.1, §6.4.2, §6.4.5).
+(§6.4.1, §6.4.2, §6.4.5), version 10's (slice tessera-checker-v10) two effects in one request,
+and version 11's (slice tessera-checker-v11) a journal that does not know an item (§6.4.1
+L1620).
 
 A history is written in version 1 unless it holds an entry or an invocation that only version 2
 knows (`V2_TYPES`, `close`), or asks for version 2: then its header is version 2's, with the
@@ -1814,7 +1816,9 @@ class Group:
     `version` 8 (slice tessera-checker-v8), version 7's and the `sessionControl` record
     `compactRange`, the compaction of a run of sessions to a retired range. With `version` 9
     (slice tessera-checker-v9), version 8's, the profile's `dispatch` (and `recipient`), the
-    entry `outboxControl` and the events `journal` and `recipient`."""
+    entry `outboxControl` and the events `journal` and `recipient`; versions 10 and 11 (slices
+    tessera-checker-v10 and tessera-checker-v11) add no field of their own here, only what
+    `stock-1` and the journal's calls hold."""
 
     def __init__(self, version=None):
         self.version = version
@@ -4841,9 +4845,10 @@ def refused(g: Group, token: str, selector: str, args: list, attempt: str) -> in
 
 
 def journal(g: Group, op: str, answer: str, **fields) -> int:
-    """A call of home 2's leader to the test journal, or the test's own reconcile (no home)."""
+    """A call of home 2's leader to the test journal, or the test's own reconcile or (version 11)
+    forget (no home)."""
     d = {"kind": "journal", "op": op}
-    if op != "reconcile":
+    if op not in ("reconcile", "forget"):
         d["home"] = 2
     d.update(fields)
     d["answer"] = answer
@@ -5849,6 +5854,347 @@ def r_v10_order_of_the_other_ordinal(g: Group):
     dispatching9(g, b, 1)
     wrong = dict(b, order=[2, b["order"][1], 1])
     g.mark("reject", deliver(g, wrong, "created"))
+
+
+# ----- slice tessera-checker-v11: version 11, a journal that does not know an item (§6.4.1 L1620) -
+
+
+def v11(g: Group, recipient: str = "idempotent", dispatch: str = "nonProduction"):
+    """Makes `g` a version 11 history (slice tessera-checker-v11): version 10's, with the journal
+    event's op `forget` (the test making the journal fail its assumption, §6.3) and `authorize`'s
+    answer `unknown` (TM6's slice 6m; TESSERA v1.6's third draft, §6.4.1 L1620)."""
+    v10(g, recipient, dispatch)
+    g.version = 11
+
+
+def stock11(
+    g: Group, recipient: str = "idempotent", dispatch: str = "nonProduction", count: int = 3
+) -> Home:
+    """Version 11, home 2 of group 1, stock-1, opened and replenished with `count`."""
+    v11(g, recipient, dispatch)
+    h = g.home(2)
+    g.open(2)
+    stock_request(g, 2, "r-1", "replenish:", [count], ("committed", count, []))
+    h.stock = count
+    return h
+
+
+def forget(g: Group, it: dict, answer: str = "forgotten") -> int:
+    """Version 11: the test makes the journal forget the item's effect (no home; the format's
+    `forget`): from then the journal knows neither the effect nor the registration that named
+    it."""
+    return journal(g, "forget", answer, effectId=it["id"])
+
+
+def unknown(g: Group, it: dict) -> int:
+    """A lookup of the item that finds no registration at the journal: answered unknown."""
+    return journal(g, "lookup", "unknown", effectId=it["id"])
+
+
+def two_sales11(g: Group, recipient: str = "idempotent") -> tuple[dict, dict]:
+    """Version 11: two sales at home 2 under two keys, each item registered on its own."""
+    stock11(g, recipient)
+    a = sell9(g, "o-1")
+    b = sell9(g, "o-2")
+    registered9(g, a)
+    registered9(g, b)
+    return a, b
+
+
+@fixture3
+def a_v11_forgotten_registered(g: Group):
+    """§6.4.1 L1616 ("An item enters it from `Registered` as well"), L1620 ("Where a lookup finds
+    no registration at the journal for an item that the home has recorded as `Registered` or
+    later, the journal has failed its assumption"), the format's version 11: two sales' items
+    registered; the test makes the journal forget the first; the leader's authorize of it is
+    answered unknown, its lookup unknown, and the home commits it unresolvedDelivery under attempt
+    0, never registering it again, while the second sale's item is dispatched, resolved and
+    compacted beside it. The test's reconciliations are refused, one answer lost (allowing
+    nothing), and a second forget of it is answered unknown. The item stays unresolved, and a
+    third sale is refused OutboxBacklogExceeded while it is held."""
+    a, b = two_sales11(g)
+    forget(g, a)
+    authorize(g, a, "unknown")
+    unknown(g, a)
+    obc(g, (a, "unresolvedDelivery", 0))
+    dispatching9(g, b, 1)
+    deliver(g, b, "created")
+    resolved9(g, b, 1)
+    compacted9(g, b, 1)
+    reconcile(g, a, "another", "refused")
+    reconcile(g, a, "resolve", "lost")
+    forget(g, a, "unknown")
+    unknown(g, a)
+    refused(g, "o-3", "sellOneFor:", ["o-3"], "o-3a")
+
+
+@fixture3
+def a_v11_forgotten_dispatching(g: Group):
+    """§6.4.1 L1620, §6.4.2 L1636, the format's version 11: two sales' items registered; attempt
+    1 of the first is authorized and dispatched, and the order created; the test makes the journal
+    forget it before the outcome is reported, and the report is answered stale; the leader's
+    lookup answers unknown, and the home commits the item unresolvedDelivery under attempt 1. The
+    second sale's item is dispatched beside it, its reply lost and retried under its effect ID
+    (exists), resolved and compacted. The test's reconciliation is refused, and the item stays
+    unresolved."""
+    a, b = two_sales11(g)
+    dispatching9(g, a, 1)
+    deliver(g, a, "created")
+    dispatching9(g, b, 1)
+    forget(g, a)
+    report(g, a, 1, "created", "stale")
+    deliver(g, b, "lost")
+    unknown(g, a)
+    obc(g, (a, "unresolvedDelivery", 1))
+    report(g, b, 1, "unknown", "retryable")
+    dispatching9(g, b, 2)
+    deliver(g, b, "exists")
+    resolved9(g, b, 2, "exists")
+    compacted9(g, b, 2)
+    reconcile(g, a, "another", "refused")
+
+
+@fixture3
+def a_v11_forgotten_resolved_and_pending(g: Group):
+    """§6.4.1 L1618, L1620, the format's version 11: three sales. The first item is resolved and
+    the journal forgets it before it acknowledges the resolution: an acknowledge is refused, a
+    lookup unknown, and the item stays resolved, never compacted. The second is resolved and
+    acknowledged, then forgotten: the home holds the compaction evidence and compacts it. The
+    third is pending (its registration's answer lost) when the journal forgets it: the home,
+    which holds it pending, registers it as any pending item, and it goes through its
+    lifecycle."""
+    stock11(g)
+    a = sell9(g, "o-1")
+    b = sell9(g, "o-2")
+    c = sell9(g, "o-3")
+    registered9(g, a)
+    registered9(g, b)
+    created_and_resolved(g, a)
+    created_and_resolved(g, b)
+    forget(g, a)
+    acknowledge(g, a, "refused")
+    unknown(g, a)
+    acknowledge(g, b)
+    forget(g, b)
+    obc(g, (b, "compacted", 1))
+    register(g, c, "lost")
+    forget(g, c, "ambiguous")
+    unknown(g, c)
+    through9(g, c)
+
+
+@fixture3
+def r_v11_registered_unresolved_without_forget(g: Group):
+    """§6.4.1 L1616, L1620, the format's version 11: a lookup of a registered item answered
+    unknown, with no forget of it, and the home commits it unresolvedDelivery from registered."""
+    a, _ = two_sales11(g)
+    unknown(g, a)
+    g.mark("reject", obc(g, (a, "unresolvedDelivery", 0)))
+
+
+@fixture3
+def r_v11_registered_unresolved_without_lookup(g: Group):
+    """§6.4.1 L1620 ("Where a lookup finds no registration at the journal"), the format's version
+    11 (the change's evidence a lookup answered unknown after a forget): the journal forgets a
+    registered item, and the home commits it unresolvedDelivery with no lookup."""
+    a, _ = two_sales11(g)
+    forget(g, a)
+    g.mark("reject", obc(g, (a, "unresolvedDelivery", 0)))
+
+
+@fixture3
+def r_v11_lookup_before_the_forget(g: Group):
+    """The format's version 11 ("a `lookup` of the item answered `unknown` after a `forget` of
+    it"): a lookup of a registered item answered unknown, then a forget of it, and the home commits
+    it unresolvedDelivery on the lookup that came before the forget."""
+    a, _ = two_sales11(g)
+    unknown(g, a)
+    forget(g, a)
+    g.mark("reject", obc(g, (a, "unresolvedDelivery", 0)))
+
+
+@fixture3
+def r_v11_pending_unresolved(g: Group):
+    """§6.4.1 L1620 ("an item that the home has recorded as `Registered` or later"), the format's
+    version 11 (from `registered` or `dispatching`): an item still pending at its home, its
+    registration's answer lost; the journal forgets it, a lookup answers unknown, and the home
+    commits it unresolvedDelivery from pending."""
+    stock11(g)
+    a = sell9(g, "o-1")
+    register(g, a, "lost")
+    forget(g, a)
+    unknown(g, a)
+    g.mark("reject", obc(g, (a, "unresolvedDelivery", 0)))
+
+
+@fixture3
+def r_v11_unresolved_under_another_attempt(g: Group):
+    """The format's version 11 ("under its last attempt, 0 for an item never dispatched"): a
+    registered item forgotten and looked up unknown, committed unresolvedDelivery under attempt
+    1."""
+    a, _ = two_sales11(g)
+    forget(g, a)
+    unknown(g, a)
+    g.mark("reject", obc(g, (a, "unresolvedDelivery", 1)))
+
+
+@fixture3
+def r_v11_resolved_to_unresolved(g: Group):
+    """§6.4.1 L1620 ("An item not yet `Resolved` goes to `UnresolvedDelivery`"): a resolved item
+    forgotten before its acknowledgement and looked up unknown, committed unresolvedDelivery."""
+    a, _ = two_sales11(g)
+    created_and_resolved(g, a)
+    forget(g, a)
+    unknown(g, a)
+    g.mark("reject", obc(g, (a, "unresolvedDelivery", 1)))
+
+
+@fixture3
+def r_v11_registered_again(g: Group):
+    """§6.4.1 L1620 ("The home MUST NOT register the item again on its own"): a registered item
+    forgotten and looked up unknown; the leader registers it again, and the journal registers
+    it."""
+    a, _ = two_sales11(g)
+    forget(g, a)
+    unknown(g, a)
+    g.mark("reject", register(g, a))
+
+
+@fixture3
+def r_v11_registered_again_while_dispatching(g: Group):
+    """§6.4.1 L1620: an item dispatching under attempt 1, forgotten; the leader registers it again,
+    the journal unavailable: the call is the home's registration on its own, whatever it is
+    answered."""
+    a, _ = two_sales11(g)
+    dispatching9(g, a, 1)
+    forget(g, a)
+    g.mark("reject", register(g, a, "unavailable"))
+
+
+@fixture3
+def r_v11_compacted_after_forget(g: Group):
+    """§6.4.1 L1618, L1620 ("A `Resolved` item is compacted only on evidence that reconciliation
+    gives in place of the journal's"): a resolved item forgotten before its acknowledgement; the
+    acknowledge is refused, and the home compacts it."""
+    a, _ = two_sales11(g)
+    created_and_resolved(g, a)
+    forget(g, a)
+    acknowledge(g, a, "refused")
+    g.mark("reject", obc(g, (a, "compacted", 1)))
+
+
+@fixture3
+def r_v11_left_on_a_lost_reconcile(g: Group):
+    """The format's version 11 (a `reconcile` of an effect the journal does not know is refused),
+    §6.4.1 L1616: a registered item forgotten and committed unresolvedDelivery; the test's
+    reconciliation resolving it is answered lost, which allows nothing, and the home commits it
+    resolved."""
+    a, _ = two_sales11(g)
+    forget(g, a)
+    unknown(g, a)
+    obc(g, (a, "unresolvedDelivery", 0))
+    reconcile(g, a, "resolve", "lost")
+    g.mark("reject", obc(g, (a, "resolved", 0)))
+
+
+@fixture3
+def r_v11_lookup_known_after_forget(g: Group):
+    """The format's version 11 (after a forget the journal answers a lookup unknown): a registered
+    item forgotten, and a lookup of it answered registered."""
+    a, _ = two_sales11(g)
+    forget(g, a)
+    g.mark("reject", lookup9(g, a, "registered", 0))
+
+
+@fixture3
+def r_v11_authorized_after_forget(g: Group):
+    """The format's version 11 (after a forget the journal answers an authorize unknown), §6.4.1
+    L1602: a registered item forgotten, and an authorize of it answered authorized."""
+    a, _ = two_sales11(g)
+    forget(g, a)
+    g.mark("reject", authorize(g, a, attempt=1))
+
+
+@fixture3
+def r_v11_report_resolved_after_forget(g: Group):
+    """The format's version 11 (after a forget the journal answers a report stale): an item
+    dispatched under attempt 1 and created, forgotten, and the report answered resolved."""
+    a, _ = two_sales11(g)
+    dispatching9(g, a, 1)
+    deliver(g, a, "created")
+    forget(g, a)
+    g.mark("reject", report(g, a, 1, "created", "resolved"))
+
+
+@fixture3
+def r_v11_acknowledged_after_forget(g: Group):
+    """The format's version 11 (after a forget the journal refuses an acknowledge): a resolved item
+    forgotten, and its acknowledge answered acknowledged."""
+    a, _ = two_sales11(g)
+    created_and_resolved(g, a)
+    forget(g, a)
+    g.mark("reject", acknowledge(g, a))
+
+
+@fixture3
+def r_v11_reconciled_after_forget(g: Group):
+    """The format's version 11 (after a forget the journal refuses a reconcile): a registered item
+    forgotten and committed unresolvedDelivery; the test's reconciliation allowing another attempt
+    answered retryable."""
+    a, _ = two_sales11(g)
+    forget(g, a)
+    unknown(g, a)
+    obc(g, (a, "unresolvedDelivery", 0))
+    g.mark("reject", reconcile(g, a, "another", "retryable"))
+
+
+@fixture3
+def r_v11_forgotten_never_registered(g: Group):
+    """The format's version 11 (`forgotten`, or `unknown` for an effect the journal did not know):
+    a sale's item whose registration the journal refused unavailable, forgotten and answered
+    forgotten."""
+    stock11(g)
+    a = sell9(g, "o-1")
+    register(g, a, "unavailable")
+    g.mark("reject", forget(g, a))
+
+
+@fixture3
+def r_v11_forget_of_a_known_effect_unknown(g: Group):
+    """The format's version 11: a registered item forgotten, and the forget answered unknown, as
+    for an effect the journal did not know."""
+    a, _ = two_sales11(g)
+    g.mark("reject", forget(g, a, "unknown"))
+
+
+@fixture3
+def r_v11_authorize_unknown_while_known(g: Group):
+    """The format's version 11 (an authorize is answered unknown where no registration names the
+    effect): a registered item, not forgotten, and its authorize answered unknown."""
+    a, _ = two_sales11(g)
+    g.mark("reject", authorize(g, a, "unknown"))
+
+
+def stock10_registered(g: Group) -> dict:
+    """Version 10, home 2: a sale's item registered; returns it."""
+    stock10(g)
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    return a
+
+
+@fixture3
+def m_v10_forget_event(g: Group):
+    """The reader: a journal event forget, which version 11 adds, in a version 10 history."""
+    a = stock10_registered(g)
+    g.mark("line", forget(g, a) + 1)
+
+
+@fixture3
+def m_v10_authorize_unknown(g: Group):
+    """The reader: authorize answered unknown, which version 11 adds, in a version 10 history."""
+    a = stock10_registered(g)
+    g.mark("line", authorize(g, a, "unknown") + 1)
 
 
 def m_v2_invocation_home(h: Hist):

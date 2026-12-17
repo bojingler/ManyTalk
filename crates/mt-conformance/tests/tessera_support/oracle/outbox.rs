@@ -85,6 +85,37 @@
 //! cannot tell from a leader's error. The binding a registration carries is not in the event, so
 //! another binding under the same effect set is not judged.
 //!
+//! **A journal that does not know an item** (version 11; TESSERA v1.6's third draft, §6.4.1
+//! L1616, L1620; §6.3: the journal keeps what it has registered and recorded). The test may make
+//! the journal fail its assumption: a `forget` of an effect that takes effect (answered
+//! `forgotten`, or lost or ambiguous, while the journal knew the effect) leaves the journal
+//! knowing neither the effect nor the registration that named it ([`Shown::forgotten`]). From
+//! then, until a registration of the effect takes effect again, the oracle judges the journal's
+//! answers as the format lists them for an effect it does not know, and the home's changes by
+//! L1620:
+//!
+//! - the journal answers a `lookup` `unknown`, an `authorize` `unknown`, a `report` `stale`, and
+//!   an `acknowledge` and a `reconcile` `refused` (or a fault); a reconciliation whose answer was
+//!   lost or ambiguous allows nothing, since the journal refuses it. A `forget` is answered
+//!   `forgotten` for an effect the journal knew and `unknown` for one it did not, and an
+//!   `authorize` is answered `unknown` only for an effect that no registration names;
+//! - the home takes an item it holds `registered` to `unresolvedDelivery`, under its last attempt
+//!   (0), only on the change's evidence: a `lookup` of it answered `unknown` after a `forget` of
+//!   it (L1616: "An item enters it from `Registered` as well"; L1620: "An item not yet `Resolved`
+//!   goes to `UnresolvedDelivery`"). From `dispatching` under n it goes there under n, as in
+//!   version 9, for this cause or another (§6.4.2 L1636);
+//! - the home's leader never registers an item again once the journal has forgotten it, where its
+//!   home holds it `registered` or later (L1620: "The home MUST NOT register the item again on its
+//!   own"); an item still pending at its home is registered as any pending item is;
+//! - only reconciliation takes an `unresolvedDelivery` item further, and the journal refuses it
+//!   for an effect it does not know, so the item stays; a `resolved` item whose journal record was
+//!   forgotten before the journal acknowledged it is never compacted (L1620: "A `Resolved` item is
+//!   compacted only on evidence that reconciliation gives in place of the journal's").
+//!
+//! What the journal still holds of the other items of a forgotten effect's key is not in the
+//! format, so their answers are judged as before, and the quarantine of a later `register` of that
+//! key is not judged.
+//!
 //! The refusal `OutboxBacklogExceeded` is judged by each home's oracle (`Oracle::outbox_refusal`)
 //! from what [`Backlog`] gathers of each group's log.
 
@@ -244,6 +275,13 @@ struct Shown {
     calls: u32,
     /// An idempotent recipient (or the defect): whether a dispatch made the order or may have.
     ordered: bool,
+    /// Version 11: the `seq` of the `forget` that took effect while the journal knew the effect,
+    /// where no registration of it has taken effect since: the journal knows neither the effect
+    /// nor the registration that named it (§6.4.1 L1620; the format's `forget`).
+    forgotten: Option<u64>,
+    /// Version 11: the lookups answered `unknown` while the effect was forgotten, the evidence of
+    /// a change from `registered` to `unresolvedDelivery` (the format, version 11).
+    unknown: Vec<u64>,
 }
 
 impl Shown {
@@ -277,6 +315,39 @@ impl Shown {
             self.open = false;
         }
     }
+
+    /// Whether the journal knows the effect: a registration of it took effect (or a lookup found
+    /// it registered or later) and no `forget` has taken effect since.
+    fn known(&self) -> bool {
+        self.registration && self.forgotten.is_none()
+    }
+}
+
+/// Version 11: what the journal answers `call` for an effect it does not know (the format's
+/// `forget`: "From then the journal answers a `lookup` of the effect `unknown`, an `authorize`
+/// `unknown`, a `report` `stale`, and an `acknowledge` and a `reconcile` `refused`, as for an
+/// effect it never registered"), and whether `answer` is it or a fault.
+fn answer_when_forgotten(call: &JournalCall, answer: JournalAnswer) -> (&'static str, bool) {
+    let expected = match call {
+        JournalCall::Lookup { .. } | JournalCall::Authorize { .. } => "unknown",
+        JournalCall::Report { .. } => "stale",
+        _ => "refused",
+    };
+    let ok = matches!(
+        (call, answer),
+        (_, JournalAnswer::Fault(_))
+            | (
+                JournalCall::Lookup { .. },
+                JournalAnswer::State(JournalState::Unknown, _)
+            )
+            | (JournalCall::Authorize { .. }, JournalAnswer::Unknown)
+            | (JournalCall::Report { .. }, JournalAnswer::Stale)
+            | (
+                JournalCall::Acknowledge { .. } | JournalCall::Reconcile { .. },
+                JournalAnswer::Refused
+            )
+    );
+    (expected, ok)
 }
 
 /// The format's name of a recipient's kind (the profile's `recipient`).
@@ -302,6 +373,9 @@ struct Lifecycle {
     /// keyed by the stable logical request key"): the effect IDs of the first `register` of the
     /// key that took effect, and the `seq` of its answer.
     held: HashMap<(u64, Key), (u64, Vec<Oid>)>,
+    /// Version 11: the keys whose association the journal held until a `forget` of one of its
+    /// effects; what it still holds of them is not in the format.
+    forgotten_keys: HashSet<(u64, Key)>,
     shown: HashMap<Oid, Shown>,
     at_home: HashMap<Oid, HomeItem>,
     v: Verdict,
@@ -348,6 +422,7 @@ pub(super) fn check(h: &History) -> Verdict {
         items,
         associations,
         held: HashMap::new(),
+        forgotten_keys: HashSet::new(),
         shown: HashMap::new(),
         at_home: HashMap::new(),
         v: Verdict::default(),
@@ -447,12 +522,37 @@ impl Lifecycle {
             }
             _ => {}
         }
+        if let JournalCall::Forget { .. } = call {
+            self.forget(seq, id, answer);
+            return;
+        }
         let kind = self.kind;
         let s = self.shown.entry(id).or_default();
         let mut wrong = Vec::new();
+        // Version 11: an effect the journal no longer knows is answered as one it never
+        // registered (the format's `forget`; §6.4.1 L1620).
+        if let Some(at) = s.forgotten {
+            let (expected, ok) = answer_when_forgotten(call, answer);
+            if !ok {
+                wrong.push(format!(
+                    "the journal answers {} to a call {:?} for effect ID {id}, which it no longer \
+                     knows since the forget at seq {at}: it answers {expected}, as for an effect \
+                     it never registered (the format, version 11; §6.4.1 L1620)",
+                    answer_name(answer),
+                    call.name()
+                ));
+            }
+        }
         match (call, answer) {
+            (JournalCall::Authorize { .. }, JournalAnswer::Unknown) if s.known() => {
+                wrong.push(format!(
+                    "the journal answers unknown to an authorize of effect ID {id}, whose \
+                     registration took effect and was not forgotten since: unknown is for an \
+                     effect that no registration names (the format, version 11)"
+                ));
+            }
             (JournalCall::Authorize { .. }, JournalAnswer::Authorized(n)) => {
-                if !s.registration {
+                if !s.registration && s.forgotten.is_none() {
                     wrong.push(format!(
                         "the journal authorizes attempt {n} of effect ID {id}, which no \
                          registration that took effect holds: the order is durable registration, \
@@ -519,6 +619,8 @@ impl Lifecycle {
                 if state != JournalState::Unknown {
                     s.registration = true;
                     s.looked.push(seq);
+                } else if s.forgotten.is_some() {
+                    s.unknown.push(seq);
                 }
                 if matches!(state, JournalState::Resolved | JournalState::Acknowledged) {
                     s.resolved.push(seq);
@@ -547,7 +649,11 @@ impl Lifecycle {
                         Some(Resolution::Resolve)
                     }
                     JournalAnswer::Retryable => Some(Resolution::Another),
-                    JournalAnswer::Fault(f) if took_effect(f) => Some(*resolution),
+                    // Version 11: a journal that does not know the effect refuses it, so a lost or
+                    // ambiguous answer allows nothing.
+                    JournalAnswer::Fault(f) if took_effect(f) && s.forgotten.is_none() => {
+                        Some(*resolution)
+                    }
                     _ => None,
                 };
                 if let Some(r) = allows {
@@ -587,6 +693,29 @@ impl Lifecycle {
         };
         let held = self.held.get(&(home, key.clone())).cloned();
         let mut wrong = Vec::new();
+        // Version 11 (§6.4.1 L1620): "The home MUST NOT register the item again on its own,
+        // because an attempt may have been authorized and dispatched under the registration that
+        // was lost". An item its home holds pending has had no attempt, and is registered as any
+        // pending item is.
+        for id in named {
+            let forgotten = self.shown.get(id).and_then(|s| s.forgotten);
+            let at = self.at_home.get(id).map(|i| i.at);
+            if let (Some(f), Some(at)) = (forgotten, at)
+                && at != At::Pending
+            {
+                wrong.push(format!(
+                    "home {home}'s leader registers effect ID {id} of key {key} again, which the \
+                     journal forgot at seq {f} and its home holds {}: \"The home MUST NOT \
+                     register the item again on its own, because an attempt may have been \
+                     authorized and dispatched under the registration that was lost\" (§6.4.1 \
+                     L1620)",
+                    at.name()
+                ));
+            }
+        }
+        // Version 11: what the journal holds of a key after a `forget` of one of its effects is
+        // not in the format, so a quarantine of it is not judged.
+        let unjudged = self.forgotten_keys.contains(&(home, key.clone()));
         match &held {
             None if took => {
                 if let Some(ids) = complete.as_deref()
@@ -606,7 +735,7 @@ impl Lifecycle {
                 }
                 self.held.insert((home, key.clone()), (seq, named.to_vec()));
             }
-            None if answer == JournalAnswer::Quarantined => wrong.push(format!(
+            None if answer == JournalAnswer::Quarantined && !unjudged => wrong.push(format!(
                 "the journal answers quarantined to a register of key {key} at home {home} while \
                  it holds no association of the key: quarantine is for another association under \
                  a registered key (the format's 'Events'; §6.4.1 L1598)"
@@ -648,11 +777,73 @@ impl Lifecycle {
         for id in named {
             let s = self.shown.entry(*id).or_default();
             s.registration |= registers;
+            if registers {
+                // Version 11: registered again, the journal knows the effect again.
+                s.forgotten = None;
+                s.unknown.clear();
+            }
             if answer == JournalAnswer::Registered {
                 s.registered.push((seq, home, key.clone()));
             }
         }
         for msg in wrong {
+            self.reject(Check::Journal, seq, msg);
+        }
+    }
+
+    /// Version 11: the test's `forget` of effect ID `id` (the format; §6.3, §6.4.1 L1620): its
+    /// answer judged against what the journal knew of the effect, then recorded. A `forget` that
+    /// takes effect while the journal knew the effect (answered `forgotten`, lost or ambiguous),
+    /// or one answered `forgotten`, leaves the journal knowing neither the effect nor the
+    /// registration that named it, which drops the association it held of the effect's key.
+    fn forget(&mut self, seq: u64, id: Oid, answer: JournalAnswer) {
+        let s = self.shown.entry(id).or_default();
+        let known = s.known();
+        let mut wrong = None;
+        match answer {
+            JournalAnswer::Forgotten if !known => {
+                let why = match s.forgotten {
+                    Some(at) => format!(
+                        "it forgot it at seq {at}, and no registration of it took effect since"
+                    ),
+                    None => "no registration of it took effect".to_string(),
+                };
+                wrong = Some(format!(
+                    "the journal answers forgotten to a forget of effect ID {id}, which it did not \
+                     know ({why}): it answers unknown for an effect it did not know (the format, \
+                     version 11)"
+                ));
+            }
+            JournalAnswer::Unknown if known => {
+                wrong = Some(format!(
+                    "the journal answers unknown to a forget of effect ID {id}, whose registration \
+                     took effect and was not forgotten since: it answers forgotten for an effect \
+                     it knew (the format, version 11)"
+                ));
+            }
+            _ => {}
+        }
+        let forgets = match answer {
+            JournalAnswer::Forgotten => true,
+            JournalAnswer::Fault(f) => took_effect(f) && known,
+            _ => false,
+        };
+        if forgets {
+            // The first forget since the journal last knew the effect; a later one changes
+            // nothing.
+            if s.forgotten.is_none() {
+                s.forgotten = Some(seq);
+                s.unknown.clear();
+            }
+            s.registration = false;
+            if let Some(item) = self.items.get(&id) {
+                let k = (item.home, item.key.clone());
+                if self.held.remove(&k).is_some() {
+                    self.forgotten_keys.insert(k);
+                }
+            }
+        }
+        if let Some(msg) = wrong {
             self.reject(Check::Journal, seq, msg);
         }
     }
@@ -932,6 +1123,35 @@ impl Lifecycle {
                 }
                 cur.last = cur.last.max(n);
             }
+            (At::Registered, ItemState::UnresolvedDelivery) => {
+                // Version 11 (§6.4.1 L1616: "An item enters it from `Registered` as well"; L1620:
+                // "Where a lookup finds no registration at the journal for an item that the home
+                // has recorded as `Registered` or later ... An item not yet `Resolved` goes to
+                // `UnresolvedDelivery`"): the change's evidence is a lookup answered unknown
+                // after a forget of it (the format).
+                if s.forgotten.is_none() || s.unknown.is_empty() {
+                    let why = match s.forgotten {
+                        Some(at) => format!(
+                            "the journal forgot it at seq {at}, and no lookup of it answered \
+                             unknown since"
+                        ),
+                        None => "no forget of it took effect before".to_string(),
+                    };
+                    wrong.push(format!(
+                        "unresolvedDelivery from registered before a lookup found no registration \
+                         of it at the journal ({why}): an item enters UnresolvedDelivery from \
+                         Registered where a lookup finds that the journal does not know it, the \
+                         change's evidence a lookup answered unknown after a forget of it \
+                         (§6.4.1 L1616, L1620; the format, version 11)"
+                    ));
+                }
+                at_last(&mut wrong, cur.last);
+            }
+            (At::Resolved, ItemState::UnresolvedDelivery) => wrong.push(
+                "unresolvedDelivery from resolved: a resolved item stays resolved, and only an \
+                 item not yet Resolved goes to UnresolvedDelivery (§6.4.1 L1607, L1620)"
+                    .to_string(),
+            ),
             (At::Dispatching(m), ItemState::UnresolvedDelivery) => {
                 if n != m {
                     wrong.push(format!(
@@ -961,7 +1181,16 @@ impl Lifecycle {
                 at_last(&mut wrong, cur.last);
             }
             (At::Resolved, ItemState::Compacted) => {
-                if s.acknowledged.is_empty() {
+                if let (true, Some(at)) = (s.acknowledged.is_empty(), s.forgotten) {
+                    wrong.push(format!(
+                        "compacted, resolved, where the journal forgot its record at seq {at} \
+                         before it acknowledged the resolution: no acknowledgement can be given \
+                         for it, and \"A Resolved item is compacted only on evidence that \
+                         reconciliation gives in place of the journal's\" (§6.4.1 L1620), which \
+                         the test journal refuses for an effect it does not know (the format, \
+                         version 11)"
+                    ));
+                } else if s.acknowledged.is_empty() {
                     wrong.push(format!(
                         "compacted before an acknowledge of effect ID {id} was answered \
                          acknowledged, the journal's compaction evidence (§6.4.5; the format)"
@@ -990,6 +1219,25 @@ impl Lifecycle {
             let msg = format!("home {home}, effect ID {id}: {msg}");
             self.reject(Check::Outbox, seq, msg);
         }
+    }
+}
+
+/// The format's name of a journal's answer (its 'Events').
+fn answer_name(answer: JournalAnswer) -> String {
+    match answer {
+        JournalAnswer::Registered => "registered".into(),
+        JournalAnswer::Quarantined => "quarantined".into(),
+        JournalAnswer::Authorized(n) => format!("authorized (attempt {n})"),
+        JournalAnswer::Refused => "refused".into(),
+        JournalAnswer::Resolved => "resolved".into(),
+        JournalAnswer::Retryable => "retryable".into(),
+        JournalAnswer::Unresolved => "unresolved".into(),
+        JournalAnswer::Stale => "stale".into(),
+        JournalAnswer::Acknowledged => "acknowledged".into(),
+        JournalAnswer::State(state, _) => format!("{state:?}").to_lowercase(),
+        JournalAnswer::Forgotten => "forgotten".into(),
+        JournalAnswer::Unknown => "unknown".into(),
+        JournalAnswer::Fault(f) => format!("{f:?}").to_lowercase(),
     }
 }
 

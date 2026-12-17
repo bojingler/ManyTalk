@@ -139,6 +139,13 @@
 //! several items adds — its complete association registered first, another one quarantined, and
 //! its items registered together in one entry — is [`outbox`]'s.
 //!
+//! **What version 11 adds** (TM6's slice 6m; TESSERA v1.6's third draft, §6.4.1 L1616 to L1620,
+//! §6.3): the test's `forget` of an effect at the journal, after which the journal knows neither
+//! the effect nor the registration that named it, and `authorize`'s answer `unknown`. What the
+//! journal answers for an effect it no longer knows, the home's `unresolvedDelivery` of an item
+//! it held `registered` on a lookup answered `unknown` after a `forget`, and that the home never
+//! registers such an item again are [`outbox`]'s.
+//!
 //! **Stale reads** (§2.3) stand outside every order: each answer is checked against the state at
 //! the revision it names, which the committed log holds, in the home's timeline and the run's one
 //! recovery lineage, no lower than a minimum position given and in its lineage and timeline. A

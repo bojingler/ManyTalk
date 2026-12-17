@@ -1,4 +1,4 @@
-//! The history reader: `tessera/docs/history-format.md`, versions 1 to 10, into Rust values.
+//! The history reader: `tessera/docs/history-format.md`, versions 1 to 11, into Rust values.
 //! Malformed input is an error naming its line, and so is what the history's version does not
 //! know: an entry type, a status answer or a field of another version.
 //!
@@ -84,6 +84,14 @@
 //! a field or a record, so the reader reads it in every version, as it reads any binding, and the
 //! oracle refuses it before version 10 as no operation of `stock-1` (unsupported, as version 9's
 //! `replenish:reorderingBelow:` before version 9). Everything else is version 9's.
+//!
+//! Version 11 (TM6's slice 6m: TESSERA v1.6's third draft, a journal that does not know an item,
+//! §6.4.1 L1620) adds the `journal` event's op `"forget"`: the test making the journal fail its
+//! assumption (§6.3), with an `effectId`, no home, and the answer `"forgotten"` or `"unknown"`
+//! (an effect the journal did not know) or a fault; and `authorize`'s answer `"unknown"` (no
+//! registration names the effect). Versions 1 to 10 know neither. Whether the journal's answers
+//! after a `forget` are those of an effect it does not know, and whether the home's changes rest
+//! on them, is the oracle's to judge. Everything else is version 10's.
 //!
 //! The header's `operations` names the operation specification, `stock-1`, `shop-1` or (from
 //! version 2) `shop-2`, and its `initial` the starting state, read by the specification:
@@ -685,6 +693,12 @@ pub enum JournalCall {
         effect_id: Oid,
         resolution: Resolution,
     },
+    /// Version 11: the test making the journal fail its assumption (§6.3, §6.4.1 L1620): from
+    /// then the journal no longer knows the effect, nor the registration that named it. It names
+    /// no home.
+    Forget {
+        effect_id: Oid,
+    },
 }
 
 impl JournalCall {
@@ -697,6 +711,7 @@ impl JournalCall {
             JournalCall::Acknowledge { .. } => "acknowledge",
             JournalCall::Lookup { .. } => "lookup",
             JournalCall::Reconcile { .. } => "reconcile",
+            JournalCall::Forget { .. } => "forget",
         }
     }
 
@@ -708,7 +723,8 @@ impl JournalCall {
             | JournalCall::Report { effect_id, .. }
             | JournalCall::Acknowledge { effect_id }
             | JournalCall::Lookup { effect_id }
-            | JournalCall::Reconcile { effect_id, .. } => Some(*effect_id),
+            | JournalCall::Reconcile { effect_id, .. }
+            | JournalCall::Forget { effect_id } => Some(*effect_id),
         }
     }
 }
@@ -750,6 +766,11 @@ pub enum JournalAnswer {
     Acknowledged,
     /// `lookup`: the effect's state and its last attempt, where the event gives it.
     State(JournalState, Option<u64>),
+    /// Version 11, `forget`: the journal knew the effect, and no longer does.
+    Forgotten,
+    /// Version 11, `authorize`: no registration names the effect; `forget`: the journal did not
+    /// know the effect.
+    Unknown,
     Fault(Fault),
 }
 
@@ -898,7 +919,7 @@ pub struct GroupSpec {
 /// version 4 `groups` holds every group, and `homes` is empty and `voters` 0 as well.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// The format's version, 1 to 10.
+    /// The format's version, 1 to 11.
     pub version: u64,
     /// The operation specification: `stock-1`, `shop-1`, or a name the checker does not know.
     pub operations: String,
@@ -1834,7 +1855,7 @@ fn homes(j: &Json) -> R<Vec<HomeSpec>> {
     Ok(out)
 }
 
-/// The `groups` of versions 4 to 10: at least one, each with its `group`, its `voters` and its
+/// The `groups` of versions 4 to 11: at least one, each with its `group`, its `voters` and its
 /// `homes` as version 3 gives them, in the order of their IDs, no group twice and no home in two
 /// groups (a home is served by one group, §1.1.2).
 fn groups(j: &Json) -> R<Vec<GroupSpec>> {
@@ -1885,15 +1906,15 @@ fn header(j: &Json) -> R<Header> {
         return Err("the header's \"format\" is not \"tessera-history\"".into());
     }
     let version = uint(j, "version")?;
-    if !(1..=10).contains(&version) {
+    if !(1..=11).contains(&version) {
         return Err(format!(
-            "the header's \"version\" is {version}, not 1, 2, 3, 4, 5, 6, 7, 8, 9 or 10"
+            "the header's \"version\" is {version}, not 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 or 11"
         ));
     }
     let p = field(j, "profile")?;
-    // Version 3 gives each home's in `homes`, and versions 4 to 10 each group's in `groups` (from
+    // Version 3 gives each home's in `homes`, and versions 4 to 11 each group's in `groups` (from
     // version 5 whatever the run's shape, one home in one group included), and none of them has
-    // these; versions 1 and 2 have no `homes`, and only versions 4 to 10 have `groups`.
+    // these; versions 1 and 2 have no `homes`, and only versions 4 to 11 have `groups`.
     if version >= 3 {
         let per = if version >= 4 {
             "of its \"groups\""
@@ -2051,8 +2072,10 @@ fn fault(answer: &str) -> Option<Fault> {
 /// Version 9's event `journal` (the format's 'Events'): `op` and its fields, and the `answer`
 /// the caller got, one the op may have or a fault (whose other answer fields are absent). A
 /// `reconcile` is the test's own, as the operator, and names no home; every other call is a
-/// home's leader's. Its `time` is for the reader.
-fn journal(j: &Json) -> R<Body> {
+/// home's leader's. Its `time` is for the reader. Version 11 adds the op `forget`, the test's
+/// own too (no home), answered `forgotten` or `unknown`, and `authorize`'s answer `unknown`;
+/// versions 9 and 10 know neither.
+fn journal(j: &Json, version: u64) -> R<Body> {
     let at = |e: String| format!("journal: {e}");
     let op = string(j, "op").map_err(at)?;
     let said = string(j, "answer").map_err(at)?;
@@ -2118,6 +2141,15 @@ fn journal(j: &Json) -> R<Body> {
                 }
             },
         },
+        "forget" if version >= 11 => JournalCall::Forget {
+            effect_id: effect()?,
+        },
+        "forget" => {
+            return Err(at(format!(
+                "a call \"forget\", which version {version} of the format does not know \
+                 (version 11)"
+            )));
+        }
         other => return Err(at(format!("a call of an unknown op {other:?}"))),
     };
     let answer = match (fault(&said), op.as_str(), said.as_str()) {
@@ -2132,6 +2164,16 @@ fn journal(j: &Json) -> R<Body> {
             JournalAnswer::Authorized(n)
         }
         (None, "authorize" | "acknowledge" | "reconcile", "refused") => JournalAnswer::Refused,
+        // Version 11: no registration names the effect (after a `forget` of it).
+        (None, "authorize", "unknown") if version >= 11 => JournalAnswer::Unknown,
+        (None, "authorize", "unknown") => {
+            return Err(at(format!(
+                "an answer \"unknown\" to an authorize, which version {version} of the format \
+                 does not know (version 11)"
+            )));
+        }
+        (None, "forget", "forgotten") => JournalAnswer::Forgotten,
+        (None, "forget", "unknown") => JournalAnswer::Unknown,
         (None, "report" | "reconcile", "resolved") => JournalAnswer::Resolved,
         (None, "report" | "reconcile", "retryable") => JournalAnswer::Retryable,
         (None, "report", "unresolved") => JournalAnswer::Unresolved,
@@ -2157,7 +2199,7 @@ fn journal(j: &Json) -> R<Body> {
         (None, op, _) => return Err(wrong(op)),
     };
     let home = match call {
-        JournalCall::Reconcile { .. } => None,
+        JournalCall::Reconcile { .. } | JournalCall::Forget { .. } => None,
         _ => Some(uint(j, "home").map_err(at)?),
     };
     Ok(Body::Journal { home, call, answer })
@@ -2338,7 +2380,7 @@ fn event(j: &Json, version: u64) -> R<(u64, Body)> {
                  know (version 6)"
             ));
         }
-        "journal" if version >= 9 => journal(j)?,
+        "journal" if version >= 9 => journal(j, version)?,
         "recipient" if version >= 9 => recipient(j)?,
         kind @ ("journal" | "recipient") => {
             return Err(format!(
@@ -2348,7 +2390,7 @@ fn event(j: &Json, version: u64) -> R<(u64, Body)> {
         }
         "entry" => {
             let kind = string(j, "type")?;
-            // Versions 4 to 10: every entry names the group whose log holds it.
+            // Versions 4 to 11: every entry names the group whose log holds it.
             let group = match (j.get("group"), version >= 4) {
                 (_, true) => Some(uint(j, "group")?),
                 (None, false) => None,
