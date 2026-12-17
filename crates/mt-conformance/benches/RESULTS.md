@@ -55700,6 +55700,340 @@ garbage under m3 0.727 / 0.701. The suite's wall under m3, ranges apart at both 
 1.039 / 1.040 under `--parallel --jit on` (HE) — the design's price on the mixed measure, 3 to 4 %,
 the fewer threshold stops already inside it. ADR-037 K.6 weighs it in D193 (8)'s form.
 
+## WS-Y6: M3's timed holds — the off form against main (D196), the on form, the latency (main deb0ea59, m3 7a94c5d6, 2026-12-16/17)
+
+The build of ADR-037 (WS-Y1 to WS-Y5, on the integration branch m3) read on the release machine:
+the off form against main, the condition of the build's merge — D195 (4), "the off form read
+unmeasurable against main in a timed hold", made precise by the administrator's decision D196 of
+2026-12-17, about 00:21: "no more than 1 % slower than main with the switch off" —, the on form's
+rows and suites (D193 (5), (8)) and the latency with a concurrent client. ADR-037's notes of WS-Y6
+read them beside the prototype's (K.5, "WS-Y0" above) and restate D193 (8)'s balance.
+
+**Fixed before any number** (the slice's rule, sent to the integrator at about 21:36 on 2026-12-16
+and accepted in its reply headed 21:4x; Hold A's rule put by the integrator to the administrator,
+accepted as D196 at about 00:21; the changes below each recorded with its time, none from a
+result):
+- *The arms.* Each a `git archive` of its commit built `cargo build --release -p manytalk` in a
+  tree of its own, every tree's path of one length, at ADR-029 G.2's **five placements**: L0
+  (RUSTFLAGS unset), L1, P2, P3, P4 (`-C metadata=placement-N`); each tree building its own image
+  (main's five byte-equal, m3's five byte-equal; the two differ by m3's corpus); every command
+  without `MANYTALK_*` variables. Hold C's arms: L0 with `--features gc-log` and a measuring patch
+  of this hold alone, never committed (each record's wall clock at its append, `wall_ns=`, WS-Y3b's
+  form), so that a stop is placed against the requests' wall-clock stamps.
+- *The configurations.* main (`mn`), m3 without the switch (`m3`, the off form), m3 with
+  `--low-latency` at its default budget of 1 MiB (`m3+ll`).
+- *The rows* (each a `manytalk run --eval`, the doit's own milliseconds): WS-Y0's eleven verbatim
+  (Plain, loop, send, SmallInteger, Float, ifNotNil, storeRef — the Array `at:put:` loop of a
+  reference —, storeOld, object — the `basicNew` loop —, Array — the `new:` loop —, garbage) and
+  the paths M3 touched with the switch off (ADR-037's notes of WS-Y4, item 5 (a)): **atPut** (an
+  Array `at:put:` of SmallIntegers, 4 M), **ocAdd** (`OrderedCollection add:` through its growth to
+  64, 0.5 M), **sbPut** (`StringBuilder nextPut:`, a fresh builder every 256, 4 M),
+  **shallowCopy** (a 16-slot Array of references, 2 M), **copyShared** (`shallowCopy` of a shared
+  region's Array, `copy_shared`, which tests the switch, 1 M), **reflect** (`Message
+  instanceVariableNames`: `copy_array`, `new_array`, `new_object` and `alloc`'s test, 2 M),
+  **callable** (a safe callable over a snapshotted `var`, invoked: `build_environment` at each
+  invocation, 1 M); Hold B's **actor** row (80 000 request turns of one actor whose state, an
+  OrderedCollection, grows by one a turn). Sizes: at least about 250 ms in each executor where the
+  step budget allows — garbage ×4, and under the JIT object, Array, ocAdd, reflect and callable ×2
+  —; under the JIT loop ×4, send and SmallInteger ×3, at the 200-million-step budget's edge, about
+  100 ms (the amendment of 21:39, before any lock: ×10 had been sent, over the budget). Executors:
+  the interpreter `--workers 1 --jit off`, the JIT `--workers 1 --jit on`; Hold B's rows also under
+  `--reference`.
+- *The form.* WS-Y0's driver lineage (the model driver copied): D164 (8) — D55's floor first,
+  D150's 10 % form after 30 minutes of waiting in the slot —, MEASURING and HOLD with O_EXCL, a
+  floor of ten readings, a settle guard before every command and a reading after it, a run read at
+  5 % or more marked and run once more, the second used; a warm-up of every configuration (the
+  suites': one test class), then five rounds rotated by k // 2 and reversed every other (every
+  pair 3:2 or 2:3); at most 60 minutes and the slot's deadline, each row's or suite's set whole
+  inside one hold; `caffeinate -i`, nice 0, AC with the lid open, `pmset -g log` read for each
+  lock's window.
+- *Hold A's decision* (ADR-030 open question 8's recommended form; D196): ρ(r, p) = m3's median
+  over main's at placement p; G(e, p) the geometric mean of ρ over an executor's eighteen rows;
+  M(e) the median of G over the five placements; M(suite) the median of the reference suite's ρ.
+  **The off form passes when M(interpreter), M(JIT) and M(suite) each lie at or below 1.010**; a
+  reading below 0.990 a gain, not a failure ("moves" read as a cost, the integrator's word). A row
+  whose ρ lies above 1 + σ — σ its largest run-to-run range over its median among its ten
+  configurations — at three or more placements is flagged and explained by one bounded look (D75).
+- *Hold B's decision.* Per row and layout on/off, off/main, on/main, "apart" when the min–max
+  ranges do not overlap; D193 (5): storeRef and storeOld on/off at most 1.05, above it at both
+  layouts with ranges apart flagged; the other rows the on form's price or gain where apart at both
+  layouts (the integrator's word of 00:14: object and Array above 1.05 recorded as flagged too).
+- *Hold C.* WS-Y0's HC session (WS-GC1's heavy 1 GB: `--mix evalbig`, 30 requests, seed 41,
+  log-normal gaps of median 2.99 s and sigma 0.72, a 1 024 MiB ballast, `--workers 4 --jit on`)
+  with a **concurrent client**: the browser tools' WebSocket on the same image (`manytalk mcp
+  --web-port 0 --token-file F`), an `eval.evaluate` of `3 + 4` five times a second on a fixed
+  schedule through the replay phase; main against m3+ll, a warm-up each and five rounds; reported,
+  no threshold.
+- *The split, as run.* Planned as six holds; re-planned after H1 (00:13: the holds ran at about
+  1.33 times the projection, the idle machine reading 4–5 % and every settle guard reading again)
+  and after the two voids below, every set whole in one hold. **Amendment 2** (the integrator's
+  acceptance of 00:14, before H2's lock): the reference suite split by placement — L0, L1, P2 in
+  H5, P3, P4 in H6 —, each main/m3 pair whole inside its hold, the median read over both.
+
+**The builds** (SHA-256 of the binary):
+
+| arm | commit | RUSTFLAGS | binary | `__text` |
+|---|---|---|---|---:|
+| mn-L0 | deb0ea59 (main) | – | `310fd717dd465d535a593ccccca29cc6cbfae05745c9668930a678bd16ce705b` | 4 824 600 |
+| mn-L1 | deb0ea59 | placement-1 | `3d7cc3e24c95d0bd501fdeab606f4caabfdce658f886c1fe9ecbb1e2d0ad793e` | 4 824 472 |
+| mn-P2 | deb0ea59 | placement-2 | `103219366d4824e68cf475a69e75270add5be3564b306ddb1b0d05e0e21697bf` | 4 824 536 |
+| mn-P3 | deb0ea59 | placement-3 | `8c4d78ea15f2de6a6c4ca1483e4f56a1aac9434db49507040f96bafe83203eb0` | 4 824 472 |
+| mn-P4 | deb0ea59 | placement-4 | `ed1a4f4e9e4d31d2b9d465150fe506c0e21df89a2e2898c249ca6a67927d723f` | 4 824 792 |
+| m3-L0 | 7a94c5d6 (m3; its code 2f4909d9's) | – | `6873b7e95971475fedd36726321c9e2e1b6cf4901e9fd62331dccafbb4544537` | 5 004 184 |
+| m3-L1 | 7a94c5d6 | placement-1 | `1a8ebcec253f0f61af535edda7ff84d910fe0c707d0c238597b26a99fb8a36c9` | 5 003 992 |
+| m3-P2 | 7a94c5d6 | placement-2 | `9778e8067b5bb88f3686d49e04b3e4594d869ccb063c2fa9090bb4af93e240ca` | 5 003 864 |
+| m3-P3 | 7a94c5d6 | placement-3 | `96fdc9168d83d0f71843d0726e70a0eaa6967af7f7bc111e3166aad2ad508370` | 5 004 056 |
+| m3-P4 | 7a94c5d6 | placement-4 | `a519a1c97368fc13dc2ba69db220d8a0ab6d766d16f5fe55e42ab0749563f2f1` | 5 003 928 |
+| mn-G0 | deb0ea59, gc-log + the wall clock | – | `c1954f8343e67bdb3a8399b5f78f78b0d977bb9d7d7b1df1803accc0b4d819f8` | 4 847 000 |
+| m3-G0 | 7a94c5d6, gc-log + the wall clock | – | `0abb9d15906b55abbbd4a7c09227db8578487ffb85a8cd41210f312f44f532bb` | 5 026 456 |
+
+Images: main's `e4cf742fe39fc02d32e992ae7e6b0e928693efdd62c5deb94f4465b6a20b5805`, m3's
+`c1ef73f7d46da4dc7992e71d49efcbd842d36da9d8d92290e1eec35fe0082d52`.
+
+**The holds** (the night of 2026-12-16 to 17; every lock under D55's floor; in each window `pmset
+-g log` showed no Sleep, DarkWake or Wake, the machine on AC; TESSERA and StreamLog held still):
+- *H1*, slot 23:00: the first driver (22:59:37–23:08:35, no lock: readings 5.1–17.1 %) was started
+  again with the deadline 00:30 and the slot's wait kept, so that its projected 46 minutes fit after
+  a late floor; D55's floor met at 23:13:06; MEASURING 23:13:30–00:11:38 (floor median 3.96 %).
+  Hold A's interpreter rows (WS-Y0's eleven), then Hold B's rows under `--reference`; 1 039 runs,
+  185 second tries, 132 of them read at 5 % or more again. B's actor row ran one round before the
+  cap and was run again whole in H3.
+- *H2*, slot 00:45: MEASURING 00:47:12–01:07:59 (floor median 2.26 %), **ended by two failed
+  settle guards**: Microsoft AutoUpdate's update (bspatch, syspolicyd at about 200 %, fseventsd,
+  mdworker) from about 01:06 put the total at 9–43 %. **Six rows stand under WS-Y0's HD precedent**
+  (the integrator's word of 01:10): Hold A's Plain, loop, send, SmallInteger, Float and ifNotNil
+  under the JIT, each run whole under passing guards before the first failed guard (01:06:54);
+  storeRef's last round was cut and the row run again whole in H3.
+- *H3*, slot 01:20: MEASURING 01:21:27–02:00:22 (floor median 2.75 %): Hold A's storeRef, storeOld,
+  object, Array and garbage under the JIT, Hold B's actor row under `--reference`, Hold A's seven
+  added rows interpreted; 785 runs, 29 second tries.
+- *H4*, slot 02:12: MEASURING 02:14:11–02:19:51 (floor median 2.46 %), **ended by two failed
+  settle guards**: the system's indexing (corespotlightd at 110–150 %, duetexpertd, FPCKService,
+  spotlightknowledged) from about 02:17:45. Hold A's atPut under the JIT ran whole before the first
+  failed guard (02:18:47) and stands, as H2's six.
+- *H4b*, slot 02:32: MEASURING 02:33:28–03:02:18 (floor median 2.91 %): Hold A's other six added
+  rows under the JIT, Hold B's rows under the JIT.
+- *H5*, slot 03:14: MEASURING 03:16:54–03:45:46 (floor median 2.46 %): the reference suite at L0,
+  L1, P2.
+- *H6*, slot 03:57: MEASURING 03:58:27–04:38:07 (floor median 2.45 %): the reference suite at P3,
+  P4, then Hold B's suite under `--parallel --jit on`.
+- *H7*, slot 04:50: MEASURING 04:51:28–05:26:52 (floor median 2.79 %): Hold C, nothing marked.
+- *H8*, slot 05:38: D55's floor met at 05:40:29; MEASURING 05:40:52–05:59:39 (floor median
+  2.25 %): Hold B's suite under `--reference`, nothing marked.
+- Nothing deferred to a later night.
+
+### Hold A: the off form against main (D196)
+
+The doit's ms, main / m3, the median of five rounds; **ρ** = m3 / main; σ the row's largest
+run-to-run range; "apart" where the two ranges do not overlap. **The interpreter** (`run --workers
+1 --jit off`; WS-Y0's eleven in H1, the seven added in H3):
+
+| row | L0 | L1 | P2 | P3 | P4 | σ |
+|---|---:|---:|---:|---:|---:|---:|
+| Plain | 2059 / 2062 **1.001** | 2043 / 2051 **1.004** | 2063 / 2050 **0.994** | 2050 / 2061 **1.005** | 2049 / 2045 **0.998** | 0.039 |
+| loop | 260 / 262 **1.008** | 260 / 262 **1.008** | 263 / 267 **1.015** | 264 / 261 **0.989** | 261 / 261 **1.000** | 0.050 |
+| send | 471 / 477 **1.013** | 481 / 477 **0.992** | 487 / 479 **0.984** | 478 / 476 **0.996** | 475 / 475 **1.000** | 0.053 |
+| SmallInteger | 313 / 314 **1.003** | 313 / 313 **1.000** | 316 / 316 **1.000** | 322 / 311 **0.966** apart | 315 / 313 **0.994** | 0.051 |
+| Float | 500 / 512 **1.024** | 507 / 503 **0.992** | 495 / 501 **1.012** | 507 / 509 **1.004** | 495 / 505 **1.020** | 0.062 |
+| ifNotNil | 1092 / 1116 **1.022** | 1102 / 1117 **1.014** | 1108 / 1112 **1.004** | 1112 / 1106 **0.995** | 1103 / 1109 **1.005** | 0.035 |
+| storeRef | 867 / 876 **1.010** | 871 / 872 **1.001** | 854 / 869 **1.018** | 867 / 875 **1.009** | 865 / 869 **1.005** | 0.055 |
+| storeOld | 873 / 870 **0.997** | 867 / 873 **1.007** | 865 / 870 **1.006** | 870 / 886 **1.018** | 863 / 870 **1.008** | 0.033 |
+| object | 249 / 251 **1.008** | 249 / 249 **1.000** | 253 / 253 **1.000** | 251 / 250 **0.996** | 251 / 251 **1.000** | 0.052 |
+| Array | 405 / 412 **1.017** | 413 / 414 **1.002** | 408 / 413 **1.012** | 410 / 415 **1.012** | 411 / 414 **1.007** | 0.129 |
+| garbage | 239 / 239 **1.000** | 241 / 240 **0.996** | 237 / 241 **1.017** | 239 / 241 **1.008** | 239 / 239 **1.000** | 0.054 |
+| atPut | 853 / 864 **1.013** | 850 / 858 **1.009** apart | 851 / 862 **1.013** | 856 / 863 **1.008** | 849 / 859 **1.012** | 0.027 |
+| ocAdd | 534 / 536 **1.004** | 534 / 534 **1.000** | 534 / 532 **0.996** | 535 / 536 **1.002** | 532 / 531 **0.998** | 0.096 |
+| sbPut | 843 / 847 **1.005** | 847 / 844 **0.996** | 846 / 847 **1.001** | 847 / 844 **0.996** | 843 / 845 **1.002** | 0.769 |
+| shallowCopy | 502 / 504 **1.004** | 500 / 505 **1.010** | 503 / 503 **1.000** | 501 / 501 **1.000** | 504 / 501 **0.994** | 0.016 |
+| copyShared | 312 / 313 **1.003** | 312 / 315 **1.010** apart | 312 / 313 **1.003** | 310 / 312 **1.006** | 314 / 311 **0.990** | 0.019 |
+| reflect | 294 / 296 **1.007** | 293 / 295 **1.007** | 295 / 295 **1.000** | 295 / 296 **1.003** | 293 / 296 **1.010** | 0.020 |
+| callable | 251 / 249 **0.992** | 250 / 251 **1.004** | 250 / 251 **1.004** | 250 / 251 **1.004** | 249 / 250 **1.004** | 0.179 |
+
+**The JIT** (`run --workers 1 --jit on`; Plain, loop, send, SmallInteger, Float and ifNotNil in
+H2, storeRef, storeOld, object, Array and garbage in H3, atPut in H4, the other six added rows in
+H4b):
+
+| row | L0 | L1 | P2 | P3 | P4 | σ |
+|---|---:|---:|---:|---:|---:|---:|
+| Plain | 551 / 554 **1.005** apart | 550 / 559 **1.016** apart | 548 / 551 **1.005** apart | 551 / 554 **1.005** | 546 / 553 **1.013** | 0.024 |
+| loop | 96.0 / 95.0 **0.990** | 97.0 / 95.0 **0.979** | 97.0 / 96.0 **0.990** | 96.0 / 95.0 **0.990** | 97.0 / 96.0 **0.990** | 0.032 |
+| send | 107 / 107 **1.000** | 107 / 106 **0.991** | 107 / 108 **1.009** | 107 / 106 **0.991** | 107 / 107 **1.000** | 0.037 |
+| SmallInteger | 95.0 / 97.0 **1.021** | 95.0 / 98.0 **1.032** | 95.0 / 98.0 **1.032** | 96.0 / 97.0 **1.010** | 96.0 / 97.0 **1.010** | 0.042 |
+| Float | 366 / 371 **1.014** | 363 / 358 **0.986** | 367 / 368 **1.003** | 356 / 368 **1.034** | 360 / 359 **0.997** | 0.109 |
+| ifNotNil | 281 / 283 **1.007** | 281 / 286 **1.018** | 280 / 284 **1.014** apart | 279 / 284 **1.018** | 283 / 284 **1.004** | 0.331 |
+| storeRef | 245 / 249 **1.016** | 246 / 248 **1.008** | 244 / 248 **1.016** | 244 / 246 **1.008** | 246 / 247 **1.004** | 0.024 |
+| storeOld | 246 / 248 **1.008** | 247 / 250 **1.012** | 246 / 248 **1.008** apart | 246 / 249 **1.012** | 246 / 248 **1.008** | 0.032 |
+| object | 255 / 258 **1.012** | 253 / 257 **1.016** apart | 254 / 257 **1.012** apart | 254 / 257 **1.012** | 254 / 257 **1.012** | 0.019 |
+| Array | 302 / 305 **1.010** | 301 / 305 **1.013** apart | 301 / 306 **1.017** apart | 300 / 304 **1.013** | 300 / 305 **1.017** | 0.017 |
+| garbage | 211 / 211 **1.000** | 209 / 210 **1.005** | 210 / 210 **1.000** | 210 / 210 **1.000** | 210 / 211 **1.005** | 0.033 |
+| atPut | 246 / 244 **0.992** | 244 / 247 **1.012** | 245 / 249 **1.016** | 244 / 245 **1.004** | 243 / 246 **1.012** | 0.077 |
+| ocAdd | 266 / 268 **1.008** | 266 / 270 **1.015** | 265 / 269 **1.015** apart | 266 / 270 **1.015** apart | 266 / 268 **1.008** | 0.023 |
+| sbPut | 414 / 416 **1.005** | 412 / 416 **1.010** | 414 / 411 **0.993** | 416 / 413 **0.993** | 412 / 411 **0.998** | 0.017 |
+| shallowCopy | 396 / 398 **1.005** | 396 / 399 **1.008** | 395 / 395 **1.000** | 394 / 396 **1.005** | 399 / 395 **0.990** | 0.023 |
+| copyShared | 242 / 243 **1.004** | 241 / 242 **1.004** | 243 / 245 **1.008** | 240 / 244 **1.017** apart | 243 / 245 **1.008** | 0.024 |
+| reflect | 351 / 353 **1.006** apart | 350 / 353 **1.009** | 346 / 351 **1.014** apart | 348 / 353 **1.014** apart | 348 / 353 **1.014** | 0.026 |
+| callable | 311 / 310 **0.997** | 309 / 312 **1.010** | 311 / 312 **1.003** | 309 / 313 **1.013** | 309 / 312 **1.010** | 0.048 |
+
+**The reference suite's wall** (`manytalk test --reference`, the summary's seconds; L0, L1, P2 in
+H5, P3, P4 in H6):
+
+| row | L0 | L1 | P2 | P3 | P4 | σ |
+|---|---:|---:|---:|---:|---:|---:|
+| suite | 52.59 / 52.85 **1.005** | 52.61 / 52.74 **1.002** | 52.57 / 52.69 **1.002** | 52.57 / 53.07 **1.010** apart | 52.77 / 52.83 **1.001** | 0.040 |
+
+**The readings by the rule:**
+
+| | L0 | L1 | P2 | P3 | P4 | **M** (median of five) |
+|---|---:|---:|---:|---:|---:|---:|
+| G(interpreter), 18 rows | 1.0072 | 1.0029 | 1.0043 | 1.0010 | 1.0027 | **1.0029** |
+| G(JIT), 18 rows | 1.0055 | 1.0079 | 1.0086 | 1.0085 | 1.0055 | **1.0079** |
+| ρ(reference suite) | 1.0050 | 1.0025 | 1.0022 | 1.0095 | 1.0011 | **1.0025** |
+| *data*: WS-Y0's eleven, interpreted | 1.0094 | 1.0014 | 1.0055 | 0.9998 | 1.0034 | 1.0034 |
+| *data*: the seven added, interpreted | 1.0039 | 1.0052 | 1.0025 | 1.0029 | 1.0015 | 1.0029 |
+| *data*: WS-Y0's eleven, the JIT | 1.0075 | 1.0068 | 1.0096 | 1.0084 | 1.0053 | 1.0075 |
+| *data*: the seven added, the JIT | 1.0023 | 1.0096 | 1.0071 | 1.0087 | 1.0056 | 1.0071 |
+
+*The rule's verdict*: **the off form passes D196** — M(interpreter) 1.0029, M(JIT) 1.0079, M(suite)
+1.0025, each at or below 1.010. **No row is flagged**: no row's ρ lies above 1 + σ at three or more
+placements (the JIT's Array at P2 and P4 alone). *Robustness*: with every value read at 5 % or more
+again dropped (215 second tries used in all, 123 of them read so again; a configuration then read on
+its three or four values), M(interpreter) 1.0029 (16 rows: Float's P2 and storeRef's L1 short of
+three values), M(JIT) 1.0080, M(suite) 1.0032. *What the readings show beside the rule*: the off
+form reads slower than main by 0.3 % interpreted and the reference suite, 0.8 % compiled — under the
+JIT nearly every row's ρ lies between 1.00 and 1.02 at most placements (SmallInteger 1.010 to 1.032
+at about 96 ms, within its σ of 0.042; object 1.012 to 1.016) and loop alone below (0.979 to 0.990)
+—; ADR-029 H.2's listings (WS-Y2 to WS-Y4) found no added instruction on the off twins' `step` and
+`send_at` or the listed primitives, so what is left is the binary's 3.7 % larger text and the paths
+that still test the switch (WS-Y4's item 5 (a)), within the 1 % D196 allows.
+
+### Hold B: the on form (D193 (5), (8))
+
+The doit's ms or the suite's seconds, the median of five rounds with min–max. **The rows under
+`--reference`** (H1; the actor row H3):
+
+| row | layout | main | m3 | m3 --low-latency | on/off | off/main | on/main |
+|---|---|---:|---:|---:|---:|---:|---:|
+| storeRef | L0 | 877 (867–881) | 883 (879–888) | 902 (894–908) | 1.022 apart | 1.007 | 1.029 apart |
+| storeRef | L1 | 883 (861–919) | 886 (869–893) | 899 (890–912) | 1.015 | 1.003 | 1.018 |
+| storeOld | L0 | 877 (866–895) | 885 (882–890) | 891 (886–896) | 1.007 | 1.009 | 1.016 |
+| storeOld | L1 | 873 (861–878) | 886 (879–893) | 900 (890–913) | 1.016 | 1.015 apart | 1.031 apart |
+| object | L0 | 255 (251–260) | 252 (251–268) | 271 (268–279) | 1.075 | 0.988 | 1.063 apart |
+| object | L1 | 252 (251–263) | 253 (251–258) | 270 (268–272) | 1.067 apart | 1.004 | 1.071 apart |
+| Array | L0 | 409 (406–411) | 413 (409–418) | 434 (428–446) | 1.051 apart | 1.010 | 1.061 apart |
+| Array | L1 | 410 (402–417) | 415 (411–421) | 437 (433–452) | 1.053 apart | 1.012 | 1.066 apart |
+| garbage | L0 | 240 (237–247) | 239 (237–242) | 202 (199–209) | 0.845 apart | 0.996 | 0.842 apart |
+| garbage | L1 | 238 (237–241) | 237 (236–238) | 197 (194–200) | 0.831 apart | 0.996 | 0.828 apart |
+| actor | L0 | 352 (348–357) | 354 (350–359) | 408 (401–411) | 1.153 apart | 1.006 | 1.159 apart |
+| actor | L1 | 360 (356–362) | 354 (348–355) | 408 (404–413) | 1.153 apart | 0.983 apart | 1.133 apart |
+
+**The rows under the JIT** (`--workers 1 --jit on`, H4b):
+
+| row | layout | main | m3 | m3 --low-latency | on/off | off/main | on/main |
+|---|---|---:|---:|---:|---:|---:|---:|
+| storeRef | L0 | 246 (242–247) | 247 (246–249) | 261 (259–264) | 1.057 apart | 1.004 | 1.061 apart |
+| storeRef | L1 | 243 (240–245) | 247 (246–249) | 260 (259–261) | 1.053 apart | 1.016 apart | 1.070 apart |
+| storeOld | L0 | 246 (244–246) | 246 (245–247) | 260 (258–262) | 1.057 apart | 1.000 | 1.057 apart |
+| storeOld | L1 | 245 (244–247) | 246 (244–247) | 258 (256–259) | 1.049 apart | 1.004 | 1.053 apart |
+| object | L0 | 253 (251–268) | 256 (255–259) | 291 (291–292) | 1.137 apart | 1.012 | 1.150 apart |
+| object | L1 | 252 (252–254) | 255 (255–260) | 292 (291–293) | 1.145 apart | 1.012 apart | 1.159 apart |
+| Array | L0 | 299 (297–300) | 306 (304–309) | 344 (340–346) | 1.124 apart | 1.023 apart | 1.151 apart |
+| Array | L1 | 298 (297–299) | 305 (304–306) | 342 (337–344) | 1.121 apart | 1.023 apart | 1.148 apart |
+| garbage | L0 | 209 (208–210) | 209 (209–210) | 141 (140–144) | 0.675 apart | 1.000 | 0.675 apart |
+| garbage | L1 | 209 (209–210) | 209 (208–210) | 141 (139–143) | 0.675 apart | 1.000 | 0.675 apart |
+| actor | L0 | 256 (255–258) | 260 (259–264) | 304 (299–307) | 1.169 apart | 1.016 apart | 1.188 apart |
+| actor | L1 | 260 (257–267) | 260 (254–266) | 304 (298–306) | 1.169 apart | 1.000 | 1.169 apart |
+
+The escape test's price a store (on − off, over 4 000 000 stores): under `--reference` storeRef
+4.75 / 3.25 ns, storeOld 1.5 / 3.5 ns (L0 / L1); under the JIT storeRef 3.5 / 3.25 ns, storeOld
+3.5 / 3.0 ns. An allocation's (object, Array): 8.5 to 11 ns an object interpreted, 8.75 to 9.5 ns
+compiled.
+
+**The suites** (`manytalk test`, the summary's seconds; `--parallel --jit on` in H6, `--reference`
+in H8):
+
+| row | layout | main | m3 | m3 --low-latency | on/off | off/main | on/main |
+|---|---|---:|---:|---:|---:|---:|---:|
+| suite | L0 | 30.8 (30.6–30.8) | 31.1 (31.0–32.9) | 33.3 (33.3–33.4) | 1.073 apart | 1.010 apart | 1.084 apart |
+| suite | L1 | 30.8 (30.7–30.9) | 31.1 (31.0–31.1) | 33.4 (33.3–33.5) | 1.075 apart | 1.008 apart | 1.084 apart |
+
+| row | layout | m3 | m3 --low-latency | on/off |
+|---|---|---:|---:|---:|
+| suite | L0 | 52.9 (51.5–53.0) | 54.3 (54.0–54.5) | 1.027 apart |
+| suite | L1 | 52.7 (52.6–52.9) | 54.4 (54.2–54.7) | 1.032 apart |
+
+*The rule's verdicts.* **Flagged** (above 1.05 at both layouts, ranges apart; D193 (5)'s limit for
+the stores, the integrator's word for the rest): under the JIT storeRef **1.057 / 1.053** (about
+3.3–3.5 ns a compiled store; storeOld 1.057 / 1.049, at L0 alone), object 1.137 / 1.145, Array
+1.124 / 1.121, the actor row 1.169 / 1.169; under `--reference` object 1.075 / 1.067 (at L1 apart),
+Array 1.051 / 1.053, the actor row 1.153 / 1.153 (storeRef 1.022 / 1.015 and storeOld 1.007 / 1.016
+within 1.05). **Gains**: garbage 0.845 / 0.831 interpreted, 0.675 / 0.675 compiled. The suites'
+wall with the switch: **1.073 / 1.075** under `--parallel --jit on` and **1.027 / 1.032** under
+`--reference`, ranges apart, with no wall-time gain (the off form over main under `--parallel
+--jit on` 1.010 / 1.008, apart, beside it). *Against the prototype* (K.5: WS-Y0's HA, HB, HD, HE,
+HF): the reference suite's wall as the prototype's (1.031 / 1.034); the build's on form costs more
+on the other rows and the parallel suite — compiled storeRef 1.055 against 1.032, object 1.14
+against 1.07, Array 1.12 against 1.06, the suite under `--parallel --jit on` 1.074 against 1.040
+— and gains less on garbage (0.675 against 0.62 compiled, 0.84 against 0.71 interpreted).
+
+*The bounded look (D75), untimed, from the counts before the holds*
+(`MANYTALK_LOCAL_REPORT` of each row at L0 with the switch): object and Array put every object in
+the local space (2.0 M interpreted, 4.0 M compiled), with 61 to 549 local collections taking 0.3 to
+1.6 ms in all, no freeze and 6 words escaped; so collections and escapes explain at most 1.6 ms of
+the rows' 19 to 38 ms, and the price, about 9 ns an object, is the allocation's own path under the
+switch — the on twin's `basicNew` and `new:` taking B.1's route out of line (`alloc_low_latency`)
+where the off form bumps inline —, not the local space's collections. storeRef and storeOld store
+nothing local (21 objects, no collection): their price is the store test's own. The actor row
+escapes 241 050 words (its state's growth) over 80 010 walks, one a turn: an actor's domain lives
+one turn (ADR-037's departure F3). Not hunted further tonight.
+
+### Hold C: the latency with a concurrent client (H7)
+
+Main against m3 with `--low-latency`, the median of five runs (min–max; the sum over the five):
+
+| measure | main | m3 `--low-latency` |
+|---|---|---|
+| replay requests met by a global stop, per 1 000 | 133 (133–133; 667) | 33.3 (33.3–33.3; 167) |
+| global stops inside the replay's requests | 4 (4–4; 20) | 1 (1–1; 5) |
+| of them over 50 ms (hiccups) | 3 (3–3; 15) | 0 (0–0; 0) |
+| global stops in the replay phase | 4 (4–4; 20) | 1 (1–1; 5) |
+| the replay phase's longest global stop, ms | 79.3 (77.9–88.5; 405) | 41 (30.1–42.1; 196) |
+| the concurrent client's requests | 845 (845–846; 4226) | 858 (858–865; 4302) |
+| its errors | 0 (0–0; 0) | 0 (0–0; 0) |
+| its requests met by a global stop, per 1 000 | 2.36 (1.18–3.55; 10.6) | 0 (0–0; 0) |
+| global stops inside its requests | 2 (1–3; 9) | 0 (0–0; 0) |
+| of them over 50 ms | 1 (1–2; 7) | 0 (0–0; 0) |
+| its requests over 50 ms (the first, its compilation, among them) | 2 (1–3; 9) | 1 (1–2; 7) |
+| its latency p50, ms | 22.9 (22.8–23; 115) | 23.1 (23–23.1; 115) |
+| its latency p95, ms | 24.2 (24.2–24.3; 121) | 24.4 (24.4–24.5; 122) |
+| its latency p99, ms | 25.4 (25.1–27.7; 131) | 25.5 (24.8–26.3; 128) |
+| its p99 from the schedule's due time, ms | 34.3 (34–36.8; 174) | 34.3 (34–34.7; 172) |
+| its longest request, ms | 272 (271–273; 1.36e+03) | 272 (271–273; 1.36e+03) |
+| the big evaluations' latency p50, s | 0.66 (0.657–0.664; 3.3) | 0.713 (0.707–0.761; 3.64) |
+| their p95, s | 10.7 (10.7–10.8; 53.7) | 11.3 (11.3–11.7; 57.2) |
+| their sum, s | 50.3 (50.2–50.4; 251) | 52.8 (52.8–54.1; 267) |
+| local collections | – | 19259 (19246–19348; 96428) |
+| their time, ms | – | 304 (298–363; 1.63e+03) |
+| the longest, ms | – | 0.146 (0.123–0.947; 1.53) |
+| escaped words | – | 192692770 (192692442–192698431; 963473198) |
+
+*The readings.* Inside the session's replay requests the global stops go from 133 to 33 per
+1 000 requests (4 to 1 a run) and the hiccups over 50 ms from 3 a run (15 in five runs) to none;
+the longest stop in the replay from 79 to 41 ms. The concurrent client, five requests a second on
+the browser tools' WebSocket (845 a run): requests met by a global stop from 2.4 per 1 000 (9 stops
+over the five runs, 7 of them over 50 ms) to none; its latency p50 22.9 against 23.1 ms, p95 24.2
+against 24.4 ms, p99 25.4 against 25.5 ms — a stop meets 0.24 % of its requests, below the p99 it
+reads —; its longest request, 272 ms, is the first (its compilation) under either. The big
+evaluations' latency rises about 5 % (p95 10.7 to 11.3 s, the sum 50.3 to 52.8 s; the prototype
+read 4.6 %). Local collections 19 259 a run, 304 ms in all, the longest 0.15 ms (0.95 ms in one
+run); 193 M words escape a run.
+
+**Untimed before the holds** (records of the slice): the rows' counts — every run passing, the
+JIT's counts (methods compiled, entries) identical between main and the off form on every row, the
+off form's local report all zero; W3 (WS-GC3's data-building session, main against m3 with the
+switch side by side, so its lengths are not timed): the global stops inside requests 66.7 to 36.7
+per 1 000 requests (20 to 11), the longest inside a request 42.5 against 50.8 ms, 3 609 local
+collections taking 80 ms, the longest 0.82 ms, 107 freezes at the footprint bound.
+
 ## Commands
 
 ```

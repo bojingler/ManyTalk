@@ -9,6 +9,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **The process-local young space timed: the off form within 1 % of main** (slice WS-Y6, the
+  holds D195 (4) made a condition of the merge, the administrator's decision D196; ADR-037 K.7;
+  `crates/mt-conformance/benches/RESULTS.md`, "WS-Y6"). Without `--low-latency`, against main at
+  five code placements on the release machine: the interpreter's eighteen rows 0.29 % slower, the
+  JIT's 0.79 %, the reference suite's wall 0.25 % (D196: at most 1 %), no row above its spread at
+  three placements. With the switch: no global stop over 50 ms inside a request of the heavy 1 GB
+  MCP session (15 in five runs without it) and none meeting a client polling beside it, the
+  longest stop 79 to 41 ms; garbage-heavy code 15 to 33 % faster; the suite's wall 2.7 to 3.2 %
+  slower under the reference executor and 7.4 % under the parallel one with the JIT, allocation of
+  live objects 5 to 15 %, a compiled reference store about 3.3 ns (5.5 %), an actor's turn 15 to
+  17 %, a big evaluation 5 %.
+
 - **The process-local young space's remaining parts** (slice WS-Y4, ADR-037 H as built, ADR-034's
   amendment; the administrator's decisions D193 and D195). *Compaction with the local space*:
   `--low-latency` takes every `--gc-compact` setting — `always`, the ceiling's `auto`, a requested

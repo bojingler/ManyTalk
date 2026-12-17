@@ -1035,6 +1035,66 @@ administrator's judgment under D193 (7) and (8); the readings do not settle it. 
 B.2's audit of the hot primitives (the effect rule leaves 0.7 % global and is a stopgap) and, if
 wanted, J.4's hour on x86-64, which needs the x86-64 predicate first.
 
+**K.7 The build's readings beside the prototype's** (slice WS-Y6, the night of 2026-12-16 to 17;
+`crates/mt-conformance/benches/RESULTS.md`, "WS-Y6", has the rule, the builds, the holds and every
+ratio). The build on m3 7a94c5d6 (its code 2f4909d9's: WS-Y1 to WS-Y5) against main deb0ea59, on
+the release machine, nine holds under D55's floor, two of them ended by the system's own work (an
+application's update, Spotlight's indexing; the rows run whole before the first failed guard kept,
+as WS-Y0's HD).
+
+- *The off form against main, D195 (4)'s merge condition, as the administrator's decision D196
+  ("no more than 1 % slower than main with the switch off") makes it precise* — ADR-030 question
+  8's form: the median over ADR-029 G.2's five placements (L0, L1, `placement-2` to `-4`) of the
+  geometric mean of m3's time over main's on eighteen rows (WS-Y0's eleven and seven of the paths
+  WS-Y4's item 5 (a) lists: an Array `at:put:` of SmallIntegers, `OrderedCollection add:`,
+  `StringBuilder nextPut:`, `shallowCopy`, a shared region's `shallowCopy`, `instanceVariableNames`,
+  a safe callable's invocation), and of the reference suite's wall: **the interpreter 1.0029, the
+  JIT 1.0079, the reference suite 1.0025** — each at or below 1.010: **the off form passes D196**.
+  No row lies above 1 + its spread at three or more placements. The off form reads 0.3 % slower
+  interpreted and 0.8 % compiled; the listings (WS-Y2 to WS-Y4) found no added instruction on the
+  off twins' hot paths, so what is left is the 3.7 % larger text's placement and the paths still
+  testing the switch.
+- *The on form's rows* (`--low-latency` against the off form, L0 / L1), the prototype's K.5 beside
+  them:
+
+  | row | build, interpreted (`--reference`) | prototype, interpreted (HA, HD) | build, compiled | prototype, compiled (HB) |
+  |---|---|---|---|---|
+  | storeRef | 1.022 / 1.015 | 1.010 / 1.021 | **1.057 / 1.053** | 1.032 / 1.032 |
+  | storeOld | 1.007 / 1.016 | 1.000 / 1.015 | 1.057 / 1.049 | 1.024 / 1.020 |
+  | object | 1.075 / 1.067 | 1.044 / 1.028 | 1.137 / 1.145 | 1.079 / 1.062 |
+  | Array | 1.051 / 1.053 | 1.039 / 1.027 | 1.124 / 1.121 | 1.073 / 1.053 |
+  | garbage | 0.845 / 0.831 | 0.727 / 0.701 | 0.675 / 0.675 | 0.621 / 0.621 |
+  | actor (80 000 turns) | 1.153 / 1.153 | – | 1.169 / 1.169 | – |
+  | the suite's wall | 1.027 / 1.032 (`--reference`) | 1.031 / 1.034 (HF) | 1.073 / 1.075 (`--parallel --jit on`) | 1.039 / 1.040 (HE) |
+
+  The store test costs about 3.3 ns a compiled store (D193 (5)'s 5 % passed on storeRef at both
+  layouts, flagged), an allocation about 9 ns an object in either executor: the allocation's own
+  path under the switch (the on twin's `basicNew` and `new:` through B.1's route out of line), not
+  the local collections, which took 0.3 to 1.6 ms of those rows' 19 to 38 ms (untimed counts, the
+  bounded look). An actor's turn costs 15 to 17 % (its domain lives one turn, departure F3).
+- *The latency* (Hold C: WS-Y0's HC session with a concurrent client polling the browser tools'
+  WebSocket five times a second): in-request global stops 133 to 33 per 1 000, hiccups over 50 ms
+  inside requests 15 to 0 over five runs, the longest stop 79 to 41 ms; the concurrent client's
+  requests met by a global stop 2.4 per 1 000 to none (7 of its 9 over 50 ms), its p50 / p95 / p99
+  23 / 24 / 25 ms either way (a stop meets 0.24 % of them, below p99); the big evaluations about 5 %
+  slower (the prototype's 4.6 %); local collections 19 259 a run, 304 ms in all, the longest 0.15
+  ms.
+
+*D193 (8)'s balance restated with the build's readings.* Without the switch nothing measurable is
+paid (D196 met). With it: **the gain** is latency — no global stop over 50 ms inside a request of
+the heavy session, none meeting the concurrent client, the longest stop halved —, and garbage-heavy
+code 15 to 33 % faster; **the cost** is throughput — the suite's wall 2.7 to 3.2 % under the
+reference executor (the prototype's 3.1 to 3.4 %) and 7.4 % under `--parallel --jit on` (the
+prototype's 3.9 to 4.0 %), live allocation 5 to 15 %, stores 1.5 to 5.7 %, actor turns 15 to 17 %,
+a big evaluation 5 %. On the one mixed throughput measure, the suite's wall, the switch gains no
+throughput against a cost of 3 to 7 %, so D193 (8)'s 1:2 is not met on throughput, as at K.6; what
+it buys is the pauses, whose worth to the processes a global stop would halt is not a throughput
+number. The cost is paid only with `--low-latency` (D193 (5), D196). Whether the latency is worth
+it with the switch on stays the administrator's judgment, as at K.6. The readings name where the
+build's on form costs more than the prototype's — the allocation's route (about 9 ns an object),
+the compiled store test (about 3.3 ns against the prototype's 2), an actor's turn, the parallel
+suite — for a later slice to take, if wanted.
+
 ## Consequences
 
 - With `--low-latency`, a process's own garbage is collected by that process alone, and the
@@ -1545,7 +1605,8 @@ decommits its pages above a floor of a budget per worker (the words the next qua
 once), so that the charge returns to the accounted figure plus that floor; elsewhere the pages stay,
 as the semispaces' do.
 
-**Open points for the holds**: the off form's five placements against main (D195 (4)) with
-`basic_new`'s and `shallowCopy`'s rows in it and the paths item 5 (a) lists; the number boxes global
+**Open points for the holds** (read by slice WS-Y6, K.7): the off form's five placements against
+main (D195 (4), D196) with `basic_new`'s and `shallowCopy`'s rows in it and the paths item 5 (a)
+lists; the number boxes global
 under the switch; the compaction's evacuation serial on the leader (space 3's live words at a stop:
 0.6 M in all over the suite's 165 stops); the decommit of N5 on Windows.
