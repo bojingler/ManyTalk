@@ -1,4 +1,4 @@
-"§7.3 'A delayed anchor' (TESSERA L2513 to L2516; §1.5 'Anchors', 'A commit'; TM6's slice 6d2b): with the disposition period scaled to 60 seconds and no pressure on the disposition bound, a session closed by its caller is compacted, and the compaction's commit, or the leader's knowledge of it, comes 65 seconds after its proposal (the world's { #holdOnProposal. 76. kind. 65000 }). A late commit: both followers' validation stalled from the proposal, so that no majority holds the compaction eligible until second 65, while the leader's ticks follow it in the log, each with a committed position that does not cover it; the record must be kept for the period of real time after the commit, and a ledger that anchors the period as the compaction is proposed (the configuration's #anchorsAtTheProposal) must drop it within a second of the commit. Late knowledge: a majority holds it eligible at once and every acknowledgment to the leader is slowed by 65 seconds; the compaction's baseline, read from the home's state, must be the credited time after the first tick that the leader proposes once it knows of the commit, whose committed position covers the compaction, and no tick proposed with the compaction or before the acknowledgment arrived. T_retire 60 seconds, ticks of 6.4 seconds, an inclusion lag bound of 12.8 seconds; Raft ten times slower than the port's default."
+"§7.3 'A delayed anchor' (TESSERA L2513 to L2518; §1.5 'Anchors', 'A commit'; TM6's slices 6d2b and 6n): with the disposition period scaled to 60 seconds and no pressure on the disposition bound, a session closed by its caller is compacted, and the compaction's commit, or the leader's knowledge of it, comes 65 seconds after its proposal (the world's { #holdOnProposal. 76. kind. 65000 }). A late commit: both followers' validation stalled from the proposal, so that no majority holds the compaction eligible until second 65, while the leader's ticks follow it in the log, each with a committed position that does not cover it; the record must be kept for the period of real time after the commit, and a ledger that anchors the period as the compaction is proposed (the configuration's #anchorsAtTheProposal) must drop it within a second of the commit. Late knowledge: a majority holds it eligible at once and every acknowledgment to the leader is slowed by 65 seconds; the compaction's baseline, read from the home's state, must be the credited time after the first tick that the leader proposes once it knows of the commit, whose committed position covers the compaction, and no tick proposed with the compaction or before the acknowledgment arrived. The late commit across a change of leader (L2518): both followers hold the compaction durably and not eligible from its proposal to second 65 (the hold #eligibility, TesseraRaftNode holdEligibilityFrom:), while they vote; its leader is cut off alone, one of them is elected, and the compaction commits only with the new leader's entries when the holds end; the new leader's first tick, proposed before that, is not the anchor, and a ledger that takes it for one (#anchorsAtTheNewLeadersFirstTick) must drop the record before its period of real time from the commit. T_retire 60 seconds, ticks of 6.4 seconds, an inclusion lag bound of 12.8 seconds; Raft ten times slower than the port's default."
 Class {
 	#name : #TesseraDelayedAnchorTest,
 	#superclass : #TesseraGroupCase,
@@ -7,12 +7,13 @@ Class {
 
 { #category : #running }
 TesseraDelayedAnchorTest >> configure: aConfiguration [
-	"T_retire 60 seconds, ticks of 6.4 seconds, an inclusion lag bound of 12.8 seconds, the disposition period scaled to 60 seconds as Appendix A allows, and the profile's disposition bound, so that no record is dropped for it; the broken anchor for the case that must catch it (TesseraHomeConfiguration withLedgerVariant:)."
+	"T_retire 60 seconds, ticks of 6.4 seconds, an inclusion lag bound of 12.8 seconds, the disposition period scaled to 60 seconds as Appendix A allows, and the profile's disposition bound, so that no record is dropped for it; the broken anchor for each case that must catch one, and a leader that ticks at its start for the case that draws L2518 as the specification does (TesseraHomeConfiguration withLedgerVariant:)."
 	| base |
 	base := ((aConfiguration withTicksOf: 6400000 rateBound: 101 / 100) withRetirementAfter: 60000000 inclusionLag: 12800000) withDispositionsFor: 60000000 bound: TesseraProfile dispositionBound.
-	^ self selector = #testAnAnchorAtTheProposalIsCaught
-		ifTrue: [ base withLedgerVariant: #anchorsAtTheProposal ]
-		ifFalse: [ base ]
+	self selector = #testAnAnchorAtTheProposalIsCaught ifTrue: [ ^ base withLedgerVariant: #anchorsAtTheProposal ].
+	self selector = #testAnAnchorAtTheNewLeadersFirstTickIsCaught ifTrue: [ ^ base withLedgerVariant: #anchorsAtTheNewLeadersFirstTick ].
+	self selector = #testALateCommitAcrossALeaderThatTicksAtItsStart ifTrue: [ ^ base withLedgerVariant: #ticksAtItsStart ].
+	^ base
 ]
 
 { #category : #running }
@@ -147,8 +148,8 @@ TesseraDelayedAnchorTest >> testAnAnchorAtTheProposalIsCaught [
 
 { #category : #running }
 TesseraDelayedAnchorTest >> isCounterexample [
-	"The case of the broken anchor runs a counterexample."
-	^ self selector = #testAnAnchorAtTheProposalIsCaught
+	"The cases of the broken anchors run counterexamples."
+	^ #(#testAnAnchorAtTheProposalIsCaught #testAnAnchorAtTheNewLeadersFirstTickIsCaught) includes: self selector
 ]
 
 { #category : #tests }
@@ -183,4 +184,91 @@ TesseraDelayedAnchorTest >> testANewLeaderAnchorsAnEarlierTermsCompactionAsSoonA
 TesseraDelayedAnchorTest >> recordAt: anIndex on: aNode [
 	"aNode's record of the disposition of the compaction at anIndex, { revision. index. session. disposition. baseline }, or nil once it is dropped (the checkpoint's records, its 22nd field)."
 	^ ((self contentAt: aNode) at: 22) detect: [ :each | (each at: 2) = anIndex ] ifNone: [ nil ]
+]
+
+{ #category : #helpers }
+TesseraDelayedAnchorTest >> lateCommitAcrossAChangeOfLeader [
+	"L2518, 'Run the late commit again across a change of leader': a compaction proposed under a hold of the followers' eligibility from its entry on for 65 seconds (the world's { #holdOnProposal. 76. #eligibility. 65000 }): each holds it durably and not eligible, so that no majority holds it eligible in its own term. Its leader is cut off alone at once; the other two, who still vote, elect one of them, whose log holds the compaction, and the cut heals. The new leader's first entry — its readiness entry, and its first tick where it ticks at its start — and every entry after the compaction waits with it: no majority holds them eligible until the holds end at second 65, and that event is the commit (the world's #eligibleMajority). Runs until 5 seconds after the commit, and answers { the compaction's index. when it was proposed. the commit. the new leader. its term. the first tick of its term, { index. term. committedPosition. reading } }."
+	| old others held index proposed var elected var looks var commit |
+	old := self leader.
+	held := self compactionHeldAs: #eligibility.
+	index := held first.
+	proposed := held last.
+	others := (#(1 2 3) reject: [ :each | each = old ]) asArray asReadOnlyCopy.
+	self fault: { #partition. { { old } asReadOnlyCopy. others } asReadOnlyCopy } asReadOnlyCopy.
+	elected := nil.
+	looks := 0.
+	[ elected isNil and: [ looks < 400 ] ] whileTrue: [
+		self runFor: 50.
+		looks := looks + 1.
+		elected := (self ask: #leaders) detect: [ :each | others includes: each first ] ifNone: [ nil ] ].
+	self assert: elected notNil description: 'the other two elect a leader while the compaction is held'.
+	self fault: #(#heal).
+	commit := nil.
+	[ commit isNil and: [ self now < (proposed + 90000) ] ] whileTrue: [
+		self runFor: 1000.
+		commit := ((self ask: #log) detect: [ :each | (each at: 2) = #eligibleMajority and: [ (each at: 3) >= index ] ] ifNone: [ nil ]) ifNotNil: [ :line | line first ] ].
+	self assert: commit notNil description: 'the compaction committed'.
+	self runFor: commit + 5000 - self now.
+	^ { index. proposed. commit. elected first. elected last. self ticks detect: [ :each | (each at: 2) = elected last ] ifNone: [ nil ] }
+]
+
+{ #category : #tests }
+TesseraDelayedAnchorTest >> testALateCommitAcrossAChangeOfLeaderKeepsTheRecordForThePeriodFromTheCommit [
+	"L2518: the late commit run again across a change of leader (lateCommitAcrossAChangeOfLeader), as the port runs it: its new leader proposes nothing of its term before its readiness entry, which is its first entry and commits the compaction with it at second 65, when the holds end; its first tick follows, proposed once it knows of the commit, and its committed position covers the compaction: that tick is the anchor (assertKeptAfterTheLateCommit:)."
+	| run first |
+	run := self lateCommitAcrossAChangeOfLeader.
+	first := run at: 6.
+	self assert: first notNil description: 'the new leader ticked'.
+	self assert: (self proposalTimeOf: first first) >= (run at: 3) description: 'the port''s new leader ticks once it is ready'.
+	self assert: (first at: 3) >= run first description: 'its first tick covers the compaction'.
+	self assertKeptAfterTheLateCommit: run
+]
+
+{ #category : #tests }
+TesseraDelayedAnchorTest >> testAnAnchorAtTheNewLeadersFirstTickIsCaught [
+	"L2518: 'A ledger that takes the new leader's first tick as the anchor of the compaction must yield the counterexample: a record dropped before its period of real time from the commit.' The broken anchor (#anchorsAtTheNewLeadersFirstTick, a leader that ticks at its start) takes the first tick of the new term, proposed before the commit, for the anchor of the compaction that commits with it; the next tick, proposed once the leader knows, credits the time since that first tick, more than the period, and the record is gone within a second or two of the commit — where testALateCommitAcrossALeaderThatTicksAtItsStart keeps it for the period. The session is compacted to its marker all the same."
+	| run first report |
+	run := self lateCommitAcrossAChangeOfLeader.
+	first := run at: 6.
+	self assert: (run at: 3) - (run at: 2) >= 65000 description: 'committed no sooner than second 65'.
+	self assert: first notNil description: 'the new leader ticked'.
+	self assert: (self proposalTimeOf: first first) < (run at: 3) description: 'its first tick was proposed before the commit'.
+	report := ((self homeOf: self leader) request: #retirementReport) observation value.
+	self assert: (report at: 2) size = 1 description: 'the session compacted to its marker'.
+	self assert: self now - (run at: 3) < 59000.
+	self assert: (self recordAt: run first) isNil description: 'the counterexample: the record dropped before its period of real time from the commit'
+]
+
+{ #category : #helpers }
+TesseraDelayedAnchorTest >> assertKeptAfterTheLateCommit: aRun [
+	"What L2518 asserts of the late commit across a change of leader (lateCommitAcrossAChangeOfLeader), whatever the new leader's first tick was: the compaction, of the earlier term, committed no sooner than second 65; its anchor is the first tick of the new term whose committed position covers it, proposed once the leader knew of the commit, and the baseline read from the home's state is the credited time after it; the record is kept for the period of real time after the commit, and dropped once the period has been credited since the anchor."
+	| index commit newTerm entry anchor |
+	index := aRun first.
+	commit := aRun at: 3.
+	newTerm := aRun at: 5.
+	self assert: commit - (aRun at: 2) >= 65000 description: 'committed no sooner than second 65'.
+	entry := (self ask: #committedLog) detect: [ :each | each index = index ].
+	self assert: entry term < newTerm description: 'the compaction is of the earlier term'.
+	anchor := self anchorOf: index.
+	self assert: (anchor at: 2) equals: newTerm.
+	self assert: (self proposalTimeOf: anchor first) >= commit description: 'the anchor was proposed once the leader knew'.
+	self assert: (self recordAt: index) last equals: (self creditedThrough: anchor first).
+	self runFor: commit + 59000 - self now.
+	self assert: (self recordAt: index) notNil description: 'kept for the period of real time after the commit'.
+	self runFor: 30000.
+	self assert: (self recordAt: index) isNil description: 'dropped once the period has been credited since the anchor'
+]
+
+{ #category : #tests }
+TesseraDelayedAnchorTest >> testALateCommitAcrossALeaderThatTicksAtItsStart [
+	"L2518 as the specification draws it: a new leader that ticks at its start (#ticksAtItsStart, as §1.5 allows), so that its first tick is proposed before the commit, with a committed position that does not cover the compaction, and commits with it at second 65. That tick is not the anchor (§1.5 'A commit': 'Nor is a new leader's first tick whose committed position does not cover the compaction'): the leader proposes another once it knows, and the record is kept for the period of real time after the commit (assertKeptAfterTheLateCommit:)."
+	| run first |
+	run := self lateCommitAcrossAChangeOfLeader.
+	first := run at: 6.
+	self assert: first notNil description: 'the new leader ticked'.
+	self assert: (self proposalTimeOf: first first) < (run at: 3) description: 'its first tick was proposed before the commit'.
+	self assert: (first at: 3) < run first description: 'its first tick''s committed position does not cover the compaction'.
+	self deny: (self creditedThrough: first first) = (self recordAt: run first) last description: 'the new leader''s first tick is not the anchor'.
+	self assertKeptAfterTheLateCommit: run
 ]

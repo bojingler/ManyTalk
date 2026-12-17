@@ -4962,12 +4962,12 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
     verified inclusion, below `T_retire`; the one that doubles from its term's start for a tick
     before the home's creation, its first term's start. A case that runs a broken variant on
     purpose answers `isCounterexample` and is left out of `--every`; 226 histories, all accepted.
-  - *Across a change of leader, and an inclusion held back* (L2517, L2518; fourth part). Late
+  - *Across a change of leader, and an inclusion held back* (L2518; fourth part). Late
     knowledge across a change of leader: the compaction commits at once, its leader is cut off
     before it hears, and the new leader, which learns of the commit at second 65, ticks within
     50 ms of knowing, whose committed position covers the compaction, as §1.5 asks ('as soon as
     it knows'). A tick added to `applyThrough:` for that purpose was tried and not kept: the case
-    passes without it. L2517 itself, the late commit across a change of leader, is not built: no
+    passes without it. L2518's late commit across a change of leader is not built: no
     majority may hold the compaction eligible in its own term while a new leader is elected, and
     the simulated validation stall is per voter, so a voter that holds the compaction unvalidated
     cannot vote either; the case needs eligibility held per entry in the Raft node.
@@ -4978,7 +4978,7 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
     that records the inclusion on its own copy alone (`#includesBeforeVerifying`, the fifth
     variant) retires it 34.2 s after, the counterexample.
   - Still to build: the whole sequence of steps 1 to 12 under such churn (a gate run apart from
-    the suites), and L2517's late commit across a change of leader.
+    the suites), and L2518's late commit across a change of leader (slice 6n, below).
 
 - **Slice 6e, open sessions at a home** (§1.4 L617, L1093; Appendix A L3317; §7.3 L2537;
   2026-12-16). A home counts the sessions it has recorded that are open there
@@ -5189,7 +5189,27 @@ suites), §7.6's outbox lifecycle cases, and §7.8's reclamation and outbox mode
 counts that no scaling clause covers run once at the profile's values apart from the suites (T64):
 100,000 sessions open at the identity authority, 10,000 at a home, and the certification count of
 1,024, each in the live image within about two minutes. Two of §7.3's runs are named as not yet run
-(T66): steps 1 to 12 under leaders that do not stay, in both regimes of terms, and L2512's
-eligibility of each entry; they are the next slice. Exporting every simulated case's history in
+(T66): steps 1 to 12 under leaders that do not stay, in both regimes of terms, and L2518's late
+commit across a change of leader, which needs eligibility held per entry; they are the next slice. Exporting every simulated case's history in
 version 11, the oracle written apart accepts all 245 (slice tessera-checker-v11). The outbox model
 does not yet model a journal that loses a whole registration (L1620), which the simulated cases run.
+
+**Slice 6n, the runs T66 named (2026-12-17).**
+
+- *Eligibility held from one entry on* (L2518; first part). The simulated Raft node can hold its
+  log's eligibility back from one entry on while its term and vote are validated as ever
+  (`TesseraRaftNode holdEligibilityFrom:`, the world's hold `#eligibility` armed for a proposal):
+  the entry is durable on each follower and eligible on none, each still votes, campaigns and may
+  lead, and no majority holds it, or any entry after it, eligible until the hold ends. L2518's
+  late commit across a change of leader then runs: the compaction's leader is cut off alone at
+  once, one of the followers is elected, and the compaction commits only with the new leader's
+  entries when the holds end at second 65; its record is kept for the period of real time after
+  the commit, its anchor the first tick of the new term whose committed position covers it. The
+  port's new leader proposes nothing of its term before its readiness entry (its block; §1.1.1,
+  §2.1), so its first tick follows the commit and covers the compaction, and the broken ledger
+  that L2518 names, which takes the new leader's first tick for the anchor, would pass there. The
+  case therefore runs twice: as the port runs it, and with a leader that ticks at its start, before
+  its readiness entry, as §1.5 allows (the configuration's `#ticksAtItsStart`), whose first tick
+  precedes the commit and is not the anchor. The broken ledger, which ticks at its start too
+  (`#anchorsAtTheNewLeadersFirstTick`), drops the record within seconds of the commit: the
+  counterexample.

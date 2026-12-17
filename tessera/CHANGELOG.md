@@ -9,6 +9,20 @@ and commands, the branch's hood items H1 to H14 —, which goes into ManyTalk's 
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
 hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
 
+## After TM6 — the runs T66 named (slice 6n)
+
+- **L2518's late commit across a change of leader** (§7.3 'A delayed anchor'; §1.5 'A commit';
+  2026-12-17): the simulated Raft node holds its log's eligibility back from one entry on while its
+  term and vote are validated as ever (`TesseraRaftNode holdEligibilityFrom:`, the world's hold
+  `#eligibility`), so that both followers hold a compaction durably and not eligible while one of
+  them is elected; the compaction commits only with the new leader's entries, at second 65, and
+  its record is kept for the period of real time after the commit
+  (`TesseraDelayedAnchorTest`, three cases). The port's new leader ticks only once its readiness
+  entry commits, so its first tick covers the compaction; the case runs too with a leader that
+  ticks at its start, as §1.5 allows (`#ticksAtItsStart`), and the broken ledger that takes the new
+  leader's first tick for the anchor (`#anchorsAtTheNewLeadersFirstTick`) drops the record within
+  seconds of the commit, the counterexample.
+
 ## TM6 — Phase 0c, reclamation at scale and the outbox (2026-12-17)
 
 Reclamation at scale and the outbox (TESSERA v1.6 §7.1, L2041), in the slices of TM6's design (the
@@ -23,7 +37,8 @@ administrator's decisions T61 to T66; ROADMAP.md).
   identity authority (`openSessionsAtTheAuthoritysCount`), 10,000 at a home, the certification
   count of 1,024 (`gateRunAtTheProfilesCount`), and the drain test's repeat over three `T_retire`.
   Not yet run (T66): §7.3's steps 1 to 12 under leaders that do not stay, in both regimes of
-  terms, and L2512's eligibility of each entry. The oracle written apart accepts all 245
+  terms, and L2518's late commit across a change of leader, which needs eligibility held per entry
+  (slice 6n below runs the second). The oracle written apart accepts all 245
   simulated histories in the format's version 11. The pages say how to close a session at the
   identity authority and what its keys answer in a retired range (`answers.md`, `guide.md`), what
   an effect promises (`modelling.md`), and how to test the outbox (`testing.md`); edition.md's

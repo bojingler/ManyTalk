@@ -4,11 +4,13 @@ Under fencing mechanism 3 (§6.4.3; TM4's slice 4f2) my owner gives me a fence (
 
 The simulated group under leases (TM4's slice 4f3): I tell my fence of every validation with what it made eligible (the fence's validated:, { logIndex. logTerm. term. vote }), so that a world's oracle can check when each happened. A world may defer my validation (deferValidation:, its fault #stallValidation; 4f's Q10): validate then answers false and makes nothing eligible, so that what I write meanwhile is reported no further than what was eligible before — a write not acknowledged, a vote not granted, a leader's own entry not counted (L2691–L2693) — until my owner lets me validate again (deferValidation: false, revalidate). A truncation lowers what is eligible in memory as my store lowers its record (lowerEligibleTo:), so that an index whose entry has changed is never named before it is validated again. Every durable write of mine marks me unvalidated (from my boot, and at each append, truncation, term or vote written, snapshot installed), and a validation that finds nothing written since the last one makes the same eligible again without reading my store, whose reads verify checksums: a heartbeat costs no read.
 
+A world may also hold my eligibility from one entry on (holdEligibilityFrom:, its hold #eligibility armed for a proposal; §7.3 L2518, TM6's slice 6n): while the hold stands, a validation makes my log eligible no further than the entry before the held index (heldFrom), and my term and vote eligible as ever, so that I vote, campaign and lead while no report of mine names the held entry or any after it — an entry of mine durable, and not eligible, as a stalled storage write leaves one. What was eligible before the hold stays eligible. My owner lifts the hold with nil and lets me validate again (revalidate).
+
 The group's outbox account (TM6's slice 6i; §2.4 L1020 to L1022): as leader memory, as the store's shares are, I keep a TesseraOutboxAccount (outboxAccount) of what each home's replica on me has applied of outbox items and of the charge each home reserved for an effectful transition before proposing it; the replicas report to me and reserve through their ports. Its reservations are cleared as I become leader (becomeLeader:into:), so that none of an earlier term stands; the reports stand, since they are of applied state."
 Class {
 	#name : #TesseraRaftNode,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped', 'copies', 'classBytes', 'countedBase', 'countedThrough', 'countedTerm', 'fence', 'eligible', 'eligibleVote', 'deferred', 'unvalidated', 'outbox' ],
+	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped', 'copies', 'classBytes', 'countedBase', 'countedThrough', 'countedTerm', 'fence', 'eligible', 'eligibleVote', 'deferred', 'unvalidated', 'outbox', 'heldFrom' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -425,8 +427,8 @@ TesseraRaftNode >> isUnleased [
 
 { #category : #fencing }
 TesseraRaftNode >> validate [
-	"Validate the fence after my durable writes and before a report (§6.4.3, the second option of L1671): under a live lease, what my store holds durably now is eligible — my log through its last entry, by index and term, my term and my vote — and my store records it, after the validation (L1682), and my fence is told what it made eligible (validated:, for a world's oracle; TM4's slice 4f3). What is eligible in memory is always what my store's record says (fence: starts from it, a truncation lowers both, lowerEligibleTo:), so the record is written only when the validation changes it, and not read back; and when nothing was written since the last validation (unvalidated false) the same is eligible again without reading my store, whose reads verify checksums: a heartbeat costs no read. Answers whether the fence validated; without a fence it always does, and nothing is recorded; while my validation is deferred (deferValidation:, 4f's Q10) it does not, and nothing becomes eligible."
-	| termAndVote record |
+	"Validate the fence after my durable writes and before a report (§6.4.3, the second option of L1671): under a live lease, what my store holds durably now is eligible — my log through its last entry, by index and term, my term and my vote — and my store records it, after the validation (L1682), and my fence is told what it made eligible (validated:, for a world's oracle; TM4's slice 4f3). What is eligible in memory is always what my store's record says (fence: starts from it, a truncation lowers both, lowerEligibleTo:), so the record is written only when the validation changes it, and not read back; and when nothing was written since the last validation (unvalidated false) the same is eligible again without reading my store, whose reads verify checksums: a heartbeat costs no read. Answers whether the fence validated; without a fence it always does, and nothing is recorded; while my validation is deferred (deferValidation:, 4f's Q10) it does not, and nothing becomes eligible. While a world holds my eligibility from an entry on (holdEligibilityFrom:; §7.3 L2518) my log is eligible no further than the entry before it, or than what was eligible already, and my term and vote as ever."
+	| termAndVote last record |
 	fence isNil ifTrue: [ ^ true ].
 	deferred ifTrue: [ ^ false ].
 	fence isLive ifFalse: [ ^ false ].
@@ -434,7 +436,13 @@ TesseraRaftNode >> validate [
 		fence validated: { eligible first. eligible last. eligibleVote first. eligibleVote last } asReadOnlyCopy.
 		^ true ].
 	termAndVote := store termAndVote.
-	record := { store lastIndex. store lastTerm. termAndVote first. termAndVote last }.
+	last := (heldFrom notNil and: [ store lastIndex >= heldFrom ])
+		ifTrue: [
+			(eligible notNil and: [ eligible first >= heldFrom and: [ eligible first <= store lastIndex ] ])
+				ifTrue: [ eligible ]
+				ifFalse: [ { heldFrom - 1. store termAt: heldFrom - 1 } ] ]
+		ifFalse: [ { store lastIndex. store lastTerm } ].
+	record := { last first. last last. termAndVote first. termAndVote last }.
 	(eligible = { record at: 1. record at: 2 } and: [ eligibleVote = { record at: 3. record at: 4 } ]) ifFalse: [
 		eligible := { record at: 1. record at: 2 }.
 		eligibleVote := { record at: 3. record at: 4 }.
@@ -530,4 +538,11 @@ TesseraRaftNode >> reportOutbox: someBytes home: aHome [
 TesseraRaftNode >> releaseOutbox: aHome [
 	"aHome's reserved transition is resolved (TesseraOutboxAccount release:)."
 	self outboxAccount release: aHome
+]
+
+{ #category : #fencing }
+TesseraRaftNode >> holdEligibilityFrom: anIndexOrNil [
+	"A world's hold #eligibility, armed for a proposal (TesseraWorld fireHoldFor:payload:at:; §7.3 L2518, 'Run the late commit again across a change of leader'; TM6's slice 6n): from now on my log is eligible no further than the entry before anIndexOrNil — the held entry durable on me, and not eligible, as a stalled storage write leaves it —, while my term and vote are validated as ever, so that I vote, campaign and lead and no report of mine names the held entry or any after it (validate). What was eligible before stays eligible. nil lifts the hold; my owner then lets me validate again (revalidate)."
+	heldFrom := anIndexOrNil.
+	unvalidated := true
 ]

@@ -375,5 +375,5 @@ profile's count, apart from the suites, whose step budget it passes:
 `openSessionsAtTheProfilesCount` (10,000 sessions open at a home, the next refused) and the runs at
 the certification count of 1,024 and at 100,000 sessions open at the authority. Their results are in
 the conformance report of Phase 0c ([conformance-0c.md](conformance-0c.md)), as are §7.3's steps 1
-to 12 under leaders that do not stay, in both regimes, and L2512's per-entry eligibility, which TM6
-does not run (decision T66): they come with the slice after TM6's close-out.
+to 12 under leaders that do not stay, in both regimes, which TM6 does not run (decision T66) and
+slice 6n will, and L2518's late commit across a change of leader, which slice 6n runs (2026-12-17).

@@ -21,11 +21,11 @@ differences the profile states, among them five that bound the claim:
   rotation, revocation, exclusion or re-attestation, and §6.5's rules for 0b and 0c with §7.10's
   two-peer run are not claimed. `CodeControl` and resident code are not built either
   (difference 19); they get a milestone of their own after TM7.
-- **Two of the gate's runs are not run** (decision T66): §7.3's steps 1 to 12 under leaders that
-  do not stay, in both regimes of terms, and L2512's eligibility of each entry. TM6 runs the steps
-  without that churn and the two regimes of terms apart (below, 'What was tested'); the two runs
-  come with the slice after TM6's close-out, and until then this report does not claim what rests
-  on them.
+- **One of the gate's runs is not run yet** (decision T66): §7.3's steps 1 to 12 under leaders that
+  do not stay, in both regimes of terms. TM6 runs the steps without that churn and the two regimes
+  of terms apart (below, 'What was tested'); the run comes with slice 6n, and until then this
+  report does not claim what rests on it. The other run T66 named, L2518's late commit across a
+  change of leader, which needs eligibility held per entry, slice 6n runs (below).
 - **Across processes every home of a deployment is in one group** (difference 26), and TM6 runs
   one case of each half across processes (decision T62): a session closed at the authority's
   process and its range compacted, and the drain test's item 4 against the journal's process.
@@ -116,7 +116,8 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
   which cannot be injected into real files);
 - on simulated groups, the cases of TM6's sixteen classes: certification and coverage
   (`TesseraCertificationTest`), retired ranges and their compaction (`TesseraRetiredRangeTest`,
-  `TesseraRetirementRecordsTest`), the ledger's anchors and inclusion held back
+  `TesseraRetirementRecordsTest`), the ledger's anchors and inclusion held back, and L2518's late
+  commit across a change of leader with eligibility held per entry (slice 6n)
   (`TesseraDelayedAnchorTest`, `TesseraHeldInclusionTest`, `TesseraLedgerVariantTest`), terms
   shorter and longer than the tick interval (`TesseraLeadersThatDoNotStayTest`), the waiting tail
   (`TesseraWaitingTailTest`), the outbox's dispatch, its effect gate and quotas
@@ -164,8 +165,8 @@ cases of old backups and fences (L2643 to L2655), which wait for restoration (de
 
 The differences [profile.md](profile.md) lists, among them those above; across processes, one group
 and one case of each half. What the oracle cannot see is named in [checker.md](checker.md), 'Not
-yet checked'. Not run, by decision T66: §7.3's steps 1 to 12 under leaders that do not stay in
-both regimes of terms, and L2512's eligibility of each entry. The outbox model does not yet model
+yet checked'. Not run yet, by decision T66: §7.3's steps 1 to 12 under leaders that do not stay in
+both regimes of terms (slice 6n). The outbox model does not yet model
 a journal that loses a whole registration (L1620), which the simulated cases run. This report's
 runs are those of v1.6's third draft (2026-12-17), whose line numbers it cites. The findings
 against the specification's text that the branch has sent to the administrator, and the

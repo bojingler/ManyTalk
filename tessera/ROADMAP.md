@@ -73,9 +73,10 @@ Appendix B are beyond this plan's horizon.
   `CodeControl` (T61). Built: certified coverage and retired ranges, the horizon and pins, the
   bound on open sessions at the authority and at a home, and the outbox lifecycle against a test
   journal and a test recipient with reconciliation, its quotas and §7.3's drain test with its
-  repeat (below, 'TM6: Phase 0c'). Two of §7.3's runs are named as not yet run (T66): steps 1 to
-  12 under leaders that do not stay, in both regimes of terms, and L2512's eligibility of each
-  entry, the next slice.
+  repeat (below, 'TM6: Phase 0c'). Two of §7.3's runs were named as not yet run (T66), the next
+  slice, 6n: L2518's late commit across a change of leader, which needs eligibility held per entry
+  (run 2026-12-17), and steps 1 to 12 under leaders that do not stay, in both regimes of terms (to
+  run).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).
@@ -179,9 +180,9 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   run). The record bullet of 'Checkpoints withheld' is 6d2a's (done 2026-12-16). 6d2b, two ledger
   cases of 0a that TM4 did not build: 'Leaders that do not stay' in both regimes, each term's
   waiting tail and §1.5's two examples, late waiting and the ledger's broken variants, and 'A
-  delayed anchor' but for L2517 (done 2026-12-16). L2517's late commit across a change of leader
-  needs eligibility held per entry in the simulated Raft node, and waits for it; the sequence of
-  steps 1 to 12 under such churn, a gate run apart from the suites, is 6z's.
+  delayed anchor' but for L2518's late commit across a change of leader (done 2026-12-16), which
+  needs eligibility held per entry in the simulated Raft node and is 6n's; so is the sequence of
+  steps 1 to 12 under such churn, a gate run apart from the suites (T66).
 - **6e** the bound on open sessions at a home (done 2026-12-16).
 - **6f** the history format's version 7 and its checker, written apart (T27) (done with 6c and
   6d: versions 7 and 8 of the format, and the checker's rounds that read them).
@@ -206,9 +207,14 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   done 2026-12-17); **6z** the close-out and the conformance report, with the gate runs apart
   from the suites (done 2026-12-17: the drain test's repeat at three `T_retire`, and the runs at
   the profile's counts, T64; the administrator's decision T66, 2026-12-17: §7.3's steps 1 to 12
-  under leaders that do not stay, in both regimes, and L2512's per-entry eligibility are named not
-  yet run and come as the slice after the close-out, with the outbox model taught L1620's lost
-  registration).
+  under leaders that do not stay, in both regimes, and L2518's late commit across a change of
+  leader, which needs eligibility held per entry, are named not yet run and come as the slice
+  after the close-out, 6n, with the outbox model taught L1620's lost registration).
+- **6n** the runs T66 named: L2518's late commit across a change of leader, with the simulated
+  Raft node's eligibility held from one entry on, the port's new leader and one that ticks at its
+  start, and the broken ledger that takes the new leader's first tick for the anchor (done
+  2026-12-17); §7.3's steps 1 to 12 under leaders that do not stay, in both regimes of terms, a
+  gate run apart from the suites; the outbox model taught L1620's lost registration (T27).
 
 ## TM7: the security layer
 
