@@ -193,8 +193,10 @@ executor, and costs nothing where it is off
   `local_route` but the slot's) and the worker's fast frame
   ([part 5](heap-and-collector.md#the-process-local-young-space)), a bump; anything else takes the
   route with its reasons, the due collection and the refill out of line
-  (`alloc_low_latency_slow`), which open the frame again. Compiled code allocates through the
-  helpers and so through the same path (ADR-037 B.1).
+  (`alloc_low_latency_slow`), which open the frame again. Debug builds assert that every object
+  the fast path places passes `local_route` and B.1's size cut, headers counted (review RV-Y7's
+  finding: the fast path's cut once missed them). Compiled code allocates through the helpers and
+  so through the same path (ADR-037 B.1).
 - **The command line** (WS-Y4). `--low-latency` takes every `--gc-compact` setting: the refusal of
   `always` with the switch and the session's `never` under it (WS-Y3) are gone, a compaction
   taking space 3 as a copy does

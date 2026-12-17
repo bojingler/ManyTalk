@@ -359,6 +359,21 @@ fn the_fast_path_bumps_where_the_slow_path_would() {
     let c = heap.alloc_local(request).unwrap();
     assert_eq!(c.raw() - b.raw(), 8 * 8);
     assert!(heap.alloc_local_fast(&request, 7).is_some());
+    // B.1's size cut counts the header words on both paths (review RV-Y7): 1 022 slots are 1 024
+    // words; 1 023 and 1 024 slots, over the cut by their headers alone, are global with the
+    // frame open and room in it, and the frame stays open.
+    for len in [1023, 1024] {
+        let big = AllocRequest::pointers(class, len);
+        assert!(
+            heap.alloc_local_fast(&big, 7).is_none(),
+            "{len} slots: above the size cut"
+        );
+        assert!(matches!(heap.alloc_local(big), Err(LocalRefused::Global)));
+    }
+    let edge = heap
+        .alloc_local_fast(&AllocRequest::pointers(class, 1022), 7)
+        .expect("1 024 words: within the cut and the frame");
+    assert_eq!(heap.len(edge), 1022);
     // A detach and an attach close it.
     heap.local_detach();
     heap.local_attach(7);

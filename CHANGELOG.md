@@ -285,24 +285,25 @@ SHA-256 beside it.
   among them, keep the minimal `#vmFault`.
 - **The process-local young space's on form toward the prototype's cost** (slice WS-Y7, the
   administrator's decision D197 (3); ADR-037's notes of WS-Y7 and K.8). With `--low-latency`: a
-  primitive's call costs the off form's and one test where an audited safe row runs (its class
-  and the retention check's setting read inline, the store inlined whole) — what a compiled
-  `at:put:` paid, since it reaches the primitive through the send helper, not compiled code's
-  store test; an allocation the local route takes bumps in the worker's frame for its process,
-  B.1's conditions read from the request and the process and the rest held by the frame until it
-  ends or a collection is due, so that every local collection falls where it fell; an actor's turn
-  reuses the ended domain's record, counts a chunk's pinned lines by the bitmap's words and hashes
-  the space's maps cheaply; compiled code's own store test, met by a method's instance-variable
-  stores, is four instructions shorter on arm64 (ten where fourteen to a local holder's answer),
-  its answer the same. Untimed, instructions with the switch over without it, main's build against
-  this one: a store through `at:put:` under the JIT +108 to +54, `basicNew` +256 to +3 an object,
-  `new:` +132 to −96, an actor's turn +11 257 to +6 179, a compiled instance-variable store +18.5
-  to +13.6. Timed on the release machine under D150's 10 % form (the machine in use), on over
-  off at two layouts under the JIT: a store through `at:put:` 1.024 / 1.016 (before 1.057 /
-  1.053), a compiled instance-variable store 1.046 / 1.046, `basicNew` 1.038 / 1.015 (1.137 /
-  1.145), `new:` 1.013 / 1.006 (1.124 / 1.121), an actor's turn 1.077 / 1.066 (1.169 / 1.169);
-  the off form under the parallel suite 0.94 % over main before the young space, the median of
-  five placements. Without the switch nothing changed: the off twins' listings are main's.
+  primitive's call costs the off form's and one test where an audited safe row runs (its class and
+  the retention check's setting read inline, the store inlined whole) — what a compiled `at:put:`
+  paid, since it reaches the primitive through the send helper, not compiled code's store test; an
+  allocation the local route takes bumps in the worker's frame for its process, B.1's conditions
+  read from the request and the process, the size cut with the header words counted (a review's fix:
+  objects of 1 023 and 1 024 slots went local), the rest held by the frame until it ends or a
+  collection is due, so that every local collection falls where the route alone puts it; an actor's
+  turn reuses the ended domain's record, counts a chunk's pinned lines by the bitmap's words and
+  hashes the space's maps cheaply; compiled code's own store test, met by a method's
+  instance-variable stores, is four instructions shorter on arm64 (ten where fourteen to a local
+  holder's answer), its answer the same. Untimed, instructions with the switch over without it,
+  main's build against this one: a store through `at:put:` under the JIT +108 to +54, `basicNew`
+  +256 to +3 an object, `new:` +132 to −96, an actor's turn +11 257 to +6 179, a compiled
+  instance-variable store +18.5 to +13.6. Timed on the release machine under D150's 10 % form (the
+  machine in use), on over off at two layouts under the JIT: a store through `at:put:` 1.024 / 1.016
+  (before 1.057 / 1.053), a compiled instance-variable store 1.046 / 1.046, `basicNew` 1.038 / 1.015
+  (1.137 / 1.145), `new:` 1.013 / 1.006 (1.124 / 1.121), an actor's turn 1.077 / 1.066 (1.169 /
+  1.169); the off form under the parallel suite 0.94 % over main before the young space, the median
+  of five placements. Without the switch nothing changed: the off twins' listings are main's.
 
 - **Identity is the VM's** (slice WS-K93; the administrator's decision D190; ADR-004's amendment,
   ADR-036's notes, ADR-023's amendment). The runtime answers `==` and `~~` before any lookup, for

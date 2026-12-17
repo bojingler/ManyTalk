@@ -161,8 +161,11 @@ thread_local! {
 struct KeyHasher(u64);
 
 impl std::hash::Hasher for KeyHasher {
+    /// The product's high half folded into its low one: a product's low bits depend on the
+    /// key's low bits alone, and the registry's shard keys share `pid % 64` (review RV-Y7), while
+    /// the table indexes its buckets by the low bits.
     fn finish(&self) -> u64 {
-        self.0
+        self.0 ^ (self.0 >> 32)
     }
 
     fn write(&mut self, bytes: &[u8]) {
@@ -2525,9 +2528,10 @@ impl Heap {
     /// decision D197 (3)): `request` bumped into the attached domain's frame for process `pid`
     /// when the fast frame is open for it (the thread's slot: attached, not blocked, not quiet,
     /// no stress setting, as [`alloc_local`](Self::alloc_local) last found them), the frame's
-    /// stop count current, the request within the size cut, the bump below the due point and
-    /// within the frame; `None` otherwise, with nothing changed, and the caller takes the slow
-    /// path — B.1's route with its reasons, [`local_due`](Self::local_due)'s collection,
+    /// stop count current, the request within the size cut (its header words counted, as
+    /// `alloc_local`'s), the bump below the due point and within the frame; `None` otherwise,
+    /// with nothing changed, and the caller takes the slow path — B.1's route with its reasons,
+    /// [`local_due`](Self::local_due)'s collection,
     /// [`alloc_local`](Self::alloc_local)'s refill. One access to the thread's slot, no lock,
     /// no shared counter written. The caller tested B.1's conditions on the request and the
     /// process (`mt_interp`'s `local_route_holds`) first.
@@ -2538,6 +2542,11 @@ impl Heap {
         }
         let header = header_words(request.len);
         let total = header + body_words(request.format, request.len);
+        // B.1's size cut counts the header words, as `alloc_local`'s does: an object of 1 023 or
+        // 1 024 slots is global on both paths (review RV-Y7).
+        if total > MAX_LOCAL_WORDS {
+            return None;
+        }
         let shared = &*self.shared;
         let serial = shared.serial;
         let epoch = shared.local.epoch.load(Ordering::Acquire);

@@ -115,15 +115,18 @@ sixteen budgets.
 no stretch blocked and no stress setting, the thread's slot holds the frame open for that process
 (`fast_pid`) up to the due point (`fast_due`: the bump pointer at which the words since the last
 local collection reach the budget, the two advancing together within a frame), and
-`Heap::alloc_local_fast` bumps there: one access to the slot, the stops' count compared, no lock,
-no shared counter written, nothing changed when it answers `None`. An attach, a detach, a block, a
-collection, a freeze, a domain's end and every frame reset close it, the next slow allocation
-opens it again, so every local collection falls where the slow path alone puts it (the reference
-executor's exact counts). A domain's end counts a chunk's pinned lines by the bitmap's words
-(`pinned_lines`), the local space's maps (the registry, the numbers, the publications) hash their
-dense keys multiplicatively (`KeyHasher`), and an ended domain's record becomes the thread's spare
-for its next new domain (`Dom::recycle`), so that an actor's turn — a domain begun and ended —
-allocates no record (ADR-037's notes of WS-Y7, item 3).
+`Heap::alloc_local_fast` bumps there: one access to the slot, the stops' count compared, no lock, no
+shared counter written, nothing changed when it answers `None`. An attach, a detach, a block, a
+collection, a freeze, a domain's end and every frame reset close it, the next slow allocation opens
+it again, and its size cut counts the header words as `alloc_local`'s does (review RV-Y7's fix: it
+first cut at the slots alone), so every local collection falls where the slow path alone puts it
+(the reference executor's exact counts; debug builds assert, in `alloc_low_latency`, that every fast
+object passes the route and the cut). A domain's end counts a chunk's pinned lines by the bitmap's
+words (`pinned_lines`), the local space's maps (the registry, the numbers, the publications) hash
+their dense keys multiplicatively (`KeyHasher`, the product's high half folded into its low one),
+and an ended domain's record becomes the thread's spare for its next new domain (`Dom::recycle`), so
+that an actor's turn — a domain begun and ended — allocates no record (ADR-037's notes of WS-Y7,
+item 3).
 
 **Escapes** happen in place (C.2): the store's out-of-line path, and the runtime's crossings
 (`SharedHeap::local_escape`), walk the value's closure through the domain's plain objects with a

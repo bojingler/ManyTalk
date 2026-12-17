@@ -226,6 +226,13 @@ impl Interpreter {
         if self.local_route_holds(process, &request)
             && let Some(oop) = heap.alloc_local_fast(&request, process.pid)
         {
+            // Every object the fast path places is one the route and B.1's size cut, headers
+            // counted, would place (review RV-Y7: the cut once missed the headers).
+            debug_assert!(
+                self.local_route(heap, process, &request).is_ok()
+                    && heap.object_words(oop) <= mt_heap::MAX_LOCAL_WORDS,
+                "the fast path placed an object the slow path would not"
+            );
             return Ok(oop);
         }
         self.alloc_low_latency_slow(heap, process, request)

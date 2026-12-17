@@ -1142,14 +1142,14 @@ H2's, the rest of hold (a) H1's.
 one per cent (M 1.0094 under the parallel suite; the off twins' listings main's, the JIT's off
 digest unchanged). With it, **the gain** is K.7's latency — no global stop over 50 ms inside a
 request of the heavy session, none meeting the concurrent client, the longest stop halved —, and
-garbage-heavy code takes 23 to 35 % less time (K.7: 15 to 33 %); **the cost**, read again here:
-stores through a primitive 0.2 to 2.4 % where K.7 read 1.5 to 5.7 %, a compiled
-instance-variable store (a new row) 1.5 to 4.6 %, live allocation 0.6 to 3.8 % where 5 to 15 %, an
-actor's turn 6.6 to 7.7 % where 15 to 17 %. The suite's wall with the switch (K.7: 2.7 to 3.2 %
-under the reference executor, 7.4 % under `--parallel --jit on`) was not read again — the slice's
-rule read the off form there —; the rows that drove it now cost a few per cent at most. D193 (8)'s
-1:2 stays a question of what the pauses are worth, as at K.6 and K.7, with a smaller cost on the
-other side.
+garbage-heavy code takes 23 to 35 % less time (K.7: 15 to 33 %); **the cost**, read again here: a
+store through a primitive (storeRef) 0.7 to 2.4 % where K.7 read 1.5 to 5.7 % (storeOld 0.2 to 1.5
+%), a compiled instance-variable store (a new row) 1.5 to 4.6 %, live allocation 0.6 to 3.8 % where
+5 to 15 %, an actor's turn 6.6 to 7.7 % where 15 to 17 %. The suite's wall with the switch (K.7: 2.7
+to 3.2 % under the reference executor, 7.4 % under `--parallel --jit on`) was not read again — the
+slice's rule read the off form there —; the rows that drove it now cost a few per cent at most.
+D193 (8)'s 1:2 stays a question of what the pauses are worth, as at K.6 and K.7, with a smaller cost
+on the other side.
 
 ## Consequences
 
@@ -1676,10 +1676,11 @@ requested collection to the heap rule as before, counted under `Trigger::LocalSp
 `RuntimeDiagnostics collections` (ADR-032 E's amendment). The System view shows it among the
 collections by trigger; `localSpace`'s `spaceFull` keeps counting the refusals, one each such stop.
 
-## Implementation notes of slice WS-Y7 (the on form toward the prototype's cost; D197 (3); 2026-12-17)
+## Implementation notes of slice WS-Y7 (the on form toward the prototype's cost; 2026-12-17)
 
-On branch ws-y7 from main 86601f54 (the young space merged, D197). The code is two commits, 53c3d1d2
-and bb9ac76c; its holds' arms are `git archive`s of the second. Untimed throughout but K.8's
+On branch ws-y7 from main 86601f54 (the young space merged; the administrator's decision D197 (3)).
+The code is two commits, 53c3d1d2 and bb9ac76c, and the review's fixes after the records (item 2,
+`KeyHasher`'s finish); the holds' arms are `git archive`s of bb9ac76c. Untimed throughout but K.8's
 readings; the instruction counts are `/usr/bin/time -l`'s instructions retired over two loop sizes
 (their difference over the iterations), the medians of three runs, on the release machine shared,
 ±10.
@@ -1736,13 +1737,21 @@ condition of `local_route` but the slot's, which the frame holds) and bumps thro
 `Heap::alloc_local_fast` — one access to the slot, the stops' count compared, no lock, no shared
 counter written, nothing changed where it answers `None` —, else the route with its reasons, the
 due collection and the refill out of line (`alloc_low_latency_slow`), which open the frame again.
-B.1's conditions stay exact (the slow path keeps the route's order, which names a refusal's reason),
-and every local collection falls where the slow path alone puts it: the frame stops below the due
-point (the test `the_fast_path_stops_at_the_due_point`: the same collection point, most allocations
-fast), so the reference executor's local collections stay at exact counts. Compiled code allocates
-through the helpers (B.1), so through the same path. `basicNew` +256 to +3 an object under the JIT,
-+274 to +5 under the reference executor; `new:` +132 to −96 and +127 to −136 — below the off
-form, whose global path tests leases and the TLAB's state.
+B.1's conditions are exact on both paths since the review's fix: the fast path's size cut first
+missed the header words (`request.len` alone, where `alloc_local` cuts at 1 024 words headers
+included), so that with a frame open objects of 1 023 and 1 024 slots went local where the slow path
+sends them global (review RV-Y7: `Array new: 1024` 2 000 times beside a `Message basicNew` under the
+reference executor, 324 of them local, two local collections, where main kept every one global); the
+fix cuts at the total, the test `the_fast_path_bumps_where_the_slow_path_would` reads 1 022, 1 023
+and 1 024 slots, and `alloc_low_latency` asserts, in debug builds, that every object the fast path
+places passes `local_route` and the cut. With it every local collection falls where the slow path
+alone puts it — the frame stops below the due point (the test
+`the_fast_path_stops_at_the_due_point`: the same collection point, most allocations fast), and
+RV-Y7's five programs give main's counts exactly. The counts and the holds' rows (objects of at most
+1 000 slots) were taken before the fix and do not meet the cut. Compiled code allocates through the
+helpers (B.1), so through the same path. `basicNew` +256 to +3 an object under the JIT, +274 to +5
+under the reference executor; `new:` +132 to −96 and +127 to −136 — below the off form, whose
+global path tests leases and the TLAB's state.
 
 **3. An actor's turn** (15–17 % in WS-Y6's Hold B). *Where it goes* (untimed, the actor row's 80
 000 turns under the reference executor, `MANYTALK_LOCAL_REPORT` and `sample`'s profile): a turn
@@ -1754,13 +1763,15 @@ space's locks and SipHash over its registry, number and publication maps, a doma
 vectors allocated and freed each turn, and the attach and detach. *Built* (small and sound):
 `end_dom` counts the pinned lines by the bitmap's words (`pinned_lines`, a population count, the
 chunk granule-aligned); the maps hash their dense keys multiplicatively (`KeyHasher`, as
-`mt_authority`'s `IdHasher`); an ended domain's record is kept as the thread's spare and taken by
-its next new domain (`Dom::recycle`, the vectors' room kept up to 256 entries). +11 257 to +6 179
-instructions a turn under the JIT, +12 191 to +7 506 under the reference executor. *Left*, for a
-later slice: the attach and detach of a quantum (a registry's lock and two map operations, the
-tally's flush, an atomic count), about 3 000 instructions a quantum under the reference executor by
-the `loop` row (+33 instructions an iteration at 93 iterations a quantum); the domain's life of one
-turn (departure F3), which a domain living across an actor's turns would end.
+`mt_authority`'s `IdHasher`, the product's high half folded into the low one since the review: a
+registry shard's keys share `pid % 64`, and the table indexes by the low bits); an ended domain's
+record is kept as the thread's spare and taken by its next new domain (`Dom::recycle`, the vectors'
+room kept up to 256 entries). +11 257 to +6 179 instructions a turn under the JIT, +12 191 to +7 506
+under the reference executor. *Left*, for a later slice: the attach and detach of a quantum (a
+registry's lock and two map operations, the tally's flush, an atomic count), about 3 000
+instructions a quantum under the reference executor by the `loop` row (+33 instructions an iteration
+at 93 iterations a quantum); the domain's life of one turn (departure F3), which a domain living
+across an actor's turns would end.
 
 **4. The off form.** Unchanged: release builds of main 86601f54 and of 53c3d1d2 from `git archive`s
 in trees of one path length, at L0 and L1, compared by WS-Y2's tool with WS-Y4's roots:
