@@ -1,8 +1,9 @@
 # ADR-038: Symbol interning at application size — a hashed symbol table keyed by the Symbol's semantic hash, weak as today, in image format 2
 
 Status: **Proposed** (slice WS-S0, 0.9.0's design round, 2026-12-17; documents and untimed counts
-only, no runtime code changed). Defaults apply until the administrator decides; the questions are
-in "Open questions".
+only, no runtime code changed; amended the same day after the review RV-S0: the rehash rule, one
+hash function, the readers it had missed, the numbers restated, the block move weighed). Defaults
+apply until the administrator decides; the questions are in "Open questions".
 Date: 2026-12-17
 Spec: §1.1, §1.7.5, §2.2, §28.3, §33 (decision D2: the image is a build artefact of the sources).
 ADR-005 (the image format's section 4, "the weak symbol table"), ADR-019 C.6, ADR-021 C.3, ADR-023
@@ -48,7 +49,9 @@ quarters of a class's load at application size (75 % of the main thread's sample
 **This round's counts** (section "Evidence"; untimed, a counting build that never merges): a class
 loaded through `PackageManager` with 12 methods brings 23 new Symbols and makes about 250 interning
 calls; at application size those 23 insertions move **7.1 million** table entries, about 56 ms of
-the class's 78 ms. Today they move 125 000 (about 1 ms of 20 ms).
+the class's 78 ms. Today they move 125 000 (about 1 ms of 20 ms). The doit's names sort just before
+the size sweep's 300 000 `sweepPad…` selectors, so each insertion moves 83 % of the table; at an
+average place (half the table) the shifts would be about 60 % of such a class's load.
 
 ## Decision
 
@@ -62,7 +65,8 @@ section 7): **1×** today's image (`c0`: 673 classes, 10 185 methods, 13 655 Sym
 class's definition); a probe of the binary search reads one Symbol's header and bytes, a dependent
 load that misses the cache once the table is large.
 
-**Option 1, today's sorted array.** Kept for comparison.
+**Option 1, today's sorted array.** Kept for comparison. The moves below are made one
+bookkeeping store at a time (`rt_set_bookkeeping_slot`, the store's post-write half at each).
 
 | Operation | 1× | Pharo size | Application size |
 |---|---|---|---|
@@ -78,17 +82,29 @@ load that misses the cache once the table is large.
 | Memory | 16 384 slots, 128 KiB | 262 144, 2 MiB | 524 288, 4 MiB |
 
 Loading a 30 000-class application through `PackageManager` into an image that already has its
-size costs about 30 000 × 78 ms = 39 minutes, 71 % of it in the shifts; loading it into today's
-image grows the table from 13 655 to about 370 000 Symbols on the way, and the shifts sum to about
-half the application-size figure.
+size costs about 30 000 × 78 ms = 39 minutes, 71 % of it in the shifts at the doit's places (about
+60 % at average places); loading it into today's image grows the table from 13 655 to about 370 000
+Symbols on the way, and the shifts sum to about half the application-size figure.
+
+**Option 1b, the shift as one block move (a stopgap).** The sorted array kept, the insertion's
+shift made as one move of the words (`copy_within` over the array's body) with the store's
+post-write half applied once, for the inserted reference — the moved ones are the array's already
+(the slice confirms it against ADR-033's remembered set and ADR-037's escape test). A word moved by
+a block copy costs well under a nanosecond against 7 to 8 ns today, about ten times less: a new
+Symbol at an average place at application size about 0.15 ms instead of 1.5, a class through
+`PackageManager` about 3 ms of shifts instead of 33. Still O(S) per insertion — a 30 000-class load
+at application size about 100 s of moves — and the lock still held for it, but no format change and
+S in size: a candidate for the 0.8 series if the administrator wants relief before 0.9, not the
+answer at 30 000 classes.
 
 **Option 2, a hashed table in the heap (recommended).** `SYMBOLS` becomes an open-addressed table of
 2^k slots: each slot `nil` (empty), the tombstone (below) or a Symbol, placed by linear probing
 from `h & (2^k − 1)`, `h` the Symbol's semantic hash (§1.7.5: the image's salt and the bytes, by
 `mt_values`' mixer), which its `H1` holds since its completion (ADR-001; ADR-026 Found 4) — so the
 table is valid after every collection, compaction, re-form and load without rehashing. A probe
-compares the slot's `H1` with `h` and, on a match, the bytes. The load factor stays at most 1/2:
-an insertion that would pass it grows the table to twice its capacity first.
+compares the slot's `H1` with `h` and, on a match, the bytes. The live entries and the tombstones
+together stay at most half the slots; an insertion that would pass that rehashes first into a
+table of 2^k ≥ 4 × (`SIZE` + 1) slots (section B: the rule, and why not "twice").
 
 | Operation | 1× | Pharo size | Application size |
 |---|---|---|---|
@@ -96,11 +112,11 @@ an insertion that would pass it grows the table to twice its capacity first.
 | A new Symbol | the hash (computed once and given to the completion, which computes it today) and about 2.5 probes; no move | the same | the same |
 | A class by `classDefine` | 2 insertions | the same | the same |
 | A class by `PackageManager` | 23 insertions; the class's cost left is the compilation and the definition, 19 to 23 ms in this build (the evidence) | the same | the same |
-| Growth | a doubling rehashes every entry once: 13 655 hashes read | 173 656 | 373 656: about 2 ms, once per doubling, amortised O(1) |
-| Lock held | a few probes; a growth's rehash | the same | the same |
+| A rehash | every live entry's `H1` read once: 13 655 | 173 656 | 373 656 cold headers under the lock, 10 to 30 ms; at least a quarter of the slots' insertions or drops apart, so amortised O(1) |
+| Lock held | a few probes; a rare rehash | the same | the same; a rehash 10 to 30 ms |
 | Save, load | the array as it is (the hashes are the Symbols' own) | the same | the same |
-| A collection | reads every slot (2^k, at most twice `SIZE`), writes a tombstone for each dropped Symbol | as at 1× | 1 048 576 slots read |
-| Memory | 32 768 slots, 256 KiB (+128 KiB) | 524 288, 4 MiB (+2 MiB) | 1 048 576, 8 MiB (+4 MiB, 3 % of the 125 MB image) |
+| A collection | reads and writes every slot (2^k, 2 to 8 times `SIZE`): a tombstone for each dropped Symbol, the new `nil` in each empty slot | as at 1× | 2 097 152 slots |
+| Memory | 65 536 slots after a rehash, 512 KiB (+384 KiB) | 1 048 576, 8 MiB (+6 MiB) | 2 097 152, 16 MiB (+12 MiB, 10 % of the 125 MB image) |
 
 **Option 3, sorted runs merged in bulk.** The sorted array plus a second, small sorted run of the
 recent insertions, merged into the main run when it passes √S entries; the live compiler collects a
@@ -124,6 +140,9 @@ equal, the collector's treatment of one of them new, for a format change avoided
 not need (section F: images are rebuilt from the sources at every format or layout change). Not
 recommended; it is the fallback if the administrator wants no format change in 0.9.
 
+Option 2 is the only one that takes the O(S) term away. Option 1b divides it by about ten for an
+S-sized change and could precede it.
+
 **Weak or strong Symbols (orthogonal).** Weak as today (ADR-023 D.3, Accepted): a Symbol nothing
 reaches is dropped at the next copying collection. Strong Symbols would let the collector ignore
 the table but keep every Symbol a program ever interned — `asSymbol` of user or network text in a
@@ -140,31 +159,53 @@ where today it compacts.
   every reader without a heap access). A lookup passes over it; an insertion takes the first
   tombstone of its probe sequence after it has seen that the name is absent.
 - **Insertion** under the symbol lock, as today: allocate the Symbol (and, when `SIZE +
-  TOMBSTONES + 1` would pass half the capacity, a table of twice the live entries' need) outside
-  the lock, then under it search again and insert, or rehash into the prepared table and insert —
-  the copy and the install in one critical section, as ADR-023 D.3's growth makes them today.
-- **The collector's weak pass** (`gc.rs`, `compact.rs`, `slide_oracle.rs`): reads every slot; a
-  forwarded or frozen survivor's slot takes its new reference, a dead one the tombstone; `SIZE`
-  lowered and `TOMBSTONES` raised by the dropped count. No hash is computed in the collector, no
-  entry moves, so no reader ever meets a half-placed table. A frozen region's re-form moves
-  Symbols, never their hashes.
+  TOMBSTONES + 1` would pass half the capacity, a table for the rehash) outside the lock, then
+  under it search again and insert, or rehash into the prepared table and insert — the copy and the
+  install in one critical section, as ADR-023 D.3's growth makes them today.
+- **The rehash rule**: into 2^k ≥ 4 × (`SIZE` + 1) slots, at the build and at every rehash, which
+  may shrink the table after many drops. After a rehash the live entries fill at most a quarter of
+  the slots, so at least a quarter of the slots' worth of insertions or drops (tombstones) comes
+  before the next: amortised O(1) rehashed entries an insertion, and between 4 and 8 slots a live
+  Symbol at a rehash. Both rules first written here fail under churn (RV-S0's simulation: a steady
+  live set, one drop and one insertion a collection, 50 000 rounds): doubling the capacity grew a
+  live set of 1 500 to 65 536 slots, since tombstones made it grow without the live set growing;
+  "twice the live entries' need" (2^k ≥ 2 × (`SIZE` + 1)) rehashed at the threshold at every
+  insertion for a live set of 4 095 (24 993 rehashes of 2 046 entries each). The rule above took 7
+  to 13 rehashes in the same runs.
+- **The collector's weak pass** (`gc.rs`, `compact.rs`, `slide_oracle.rs`, the re-form's
+  `reform.rs`): reads every slot; a forwarded or frozen survivor's slot takes its new reference, a
+  dead one the tombstone, and **every empty slot the new `nil`** — the array is copied untraced
+  (`gc.rs`'s pass writes `nil` past the survivors today for the same reason), so a slot left with
+  the old `nil` would hold a from-space word; `SIZE` lowered and `TOMBSTONES` raised by the dropped
+  count. No hash is computed in the collector, no entry moves, so no reader ever meets a half-placed
+  table. A frozen region's re-form moves Symbols, never their hashes.
+- **One hash function.** The table is keyed by the Symbol's hash as its completion stored it, and
+  a name is hashed for a probe by the same function: `mt_values`' mixer over the image's salt, the
+  Symbol domain and the bytes, exported as a pure function of the salt and the bytes (it is
+  crate-private today). The runtime's stand-ins complete Symbols with another hash today — FNV
+  mixed with the class index (`mt-interp`'s `StubValues`, `traits.rs`, which `Interpreter::new`
+  installs; the tests' image builder, `tests/common/mod.rs`; `mt-boot`'s `TestCompleter`,
+  `values.rs`) —, and in their images a probe hashed by the mixer would miss: duplicate Symbols, an
+  empty `method_at`. S1 moves every stand-in's Symbol hash to the canonical function (their other
+  values' hashes may stay as they are), so that every completer, the probes and `ImageView` agree.
 - **The builder** (`mt_boot::lower`, which writes the table after everything it interns): every
   Symbol is completed already, so its hash is its `H1`; the table is filled in the Symbols' byte
-  order (so two builds stay byte-identical) at the capacity the live count needs. A built image has
-  no tombstone: the save's collection may make some, which a format-2 image may carry.
+  order (so two builds stay byte-identical) at the rehash rule's capacity. A built image has no
+  tombstone: the save's collection may make some, which a format-2 image may carry.
 - **Readers**: `ImageView::symbols` answers the live entries in slot order and `find_symbol`
-  becomes a probe (it is a linear scan today, below); `ImageView` computes the hash from the image
-  header's salt with `mt_values`' mixer, exported for it as a pure function of the salt and the
-  bytes (it is crate-private today).
+  becomes a probe (it is a linear scan today, below), hashing with the image header's salt.
 - **The loader** validates the table as it validates the rest (ADR-005's M1a notes: "`load`
-  validates everything"): the shape, each Symbol reachable from its home slot without an empty
-  slot between, `SIZE` and `TOMBSTONES` equal to the counts, the load factor; a violation refuses
-  the image.
+  validates everything"): the shape, **each Symbol's stored hash equal to the hash of its salt and
+  bytes**, each Symbol reachable from its home slot without an empty slot between, `SIZE` and
+  `TOMBSTONES` equal to the counts, the load factor; a violation refuses the image. The hash check
+  reads every Symbol's bytes once, a few milliseconds at application size beside the open's
+  0.19 s.
 - **Adversarial names.** The hash is 32 bits of a 64-bit mix seeded by the image's salt, which an
   image carries in its header (the shipped kernel's is public). A program that interns names an
   attacker chooses — `asSymbol` of request text — can be fed names that share a home slot, and
-  linear probing then degrades to a scan of the cluster: O(n) for n such names, never worse than
-  today's O(S) shift, and correct. Accepted as such; a server that interns untrusted text is built
+  linear probing then degrades to a scan of the cluster, for insertions and for lookups alike: O(n)
+  for n such names, where today's lookups stay O(log S) under any names and only the insertion is
+  O(S). Correct throughout. Accepted as such; a server that interns untrusted text is built
   with its own salt (`manytalk build --salt`), and the forcing tests below hold the bound.
 
 ### C. What changes, reader by reader
@@ -175,7 +216,9 @@ where today it compacts.
 | `mt-boot` `live.rs`: `symbol_table`, `search_symbol`, `intern_symbol` | the same, the live compiler's | the same change; one shared probe function with `mt-interp`'s, in `mt-heap` (both depend on it) |
 | `mt-boot` `lower.rs` (the builder) | the sorted array, built last | the hashed table, filled in byte order |
 | `mt-boot` `inspect.rs` (`ImageView::symbols`, `find_symbol`, `method_at`) | "in table order (byte order)"; `find_symbol` copies every entry and compares bytes, O(S) a call | the live entries; `find_symbol` a probe |
-| `mt-heap` `gc.rs` (`SymbolTable::find`, the weak pass), `compact.rs`, `slide_oracle.rs` | compaction in order, `SIZE` lowered | tombstones, `SIZE` and `TOMBSTONES` written; `SymbolTable::find` checks `SLOT_COUNT` 3 |
+| `mt-heap` `gc.rs` (`SymbolTable::find`, the weak pass), `compact.rs`, `slide_oracle.rs` | compaction in order, `SIZE` lowered | tombstones, the new `nil` in every empty slot, `SIZE` and `TOMBSTONES` written; `SymbolTable::find` checks `SLOT_COUNT` 3 |
+| `mt-heap` `reform.rs` (the re-form's mark finds the array, `:542`; the `frozen-verify` count of the region's table entries, `:807`) and `verify.rs` (`region_table_symbols`, `:969`) | iterate the entries `0..SIZE` | iterate every slot, skipping `nil` and tombstones |
+| `mt-interp` `traits.rs` (`StubValues`), `tests/common/mod.rs`; `mt-boot` `values.rs` (`TestCompleter`) | a Symbol's hash by FNV with the class index | the canonical Symbol hash |
 | `mt-heap` `image.rs` | format 1 | format 2 (section F); the table's validation in `load` |
 | `Symbol` primitives (`stringAsSymbol`; `primitives/text.rs`) and the runtime's ~60 `intern` calls | through `intern` | unchanged callers |
 | The JIT (`mt-jit`) | reads no symbol table (selectors are literal oops) | nothing |
@@ -184,25 +227,25 @@ where today it compacts.
 
 ### D. The slices
 
-1. **S1, the table** (M; `mt-core` layout, `mt-heap`'s shared probe and the collector's pass,
-   `mt-interp`'s `intern`, `mt-boot`'s live compiler, builder and `ImageView`, the loader's
-   validation, image format 2 with ADR-039's dictionaries — section F —, the tests): the forcing
+1. **S1, the table** (L; `mt-core` layout, `mt-heap`'s shared probe and the collector's pass,
+   `mt-interp`'s `intern`, `mt-boot`'s live compiler, builder and `ImageView`, the stand-ins'
+   Symbol hash, the loader's validation, image format 2 with ADR-039's dictionaries — section F —,
+   the tests): the forcing
    tests below; `scripts/check.sh`; the counts of this record taken again on the slice's build (the
    evidence's table, before and after), untimed.
 2. **S2, the hold** (S; documents): the timed rows of section G against main, on the release Mac.
-3. Before either, as fixes of their own that need no format change (S each, 0.8.2 or the next
-   batch, the administrator's call): `ImageView::find_symbol` as a binary search of the sorted
-   table today (F23 below), and the boot's walk of `bootstrapExcept:` over an `IdentitySet` (F22
-   below).
+3. Before either, as fixes of their own that need no format change: F22 and F23 below, which
+   slice WS-K94 is fixing; and, if the administrator wants relief in the 0.8 series, option 1b's
+   block move (S).
 
 ### E. Forcing tests
 
 Every test forces its condition whatever the corpus's size (the administrator, 2026-12-08):
 
 - **Sizes.** A table driven through 2^20 insertions of fresh names by the shared probe functions on
-  a test heap: every name found afterwards, `SIZE` exact, the load factor never past 1/2, each
-  growth rehashing every live entry once (counted); and an insertion's probes bounded (the mean
-  under 3 at every size, counted, not timed).
+  a test heap: every name found afterwards, `SIZE` exact, the live entries and tombstones never
+  past half the slots, each rehash into at least four times the live entries (counted); and an
+  insertion's probes bounded (the mean under 3 at every size, counted, not timed).
 - **The collector.** 100 000 Symbols interned, half of them held, a collection: the held ones found,
   the dropped ones absent and their slots tombstones, `SIZE` and `TOMBSTONES` exact; the same
   across a sliding compaction and a frozen region's re-form; a name interned again after its
@@ -210,6 +253,14 @@ Every test forces its condition whatever the corpus's size (the administrator, 2
 - **Tombstones.** A table filled with tombstones to its rehash point by alternating interning and
   collections: the next insertion rehashes, lookups stay correct throughout, no probe sequence
   passes the capacity.
+- **Churn at the threshold.** A steady live set at every size from 1 to 2^16, one Symbol dropped
+  and one interned per collection, 50 000 rounds each, the live set placed just below and just
+  above each rehash point: the rehashed entries an insertion bounded (amortised under 2) and the
+  slots a live entry bounded (at most 8, and at least 2 after any rehash), counted — the test that
+  doubling and "twice the need" both fail.
+- **One hash.** Symbols completed by each completer — the shipped values, `StubValues`,
+  `TestCompleter`, the tests' image builder — found by a probe hashed from the name; an image whose
+  stored Symbol hash differs from the hash of its salt and bytes refused at load.
 - **Hash collisions.** Names found at test time whose semantic hashes are equal under a fixed salt
   (a search over generated names; 32 bits fall to a birthday search of about 2^16 names), and
   names that share a home slot at the table's capacity: all interned, all found, distinct Symbols;
@@ -222,8 +273,9 @@ Every test forces its condition whatever the corpus's size (the administrator, 2
   collections forced (`MANYTALK_GC_STRESS`): every spelling one Symbol, none lost, as
   `Interpreter::intern`'s existing race test checks for the sorted table.
 - **Images.** Two builds byte-identical; a format-2 image's table validated at load and a crafted
-  one (a Symbol beyond an empty slot of its probe sequence, a wrong `SIZE`) refused; a format-1
-  image refused with the rebuild message (section F).
+  one (a Symbol beyond an empty slot of its probe sequence, a wrong `SIZE`, a wrong stored hash)
+  refused; a format-1 image refused with the rebuild message (section F); the empty slots hold the
+  current `nil` after a collection, a compaction and a re-form.
 - **Loads at size.** The size sweep's `c30000m10` point: 1 000 classes through `PackageManager`
   (this record's `lp`) with the interning moves counted — zero —, and the run's outcomes unchanged.
 
@@ -244,15 +296,19 @@ under D55's floor, about 30 minutes.
 ## Consequences
 
 - Interning and lookup by name are O(1) expected at every size; a class's load at application size
-  falls from about 78 to about 23 ms in this build, and the lock is held for a few probes.
-- The table needs at most twice the live entries' slots: 4 MiB more at application size.
-- The collector's weak pass reads every slot (2^k) instead of the live entries and writes
-  tombstones instead of compacting; it computes no hash.
+  falls from about 78 to about 23 ms in this build, and the lock is held for a few probes but for a
+  rare rehash (10 to 30 ms at application size).
+- The table needs 4 to 8 slots a live Symbol at a rehash, 2 at the least between rehashes: about
+  12 MiB more than today at application size.
+- The collector's weak pass reads and writes every slot (2^k) instead of the live entries, writes
+  tombstones instead of compacting and computes no hash.
+- One hash function for Symbols in every completer, the stand-ins included.
 - The image format moves to 2 (with ADR-039's dictionaries); format-1 images are refused and
   rebuilt (ADR-039 G).
 - The table's order is no longer the names' order. Nothing reads it in order but `ImageView`'s
   listing, which no tool shows sorted by the table (the tools sort their own lists).
-- A hostile name set can still cost O(n) per insertion (section B), no worse than today.
+- A hostile name set can still cost O(n) per insertion and per lookup in its cluster (section
+  B): insertions no worse than today, lookups worse than today's O(log S).
 
 ## Evidence
 
@@ -281,9 +337,13 @@ methods of their own selectors and literal Symbols, a `printOn:` and a class-sid
 
 - **The shift's share** of a class's load through `PackageManager`: about 5 % today, 8 % at
   `c1000m4`, 54 % at Pharo size, 71 % at application size (moves × 7.8 ns over the class's time);
-  the class's time without it is 19 to 23 ms at every size. `classDefine` alone (`lc`): its two
-  new Symbols — the class's name, which the doit interned, and one the definition interns through
-  the live compiler — account for the whole growth from 0.74 to 5.6 ms (6.8 ns a moved entry).
+  the class's time without it is 19 to 23 ms at every size. These are the doit's places: its names
+  (`s0S0Pkg…`) sort just before the padding's `sweepPad…` selectors, so an insertion moved 83 % of
+  the table at application size (310 800 of 373 656); at an average place, half the table, the
+  share would be about 60 % there and about 40 % at Pharo size. `lc`'s names (`S0Load…`) sort
+  before them too. `classDefine` alone (`lc`): its two new Symbols — the class's name, which the
+  doit interned, and one the definition interns through the live compiler — account for the whole
+  growth from 0.74 to 5.6 ms (6.8 ns a moved entry).
 - **A moved entry** costs 8.2 ns in `intern`'s worst case ((3.09 ms − 0.015 ms) / 374 591 moves at
   application size), 6.8 ns in a class's definition (`lc`).
 - **The reference suite** (today's image, 2 462 tests): 478 620 runtime interning calls of which
@@ -299,6 +359,8 @@ methods of their own selectors and literal Symbols, a `printOn:` and a class-sid
 
 Two size edges this round met on the way, outside F6 and F8; reported to the integrator for the
 audit's table:
+
+Slice WS-K94 is fixing both; they stay here as found.
 
 - **F22: `build --project` cannot build an application of 4 000 classes.**
   `SystemDictionary >> kernelClassesUnder:except:into:` (ADR-035 B.7's `bootstrapExcept:`) tests
@@ -319,5 +381,7 @@ audit's table:
 1. **The format change.** Option 2 moves the image format to 2 (with ADR-039); option 4 would keep
    format 1 at the cost of a second structure the collector keeps. Default: option 2.
 2. **Strong Symbols** for simplicity, or weak as today. Default: weak (ADR-023 D.3 stands).
-3. **F22 and F23** before 0.9 as small fixes (0.8.2's batch or the next), or with S1. Default:
-   before, since an application of 4 000 classes cannot be built today.
+3. **F22 and F23** before 0.9 as small fixes, or with S1. Default: before, since an application of
+   4 000 classes cannot be built today; slice WS-K94 is fixing them.
+4. **Option 1b**, the block move, in the 0.8 series as a stopgap before S1. Default: no — S1
+   removes the term; the administrator's call if a load at size is wanted before 0.9.

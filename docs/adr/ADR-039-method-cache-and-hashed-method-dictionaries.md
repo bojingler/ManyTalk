@@ -1,8 +1,10 @@
 # ADR-039: The method cache and hashed method dictionaries at application size — dictionaries hashed by the selector's identity hash in image format 2, the cache sized from the image with clears in O(1), the global epoch kept
 
 Status: **Proposed** (slice WS-S0, 0.9.0's design round, 2026-12-17; documents and untimed counts
-only, no runtime code changed). Defaults apply until the administrator decides; the questions are
-in "Open questions".
+only, no runtime code changed; amended the same day after the review RV-S0: `level0_follow` under
+the stamp, the epoch's share at today's geometry, the clear as a pause, resizing, option g for
+later, the migration's list). Defaults apply until the administrator decides; the questions are in
+"Open questions".
 Date: 2026-12-17
 Spec: §2.2, §28.3 ("Bindings, method dictionaries, layouts, and dispatch assumptions are validated
 resources. Code and layout modification establish synchronization boundaries and invalidate
@@ -66,9 +68,13 @@ lookups; the measuring build `placement`'s simulations, see Evidence):
 | 65 536 × 2 (4 MiB) | 1 485 116 | 1 420 316 | 35 763 |
 | 262 144 × 2 (16 MiB) | 1 485 072 | 1 420 216 | 35 233 |
 
-Of today's 1.72 million misses about 1.39 million (81 %) follow the **epoch's moves** (3 860 in
-the suite: the tests that install methods or bind globals), 234 000 (14 %) are **capacity**
-misses, 65 000 (4 %) follow the **collections** (225 clears) and 35 000 (2 %) are first lookups.
+At today's 1 024 × 2, removing the **epoch's moves** (3 860 in the suite: the tests that install
+methods or bind globals) from a cache already kept across the collections takes the misses from
+1.67 to 0.50 million: 1.17 million (68 %) of today's 1.72 million follow the epoch; 49 000 (3 %)
+follow the **collections** (225 clears); the remaining 0.50 million (29 %) are **capacity** misses
+and first lookups. With a cache too large to evict anything the shares read 1.39 million (81 %)
+for the epoch, 65 000 (4 %) for the collections, 35 000 (2 %) first lookups, and 234 000 (14 %)
+of today's misses are capacity misses.
 On the `c1000m4` image (1 673 classes) the suite misses 2.07 million times, 0.50 million of them
 capacity misses (a larger image, tests that walk it). A miss scans **42.8 selectors** on average
 over **2.58 classes** (73.5 million comparisons), at most 418 in one dictionary and 14 classes
@@ -130,7 +136,7 @@ of the cluster moved toward its home), under the world stop as today: no tombsto
 collector never removes from a dictionary. Memory: 2^k ≥ 2 × `SIZE` slots in each array where
 today's are about 1.5 × `SIZE`: about 200 KiB more today, about 8 MiB more at application size
 (the padding's classes of 10 methods double from 16 to 32 slots; 6 % of 125 MB). A load factor of
-2/3 would keep today's sizes for most classes at about 4 probes for an absent selector instead of
+2/3 would keep today's sizes for most classes at about 5 probes for an absent selector instead of
 2.5: M1's choice, by its counts. Option 4 saves little of that (most dictionaries are small, and a
 small hashed one is as fast) at the price of two forms in every reader. Option 3 reintroduces F8's
 shift. Option 5 is a second structure that every class definition and installation must keep
@@ -142,22 +148,33 @@ equal for every subclass.
 |---|---|---|---|---|
 | a. 1 024 × 2, fixed (today) | 64 KiB | 1.72 million | every key of 12 000 misses | — |
 | b. Sized from the image's methods at the session's start, a set per 8 methods, 1 024 to 16 384 sets (recommended) | 128 KiB today (2 048 sets), 1 MiB at Pharo and application size | between 1.51 and 1.72 million (2 048 sets were not simulated) | 12 000 keys: 17 % miss; 48 000: 83 % | the mask a field instead of a constant (one load on the hit path, in the hold) |
-| c. As b up to 65 536 sets | 4 MiB at size | as b | 48 000 keys: 16 %; 192 000: 35 to 39 % | 127 workers × 4 MiB = 508 MiB on the 128-thread machine |
+| c. As b up to 65 536 sets | 4 MiB at size | as b | 48 000 keys: 16 %; 192 000: 35 to 39 % | 127 workers × 4 MiB = 508 MiB on the 128-thread machine; `cache_index` still a `u16` (65 536 sets are indices 0 to 65 535) |
 | d. A shared second level behind each worker's first | one shared table | as a | as its size | publication across workers of entries that hold oops, cleared at every collection: a design of its own |
 
-With b or c the **clear** must stop costing the cache's size: a memset of 1 MiB at each of the
-suite's 4 086 clears is about 0.1 s, of 4 MiB 0.5 s, and a load through `PackageManager` clears 14
-times a class — 30 000 classes at 4 MiB, about 40 s of memsets. The entry's 64-bit stamp, compared
-at every hit today against the epoch, becomes the epoch and the worker's clears since its last full
-clear (the low 24 bits): a clear is an increment, a full clear only when the counter wraps (once
-in 16 million clears). An entry keeps its 32 bytes and a set its one line.
+With b or c the **clear** must stop costing the cache's size, and first for the **pauses**: every
+collection empties every worker's cache inside its stop (`Roots::trace`), and a compaction visits
+the roots twice — at 127 workers option b's memsets are 127 MiB a collection, 254 MiB a compaction,
+several milliseconds of pause where today's 64 KiB caches take 8 MiB. Beside the pauses, a memset
+of 1 MiB at each of the suite's 4 086 clears is about 0.1 s, of 4 MiB 0.5 s, and a load through
+`PackageManager` clears 14 times a class — 30 000 classes at 4 MiB, about 40 s. The entry's 64-bit
+stamp, compared at every hit today against the epoch, becomes the epoch and the worker's clears
+since its last full clear (the low 24 bits): a clear is an increment, a full clear only when the
+counter wraps (once in 16 million clears). An entry keeps its 32 bytes and a set its one line.
+
+**Sized when?** At the session's start, as WS-K82 sizes Level 0's tables, the cache keeps the size
+of the image it opened: a session that loads an application into today's image keeps 2 048 sets
+however many methods it loads. A clear is the natural moment to resize — the cache is empty then —,
+so M2 also resizes at a collection's clear when the image's methods (counted by the installations
+and removals) have passed twice the count the size was taken from, the Level 0 arrays with it; an
+issue record's `cache_index` from before the resize then names a set that `level0_follow` finds
+empty or out of range, which it already treats as "no way holds the method".
 
 **What a change flushes, and the collections.**
 
 | Option | The suite's misses it removes (1×) | What it changes |
 |---|---|---|
 | e. Entries kept across collections where the selector and the method lie in the frozen region (ADR-033 H.7's open question) | at most 65 000 (4 %) | a frozen test at the fill and a filter at the clear; a re-form must clear |
-| f. Selective invalidation: an installation makes stale only the entries and inline caches of its selector (per-selector versions), not every worker's every entry | up to 1.39 million (81 %); during loads nearly all their misses | the epoch's contract with attempts (ADR-019 B.10), Level 0's validation (ADR-022 C.5) and the inline caches (ADR-036 B.6) |
+| f. Selective invalidation: an installation makes stale only the entries and inline caches of its selector (per-selector versions), not every worker's every entry | 1.17 million (68 %) at today's geometry, 1.39 million (81 %) with a cache that never evicts; during loads nearly all their misses | the epoch's contract with attempts (ADR-019 B.10), Level 0's validation (ADR-022 C.5) and the inline caches (ADR-036 B.6) |
 | g. No epoch move for the installation of a selector no class implements (no cached lookup can have found it) | the share of loads that bring new selectors | the same contracts, for that case: an attempt that met `doesNotUnderstand:` before such an install must still see the boundary |
 
 ### C. The recommendation
@@ -168,26 +185,37 @@ in 16 million clears). An entry keeps its 32 bytes and a set its one line.
    deep cost what their depth costs. Every reader goes through one module of `mt-heap` (lookup,
    insertion, removal, iteration over the live slots), shared by `mt-interp`, `mt-boot` and the
    tests' image builder.
-2. **The cache sized from the image's methods** (option b), with **clears in O(1)** by the stamp.
-   16 384 sets at most, so `Level0Issue::cache_index` stays a `u16` (ADR-028's record unchanged)
-   and 127 workers take at most 127 MiB.
+2. **The cache sized from the image's methods** (option b), with **clears in O(1)** by the stamp
+   and a resize at a collection's clear when the image's methods have doubled. 16 384 sets at most:
+   127 workers take at most 127 MiB. The ceiling is a question of memory, not of the record's
+   field — up to 65 536 sets the set index fits `Level0Issue::cache_index: u16` as it is, so
+   ADR-028's record is unchanged either way. `MethodCache::level0_follow` compares the stamp, not
+   the bare epoch (section D).
 3. **Not in 0.9's slices:** e (4 % of the suite's misses: not worth the frozen test), d (a design of
-   its own), and f and g, which the counts make the largest lever — 81 % of the suite's misses and
-   nearly all a load's — but whose contract is the epoch's with attempts, Level 0 and the JIT: an
-   open question for the administrator, and a record of its own if taken.
+   its own), and f, which the counts make the largest lever — 68 % of the suite's misses at today's
+   geometry and nearly all a load's — but whose contract is the epoch's with attempts, Level 0 and
+   the JIT: an open question for the administrator, and a record of its own if taken.
+4. **For later, the cheapest load lever: g.** An installation of a selector that no class
+   implements changes no lookup any cache or inline cache can hold (a lookup that found nothing
+   filled nothing), so the epoch need not move for it; the loads that bring new selectors — `lm`'s
+   2 000 methods, an application's load step — would keep their caches. What it must still respect
+   is §28.3's boundary for an attempt or a Level 0 issue that met `doesNotUnderstand:` for that
+   selector before the installation (ADR-019 B.10, ADR-022 C.5): a narrow case to settle in that
+   record, before f.
 
 ### D. Consequences for the readers and the records
 
 | Place | Change |
 |---|---|
-| `mt-interp` `send.rs` (`own_method`, `lookup_method`, `lookup_fill`; `MethodCache`'s sets, mask, stamp and clear; `set_of`) | the probe; the cache's geometry from the session; the stamp |
+| `mt-interp` `send.rs` (`own_method`, `lookup_method`, `lookup_fill`; `MethodCache`'s sets, mask, stamp and clear; `set_of`) | the probe; the cache's geometry from the session and its resize; the stamp |
+| `mt-interp` `send.rs` `MethodCache::level0_follow` (called from `level0.rs`'s lesson, `:2021`) | it finds the method's way by `e.epoch == epoch`, the issue's bare code epoch: under the stamp it compares the epoch's part and the worker's current clear count, so that a lesson follows an entry of this epoch filled since the last clear and no other — without the change every lesson stops following |
 | `mt-interp` `primitives/objects.rs` (`behavior_install_method`, `behavior_remove_selector`, `snapshot_method_dictionary`, `behaviorMethodAt`, `methodsHoldingBindingsNamed`'s walk) | insertion with growth prepared outside the stop, as today; backward-shift removal; iteration over the live slots |
 | `mt-interp` `primitives/system.rs` (the metaclass's dictionary at a class's definition and new version) | insertion and growth through the module |
 | `mt-interp` `level0_predictor.rs` (`image_methods`, `SIZE` read) | unchanged: `SIZE` is still the count |
 | `mt-interp` `send/placement.rs` (the measuring build's simulations) | follow the shipped geometry |
 | `mt-heap` `frozen.rs` (the region's seeds) | unchanged: it reads every slot of `METHODS` and skips what is no method |
 | `mt-boot` `lower.rs` (the builder), `live.rs` (a new class's dictionaries), `declared.rs` (the generated method's install), `inspect.rs` (`ImageView`'s `methods_of`, `method_at`, `lookup`, `method_count`) | through the module; the builder fills each dictionary in plan order, so two builds stay byte-identical |
-| `mt-process` `Level0Issue::cache_index` | stays `u16` (16 384 sets at most) |
+| `mt-process` `Level0Issue::cache_index` | stays `u16`: up to 65 536 sets fit, the ceiling is 16 384 |
 | Restricted Level 0's per-slot arrays (`level0`, `level0_record`, `level0-bound`'s) | sized with the cache: 5 bytes a slot, 160 KiB a worker at 16 384 sets, only where the flag considers a send |
 | The JIT (`mt-jit`, `mt-interp`'s `jit.rs`) | nothing: its inline caches keep their layout and the epoch; an inline cache's miss reaches a cheaper lookup |
 | `Behavior >> methodDictionary`'s snapshot (ADR-021 L.12) | its order becomes the slots' (an `IdentityDictionary` answers it, whose order is its own already) |
@@ -198,14 +226,14 @@ inline caches as they are.
 
 ### E. The slices
 
-1. **M1, hashed method dictionaries** (M; with ADR-038's S1 on one branch, merged in one batch so
-   that the format moves once): the module, every reader of section D, the builder, the loader's
-   validation of each dictionary (every selector reachable from its home, `SIZE` the count), the
-   forcing tests below, `scripts/check.sh`; the counts of this record taken again (the suite's
-   comparisons a miss, the loads' installation scans).
+1. **M1, hashed method dictionaries** (M to L; with ADR-038's S1, which is L, on one branch,
+   merged in one batch so that the format moves once): the module, every reader of section D, the
+   builder, the loader's validation of each dictionary (every selector reachable from its home,
+   `SIZE` the count), the forcing tests below, `scripts/check.sh`; the counts of this record taken
+   again (the suite's comparisons a miss, the loads' installation scans).
 2. **M2, the cache sized from the image with clears in O(1)** (S-M; after M1, no format change): the
-   sizing rule at the session's start beside WS-K82's tables, the stamp, the simulations; ADR-026
-   B.5's amendment.
+   sizing rule at the session's start beside WS-K82's tables and the resize at a clear, the stamp
+   and `level0_follow`'s comparison, the simulations; ADR-026 B.5's amendment.
 3. **M3, the hold** (S; documents): section H, for M1 and M2 together, against main.
 
 ### F. Forcing tests
@@ -229,7 +257,11 @@ inline caches as they are.
 - **The epoch.** An installation on one worker is seen at another's next send, by the cache and by
   a compiled send's inline cache (ADR-036 B.6's existing tests, at the sized geometry).
 - **Level 0.** An issue record's `cache_index` at the largest set (16 383) and a lesson that follows
-  it on another worker's cache (the existing `level0_follow` tests at 16 384 sets).
+  it on another worker's cache (the existing `level0_follow` tests at 16 384 sets); a lesson after
+  a clear (the stamp moved, the epoch not) does not follow a pre-clear entry, and one after a resize
+  finds nothing and changes nothing.
+- **Resize.** A session over today's image that loads 30 000 methods: the cache resized at the next
+  collection's clear, every send answering what `lookup_method` finds before and after.
 - **Sizes.** A session over the `c30000m10` image allocates 16 384 sets, one over today's image the
   rule's 2 048; the suite's outcomes at both unchanged.
 
@@ -265,16 +297,26 @@ the 0.8 series leaves support when 0.9.0 is cut.
   together, as the archive ships them; a checkout's `build/kernel.mtimage` and a project's
   `build/<name>.mtimage` are rebuilt by `manytalk build`. The CHANGELOG of 0.9.0 says so.
 - **`ensure_image`** (`run`, `test`, `serve` without `--image`): a default image of format 1 is
-  refused with the message above, as an image of another layout is refused today; rebuilding it
-  automatically is an open question.
+  refused at the load with the message above — today `run`, `test` and `serve` load an image of
+  another layout without comparing it (`docs/development.md`; only `verify` refuses one), so this
+  is new. The order of ADR-021 G.1 matters for the message: a stale `build/kernel.mtimage` in the
+  working directory (a checkout's) takes precedence over the image bundled next to the executable,
+  so a user who unpacks 0.9.0 and runs it inside an old checkout meets the old image; the message
+  names the image's path and says that it took precedence and is to be rebuilt or removed.
+  Rebuilding it automatically is an open question.
+- **`manytalk inspect`** refuses a format-1 image with the same message (it opens the image through
+  the same loader) instead of describing it.
 - **A server** swaps its binary only with a fresh image (ADR-023 G.8's rule); a format-1 image now
   fails at the load, not later.
 - **Windows**: the same code and the same format (little-endian 64-bit words; the tables' order a
   function of the salt and the contents, no address), so images stay byte-identical across
   platforms as today; the x86-64 JIT reads neither table. The cache's memory at 127 workers is
-  section B's; the readings of section H on the administrator's Windows machine, under
-  `windows-runs`' rules and with notice.
+  section B's; the readings of section H on the administrator's Windows machine, with notice.
 - **The size sweep** (`tools/size_sweep.py`) and the stage gates build their images: nothing.
+- **The documents that name format 1**: `README.md`'s two `--version` lines (macOS and Windows),
+  `docs/development.md`'s `manytalk version` row, the roadmap's "Platforms and formats", ADR-005's
+  notes; and `crates/manytalk/tests/cli.rs`'s layout test (an image of layout 9 crafted from a
+  fresh one, which becomes a format test).
 
 ### H. Holds I would take
 
@@ -283,8 +325,11 @@ release Mac against main at L0 and L1 under D55's floor (about 45 minutes): the 
 `platform_costs` and `tx_costs`' `Plain` loop (the hit path's mask load, ADR-026 B.5's guards), the
 reference suite's wall at 1 and 15 workers, `level0_costs --only idle`, ADR-038's three rows, and
 the working-set doit of section A at `c30000m10` for W = 4 000 and 16 000 (the miss's cost with
-hashed dictionaries and with each size). On the administrator's Windows machine the `interp` rows
-and the suite at 127 workers, for the cache's size against Zen 5's 48 KiB L1d.
+hashed dictionaries and with each size), and the collections' pauses at 15 workers (the clears).
+Every count of this record is the reference executor's: M2's slice counts the misses again under
+`--parallel --jit on` (the suite's legs of `scripts/check.sh`), where the inline caches answer
+most sends first, before the hold. On the administrator's Windows machine the `interp` rows and
+the suite at 127 workers, for the cache's size against Zen 5's 48 KiB L1d and the pauses' memsets.
 
 ## Consequences
 
@@ -340,11 +385,12 @@ six, the counts' difference divided by five; no collection fell in the passes bu
 
 ## Open questions
 
-1. **Selective invalidation** (options f and g): the largest lever the counts show — 81 % of the
-   suite's misses and nearly all of a load's — but a change of the epoch's contract with attempts
-   (ADR-019 B.10), Level 0 (ADR-022 C.5) and the JIT (ADR-036 B.6). Default: not in 0.9; a record
-   of its own if the administrator wants it.
-2. **The cache's ceiling**: 16 384 sets (1 MiB a worker, `cache_index` a `u16`) or 65 536 (4 MiB,
-   508 MiB at 127 workers). Default: 16 384.
-3. **A default image of format 1**: refused with the rebuild message (as layouts are today), or
+1. **Selective invalidation** (options f and g): the largest lever the counts show — 68 % of the
+   suite's misses at today's geometry and nearly all of a load's — but a change of the epoch's
+   contract with attempts (ADR-019 B.10), Level 0 (ADR-022 C.5) and the JIT (ADR-036 B.6). Default:
+   not in 0.9; a record of its own if the administrator wants it, g first (C.4).
+2. **The cache's ceiling**, a question of memory: 16 384 sets (1 MiB a worker, 127 MiB at 127
+   workers) or 65 536 (4 MiB, 508 MiB). Either fits `cache_index: u16`. Default: 16 384.
+3. **A default image of format 1**: refused with the rebuild message, which names the image's path
+   and says that a checkout's `build/kernel.mtimage` took precedence over the bundled image, or
    rebuilt by `ensure_image` when it is the one it would have built. Default: refused.
