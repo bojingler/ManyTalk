@@ -523,6 +523,19 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **A collection's helper no longer calls through half a published reference** (slices WS-K98 and
+  WS-K99; ADR-032 A.3's note of 2026-12-17). The heap's job slot, where a collection's leader
+  offers its job — the copy, the compaction, the frozen region's re-form, the verifiers' scans — to
+  the stopped workers and the copy threads, held the address of a two-word reference on the
+  leader's stack, and nothing but the code generator's order stored both words before the address
+  was published: in the heap verifier's build the second word was stored after it, and a helper
+  that entered between the two crashed (batch BC's check, a segmentation fault in the verifying
+  binary's leg with `--gc-compact always` and the region off; once in about a hundred runs of
+  WS-K98's stress of the leg on a loaded machine). The slot now holds the job's own address and
+  how a helper takes part in it as two atomic words, stored that one first by a call that is never
+  inlined, so a helper reads nothing of the leader's frame but the job. The shipped builds stored
+  both words in time, by the code generator's choice alone. `copy_model.rs` model-checks the new
+  word with a seeded defect, the entry stored after the address.
 - **`build --project` of an application of 4 000 classes and more** (slice WS-K94; the size
   audit's F22 and F23, found by the design round WS-S0). The boot's walk for the kernel's classes
   tested each class it visited against every application class, O((K + A) × A) steps, and an

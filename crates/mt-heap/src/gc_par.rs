@@ -187,20 +187,64 @@ pub(crate) trait Helpable: Sync {
 }
 
 /// The heap's one place a collection's `Job` is offered to its helpers, on a cache line of its
-/// own: the job's address while the leader's copy runs, null otherwise, the helpers inside it and
-/// the seats left. Its publish, seat-taking and retract are what `mt-conformance`'s
-/// `tests/copy_model.rs` checks (ADR-032 A.3, G.4).
+/// own: the job's address while the leader's job runs, null otherwise, how a helper enters it, the
+/// helpers inside it and the seats left. Its publish, seat-taking and retract are what
+/// `mt-conformance`'s `tests/copy_model.rs` checks (ADR-032 A.3, G.4).
+///
+/// **The job and its entry** (slices WS-K98, WS-K99): the slot holds the job's own address and its
+/// [`Entry`], `join::<H>` for a job of type `H`, as two atomic words; [`publish`](Self::publish)
+/// stores the entry, then the address, and a helper loads the address, then the entry, and calls
+/// the one with the other, so that it reads nothing of the leader's frame but the job itself. The
+/// slot held the address of the leader's `&'static dyn Helpable` before, a fat reference on the
+/// leader's stack: in the heap verifier's build (`heap-verify`) the code generator stored that
+/// reference's vtable word after the release store that published its address
+/// (`SharedHeap::verify_heap`'s `in_parts`), and a helper that entered between the two, the leader
+/// preempted there on a loaded machine, called through a vtable of 0 (batch BC's check,
+/// `compact_noregion`'s segmentation fault in `JobSlot::enter`). `publish` is never inlined: the
+/// job lives on the leader's frame too, and a call that is handed the job's address and keeps it
+/// is a boundary no store of the caller's to the job, or to what the job references, is moved
+/// past, where an inlined publish left it to the code generator's reordering again.
+///
+/// **The orderings** (every access sequentially consistent): a helper's load of the address reads
+/// one publish's address store, whose entry store comes before it, so the helper's entry load,
+/// after its address load, reads that entry or a later one; the next publish's entry store comes
+/// after this job's `retract`, whose wait until `users` is zero saw this helper's decrement, which
+/// comes after its entry load. So a helper calls the entry stored with the address it loaded, even
+/// when a later job of another type sits at the same address; and the job's own stores before its
+/// publish, the address store's release read by the helper's acquire, are visible to it. One job
+/// at a time: a job is retracted before the next is published (the collection's leader inside
+/// its stop, or the verifier's caller), which `publish` asserts in debug builds.
 #[repr(align(128))]
 pub(crate) struct JobSlot {
-    job: AtomicPtr<&'static dyn Helpable>,
+    /// The offered job, an `H` of [`publish`](Self::publish), null when none.
+    job: AtomicPtr<()>,
+    /// The offered job's [`Entry`], [`join::<H>`](join): stored before `job`, read after it.
+    entry: AtomicPtr<()>,
     users: AtomicUsize,
     seats: AtomicIsize,
+}
+
+/// How a helper takes part in a job published as an `H` (slices WS-K98, WS-K99): `join::<H>`,
+/// kept in the slot as an address (a function pointer's size).
+type Entry = unsafe fn(*const ()) -> bool;
+
+/// A helper's part in the job `job`, an `H` (slices WS-K98, WS-K99): [`Helpable::participate`]
+/// under [`or_abort_job`].
+///
+/// # Safety
+///
+/// `job` must point at a live `H`: the slot's job between its publish and its retract.
+unsafe fn join<H: Helpable>(job: *const ()) -> bool {
+    // SAFETY: the caller's.
+    let job = unsafe { &*job.cast::<H>() };
+    or_abort_job(job.what(), "helper", || job.participate())
 }
 
 impl JobSlot {
     pub(crate) fn new() -> JobSlot {
         JobSlot {
             job: AtomicPtr::new(std::ptr::null_mut()),
+            entry: AtomicPtr::new(std::ptr::null_mut()),
             users: AtomicUsize::new(0),
             seats: AtomicIsize::new(0),
         }
@@ -229,28 +273,51 @@ impl JobSlot {
         let job = self.job.load(Ordering::SeqCst);
         let mut helped = false;
         if !job.is_null() && self.seats.fetch_sub(1, Ordering::SeqCst) > 0 {
-            // SAFETY: `job` points at the leader's reference to its job, which lives until the
-            // leader's `retract`; `retract` clears the pointer and then waits until `users` is
-            // zero, and this thread raised `users` before it loaded the pointer (both sequentially
+            // The entry stored with the address just loaded (the slot's orderings, above): never
+            // null once an address was.
+            let entry = self.entry.load(Ordering::SeqCst);
+            debug_assert!(
+                !entry.is_null(),
+                "a job's entry is stored before its address"
+            );
+            // SAFETY: `entry` is the `join::<H>` that `publish` stored with `job`, an `H`'s
+            // address, as an address of a function pointer's size.
+            let entry = unsafe { std::mem::transmute::<*mut (), Entry>(entry) };
+            // SAFETY: `job` points at the leader's job, an `H`, which lives until the leader's
+            // `retract`; `retract` clears the address and then waits until `users` is zero, and
+            // this thread raised `users` before it loaded the address (both sequentially
             // consistent), so either it read null or the leader waits for it to leave.
-            let job: &dyn Helpable = unsafe { *job };
-            helped = or_abort_job(job.what(), "helper", || job.participate());
+            helped = unsafe { entry(job) };
         }
         self.users.fetch_sub(1, Ordering::SeqCst);
         helped
     }
 
-    /// Offers `job` to `seats` helpers until [`retract`](Self::retract).
+    /// Offers `job` to `seats` helpers until [`retract`](Self::retract): the seats, the job's
+    /// entry `join::<H>`, then its address, the store that publishes it (slices WS-K98, WS-K99).
+    /// Never inlined, so that every store of the caller's to the job comes before the call (the
+    /// slot's rustdoc).
     ///
     /// # Safety
     ///
-    /// `job` must stay valid until `retract` returns.
-    pub(crate) unsafe fn publish(&self, job: *const &'static dyn Helpable, seats: usize) {
+    /// `job` must stay valid until `retract` returns, and no other job may be published meanwhile
+    /// (one job at a time).
+    #[inline(never)]
+    pub(crate) unsafe fn publish<H: Helpable>(&self, job: &H, seats: usize) {
+        debug_assert!(
+            self.job.load(Ordering::SeqCst).is_null(),
+            "one job at a time in the heap's job slot"
+        );
         self.seats.store(
             isize::try_from(seats).unwrap_or(isize::MAX),
             Ordering::SeqCst,
         );
-        self.job.store(job.cast_mut(), Ordering::SeqCst);
+        let entry: Entry = join::<H>;
+        self.entry.store(entry as *mut (), Ordering::SeqCst);
+        self.job.store(
+            std::ptr::from_ref(job).cast::<()>().cast_mut(),
+            Ordering::SeqCst,
+        );
     }
 
     /// Withdraws the job and waits until no helper is inside it.
@@ -2411,15 +2478,11 @@ mod imp {
                 lap!(leader.laps, eph_ns);
             };
             if threads > 1 {
-                let erased: &dyn Helpable = &job;
-                // SAFETY: only the trait object's lifetime bound changes (the layout is the
-                // same); the reference is published to the heap's job slot and withdrawn by
-                // `retract` (`Finish`'s drop) below, which waits until no helper is inside the
-                // job, before `job` goes out of scope.
-                let erased: &'static dyn Helpable = unsafe { std::mem::transmute(erased) };
                 let slot = self.copiers.slot();
-                // SAFETY: `erased` lives on this frame until `retract` returns below.
-                unsafe { slot.publish(&erased, threads - 1) };
+                // SAFETY: the job is published to the heap's job slot and withdrawn by `retract`
+                // (`Finish`'s drop) below, which waits until no helper is inside it, before `job`
+                // goes out of scope; the round's leader publishes one job at a time.
+                unsafe { slot.publish(&job, threads - 1) };
                 let _finish = Finish {
                     job: &job,
                     slot: Some(slot),

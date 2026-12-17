@@ -239,6 +239,15 @@ seats — k − 1 for k copying threads, chosen per collection by the count-up
   first collection past 32 MiB live.
 - **No waiting for seats.** The copy never waits for a seat, so under the reference executor, whose
   only worker leads, the copy threads are its helpers.
+- **The job slot** (`JobSlot`, one cache line; ADR-032 A.3). It holds the job's address, its entry
+  (`join::<H>`, how a helper takes part in a job of type `H`), the helpers inside and the seats
+  left. The leader stores the seats, the entry, then the address, in a call never inlined, so that
+  its own stores to the job on its frame come first; a helper raises `users`, loads the address,
+  takes a seat, loads the entry and calls it with the address; the retract clears the address and
+  waits until `users` is zero. The copy, the compaction, the re-form's mark and the verifiers' scans
+  publish through it, one job at a time. A helper reads nothing of the leader's frame but the job
+  itself (WS-K98, WS-K99: the slot held the address of a fat reference on that frame, whose second
+  word the heap verifier's build stored after the publish).
 - **Work.** Threads claim objects by a compare-and-swap of their header, scan from private stacks,
   hand work to idle threads through donation deques, and end each scan phase on one busy count. An
   attempt label's open chunk is shared by the threads, so its ranges stay as few as the serial

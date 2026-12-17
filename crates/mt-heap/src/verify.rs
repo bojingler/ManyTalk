@@ -255,15 +255,12 @@ impl SharedHeap {
                     self.0.retract();
                 }
             }
-            let erased: &dyn Helpable = &job;
-            // SAFETY: only the trait object's lifetime bound changes (the layout is the same);
-            // the reference is published to the heap's job slot and withdrawn by `retract`
-            // (`Retract`'s drop) below, which waits until no helper is inside the job, before
-            // `job` goes out of scope — the copy's own pattern (`gc_par`'s `copy_parallel`).
-            let erased: &'static dyn Helpable = unsafe { std::mem::transmute(erased) };
             let slot = self.copiers.slot();
-            // SAFETY: `erased` lives on this frame until `retract` returns below.
-            unsafe { slot.publish(&erased, count - 1) };
+            // SAFETY: the job is published to the heap's job slot and withdrawn by `retract`
+            // (`Retract`'s drop) below, which waits until no helper is inside it, before `job`
+            // goes out of scope — the copy's own pattern (`gc_par`'s `copy_parallel`); a check
+            // runs after the collection's own job was retracted, one job at a time.
+            unsafe { slot.publish(&job, count - 1) };
             let _retract = Retract(slot);
             // The held idle workers look at the job slot when woken, as the compaction wakes them
             // (ADR-032 B.1; `compact.rs`), so that they join from the start.

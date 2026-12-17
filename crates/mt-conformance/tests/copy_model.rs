@@ -6,16 +6,20 @@
 //!
 //! # The job slot (`JobSlot`)
 //!
-//! A leader publishes each round's job — the seats first, then the job's address —, runs it, and
-//! retracts it: the address cleared, then a wait until no helper is inside, then the seats
-//! cleared; then the job is freed (its frame returns). Helpers look at the slot: a look that
-//! finds a job and a seat raises `users`, loads the address, takes a seat (`seats` decremented
-//! while positive), takes part, and lowers `users`. Each atomic operation is one step; the
-//! accesses are sequentially consistent.
+//! A leader publishes each round's job — the seats first, then the job's entry (how a helper
+//! takes part in a job of its type, `join::<H>`; slices WS-K98, WS-K99), then the job's address —,
+//! runs it, and retracts it: the address cleared, then a wait until no helper is inside, then the
+//! seats cleared; then the job is freed (its frame returns). Each round's job is of another type,
+//! its entry another. Helpers look at the slot: a look that finds a job and a seat raises `users`,
+//! loads the address, takes a seat (`seats` decremented while positive), loads the entry, takes
+//! part through it, and lowers `users`. Each atomic operation is one step; the accesses are
+//! sequentially consistent.
 //!
 //! - **(U)** no helper takes part in a job that was freed: whenever a helper is inside a round's
 //!   job, that job lives;
 //! - **(S)** a round has at most its seats of helpers;
+//! - **(P)** a helper takes part through its job's own entry: the entry it loads after the address
+//!   is the one stored with that address, never none or an earlier job's;
 //! - **(J)** no state is stuck: every terminal state has the leader done.
 //!
 //! # The phases' end (`Job::run_phase`, `Job::idle_wait`, `Job::scan`)
@@ -76,10 +80,12 @@
 //! # Seeded defects
 //!
 //! Each [`Defect`] switches one step to a plausible wrong form, and `every_seeded_defect_is_found`
-//! finds the counterexample to the property it breaks: fifteen, four of them the consecutive
-//! phases' (`left` never reset, a hand-in after the count, no exit on finishing, a stale join) and
-//! three the batch claims' (a wait for a claim while holding one, a block taken without the fit,
-//! a refill that does not read the word again).
+//! finds the counterexample to the property it breaks: sixteen, four of them the job slot's (the
+//! last, the entry stored after the address, the order WS-K98 found the code generator to have
+//! made of the fat reference's two words), four the consecutive phases' (`left` never reset, a
+//! hand-in after the count, no exit on finishing, a stale join) and three the batch claims' (a wait
+//! for a claim while holding one, a block taken without the fit, a refill that does not read the
+//! word again).
 
 use std::fmt;
 
@@ -95,6 +101,9 @@ enum Defect {
     RetractWithoutWait,
     /// The helper takes part without taking a seat.
     SeatsUnchecked,
+    /// The leader stores the job's entry after its address (slices WS-K98, WS-K99): a helper that
+    /// loads the address between the two calls no entry, or an earlier job's.
+    EntryAfterAddress,
     /// A thief pops from a deque before it raises the busy count.
     PopBeforeBusyUp,
     /// A thread goes idle without taking its own deque back.
@@ -124,6 +133,7 @@ enum Defect {
 
 const PROPERTY_U: &str = "(U) no helper takes part in a freed job";
 const PROPERTY_S: &str = "(S) at most the seats of helpers take part";
+const PROPERTY_P: &str = "(P) a helper takes part through its job's own entry";
 const PROPERTY_J: &str = "(J) no job-slot state is stuck";
 const PROPERTY_E: &str = "(E) a phase ends with no work left";
 const PROPERTY_D: &str = "(D) the leader goes on after every helper left";
@@ -154,6 +164,8 @@ enum HelperPc {
     Load,
     /// It loaded this round's job and takes a seat.
     Seat(u8),
+    /// It took a seat in this round's job and loads the entry, to take part through it.
+    Entry(u8),
     /// Inside this round's job (taking part).
     Inside(u8),
     /// It lowers `users`.
@@ -165,7 +177,9 @@ enum HelperPc {
 enum LeaderPc {
     /// The round's job exists; the seats are stored next.
     Publish,
-    /// The seats are stored; the address next.
+    /// The seats are stored; the entry next (`EntryAfterAddress`: after the address).
+    Entry,
+    /// The entry is stored; the address next (`EntryAfterAddress`: the seats are).
     Address,
     /// The job runs; the retract clears the address next.
     Running,
@@ -181,6 +195,8 @@ enum LeaderPc {
 struct SlotState {
     /// The published address: 0 or the round.
     job: u8,
+    /// The published entry: 0 (none yet) or the round whose job's type it is.
+    entry: u8,
     users: u8,
     seats: i8,
     /// The round whose job lives (0 none).
@@ -196,6 +212,7 @@ struct SlotState {
 
 const BROKE_U: u8 = 1;
 const BROKE_S: u8 = 2;
+const BROKE_P: u8 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum SlotAction {
@@ -237,6 +254,7 @@ impl Model for SlotModel {
     fn init_states(&self) -> Vec<SlotState> {
         vec![SlotState {
             job: 0,
+            entry: 0,
             users: 0,
             seats: 0,
             alive: 1,
@@ -265,11 +283,27 @@ impl Model for SlotModel {
             SlotAction::Leader => match s.leader {
                 LeaderPc::Publish => {
                     s.seats = self.seats;
-                    s.leader = LeaderPc::Address;
+                    s.leader = if self.has(Defect::EntryAfterAddress) {
+                        LeaderPc::Address
+                    } else {
+                        LeaderPc::Entry
+                    };
+                }
+                LeaderPc::Entry => {
+                    s.entry = s.round;
+                    s.leader = if self.has(Defect::EntryAfterAddress) {
+                        LeaderPc::Running
+                    } else {
+                        LeaderPc::Address
+                    };
                 }
                 LeaderPc::Address => {
                     s.job = s.round;
-                    s.leader = LeaderPc::Running;
+                    s.leader = if self.has(Defect::EntryAfterAddress) {
+                        LeaderPc::Entry
+                    } else {
+                        LeaderPc::Running
+                    };
                 }
                 LeaderPc::Running => {
                     s.job = 0;
@@ -312,17 +346,24 @@ impl Model for SlotModel {
                     }
                     HelperPc::Load => match s.job {
                         0 => HelperPc::Leave,
-                        job if self.has(Defect::SeatsUnchecked) => Self::enter(&mut s, job, self),
+                        job if self.has(Defect::SeatsUnchecked) => HelperPc::Entry(job),
                         job => HelperPc::Seat(job),
                     },
                     HelperPc::Seat(job) => {
                         let seat = s.seats;
                         s.seats -= 1;
                         if seat > 0 {
-                            Self::enter(&mut s, job, self)
+                            HelperPc::Entry(job)
                         } else {
                             HelperPc::Leave
                         }
+                    }
+                    HelperPc::Entry(job) => {
+                        // The entry the helper calls with the address it loaded: that job's own.
+                        if s.entry != job {
+                            s.broke |= BROKE_P;
+                        }
+                        Self::enter(&mut s, job, self)
                     }
                     HelperPc::Inside(job) => {
                         // Taking part reads the job: it must live.
@@ -352,6 +393,7 @@ impl Model for SlotModel {
         vec![
             Property::always(PROPERTY_U, |_, s: &SlotState| s.broke & BROKE_U == 0),
             Property::always(PROPERTY_S, |_, s: &SlotState| s.broke & BROKE_S == 0),
+            Property::always(PROPERTY_P, |_, s: &SlotState| s.broke & BROKE_P == 0),
             Property::always(PROPERTY_J, |m: &SlotModel, s: &SlotState| {
                 let mut out = Vec::new();
                 m.actions(s, &mut out);
@@ -1413,6 +1455,8 @@ const SEEDED: &[(Defect, &str)] = &[
     (Defect::LoadBeforeUsers, PROPERTY_U),
     (Defect::RetractWithoutWait, PROPERTY_U),
     (Defect::SeatsUnchecked, PROPERTY_S),
+    // The job's entry (slices WS-K98, WS-K99): stored after the address.
+    (Defect::EntryAfterAddress, PROPERTY_P),
     (Defect::PopBeforeBusyUp, PROPERTY_E),
     (Defect::IdleWithOwnDeque, PROPERTY_E),
     (Defect::BusyUpUnconditional, PROPERTY_E),
@@ -1434,9 +1478,10 @@ fn every_seeded_defect_is_found() {
     let mut missed = Vec::new();
     for &(defect, property) in SEEDED {
         let found = match defect {
-            Defect::LoadBeforeUsers | Defect::RetractWithoutWait | Defect::SeatsUnchecked => {
-                slot(Some(defect))
-            }
+            Defect::LoadBeforeUsers
+            | Defect::RetractWithoutWait
+            | Defect::SeatsUnchecked
+            | Defect::EntryAfterAddress => slot(Some(defect)),
             Defect::LeftNeverReset
             | Defect::HandInAfterLeft
             | Defect::NoExitOnFinished
