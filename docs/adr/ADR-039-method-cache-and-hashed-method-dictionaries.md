@@ -1,0 +1,350 @@
+# ADR-039: The method cache and hashed method dictionaries at application size — dictionaries hashed by the selector's identity hash in image format 2, the cache sized from the image with clears in O(1), the global epoch kept
+
+Status: **Proposed** (slice WS-S0, 0.9.0's design round, 2026-12-17; documents and untimed counts
+only, no runtime code changed). Defaults apply until the administrator decides; the questions are
+in "Open questions".
+Date: 2026-12-17
+Spec: §2.2, §28.3 ("Bindings, method dictionaries, layouts, and dispatch assumptions are validated
+resources. Code and layout modification establish synchronization boundaries and invalidate
+affected assumptions."), §33 (D2). ADR-005 (the image format), ADR-019 B.10, ADR-021 C.3 and L.12,
+ADR-022 B.1 and C.5, ADR-026 B.5 (the method cache, load-bearing) and its amendment for 0.7.0
+(D153), ADR-028 (`Level0Issue`), ADR-033 G.5 and H.7, ADR-036 B.6 (the inline caches and the
+epoch), ADR-038 (its companion: Symbol interning); the size-sensitivity audit's F6 and F20
+([size-sensitivity-audit.md](../size-sensitivity-audit.md), section 9, slice 8); the
+administrator's decisions D45, D153, D179.
+
+## Context
+
+**The administrator's words.** As ADR-038's: D179 puts the audit's slices 7 and 8 at the 0.9
+boundary, each with its ADR, both changing the image format; applications of 10 000 to 30 000
+classes, forcing tests rather than "the suite passes at N" (2026-12-08); 0.8.2 first, then 0.9.0
+(2026-12-17).
+
+**The method cache today** (ADR-026 B.5 as amended for 0.7.0, slice WS-SC1; `mt-interp`'s
+`send.rs`): per worker 1 024 sets of two ways, 64 KiB; the set of `(class index, selector)` from a
+multiplicative mix of the class index and the selector's identity hash; least recently used
+replacement; every entry stamped with the code-modification epoch. It is **emptied at every
+collection** (its entries hold the selector's and the method's oops, which a collection moves:
+`Interpreter`'s `Roots::trace`) and by the installing worker at every epoch move
+(`bump_code_epoch`); the other workers' entries go stale by their stamps. Restricted Level 0
+keeps a summary byte and a predictor record's index per slot beside it, and an issue record
+carries the set (`Level0Issue::cache_index: u16`, `mt-process`'s `level0.rs`).
+
+**A miss** (`lookup_fill`, out of line) walks the superclass chain and, in each class, scans the
+method dictionary's `SELECTORS` linearly (`own_method`). The dictionary is `{ SELECTORS. METHODS.
+SIZE }` (`mt_core::layout::method_dictionary`): two parallel Arrays in installation order, `nil`
+past `SIZE`, doubled when full; an installation scans the selectors for the one it replaces
+(`behavior_install_method`, under the world stop), a removal moves the last entry into the hole.
+
+**The JIT's inline caches** (ADR-036 B.6): per worker and send site, `{ key, index, epoch, … }`,
+no oop, filled from what a send the runtime made resolved to (`IcFill`) — the method cache's
+answer — and compared at every hit against the epoch. A collection leaves them; an epoch move makes
+every one stale lazily; a full code region empties them in a stop. Compiled code reads no method
+dictionary and uses the method cache only on an inline cache's miss.
+
+**What a method dictionary's change flushes.** Every installation and removal, and every
+`Smalltalk at:put:`, advances the one global epoch (§28.3; ADR-006 hook 8): every worker's method
+cache and inline caches go stale at once, whatever the change. Attempts compare the epoch at sends
+(ADR-019 B.10), restricted Level 0 at an issue's validation (ADR-022 C.5).
+
+**The audit's F6** simulated the cache against working sets: a hit rate of 98 % at 1 000 pairs
+under Zipf access, 74 % at 10 000 and 55 % at 100 000; under uniform access 93 %, 20 % and 2 %.
+F20's rest: a method's installation scans its class's selectors.
+
+## Decision
+
+### A. The counts that decide (section "Evidence" has their making)
+
+**The reference suite's misses, by cause** (today's image, the reference executor, 502.5 million
+lookups; the measuring build `placement`'s simulations, see Evidence):
+
+| Cache | Misses | Without the collections' clears | Without the clears and the epoch's (a bound) |
+|---|---:|---:|---:|
+| 1 024 × 2 (today, 64 KiB) | 1 718 615 | 1 669 342 | 500 052 |
+| 4 096 × 2 (256 KiB) | 1 511 581 | 1 451 299 | 112 910 |
+| 16 384 × 2 (1 MiB) | 1 490 260 | 1 426 298 | 48 816 |
+| 65 536 × 2 (4 MiB) | 1 485 116 | 1 420 316 | 35 763 |
+| 262 144 × 2 (16 MiB) | 1 485 072 | 1 420 216 | 35 233 |
+
+Of today's 1.72 million misses about 1.39 million (81 %) follow the **epoch's moves** (3 860 in
+the suite: the tests that install methods or bind globals), 234 000 (14 %) are **capacity**
+misses, 65 000 (4 %) follow the **collections** (225 clears) and 35 000 (2 %) are first lookups.
+On the `c1000m4` image (1 673 classes) the suite misses 2.07 million times, 0.50 million of them
+capacity misses (a larger image, tests that walk it). A miss scans **42.8 selectors** on average
+over **2.58 classes** (73.5 million comparisons), at most 418 in one dictionary and 14 classes
+deep.
+
+**Loading code** flushes far more than it fills. Per item loaded (untimed counts at every size
+alike):
+
+| Load | Epoch moves | Misses | Selectors compared in the misses | Compared by the installation's scan |
+|---|---:|---:|---:|---:|
+| A class by `classDefine` (`lc`) | 2 | 375 | 14 900 | — |
+| A method into a class of 2 000 (`lm`) | 1 | 540 | 18 000 | 1 000 on average (2 000 × 1 999 / 2 for the load) |
+| A class of 12 methods by `PackageManager` (`lp`) | 14 | 1 050 | 39 000 | 55 |
+| A method of an application's load step (`build --project`, 4 000 methods) | 1 | 1.2 | 63 | 1.5 |
+
+**Application-size working sets** (the `c30000m10` image; a doit that sends W padding methods by
+`perform:` over W instances of distinct classes, round robin and in a random order; each element
+brings three keys; misses per element and pass in the steady state):
+
+| W elements (keys) | 1 024 × 2 | 4 096 × 2 | 16 384 × 2 | 65 536 × 2 | 262 144 × 2 |
+|---|---:|---:|---:|---:|---:|
+| 1 000 (3 000) | 2.35 | 0.20 | 0.02 | 0 | 0 |
+| 4 000 (12 000) | 3.00 | 2.28 | 0.51 | 0.03 | 0 |
+| 16 000 (48 000) | 3.00 | 3.00 | 2.49 | 0.47 | 0.01 |
+| 64 000 (192 000) | 2.98 to 3.00 | 2.90 to 2.96 | 2.54 to 2.89 | 1.06 to 1.17 | 0.09 |
+| 256 000 (768 000) | 2.96 to 3.00 | 2.83 to 3.00 | 2.33 to 2.98 | 1.37 to 1.53 | 0.35 to 0.36 |
+
+Each such miss compared 39 selectors (the padding classes hold 10 methods each; `perform:` is
+found in `Object`).
+
+**The dictionaries' shapes today** (1 346 classes and metaclasses): 7.6 selectors on average, 418
+at most, 7 dictionaries of 100 or more and 2 of 300 or more; superclass chains 6.4 deep on average,
+14 at most; the selectors along a chain sum to 143 on average and 514 at most — the scan of a miss
+for a selector found at the chain's root. A Pharo-sized image has classes of a thousand methods
+and more, and hierarchies past 10; the administrator's forcing cases (section F) are a
+class of thousands of selectors and a hierarchy 40 deep, where a miss scans thousands.
+
+### B. The options and their costs
+
+Sizes as in ADR-038 A: **1×** (`c0`), **Pharo size** (`c10000m14`), **application size**
+(`c30000m10`).
+
+**The method dictionary.**
+
+| Option | A miss, per class it passes | A miss, the suite's average | A 40-deep miss over 50-method classes | An installation | Format |
+|---|---|---|---|---|---|
+| 1. Linear (today) | its `SIZE` compared | 42.8 compared | about 2 000 compared, and `Object`'s | `SIZE` compared, then appended | 1 |
+| 2. Hashed by the selector's identity hash (recommended) | about 2.5 probes, at a load factor of 1/2 | about 5.5 probes (1.5 in the defining class, 2.5 in each of 1.58 others) | about 100 probes | about 2.5 probes; a doubling rehashes | 2 |
+| 3. Sorted by the selector's hash, binary search | log₂ `SIZE` probes | about 8 | about 230 | O(`SIZE`) moves (F8's shape again) | 2 |
+| 4. Linear below 8 entries, hashed above | as 1 or 2 | about 5.5 | about 100 | as 1 or 2 | 2 |
+| 5. One global table `(class, selector) → method` beside the dictionaries | one probe for the defining pair, but the walk's absent pairs are not in it | a probe a class passed | 40 probes | every subclass's entry kept current: O(subclasses) | 2, or rebuilt at load |
+
+Option 2 changes the arrays' meaning, not their number: `SELECTORS` and `METHODS` stay parallel
+Arrays, now of 2^k slots (k ≥ 2), a selector at the first free slot of its probe sequence from
+`h & (2^k − 1)`, `h` its identity hash — for a Symbol its semantic hash in `H1`, the key the method
+cache already reads (`selector_key`) — so a dictionary stays valid after every collection,
+compaction, re-form and load. `SIZE` stays the count. Removal by backward shift (each later entry
+of the cluster moved toward its home), under the world stop as today: no tombstone, since the
+collector never removes from a dictionary. Memory: 2^k ≥ 2 × `SIZE` slots in each array where
+today's are about 1.5 × `SIZE`: about 200 KiB more today, about 8 MiB more at application size
+(the padding's classes of 10 methods double from 16 to 32 slots; 6 % of 125 MB). A load factor of
+2/3 would keep today's sizes for most classes at about 4 probes for an absent selector instead of
+2.5: M1's choice, by its counts. Option 4 saves little of that (most dictionaries are small, and a
+small hashed one is as fast) at the price of two forms in every reader. Option 3 reintroduces F8's
+shift. Option 5 is a second structure that every class definition and installation must keep
+equal for every subclass.
+
+**The cache's size.**
+
+| Option | Memory a worker | The suite's misses (1×) | Application-size working sets | What it adds |
+|---|---|---|---|---|
+| a. 1 024 × 2, fixed (today) | 64 KiB | 1.72 million | every key of 12 000 misses | — |
+| b. Sized from the image's methods at the session's start, a set per 8 methods, 1 024 to 16 384 sets (recommended) | 128 KiB today (2 048 sets), 1 MiB at Pharo and application size | between 1.51 and 1.72 million (2 048 sets were not simulated) | 12 000 keys: 17 % miss; 48 000: 83 % | the mask a field instead of a constant (one load on the hit path, in the hold) |
+| c. As b up to 65 536 sets | 4 MiB at size | as b | 48 000 keys: 16 %; 192 000: 35 to 39 % | 127 workers × 4 MiB = 508 MiB on the 128-thread machine |
+| d. A shared second level behind each worker's first | one shared table | as a | as its size | publication across workers of entries that hold oops, cleared at every collection: a design of its own |
+
+With b or c the **clear** must stop costing the cache's size: a memset of 1 MiB at each of the
+suite's 4 086 clears is about 0.1 s, of 4 MiB 0.5 s, and a load through `PackageManager` clears 14
+times a class — 30 000 classes at 4 MiB, about 40 s of memsets. The entry's 64-bit stamp, compared
+at every hit today against the epoch, becomes the epoch and the worker's clears since its last full
+clear (the low 24 bits): a clear is an increment, a full clear only when the counter wraps (once
+in 16 million clears). An entry keeps its 32 bytes and a set its one line.
+
+**What a change flushes, and the collections.**
+
+| Option | The suite's misses it removes (1×) | What it changes |
+|---|---|---|
+| e. Entries kept across collections where the selector and the method lie in the frozen region (ADR-033 H.7's open question) | at most 65 000 (4 %) | a frozen test at the fill and a filter at the clear; a re-form must clear |
+| f. Selective invalidation: an installation makes stale only the entries and inline caches of its selector (per-selector versions), not every worker's every entry | up to 1.39 million (81 %); during loads nearly all their misses | the epoch's contract with attempts (ADR-019 B.10), Level 0's validation (ADR-022 C.5) and the inline caches (ADR-036 B.6) |
+| g. No epoch move for the installation of a selector no class implements (no cached lookup can have found it) | the share of loads that bring new selectors | the same contracts, for that case: an attempt that met `doesNotUnderstand:` before such an install must still see the boundary |
+
+### C. The recommendation
+
+1. **Hashed method dictionaries** (option 2), in image format 2 with ADR-038's table (section G).
+   A miss costs probes in proportion to the classes it passes, not to their sizes; an installation
+   and a removal are O(1) expected (F20's rest closed); a class of 20 000 methods and a hierarchy 40
+   deep cost what their depth costs. Every reader goes through one module of `mt-heap` (lookup,
+   insertion, removal, iteration over the live slots), shared by `mt-interp`, `mt-boot` and the
+   tests' image builder.
+2. **The cache sized from the image's methods** (option b), with **clears in O(1)** by the stamp.
+   16 384 sets at most, so `Level0Issue::cache_index` stays a `u16` (ADR-028's record unchanged)
+   and 127 workers take at most 127 MiB.
+3. **Not in 0.9's slices:** e (4 % of the suite's misses: not worth the frozen test), d (a design of
+   its own), and f and g, which the counts make the largest lever — 81 % of the suite's misses and
+   nearly all a load's — but whose contract is the epoch's with attempts, Level 0 and the JIT: an
+   open question for the administrator, and a record of its own if taken.
+
+### D. Consequences for the readers and the records
+
+| Place | Change |
+|---|---|
+| `mt-interp` `send.rs` (`own_method`, `lookup_method`, `lookup_fill`; `MethodCache`'s sets, mask, stamp and clear; `set_of`) | the probe; the cache's geometry from the session; the stamp |
+| `mt-interp` `primitives/objects.rs` (`behavior_install_method`, `behavior_remove_selector`, `snapshot_method_dictionary`, `behaviorMethodAt`, `methodsHoldingBindingsNamed`'s walk) | insertion with growth prepared outside the stop, as today; backward-shift removal; iteration over the live slots |
+| `mt-interp` `primitives/system.rs` (the metaclass's dictionary at a class's definition and new version) | insertion and growth through the module |
+| `mt-interp` `level0_predictor.rs` (`image_methods`, `SIZE` read) | unchanged: `SIZE` is still the count |
+| `mt-interp` `send/placement.rs` (the measuring build's simulations) | follow the shipped geometry |
+| `mt-heap` `frozen.rs` (the region's seeds) | unchanged: it reads every slot of `METHODS` and skips what is no method |
+| `mt-boot` `lower.rs` (the builder), `live.rs` (a new class's dictionaries), `declared.rs` (the generated method's install), `inspect.rs` (`ImageView`'s `methods_of`, `method_at`, `lookup`, `method_count`) | through the module; the builder fills each dictionary in plan order, so two builds stay byte-identical |
+| `mt-process` `Level0Issue::cache_index` | stays `u16` (16 384 sets at most) |
+| Restricted Level 0's per-slot arrays (`level0`, `level0_record`, `level0-bound`'s) | sized with the cache: 5 bytes a slot, 160 KiB a worker at 16 384 sets, only where the flag considers a send |
+| The JIT (`mt-jit`, `mt-interp`'s `jit.rs`) | nothing: its inline caches keep their layout and the epoch; an inline cache's miss reaches a cheaper lookup |
+| `Behavior >> methodDictionary`'s snapshot (ADR-021 L.12) | its order becomes the slots' (an `IdentityDictionary` answers it, whose order is its own already) |
+
+ADR-026 B.5 is amended by the slice that builds b (the geometry from the session, the stamp's
+clear); ADR-005 by section G's format; ADR-036 B.6 gains a note that the clears in O(1) leave the
+inline caches as they are.
+
+### E. The slices
+
+1. **M1, hashed method dictionaries** (M; with ADR-038's S1 on one branch, merged in one batch so
+   that the format moves once): the module, every reader of section D, the builder, the loader's
+   validation of each dictionary (every selector reachable from its home, `SIZE` the count), the
+   forcing tests below, `scripts/check.sh`; the counts of this record taken again (the suite's
+   comparisons a miss, the loads' installation scans).
+2. **M2, the cache sized from the image with clears in O(1)** (S-M; after M1, no format change): the
+   sizing rule at the session's start beside WS-K82's tables, the stamp, the simulations; ADR-026
+   B.5's amendment.
+3. **M3, the hold** (S; documents): section H, for M1 and M2 together, against main.
+
+### F. Forcing tests
+
+- **A class of thousands of selectors.** 20 000 and 70 000 methods installed into one class: every
+  selector found by `lookup_method`, the installation's probes counted (bounded, no `SIZE`-long
+  scan), half of them removed in a random order and every other one still found (backward shift),
+  the dictionary's capacity at most four times the live count after the removals.
+- **A hierarchy 40 deep** (and 200 deep), each class with 50 selectors: a selector of `Object`
+  looked up from the leaf with its probes counted (at most a bound times the depth), against today's
+  scan of every dictionary on the way, counted in the same test.
+- **Colliding selectors.** Selectors found at test time whose identity hashes share a home slot at
+  the dictionary's capacity, and selectors of equal 32-bit hashes: all found; a removal from the
+  middle of a cluster leaves the rest reachable.
+- **A cache thrashed by a working set past its size**: 4 × the cache's entries of keys sent round
+  robin and in a random order, with collections forced (`MANYTALK_GC_STRESS`): every send runs the
+  method `lookup_method` finds (the answer, never a stale one); the misses equal the simulation's.
+- **The stamp.** An entry filled before a collection never hits after it, under GC stress on both
+  executors; the counter's wrap forced by a test hook that starts it near 2^24: the full clear runs
+  and no entry of a previous generation hits.
+- **The epoch.** An installation on one worker is seen at another's next send, by the cache and by
+  a compiled send's inline cache (ADR-036 B.6's existing tests, at the sized geometry).
+- **Level 0.** An issue record's `cache_index` at the largest set (16 383) and a lesson that follows
+  it on another worker's cache (the existing `level0_follow` tests at 16 384 sets).
+- **Sizes.** A session over the `c30000m10` image allocates 16 384 sets, one over today's image the
+  rule's 2 048; the suite's outcomes at both unchanged.
+
+### G. Image format 2 and the migration (one story for ADR-038 and ADR-039)
+
+**What format 2 is.** The header's format version 2 (`mt_heap::image::FORMAT_VERSION`); section 4's
+symbol table hashed (ADR-038 B: `{ SYMBOLS. SIZE. TOMBSTONES }`); every method dictionary hashed
+(section B, option 2). Both are object layouts the runtime reads, so the runtime layout version
+moves to 11 as well (`verify` compares it); the bytecode version stays 2. `manytalk version` prints
+`(image format 2, bytecode 2, runtime layout 11)`.
+
+**A format-1 image is refused, not converted.** The loader compares the format version first and
+answers `unsupported image format version 1` — to become a message that names the remedy, "rebuild
+it with `manytalk build` (or `build --project`)". No converter is written, because no image exists
+that its sources cannot rebuild: the image is a build artefact of the sources (D2; ADR-005), and
+only `build` saves an image — a session's heap does not (ADR-033 G.5; a running image's save is
+M10's). A converter would be code for no image. Since a format-1 binary also refuses a format-2
+image (its loader compares the same field), neither side misreads the other, which a layout change
+alone would not guarantee (ADR-023 D.2's case: the loader does not compare the layout). Under D45
+the 0.8 series leaves support when 0.9.0 is cut.
+
+**What each consumer needs:**
+
+- **`scripts/release-gate.sh`**: nothing new in its steps — it builds a fresh image (step 0) and
+  every later step runs on it; the bootstrap fixpoint (`verify --fixpoint`, step 2) reads the
+  dictionaries through the runtime; the expected `--version` line in `tools/tests/test_package.py`,
+  `crates/manytalk/tests/cli.rs` and `crates/mt-boot/tests/image_round_trip.rs` moves to format 2
+  and layout 11. The §34.4 baseline is taken again at the release, as after any change of code.
+- **The bootstrap fixpoint**: unchanged in what it compares (methods by selector, bytecode and
+  literals); the dictionaries' order no longer follows installation, which it never compared.
+- **The archives** (`scripts/package.sh`; on Windows ADR-024 E.1's): each builds its image fresh
+  from the corpus it carries; nothing to change. A user upgrading replaces binary and image
+  together, as the archive ships them; a checkout's `build/kernel.mtimage` and a project's
+  `build/<name>.mtimage` are rebuilt by `manytalk build`. The CHANGELOG of 0.9.0 says so.
+- **`ensure_image`** (`run`, `test`, `serve` without `--image`): a default image of format 1 is
+  refused with the message above, as an image of another layout is refused today; rebuilding it
+  automatically is an open question.
+- **A server** swaps its binary only with a fresh image (ADR-023 G.8's rule); a format-1 image now
+  fails at the load, not later.
+- **Windows**: the same code and the same format (little-endian 64-bit words; the tables' order a
+  function of the salt and the contents, no address), so images stay byte-identical across
+  platforms as today; the x86-64 JIT reads neither table. The cache's memory at 127 workers is
+  section B's; the readings of section H on the administrator's Windows machine, under
+  `windows-runs`' rules and with notice.
+- **The size sweep** (`tools/size_sweep.py`) and the stage gates build their images: nothing.
+
+### H. Holds I would take
+
+Nothing here hangs on a timed number for its direction; the prices are read in M3's hold, on the
+release Mac against main at L0 and L1 under D55's floor (about 45 minutes): the `interp` rows of
+`platform_costs` and `tx_costs`' `Plain` loop (the hit path's mask load, ADR-026 B.5's guards), the
+reference suite's wall at 1 and 15 workers, `level0_costs --only idle`, ADR-038's three rows, and
+the working-set doit of section A at `c30000m10` for W = 4 000 and 16 000 (the miss's cost with
+hashed dictionaries and with each size). On the administrator's Windows machine the `interp` rows
+and the suite at 127 workers, for the cache's size against Zen 5's 48 KiB L1d.
+
+## Consequences
+
+- A miss costs probes in proportion to the classes it passes: about 5.5 in the suite where it
+  compares 42.8 selectors today; a class of any size and a hierarchy 40 deep stop being cliffs;
+  installing N methods into one class is O(N), no longer O(N²).
+- At application size a working set of 12 000 keys hits 83 % of the time instead of never; 48 000
+  keys still miss mostly — cheaply.
+- The cache's memory grows with the image, to 1 MiB a worker; its clears stop costing its size.
+- The image format moves to 2 with ADR-038, the runtime layout to 11; format-1 images are rebuilt.
+- What loads pay most — the epoch's global flush — is left as it is, counted, for the
+  administrator's decision.
+
+## Evidence
+
+**How the counts were taken.** ADR-038's counting patch (a local branch of main 86601f54, never
+merged) adds to `lookup_fill` a second, counting walk of the same chain (classes visited, selectors
+compared, the largest dictionary scanned, histograms), to `behavior_install_method` its scan's
+comparisons, and to `bump_code_epoch` and the collections' clear their counts; with the measuring
+feature `placement` and `MT_CACHE_SIMS=on`, the simulations (ADR-026 B.6 item 5) were set to the
+identity index and LRU at 1 024 × 2 to 262 144 × 2, each in three forms: as shipped; **kept**
+across the collections' clears (keyed by the selector's hash, which no collection moves); and kept
+**and blind to the epoch** — a bound on what selective invalidation could reach, not a cache that
+could ship. The suite's runs used a second build machine (untimed); the working-set doits the
+release Mac outside every hold.
+
+**The reference suite** (`manytalk test`, the reference executor, seed 1; 2 462 tests, 2 327
+passed, 135 skipped):
+
+| Image | Lookups | Misses (1 024 × 2) | Classes a miss | Selectors a miss | Largest dictionary, deepest chain | Clears: epoch, collections |
+|---|---:|---:|---:|---:|---|---|
+| `c0` (673 classes) | 502.5 million | 1 718 615 | 2.58 | 42.8 | 418, 14 | 3 860, 225 |
+| `c1000m4` (1 673 classes) | 547.6 million | 2 070 211 | 2.88 | 41.3 | 418, 14 | 3 860, 230 |
+
+The selectors a miss compared, in powers of two (`c0`): 1: 109 223; 2–3: 166 840; 4–7: 221 748;
+8–15: 223 258; 16–31: 313 058; 32–63: 369 210; 64–127: 154 117; 128–255: 138 460; 256–511: 22 585;
+512–1 023: 137. On `c1000m4` the simulations read 2 070 211, 1 796 835, 1 572 033, 1 567 423 and
+1 567 321 misses from 1 024 × 2 to 262 144 × 2, and 57 228 kept and blind to the epoch at 65 536 ×
+2.
+
+**The bootstrap fixpoint** (`verify --fixpoint`, today's image, 87 s on the second machine): 1.31
+million misses with no epoch move at all (the in-image compiler's working set and 101 collections),
+39 selectors a miss, 357 858 interning calls of which one inserted.
+
+**The loads** (ADR-038's doits; the counts per item are the same at `c0`, `c1000m4`, `c10000m14`
+and `c30000m10` within 1 %, since the loader's own code is the working set): section A's table.
+
+**The working sets** (`c30000m10`, the release Mac, untimed): a doit builds W instances of the
+padding classes `SweepPad00001…` and their selectors `sweepPadNNNNNmK`, then sends each by
+`perform:` once a pass, in order or in a fixed random permutation; a run of one pass and a run of
+six, the counts' difference divided by five; no collection fell in the passes but at W = 256 000
+(three, in both runs alike).
+
+## Open questions
+
+1. **Selective invalidation** (options f and g): the largest lever the counts show — 81 % of the
+   suite's misses and nearly all of a load's — but a change of the epoch's contract with attempts
+   (ADR-019 B.10), Level 0 (ADR-022 C.5) and the JIT (ADR-036 B.6). Default: not in 0.9; a record
+   of its own if the administrator wants it.
+2. **The cache's ceiling**: 16 384 sets (1 MiB a worker, `cache_index` a `u16`) or 65 536 (4 MiB,
+   508 MiB at 127 workers). Default: 16 384.
+3. **A default image of format 1**: refused with the rebuild message (as layouts are today), or
+   rebuilt by `ensure_image` when it is the one it would have built. Default: refused.

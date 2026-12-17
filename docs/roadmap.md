@@ -489,7 +489,16 @@ Each is recorded in the documents for the stream that next works there:
     walk ends inexact after `walkAttempts`;
   - at the 0.9 boundary, each with its ADR: Symbol interning (F8; L, image format; three quarters
     of a class's load at application size since WS-K81) and the method cache with hashed method
-    dictionaries (F6; L, object layout and image format).
+    dictionaries (F6; L, object layout and image format). Designed by WS-S0, both **Proposed**:
+    [ADR-038](adr/ADR-038-symbol-interning.md) (a hashed symbol table; a class's load through
+    `PackageManager` at application size 78 ms, 71 % of it the sorted table's shifts) and
+    [ADR-039](adr/ADR-039-method-cache-and-hashed-method-dictionaries.md) (hashed method
+    dictionaries, the cache sized from the image with clears in O(1); 81 % of the suite's misses
+    follow the global epoch's moves, left to the administrator), one image format 2, format-1
+    images refused and rebuilt; slices S1 and M1 in one batch, then M2 and one hold;
+  - two size edges WS-S0 met (ADR-038, "Findings beside the question"; S each, no format change):
+    `build --project` fails at 4 000 application classes (`bootstrapExcept:`'s walk is quadratic,
+    F22), and its load step's `ImageView::method_at` scans the whole symbol table per method (F23).
 - **The JIT's growing region, what remains** (WS-K80; D185; ADR-036's notes of the slice):
   - a grown region keeps its pages after a flush (resident on macOS, committed on Windows), and
     each worker's inline-cache array grows with the code, about 32 MiB at 1 GiB: giving the pages
