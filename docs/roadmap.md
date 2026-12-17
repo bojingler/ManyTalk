@@ -368,26 +368,26 @@ The [README](../README.md) gives the status in short, a line per release.
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
-**0.8.2, then 0.9.0** (D198): 0.8.2 is cut from main once WS-Y7 (D197: the young space's on form
-toward the prototype's cost) joins what this push carries, its release gates as 0.8.1's (the JIT
-off binding, 0.8.0's baseline). Then 0.9.0: ADR-038's and ADR-039's slices (both Accepted by D201:
-image format 2, no older format loaded before 1.0) — S1 and M1 in one batch (the hashed symbol
-table and method dictionaries, the format's one move), M2 (the cache sized from the image, its
-clears in O(1), `--method-cache-sets`), then one hold for S2 and M3 —, the §34.4 baseline measured
-again and the checks' arm decided (D172).
-Before the table's items resume, round PF's second round (D187 (4)): the runtime's findings of the
-profiling round, every program's —
-- trusted slot reads in one locate, with the resized objects' table made weak or a header bit (one
-  slice; the reference suite 0.91 of its time in WS-PF3's prototype on the Mac, 0.86 on the Linux
-  machine at both layouts; the table a strong root that keeps resized objects alive);
-- adaptive parking, the stop's "sense of stress" (ADR-011 A.2, ADR-032 B.1 amended; the system
-  time of long stops down by 92 to 96 % in the prototype on the Mac, the pauses unchanged; on the
-  x86 machines at 127 workers the verifying form's wall 0.85 (Windows) and 0.91 (Linux) of the
-  yielding base, its pauses shorter, no row slower at either layout; the waiters woken one after
-  another by the release and the seat offers, a timed park a safety net only, since Windows rounds
-  every short timeout to about 16 ms; a count of the wakes by timeout, and the stop timed to its
-  close, wake-ups included);
-- an index for `sendersOf:` (about 155 ms a query at 10 000 methods, linear in their number).
+**0.8.2, then 0.9.0** (D198): 0.8.2 is cut with this push (the version, its documents and the
+CHANGELOG's `[0.8.2]`), its release gates as 0.8.1's (the JIT off binding, 0.8.0's baseline) on the
+release machine and the administrator's Windows machine, then the administrator's acceptance. Then
+0.9.0: ADR-038's and ADR-039's slices (both Accepted by D201: image format 2, no older format loaded
+before 1.0) — S1 and M1 in one batch (the hashed symbol table and method dictionaries, the format's
+one move), M2 (the cache sized from the image, its clears in O(1), `--method-cache-sets`), then one
+hold for S2 and M3 —, the §34.4 baseline measured again and the checks' arm decided (D172). Before
+the table's items resume, round PF's second round (D187 (4)): the runtime's findings of the
+profiling round, every program's — - trusted slot reads in one locate, with the resized objects'
+table made weak or a header bit (one slice; the reference suite 0.91 of its time in WS-PF3's
+prototype on the Mac, 0.86 on the Linux machine at both layouts; the table a strong root that keeps
+resized objects alive); - adaptive parking, the stop's "sense of stress" (ADR-011 A.2, ADR-032 B.1
+amended; the system time of long stops down by 92 to 96 % in the prototype on the Mac, the pauses
+unchanged; on the x86 machines at 127 workers the verifying form's wall 0.85 (Windows) and 0.91
+(Linux) of the yielding base, its pauses shorter, no row slower at either layout; the waiters woken
+one after another by the release and the seat offers, a timed park a safety net only, since Windows
+rounds every short timeout to about 16 ms; a count of the wakes by timeout, and the stop timed to
+its close, wake-ups included); - an index for `sendersOf:` (about 155 ms a query at 10 000 methods,
+linear in their number).
+
 
 
 | Order | Item | Design record | Status | What decides it |

@@ -177,12 +177,12 @@ says how, with the runtime options `--heap-limit`, `--heap-fixed` and `--gc-thre
 default: one worker, every scheduling decision drawn from a seed, and no compiled code, so a plain
 `manytalk run` stays interpreted. `--parallel` (the cores less one) or `--workers N` runs the
 **parallel executor**, and with it, on macOS on Apple Silicon and Windows on x86_64, the **JIT**:
-each method and block is compiled at its first activation into machine code on the interpreter's
-own frames, a loop of sends and arithmetic running in a third of its interpreted time or less;
-the answers are the interpreter's ([ADR-036](adr/ADR-036-jit.md)). `--jit off` is the opt-out,
-which also spares the code region's 64 MiB of address space — on Windows of commit charge — per
-session; with `--level0` nothing is compiled, and no region is made. [The command
-line](cli.md#the-jit) has the rules:
+each method and block is compiled at its first activation into machine code on the interpreter's own
+frames, a loop of sends and arithmetic running in a third of its interpreted time or less; the
+answers are the interpreter's ([ADR-036](adr/ADR-036-jit.md)). `--jit off` is the opt-out, which
+also spares the code region — 64 MiB of address space at the start, on Windows of commit charge,
+grown up to `--jit-code-limit` — per session; with `--level0` nothing is compiled, and no region is
+made. [The command line](cli.md#the-jit) has the rules:
 
 ```sh
 $ target/release/manytalk run --parallel --eval '| var n | n := 0. 1 to: 10000000 do: [ :i | n := n + i ]. n'
@@ -1254,9 +1254,11 @@ Beside the statement, the known limits of 0.8:
   and Windows on x86_64: the reference executor, every command's default, and a Level 0 session run
   interpreted, and so does a build for any other platform. `thisContext`, non-local returns and the
   global stores run in the interpreter, compiled code exiting to it there; a workload whose code
-  outgrows the region's budget flushes it and compiles again, each flush a world stop. Every
-  parallel session outside Level 0 reserves the region's 64 MiB, on Windows as commit charge; `--jit
-  off` is the way out ([the command line](cli.md#the-jit); the CHANGELOG's known limits).
+  outgrows the region grows it, doubling from 64 MiB up to `--jit-code-limit` (1 GiB by default),
+  and a full region flushes and compiles again, each flush a world stop. Every parallel session
+  outside Level 0 reserves the region's first 64 MiB, on Windows as commit charge, and a grown
+  region keeps its pages after a flush; `--jit off` is the way out ([the command
+  line](cli.md#the-jit); the CHANGELOG's known limits).
 
 - The browser's edits live in the running image unless `manytalk serve --sources-dir` or
   `--project` writes them to the sources (section 7), and a new version of a class with subclasses is refused (the
