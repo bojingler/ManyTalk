@@ -201,6 +201,7 @@ const PC: u16 = 1 << 6;
 const PL: u16 = 1 << 7;
 const PQ: u16 = 1 << 8;
 const PK: u16 = 1 << 9;
+const PR: u16 = 1 << 10;
 
 const G_: &str = "(G) the journal holds each key's complete association and no other";
 const B_: &str = "(B) a dispatch only of a registered item, under its open authorization";
@@ -212,6 +213,7 @@ const C_: &str = "(C) an item compacted only after an acknowledged resolution";
 const L_: &str = "(L) the home's changes follow the lifecycle and the journal's answers";
 const Q_: &str = "(Q) the outbox quotas of each home and of the group never exceeded";
 const K_: &str = "(K) OutboxBacklogExceeded only after evaluation, for items that do not fit";
+const R_: &str = "(R) a key past Pending registered again only by a reconciliation";
 
 const WB_REFUSED: u8 = 1;
 const WB_GOES_ON: u8 = 1 << 1;
@@ -231,6 +233,28 @@ const W_COMPACTED_UNRESOLVED: &str = "witness: a session compacted while its ite
 const W_UNRESOLVED: &str = "witness: an item left UnresolvedDelivery at its home";
 const W_ANOTHER: &str = "witness: an item resolved after a reconciliation allowed another attempt";
 const W_TWO: &str = "witness: both items of one key compacted";
+const W_LOST_REGISTERED: &str =
+    "witness: an item taken from Registered to UnresolvedDelivery on a lost registration";
+const W_LOST_DISPATCHING: &str =
+    "witness: an item taken from Dispatching to UnresolvedDelivery on a lost registration";
+const W_LOST_FOUND: &str =
+    "witness: an item of a lost registration resolved on the order reconciliation found";
+const W_LOST_ANOTHER: &str =
+    "witness: an item of a lost registration resolved under a new one reconciliation made";
+const W_LOST_EVIDENCE: &str =
+    "witness: a Resolved item of a lost registration compacted on reconciliation's evidence";
+
+// An item's ghosts of a registration that the journal lost (`Item::loss`).
+
+/// The home entered `UnresolvedDelivery` on the loss, and no reconciliation of it has come since.
+const LG_NEED: u8 = 1;
+/// Reconciliation resolved it on finding its order at the recipient.
+const LG_FOUND: u8 = 1 << 1;
+/// Reconciliation allowed one further attempt under the new registration it made.
+const LG_ANOTHER: u8 = 1 << 2;
+/// Reconciliation gave the compaction evidence of a `Resolved` item that the journal had not
+/// acknowledged before it lost it.
+const LG_EVIDENCE: u8 = 1 << 3;
 
 // ----- the fault budgets -------------------------------------------------------------------------
 
@@ -256,7 +280,9 @@ const CRASH: usize = 8;
 const REPLACE: usize = 9;
 /// The journal loses an authorization it gave (the failing variant of L2796).
 const FORGET: usize = 10;
-const BUDGETS: usize = 11;
+/// The journal loses a key's whole registration (§6.4.1 L1620).
+const LOSE: usize = 11;
+const BUDGETS: usize = 12;
 
 // ----- the configuration -------------------------------------------------------------------------
 
@@ -327,6 +353,19 @@ enum Fault {
     /// Outbox items charged to the general normal budget, with no quota of their own (§2.4
     /// L1006–L1009, L1023).
     NoIsolation,
+    /// A leader that finds no registration at the journal for an item its home holds
+    /// `Registered` or later registers the key again on its own and goes on (§6.4.1 L1620: "The
+    /// home MUST NOT register the item again on its own").
+    RegisterAgain,
+    /// A leader that finds no registration at the journal for a `Resolved` item compacts it
+    /// on no evidence (L1620: "compacted only on evidence that reconciliation gives in place of
+    /// the journal's").
+    CompactWithoutEvidence,
+    /// The operator's reconciliation of a lost registration at a recipient without idempotency
+    /// allows a further attempt under a new registration on no finding: without looking at the
+    /// recipient's orders, while a dispatch may still arrive (L1620: "where the recipient's
+    /// idempotency makes that safe"; §6.4.2 L1636).
+    BlindReregistration,
 }
 
 #[derive(Clone, Debug)]
@@ -489,6 +528,9 @@ enum Know {
     Resolved,
     Acked,
     Quarantined,
+    /// A lookup found no registration of an item its home holds `Registered` or later: the
+    /// journal has lost it (§6.4.1 L1620).
+    Lost,
 }
 
 impl Know {
@@ -523,6 +565,17 @@ struct Item {
     sent: u8,
     /// Reconciliations that authorized another attempt.
     again: u8,
+    /// Ghosts of a lost registration (`LG_*`).
+    loss: u8,
+}
+
+impl Item {
+    /// The home holds the item `UnresolvedDelivery` and no reconciliation has answered it: none
+    /// of the attempt it entered under, or none since it entered on a lost registration (§6.4.1
+    /// L1616, L1620).
+    fn unreconciled(&self) -> bool {
+        matches!(self.home, Life::Unresolved(m) if self.reconciled < m || self.loss & LG_NEED != 0)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -540,6 +593,10 @@ struct State {
     /// The association the journal holds for each key: a mask of items, bit 7 an effect of no
     /// item (0: none).
     assoc: Vec<u8>,
+    /// Each key whose registration the journal has lost (§6.4.1 L1620): it answers for the key as
+    /// for one it never registered. `assoc` and each item's `journal` keep what it held when it
+    /// lost them, which the properties judge the home's earlier steps by.
+    lost: Vec<bool>,
     items: Vec<Item>,
     read: bool,
     lookup: bool,
@@ -588,6 +645,8 @@ enum Action {
     Elect(u8),
     Replace(u8),
     Forget(u8),
+    Lose(u8),
+    ReconcileLost(u8),
 }
 
 impl Action {
@@ -609,6 +668,7 @@ impl Action {
                 | Action::Elect(_)
                 | Action::Replace(_)
                 | Action::Forget(_)
+                | Action::Lose(_)
         )
     }
 }
@@ -770,6 +830,13 @@ impl Outbox {
     /// The association the leader registers for key `k`, if it has a pending item to register:
     /// the complete association, taken from the outbox item alone (§1.5 L873–L875).
     fn registrable(&self, s: &State, k: usize) -> Option<u8> {
+        if self.cfg.fault == Some(Fault::RegisterAgain)
+            && s.lost[k]
+            && self.items_of(k).any(|i| s.items[i].know == Know::Lost)
+        {
+            // The fault: the leader registers a key the journal lost, its items past `Pending`.
+            return Some(self.key_mask[k]);
+        }
         let first = self.items_of(k).find(|&i| {
             s.items[i].home == Life::Pending
                 && !matches!(s.items[i].know, Know::Reg | Know::Quarantined)
@@ -796,12 +863,36 @@ impl Outbox {
         self.cfg.fault == Some(Fault::PendingBlocksRetirement)
     }
 
+    /// Whether the operator reconciles key `k`, whose registration the journal lost (§6.4.1
+    /// L1620): once its home holds each of its items `UnresolvedDelivery`, `Resolved` or
+    /// compacted, one of them not compacted, and, at a recipient without idempotency, once no
+    /// dispatch of them is in flight (§6.4.2 L1636: the operator establishes what the recipient
+    /// holds; the fault does not).
+    fn lost_reconcilable(&self, s: &State, k: usize) -> bool {
+        let looks = self.cfg.recipient == Recipient::NonIdempotent
+            && self.cfg.fault != Some(Fault::BlindReregistration);
+        let mut owed = false;
+        for i in self.items_of(k) {
+            let it = &s.items[i];
+            match it.home {
+                Life::Unresolved(_) | Life::Resolved => owed = true,
+                Life::Compacted => {}
+                _ => return false,
+            }
+            if looks && !it.packets.is_empty() {
+                return false;
+            }
+        }
+        owed
+    }
+
     fn item_actions(&self, s: &State, i: usize, out: &mut Vec<Action>) {
         let cfg = &self.cfg;
         let fault = cfg.fault;
         let it = &s.items[i];
         let i8 = i as u8;
         let term = s.term[usize::from(self.home(i))];
+        let lost = s.lost[self.item_key[i]];
         // The leader's calls to the journal.
         if s.journal_up {
             if it.home.in_flight() && matches!(it.know, Know::Reg | Know::Retry(_) | Know::Again(_))
@@ -824,17 +915,18 @@ impl Outbox {
                 }
             }
             if (it.home.in_flight() || it.home == Life::Resolved)
-                && matches!(it.know, Know::Nothing | Know::Unres(_))
+                && matches!(it.know, Know::Nothing | Know::Unres(_) | Know::Lost)
             {
                 out.push(Action::JournalLookup(i8));
             }
             if cfg.reconcile
+                && !lost
                 && matches!(it.journal, J::Unresolved(_))
                 && (it.packets.is_empty() || fault == Some(Fault::BlindReconciliation))
             {
                 out.push(Action::Reconcile(i8));
             }
-            if s.budget[FORGET] > 0 && it.journal == J::Open(1) {
+            if s.budget[FORGET] > 0 && !lost && it.journal == J::Open(1) {
                 out.push(Action::Forget(i8));
             }
         }
@@ -891,13 +983,18 @@ impl Outbox {
         {
             out.push(Action::CommitUnresolved(i8));
         }
+        // L1620: "An item not yet `Resolved` goes to `UnresolvedDelivery`".
+        if it.know == Know::Lost && matches!(it.home, Life::Registered | Life::Dispatching(_)) {
+            out.push(Action::CommitUnresolved(i8));
+        }
         if matches!(it.know, Know::Resolved | Know::Acked) && it.home.in_flight() {
             out.push(Action::CommitResolved(i8));
         }
         if it.home == Life::Resolved
             && (it.know == Know::Acked
                 || (fault == Some(Fault::CompactBeforeAcknowledgement)
-                    && it.know == Know::Resolved))
+                    && it.know == Know::Resolved)
+                || (fault == Some(Fault::CompactWithoutEvidence) && it.know == Know::Lost))
         {
             out.push(Action::CommitCompacted(i8));
         }
@@ -948,10 +1045,20 @@ impl Outbox {
         if lost {
             s.budget[JLOST] -= 1;
         }
-        let took = if s.assoc[k] == 0 {
+        let took = if s.assoc[k] == 0 || s.lost[k] {
+            // (R): a journal that holds no registration of the key takes one from the home only
+            // while the home holds the key's items `Pending`; once it holds them `Registered` or
+            // later, only reconciliation registers the key again (§6.4.1 L1620).
+            if self
+                .items_of(k)
+                .any(|i| !matches!(s.items[i].home, Life::None | Life::Pending))
+            {
+                s.broke |= PR;
+            }
             s.assoc[k] = mask;
+            s.lost[k] = false;
             for (i, it) in s.items.iter_mut().enumerate() {
-                if mask & (1 << i) != 0 && it.journal == J::None {
+                if mask & (1 << i) != 0 {
                     it.journal = J::Registered;
                 }
             }
@@ -969,8 +1076,11 @@ impl Outbox {
             s.assoc[k] == mask
         };
         if !lost {
+            let again = self.cfg.fault == Some(Fault::RegisterAgain);
             for (i, it) in s.items.iter_mut().enumerate() {
-                if mask & (1 << i) != 0 && it.home == Life::Pending {
+                if mask & (1 << i) != 0
+                    && (it.home == Life::Pending || (again && it.know == Know::Lost))
+                {
                     it.know = if took { Know::Reg } else { Know::Quarantined };
                 }
             }
@@ -1009,13 +1119,18 @@ impl Outbox {
     }
 
     fn report(&self, s: &mut State, i: usize, lost: bool) -> Option<()> {
+        let unknown = s.lost[self.item_key[i]];
         let it = &mut s.items[i];
         let (n, definite) = match it.know {
             Know::Done(n) => (n, true),
             Know::Unknown(n) => (n, false),
             _ => return None,
         };
-        let answer = if it.journal == J::Open(n) {
+        let answer = if unknown {
+            // A journal that does not know the effect records nothing and answers that it does
+            // not: the leader looks it up (§6.4.1 L1620).
+            Know::Nothing
+        } else if it.journal == J::Open(n) {
             if definite {
                 // (V): resolved on the recipient's answer that it made or found the order.
                 if it.orders == 0 {
@@ -1061,6 +1176,7 @@ impl Model for Outbox {
             seen: false,
             sent: 0,
             again: 0,
+            loss: 0,
         };
         vec![State {
             term: vec![0; usize::from(self.cfg.homes)],
@@ -1071,6 +1187,7 @@ impl Model for Outbox {
             closed: vec![false; self.sessions],
             compacted: vec![false; self.sessions],
             assoc: vec![0; keys],
+            lost: vec![false; keys],
             items: vec![item; self.item_key.len()],
             read: false,
             lookup: false,
@@ -1105,9 +1222,18 @@ impl Model for Outbox {
             if s.budget[REPLACE] > 0
                 && s.journal_up
                 && self.key_mask[k] != 0
+                && !s.lost[k]
                 && s.assoc[k] == self.key_mask[k]
             {
                 out.push(Action::Replace(k8));
+            }
+            // §6.4.1 L1620: the journal loses the key's registration, at any point after it took
+            // effect while an item of the key is still at its home.
+            if s.budget[LOSE] > 0 && s.assoc[k] != 0 && !s.lost[k] && !self.drained(s, k) {
+                out.push(Action::Lose(k8));
+            }
+            if cfg.reconcile && s.journal_up && s.lost[k] && self.lost_reconcilable(s, k) {
+                out.push(Action::ReconcileLost(k8));
             }
             if kc.session.is_some()
                 && s.done[k]
@@ -1190,8 +1316,10 @@ impl Model for Outbox {
                 if lost {
                     s.budget[JLOST] -= 1;
                 }
+                let known = !s.lost[k];
                 let it = &mut s.items[i];
-                let allowed = s.assoc[k] & (1 << i) != 0
+                let allowed = known
+                    && s.assoc[k] & (1 << i) != 0
                     && matches!(it.journal, J::Registered | J::Retryable(_) | J::Another(_));
                 if allowed {
                     // (N): no automatic replacement attempt without idempotency (L1636).
@@ -1278,9 +1406,7 @@ impl Model for Outbox {
                 if it.last < n {
                     s.broke |= PL;
                 }
-                if let Life::Unresolved(m) = it.home
-                    && it.reconciled < m
-                {
+                if it.unreconciled() {
                     s.broke |= PU;
                 }
                 it.home = Life::Dispatching(n);
@@ -1288,23 +1414,39 @@ impl Model for Outbox {
             Action::Report(i) => self.report(&mut s, usize::from(i), false)?,
             Action::ReportLost(i) => self.report(&mut s, usize::from(i), true)?,
             Action::CommitUnresolved(i) => {
-                let it = &mut s.items[usize::from(i)];
-                let Know::Unres(n) = it.know else {
-                    return None;
-                };
-                if it.unresolved < n {
-                    s.broke |= PL;
+                let i = usize::from(i);
+                let known = !s.lost[self.item_key[i]];
+                let it = &mut s.items[i];
+                match it.know {
+                    Know::Unres(n) => {
+                        if it.unresolved < n {
+                            s.broke |= PL;
+                        }
+                        it.home = Life::Unresolved(n);
+                    }
+                    Know::Lost => {
+                        // §6.4.1 L1620 (and L1616: "An item enters it from `Registered` as
+                        // well"): under the last attempt the home recorded, 0 for none.
+                        let n = match it.home {
+                            Life::Registered => 0,
+                            Life::Dispatching(n) => n,
+                            _ => return None,
+                        };
+                        if known {
+                            s.broke |= PL;
+                        }
+                        it.home = Life::Unresolved(n);
+                        it.loss |= LG_NEED;
+                    }
+                    _ => return None,
                 }
-                it.home = Life::Unresolved(n);
             }
             Action::CommitResolved(i) => {
                 let it = &mut s.items[usize::from(i)];
                 if !matches!(it.journal, J::Resolved | J::Acked) {
                     s.broke |= PL;
                 }
-                if let Life::Unresolved(m) = it.home
-                    && it.reconciled < m
-                {
+                if it.unreconciled() {
                     s.broke |= PU;
                 }
                 it.home = Life::Resolved;
@@ -1314,8 +1456,10 @@ impl Model for Outbox {
                 if lost {
                     s.budget[JLOST] -= 1;
                 }
-                let it = &mut s.items[usize::from(i)];
-                let acked = matches!(it.journal, J::Resolved | J::Acked);
+                let i = usize::from(i);
+                let known = !s.lost[self.item_key[i]];
+                let it = &mut s.items[i];
+                let acked = known && matches!(it.journal, J::Resolved | J::Acked);
                 if acked {
                     it.journal = J::Acked;
                 }
@@ -1335,11 +1479,18 @@ impl Model for Outbox {
             Action::JournalLookup(i) => {
                 let i = usize::from(i);
                 let resumed = s.term[usize::from(self.home(i))] > 0;
+                let lost = s.lost[self.item_key[i]];
                 let it = &mut s.items[i];
-                if resumed && matches!(it.journal, J::Open(_)) {
-                    s.witness |= WB_RESUMED;
+                if lost {
+                    // `unknown`: no registration for an item its home holds `Registered` or later
+                    // (§6.4.1 L1620).
+                    it.know = Know::Lost;
+                } else {
+                    if resumed && matches!(it.journal, J::Open(_)) {
+                        s.witness |= WB_RESUMED;
+                    }
+                    it.know = self.learned(it.journal);
                 }
-                it.know = self.learned(it.journal);
             }
             Action::Redispatch(i) => {
                 // The fault: the home leaves `UnresolvedDelivery` by itself and retries blind.
@@ -1347,7 +1498,7 @@ impl Model for Outbox {
                 let Life::Unresolved(n) = it.home else {
                     return None;
                 };
-                if it.reconciled < n {
+                if it.unreconciled() {
                     s.broke |= PU;
                 }
                 s.broke |= PL;
@@ -1404,6 +1555,49 @@ impl Model for Outbox {
                 it.journal = J::Registered;
                 it.last = 0;
             }
+            Action::Lose(k) => {
+                // The journal loses the key's registration and everything under it (§6.4.1
+                // L1620): from now on it answers for the key as for one it never registered.
+                s.budget[LOSE] -= 1;
+                s.lost[usize::from(k)] = true;
+            }
+            Action::ReconcileLost(k) => {
+                // The operator, through the test journal's reconciliation interface (§6.4.5
+                // L1781), records the key's complete association anew from the outbox item, and
+                // for each item what reconciliation found (§6.4.1 L1620).
+                let k = usize::from(k);
+                s.lost[k] = false;
+                s.assoc[k] = self.key_mask[k];
+                let blind = fault == Some(Fault::BlindReregistration);
+                for i in self.items_of(k) {
+                    let it = &mut s.items[i];
+                    match it.home {
+                        Life::Resolved => {
+                            // The compaction evidence in place of the journal's acknowledgement.
+                            if it.journal != J::Acked {
+                                it.loss |= LG_EVIDENCE;
+                            }
+                            it.journal = J::Acked;
+                        }
+                        Life::Unresolved(_) => {
+                            it.reconciled = it.last;
+                            it.loss &= !LG_NEED;
+                            if it.orders > 0 && !blind {
+                                // The order found at the recipient: resolved.
+                                it.journal = J::Resolved;
+                                it.loss |= LG_FOUND;
+                            } else {
+                                // None found (or, the fault, none looked for): one further
+                                // attempt under the new registration.
+                                it.journal = J::Another(it.last);
+                                it.again = (it.again + 1).min(3);
+                                it.loss |= LG_ANOTHER;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
         }
         Some(s)
     }
@@ -1420,6 +1614,7 @@ impl Model for Outbox {
             Property::always(L_, |_, s: &State| s.broke & PL == 0),
             Property::always(Q_, |_, s: &State| s.broke & PQ == 0),
             Property::always(K_, |_, s: &State| s.broke & PK == 0),
+            Property::always(R_, |_, s: &State| s.broke & PR == 0),
             Property::sometimes(W_REFUSED, |_, s: &State| s.witness & WB_REFUSED != 0),
             Property::sometimes(W_GOES_ON, |_, s: &State| s.witness & WB_GOES_ON != 0),
             Property::sometimes(W_RESTORED, |_, s: &State| s.witness & WB_RESTORED != 0),
@@ -1453,6 +1648,30 @@ impl Model for Outbox {
             }),
             Property::sometimes(W_TWO, |m: &Outbox, s: &State| {
                 (0..m.cfg.keys.len()).any(|k| m.items_of(k).count() == 2 && m.drained(s, k))
+            }),
+            // Only a lost registration takes an item to `UnresolvedDelivery` under no attempt.
+            Property::sometimes(W_LOST_REGISTERED, |_, s: &State| {
+                s.items.iter().any(|it| it.home == Life::Unresolved(0))
+            }),
+            Property::sometimes(W_LOST_DISPATCHING, |_, s: &State| {
+                s.items.iter().any(|it| {
+                    it.loss & LG_NEED != 0 && matches!(it.home, Life::Unresolved(n) if n > 0)
+                })
+            }),
+            Property::sometimes(W_LOST_FOUND, |_, s: &State| {
+                s.items.iter().any(|it| {
+                    it.loss & LG_FOUND != 0 && matches!(it.home, Life::Resolved | Life::Compacted)
+                })
+            }),
+            Property::sometimes(W_LOST_ANOTHER, |_, s: &State| {
+                s.items.iter().any(|it| {
+                    it.loss & LG_ANOTHER != 0 && matches!(it.home, Life::Resolved | Life::Compacted)
+                })
+            }),
+            Property::sometimes(W_LOST_EVIDENCE, |_, s: &State| {
+                s.items
+                    .iter()
+                    .any(|it| it.loss & LG_EVIDENCE != 0 && it.home == Life::Compacted)
             }),
         ]
     }
@@ -1761,7 +1980,7 @@ fn holds(name: &str, cfg: Config, owed: Option<&[Owed]>, witnesses: &[&str]) {
 }
 
 /// The safety properties by their bits.
-const PROPERTIES: [(u16, &str); 10] = [
+const PROPERTIES: [(u16, &str); 11] = [
     (PG, G_),
     (PB, B_),
     (PN, N_),
@@ -1772,6 +1991,7 @@ const PROPERTIES: [(u16, &str); 10] = [
     (PL, L_),
     (PQ, Q_),
     (PK, K_),
+    (PR, R_),
 ];
 
 /// A counterexample's actions up to the first state that breaks the property: `stateright` keeps
@@ -2137,11 +2357,12 @@ fn the_lifecycle_under_every_fault_at_once() {
 
 /// Every combination of up to three of the lifecycle's faults, once each, at each recipient, for
 /// a key with one item, and of up to two for a key with two items: each holds, every obligation
-/// owed.
+/// owed. The journal's loss of a registration (§6.4.1 L1620) is one of them, with the
+/// operator's reconciliation of it.
 #[test]
 fn every_combination_of_faults_holds() {
     let started = Instant::now();
-    let faults = [ELECT, JDOWN, RDOWN, JLOST, RLOST, AMBIG, PLOST, EARLY];
+    let faults = [ELECT, JDOWN, RDOWN, JLOST, RLOST, AMBIG, PLOST, EARLY, LOSE];
     let mut configs = Vec::new();
     for recipient in [Recipient::Idempotent, Recipient::NonIdempotent] {
         for (sizes, most) in [(&[1u8][..], 3), (&[1u8, 1][..], 2)] {
@@ -2230,6 +2451,111 @@ fn the_recipient_assumption_and_its_failing_variant() {
         "seen before create",
         one_item(Recipient::SeenBeforeCreate).with(CRASH, 1),
         &[V_],
+    );
+}
+
+// ----- a journal that does not know an item (§6.4.1 L1620) --------------------------------------
+
+/// L1620 at an idempotent recipient, with a change of leader and a lost journal answer: the
+/// journal loses the key's registration once, at any point after it took effect. The home never
+/// registers the key again on its own; it takes the item to `UnresolvedDelivery` from
+/// `Registered` or from `Dispatching`, and the operator's reconciliation resolves it on the order
+/// it finds, or makes a new registration with one further attempt, which `createIfAbsent` makes
+/// safe whatever may still arrive; a `Resolved` item the journal had not acknowledged is
+/// compacted on reconciliation's evidence.
+#[test]
+fn a_lost_registration_at_an_idempotent_recipient() {
+    holds(
+        "lost registration, idempotent",
+        one_item(Recipient::Idempotent)
+            .with(LOSE, 1)
+            .with(ELECT, 1)
+            .with(JLOST, 1),
+        None,
+        &[
+            W_LOST_REGISTERED,
+            W_LOST_DISPATCHING,
+            W_LOST_FOUND,
+            W_LOST_ANOTHER,
+            W_LOST_EVIDENCE,
+        ],
+    );
+}
+
+/// L1620 at a recipient without idempotency, with an ambiguous reply and a change of leader: as
+/// at an idempotent recipient, except that the operator allows a further attempt under a new
+/// registration only on its finding that the recipient holds no order and that no dispatch can
+/// still arrive (§6.4.2 L1636; §6.4.4 L1770: "proving an undispatched instruction may safely be
+/// sent"), and the loss meets the journal's own `UnresolvedDelivery`.
+#[test]
+fn a_lost_registration_at_a_recipient_without_idempotency() {
+    holds(
+        "lost registration, without idempotency",
+        one_item(Recipient::NonIdempotent)
+            .with(LOSE, 1)
+            .with(ELECT, 1)
+            .with(AMBIG, 1),
+        None,
+        &[
+            W_LOST_REGISTERED,
+            W_LOST_DISPATCHING,
+            W_LOST_FOUND,
+            W_LOST_ANOTHER,
+            W_LOST_EVIDENCE,
+            W_UNRESOLVED,
+        ],
+    );
+}
+
+/// L1620 for a key with two items (§7.6 L2655's request), at each recipient, with a change of
+/// leader: the journal loses the association of both, each item goes its own way at the home,
+/// and one reconciliation of the key records the complete association anew with what it found
+/// for each.
+#[test]
+fn a_lost_registration_of_two_effects_in_one_request() {
+    for recipient in [Recipient::Idempotent, Recipient::NonIdempotent] {
+        let cfg = Config::new(recipient, vec![effect(0, &[1, 1], Some(0))])
+            .with(LOSE, 1)
+            .with(ELECT, 1);
+        holds(
+            &format!("lost registration, two effects, {recipient:?}"),
+            cfg,
+            None,
+            &[
+                W_TWO,
+                W_LOST_REGISTERED,
+                W_LOST_DISPATCHING,
+                W_LOST_ANOTHER,
+                W_LOST_EVIDENCE,
+            ],
+        );
+    }
+}
+
+/// L1620 with no reconciliation ever. L2800's scoped progress holds with the journal's loss of
+/// the registration as well: work without effects, the read, the retry and the reclamation of
+/// the item's completion and session complete. And an item whose registration is lost leaves
+/// the outbox only through reconciliation, even at an idempotent recipient: without it, row 3 is
+/// suspended for the item (the progress check finds it left for ever), and nothing breaks.
+#[test]
+fn a_lost_registration_never_reconciled() {
+    holds(
+        "scoped, a lost registration",
+        scoped().with(LOSE, 1),
+        Some(&SCOPED_OWED[..]),
+        &[
+            W_LOST_REGISTERED,
+            W_LOST_DISPATCHING,
+            W_COMPACTED_UNRESOLVED,
+        ],
+    );
+    let mut cfg = one_item(Recipient::Idempotent).with(LOSE, 1);
+    cfg.reconcile = false;
+    stuck(
+        "lost registration, never reconciled",
+        cfg,
+        &[Owed::Compacted(0)],
+        true,
     );
 }
 
@@ -2388,5 +2714,47 @@ fn fault_no_isolation_of_the_outbox() {
         scoped().faulty(Fault::NoIsolation),
         &[Owed::Read, Owed::Lookup, Owed::Decided(2), Owed::Decided(3)],
         true,
+    );
+}
+
+/// L1620: a home that registers again on its own a key whose registration the journal lost. At
+/// a recipient without idempotency it authorizes and dispatches a second attempt while the
+/// first, made under the lost registration, may have made its order or may still arrive.
+#[test]
+fn fault_a_lost_registration_made_again_by_the_home() {
+    fails(
+        "RegisterAgain",
+        one_item(Recipient::NonIdempotent)
+            .with(LOSE, 1)
+            .faulty(Fault::RegisterAgain),
+        &[R_, N_, O_],
+    );
+}
+
+/// L1620: a home that compacts a `Resolved` item on no evidence, once the journal has lost its
+/// registration before it acknowledged the resolution.
+#[test]
+fn fault_a_lost_item_compacted_on_no_evidence() {
+    fails(
+        "CompactWithoutEvidence",
+        one_item(Recipient::Idempotent)
+            .with(LOSE, 1)
+            .faulty(Fault::CompactWithoutEvidence),
+        &[C_],
+    );
+}
+
+/// L1620, §6.4.2 L1636: a reconciliation that allows a further attempt under a new registration
+/// at a recipient without idempotency on no finding: with the first dispatch in flight after a
+/// timer that fired early, or with its order made, and both arrive.
+#[test]
+fn fault_a_new_registration_on_no_finding() {
+    fails(
+        "BlindReregistration",
+        one_item(Recipient::NonIdempotent)
+            .with(LOSE, 1)
+            .with(EARLY, 1)
+            .faulty(Fault::BlindReregistration),
+        &[N_, O_],
     );
 }
