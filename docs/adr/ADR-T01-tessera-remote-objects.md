@@ -5180,3 +5180,16 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   profile. `TesseraForgettingJournalTest` runs the item at `Registered` and at `Dispatching`, with
   another key dispatched beside it. The history format's version 11 adds the `journal` event
   `forget`, and the checker written apart reads it (T27).
+
+**TM6's close-out (2026-12-17; T61 to T66).** TM6 claims Phase 0c's step under MT-P0-1 version 5, in
+`tessera/docs/conformance-0c.md`; Phase 0 as a whole is not claimed, since 0b's trust layer is TM7's
+and `CodeControl` comes after it (T61). The gate passes: §7.3's drain test with its repeat (the
+repeat over three `T_retire` and three certification intervals at `T_retire` 60 s apart from the
+suites), §7.6's outbox lifecycle cases, and §7.8's reclamation and outbox models (slice 6l). The
+counts that no scaling clause covers run once at the profile's values apart from the suites (T64):
+100,000 sessions open at the identity authority, 10,000 at a home, and the certification count of
+1,024, each in the live image within about two minutes. Two of §7.3's runs are named as not yet run
+(T66): steps 1 to 12 under leaders that do not stay, in both regimes of terms, and L2512's
+eligibility of each entry; they are the next slice. Exporting every simulated case's history in
+version 11, the oracle written apart accepts all 245 (slice tessera-checker-v11). The outbox model
+does not yet model a journal that loses a whole registration (L1620), which the simulated cases run.

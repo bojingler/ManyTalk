@@ -119,9 +119,19 @@ a log or a history knows them.
   outbox items (TM6's slice 6h).
 - **An entry** (`TesseraLogEntry`) is seven fields: group, term, index, home, type, payload,
   checksum. The types are §2.1's eighteen, then the port's: 19 AllocationBlock, 20
-  AuthorityRecord, 21 RangeReservation.
+  AuthorityRecord, 21 RangeReservation, 22 PublicationObservation (TM5's slice 5e1), 23
+  JournalRecord (TM6's slice 6k2), which no group's log carries.
 - **The identity authority's journal** (`TesseraAuthority`), records 80 to 90: AGEN, AHOM, AINC,
   ARNG, ASES, ACLS, AGRT, ACLK, ALIF, ARSZ, ABND (the bound on open sessions, TM6's slice 6b).
-- **The wires between processes** (`TesseraWire`, `TesseraPeerWire`, `TesseraAuthorityWire`): a
-  caller's deliveries and a home's answers, the voters' messages, and a node's requests to the
-  identity authority, each a frame of its length, the payload and `C`.
+- **The non-production journal's process** (`TesseraJournalRecords`; TM6's slice 6k2): entries
+  of group `journal` and type 23, each record `[1, micros, home, target, operation, arguments,
+  answer]` — the continuous clock's microseconds when the journal handled a call, the calling
+  home, 1 for the test journal or 2 for the test recipient, the operation's UTF-8 bytes, and the
+  call's arguments and answer in the journal wire's tagged form —, appended and synced before the
+  call is answered and replayed in order at a start.
+- **The wires between processes** (`TesseraWire`, `TesseraPeerWire`, `TesseraAuthorityWire`,
+  `TesseraJournalWire`): a caller's deliveries and a home's answers, the voters' messages, a
+  node's requests to the identity authority, and a leader's calls to the journal's process with
+  their answers, each a frame of its length, the payload and `C`. TCE-1 has no text, so the
+  journal wire tags its values: a Symbol is `[1, its UTF-8 bytes]`, an Array `[4, its elements]`,
+  and Integers, ByteArrays, nil, true and false are written as they are.

@@ -162,6 +162,32 @@ logged whole: in the shop above, restocking an item writes the item, about 60 by
 
 **A turn's cost grows with what it writes, not with the size of its home.**
 
+## What an effect promises
+
+An effect is an instruction a turn leaves for a recipient outside the home: an order to place, a
+mail to send. The turn enqueues it in its home's outbox, as a self-contained item recorded in the
+same entry as the request's completion (§1.5, §2.4), so a committed answer means that the effect
+will be delivered, not that it has been. The receipt names each effect by its effect ID.
+
+After the commit the home's leader registers the key's complete association with the journal
+before anything is dispatched, has the journal authorize each attempt, dispatches the instruction
+under its effect ID, and records what came of it; once the journal acknowledges the resolution,
+the item leaves the outbox (§6.4.1). That a recipient acts once is the recipient's part:
+
+- **A recipient with atomic idempotency** creates what an effect ID names only if nothing exists
+  under it (§6.4.2). An attempt whose outcome is unknown, a lost reply, is then simply tried again
+  under the same ID. Make recipients so where you can.
+- **A recipient without it** gets one attempt at a time. An attempt whose outcome is unknown makes
+  the item `UnresolvedDelivery`: it is never retried blindly, and waits for an operator's
+  reconciliation, which resolves it or authorizes one more attempt (§6.4.5).
+
+The outbox is bounded: a request whose effects do not fit what is left of its home's outbox quota
+(Appendix A: 32 MiB a home, 256 MiB a group) is refused `NotAdmitted(OutboxBacklogExceeded)` after
+its evaluation, and nothing is recorded under its key; work without effects goes on (§2.4). So
+keep instructions small, and do not let a turn's correctness depend on when its effect arrives.
+In Phase 0 the outbox runs against a test journal and a test recipient (NonProduction mode); how
+to run it is [deploying.md](deploying.md), how to test it [testing.md](testing.md).
+
 ## Designing small turns
 
 1. **Give what changes on its own an object of its own**: a resident per item, account or order,

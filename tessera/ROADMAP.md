@@ -13,7 +13,7 @@ specification is
 Phases 1 to 3 (an authority home, moves, distributed GC, retained history, forks) and its
 Appendix B are beyond this plan's horizon.
 
-## Where it stands (2026-12-05)
+## Where it stands (2026-12-17)
 
 - TM0 to TM4 are complete. TM4 claims Phase 0a under the port's profile MT-P0-1
   ([docs/profile.md](docs/profile.md)), with the two differences it states (T38): the ledger of
@@ -68,6 +68,14 @@ Appendix B are beyond this plan's horizon.
   ([docs/conformance-0b.md](docs/conformance-0b.md)), the trust layer's half waiting for TM7;
   the checker written apart does not decide most of TM5's simulated histories yet (below,
   'Left open by TM5').
+- TM6 is complete (2026-12-15 to 17): Phase 0c's step, claimed under the profile's version 5
+  ([docs/conformance-0c.md](docs/conformance-0c.md)), Phase 0 as a whole waiting for TM7 and
+  `CodeControl` (T61). Built: certified coverage and retired ranges, the horizon and pins, the
+  bound on open sessions at the authority and at a home, and the outbox lifecycle against a test
+  journal and a test recipient with reconciliation, its quotas and §7.3's drain test with its
+  repeat (below, 'TM6: Phase 0c'). Two of §7.3's runs are named as not yet run (T66): steps 1 to
+  12 under leaders that do not stay, in both regimes of terms, and L2512's eligibility of each
+  entry, the next slice.
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).
@@ -80,7 +88,7 @@ Appendix B are beyond this plan's horizon.
 | TM3 | Three processes on one machine | §8's decisive test across processes | done 2026-12-02 |
 | TM4 | Phase 0a complete | §7.2 and §7.3 for 0a | done 2026-12-04 |
 | TM5 | Phase 0b's staging: several homes | §7.8's staging model; §7.2's staging cases | done 2026-12-05 |
-| TM6 | Phase 0c | the outbox lifecycle against the test journal and recipient | |
+| TM6 | Phase 0c | the outbox lifecycle against the test journal and recipient | done 2026-12-17 |
 | TM7 | The security layer (§6.5) | the `TS` vectors, the two-peer run of §7.10 | |
 | TM8 | The merge with `main` | one full check on the exact tree; the hood as separate commits | the administrator's call |
 
@@ -194,11 +202,13 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   across processes, done 2026-12-16; 6k2, the journal's process and the drain test's item 4
   across processes, done 2026-12-17); **6l** the models (done 2026-12-17: the reclamation
   model and the outbox model, each with its faults); **6m** a journal that does not know an item
-  (v1.6's third draft, §6.4.1 L1620: the item to `UnresolvedDelivery`, never registered again; in
-  progress 2026-12-17); **6z** the close-out and the conformance report, with the gate runs apart
-  from the suites (the drain test's repeat at three `T_retire`; the administrator's decision T66,
-  2026-12-17: §7.3's steps 1 to 12 under leaders that do not stay, in both regimes, and L2512's
-  per-entry eligibility are named not yet run and come as the slice after the close-out).
+  (v1.6's third draft, §6.4.1 L1620: the item to `UnresolvedDelivery`, never registered again;
+  done 2026-12-17); **6z** the close-out and the conformance report, with the gate runs apart
+  from the suites (done 2026-12-17: the drain test's repeat at three `T_retire`, and the runs at
+  the profile's counts, T64; the administrator's decision T66, 2026-12-17: §7.3's steps 1 to 12
+  under leaders that do not stay, in both regimes, and L2512's per-entry eligibility are named not
+  yet run and come as the slice after the close-out, with the outbox model taught L1620's lost
+  registration).
 
 ## TM7: the security layer
 

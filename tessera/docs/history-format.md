@@ -486,7 +486,8 @@ test's own reconciliation, with the answer the caller got.
   or `"quarantined"` (another association under a registered key, which authorizes nothing).
 - `op` `"authorize"`: `effectId`; `answer` `"authorized"`, with `attempt` the attempt it authorizes
   (1, 2, …, one more than the effect's last), or `"refused"` (none allowed in its state), or
-  `"unknown"` (no registration names the effect: from version 11, after a `forget` of it).
+  `"unknown"` (no registration names the effect; a correct home asks only for an effect it
+  registered, so from version 11 this follows a `forget` of it).
 - `op` `"report"`: `effectId`, `attempt`, `outcome` (`"created"`, `"exists"`, `"rejected"` — the
   recipient's definite answers — or `"unknown"`); `answer` `"resolved"`, `"retryable"` (the
   outcome unknown, the recipient idempotent: another attempt may be authorized), `"unresolved"`
@@ -495,14 +496,16 @@ test's own reconciliation, with the answer the caller got.
   a resolved effect) or `"refused"`.
 - `op` `"lookup"`: `effectId`; `answer` the effect's state at the journal: `"registered"`,
   `"dispatching"`, `"retryable"`, `"unresolved"`, `"resolved"`, `"acknowledged"` or `"unknown"`,
-  and `attempt`, its last.
+  and `attempt`, its last; with `"unknown"`, no `attempt`.
 - `op` `"reconcile"` (no `home`: the test as the operator, §6.4.5 L1781): `effectId`,
   `"resolution": "resolve" | "another"`; `answer` `"resolved"`, `"retryable"` or `"refused"`.
 - `op` `"forget"` (version 11; no `home`: the test making the journal fail its assumption, §6.3):
-  `effectId`; `answer` `"forgotten"` (or `"unknown"` for an effect it did not know). From then
-  the journal answers a `lookup` of the effect `"unknown"`, an `authorize` `"unknown"`, a `report`
-  `"stale"`, and an `acknowledge` and a `reconcile` `"refused"`, as for an effect it never
-  registered.
+  `effectId`; `answer` `"forgotten"` (or `"unknown"` for an effect it did not know). The journal
+  forgets that effect and the registration's bytes; the other effects the registration named stay
+  known, each in its state (a registration of the key again would be taken as new, which a correct
+  home never sends: the format's 'What version 11 changes'). From then the journal answers a
+  `lookup` of the effect `"unknown"`, an `authorize` `"unknown"`, a `report` `"stale"`, and an
+  `acknowledge` and a `reconcile` `"refused"`, as for an effect it never registered.
 - In each, `answer` may instead be a fault: `"unavailable"` (the call was refused and changed
   nothing), `"lost"` or `"ambiguous"` (the call took effect, and its answer was lost or
   ambiguous; the event's other answer fields are then absent).

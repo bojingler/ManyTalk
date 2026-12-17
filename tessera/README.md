@@ -73,6 +73,15 @@ Since TM5 the port takes TESSERA v1.6 (2026-12-05) in slices 5k to 5q (ROADMAP, 
 TM5'): among them, a turn records its dependency set, each published object of its own home that
 it read, tested or stored into, with the version it read, which every replica checks before it
 installs the turn (the kernel's read set, H14; the history format's version 5).
+TM6, Phase 0c, is complete (2026-12-17; ADR-T01's notes of milestone TM6): it is claimed under the
+profile's version 5 in the conformance report [docs/conformance-0c.md](docs/conformance-0c.md),
+with two of §7.3's runs named as not yet run (decision T66). A home asks the identity authority
+for the certification of closed sessions, records certified ranges as coverage and compacts them
+to retired ranges below a horizon, within the bound on open sessions; its outbox is registered,
+dispatched, resolved and compacted against a test journal and a test recipient, with
+reconciliation for what stays unresolved and §7.3's drain test across processes against the
+journal's own process; and two models of §7.8, for reclamation and the outbox, are written apart
+from the implementation.
 The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package
 with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):

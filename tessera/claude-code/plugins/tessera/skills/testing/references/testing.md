@@ -382,9 +382,26 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   that a case's `setUp` spawns in place of `TesseraWorld`: `{ #misstate. node. home. aspect }`
   has that replica's answers with objects state another `#lineage` or `#timeline`, signed as its
   machine signs them, and `aspect` nil ends it. `TesseraMisstatedSupplierTest` is the example;
+- test the outbox against the test journal and the test recipient (§6.4.1, §6.4.2, §6.4.5;
+  TM6's slices 6h to 6m): `TesseraDispatchCase` has its home dispatch (`dispatchMode`
+  `#nonProduction`, an outbox quota of 1,000 bytes) and the world use them
+  (`useDispatch:seed:`, its recipient `#idempotent` unless `recipientMode` says
+  `#nonIdempotent`). Their faults are `{ #journal. #unavailable }`, `#available`, `#loseReply`
+  (the next call takes effect and its answer is lost) and `#ambiguous`, the same for
+  `#recipient`, and `{ #recipient. #crashBetweenSeenAndCreate }` (L2654's defect); the test
+  takes the operator's part with `reconcile: effectId as: #resolve` or `#another` (§6.4.5 L1781)
+  and makes the journal fail its assumption with `forget: effectId` (§6.4.1 L1620). Read the
+  journal's record of an effect (`journalRecordOf:`, `{ state. attempts. resolution }`), the
+  orders the recipient made (`ordersOf:`), each replica's items (`statesAt:`, `{ effectId.
+  state. attempt }`) and the committed `OutboxControl` changes (`outboxControls`,
+  `codesOfControls`: 1 Registered, 2 Dispatching, 3 Resolved, 4 UnresolvedDelivery, 5
+  compacted). Every fault is scheduled at the present time and fires at the world's next run.
+  `TesseraDispatchTest`, `TesseraUnresolvedDeliveryTest` and `TesseraForgettingJournalTest` are
+  the examples;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
-  version 6 (each group and home named, the identity authority's further reservations among its
+  version 11 (each group and home named, the identity authority's further reservations, the
+  outbox's control transitions and the calls to the journal and the recipient among its
   events), with the log from its first entry (the world keeps what a compaction drops), so a run
   that retires, closes and compacts goes to the checker too. A case that has the authority reserve
   a further range itself does it with `reserve:number:for:`, so that the history carries it.

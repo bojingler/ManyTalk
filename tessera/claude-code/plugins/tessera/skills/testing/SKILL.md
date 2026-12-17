@@ -1,16 +1,17 @@
 ---
 name: testing
 description: >-
-  Testing a ManyTalk application on TESSERA under faults, at four levels: one home in one image
-  (a deployment like TesseraExampleDeployment: requests, retries, receipts, the outbox); a
-  simulated group of three (TesseraGroupCase and TesseraWorld: submit:at:, deliver:operation:at:after:,
+  Testing a ManyTalk application on TESSERA under faults, at four levels: one home in one image (a
+  deployment like TesseraExampleDeployment: requests, retries, receipts, the outbox); a simulated
+  group of three (TesseraGroupCase and TesseraWorld: submit:at:, deliver:operation:at:after:,
   runFor:, fault: with crash, restart, partition, heal, corrupt and rebuild, arm:at: crash points,
-  digests, historyLines, a seed); real node loops in one image (TesseraNodeLoopTest: bounded
-  waits, stopping the loops, sleepsInRealTime); and node processes killed and restarted
-  (crates/manytalk/tests/tessera_nodes.rs). What to assert: the same receipt for a retry under
-  the same key, the same state digest on every live replica, nothing changed by an answer that
-  is not authoritative. Use when writing, running or debugging tests of a TESSERA application,
-  injecting faults, or when a TESSERA test hangs or crawls under manytalk test.
+  digests, historyLines, a seed; the outbox against the test journal and recipient with
+  TesseraDispatchCase, its faults, reconciliation and a journal that forgets); real node loops in
+  one image (TesseraNodeLoopTest: bounded waits, stopping the loops, sleepsInRealTime); and node
+  processes killed and restarted (crates/manytalk/tests/tessera_nodes.rs). What to assert: the same
+  receipt for a retry under the same key, the same state digest on every live replica, nothing
+  changed by an answer that is not authoritative. Use when writing, running or debugging tests of a
+  TESSERA application, injecting faults, or when a TESSERA test hangs or crawls under manytalk test.
 ---
 
 # Testing an application on TESSERA
@@ -261,11 +262,22 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   `TesseraJoinedQueryTest` are the examples; a deposed leader's queries,
   `TesseraDeposedLeaderQueryTest`. A supplier that misstates its lineage or timeline:
   `TesseraMisstatingWorld`'s `{ #misstate. node. home. aspect }` (`TesseraMisstatedSupplierTest`).
+- **The outbox against the test journal and recipient** (§6.4.1, §6.4.2, §6.4.5): subclass
+  `TesseraDispatchCase` (its home dispatches, `dispatchMode` `#nonProduction`, an outbox quota of
+  1,000 bytes; `recipientMode` `#idempotent` or `#nonIdempotent`). Faults: `{ #journal.
+  #unavailable }`, `#available`, `#loseReply`, `#ambiguous`, the same for `#recipient`, and
+  `{ #recipient. #crashBetweenSeenAndCreate }`; `reconcile: effectId as: #resolve` or `#another`
+  takes the operator's part, `forget: effectId` makes the journal lose an item (§6.4.1 L1620).
+  Read `journalRecordOf:`, `ordersOf:`, `statesAt:` and `codesOfControls` (1 Registered, 2
+  Dispatching, 3 Resolved, 4 UnresolvedDelivery, 5 compacted). A fault fires at the world's next
+  run, so `runFor:` after it. `TesseraDispatchTest`, `TesseraUnresolvedDeliveryTest` and
+  `TesseraForgettingJournalTest` are the examples.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
-  `historyLines` is the run as the checker's history, in the format's version 6 (each group,
-  home, invocation and entry named; the identity authority's further reservations as events, so
-  a case reserves a further range with `reserve:number:for:`), the log from its first entry (the
-  world keeps what a compaction drops).
+  `historyLines` is the run as the checker's history, in the format's version 11 (each group,
+  home, invocation and entry named; the identity authority's further reservations, the outbox's
+  control transitions and the calls to the journal and the recipient as events, so a case
+  reserves a further range with `reserve:number:for:`), the log from its first entry (the world
+  keeps what a compaction drops).
 
 A run is a function of its seed (`seed`) and its script, under both executors, so a failure
 repeats. TESSERA's decisive test (§8) is `TesseraGroupTest >> testTheDecisiveTest`.

@@ -90,6 +90,9 @@ browser tools.
   home did not admit again under the same key, up to `Tessera attemptBound` times.
 - Another binding under a key that completed is `TesseraRequestIdConflict`: a token names one
   operation.
+- **Close a session** you have finished with at the identity authority, which closes it at every
+  home (§1.5); closing it at one home closes it there alone. Its keys that never ran then answer
+  `ClosedSession`, the proof that they never ran ([answers.md](answers.md), 'Closing a session').
 
 ## Reading without changing
 

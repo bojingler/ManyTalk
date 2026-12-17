@@ -1,4 +1,4 @@
-# The port's execution profile, MT-P0-1 (version 4)
+# The port's execution profile, MT-P0-1 (version 5)
 
 TESSERA asks an implementation to publish a versioned execution profile before it runs Phase 0
 (§1.3). This is the port's: `P0-default-22`'s sizing (Appendix A) with every difference the port
@@ -6,15 +6,47 @@ makes, and a reproducibility part of edition 16 with the port's own edition besi
 in force are `TesseraProfile`'s, one method each, named after Appendix A's row. A value changes
 only by a new version of this profile, never in place (§0.5). Version 1 was Phase 0a's; version 2
 is Phase 0b's; version 3 enables the dependency set of TESSERA v1.6; version 4 adds the copies of
-remote objects. Each says below what it changes.
+remote objects; version 5 is Phase 0c's. Each says below what it changes.
 
 | | |
 |---|---|
-| Profile | MT-P0-1, version 4, of 2026-12-08 (the copy of remote objects, T53 to T57); version 3 of 2026-12-06 (TESSERA v1.6's slice 5q); version 2 of 2026-12-05 (milestone TM5) was Phase 0b's, version 1 of 2026-12-03 (milestone TM4) Phase 0a's |
+| Profile | MT-P0-1, version 5, of 2026-12-17 (milestone TM6, Phase 0c); version 4 of 2026-12-08 (the copy of remote objects, T53 to T57); version 3 of 2026-12-06 (TESSERA v1.6's slice 5q); version 2 of 2026-12-05 (milestone TM5) was Phase 0b's, version 1 of 2026-12-03 (milestone TM4) Phase 0a's |
 | Sizing part | Appendix A's `P0-default-22`, with the differences below |
 | Reproducibility part | edition 16 (Appendix A.1) without `TIS-1`, and the port's edition MT-2 ([edition.md](edition.md); MT-1 until version 3) |
 | Trust suite | TS-0, the open stub suite: it checks structure and identities and signs nothing (differences 18 and 25) |
 | Fault budget | one voter domain of each group of three voters (one group; two in one gate configuration, below); the identity authority's, for an outage longer than the leases a quorum holds (§6.4.3) |
+
+## What version 5 changes
+
+Version 5 enables what Phase 0c needs (§7.1: certified coverage and retired ranges, the horizon
+and pins, and the outbox lifecycle against the test journal and recipient; milestone TM6) and
+changes no value that version 4 published. It publishes Appendix A's values that Phase 0c brings
+into force and the port's own beside them:
+
+- **Retired-range certification** (L3318): a home asks the identity authority for the
+  certification of closed runs at least every 6 hours (`certificationIntervalMicros`), and at
+  once past 1,024 sessions closed at the home outside coverage since it last asked
+  (`certificationCount`); the authority answers at most 64 runs a request, the port's own
+  (`certifiedRunsPerAnswer`).
+- **Open sessions** (L3317): at most 100,000 open at the identity authority
+  (`openSessionsAtTheAuthority`) and 10,000 recorded and open at a home (`openSessionsAtAHome`),
+  each refused `LimitExceeded(openSessions)` past its count.
+- **The outbox quota's ratio** (L1096): a group's 256 MiB is 8 homes' 32 MiB, `outboxQuotaRatio`
+  1/8, the group's leader reserving each effectful transition's charge across its homes.
+- **Dispatch** (L3320): NonProduction mode, the test journal and the test recipient (§6.4.5),
+  enabled by a home's configuration (`dispatchMode` `#nonProduction`; `#none`, Phase 0a's, the
+  default); across processes the journal and recipient are a process of their own, which records
+  every call before it answers (`TesseraJournalMain`). Their budgets are the leader's: Appendix
+  A's backoff for a request to either (50 ms doubling to 5 s, L3299) and a lookup of an unresolved
+  item every 5 s.
+
+Difference 21 ends (sessions across processes: TM6's slice 6k). The counts that no clause of
+Appendix A lets a gate run scale, the certification count and the open sessions (L3317, L3318),
+are scaled by the suites and run once each at the profile's count (decision T64; 'Gate runs',
+below). The dispatcher's form is the port's: a leader's calls to the journal and the recipient go
+through its port, one outstanding call an effect, each answered once, `unavailable` and `lost`
+included (difference 29). A journal that does not know an item leaves it `UnresolvedDelivery`,
+which the test journal reconciles no further (difference 30).
 
 ## What version 4 changes
 
@@ -229,9 +261,9 @@ record is ADR-T01 (its section G, and the notes of each milestone).
     digest of its deployment's name, every node running one corpus.
 20. **Leases across processes** last 20 seconds, with a margin of 10 seconds and Δ_guard of
     20.404 seconds, reported by every run (T39); on a simulated group they last 60 minutes.
-21. **Sessions across processes** (ended by TM6's slice 6k; the profile's next version drops
-    it): a caller closes its session at the authority's process, and the homes ask it for the
-    certification of closed runs over its wire, as on a simulated group.
+21. **Sessions across processes** ended with version 5 (TM6's slice 6k): a caller closes its
+    session at the authority's process, and the homes ask it for the certification of closed runs
+    over its wire, as on a simulated group. The number stays, so that the others keep theirs.
 22. **Further ranges are keyed by their number** at the identity authority, so that a lost answer
     reserves nothing more; the text keys them only at Phase 1's authority home.
 23. **Client retry:** the façade in one image retries at once, three deliveries at most, with no
@@ -263,6 +295,19 @@ record is ADR-T01 (its section G, and the notes of each milestone).
    another home is refused, since no read joins homes (§1.1.2 item 3). In one image the fetched
    members are checked against their bundle's digests and immutable flags; the caller holds no
    floor, so no statement is verified (difference 18's stub suite signs none).
+29. **The dispatcher** (version 5; TM6's slices 6h and 6k2). TESSERA leaves the form of a
+   leader's calls to the journal and the recipient open; the port's leader keeps at most one call
+   outstanding an effect, under a token its port answers once, and takes `unavailable`, `lost`
+   and an ambiguous answer as a lost reply, backing off and asking again or reporting the outcome
+   unknown (§6.4.5). Across processes a node's loop answers a call `unavailable` at once while it
+   holds no connection to the journal's process, and `lost` for each call outstanding on a
+   connection that ends, so that no effect stays busy at its leader.
+30. **A journal that does not know an item** (version 5; TM6's slice 6m; §6.4.1 L1620). The home
+   takes the item to `UnresolvedDelivery` and never registers it again, as the text asks; the
+   test journal then reconciles nothing for it, neither a resolution nor the new registration
+   L1620 allows where the recipient's idempotency makes it safe, so the item stays
+   `UnresolvedDelivery` (and a `Resolved` one `Resolved`) until a journal of Phase 1 or later
+   offers that reconciliation.
 
 ## Gate runs
 
@@ -309,3 +354,26 @@ makes them: `TesseraFailingHomeTest` holds back the observations of B alone (L22
 Across processes, `staging_across_homes` (TM5's slice 5i3) runs two homes of one group at the
 profile's staging values, under leases of 20 s.
 `TesseraLookedUpRangeTest` scales ranges and blocks as `TesseraFurtherRangeTest` does.
+
+Phase 0c's runs (version 5; milestone TM6) scale these. The **certification interval** of 6 hours
+and **count** of 1,024 (L3318): `TesseraCertificationTest` asks every 120 s and at once past 3
+sessions closed outside coverage, so that one case passes the count and another the interval;
+`TesseraUnresolvedDrainTest` and `TesseraTwoEffectsTest` keep the count of 1,024 and ask every 60 s.
+The **open sessions** (L3317): 3 at a home (`TesseraHomeTest`, `reopenWithOpenSessions:`) and 3 at
+the identity authority (`TesseraAuthorityTest`, `openSessionsBound:`) in place of 10,000 and
+100,000. The **outbox quotas** (L1020, L1096): 1,000 bytes a home in the dispatch cases
+(`TesseraDispatchCase`), which a few sales fill, and in `TesseraGroupOutboxQuotaTest` a group's
+1,500 bytes over homes of 1,000, a ratio of 2/3 in place of 1/8, so that two homes reach the group's
+quota before either reaches its own; across processes the drain case runs under 420 bytes, two
+sales' items. **§7.3's drain test repeated** with a delivery unresolved (L2492):
+`TesseraUnresolvedDrainTest` runs at Appendix A's least `T_retire` for a gate run, 60 s, the tick
+interval 6.4 s, the inclusion lag bound 12.8 s and Raft ten times slower than the port's default;
+the suites hold the delivery unresolved for two rounds, 1.58 `T_retire`, and the gate run apart from
+them for three `T_retire` and three certification intervals, 190 simulated seconds
+(`gateRunAtTheLeastRetireTime`). Decision T64 asks for each scaled count to run once at the
+profile's count, apart from the suites, whose step budget it passes:
+`openSessionsAtTheProfilesCount` (10,000 sessions open at a home, the next refused) and the runs at
+the certification count of 1,024 and at 100,000 sessions open at the authority. Their results are in
+the conformance report of Phase 0c ([conformance-0c.md](conformance-0c.md)), as are §7.3's steps 1
+to 12 under leaders that do not stay, in both regimes, and L2512's per-entry eligibility, which TM6
+does not run (decision T66): they come with the slice after TM6's close-out.

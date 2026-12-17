@@ -9,10 +9,12 @@ description: >-
   references); strict queries and stale reads; and every answer — a recorded result,
   TesseraRejected, TesseraRequestIdConflict, TesseraRequestRetired, TesseraSessionClosed,
   TesseraSessionRetired, TesseraUnavailable, TesseraMutationRequiresRequest, and a home's raw
-  responses (committed, rejected, retiredRequest, closedSession, sessionRetired, outcomeUnknown, notAdmitted, redirect, read,
-  queryFailed, unavailable, stale) — with the caller's next step; closing a session (Tessera
-  closeSession:at:, T_session). Use when code sends to a remote object, writes, sends or retries
-  a TESSERA request, closes a session, or handles a TESSERA answer or error.
+  responses (committed, rejected, retiredRequest, closedSession, sessionRetired, outcomeUnknown,
+  notAdmitted, redirect, read, queryFailed, unavailable, stale) — with the caller's next step;
+  closing a session (at the identity authority, TesseraAuthorityClient close:as:; at one home,
+  Tessera closeSession:at:; T_session) and what its keys answer once it is compacted, alone or in a
+  retired range. Use when code sends to a remote object, writes, sends or retries a TESSERA request,
+  closes a session, or handles a TESSERA answer or error.
 ---
 
 # TESSERA requests and their answers
@@ -106,14 +108,18 @@ sell: anOrderId for: aSession
 
 A session is open for at most `T_session` (7 days) on the identity authority's clock; the
 authority then closes it and certifies the closure to the homes. A caller that has finished with
-a session closes it at the authority, which closes it everywhere; `Tessera closeSession: aSession
-at: aStandIn` closes it at one home, on the home's record of the session or its statement of
-issuance, never on the caller's word. After the closure a key of the session that never ran
+a session closes it at the authority, which closes it everywhere (across processes
+`TesseraAuthorityClient close: aSession as: aCallerName`, answered with the authority's
+certification; each home learns of it when it next asks for certification); `Tessera closeSession:
+aSession at: aStandIn` closes it at one home, on the home's record of the session or its statement
+of issuance, never on the caller's word. After the closure a key of the session that never ran
 answers `TesseraSessionClosed`: only that proves the work never ran, so only then issue it again
 under a new session. Never abandon a session's unanswered request for a new session before.
 At least `T_retire` later the home compacts the session, and its keys answer
 `TesseraSessionRetired` with the session's disposition for the disposition period (30 days):
-look unresolved work up before then.
+look unresolved work up before then. Sessions the authority certified together are compacted
+together, to a retired range: a token of one answers `TesseraSessionRetired` with the session's
+own disposition where the home kept one, and `NoAdmissions` for a session the home never saw.
 
 ## Reading without changing
 

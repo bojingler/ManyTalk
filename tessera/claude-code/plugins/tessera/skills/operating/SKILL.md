@@ -7,11 +7,13 @@ description: >-
   ports, the authority's port, --connect grants, --build-dir, --data-dir, --no-step-limit, the
   deployment name, the ready lines), stopping and killing them, the authority's outages, a caller in
   another process (TesseraNodeClient: hello, sessionFor:, submit:, lookUp:, query:references:,
-  following redirects, retrying under the same key), what survives a node's end (an acknowledged
-  log, a torn tail cut, replay on restart, the majority going on), damage that stops a node, and
-  the limits of this branch (loopback only, no security layer, one home per group, no
-  checkpoints, fixed membership). Use when starting, stopping or restarting TESSERA nodes,
-  writing a caller of a group, or reading why a node ended.
+  following redirects, retrying under the same key), the non-production journal's process for a
+  deployment that dispatches its outbox (TesseraJournalMain, a test journal and recipient, a
+  node's journalPort:outboxQuota:), what survives a node's end (an acknowledged log, a torn tail
+  cut, replay on restart, the majority going on), damage that stops a node, and the limits of this
+  branch (loopback only, no security layer, every home of a deployment in one group, fixed
+  membership). Use when starting, stopping or restarting TESSERA nodes or the journal, writing a
+  caller of a group, closing a session at the authority's process, or reading why a node ended.
 ---
 
 # Running TESSERA nodes
@@ -54,6 +56,24 @@ answers, and a restart replays it. It answers the deployment's facts (every node
 configuration from them), sessions (the nodes relay them for their callers) and the voters'
 leases, which each voter renews once no more than the margin is left (Appendix A: 60-minute
 leases, a 30-minute margin).
+
+## The non-production journal
+
+A deployment whose homes dispatch their outbox (§6.4.5's NonProduction mode) runs a test journal
+and a test recipient in a process of their own, with a build directory, a data directory and a
+loopback port of its own:
+
+```sh
+manytalk run --project tessera --kernel corpus \
+    --build-dir journal/build --data-dir journal/data --no-step-limit \
+    --eval "TesseraJournalMain runJournal: 7404 recipient: #idempotent"
+```
+
+It writes `tessera journal ready`. The recipient is `#idempotent` (`createIfAbsent`),
+`#nonIdempotent` or `#seenBeforeCreate`. Every call a home's leader makes is recorded before it
+is answered, and a restart replays the records. Nodes started with `journalPort:outboxQuota:`
+dispatch their homes' outbox to it; while it is down a call is answered `unavailable` and the
+items wait, until the outbox quota refuses new effects with `OutboxBacklogExceeded`.
 
 ## Starting a group of three
 
@@ -162,10 +182,10 @@ response kind
 
 - Loopback only, and no security layer until TM7: anyone on the machine may ask for a session
   or a lease; the authority's statements are TS-0's, signed by nothing.
-- A session's close and the authority's certification of it do not travel between processes
-  yet.
-- One home per group, of the root class given at start.
-- No checkpoints: a restarted node replays its whole log.
+- A caller closes its session at the authority's process (`TesseraAuthorityClient close:as:`);
+  the homes learn of it by their own requests for certification over the same wire.
+- Every home of a deployment is in one group, a node running a replica of each.
+- Outbox items go across processes only to the non-production journal's process.
 - Fixed ports and membership: the ports are named when the nodes start.
 
 [references/deploying.md](references/deploying.md) is the page this skill follows.

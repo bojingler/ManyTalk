@@ -10,7 +10,9 @@ description: >-
   ImmutabilityViolation), the hashed order of a Set or Dictionary that differs per replica and
   leader (sort with sorted:), and what a turn is charged toward the 960 KiB transition bound —
   every published object it stores into, whole, a kernel collection included — with the profile's
-  other bounds and how to design small turns. Use when defining or changing a TesseraObject
+  other bounds, what an effect promises (delivery after the commit, recipients idempotent by
+  effect ID, UnresolvedDelivery, OutboxBacklogExceeded) and how to design small turns. Use when
+  defining or changing a TesseraObject
   subclass or a home's root, choosing collections or the fields of remote objects, deciding what
   a request answers or enqueues, splitting state across objects or homes, or when a request is
   rejected as not persistable, not a value or an immutability violation, or refused with
@@ -122,6 +124,19 @@ The other bounds (`TesseraProfile`):
 | effects | 16, 64 KiB in all |
 | entry | 1 MiB |
 | turn work | 1,000,000 steps |
+
+## What an effect promises
+
+An outbox instruction is recorded with the request's completion, so a committed answer means it
+will be delivered, not that it has been; the receipt names each effect by its effect ID. The
+home's leader registers the key's effects with the journal, has each attempt authorized,
+dispatches under the effect ID and records the outcome. A recipient with atomic idempotency
+(create only if nothing exists under the ID) makes a lost reply safe to retry; one without it gets
+one attempt at a time, and an unknown outcome leaves the item `UnresolvedDelivery` until an
+operator reconciles it. Make recipients idempotent by effect ID where you can. A request whose
+effects do not fit the outbox quota (32 MiB a home, 256 MiB a group) is
+`NotAdmitted(OutboxBacklogExceeded)`, recorded nowhere, while work without effects goes on. See
+[references/modelling.md](references/modelling.md), 'What an effect promises'.
 
 ## Designing small turns
 

@@ -1,0 +1,172 @@
+# Conformance report: Phase 0c
+
+TESSERA §7 asks a conformance report to identify what it claims and on what it rests. This is the
+port's report for Phase 0c, the third of Phase 0's three steps (§7.1): reclamation at scale, and
+the outbox. Its runs are those of milestone TM6 (2026-12-15 to 17). The reports for the steps
+before it are [conformance-0a.md](conformance-0a.md) and [conformance-0b.md](conformance-0b.md); a
+step's report claims what its step and the steps before it assign (§7.1, "What a step claims"), so
+this one claims 0a's and 0b's staging half as well, under the same differences.
+
+**This report is a claim about one implementation**, the port of TESSERA to ManyTalk on the branch
+`TESSERA`. It makes no claim of performance (§7.9), and nothing here shows that two
+implementations interoperate: no second implementation has been checked against this one.
+
+## The claim
+
+Phase 0c's step, under the profile MT-P0-1, version 5 ([profile.md](profile.md)), with the
+differences the profile states, among them five that bound the claim:
+
+- **Phase 0 conformance is not claimed** (decision T61). It is claimed at the end of 0c only where
+  0b is whole, and 0b's trust layer is milestone TM7's (difference 25): no enrollment, renewal, key
+  rotation, revocation, exclusion or re-attestation, and §6.5's rules for 0b and 0c with §7.10's
+  two-peer run are not claimed. `CodeControl` and resident code are not built either
+  (difference 19); they get a milestone of their own after TM7.
+- **Two of the gate's runs are not run** (decision T66): §7.3's steps 1 to 12 under leaders that
+  do not stay, in both regimes of terms, and L2512's eligibility of each entry. TM6 runs the steps
+  without that churn and the two regimes of terms apart (below, 'What was tested'); the two runs
+  come with the slice after TM6's close-out, and until then this report does not claim what rests
+  on them.
+- **Across processes every home of a deployment is in one group** (difference 26), and TM6 runs
+  one case of each half across processes (decision T62): a session closed at the authority's
+  process and its range compacted, and the drain test's item 4 against the journal's process.
+- **The test journal reconciles nothing it does not know** (difference 30): a journal that does
+  not know an item leaves it `UnresolvedDelivery` (§6.4.1 L1620), and the new registration that
+  L1620 allows under the recipient's idempotency is not offered.
+- **Production dispatch is disabled**, as Appendix A disables it: the outbox runs in
+  NonProduction mode against the test journal and the test recipient (§6.4.5).
+
+Within that scope it claims what §7.1 assigns to Phase 0c: certified coverage of more than one
+session, with the certification of a range of sessions, retired ranges, horizons, pins, and the
+bound on session-retirement records (§1.5); rows 2 and 3 of §2.5 once a quota is reached; and the
+outbox lifecycle against the non-production journal and recipient (§6.4.1, §6.4.2, §6.4.5). Its
+gate is §7.3's drain test with its repeat, §7.6's outbox lifecycle cases (L2096), and the models
+of §7.8 for reclamation and the outbox (below).
+
+## The profile
+
+| | |
+|---|---|
+| Profile | MT-P0-1, version 5 ([profile.md](profile.md)) |
+| Trust suite | TS-0 (difference above) |
+| Reproducibility part | edition 16, as [conformance-0a.md](conformance-0a.md) names it under its three hashes, without `TIS-1`, and the port's edition MT-2 ([edition.md](edition.md)) `48462cc1251d5e5debfdf0954393fd0be91e1e457ae93db0ed6f15f8b08471df3c77f7f7113b77a501470e1824805e23`, its section 5 naming TM6's records |
+| Reclamation values | Appendix A's: certification at least every 6 hours and at once past 1,024 sessions closed outside coverage, at most 64 runs an answer (the port's), 10,000 sessions open at a home and 100,000 at the identity authority. The scales the suites use are reported in the profile's 'Gate runs' |
+| Outbox values | Appendix A's: 32 MiB a home, 256 MiB a group, a ratio of 1/8; backoff from 50 ms doubling to 5 s; an unresolved item looked up every 5 s |
+
+## The fault budget and the dependencies
+
+As for 0a and 0b ([conformance-0a.md](conformance-0a.md), [conformance-0b.md](conformance-0b.md)):
+one voter domain of each group of three, the identity authority a single instance with no budget
+of its own, storage, timers and the fencing machinery of mechanism 3. What 0c adds:
+
+- **The identity authority's certifications.** A home asks the authority for the certification
+  of closed runs (§1.5 L871) and records a certified range as coverage; an outage of the
+  authority delays coverage and the compaction it allows, and nothing else
+  (`TesseraCertificationTest`). Across processes the request rides the node's connection to the
+  authority's process.
+- **The test journal and recipient** (§6.4.5) are the outbox's dependencies. Their unavailability
+  holds items back until the outbox quota refuses new effects, and nothing else (§7.3's drain
+  test); a lost or ambiguous answer is taken as a lost reply; a journal that fails its assumption
+  (§6.3) leaves its items `UnresolvedDelivery` (§6.4.1 L1620; `TesseraForgettingJournalTest`).
+  Across processes they are a process of their own, which records every call before it answers.
+- **The operator** reconciles an `UnresolvedDelivery` item (§6.4.5 L1781); in the runs the test
+  takes the operator's part.
+
+## Clock-rate assumptions
+
+0a's (the timer's rate bound 1.01, ε = 0.01, the leases). The certification interval and the
+backoff run on the leader's monotonic timer; the ledger of elapsed time and `T_retire` as in 0a,
+`T_retire` scaled to Appendix A's least for a gate run, 60 s, in the drain test's repeat.
+
+## Models and checkers
+
+Each is written apart from the implementation (T27), in Rust, and runs with `cargo test -p
+mt-conformance` ([checker.md](checker.md)).
+
+- **The reclamation model of §7.8** (`tessera_reclaim_model.rs`, on `stateright`; slice 6l):
+  retirement, closure at the authority and certified ranges, compaction to markers, retired
+  ranges and the horizon, a pin without a time bound, retirement under churn and late inclusion
+  (L2786, L2827, L2829, L2831). Every reclamation fault of L2839 to L2956 that one home can show
+  is a switch whose run yields a counterexample. Its 14 tests pass in about 13 s.
+- **The outbox model of §7.8** (`tessera_outbox_model.rs`; slice 6l): an item's lifecycle against
+  the test journal and recipient with their faults, reconciliation as the only way out of
+  `UnresolvedDelivery`, the home and group quotas with the drain test, and scoped progress (L2791,
+  L2796, L2800); the outbox's deliberate faults (L2854, L2865 and eleven more) each yield a
+  counterexample. Its 24 tests pass in about 12 s. It models a journal that loses an
+  authorization; a journal that loses a whole registration (L1620) it does not yet model.
+- **The oracle of §7.2 in the history format's version 11** ([history-format.md](history-format.md)):
+  closures of certified ranges, a session's first closure the earlier of its own and its range's
+  (version 7); compaction of runs to retired ranges, each token's answer under them, and the
+  horizon (version 8); the outbox's control transitions in the lifecycle of §6.4.1, checked
+  against the calls to the journal and the recipient as events, with their faults and
+  reconciliation, and an item dispatched only under an attempt the journal authorized (version
+  9); two effects of one key registered together (version 10); and a journal that no longer
+  knows an item, which takes it to `UnresolvedDelivery` and is never registered again (version
+  11). Its own 328 tests pass: histories accepted, and histories seeded with defects.
+- **0a's model, the staging and query models of 0b, and the run's fence oracle**, as before.
+
+## What was tested
+
+The commit that carries this text, on the branch `TESSERA`, under one full `scripts/check.sh` on
+its exact tree before it was pushed (the branch's rule, T21, T33):
+
+- every test of the project from its files under both of ManyTalk's executors: 690 tests, 650
+  passed and 40 skipped under the reference executor, 689 passed and 1 skipped under the parallel
+  one with 31 workers and with 2 (the reference executor's 39 extra skips are the node, authority
+  and journal loops' cases, which run in real time; the one skip under both is a power loss,
+  which cannot be injected into real files);
+- on simulated groups, the cases of TM6's sixteen classes: certification and coverage
+  (`TesseraCertificationTest`), retired ranges and their compaction (`TesseraRetiredRangeTest`,
+  `TesseraRetirementRecordsTest`), the ledger's anchors and inclusion held back
+  (`TesseraDelayedAnchorTest`, `TesseraHeldInclusionTest`, `TesseraLedgerVariantTest`), terms
+  shorter and longer than the tick interval (`TesseraLeadersThatDoNotStayTest`), the waiting tail
+  (`TesseraWaitingTailTest`), the outbox's dispatch, its effect gate and quotas
+  (`TesseraDispatchTest`, `TesseraEffectGateTest`, `TesseraGroupOutboxQuotaTest`,
+  `TesseraTwoEffectsTest`), an unresolved delivery and the drain test's repeat
+  (`TesseraUnresolvedDeliveryTest`, `TesseraUnresolvedDrainTest`), the recipient that writes
+  "seen" first (`TesseraSeenBeforeCreateTest`, L2654) and a journal that does not know an item
+  (`TesseraForgettingJournalTest`, L1620);
+- across processes, beside 0a's and 0b's cases: a key retired and a closed session's range
+  compacted across the identity authority's process (`a_key_retires_across_processes`, slice 6k1),
+  and §7.3's drain test against the journal's process, killed with items pending and started
+  again (`the_outbox_drains_across_the_journals_restart`, slice 6k2);
+- the gate runs at the profile's counts and times, apart from the suites, whose step budget they
+  pass (decision T64), in the live image under the parallel executor with four workers:
+  - 100,000 sessions open at the identity authority, the next request refused
+    `LimitExceeded(openSessions)` with nothing recorded, the same count after a restart
+    (`TesseraAuthorityTest>>openSessionsAtTheAuthoritysCount`, 12.7 s, a journal of 1.67 MB);
+  - 10,000 sessions recorded and open at a home, the first use of one more refused
+    `NotAdmitted(LimitExceeded(openSessions))` (`TesseraHomeTest>>openSessionsAtTheProfilesCount`,
+    121.7 s);
+  - §7.3 step 10 at the count of 1,024 and the interval of 6 hours: 1,025 sessions closed at the
+    authority and then one by one at the home make it ask once, past the count, record the run
+    of 1,025 as certified coverage and clear the count, with no early request after it
+    (`TesseraCertificationTest>>gateRunAtTheProfilesCount`, 122.8 s);
+  - §7.3's drain test repeated with a delivery unresolved for three `T_retire` and three
+    certification intervals at `T_retire` 60 s, 190 simulated seconds
+    (`TesseraUnresolvedDrainTest>>gateRunAtTheLeastRetireTime`, 1.6 s).
+
+## The oracle over every simulated case
+
+`export_histories.py --every` writes the history of every simulated group case: 245 of
+2026-12-17, in the format's version 11, every one of which the oracle accepts, the cases of TM6
+among them. The checker that reads them is written apart from the implementation (T27); it
+learned each of TM6's versions, 7 to 11, in a round of its own beside the slice that wrote it.
+
+## Disabled
+
+Everything Appendix A disables (migration, deletion, `ProtectedInputsOnly`, retained history,
+forks, production dispatch, restore activation, Appendix B); of Phase 0b, the trust layer
+(enrollment, renewal, key rotation, floor rises by statement, revocation, exclusion,
+re-attestation, the signed statements of staging); `CodeControl` and resident code; and §7.6's
+cases of old backups and fences (L2643 to L2655), which wait for restoration (decision T44).
+
+## Unresolved limitations
+
+The differences [profile.md](profile.md) lists, among them those above; across processes, one group
+and one case of each half. What the oracle cannot see is named in [checker.md](checker.md), 'Not
+yet checked'. Not run, by decision T66: §7.3's steps 1 to 12 under leaders that do not stay in
+both regimes of terms, and L2512's eligibility of each entry. The outbox model does not yet model
+a journal that loses a whole registration (L1620), which the simulated cases run. This report's
+runs are those of v1.6's third draft (2026-12-17), whose line numbers it cites. The findings
+against the specification's text that the branch has sent to the administrator, and the
+administrator's answers, are listed in the design record (ADR-T01).

@@ -102,7 +102,13 @@ refusal.
 A session is open for at most `T_session` (Appendix A: 7 days) from its issuance, on the identity
 authority's clock; the authority then closes it and certifies the closure to the homes (§1.5).
 A caller that has finished with a session closes it at the authority, which closes it at every
-home. `Tessera closeSession: aSession at: aStandIn` closes it at one home only, on the caller's
+home (§1.5): across processes `TesseraAuthorityClient close: aSession as: aCallerName`, which
+answers the authority's certification that the session is closed; in one image the authority's
+`closeSession:requestedBy:`. Each home learns of the closure when it next asks the authority for
+the certification of closed sessions, at least every 6 hours and at once once 1,024 sessions have
+closed there that no certification covers (Appendix A); a close request that carries the
+certification closes the session at a home at once. `Tessera closeSession: aSession at:
+aStandIn` closes it at one home only, on the caller's
 evidence: the home's record of the session, or the session's statement of issuance where the
 home has recorded nothing under it. The home never closes a session on a caller's word, and runs
 no timer of its own: a session it cannot verify closes there only on the authority's
@@ -119,6 +125,15 @@ answers `SessionRetired` (`TesseraSessionRetired`) with the session's dispositio
 session ran there. The disposition is kept for the disposition period (Appendix A: 30 days) and
 then dropped; after that the answer proves nothing, and whether to issue the work again is the
 application's decision. A caller with unresolved work looks it up before then.
+
+Sessions are also closed and compacted together. The authority certifies a range of sessions
+closed there; the home closes every session in it, those it never saw among them, and once each
+has waited its delay it compacts the range to a retired range, which keeps one record for the
+range in place of a record each (§1.5). A token of a session in a retired range answers
+`SessionRetired`: with the session's own disposition where the home kept one for it
+(`HadAdmissions` or `NoAdmissions`), and `NoAdmissions` for a session the home never saw, which
+the certified range proves never ran there. The same holds below the horizon, the retired range
+that begins at the deployment's first session.
 
 ## Why it is safe to retry
 

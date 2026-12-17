@@ -9,10 +9,25 @@ and commands, the branch's hood items H1 to H14 —, which goes into ManyTalk's 
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
 hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
 
-## TM6 — Phase 0c, in progress (from 2026-12-15)
+## TM6 — Phase 0c, reclamation at scale and the outbox (2026-12-17)
 
 Reclamation at scale and the outbox (TESSERA v1.6 §7.1, L2041), in the slices of TM6's design (the
-administrator's decisions T61 to T64; ROADMAP.md).
+administrator's decisions T61 to T66; ROADMAP.md).
+
+- **Phase 0c's step is claimed** (slice 6z; T61) under the profile MT-P0-1, version 5
+  (`docs/profile.md`: the certification interval and count, the open sessions, the outbox
+  quota's ratio and dispatch; differences 29 and 30), in the conformance report
+  `docs/conformance-0c.md`. Its gate passes: §7.3's drain test with its repeat, §7.6's outbox
+  lifecycle cases, and §7.8's reclamation and outbox models. The counts no scaling clause covers
+  run once at the profile's values apart from the suites (T64): 100,000 sessions open at the
+  identity authority (`openSessionsAtTheAuthoritysCount`), 10,000 at a home, the certification
+  count of 1,024 (`gateRunAtTheProfilesCount`), and the drain test's repeat over three `T_retire`.
+  Not yet run (T66): §7.3's steps 1 to 12 under leaders that do not stay, in both regimes of
+  terms, and L2512's eligibility of each entry. The oracle written apart accepts all 245
+  simulated histories in the format's version 11. The pages say how to close a session at the
+  identity authority and what its keys answer in a retired range (`answers.md`, `guide.md`), what
+  an effect promises (`modelling.md`), and how to test the outbox (`testing.md`); edition.md's
+  section 5 names the journal's records and wire; the plugin's skills follow.
 
 - **Runs and certified coverage** (slice 6a; §1.5, L821): sets of session IDs kept as runs
   (`TesseraIdRuns`, checked against single IDs on seeded rounds); a certification closes a range —
