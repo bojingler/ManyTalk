@@ -4270,3 +4270,41 @@ switch: no idle stop, its threshold stops inside requests; with the reading, non
 after the setup and two idle stops, ADR-037's notes of WS-Y3b). And the copy's to-space reservation
 holds what a stop copies out of space 3: space 3's carve and the mutators' share the allocation
 bound (ADR-037 A.3 as built; the review RV-Y3's F1).
+
+## Amendment (slice WS-E11: E's collections counted by trigger and by pause, 2026-12-17)
+
+E.1's cause stays the collector's input, as before. Beside it, each collection is counted once by
+its **trigger**, what asked for it, and once by its **pause**, for the System view's group C (the
+counters' plan of 2026-12-15):
+
+- *The triggers* (`mt_heap::Trigger`): the heap rule's threshold (a full space, `Cause::Full`); a
+  request (`collectGarbage`, `collectGarbageCompacting`, `collectCodeGarbage`, the test runner's,
+  GC stress, the actor table's); E.10's idle collection; an image's save; E.10's memory backstop;
+  and ADR-037's space 3 carved out to the allocation bound — a refill refused, whose allocation asks
+  a global stop that empties the space (A.3, build notes 1; only under `--low-latency`). The plan
+  reserved that slot for M3; it is real since WS-Y3 and named by what it is, `localSpaceFull`.
+- *The pause buckets* (`PAUSE_BOUNDS`): below 1 ms, 1 to 10, 10 to 50, 50 to 100, 100 ms and more,
+  of the pause `GcStats::last_pause` records (the stop's whole: the copy or the compaction, the
+  pages given back in it, a re-form's mark); 50 ms and more is the timed holds' measure of a
+  hiccup.
+- *Where*: by the collection's leader at its end, inside its round (`Heap::lead_as`; `lead` names
+  its cause's trigger), two relaxed increments — so each set sums to the collections, read with no
+  collection between (`SharedHeap::collection_counts`; the primitive reads them before it
+  allocates). A leader that knows more names its trigger: `collect_idle` the idle collection's and
+  the backstop's, `collect_for_local_space` the local route's. The trigger reaches neither the rule
+  nor the method: E.10's collections are requested ones to the rule (E.4) as before, and only their
+  count moves.
+- *Kept in the rule's box* (`RuleCell`'s `TriggerCounts`), not in `GcStats`: eleven more words of
+  `GcStats` inside `SharedHeap` moved the fields the interpreter's step and the allocation path load
+  (a load's offset in `step::<Plain>`, 0x4c0 to 0x518, in the slice's first listing), as the notes
+  of WS-R1P.1 found for the rule itself; boxed with the rule, `SharedHeap`'s layout is main's.
+
+`RuntimeDiagnostics collections` appends the eleven counts after its five (`byThreshold` to
+`byLocalSpaceFull`, `pausesBelow1Ms` to `pausesFrom100Ms`); `diag.system` groups them as `triggers`
+and `pauses` with the hiccups, and shows E.10's counts (`idleTrigger`) beside them. Forcing tests:
+`mt-heap`'s `every_collection_counts_once_by_trigger_and_by_pause` (each trigger, both sums, the
+bounds), the idle tests' triggers, `InspectorPrimitivesTest` and `ToolSessionTest` (a request
+counted, the sums of one reading). The route's own refusal has no forcing test through the
+interpreter (none on main either: the heap's `a_carved_out_space_refuses_and_a_stop_empties_it`
+reads the refusal, and the stop's trigger is `collect_for_local_space`'s, which the heap's test
+counts).

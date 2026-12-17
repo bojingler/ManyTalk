@@ -9,6 +9,25 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **The System view's pressure counters** (slice WS-E11; the counters' plan's groups A, C and D,
+  the administrator's words of 2026-12-15; ADR-021, ADR-032 E, ADR-019 N and ADR-036 as amended).
+  Four sections, every number a count of what happened, counted where a collection, a
+  transaction's attempt or a compile ends and never per store, allocation, send or exit:
+  *Collections by trigger and pause* — every global collection by what asked for it (the heap
+  rule's threshold, a request, the idle trigger, a save, the idle trigger's memory backstop, and
+  under `--low-latency` the young space's space 3 full) and by its pause (below 1 ms, 1 to 10, 10
+  to 50, 50 to 100, 100 ms and more, the hiccups of 50 ms and more), each summing to the
+  collections; *The idle trigger* — its collections, the gaps it declined by reason, the last and
+  the longest predicted pause against the actual one (counted since WS-K92, shown now);
+  *Transactions over the session* — the commits, the retries (conflicts and waits apart) and the
+  aborts by cause, beside the Processes view's live attempts; *The JIT* — the setting, the code
+  table's entries and those compiled, the code's bytes against the region's size and
+  `--jit-code-limit`, the flushes and growths, and the exits to the interpreter by cause where
+  `MANYTALK_JIT_STATS` merges them. `RuntimeDiagnostics collections` gains eleven elements after
+  its five, `RuntimeDiagnostics transactions` and `jit` are new, `diag.system` answers `triggers`,
+  `pauses`, `idleTrigger`, `transactions` and `jit`. The interpreter's step and send, the hot
+  primitives and their callees list as before (the counts kept off the structures they read).
+
 - **The process-local young space timed: the off form within 1 % of main** (slice WS-Y6, the
   holds D195 (4) made a condition of the merge, the administrator's decision D196; ADR-037 K.7;
   `crates/mt-conformance/benches/RESULTS.md`, "WS-Y6"). Without `--low-latency`, against main at

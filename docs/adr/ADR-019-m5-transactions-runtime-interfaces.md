@@ -4727,3 +4727,35 @@ twenty watched storages registered in the measured process, and at one worker, K
 0.98 and 1.016 but for one row at one layout (1.031 at L0, 1.000 at L1), and seven of the eight
 interpreter rows, none above 1.02 at both layouts (`Plain` not measured: the Mac slept during the
 second hold).
+
+## Amendment (slice WS-E11: N's session totals, 2026-12-17)
+
+N listed the live attempts only. Beside them `RuntimeDiagnostics transactions` (primitive
+`transactionStats`, a diagnostic; §31: "attempts and retries; conflict metadata"; the System view's
+group D) answers the session's totals `{ commits. retries. conflicts. waits. aborts.
+abortsByException. abortsByCancellation. abortsByExhaustion }`:
+
+- *Where they are counted*: where the boundary frame ends an outer attempt — B.5 step 3's commit
+  (`commit_exit`'s success), B.6's retry point reached (`retry_attempt_for`'s step 3, after the
+  member, Level 0, exhaustion and cancellation branches), B.7's cancellation (`abort_cancelled`'s
+  rollback), L.2–L.4's crossing (`abort_crossing`'s) and ADR-020 F.6's exhaustion
+  (`abort_exhausted`'s) — once each, a hold's re-arrival finding the record gone. Never per read,
+  store or send: one relaxed increment in the worker's own `TxCounters`, on a cache line of its own
+  (`TxSessionCounters` in the world, as Level 0's counters are kept), summed at the read. The
+  world holds them last, behind a pointer without a niche, so that its fields the step, the send
+  and the method cache read keep their offsets: `step::<Plain>`, `send_at::<Plain>`, the hot
+  primitives and their callees list as main's (WS-Y2's tool at depth 1, 94 functions).
+- *A conflict* is a retry that waits for nothing beyond the backoff (`RetryWait::None`): a read that
+  could not be made consistent, a failed commit (D.5), code changed (B.10), a doom; a *wait* one
+  that waits at the retry point (I.3's grants, F.3's transaction-local grant, a pending state). The
+  conflict's kind is not counted: most retries reach `retry_attempt` without it, and threading it
+  through would touch the access paths' callers, the steps' among them.
+- *Not counted*: a family member's re-execution or abandonment and a layer's merge or discard (no
+  transaction ends there; `attempts` lists the members), a speculative attempt's drop (Level 0's
+  counters), and a fatal end inside an attempt (the settlement's rollback, D.6).
+
+Tests: `TransactionTest >> testRuntimeDiagnosticsCountsTheSessionsRetriesCommitsAndAborts` (a forced
+conflict's retry and conflict, the retried commit, a cancellation's abort), `AwaitAccessTest` (a
+retry that waits), `InspectorPrimitivesTest` (a commit, a crossing exception, the sums), and
+`mt-interp`'s `an_outer_witness_exhaustion_delivers_the_reservation_armed_at_its_delivery` (one
+abort by exhaustion, no retry).

@@ -4718,3 +4718,30 @@ where the entry is not the running domain's.
   switch (4 683 instructions, seven predicates) matched LLVM's assembler once (`--listing`, not
   committed). `the_low_latency_emission_tests_every_reference_store` reads `jb` as (ii)'s last
   branch. The off emission's digests are unchanged.
+
+## Amendment (slice WS-E11: the JIT's reading in the System view, 2026-12-17)
+
+E.5's counts were read beside a run only, as `MANYTALK_JIT_STATS` writes them when the command
+returns. The System view's group D (the counters' plan of 2026-12-15) reads the JIT while the
+session runs, through `RuntimeDiagnostics jit` (primitive `jitStats`, a diagnostic), with **no
+counter of its own**:
+
+- *What A.4's region keeps already*: the session's setting (`#off`, `#on`, `#stress`); the code
+  table's entries — a method in a mode each —, those with code and that code's bytes
+  (`Region::census` with every entry counted live); the bytes published above the trampolines, the
+  size now and the size it grows up to (`--jit-code-limit`); the flushes and growths; whether it is
+  full, waiting for its payback. Read under the table's and the code's locks in their order, as the
+  census at a decision reads them.
+- *The exits by cause* (B.1, B.3): every exit counts in its worker's own `Stats`, merged into the
+  process-wide totals once a quantum only while `MANYTALK_JIT_STATS` collects
+  (`jit::collect_stats`). The reading shows them then, read in place (`jit::peek_totals`), and `nil`
+  otherwise. Not built: an always-on merge would take a lock per quantum on every worker, and a
+  shared count per exit would put an atomic on the exit path — the counters' plan's rule (never per
+  exit) keeps both out. The compilations and refusals of the session are likewise in `Stats` alone,
+  shown by the reading only as the table holds them now.
+
+The templates and the compile driver are untouched: the off emission's digests are unchanged
+(`the_off_emission_is_the_emitters_before_the_switch`). Test: `mt-interp`'s
+`the_jit_reading_answers_the_regions_counts_and_the_exits_only_where_merged` (a doit grows the
+region twice to its limit, the exits `nil` until collecting is on, the JIT off counting nothing),
+`InspectorPrimitivesTest >> testTheJitReadingCountsTheCodeRegion` under every executor.
