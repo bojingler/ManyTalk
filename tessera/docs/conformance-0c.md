@@ -112,8 +112,8 @@ mt-conformance` ([checker.md](checker.md)).
 The commit that carries this text, on the branch `TESSERA`, under one full `scripts/check.sh` on
 its exact tree before it was pushed (the branch's rule, T21, T33):
 
-- every test of the project from its files under both of ManyTalk's executors: 690 tests, 650
-  passed and 40 skipped under the reference executor, 689 passed and 1 skipped under the parallel
+- every test of the project from its files under both of ManyTalk's executors: 693 tests, 653
+  passed and 40 skipped under the reference executor, 692 passed and 1 skipped under the parallel
   one with 31 workers and with 2 (the reference executor's 39 extra skips are the node, authority
   and journal loops' cases, which run in real time; the one skip under both is a power loss,
   which cannot be injected into real files);
@@ -151,7 +151,7 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
 
 ## The oracle over every simulated case
 
-`export_histories.py --every` writes the history of every simulated group case: 245 of
+`export_histories.py --every` writes the history of every simulated group case: 247 of
 2026-12-17, in the format's version 11, every one of which the oracle accepts, the cases of TM6
 among them. The checker that reads them is written apart from the implementation (T27); it
 learned each of TM6's versions, 7 to 11, in a round of its own beside the slice that wrote it.
