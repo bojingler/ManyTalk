@@ -179,7 +179,8 @@ pub fn stats_from_env() -> bool {
 }
 
 /// The JIT's counts as one line — `jit-stats: <label>: compiled=… exit_…=… gc_stress=…`
-/// (`Stats::line`, then the collections GC stress forced, [`mt_heap::gc_stress_collections`]) —
+/// (`Stats::line`, since slice WS-Y2 the quanta of `Plain`'s on twin, `low_latency_quanta`, then
+/// the collections GC stress forced, [`mt_heap::gc_stress_collections`]) —
 /// appended to the file `MANYTALK_JIT_STATS` names, or written on standard error for `1` or
 /// `stderr`; nothing when it is unset.
 pub fn report_from_env(label: &str) {
@@ -189,9 +190,13 @@ pub fn report_from_env(label: &str) {
     };
     // Since slice WS-J1c with the collections GC stress forced (`gc_stress`), so that a run that
     // claims `MANYTALK_GC_STRESS` shows it took effect.
+    // Since slice WS-Y2 with the quanta `Plain`'s on twin ran (`low_latency_quanta`; ADR-037
+    // F.3), so that a run that claims `--low-latency` shows it took effect; `gc_stress` stays
+    // the line's last count, as its readers take it.
     let text = format!(
-        "jit-stats: {label}: {} gc_stress={}\n",
+        "jit-stats: {label}: {} low_latency_quanta={} gc_stress={}\n",
         take_totals().line(),
+        crate::low_latency_quanta(),
         mt_heap::gc_stress_collections()
     );
     let target = target.to_string_lossy();
@@ -236,7 +241,7 @@ impl Interpreter {
         process: &mut Process,
         left: &mut u32,
     ) -> Step {
-        let Some(mut jit) = self.jit.take().or_else(|| self.make_jit()) else {
+        let Some(mut jit) = self.jit.take().or_else(|| self.make_jit(heap)) else {
             return self.run_mode::<M>(heap, process, left);
         };
         // B.6: a quantum's start synchronises with the code published since.
@@ -261,8 +266,11 @@ impl Interpreter {
 
     /// This worker's JIT over the session's region, made once: `None`, and the worker runs
     /// interpreted, under the reference executor (B.8), without a region, or for a run nested in
-    /// a helper call while the worker's JIT is taken out.
-    fn make_jit(&mut self) -> Option<Box<Jit>> {
+    /// a helper call while the worker's JIT is taken out. Since slice WS-Y2 it gives the region
+    /// the heap's switch `--low-latency` before this worker compiles anything (ADR-037 F.3:
+    /// `Plain` code with C.3's predicate; `mt_jit::Region::set_low_latency`) — every worker of a
+    /// session the same value, its heap's.
+    fn make_jit(&mut self, heap: &Heap) -> Option<Box<Jit>> {
         if self.jit_made {
             return None;
         }
@@ -271,6 +279,7 @@ impl Interpreter {
             mt_sched::Mode::Reference { .. } => None,
             _ => self.world.jit_region().map(Arc::clone),
         }?;
+        region.set_low_latency(heap.low_latency());
         Some(Box::new(Jit::new(region)))
     }
 
@@ -683,9 +692,10 @@ impl<M: Mode> Runtime for Rt<'_, M> {
             self.result = Some(Step::Error(VmError::NotRunnable));
             return false;
         };
+        // ADR-037 F.3 (slice WS-Y2): in the mode's form, as the interpreter's `PushClosure`.
         match self
             .interp
-            .create_block(self.heap, process, fi, literal as usize)
+            .create_block_in::<M::Store>(self.heap, process, fi, literal as usize)
         {
             Ok(closure) => {
                 process.stack.push(closure);
@@ -783,7 +793,7 @@ impl<M: Mode> Runtime for Rt<'_, M> {
     /// nothing: the interpreter executes the instruction and raises it.
     fn owned_store(&mut self, process: &mut Process, object: Oop, slot: usize, value: Oop) -> bool {
         M::IN_ATTEMPT
-            && crate::runtime::rt_set_owned_slot(
+            && crate::runtime::rt_set_owned_slot_as::<_, M::Store>(
                 &mut M::access(&mut process.attempt),
                 &self.interp.authority,
                 self.heap,

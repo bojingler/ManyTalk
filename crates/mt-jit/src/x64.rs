@@ -1160,6 +1160,67 @@ mod tests {
         g("pop rbp", "5d", |a| a.pop(RBP));
         g("pop r12", "41 5c", |a| a.pop(R12));
         g("cpuid", "0f a2", |a| a.cpuid());
+        // ADR-037 C.3's predicate under `--low-latency` (slice WS-Y5; `compile_x64.rs`'s
+        // `local_predicate`), each form with the predicate's operands — the context's fields at
+        // their offsets, read on 2026-12-16 —, read from LLVM's assembler with the listing of the
+        // golden methods compiled under the switch (`tools/x64_golden_check.py --listing`).
+        g("mov r9, r8", "4d 89 c1", |a| a.mov(R9, R8));
+        g("mov r9, rcx", "49 89 c9", |a| a.mov(R9, RCX));
+        g(
+            "sub r9, qword ptr [rbx + 488]",
+            "4c 2b 8b e8 01 00 00",
+            |a| a.alu_load(Alu::Sub, Size::Q, R9, m(RBX, 488)),
+        );
+        g("shr r9, 42", "49 c1 e9 2a", |a| a.shift(Shift::Shr, R9, 42));
+        g(
+            "mov r10, qword ptr [rbx + 152]",
+            "4c 8b 93 98 00 00 00",
+            |a| a.load(Size::Q, R10, m(RBX, 152)),
+        );
+        g("cmp r9, qword ptr [r10]", "4d 3b 0a", |a| {
+            a.alu_load(Alu::Cmp, Size::Q, R9, m(R10, 0))
+        });
+        g("mov r10, qword ptr [r10 + r9*8]", "4f 8b 14 ca", |a| {
+            a.load(Size::Q, R10, Mem::idx(R10, R9, 3, 0))
+        });
+        g(
+            "cmp r10, qword ptr [rbx + 504]",
+            "4c 3b 93 f8 01 00 00",
+            |a| a.alu_load(Alu::Cmp, Size::Q, R10, m(RBX, 504)),
+        );
+        g("{disp32} jae ext", "0f 83 00 00 00 00", |a| {
+            let l = a.label();
+            a.jcc(Cond::Ae, l);
+            a.bind(l);
+        });
+        // Its LX entry and the holder's escaped bit (slice WS-Y4): `local_escaped` at 512, the
+        // context's last field, after `running_domain`.
+        g(
+            "xor r10, qword ptr [rbx + 504]",
+            "4c 33 93 f8 01 00 00",
+            |a| a.alu_load(Alu::Xor, Size::Q, R10, m(RBX, 504)),
+        );
+        g("cmp r10, 1073741824", "49 81 fa 00 00 00 40", |a| {
+            a.alu_imm(Alu::Cmp, Size::Q, R10, 1 << 30)
+        });
+        g("shr r9, 10", "49 c1 e9 0a", |a| a.shift(Shift::Shr, R9, 10));
+        g("shr r9, 4", "49 c1 e9 04", |a| a.shift(Shift::Shr, R9, 4));
+        g(
+            "mov r10, qword ptr [rbx + 512]",
+            "4c 8b 93 00 02 00 00",
+            |a| a.load(Size::Q, R10, m(RBX, 512)),
+        );
+        g("bt r10, r9", "4d 0f a3 ca", |a| a.bt(R10, R9));
+        g("{disp32} je ext", "0f 84 00 00 00 00", |a| {
+            let l = a.label();
+            a.jcc(Cond::E, l);
+            a.bind(l);
+        });
+        g("{disp32} jb ext", "0f 82 00 00 00 00", |a| {
+            let l = a.label();
+            a.jcc(Cond::B, l);
+            a.bind(l);
+        });
     }
 
     #[test]

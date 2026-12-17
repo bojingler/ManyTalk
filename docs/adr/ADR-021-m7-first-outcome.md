@@ -9492,3 +9492,21 @@ layout is unchanged (slot 12 of sixteen), and so are the image format and runtim
     after theirs. Through the primitive it cannot be forced deterministically: under the reference
     executor `classBind` runs from its preparation to its stop without a process switch, and under
     the parallel executor no checkpoint lies between them.
+
+## Amendment (slice WS-Y4: the System view's process-local young space, 2026-12-16)
+
+D.7's diagnostics and E.1's counters gain the process-local young space (ADR-037; the
+administrator's decision D193 (6): "we should have a system counter for that call and show it on
+the system info page in the Browser tool to indicate that pressure"; the counters' plan's group B).
+`diag.system` answers `localSpace` (`ToolSession >> localSpaceDiagnostics` over `RuntimeDiagnostics
+localSpace`): `{ on }` alone without `--low-latency`, nothing being counted then; with it what is in
+force (the budget, the live and footprint bounds, the size cut), the words allocated locally and
+those the route left global by reason with the local share, the freezes by cause — the footprint
+bound's first, D193 (6)'s fragmentation pressure —, the local collections (their time, those over
+1 ms, the frames their roots read), the escapes, the space now (domains alive, carved, frozen
+awaiting the next stop, the free pool), what the global stops took, the `Freeze` rows that froze the
+most by name, and the checks. The System view (`web/mt-system.js`) shows them in a section of their
+own, between "The heap now" and the count-up; the Processes view's table gains Local words and
+Local freezes (`RuntimeDiagnostics processes`' `localWords`, `localFreezes`). The rule of every
+counter holds: counts only (§31), counted on slow paths, nothing without the switch.
+`ToolSessionTest >> testAnswersTheLocalSpaceInTheSystemDiagnostics` reads both forms.

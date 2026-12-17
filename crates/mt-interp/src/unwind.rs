@@ -40,7 +40,7 @@ use mt_process::{
 
 use crate::placeholders::{exception_object, global_names};
 use crate::primitives::{PrimCall, PrimResult};
-use crate::runtime::{require, rt_bytes, rt_set_owned_slot, rt_set_slot, rt_slot, small};
+use crate::runtime::{require, rt_bytes, rt_set_slot, rt_set_slot_as, rt_slot, small};
 use crate::send::activate_method;
 use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
@@ -89,8 +89,15 @@ impl Interpreter {
             return Step::Error(VmError::NotRunnable);
         };
         let f = process.frames[top];
+        // ADR-037 C.5 (slice WS-Y2): the `pc` is an immediate, which escapes nothing — the store
+        // without the space's post-write half, whatever the mode.
         if f.is_materialised()
-            && let Err(e) = rt_set_slot(heap, f.context, context::PC, small(i64::from(f.pc)))
+            && let Err(e) = rt_set_slot_as::<mt_heap::Unengaged>(
+                heap,
+                f.context,
+                context::PC,
+                small(i64::from(f.pc)),
+            )
         {
             return Step::Error(e);
         }
@@ -706,7 +713,8 @@ impl Interpreter {
                         mt_authority::ModeFault::Guard => mt_authority::AccessFault::Guard,
                     })
             } else {
-                rt_set_owned_slot(
+                // ADR-037 F.3 (slice WS-Y2): in the mode's form, its off form testing nothing.
+                crate::runtime::rt_set_owned_slot_as::<_, M::Store>(
                     &mut M::access(&mut process.attempt),
                     &self.authority,
                     heap,
@@ -1056,7 +1064,9 @@ impl Interpreter {
     }
 
     /// Allocates an instance of `class` from its class record (format, branch, named slots)
-    /// with `indexed` further elements.
+    /// with `indexed` further elements. Under `mt_heap::ByFlag`'s form, testing the switch
+    /// (`Interpreter::alloc`); `basicNew` and `basicNew:` allocate in their mode's form
+    /// (`alloc_instance_as`).
     pub fn alloc_instance(
         &mut self,
         heap: &mut Heap,
@@ -1065,6 +1075,25 @@ impl Interpreter {
         indexed: usize,
         tag: mt_core::Tag,
     ) -> Result<Oop, VmError> {
+        let request = Self::instance_request(heap, class, indexed, tag)?;
+        self.alloc(heap, process, request)
+    }
+
+    /// [`alloc_instance`](Self::alloc_instance) in the off twins' form, `mt_heap::Unengaged`
+    /// (ADR-037 F.3; slice WS-Y4, the review RV-Y3's F7): the global path with no test of the
+    /// switch — the function `alloc_instance` was before it, public under the name of its form
+    /// as WS-Y2's `materialise_unengaged`, so that `basicNew::<Plain>`'s listing is main's.
+    #[doc(hidden)]
+    pub fn alloc_instance_unengaged(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        class: ClassIndex,
+        indexed: usize,
+        tag: mt_core::Tag,
+    ) -> Result<Oop, VmError> {
+        // The request built in place, as before the switch (not through `instance_request`,
+        // whose answer by value compiles to other stores): the listing is main's.
         let record = heap
             .classes()
             .get(class)
@@ -1079,7 +1108,57 @@ impl Interpreter {
             runtime: false,
             outside_attempt: false,
         };
-        self.alloc(heap, process, request)
+        self.alloc_unengaged(heap, process, request)
+    }
+
+    /// [`alloc_instance`](Self::alloc_instance) in form `F` (ADR-037 F.3; slice WS-Y4): the
+    /// mode's form of `basicNew` and `basicNew:` — `Unengaged` the global path with no test
+    /// ([`alloc_instance_unengaged`](Self::alloc_instance_unengaged)), `Engaged` the local route
+    /// with none, `ByFlag` [`alloc_instance`](Self::alloc_instance).
+    #[inline(always)]
+    pub(crate) fn alloc_instance_as<F: mt_heap::StoreForm>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        class: ClassIndex,
+        indexed: usize,
+        tag: mt_core::Tag,
+    ) -> Result<Oop, VmError> {
+        match F::LOCAL {
+            mt_heap::LocalForm::Off => {
+                self.alloc_instance_unengaged(heap, process, class, indexed, tag)
+            }
+            mt_heap::LocalForm::On => {
+                let request = Self::instance_request(heap, class, indexed, tag)?;
+                self.alloc_low_latency(heap, process, request)
+            }
+            mt_heap::LocalForm::Flag => self.alloc_instance(heap, process, class, indexed, tag),
+        }
+    }
+
+    /// The request of an instance of `class` with `indexed` further elements, from its class
+    /// record.
+    #[inline(always)]
+    fn instance_request(
+        heap: &Heap,
+        class: ClassIndex,
+        indexed: usize,
+        tag: mt_core::Tag,
+    ) -> Result<mt_heap::AllocRequest, VmError> {
+        let record = heap
+            .classes()
+            .get(class)
+            .ok_or(VmError::Layout("class record"))?;
+        Ok(mt_heap::AllocRequest {
+            class,
+            format: record.format,
+            branch: record.branch,
+            tag,
+            len: record.instance_size as usize + indexed,
+            alloc_class: mt_core::AllocationClass::Application,
+            runtime: false,
+            outside_attempt: false,
+        })
     }
 
     /// As [`alloc_instance`](Self::alloc_instance) for an object the runtime creates for the

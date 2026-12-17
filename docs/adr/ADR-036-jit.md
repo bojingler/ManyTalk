@@ -620,6 +620,10 @@ compiles every method of its subset at its first activation.
 - *Test* (J1): the bypass test (`barrier-verify`, ADR-033 B.8: a slot whose word changed without a
   record fails) and the region verifier's write guard (`frozen-verify`, ADR-033 G.8) run with the
   JIT on, as ADR-033 B.9 asks.
+- *ADR-037's post-write half* (amended by its build; the notes of slices WS-Y2, WS-Y3 and WS-Y5):
+  under `--low-latency` `emit_ref_store` emits C.3's predicate, (i) and (ii), inline before the
+  store in `Plain` code on both architectures, its miss the instruction's step stub (the
+  interpreter's on twin); without the switch, and in `InAttempt` code, the store alone, as above.
 
 **B.6 The epoch, invalidation, and code as shared data** (ADR-006 hook 8; ADR-015 H7, §5 item 3;
 §28.3: "Code and layout modification establish synchronization boundaries and invalidate affected
@@ -4533,3 +4537,216 @@ the exit stress:
 - separately built Fractions;
 - nil against references, SmallIntegers, a Character, a Float, a Fraction and `true` on either
   side, with the inlined `ifNil:ifNotNil:`.
+
+## Implementation notes (slice WS-Y2: B.5's `emit_ref_store` with ADR-037's predicate, 2026-12-16)
+
+ADR-037's amendment of B.5, applied by the first slice of its build (the administrator's decision
+D195 (3): "the JIT emits today's store and allocation sequences when the switch is off"). B.7 is
+unchanged: nothing moves outside a stop (ADR-037 D.5).
+
+- **The switch reaches the templates through the region.** `Region::set_low_latency`, set by the
+  worker that makes its JIT from its heap's switch (`mt_interp`'s `make_jit`; every worker of a
+  session the same value, before it compiles), and `Jit::compile` compiles `Plain` code with the
+  predicate where it is set (`compile_as(…, local)`; `compile` is the off form, the tests' entry).
+  `InAttempt` code never tests: no local object exists while an attempt runs (ADR-037 H, F.3).
+- **arm64** (`compile.rs`): `emit_ref_store` emits ADR-037 C.3's (i) before the store,
+  `ldr x2, [x19, #local_base]; sub x2, value, x2; lsr x2, x2, #42; cbz x2, miss` — the value's bits
+  minus space 3's base, shifted by `SPACE_SHIFT`, zero only inside space 3 —, four instructions and
+  `x2` clobbered (free at each of the three store templates). The miss is the instruction's step
+  stub: the interpreter's on twin executes it and its store takes the out-of-line path. The
+  context's `local_base` (`base + 3·SPACE_STRIDE`, taken with the other runtime words) is the
+  context's last field, so that no offset compiled code read before moved. The prototype's
+  address form subtracted `space_base` and compared the shifted value with 3, a fifth instruction.
+- **C.5's omissions, as built**: a return's store of the `pc` into a materialised `Context`, a
+  SmallInteger, emits no predicate (`emit_immediate_store`), on both architectures; a store into a
+  holder the same compiled run allocated does not occur, since compiled code allocates through
+  the runtime (`createBlock`); a store of a literal, `nil`, `true` or `false` pushed just before
+  is not recognised by the baseline templates and tests (a later lever, ADR-037 C.5).
+- **x86-64** (`compile_x64.rs`), until slice WS-Y5 brings the predicate: under the switch every
+  compiled reference store jumps to the miss — the out-of-line call always, correct, the JIT on;
+  the `pc`'s store stays inline. (WS-Y5's notes: the predicate inline, as on arm64.)
+- **The off emission is the one before the switch, byte for byte**: the test
+  `the_off_emission_is_the_emitters_before_the_switch` digests (FNV-1a) what each template set
+  emits — bytes, entry points, continuations — for the golden methods and 3 000 generated ones in
+  both modes, with and without the exit stress; written at the slice's base (main deb0ea59's
+  emitters, the branch's first commit, before the emitters changed): arm64 `0x08a1aa26536dcd48`,
+  x86-64 `0x5c61aee72379f426`, the same after the change. The x86-64 golden listing is unchanged
+  too. `the_low_latency_emission_tests_every_reference_store` counts, per method over the golden
+  and 500 generated ones, arm64's predicates against the stores x86-64 takes out of line (equal,
+  over a hundred methods with a store), none in `InAttempt` code or without the switch.
+- **Behaviour** (`mt-interp`'s `tests/low_latency.rs`): a store of a SmallInteger whose bits lie
+  at space 3's base — the one value (i) cannot tell from a local reference — reaches the
+  out-of-line path once per store under every executor with the switch and never without it, and
+  under the JIT the compiled store misses at each (200 more misses than without the switch).
+
+## Implementation notes (slice WS-Y3: B.7's span and B.5's (ii) under ADR-037's switch, 2026-12-16)
+
+ADR-037's space 3 carries objects from slice WS-Y3 on, so code compiled under `--low-latency`
+meets them; without the switch the emission is unchanged (the digest of WS-Y2's notes, the same).
+
+- **B.7 under the switch**: `locate` admits four spaces (`SPACES_IN_HEAP`, `mt_heap::HEAP_SPAN`)
+  where it admitted three, in code of either mode compiled under the switch (`compile_as(…, local,
+  heap_span)`; `InAttempt` code reads escaped and frozen objects of space 3 too, which stay global
+  in place). Nothing moves outside a stop, as before (ADR-037 D.5).
+- **B.5's (ii) on arm64**: after (i) finds the value in space 3, `local_predicate` tests the holder
+  — its H0 within space 3's allocated words, and its granule's owner entry the running domain's —
+  and stores inline when both hold, the miss otherwise; the context gains `local_owner` (the owner
+  table's first word) and `running_domain` (`u64::MAX` for none), after `local_base`, so that no
+  offset read before moved; `x16` and `x17` clobbered besides `x2`. x86-64 keeps WS-Y2's form
+  (every reference store out of line) until slice WS-Y5 (its notes).
+
+## Implementation notes (slice WS-Y5: B.5's predicate on x86-64 under ADR-037's switch, 2026-12-16)
+
+The administrator's decision D195 (3) ("So can't we have JIT to produce different code here?
+[...] the compiler could avoid it at all for my understanding."): with `--low-latency` x86-64's
+`Plain` code tests ADR-037 C.3 inline, as arm64's does since slices WS-Y2 and WS-Y3; without the
+switch the code is the one before it. B.7 is unchanged.
+
+- **The form** (`compile_x64.rs`'s `local_predicate`, which `emit_ref_store` emits where `local`
+  holds, outside the builds that observe every store — arm64's condition):
+
+  ```
+  mov  r9, r8                              ; (i): the value's bits
+  sub  r9, qword ptr [rbx + local_base]    ;   minus space 3's base
+  shr  r9, 42                              ;   SPACE_SHIFT: ZF set inside space 3's stride
+  jne  store
+  mov  r9, rcx                             ; (ii): the holder's H0 address
+  sub  r9, qword ptr [rbx + spaces[3][0]]  ;   minus space 3's first word's
+  shr  r9, 3                               ;   its word index
+  mov  r10, qword ptr [rbx + spaces[3][1]]
+  cmp  r9, qword ptr [r10]                 ;   below the allocated top
+  jae  miss
+  shr  r9, 12                              ;   GRANULE_SHIFT: its granule
+  mov  r10, qword ptr [rbx + local_owner]
+  mov  r10, qword ptr [r10 + r9*8]         ;   the granule's owner entry
+  cmp  r10, qword ptr [rbx + running_domain]
+  jne  miss
+  store:
+  mov  qword ptr [rcx + offset], r8
+  ```
+
+  The compares are unsigned, so a holder of another space — its H0 in another mapping, below or
+  above space 3's words — is never below the top. 15 instructions and 78 bytes, (i) 20 of them;
+  `r9`, `r10` and the flags clobbered.
+- **Per site.** The three stores hold the value in `r8`, the holder's H0 in `rcx` (`locate`'s
+  answer) and the holder in `rax`: `storeTemporary`'s into a materialised frame's context after
+  the slot's check and the completed value's refusal; `storeReceiverVariable`'s after B.4's
+  dispatch (`barrier_in`); `storeOuterTemporary`'s after the outer walk's check and the refusal.
+  `r9` and `r10` are dead at each (the checks' scratch), nothing after the store reads them, and
+  the miss is the instruction's step stub (`EXIT_STEP_MISS`), which reads only the pinned
+  registers: the interpreter's on twin executes the instruction and its store takes the
+  out-of-line path, as on arm64. A return's `pc` store stays `emit_immediate_store` (C.5).
+- **Where x86-64 differs from arm64.** Memory operands take arm64's loads of space 3's base and
+  first word into the subtractions and of the top and the running domain into the compares, and the
+  scaled index takes the owner table's `add`: (ii) is 11 instructions to arm64's 14, two registers
+  to its three (`x2`, `x16`, `x17`). `shr` sets ZF from its result, so (i)'s `jne` needs no `test`
+  (arm64's `cbnz` tests the register). The top is compared in words, the index shifted first, where
+  arm64 shifts the top into bytes. The bytes are more, 78 to arm64's 72: the context's fields lie
+  past 127 bytes (32-bit displacements) and every branch is `rel32`. Under the builds that observe
+  every store (`barrier-verify`, `frozen-verify`) the store is the jump to the miss, as before, and
+  no predicate is counted, as on arm64 (WS-Y2's x86-64 form counted them).
+- **The off form.** Without the switch `emit_ref_store` emits what it emitted before:
+  `the_off_emission_is_the_emitters_before_the_switch` keeps both digests (arm64
+  `0x08a1aa26536dcd48`, x86-64 `0x5c61aee72379f426`), and `the_x64_golden_listing_holds` the golden
+  listing, unchanged.
+- **Tests that run on the Mac.** `the_low_latency_emission_tests_every_reference_store` now reads
+  x86-64's predicates in its listing, per method over the golden methods and 500 generated ones: as
+  many as arm64's (and as arm64's `local_stores`), each in its form and followed by its store;
+  x86-64's stores the same with the switch as without it, each reference store behind a predicate
+  and the rest the returns' `pc`; none without the switch or in `InAttempt` code.
+  `the_x64_predicate_computes_c3s_answer` models the probe `predicate_probe` (the predicate wrapped
+  as `f(value, holder, ctx)`) instruction by instruction from its listing's text, over `local_cases`
+  — space 3 with five granules allocated (the running domain's L, its LX, F, another domain's L, its
+  L in part), under the running domain, none and the other, 22 values by 21 holders, 1 386 stores —
+  against C.3's model (`LocalTables::model`): each answer the model's, no word read but the
+  context's four, the top's, the owner table's and the stack's, the store's `r8` and `rcx` holding
+  the value and the holder's H0 after it (the review RV-Y5: the probe's own writes of both hid a
+  predicate that clobbered them), and no other register written but the probe's `rax` and `rbx`
+  (restored) and the predicate's `r9` and `r10`. Five mutations of the form (`jae` to `ja`, the
+  granule's shift less one, the entry compared with another field, the index shifted by four, the
+  owner entry loaded into `r8`) each fail it. The text is held to the bytes by nine goldens of the
+  predicate's forms in `x64.rs`' `golden_encodings`, which `tools/x64_golden_check.py` assembles at
+  every check; the listing of the golden methods compiled under the switch (4 592 instructions)
+  matched LLVM's assembler once (`--listing`; not committed, the golden listing being the off
+  form's). arm64's `local_predicate` runs natively over the same stores against the same model, the
+  value in `x10` and the holder's H0 in `x1` as its stores hold them, both read back after it
+  (`compile.rs`' `the_local_predicate_answers_c3s_model`).
+- **On x86-64, as run** (2026-12-16, 20:37 to 20:51, untimed, on m3 2f4909d9: WS-Y4's form of the
+  predicate, below; the administrator's Windows machine and the Linux machine side by side):
+  - *The unit tests.* On Windows mt-jit's 47 lib tests passed, among them `compile_x64.rs`'
+    `the_local_predicate_answers_c3s_model` (the probe natively over `local_cases`' 1 914 stores),
+    the special selectors' templates and the unwinding tests; mt-heap's 18 local-space tests (the
+    space's Windows reservation arm, its first run, ADR-037's notes of WS-Y3); mt-interp's
+    `tests/low_latency.rs` (compiled x86-64 stores under the switch missing to the on twin). On
+    Linux the same, with a scratch test (never committed) running the same probe natively in a
+    mapping of its own, called as `extern "win64"`: 1 914 stores, each C.3's answer.
+  - *The image suite's `--low-latency` legs*, each paired with the reference executor's run
+    without the switch, every leg with `MANYTALK_LOCAL_VERIFY=1`: the reference executor's every
+    outcome the oracle's on both machines; the interpreter's (`--parallel --jit off`, the
+    verifying binary; 63 workers on Windows, 127 on Linux) and the JIT's on Windows (`--parallel
+    --jit on`: 22 009 methods compiled, 2.66 M entries, 16 607 reference stores compiled with the
+    predicate) every outcome the oracle's but one, `ActorReclamationTest>>
+    testATableFullOfBusyActorsRefusesASpawn`, which timed out at the default 10 s: the run left
+    out the legs' `--timeout 60` (ADR-037's notes of WS-Y3b, the review RV-Y3's F5 (e)). The test
+    alone, 10 runs a form, `--parallel` at the default workers (min, median, max): without the
+    switch 82, 88, 102 ms on Windows (`--jit on` 68, 71, 75) and 121, 124, 126 ms on Linux; with
+    it 96, 99, 107 ms (`--jit on` 81, 84.5, 89) and 132, 136.5, 141 ms; with it and the local
+    checks 23.8, 24.1, 27.4 s and 20.5, 20.9, 23.0 s, every run passing at `--timeout 60`. The
+    cause is the checks' walk of the holders outside each local collection's roots (O(world +
+    ledger + scheduler) a collection, RV-Y3's F5 (e)), which the legs' `--timeout 60` allows for.
+    With the switch alone the medians read 12.5 % slower interpreted and 19 % compiled on Windows,
+    10 % on Linux: untimed and actor-heavy (an actor's domain lives one turn, the review RV-Y3's
+    F3), a row for the holds, not a finding. Every leg's local space allocated locally, and its
+    checks found no violation. The first Windows step was at 20:45:30 for the diagnostic and at
+    20:37:47 for the run, the last at 20:51:10; Linux was clean at 20:49:54.
+
+## Implementation notes (slice WS-Y4: B.5's (ii) with the escaped bit, 2026-12-16)
+
+ADR-037 C.3 (ii) as WS-Y4 amended it: a holder whose granule's owner entry is the running
+domain's LX (a granule holding an escaped object, an adopted orphan's among them) is answered
+inline when its own escaped bit is clear (the interpreter's on twin does the same). The context
+gains `local_escaped`, the escaped bitmap's first word (a bit per two words of space 3), last,
+after `running_domain`, so that no offset read before moved (512 on both architectures). The L
+entry's path is as before but for its last branch, now to the store; the rest is reached only
+where the entry is not the running domain's.
+
+- **x86-64** (`compile_x64.rs`' `local_predicate`), after the owner entry's compare:
+
+  ```
+  je   store                               ; the domain's L
+  xor  r10, qword ptr [rbx + running_domain]
+  cmp  r10, 1073741824                     ; OWNER_LX alone: the domain's LX
+  jne  miss
+  mov  r9, rcx                             ; the holder's byte offset in space 3
+  sub  r9, qword ptr [rbx + spaces[3][0]]
+  shr  r9, 10                              ;   its bitmap word (two words a bit, 64 bits a word)
+  mov  r10, qword ptr [rbx + local_escaped]
+  mov  r10, qword ptr [r10 + r9*8]
+  mov  r9, rcx                             ; the offset again (two registers)
+  sub  r9, qword ptr [rbx + spaces[3][0]]
+  shr  r9, 4                               ;   its bit, modulo 64 in bt
+  bt   r10, r9
+  jb   miss                                ; escaped
+  store:
+  ```
+
+  The xor's compare holds where no domain runs (`u64::MAX`): no entry is `u64::MAX` xor LX.
+  28 instructions and 147 bytes in all (WS-Y5's 15 and 78), (ii) 24 to arm64's 25; arm64 29
+  words, 116 bytes (`orr` of LX into the running domain, the compare, the bitmap word by
+  `ldr [x16, x17, lsl #3]`, `lsrv` and `tbnz`). Registers clobbered as before: `r9`, `r10`, the
+  flags; `x2`, `x16`, `x17`.
+- **Tests.** `LocalTables` gains the escaped bitmap, which `lend` names in the context, and its
+  model the rule (the entry the running domain's L; or its LX with the holder's bit clear);
+  `local_cases` marks objects in the LX granule — its first word's (so its second's), one in its
+  second bitmap word, its last two words' — and one in an L granule of each domain (the entry
+  answers first), and takes holders in the LX granule escaped and plain on either side of each
+  (22 values by 30 holders under three running domains). Both architectures' predicates are held
+  to it: arm64's natively, x86-64's in the instruction model (`bt` added to it: CF the bit, ZF
+  unaffected) and natively on Windows. Eleven mutations each fail their test: on x86-64 `jb` to
+  `jae`, the bit's shift 5, the word's shift 9, the xor with `local_base`, the bitmap read from
+  `local_owner`, F for LX; on arm64 `tbnz` to `tbz`, the bit's shift 5, the word's shift 5, F for
+  LX, the bitmap read from `local_owner`. Eight goldens of the new forms in `golden_encodings`
+  (`tools/x64_golden_check.py`: 125 goldens), and the golden methods' `Plain` listing under the
+  switch (4 683 instructions, seven predicates) matched LLVM's assembler once (`--listing`, not
+  committed). `the_low_latency_emission_tests_every_reference_store` reads `jb` as (ii)'s last
+  branch. The off emission's digests are unchanged.

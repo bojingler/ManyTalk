@@ -189,6 +189,8 @@ pub mod level0_stats;
 pub mod level0_trace;
 pub use level0::Level0Form;
 pub mod local_grants;
+// ADR-037 (slice WS-Y3): the process-local young space's route, freezes, escapes and checks.
+mod local_route;
 pub mod placeholders;
 mod plans;
 pub mod primitives;
@@ -1890,6 +1892,12 @@ impl Interpreter {
                 }
             } else if self.world.level0() {
                 self.run_level0(heap, process, &mut left)
+            } else if heap.low_latency() {
+                // ADR-037 F.3 (the administrator's decision D195 (3); slice WS-Y2): with
+                // `--low-latency` the quantum runs `Plain`'s on twin, interpreted or compiled —
+                // one test of the heap's switch per dispatch, never one per store; out of line,
+                // so that the off twins' arms below keep their code.
+                self.run_low_latency(heap, process, &mut left)
             } else if self.world.jit() {
                 // ADR-036 B.1, D.1 (slice WS-J1a): with the session's JIT on, the `Plain` quantum
                 // runs in `run_jit`, compiled code where it can; one test of the session's flag.
@@ -1966,6 +1974,12 @@ impl Interpreter {
     /// `Step::ModeSwitch`, which leaves compiled code that sent it, and this test sends every
     /// later dispatch of the attempt to the interpreter. One load of the record's flag per
     /// dispatch, with the JIT on only.
+    ///
+    /// Since slice WS-Y3 (ADR-037 D.3; RV-Y2's condition (a)), under `--low-latency` the process's
+    /// domain freezes first unless nothing was allocated locally since its last freeze, so that
+    /// no plain local object of the running domain exists while `InAttempt` runs — whichever way
+    /// `Process.txn` was set: `atomic:`'s boundary, a nested label, a retry, a family member's
+    /// activation, and a caller that clamps the attempt's budget.
     #[inline(never)]
     pub(crate) fn run_in_attempt(
         &mut self,
@@ -1973,6 +1987,9 @@ impl Interpreter {
         process: &mut Process,
         left: &mut u32,
     ) -> Step {
+        if heap.low_latency() {
+            self.local_attempt_entry(heap, process);
+        }
         if self.world.jit()
             && !self.world.level0()
             && process
@@ -1983,6 +2000,42 @@ impl Interpreter {
             return self.run_jit::<transactions::InAttempt>(heap, process, left);
         }
         self.run_mode::<transactions::InAttempt>(heap, process, left)
+    }
+
+    /// The steps of `Plain`'s on twin ([`transactions::PlainLowLatency`]; ADR-037 F.3, the
+    /// administrator's decision D195 (3); slice WS-Y2), for a session whose heap engaged the local
+    /// space (`--low-latency`): through compiled code where the session's JIT is on — its code
+    /// emitted with C.3's predicate in every reference store (`mt_jit::Region::low_latency`) —,
+    /// else interpreted. Out of line, as `run_speculative` is, so that `run_for`'s `Plain` arms
+    /// keep their code. Under the reference executor too (D195 (2)): `run_jit` runs interpreted
+    /// there (B.8).
+    ///
+    /// Since slice WS-Y3 (ADR-037 H, C.3) the quantum attaches the process's allocation domain to
+    /// the worker — its record, its bump frame, the running domain — and detaches it at its end;
+    /// where the quantum ends with the process inside an attempt (an `atomic:` begun in it,
+    /// interpreted or compiled), the domain freezes first (D.3; RV-Y2's condition (a)).
+    #[inline(never)]
+    fn run_low_latency(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+        LOW_LATENCY_QUANTA.fetch_add(1, Ordering::Relaxed);
+        let outer = heap.local_attached();
+        if outer != Some(process.pid) {
+            heap.local_attach(process.pid);
+        }
+        let step = if self.world.jit() {
+            self.run_jit::<transactions::PlainLowLatency>(heap, process, left)
+        } else {
+            self.run_mode::<transactions::PlainLowLatency>(heap, process, left)
+        };
+        if process.txn.is_some() && !heap.local_quiet() {
+            self.local_collect(heap, process, Some(mt_heap::FreezeCause::Attempt));
+        }
+        if outer != Some(process.pid) {
+            heap.local_detach();
+            if let Some(pid) = outer {
+                heap.local_attach(pid);
+            }
+        }
+        step
     }
 
     /// The steps of a speculative attempt's shell (ADR-022 C.4; [`transactions::Speculative`]),
@@ -2005,8 +2058,19 @@ impl Interpreter {
     /// generation with the shared table's, and forgets the predictor's records and the method
     /// cache's summary bytes after a reset (`Interpreter::level0_forget`): one relaxed load per
     /// quantum, with the flag on only.
+    ///
+    /// Since slice WS-Y2 (ADR-037 F.3) a session whose heap engaged the local space
+    /// (`--low-latency`) never runs here: Level 0's modes have no on twin, so the pair is refused
+    /// wherever it is wired — the command line refuses it as a usage error, and this asserts it
+    /// for any other wiring (a `World` given a Level 0 form over such a heap), one load per Level
+    /// 0 quantum.
     #[inline(never)]
     fn run_level0(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+        assert!(
+            !heap.low_latency(),
+            "Level 0 with the process-local young space engaged: its modes have no on twin \
+             (ADR-037 F.3, J.6); `--low-latency` and `--level0` exclude each other"
+        );
         if let Some(predictor) = self.level0.as_deref() {
             let generation = self.world.level0_lessons().generation();
             if predictor.generation != generation {
@@ -2066,15 +2130,29 @@ impl Interpreter {
             {
                 self.abort_step_limit(heap, process)
             } else {
+                // ADR-037 D.3 (slice WS-Y3): the freeze at an attempt's entry, as
+                // `run_in_attempt`'s.
+                if heap.low_latency() {
+                    self.local_attempt_entry(heap, process);
+                }
                 exec::step::<transactions::InAttempt>(self, heap, process)
             }
         } else if self.world.level0() {
+            // ADR-037 F.3 (WS-Y2's review, carried by slice WS-Y3): Level 0's modes have no on
+            // twin, as `run_level0` asserts.
+            assert!(
+                !heap.low_latency(),
+                "Level 0 with the process-local young space engaged (ADR-037 F.3, J.6)"
+            );
             // ADR-028 B.5 (slice WS-L2.1): a process with an open chain steps in its mode.
             if process.level0_chain_open() {
                 exec::step::<transactions::Level0Chain>(self, heap, process)
             } else {
                 exec::step::<transactions::Level0>(self, heap, process)
             }
+        } else if heap.low_latency() {
+            // ADR-037 F.3 (slice WS-Y2): `Plain`'s on twin under `--low-latency`.
+            exec::step::<transactions::PlainLowLatency>(self, heap, process)
         } else {
             exec::step::<mt_authority::Plain>(self, heap, process)
         };
@@ -2091,7 +2169,48 @@ impl Interpreter {
     /// (ADR-018 C.6, A9.3; `allocation::alloc_under_lease`); an object the runtime creates for the
     /// execution ([`mt_heap::AllocRequest::for_runtime`]) is never charged, and every other
     /// allocation costs one more comparison.
+    ///
+    /// Under `--low-latency` (ADR-037 B.1; slice WS-Y3) one test of the heap's switch sends the
+    /// request to the local route out of line (`local_route`), which places it in the attached
+    /// domain's local space where every condition of the route holds, and here otherwise.
     pub fn alloc(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        request: mt_heap::AllocRequest,
+    ) -> Result<Oop, VmError> {
+        if heap.low_latency() {
+            return self.alloc_low_latency(heap, process, request);
+        }
+        self.alloc_unengaged(heap, process, request)
+    }
+
+    /// [`alloc`](Self::alloc) in the store form `F` of the caller's mode (`Mode::Store`; ADR-037
+    /// F.3; slice WS-Y3), for the interpreter's own allocations on its mode's paths — a closure, a
+    /// materialised context, a builder's grown buffer: `Unengaged`, the off twins' and the
+    /// attempts' form, the global path with no test, whose instructions are those before the
+    /// switch; `Engaged`, the on twin's, the local route with no test of the switch; `ByFlag`,
+    /// [`alloc`](Self::alloc) itself.
+    #[inline(always)]
+    pub(crate) fn alloc_as<F: mt_heap::StoreForm>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        request: mt_heap::AllocRequest,
+    ) -> Result<Oop, VmError> {
+        match F::LOCAL {
+            mt_heap::LocalForm::Off => self.alloc_unengaged(heap, process, request),
+            mt_heap::LocalForm::On => self.alloc_low_latency(heap, process, request),
+            mt_heap::LocalForm::Flag => self.alloc(heap, process, request),
+        }
+    }
+
+    /// [`alloc`](Self::alloc)'s global path: the heap's chunks, a lease's quota where the request
+    /// is the program's under one. The off twins' allocation (`alloc_as::<Unengaged>`), the
+    /// function `alloc` was before the switch, under the name of its form as WS-Y2's
+    /// `materialise_unengaged` (ADR-037 F.3: the off twins' listings are main's).
+    #[doc(hidden)]
+    pub fn alloc_unengaged(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -2365,6 +2484,8 @@ impl Interpreter {
 
     /// Records the logical element count of `oop` after a shrink.
     pub fn set_logical_len(&mut self, oop: Oop, len: usize) {
+        // ADR-037 C.4, G (slice WS-Y3): the world's table is keyed by the object's address.
+        self.shared_heap.local_escape(oop);
         let mut resized = self
             .world
             .resized
@@ -2599,6 +2720,18 @@ impl Roots for Interpreter {
         self.operations.clear();
         self.char_positions.clear();
     }
+}
+
+/// The quanta `Plain`'s on twin ran in this process (ADR-037 F.3; slice WS-Y2), counted in
+/// `run_low_latency` alone, which the switch's sessions reach: `MANYTALK_JIT_STATS` reports it as
+/// `low_latency_quanta`, so that a gate leg that claims `--low-latency` shows it took effect,
+/// under every executor.
+static LOW_LATENCY_QUANTA: AtomicU64 = AtomicU64::new(0);
+
+/// The quanta `Plain`'s on twin ran in this process so far (`MANYTALK_JIT_STATS`'
+/// `low_latency_quanta`).
+pub fn low_latency_quanta() -> u64 {
+    LOW_LATENCY_QUANTA.load(Ordering::Relaxed)
 }
 
 #[cfg(test)]

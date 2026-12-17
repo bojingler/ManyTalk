@@ -1480,3 +1480,33 @@ stores (B.1), shipped as a no-op (B.8, slice WS-Z0) and checked by the test buil
 in `scripts/check.sh`; compiled code emits it through one helper with the elisions B.9 allows. Its
 item 6 (references embedded in code are roots) is taken by ADR-033 B.9, as roots of every minor
 collection. The record stays parked (D84, D93).
+
+## Note (ADR-037, slice WS-Y2, 2026-12-16): J.4 (a) built for M3
+
+J.4's way (a) is built for ADR-037's process-local young space (the administrator's decision
+D195 (3)), its level one revisited: `Mode` carries a store form (`Mode::Store`, the constant
+`Mode::LOW_LATENCY` derived from it), and `Plain` alone has an engaged twin (`PlainLowLatency`) —
+`InAttempt` needs none, since an attempt's entry freezes its domain and its allocations are
+global (M.1's reading, ADR-037 H), and Level 0's modes are refused with the switch (R3's
+position). The hot primitives take (a) as well, as a second table of the registry for the
+engaged twin rather than a column (ADR-037 F.3, as built); the runtime paths and the other
+primitives test the heap's switch as J.4 recommends. The listing of the off twin's `step`, `exec`
+and `send_at` against main's is ADR-037 F.3's; the five placements' reading comes at the end of
+the build. The record stays parked (D84, D93).
+
+## Note (ADR-037, slice WS-Y3, 2026-12-16): D's level one and L.3's poisoning, as built for M3
+
+ADR-037 builds D's level one as a fourth space of process-local chunks (D.1's sites and WS-Y1's
+safe rows allocate there under B.1's conditions; D.2's freeze column read around each row), and
+L.3's poisoning as `MANYTALK_LOCAL_POISON`: the words a local collection recycles are written with
+a poison word instead of a filler header, with the I1 checker and the hole check at every local
+collection and every domain's end (`MANYTALK_LOCAL_VERIFY`) and the local GC stress
+(`MANYTALK_LOCAL_STRESS`). The record stays parked (D84, D93).
+
+## Note (ADR-037, slice WS-Y3b, 2026-12-16): D.2's column gains a class
+
+D.2's freeze column, as ADR-037 B.2 reads it, has a fourth class since slice WS-Y3b, `handover`:
+a primitive that hands other processes its closures — a creation the creator's dynamic bindings
+too — escapes them first and allocates global while it runs, without freezing the domain (D.2's
+default stays the freeze). D.2's native frames are read per kind: those that move their own
+process's frames run as the bytecodes do.

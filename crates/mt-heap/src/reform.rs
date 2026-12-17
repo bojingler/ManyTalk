@@ -284,6 +284,9 @@ fn delay_here() {
 /// A word index of the mark's work, the region's with the top bit.
 const IN_REGION: usize = 1 << (usize::BITS - 1);
 
+/// A word index of the mark's work, space 3's with the next bit (ADR-037 H; slice WS-Y4).
+const IN_LOCAL: usize = 1 << (usize::BITS - 2);
+
 /// The work a thread hands to the pool at a time.
 const BATCH: usize = 256;
 
@@ -300,6 +303,10 @@ struct MarkJob<'a> {
     from: &'a Space,
     region: &'a Space,
     rtop: usize,
+    /// Space 3 under `--low-latency` (ADR-037 H; slice WS-Y4): traced as any object, so that a
+    /// region object only a local object names is reached; its own bitmap, a bit a word.
+    local: Option<&'a Space>,
+    local_bits: Box<[AtomicU64]>,
     discarded: &'a [(usize, usize)],
     symbol_array: Option<Oop>,
     semi: Box<[AtomicU64]>,
@@ -341,6 +348,13 @@ impl MarkJob<'_> {
             if Self::claim(&self.frozen, i) {
                 work.push(i | IN_REGION);
             }
+        } else if let Some(local) = self.local
+            && raw.wrapping_sub(local.base) < crate::space::SPACE_STRIDE
+        {
+            let i = local.index(o);
+            if Self::claim(&self.local_bits, i) {
+                work.push(i | IN_LOCAL);
+            }
         } else {
             let i = self.from.index(o);
             if !within(self.discarded, i) && Self::claim(&self.semi, i) {
@@ -379,10 +393,17 @@ impl MarkJob<'_> {
                 }
                 let (space, i) = if w & IN_REGION != 0 {
                     (self.region, w & !IN_REGION)
+                } else if w & IN_LOCAL != 0 {
+                    (
+                        self.local.expect("space 3's work with space 3"),
+                        w & !IN_LOCAL,
+                    )
                 } else {
                     (self.from, w)
                 };
-                if w & IN_REGION != 0 || Some(self.from.address(i)) != self.symbol_array {
+                if w & (IN_REGION | IN_LOCAL) != 0
+                    || Some(self.from.address(i)) != self.symbol_array
+                {
                     for s in oop_slots(space, i) {
                         self.reach(Oop::from_raw(space.load(s)), &mut work);
                     }
@@ -444,10 +465,13 @@ impl SharedHeap {
         let from = self.active_space();
         let region = self.region_space();
         let zeroed = |n: usize| (0..n.div_ceil(64)).map(|_| AtomicU64::new(0)).collect();
+        let local = self.low_latency().then(|| self.local_space());
         let job = MarkJob {
             from,
             region,
             rtop: region.top(),
+            local,
+            local_bits: zeroed(local.map_or(0, Space::top)),
             discarded,
             symbol_array,
             semi: zeroed(from.top()),
@@ -973,6 +997,9 @@ impl SharedHeap {
         use crate::gc::Cause;
         use std::sync::atomic::Ordering;
         let words = self.region_words();
+        // ADR-037 H (slice WS-Y4): under `--low-latency` too — the mark traces space 3 (a region
+        // object a local object names is reached), and the copy that follows takes space 3,
+        // mapping its references into the region as every other's.
         if words == 0 {
             return None;
         }

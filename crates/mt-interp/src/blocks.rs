@@ -45,7 +45,7 @@ use mt_core::{Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_process::{Frame, FrameKind, FrameRef, Process, TempLocation};
 
-use crate::runtime::{require, rt_int, rt_set_bookkeeping_slot, rt_set_slot, rt_slot, small};
+use crate::runtime::{require, rt_int, rt_set_bookkeeping_slot_as, rt_set_slot_as, rt_slot, small};
 use crate::{Interpreter, Step, VmError};
 
 /// Whether a block's home activation can still receive a non-local return.
@@ -61,7 +61,61 @@ pub enum HomeStatus {
 
 impl Interpreter {
     /// The `Context` of frame `index`, created on first request (see the module documentation).
+    /// Its fill's post-write half is `mt_heap::ByFlag`'s (ADR-037 F.3): the runtime's callers;
+    /// the interpreter's `PushThisContext` and `PushClosure` materialise in their mode's form
+    /// (`materialise_in`).
     pub fn materialise(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+    ) -> Result<Oop, VmError> {
+        self.materialise_as::<mt_heap::ByFlag>(heap, process, index)
+    }
+
+    /// [`materialise`](Self::materialise) in the off twins' form, `mt_heap::Unengaged` (ADR-037
+    /// F.3; slice WS-Y2): its own function, public as `materialise` is, so that the off twins call
+    /// code of `materialise`'s calling convention and instructions before the switch existed (the
+    /// listing's comparison, ADR-029 H.2).
+    pub fn materialise_unengaged(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+    ) -> Result<Oop, VmError> {
+        self.materialise_as::<mt_heap::Unengaged>(heap, process, index)
+    }
+
+    /// [`materialise`](Self::materialise) in `Plain`'s on twin's form, `mt_heap::Engaged`
+    /// (ADR-037 F.3; slice WS-Y2).
+    pub fn materialise_engaged(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+    ) -> Result<Oop, VmError> {
+        self.materialise_as::<mt_heap::Engaged>(heap, process, index)
+    }
+
+    /// [`materialise`](Self::materialise) in form `F` (ADR-037 F.3): the form's own function.
+    #[inline(always)]
+    pub(crate) fn materialise_in<F: mt_heap::StoreForm>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+    ) -> Result<Oop, VmError> {
+        match F::LOCAL {
+            mt_heap::LocalForm::Off => self.materialise_unengaged(heap, process, index),
+            mt_heap::LocalForm::On => self.materialise_engaged(heap, process, index),
+            mt_heap::LocalForm::Flag => self.materialise(heap, process, index),
+        }
+    }
+
+    /// [`materialise`](Self::materialise)'s body with its fill's post-write half in form `F`
+    /// (ADR-037 C.3, F.3; slice WS-Y2), inlined into each form's function.
+    #[inline(always)]
+    fn materialise_as<F: mt_heap::StoreForm>(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -102,7 +156,7 @@ impl Interpreter {
         };
         let ctx = match enclosing {
             Some(label) => self.alloc_in_enclosing_label(heap, process, request, label)?,
-            None => self.alloc(heap, process, request)?,
+            None => self.alloc_as::<F>(heap, process, request)?,
         };
         // Re-read the frame: the collector may have moved everything it refers to.
         let f = process.frames[index];
@@ -110,7 +164,8 @@ impl Interpreter {
         // an attempt one of its own frames' (in its chunks) or an older frame's, allocated
         // outside them to outlive the attempt (C.3, C.6), which takes the frame's temporaries
         // as they were before the attempt (no older frame runs while it does).
-        let mut fill = |slot: usize, value: Oop| rt_set_bookkeeping_slot(heap, ctx, slot, value);
+        let mut fill =
+            |slot: usize, value: Oop| rt_set_bookkeeping_slot_as::<F>(heap, ctx, slot, value);
         fill(context::PROCESS, process.object)?;
         fill(context::CODE, f.code)?;
         fill(context::PC, small(i64::from(f.pc)))?;
@@ -129,7 +184,28 @@ impl Interpreter {
         // that the process's trace keeps nothing alive through them (the module documentation).
         process.stack[base..base + num_temps].fill(self.nil);
         process.frames[index].context = ctx;
+        // ADR-037 D.2's roots (slice WS-Y4): an older frame written (`Context >> sender`'s)
+        // lowers the stack's mark to it, so that the domain's next collection reads it. The off
+        // twins' form has nothing here; the other forms test it out of line.
+        match F::LOCAL {
+            mt_heap::LocalForm::Off => {}
+            mt_heap::LocalForm::On | mt_heap::LocalForm::Flag => {
+                if index + 1 < process.frames.len() {
+                    Self::local_frame_below_top(heap, index);
+                }
+            }
+        }
         Ok(ctx)
+    }
+
+    /// [`materialise_as`](Self::materialise_as)'s note of a frame written below the top (slice
+    /// WS-Y4): the attached domain's stack mark lowered to it, under the switch alone.
+    #[cold]
+    #[inline(never)]
+    fn local_frame_below_top(heap: &Heap, index: usize) {
+        if heap.low_latency() {
+            heap.local_frame_written(index);
+        }
     }
 
     /// Reads a temporary of frame `index` from the stack or its context.
@@ -150,8 +226,70 @@ impl Interpreter {
     /// Writes a temporary of frame `index`. Inside a transaction's attempt the running frame is
     /// one of the attempt's own, which a rollback discards, so the store needs no undo entry
     /// (ADR-019 C.3); a store into an older frame's materialised `Context` goes through
-    /// `StoreOuterTemporary` or `contextTempAt:put:`, which log it.
+    /// `StoreOuterTemporary` or `contextTempAt:put:`, which log it. The store into a
+    /// materialised `Context` takes `mt_heap::ByFlag`'s post-write half (ADR-037 F.3), as every
+    /// store under an old name does; the bytecodes store in their mode's form (`write_temp_in`).
     pub fn write_temp(
+        &self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        i: usize,
+        value: Oop,
+    ) -> Result<(), VmError> {
+        self.write_temp_as::<mt_heap::ByFlag>(heap, process, index, i, value)
+    }
+
+    /// [`write_temp`](Self::write_temp) in the off twins' form, `mt_heap::Unengaged` (ADR-037
+    /// F.3; slice WS-Y2): its own function, public as `write_temp` is, so that the off twins call
+    /// code of `write_temp`'s calling convention and instructions before the switch existed (the
+    /// listing's comparison, ADR-029 H.2).
+    pub fn write_temp_unengaged(
+        &self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        i: usize,
+        value: Oop,
+    ) -> Result<(), VmError> {
+        self.write_temp_as::<mt_heap::Unengaged>(heap, process, index, i, value)
+    }
+
+    /// [`write_temp`](Self::write_temp) in `Plain`'s on twin's form, `mt_heap::Engaged` (ADR-037
+    /// F.3; slice WS-Y2).
+    pub fn write_temp_engaged(
+        &self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        i: usize,
+        value: Oop,
+    ) -> Result<(), VmError> {
+        self.write_temp_as::<mt_heap::Engaged>(heap, process, index, i, value)
+    }
+
+    /// [`write_temp`](Self::write_temp) in form `F` (ADR-037 F.3): `StoreTemporary`,
+    /// `PopStoreTemporary` and `PopBindTemporary` in their mode's form, the form's own function.
+    #[inline(always)]
+    pub(crate) fn write_temp_in<F: mt_heap::StoreForm>(
+        &self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        i: usize,
+        value: Oop,
+    ) -> Result<(), VmError> {
+        match F::LOCAL {
+            mt_heap::LocalForm::Off => self.write_temp_unengaged(heap, process, index, i, value),
+            mt_heap::LocalForm::On => self.write_temp_engaged(heap, process, index, i, value),
+            mt_heap::LocalForm::Flag => self.write_temp(heap, process, index, i, value),
+        }
+    }
+
+    /// [`write_temp`](Self::write_temp)'s body with the store's post-write half in form `F`
+    /// (ADR-037 C.3, F.3; slice WS-Y2), inlined into each form's function.
+    #[inline(always)]
+    fn write_temp_as<F: mt_heap::StoreForm>(
         &self,
         heap: &mut Heap,
         process: &mut Process,
@@ -164,7 +302,9 @@ impl Interpreter {
                 process.stack[s] = value;
                 Ok(())
             }
-            TempLocation::Context { context, slot } => rt_set_slot(heap, context, slot, value),
+            TempLocation::Context { context, slot } => {
+                rt_set_slot_as::<F>(heap, context, slot, value)
+            }
         }
     }
 
@@ -205,8 +345,66 @@ impl Interpreter {
     /// process's home region whatever allocation domain is selected — a closure is an object the
     /// runtime creates for the execution itself (ADR-018 C.2), so under an allocation lease it
     /// stays child-private and a store of it into fresh storage is refused (§6.8.11). Nothing is
-    /// copied.
+    /// copied. The frame's materialisation and the closure's fill take `mt_heap::ByFlag`'s
+    /// post-write half (ADR-037 F.3), as every store under an old name does; `PushClosure`
+    /// creates in its mode's form, interpreted and compiled (`create_block_in`).
     pub fn create_block(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        literal: usize,
+    ) -> Result<Oop, VmError> {
+        self.create_block_as::<mt_heap::ByFlag>(heap, process, index, literal)
+    }
+
+    /// [`create_block`](Self::create_block) in the off twins' form, `mt_heap::Unengaged`
+    /// (ADR-037 F.3; slice WS-Y2): its own function, public as `create_block` is, so that the off
+    /// twins call code of `create_block`'s calling convention and instructions before the switch
+    /// existed (the listing's comparison, ADR-029 H.2).
+    pub fn create_block_unengaged(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        literal: usize,
+    ) -> Result<Oop, VmError> {
+        self.create_block_as::<mt_heap::Unengaged>(heap, process, index, literal)
+    }
+
+    /// [`create_block`](Self::create_block) in `Plain`'s on twin's form, `mt_heap::Engaged`
+    /// (ADR-037 F.3; slice WS-Y2): the closure's fill tests the predicate, since the route that
+    /// allocates the closure may differ from its context's.
+    pub fn create_block_engaged(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        literal: usize,
+    ) -> Result<Oop, VmError> {
+        self.create_block_as::<mt_heap::Engaged>(heap, process, index, literal)
+    }
+
+    /// [`create_block`](Self::create_block) in form `F` (ADR-037 F.3), the form's own function.
+    #[inline(always)]
+    pub(crate) fn create_block_in<F: mt_heap::StoreForm>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        literal: usize,
+    ) -> Result<Oop, VmError> {
+        match F::LOCAL {
+            mt_heap::LocalForm::Off => self.create_block_unengaged(heap, process, index, literal),
+            mt_heap::LocalForm::On => self.create_block_engaged(heap, process, index, literal),
+            mt_heap::LocalForm::Flag => self.create_block(heap, process, index, literal),
+        }
+    }
+
+    /// [`create_block`](Self::create_block)'s body with the stores' post-write half in form `F`
+    /// (ADR-037 C.3, F.3; slice WS-Y2), inlined into each form's function.
+    #[inline(always)]
+    fn create_block_as<F: mt_heap::StoreForm>(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -216,10 +414,10 @@ impl Interpreter {
         // The measuring build `interp-stats` (slice WS-J0A): a closure created.
         #[cfg(feature = "interp-stats")]
         crate::interp_stats::count(crate::interp_stats::Counter::ClosuresCreated);
-        self.materialise(heap, process, index)?;
+        self.materialise_in::<F>(heap, process, index)?;
         let class = self.require_class(well_known_classes::BLOCK_CLOSURE)?;
         let tag = self.runtime_tag(process)?;
-        let closure = self.alloc(
+        let closure = self.alloc_as::<F>(
             heap,
             process,
             AllocRequest::pointers(class, block_closure::SLOT_COUNT)
@@ -228,9 +426,9 @@ impl Interpreter {
         )?;
         let f = process.frames[index];
         let compiled_block = rt_slot(heap, f.code, method::LITERALS_START + literal)?;
-        rt_set_slot(heap, closure, block_closure::COMPILED_BLOCK, compiled_block)?;
-        rt_set_slot(heap, closure, block_closure::OUTER_CONTEXT, f.context)?;
-        rt_set_slot(heap, closure, block_closure::RECEIVER, f.receiver)?;
+        rt_set_slot_as::<F>(heap, closure, block_closure::COMPILED_BLOCK, compiled_block)?;
+        rt_set_slot_as::<F>(heap, closure, block_closure::OUTER_CONTEXT, f.context)?;
+        rt_set_slot_as::<F>(heap, closure, block_closure::RECEIVER, f.receiver)?;
         Ok(closure)
     }
 

@@ -31,6 +31,13 @@
 //!   scratch heap and the tests' handles store before any registration).
 //! - **An overflowed interval fails and names itself**: a record past a log's end is counted, and
 //!   the next collection fails before it compares, so that a log too small is found, not hidden.
+//! - **A log a quarter full asks the interval's end** (slice WS-Y3b): the heap's threshold is
+//!   lowered, so that the next chunk a mutator opens collects, and the local space's next refill
+//!   refuses, which collects at once ([`SharedHeap::barrier_verify_full`]).
+//!   The intervals follow the collections, and under `--low-latency` those are few — the local
+//!   spaces take most of the allocation, and the idle trigger and the threshold count the escapes
+//!   alone (ADR-037) —, so that the suite's interval after collection 55 had grown past a log's
+//!   end; the verifying build alone collects more often, which changes no outcome.
 //! - **A failure** names the interval, every changed slot without a record (up to
 //!   [`SHOWN_SLOTS`]: its holder's address, class index and length, the slot, the old and the new
 //!   word) and their number, on standard error, and aborts the process: the leader holds the
@@ -158,6 +165,8 @@ pub(crate) struct Verifier {
     unbuffered: Log,
     /// Whether a failure aborts the process (every heap's but the tests').
     abort: AtomicBool,
+    /// Whether a log passed its mark this interval ([`SharedHeap::barrier_verify_full`]).
+    full: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -204,6 +213,7 @@ impl Verifier {
             id: NEXT_HEAP.fetch_add(1, Ordering::Relaxed),
             unbuffered: Log::new(),
             abort: AtomicBool::new(true),
+            full: AtomicBool::new(false),
             state: Mutex::new(State::default()),
         }
     }
@@ -226,11 +236,24 @@ pub(crate) fn record(heap: &SharedHeap, word: usize) {
             && log.thread.load(Ordering::Relaxed) == thread_number()
         {
             log.append(word as u64);
+            if log.len.load(Ordering::Relaxed) == FULL_MARK {
+                heap.barrier_verify_full();
+            }
             return;
         }
     }
     verifier.unbuffered.append_shared(word as u64);
+    // Appended by any thread: at or past the mark (a worker's log, one thread's, passes it once).
+    if verifier.unbuffered.len.load(Ordering::Relaxed) >= FULL_MARK {
+        heap.barrier_verify_full();
+    }
 }
+
+/// The records past which a log asks its interval's end: a quarter of it, the rest the stores
+/// until the next chunk a mutator opens or the next local refill (the suite under
+/// `--low-latency`, whose allocation is local, stored 2.7 M records in a worker's log between
+/// the mark and a global chunk's opening).
+const FULL_MARK: usize = LOG_RECORDS / 4;
 
 /// A worker attaches: its log, allocated once (B.8: at attach).
 pub(crate) fn attached(slot: &WorkerSlot) {
@@ -304,6 +327,7 @@ impl SharedHeap {
     /// anything is copied out of `space`, the active space: fails on a slot changed without a
     /// record (unless both words are no reference) and on an overflowed log.
     pub(crate) fn barrier_verify_check(&self, space: &Space) {
+        self.verify.full.store(false, Ordering::Release);
         let mut state = lock(&self.verify.state);
         let state = &mut *state;
         let Some(after) = state.after.take() else {
@@ -430,6 +454,22 @@ impl SharedHeap {
                 ),
             );
         }
+    }
+
+    /// A log a quarter full: the threshold lowered to nothing, so that the next chunk a
+    /// mutator opens collects, and under `--low-latency` the next local refill refuses
+    /// ([`SharedHeap::barrier_verify_wants_stop`]), which collects at once: the interval ends
+    /// before the log does (the collection places the threshold again). Atomic stores: no lock,
+    /// no allocation, no safepoint, as the site.
+    pub(crate) fn barrier_verify_full(&self) {
+        self.verify.full.store(true, Ordering::Release);
+        self.threshold.store(0, Ordering::Release);
+    }
+
+    /// Whether a log passed its mark since the interval began: the local space's refill then
+    /// refuses, so that its allocation's global stop ends the interval.
+    pub(crate) fn barrier_verify_wants_stop(&self) -> bool {
+        self.verify.full.load(Ordering::Acquire)
     }
 
     fn barrier_verify_fail(&self, state: &mut State, message: String) {

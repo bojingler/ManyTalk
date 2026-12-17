@@ -23,8 +23,11 @@ D84) — a non-moving one with a level one in an execution context and a global,
 recycling garbage in place, the forced collection the only stop — and its alternative, concurrent
 marking (ADR-030A, parked by D93). Zoning by age and by provenance (ADR-033) is Proposed, its
 prototypes read on a branch that never merges; only its stage C, the frozen code region, is built.
-[ADR-037](../adr/ADR-037-process-local-young-space.md), the young space's design round (D191), is
-Proposed.
+[ADR-037](../adr/ADR-037-process-local-young-space.md), the process-local young space (D191's design
+round), was accepted by D193 and is being built under D195: its switch, `--low-latency`, and the
+store site's post-write half (WS-Y2; [below](#semispaces-handles-and-the-store-site)), and space 3
+with its domains, local allocation, escapes and local collections (WS-Y3;
+[below](#the-process-local-young-space)).
 
 ## Semispaces, handles and the store site
 
@@ -50,8 +53,131 @@ a `compare_exchange_slot` that takes — and through them the interpreter's, the
 shared protocol's, a commit's and a rollback's stores. It is the contract that a young zone's check
 and a concurrent marker's half would fill and that the JIT takes (B.9). It ships as a no-op: its
 body is behind features no shipped build enables (the census's store hook, and `barrier-verify`,
-the test in `scripts/check.sh` that no store bypasses it), so the shipped machine code is the same
-as without it.
+the test in `scripts/check.sh` that no store bypasses it — the active space's stores, which its
+interval snapshot covers; a holder in space 3 is not recorded since WS-Y3b, whose stores filled
+the log of a `--low-latency` run past its end, and a log a quarter full asks its interval's end —
+the threshold lowered, the local space's next refill refused into a global stop —, since under
+the switch the global stops are few), so the shipped machine code is the same as without it.
+
+**The post-write half** (ADR-037 C.3, F.3; D193, D195; WS-Y2; `mt_heap::local`). Since D195 the
+site has one shipped body: the process-local young space's escape test, which a session engages
+with `--low-latency` (`HeapConfig::low_latency`, fixed for the heap's life). Its inline part is
+C.3's (i): the stored value's bits outside space 3, `base + 3·SPACE_STRIDE` (A.4, ADR-033 G.2), go
+on to the store; in the on twin's form (ii) follows, the holder's granule entry compared with the
+running domain's — and since WS-Y4, where it is the domain's LX (a granule holding an escaped
+object, an adopted orphan's among them), the holder's own escaped bit read, a plain holder going on
+to the store (the suite's out-of-line entries 18.1 M to 0.51 M under the reference executor,
+untimed) —; anything else takes the cold out-of-line path (`local_store_slow`), which escapes
+the value's closure where it is a plain local object and the holder is not one of its domain's
+([below](#the-process-local-young-space)). It runs before the physical store (a
+compare-exchange's before the exchange), so that an escape is complete before the store publishes
+the value. A store path names its **form** by a type (`StoreForm`): `Unengaged`, no half at all —
+the interpreter's off twins, whose instructions are those before D195 —; `Engaged`, the predicate
+with no test of the switch — `Plain`'s on twin —; and `ByFlag`, one test of the switch first —
+`set_slot`, `set_slot_seqcst` and `compare_exchange_slot` themselves, so every primitive's and the
+runtime's store. `Heap::set_slot_as::<F>` is the handle's store in form `F`. The handle carries the
+running domain (`Heap::running_domain`, C.3's last bullet), set where a quantum of the on twin
+attaches its process's domain and none outside one.
+
+## The process-local young space
+
+Under `--low-latency` a heap reserves **space 3** at `base + 3·SPACE_STRIDE` (ADR-037 A.4; D193,
+D195; WS-Y3; `mt_heap::local`): a domain's chunks, carved back to back off its bump pointer in
+granules of 32 KiB, the reservation sized by 1 024 domains at the footprint bound (build notes 1)
+and, on Windows, committed as it is carved like a semispace. Beside it, as spaces carved in step:
+
+- **the owner table**, a word a granule: the chunk's domain (L), with an LX bit where the granule
+  holds an escaped object's header, or F alone (global in place);
+- **the escaped and mark bitmaps** (a bit per two words) and **the pinned-line bitmap** (a bit per
+  line of 16 words), which the escape walk sets for every line an escaped object touches.
+
+**Domains.** A process's domain is keyed by its pid while it lives and numbered for the owner
+table; it ends at the process's settlement. The worker running the process's on-twin quantum
+attaches it (`Heap::local_attach`: the record into the thread's slot, its bump frame into cells,
+the running domain set) and detaches it at the quantum's end, so a migration moves the record.
+`Heap::alloc_local` bumps through the current hole, the next hole that fits, a pooled chunk or a
+fresh one (the first a granule, doubling to the budget, `--gc-local-budget`, 1 MiB by default); an
+object above 8 KiB goes global. A domain that finds space 3 carved out asks a global stop. **The
+ceiling** (A.3; WS-Y3b, RV-Y3's F1): space 3's carved words and the active space's top stay within
+the allocation bound together — both carves under the chunk table's lock, `local_chunk` refusing
+past it (the allocation then takes the global route, its collection or its orderly out-of-memory
+failure), `open_chunk` limiting the global carve by what space 3 holds —, so that a stop's copy,
+which takes both, never passes the to-space's reservation; on Windows the carves commit ahead
+within that room and the side tables exactly what they cover. **A domain's end** (C.4 as amended
+by WS-Y3b): its chunks without a pinned line go to the pool; a chunk with one becomes an
+**orphan**, global in place (F, its granules' LX bits kept) until the next domain that needs a
+chunk adopts it — its granules that domain's, its free line runs (the ended domain's plain
+objects, dead by I1) that domain's holes, filled or poisoned as a collection's, its escaped
+objects pinned where they are; the heap rule is debited only for the orphans' dead words past
+sixteen budgets.
+
+**Escapes** happen in place (C.2): the store's out-of-line path, and the runtime's crossings
+(`SharedHeap::local_escape`), walk the value's closure through the domain's plain objects with a
+stack of the thread's (reserved at its first attach; the walk never nests; RV-Y3's F2), setting
+each escaped bit, its header's granule LX and its lines pinned, and lower the global threshold by
+the words escaped (build notes 3); an overflow freezes the domain whole.
+
+**A local collection** (D.2) marks from the roots the interpreter hands it, read-only, enters no
+escaped, foreign or global object, and recycles in place: each chunk's line map is its pinned lines
+and the survivors' lines, the free runs the holes the allocator bumps through next (a filler header
+each, or poisoned under `MANYTALK_LOCAL_POISON`), a wholly free chunk to the pool. **Freezes**:
+survivors and escaped words past four budgets escape the survivors in place (and freeze the domain
+whole past it in escaped words); chunk words past the footprint bound (8 budgets, a knob) freeze it
+whole, counted apart; a freeze by marking — an attempt's entry, an unaudited primitive, a native
+step — escapes every survivor in place unless nothing was allocated locally since the last.
+
+**Global stops.** Every global stop takes space 3 and then empties the space, its tables and the
+pool (`SharedHeap::local_after_stop`); a domain finds its record stale by the stops' count. A copy
+treats space 3 as one more from-space whose objects are never labelled; since WS-Y4 a compaction
+marks space 3 in place and evacuates it to the semispace's tail ([below](#sliding-compaction)), and
+a re-form's mark traces space 3, the copy that follows taking it ([the re-form](#the-re-form)), so
+that every `--gc-compact` setting and the ceiling's `auto` hold under the switch. B.2's test counts
+space 3's carved words in the copy's need. The idle trigger's reading (ADR-032 E.10) counts the
+words the local space debited from the threshold since the last stop as allocated (WS-Y3b), so a
+quiet gap collects the escapes before they bring the threshold into a request.
+`SharedHeap::local_counters` answers the counters (local collections and their time, escapes,
+freezes by cause, chunks, stops), `RuntimeDiagnostics localSpace` reads them, and
+`RuntimeDiagnostics collectLocalGarbage` runs the sender's local collection (D193 (3)). Since WS-Y4
+(the System view's group B; counts only, on slow paths only, nothing without the switch) also what
+is in force (the live and footprint bounds, the size cut), the words the route left global by reason
+(`Heap::local_note_global`), the local collections over 1 ms, the frames their roots read, the
+frozen words awaiting the next stop, the free pool's words, the live words the stops took from space
+3 (a copy's lanes and a compaction's evacuation count them), the `Freeze` rows that froze the most
+by name (`Heap::local_note_freeze`), and per live domain its chunk words and freezes, published at
+its refills, collections and freezes for the Processes view (`local_process_counts`). What is
+counted at every allocation — the objects and words allocated locally, the words left global —
+is the worker's (`LocalTally` in the handle, plain), added into the heap's counters at the worker's
+slow points (a refill, a local collection, the quantum's detach, a park, a managed wait, the
+handle's drop, a read through it; the review RV-Y4's S2). A compaction hands the rule the
+semispace's carved words without space 3's tail, as a copy hands its from-space's.
+
+**The interpreter's side** (`mt_interp::local_route`). `Interpreter::alloc` routes under the switch
+(one test of it; the mode's paths allocate through `alloc_as::<Mode::Store>`, the off twins' and the
+attempts' form global with no test, the on twin's local with none) by ADR-037 B.1 — outside an
+attempt (the process's open attempt read, not the frame's mode, C.6), no lease, region or chain, not
+a weak format, `Ephemeron`, a Symbol or code, the process's own tag or a frame's `Context` under the
+runtime tag (WS-Y3b: the suite's 67 M words the tag rule kept global were these) — and runs a local
+collection when the domain's words since the last pass the budget (or the stress count,
+`MANYTALK_LOCAL_STRESS`), its roots D.2's: the process, the interpreter's scratch, pinned and
+parked. A row's `EscapeClass` decides around its call (B.2): `EscapeArgs` escapes the receiver's and
+arguments' closures first, `Handover` (WS-Y3b) those and the process's dynamic bindings and blocks
+local allocation while it runs, `Freeze` freezes by marking and blocks local allocation while it
+runs, as a native step of the kinds that hand something over does (a scope's exit, a structured
+join, the transactions' and Level 0's frames; the handler, unwind, fault, `allocateDuring:`, resend
+and re-execute steps move their own process's frames and run as the bytecodes do). Every way into an
+attempt freezes first (`run_in_attempt`, the `InAttempt` step and `run_low_latency`'s quantum that
+opened one; RV-Y2's (a)). The crossings escape: the boundary engine's validations (C.4: a
+reference-free root in O(1)), the ledger's accepted messages and records, a spawned process's roots,
+a settled process's value, `objectId`. Under `MANYTALK_LOCAL_VERIFY` each local collection first
+checks I1 over the holders outside its roots (the world, the authority tables, the ledger, the
+scheduler) and the escaped objects' referents, and H's main clause (WS-Y3b, RV-Y3's F5 (a)): no
+survivor names another domain's plain object, no escaped object a registry's record or an orphan
+names (an adopter takes its orphan's) and — the reference executor's one worker attached — no
+global object of the active space names one of the domain's; `MANYTALK_LOCAL_RETAIN=N` checks every
+N-th safe row's call (B.2's retention); the test build `heap-verify` asserts every `Unengaged`
+store's value is no plain local object (RV-Y2's (d)). Compiled code under the switch locates space 3
+(a span of four spaces) and, on arm64, tests (ii) inline from the context's owner table and running
+domain, since WS-Y4 the holder's escaped bit too for an LX entry (`JitView::local_escaped`).
 
 **A stand-in's header** (branch TESSERA; ADR-T01 D.1, the decision T10; ADR-001's amendment).
 `SharedHeap::seal_stand_in`, the `standInNew` primitive's last step, sets H0's `REMOTE` on a fresh
@@ -148,6 +274,21 @@ B.1; WS-RC1; `mt_heap::compact`):
 The survivors lie from the base in address order with no gap, the layout oracle's at any thread
 count, and the collections fall where the copy's fall. The side tables, 2.2 % of the semispace, are
 made at the first compaction. An image's save copies.
+
+**With space 3** (`--low-latency`; ADR-037 H, ADR-034's amendment of WS-Y4). The compaction carves
+a tail of space 3's carved words above the semispace's top before its mark (A.3 keeps the two
+carves within the allocation bound together, so the tail fits the reservation; a refused carve
+leaves the collection to the copy, as refused side tables do). The mark marks space 3's objects
+where they lie, in a bitmap of its own (a bit a word), and scans them as any object, pushing them
+past the stack's bound so that no rescan walks space 3; an ephemeron whose key is an unmarked
+local object waits in a list the leader releases between marking phases, and the weak pass reads
+a local referent's bit. After the weak pass the leader **evacuates** the marked objects, in space
+3's address order, to the tail — each copy's words marked, its end recorded for the regions it
+spans, its old header a forwarding one —, so that the summary, the plan and the slide take them as
+the semispace's last objects; the slide's rewrite, the roots' second visit, the ephemeron roots
+and the `IdTable`'s rekey map a reference into space 3 through its forwarding header to new(copy).
+The tail's order is space 3's, so the layout stays one at any thread count. The layout oracle is
+not taken under the switch.
 
 **Shadow slides** bound the chains of those waits (ADR-034 A.4 as amended; D132; WS-RC6):
 
@@ -253,7 +394,9 @@ removed at an install since — covers the copy's shortfall in B.2's test (G.7, 
 1. **a full mark** from the roots at the collection's threads (the leader and the helpers that take
    the seats of the heap's job slot), the region traced and the outward list no root, every object
    that holds oops traced strongly but the symbol table's array, so that the mark is a superset of
-   what the copy reaches;
+   what the copy reaches — under `--low-latency` space 3's objects too, in a bitmap of their own,
+   so that a region object only a local object names is reached (WS-Y4; the copy that follows
+   takes space 3 and maps its references into the region as any other's);
 2. **the fold-in's selection**: G.1's rule run from the methods the class table's method
    dictionaries hold over the marked semispace (never a binding, an object of a tag above 1 or an
    open attempt's), what fits the reservation;

@@ -195,6 +195,9 @@ A's amendment of 2026-11-19; until then they were accepted and changed nothing).
   `--gc-placement`, `--gc-compact` and `--gc-frozen-code` with reasons of their own (the boot phase
   never speculates, ADR-022 A.1, I; the build forms no frozen region, ADR-033 G.1, G.5); after the
   command every one is an unknown option of it (`inspect` takes its path alone).
+- **`--low-latency` with `--level0`** (either form), in either order, is refused ("`--low-latency`
+  and `--level0` exclude each other: …"; ADR-037 F.3, J.6). It takes every `--gc-compact` setting
+  since slice WS-Y4 (WS-Y3 refused `always` with it; ADR-037 H).
 - **`--seeds` and `--timeout`** are `test`'s alone: given to `run`, `serve` or
   `verify --fixpoint`, before the command or after it, either is refused ("`--seeds` is not a run
   option: it applies to `test` alone").
@@ -236,6 +239,8 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it; changeable while the session runs ([at run time](#compaction)) | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
 | `--gc-idle SETTING` | `off`, `on` or `<T ms>:<quarter\|half\|grown10[@ms][+…]>:<fits ms>[:once][:<backstop s>]` | `on` (`500:half+grown10@10:100:180`) under `serve` and `mcp`, `off` under `run`, `test` and `verify --fixpoint` | `MANYTALK_GC_IDLE` | all four and `mcp` | use | The idle trigger: one collection of the heap once the image has been quiet for T, worthwhile and fitting, once a quiet gap, and the memory backstop ([the idle trigger](#the-idle-trigger)) | [ADR-032 E.10](adr/ADR-032-parallel-copying.md); D189 |
 | `--gc-frozen-code on\|off` | `on` or `off` | `on` (since slice WS-FC4; D136) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)) | [ADR-033 G, H](adr/ADR-033-zoning.md); D133, D135, D136 |
+| `--low-latency` | — | off | — | all four and `mcp` | use, an experiment | Engages the process-local young space under every executor, interpreted and compiled: each process allocates its short-lived objects in a local space of its own and collects them without stopping the others; every collection of the heap takes the local spaces, a copy or a compaction alike ([the process-local young space](#the-process-local-young-space)); not with `--level0` (either form) | [ADR-037](adr/ADR-037-process-local-young-space.md); D193, D195 |
+| `--gc-local-budget SIZE` | a multiple of `32K` from `32K` to `1024M`, with K or M | `1M` | `MANYTALK_GC_LOCAL_BUDGET` | all four and `mcp` | use | The words a process allocates locally between two of its local collections, under `--low-latency` alone ([the process-local young space](#the-process-local-young-space)) | [ADR-037 A.2](adr/ADR-037-process-local-young-space.md); D193 (1) |
 | `--jit on\|off` | `on` or `off` | `on` under the parallel executor (since slice WS-J5a, the candidate of J5's go/no-go; D164 (2)); the reference executor, every command's default, never compiles | `MANYTALK_JIT` | all four and `mcp`, `on` under the parallel executor alone | use | Whether the session runs bytecodes as compiled code between sends, arm64 on macOS and x86-64 on Windows, inside a transaction's attempt too ([the JIT](#the-jit)); `off` the opt-out; beside `--level0` (either form) accepted, and nothing compiled | [ADR-036](adr/ADR-036-jit.md); D164, D167 |
 | `--jit-code-limit <size>` | a size with `K`, `M` or `G` (powers of 1024), from `16K` to `1024G` (on Windows `4095M`) | `1G` | `MANYTALK_JIT_CODE_LIMIT` | all four and `mcp`, with the JIT on | use | The size the JIT's code region grows up to from its first 64 MiB, below `1G` lowering the default and above it raising it; at the limit a full region waits for its payback alone ([the JIT](#the-jit)); beside `MANYTALK_JIT_CODE_BUDGET` the region keeps the budget's fixed size | [ADR-036](adr/ADR-036-jit.md) A.4; D185 |
 | `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once; the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling, and the frozen code region's words, about 16 MiB, above it | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
@@ -566,6 +571,43 @@ during it waiting as at any stop. The measuring build `gc-log` records it under 
 `RuntimeDiagnostics idleTrigger` answers its counts. Nothing is added to the allocation path; with
 the trigger on, a scheduling decision reads one flag.
 
+### The process-local young space
+
+**`--low-latency`** ([ADR-037](adr/ADR-037-process-local-young-space.md) C.3, F.3; the
+administrator's decisions D193 (4) and D195; slice WS-Y2) engages the process-local young space,
+off without it: `HeapConfig::low_latency`, fixed when the session's heap is made, read by every
+executor. `run`, `test`, `serve`, `verify --fixpoint` and `mcp` take it, before the command or
+after it; `build` refuses it, and so does a session with `--level0` (either form): Level 0 with the
+local space is not built (J.6).
+
+- **What it engages** (slices WS-Y2, WS-Y3): the session's heap reserves **space 3** (`base +
+  3·SPACE_STRIDE`), and each process running outside a transaction's attempt allocates there —
+  closures, contexts, arrays, number boxes, the objects `basicNew` and the audited primitives
+  make, up to 8 KiB each — while every store of a reference into a heap slot tests whether it
+  publishes such a local object: one that would become reachable from outside its process
+  **escapes in place**, it and every local object it reaches marked global. When a process has
+  allocated `--gc-local-budget` words since its last **local collection** (1 MiB by default,
+  `MANYTALK_GC_LOCAL_BUDGET`), it marks what its own roots reach and recycles the rest in place,
+  only that process waiting; a process whose survivors pass four budgets, or whose chunks pass
+  eight after a collection (fragmentation), freezes its local objects global in place. Every
+  collection of the heap — the threshold's, a request's, the idle trigger's, an image's save —
+  takes every local object it reaches and empties space 3: a copy copies them with the semispace,
+  and since slice WS-Y4 a compaction (`--gc-compact always`, the ceiling's `auto`, a requested
+  one) moves them to the compacted semispace's end and a re-form (`collectCodeGarbage`, the
+  ceiling's) reads them, as without the switch (ADR-037 H). `RuntimeDiagnostics
+  collectLocalGarbage` runs the sender's local collection on request, and `RuntimeDiagnostics
+  localSpace` answers the counters, which the browser's System view shows (slice WS-Y4). The
+  answers are the same with the switch and without it.
+- **How**: the interpreter runs `Plain`'s on twin (`PlainLowLatency`), chosen once per dispatch,
+  whose own stores test without reading the switch, and so do the primitives that store on hot
+  loops (`at:put:`, `instVarAt:put:`, the string builder's appends); the other primitives' and the
+  runtime's stores test the switch first; the JIT compiles `Plain` code with the test inline
+  before each reference store, on arm64 and on x86-64 alike, the miss to the interpreter's on
+  twin.
+  Code inside a transaction's attempt tests nothing: no local object exists there (ADR-037 H).
+- **Without it** the interpreter runs its off twins, whose instructions are those before the
+  switch existed, and the JIT emits the code it emitted before, byte for byte (ADR-037 F.3).
+
 ### The frozen code region
 
 **`--gc-frozen-code on|off`** ([ADR-033 stage C, G.1 to G.5, H](adr/ADR-033-zoning.md); the
@@ -740,10 +782,14 @@ compiled for attempts, the entries into their code and their stores made through
 (`steps`), the lookups and compilations a full region deferred (`deferred`), the largest
 inline-cache array of one worker in bytes (`ic_bytes`), the region's size (`budget`) and its
 growths (`grows`), exits by cause and, since slice WS-J1c, the collections `MANYTALK_GC_STRESS` forced
-(`jit-stats: <the command line>: compiled=… attempt_entries=… exit_step_return=… gc_stress=…`)
-—, a reading beside the measurements (ADR-036 E.5) and what
-`scripts/check.sh`'s JIT gates read to know a run's settings took effect and, since slice
-WS-J3b3, that its attempts ran compiled (`attempt_entries`), nothing a program observes.
+(`jit-stats: <the command line>: compiled=… attempt_entries=… exit_step_return=… gc_stress=…`),
+since slice WS-Y2 the reference stores compiled under `--low-latency` (`local_stores`: each with
+the store's test inline on arm64, out of line on x86-64) and the quanta the interpreter's
+`--low-latency` twin ran, under either executor and with the JIT off too (`low_latency_quanta`;
+[the process-local young space](#the-process-local-young-space)) —, a reading beside the
+measurements (ADR-036 E.5) and what `scripts/check.sh`'s JIT gates read to know a run's settings
+took effect and, since slice WS-J3b3, that its attempts ran compiled (`attempt_entries`), nothing
+a program observes.
 **`MANYTALK_JIT_CENSUS`** (slice WS-K80, measuring only) names a file (or `1` or `stderr`) to
 which a line is appended at each decision of the full region and before each flush of its payback:
 `jit-census: event=… size=… used=… entries=… live_entries=… live_bytes=… dead_bytes=… steps=…
@@ -1567,6 +1613,13 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_GC_COMPACT` | `--gc-compact` | all four sessions | Reported and ignored (`budget` too since slice WS-RC2d) | ADR-034 B.1, B.3 |
 | `MANYTALK_GC_FROZEN_CODE` | `--gc-frozen-code` | all four sessions and `mcp` | Reported and ignored | ADR-033 H.3 |
 | `MANYTALK_GC_IDLE` | `--gc-idle` | all four sessions and `mcp` | Reported and ignored | ADR-032 E.10 |
+| `MANYTALK_GC_LOCAL_BUDGET` | `--gc-local-budget` | all four sessions and `mcp`, under `--low-latency` | Reported and ignored | ADR-037 A.2; D193 (1) |
+| `MANYTALK_LOCAL_STRESS=N` | — | all four sessions and `mcp`, under `--low-latency` | A local collection at every N-th local allocation of a process (ADR-037 H's GC stress); a malformed value is reported and the settings' defaults kept | ADR-037 H |
+| `MANYTALK_LOCAL_POISON=1` | — | as above | The words a local collection recycles are poisoned (ADR-030 L.3); `0` or unset, a filler header a hole | ADR-037 H |
+| `MANYTALK_LOCAL_VERIFY=1` | — | as above | At every local collection and every process's end: I1 over the holders outside a local collection's roots, the escaped objects' referents and the hole check; each violation reported on standard error and counted (`RuntimeDiagnostics localSpace`'s `violations`) | ADR-037 H |
+| `MANYTALK_LOCAL_RETAIN=N` | — | as above | Around every N-th call of a primitive the young space's audit calls safe (`1` every call): no Rust holder outside a local collection's roots names anew a local object of the caller's — its receiver, an argument, what the call allocated (reported and counted as a violation); `0` or unset, none | ADR-037 B.2 |
+| `MANYTALK_LOCAL_FOOTPRINT=N` | — | as above | The footprint bound in budgets (8 by default; 0 none); a malformed value is reported and the defaults kept | ADR-037 D.3; D193 (6) |
+| `MANYTALK_LOCAL_REPORT` | — | every command | The local space's counters as one line `local: <command>: key=value …` as the command returns — `RuntimeDiagnostics localSpace`'s, then the words each rule of the route left global (`global_attempt=` … `global_full=`), the local carves the ceiling refused (`ceiling_refusals=`), the compactions that took the local space (`compactions=`; slice WS-Y4), the out-of-line path's entries (`slow_paths=`), the freezes by what asked them (`freeze_by_<row>=`, the empty ones `freeze_empty_by_<row>=`), the native steps by kind (`native_by_<kind>=`), the words the tag rule kept global by class index (`tag_class_<index>=`) and the domains' ends (`end_frozen=`, `end_debited=`, `orphans_adopted=`, `orphan_words_adopted=`; slice WS-Y3b) —, appended to the file it names, or on standard error for `1` or `stderr`; unset, nothing | ADR-037 |
 | `MANYTALK_JIT` | `--jit` | all four sessions and `mcp`, under the parallel executor (`off` its opt-out from the default `on`, since slice WS-J5a; ignored under the reference executor) | Reported and ignored | ADR-036 B.1, B.8 |
 | `MANYTALK_JIT_STRESS=exit` | — | all four sessions and `mcp` with the JIT on | Any other value is reported and ignored | ADR-036 B.1 |
 | `MANYTALK_JIT_CODE_BUDGET` | — | all four sessions and `mcp` with the JIT on | Reported and ignored (the region then starts at `64M` and grows, slice WS-K80) | ADR-036 A.4 |

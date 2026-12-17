@@ -281,12 +281,15 @@ impl SharedHeap {
 
 /// ADR-034 A.2's check before a slide (E.4; the hook WS-RC1's mark calls): every reference slot of
 /// every object in `objects` — the marked objects, by their first words, in `space` below `top` —
-/// refers to a word below `top` that `marked` says is marked. Answers the reference slots checked.
+/// refers to a word below `top` that `marked` says is marked — a reference into space 3 by what
+/// `forward` maps it to, its object's copy in the tail (ADR-037 H; slice WS-Y4). Answers the
+/// reference slots checked.
 pub(crate) fn verify_marked(
     space: View<'_>,
     top: usize,
     objects: impl IntoIterator<Item = usize>,
     marked: &dyn Fn(usize) -> bool,
+    forward: &dyn Fn(Oop) -> Oop,
 ) -> Result<usize, HeapFault> {
     let mut references = 0;
     for at in objects {
@@ -304,6 +307,8 @@ pub(crate) fn verify_marked(
                 continue;
             }
             references += 1;
+            // ADR-037 H (slice WS-Y4): a reference into space 3 by its object's copy in the tail.
+            let target = forward(target);
             // ADR-033 stage C: a reference into the frozen region, which no compaction marks, is
             // no fault (its base two strides above the heap's, the semispaces' pair aligned).
             if crate::space::in_region_range(space.base, target.raw()) {

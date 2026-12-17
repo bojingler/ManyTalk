@@ -143,7 +143,14 @@ See: ADR-019 A and its "Implementation notes (M5.0)".
 - **`mt-process`:** the attempt record (`mt_process::attempt`), `Process.attempt` and
   `reserved_failure`, the `AtomicBoundary` and `AccessWait` frames, and `WaitReason::Access`.
 - **`mt-interp`, `mt-facilities`:** `Step::ModeSwitch`, which `run_for` absorbs by re-dispatching
-  on the mode; `PrimitiveEntry.tx` with ADR-019 H.2's classification and the `fun_in_attempt` slot;
+  on the mode (since slice WS-Y2 every mode with a store form, `Mode::Store`, the off twins'
+  `Unengaged` and `Plain`'s on twin `PlainLowLatency`'s `Engaged`: ADR-037 F.3; `InAttempt` has
+  no on twin, since under ADR-037 H's design, which WS-Y3 builds with the first local
+  allocation, an attempt allocates global and its entry freezes its domain);
+  `PrimitiveEntry.tx` with ADR-019 H.2's classification and the `fun_in_attempt` slot (beside
+  ADR-037 B.2's `escape` column: since WS-Y3b `transactionIsActive` and `attemptsSnapshot`, reads
+  of the process's attempt and of the diagnostics' records, are `Safe`; `atomicRun` stays `Freeze`,
+  its attempt's entry freezing the domain in any case);
   `TxHooks`, the `transactions` module and `retry_attempt`; `sharedAt` and `sharedAtPut` through
   the mode.
 - **`mt-tx`:** `mt_tx::PRIMITIVES` and `mt_tx::install`.

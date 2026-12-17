@@ -494,7 +494,11 @@ pub(crate) enum KeyState {
 /// value, which the scan copies (the collector's defence: no store places a value key since D47)
 /// —; in a discarded chunk; or an identity object not yet copied, at the from-space word index it
 /// answers. Read on the leader between scans, by either copy.
-pub(crate) fn key_state(from: View<'_>, key: Oop) -> KeyState {
+///
+/// Since slice WS-Y3 (ADR-037 E.3 (a)) a key may lie in space 3, `local` (a global stop takes the
+/// local spaces): its index is answered tagged with [`LOCAL_KEY`], which the deferral's index reads
+/// in `local` ([`source_of_key`]).
+pub(crate) fn key_state(from: View<'_>, local: Option<View<'_>>, key: Oop) -> KeyState {
     if !key.is_reference() {
         return KeyState::Reached;
     }
@@ -502,13 +506,47 @@ pub(crate) fn key_state(from: View<'_>, key: Oop) -> KeyState {
     if crate::space::in_region_range(from.base, key.raw()) {
         return KeyState::Reached;
     }
-    let ki = from.index(key);
-    let h0 = Header0::from_raw(from.load(ki));
+    let (space, ki, is_local) = source(from, local, key);
+    let h0 = Header0::from_raw(space.load(ki));
     match h0.forwarding_address() {
         Some(0) => KeyState::Discarded,
         Some(_) => KeyState::Reached,
         None if h0.branch() == Branch::Value => KeyState::Reached,
+        None if is_local => KeyState::Pending(ki | LOCAL_KEY),
         None => KeyState::Pending(ki),
+    }
+}
+
+/// A deferred key's index in space 3 (ADR-037 E.3 (a); slice WS-Y3): [`KeyState::Pending`]'s index
+/// tagged, so that the deferral's index reads the key's words where they lie.
+pub(crate) const LOCAL_KEY: usize = 1 << 63;
+
+/// The from-space a copied reference `w` lies in, its word index there, and whether that is space 3
+/// (ADR-037 E.3 (a): every global stop takes the local spaces, its copy treating space 3, `local`,
+/// as one more from-space; slice WS-Y3). `w` is a reference outside the frozen region. Without
+/// `local` — a heap without `--low-latency` — the from-space alone, as before.
+#[inline(always)]
+pub(crate) fn source<'a>(
+    from: View<'a>,
+    local: Option<View<'a>>,
+    w: Oop,
+) -> (View<'a>, usize, bool) {
+    match local {
+        Some(local) if local.covers(w.raw()) => (local, local.index(w), true),
+        _ => (from, from.index(w), false),
+    }
+}
+
+/// The space and index of a deferred key's index `ki` ([`key_state`]'s, tagged or not).
+#[inline]
+pub(crate) fn source_of_key<'a>(
+    from: View<'a>,
+    local: Option<View<'a>>,
+    ki: usize,
+) -> (View<'a>, usize) {
+    match local {
+        Some(local) if ki & LOCAL_KEY != 0 => (local, ki & !LOCAL_KEY),
+        _ => (from, ki),
     }
 }
 
@@ -607,6 +645,7 @@ pub(crate) fn settle_symbols(
 /// live.
 pub(crate) fn process_weak(
     from: View<'_>,
+    local: Option<View<'_>>,
     to: View<'_>,
     nil: Oop,
     weak_pass: &[usize],
@@ -628,7 +667,9 @@ pub(crate) fn process_weak(
                 }
                 continue;
             }
-            let h0 = Header0::from_raw(from.load(from.index(w)));
+            // ADR-037 E.3 (a): a referent in space 3, copied or dead as any other.
+            let (space, i, _) = source(from, local, w);
+            let h0 = Header0::from_raw(space.load(i));
             match h0.forwarding_address() {
                 Some(addr) if addr != 0 => to.store(s, addr),
                 _ => {
@@ -1132,8 +1173,10 @@ impl SharedHeap {
         // ADR-033 stage C (slice WS-FC4, H.3): the serial oracle knows the frozen region — the
         // address test and the outward list as roots, as the parallel copy (WS-Z5's departure 1
         // closed).
+        // ADR-037 E.3 (a) (slice WS-Y3): a heap with space 3 copies with the parallel copy alone,
+        // which takes the local spaces.
         #[cfg(any(test, feature = "copier-oracle"))]
-        if self.config.copy_threads == 0 {
+        if self.config.copy_threads == 0 && !self.low_latency() {
             return self.copy_serial(
                 from,
                 to,
@@ -1248,6 +1291,8 @@ impl SharedHeap {
     /// and under `auto` copies where B.2's test passes
     /// ([`copy_fits`](Self::copy_fits)).
     pub(crate) fn method_for(&self, cause: Cause, threads: usize) -> Method {
+        // ADR-037 H (slice WS-Y4): under `--low-latency` too — a compaction marks space 3 and
+        // evacuates it to the semispace's tail (`crate::compact`), as a copy takes it (E.3 (a)).
         match cause {
             Cause::Save | Cause::CountUp(_) => Method::Copy,
             Cause::Compacting if self.compaction() == Compaction::Never => Method::Copy,
@@ -1337,14 +1382,26 @@ impl SharedHeap {
         let lane =
             crate::gc_par::lane_chunk_words(serial, threads, self.live.load(Ordering::Acquire));
         let labels = lock(&self.chunks).label_count();
+        // ADR-037 E.3 (a), H (slice WS-Y4): under `--low-latency` the copy takes space 3 too —
+        // its carved words copied with the semispace's, its pages held through the copy.
+        let local = if self.low_latency() {
+            self.local_space().top()
+        } else {
+            0
+        };
         let worst = carved
+            .saturating_add(local)
             .saturating_add(threads.saturating_mul(lane))
             .saturating_add(labels.saturating_mul(serial));
         let side = side_table_words(&self.config, state.side_touched);
         // ADR-033 stage C (G.2): the frozen region's words count once against the ceiling —
         // since slice WS-FC3 the region as it stands, or as a re-form would leave it (H.9).
         let ceiling = ceiling.saturating_sub(region_words);
-        active.saturating_add(idle.max(worst)).saturating_add(side) <= ceiling
+        active
+            .saturating_add(local)
+            .saturating_add(idle.max(worst))
+            .saturating_add(side)
+            <= ceiling
     }
 
     /// Commits the idle semispace ahead of a copy by `threads` threads, up to the bound the copy
@@ -2512,7 +2569,7 @@ impl SharedHeap {
         // asked for (`crate::slide_oracle::compacts`: oracle mode copies under `never`, the setting
         // in force since slice WS-E10.2), the heap verifier after it.
         #[cfg(any(test, feature = "heap-verify"))]
-        if crate::slide_oracle::compacts(cause, self.compaction()) {
+        if crate::slide_oracle::compacts(cause, self.compaction()) && !self.low_latency() {
             // ADR-033 B.8 (with the test build `barrier-verify`, both verifiers in one build): the
             // interval that ends here compared before anything moves, the next one's snapshot
             // taken over the compacted space.
@@ -2748,6 +2805,8 @@ impl SharedHeap {
         *lock(&self.spare_ids) = old_ids;
         self.active.store(1 - from_i, Ordering::Release);
         from.reset();
+        // ADR-037 E.3 (a) (slice WS-Y3): the copy took the local spaces; space 3 is emptied.
+        self.local_after_stop();
         // ADR-023 D.4: the holders of ephemeron roots learn their pairs' fates, the world still
         // stopped and the new space installed, before the census's hooks.
         collected.ephemeron_roots.settle();

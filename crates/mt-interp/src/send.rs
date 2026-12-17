@@ -30,8 +30,8 @@ use mt_authority::Plain;
 
 use crate::placeholders::{global_names, message_object, primitive_declaration};
 use crate::primitives::{PrimCall, PrimResult, PrimitiveEntry, TxClass};
-use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot, rt_slot};
-use crate::transactions::{InAttempt, Level0, Level0Chain, Mode, Speculative};
+use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot_as, rt_slot};
+use crate::transactions::{InAttempt, Level0, Level0Chain, Mode, PlainLowLatency, Speculative};
 use crate::{Interpreter, Step, VmError};
 
 /// What [`Interpreter::send_prelude`] answers: the class a send looks its method up in, and
@@ -667,12 +667,21 @@ impl Interpreter {
         } else if process.txn.is_some() {
             self.send_in::<InAttempt>(heap, process, selector, arity, lookup_class)
         } else if self.world.level0() {
+            // ADR-037 F.3 (WS-Y2's review, carried by slice WS-Y3): Level 0's modes have no on
+            // twin, as `run_level0` asserts.
+            assert!(
+                !heap.low_latency(),
+                "Level 0 with the process-local young space engaged (ADR-037 F.3, J.6)"
+            );
             // ADR-028 B.5 (slice WS-L2.1): a process with an open chain sends in its mode.
             if process.level0_chain_open() {
                 self.send_in::<Level0Chain>(heap, process, selector, arity, lookup_class)
             } else {
                 self.send_in::<Level0>(heap, process, selector, arity, lookup_class)
             }
+        } else if heap.low_latency() {
+            // ADR-037 F.3 (slice WS-Y2): `Plain`'s on twin under `--low-latency`.
+            self.send_in::<PlainLowLatency>(heap, process, selector, arity, lookup_class)
         } else {
             self.send_in::<Plain>(heap, process, selector, arity, lookup_class)
         }
@@ -996,7 +1005,14 @@ impl Interpreter {
             Resolved::Body | Resolved::Unknown => Marker::None,
             Resolved::Marker(m) => m,
             Resolved::Primitive(id) => {
-                let entry = self.registry.entry(id);
+                // ADR-037 F.3 (main's ruling on RV-Y2's finding 1; slice WS-Y2): `Plain`'s on
+                // twin reads the on twin's table, whose store primitives test the predicate; a
+                // constant, so that no twin tests the switch at a call.
+                let entry = if M::LOW_LATENCY {
+                    self.registry.entry_low_latency(id)
+                } else {
+                    self.registry.entry(id)
+                };
                 // The measuring build `interp-stats` (slice WS-J0A): the primitive's call.
                 #[cfg(feature = "interp-stats")]
                 crate::interp_stats::primitive(id, entry.name);
@@ -1093,12 +1109,31 @@ impl Interpreter {
                 } else {
                     (false, 0)
                 };
+                // ADR-037 B.2 (slice WS-Y3): the on twin routes the row by its audit column — an
+                // `EscapeArgs` row's receiver and arguments escape, a `Freeze` row freezes the
+                // domain and allocates global while it runs; compiled away in every other mode.
+                let blocked =
+                    M::LOW_LATENCY && self.local_before_row(heap, process, entry, base, arity);
+                // The retention check of the safe rows (merge gate 3), `MANYTALK_LOCAL_RETAIN=1`.
+                let retained = if M::LOW_LATENCY {
+                    self.local_retention_before(heap, process, entry, base, arity)
+                } else {
+                    None
+                };
                 // ADR-029 A.3 (`level0-bound`): the timed run's flag around the function.
                 #[cfg(feature = "level0-bound")]
                 crate::level0_bound::prim_begin();
                 let result = fun(self, heap, process, &call);
                 #[cfg(feature = "level0-bound")]
                 crate::level0_bound::prim_end();
+                if M::LOW_LATENCY && blocked {
+                    heap.local_unblock();
+                }
+                if M::LOW_LATENCY
+                    && let Some(retained) = retained
+                {
+                    self.local_retention_after(heap, retained);
+                }
                 let method = self.scratch[mark];
                 // ADR-028 B.5 (slice WS-L2.1): a barrier of the chain met inside the function —
                 // a refusal meant for a transaction, a conflict, a retry, noted by the faults'
@@ -1325,7 +1360,7 @@ impl Interpreter {
             let arguments = self.new_runtime_array(heap, process, arity)?;
             let base = process.stack.len() - arity;
             for i in 0..arity {
-                rt_set_slot(heap, arguments, i, process.stack[base + i])?;
+                rt_set_slot_as::<M::Store>(heap, arguments, i, process.stack[base + i])?;
             }
             self.scratch.push(arguments);
             let message = self.new_runtime_object(
@@ -1336,13 +1371,13 @@ impl Interpreter {
             )?;
             let arguments = self.scratch[mark + 1];
             let selector = self.scratch[mark];
-            rt_set_slot(
+            rt_set_slot_as::<M::Store>(
                 heap,
                 message,
                 message_object::PLACEHOLDER_SELECTOR,
                 selector,
             )?;
-            rt_set_slot(
+            rt_set_slot_as::<M::Store>(
                 heap,
                 message,
                 message_object::PLACEHOLDER_ARGUMENTS,
@@ -1393,11 +1428,12 @@ impl Interpreter {
         // The Array is an object the runtime creates for the execution itself (ADR-018 C.2), as
         // `doesNotUnderstand:`'s Message is: in the home region, so its trusted fill never places
         // a child-private argument into fresh storage under a selected allocation lease (C.3).
+        // Its fill stores in the mode's form, as the Message's does (ADR-037 F.3; WS-Y2).
         let built = (|| -> Result<Oop, VmError> {
             let arguments = self.new_runtime_array(heap, process, arity)?;
             let base = process.stack.len() - arity;
             for i in 0..arity {
-                rt_set_slot(heap, arguments, i, process.stack[base + i])?;
+                rt_set_slot_as::<M::Store>(heap, arguments, i, process.stack[base + i])?;
             }
             Ok(arguments)
         })();

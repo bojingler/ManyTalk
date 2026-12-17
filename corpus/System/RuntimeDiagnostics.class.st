@@ -232,7 +232,9 @@ RuntimeDiagnostics class >> processes [
 	workers active for the process — the one running it, those running its speculative attempts
 	and those running the members of its structured operations at any depth — and workerParts is
 	the read-only { running. attempts. members } it is the sum of; and a process another worker
-	runs under the parallel executor is listed with its name and steps (the class comment)."
+	runs under the parallel executor is listed with its name and steps (the class comment). Since
+	slice WS-Y4 (ADR-037) two more: localWords and localFreezes, the process's local domain's
+	chunk words and freezes under manytalk --low-latency (nil without it, 0 without a domain)."
 	<primitive: #processesSnapshot>
 	self primitiveFailed
 ]
@@ -443,6 +445,18 @@ RuntimeDiagnostics class >> collectGarbageCompacting [
 	diagnostic, not rolled back, as collectGarbage is. VisualWorks' ObjectMemory compactingGC is
 	the familiar name."
 	<primitive: #collectGarbageCompacting>
+	self primitiveFailed
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> collectLocalGarbage [
+	"Runs a local collection of the sender's allocation domain and answers the number of local
+	collections so far (ADR-037 D, E.3; the administrator's decision D193 (3); slice WS-Y3): under
+	manytalk --low-latency the objects the sending process allocated in its local space and no
+	longer reaches are recycled in place, only that process waiting and nothing moving; the
+	collector's global stops take the local spaces as they take everything (collectGarbage).
+	Without the switch it collects nothing. It never fails."
+	<primitive: #collectLocalGarbage>
 	self primitiveFailed
 ]
 
@@ -684,6 +698,36 @@ RuntimeDiagnostics class >> idleTrigger [
 	within the predicted pause put off; and the last idle collection's predicted pause and pause,
 	and the longest one's, in microseconds (Integers). All 0 with the trigger off. Counts only."
 	<primitive: #idleTriggerStats>
+	self primitiveFailed
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> localSpace [
+	"The process-local young space's counters, a read-only record { on. budgetWords. objects.
+	words. collections. collectionNanos. longestNanos. markedWords. walks. escapedObjects.
+	escapedWords. largestWalk. crossings. freezeBound. freezeFootprint. freezeAttempt.
+	freezePrimitive. freezeNative. freezeOverflow. freezeReflection. frozenWords. chunksCarved.
+	chunkWordsCarved. chunksReused. domains. domainsEnded. stops. stopChunkWords. spaceFull.
+	foreign. violations. carvedWords } (ADR-037; §29.1, §31; slice WS-Y3): whether the session
+	engaged it (manytalk --low-latency), the budget (--gc-local-budget), the objects and words
+	allocated locally, the local collections with their summed and longest time in nanoseconds and
+	the words they marked, the escape walks with the objects and words they escaped and the largest
+	walk, the escapes at the runtime's crossings, the freezes by cause — the live bound, the
+	footprint bound (fragmentation pressure, D193 (6)), an attempt's entry, an unaudited
+	primitive, a native step, the walk's overflow, reflection — and the words frozen whole, the
+	chunks carved and reused, the domains begun and ended, the global stops that took the space
+	and its words, the stops its exhaustion asked, and the checks' counts. All 0 without the
+	switch. Counts only. Since slice WS-Y4 (the System view's group B; the earlier elements in
+	their places) the record goes on with { stopWords. slowCollections. framesRead.
+	liveBoundWords. footprintBoundWords. sizeCutWords. frozenPendingWords. poolWords.
+	globalAttempt. globalExecution. globalTag. globalDetached. globalBlocked. globalFormat.
+	globalClass. globalSize. globalFull. topRows }: the live words the global stops took from the
+	space (copied out, or evacuated by a compaction), the local collections over 1 ms, the frames
+	their roots read (bounded by the stack's low-water mark), the live and footprint bounds and
+	the size cut in words, the frozen words awaiting the next global stop, the free pool's words,
+	the words the local route left global by reason, and the Freeze rows that froze the most, an
+	Array of read-only { row. freezes } (the row's name a Symbol), most first."
+	<primitive: #localSpaceStats>
 	self primitiveFailed
 ]
 

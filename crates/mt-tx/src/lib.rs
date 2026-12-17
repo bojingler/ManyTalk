@@ -121,7 +121,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "transactionIsActive",
         E::ProcessState,
         transactions::prim_transaction_is_active,
-    ),
+    )
+    .safe(),
     // Outside an attempt the row fails into its body, which evaluates the block at once; inside
     // one its attempt instantiation registers the block (ADR-019 H.4, C.1).
     PrimitiveEntry::new(
@@ -134,7 +135,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "attemptsSnapshot",
         E::Diagnostics,
         transactions::prim_attempts_snapshot,
-    ),
+    )
+    .safe(),
     // ADR-020 O, A.7 (slice M6.0): `Transaction atomicNested:`'s primitive — a layer of the
     // attempt inside a transaction, `atomicRun`'s entry outside one (G; WS-T3.1).
     PrimitiveEntry::new(
@@ -412,11 +414,13 @@ mod tests {
         // `transactionStepPause`, `transactionStepResume` and `transactionStepCharge`, process
         // state (transactional); slice tessera-hood-readset (ADR-T01 F row H14):
         // `transactionRecordReads` and `transactionReadObjects`, process state (transactional).
+        // Slice WS-Y3 (ADR-037 D, E.3): `collectLocalGarbage` and `localSpaceStats`, the
+        // process-local young space's collection on request and its counters, diagnostics.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 329);
+        assert_eq!(entries.len(), 331);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -424,7 +428,7 @@ mod tests {
         assert_eq!(
             classes,
             BTreeMap::from([
-                ("diagnostic", 43),
+                ("diagnostic", 45),
                 ("forbidden", 103),
                 ("transactional", 183),
             ])

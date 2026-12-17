@@ -430,6 +430,14 @@ pub struct ClassDefinitionSpec {
 /// argument graph to six steps: the Arrays and Dictionaries, the Associations or pairs in them,
 /// and their Symbols. A host that reads anything else of an argument needs the primitive to
 /// authorize it first.
+///
+/// **A host keeps no oop past a call** (ADR-037 B.2; slice WS-Y1): nothing traces a host, so it
+/// has no root of its own, and an oop it kept would name a moved or a recycled object after the
+/// next collection — a global stop, or a domain's local collection under `--low-latency`. It
+/// reads its arguments during the call, copies what it needs to keep (the operation
+/// [`submit`](Self::submit) records copies the bytes) and answers fresh objects. The young
+/// space's audit gives three host rows the class `Safe` on this contract: `clockSleepMillis`
+/// (outside the scheduler), `clockMonotonicMillis` and `stdioReadLine`.
 pub trait Host {
     /// `transcriptWrite`: hands UTF-8 bytes to the transcript sink.
     fn transcript_write(&mut self, bytes: &[u8]);
@@ -596,7 +604,7 @@ pub trait Host {
     /// suspending primitives when [`submit`](Self::submit) is not supported, so a host without
     /// a service pool still works for a process stepped outside the scheduler. The primitive
     /// has authorized the read of every byte-object argument; the host reads no other argument
-    /// contents.
+    /// contents, and keeps no oop of `args` past the call (the trait's contract above).
     fn net_operation(
         &mut self,
         heap: &mut Heap,

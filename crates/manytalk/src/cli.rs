@@ -174,6 +174,13 @@ Runtime options (before or after the command; ADR-011 A): for run, test, serve a
                             collection copies or traces — its methods and blocks, their literals,
                             the Symbols and the completed values (ADR-033 G.1; the same commands
                             and `mcp`; not `build`); default MANYTALK_GC_FROZEN_CODE, else on
+  --low-latency             engage the process-local young space, off by default (ADR-037; the
+                            same commands and `mcp`; not `build`): each process allocates its
+                            short-lived objects locally and collects them without stopping the
+                            others, every reference store testing whether it publishes one —
+                            under every executor, interpreted and compiled; every collection of
+                            the heap, a copy or a compaction, takes the local spaces; without it
+                            the stores are as before; not with --level0 (either form)
   --jit <on|off>            run bytecodes as compiled code between sends (ADR-036; the same
                             commands and `mcp`): on by default under the parallel executor
                             (--parallel or --workers), off the opt-out; the reference executor,
@@ -959,8 +966,31 @@ fn parse_runtime_flag(
         // 0, its chain of segments built by slice WS-L2.1; any other value is a usage error, and
         // `--level-0` stays an unknown option. Handed to the session's `World`
         // (`Session::over_with`).
-        "--level0" | "--level0=restricted" => runtime.level0 = Level0Form::Restricted,
-        "--level0=broad" => runtime.level0 = Level0Form::Broad,
+        "--level0" | "--level0=restricted" => {
+            runtime.level0 = Level0Form::Restricted;
+            refuse_low_latency_with_level0(runtime)?;
+        }
+        "--level0=broad" => {
+            runtime.level0 = Level0Form::Broad;
+            refuse_low_latency_with_level0(runtime)?;
+        }
+        // ADR-037 F.3 (the administrator's decisions D193 (4), D195; slice WS-Y2): the
+        // process-local young space, off by default, handed to the image's load
+        // (`RuntimeOptions::heap_config`, `HeapConfig::low_latency`), which every executor reads.
+        "--low-latency" => {
+            runtime.low_latency = true;
+            refuse_low_latency_with_level0(runtime)?;
+        }
+        // ADR-037 A.2 (the administrator's decision D193 (1); slice WS-Y3): the local space's
+        // budget, spelled as the collector's switches; `MANYTALK_GC_LOCAL_BUDGET` when it is
+        // absent. Read only under `--low-latency`.
+        "--gc-local-budget" => {
+            runtime.gc_local_budget = Some(crate::session::parse_gc_local_budget(&value(
+                args,
+                i,
+                "--gc-local-budget",
+            )?)?);
+        }
         // ADR-027 B.2, D62: the session's heap on zeroed semispaces, the Windows build's option
         // alone (D69 question 3 (a)). Handed to the image's load (`Session::open_with`).
         #[cfg(windows)]
@@ -1047,6 +1077,20 @@ fn parse_runtime_flag(
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+/// `--low-latency` with either Level 0 form, in either order, is a usage error (ADR-037 F.3, J.6;
+/// slice WS-Y2): Level 0 with the local space is a later amendment of the build, so Level 0's
+/// modes have no on twin (`mt_interp`'s `Mode::Store`).
+fn refuse_low_latency_with_level0(runtime: &RuntimeOptions) -> Result<(), String> {
+    if runtime.low_latency && runtime.level0.is_on() {
+        return Err(
+            "`--low-latency` and `--level0` exclude each other: Level 0 with the process-local \
+             young space is not built (ADR-037 F.3, J.6)"
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 /// The usage error of a runtime option given to a command it changes nothing for (slice WS-K25;
@@ -3800,6 +3844,71 @@ mod tests {
             .unwrap_err(),
             "`--gc-placement` is not a build option (ADR-032 D.3)"
         );
+    }
+
+    /// ADR-037 F.3 (the administrator's decisions D193 (4), D195; slice WS-Y2): `--low-latency`
+    /// for `run`, `test`, `serve`, `verify --fixpoint` and `mcp`, before the command and after
+    /// it, carried into the session's heap as `HeapConfig::low_latency`, off without it; with
+    /// either Level 0 form, in either order, and before `build` it is a usage error.
+    #[test]
+    fn the_low_latency_switch_is_parsed_for_the_sessions_and_refused_with_level0() {
+        let runtime_of = |words: &[&str]| match parse(&args(words)).unwrap() {
+            Command::Run(r) => r.runtime,
+            Command::Test(t) => t.runtime,
+            Command::Serve(s) => s.runtime,
+            Command::Mcp(m) => m.runtime,
+            Command::Verify {
+                fixpoint: Some(f), ..
+            } => f.runtime,
+            other => panic!("{other:?}"),
+        };
+        let on = &["--low-latency"][..];
+        for command in [
+            &["run", "--eval", "3"][..],
+            &["test"],
+            &["serve"],
+            &["mcp"],
+            &["verify", "corpus", "k.mtimage", "--fixpoint"],
+        ] {
+            for words in [[command, on].concat(), [on, command].concat()] {
+                let runtime = runtime_of(&words);
+                assert!(runtime.low_latency, "{words:?}");
+                assert!(runtime.heap_config().low_latency, "{words:?}");
+            }
+            let off = runtime_of(command);
+            assert!(
+                !off.low_latency && !off.heap_config().low_latency,
+                "{command:?}"
+            );
+            for level0 in ["--level0", "--level0=restricted", "--level0=broad"] {
+                for words in [
+                    [command, on, &[level0]].concat(),
+                    [command, &[level0], on].concat(),
+                    [on, command, &[level0]].concat(),
+                ] {
+                    let error = parse(&args(&words)).unwrap_err();
+                    assert!(error.contains("exclude each other"), "{words:?}: {error}");
+                }
+            }
+        }
+        for words in [
+            &["--low-latency", "build", "corpus", "-o", "k.mtimage"][..],
+            &["build", "corpus", "-o", "k.mtimage", "--low-latency"],
+        ] {
+            let error = parse(&args(words)).unwrap_err();
+            assert!(error.contains("--low-latency"), "{words:?}: {error}");
+        }
+        // The parallel executor and the JIT beside it.
+        let runtime = runtime_of(&[
+            "run",
+            "--eval",
+            "3",
+            "--parallel",
+            "--jit",
+            "on",
+            "--low-latency",
+        ]);
+        assert!(runtime.low_latency && runtime.jit());
     }
 
     /// ADR-033 stage C, H.3 (slice WS-FC1): `--gc-frozen-code on|off` for `run`, `test`, `serve`,

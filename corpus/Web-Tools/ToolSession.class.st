@@ -24,7 +24,7 @@ The 0.1.x cuts and the Workers column (ADR-021 D.3, D.7 as ADR-022 J row 9 ships
 
 Restricted Level 0 in the tools (ADR-022 N.1, N.3 and ADR-008 as amended; slice WS-E9.2). diag.levelZero answers RuntimeDiagnostics levelZero (levelZeroDiagnostics) — { mode, candidates, attempts, accepted, dropped, droppedByGuard, droppedByException, droppedByEpoch, droppedByCancellation, droppedByPressure, helped, waited, rewinds, suppressed, liveAttempts } and since slice M9.0 broader Level 0's chain counts after them (ADR-028 R.1: segments to resolvedAtPickEnd): the session's mode, restricted under manytalk --level0, broad under --level0=broad and disabled otherwise, then its counts — the sends considered for an attempt, the attempts issued, accepted and dropped, the drops by cause, the observations that helped or waited, the rewinds, the predictor's suppressions, the attempts live, and the chain's —, counts only, implementation observations outside the refinement guarantee (section 21.6), which the page shows while the mode is restricted. diag.attempts lists the live speculative attempts of restricted Level 0 beside the transactions, as RuntimeDiagnostics attempts does since slice WS-L1.2: a Level 0 attempt's record holds a transaction's seventeen elements — its owner's pid and name (a shell runs under its owner's pid), retries 0, its state issued (a preempted or held attempt too), running, done or dropped, the counts 0, the member part and the family null — and then kind level0, class (the name of its method's class), selector and slot (of the owner's table); a transaction's record has no kind. The answer counts them apart, level0 and level0ByState, byState and the other totals counting the transactions' records, total every record (attemptsAnswerOver:limitedTo:); the page lists them under Provisional attempts with the badge Level 0 beside diagnostics. Counts, names and pids, never a value.
 
-The System reporter (slice WS-E10.2; section 31, 29.1, 21.6), three operations of the front process. diag.system answers in one reply what the System view shows (systemDiagnostics): { wordBytes, options, heap, collections, compactions, copyThreads, ledger, actors, weakReferences, levelZero, tunables } — the options the session runs with, the heap now with the pauses' share of the session's wall time (heapNow:collections:compactions:; RuntimeDiagnostics heap), the count-up's record, the ledger's, the actors' and the weak references' counts and Level 0's record under a Level 0 form, read generically, and the settings system.set changes (tunablesOver:compactions:). system.collectGarbage { compacting? } runs one requested collection — RuntimeDiagnostics collectGarbage, or collectGarbageCompacting with compacting true, which copies under never — and answers { compacting, compacted, collections, pauseMillis, before, after } (heapSample). system.set { name, value } changes the copy threads (copyThreads, 1 to copyThreadsMaximum, manytalk --gc-threads' meaning) or the compaction setting (compaction, one of compactionSettings) from the next collection on, through RuntimeDiagnostics copyThreads: and compactionSetting:, and answers { name, value, previous }; badRequest for another name or value, refused { reason, text } when the runtime refuses, before any change. All three read or set implementation observations and controls of the implementation (section 31), never lifecycle state: setting them changes no reference semantics.
+The System reporter (slice WS-E10.2; section 31, 29.1, 21.6), three operations of the front process. diag.system answers in one reply what the System view shows (systemDiagnostics): { wordBytes, options, heap, collections, compactions, copyThreads, ledger, actors, weakReferences, levelZero, localSpace, tunables } — the options the session runs with, the heap now with the pauses' share of the session's wall time (heapNow:collections:compactions:; RuntimeDiagnostics heap), the count-up's record, the ledger's, the actors' and the weak references' counts and Level 0's record under a Level 0 form, read generically, since slice WS-Y4 the process-local young space's counters grouped as the page shows them (localSpaceDiagnostics; { on } alone without manytalk --low-latency), and the settings system.set changes (tunablesOver:compactions:). system.collectGarbage { compacting? } runs one requested collection — RuntimeDiagnostics collectGarbage, or collectGarbageCompacting with compacting true, which copies under never — and answers { compacting, compacted, collections, pauseMillis, before, after } (heapSample). system.set { name, value } changes the copy threads (copyThreads, 1 to copyThreadsMaximum, manytalk --gc-threads' meaning) or the compaction setting (compaction, one of compactionSettings) from the next collection on, through RuntimeDiagnostics copyThreads: and compactionSetting:, and answers { name, value, previous }; badRequest for another name or value, refused { reason, text } when the runtime refuses, before any change. All three read or set implementation observations and controls of the implementation (section 31), never lifecycle state: setting them changes no reference semantics.
 
 Durable sessions (the owner's decision D42, slice WS-E9.0; ADR-008 as amended). Served by manytalk serve, a session outlives its connection and is two processes. Its connection task, once the listener made it a new session (ConnectionTask >> serveDurable:), becomes the session's front process, named 'session <number>', and calls serveAs:token:queue:control:: the session's number, its id (a SessionToken: 16 bytes of operating-system entropy, compared in constant time, never printed; the page keeps it in the tab's sessionStorage and presents it when it connects), its request queue and the control cell, after which the front process spawns the session's evaluator actor, named evaluatorNameFor: the number ('session <number> evaluations'), whose behaviour is a ToolEvaluator holding the inspector's objects and the kept regions. The split's line is evaluatorOperations: eval.evaluate, inspect.object, inspect.fields, inspect.id, inspect.release, inspect.elements, diag.owner and lifecycle.regions are forwarded to the evaluator — the request's text as it arrived, one actor request each (forward:op:args:id:), answered in the evaluator's turns in their order, each turn answering the reply as JSON text, a String, which crosses back as a value; nothing of the session's objects crosses — while every other operation is answered by the front process at once: the browser (code.*), the processes and regions views (diag.*, lifecycle.self), the transcript, session.ping and server.*. The front process keeps serving while an evaluation runs: each slice (serveSlice) pushes the transcript and code changes, delivers the evaluator's answers that are ready in the order of the requests (deliverAnswers), takes what the listener handed over (takeRequests) and handles one message when one is waiting within the poll slice. When the connection ends the session detaches: it keeps its subscriptions (the queued transcript text waits for the next connection), and an evaluation that ends meanwhile is kept and pushed on the reattach as eval.completed { result | error, purpose }; it waits for a reattach for graceMillis (detachedGraceMillis, a minute, by default) and for as long as an evaluation runs, then the grace period again, and then retires: it asks the listener to forget its id (retireSession:), closes what was handed over meanwhile, closes its evaluator and ends. A SessionRequest #attach on its queue — a newer connection that presented the session's id — reattaches a detached session, and takes over an attached one: the older connection gets the push session.takenOver { number } and is closed, and its page does not reconnect by itself. Every connection the session adopts gets the push session.attached { session, number, resumed, evaluating, evaluator, graceMillis } first — the id, which the page stores and never shows; resumed false for a new session —, and the answers of an earlier connection's requests other than an evaluation are dropped. server.cancelEvaluation { pid } cancels the evaluation that runs in the process pid: this session's own — the evaluator's turn recorded its pid in the control cell's third cell — through the request the front process made, whose cancellation is the front process's own (ADR-011 C.5: the request's Task is owner-bound to it), or another session's through the listener (HttpServer >> cancelEvaluation:), which hands that session a #cancelEvaluation; the evaluation's reply is then the error evaluationCancelled, and the session, its socket, its other tools and the inspector's other objects go on — the evaluator actor and its domain stay, and an actor's turn is cancelled alone (ADR-017 D.2). server.evaluations answers { evaluations: [{ pid, session, evaluator, own }] }, the turns the sessions' evaluator actors run now (RuntimeDiagnostics actors; an evaluator is named after its session), for the processes view's Cancel… buttons. Without serveAs:token:queue:control: — a session the tests or another package build over a connection of their own — nothing of this applies: the session evaluates and inspects in its own process, and run ends with its connection, as before.
 
@@ -365,6 +365,18 @@ ToolSession class >> actorCountNames [
 ToolSession class >> weakReferenceNames [
 	"The names diag.system gives the elements of RuntimeDiagnostics weakReferences (ADR-023 D.5)."
 	^ #('cleared' 'ephemeronsCleared' 'symbolsDropped' 'actorsCollected')
+]
+
+{ #category : #constants }
+ToolSession class >> localSpaceFieldNames [
+	"The names diag.system gives the elements of RuntimeDiagnostics localSpace (ADR-037; slices WS-Y3 and WS-Y4): the counters in their record's order, slice WS-Y4's appended after carvedWords, the Freeze rows that froze the most last."
+	^ #('on' 'budgetWords' 'objects' 'words' 'collections' 'collectionNanos' 'longestNanos' 'markedWords' 'walks' 'escapedObjects' 'escapedWords' 'largestWalk' 'crossings' 'freezeBound' 'freezeFootprint' 'freezeAttempt' 'freezePrimitive' 'freezeNative' 'freezeOverflow' 'freezeReflection' 'frozenWords' 'chunksCarved' 'chunkWordsCarved' 'chunksReused' 'domains' 'domainsEnded' 'stops' 'stopChunkWords' 'spaceFull' 'foreign' 'violations' 'carvedWords' 'stopWords' 'slowCollections' 'framesRead' 'liveBoundWords' 'footprintBoundWords' 'sizeCutWords' 'frozenPendingWords' 'poolWords' 'globalAttempt' 'globalExecution' 'globalTag' 'globalDetached' 'globalBlocked' 'globalFormat' 'globalClass' 'globalSize' 'globalFull' 'topRows')
+]
+
+{ #category : #constants }
+ToolSession class >> localGlobalReasons [
+	"The reasons the local route leaves an allocation global, each with its element's name in RuntimeDiagnostics localSpace (ADR-037 B.1, E.2; slice WS-Y4): an attempt's, the execution's (a Level 0 shell, a chain, a structured invocation), another tag, no domain attached, a Freeze or handover row running, a weak format, a class kept global, past the size cut, space 3 full."
+	^ #(#('attempt' 'globalAttempt') #('execution' 'globalExecution') #('tag' 'globalTag') #('detached' 'globalDetached') #('blocked' 'globalBlocked') #('format' 'globalFormat') #('class' 'globalClass') #('size' 'globalSize') #('full' 'globalFull'))
 ]
 
 { #category : #constants }
@@ -2630,7 +2642,7 @@ ToolSession >> processesDiagnostics [
 
 { #category : #'operations - diagnostics' }
 ToolSession >> describeProcessRow: anArray [
-	"One record of RuntimeDiagnostics processes ({ pid. name. band. state. waitKind. steps. pool. inTransaction. workers. workerParts }) as { pid, name, band, pool, state, waitKind, steps, inTransaction, workers, workerParts }: the name a String or null, pool default or secondary (the pool the process is eligible for, section 6.6), state runnable, running, waiting or terminal, waitKind the logical kind of the wait or null, inTransaction whether the process runs a transaction — inside an attempt, at its retry point or as a closed-child family's member, as diag.attempts lists it (ADR-019 N, ADR-020 N.1) —, false for a record without the element; since slice WS-E9.2 (ADR-022 L.5 as amended by D43) workers the workers active for the process — running it, its speculative attempts and the members of its structured operations, at any depth — and workerParts those three as { running, attempts, members }, 0 and null for a record without them."
+	"One record of RuntimeDiagnostics processes ({ pid. name. band. state. waitKind. steps. pool. inTransaction. workers. workerParts }) as { pid, name, band, pool, state, waitKind, steps, inTransaction, workers, workerParts }: the name a String or null, pool default or secondary (the pool the process is eligible for, section 6.6), state runnable, running, waiting or terminal, waitKind the logical kind of the wait or null, inTransaction whether the process runs a transaction — inside an attempt, at its retry point or as a closed-child family's member, as diag.attempts lists it (ADR-019 N, ADR-020 N.1) —, false for a record without the element; since slice WS-E9.2 (ADR-022 L.5 as amended by D43) workers the workers active for the process — running it, its speculative attempts and the members of its structured operations, at any depth — and workerParts those three as { running, attempts, members }, 0 and null for a record without them; since slice WS-Y4 (ADR-037) localWords and localFreezes, the process's local domain's chunk words and freezes under manytalk --low-latency, null without it or for a record without them."
 	^ Dictionary new
 		at: 'pid' put: (anArray at: 1);
 		at: 'name' put: (anArray at: 2);
@@ -2644,6 +2656,8 @@ ToolSession >> describeProcessRow: anArray [
 		at: 'workerParts' put: ((anArray size >= 10 and: [ (anArray at: 10) isArray ])
 			ifTrue: [ self describeRecord: (anArray at: 10) named: self class workerPartNames ]
 			ifFalse: [ nil ]);
+		at: 'localWords' put: ((anArray size >= 11 and: [ (anArray at: 11) isInteger ]) ifTrue: [ anArray at: 11 ] ifFalse: [ nil ]);
+		at: 'localFreezes' put: ((anArray size >= 12 and: [ (anArray at: 12) isInteger ]) ifTrue: [ anArray at: 12 ] ifFalse: [ nil ]);
 		yourself
 ]
 
@@ -3095,7 +3109,85 @@ ToolSession >> systemDiagnostics [
 		at: 'actors' put: actors;
 		at: 'weakReferences' put: (self describeRecord: RuntimeDiagnostics weakReferences named: self class weakReferenceNames);
 		at: 'levelZero' put: (mode = #disabled ifTrue: [ nil ] ifFalse: [ self levelZeroDiagnostics ]);
+		at: 'localSpace' put: self localSpaceDiagnostics;
 		at: 'tunables' put: (self tunablesOver: heap compactions: compactions);
+		yourself
+]
+
+{ #category : #'operations - system' }
+ToolSession >> localSpaceDiagnostics [
+	"diag.system's localSpace (ADR-037; the administrator's decision D193 (6); slice WS-Y4, the System view's group B; section 31, 29.1): RuntimeDiagnostics localSpace grouped as the page shows it. Without manytalk --low-latency { on } alone, false: nothing of the local space is counted then. With it { on, inForce, words, freezes, collections, escapes, now, stops, topRows, checks }: what is in force — the budget, the live bound, the footprint bound and the size cut, in words —; the words allocated locally and the objects, the words the route left global, by reason (localGlobalReasons) and in all, and the local share of their sum (null before any word); the freezes by cause — the footprint bound's first, the fragmentation pressure D193 (6) asks the page to show, then the live bound's, an attempt's entry, an unaudited primitive (a Freeze row), a native step, the escape walk's overflow and reflection — and the words frozen whole; the local collections with their total and longest time in milliseconds, those over 1 ms, the words they marked and the frames their roots read; the escapes — the walks, the objects and words escaped, the largest walk, the escapes at the runtime's crossings —; the space now — the domains alive, the words carved in space 3, the frozen words awaiting the next global stop, the free pool's words —; the global stops that took the space, the chunk words they took, the live local words they took out (copied or evacuated: what E.3's (a') would have kept local) and the stops the space's exhaustion asked; the Freeze rows that froze the most, each { row, freezes } (B.2's audit's next candidates); and the checks' counts (foreign, violations). Counts only: never an object or an address."
+	| raw record get global globalWords local rows |
+	raw := RuntimeDiagnostics localSpace.
+	(raw at: 1) == true ifFalse: [ ^ Dictionary new at: 'on' put: false; yourself ].
+	record := self describeRecord: raw named: self class localSpaceFieldNames.
+	get := [ :key | record at: key ifAbsent: [ 0 ] ].
+	global := Dictionary new.
+	self class localGlobalReasons do: [ :pair | global at: (pair at: 1) put: (get value: (pair at: 2)) ].
+	globalWords := self class localGlobalReasons inject: 0 into: [ :sum :pair | sum + (get value: (pair at: 2)) ].
+	local := get value: 'words'.
+	rows := ((raw size >= 50 and: [ (raw at: 50) isArray ]) ifTrue: [ raw at: 50 ] ifFalse: [ #() ]) collect: [ :each |
+		Dictionary new
+			at: 'row' put: (each at: 1) asString;
+			at: 'freezes' put: (each at: 2);
+			yourself ].
+	^ Dictionary new
+		at: 'on' put: true;
+		at: 'inForce' put: (Dictionary new
+			at: 'budgetWords' put: (get value: 'budgetWords');
+			at: 'liveBoundWords' put: (get value: 'liveBoundWords');
+			at: 'footprintBoundWords' put: (get value: 'footprintBoundWords');
+			at: 'sizeCutWords' put: (get value: 'sizeCutWords');
+			yourself);
+		at: 'words' put: (Dictionary new
+			at: 'localWords' put: local;
+			at: 'localObjects' put: (get value: 'objects');
+			at: 'globalWords' put: globalWords;
+			at: 'global' put: global;
+			at: 'localShare' put: (local + globalWords = 0 ifTrue: [ nil ] ifFalse: [ local asFloat / (local + globalWords) ]);
+			yourself);
+		at: 'freezes' put: (Dictionary new
+			at: 'footprint' put: (get value: 'freezeFootprint');
+			at: 'bound' put: (get value: 'freezeBound');
+			at: 'attempt' put: (get value: 'freezeAttempt');
+			at: 'primitive' put: (get value: 'freezePrimitive');
+			at: 'native' put: (get value: 'freezeNative');
+			at: 'overflow' put: (get value: 'freezeOverflow');
+			at: 'reflection' put: (get value: 'freezeReflection');
+			at: 'frozenWords' put: (get value: 'frozenWords');
+			yourself);
+		at: 'collections' put: (Dictionary new
+			at: 'count' put: (get value: 'collections');
+			at: 'totalMillis' put: (get value: 'collectionNanos') / 1000000.0;
+			at: 'longestMillis' put: (get value: 'longestNanos') / 1000000.0;
+			at: 'overOneMs' put: (get value: 'slowCollections');
+			at: 'markedWords' put: (get value: 'markedWords');
+			at: 'framesRead' put: (get value: 'framesRead');
+			yourself);
+		at: 'escapes' put: (Dictionary new
+			at: 'walks' put: (get value: 'walks');
+			at: 'escapedObjects' put: (get value: 'escapedObjects');
+			at: 'escapedWords' put: (get value: 'escapedWords');
+			at: 'largestWalk' put: (get value: 'largestWalk');
+			at: 'crossings' put: (get value: 'crossings');
+			yourself);
+		at: 'now' put: (Dictionary new
+			at: 'domains' put: (get value: 'domains') - (get value: 'domainsEnded');
+			at: 'carvedWords' put: (get value: 'carvedWords');
+			at: 'frozenPendingWords' put: (get value: 'frozenPendingWords');
+			at: 'poolWords' put: (get value: 'poolWords');
+			yourself);
+		at: 'stops' put: (Dictionary new
+			at: 'stops' put: (get value: 'stops');
+			at: 'chunkWords' put: (get value: 'stopChunkWords');
+			at: 'copiedWords' put: (get value: 'stopWords');
+			at: 'spaceFull' put: (get value: 'spaceFull');
+			yourself);
+		at: 'topRows' put: rows asArray;
+		at: 'checks' put: (Dictionary new
+			at: 'foreign' put: (get value: 'foreign');
+			at: 'violations' put: (get value: 'violations');
+			yourself);
 		yourself
 ]
 

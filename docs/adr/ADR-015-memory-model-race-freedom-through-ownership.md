@@ -413,6 +413,30 @@ inline cache's entry is stamped with the code-modification epoch it was filled u
 at every hit, so H7's round orders the epoch's advance before another worker's next compiled send
 runs the old resolution.
 
+## Amendment (ADR-037: the process-local young space's rows, H12, 2026-12-16)
+
+ADR-037 (the process-local young space; D193, D195) amends this record in slice WS-Y3, where
+space 3's objects and tables are first written. §1's table gains:
+
+| Storage | Accessed by | Memory operation |
+|---|---|---|
+| A plain local object (space 3, ADR-037 A.4; I1: no other domain's holder names it) | its domain's process, on the worker its quantum runs on | plain access; nothing else reaches it |
+| An escaped object (global in place, C.2), or a frozen chunk's (F) | as the storage it is (the rows above: its owner, its tag) | as that row's |
+| Space 3's tables: a granule's owner entry, the escaped, mark and pinned-line bitmaps | the domain's running worker (carve, escape, local collection); a global stop's leader and copy threads | relaxed atomics; the owner entry written at the carve, before any object of the chunk exists; the escaped bits and the LX entry before the store that publishes the reference (C.3's half runs before the physical store); a stop zeroes them inside its round (H2) |
+
+§2's table gains:
+
+| # | Hand-over | Synchronization |
+|---|---|---|
+| H12 | An allocation domain moves with its process (ADR-037 A.1): one worker detaches it at a quantum's end, another attaches it at the next | the domain's record moves through the registry's shard under its mutex (detach stores the bump frame, attach loads it), inside H1's own hand-over of the process; an escape walk of a parked domain takes the same mutex, so it never overlaps the domain's quantum |
+
+A local collection is the domain's own worker's alone: it reads the domain's objects and the
+escaped bits, enters no escaped, foreign or global object, and writes holes only into lines no
+escaped object or pin touches; what another process could reach is escaped (I1), so no other
+worker reads what it recycles. A global stop (H2) takes space 3 whole: its copy treats the space
+as one more from-space, and the leader empties the space and its tables before it releases the
+round.
+
 ## Open questions
 
 - Whether the authority probe can be hoisted out of loops over one owned object before static

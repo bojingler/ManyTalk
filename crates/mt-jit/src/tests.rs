@@ -827,6 +827,712 @@ fn the_x64_golden_listing_holds() {
     }
 }
 
+/// The digest of what a template set emits for the golden methods and 3 000 generated ones, in
+/// both modes, with and without the exit stress: FNV-1a over each method's bytes, entry points and
+/// continuations (ADR-037 F.3; slice WS-Y2). `compile` is the code without `--low-latency`.
+fn emission_digest(compile: CompileFn) -> u64 {
+    use generated::{Gen, Rng};
+    let mut h: u64 = 0xCBF2_9CE4_8422_2325;
+    let mut eat = |bytes: &[u8]| {
+        for &b in bytes {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01B3);
+        }
+    };
+    let (exit, helper) = (0x7F00_1000_0040, 0x7F00_1000_0100);
+    let helpers = Helpers {
+        create_block: 0x7F12_3456_7000,
+        send: 0x7F12_3456_8000,
+        store: 0x7F12_3456_9000,
+    };
+    let mut emit = |info: &MethodInfo<'_>, stress: bool, sites: u32, mode: CodeMode| match compile(
+        info, stress, exit, helper, helpers, sites, mode,
+    ) {
+        Ok(out) => {
+            eat(&out.bytes);
+            for e in &out.entries {
+                eat(&[e.pc, e.entry, e.resume, e.depth]
+                    .map(u32::to_le_bytes)
+                    .concat());
+            }
+            for c in &out.conts {
+                eat(&[c.entry, c.pc, c.depth].map(u32::to_le_bytes).concat());
+            }
+            eat(&out.max_depth.to_le_bytes());
+        }
+        Err(e) => eat(format!("{e:?}").as_bytes()),
+    };
+    for (_, code, temps, args, literals, stress, mode) in golden_methods() {
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: temps,
+            num_args: args,
+            literals,
+        };
+        emit(&info, stress, 0, mode);
+    }
+    let mut rng = Rng(0x5EED_F0FF_0E3D_1E57);
+    for _ in 0..3000 {
+        let temps = rng.below(7) as u16;
+        let args = rng.below(u64::from(temps) + 1) as u16;
+        let literals = rng.below(40) as u16;
+        let stress = rng.below(3) == 0;
+        let sites = rng.below(1 << 20) as u32;
+        let code = Gen {
+            rng: Rng(rng.next() | 1),
+            temps,
+            literals,
+        }
+        .method();
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: temps,
+            num_args: args,
+            literals: usize::from(literals),
+        };
+        for mode in [CodeMode::Plain, CodeMode::InAttempt] {
+            emit(&info, stress, sites, mode);
+        }
+    }
+    h
+}
+
+/// Without `--low-latency` both template sets emit what they emitted before the switch existed,
+/// byte for byte (ADR-037 F.3, the administrator's decision D195 (3): "the JIT emits today's
+/// store and allocation sequences when the switch is off"; slice WS-Y2): the digest of
+/// [`emission_digest`]'s corpus — every template in both modes, with and without the exit stress,
+/// and 3 000 generated methods — is the one main's emitters gave at the slice's base (deb0ea59's
+/// `compile.rs` and `compile_x64.rs`, m3 be59e826). A change to the emitters' off form changes
+/// it; a deliberate one writes the new digests here with its reason. Not in the builds that
+/// observe every store, whose stores are branches to the interpreter.
+#[test]
+fn the_off_emission_is_the_emitters_before_the_switch() {
+    if mt_heap::STORE_SITE_OBSERVED {
+        return;
+    }
+    let arm64 = emission_digest(compile::compile);
+    let x64 = emission_digest(compile_x64::compile);
+    assert_eq!(
+        (arm64, x64),
+        (0x08A1_AA26_536D_CD48, 0x5C61_AEE7_2379_F426),
+        "the off emission's digests (arm64, x86-64): {arm64:#018x}, {x64:#018x}"
+    );
+}
+
+/// With `--low-latency` (ADR-037 C.3, F.3; slices WS-Y2, WS-Y3, WS-Y5) `Plain` code tests the
+/// predicate before every reference store and before nothing else, on both architectures. arm64's
+/// `local_predicate` begins with the load of space 3's base into `x2`, its third word the shift;
+/// x86-64's with `mov r9, r8` and the subtraction of the base, its third instruction the shift,
+/// and ends at the label its first branch goes to, the store right after it. Counted per method
+/// over the golden methods and 500 generated ones, the two architectures' predicates agree;
+/// x86-64's stores are the same with the switch as without it, each reference store behind a
+/// predicate and the others the returns' `pc` (C.5: an immediate, which escapes nothing, put
+/// into `r8` by the instruction before). Without the switch neither emits a predicate, nor in
+/// `InAttempt` code compiled without it (the region asks for the predicate in `Plain` code
+/// alone).
+#[test]
+fn the_low_latency_emission_tests_every_reference_store() {
+    use generated::{Gen, Rng};
+    use std::mem::offset_of;
+
+    use crate::Ctx;
+    use crate::a64::{Asm, R};
+    if mt_heap::STORE_SITE_OBSERVED {
+        return;
+    }
+    let word = |f: &dyn Fn(&mut Asm)| {
+        let mut a = Asm::new();
+        f(&mut a);
+        a.code[0]
+    };
+    let base_load = word(&|a| a.ldr(R(2), R(19), offset_of!(Ctx, local_base) as u32));
+    let shift = word(&|a| a.lsr_imm(R(2), R(2), mt_heap::SPACE_SHIFT));
+    let predicates = |bytes: &[u8]| {
+        let words: Vec<u32> = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|w| u32::from_le_bytes(*w))
+            .collect();
+        let at: Vec<usize> = (0..words.len())
+            .filter(|&i| words[i] == base_load)
+            .collect();
+        // Each load begins the four words, the shift its third.
+        assert!(at.iter().all(|&i| words.get(i + 2) == Some(&shift)));
+        at.len()
+    };
+    let helpers = Helpers {
+        create_block: 0x7F12_3456_7000,
+        send: 0x7F12_3456_8000,
+        store: 0x7F12_3456_9000,
+    };
+    let (exit, helper) = (0x7F00_1000_0040, 0x7F00_1000_0100);
+    let sub_base = format!("sub r9, qword ptr [rbx + {}]", offset_of!(Ctx, local_base));
+    let shr = format!("shr r9, {}", mt_heap::SPACE_SHIFT);
+    // x86-64's listing of `info` in `mode`, the method's lines: its predicates, its stores, the
+    // stores right after a predicate and the stores of an immediate (the `pc`'s).
+    let x64 = |info: &MethodInfo<'_>, stress: bool, local: bool, mode: CodeMode| {
+        let text =
+            compile_x64::listing_as(&[("m", *info, stress, mode)], exit, helper, helpers, local);
+        let body = text.split("## m\n").nth(1).expect("the method's section");
+        // An instruction's text, or a label's name with its colon.
+        let lines: Vec<&str> = body
+            .lines()
+            .map(|l| if l.ends_with(':') { l } else { &l[42..] })
+            .collect();
+        let is_store = |l: &str| l.starts_with("mov qword ptr [rcx + ") && l.ends_with(", r8");
+        let stores = lines.iter().filter(|l| is_store(l)).count();
+        let immediate_stores = (1..lines.len())
+            .filter(|&i| is_store(lines[i]))
+            .filter(|&i| {
+                let before = lines[i - 1];
+                (before.starts_with("mov r8") || before.starts_with("movabs r8"))
+                    && !before.contains('[')
+            })
+            .count();
+        let mut predicates = 0;
+        for i in (1..lines.len()).filter(|&i| lines[i] == sub_base) {
+            assert_eq!(lines[i - 1], "mov r9, r8", "(i)'s first instruction");
+            assert_eq!(lines.get(i + 1), Some(&shr.as_str()), "(i)'s shift");
+            let store = lines[i + 2]
+                .strip_prefix("{disp32} jne ")
+                .expect("(i)'s branch past (ii)");
+            let at = lines
+                .iter()
+                .position(|l| l.strip_suffix(':') == Some(store))
+                .expect("the store's label");
+            assert!(
+                lines[at - 1].starts_with("{disp32} jb "),
+                "(ii)'s last branch to the miss before the store's label (the escaped bit's)"
+            );
+            assert!(is_store(lines[at + 1]), "the store after the predicate");
+            predicates += 1;
+        }
+        (predicates, stores, immediate_stores)
+    };
+    let mut tested = 0;
+    let mut check = |info: &MethodInfo<'_>, stress: bool| {
+        let arm = |local: bool, mode: CodeMode| {
+            compile::compile_as(info, stress, exit, helper, helpers, 0, mode, local, local)
+        };
+        let (Ok(off), Ok(on), Ok(attempt)) = (
+            arm(false, CodeMode::Plain),
+            arm(true, CodeMode::Plain),
+            arm(false, CodeMode::InAttempt),
+        ) else {
+            return;
+        };
+        assert_eq!(predicates(&off.bytes), 0, "a predicate without the switch");
+        assert_eq!(
+            predicates(&attempt.bytes),
+            0,
+            "a predicate in InAttempt code"
+        );
+        let (x_on, stores_on, immediate) = x64(info, stress, true, CodeMode::Plain);
+        let (x_off, stores_off, _) = x64(info, stress, false, CodeMode::Plain);
+        let (x_attempt, _, _) = x64(info, stress, false, CodeMode::InAttempt);
+        assert_eq!(
+            (x_off, x_attempt),
+            (0, 0),
+            "x86-64: a predicate off or in InAttempt"
+        );
+        assert_eq!(stores_on, stores_off, "x86-64 keeps every store inline");
+        assert_eq!(
+            x_on + immediate,
+            stores_on,
+            "x86-64: a predicate before each reference store: {:?}",
+            info.bytecodes
+        );
+        assert_eq!(
+            predicates(&on.bytes),
+            x_on,
+            "arm64's predicates against x86-64's: {:?}",
+            info.bytecodes
+        );
+        assert_eq!(on.local_stores as usize, x_on, "arm64's count");
+        tested += usize::from(x_on > 0);
+    };
+    for (_, code, temps, args, literals, stress, mode) in golden_methods() {
+        if mode == CodeMode::Plain {
+            let info = MethodInfo {
+                bytecodes: &code,
+                num_temps: temps,
+                num_args: args,
+                literals,
+            };
+            check(&info, stress);
+        }
+    }
+    let mut rng = Rng(0x0057_0E5D_1A7E_0C41);
+    for _ in 0..500 {
+        let temps = rng.below(7) as u16;
+        let args = rng.below(u64::from(temps) + 1) as u16;
+        let literals = rng.below(40) as u16;
+        let stress = rng.below(3) == 0;
+        let code = Gen {
+            rng: Rng(rng.next() | 1),
+            temps,
+            literals,
+        }
+        .method();
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: temps,
+            num_args: args,
+            literals: usize::from(literals),
+        };
+        check(&info, stress);
+    }
+    assert!(tested > 100, "{tested} methods with a reference store");
+}
+
+/// Space 3's tables as compiled code's predicate reads them (ADR-037 A.4, C.3; slices WS-Y3,
+/// WS-Y5), and C.3's answer for a store over them: the model both architectures' predicates are
+/// held to — arm64's run on the Mac, x86-64's run on Windows and modelled instruction by
+/// instruction on every system ([`the_x64_predicate_computes_c3s_answer`]).
+pub(crate) struct LocalTables {
+    /// Space 3's base, `base + 3·SPACE_STRIDE` (`Ctx::local_base`).
+    pub(crate) local_base: u64,
+    /// Space 3's first word's address (the context's `spaces[3][0]`).
+    pub(crate) words: u64,
+    /// Its bump pointer: the words allocated (the word the context's `spaces[3][1]` names).
+    pub(crate) top: Box<u64>,
+    /// The owner table, a word a granule (`Ctx::local_owner` names its first).
+    pub(crate) owner: Vec<u64>,
+    /// The running domain's owner entry, `u64::MAX` for none (`Ctx::running_domain`).
+    pub(crate) running: u64,
+    /// The escaped bitmap, a bit per two words of space 3 (`Ctx::local_escaped` names its first
+    /// word; slice WS-Y4).
+    pub(crate) escaped: Vec<u64>,
+}
+
+impl LocalTables {
+    /// C.3's answer for a store of `value` into the holder whose H0 lies at `holder`: `true` where
+    /// the store needs no out-of-line path — (i) the value's bits outside space 3's stride, or
+    /// (ii) the holder's H0 among space 3's allocated words and its granule's entry the running
+    /// domain's (an L chunk of it), or since slice WS-Y4 the running domain's LX (a granule that
+    /// holds an escaped object) with the holder's own escaped bit clear; `false` for the miss.
+    pub(crate) fn model(&self, value: u64, holder: u64) -> bool {
+        if value.wrapping_sub(self.local_base) >= mt_heap::SPACE_STRIDE {
+            return true;
+        }
+        let end = self.words + 8 * *self.top;
+        if holder < self.words || holder >= end {
+            return false;
+        }
+        let word = ((holder - self.words) / 8) as usize;
+        let entry = self.owner[word / mt_heap::GRANULE_WORDS];
+        let bit = word / 2;
+        entry == self.running
+            || (self.running != u64::MAX
+                && entry == self.running | mt_heap::OWNER_LX
+                && self.escaped[bit / 64] >> (bit % 64) & 1 == 0)
+    }
+
+    /// The context's words the predicate reads, from these tables.
+    pub(crate) fn lend(&self, ctx: &mut crate::Ctx) {
+        ctx.local_base = self.local_base;
+        ctx.spaces[mt_heap::LOCAL_SPACE] =
+            [self.words as usize, std::ptr::from_ref(&*self.top) as usize];
+        ctx.local_owner = self.owner.as_ptr() as u64;
+        ctx.running_domain = self.running;
+        ctx.local_escaped = self.escaped.as_ptr() as u64;
+    }
+}
+
+/// The tables and the stores the model tests try (slice WS-Y5): space 3 with five granules
+/// allocated, the last in part — the running domain's L, its LX, F, another domain's L, its L
+/// again — and a sixth entry past the top; under the running domain, under none and under the
+/// other domain. Since slice WS-Y4 the escaped bitmap marks objects in the LX granule — its first
+/// (and so its second word's bit), one in its second bitmap word, its last two words' — and one
+/// in an L granule of each domain, whose entry answers before any bit is read; the holders take in
+/// the LX granule escaped and plain H0s on either side of each. The values: immediates, references
+/// of the other spaces, space 3's first and last words, the words around both ends of its stride
+/// and words in it with an immediate's tag bits; the holders: H0s in each granule, at its ends and
+/// around the top, below space 3's words and in other mappings below and above them.
+pub(crate) fn local_cases() -> Vec<(LocalTables, Vec<(u64, u64)>)> {
+    use mt_heap::{GRANULE_WORDS, OWNER_FROZEN, OWNER_LX, SPACE_STRIDE};
+    let g = GRANULE_WORDS as u64;
+    let base = 1u64 << 44;
+    let local_base = base + 3 * SPACE_STRIDE;
+    let words = 0x0000_6000_0000_0000u64;
+    let top = 4 * g + 100;
+    let (d, other) = (5u64, 0x3FFF_FFFFu64);
+    let owner = vec![d, d | OWNER_LX, OWNER_FROZEN, other, d, d];
+    // A bit per two words over the allocated words: the bits of words 0 (an L granule's), g and
+    // g + 1, g + 128, 2g − 2 and 2g − 1 (the LX granule's) and 3g + 40 (the other domain's L).
+    let mut escaped = vec![0u64; (top as usize / 2) / 64 + 1];
+    for w in [0, g, g + 128, 2 * g - 2, 3 * g + 40] {
+        let bit = w as usize / 2;
+        escaped[bit / 64] |= 1 << (bit % 64);
+    }
+    let int = |v: i64| Oop::small_integer(v).map_or(1, Oop::raw);
+    let values = [
+        0,
+        int(0),
+        int(7),
+        int(-1),
+        Oop::character(65).map_or(2, Oop::raw),
+        base,
+        base + 8,
+        base + SPACE_STRIDE + 16,
+        base + 2 * SPACE_STRIDE + 24,
+        local_base - 8,
+        local_base - 1,
+        local_base,
+        local_base + 1,
+        local_base + 3,
+        local_base + 8,
+        local_base + 8 * g,
+        local_base + 8 * top,
+        local_base + SPACE_STRIDE - 8,
+        local_base + SPACE_STRIDE - 1,
+        local_base + SPACE_STRIDE,
+        local_base + SPACE_STRIDE + 8,
+        u64::MAX,
+    ];
+    let mut holders: Vec<u64> = [
+        0,
+        1,
+        g - 2,
+        g - 1,
+        g,
+        g + 1,
+        g + 2,
+        g + 64,
+        g + 126,
+        g + 128,
+        g + 130,
+        2 * g - 4,
+        2 * g - 2,
+        2 * g - 1,
+        2 * g,
+        3 * g + 40,
+        4 * g,
+        top - 2,
+        top - 1,
+        top,
+        top + 1,
+        5 * g,
+        6 * g,
+    ]
+    .iter()
+    .map(|k| words + 8 * k)
+    .collect();
+    holders.extend([
+        words - 8,
+        words - 16 * g,
+        0x1000_0000,
+        words + (1 << 40),
+        0,
+        u64::MAX - 7,
+    ]);
+    let stores: Vec<(u64, u64)> = values
+        .iter()
+        .flat_map(|&v| holders.iter().map(move |&h| (v, h)))
+        .collect();
+    [d, u64::MAX, other]
+        .into_iter()
+        .map(|running| {
+            let tables = LocalTables {
+                local_base,
+                words,
+                top: Box::new(top),
+                owner: owner.clone(),
+                running,
+                escaped: escaped.clone(),
+            };
+            (tables, stores.clone())
+        })
+        .collect()
+}
+
+/// A model of the x86-64 instructions [`compile_x64::predicate_probe`] is made of, read from its
+/// listing's Intel-syntax text, which the encoder writes beside the bytes and
+/// `tools/x64_golden_check.py` holds to them through each form's golden (`x64.rs`'s
+/// `golden_encodings`): the sixteen registers, ZF and CF, and a memory of the words the probe may
+/// read — the context's six, the top's word, the owner table's, the escaped bitmap's (slice
+/// WS-Y4) and the stack's —, any other read a failure. Run with Microsoft's convention's
+/// arguments, it answers `rax` at the `ret`, with the registers written.
+struct X64Model {
+    regs: [u64; 16],
+    zf: bool,
+    cf: bool,
+    mem: std::collections::HashMap<u64, u64>,
+    written: std::collections::BTreeSet<usize>,
+}
+
+impl X64Model {
+    const NAMES: [[&'static str; 16]; 2] = [
+        [
+            "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11",
+            "r12", "r13", "r14", "r15",
+        ],
+        [
+            "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "r8d", "r9d", "r10d", "r11d",
+            "r12d", "r13d", "r14d", "r15d",
+        ],
+    ];
+
+    /// A register's number and whether it is named at 64 bits.
+    fn reg(name: &str) -> Option<(usize, bool)> {
+        Self::NAMES
+            .iter()
+            .enumerate()
+            .find_map(|(k, names)| names.iter().position(|&n| n == name).map(|r| (r, k == 0)))
+    }
+
+    /// A `qword ptr [base + index*scale ± disp]` operand's address.
+    fn address(&self, operand: &str) -> u64 {
+        let inner = operand
+            .strip_prefix("qword ptr [")
+            .and_then(|s| s.strip_suffix(']'))
+            .unwrap_or_else(|| panic!("a memory operand: {operand}"));
+        let mut at = 0u64;
+        let mut sign = 1i64;
+        for term in inner.split(' ') {
+            match term {
+                "+" => sign = 1,
+                "-" => sign = -1,
+                t => {
+                    let v = if let Some((r, scale)) = t.split_once('*') {
+                        let (r, _) = Self::reg(r).expect("an index register");
+                        self.regs[r].wrapping_mul(scale.parse().expect("a scale"))
+                    } else if let Some((r, _)) = Self::reg(t) {
+                        self.regs[r]
+                    } else {
+                        t.parse::<u64>().expect("a displacement")
+                    };
+                    at = if sign > 0 {
+                        at.wrapping_add(v)
+                    } else {
+                        at.wrapping_sub(v)
+                    };
+                }
+            }
+        }
+        at
+    }
+
+    fn load(&self, at: u64) -> u64 {
+        *self
+            .mem
+            .get(&at)
+            .unwrap_or_else(|| panic!("the probe read {at:#x}, no word it may read"))
+    }
+
+    fn set(&mut self, r: usize, wide: bool, v: u64) {
+        self.regs[r] = if wide { v } else { v & 0xFFFF_FFFF };
+        self.written.insert(r);
+    }
+
+    /// Runs `lines` from the first, `rcx`, `rdx` and `r8` the arguments, `rsp` at `stack` with a
+    /// return address there, to the `ret`: `rax`.
+    fn run(&mut self, lines: &[crate::x64::Line], args: [u64; 3], stack: u64) -> u64 {
+        use crate::x64::Line;
+        const RETURN: u64 = 0x0BAD_C0DE;
+        let (rcx, rdx, r8) = (1, 2, 8);
+        self.regs[rcx] = args[0];
+        self.regs[rdx] = args[1];
+        self.regs[r8] = args[2];
+        self.regs[4] = stack;
+        self.mem.insert(stack, RETURN);
+        let texts: Vec<Option<&str>> = lines
+            .iter()
+            .map(|l| match l {
+                Line::Ins(_, text) => Some(text.as_str()),
+                Line::Label(_) => None,
+            })
+            .collect();
+        let label = |name: &str| -> usize {
+            let n: u32 = name
+                .strip_prefix('L')
+                .and_then(|n| n.parse().ok())
+                .expect("a label");
+            lines
+                .iter()
+                .position(|l| matches!(l, Line::Label(k) if *k == n))
+                .expect("a bound label")
+        };
+        let mut pc = 0;
+        for _ in 0..200 {
+            let Some(text) = texts[pc] else {
+                pc += 1;
+                continue;
+            };
+            pc += 1;
+            let text = text.strip_prefix("{disp32} ").unwrap_or(text);
+            let (op, operands) = text.split_once(' ').unwrap_or((text, ""));
+            let ops: Vec<&str> = operands.split(", ").collect();
+            let source = |m: &X64Model, s: &str| -> u64 {
+                if s.contains('[') {
+                    m.load(m.address(s))
+                } else if let Some((r, _)) = Self::reg(s) {
+                    m.regs[r]
+                } else {
+                    s.parse::<i64>().expect("an immediate") as u64
+                }
+            };
+            match op {
+                "push" => {
+                    let (r, _) = Self::reg(ops[0]).expect("a register");
+                    self.regs[4] -= 8;
+                    let v = self.regs[r];
+                    self.mem.insert(self.regs[4], v);
+                    self.written.insert(4);
+                }
+                "pop" => {
+                    let (r, _) = Self::reg(ops[0]).expect("a register");
+                    let v = self.load(self.regs[4]);
+                    self.set(r, true, v);
+                    self.regs[4] += 8;
+                }
+                "mov" => {
+                    let (r, wide) = Self::reg(ops[0]).unwrap_or_else(|| panic!("a store: {text}"));
+                    let v = source(self, ops[1]);
+                    self.set(r, wide, v);
+                }
+                "sub" | "cmp" | "xor" => {
+                    let (r, wide) = Self::reg(ops[0]).expect("a register");
+                    let (a, b) = (self.regs[r], source(self, ops[1]));
+                    let (a, b) = if wide {
+                        (a, b)
+                    } else {
+                        (a & 0xFFFF_FFFF, b & 0xFFFF_FFFF)
+                    };
+                    let v = if op == "xor" {
+                        a ^ b
+                    } else {
+                        a.wrapping_sub(b)
+                    };
+                    let v = if wide { v } else { v & 0xFFFF_FFFF };
+                    self.zf = v == 0;
+                    self.cf = op != "xor" && a < b;
+                    if op != "cmp" {
+                        self.set(r, wide, v);
+                    }
+                }
+                "shr" => {
+                    let (r, wide) = Self::reg(ops[0]).expect("a register");
+                    assert!(wide, "{text}");
+                    let n: u32 = ops[1].parse().expect("a count");
+                    assert!(n > 0 && n < 64, "{text}");
+                    let v = self.regs[r];
+                    self.cf = (v >> (n - 1)) & 1 == 1;
+                    self.zf = v >> n == 0;
+                    self.set(r, true, v >> n);
+                }
+                "bt" => {
+                    let (r, wide) = Self::reg(ops[0]).expect("a register");
+                    let (b, _) = Self::reg(ops[1]).expect("a bit register");
+                    assert!(wide, "{text}");
+                    // CF the bit the index names modulo 64; ZF unaffected.
+                    self.cf = (self.regs[r] >> (self.regs[b] % 64)) & 1 == 1;
+                }
+                "jmp" => pc = label(ops[0]),
+                "jne" | "je" | "jae" | "jb" => {
+                    let taken = match op {
+                        "jne" => !self.zf,
+                        "je" => self.zf,
+                        "jae" => !self.cf,
+                        _ => self.cf,
+                    };
+                    if taken {
+                        pc = label(ops[0]);
+                    }
+                }
+                "ret" => {
+                    assert_eq!(self.load(self.regs[4]), RETURN, "the return address");
+                    assert_eq!(self.regs[4], stack, "the stack balanced");
+                    return self.regs[0];
+                }
+                _ => panic!("no model of `{text}`"),
+            }
+        }
+        panic!("the probe ran 200 instructions without its `ret`");
+    }
+}
+
+/// x86-64's predicate (slice WS-Y5) computes ADR-037 C.3's answer, on every system: the probe of
+/// [`compile_x64::predicate_probe`] modelled instruction by instruction ([`X64Model`]) over
+/// [`local_cases`] answers [`LocalTables::model`]'s answer for each store, reads no word but the
+/// context's six, the top's, the owner table's, the escaped bitmap's and the stack's, keeps the
+/// store's value in `r8`
+/// and its holder's H0 in `rcx`, and writes no register but the probe's own (`rax`, `rcx`, `r8`,
+/// the saved `rbx`) and the predicate's `r9` and `r10` — the registers it may clobber at the three
+/// stores. On Windows on x86-64 the same probe runs natively against the same model
+/// (`compile_x64.rs`' `the_local_predicate_answers_c3s_model`).
+#[test]
+fn the_x64_predicate_computes_c3s_answer() {
+    use std::mem::offset_of;
+
+    use crate::Ctx;
+    let a = compile_x64::predicate_probe(crate::x64::Asm::with_listing());
+    let lines = a.listing().expect("a listing").to_vec();
+    const CTX: u64 = 0x0000_2000_0000_0000;
+    const STACK: u64 = 0x0000_3000_0000_0000;
+    const SAVED_RBX: u64 = 0x5A5A_5A5A;
+    let mut tried = [0usize; 2];
+    for (tables, stores) in local_cases() {
+        let mut ctx = Ctx::new(0);
+        tables.lend(&mut ctx);
+        let space3 = offset_of!(Ctx, spaces) + 16 * mt_heap::LOCAL_SPACE;
+        let mut mem: std::collections::HashMap<u64, u64> = [
+            (offset_of!(Ctx, local_base), ctx.local_base),
+            (space3, ctx.spaces[mt_heap::LOCAL_SPACE][0] as u64),
+            (space3 + 8, ctx.spaces[mt_heap::LOCAL_SPACE][1] as u64),
+            (offset_of!(Ctx, local_owner), ctx.local_owner),
+            (offset_of!(Ctx, running_domain), ctx.running_domain),
+            (offset_of!(Ctx, local_escaped), ctx.local_escaped),
+        ]
+        .into_iter()
+        .map(|(offset, v)| (CTX + offset as u64, v))
+        .collect();
+        mem.insert(ctx.spaces[mt_heap::LOCAL_SPACE][1] as u64, *tables.top);
+        for (k, &entry) in tables.owner.iter().enumerate() {
+            mem.insert(ctx.local_owner + 8 * k as u64, entry);
+        }
+        for (k, &bits) in tables.escaped.iter().enumerate() {
+            mem.insert(ctx.local_escaped + 8 * k as u64, bits);
+        }
+        for (value, holder) in stores {
+            let mut model = X64Model {
+                regs: [0; 16],
+                zf: false,
+                cf: false,
+                mem: mem.clone(),
+                written: std::collections::BTreeSet::new(),
+            };
+            model.regs[3] = SAVED_RBX;
+            let got = model.run(&lines, [value, holder, CTX], STACK);
+            let want = tables.model(value, holder);
+            assert_eq!(got, u64::from(want), "value {value:#x}, holder {holder:#x}");
+            assert_eq!(model.regs[3], SAVED_RBX, "rbx restored");
+            // The store after the predicate stores `r8` at `rcx`: the predicate keeps both (the
+            // review RV-Y5: the probe writes them before it, so the list below cannot tell).
+            assert_eq!(
+                (model.regs[8], model.regs[1]),
+                (value, holder),
+                "the store's r8 and rcx kept"
+            );
+            let written: Vec<&str> = model
+                .written
+                .iter()
+                .map(|&r| X64Model::NAMES[0][r])
+                .collect();
+            let allowed = ["rax", "rcx", "rbx", "rsp", "r8", "r9", "r10"];
+            assert!(
+                written.iter().all(|r| allowed.contains(r)),
+                "registers written: {written:?}"
+            );
+            tried[usize::from(want)] += 1;
+        }
+    }
+    assert!(
+        tried[0] > 100 && tried[1] > 100,
+        "stores tried, miss and store: {tried:?}"
+    );
+}
+
 /// x86-64's `InAttempt` templates (ADR-036 D.3 as built; slice WS-J3b2), read in their listing on
 /// every system: "every template" compiled in `InAttempt` compares the attempt's code epoch where
 /// arm64's does — at each of its three inline caches' hits (two sends, a super send), after its

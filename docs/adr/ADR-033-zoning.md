@@ -5394,6 +5394,31 @@ Seeded for the slice and never committed, `emit_ref_store` storing plainly in th
 — compiled code's stores past the recorder — was caught at once: "the interval after collection 4:
 3 oop slots changed without a record (a store bypassed the site, ADR-033 B.8)", the run aborting.
 
+## Amendment (ADR-037 C.3, F.3: the local space's predicate in B; slice WS-Y2, 2026-12-16)
+
+ADR-037's amendment of B, applied by the slice that builds its first part (the administrator's
+decision D195). **Space 3 is taken**: A.2's numbering's empty fourth space, `base + 3·SPACE_STRIDE`,
+is ADR-037 A.4's local space (`mt_heap::LOCAL_SPACE`), empty until slice WS-Y3 carves its chunks;
+zones, which are not built (D135), find their numbering closed there. **B.3's place is the local
+space's**: the site's post-write half has a shipped body, ADR-037 C.3's escape test with the local
+space in the young zone's place — (i) inline, the value's bits outside space 3 go on (B.3's form:
+one subtraction, a shift and a compare with a branch; an immediate whose bits fall in the range
+reaches the out-of-line path, which tests `is_reference` first), the out-of-line path cold
+(`local_store_slow`) under B.4's may-nots. It runs where B.6 puts the halves, at the site, before a
+plain or SeqCst store and, for a compare-exchange, before the exchange (not after it, as the census
+hook): the escape's bits must precede the store that publishes the value (ADR-037's amendment of
+ADR-015); an exchange that fails stored nothing, and a value it escaped stays global, which is
+safe. **B.8's no-op holds where the switch is off, by form**: the site is generic over a store form
+(`StoreForm`) — `Unengaged` (no half; the interpreter's off twins), `Engaged` (the predicate, no
+test of the switch; `Plain`'s on twin) and `ByFlag` (one test of `HeapConfig::low_latency`; the
+three physical stores themselves, so the runtime's store and every primitive's but the hot store
+primitives', which store in their mode's form) —, so the interpreter's off twins and those
+primitives compile the site to what it was, while the runtime's stores pay one test of the switch
+(ADR-030 J.4's rule for runtime paths). B.9's elisions as ADR-036 B.5 takes them
+(ADR-036's notes of slice WS-Y2). The bypass test (`barrier-verify`) and the region verifier are
+unchanged: under them compiled code still stores through the interpreter, whose site runs the half
+in its form.
+
 ## Implementation notes of slice WS-K87 (ADR-033 G.8; ADR-034 E.4; ADR-032 B.1; 2026-12-11)
 
 On branch `ws-k87` from int-d186 da4c0f69: the verifiers made cheaper, the same checks after the
@@ -5542,3 +5567,29 @@ words one at a time.
   barrier verifier's check and snapshot (B.8, about 5 %, not this slice's). The first could run as
   a phase of the compaction's job; the second over the semispace's chunks (the region's objects
   are found only by walking them); neither is done here.
+
+## Note (ADR-037 A.4, C.3; slice WS-Y3, 2026-12-16): space 3 carries objects
+
+A.2's space 3 holds ADR-037's local chunks from slice WS-Y3 on, reserved under `--low-latency`
+alone (an empty space otherwise): the heap's `locate` admits four spaces (`HEAP_SPAN`) where it
+admitted three — in the off form a different span check of the same instruction count —, and B's
+post-write half tests (ii) in the on twin's form: the holder's granule's owner entry against the
+running domain, the store inline when they agree. G.2's region keeps its space; the region's
+re-form is not taken under the switch (ADR-034's note of WS-Y3).
+
+## Note (ADR-037; slice WS-Y3b, 2026-12-16): B.8's recorder and space 3
+
+B.8's recorder (the test build `barrier-verify`) records a store at its slot's word in the
+holder's space, and the interval's snapshot is the active space's. A holder in space 3 is not
+recorded since slice WS-Y3b: its word marked the active space's word at the same index as
+recorded, which could hide a bypass there, and under `--low-latency` — most stores into local
+objects, the global stops few (267 intervals in the suite against about 2 100) — its records
+filled a worker's log past its end (WS-Y5's check on 6cee240d: the interval after collection 150
+lost 238 212 records, the verifier's abort). The local space's own check
+(`MANYTALK_LOCAL_VERIFY`, ADR-037 H) covers its objects. With the local space's stores out of the
+logs the intervals stayed too long for them — WS-Y3b's suite has some 190 global stops under
+the switch, its stores into global objects alone passed a log's end after collection 55 —, so a
+log a quarter full now asks its interval's end: the heap's threshold is lowered, so that the next
+chunk a mutator opens collects, and the local space's next refill refuses, which leads a global
+stop at once (a log held at most 1.6 M of its 4.2 M records in the suite since). The verifying
+build alone collects more often; no outcome changes.

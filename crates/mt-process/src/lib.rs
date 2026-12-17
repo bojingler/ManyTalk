@@ -1254,13 +1254,78 @@ impl Process {
     }
 }
 
-impl Roots for Process {
-    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+impl Process {
+    /// Where a local collection's roots start (ADR-037 D.2; the stack's low-water mark, RV-Y3's
+    /// hazard 7, slice WS-Y4): the first frame read and the first value stack slot read, for a
+    /// domain whose last collection that left no plain local object reachable saw the frame
+    /// generation counter at `generation` (0: none), a frame at `written` written since below
+    /// the top (`usize::MAX`: none). The frames read are the topmost frame whose generation is at
+    /// most `generation` — the frame running then, or one returned to since — and every frame
+    /// above it, the lowest of them lowered to `written`; the stack from the lowest receiver slot
+    /// of those frames. `(0, 0)`, everything, without a mark or with no older frame.
+    pub fn local_roots_from(&self, generation: u64, written: usize) -> (usize, usize) {
+        if generation == 0 {
+            return (0, 0);
+        }
+        let mut k = self.frames.len();
+        while k > 0 && self.frames[k - 1].generation > generation {
+            k -= 1;
+        }
+        let first = k.saturating_sub(1).min(written);
+        if first == 0 {
+            return (0, 0);
+        }
+        let stack = self.frames[first..]
+            .iter()
+            .map(|f| (f.base as usize).saturating_sub(1))
+            .min()
+            .unwrap_or(self.stack.len());
+        (first, stack.min(self.stack.len()))
+    }
+
+    /// A local collection's roots (ADR-037 D.2) from `frame` and `stack` up
+    /// ([`local_roots_from`](Self::local_roots_from); slice WS-Y4): every root a read-only visit of
+    /// [`Roots::trace`] hands but the frames below `frame` and the value stack's slots below
+    /// `stack`.
+    pub fn trace_local_roots(
+        &mut self,
+        frame: usize,
+        stack: usize,
+        visitor: &mut dyn FnMut(&mut Oop),
+    ) {
+        self.trace_from(Visit::Read, frame, stack, visitor);
+    }
+
+    /// The roots a local collection with the mark at `frame` and `stack` skips: the frames below
+    /// `frame` and the value stack's slots below `stack` (the checks of slice WS-Y4: none names a
+    /// plain local object of the domain).
+    pub fn trace_below(&mut self, frame: usize, stack: usize, visitor: &mut dyn FnMut(&mut Oop)) {
+        let stack = stack.min(self.stack.len());
+        self.stack[..stack].iter_mut().for_each(&mut *visitor);
+        let frame = frame.min(self.frames.len());
+        self.frames[..frame]
+            .iter_mut()
+            .for_each(|f| f.trace(visitor));
+    }
+
+    /// [`Roots::trace`] from frame `frame` and value stack slot `stack` up (both 0 for the
+    /// whole).
+    fn trace_from(
+        &mut self,
+        visit: Visit,
+        frame: usize,
+        stack: usize,
+        visitor: &mut dyn FnMut(&mut Oop),
+    ) {
         visitor(&mut self.object);
         // The whole value stack: the slots a materialised frame's temporaries left hold `nil`,
         // which the interpreter's materialisation stores there (ADR-032 F item 1).
-        self.stack.iter_mut().for_each(&mut *visitor);
-        self.frames.iter_mut().for_each(|f| f.trace(visitor));
+        let stack = stack.min(self.stack.len());
+        self.stack[stack..].iter_mut().for_each(&mut *visitor);
+        let frame = frame.min(self.frames.len());
+        self.frames[frame..]
+            .iter_mut()
+            .for_each(|f| f.trace(visitor));
         self.alloc_authorities.iter_mut().for_each(&mut *visitor);
         for (k, v) in &mut self.dyn_bindings {
             visitor(k);
@@ -1318,6 +1383,12 @@ impl Roots for Process {
         if let ProcessState::Terminated(Termination::Unhandled(e)) = &mut self.state {
             visitor(e);
         }
+    }
+}
+
+impl Roots for Process {
+    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.trace_from(visit, 0, 0, visitor);
     }
 }
 

@@ -75,6 +75,9 @@ pub(crate) const BODY: u32 = (mt_heap::HEADER_WORDS * 8) as u32;
 /// `SPACES_IN_SPAN`.
 pub(crate) const SPACE_SHIFT: u32 = mt_heap::SPACE_SHIFT;
 pub(crate) const SPACES_IN_SPAN: u32 = (mt_heap::LOCATE_SPAN >> mt_heap::SPACE_SHIFT) as u32;
+/// The spaces code compiled under `--low-latency` locates (ADR-037 A.4; slice WS-Y3): space 3's
+/// local objects too.
+pub(crate) const SPACES_IN_HEAP: u32 = (mt_heap::HEAP_SPAN >> mt_heap::SPACE_SHIFT) as u32;
 /// A word's byte offset within its space.
 pub(crate) const OFFSET_MASK: u64 = mt_heap::SPACE_STRIDE - 1;
 /// H0's format kind, class index and SIZE fields, from `mt-core`'s constants (the integrator's
@@ -198,6 +201,9 @@ pub(crate) struct Output {
     /// The send sites' continuations, by ordinal.
     pub(crate) conts: Vec<OutCont>,
     pub(crate) max_depth: u32,
+    /// The reference stores compiled under `--low-latency` (ADR-037 F.3; slices WS-Y2, WS-Y5):
+    /// each tests C.3's predicate inline, on both architectures; 0 without it.
+    pub(crate) local_stores: u32,
 }
 
 /// An entry point of [`Output`]: the `pc`, the byte offsets of the entry and of the resumption
@@ -450,6 +456,15 @@ struct Cx {
     stress: bool,
     /// The mode the code is compiled for (slice WS-J3b1).
     mode: CodeMode,
+    /// Whether every reference store tests ADR-037 C.3's predicate (`--low-latency`, `Plain`
+    /// code alone; slice WS-Y2).
+    local: bool,
+    /// Code compiled under `--low-latency`, in either mode (ADR-037 A.4; slice WS-Y3): `locate`
+    /// admits space 3's local objects — escaped and frozen ones stay there, global in place, so
+    /// that `InAttempt` code reads them too.
+    heap_span: bool,
+    /// The reference stores compiled with the predicate ([`Output::local_stores`]).
+    local_stores: u32,
     pending: u32,
     /// The code's reserve: its deepest point plus one, which helper calls write into the context.
     reserve: u32,
@@ -551,7 +566,16 @@ impl Cx {
         a.ldr(t1, CTX, ctx!(space_base));
         a.sub(out, oop, t1);
         a.lsr_imm(t1, out, SPACE_SHIFT);
-        a.cmp_imm(t1, SPACES_IN_SPAN);
+        // ADR-037 A.4 (slice WS-Y3): code compiled under `--low-latency` locates space 3's local
+        // objects too; without it the span is the one before the switch, byte for byte.
+        a.cmp_imm(
+            t1,
+            if self.heap_span {
+                SPACES_IN_HEAP
+            } else {
+                SPACES_IN_SPAN
+            },
+        );
         a.b_cond(Cond::Hs, fatal);
         a.and_imm(out, out, OFFSET_MASK);
         a.add_lsl(t2, CTX, t1, 4);
@@ -718,12 +742,76 @@ impl Cx {
     /// that observe every store (`mt_heap::STORE_SITE_OBSERVED`: `barrier-verify`,
     /// `frozen-verify`) no store is emitted: a branch to `miss`, so that the interpreter executes
     /// the instruction and stores through `set_slot`, where the recorder and the guard see it.
+    ///
+    /// Under `--low-latency` (`Plain` code; ADR-037 C.3, F.3; slice WS-Y2) the store site's
+    /// post-write half comes first, inline: C.3's predicate (i), the value outside space 3 → the
+    /// store; else `miss`, where the interpreter's on twin executes the instruction and its store
+    /// takes the out-of-line path. Without it the emission is the one before the switch existed,
+    /// byte for byte (the test `the_off_emission_is_the_emitters_before_the_switch`).
     fn emit_ref_store(&mut self, value: R, object: R, offset: u32, miss: Label) {
+        if self.local && !mt_heap::STORE_SITE_OBSERVED {
+            self.local_predicate(value, object, miss);
+            self.local_stores += 1;
+        }
+        self.emit_immediate_store(value, object, offset, miss);
+    }
+
+    /// [`emit_ref_store`](Self::emit_ref_store) of a value the compiler knows to be an immediate
+    /// (ADR-037 C.5: such a store escapes nothing, so it never tests the predicate): the plain
+    /// 64-bit store, or the branch to `miss` in the builds that observe every store.
+    fn emit_immediate_store(&mut self, value: R, object: R, offset: u32, miss: Label) {
         if mt_heap::STORE_SITE_OBSERVED {
             self.a.b(miss);
         } else {
             self.str_any(value, object, offset);
         }
+    }
+
+    /// ADR-037 C.3's predicate before a store of `value` into the object whose H0 lies at the
+    /// address `object` (slices WS-Y2, WS-Y3): **(i)** its bits minus space 3's base, shifted by
+    /// `SPACE_SHIFT`, non-zero outside space 3's stride — the store, four instructions; inside it
+    /// **(ii)**: the holder's H0 address within space 3's words, below its allocated top, and its
+    /// granule's owner entry the running domain's (an L chunk of this domain) — the store; or,
+    /// since slice WS-Y4, the domain's LX (a granule holding an escaped object, an adopted
+    /// orphan's among them) with the holder's own escaped bit clear — the store; else `slow`,
+    /// where the interpreter's on twin executes the instruction and its store takes the
+    /// out-of-line path (an immediate whose bits fall in the stride included, which that path
+    /// tests first). Clobbers `x2`, `x16` and `x17`.
+    fn local_predicate(&mut self, value: R, object: R, slow: Label) {
+        let store = self.a.label();
+        let a = &mut self.a;
+        a.ldr(R(2), CTX, ctx!(local_base));
+        a.sub(R(2), value, R(2));
+        a.lsr_imm(R(2), R(2), SPACE_SHIFT);
+        a.cbnz(R(2), store);
+        // (ii): the holder's word offset in space 3's words, below its top.
+        a.ldr(R(2), CTX, ctx!(spaces) + 3 * 16);
+        a.sub(R(2), object, R(2));
+        a.ldr(T16, CTX, ctx!(spaces) + 3 * 16 + 8);
+        a.ldr(T16, T16, 0);
+        a.lsl_imm(T16, T16, 3);
+        a.cmp(R(2), T16);
+        a.b_cond(Cond::Hs, slow);
+        a.lsr_imm(R(2), R(2), 3 + mt_heap::GRANULE_SHIFT);
+        a.ldr(T16, CTX, ctx!(local_owner));
+        a.add_lsl(T16, T16, R(2), 3);
+        a.ldr(T16, T16, 0);
+        a.ldr(T17, CTX, ctx!(running_domain));
+        a.cmp(T16, T17);
+        a.b_cond(Cond::Eq, store);
+        // The domain's LX: the holder's escaped bit (a bit per two words) clear — the store.
+        a.orr_imm(T17, T17, mt_heap::OWNER_LX);
+        a.cmp(T16, T17);
+        a.b_cond(Cond::Ne, slow);
+        a.ldr(R(2), CTX, ctx!(spaces) + 3 * 16);
+        a.sub(R(2), object, R(2));
+        a.lsr_imm(R(2), R(2), 4);
+        a.lsr_imm(T17, R(2), 6);
+        a.ldr(T16, CTX, ctx!(local_escaped));
+        a.ldr_idx(T16, T16, T17);
+        a.lsrv(T16, T16, R(2));
+        a.tbnz(T16, 0, slow);
+        a.bind(store);
     }
 
     /// The literal `n` of the frame's method into `x0` (`n` below the method's literals, checked
@@ -1042,7 +1130,8 @@ impl Cx {
         self.a.b_cond(Cond::Eq, stub);
         let pc_value = Oop::small_integer(i64::from(next)).map_or(0, Oop::raw);
         self.a.mov_imm(R(10), pc_value);
-        self.emit_ref_store(R(10), R(1), BODY + 8 * context::PC as u32, stub);
+        // ADR-037 C.5: the `pc` is an immediate, which escapes nothing.
+        self.emit_immediate_store(R(10), R(1), BODY + 8 * context::PC as u32, stub);
         let a = &mut self.a;
         a.bind(plain);
         // The caller: the record below the top.
@@ -1480,7 +1569,8 @@ pub(crate) fn tables(
 /// Compiles `info`'s bytecodes for `mode`; `stress` compiles B.1's exit stress (every entry point
 /// exits once before it runs), `exit` is the trampoline's exit, `helper` the helper trampoline,
 /// `sites` the first send site's number in the inline caches.
-#[cfg_attr(target_arch = "x86_64", allow(dead_code))]
+// The off form: the tests' entry; the region compiles through `compile_as`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn compile(
     info: &MethodInfo<'_>,
     stress: bool,
@@ -1489,6 +1579,26 @@ pub(crate) fn compile(
     helpers: Helpers,
     sites: u32,
     mode: CodeMode,
+) -> Result<Output, CompileError> {
+    compile_as(
+        info, stress, exit, helper, helpers, sites, mode, false, false,
+    )
+}
+
+/// [`compile`] with ADR-037 C.3's predicate before every reference store when `local` (slice
+/// WS-Y2; `--low-latency`'s `Plain` code): [`compile`] is the form without it.
+#[cfg_attr(target_arch = "x86_64", allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compile_as(
+    info: &MethodInfo<'_>,
+    stress: bool,
+    exit: usize,
+    helper: usize,
+    helpers: Helpers,
+    sites: u32,
+    mode: CodeMode,
+    local: bool,
+    heap_span: bool,
 ) -> Result<Output, CompileError> {
     use Instruction as I;
     debug_assert!(bitmask_imm(OFFSET_MASK).is_some());
@@ -1503,6 +1613,9 @@ pub(crate) fn compile(
         helper,
         stress,
         mode,
+        local,
+        heap_span,
+        local_stores: 0,
         pending: 0,
         reserve: max_depth + 1,
         stubs: Vec::new(),
@@ -1850,6 +1963,7 @@ pub(crate) fn compile(
         entries,
         conts,
         max_depth,
+        local_stores: cx.local_stores,
     })
 }
 
@@ -2014,6 +2128,9 @@ mod tests {
             helper: 0,
             stress: false,
             mode: CodeMode::Plain,
+            local: false,
+            heap_span: false,
+            local_stores: 0,
             pending: 0,
             reserve: 1,
             stubs: Vec::new(),
@@ -2071,5 +2188,84 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// arm64's predicate run (slices WS-Y3, WS-Y5): `local_predicate` wrapped as
+    /// `f(value, holder, ctx, kept) -> 1 or 0` — the value in `x10` and the holder's H0 address in
+    /// `x1`, as the three stores hold them, the context in `x19` — answers `tests.rs`' C.3 model
+    /// over [`local_cases`](crate::tests::local_cases), the same stores x86-64's predicate is held
+    /// to, and keeps the store's `x10` and `x1`, which the probe writes to `kept` after it (the
+    /// review RV-Y5).
+    #[test]
+    fn the_local_predicate_answers_c3s_model() {
+        let mut region = mt_platform::CodeRegion::new(1 << 16).expect("a MAP_JIT region");
+        let mut cx = Cx {
+            a: Asm::new(),
+            helpers: Helpers {
+                create_block: 0,
+                send: 0,
+                store: 0,
+            },
+            exit: 0,
+            helper: 0,
+            stress: false,
+            mode: CodeMode::Plain,
+            local: true,
+            heap_span: true,
+            local_stores: 0,
+            pending: 0,
+            reserve: 1,
+            stubs: Vec::new(),
+            slow_stores: Vec::new(),
+            method_exit: Label(0),
+            fatal: Label(0),
+            labels: Vec::new(),
+            resume: Vec::new(),
+        };
+        cx.a.stp_pre(CTX, R(30), SP, -16);
+        cx.a.mov(CTX, R(2));
+        cx.a.mov(R(10), R(0));
+        let slow = cx.a.label();
+        let out = cx.a.label();
+        cx.local_predicate(R(10), R(1), slow);
+        cx.a.movz(R(0), 1, 0);
+        cx.a.b(out);
+        cx.a.bind(slow);
+        cx.a.movz(R(0), 0, 0);
+        cx.a.bind(out);
+        cx.a.str(R(10), R(3), 0);
+        cx.a.str(R(1), R(3), 8);
+        cx.a.ldp_post(CTX, R(30), SP, 16);
+        cx.a.ret();
+        cx.a.finish().unwrap();
+        let bytes = cx.a.bytes();
+        region.write(0, &bytes).unwrap();
+        region.publish(bytes.len()).unwrap();
+        // SAFETY: the code just published, which follows the C calling convention (four
+        // arguments, the answer in `x0`), saves and restores `x19` and `x30`, writes only `x0`,
+        // `x2`, `x10`, `x16` and `x17` besides and the two words at `kept`, and reads only `ctx`'s
+        // `local_base`, `spaces[3]`, `local_owner`, `running_domain` and `local_escaped`, the word
+        // `spaces[3][1]` names, the owner table's words and the escaped bitmap's.
+        let fun = unsafe {
+            std::mem::transmute::<
+                usize,
+                unsafe extern "C" fn(u64, u64, *mut Ctx, *mut [u64; 2]) -> u64,
+            >(region.base())
+        };
+        let mut tried = 0;
+        for (tables, stores) in crate::tests::local_cases() {
+            let mut ctx = Ctx::new(0);
+            tables.lend(&mut ctx);
+            for (value, holder) in stores {
+                let mut kept = [0u64; 2];
+                // SAFETY: as above; `ctx`, the tables it names and `kept` live across the call.
+                let got = unsafe { fun(value, holder, &raw mut ctx, &raw mut kept) };
+                let want = u64::from(tables.model(value, holder));
+                assert_eq!(got, want, "value {value:#x}, holder {holder:#x}");
+                assert_eq!(kept, [value, holder], "the store's x10 and x1 kept");
+                tried += 1;
+            }
+        }
+        assert!(tried > 1000, "{tried}");
     }
 }

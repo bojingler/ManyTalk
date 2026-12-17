@@ -56,7 +56,7 @@ use std::borrow::Cow;
 
 use mt_core::layout::IMAGE_SHARED_TAG;
 use mt_core::{Format, Oop, Tag};
-use mt_heap::Heap;
+use mt_heap::{ByFlag, Heap, StoreForm};
 
 use crate::boundary::{self, Mode, Recipient, Violation};
 use crate::context::{Access, AuthorityContext};
@@ -923,8 +923,28 @@ fn read_shared_slot<M: AccessMode>(
 /// A slot of a region-0 object or of a shared region's object is a shared location: the value
 /// is validated for repeated sharing, then the mode writes it (ADR-019 D.2, D.4, J.4); any other
 /// admitted slot is told to the mode as an owned write about to happen (C.2) and stored.
-#[inline]
+///
+/// The owned store's post-write half is [`ByFlag`]'s (ADR-037 F.3): the primitives' and the
+/// runtime's form. The interpreter's twins write through [`write_slot_as`] in their mode's form.
+#[inline(always)]
 pub fn write_slot<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    ctx: &mut AuthorityContext,
+    heap: &Heap,
+    oop: Oop,
+    index: usize,
+    value: Oop,
+) -> Result<(), Denied> {
+    write_slot_as::<M, ByFlag>(mode, tables, ctx, heap, oop, index, value)
+}
+
+/// [`write_slot`] with the owned store's post-write half in form `F` (ADR-037 C.3, F.3; the
+/// administrator's decision D195 (3); slice WS-Y2): the interpreter's `StoreReceiverVariable` and
+/// `StoreGlobal` in their mode's form — `Unengaged` in the off twins, the store without the
+/// space, `Engaged` in `Plain`'s on twin.
+#[inline]
+pub fn write_slot_as<M: AccessMode, F: StoreForm>(
     mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
@@ -951,7 +971,7 @@ pub fn write_slot<M: AccessMode>(
         Admit::Owned => {
             bound!(bound_write(heap, tables, ctx, oop));
             mode.write_owned(tables, heap, location).map_err(denied)?;
-            heap.set_slot(oop, index, value);
+            heap.set_slot_as::<F>(oop, index, value);
             Ok(())
         }
         Admit::Shared => {
@@ -1056,8 +1076,21 @@ fn read_var_binding<M: AccessMode>(
 /// validation for repeated sharing (ADR-011 E.3, §4.9), through the mode over its own `OREC`
 /// ([`Location::Binding`]); any other binding is [`write_slot`]'s — a sealed one refuses with
 /// [`AccessFault::Immutable`] (ADR-014). See [`read_binding`].
-#[inline]
+#[inline(always)]
 pub fn write_binding<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    ctx: &mut AuthorityContext,
+    heap: &Heap,
+    binding: Oop,
+    value: Oop,
+) -> Result<(), Denied> {
+    write_binding_as::<M, ByFlag>(mode, tables, ctx, heap, binding, value)
+}
+
+/// [`write_binding`] with a sealed binding's store in form `F` ([`write_slot_as`]; ADR-037 F.3).
+#[inline]
+pub fn write_binding_as<M: AccessMode, F: StoreForm>(
     mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
@@ -1068,7 +1101,7 @@ pub fn write_binding<M: AccessMode>(
     if is_var_binding(heap, binding) {
         return write_var_binding(mode, tables, heap, binding, value);
     }
-    write_slot(
+    write_slot_as::<M, F>(
         mode,
         tables,
         ctx,
@@ -1158,7 +1191,10 @@ pub fn read_slot_resolving<M: AccessMode>(
     }
 }
 
-/// [`write_slot`] for primitives: a miss is resolved inline instead of being reported.
+/// [`write_slot`] for primitives: a miss is resolved inline instead of being reported. The
+/// store's post-write half is [`ByFlag`]'s (ADR-037 F.3); [`write_slot_resolving_as`] names
+/// another.
+#[inline(always)]
 pub fn write_slot_resolving<M: AccessMode>(
     mode: &mut M,
     tables: &SharedTables,
@@ -1168,11 +1204,26 @@ pub fn write_slot_resolving<M: AccessMode>(
     index: usize,
     value: Oop,
 ) -> Result<(), AccessFault> {
-    match write_slot(mode, tables, ctx, heap, oop, index, value) {
+    write_slot_resolving_as::<M, ByFlag>(mode, tables, ctx, heap, oop, index, value)
+}
+
+/// [`write_slot_resolving`] with the store's post-write half in form `F` (ADR-037 C.3, F.3;
+/// slice WS-Y2): the primitives that store on hot loops in their mode's form (`Mode::Store`), so
+/// that their off form tests nothing and `Plain`'s on twin's tests the predicate (ADR-030 J.4
+/// (a)).
+pub fn write_slot_resolving_as<M: AccessMode, F: StoreForm>(
+    mode: &mut M,
+    tables: &SharedTables,
+    ctx: &mut AuthorityContext,
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    value: Oop,
+) -> Result<(), AccessFault> {
+    match write_slot_as::<M, F>(mode, tables, ctx, heap, oop, index, value) {
         Ok(()) => Ok(()),
-        Err(Denied::Retry) => {
-            write_slot(mode, tables, ctx, heap, oop, index, value).map_err(fault_after_refill)
-        }
+        Err(Denied::Retry) => write_slot_as::<M, F>(mode, tables, ctx, heap, oop, index, value)
+            .map_err(fault_after_refill),
         Err(Denied::Fault(f)) => Err(f),
         Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
         Err(Denied::Turn) => Err(AccessFault::Turn),
@@ -1712,8 +1763,26 @@ fn trusted_store_outside_the_attempt(oop: Oop, attempt: mt_core::AttemptId) -> !
 /// attempt is attached to the worker. A store into runtime bookkeeping is
 /// [`write_bookkeeping_slot_trusted`]; a store into older application storage goes through the
 /// mode.
-#[inline]
+///
+/// The store's post-write half is [`ByFlag`]'s (ADR-037 F.3); [`write_slot_trusted_as`] names
+/// another.
+#[inline(always)]
 pub fn write_slot_trusted(
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    value: Oop,
+    t: Trusted,
+) -> Result<(), AccessFault> {
+    write_slot_trusted_as::<ByFlag>(heap, oop, index, value, t)
+}
+
+/// [`write_slot_trusted`] with the store's post-write half in form `F` (ADR-037 C.3, F.3; slice
+/// WS-Y2): the interpreter's own stores in its mode's form — a materialised frame's temporary, a
+/// new closure's slots —, and `Unengaged` where the value is an immediate (C.5: a store of an
+/// immediate escapes nothing).
+#[inline]
+pub fn write_slot_trusted_as<F: StoreForm>(
     heap: &mut Heap,
     oop: Oop,
     index: usize,
@@ -1727,7 +1796,7 @@ pub fn write_slot_trusted(
         return Err(AccessFault::Immutable);
     }
     check_trusted_store(heap, oop);
-    heap.set_slot(oop, index, value);
+    heap.set_slot_as::<F>(oop, index, value);
     Ok(())
 }
 
@@ -1739,9 +1808,25 @@ pub fn write_slot_trusted(
 /// a location the mode refuses (a region-0 object, whose in-place store no redo entry can stand
 /// for, `AccessFault::TransactionEffect`) is left unchanged. With `Plain` the hook is empty and this is [`write_slot_trusted`]'s store. The
 /// caller authorized the write (the barrier, or the object being the runtime's); a completed
-/// value refuses.
-#[inline]
+/// value refuses. The store's post-write half is [`ByFlag`]'s (ADR-037 F.3);
+/// [`write_owned_slot_trusted_as`] names another.
+#[inline(always)]
 pub fn write_owned_slot_trusted<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    value: Oop,
+    t: Trusted,
+) -> Result<(), AccessFault> {
+    write_owned_slot_trusted_as::<M, ByFlag>(mode, tables, heap, oop, index, value, t)
+}
+
+/// [`write_owned_slot_trusted`] with the store's post-write half in form `F` (ADR-037 C.3, F.3;
+/// slice WS-Y2): the interpreter's `StoreOuterTemporary` in its mode's form.
+#[inline]
+pub fn write_owned_slot_trusted_as<M: AccessMode, F: StoreForm>(
     mode: &mut M,
     tables: &SharedTables,
     heap: &mut Heap,
@@ -1761,7 +1846,7 @@ pub fn write_owned_slot_trusted<M: AccessMode>(
         slot: index,
     };
     mode.write_owned(tables, heap, location).map_err(fault_of)?;
-    heap.set_slot(oop, index, value);
+    heap.set_slot_as::<F>(oop, index, value);
     Ok(())
 }
 
@@ -1867,8 +1952,23 @@ pub fn write_owned_bytes_trusted<M: AccessMode>(
 /// that they outlive it (C.6: an older frame's `Context`, an interned Symbol, the reserved
 /// failure, an export's description). Exempt from the debug check; the caller states its reason
 /// beside the call. Never for application storage older than an attempt, which the mode writes.
-#[inline]
+/// The store's post-write half is [`ByFlag`]'s (ADR-037 F.3);
+/// [`write_bookkeeping_slot_trusted_as`] names another.
+#[inline(always)]
 pub fn write_bookkeeping_slot_trusted(
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    value: Oop,
+    t: Trusted,
+) -> Result<(), AccessFault> {
+    write_bookkeeping_slot_trusted_as::<ByFlag>(heap, oop, index, value, t)
+}
+
+/// [`write_bookkeeping_slot_trusted`] with the store's post-write half in form `F` (ADR-037 C.3,
+/// F.3; slice WS-Y2): a frame's `Context` materialised by the interpreter in its mode's form.
+#[inline]
+pub fn write_bookkeeping_slot_trusted_as<F: StoreForm>(
     heap: &mut Heap,
     oop: Oop,
     index: usize,
@@ -1881,7 +1981,7 @@ pub fn write_bookkeeping_slot_trusted(
     if heap.tag(oop) == Tag::VALUE {
         return Err(AccessFault::Immutable);
     }
-    heap.set_slot(oop, index, value);
+    heap.set_slot_as::<F>(oop, index, value);
     Ok(())
 }
 

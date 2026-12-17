@@ -116,6 +116,51 @@ stand-ins (`RemoteLevel1Copies`). A graph without stand-ins is copied as before.
   (`PrimitiveEntry::placeholder`), never its function's address, which a linker may fold with
   another's (WS-K61); `corpus/PRIMITIVES.md` marks such rows. ADR-021's rows of B.2, C.3, D.3, E.1
   and E.4 (h) began as sixteen placeholders for WS-B6 and WS-A11 (M7.0; ADR-021 K).
+- **The young space's column** (ADR-037 B.2, ADR-030 D.2; slice WS-Y1, D193, D195). Each row
+  carries an `EscapeClass` beside its transaction and Level 0 classes, one byte in the row's padding
+  (the row stays 48 bytes): `Freeze`, the default of every constructor — the allocation domain
+  freezes before the row runs and the row's allocations are global while it runs —, `Safe` — its
+  allocations may go local —, `EscapeArgs` — its receiver's and arguments' closures escape
+  first — or, since WS-Y3b, `Handover` — a row that hands other processes its closures and, a
+  creation, the creator's dynamic bindings, which escape first, its allocations global while it
+  runs, no freeze. The audit read the rows in the census's ranking (WS-GC3: the administrator's
+  recorded MCP sequence and the image suite) and gave 77 rows `Safe` (78 with WS-Y3's
+  `collectLocalGarbage`, 125 with WS-Y3b's reads of the suite's hottest freezes; `Handover` for
+  `childCreate`, `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate` and
+  `regionCreate`)
+  and 2 `EscapeArgs` (`actorSend`, `sharedAtPut`), each with the reason its code gives in
+  `corpus/PRIMITIVES.md`'s "The young space's audit": they take 99.9 % of the primitives' calls in
+  both and allocate 94 % of the words the census gives the primitives in the sequence, 88 % in the
+  suite. A row is `Safe` when its function stores references only through the store site, keeps
+  none past the call in Rust memory but its own process's record (an address kept as a cache's key
+  counts), holds one across an allocation only in a root a local collection reads, hands none to
+  another domain but through the store site or the boundary engine, and re-enters Smalltalk only by
+  frames of its own process; `behaviorMethodDictionary`'s native frame is read with its row, and
+  `stringAt` on WS-Y3's fix of the worker's string positions (space 3's recycling count kept in
+  the word of the next way, compared at a lookup of a String of space 3, which forgets every way
+  at another count). `send_at`'s on twin reads the column around each call (WS-Y3;
+  [part 5](heap-and-collector.md#the-process-local-young-space)), and the tests
+  (`crates/manytalk/tests/young_space_audit.rs`: the table against the
+  registry, each safe row's probe reaching its function and leaving no live word after its calls,
+  `stdioReadLine` reached through `manytalk mcp`'s line channel, each escapeArgs row's argument
+  reaching another domain as itself, and since WS-Y3 the probes under `--low-latency` with the
+  local space's checks on, the retention check around every safe row's call among them — the
+  worker's String positions left out of its reading, their epoch being `stringAt`'s fix;
+  `objects.rs`' unit test: every reader of `behaviorReadOf` a safe row).
+- **The on twin's table** (ADR-037 F.3, ADR-030 J.4 (a); slice WS-Y2, D195 (3)). The registry
+  (`PrimitiveRegistry`) holds a second table of the same length after the rows, for `Plain`'s twin
+  under `--low-latency`: each row the first table's, but where `LOW_LATENCY_FUNS` gives the
+  function `::<PlainLowLatency>` — the rows whose functions store on hot loops in their mode's form
+  (`basicAt:put:`, `instVarAt:put:`, the string builder's `nextPut:` and `nextPutAll:`,
+  `contextTempAt:put:`, `signal`), whose `::<Plain>` form tests nothing. `send_at::<M>` reads
+  `entry_low_latency` where `Mode::LOW_LATENCY` holds, a constant, and `entry` otherwise; length,
+  lookup, names and effects are the rows'. A row whose function comes to store in its mode's form
+  is listed there, or the on twin runs its off form (the unit test holds the table to the list).
+  Since WS-Y4 `basicNew`, `basicNew:` and `shallowCopy` are listed for their allocations (the
+  reviews RV-Y3's F7, RV-Y4's N3): `::<Plain>` allocates on the global path with no test of the
+  switch (and `shallowCopy` fills with none), `::<PlainLowLatency>` on the local route; with no
+  `InAttempt` form, their `::<Plain>` serves every other mode, an attempt's objects being global
+  and its domain frozen at its entry.
 - **`compilerCompile`** is `Compiler compile: aString in: aBehavior classified: aSymbol`, the
   method twin of `compilerEvaluate` over `mt_boot::compile_method_into_image`. It compiles a method
   in a class's scope through the boot's own lowering and installs nothing, equal slot by slot to
@@ -190,6 +235,12 @@ D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A1
 - `classUpdate` regenerates the method for an added `local`, `dynamic` or `once` class variable.
 - `Heap::collect` keeps the longest pause, the live words and the roots of the last collection
   for `collections`, and a lease record names its region in `RuntimeDiagnostics leases`.
+- `localSpaceStats` (`RuntimeDiagnostics localSpace`; ADR-037, WS-Y3) answers the local space's
+  counters in `mt_heap::LocalCounters::pairs`' order; WS-Y4 appended the System view's group B —
+  the bounds in force, the words the route left global by reason, the slow collections, the
+  frames the collections' roots read, the frozen and pooled words, the stops' words — and last
+  `topRows`, the `Freeze` rows that froze the most as read-only `{ row. freezes }` records (the
+  row's name a Symbol), the earlier elements in their places.
 - `AuthorityTables` keeps a sorted index of each region's valid range registrations, so that
   §4.13.4's disjointness test costs O(log n).
 

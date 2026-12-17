@@ -633,6 +633,10 @@ pub fn prim_scope_run(
             receiver: Oop::NULL,
         },
     );
+    // ADR-037 C.4, G (slice WS-Y3): the record's oops entered the ledger.
+    if heap.low_latency() {
+        ledger.with_scope_mut(idx, |r| r.trace(&mut |o| heap.local_escape(*o)));
+    }
     drop(reservation);
     interp.scratch.truncate(mark);
     let packed = idx
@@ -1291,6 +1295,8 @@ impl Interpreter {
             }
             return Err(error);
         }
+        // ADR-037 C.4, G (slice WS-Y3): what the child starts with escapes.
+        Interpreter::local_escape_process(heap, &mut child);
         self.sched.spawn(Box::new(child), band, pool);
         Ok(())
     }
@@ -3136,6 +3142,10 @@ fn admit_positions(
             receiver: call.receiver(process),
         },
     );
+    // ADR-037 C.4, G (slice WS-Y3): the record's oops entered the ledger.
+    if heap.low_latency() {
+        ledger.with_scope_mut(scope, |r| r.trace(&mut |o| heap.local_escape(*o)));
+    }
     if let Some(frozen) = frozen {
         // ADR-020 J.2 (slice WS-F4.2): the session's window, 0 for a chained operation (H.5).
         let window = ledger
@@ -3323,6 +3333,9 @@ impl Interpreter {
     /// Makes a materialised invocation of `scope` runnable on this worker (G.1; `spawn_local`):
     /// in the band it was materialised in, in the operation's pool.
     pub(crate) fn spawn_invocation(&mut self, heap: &Heap, scope: ScopeIdx, child: Box<Process>) {
+        // ADR-037 C.4, G (slice WS-Y3): what the invocation starts with escapes.
+        let mut child = child;
+        Interpreter::local_escape_process(heap, &mut child);
         let band = child.priority;
         let pool = self
             .operation(heap, scope)

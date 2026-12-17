@@ -34,7 +34,11 @@ A `Process` is a runtime-protected identity object with:
 temps, operands, home, epoch, marker}`. The interpreter is a flat loop, and no native frame lives
 across a logical suspension point. A step reads its frame's bytecodes at the place its worker last
 located them, valid until the next round of the handshake, and decodes the instruction inline
-(WS-T0; ADR-005's amendment). `thisContext` is a lazy `ContextRef`.
+(WS-T0; ADR-005's amendment). `thisContext` is a lazy `ContextRef`. A context's
+`tempAt:put:` (`contextTempAt:put:`) stores in its mode's form, so that under `--low-latency` the
+on twin's row tests the escape predicate and without the switch the row tests nothing (ADR-037
+F.3; slice WS-Y2; [part 9](bootstrap-and-corpus.md#the-primitive-table-and-the-versions), the on
+twin's table).
 
 **Migration** hands the `Process` to another worker; **helping** runs another process's
 continuation with that process's authority.
@@ -187,6 +191,39 @@ interfaces of milestone M2; this document does not restate it:
   deviations are listed in ADR-011 "Implementation notes".
 - **The corpus protocol of H** (WS-C): `SharedQueue`, `SharedDictionary`, `Generator` over a
   producer task, `TestRunner isolated`, `TransferResult build:` and `Context >> tempNames`.
+- **The facilities' rows and the young space** (ADR-037 B.2; slice WS-Y1): `mt-facilities`' table
+  carries the registry's `EscapeClass` too
+  ([part 9](bootstrap-and-corpus.md#the-primitive-table-and-the-versions)). Its reads —
+  `sharedAt`, `futureState`, `actorCurrent`, `actorMessageSelector`, the re-dispatch
+  `actorMessageRun` and the fresh read-only copy `arrayAsReadOnlyCopy` — are `Safe`; `actorSend`
+  and `sharedAtPut` hand their arguments to another domain, an actor's mailbox and a cell every
+  holder reads, and are `EscapeArgs`; since WS-Y3b `actorState`, `actorName`,
+  `actorControlReference`, `sharedSize`, `sharedMode`, `sharedControlReference`, `futureValue`,
+  `actorsSnapshot`, `processesSnapshot`, `processEventCount`, `processAwaitEvent` and
+  `transferState` are `Safe`,
+  and the creations (`childCreate`, `actorSpawn`, `scopeFork`), `actorClose` and
+  `sharedStorageCreate` `Handover` —
+  their closures and a creator's bindings escape, their allocations are global while they run,
+  and the domain's other objects stay local —; every other row stays `Freeze`. A domain's end
+  leaves its chunks with escaped objects as orphans the next domains adopt (C.4 as amended), and
+  an actor's domain lives one turn (ADR-037's notes of WS-Y3b, F3).
+- **A process's allocation domain** (ADR-037 A, G; slice WS-Y3). Under `--low-latency` each
+  process allocates in a domain of its own, keyed by its pid while it lives
+  ([part 5](heap-and-collector.md#the-process-local-young-space)): a worker attaches it for the
+  on twin's quantum and detaches it after, so a migrated process finds its record on the next
+  worker; the domain ends at the process's settlement (the executor's `local_settled`: the
+  settled value escapes first, then the domain's chunks go to the pool), before its pid is freed.
+  What the runtime hands from one process to another escapes where it crosses: an actor's accepted
+  message and its arguments, the ledger's records (a scope's, a spawn's), a new process's roots
+  and its `Init` behaviour, a settled `Done` or `Unhandled` value. `RuntimeDiagnostics
+  collectLocalGarbage` collects the sender's domain alone (`concurrency::collect_local_garbage`).
+  A local collection reads the process's roots from the stack's low-water mark (WS-Y4;
+  `Process::local_roots_from`, `trace_local_roots`, `trace_below`): the frames from the topmost
+  one the domain's last collection that left nothing plain reachable saw — found by the frames'
+  generation stamps, which every push takes afresh — and the value stack from the lowest receiver
+  slot among them, the rest as `Roots::trace` hands it ([part 1](layers.md#under---low-latency)).
+  `RuntimeDiagnostics processes`' records gain `localWords` and `localFreezes` (WS-Y4): the
+  domain's chunk words and freezes as its last slow path published them, `nil` without the switch.
 
 ### Outcomes, cancellation and escrow
 
@@ -361,7 +398,10 @@ a grant in the authority tables, which the barrier's slow path consults.
   under the tables' lock with the issuer's caches flushed, and returned without a world stop or an
   allocation.
 - **Allocation leases.** An allocation lease owns a fresh subdivision of its destination region,
-  parented under its issuing lease, so a return consolidates by ending.
+  parented under its issuing lease, so a return consolidates by ending. A primitive's fresh object
+  is filled under the lease's rule (`Interpreter::fill_slot`, each reference validated for the
+  destination); `shallowCopy` fills in its mode's store form since WS-Y4 (`fill_slot_as`, the off
+  form `fill_slot_unengaged`, ADR-037 F.3).
 - **Scopes.** `TaskScope` forks are child records of a scope record whose inline aggregate keeps
   K = 16 failures in aggregation order.
 - **Collections.** Parallel collections and reductions are compact operations whose invocations

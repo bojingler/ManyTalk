@@ -536,6 +536,19 @@ impl Heap {
         // sorted by `start` while workers open chunks at once (`Chunk`; the collector finds an
         // object's chunk by halves).
         let mut table = mt_core::sync::lock(&self.shared.chunks);
+        // ADR-037 A.3 (the review RV-Y3's F1): under `--low-latency` space 3's carved words count
+        // against the allocation bound with the active space's — read under this lock, which
+        // space 3's carve takes too (`SharedHeap::local_chunk`) —, so that a global stop's copy,
+        // which takes both, stays within the to-space's reservation and the ceiling holds.
+        let limit = if self.shared.low_latency() {
+            limit.min(
+                self.shared
+                    .allocation_bound()
+                    .saturating_sub(self.shared.local_space().top()),
+            )
+        } else {
+            limit
+        };
         let start = space.acquire(words, limit)?;
         debug_assert!(
             table.chunks.last().is_none_or(|c| c.end <= start),
@@ -968,6 +981,11 @@ impl Heap {
         // ADR-033 stage C: an object of the frozen region is the image's committed state, in no
         // chunk.
         if self.shared.in_region(oop) {
+            return None;
+        }
+        // ADR-037 B.1 (slice WS-Y3): a local object is never an attempt's (no attempt allocates
+        // locally), and lies in no chunk of the active space's table.
+        if self.shared.in_space3(oop) {
             return None;
         }
         self.publish_tlab();

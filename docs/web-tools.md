@@ -1260,6 +1260,34 @@ per cent.
     time spent in pauses;
   - the compactions with their last and longest pause, `auto`'s switches and whether the heap is
     switched (ADR-032 E, ADR-034 B).
+- **The process-local young space** (since slice WS-Y4; ADR-037, the administrator's decision D193
+  (6); `RuntimeDiagnostics localSpace` read by `ToolSession >> localSpaceDiagnostics`): without
+  `--low-latency` one line, that it is not engaged — nothing of it is counted then —; with it:
+  - **In force**: the budget (`--gc-local-budget`), the live bound (four budgets), the footprint
+    bound and the size cut;
+  - **Words**: the share of the words allocated locally, the words and objects allocated locally,
+    and the words the local route left global, in all and by reason (an attempt's, the execution's,
+    another tag, no domain, a `Freeze` row running, a weak format, a class kept global, past the
+    size cut, space 3 full);
+  - **Freezes by cause**: the footprint bound's first — a domain whose budget fragmentation
+    exhausts, the pressure D193 (6) asks the page to show —, then the live bound's, an attempt's
+    entry, an unaudited primitive, a native step, the escape walk's overflow and reflection, and the
+    words frozen whole;
+  - **Local collections**: their count, total and longest time, those over 1 ms, the words they
+    marked and the frames their roots read;
+  - **Escapes**: the walks, the objects and words escaped, the largest walk, the escapes at the
+    runtime's crossings;
+  - **The space now**: the domains alive, the words carved in space 3, the frozen words awaiting the
+    next global stop, the free pool;
+  - **Global stops**: the stops that took the space, the chunk words and the live local words they
+    took out (copied, or evacuated by a compaction: what keeping a domain's survivors local across a
+    stop would have saved);
+  - **Freeze rows that froze the most**: the unaudited primitives' names with their freezes, at most
+    five — the primitive audit's next candidates;
+  - **Checks**: the foreign slow paths and the violations the checks found (0 unless they run).
+
+  The Processes view's table gains **Local words** and **Local freezes**, each process's domain's
+  chunk words and freezes (blank without the switch).
 - **The copy threads' count-up**: `RuntimeDiagnostics copyThreads` — the knee, V₀, the placement,
   the count-up's time and why it ended, its steps (threads, words, time), the threads the last
   collection copied with and was offered, the observer's comparison (ADR-032 D.3 to D.5). The
@@ -3069,6 +3097,7 @@ runtime.*
     "collections": { … }, "compactions": { … }, "copyThreads": { …, "steps": [ … ] },
     "ledger": { … },
     "actors": { … }, "weakReferences": { … }, "levelZero": null,
+    "localSpace": { "on": false },
     "tunables": [ { "name": "copyThreads", "value": 8, "kind": "integer", "min": 1, "max": 4096,
                     "settable": true, "reason": null, "option": "--gc-threads" },
                   { "name": "compaction", "value": "auto", "kind": "choice", "choices": [ "auto", "always", "never" ],

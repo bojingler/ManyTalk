@@ -9,6 +9,120 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **The process-local young space timed: the off form within 1 % of main** (slice WS-Y6, the
+  holds D195 (4) made a condition of the merge, the administrator's decision D196; ADR-037 K.7;
+  `crates/mt-conformance/benches/RESULTS.md`, "WS-Y6"). Without `--low-latency`, against main at
+  five code placements on the release machine: the interpreter's eighteen rows 0.29 % slower, the
+  JIT's 0.79 %, the reference suite's wall 0.25 % (D196: at most 1 %), no row above its spread at
+  three placements. With the switch: no global stop over 50 ms inside a request of the heavy 1 GB
+  MCP session (15 in five runs without it) and none meeting a client polling beside it, the
+  longest stop 79 to 41 ms; garbage-heavy code 15 to 33 % faster; the suite's wall 2.7 to 3.2 %
+  slower under the reference executor and 7.4 % under the parallel one with the JIT, allocation of
+  live objects 5 to 15 %, a compiled reference store about 3.3 ns (5.5 %), an actor's turn 15 to
+  17 %, a big evaluation 5 %.
+
+- **The process-local young space's remaining parts** (slice WS-Y4, ADR-037 H as built, ADR-034's
+  amendment; the administrator's decisions D193 and D195). *Compaction with the local space*:
+  `--low-latency` takes every `--gc-compact` setting — `always`, the ceiling's `auto`, a requested
+  compaction —; a compaction marks the local space's objects where they lie and moves the reached
+  ones to the compacted semispace's end, in their order, so the layout stays one at any thread
+  count, and a frozen region's re-form reads them too. A heap whose live words sit between half
+  its ceiling and the ceiling, which ran out of memory under the switch, compacts as it does
+  without it. *Deep recursion through an unaudited primitive*: a local collection reads the
+  process's frames from the stack's low-water mark since its last freeze (the frames' generation
+  stamps), so that a recursion 8 000 deep calling `Smalltalk at:put:` reads four frames a level
+  where it read the whole stack at each (its local collections 106 ms where they took 730,
+  untimed). *The System view*: a section "The process-local young space" — what is in force, the
+  share of the words allocated locally and the words left global by reason, the freezes by cause
+  with the footprint bound's first as the fragmentation pressure D193 (6) asks for, the local
+  collections (over 1 ms, the frames read), the escapes, the space now, what the global stops took,
+  the unaudited primitives that froze the most and the checks —, and the Processes view's columns
+  Local words and Local freezes (`RuntimeDiagnostics localSpace` and `processes` appended,
+  `diag.system`'s `localSpace`; nothing counted without the switch, and what is counted at every
+  allocation counted by each worker and added at its slow points). *The store test*: a holder in a
+  granule that holds an escaped object is answered inline when it is plain itself (the interpreter
+  and the compiled code on arm64 and x86-64), the suite's out-of-line entries 18.1 M to 0.51 M.
+  *Without the switch*: `basicNew`, `basicNew:` and `shallowCopy` no longer test it (their rows'
+  off forms main's instructions, ADR-029 H.2's listing). `scripts/check.sh` runs a fifth
+  `--low-latency` leg, the interpreter's on the verifying binary with `--gc-compact always`. Level 0
+  with the switch stays refused (ADR-037's notes of WS-Y4: its reading); Float and LargeInteger
+  boxes are allocated global under the switch.
+
+- **The process-local young space under `--low-latency`** (slice WS-Y3, ADR-037's second build slice
+  under D193 and D195; ADR-037 A to H; `docs/cli.md`, "The process-local young space"). With the
+  switch each process allocates its short-lived objects — closures, contexts, arrays, what
+  `basicNew` and the audited primitives make, up to 8 KiB each — in a local space of its own
+  (space 3, `base + 3·SPACE_STRIDE`), outside transactions' attempts; an object that would become
+  reachable from another process escapes in place, at the store that would publish it or where the
+  runtime hands it over (the boundary engine, an actor's message, a new process's roots, a settled
+  value, `objectId`). After `--gc-local-budget` words (1 MiB by default, `MANYTALK_GC_LOCAL_BUDGET`)
+  a process collects its own space without stopping the others, recycling lines in place; survivors
+  past four budgets, or chunks past eight, freeze it global in place, and so does an unaudited
+  primitive, a native step that hands something over and every way into an attempt (the review
+  RV-Y2's four conditions); a primitive that creates a process or hands its arguments over escapes
+  them and allocates global while it runs, without a freeze (slice WS-Y3b's `handover` rows), and an
+  ended process's chunk that holds escaped objects is adopted by the next process that needs one,
+  its free lines reused. The local spaces count against `--heap-limit` and `--heap-fixed` with the
+  global heap: past the ceiling an allocation takes the global route and its orderly out-of-memory
+  failure (the review RV-Y3's F1: a stop's copy aborted the process before). Every collection of the
+  heap takes the local spaces with it (a copy; since WS-Y4 a compaction too, `--gc-compact always`
+  no longer refused). `RuntimeDiagnostics collectLocalGarbage` collects the sender's space
+  on request (D193 (3)), `RuntimeDiagnostics localSpace` answers the counters, the footprint bound's
+  freezes apart (D193 (6)). The reference executor's local collections fall at exact counts, run
+  after run. The JIT's code under the switch locates the local space and tests C.3's (ii) inline on
+  arm64. Without the switch nothing changes: the off twins' `step` and `send_at` keep main's
+  instructions at both layouts, the hot store primitives but for the heap's span check (three spaces
+  to four, the same instruction count), and the JIT emits what it emitted. Checks:
+  `MANYTALK_LOCAL_VERIFY` (I1 over the Rust holders outside a local collection's roots, the escaped
+  objects' referents, the hole check, H's main clause: no global, escaped or foreign object names a
+  plain local one), `MANYTALK_LOCAL_STRESS`, `MANYTALK_LOCAL_POISON`, `MANYTALK_LOCAL_RETAIN` (a
+  safe row's calls), the test build `heap-verify`'s assertion that no `Unengaged` store stores a
+  local object; `scripts/check.sh` runs four `--low-latency` legs — the three executors with the
+  checks on, the reference executor under local stress with poisoned lines — and reads their counts.
+  Untimed, as built (slice WS-Y3b): the suite's threshold stops at 1 MiB fall from 67 without the
+  switch to 7 under the reference executor and 8 under the parallel one (the prototype's 5), its
+  local collections are 24 K, 3 % of the local words escape; the recorded MCP sequence's global
+  stops inside a request after its setup fall from 1.65 a 1 000 requests without the switch to none,
+  the idle trigger now counting the escaped words as allocated (ADR-037's notes of WS-Y3b; the timed
+  readings are WS-Y4's). The barrier verifier's log no longer records stores into the local space,
+  which overflowed it under the switch and hid the active space's words at the same index, and a log
+  a quarter full ends its interval by a collection (the verifying build's).
+
+- **The young space's store test inline on x86-64** (slice WS-Y5, under D195; ADR-037 C.3,
+  F.3; ADR-036's notes of WS-Y5). With `--low-latency` the JIT's x86-64 code tests the store's
+  predicate before each reference store as arm64's does — (i) the value outside the local space in
+  four instructions, (ii) the holder in the running process's own local chunk in eleven —, where
+  until now every compiled reference store under the switch went to the interpreter's on twin.
+  Without the switch the JIT emits what it emitted before, byte for byte (the emission digest and
+  the golden listing unchanged). Tested on the Mac: per method as many predicates as arm64's, the
+  x86-64 predicate modelled instruction by instruction and arm64's run natively against one model
+  of the test over 1 386 stores, its instruction forms checked against LLVM's assembler. Run on
+  x86-64 on the administrator's Windows machine and the Linux machine (in WS-Y4's form): the
+  predicate natively over its model's 1 914 stores, the local space's Windows arm's tests, and the
+  image suite's `--low-latency` legs, every outcome the oracle's but one test that the run's
+  missing `--timeout 60` left to the local checks' cost (24 s with them, 0.1 s without).
+
+- **`--low-latency`: the process-local young space's switch, and its store test in every
+  executor** (slice WS-Y2, the first of ADR-037's build under the administrator's decision D195;
+  ADR-037 C.3, F.3; `docs/cli.md`, "The process-local young space"). `run`, `test`, `serve`,
+  `verify --fixpoint` and `mcp` take `--low-latency`, off by default and refused with `--level0`;
+  with it every store of a reference into a heap slot tests, before it stores, whether its value
+  lies in the local space (space 3), and a value there takes an out-of-line path — which finds
+  nothing yet: nothing is allocated locally before WS-Y3, and the answers are the same with the
+  switch and without it. The interpreter runs `Plain`'s on twin (`PlainLowLatency`), chosen once
+  per dispatch, whose stores test with no test of the switch, and so do the primitives that store
+  on hot loops (`at:put:`, `instVarAt:put:`, the string builder's), whose on forms the registry
+  holds in a table of the twin's; the other primitives' and the runtime's stores test the switch
+  first; under the reference executor alike; the JIT compiles `Plain` code
+  with the test inline on arm64 (four instructions before each reference store) and, until WS-Y5,
+  sends each compiled reference store to the interpreter on x86-64. Without the switch the
+  interpreter's off twins keep their instructions (ADR-029 H.2's listing: none added) and the JIT
+  emits what it emitted before, byte for byte (a digest test over every template and 3 000
+  generated methods). `scripts/check.sh` runs the image suite with the switch under the reference
+  executor, the parallel interpreter and the JIT, each paired with the reference executor's run
+  and each showing by its `MANYTALK_JIT_STATS` counts that the switch took effect
+  (`low_latency_quanta`, the JIT's `local_stores`).
+
 - **ADR-037 (Accepted, D193): a process-local young space, prototyped and measured** (slice WS-Y0,
   the administrator's decisions D191 and D193; documents only on main). ADR-030's level one
   revisited on today's heap: one local space per process, an escape test at the store site with
@@ -23,6 +137,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   38 % faster. E.5's alternative, collecting at an attempt's end, is parked (D192). D193 builds it
   in this form unless the last readings advise against it, weighing the whole gain against the whole
   cost (K.6).
+
+- **The young space's audit of the primitives** (slice WS-Y1, the build's first slice; ADR-037 B.2,
+  the administrator's decision D195). Every primitive row carries a class for the process-local
+  young space, `EscapeClass` (ADR-030 D.2's column `escape`), one byte in the row's padding:
+  `Freeze`, the default — the allocation domain freezes before the row runs and the row's
+  allocations are global while it runs —, `Safe` — its allocations may go local — or `EscapeArgs`
+  — its arguments escape first. Read row by row in the
+  census's ranking, 77 rows are safe and 2 escapeArgs (`actorSend`, `sharedAtPut`), each with the
+  reason its code gives in `corpus/PRIMITIVES.md`'s new section "The young space's audit"; they
+  take 99.9 % of the primitives' calls in the administrator's recorded MCP sequence and the image
+  suite, and allocate 94 % and 88 % of the words those censuses give the primitives. Nothing reads
+  the column yet; tests hold the table to the registry, read that no safe row's calls leave a live
+  word behind and that an escapeArgs row's argument reaches another domain as itself
+  (`crates/manytalk/tests/young_space_audit.rs`). ADR-037 now escapes a completed value where it
+  crosses, not at its completion, takes the interpreter's pinned oops among a local collection's
+  roots and names format and class among the route's conditions; the `Host` trait states that a
+  host keeps no oop past a call. Nothing changes for a program.
 
 - **The idle trigger: one collection when an image has been quiet** (slice WS-K92, round GC0's
   M1, the administrator's decision D189; ADR-032 E.10; `docs/cli.md`, "The idle trigger"). Once no

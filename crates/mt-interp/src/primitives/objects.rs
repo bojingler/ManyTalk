@@ -1,7 +1,7 @@
 //! Objects, reflection, behaviours and values (`corpus/PRIMITIVES.md` "Objects and reflection",
 //! "Values").
 
-use mt_authority::{AccessFault, read_slot_resolving, write_slot_resolving};
+use mt_authority::{AccessFault, read_slot_resolving};
 use mt_bytecode::layout::{block, method};
 use mt_core::layout::{
     class_object, global_binding, method_dictionary, special_objects, well_known_classes,
@@ -285,7 +285,8 @@ pub fn inst_var_at_put<M: Mode>(
             &refusal,
         );
     }
-    let written = write_slot_resolving(
+    // ADR-037 F.3 (slice WS-Y2): the store in the mode's form, its off form testing nothing.
+    let written = mt_authority::write_slot_resolving_as::<_, M::Store>(
         &mut M::access(&mut process.attempt),
         &interp.authority,
         &mut process.authority,
@@ -482,7 +483,8 @@ pub fn basic_at_put<M: Mode>(
             ),
             _ => return Ok(PrimResult::Fail),
         },
-        _ => mt_authority::write_slot(
+        // ADR-037 F.3 (slice WS-Y2): the store in the mode's form, its off form testing nothing.
+        _ => mt_authority::write_slot_as::<_, M::Store>(
             &mut M::access(&mut process.attempt),
             &interp.authority,
             &mut process.authority,
@@ -529,7 +531,12 @@ pub fn basic_size(
 /// other the destination's graph may not hold, ends the copy with `BoundaryViolation` before the
 /// store (§4.21.7; F-34.3-096) — otherwise the copy would launder it into fresh storage, which
 /// store validation then admits unwalked.
-pub fn shallow_copy(
+///
+/// Its allocation and its fill in mode `M`'s form (ADR-037 F.3; slice WS-Y4, the review RV-Y4's
+/// N3): `::<Plain>` the global path and the stores with no test of `--low-latency`,
+/// `::<PlainLowLatency>` the local route and the engaged stores with none; a shared receiver's
+/// copy (`copy_shared`) tests the switch as before.
+pub fn shallow_copy<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -560,7 +567,7 @@ pub fn shallow_copy(
     let request = AllocRequest::new(heap.class_index(receiver), heap.format(receiver), len)
         .in_branch(heap.branch(receiver))
         .with_tag(interp.alloc_tag(process)?);
-    let copy = interp.alloc(heap, process, request)?;
+    let copy = interp.alloc_as::<M::Store>(heap, process, request)?;
     let receiver = call.receiver(process);
     // ADR-019 C.11: the copy is the current frame's allocation — inside an attempt its own —, so
     // the fill is the trusted store; the receiver's slots, bytes and words are plain loads, which
@@ -587,7 +594,7 @@ pub fn shallow_copy(
             _ => {
                 for i in 0..len {
                     let v = rt_slot(heap, receiver, i)?;
-                    interp.fill_slot(heap, rule, copy, i, v)?;
+                    interp.fill_slot_as::<M::Store>(heap, rule, copy, i, v)?;
                 }
             }
         }
@@ -695,25 +702,28 @@ macro_rules! recorded_receiver_or_fail {
     };
 }
 
-/// `Behavior >> basicNew`.
-pub fn basic_new(
+/// `Behavior >> basicNew`, allocating in mode `M`'s form (ADR-037 F.3, ADR-030 J.4 (a); slice
+/// WS-Y4, the review RV-Y3's F7): `::<Plain>`, the row's function, tests nothing — the global
+/// path, main's —; `::<PlainLowLatency>`, the on twin's (`LOW_LATENCY_FUNS`), the local route
+/// with no test of the switch.
+pub fn basic_new<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    new_instance(interp, heap, process, call, 0)
+    new_instance::<M>(interp, heap, process, call, 0)
 }
 
-/// `Behavior >> basicNew:`.
-pub fn basic_new_size(
+/// `Behavior >> basicNew:`, allocating in mode `M`'s form as [`basic_new`].
+pub fn basic_new_size<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
     match int_arg(call, process, 0) {
-        Some(n) if n >= 0 => new_instance(interp, heap, process, call, n as usize),
+        Some(n) if n >= 0 => new_instance::<M>(interp, heap, process, call, n as usize),
         _ => Ok(PrimResult::Fail),
     }
 }
@@ -725,7 +735,7 @@ fn is_remote_root(interp: &Interpreter, index: mt_core::ClassIndex) -> bool {
         || interp.well_known_class(well_known_classes::REMOTE_STAND_IN) == Some(index)
 }
 
-fn new_instance(
+fn new_instance<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -757,7 +767,7 @@ fn new_instance(
     if !process.authority.holds_fresh_tag(tag) && interp.authority.is_sealed(tag) {
         return Ok(PrimResult::Fail);
     }
-    let object = interp.alloc_instance(heap, process, index, indexed, tag)?;
+    let object = interp.alloc_instance_as::<M::Store>(heap, process, index, indexed, tag)?;
     ret(object)
 }
 
@@ -2807,5 +2817,51 @@ pub fn primitive_effect(
     match effect {
         Some(symbol) => ret(interp.intern(heap, process, symbol.as_bytes())?),
         None => ret(interp.nil),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MODIFY_OF, READ_OF};
+    use crate::primitives::{EscapeClass, PRIMITIVES, PrimitiveEntry};
+
+    #[test]
+    fn every_reader_behavior_read_of_runs_is_a_safe_row() {
+        // ADR-037 B.2 (slice WS-Y1; its review's item 7): `behaviorReadOf` is safe because every
+        // reader it runs on its argument is the function of a safe row of the kernel's table. A
+        // reader added to `READ_OF` must be a row's and audited safe first. A linker that folded
+        // two functions into one (slice WS-K61) could only add rows to a reader's, and those must
+        // be safe too; `behaviorModifyOf`'s rows, code modification, are none of them.
+        assert_eq!(READ_OF.len(), 10);
+        for (selector, reader, _) in READ_OF {
+            let rows: Vec<&PrimitiveEntry> = PRIMITIVES
+                .iter()
+                .filter(|row| std::ptr::fn_addr_eq(row.fun, reader))
+                .collect();
+            let selector = String::from_utf8_lossy(selector);
+            assert!(!rows.is_empty(), "{selector}'s reader is a row's function");
+            for row in rows {
+                assert_eq!(row.escape, EscapeClass::Safe, "{selector}: {}", row.name);
+            }
+        }
+        let read_of = PRIMITIVES
+            .iter()
+            .find(|row| row.name == "behaviorReadOf")
+            .expect("the row");
+        assert_eq!(read_of.escape, EscapeClass::Safe);
+        for (selector, modifier, _) in MODIFY_OF {
+            for row in PRIMITIVES
+                .iter()
+                .filter(|row| std::ptr::fn_addr_eq(row.fun, modifier))
+            {
+                assert_eq!(
+                    row.escape,
+                    EscapeClass::Freeze,
+                    "{}: {}",
+                    String::from_utf8_lossy(selector),
+                    row.name
+                );
+            }
+        }
     }
 }

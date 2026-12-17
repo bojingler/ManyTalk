@@ -509,7 +509,7 @@ impl Marker<'_> {
     }
 
     fn defer(&mut self, ki: usize, waiter: Waiter) {
-        self.deferred.defer(self.space, ki, waiter);
+        self.deferred.defer(self.space, None, ki, waiter);
         self.ephemerons_deferred += 1;
     }
 
@@ -625,7 +625,7 @@ impl Marker<'_> {
         if self.deferred.is_empty() {
             return;
         }
-        for waiter in self.deferred.drain(self.space) {
+        for waiter in self.deferred.drain(self.space, None) {
             if let Waiter::Heap(at) = waiter {
                 let shape = self.shape(at);
                 self.clear_ephemeron(at, &shape);
@@ -835,9 +835,13 @@ impl SharedHeap {
         // Step 2: ADR-034 A.2's check before the slide.
         let objects = marker.objects(top);
         let bits = &marker.bits;
-        if let Err(fault) =
-            crate::verify::verify_marked(space, top, objects.iter().copied(), &|i| bits.get(i))
-        {
+        if let Err(fault) = crate::verify::verify_marked(
+            space,
+            top,
+            objects.iter().copied(),
+            &|i| bits.get(i),
+            &|o| o,
+        ) {
             panic!("heap-verify (ADR-034 A.2, E.4) before the slide: {fault}");
         }
         // Step 3, the summary (A.3).

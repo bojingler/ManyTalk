@@ -53,8 +53,8 @@
 
 use mt_core::Oop;
 
-use crate::SharedHeap;
 use crate::space::View;
+use crate::{DomainId, SharedHeap, StoreForm};
 
 /// How the site reads the word a store overwrites (ADR-033 B.2), only inside a body that needs it.
 #[derive(Clone, Copy, Debug)]
@@ -72,12 +72,15 @@ pub(crate) enum Overwritten {
 impl SharedHeap {
     /// The store site (ADR-033 B.1 to B.8; the module's documentation): the store of `value` into
     /// slot `index` of `holder`, whose body begins at word `body` of `space`, the old word read as
-    /// `old` says. Called by the three physical stores of an oop slot, its arguments already in
-    /// registers; its whole body is behind features no shipped build enables, so default builds
-    /// compile it to nothing.
+    /// `old` says, by a worker running `domain`. Called by the three physical stores of an oop
+    /// slot, its arguments already in registers; its body is behind features no shipped build
+    /// enables but for ADR-037's post-write half in form `F` (C.3, F.3; slice WS-Y2), which
+    /// [`Unengaged`](crate::Unengaged)'s form compiles to nothing, so that the off twins' stores
+    /// are the shipped no-op's.
     #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
     #[cfg_attr(not(feature = "gc-census"), allow(unused_variables))]
-    pub(crate) fn store_site(
+    pub(crate) fn store_site<F: StoreForm>(
         &self,
         holder: Oop,
         space: View<'_>,
@@ -85,6 +88,7 @@ impl SharedHeap {
         index: usize,
         value: Oop,
         old: Overwritten,
+        domain: DomainId,
     ) {
         // ADR-031 I.2 (measuring build `gc-census`): a store a barrier would see, with the word it
         // overwrites — the census's store hook, moved here unchanged (ADR-033 B.8).
@@ -105,10 +109,22 @@ impl SharedHeap {
             };
             crate::gc_census::store(self, holder, index, old, value, path);
         }
+        // ADR-037 C.3 (slice WS-Y2): the post-write half in form `F`, before the store that
+        // publishes `value` — nothing in `Unengaged`'s form, the predicate in `Engaged`'s, one
+        // test of the switch first in `ByFlag`'s.
+        self.local_half::<F>(holder, value, domain);
         // ADR-033 B.8 (test build `barrier-verify`): the bypass test's recorder, the slot's word
-        // in its space.
+        // in its space. A holder in space 3 (ADR-037 A.4) is not recorded: the interval's
+        // snapshot is the active space's, so its word would mark the active space's word at the
+        // same index — hiding a bypass there — and, the stores into local objects being most of a
+        // `--low-latency` run's and its global stops few, fill the worker's log until the
+        // interval overflows (slice WS-Y5's check on 6cee240d: worker 0's log lost 238 212
+        // records past its 4 194 304, the verifier's abort). The local space's own check
+        // (`MANYTALK_LOCAL_VERIFY`) covers its objects.
         #[cfg(feature = "barrier-verify")]
-        crate::barrier_verify::record(self, body + index);
+        if !self.in_space3(holder) {
+            crate::barrier_verify::record(self, body + index);
+        }
         // The measuring build `interp-stats` (slice WS-J0A; ADR-033 B.9's input to J0): the call.
         #[cfg(feature = "interp-stats")]
         crate::interp_stats::count(crate::interp_stats::Counter::StoreSite);

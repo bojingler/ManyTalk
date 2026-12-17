@@ -50,6 +50,13 @@ Dependencies point downward. Two traits break the cycles the runtime would other
   the collection's stop it is — once in a copy, twice in a sliding compaction's (to mark, then to
   rewrite) — and given the same oops in the same order each time (ADR-034 A.5; WS-RC0).
 
+The interpreter reaches the tool that hosts it through a third trait, `Host` (`mt_interp::traits`:
+the transcript, the compilers' entries, the `Web-*` operations), which roots nothing: a host keeps
+no oop past a call, so that every collection, a global stop or a domain's local collection
+(ADR-037), finds every live object among the roots it reads; the young space's audit counts three
+host rows safe on that contract (slice WS-Y1;
+[part 9](bootstrap-and-corpus.md#the-primitive-table-and-the-versions)).
+
 How the interpreter and authority treat a store or a conflict inside a transaction is decided by
 mode-specialised dispatch ([part 3](ownership-and-authority.md#attempt-modes)), not by a trait: the
 `TxPolicy` trait an earlier layer map named was never built (ADR-019).
@@ -158,6 +165,77 @@ Code inside a transaction's attempt is compiled too (D.3; WS-J3b1 on arm64, WS-J
   `run_in_attempt` enters no compiled code while the record is on, since compiled code loads owned
   slots inline, past the mode's hook
   ([part 6](transactions.md#private-storage-and-the-attempts-chunks)).
+
+### Under `--low-latency`
+
+The process-local young space's switch (ADR-037 F.3; D193 (4), D195; WS-Y2) is honoured by every
+executor, and costs nothing where it is off
+([part 5](heap-and-collector.md#semispaces-handles-and-the-store-site)):
+
+- **The interpreter's twins.** `Mode` (`mt_interp::transactions`) has a store form, `Mode::Store`,
+  and the constant `Mode::LOW_LATENCY` derived from it. `Plain`'s twin `PlainLowLatency` differs
+  from it in that alone; `run_for` chooses it once per dispatch where the heap's switch is on
+  (`run_low_latency`, out of line), interpreted or through `run_jit::<PlainLowLatency>`, and so do
+  `Interpreter::step` and `Interpreter::send`. `send_at::<M>` reads the registry's on twin's table
+  under the twin (`Mode::LOW_LATENCY`), whose hot store primitives are their `PlainLowLatency`
+  instantiations (`LOW_LATENCY_FUNS`). The bytecodes' stores and the interpreter's own on their
+  behalf — a materialised frame's temporaries, a new closure's slots, a `Context` materialised,
+  `doesNotUnderstand:`'s `Message` — go through the `_as::<M::Store>` forms of the barrier's and the
+  runtime's stores, and since WS-Y3 its own allocations on those paths (a closure, a context, a
+  builder's grown buffer) through `alloc_as::<M::Store>`: global with no test in the off twins and
+  attempts, the local route with none in the on twin. `InAttempt` has no twin: every way into an
+  attempt freezes the domain first and an attempt's objects are allocated global (WS-Y3; RV-Y2's
+  (a), (b)), so that no plain local object exists while it runs; Level 0's modes have none, since
+  the switch is refused with `--level0` (the command line, and the public `Interpreter::step` and
+  `send`'s assertions besides `run_level0`'s). A return's `pc` store, an immediate, never tests
+  (C.5).
+- **The domain at the quantum** (WS-Y3). `run_low_latency` attaches the process's allocation
+  domain at the quantum's start (`Heap::local_attach`, the running domain set for the predicate's
+  (ii)) and detaches it at its end; `Interpreter::alloc` routes by B.1 and runs the domain's local
+  collection when it is due ([part 5](heap-and-collector.md#the-process-local-young-space)). The
+  reference executor does the same, so its local collections fall at exact counts of a domain's
+  words and repeat run by run. Since WS-Y3b the on twin's native step (`step_native_low_latency`)
+  reads the frame's kind — a handler's search and return, an unwind's continuation, a fault's
+  completion, `allocateDuring:`'s return, a parked send reissued, the fault scope's answer and a
+  parked access re-executed run as the bytecodes do, the other kinds freeze first —, `send_at`'s
+  row class `Handover` escapes the row's closures and the process's dynamic bindings before the
+  call and allocates global while it runs, and the route takes a frame's `Context` under the
+  runtime tag local. Since WS-Y4 a local collection reads the process's roots from **the stack's
+  low-water mark** (RV-Y3's hazard 7): the topmost frame whose generation stamp the domain's last
+  collection that left nothing plain reachable saw (a freeze by marking, the live bound's escape,
+  a whole freeze), and every frame above it — the frames below were not returned to since, so
+  they name nothing allocated after it (`Process::local_roots_from`, `trace_local_roots`;
+  `Heap::local_stack_mark`). `materialise` lowers the mark to an older frame it writes
+  (`Context >> sender`'s), in every form but the off twins', which have nothing there; under
+  `MANYTALK_LOCAL_VERIFY` the frames below the mark are read and a plain local object there is a
+  violation. A recursion 8 000 deep through a `Freeze` row reads four frames a level where it read
+  the whole stack at each (`young_space_stops.rs`).
+- **Allocation's off form** (WS-Y4; the reviews RV-Y3's F7, RV-Y4's N3). `basicNew`, `basicNew:`
+  and `shallowCopy` allocate in their mode's form (`alloc_instance_as::<M::Store>`,
+  `alloc_as::<M::Store>`): their rows' `::<Plain>` call `alloc_instance_unengaged` or
+  `alloc_unengaged`, the global path with no test of the switch, the functions `alloc_instance` and
+  `alloc` were before it, and `shallowCopy` fills through `fill_slot_unengaged`; the on twin's
+  table gives them `::<PlainLowLatency>`, the local route and the engaged stores with none.
+  `Interpreter::alloc` keeps its one test for every other caller (ADR-037's notes of WS-Y4 list
+  those left for the holds).
+- **The command line** (WS-Y4). `--low-latency` takes every `--gc-compact` setting: the refusal of
+  `always` with the switch and the session's `never` under it (WS-Y3) are gone, a compaction
+  taking space 3 as a copy does
+  ([part 5](heap-and-collector.md#sliding-compaction)).
+- **Compiled code.** The worker that makes its JIT gives the region the heap's switch
+  (`Region::set_low_latency`); `Plain` code is then compiled with C.3's predicate before every
+  reference store, on both architectures (`local_predicate` in `compile.rs` and `compile_x64.rs`):
+  (i) in four instructions (the context's `local_base`, a subtraction, a shift, a branch past the
+  test), then (ii) — the holder within space 3's allocated words and its granule's owner entry the
+  context's `running_domain`, read from `local_owner`, or since WS-Y4 the domain's LX with the
+  holder's escaped bit clear, read from `local_escaped` — and the miss otherwise (arm64 since
+  WS-Y3, x86-64 since WS-Y5, whose memory operands make (ii) eleven instructions to arm64's fourteen
+  to an L entry's answer, 24 to its 25 to an LX entry's). The miss's interpreter step is the on
+  twin's, whose store takes the out-of-line path. Code of either mode compiled under the switch
+  locates space 3 too (`locate`'s span four spaces, WS-Y3). Without the switch both emit the code
+  they emitted before it existed, byte for byte (`mt-jit`'s test
+  `the_off_emission_is_the_emitters_before_the_switch`, a digest over every template and 3 000
+  generated methods).
 
 ### The quantum
 
@@ -273,7 +351,8 @@ See: ADR-036 C.3, B.7; WS-J2a.
   committed in the other, and a growth is charged to the system's commit charge by its size, not
   to the process's private bytes.
 - Compiled code reaches a space's words below the reservation's own bump pointer, as the views
-  do.
+  do; under `--low-latency` the predicate's (ii) compares the holder with space 3's reservation's
+  carved top, committed as it is carved (WS-Y3's Windows arm, WS-Y5's predicate).
 - The region registers its unwind data — the trampolines' frames, compiled code at the entry's
   depth from an `int3` just before it — so that Windows' stack walks pass through compiled code
   (`RtlAddFunctionTable`). The test of ADR-036's notes of WS-J2b and WS-J2c unwinds from every

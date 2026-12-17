@@ -129,6 +129,8 @@ fn main() -> ExitCode {
     // ADR-036 E.5 (slice WS-J1b): the JIT's counts, exits by cause among them, where
     // `MANYTALK_JIT_STATS` asks.
     mt_interp::jit::report_from_env(&args.join(" "));
+    // ADR-037 (slice WS-Y3): the local space's counters, where `MANYTALK_LOCAL_REPORT` asks.
+    mt_heap::local_report_from_env(&args.join(" "));
     // ADR-033 B.8 (test build `barrier-verify`): what the bypass test verified, on standard error
     // (a failure aborted the process at the collection that found it).
     #[cfg(feature = "barrier-verify")]

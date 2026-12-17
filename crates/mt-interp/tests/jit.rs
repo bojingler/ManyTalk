@@ -1789,6 +1789,7 @@ fn probed_registry(probe: PrimFn) -> PrimitiveRegistry {
             fun_in_attempt: e.fun_in_attempt,
             fun_speculative: e.fun_speculative,
             implemented: e.implemented,
+            escape: e.escape,
         })
         .collect();
     let tx: &'static [PrimitiveEntry] = Box::leak(tx.into_boxed_slice());

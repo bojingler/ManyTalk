@@ -502,6 +502,11 @@ pub fn process_check_cancellation(
 /// object and steps before it parks, `Scheduler::publish_parked`). The reference executor's one
 /// running process is the caller. A process another worker holds while it waits to lead a round
 /// of its own keeps its row without them, as before. The calling process's own row comes first.
+///
+/// Since slice WS-Y4 (ADR-037; the Processes view's local space) two more elements:
+/// `localWords`, the process's local domain's chunk words as its last slow path published them,
+/// and `localFreezes`, its freezes so far — both `nil` without `--low-latency`, 0 for a process
+/// without a domain.
 pub fn processes_snapshot(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -534,6 +539,9 @@ struct ProcessRow {
     running: u32,
     attempts: u32,
     members: u32,
+    /// Its local domain's chunk words and freezes (ADR-037; slice WS-Y4), `None` without
+    /// `--low-latency` or without a domain.
+    local: Option<(u64, u64)>,
 }
 
 /// The records of [`processes_snapshot`], read from the scheduler, the processes in their slots,
@@ -629,6 +637,11 @@ fn read_process_rows(
             .scratch
             .push(if name_copy.is_some() { nil } else { name });
         let (running, attempts, members) = counts.get(&info.pid.0).copied().unwrap_or_default();
+        let local = if heap.low_latency() {
+            Some(heap.local_process_counts(info.pid.0).unwrap_or((0, 0)))
+        } else {
+            None
+        };
         rows.push(ProcessRow {
             info,
             in_transaction,
@@ -636,6 +649,7 @@ fn read_process_rows(
             running,
             attempts,
             members,
+            local,
         });
     }
     rows
@@ -672,7 +686,7 @@ fn build_process_rows(
         rt_set_slot(heap, parts, 2, small(i64::from(row.members)))?;
         heap.set_tag(parts, Tag::VALUE);
         interp.scratch.push(parts);
-        let record = interp.new_array(heap, process, 10)?;
+        let record = interp.new_array(heap, process, 12)?;
         interp.scratch.push(record);
         let state = interp.intern(heap, process, info.state.name().as_bytes())?;
         let record = interp.scratch[outer_slot + 2];
@@ -701,6 +715,17 @@ fn build_process_rows(
         let workers = row.running + row.attempts + row.members;
         rt_set_slot(heap, record, 8, small(i64::from(workers)))?;
         rt_set_slot(heap, record, 9, parts)?;
+        // ADR-037 (slice WS-Y4): the local domain's chunk words and freezes, `nil` without the
+        // switch.
+        let (local_words, local_freezes) = match row.local {
+            Some((words, freezes)) => (
+                small(i64::try_from(words).unwrap_or(i64::MAX)),
+                small(i64::try_from(freezes).unwrap_or(i64::MAX)),
+            ),
+            None => (interp.nil, interp.nil),
+        };
+        rt_set_slot(heap, record, 10, local_words)?;
+        rt_set_slot(heap, record, 11, local_freezes)?;
         heap.set_tag(record, Tag::VALUE);
         let outer = interp.scratch[outer_slot];
         rt_set_slot(heap, outer, i, record)?;
@@ -872,6 +897,26 @@ pub fn collect_garbage(
         heap.collect(&mut roots);
     }
     ret(small(heap.collections() as i64))
+}
+
+/// `RuntimeDiagnostics class >> collectLocalGarbage` (ADR-037 D, E.3; the administrator's decision
+/// D193 (3); slice WS-Y3): a local collection of the sender's allocation domain alone — its own
+/// process waits, no other — under `--low-latency`, where the process runs the on twin with its
+/// domain attached (the class-side selector beside `collectGarbage`, D6); nothing otherwise.
+/// Answers the local collections the heap ran so far. Safe in ADR-037 B.2's audit: it stores
+/// nothing and keeps nothing, so that no freeze comes before it.
+pub fn collect_local_garbage(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    if heap.low_latency() && heap.local_attached() == Some(process.pid) {
+        interp.local_collect(heap, process, None);
+    }
+    ret(small(
+        i64::try_from(heap.local_counters().collections).unwrap_or(i64::MAX),
+    ))
 }
 
 /// `RuntimeDiagnostics class >> collectGarbageCompacting` (ADR-034 B.4; slice WS-RC2): a full
@@ -1373,6 +1418,8 @@ pub fn child_create(
     child.stack.push(callable);
     // The creator (the running process) stays rooted while the child's environment is built.
     activate_safe_callable_for(interp, heap, &mut child, 0, Some(process))?;
+    // ADR-037 G (slice WS-Y3b): what the child starts with escapes, the row a creation.
+    Interpreter::local_escape_process(heap, &mut child);
     interp.sched.spawn(Box::new(child), priority, pool);
     let answer = interp.scratch[if controlled { mark + 2 } else { mark + 1 }];
     interp.scratch.truncate(mark);

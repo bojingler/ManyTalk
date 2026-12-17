@@ -239,6 +239,7 @@ instantiation — is compiled once per mode.
 | `Level0` | the continuation in a session under `--level0` (M8.0; [part 8](level0.md)) |
 | `Speculative` | a helper running a speculative attempt (M8.0) |
 | `Level0Chain` | a process with an open chain under `--level0=broad` (M9.0; ADR-028 B.5; WS-L2.1) |
+| `PlainLowLatency` | ordinary execution under `--low-latency`, `Plain`'s on twin (ADR-037 F.3; D195; WS-Y2) |
 
 - **Guarded access.** The barrier's `dispatch` tests the access mode's constant
   `AccessMode::GUARDED` first. It is false for `Plain` and `InAttempt`, whose instantiations the
@@ -263,3 +264,24 @@ instantiation — is compiled once per mode.
   the mode refuses leaves the object as it was and an attempt logs each unit of an object older
   than it once, the entry a byte store makes; then it writes each unit by one read-modify-write of
   its word.
+- **The store's form** (ADR-037 F.3; D195 (3); WS-Y2). The barrier's owned stores and the trusted
+  stores take the store site's post-write half in a form named by a type
+  ([part 5](heap-and-collector.md#semispaces-handles-and-the-store-site)): `write_slot`,
+  `write_binding`, `write_slot_trusted`, `write_owned_slot_trusted` and
+  `write_bookkeeping_slot_trusted` keep their names in `ByFlag`'s form, which tests the switch
+  `--low-latency` — the runtime's stores and the primitives' off the hot loops —, and each has an
+  `_as::<…, F>` twin through which the interpreter stores in its mode's form (`Mode::Store`):
+  `Unengaged` in every mode but `PlainLowLatency`, whose `Engaged` tests the escape predicate with
+  no test of the switch. The access mode is the same `Plain` in both twins; only the store's form
+  differs.
+  `write_slot_resolving` has its `_as` twin too: the primitives that store on hot loops
+  (`basicAt:put:`, `instVarAt:put:`, the string builder's) store in their mode's form, and the
+  on twin calls their `::<PlainLowLatency>` instantiation from the registry's second table
+  (`entry_low_latency`; ADR-030 J.4 (a)), so that neither twin tests the switch there.
+- **The crossing's escape** (ADR-037 C.4; slice WS-Y3). The boundary engine's validations
+  (`validate`, `validate_store_into`, `validate_result`, `validate_structured`) escape their root
+  first under `--low-latency` (`SharedHeap::local_escape`): what crosses into another domain is
+  global before any check reads it — an immediate or a global root in O(1), a local root by the
+  walk over its local closure (rule 0's completed value included: a completed value with
+  referents walks them, the review RV-Y3's F7) —, and `objectId` escapes the object it names in
+  the world's table.
