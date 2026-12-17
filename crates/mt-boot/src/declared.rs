@@ -874,7 +874,7 @@ pub fn update_declared_bindings(
         (
             generated,
             metaclass,
-            code_classes(&view)?,
+            code_classes(&view, values)?,
             known,
             FacilityLayouts::read(&view),
             class_name,
@@ -1058,7 +1058,7 @@ pub fn bind_facilities(
         (
             generated,
             metaclass,
-            code_classes(&view)?,
+            code_classes(&view, values)?,
             known,
             FacilityLayouts::read(&view),
             variables,

@@ -144,6 +144,13 @@ class variables is a new version.
   advances the epoch, and a class's name is written once, when its class object is made.
 - **`classNamed:`** of a name no global binds searches the same list (`linkedClassNamed:`) where
   it walked every class.
+- **An application's build** (WS-K94; F22, F23). `bootstrapExcept:` looks each class its walk
+  visits up by name (`Behavior nameOf:`) in a dictionary of the application's classes, then
+  compares by identity; it scanned them all at each visit. `mt_boot::ImageView::find_symbol` is a
+  binary search of the sorted symbol table in place, the globals table's search; `method_at`
+  scans a class's selectors in place. The live compiler's `code_classes` takes `ScaledDecimal`
+  from the session's values, found when the image opened, where it walked the class table for
+  each method. A new Symbol's insertion still shifts the later entries (F8).
 
 **Mutable system state** lives behind services, which are actors from M3, reached through sealed
 class variables: `Transcript` and `SystemChangeNotifier` (WS-E4), `PackageManager` (WS-C8.1).

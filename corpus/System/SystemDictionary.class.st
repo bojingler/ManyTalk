@@ -40,7 +40,10 @@ An application's build (manytalk build --project; ADR-035 B.7, the administrator
 question 5 (a); slice WS-AP1) runs bootstrapExcept: instead of bootstrap: the same steps over the
 kernel's classes alone, found by a walk of the hierarchy that stops at the application's classes,
 compared by identity, so that no message is sent to one in the privileged boot process; the
-build's load step initialises them afterwards in ordinary processes.
+build's load step initialises them afterwards in ordinary processes. Since slice WS-K94 (the size
+audit's F22) the walk looks each class it visits up by its name in a dictionary of the
+application's classes, where it scanned them all at each visit: an application of 4 000 classes
+boots where it exhausted the step budget.
 
 A facility of the system, I am my own deep copy (deepCopyInto:, deepCopiesBySnapshot; D180)."
 Class {
@@ -233,9 +236,18 @@ SystemDictionary >> bootstrapExcept: applicationClassNames [
 	(ADR-021 C.8 (a′)), sends its class-side initialize in an ordinary process, under ADR-011 E.3
 	as a run-time class's, and seals its class side from the host. The globals are sealed here,
 	the application's class names among them, as classBind seals a run-time class's name. With
-	no application class this is bootstrap's sequence over the same classes in the same order."
+	no application class this is bootstrap's sequence over the same classes in the same order.
+	The application's classes are kept by the names they were defined under (Behavior nameOf:,
+	which sends the class nothing), so that the walk tests each class it visits with one lookup:
+	a scan of them at each visit was O((K + A) × A) for K kernel and A application classes, and an
+	application of 4 000 classes exhausted the step budget (the size audit's F22, slice WS-K94).
+	An IdentitySet of the classes would send each identityHash, which a class side may define."
 	| application kernel |
-	application := applicationClassNames collect: [ :name | self at: name ].
+	application := IdentityDictionary new: applicationClassNames size.
+	applicationClassNames do: [ :name |
+		| class |
+		class := self at: name.
+		application at: (Behavior nameOf: class) put: class ].
 	kernel := OrderedCollection new.
 	self kernelClassesUnder: Object except: application into: kernel.
 	self bootstrapGlobals.
@@ -248,9 +260,13 @@ SystemDictionary >> bootstrapExcept: applicationClassNames [
 { #category : #bootstrap }
 SystemDictionary >> kernelClassesUnder: aClass except: applicationClasses into: aCollection [
 	"Add aClass and its subclasses to aCollection, depth first in the order Behavior >>
-	withAllSubclasses answers them, leaving out every class of applicationClasses with its
-	subclasses — compared by identity before any message is sent to it (bootstrapExcept:)."
-	(applicationClasses anySatisfy: [ :each | each == aClass ]) ifTrue: [ ^ self ].
+	withAllSubclasses answers them, leaving out every application class with its subclasses.
+	applicationClasses maps each application class's name to the class (bootstrapExcept:): a class
+	is one of them when the class its name maps to is the class itself, by identity, told before
+	any message is sent to it — the name read by Behavior nameOf:, the lookup a hashed one in the
+	dictionary, its cost independent of the number of classes (the size audit's F22, slice
+	WS-K94)."
+	((applicationClasses at: (Behavior nameOf: aClass) ifAbsent: [ nil ]) == aClass) ifTrue: [ ^ self ].
 	aCollection add: aClass.
 	(Behavior subclassesOf: aClass) do: [ :each | self kernelClassesUnder: each except: applicationClasses into: aCollection ]
 ]

@@ -780,8 +780,13 @@ pub fn class_context(view: &ImageView<'_>, class: Oop) -> Result<ClassContext, L
     })
 }
 
-/// The [`CodeClasses`] of a loaded image, by class name.
-pub fn code_classes(view: &ImageView<'_>) -> Result<CodeClasses, LiveError> {
+/// The [`CodeClasses`] of a loaded image, by class name; `ScaledDecimal`'s, which no name finds
+/// (D175), from `values`' known classes: the session found it by class when it opened the image
+/// (`KnownClasses::with_scaled_decimal_of`), and no class declared later may take the numeric
+/// domain (§1.8.1), so the answer holds for the session's life. Slice WS-K94: that walk of the
+/// class table for each compiled or assembled method made `build --project`'s load step
+/// O(M × C), a third of its time at 30 000 classes (the size audit's F23 row).
+pub fn code_classes(view: &ImageView<'_>, values: &Values) -> Result<CodeClasses, LiveError> {
     let index = |name: &str| {
         view.class_named(name)
             .and_then(|class| class_index_of(view, class))
@@ -833,7 +838,7 @@ pub fn code_classes(view: &ImageView<'_>) -> Result<CodeClasses, LiveError> {
         string: index("String"),
         large_integer: index("LargeInteger"),
         float: index("Float"),
-        scaled_decimal: crate::inspect::scaled_decimal_class(view),
+        scaled_decimal: values.known().scaled_decimal,
         compiled_method: index("CompiledMethod"),
         compiled_block: index("CompiledBlock"),
         capture_manifest: index("CaptureManifest"),
@@ -906,7 +911,7 @@ pub fn compile_doit_into_image(
                 .ok_or_else(|| LiveError::Layout("the receiver has no class object".into()))?,
         };
         let context = class_context(&view, owner)?;
-        let classes = code_classes(&view)?;
+        let classes = code_classes(&view, values)?;
         let known = (
             view.nil(),
             view.special(special_objects::TRUE),
@@ -986,7 +991,7 @@ pub fn compile_method_into_image(
         let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
         // `class_context` refuses anything but a class or metaclass object (`LiveError::Layout`).
         let context = class_context(&view, class)?;
-        let classes = code_classes(&view)?;
+        let classes = code_classes(&view, values)?;
         let known = (
             view.nil(),
             view.special(special_objects::TRUE),
@@ -1067,7 +1072,7 @@ pub fn assemble_method_into_image(
     let (context, classes, known_oops) = {
         let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
         let context = class_context(&view, class)?;
-        let classes = code_classes(&view)?;
+        let classes = code_classes(&view, values)?;
         let known = (
             view.nil(),
             view.special(special_objects::TRUE),
@@ -1553,7 +1558,7 @@ pub fn define_class(
             inherited_slots,
             inherited_rules,
             policy,
-            classes: code_classes(&view)?,
+            classes: code_classes(&view, values)?,
             known: (
                 view.nil(),
                 view.special(special_objects::TRUE),

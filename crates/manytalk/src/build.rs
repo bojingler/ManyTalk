@@ -50,7 +50,7 @@
 //! loads half an image and a failed write leaves the old image in place ([`write_atomically`]).
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -122,14 +122,27 @@ pub fn build(
 
 /// The classes the packages `application` define, in the packages' load order (`plan.packages`)
 /// and each package's classes in the plan's hierarchy order, superclass first.
+///
+/// The plan's classes are grouped by package in one pass (slice WS-K94, reading the boot's path
+/// for the size audit's F22): a pass over every class for each package was O(P × C), quadratic
+/// in an application that grows by packages.
 fn application_classes<'p>(
     plan: &'p BootPlan,
     application: &BTreeSet<&str>,
 ) -> Vec<&'p PlannedClass> {
+    let mut by_package: BTreeMap<&str, Vec<&'p PlannedClass>> = BTreeMap::new();
+    for class in &plan.classes {
+        if application.contains(class.package.as_str()) {
+            by_package
+                .entry(class.package.as_str())
+                .or_default()
+                .push(class);
+        }
+    }
     plan.packages
         .iter()
-        .filter(|package| application.contains(package.as_str()))
-        .flat_map(|package| plan.classes.iter().filter(move |c| &c.package == package))
+        .filter_map(|package| by_package.remove(package.as_str()))
+        .flatten()
         .collect()
 }
 

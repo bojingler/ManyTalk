@@ -41,6 +41,14 @@ Each phase hands a heap to the next:
 Build-time initialisation therefore lives in the corpus, never in Rust, and never at run start:
 `run`, `test` and `serve` initialise nothing.
 
+**An application's build** (`build --project`, ADR-035 B.7). The boot sends `bootstrapExcept:`
+with the application's class names. Its walk of the hierarchy looks each class it visits up by the
+name it was defined under (`Behavior nameOf:`) in a dictionary of the application's classes and
+compares by identity, so the privileged process sends an application class nothing and the walk
+is linear in the classes (WS-K94; the size audit's F22). The load step after it installs each
+method from the host: `ImageView`'s lookups search the sorted symbol and globals tables in place,
+and the live compiler's classes take `ScaledDecimal` from the session's values (F23).
+
 **Phase 3's limits.** `manytalk build` keeps the Rust lowering of phase 1 to build the image (the
 administrator's decision D37, question 14: the fixpoint only, a self-hosted build deferred,
 ADR-009's phase 3 amended), and doits stay on the Rust compiler (question 13). Parcels (M10) will
