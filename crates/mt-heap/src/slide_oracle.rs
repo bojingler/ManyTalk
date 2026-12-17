@@ -263,9 +263,9 @@ impl Summary {
         for r in 0..regions {
             dest.push(live);
             let mut within = 0u16;
-            for b in r * per_region..((r + 1) * per_region).min(blocks) {
+            for word in &bits.words[r * per_region..((r + 1) * per_region).min(blocks)] {
                 offset.push(within);
-                let n = bits.words[b].count_ones() as u16;
+                let n = word.count_ones() as u16;
                 within += n;
                 live += usize::from(n);
             }
