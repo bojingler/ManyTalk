@@ -1311,8 +1311,8 @@ per cent.
   beyond the backoff) and those that waited for a grant or a pending state apart; aborted, by an
   exception that crossed the boundary, a cancellation and a witness exhaustion — counted where an
   attempt ends, beside the Processes view's live *Provisional attempts*.
-- **The JIT** (since slice WS-E11; ADR-036 as amended; `RuntimeDiagnostics jit` read by `ToolSession
-  >> jitDiagnostics`):
+- **The JIT** (since slice WS-E11; ADR-036 as amended; `RuntimeDiagnostics jit` read by
+  `ToolSession >> jitDiagnostics`):
   - **The code region**: the setting (`--jit`), the code table's entries — a method in a mode each —
     and those with code with their bytes, the code published in the region against its size now
     and its limit (`--jit-code-limit`), its flushes and growths, and whether it is full, waiting for
