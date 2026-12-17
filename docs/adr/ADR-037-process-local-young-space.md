@@ -1,17 +1,19 @@
 # ADR-037: A process-local young space: ADR-030's level one revisited on today's heap — one local space per allocation domain, an escape test at the store site, escapes in place, non-moving local collections, every global stop taking the local spaces
 
-Status: **Accepted** by the administrator's decision D193 (2026-12-15), conditional on its item
-(7): built once the holds' last rows advise nothing against it (K.5, K.6). **Being built** since
-the administrator's decision D195 (2026-12-16), which met (7) by judgment and builds it in every
-executor at no cost without its switch: slice WS-Y2 built the switch and the store's post-write
-half (F.3 as built; "Implementation notes of slice WS-Y2"), slices WS-Y3 and WS-Y3b the space,
-its domains and collections, slice WS-Y4 its remaining parts — compaction and the re-form with
-space 3, the stack's low-water mark, the System view's counters ("Implementation notes of slice
-WS-Y4"); Level 0 with the switch stays refused (J.6 as read by WS-Y4). Drafted on D191 ("Yes,
-please start M3."). Written by slice WS-Y0, round GC0's design round; documents only, no code
-changed. Phase 1 wrote the design's outline and the prototype's plan (J); phase 2 (the same day)
-built the prototype on the measuring branch ws-y0-proto, which never merges, and filled K with its
-readings and a recommendation.
+Status: **Accepted** by the administrator's decision D193 (2026-12-15), conditional on its item (7):
+built once the holds' last rows advise nothing against it (K.5, K.6). **Built** on the
+administrator's decision D195 (2026-12-16), which met (7) by judgment and builds it in every
+executor at no cost without its switch: slice WS-Y1 audited the hot primitives (B.2), slice WS-Y2
+built the switch and the store's post-write half (F.3 as built; "Implementation notes of slice
+WS-Y2"), slices WS-Y3 and WS-Y3b the space, its domains and collections, slice WS-Y4 its remaining
+parts — compaction and the re-form with space 3, the stack's low-water mark, the System view's
+counters ("Implementation notes of slice WS-Y4") — and slice WS-Y5 the x86-64 store test; Level 0
+with the switch stays refused (J.6 as read by WS-Y4). Slice WS-Y6's holds read the off form within
+1 % of main in every executor, the administrator's merge condition D196 (K.7), and it merged
+with its on form's costs as follow-ups (D197). Drafted on D191 ("Yes, please start M3."). Written by
+slice WS-Y0, round GC0's design round; documents only, no code changed. Phase 1 wrote the design's
+outline and the prototype's plan (J); phase 2 (the same day) built the prototype on the measuring
+branch ws-y0-proto, which never merges, and filled K with its readings and a recommendation.
 Date: 2026-12-15
 Spec: §1.3, §2.2, §3.3, §4.10, §6.8, §6.9, §7, §15, §16.7, §17, §22 to §26, §27.6.8, §28.3, §28.5,
 §29, §29.1, §34.4. ADR-002, -005, -011 (WS-K91's amendment), -015, -018, -019, -020, -022, -023,
@@ -1607,6 +1609,6 @@ as the semispaces' do.
 
 **Open points for the holds** (read by slice WS-Y6, K.7): the off form's five placements against
 main (D195 (4), D196) with `basic_new`'s and `shallowCopy`'s rows in it and the paths item 5 (a)
-lists; the number boxes global
-under the switch; the compaction's evacuation serial on the leader (space 3's live words at a stop:
-0.6 M in all over the suite's 165 stops); the decommit of N5 on Windows.
+lists. Open after them: the number boxes global under the switch; the compaction's evacuation
+serial on the leader (space 3's live words at a stop: 0.6 M in all over the suite's 165 stops);
+the decommit of N5 on Windows.

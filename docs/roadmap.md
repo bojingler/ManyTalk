@@ -229,7 +229,7 @@ administrator accepted it (D184; [conformance.md](conformance.md), "At 0.8.1's c
 **On main since 0.8.1** (the CHANGELOG's `[Unreleased]` has each): the size audit's slices that
 D179 ordered after 0.8.1, two test fixes from 0.8.1's release gate, and the first round after the
 profiling round PF (D187: the check and the runner faster, no coverage traded), and the measures
-of round GC0 that D189 took.
+of round GC0 that D189 took, and the process-local young space behind `--low-latency` (D195).
 - **The JIT's code region grows on its misses** (WS-K80; F9; D185): it starts at 64 MiB and doubles,
   nothing moving, when activations of refused methods and recompilations show that the working set
   does not fit, up to `--jit-code-limit` (1 GiB by default); a full region decides by a census of
@@ -314,7 +314,20 @@ of round GC0 that D189 took.
   global stops inside requests go from 3 a run to none and local pauses stay under 0.1 ms; a
   compiled store pays about 2 ns, allocation-heavy compiled code 6 to 8 %, garbage-heavy code runs
   30 to 38 % faster, and the image suite's wall takes 1.03 (reference) to 1.04 (JIT) of its time.
-  It is built behind `--low-latency` (D193), the switch off costing nothing measurable.
+- **The process-local young space** (WS-Y1 to WS-Y6; D193, D195, D196;
+  [ADR-037](adr/ADR-037-process-local-young-space.md), built): with `--low-latency`, under the
+  reference executor, the interpreter and the JIT (arm64 and x86-64), each process and actor
+  allocates into a local space of its own (`--gc-local-budget`, 1 MiB by default), collected by
+  itself without stopping the world, its escapes marked in place; `RuntimeDiagnostics
+  collectLocalGarbage` and `localSpace`, the System view's counters, `scripts/check.sh`'s
+  `--low-latency` legs. Off by default, and off it costs nothing measurable: on the release
+  machine at five placements the interpreter reads 0.29 % slower than before, the JIT 0.79 % and
+  the reference suite's wall 0.25 % (D196: at most 1 %). On, a heavy 1 GB MCP session's global
+  stops inside requests fall from 133 to 33 per 1 000 and those over 50 ms from 3 a run to none,
+  none meets a client polling beside it, and the longest stop halves (79 to 41 ms); the price is
+  throughput — the suite's wall 2.7 to 3.2 % (reference) and 7.4 % (`--parallel --jit on`),
+  allocation 5 to 15 %, a compiled store about 3.3 ns, an actor's turn 15 to 17 %, a big
+  evaluation 5 % —, while garbage-heavy code runs 15 to 33 % faster (ADR-037 K.7).
 - **The architecture's parts follow the modules** (D194; WS-D4): each part names its modules, and
   `tools/architecture_check.py` in `scripts/check.sh` fails a change to a module that neither
   updates its part nor says `Architecture: unchanged (reason)`; a bug fix changes the CHANGELOG
@@ -448,15 +461,23 @@ profiling round, every program's —
 ### Smaller items
 
 Each is recorded in the documents for the stream that next works there:
-- **The young space's build** (D193), on the administrator's judgment above: B.2's audit of the
-  hot primitives first, then the space, the store's test in both executors and the x86-64
-  template (the prototype has none), `--low-latency` and `--gc-local-budget`, the local
-  collection and the freezes, `collectLocalGarbage` and the System view's counters; the off form
-  shown unmeasurable before it lands, and the readings taken again on the built layout with a
-  concurrent client beside the big evaluations (ADR-037 K.6, J.6).
+- **The young space's on form, where it costs more than the prototype** (ADR-037 K.7; D193 (5);
+  D197: the young space's next slice): the compiled store test, about 3.3 ns against the prototype's
+  2 (storeRef 1.053 to 1.057 with the switch, above D193 (5)'s 5 %); the allocation's route under
+  the switch, about 9 ns an object (the on twin's `basicNew` and `new:` through B.1's route out of
+  line; allocation-heavy compiled rows 1.12 to 1.15 against the prototype's 1.05 to 1.08); an
+  actor's turn, 15 to 17 % (its domain lives one turn); the parallel suite's wall, 7.4 % against the
+  prototype's 4 %. In the same hold the off form read 1.008 and 1.010 of main's time under
+  `--parallel --jit on` at L0 and L1, outside D196's rule: to read at five placements. D197 asks the
+  store test back under 5 %, the allocation's route toward the prototype's cost and that reading.
+- **The young space's remaining parts** (ADR-037 H, J.6 and the notes of WS-Y3 and WS-Y4):
+  Level 0 with the switch, refused today (M); the off form's paths that still test the switch
+  (`new_object`, `new_array`, `copy_array`, `build_environment`, `copy_shared`); Float and
+  LargeInteger boxes allocated global under the switch; the compaction's evacuation of space 3,
+  serial on the leader; the decommit of a worker's local pages on Windows (N5).
 - **The System view's pressure counters** (WS-E11; not urgent): the idle trigger's counts on the
   page, the collections by trigger and their pauses in buckets, the transactions' totals and a
-  JIT reading; the young space's own counters come with its build.
+  JIT reading; the young space's own counters are there since WS-Y4.
 - **The size audit's slices** ([size-sensitivity-audit.md](size-sensitivity-audit.md), section
   9; the administrator, 2026-12-08: test runs are not to be trusted to find size edge cases, and
   applications will add many classes and methods), in D179's order after 0.8.1:
@@ -475,10 +496,6 @@ Each is recorded in the documents for the stream that next works there:
     back is planned in the notes, not built;
   - a stale census (the dead code a collection has not yet freed) can let a region grow where a
     flush would have done, bounded by the limit;
-- **The barrier verifier's log at size** (found again by WS-AVW): the largest worker's log holds
-  about 3.9 M of its 4 194 304 records (93 %) in the gate's verifying forms, at any worker count and
-  since at least 0.8.1; an overflow fails the run. A test that stores more between two forced
-  collections would overflow it: the log sized by the interval, grown, or flushed.
 - **`manytalk test --jobs N --parallel`** (WS-AVL): each session takes the default workers, 127 on
   a 128-thread machine, so 128 jobs run 16 256 workers; a default divided among the sessions.
 - **The JIT's baseline templates for the bit operations** (D188; WS-PF5): `bitShift:`, `bitAnd:`,
@@ -517,6 +534,10 @@ Each is recorded in the documents for the stream that next works there:
   `SharedCopyTest>>testDeepCopiesOfSharedCollectionsUnderCommitsKeepTheirInvariants` and
   `CorpusParseTest>>testParsesClassGroup15` reached their 10 s in the check's verifying forms at
   15 workers beside two other checks (WS-K91), each passing alone; a bounded look (D75) at each.
+  Two more on main as on the young space's branch: a Level 0 debug assertion in the unwinding
+  (`unwind.rs`) under heavy load, about once in 1 400 runs on either, and
+  `McpEndpointTest>>testTheLoopHandsACancelWhenTheEvaluationsPidIsRecorded`, which timed out at
+  10 s once in a check's verifying leg and not again in 5 900 runs beside six suites.
 - **Level 0's tables at run time** (WS-K82): sized when the session opens, so an application
   loaded into the image later keeps the start-time sizes; growing them on evictions is the option
   left.
@@ -609,13 +630,6 @@ Each is recorded in the documents for the stream that next works there:
   baseline staying 0.8.0's (D182), measured again with the next release outside the 0.8 series.
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.
-- **The young space's build** (D193 (7), (8); [ADR-037](adr/ADR-037-process-local-young-space.md)
-  K.6): the last readings are in. On the image suite the space costs 3 to 4 % of the wall, and
-  on throughput alone it falls short of D193 (8)'s 1:2, with no wall-time gain. Its gain shows
-  where it was measured, a heavy session's stops inside requests and pauses over 50 ms going to
-  none; what that is worth to the other processes a global stop halts is not measured. Whether
-  the build goes ahead on that balance is the administrator's judgment; which executors engage
-  the space (ADR-037's question 4) is open too.
 - **The decision queue:** no question in it is open. Its thirteen items are decided
   ([decisions.md](decisions.md), "The decision queue").
 
