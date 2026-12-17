@@ -111,6 +111,23 @@ objects, dead by I1) that domain's holes, filled or poisoned as a collection's, 
 objects pinned where they are; the heap rule is debited only for the orphans' dead words past
 sixteen budgets.
 
+**The fast frame** (WS-Y7; D197 (3)). Once `alloc_local` placed an object with the domain attached,
+no stretch blocked and no stress setting, the thread's slot holds the frame open for that process
+(`fast_pid`) up to the due point (`fast_due`: the bump pointer at which the words since the last
+local collection reach the budget, the two advancing together within a frame), and
+`Heap::alloc_local_fast` bumps there: one access to the slot, the stops' count compared, no lock, no
+shared counter written, nothing changed when it answers `None`. An attach, a detach, a block, a
+collection, a freeze, a domain's end and every frame reset close it, the next slow allocation opens
+it again, and its size cut counts the header words as `alloc_local`'s does (review RV-Y7's fix: it
+first cut at the slots alone), so every local collection falls where the slow path alone puts it
+(the reference executor's exact counts; debug builds assert, in `alloc_low_latency`, that every fast
+object passes the route and the cut). A domain's end counts a chunk's pinned lines by the bitmap's
+words (`pinned_lines`), the local space's maps (the registry, the numbers, the publications) hash
+their dense keys multiplicatively (`KeyHasher`, the product's high half folded into its low one),
+and an ended domain's record becomes the thread's spare for its next new domain (`Dom::recycle`), so
+that an actor's turn — a domain begun and ended — allocates no record (ADR-037's notes of WS-Y7,
+item 3).
+
 **Escapes** happen in place (C.2): the store's out-of-line path, and the runtime's crossings
 (`SharedHeap::local_escape`), walk the value's closure through the domain's plain objects with a
 stack of the thread's (reserved at its first attach; the walk never nests; RV-Y3's F2), setting
@@ -234,6 +251,17 @@ seats — k − 1 for k copying threads, chosen per collection by the count-up
   first collection past 32 MiB live.
 - **No waiting for seats.** The copy never waits for a seat, so under the reference executor, whose
   only worker leads, the copy threads are its helpers.
+- **The job slot** (`JobSlot`, one cache line; ADR-032 A.3). It holds the job's address, its entry
+  (`join::<H>`, how a helper takes part in a job of type `H`), the helpers inside and the seats
+  left. The leader writes its job, then calls `publish`, never inlined, which claims the slot by a
+  compare-and-swap of the entry from null and stores the seats and the address; a helper raises
+  `users`, loads the address, takes a seat, loads the entry and calls it with the address; the
+  retract clears the address, waits until `users` is zero, and clears the seats and the entry. The
+  copy, the compaction, the re-form's mark and the verifiers' scans publish through it, one job at
+  a time — a job that finds the slot claimed (a second heap sharing the copy threads) runs without
+  helpers. A helper reads nothing of the leader's frame but the job itself (WS-K98, WS-K99: the
+  slot held the address of a fat reference on that frame, one of whose words AArch64's store-pair
+  optimizer moved past the publish's release store in the heap verifier's build).
 - **Work.** Threads claim objects by a compare-and-swap of their header, scan from private stacks,
   hand work to idle threads through donation deques, and end each scan phase on one busy count. An
   attempt label's open chunk is shared by the threads, so its ranges stay as few as the serial

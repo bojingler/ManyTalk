@@ -153,6 +153,39 @@ thread_local! {
     static WALK: RefCell<Vec<Oop>> = const { RefCell::new(Vec::new()) };
 }
 
+/// The local space's maps' hasher (slice WS-Y7, ADR-037's notes of the slice, item 3): keys are
+/// pids and domain numbers, dense counters, so a multiplicative hash spreads them (std only,
+/// ADR-007, as `mt_authority`'s `IdHasher`); SipHash cost a turn of an actor (a domain begun
+/// and ended) several hundred instructions over its registry, number and publication maps.
+#[derive(Default)]
+struct KeyHasher(u64);
+
+impl std::hash::Hasher for KeyHasher {
+    /// The product's high half folded into its low one: a product's low bits depend on the
+    /// key's low bits alone, and the registry's shard keys share `pid % 64` (review RV-Y7), while
+    /// the table indexes its buckets by the low bits.
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(8) ^ u64::from(b)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(u64::from(n));
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (n ^ self.0).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
+/// A map of the local space keyed by a pid or a domain's number ([`KeyHasher`]).
+type KeyMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<KeyHasher>>;
+
 /// A run of space 3's words, `(start, end)`.
 type Run = (usize, usize);
 
@@ -937,7 +970,7 @@ struct Ids {
     next: u32,
     free: Vec<u32>,
     /// A number's pid, for the slow path that finds a value of a parked domain.
-    pid: HashMap<u32, u64>,
+    pid: KeyMap<u32, u64>,
 }
 
 /// The pool of free chunks (start, end), and the lock every carve of space 3 takes.
@@ -985,7 +1018,7 @@ pub(crate) struct LocalSpace {
     /// The pinned-line bitmap: a bit a line.
     pins: Space,
     pool: Mutex<Pool>,
-    registry: Vec<Mutex<HashMap<u64, Box<Dom>>>>,
+    registry: Vec<Mutex<KeyMap<u64, Box<Dom>>>>,
     ids: Mutex<Ids>,
     /// The global stops that took the space: a domain's record and a worker's frame belong to one.
     epoch: AtomicU64,
@@ -1004,7 +1037,7 @@ pub(crate) struct LocalSpace {
     /// Per live domain, by its process's pid, its chunk words and its freezes so far, published at
     /// its slow paths — a refill, a collection, a freeze — for the Processes view (slice
     /// WS-Y4): a domain attached on another worker is out of the registry while it runs.
-    published: Mutex<HashMap<u64, (u64, u64)>>,
+    published: Mutex<KeyMap<u64, (u64, u64)>>,
     pub(crate) stats: LocalStats,
 }
 
@@ -1042,7 +1075,7 @@ impl LocalSpace {
             mark: table(8, side_words(reserve, 128))?,
             pins: table(8, side_words(reserve, LINE_WORDS * 64))?,
             pool: Mutex::new(Pool::default()),
-            registry: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
+            registry: (0..SHARDS).map(|_| Mutex::new(KeyMap::default())).collect(),
             ids: Mutex::new(Ids {
                 next: 1,
                 ..Ids::default()
@@ -1051,7 +1084,7 @@ impl LocalSpace {
             recycles: AtomicU64::new(0),
             frozen_dead: AtomicUsize::new(0),
             debited: AtomicUsize::new(0),
-            published: Mutex::new(HashMap::new()),
+            published: Mutex::new(KeyMap::default()),
             stats: LocalStats::default(),
         })
     }
@@ -1068,7 +1101,7 @@ impl LocalSpace {
     }
 
     #[inline]
-    fn shard(&self, pid: u64) -> &Mutex<HashMap<u64, Box<Dom>>> {
+    fn shard(&self, pid: u64) -> &Mutex<KeyMap<u64, Box<Dom>>> {
         &self.registry[(pid as usize) % SHARDS]
     }
 
@@ -1103,6 +1136,16 @@ impl LocalSpace {
     #[inline]
     fn escaped_at(&self, w: usize) -> bool {
         Self::bit(&self.escaped, w / 2)
+    }
+
+    /// The pinned lines of chunk `s..e` (granule-aligned, so its lines fill whole words of the
+    /// bitmap): a population count a bitmap word (slice WS-Y7; a test a line before — 256 of
+    /// them for a granule's chunk at every domain's end, an actor's turn's).
+    fn pinned_lines(&self, s: usize, e: usize) -> usize {
+        debug_assert!(s.is_multiple_of(LINE_WORDS * 64) && e.is_multiple_of(LINE_WORDS * 64));
+        (s / LINE_WORDS / 64..e / LINE_WORDS / 64)
+            .map(|w| self.pins.load(w).count_ones() as usize)
+            .sum()
     }
 
     /// Pins the lines of `w..w + n`.
@@ -1226,6 +1269,34 @@ impl Dom {
         }
     }
 
+    /// A record taken again for process `pid`'s new domain `id` (slice WS-Y7: the thread's spare
+    /// record, [`Slot::spare`]): [`Dom::new`]'s state, its vectors' room kept up to a bound.
+    fn recycle(&mut self, id: u32, pid: u64, epoch: u64) {
+        /// The room a spare record's vectors keep (entries), so that a thread's spare holds
+        /// little past a large domain's end.
+        const KEPT: usize = 256;
+        let keep = |v: &mut Vec<(usize, usize)>| {
+            v.clear();
+            if v.capacity() > KEPT {
+                v.shrink_to(KEPT);
+            }
+            std::mem::take(v)
+        };
+        let (chunks, holes, marked, escaped_ranges) = (
+            keep(&mut self.chunks),
+            keep(&mut self.holes),
+            keep(&mut self.marked),
+            keep(&mut self.escaped_ranges),
+        );
+        *self = Dom {
+            chunks,
+            holes,
+            marked,
+            escaped_ranges,
+            ..Dom::new(id, pid, epoch)
+        };
+    }
+
     /// The chunks are gone (a global stop took them).
     fn reset(&mut self, epoch: u64) {
         self.epoch = epoch;
@@ -1265,7 +1336,39 @@ struct Slot {
     end: Cell<usize>,
     since: Cell<usize>,
     epoch: Cell<u64>,
+    /// **The fast frame** (slice WS-Y7; B.1, D.1): the pid of the process whose requests
+    /// [`Heap::alloc_local_fast`] may bump into the frame, [`NO_FAST`] for none — set by
+    /// [`Heap::alloc_local`] once it placed an object with the domain attached, not blocked and
+    /// not quiet, and no stress setting; cleared by everything that changes the frame, the
+    /// domain's record or the stretch (an attach, a detach, a block, a local collection, a
+    /// freeze, a domain's end, a frame reset), so that a fast allocation finds B.1's slot
+    /// conditions as the slow path last found them.
+    fast_pid: Cell<u64>,
+    /// The bump pointer at which the attached domain's words since its last local collection
+    /// reach the budget (D.1's due point, `since` and `top` advancing together within a frame):
+    /// a fast allocation starts below it, so that every local collection falls where the slow
+    /// path's `local_due` puts it — the reference executor's exact counts (H).
+    fast_due: Cell<usize>,
     dom: RefCell<Option<Box<Dom>>>,
+    /// An ended domain's record kept for the thread's next new domain (slice WS-Y7, ADR-037's
+    /// notes of the slice, item 3: an actor's turn begins and ends a domain, whose record and
+    /// vectors were allocated and freed each time).
+    spare: RefCell<Option<Box<Dom>>>,
+}
+
+/// [`Slot::fast_pid`]'s value for no fast frame.
+const NO_FAST: u64 = u64::MAX;
+
+impl Slot {
+    /// The allocation frame emptied (a collection, a freeze, a stop took it), the fast frame
+    /// with it.
+    #[inline]
+    fn reset_frame(&self) {
+        self.top.set(0);
+        self.end.set(0);
+        self.since.set(0);
+        self.fast_pid.set(NO_FAST);
+    }
 }
 
 thread_local! {
@@ -1278,7 +1381,10 @@ thread_local! {
             end: Cell::new(0),
             since: Cell::new(0),
             epoch: Cell::new(0),
+            fast_pid: Cell::new(NO_FAST),
+            fast_due: Cell::new(0),
             dom: RefCell::new(None),
+            spare: RefCell::new(None),
         }
     };
 }
@@ -1513,9 +1619,7 @@ impl SharedHeap {
                 Some(dom) if dom.id == d => {
                     if self.walk(dom, value) {
                         // A whole freeze inside the walk: the worker's frame goes with the chunks.
-                        slot.top.set(0);
-                        slot.end.set(0);
-                        slot.since.set(0);
+                        slot.reset_frame();
                     }
                     true
                 }
@@ -1933,10 +2037,7 @@ impl SharedHeap {
             for &(s, e) in &dom.chunks {
                 // The chunk's lines an escaped object pins (C.2: every escape pins its lines);
                 // the others hold the ended domain's plain objects, dead by I1.
-                let pinned = (s / LINE_WORDS..e / LINE_WORDS)
-                    .filter(|&line| LocalSpace::bit(&local.pins, line))
-                    .count()
-                    * LINE_WORDS;
+                let pinned = local.pinned_lines(s, e) * LINE_WORDS;
                 if pinned > 0 {
                     // F, global in place, each granule's LX bit kept: an adopter's on-twin store
                     // test (C.3 (ii)) must not take an escaped object for a plain-chunk holder.
@@ -2004,8 +2105,19 @@ impl SharedHeap {
         let dom = lock(self.local.shard(pid)).remove(&pid);
         if let Some(mut dom) = dom {
             self.end_dom(&mut dom);
+            keep_spare(dom);
         }
     }
+}
+
+/// Keeps an ended domain's record as the thread's spare, unless it has one (slice WS-Y7).
+fn keep_spare(dom: Box<Dom>) {
+    SLOT.with(|slot| {
+        let mut spare = slot.spare.borrow_mut();
+        if spare.is_none() {
+            *spare = Some(dom);
+        }
+    });
 }
 
 /// A local collection's roots (D.2): a function that hands every root oop of the domain to the
@@ -2057,12 +2169,19 @@ impl Heap {
     #[inline(always)]
     pub fn set_slot_as<F: StoreForm>(&self, oop: Oop, index: usize, value: Oop) {
         // The running domain for the on twin's stores alone: a `ByFlag` store's out-of-line path
-        // decides by the chunks' owners (C.3), so that its fast path loads nothing more.
-        let domain = match F::LOCAL {
-            LocalForm::On => self.running_domain,
-            LocalForm::Off | LocalForm::Flag => DomainId::NONE,
-        };
-        self.shared.set_slot_in::<F>(oop, index, value, domain);
+        // decides by the chunks' owners (C.3), so that its fast path loads nothing more. The on
+        // twin's store inlined whole into its caller (slice WS-Y7: out of line it was a call more
+        // than the off twins' on every store of a hot primitive); the other forms' as before.
+        match F::LOCAL {
+            LocalForm::On => {
+                self.shared
+                    .set_slot_inlined::<F>(oop, index, value, self.running_domain);
+            }
+            LocalForm::Off | LocalForm::Flag => {
+                self.shared
+                    .set_slot_in::<F>(oop, index, value, DomainId::NONE);
+            }
+        }
     }
 
     /// Attaches process `pid`'s domain to this worker for a quantum (ADR-037 H): its record into
@@ -2087,7 +2206,13 @@ impl Heap {
             Some(dom) => dom,
             None => {
                 let id = shared.local_new_id(pid);
-                Box::new(Dom::new(id, pid, epoch))
+                match SLOT.with(|slot| slot.spare.borrow_mut().take()) {
+                    Some(mut dom) => {
+                        dom.recycle(id, pid, epoch);
+                        dom
+                    }
+                    None => Box::new(Dom::new(id, pid, epoch)),
+                }
             }
         };
         if dom.epoch != epoch {
@@ -2105,6 +2230,7 @@ impl Heap {
             slot.end.set(dom.end);
             slot.since.set(dom.since);
             slot.epoch.set(epoch);
+            slot.fast_pid.set(NO_FAST);
             *slot.dom.borrow_mut() = Some(dom);
         });
         self.running_domain = DomainId(id);
@@ -2120,6 +2246,7 @@ impl Heap {
                 return None;
             }
             slot.attached.set(false);
+            slot.fast_pid.set(NO_FAST);
             let mut dom = slot.dom.borrow_mut().take()?;
             if slot.epoch.get() == dom.epoch {
                 dom.top = slot.top.get();
@@ -2177,7 +2304,10 @@ impl Heap {
     /// Opens a stretch in which the route allocates global (B.2: a `Freeze` row or a native step
     /// runs); [`local_unblock`](Self::local_unblock) closes it. Nested stretches count.
     pub fn local_block(&self) {
-        SLOT.with(|slot| slot.blocked.set(slot.blocked.get() + 1));
+        SLOT.with(|slot| {
+            slot.blocked.set(slot.blocked.get() + 1);
+            slot.fast_pid.set(NO_FAST);
+        });
     }
 
     /// Closes a stretch [`local_block`](Self::local_block) opened.
@@ -2266,11 +2396,13 @@ impl Heap {
                     return None;
                 }
                 slot.attached.set(false);
+                slot.fast_pid.set(NO_FAST);
                 slot.dom.borrow_mut().take()
             });
             self.running_domain = DomainId::NONE;
             if let Some(mut dom) = dom {
                 self.shared.end_dom(&mut dom);
+                keep_spare(dom);
             }
             return;
         }
@@ -2319,6 +2451,11 @@ impl Heap {
     /// when space 3 has no chunk left. Pointer slots are `nil`, bytes and words zero; the
     /// identity hash from the worker's stream, as [`Heap::alloc_with`]'s. Not a GC point: the
     /// caller ran the local collection [`local_due`](Self::local_due) asked for first.
+    ///
+    /// Since slice WS-Y7 it opens the **fast frame** for the attached process once it placed the
+    /// object — no stress setting, no stretch blocked, the domain no longer quiet —, so that its
+    /// next requests bump in [`alloc_local_fast`](Self::alloc_local_fast) until the frame's end
+    /// or the due point.
     pub fn alloc_local(&mut self, request: AllocRequest) -> Result<Oop, LocalRefused> {
         if request.len > MAX_LOCAL_WORDS {
             return Err(LocalRefused::Global);
@@ -2331,6 +2468,8 @@ impl Heap {
         let shared = self.shared.clone();
         let serial = shared.serial;
         let epoch = shared.local.epoch.load(Ordering::Acquire);
+        let budget = shared.local.config.budget_words;
+        let fast = shared.local.config.stress_every == 0;
         let mut refilled = false;
         let start = SLOT.with(|slot| {
             if slot.serial.get() != serial || !slot.attached.get() {
@@ -2339,9 +2478,7 @@ impl Heap {
             if slot.epoch.get() != epoch {
                 // A global stop took the chunks since the frame was set.
                 slot.epoch.set(epoch);
-                slot.top.set(0);
-                slot.end.set(0);
-                slot.since.set(0);
+                slot.reset_frame();
                 if let Some(dom) = slot.dom.borrow_mut().as_deref_mut() {
                     dom.reset(epoch);
                 }
@@ -2356,14 +2493,105 @@ impl Heap {
                 refilled = true;
             }
             slot.top.set(top + total);
-            slot.since.set(slot.since.get() + total);
+            let since = slot.since.get() + total;
+            slot.since.set(since);
             if let Some(dom) = slot.dom.borrow_mut().as_deref_mut() {
                 dom.quiet = false;
                 dom.stress = dom.stress.saturating_add(1);
+                // The fast frame (slice WS-Y7): the next requests of this domain's process bump
+                // below the due point, `since` reaching the budget at `fast_due`.
+                if fast && slot.blocked.get() == 0 {
+                    slot.fast_pid.set(dom.pid);
+                    slot.fast_due
+                        .set(top + total + budget.saturating_sub(since));
+                }
             }
             Ok(top)
         })?;
-        let hash = self.state.next_hash();
+        let oop = Self::local_init(
+            &shared,
+            &mut self.state,
+            &mut self.alloc_stats,
+            &self.local_tally,
+            start,
+            header,
+            total,
+            &request,
+        );
+        if refilled {
+            self.local_flush_tally();
+        }
+        Ok(oop)
+    }
+
+    /// **The local route's fast path** (slice WS-Y7; ADR-037 B.1, D.1, the administrator's
+    /// decision D197 (3)): `request` bumped into the attached domain's frame for process `pid`
+    /// when the fast frame is open for it (the thread's slot: attached, not blocked, not quiet,
+    /// no stress setting, as [`alloc_local`](Self::alloc_local) last found them), the frame's
+    /// stop count current, the request within the size cut (its header words counted, as
+    /// `alloc_local`'s), the bump below the due point and within the frame; `None` otherwise,
+    /// with nothing changed, and the caller takes the slow path — B.1's route with its reasons,
+    /// [`local_due`](Self::local_due)'s collection,
+    /// [`alloc_local`](Self::alloc_local)'s refill. One access to the thread's slot, no lock,
+    /// no shared counter written. The caller tested B.1's conditions on the request and the
+    /// process (`mt_interp`'s `local_route_holds`) first.
+    #[inline]
+    pub fn alloc_local_fast(&mut self, request: &AllocRequest, pid: u64) -> Option<Oop> {
+        if request.len > MAX_LOCAL_WORDS {
+            return None;
+        }
+        let header = header_words(request.len);
+        let total = header + body_words(request.format, request.len);
+        // B.1's size cut counts the header words, as `alloc_local`'s does: an object of 1 023 or
+        // 1 024 slots is global on both paths (review RV-Y7).
+        if total > MAX_LOCAL_WORDS {
+            return None;
+        }
+        let shared = &*self.shared;
+        let serial = shared.serial;
+        let epoch = shared.local.epoch.load(Ordering::Acquire);
+        let start = SLOT.with(|slot| {
+            let top = slot.top.get();
+            if slot.fast_pid.get() != pid
+                || slot.serial.get() != serial
+                || slot.epoch.get() != epoch
+                || top >= slot.fast_due.get()
+                || top + total > slot.end.get()
+            {
+                return None;
+            }
+            slot.top.set(top + total);
+            slot.since.set(slot.since.get() + total);
+            Some(top)
+        })?;
+        Some(Self::local_init(
+            &self.shared,
+            &mut self.state,
+            &mut self.alloc_stats,
+            &self.local_tally,
+            start,
+            header,
+            total,
+            request,
+        ))
+    }
+
+    /// An object's words at `start` of space 3 written as [`alloc_local`](Self::alloc_local)
+    /// writes them — its headers, its fill (`nil`, or zero), the identity hash from the worker's
+    /// stream — and counted; answers its oop.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn local_init(
+        shared: &SharedHeap,
+        state: &mut crate::alloc::WorkerState,
+        alloc_stats: &mut crate::AllocStats,
+        tally: &LocalTally,
+        start: usize,
+        header: usize,
+        total: usize,
+        request: &AllocRequest,
+    ) -> Oop {
+        let hash = state.next_hash();
         let h0 = if header > crate::space::HEADER_WORDS {
             Header0::new(request.class, request.format, request.branch, 0).with_overflow_length()
         } else {
@@ -2390,14 +2618,11 @@ impl Heap {
             word.store(fill, Ordering::Relaxed);
         }
         let k = request.alloc_class.index();
-        self.alloc_stats.count[k] += 1;
-        self.alloc_stats.words[k] += total as u64;
-        LocalTally::bump(&self.local_tally.objects, 1);
-        LocalTally::bump(&self.local_tally.words, total as u64);
-        if refilled {
-            self.local_flush_tally();
-        }
-        Ok(space.address(start))
+        alloc_stats.count[k] += 1;
+        alloc_stats.words[k] += total as u64;
+        LocalTally::bump(&tally.objects, 1);
+        LocalTally::bump(&tally.words, total as u64);
+        space.address(start)
     }
 
     /// A local collection of the attached domain (ADR-037 D.2): `roots` hands every root oop of
@@ -2428,18 +2653,14 @@ impl Heap {
             if dom.epoch != epoch || slot.epoch.get() != epoch {
                 slot.epoch.set(epoch);
                 dom.reset(epoch);
-                slot.top.set(0);
-                slot.end.set(0);
-                slot.since.set(0);
+                slot.reset_frame();
             }
             if escape.is_some() && dom.quiet {
                 return Some(LocalCollection::default());
             }
             // The current hole's tail is free again: the collection rebuilds every hole.
             let collected = shared.collect_dom(dom, roots, escape, slot.top.get());
-            slot.top.set(0);
-            slot.end.set(0);
-            slot.since.set(0);
+            slot.reset_frame();
             Some(collected)
         });
         let Some(collected) = result else {
@@ -2472,9 +2693,7 @@ impl Heap {
                 && dom.epoch == shared.local.epoch.load(Ordering::Acquire)
             {
                 shared.freeze_whole(dom, cause);
-                slot.top.set(0);
-                slot.end.set(0);
-                slot.since.set(0);
+                slot.reset_frame();
             }
         });
     }

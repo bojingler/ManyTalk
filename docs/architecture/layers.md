@@ -218,6 +218,19 @@ executor, and costs nothing where it is off
   table gives them `::<PlainLowLatency>`, the local route and the engaged stores with none.
   `Interpreter::alloc` keeps its one test for every other caller (ADR-037's notes of WS-Y4 list
   those left for the holds).
+- **The on twin's costs** (WS-Y7; D197 (3)). `send_at`'s on twin reads a row's audit class inline
+  and calls `local_before_row` for the other classes alone, and the retention check's setting
+  inline (`retention_set`), so that a safe row's call costs the off twin's and a test; its store
+  (`Heap::set_slot_as::<Engaged>`) is inlined whole into the hot primitive (`set_slot_inlined`)
+  where it was a call more than the off twin's. `alloc_low_latency` tries **the fast path** first:
+  B.1's conditions on the request and the process (`local_route_holds`, every condition of
+  `local_route` but the slot's) and the worker's fast frame
+  ([part 5](heap-and-collector.md#the-process-local-young-space)), a bump; anything else takes the
+  route with its reasons, the due collection and the refill out of line
+  (`alloc_low_latency_slow`), which open the frame again. Debug builds assert that every object
+  the fast path places passes `local_route` and B.1's size cut, headers counted (review RV-Y7's
+  finding: the fast path's cut once missed them). Compiled code allocates through the helpers and
+  so through the same path (ADR-037 B.1).
 - **The command line** (WS-Y4). `--low-latency` takes every `--gc-compact` setting: the refusal of
   `always` with the switch and the session's `never` under it (WS-Y3) are gone, a compaction
   taking space 3 as a copy does
@@ -229,8 +242,13 @@ executor, and costs nothing where it is off
   test), then (ii) — the holder within space 3's allocated words and its granule's owner entry the
   context's `running_domain`, read from `local_owner`, or since WS-Y4 the domain's LX with the
   holder's escaped bit clear, read from `local_escaped` — and the miss otherwise (arm64 since
-  WS-Y3, x86-64 since WS-Y5, whose memory operands make (ii) eleven instructions to arm64's fourteen
-  to an L entry's answer, 24 to its 25 to an LX entry's). The miss's interpreter step is the on
+  WS-Y3, x86-64 since WS-Y5, whose memory operands make (ii) eleven instructions to an L entry's
+  answer, 24 to an LX entry's; arm64's ten and 21 since WS-Y7, fourteen and 25 before: space 3's
+  base with its top's address and the owner table's address with the running domain each loaded
+  by one `ldp`, the top compared shifted, the owner entry loaded by a scaled index, the same answer
+  for every store). A `Plain` method's reference stores into an instance variable, a materialised
+  context or an outer one meet it; a primitive's store (`at:put:`) is the on twin's, through the
+  send helper. The miss's interpreter step is the on
   twin's, whose store takes the out-of-line path. Code of either mode compiled under the switch
   locates space 3 too (`locate`'s span four spaces, WS-Y3). Without the switch both emit the code
   they emitted before it existed, byte for byte (`mt-jit`'s test

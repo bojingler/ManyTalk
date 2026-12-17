@@ -1,10 +1,13 @@
 # ADR-039: The method cache and hashed method dictionaries at application size — dictionaries hashed by the selector's identity hash in image format 2, the cache sized from the image with clears in O(1), the global epoch kept
 
-Status: **Proposed** (slice WS-S0, 0.9.0's design round, 2026-12-17; documents and untimed counts
-only, no runtime code changed; amended the same day after the review RV-S0: `level0_follow` under
-the stamp, the epoch's share at today's geometry, the clear as a pause, resizing, option g for
-later, the migration's list). Defaults apply until the administrator decides; the questions are in
-"Open questions".
+Status: **Accepted** by the administrator's decision D201 (2026-12-17): hashed method
+dictionaries in image format 2, older formats not loaded before 1.0, the cache sized from the image
+up to 16 384 sets with a command-line override (section I), selective invalidation planned in a
+record of its own and bound to no release (C.3, C.4). Written by slice WS-S0, 0.9.0's design round
+(documents and untimed counts only, no runtime code changed), amended the same day after the
+review RV-S0 (`level0_follow` under the stamp, the epoch's share at today's geometry, the clear as
+a pause, resizing, option g for later, the migration's list) and after D201 (slice WS-S0b: the
+decisions, the switch, the format policy). To be built by M1, M2 and M3 (section E).
 Date: 2026-12-17
 Spec: §2.2, §28.3 ("Bindings, method dictionaries, layouts, and dispatch assumptions are validated
 resources. Code and layout modification establish synchronization boundaries and invalidate
@@ -13,7 +16,7 @@ ADR-022 B.1 and C.5, ADR-026 B.5 (the method cache, load-bearing) and its amendm
 (D153), ADR-028 (`Level0Issue`), ADR-033 G.5 and H.7, ADR-036 B.6 (the inline caches and the
 epoch), ADR-038 (its companion: Symbol interning); the size-sensitivity audit's F6 and F20
 ([size-sensitivity-audit.md](../size-sensitivity-audit.md), section 9, slice 8); the
-administrator's decisions D45, D153, D179.
+administrator's decisions D45, D153, D179, D201.
 
 ## Context
 
@@ -190,18 +193,21 @@ empty or out of range, which it already treats as "no way holds the method".
    127 workers take at most 127 MiB. The ceiling is a question of memory, not of the record's
    field — up to 65 536 sets the set index fits `Level0Issue::cache_index: u16` as it is, so
    ADR-028's record is unchanged either way. `MethodCache::level0_follow` compares the stamp, not
-   the bare epoch (section D).
-3. **Not in 0.9's slices:** e (4 % of the suite's misses: not worth the frozen test), d (a design of
-   its own), and f, which the counts make the largest lever — 68 % of the suite's misses at today's
-   geometry and nearly all a load's — but whose contract is the epoch's with attempts, Level 0 and
-   the JIT: an open question for the administrator, and a record of its own if taken.
-4. **For later, the cheapest load lever: g.** An installation of a selector that no class
-   implements changes no lookup any cache or inline cache can hold (a lookup that found nothing
-   filled nothing), so the epoch need not move for it; the loads that bring new selectors — `lm`'s
-   2 000 methods, an application's load step — would keep their caches. What it must still respect
-   is §28.3's boundary for an attempt or a Level 0 issue that met `doesNotUnderstand:` for that
-   selector before the installation (ADR-019 B.10, ADR-022 C.5): a narrow case to settle in that
-   record, before f.
+   the bare epoch (section D). D201 (5) keeps the default and asks for an override on the command
+   line: `--method-cache-sets N`, section I.
+3. **Not in 0.9's slices:** e (4 % of the suite's misses: not worth the frozen test) and d (a design
+   of its own). **Selective invalidation is planned** (D201 (4): "Yes, we should clear only the
+   affected cache entries on method changes, but does not necessarily have to go to 0.8"): f, which
+   the counts make the largest lever — 68 % of the suite's misses at today's geometry and nearly all
+   a load's —, in a record of its own, since its contract is the epoch's with attempts, Level 0 and
+   the JIT; bound to no release, and no condition of 0.9.0.
+4. **That record's first step: g, the cheapest load lever.** An installation of a selector that no
+   class implements changes no lookup any cache or inline cache can hold (a lookup that found
+   nothing filled nothing), so the epoch need not move for it; the loads that bring new selectors —
+   `lm`'s 2 000 methods, an application's load step — would keep their caches. What it must still
+   respect is §28.3's boundary for an attempt or a Level 0 issue that met `doesNotUnderstand:` for
+   that selector before the installation (ADR-019 B.10, ADR-022 C.5): a narrow case to settle in
+   that record, before f. Its slices may follow M2 at any release once the record is accepted.
 
 ### D. Consequences for the readers and the records
 
@@ -215,7 +221,8 @@ empty or out of range, which it already treats as "no way holds the method".
 | `mt-interp` `send/placement.rs` (the measuring build's simulations) | follow the shipped geometry |
 | `mt-heap` `frozen.rs` (the region's seeds) | unchanged: it reads every slot of `METHODS` and skips what is no method |
 | `mt-boot` `lower.rs` (the builder), `live.rs` (a new class's dictionaries), `declared.rs` (the generated method's install), `inspect.rs` (`ImageView`'s `methods_of`, `method_at`, `lookup`, `method_count`) | through the module; the builder fills each dictionary in plan order, so two builds stay byte-identical |
-| `mt-process` `Level0Issue::cache_index` | stays `u16`: up to 65 536 sets fit, the ceiling is 16 384 |
+| `mt-process` `Level0Issue::cache_index` | stays `u16`: up to 65 536 sets fit, the default ceiling is 16 384 and the switch's 65 536 |
+| `manytalk` `cli.rs` (the runtime options), the session's configuration, `docs/cli.md` | `--method-cache-sets` and `MANYTALK_METHOD_CACHE_SETS` (section I) |
 | Restricted Level 0's per-slot arrays (`level0`, `level0_record`, `level0-bound`'s) | sized with the cache: 5 bytes a slot, 160 KiB a worker at 16 384 sets, only where the flag considers a send |
 | The JIT (`mt-jit`, `mt-interp`'s `jit.rs`) | nothing: its inline caches keep their layout and the epoch; an inline cache's miss reaches a cheaper lookup |
 | `Behavior >> methodDictionary`'s snapshot (ADR-021 L.12) | its order becomes the slots' (an `IdentityDictionary` answers it, whose order is its own already) |
@@ -233,7 +240,9 @@ inline caches as they are.
    again (the suite's comparisons a miss, the loads' installation scans).
 2. **M2, the cache sized from the image with clears in O(1)** (S-M; after M1, no format change): the
    sizing rule at the session's start beside WS-K82's tables and the resize at a clear, the stamp
-   and `level0_follow`'s comparison, the simulations; ADR-026 B.5's amendment.
+   and `level0_follow`'s comparison, the switch `--method-cache-sets` with its variable, its
+   validation, its tests and `docs/cli.md`'s rows (section I), the simulations; ADR-026 B.5's
+   amendment.
 3. **M3, the hold** (S; documents): section H, for M1 and M2 together, against main.
 
 ### F. Forcing tests
@@ -264,6 +273,12 @@ inline caches as they are.
   collection's clear, every send answering what `lookup_method` finds before and after.
 - **Sizes.** A session over the `c30000m10` image allocates 16 384 sets, one over today's image the
   rule's 2 048; the suite's outcomes at both unchanged.
+- **The switch.** `--method-cache-sets 64` and `65536` taken by `run`, `test`, `serve`, `verify
+  --fixpoint` and `mcp`, the sets in force those (and no resize at a clear); `0`, `63`, `100`,
+  `131072` and a word refused with exit status 2 naming the range; the variable's same values
+  reported on standard error and ignored, the option winning over a valid variable. The suite
+  under `--method-cache-sets 64` — a cache thrashed by every test — with every outcome the
+  default's (`cli.rs`'s tests and a leg of the slice's own checks, not of `scripts/check.sh`).
 
 ### G. Image format 2 and the migration (one story for ADR-038 and ADR-039)
 
@@ -273,15 +288,20 @@ symbol table hashed (ADR-038 B: `{ SYMBOLS. SIZE. TOMBSTONES }`); every method d
 moves to 11 as well (`verify` compares it); the bytecode version stays 2. `manytalk version` prints
 `(image format 2, bytecode 2, runtime layout 11)`.
 
-**A format-1 image is refused, not converted.** The loader compares the format version first and
-answers `unsupported image format version 1` — to become a message that names the remedy, "rebuild
-it with `manytalk build` (or `build --project`)". No converter is written, because no image exists
-that its sources cannot rebuild: the image is a build artefact of the sources (D2; ADR-005), and
-only `build` saves an image — a session's heap does not (ADR-033 G.5; a running image's save is
-M10's). A converter would be code for no image. Since a format-1 binary also refuses a format-2
-image (its loader compares the same field), neither side misreads the other, which a layout change
-alone would not guarantee (ADR-023 D.2's case: the loader does not compare the layout). Under D45
-the 0.8 series leaves support when 0.9.0 is cut.
+**A format-1 image is refused, not converted** — and so, until 1.0, is every image of a format
+older than the binary's (D201 (1): "A change in the image format can happen all time with reason.
+The question is rather on whether to still suppor loading an older format. We can refrain from
+doing so until the first version 1.0 (no beta)."). The loader compares the format version first
+and answers `unsupported image format version 1` — to become a message that names the remedy,
+"rebuild it with `manytalk build` (or `build --project`)". No converter is written, because no
+image exists that its sources cannot rebuild: the image is a build artefact of the sources (D2;
+ADR-005), and only `build` saves an image — a session's heap does not (ADR-033 G.5; a running
+image's save is M10's). A converter would be code for no image. Since a format-1 binary also
+refuses a format-2 image (its loader compares the same field), neither side misreads the other,
+which a layout change alone would not guarantee (ADR-023 D.2's case: the loader does not compare
+the layout). Under D45 the 0.8 series leaves support when 0.9.0 is cut. From 1.0 on, which formats
+a binary still loads — a reader of the older one, or a conversion at load — is the question D201
+leaves to that release, together with M10's saved images.
 
 **What each consumer needs:**
 
@@ -302,8 +322,9 @@ the 0.8 series leaves support when 0.9.0 is cut.
   is new. The order of ADR-021 G.1 matters for the message: a stale `build/kernel.mtimage` in the
   working directory (a checkout's) takes precedence over the image bundled next to the executable,
   so a user who unpacks 0.9.0 and runs it inside an old checkout meets the old image; the message
-  names the image's path and says that it took precedence and is to be rebuilt or removed.
-  Rebuilding it automatically is an open question.
+  names the image's path and says that it took precedence and is to be rebuilt or removed. It is
+  not rebuilt automatically: older formats are refused before 1.0 (D201 (1)), the default image
+  among them.
 - **`manytalk inspect`** refuses a format-1 image with the same message (it opens the image through
   the same loader) instead of describing it.
 - **A server** swaps its binary only with a fresh image (ADR-023 G.8's rule); a format-1 image now
@@ -331,6 +352,44 @@ Every count of this record is the reference executor's: M2's slice counts the mi
 most sends first, before the hold. On the administrator's Windows machine the `interp` rows and
 the suite at 127 workers, for the cache's size against Zen 5's 48 KiB L1d and the pauses' memsets.
 
+### I. The switch: `--method-cache-sets N` (D201 (5))
+
+The administrator: "method cache size: Im am fine with the defaults, but this would call for
+another CLI parameter for an override." M2 builds it:
+
+- **The option** `--method-cache-sets N`, a runtime option of `run`, `test`, `serve`, `verify
+  --fixpoint` and `mcp` (before the command or after it, as the other runtime options; `build`
+  refuses it as it refuses them all): every worker's method cache has N sets of two ways for the
+  whole session, and no resize at a clear. Without it the default of C.2: a set per 8 of the image's
+  methods at the session's start, rounded up to a power of two, from 1 024 to 16 384 sets, resized
+  at a collection's clear when the image's methods have doubled.
+- **Its range**: a power of two from 64 to 65 536. 64 is the smallest whose least-recently-used
+  bits fill one word (a bit a set, `CACHE_SETS / 64` words today); it lets a forcing test thrash the
+  cache with any suite. 65 536 is the largest whose set indices, 0 to 65 535, fit
+  `Level0Issue::cache_index: u16` (ADR-028's record, which an issue carries the set in) — a larger
+  value would widen that record and is refused, as is every other value: a usage error, exit status
+  2, naming the range (`--orec-stripes`' form).
+- **Its variable** `MANYTALK_METHOD_CACHE_SETS`, as the collector's and the JIT's sizes have theirs
+  (`MANYTALK_GC_LOCAL_BUDGET`, `MANYTALK_JIT_CODE_LIMIT`): it stands for the option, which wins; a
+  value outside the range is reported on standard error and ignored, the default kept.
+- **Its memory**, said in `docs/cli.md`: 64 bytes a set a worker for the entries (1 MiB at 16 384,
+  4 MiB at 65 536), 10 bytes a set more for restricted Level 0's arrays where `--level0` considers
+  a send; at 65 536 sets and 127 workers, 508 MiB.
+- **`docs/cli.md`'s rows**, in the runtime options' table and the variables' table:
+
+  | Option | Value | Default | Environment | Commands | Meant for | What it does | Reference |
+  |---|---|---|---|---|---|---|---|
+  | `--method-cache-sets N` | a power of two, 64 to 65 536 | a set per 8 of the image's methods, 1 024 to 16 384, resized as code loads | `MANYTALK_METHOD_CACHE_SETS` | all four and `mcp` | tune | The method cache's sets a worker, two ways of 32 bytes each, fixed for the session: 1 MiB a worker at 16 384, 4 MiB at 65 536 | ADR-039 C.2, I (a link in `docs/cli.md`); D201 (5) |
+
+  | Variable | Option it stands for | Read by | What an unusable value does | Reference |
+  |---|---|---|---|---|
+  | `MANYTALK_METHOD_CACHE_SETS` | `--method-cache-sets` | all four sessions and `mcp` | Reported and ignored (the default) | ADR-039 I; D201 (5) |
+
+  and a paragraph beside the other caches' that says when to set it — a session whose working set
+  passes the default's entries, a machine of many workers short of memory — and that the System
+  view reports the sets in force (`RuntimeDiagnostics` gains them in M2). `tools/cli_doc_check.py`
+  holds the option and the variable to the rows.
+
 ## Consequences
 
 - A miss costs probes in proportion to the classes it passes: about 5.5 in the suite where it
@@ -340,8 +399,10 @@ the suite at 127 workers, for the cache's size against Zen 5's 48 KiB L1d and th
   keys still miss mostly — cheaply.
 - The cache's memory grows with the image, to 1 MiB a worker; its clears stop costing its size.
 - The image format moves to 2 with ADR-038, the runtime layout to 11; format-1 images are rebuilt.
-- What loads pay most — the epoch's global flush — is left as it is, counted, for the
-  administrator's decision.
+- What loads pay most — the epoch's global flush — stays in 0.9; selective invalidation is planned
+  in a record of its own, option g first, bound to no release (D201 (4)).
+- The cache's sets can be set for a session (`--method-cache-sets`, section I).
+- No image of an older format loads before 1.0 (D201 (1)).
 
 ## Evidence
 
@@ -383,14 +444,23 @@ padding classes `SweepPad00001…` and their selectors `sweepPadNNNNNmK`, then s
 six, the counts' difference divided by five; no collection fell in the passes but at W = 256 000
 (three, in both runs alike).
 
-## Open questions
+## Decisions (D201, 2026-12-17)
 
-1. **Selective invalidation** (options f and g): the largest lever the counts show — 68 % of the
-   suite's misses at today's geometry and nearly all of a load's — but a change of the epoch's
-   contract with attempts (ADR-019 B.10), Level 0 (ADR-022 C.5) and the JIT (ADR-036 B.6). Default:
-   not in 0.9; a record of its own if the administrator wants it, g first (C.4).
-2. **The cache's ceiling**, a question of memory: 16 384 sets (1 MiB a worker, 127 MiB at 127
-   workers) or 65 536 (4 MiB, 508 MiB). Either fits `cache_index: u16`. Default: 16 384.
-3. **A default image of format 1**: refused with the rebuild message, which names the image's path
-   and says that a checkout's `build/kernel.mtimage` took precedence over the bundled image, or
-   rebuilt by `ensure_image` when it is the one it would have built. Default: refused.
+The administrator's words, at about 13:56, answering this record's questions and ADR-038's:
+
+> "A change in the image format can happen all time with reason. The question is rather on whether
+> to still suppor loading an older format. We can refrain from doing so until the first version
+> 1.0 (no beta). Symbols shall be collected (as we never know what an application will do with
+> them). But we may restrict the collection of method selectors and Class names to a full GC if
+> that helps. No need for any interim speed-up in the 0.8 that 0.9 will fix anyway. Yes, we should
+> clear only the affected cache entries on method changes, but does not necessarily have to go to
+> 0.8. method cache size: Im am fine with the defaults, but this would call for another CLI
+> parameter for an override."
+
+1. **Selective invalidation** (question 1): wanted — "Yes, we should clear only the affected cache
+   entries on method changes, but does not necessarily have to go to 0.8" —, planned in a record of
+   its own, option g first (C.3, C.4), bound to no release and no condition of 0.9.0.
+2. **The cache's ceiling** (question 2): the default, 16 384 sets — "Im am fine with the defaults"
+   —, with an override on the command line, `--method-cache-sets` (section I).
+3. **A default image of format 1** (question 3): refused, as every image of an older format until
+   1.0 (G).

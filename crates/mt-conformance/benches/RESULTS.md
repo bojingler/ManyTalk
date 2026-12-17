@@ -56034,6 +56034,200 @@ switch side by side, so its lengths are not timed): the global stops inside requ
 per 1 000 requests (20 to 11), the longest inside a request 42.5 against 50.8 ms, 3 609 local
 collections taking 80 ms, the longest 0.82 ms, 107 freezes at the footprint bound.
 
+## WS-Y7: the young space's on form toward the prototype's cost (ws-y7 bb9ac76c against main deb0ea59 and itself, 2026-12-17)
+
+The follow-up the administrator's decision D197 (3) asks: the compiled store test back under D193
+(5)'s 5 %, the allocation's route under the switch toward the prototype's cost, the off form under
+`--parallel --jit on` read at five placements. ADR-037's notes of WS-Y7 hold the untimed findings
+and counts (storeRef's stores are the primitive's through the send helper, not compiled code's)
+and K.8 reads these numbers beside WS-Y0's and WS-Y6's.
+
+**Fixed before any number** (the slice's rule, sent to the integrator and accepted in its message
+headed 10:13 on 2026-12-17, with one addition; the changes recorded with their times, none from a
+timed result):
+- *The arms.* Each a `git archive` of its commit built `cargo build --release -p manytalk` in a
+  tree of its own, every tree's path of one length, at ADR-029 G.2's five placements (L0: RUSTFLAGS
+  unset; L1, P2, P3, P4: `-C metadata=placement-N`); each tree building its own image; every
+  command without `MANYTALK_*` variables. `mn`: main before the young space, deb0ea59 (byte-equal
+  to WS-Y6's `mn` arms); `y7`: ws-y7's code, bb9ac76c (the arms first built from 53c3d1d2 and
+  rebuilt at 10:20, before any lock, after the integrator's addition below and an untimed look
+  that read ivarRef near 1.046: arm64's predicate two instructions shorter again).
+- *The configurations.* An arm; `y7+ll` its arm with `--low-latency` at the default budget, 1 MiB.
+- *The rows* (each a `manytalk run --eval`, the doit's own milliseconds): WS-Y6's Hold B rows
+  verbatim at its sizes — storeRef, storeOld, object, Array, garbage, actor — and two rows for
+  the compiled store test itself: **ivarRef** (`d label: o`, `DeepCopyNode >> label:`, one
+  `storeReceiverVariable`: under the JIT C.3's compiled predicate inline, a local Message into a
+  local node) and **ivarOld** (the same storing a class); 10 M stores under the JIT (170 M of the
+  200 M steps, about 110 ms), 4 M under `--reference`. Executors: the JIT `--workers 1 --jit on`,
+  the reference executor `--reference`. The suite: `manytalk test --parallel --jit on`, the
+  summary's seconds.
+- *The form.* WS-Y6's driver copied, its arms and plans WS-Y7's: D164 (8) — D55's floor first,
+  D150's 10 % form after 30 minutes of waiting in the slot —, MEASURING and HOLD with O_EXCL, a
+  floor of ten readings, a settle guard before every command and a reading after it, a run read at
+  5 % or more marked and run once more, the second used; a warm-up of every configuration (the
+  suite's: one test class), then five rounds rotated by k // 2 and reversed every other; at most
+  60 minutes and the slot's deadline, each row's set and each suite pair whole inside one hold;
+  `caffeinate -i`, nice 0, AC with the lid open, `pmset -g log` read for each lock's window.
+- *Hold (a)'s decision* (on/off = y7+ll over y7 per row and layout; "apart" where the min–max
+  ranges do not overlap): **storeRef, and since the integrator's addition ivarRef and ivarOld, at
+  most 1.05 at both layouts under the JIT** (D193 (5)); object and Array **below WS-Y6's at both
+  layouts** (JIT 1.137 / 1.145 and 1.124 / 1.121; `--reference` 1.075 / 1.067 and 1.051 / 1.053),
+  the prototype's 1.05–1.08 compiled and 1.03–1.04 interpreted the aim; the rest reported beside
+  WS-Y6's.
+- *Hold (b)'s reading* (D197 (3)): ρ(p) = y7-p's median over mn-p's at each placement, M their
+  median, reported as WS-Y6 reported its suite under `--parallel --jit on`; it decides nothing
+  alone (D196's rule covers the reference suite and the rows).
+
+**The builds** (SHA-256 of the binary; the images: main's
+`e4cf742fe39fc02d32e992ae7e6b0e928693efdd62c5deb94f4465b6a20b5805`, ws-y7's and m3's
+`c1ef73f7d46da4dc7992e71d49efcbd842d36da9d8d92290e1eec35fe0082d52`; `m3` = main 86601f54, whose
+code is WS-Y6's m3 7a94c5d6's, byte-equal to its arms, for the untimed counts and the listings):
+
+| arm | commit | RUSTFLAGS | binary | `__text` |
+|---|---|---|---|---:|
+| mn-L0 | deb0ea59 | – | `310fd717dd465d535a593ccccca29cc6cbfae05745c9668930a678bd16ce705b` | 4 824 600 |
+| mn-L1 | deb0ea59 | placement-1 | `3d7cc3e24c95d0bd501fdeab606f4caabfdce658f886c1fe9ecbb1e2d0ad793e` | 4 824 472 |
+| mn-P2 | deb0ea59 | placement-2 | `103219366d4824e68cf475a69e75270add5be3564b306ddb1b0d05e0e21697bf` | 4 824 536 |
+| mn-P3 | deb0ea59 | placement-3 | `8c4d78ea15f2de6a6c4ca1483e4f56a1aac9434db49507040f96bafe83203eb0` | 4 824 472 |
+| mn-P4 | deb0ea59 | placement-4 | `ed1a4f4e9e4d31d2b9d465150fe506c0e21df89a2e2898c249ca6a67927d723f` | 4 824 792 |
+| y7-L0 | bb9ac76c | – | `0d7cd7780ef02b5f362dac4074526c7c42ce42cb47f08525b990e5c6e3b7b048` | 5 010 072 |
+| y7-L1 | bb9ac76c | placement-1 | `6b3297ecf3726ba763c69db635b159b364e6fc16b924b479370d1e8d22bbc5ad` | 5 009 752 |
+| y7-P2 | bb9ac76c | placement-2 | `fe30523b2aa4ab3239ed60052b3f36b1fb3dd1d818b2bdec160aafd2ef75324f` | 5 009 688 |
+| y7-P3 | bb9ac76c | placement-3 | `f567a7f7cc82839bccaa0b6a30b5238fc6e9175200761cc8e8293cce02a7caf3` | 5 009 880 |
+| y7-P4 | bb9ac76c | placement-4 | `d9178acf795865fe62a643e551f5ad1c230585a421e3aa36905be8d91473a570` | 5 009 688 |
+| m3-L0 | 86601f54 | – | `6873b7e95971475fedd36726321c9e2e1b6cf4901e9fd62331dccafbb4544537` | 5 004 184 |
+| m3-L1 | 86601f54 | placement-1 | `1a8ebcec253f0f61af535edda7ff84d910fe0c707d0c238597b26a99fb8a36c9` | 5 003 992 |
+
+**Untimed: instructions an iteration** (the switch on over off; `/usr/bin/time -l`'s instructions
+retired over two loop sizes, n and 2n, their difference over n, the medians of three runs; the
+release machine shared, about ±10 an iteration, ±20 under the JIT's start; m3-L0 against ws-y7 at
+L0, 53c3d1d2's arm but for ivarRef and ivarOld, counted again on bb9ac76c's with five runs; cycles
+beside them are not timings):
+
+| row | JIT, main | JIT, ws-y7 | `--reference`, main | `--reference`, ws-y7 |
+|---|---:|---:|---:|---:|
+| storeRef (a store) | +108 | +54 | +154 | +85 |
+| storeOld | +105 | +38 | +146 | +57 |
+| object (an object) | +256 | +3 | +274 | +5 |
+| Array | +132 | −96 | +127 | −136 |
+| garbage (an `Array new: 1000`) | −4 278 | −4 486 | −4 492 | −5 053 |
+| actor (a turn) | +11 257 | +6 179 | +12 191 | +7 506 |
+| ivarRef (a compiled store) | +18.5 | +13.6 | +64 | +46 |
+| ivarOld | +5.6 | +12.3 | +41 | +37 |
+
+ivarRef's cycles an iteration under the JIT, on over off: +7.2 (main) and +3.6 (ws-y7), of about 42;
+ivarOld's within the runs' spread (±22 to ±46 instructions on its configurations).
+
+**The holds** (2026-12-17; in each window `pmset -g log` showed no Sleep, DarkWake or Wake, the
+machine on AC):
+- *H1*, hold (a), slot 10:55 after TESSERA's check, its driver under `caffeinate -i` from 10:11:
+  D55's floor not met from 10:55 (readings 5.0–7.7 %: WindowServer, Little Snitch, a menu-bar
+  monitor, TESSERA's idle MCP image); D150's 10 % form from 11:25, when macOS's media analysis
+  (`mediaanalysisd`, about 100 %), then system intelligence (`duetexpertd`, about 95 %) and the
+  machine in use (WindowServer about 25 %, Finder) kept the readings at 10 to 50 %; the driver
+  restarted at 11:36 with the slot extended to 12:55 and each row's set deferred whole where it
+  could not fit (the integrator told). **MEASURING 12:20:52–12:53:03 under D150's form** (floor
+  median 6.17 %, 5.4–10.0; the load through the hold median 8.0 %, 6–27 %); the JIT's eight rows
+  whole, `--reference`'s storeRef, storeOld, object, Array and garbage whole, its actor, ivarRef
+  and ivarOld deferred whole at the deadline (117 s left). **Under D150's form a run is marked at
+  5 %: 253 of the 258 second tries were read at 5 % or more again**, so the robustness reading
+  that drops them leaves too few values; every ratio below is read with that caveat.
+- *H2*, hold (b) and H1's three deferred `--reference` rows, slot 13:05: **MEASURING
+  13:09:09–13:56:36 under D150's form from the start, on the integrator's grant of 13:07**
+  ("today's background 6–8 %"; the administrator using the machine), floor median 3.65 %
+  (3.0–10.6), the load through the hold median 10.0 % (4–26 %, the measured runs' own included:
+  the suite is parallel); the five pairs whole, then actor, ivarRef and ivarOld under
+  `--reference` whole; 287 of the 296 second tries read at 5 % or more again.
+
+### Hold (a): the on form (`--low-latency` over the off form; H1, D150's form)
+
+The doit's ms, the median of five rounds with min–max; ns an operation = (median on − median
+off) over the row's n.
+
+**The JIT** (`run --workers 1 --jit on`):
+
+| row | layout | off | on | on/off | ns an operation | WS-Y6's on/off |
+|---|---|---:|---:|---:|---:|---:|
+| storeRef | L0 | 253 (249–266) | 259 (257–260) | **1.024** | +1.50 | 1.057 |
+| storeRef | L1 | 255 (249–263) | 259 (257–268) | **1.016** | +1.00 | 1.053 |
+| storeOld | L0 | 255 (251–257) | 257 (254–260) | **1.008** | +0.50 | 1.057 |
+| storeOld | L1 | 255 (250–261) | 256 (256–271) | **1.004** | +0.25 | 1.049 |
+| object | L0 | 263 (261–266) | 273 (265–276) | **1.038** | +2.50 | 1.137 |
+| object | L1 | 263 (261–266) | 267 (263–273) | **1.015** | +1.00 | 1.145 |
+| Array | L0 | 315 (314–325) | 319 (313–323) | **1.013** | +1.00 | 1.124 |
+| Array | L1 | 314 (312–333) | 316 (310–318) | **1.006** | +0.50 | 1.121 |
+| garbage | L0 | 217 (214–220) | 144 (142–154) | **0.664** apart | -182.50 | 0.675 |
+| garbage | L1 | 217 (214–223) | 142 (140–144) | **0.654** apart | -187.50 | 0.675 |
+| actor | L0 | 271 (268–275) | 292 (289–297) | **1.077** apart | +262.50 | 1.169 |
+| actor | L1 | 271 (268–279) | 289 (287–296) | **1.066** apart | +225.00 | 1.169 |
+| ivarRef | L0 | 109 (107–116) | 114 (112–114) | **1.046** | +0.50 | – |
+| ivarRef | L1 | 109 (107–110) | 114 (112–116) | **1.046** apart | +0.50 | – |
+| ivarOld | L0 | 109 (108–113) | 109 (107–111) | **1.000** | +0.00 | – |
+| ivarOld | L1 | 108 (107–110) | 108 (107–109) | **1.000** | +0.00 | – |
+
+**The reference executor** (`run --reference`):
+
+| row | layout | off | on | on/off | ns an operation | WS-Y6's on/off |
+|---|---|---:|---:|---:|---:|---:|
+| storeRef | L0 | 885 (880–894) | 891 (884–899) | **1.007** | +1.50 | 1.022 |
+| storeRef | L1 | 889 (876–893) | 897 (886–910) | **1.009** | +2.00 | 1.015 |
+| storeOld | L0 | 885 (879–898) | 887 (881–895) | **1.002** | +0.50 | 1.007 |
+| storeOld | L1 | 877 (873–887) | 890 (884–903) | **1.015** | +3.25 | 1.016 |
+| object | L0 | 252 (251–256) | 256 (254–260) | **1.016** | +2.00 | 1.075 |
+| object | L1 | 253 (252–254) | 256 (254–263) | **1.012** | +1.50 | 1.067 |
+| Array | L0 | 415 (413–416) | 420 (415–430) | **1.012** | +2.50 | 1.051 |
+| Array | L1 | 412 (409–416) | 418 (415–432) | **1.015** | +3.00 | 1.053 |
+| garbage | L0 | 244 (241–250) | 188 (187–193) | **0.770** apart | -140.00 | 0.845 |
+| garbage | L1 | 242 (240–247) | 187 (185–188) | **0.773** apart | -137.50 | 0.831 |
+| actor | L0 | 364 (361–376) | 390 (385–397) | **1.071** apart | +325.00 | 1.153 |
+| actor | L1 | 358 (353–363) | 385 (382–390) | **1.075** apart | +337.50 | 1.153 |
+| ivarRef | L0 | 584 (580–588) | 593 (589–600) | **1.015** apart | +2.25 | – |
+| ivarRef | L1 | 581 (579–586) | 598 (595–599) | **1.029** apart | +4.25 | – |
+| ivarOld | L0 | 583 (578–589) | 586 (584–607) | **1.005** | +0.75 | – |
+| ivarOld | L1 | 582 (578–587) | 589 (586–592) | **1.012** | +1.75 | – |
+
+actor, ivarRef and ivarOld under `--reference` were read in H2 (D150's form from the start, the
+load median 10.0 %); the rest in H1 (D150's form, the load median 8.0 %).
+
+### Hold (b): the off form under the parallel suite (H2, D150's form from the start)
+
+`manytalk test --parallel --jit on` on the corpus, the suite's wall in seconds, the median of five
+rounds with min–max; ρ = ws-y7 (no switch, bb9ac76c) over main before the young space (deb0ea59),
+each placement's pair whole in the hold:
+
+| placement | main deb0ea59 | ws-y7, no switch | ρ |
+|---|---:|---:|---:|
+| L0 | 31.1 (30.9–31.4) | 31.4 (31.4–31.5) | **1.0094** |
+| L1 | 31.3 (31.0–31.7) | 31.4 (31.2–31.8) | **1.0049** |
+| P2 | 31.0 (30.9–31.3) | 31.3 (31.1–31.5) | **1.0114** |
+| P3 | 30.9 (30.9–30.9) | 31.2 (31.0–31.3) | **1.0110** apart |
+| P4 | 30.8 (30.8–30.9) | 31.1 (30.9–31.2) | **1.0076** |
+
+M, the median over the five placements, **1.0094**: within D196's 1 % (WS-Y6's off form over main
+read 1.010 and 1.008 at L0 and L1, K.7); P2 and P3 1.1 %, P3's ranges apart. The off form's code
+is main's by listing (the notes of WS-Y7), so this reads the young space's off form as merged, not
+this slice; under D150's form, with the suite's own parallel load in the samples.
+
+*The rule's verdicts.* **Met, under D150's form**: under the JIT storeRef **1.024 / 1.016** (D193
+(5)'s 1.05 at both layouts; WS-Y6 1.057 / 1.053), about 1.0 to 1.5 ns a store, its ranges
+overlapping the off form's; ivarRef, the compiled predicate itself, **1.046 / 1.046** (apart at L1;
+at 109 ms one tick of the clock is 0.9 %, so it lies within a tick of 1.05) and ivarOld 1.000 /
+1.000, at most 1.05 at both layouts; object **1.038 / 1.015** and Array **1.013 / 1.006** under the
+JIT and 1.016 / 1.012 and 1.012 / 1.015 under the reference executor, each below WS-Y6's at both
+layouts (1.137 / 1.145, 1.124 / 1.121; 1.075 / 1.067, 1.051 / 1.053) and below the prototype's aim
+(1.05–1.08 compiled, 1.03–1.04 interpreted), none of them apart. storeOld 1.008 / 1.004 (JIT),
+1.002 / 1.015 (`--reference`); under `--reference` (H2) ivarRef 1.015 / 1.029, apart, and ivarOld
+1.005 / 1.012. **Gains**: garbage 0.664 / 0.654 under the JIT (WS-Y6 0.675 / 0.675) and 0.770 /
+0.773 under the reference executor (0.845 / 0.831). **Left**: the actor row 1.077 / 1.066 under the
+JIT and 1.071 / 1.075 under `--reference`, apart (WS-Y6 1.169 / 1.169 and 1.153 / 1.153) — an
+actor's turn's cost about halved, the attach and detach of each quantum and the domain's life of one
+turn left (ADR-037 K.8).
+
+*After the review* (RV-Y7): the fast path's size cut first missed the header words, so that with a
+frame open objects of 1 023 and 1 024 slots went local where the route sends them global; fixed on
+the branch after these records (ADR-037's notes of WS-Y7, item 2). The arms are bb9ac76c's, before
+the fix; no row here allocates more than 1 000 slots, so none meets the cut.
+
 ## Commands
 
 ```

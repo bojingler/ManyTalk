@@ -2,7 +2,7 @@ Third-party notices for ManyTalk, macOS arm64 and Windows x86_64
 ================================================================
 
 Targets aarch64-apple-darwin (macOS arm64), x86_64-pc-windows-msvc (Windows
-x86_64), built by rustc 1.99.1 (58cf8f9c3 2026-10-13).
+x86_64), built by rustc 1.100.1 (20ddd0171 2026-11-25).
 
 ManyTalk is licensed under the MIT License: see LICENSE beside this file.
 

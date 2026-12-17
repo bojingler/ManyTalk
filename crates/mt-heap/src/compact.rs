@@ -4321,17 +4321,14 @@ impl SharedHeap {
             #[cfg(feature = "gc-log")]
             what_if: None,
         };
-        let erased: &dyn Helpable = &job;
-        // SAFETY: only the trait object's lifetime bound changes (the layout is the same); the
-        // reference is published to the heap's job slot and withdrawn by `retract` (`Finish`'s
-        // drop) below, which waits until no helper is inside the job, before `job` goes out of
-        // scope.
-        let erased: &'static dyn Helpable = unsafe { std::mem::transmute(erased) };
-        let slot = (threads > 1).then(|| self.copiers.slot());
-        if let Some(slot) = slot {
-            // SAFETY: `erased` lives on this frame until `retract` returns below
-            // (`Finish::end`), or until the process aborts on a panic ([`or_abort`]).
-            unsafe { slot.publish(&erased, threads - 1) };
+        // SAFETY: `job`, once published, lives on this frame until `retract` returns below
+        // (`Finish::end`), which waits until no helper is inside it, or until the process aborts
+        // on a panic ([`or_abort`]). A slot another heap's job holds leaves the compaction to the
+        // leader (`JobSlot::publish`).
+        let slot = (threads > 1)
+            .then(|| self.copiers.slot())
+            .filter(|slot| unsafe { slot.publish(&job, threads - 1) });
+        if slot.is_some() {
             for slot in lent {
                 slot.unpark_if_held();
             }

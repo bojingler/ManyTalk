@@ -10,10 +10,12 @@ parts — compaction and the re-form with space 3, the stack's low-water mark, t
 counters ("Implementation notes of slice WS-Y4") — and slice WS-Y5 the x86-64 store test; Level 0
 with the switch stays refused (J.6 as read by WS-Y4). Slice WS-Y6's holds read the off form within
 1 % of main in every executor, the administrator's merge condition D196 (K.7), and it merged
-with its on form's costs as follow-ups (D197). Drafted on D191 ("Yes, please start M3."). Written by
-slice WS-Y0, round GC0's design round; documents only, no code changed. Phase 1 wrote the design's
-outline and the prototype's plan (J); phase 2 (the same day) built the prototype on the measuring
-branch ws-y0-proto, which never merges, and filled K with its readings and a recommendation.
+with its on form's costs as follow-ups (D197), which slice WS-Y7 took — the on twin's primitive
+call, the allocation's fast path, an actor's turn ("Implementation notes of slice WS-Y7", K.8).
+Drafted on D191 ("Yes, please start M3."). Written by slice WS-Y0, round GC0's design round;
+documents only, no code changed. Phase 1 wrote the design's outline and the prototype's plan (J);
+phase 2 (the same day) built the prototype on the measuring branch ws-y0-proto, which never
+merges, and filled K with its readings and a recommendation.
 Date: 2026-12-15
 Spec: §1.3, §2.2, §3.3, §4.10, §6.8, §6.9, §7, §15, §16.7, §17, §22 to §26, §27.6.8, §28.3, §28.5,
 §29, §29.1, §34.4. ADR-002, -005, -011 (WS-K91's amendment), -015, -018, -019, -020, -022, -023,
@@ -1097,6 +1099,58 @@ build's on form costs more than the prototype's — the allocation's route (abou
 the compiled store test (about 3.3 ns against the prototype's 2), an actor's turn, the parallel
 suite — for a later slice to take, if wanted.
 
+**K.8 The follow-up** (slice WS-Y7, 2026-12-17; the administrator's decision D197 (3); the notes of
+WS-Y7 have the findings and the untimed counts, `crates/mt-conformance/benches/RESULTS.md`, "WS-Y7",
+the rule, the builds and every ratio). ws-y7 bb9ac76c on the release machine. **Both holds ran
+under D150's 10 % form**: H1 (MEASURING 12:20:52–12:53:03) after a wait from 10:55 (macOS's media
+analysis, system intelligence, the machine in use; the load median 8.0 %; 253 of its 258 second
+tries read at 5 % or more again), H2 (13:09:09–13:56:36) in that form from its start on the
+integrator's grant (the day's background 6–8 %; the load median 10.0 %, the parallel suite's own
+included), so every ratio carries that caveat. `--reference`'s actor, ivarRef and ivarOld are
+H2's, the rest of hold (a) H1's.
+
+- *The on form's rows* (`--low-latency` over the off form, L0 / L1), WS-Y6's build (K.7) and the
+  prototype's (K.5) beside them:
+
+  | row | ws-y7, `--reference` | WS-Y6 | ws-y7, the JIT | WS-Y6 | prototype, the JIT (HB) |
+  |---|---|---|---|---|---|
+  | storeRef | 1.007 / 1.009 | 1.022 / 1.015 | **1.024 / 1.016** | 1.057 / 1.053 | 1.032 / 1.032 |
+  | storeOld | 1.002 / 1.015 | 1.007 / 1.016 | 1.008 / 1.004 | 1.057 / 1.049 | 1.024 / 1.020 |
+  | ivarRef (a compiled store) | 1.015 / 1.029 | – | **1.046 / 1.046** | – | – |
+  | ivarOld | 1.005 / 1.012 | – | 1.000 / 1.000 | – | – |
+  | object | 1.016 / 1.012 | 1.075 / 1.067 | **1.038 / 1.015** | 1.137 / 1.145 | 1.079 / 1.062 |
+  | Array | 1.012 / 1.015 | 1.051 / 1.053 | **1.013 / 1.006** | 1.124 / 1.121 | 1.073 / 1.053 |
+  | garbage | 0.770 / 0.773 | 0.845 / 0.831 | 0.664 / 0.654 | 0.675 / 0.675 | 0.621 / 0.621 |
+  | actor | 1.071 / 1.075 | 1.153 / 1.153 | 1.077 / 1.066 | 1.169 / 1.169 | – |
+
+- *The gates* (the slice's brief and the integrator's addition): storeRef, ivarRef and ivarOld
+  at most D193 (5)'s 1.05 at both layouts under the JIT — met (ivarRef within a tick of the clock
+  of it); object and Array below WS-Y6's at both layouts in both executors — met, and below the
+  prototype's. storeRef's price was the on twin's primitive call, not compiled code's predicate
+  (the notes, item 1); what compiled code's predicate costs, ivarRef reads: about 0.5 ns a store,
+  4.6 %, on a loop of 11 ns a store.
+- *An actor's turn*: 1.077 / 1.066 under the JIT and 1.071 / 1.075 under `--reference`, apart, where
+  1.169 / 1.169 and 1.153 / 1.153 — its cost about halved; the attach and detach of each quantum
+  and the domain's life of one turn (F3) are left for a later slice.
+- *The off form under `--parallel --jit on`* (D197 (3); H2): ws-y7 without the switch over main
+  before the young space (deb0ea59), the suite's wall, each pair whole: L0 1.0094, L1 1.0049, P2
+  1.0114, P3 1.0110 (apart), P4 1.0076 — **M 1.0094**, within D196's 1 % (WS-Y6's 1.010 and
+  1.008 at L0 and L1). The off form's code is main's by listing, so this reads the young space's
+  off form as merged.
+
+*D193 (8)'s balance restated.* Without the switch the young space costs what D196 accepted: under
+one per cent (M 1.0094 under the parallel suite; the off twins' listings main's, the JIT's off
+digest unchanged). With it, **the gain** is K.7's latency — no global stop over 50 ms inside a
+request of the heavy session, none meeting the concurrent client, the longest stop halved —, and
+garbage-heavy code takes 23 to 35 % less time (K.7: 15 to 33 %); **the cost**, read again here: a
+store through a primitive (storeRef) 0.7 to 2.4 % where K.7 read 1.5 to 5.7 % (storeOld 0.2 to 1.5
+%), a compiled instance-variable store (a new row) 1.5 to 4.6 %, live allocation 0.6 to 3.8 % where
+5 to 15 %, an actor's turn 6.6 to 7.7 % where 15 to 17 %. The suite's wall with the switch (K.7: 2.7
+to 3.2 % under the reference executor, 7.4 % under `--parallel --jit on`) was not read again — the
+slice's rule read the off form there —; the rows that drove it now cost a few per cent at most.
+D193 (8)'s 1:2 stays a question of what the pauses are worth, as at K.6 and K.7, with a smaller cost
+on the other side.
+
 ## Consequences
 
 - With `--low-latency`, a process's own garbage is collected by that process alone, and the
@@ -1621,3 +1675,134 @@ stop, which `alloc_low_latency` leads through `Heap::collect_for_local_space` si
 requested collection to the heap rule as before, counted under `Trigger::LocalSpaceFull` in
 `RuntimeDiagnostics collections` (ADR-032 E's amendment). The System view shows it among the
 collections by trigger; `localSpace`'s `spaceFull` keeps counting the refusals, one each such stop.
+
+## Implementation notes of slice WS-Y7 (the on form toward the prototype's cost; 2026-12-17)
+
+On branch ws-y7 from main 86601f54 (the young space merged; the administrator's decision D197 (3)).
+The code is two commits, 53c3d1d2 and bb9ac76c, and the review's fixes after the records (item 2,
+`KeyHasher`'s finish); the holds' arms are `git archive`s of bb9ac76c. Untimed throughout but K.8's
+readings; the instruction counts are `/usr/bin/time -l`'s instructions retired over two loop sizes
+(their difference over the iterations), the medians of three runs, on the release machine shared,
+±10.
+
+**1. The store test.** *The finding*: storeRef's stores never reach compiled code's predicate. In
+the row (`a at: i \\ 16 + 1 put: o`) `at:put:` is a send that no inline cache records — its method
+is a primitive's — so compiled code calls the send helper for every store (`MANYTALK_JIT_STATS`:
+`helper_sends` 4 000 119 of 4 000 000 stores; `local_stores` counts the stores compiled under the
+switch, a static count, 43), and the helper runs `send_at::<PlainLowLatency>`, whose primitive
+stores through the on twin's Rust predicate. So storeRef's 3.3 ns a store under the JIT were not
+C.3's inline (ii) but **the on twin's primitive call**: `local_before_row` (out of line, its `Safe`
+arm doing nothing) and the retention check (`local_retention_before`, out of line, its setting
+behind a `OnceLock`) called at every row, and the engaged store one call level deeper than the off
+twin's (`set_slot_in::<Engaged>` kept out of line by the compiler, the predicate making it larger
+than its inlining threshold). storeOld (a class, (i) alone) and an `at:put:` of SmallIntegers paid
+the same: instructions a store, the switch on over off, under the JIT +108, +105 and +110. The
+prototype's predicate (WS-Y0's `local_test`, ws-y0-proto) ran in the same Rust store site behind a
+global knob, without a twin's call overhead: +81 there. *Built*: `send_at`'s on twin reads the row's
+class inline and calls `local_before_row` for the other classes alone; the retention setting is read
+inline (`retention_set`), the check out of line where it is set; `Heap::set_slot_as::<Engaged>`
+inlines the store whole (`set_slot_inlined`, the other forms calling `set_slot_in` as before). Under
+the JIT storeRef +108 to +54 instructions a store, storeOld +105 to +38; under the reference
+executor +154 to +85 and +146 to +57. *Compiled code's predicate* (arm64, `compile.rs`'s
+`local_predicate`), met by a method's instance-variable stores, a materialised context's and an
+outer context's: compared instruction by instruction with the prototype's — the prototype's 20
+instructions on a local value's path (a tag test, its granule table's load for the value and for the
+holder, two compares), the build's 18 ((i) in four, (ii) in fourteen to an L entry's answer: space
+3's base, the holder's offset, the top through its pointer — a dependent load —, the owner
+entry, the running domain) — so the compiled predicate was no larger than the prototype's.
+Shortened anyway, its answer the same for every store (the model test over `local_cases`): first
+(53c3d1d2) the holder's offset kept, the top compared shifted (`cmp x2, x16, lsl #3`) and the owner
+entry loaded by a scaled index, then (bb9ac76c, after main made ivarRef a gate and an untimed look
+read it near 1.046) space 3's base with its top's address and the owner table's address with the
+running domain, adjacent in the context, each loaded by one `ldp`: (ii) ten instructions to an L
+entry's answer where fourteen, 21 to an LX entry's where 25. x86-64's (eleven and 24, its memory
+operands) is unchanged, so the two keep one predicate; the x86-64 emission did not change and its
+golden listing holds. A row of its own reads it: **ivarRef**, `DeepCopyNode >> label:` storing a
+local Message into a local node (one `storeReceiverVariable`, C.3's inline (ii)), and **ivarOld**
+storing a class ((i) alone): ivarRef +18.5 to +13.6 instructions a store under the JIT, +7.2 to +3.6
+cycles (the medians of five, main against bb9ac76c side by side).
+
+**2. The allocation's route.** *What it cost* (instructions an object, on over off, WS-Y6's build):
+`basicNew` +256 under the JIT and +274 under the reference executor, `new:` +132 and +127 — B.1's
+route (`local_route`, five well-known classes, the process's fields), `local_due` and `alloc_local`
+(an `Arc` clone and drop of the shared heap, four accesses to the thread's slot, two `RefCell`
+borrows, the epoch's load) on every object, besides the primitive call's of item 1. *Built*: **the
+fast frame**. `alloc_local` opens it for the attached process once it placed an object with the
+domain attached, no stretch blocked and no stress setting (`Slot::fast_pid`), up to the due point
+(`fast_due`: the bump pointer at which the words since the domain's last local collection reach the
+budget; `since` and the bump pointer advance together within a frame); an attach, a detach, a block,
+a local collection, a freeze, a domain's end and every frame reset close it. `alloc_low_latency`
+first tests B.1's conditions on the request and the process inline (`local_route_holds`: every
+condition of `local_route` but the slot's, which the frame holds) and bumps through
+`Heap::alloc_local_fast` — one access to the slot, the stops' count compared, no lock, no shared
+counter written, nothing changed where it answers `None` —, else the route with its reasons, the
+due collection and the refill out of line (`alloc_low_latency_slow`), which open the frame again.
+B.1's conditions are exact on both paths since the review's fix: the fast path's size cut first
+missed the header words (`request.len` alone, where `alloc_local` cuts at 1 024 words headers
+included), so that with a frame open objects of 1 023 and 1 024 slots went local where the slow path
+sends them global (review RV-Y7: `Array new: 1024` 2 000 times beside a `Message basicNew` under the
+reference executor, 324 of them local, two local collections, where main kept every one global); the
+fix cuts at the total, the test `the_fast_path_bumps_where_the_slow_path_would` reads 1 022, 1 023
+and 1 024 slots, and `alloc_low_latency` asserts, in debug builds, that every object the fast path
+places passes `local_route` and the cut. With it every local collection falls where the slow path
+alone puts it — the frame stops below the due point (the test
+`the_fast_path_stops_at_the_due_point`: the same collection point, most allocations fast), and
+RV-Y7's five programs give main's counts exactly. The counts and the holds' rows (objects of at most
+1 000 slots) were taken before the fix and do not meet the cut. Compiled code allocates through the
+helpers (B.1), so through the same path. `basicNew` +256 to +3 an object under the JIT, +274 to +5
+under the reference executor; `new:` +132 to −96 and +127 to −136 — below the off form, whose
+global path tests leases and the TLAB's state.
+
+**3. An actor's turn** (15–17 % in WS-Y6's Hold B). *Where it goes* (untimed, the actor row's 80
+000 turns under the reference executor, `MANYTALK_LOCAL_REPORT` and `sample`'s profile): a turn
+begins and ends a domain (80 006 domains), takes a pooled chunk (78 640) and returns it, escapes one
+three-word object (the request's, at its crossing; 80 011 walks), and runs about 2.8 quanta of the
+on twin, each attaching and detaching its domain; the profile put the switch's share on the domain's
+end (`end_dom`: a bit test for each of a chunk's 256 lines to count its pinned ones), the local
+space's locks and SipHash over its registry, number and publication maps, a domain's record and
+vectors allocated and freed each turn, and the attach and detach. *Built* (small and sound):
+`end_dom` counts the pinned lines by the bitmap's words (`pinned_lines`, a population count, the
+chunk granule-aligned); the maps hash their dense keys multiplicatively (`KeyHasher`, as
+`mt_authority`'s `IdHasher`, the product's high half folded into the low one since the review: a
+registry shard's keys share `pid % 64`, and the table indexes by the low bits); an ended domain's
+record is kept as the thread's spare and taken by its next new domain (`Dom::recycle`, the vectors'
+room kept up to 256 entries). +11 257 to +6 179 instructions a turn under the JIT, +12 191 to +7 506
+under the reference executor. *Left*, for a later slice: the attach and detach of a quantum (a
+registry's lock and two map operations, the tally's flush, an atomic count), about 3 000
+instructions a quantum under the reference executor by the `loop` row (+33 instructions an iteration
+at 93 iterations a quantum); the domain's life of one turn (departure F3), which a domain living
+across an actor's turns would end.
+
+**4. The off form.** Unchanged: release builds of main 86601f54 and of 53c3d1d2 from `git archive`s
+in trees of one path length, at L0 and L1, compared by WS-Y2's tool with WS-Y4's roots:
+`step::<Plain>`, `send_at::<Plain>` and the hot primitives, 112 functions with their callees,
+identical but `write_slot_trusted`, whose five trailing alignment `nop`s after its last instruction
+are gone — padding, not code of the off form. The JIT's off emission's digest test passes
+unchanged. `__TEXT,__text` 5 004 184 to 5 010 072 bytes at L0 (+5 888, the fast path and the inlined
+engaged stores). Hold (b) reads the off form under `--parallel --jit on` (K.8).
+
+**The counts** (instructions an iteration, the switch on over off; main 86601f54, whose code is m3's
+that WS-Y6 timed, against ws-y7 53c3d1d2 at L0, release builds of `git archive`s; the ivar rows
+under the JIT against bb9ac76c, five runs, ivarOld's within its runs' spread of ±22 to ±46):
+
+| row | JIT, main | JIT, ws-y7 | `--reference`, main | `--reference`, ws-y7 |
+|---|---:|---:|---:|---:|
+| storeRef (a store) | +108 | +54 | +154 | +85 |
+| storeOld | +105 | +38 | +146 | +57 |
+| object (an object) | +256 | +3 | +274 | +5 |
+| Array | +132 | −96 | +127 | −136 |
+| garbage (an `Array new: 1000`) | −4 278 | −4 486 | −4 492 | −5 053 |
+| actor (a turn) | +11 257 | +6 179 | +12 191 | +7 506 |
+| ivarRef (a compiled store) | +18.5 | +13.6 | +64 | +46 |
+| ivarOld | +5.6 | +12.3 | +41 | +37 |
+
+**The checks** (untimed, on the Mac): mt-heap's local tests (21, three new:
+`the_fast_path_bumps_where_the_slow_path_would`, `the_fast_path_stops_at_the_due_point`,
+`an_ended_domains_record_starts_the_next_one_afresh`), mt-jit's (the model test, the off digest, the
+golden listings and encodings), mt-interp's `low_latency.rs` and `jit.rs`, manytalk's
+`young_space_audit.rs` and `young_space_stops.rs`; the image suite's `--low-latency` legs, each
+paired with the reference executor's run without the switch: the reference executor, the parallel
+interpreter and the JIT with `MANYTALK_LOCAL_VERIFY`, the reference executor at
+`MANYTALK_LOCAL_STRESS=7` with poisoned lines, and the three executors at
+`MANYTALK_LOCAL_STRESS=1000` with poisoned lines, `MANYTALK_LOCAL_VERIFY` and
+`MANYTALK_LOCAL_RETAIN=97` — 17 234 outcomes the oracle's, no violation, `foreign=0`.

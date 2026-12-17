@@ -7,6 +7,31 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-XX
+
+ManyTalk 0.8.2, the 0.8 series' second patch release (the administrator's decision D198): main since
+0.8.1, below. A process-local young space is behind `--low-latency`, off by default (ADR-037; D193,
+D195): each process allocates its short-lived objects in a space of its own and collects it without
+stopping the others, every collection of the heap taking the local spaces with it, under every
+executor, interpreted and compiled, on both platforms; on the heavy 1 GB MCP session no global stop
+over 50 ms falls inside a request, and without the switch the interpreter, the JIT and the suite run
+within 1 % of their time before it (D196). The idle trigger collects once when an image has been
+quiet (on under `serve` and `mcp`), and the MCP endpoint and its workspaces wait without polling.
+The System view counts the collections by trigger and pause, the idle trigger, the transactions and
+the JIT. At application size `build --project` builds 30 000 classes, loading classes at run time
+stays linear, and Level 0's predictor tables and the JIT's code region, which grows up to
+`--jit-code-limit` (1 GiB), follow the image. A process's fatal VM error is reported, and a process
+other than the main one that runs out of memory gives its creator a `ResourceExhausted` (D199).
+Identity is the VM's (D190), and the compiler inlines the `ifNil:` family. The development build is
+optimised at level 1 and the release build uses thin LTO (D187), and `scripts/check.sh` runs its
+tail side by side: about 5 minutes on the release machine, quiet and warm, where it took 31. For
+macOS on Apple Silicon and Windows 11 on x86_64, with image format 1, bytecode 2 and runtime layout
+10 as in 0.8.1. Built with rustc 1.100.1 (20ddd0171 2026-11-25) on both platforms; the archives
+`manytalk-0.8.2-macos-arm64.tar.gz` and `manytalk-0.8.2-windows-x86_64.zip`, which replace 0.8.1's
+as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`,
+`corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents, each with its
+SHA-256 beside it.
+
 ### Added
 
 - **The System view's pressure counters** (slice WS-E11; the counters' plan's groups A, C and D,
@@ -258,6 +283,27 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   description of reason `#applicationExhaustion` stands in. The main process's out of memory still
   ends the program, exit status 1; other fatal errors, an element count beyond the allocation limit
   among them, keep the minimal `#vmFault`.
+- **The process-local young space's on form toward the prototype's cost** (slice WS-Y7, the
+  administrator's decision D197 (3); ADR-037's notes of WS-Y7 and K.8). With `--low-latency`: a
+  primitive's call costs the off form's and one test where an audited safe row runs (its class and
+  the retention check's setting read inline, the store inlined whole) — what a compiled `at:put:`
+  paid, since it reaches the primitive through the send helper, not compiled code's store test; an
+  allocation the local route takes bumps in the worker's frame for its process, B.1's conditions
+  read from the request and the process, the size cut with the header words counted (a review's fix:
+  objects of 1 023 and 1 024 slots went local), the rest held by the frame until it ends or a
+  collection is due, so that every local collection falls where the route alone puts it; an actor's
+  turn reuses the ended domain's record, counts a chunk's pinned lines by the bitmap's words and
+  hashes the space's maps cheaply; compiled code's own store test, met by a method's
+  instance-variable stores, is four instructions shorter on arm64 (ten where fourteen to a local
+  holder's answer), its answer the same. Untimed, instructions with the switch over without it,
+  main's build against this one: a store through `at:put:` under the JIT +108 to +54, `basicNew`
+  +256 to +3 an object, `new:` +132 to −96, an actor's turn +11 257 to +6 179, a compiled
+  instance-variable store +18.5 to +13.6. Timed on the release machine under D150's 10 % form (the
+  machine in use), on over off at two layouts under the JIT: a store through `at:put:` 1.024 / 1.016
+  (before 1.057 / 1.053), a compiled instance-variable store 1.046 / 1.046, `basicNew` 1.038 / 1.015
+  (1.137 / 1.145), `new:` 1.013 / 1.006 (1.124 / 1.121), an actor's turn 1.077 / 1.066 (1.169 /
+  1.169); the off form under the parallel suite 0.94 % over main before the young space, the median
+  of five placements. Without the switch nothing changed: the off twins' listings are main's.
 
 - **Identity is the VM's** (slice WS-K93; the administrator's decision D190; ADR-004's amendment,
   ADR-036's notes, ADR-023's amendment). The runtime answers `==` and `~~` before any lookup, for
@@ -500,9 +546,33 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   layer, and opens with an overview of the heap's spaces, the one collector and the designs
   parked or Proposed. The paragraphs moved unchanged but for their links and the pointers left
   where they were; the index gives each part's sections and what it holds.
+- **Built with rustc 1.100.1** (20ddd0171 2026-11-25), the stable toolchain since 2026-12-17
+  (slice WS-T100): `THIRD-PARTY-NOTICES.txt` and its list name it, the crates and their texts
+  as under 1.99.1; the code its new lints flag rewritten, the dependencies cargo now calls
+  unused dropped or made dev-dependencies, nothing behaving differently.
 
 ### Fixed
 
+- **A collection's helper no longer calls through half a published reference** (slices WS-K98 and
+  WS-K99, the review RV-K99; ADR-032 A.3's note of 2026-12-17). The heap's job slot, where a
+  collection's leader offers its job — the copy, the compaction, the frozen region's re-form, the
+  verifiers' scans — to the stopped workers and the copy threads, held the address of a two-word
+  reference on the leader's stack. The source stored both words before the release store that
+  published the address, but the compiler moved one: in the heap verifier's build AArch64's
+  load/store pair optimizer (LLVM 23.1.1's) merged the second word's store with a later store into
+  one store pair after the release store, and a helper that entered between the two crashed (batch
+  BC's check, a segmentation fault in the verifying binary's leg with `--gc-compact always` and the
+  region off; once in about a hundred runs of WS-K98's stress of the leg on a loaded machine; built
+  without that pass, the store comes first). The slot now holds the job's own address and how a
+  helper takes part in it as two atomic words, stored that one first by a call that is never
+  inlined and stores nothing but the slot's words, after the leader has written its job, so no
+  plain store is left beside the release store for the pass to move past it; a helper reads
+  nothing of the leader's frame but the job. The shipped builds stored both words in time. One job
+  at a time is now enforced: the second word is the slot's claim, taken by a compare-and-swap and
+  cleared last at the retract, so two heaps sharing the copy threads never pair one job's address
+  with another's entry (a job that finds the slot claimed runs without helpers). `copy_model.rs`
+  model-checks the new word with two seeded defects, the entry stored after the address and the
+  entry cleared before the retract's wait.
 - **`build --project` of an application of 4 000 classes and more** (slice WS-K94; the size
   audit's F22 and F23, found by the design round WS-S0). The boot's walk for the kernel's classes
   tested each class it visited against every application class, O((K + A) × A) steps, and an
@@ -640,6 +710,50 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   4 workers). The count is now raised only when the batch may run, and a unit test runs a batch
   beside an exclusive one. The same eager form in the collector's phase words cannot overflow: a
   phase counts at most 4 096 busy threads in its low 16 bits, so the word is never all ones.
+
+### Known limits
+
+- **The §34.4 checks bind with the JIT off, D38's at 2.5× for the 0.8 series** (D172, still in
+  force; D198): the JIT-on readings stand beside them as data; 0.9.0 decides the arm again.
+- **The §34.4 baseline is 0.8.0's** (D182, kept by D198): the release gate's step 5 reran the three
+  checks, G.5, Q.2 and D38's row with the JIT off, on 0.8.2's tree, the cost categories not
+  measured again; 0.9.0 measures the whole baseline again.
+- **The young space is an experiment** (`--low-latency`, off by default; ADR-037):
+  - Level 0 with the switch is refused, either form, in either order;
+  - its costs with the switch on, after WS-Y7 (on over off under the JIT, two layouts): a store
+    through `at:put:` 1.024 and 1.016, a compiled instance-variable store 1.046, `basicNew` 1.038
+    and 1.015, `new:` 1.013 and 1.006, an actor's turn 1.077 and 1.066; WS-Y6 read the suite's wall
+    2.7 to 3.2 % slower under the reference executor and 7.4 % under the parallel one with the JIT;
+  - Float and LargeInteger boxes are allocated global under the switch; a compaction evacuates
+    the local spaces serially, on the leader; a worker's local pages are not given back on Windows.
+- **Out of memory in a process** (D199; WS-K96): a one-way actor turn that fills the heap through
+  its own frames reports its line, but its reporter gets no `ResourceExhausted`; a transactional
+  operation's member out of memory in a retried transaction is not forced by a test. The main
+  process's out of memory ends the program, as before. No almost-out-of-memory signal yet
+  (ADR-032 E.11, accepted by D200, built after 0.8.2).
+- **The idle trigger has its effect only on an image that does not poll** (WS-K92, WS-K89): a
+  browser tab's session (every 20 ms), an MCP HTTP exchange in flight and `SharedQueue`'s yielding
+  `next` and `nextPut:` still poll; its pauses are not yet read on a quiet machine against its
+  100 ms bound (one untimed idle copy took 110 ms against 84 predicted).
+- **The JIT's growing region** (WS-K80; D185): a grown region keeps its pages after a flush
+  (resident on macOS, committed on Windows), each worker's inline-cache array growing with the code
+  (about 32 MiB at 1 GiB); a stale census can let a region grow where a flush would have done,
+  bounded by the limit.
+- **Level 0's tables are sized when the session opens** (WS-K82): an application loaded into the
+  image later keeps the start-time sizes.
+- **`manytalk test --jobs N --parallel`**: each session takes the default workers (127 on a
+  128-thread machine).
+- **The size audit's remaining findings** (D179): the selector index is still not kept from change
+  notifications (F16's second half; a walk that meets an edit ends inexact); a method's
+  installation still scans its class's selectors (F20's rest); a doit's boundary warnings walk
+  every class and method (F24, each `run --eval` and MCP evaluation); at 0.9.0 Symbol interning
+  (F8) and hashed method dictionaries (F6), image format 2 (ADR-038, ADR-039, accepted by D201).
+- 0.8.1's limits that still hold, as they were: a parallel callback costs more with the JIT; the
+  JIT's longer quantum; a deep copy into a shared region raises `BoundaryViolation`; a copy that
+  reads a shared object behaves as a transaction; rebinding a global the runtime looks up by name
+  stops the VM; and 0.8.0's that 0.8.1 kept. 0.8.1's limits on the JIT's code budget (F9), loading
+  classes and the live compiler's global lookups at run time (F20's classes, F21) and Level 0's
+  tables (F3 to F5) are lifted.
 
 ## [0.8.1] - 2026-12-09
 

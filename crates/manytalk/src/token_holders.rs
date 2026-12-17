@@ -93,17 +93,14 @@ fn trusted_dir(dir: &Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(dir) else {
         return false;
     };
-    if !meta.file_type().is_dir() {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o022 == 0
+        meta.file_type().is_dir() && meta.permissions().mode() & 0o022 == 0
     }
     #[cfg(not(unix))]
     {
-        true
+        meta.file_type().is_dir()
     }
 }
 

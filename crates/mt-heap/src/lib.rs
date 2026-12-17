@@ -2156,6 +2156,20 @@ impl SharedHeap {
         value: Oop,
         domain: DomainId,
     ) {
+        self.set_slot_inlined::<F>(oop, index, value, domain);
+    }
+
+    /// [`set_slot_in`](Self::set_slot_in), always inlined: the on twin's stores
+    /// (`Heap::set_slot_as::<Engaged>`; slice WS-Y7), whose predicate the compiler kept out of
+    /// line otherwise.
+    #[inline(always)]
+    pub(crate) fn set_slot_inlined<F: StoreForm>(
+        &self,
+        oop: Oop,
+        index: usize,
+        value: Oop,
+        domain: DomainId,
+    ) {
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
         #[cfg(feature = "frozen-verify")]
         self.guard_region(oop);

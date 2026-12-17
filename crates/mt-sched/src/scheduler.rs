@@ -694,7 +694,6 @@ impl RunQueue {
 /// while the lock is not the limit (ADR-011 Evidence, M2 exit measurements). On its own cache
 /// line, so that the length one worker publishes does not share a line with another's.
 #[repr(align(128))]
-#[repr(align(128))]
 struct WorkDeque {
     queue: RunQueue,
     /// The pool this worker serves (§6.6); a deque holds processes of that pool only.

@@ -488,13 +488,6 @@ impl SharedHeap {
             job.reach(o, &mut work);
         }
         if threads > 1 {
-            let erased: &dyn crate::gc_par::Helpable = &job;
-            // SAFETY: only the trait object's lifetime bound changes; the reference is published
-            // to the heap's job slot and withdrawn by `retract` below (on an unwinding too, by the
-            // guard), which waits until no helper is inside the job, before `job` goes out of
-            // scope.
-            let erased: &'static dyn crate::gc_par::Helpable =
-                unsafe { std::mem::transmute(erased) };
             let slot = self.copiers.slot();
             /// Withdraws the job however the leader leaves.
             struct Retract<'s>(&'s crate::gc_par::JobSlot);
@@ -503,11 +496,16 @@ impl SharedHeap {
                     self.0.retract();
                 }
             }
-            // SAFETY: `erased` lives on this frame until `retract` returns.
-            unsafe { slot.publish(&erased, threads - 1) };
-            let _retract = Retract(slot);
-            for slot in lent {
-                slot.unpark_if_held();
+            // SAFETY: the job, once published to the heap's job slot, is withdrawn by `retract`
+            // below (on an unwinding too, by the guard), which waits until no helper is inside it,
+            // before `job` goes out of scope. A slot another heap's job holds leaves the mark to
+            // the leader (`JobSlot::publish`).
+            let published = unsafe { slot.publish(&job, threads - 1) };
+            let _retract = published.then(|| Retract(slot));
+            if published {
+                for slot in lent {
+                    slot.unpark_if_held();
+                }
             }
             // The tests: a leader late to its own job, its helpers in first (m1's case).
             #[cfg(test)]

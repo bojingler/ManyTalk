@@ -1,16 +1,19 @@
 # ADR-038: Symbol interning at application size — a hashed symbol table keyed by the Symbol's semantic hash, weak as today, in image format 2
 
-Status: **Proposed** (slice WS-S0, 0.9.0's design round, 2026-12-17; documents and untimed counts
-only, no runtime code changed; amended the same day after the review RV-S0: the rehash rule, one
-hash function, the readers it had missed, the numbers restated, the block move weighed). Defaults
-apply until the administrator decides; the questions are in "Open questions".
+Status: **Accepted** by the administrator's decision D201 (2026-12-17): option 2, image format 2,
+Symbols weak, with selectors and class names collected at a full collection where that helps
+(section H), no stopgap in the 0.8 series. Written by slice WS-S0, 0.9.0's design round (documents
+and untimed counts only, no runtime code changed), amended the same day after the review RV-S0 (the
+rehash rule, one hash function, the readers it had missed, the numbers restated, the block move
+weighed) and after D201 (slice WS-S0b: the decisions, section H). To be built by S1 and S2
+(section D).
 Date: 2026-12-17
 Spec: §1.1, §1.7.5, §2.2, §28.3, §33 (decision D2: the image is a build artefact of the sources).
 ADR-005 (the image format's section 4, "the weak symbol table"), ADR-019 C.6, ADR-021 C.3, ADR-023
 D.3, ADR-033 G, ADR-035 B.7, ADR-039 (its companion: the method cache and hashed method
 dictionaries, and the one migration story in its section G); the size-sensitivity audit's F8 and
 F20 ([size-sensitivity-audit.md](../size-sensitivity-audit.md), section 9, slice 7); the
-administrator's decisions D45, D179.
+administrator's decisions D45, D179, D201.
 
 ## Context
 
@@ -19,7 +22,8 @@ logic" — the plan put the audit's slices 7 (Symbol interning, F8) and 8 (the m
 hashed method dictionaries, F6) "at the 0.9 boundary, each with its ADR", both changing the image
 format. 2026-12-08: test runs are not to be trusted to find size edge cases, and applications will
 add many classes and methods — design for 10 000 to 30 000 classes, with forcing tests, not "the
-suite passes at N". 2026-12-17: 0.8.2 first, then 0.9.0.
+suite passes at N". 2026-12-17: 0.8.2 first, then 0.9.0 (D198). D201 (2026-12-17, about 13:56)
+answered this record's questions and ADR-039's; the words are under "Decisions".
 
 **The table today** (ADR-005's notes of slice WS-W2.3; `mt_core::layout::symbol_table`). Special
 object 5 is `{ SYMBOLS. SIZE }`: `SYMBOLS` a pointer Array sorted by the Symbols' UTF-8 bytes,
@@ -86,16 +90,17 @@ size costs about 30 000 × 78 ms = 39 minutes, 71 % of it in the shifts at the d
 60 % at average places); loading it into today's image grows the table from 13 655 to about 370 000
 Symbols on the way, and the shifts sum to about half the application-size figure.
 
-**Option 1b, the shift as one block move (a stopgap).** The sorted array kept, the insertion's
-shift made as one move of the words (`copy_within` over the array's body) with the store's
-post-write half applied once, for the inserted reference — the moved ones are the array's already
-(the slice confirms it against ADR-033's remembered set and ADR-037's escape test). A word moved by
-a block copy costs well under a nanosecond against 7 to 8 ns today, about ten times less: a new
-Symbol at an average place at application size about 0.15 ms instead of 1.5, a class through
+**Option 1b, the shift as one block move (a stopgap; closed by D201 (3)).** The sorted array kept,
+the insertion's shift made as one move of the words (`copy_within` over the array's body) with the
+store's post-write half applied once, for the inserted reference — the moved ones are the array's
+already (a slice would have confirmed it against ADR-033's remembered set and ADR-037's escape
+test). A word
+moved by a block copy costs well under a nanosecond against 7 to 8 ns today, about ten times less: a
+new Symbol at an average place at application size about 0.15 ms instead of 1.5, a class through
 `PackageManager` about 3 ms of shifts instead of 33. Still O(S) per insertion — a 30 000-class load
 at application size about 100 s of moves — and the lock still held for it, but no format change and
-S in size: a candidate for the 0.8 series if the administrator wants relief before 0.9, not the
-answer at 30 000 classes.
+S in size: a candidate for the 0.8 series, not the answer at 30 000 classes, which D201 (3)
+declines.
 
 **Option 2, a hashed table in the heap (recommended).** `SYMBOLS` becomes an open-addressed table of
 2^k slots: each slot `nil` (empty), the tombstone (below) or a Symbol, placed by linear probing
@@ -138,17 +143,21 @@ the sorted array's insertion, the O(S) shift, remains unless the array is given 
 rebuilt sorted only at a save (which only `build` makes, ADR-033 G.5). Two structures to keep
 equal, the collector's treatment of one of them new, for a format change avoided that images do
 not need (section F: images are rebuilt from the sources at every format or layout change). Not
-recommended; it is the fallback if the administrator wants no format change in 0.9.
+recommended; it was the fallback had the administrator wanted no format change, which D201 (1)
+does not ("A change in the image format can happen all time with reason").
 
 Option 2 is the only one that takes the O(S) term away. Option 1b divides it by about ten for an
-S-sized change and could precede it.
+S-sized change and could have preceded it; D201 (3) declines any interim speed-up in the 0.8
+series.
 
 **Weak or strong Symbols (orthogonal).** Weak as today (ADR-023 D.3, Accepted): a Symbol nothing
 reaches is dropped at the next copying collection. Strong Symbols would let the collector ignore
 the table but keep every Symbol a program ever interned — `asSymbol` of user or network text in a
 long-running `serve` session is a leak without bound — and the suite alone interns 1 735 Symbols
-(1 529 + 206) beyond its image's. Kept weak; with option 2 the collector's pass writes a tombstone
-where today it compacts.
+(1 529 + 206) beyond its image's. Kept weak, as D201 (2) decides ("Symbols shall be collected (as
+we never know what an application will do with them)"); with option 2 the collector's pass writes a
+tombstone where today it compacts. Which collection may drop a selector or a class name is section
+H's.
 
 ### B. The design recommended (option 2)
 
@@ -230,13 +239,12 @@ where today it compacts.
 1. **S1, the table** (L; `mt-core` layout, `mt-heap`'s shared probe and the collector's pass,
    `mt-interp`'s `intern`, `mt-boot`'s live compiler, builder and `ImageView`, the stand-ins'
    Symbol hash, the loader's validation, image format 2 with ADR-039's dictionaries — section F —,
-   the tests): the forcing
-   tests below; `scripts/check.sh`; the counts of this record taken again on the slice's build (the
-   evidence's table, before and after), untimed.
+   the re-form's rebuild of the table and the count of the weak pass's share — section H —, the
+   tests): the forcing tests below; `scripts/check.sh`; the counts of this record taken again on the
+   slice's build (the evidence's table, before and after), untimed.
 2. **S2, the hold** (S; documents): the timed rows of section G against main, on the release Mac.
-3. Before either, as fixes of their own that need no format change: F22 and F23 below, which
-   slice WS-K94 is fixing; and, if the administrator wants relief in the 0.8 series, option 1b's
-   block move (S).
+3. Before either, as fixes of their own that need no format change: F22 and F23 below, which slice
+   WS-K94 fixed. No stopgap in the 0.8 series (D201 (3)): option 1b is closed.
 
 ### E. Forcing tests
 
@@ -292,6 +300,49 @@ against main at L0 and L1 on the release Mac: the `interp` rows of `platform_cos
 none interns), the reference suite's wall, and three rows written for it (`asSymbol` of an existing
 name, of a new name, and a class through `PackageManager`) at today's size and at `c30000m10`,
 under D55's floor, about 30 minutes.
+
+### H. Selectors and class names at a full collection (D201 (2))
+
+The administrator: "Symbols shall be collected (as we never know what an application will do with
+them). But we may restrict the collection of method selectors and Class names to a full GC if that
+helps." What a full collection is in this heap, and where the restriction helps:
+
+- **The collections there are.** Zoning's young zone (ADR-033 stages I and T) is not built, so
+  every global stop collects the whole semispace — the parallel copy (ADR-032) or, when
+  `--gc-compact` says so, the sliding compaction (ADR-034): each is a full collection of the
+  semispace, and each runs the table's weak pass. The process-local young space's local
+  collections (ADR-037) are the only partial ones; they never read the table, and no Symbol lives
+  in a local space (interning allocates for the runtime, outside every attempt, at no audited local
+  site, ADR-037 B). The frozen code region (ADR-033 stage C, on by default) is collected only at a
+  re-form (G.7), its own full collection: a Symbol in the region is kept by every other collection
+  (`gc.rs`'s `settle_symbols`: "a Symbol in the frozen region is always kept") and dropped by a
+  re-form whose mark finds nothing but the table holding it.
+- **The restriction is in place already, broader.** The load lays every Symbol of the image into the
+  region — the selectors and class names of every method and class it holds, its literal Symbols
+  too —, and a re-form folds into it the live Symbols of code loaded since. So with the region on,
+  a selector or a class name of code that was in the image or has been folded is collected only at
+  a re-form; the global collections drop the Symbols interned at run time and not yet folded. With
+  `--gc-frozen-code off` every Symbol is collected at every global collection, as today.
+- **What more a restriction would buy.** (i) *Fewer tombstones*: a selector or a class name dies
+  only after its method or class is removed, which is rare; restricting the semispace's ones to a
+  re-form would need a mark on the Symbol (a header bit) for that rare case — not taken. (ii) *A
+  cheaper weak pass*: the pass reads every slot at every global collection, 2^k of them; a slot
+  holding a region Symbol costs an address compare and no load (as today), so the pass is a
+  sequential read of the array — at application size 2 097 152 slots, 16 MiB, against a copy of a
+  live heap of 125 MB and more. Only a second table would let ordinary collections skip the
+  region's Symbols altogether: a region table rebuilt at each re-form and a run-time table swept at
+  every global collection, a lookup probing both — two probes for every new name, the re-form
+  moving entries between the tables. (iii) *Probes that never meet a selector's tombstone*: the
+  re-form, which walks the region anyway inside its stop, rebuilds the table at the rehash rule's
+  capacity with no tombstone, so between re-forms tombstones come only from Symbols interned at run
+  time.
+- **Recommended, and folded into S1:** (a) the region's rule kept — a region Symbol is kept by every
+  global collection and dropped only at a re-form, which is D201 (2)'s full collection for every
+  selector and class name in the region; (b) the re-form rebuilds the table without tombstones;
+  (c) the weak pass tests region membership by address before any load; (d) S1 counts the weak
+  pass's share of a global stop at application size (its slots and its time in the collection's
+  phase log, `gc-log`): above 5 % of the stop, the second table becomes a follow-up of its own; no
+  header bit for the semispace's selectors and class names.
 
 ## Consequences
 
@@ -358,9 +409,7 @@ methods of their own selectors and literal Symbols, a `printOn:` and a class-sid
 ## Findings beside the question
 
 Two size edges this round met on the way, outside F6 and F8; reported to the integrator for the
-audit's table:
-
-Slice WS-K94 is fixing both; they stay here as found.
+audit's table. Slice WS-K94 fixed both; they stay here as found.
 
 - **F22: `build --project` cannot build an application of 4 000 classes.**
   `SystemDictionary >> kernelClassesUnder:except:into:` (ADR-035 B.7's `bootstrapExcept:`) tests
@@ -376,12 +425,23 @@ Slice WS-K94 is fixing both; they stay here as found.
   S) for M methods. The load step took 0.71, 1.94 and 3.11 s for 4 000, 8 000 and 12 000 methods.
   Today's table is sorted, so a binary search fixes it without option 2 (S).
 
-## Open questions
+## Decisions (D201, 2026-12-17)
 
-1. **The format change.** Option 2 moves the image format to 2 (with ADR-039); option 4 would keep
-   format 1 at the cost of a second structure the collector keeps. Default: option 2.
-2. **Strong Symbols** for simplicity, or weak as today. Default: weak (ADR-023 D.3 stands).
-3. **F22 and F23** before 0.9 as small fixes, or with S1. Default: before, since an application of
-   4 000 classes cannot be built today; slice WS-K94 is fixing them.
-4. **Option 1b**, the block move, in the 0.8 series as a stopgap before S1. Default: no — S1
-   removes the term; the administrator's call if a load at size is wanted before 0.9.
+The administrator's words, at about 13:56, answering this record's questions and ADR-039's:
+
+> "A change in the image format can happen all time with reason. The question is rather on whether
+> to still suppor loading an older format. We can refrain from doing so until the first version
+> 1.0 (no beta). Symbols shall be collected (as we never know what an application will do with
+> them). But we may restrict the collection of method selectors and Class names to a full GC if
+> that helps. No need for any interim speed-up in the 0.8 that 0.9 will fix anyway. Yes, we should
+> clear only the affected cache entries on method changes, but does not necessarily have to go to
+> 0.8. method cache size: Im am fine with the defaults, but this would call for another CLI
+> parameter for an override."
+
+1. **The format change** (question 1): option 2, image format 2 — "A change in the image format can
+   happen all time with reason." Older formats are not loaded before 1.0 (ADR-039 G).
+2. **Weak Symbols** (question 2): weak — "Symbols shall be collected" —, selectors and class names
+   collected at a full collection where that helps: section H.
+3. **F22 and F23** (question 3): fixed by slice WS-K94 before 0.9, outside D201.
+4. **Option 1b** (question 4): no — "No need for any interim speed-up in the 0.8 that 0.9 will fix
+   anyway."

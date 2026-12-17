@@ -9,6 +9,3 @@ description = "Opcode definitions and the bytecode verifier shared by compiler, 
 
 [lints]
 workspace = true
-
-[dependencies]
-mt-core = { path = "../mt-core" }

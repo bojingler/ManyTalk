@@ -24,20 +24,36 @@ pub(crate) struct Retention {
     before: std::collections::HashSet<u64>,
 }
 
-/// Whether the retention check runs at this safe row's call (`MANYTALK_LOCAL_RETAIN=N`: every
-/// N-th call of a worker, `1` every call — the audit's probes —, a larger N for the whole suite,
-/// whose every call would trace every holder twice), the setting read once a process.
-fn retention_due() -> bool {
-    static EVERY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    thread_local! {
-        static CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    }
-    let every = *EVERY.get_or_init(|| {
+/// `MANYTALK_LOCAL_RETAIN`'s N, read once a process (0: the retention check off).
+static RETAIN_EVERY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+/// `MANYTALK_LOCAL_RETAIN`'s N (0 without it), read once a process.
+#[inline(always)]
+fn retention_every() -> u64 {
+    *RETAIN_EVERY.get_or_init(|| {
         std::env::var("MANYTALK_LOCAL_RETAIN")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(0)
-    });
+    })
+}
+
+/// Whether the retention check is set at all (`MANYTALK_LOCAL_RETAIN` above 0): the on twin's
+/// test at a safe row's call (`send_at`), inline, before [`Interpreter::local_retention_before`]
+/// (slice WS-Y7).
+#[inline(always)]
+pub(crate) fn retention_set() -> bool {
+    retention_every() > 0
+}
+
+/// Whether the retention check runs at this safe row's call (`MANYTALK_LOCAL_RETAIN=N`: every
+/// N-th call of a worker, `1` every call — the audit's probes —, a larger N for the whole suite,
+/// whose every call would trace every holder twice), the setting read once a process.
+fn retention_due() -> bool {
+    thread_local! {
+        static CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+    let every = retention_every();
     every > 0
         && CALLS.with(|c| {
             let n = c.get() + 1;
@@ -193,8 +209,77 @@ impl Interpreter {
     /// holds — a due local collection first (D.1) —, else the global path. A space 3 carved out
     /// asks a global stop, which empties it, and the request tries the route once more (build
     /// notes 1).
+    ///
+    /// Since slice WS-Y7 (the administrator's decision D197 (3)) its first part is **the fast
+    /// path**: where B.1's conditions on the request and the process hold
+    /// ([`local_route_holds`](Self::local_route_holds)) and the worker's fast frame is open for
+    /// the process (`Heap::alloc_local_fast`: the domain attached, no stretch blocked, below the
+    /// due point, within the frame), the object is bumped there; anything else takes the route,
+    /// the due collection and the refill as before, out of line, which open the fast frame again.
     #[inline(never)]
     pub(crate) fn alloc_low_latency(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        request: AllocRequest,
+    ) -> Result<Oop, VmError> {
+        if self.local_route_holds(process, &request)
+            && let Some(oop) = heap.alloc_local_fast(&request, process.pid)
+        {
+            // Every object the fast path places is one the route and B.1's size cut, headers
+            // counted, would place (review RV-Y7: the cut once missed the headers).
+            debug_assert!(
+                self.local_route(heap, process, &request).is_ok()
+                    && heap.object_words(oop) <= mt_heap::MAX_LOCAL_WORDS,
+                "the fast path placed an object the slow path would not"
+            );
+            return Ok(oop);
+        }
+        self.alloc_low_latency_slow(heap, process, request)
+    }
+
+    /// B.1's conditions on the request and the process alone, every one of
+    /// [`local_route`](Self::local_route)'s but the worker's slot's (the domain attached for
+    /// the process, no stretch blocked), which the fast frame holds (slice WS-Y7): `true` where
+    /// the route would take the request local. Inline, so that the fast path reads each field
+    /// once; the slow path keeps the route's order, which names a refusal's reason.
+    #[inline(always)]
+    fn local_route_holds(&self, process: &Process, request: &AllocRequest) -> bool {
+        if request.outside_attempt
+            || process.txn.is_some()
+            || process.attempt.is_some()
+            || process.kind.is_shell()
+            || process.invocation.is_some()
+            || !process.authority.alloc_stack.is_empty()
+            || matches!(request.format, Format::Weak | Format::Ephemeron)
+        {
+            return false;
+        }
+        let class = Some(request.class);
+        if [
+            wk::SYMBOL,
+            wk::COMPILED_METHOD,
+            wk::COMPILED_BLOCK,
+            wk::SAFE_CALLABLE,
+        ]
+        .into_iter()
+        .any(|k| self.well_known_class(k) == class)
+        {
+            return false;
+        }
+        let own = match process.authority.default {
+            Some(mt_authority::DefaultLease { sub: Some(sub), .. }) => request.tag == sub.tag(),
+            Some(_) => false,
+            None => process.authority.has_home() && process.authority.home_tag() == request.tag,
+        };
+        own || (request.tag == Tag::RUNTIME && self.well_known_class(wk::CONTEXT) == class)
+    }
+
+    /// [`alloc_low_latency`](Self::alloc_low_latency)'s slow path (slice WS-Y7: its body before
+    /// the fast path): B.1's route with its reasons, a due local collection first (D.1), the
+    /// local allocation with its refill, else the global path.
+    #[inline(never)]
+    fn alloc_low_latency_slow(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,

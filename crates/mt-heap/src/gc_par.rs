@@ -187,20 +187,71 @@ pub(crate) trait Helpable: Sync {
 }
 
 /// The heap's one place a collection's `Job` is offered to its helpers, on a cache line of its
-/// own: the job's address while the leader's copy runs, null otherwise, the helpers inside it and
-/// the seats left. Its publish, seat-taking and retract are what `mt-conformance`'s
-/// `tests/copy_model.rs` checks (ADR-032 A.3, G.4).
+/// own: the job's address while the leader's job runs, null otherwise, how a helper enters it (null
+/// while no job holds the slot), the helpers inside it and the seats left. Its claim, publish,
+/// seat-taking and retract are what `mt-conformance`'s `tests/copy_model.rs` checks (ADR-032 A.3,
+/// G.4).
+///
+/// **The job and its entry** (slices WS-K98, WS-K99): the slot holds the job's own address and its
+/// [`Entry`], `join::<H>` for a job of type `H`, as two atomic words; [`publish`](Self::publish)
+/// claims the slot by storing the entry, then stores the seats and the address, and a helper loads
+/// the address, then the entry, and calls the one with the other, so that it reads nothing of the
+/// leader's frame but the job itself. The slot held the address of the leader's
+/// `&'static dyn Helpable` before, a fat reference on the leader's stack whose two words the source
+/// stored before the release store that published its address — no data race in the source. The
+/// compiler moved one: in the heap verifier's build (`heap-verify`) AArch64's load/store pair
+/// optimizer merged the vtable word's store with a later store of the frame (the guard that
+/// retracts) into one store pair after the release store (`SharedHeap::verify_heap`'s inlined
+/// `in_parts`; built without that pass, the store comes before it), and a helper that entered
+/// between the two, the leader preempted there on a loaded machine, called through a vtable of 0
+/// (batch BC's check, `compact_noregion`'s segmentation fault in `JobSlot::enter`). `publish` is
+/// therefore never inlined: the job lives on the leader's frame too, written before the call, and
+/// the call's own stores are the ordered ones alone, so no plain store is left on either side of
+/// the release store for the pass to pair across it.
+///
+/// **The orderings** (every access sequentially consistent): a helper's load of the address reads
+/// one publish's address store, whose entry store comes before it, so the helper's entry load,
+/// after its address load, reads that entry or a later one; the entry is cleared, and the next
+/// publish's entry stored, only after this job's `retract` saw `users` at zero, which it reaches
+/// after this helper's decrement, itself after its entry load. So a helper calls the entry stored
+/// with the address it loaded, even when a later job of another type sits at the same address; and
+/// the job's own stores before its publish, the address store's release read by the helper's
+/// acquire, are visible to it. **One job at a time**, enforced: the entry is the claim — `publish`
+/// stores it by a compare-and-swap from null and `retract` clears it last — so two heaps that share
+/// the copy threads ([`CopyPool::lend`]) never pair one job's address with another's entry; a job
+/// that finds the slot claimed runs without helpers, as one whose seats nobody takes.
 #[repr(align(128))]
 pub(crate) struct JobSlot {
-    job: AtomicPtr<&'static dyn Helpable>,
+    /// The offered job, an `H` of [`publish`](Self::publish), null when none.
+    job: AtomicPtr<()>,
+    /// The claiming job's [`Entry`], [`join::<H>`](join): stored before `job`, read after it,
+    /// cleared last by [`retract`](Self::retract); null while the slot is free.
+    entry: AtomicPtr<()>,
     users: AtomicUsize,
     seats: AtomicIsize,
+}
+
+/// How a helper takes part in a job published as an `H` (slices WS-K98, WS-K99): `join::<H>`,
+/// kept in the slot as an address (a function pointer's size).
+type Entry = unsafe fn(*const ()) -> bool;
+
+/// A helper's part in the job `job`, an `H` (slices WS-K98, WS-K99): [`Helpable::participate`]
+/// under [`or_abort_job`].
+///
+/// # Safety
+///
+/// `job` must point at a live `H`: the slot's job between its publish and its retract.
+unsafe fn join<H: Helpable>(job: *const ()) -> bool {
+    // SAFETY: the caller's.
+    let job = unsafe { &*job.cast::<H>() };
+    or_abort_job(job.what(), "helper", || job.participate())
 }
 
 impl JobSlot {
     pub(crate) fn new() -> JobSlot {
         JobSlot {
             job: AtomicPtr::new(std::ptr::null_mut()),
+            entry: AtomicPtr::new(std::ptr::null_mut()),
             users: AtomicUsize::new(0),
             seats: AtomicIsize::new(0),
         }
@@ -229,31 +280,67 @@ impl JobSlot {
         let job = self.job.load(Ordering::SeqCst);
         let mut helped = false;
         if !job.is_null() && self.seats.fetch_sub(1, Ordering::SeqCst) > 0 {
-            // SAFETY: `job` points at the leader's reference to its job, which lives until the
-            // leader's `retract`; `retract` clears the pointer and then waits until `users` is
-            // zero, and this thread raised `users` before it loaded the pointer (both sequentially
+            // The entry stored with the address just loaded (the slot's orderings, above): stored
+            // before it, cleared only after this thread leaves, so never null here.
+            let entry = self.entry.load(Ordering::SeqCst);
+            debug_assert!(
+                !entry.is_null(),
+                "a job's entry is stored before its address and cleared after its helpers left"
+            );
+            // SAFETY: `entry` is the `join::<H>` that `publish` stored with `job`, an `H`'s
+            // address, as an address of a function pointer's size.
+            let entry = unsafe { std::mem::transmute::<*mut (), Entry>(entry) };
+            // SAFETY: `job` points at the leader's job, an `H`, which lives until the leader's
+            // `retract`; `retract` clears the address and then waits until `users` is zero, and
+            // this thread raised `users` before it loaded the address (both sequentially
             // consistent), so either it read null or the leader waits for it to leave.
-            let job: &dyn Helpable = unsafe { *job };
-            helped = or_abort_job(job.what(), "helper", || job.participate());
+            helped = unsafe { entry(job) };
         }
         self.users.fetch_sub(1, Ordering::SeqCst);
         helped
     }
 
-    /// Offers `job` to `seats` helpers until [`retract`](Self::retract).
+    /// Offers `job` to `seats` helpers until [`retract`](Self::retract) (slices WS-K98, WS-K99):
+    /// claims the slot by storing the job's entry `join::<H>` where none is (a compare-and-swap
+    /// from null), then stores the seats and the job's address, the store that publishes it.
+    /// `false`, with nothing stored, when another job holds the slot (a second heap sharing the
+    /// copy threads, [`CopyPool::lend`]): the caller runs its job without helpers and does not
+    /// retract. Never inlined, so that every store of the caller's to the job comes before the call
+    /// and the call stores nothing but the slot's ordered words (the slot's rustdoc).
     ///
     /// # Safety
     ///
-    /// `job` must stay valid until `retract` returns.
-    pub(crate) unsafe fn publish(&self, job: *const &'static dyn Helpable, seats: usize) {
+    /// `job` must stay valid until `retract` returns, when `publish` answered `true`.
+    #[inline(never)]
+    #[must_use = "a published job is retracted, one not published is not"]
+    pub(crate) unsafe fn publish<H: Helpable>(&self, job: &H, seats: usize) -> bool {
+        let entry: Entry = join::<H>;
+        if self
+            .entry
+            .compare_exchange(
+                std::ptr::null_mut(),
+                entry as *mut (),
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_err()
+        {
+            return false;
+        }
         self.seats.store(
             isize::try_from(seats).unwrap_or(isize::MAX),
             Ordering::SeqCst,
         );
-        self.job.store(job.cast_mut(), Ordering::SeqCst);
+        self.job.store(
+            std::ptr::from_ref(job).cast::<()>().cast_mut(),
+            Ordering::SeqCst,
+        );
+        true
     }
 
-    /// Withdraws the job and waits until no helper is inside it.
+    /// Withdraws the job a [`publish`](Self::publish) that answered `true` offered, waits until no
+    /// helper is inside it, and frees the slot: the address cleared, the wait, the seats cleared,
+    /// then the entry, the claim, cleared last.
     pub(crate) fn retract(&self) {
         self.job.store(std::ptr::null_mut(), Ordering::SeqCst);
         let mut backoff = Backoff::new();
@@ -261,6 +348,55 @@ impl JobSlot {
             backoff.snooze();
         }
         self.seats.store(0, Ordering::SeqCst);
+        self.entry.store(std::ptr::null_mut(), Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod job_slot_tests {
+    use super::{Helpable, JobSlot};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A job that counts the helpers that took part in it.
+    struct Counted(AtomicUsize);
+
+    impl Helpable for Counted {
+        fn participate(&self) -> bool {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            true
+        }
+    }
+
+    /// One job at a time (slice WS-K99, RV-K99's finding 2): a claimed slot refuses a second job,
+    /// which stores nothing, so a helper enters the first job through its own entry; the retract
+    /// frees the slot for the next.
+    #[test]
+    fn the_job_slot_holds_one_job_at_a_time() {
+        let slot = JobSlot::new();
+        let (x, y) = (Counted(AtomicUsize::new(0)), Counted(AtomicUsize::new(0)));
+        // SAFETY: `x` and `y` outlive every retract below.
+        assert!(unsafe { slot.publish(&x, 2) });
+        // SAFETY: as above.
+        assert!(
+            !unsafe { slot.publish(&y, 2) },
+            "a claimed slot refuses a second job"
+        );
+        assert!(slot.help());
+        assert_eq!(
+            (x.0.load(Ordering::Relaxed), y.0.load(Ordering::Relaxed)),
+            (1, 0)
+        );
+        slot.retract();
+        assert!(!slot.help(), "nothing offered after the retract");
+        // SAFETY: as above.
+        assert!(unsafe { slot.publish(&y, 1) }, "the retract frees the slot");
+        assert!(slot.help());
+        assert!(!slot.help(), "one seat");
+        slot.retract();
+        assert_eq!(
+            (x.0.load(Ordering::Relaxed), y.0.load(Ordering::Relaxed)),
+            (1, 1)
+        );
     }
 }
 
@@ -548,8 +684,10 @@ impl CopyPool {
     /// **One heap at a time** (the review's n5, 2026-11-13): the pool's threads take the seats of
     /// one collection's round at a time, so `f` makes one heap that collects with them — the
     /// session's, after the count-up's scratch heap is dropped. Nothing enforces it: two heaps
-    /// made meanwhile stay memory-safe (the review's reading), but they would share the threads
-    /// and the job slot, so their pauses would be coupled; `manytalk` makes one.
+    /// made meanwhile stay memory-safe, since the job slot they share holds one job at a time (its
+    /// claim, `JobSlot::publish`'s compare-and-swap; slice WS-K99) and a job that finds it
+    /// claimed runs without helpers, but they would share the threads and the slot, so their
+    /// pauses would be coupled; `manytalk` makes one.
     pub fn lend<R>(&self, f: impl FnOnce() -> R) -> R {
         struct Restore(Option<Arc<CopyThreads>>);
         impl Drop for Restore {
@@ -2411,21 +2549,20 @@ mod imp {
                 lap!(leader.laps, eph_ns);
             };
             if threads > 1 {
-                let erased: &dyn Helpable = &job;
-                // SAFETY: only the trait object's lifetime bound changes (the layout is the
-                // same); the reference is published to the heap's job slot and withdrawn by
-                // `retract` (`Finish`'s drop) below, which waits until no helper is inside the
-                // job, before `job` goes out of scope.
-                let erased: &'static dyn Helpable = unsafe { std::mem::transmute(erased) };
                 let slot = self.copiers.slot();
-                // SAFETY: `erased` lives on this frame until `retract` returns below.
-                unsafe { slot.publish(&erased, threads - 1) };
+                // SAFETY: the job, once published to the heap's job slot, is withdrawn by
+                // `retract` (`Finish`'s drop) below, which waits until no helper is inside it,
+                // before `job` goes out of scope. A slot another heap's job holds leaves the copy
+                // to the leader (`JobSlot::publish`).
+                let published = unsafe { slot.publish(&job, threads - 1) };
                 let _finish = Finish {
                     job: &job,
-                    slot: Some(slot),
+                    slot: published.then_some(slot),
                 };
-                for slot in lent {
-                    slot.unpark_if_held();
+                if published {
+                    for slot in lent {
+                        slot.unpark_if_held();
+                    }
                 }
                 super::or_abort("leader", || body(&mut leader));
             } else {

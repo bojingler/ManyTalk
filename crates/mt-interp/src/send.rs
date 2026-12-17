@@ -1112,10 +1112,15 @@ impl Interpreter {
                 // ADR-037 B.2 (slice WS-Y3): the on twin routes the row by its audit column — an
                 // `EscapeArgs` row's receiver and arguments escape, a `Freeze` row freezes the
                 // domain and allocates global while it runs; compiled away in every other mode.
-                let blocked =
-                    M::LOW_LATENCY && self.local_before_row(heap, process, entry, base, arity);
-                // The retention check of the safe rows (merge gate 3), `MANYTALK_LOCAL_RETAIN=1`.
-                let retained = if M::LOW_LATENCY {
+                // A safe row's test inline (slice WS-Y7): the column read here, the call made for
+                // the other classes alone.
+                let safe = entry.escape == crate::primitives::EscapeClass::Safe;
+                let blocked = M::LOW_LATENCY
+                    && !safe
+                    && self.local_before_row(heap, process, entry, base, arity);
+                // The retention check of the safe rows (merge gate 3), `MANYTALK_LOCAL_RETAIN=1`:
+                // its setting read inline (slice WS-Y7), the check out of line where it is set.
+                let retained = if M::LOW_LATENCY && safe && crate::local_route::retention_set() {
                     self.local_retention_before(heap, process, entry, base, arity)
                 } else {
                     None
