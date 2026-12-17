@@ -5,20 +5,20 @@ the implementation"; the branch's decision T27): the oracle of §7.2 and the exe
 §7.8, in Rust, from the specification (`spec/TESSERA_foundation_specification.md`, edition 16's
 `spec/TESSERA-A1-edition-16.md`, and for the status answers 8 and 9 the port's edition MT-1,
 [edition.md](edition.md) §2, decision T40) and the history format
-([history-format.md](history-format.md), versions 1 to 10) alone. Its authors read no line of the
+([history-format.md](history-format.md), versions 1 to 11) alone. Its authors read no line of the
 Smalltalk. It lives in `crates/mt-conformance`:
 
 | File | What |
 |---|---|
 | `tests/tessera_support/json.rs` | a JSON reader of its own (ADR-007: no JSON crate) |
-| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 10, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
+| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 11, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
 | `tests/tessera_support/tce.rs` | edition 16's `TCE-1` (R1), R2's values and R6's `KEY`, `BIND` and `QUERY` with their declared dependencies, for receipts (R7), read observations (R8) and retirements |
 | `tests/tessera_support/sha384.rs` | edition 16's `H` (R0), SHA-384, for the digests of keys, bindings and queries |
 | `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1`, in version 3 for each home of the group and the log that binds them, in version 4 for each group's log, in version 5 each completion's dependency set, in version 6 the identity authority's reservations as events, in version 7 the closure of a certified range of sessions, in version 8 the compaction of a run of sessions to a retired range with its record of dispositions, in version 9 the refusal `OutboxBacklogExceeded` and `stock-1`'s `replenish:reorderingBelow:`, and in version 10 `stock-1`'s `sellOneFor:andOneFor:` |
-| `tests/tessera_support/oracle/outbox.rs` | version 9's outbox lifecycle against the test journal and the test recipient, over the whole history (§6.4.1, §6.4.2, §6.4.5), and the associations of keys that own several items (version 10; L1596 to L1598) |
+| `tests/tessera_support/oracle/outbox.rs` | version 9's outbox lifecycle against the test journal and the test recipient, over the whole history (§6.4.1, §6.4.2, §6.4.5), the associations of keys that own several items (version 10; L1596 to L1598), and a journal that does not know an item (version 11; L1616, L1620) |
 | `tests/tessera_support/oracle/shop2.rs` | `shop-2`: the shelves each home's log publishes, in every group, and what a turn or a query that reaches them gives (§1.1.3, §1.1.4, §1.2), with version 6's `republish:` |
 | `tests/tessera_oracle.rs` | the oracle on the fixtures, and on a directory of gate histories |
-| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-v5-*` for version 5's, `*-v6-*` for version 6's, `*-v7-*` for version 7's, `*-v8-*` for version 8's, `*-v9-*` for version 9's, `*-v10-*` for version 10's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
+| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-v5-*` for version 5's, `*-v6-*` for version 6's, `*-v7-*` for version 7's, `*-v8-*` for version 8's, `*-v9-*` for version 9's, `*-v10-*` for version 10's, `*-v11-*` for version 11's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
 | `tests/tessera_model.rs` | the executable model of §7.8 for 0a, on `stateright` |
 | `tests/tessera_staging_model.rs` | the executable model of §7.8's staging progress (L2802–L2823) and its staging faults, on `stateright` (TM5) |
 | `tests/tessera_query_model.rs` | the executable model of §7.8's queries with declared dependencies and the joined query after a publication (L2820, L2821) and their faults, on `stateright` (TM5) |
@@ -49,7 +49,10 @@ ranges'); from TM6's slice 6h, with version 9, the outbox lifecycle against the 
 and the test recipient of NonProduction mode, and the refusal `OutboxBacklogExceeded` (§6.4.1,
 §6.4.2, §6.4.5, §2.4; below, 'The outbox lifecycle'); and from TM6's slice 6j, with version 10,
 `stock-1`'s two sales in one request, whose key owns two items through the lifecycle (§6.4.1 L1596
-to L1598, §7.6 L2655 and L2656; below, 'Two effects in one request').
+to L1598, §7.6 L2655 and L2656; below, 'Two effects in one request'); and from TM6's slice 6m, with
+version 11, a journal that does not know an item, which its home takes to `UnresolvedDelivery`
+(TESSERA v1.6's third draft, §6.4.1 L1616 to L1620; below, 'A journal that does not know an
+item').
 A history whose `operations` names another specification, or a home of one, is refused as
 unsupported: the oracle cannot compute its results again (§7.2, L2126).
 
@@ -789,7 +792,8 @@ not a field or a record, so the reader reads every line of version 10 as version
 request in every version; the oracle refuses it before version 10 as no operation of `stock-1`
 (check `unsupported`), as it refuses version 9's `replenish:reorderingBelow:` before version 9.
 Every history of versions 1 to 9 reads and is judged as before, but for what a key of several
-items adds below, which a history before version 10 cannot show; a version above 10 is refused.
+items adds below, which a history before version 10 cannot show; a version above 11 is refused
+(version 11 below).
 
 **`sellOneFor: a andOneFor: b`** (the format's `stock-1`; §7.6 L2655: "two effects in one
 request"): below a count of 2, `sellOneFor:`'s application failure, rejected with reason 1 and the
@@ -854,6 +858,92 @@ finding only where the journal takes it, as above (no fixture of version 9 chang
   guaranteed across the ordinals of one request (§6.4.1 'Dispatch order'), so each goes alone.
 - What the journal holds of a key beyond its `register` calls: a `lookup` shows an effect's state,
   not the association that holds it.
+
+## A journal that does not know an item (version 11)
+
+**Version 11** (TM6's slice 6m; the format's 'What version 11 changes from version 10'; TESSERA
+v1.6's third draft, §6.4.1 L1616 to L1620) is version 10 with the `journal` event's op `forget`, the
+test making the journal fail its assumption (§6.3), which names an `effectId` and no home and is
+answered `forgotten`, `unknown` (an effect the journal did not know) or a fault; and with
+`authorize`'s answer `unknown` (no registration names the effect). The reader refuses both in
+versions 1 to 10, a `forget` without its effect ID or with another op's answer, `unknown` to any op
+but `authorize`, `forget` and `lookup`, and a version above 11. Every history of versions 1 to 10
+reads and is judged as before: each fixture of versions 9 and 10 read as version 11 gets the same
+verdict, but the version 9 one with two sales in one request, which version 11 accepts as version 10
+does.
+
+**What the journal knows** (`oracle/outbox.rs`). For each effect ID the oracle keeps whether the
+journal knows it: a registration of it took effect (answered `registered`, lost or ambiguous, as the
+association the journal holds of its key) or a lookup found it registered or later, and no `forget`
+has taken effect since. A `forget` takes effect where it is answered `forgotten`, or lost or
+ambiguous while the journal knew the effect. From then the journal knows neither the effect nor the
+registration that named it (the format), so the association it held of the effect's key is dropped,
+until a registration of the effect takes effect again. Every later call for the effect is judged
+against that state. The oracle decides, from L1616 to L1620 and the format, that a history can show
+these as violations:
+
+- *The journal's answers for an effect it does not know* (check `journal`): after a `forget` that
+  took effect, a `lookup` answered other than `unknown`, an `authorize` other than `unknown`, a
+  `report` other than `stale`, an `acknowledge` or a `reconcile` other than `refused` (a fault
+  stands for any; the format: "as for an effect it never registered"). A reconciliation whose answer
+  was lost or ambiguous allows nothing for such an effect, since the journal refuses it.
+- *A `forget` answered against what the journal knew* (check `journal`): `forgotten` for an effect
+  it did not know (no registration of it took effect, or it was forgotten and not registered since),
+  `unknown` for one it knew; and `unknown` to an `authorize` of an effect the journal knows.
+- *`registered` to `unresolvedDelivery` without its evidence* (check `outbox`): an item the home
+  holds `registered` goes to `unresolvedDelivery` under its last attempt, 0, only after a `lookup`
+  of it answered `unknown` that follows a `forget` of it that took effect, both before the change
+  (L1616: "An item enters it from `Registered` as well"; L1620: "Where a lookup finds no
+  registration at the journal for an item that the home has recorded as `Registered` or later ... An
+  item not yet `Resolved` goes to `UnresolvedDelivery`"). Versions 9 and 10 refuse the change, as
+  before: a history of theirs holds no `forget`. From `pending` it is refused as before (L1620
+  speaks of an item `Registered` or later), and from `resolved`: a resolved item stays resolved.
+- *The item registered again* (check `journal`; L1620: "The home MUST NOT register the item again on
+  its own, because an attempt may have been authorized and dispatched under the registration that
+  was lost"): a `register` of the home naming an effect ID the journal has forgotten while its home
+  holds the item `registered` or later, whatever the call is answered. Only reconciliation could
+  authorize a new registration, and the test journal refuses to reconcile an effect it does not
+  know.
+- *Left without reconciliation, or compacted without evidence* (check `outbox`): version 9's rules
+  hold for a forgotten item as for any, judged against the forgotten journal's answers. An
+  `unresolvedDelivery` item goes nowhere, since no reconciliation of it can take effect, and a
+  `resolved` item whose record the journal forgot before it acknowledged the resolution is never
+  compacted (L1620: "A `Resolved` item is compacted only on evidence that reconciliation gives in
+  place of the journal's").
+
+**What the oracle decided, and why.**
+
+- From `dispatching` under n, `unresolvedDelivery` under n is accepted as in version 9, after a
+  `forget` or without one: the change has other causes (§6.4.2 L1636: "A crash, timeout, or
+  ambiguous response produces `UnresolvedDelivery(effectId)`"), which the history does not tell
+  apart. The format's evidence is required where nothing else allows the change, from `registered`.
+- A `resolved` item that the journal acknowledged before it forgot the item is compacted: the home
+  holds the journal's compaction evidence (L1618), given while the journal knew the item.
+- An item still pending at its home when the journal forgets it is registered again as any pending
+  item is: L1620 speaks of an item "that the home has recorded as `Registered` or later", and no
+  attempt of an item its home holds pending has been authorized. Once registered again, the journal
+  knows the effect again.
+- A change seen after a `forget` that rests on an answer given before it (an authorization, a
+  report's resolution, an acknowledgement) is accepted: an entry is written once it is known
+  committed, so it may have committed before the `forget`.
+
+**Not checked of a journal that does not know an item.**
+
+- What the journal still holds of the other effects of a forgotten effect's key: the format says the
+  journal no longer knows the effect "nor the registration that named it", not what it answers of
+  the others. Their answers are judged as before, and the quarantine of a later `register` of the
+  key is not judged.
+- Whether the journal answers `unknown` to an `authorize` of an effect it never registered: the
+  format's "from version 11, after a `forget` of it" leaves it open, and it is accepted.
+- The `attempt` a `lookup` answered `unknown` gives, and a `lookup` answered `unknown` for an effect
+  the journal knows, which version 9 does not judge either ('The outbox lifecycle'); such a lookup
+  is no evidence for a change.
+- Whether a journal numbers the attempts of an effect registered again after a `forget` from 1: the
+  oracle keeps the highest attempt shown before, and would refuse it.
+- Progress: that a home finds out at all that the journal does not know an item (a history ends at
+  any point).
+- The executable model of the outbox (`tests/tessera_outbox_model.rs`) has no `forget`: L1620 is
+  checked on histories alone.
 
 ## What the fixtures cover
 
@@ -1096,6 +1186,25 @@ the second item compacted on the first's compaction evidence, dispatching on the
 authorization, resolved on the first's report, and dispatched naming the first's ordinal; and a
 version 9 history with two sales in one request (unsupported). Every fixture of version 9 read as
 version 10 gets the same verdict, but that one, which version 10 accepts.
+
+For version 11 (slice tessera-checker-v11) they cover a registered item forgotten, its `authorize`
+and `lookup` answered `unknown`, committed `unresolvedDelivery` under attempt 0 while another key's
+item is dispatched, resolved and compacted beside it, the test's reconciliations refused and one
+lost, a second `forget` answered `unknown`, and a sale refused `OutboxBacklogExceeded` while the
+item is held; an item dispatching under attempt 1 forgotten before its report, which is answered
+`stale`, committed `unresolvedDelivery` under 1 beside another key's item retried under its effect
+ID; a resolved item forgotten before its acknowledgement (refused) and never compacted, one
+forgotten after it and compacted, and a pending item forgotten (its `forget` ambiguous) and
+registered as any pending item is. And these seeded defects: `registered` to `unresolvedDelivery` on
+a lookup answered `unknown` with no `forget`, on a `forget` with no lookup, on a lookup before the
+`forget`, from pending, and under attempt 1; `resolved` to `unresolvedDelivery`; the item registered
+again by its home, answered `registered`, and while dispatching, `unavailable`; a resolved item
+compacted after the journal forgot it unacknowledged; left on a lost reconciliation; after a
+`forget`, a lookup answered `registered`, an authorize `authorized`, a report `resolved`, an
+acknowledge `acknowledged` and a reconcile `retryable`; a `forget` answered `forgotten` for an
+effect never registered and `unknown` for a registered one; an authorize answered `unknown` for a
+registered effect; and the reader's refusal of a `forget` and of an `authorize` answered `unknown`
+in version 10.
 
 ## What the model checks
 
@@ -1502,7 +1611,8 @@ assumptions.
   refusal `UnstagedDependency` or `LimitExceeded(stagedBytes)` stands outside the order), the
   order and uniqueness of `declared` (R6), and a version reference's read (Phase 2).
 - **The outbox lifecycle** (version 9): what 'The outbox lifecycle' above lists as not checked,
-  and (version 10) what 'Two effects in one request' lists of a key with several items.
+  (version 10) what 'Two effects in one request' lists of a key with several items, and (version
+  11) what 'A journal that does not know an item' lists.
 - Of observations of publication, all but their place in their home's log: their answers travel to
   the homes that asked and are in no entry and no reply (§2.3 L957: "the leader holds them until the
   entry is applied, as it holds a reply"), so they cannot be compared with the prefix through the
