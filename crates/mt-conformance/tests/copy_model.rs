@@ -593,8 +593,8 @@ impl Model for PhaseModel {
                     } else if me.deque > 0 && !self.has(Defect::IdleWithOwnDeque) {
                         out.push(PhaseAction::TakeOwn(t));
                     } else {
-                        for d in 0..THREADS {
-                            if d != t && s.threads[d].deque > 0 {
+                        for (d, other) in s.threads.iter().enumerate() {
+                            if d != t && other.deque > 0 {
                                 out.push(PhaseAction::Steal(t, d));
                             }
                         }
@@ -607,8 +607,8 @@ impl Model for PhaseModel {
                     if s.busy == 0 {
                         out.push(PhaseAction::SeeEnd(t));
                     }
-                    for d in 0..THREADS {
-                        if d != t && s.threads[d].deque > 0 {
+                    for (d, other) in s.threads.iter().enumerate() {
+                        if d != t && other.deque > 0 {
                             if self.has(Defect::PopBeforeBusyUp) {
                                 out.push(PhaseAction::PopFirst(t, d));
                             } else {
