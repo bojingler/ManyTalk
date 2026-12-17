@@ -22,7 +22,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use crate::compact::Compaction;
-use crate::gc::Cause;
+use crate::gc::{Cause, Trigger};
 use crate::handshake::RoundKind;
 use crate::{Heap, Roots, SharedHeap};
 
@@ -152,13 +152,14 @@ impl Heap {
         let _label = crate::gc_log::Label::set("idle");
         #[cfg(not(feature = "gc-log"))]
         let _ = predicted;
-        let cause = if compacting {
-            Cause::Compacting
+        // Slice WS-E11: counted under the idle trigger's own triggers, the backstop's apart.
+        let (cause, trigger) = if compacting {
+            (Cause::Compacting, Trigger::Backstop)
         } else {
-            Cause::Requested
+            (Cause::Requested, Trigger::Idle)
         };
         let mut answer = None;
-        let led = self.lead(roots, RoundKind::Collect, cause, 0, |heap, _| {
+        let led = self.lead_as(roots, RoundKind::Collect, cause, trigger, 0, |heap, _| {
             let shared = &heap.shared;
             let waited = inside(shared);
             #[cfg(feature = "gc-log")]
@@ -273,6 +274,10 @@ mod tests {
             "the idle collection's record"
         );
         assert_eq!(heap.stats().compactions, 0, "a copy");
+        // Slice WS-E11: counted under the idle trigger, not as a request.
+        let counts = heap.collection_counts();
+        assert_eq!(counts.by_trigger[Trigger::Idle as usize], 1);
+        assert_eq!(counts.by_trigger[Trigger::Requested as usize], 0);
         for (i, &o) in roots.iter().enumerate() {
             assert_eq!(heap.len(o), 30, "survivor {i}");
         }
@@ -297,12 +302,19 @@ mod tests {
             let reading = heap.idle_reading();
             assert_eq!(reading.compacts, compaction != Compaction::Never);
             let before = heap.stats();
+            let counted = heap.collection_counts();
             assert!(
                 heap.collect_idle(&mut [&mut roots], true, Duration::ZERO, |_| false)
                     .is_some()
             );
             let after = heap.stats();
             assert_eq!(after.collections, before.collections + 1);
+            // Slice WS-E11: the backstop's own trigger, a copy under never too.
+            let backstop = Trigger::Backstop as usize;
+            assert_eq!(
+                heap.collection_counts().by_trigger[backstop],
+                counted.by_trigger[backstop] + 1
+            );
             if compaction == Compaction::Never {
                 assert_eq!(after.compactions, before.compactions, "a copy under never");
                 continue;
@@ -313,6 +325,76 @@ mod tests {
             for (i, &o) in roots.iter().enumerate() {
                 assert_eq!(heap.len(o), 30, "survivor {i}");
             }
+        }
+    }
+
+    /// Slice WS-E11 (ADR-032 E, E.10; the counters' plan's group C): every collection counts once
+    /// under what asked for it — the threshold, a request (a compacting one too), the idle
+    /// trigger, its backstop, a save, the local space's stop — and once in its pause's bucket, at
+    /// its end, so that both sum to the collections; a quiescence counts nothing.
+    #[test]
+    fn every_collection_counts_once_by_trigger_and_by_pause() {
+        let (mut heap, class) = heap_of(HeapConfig {
+            initial_words: 1 << 12,
+            ..HeapConfig::default()
+        });
+        let mut roots = RootSet::new();
+        for i in 0..4_000 {
+            alloc(&mut heap, class, &mut roots, 30, i % 64 == 0);
+        }
+        let full = heap.stats();
+        let counted = heap.collection_counts();
+        assert!(
+            counted.by_trigger[Trigger::Threshold as usize] >= 1,
+            "a full space collected: {counted:?}"
+        );
+        heap.collect(&mut [&mut roots]);
+        heap.collect_compacting(&mut [&mut roots]);
+        heap.collect_for_local_space(&mut [&mut roots]);
+        assert!(
+            heap.collect_idle(&mut [&mut roots], false, Duration::ZERO, |_| false)
+                .is_some()
+        );
+        assert!(
+            heap.collect_idle(&mut [&mut roots], true, Duration::ZERO, |_| false)
+                .is_some()
+        );
+        heap.save(&mut [&mut roots], &crate::ImageMeta::default())
+            .unwrap();
+        heap.quiesce(&mut [&mut roots], |_, _| ());
+        let after = heap.stats();
+        let counts = heap.collection_counts();
+        let by = |t: Trigger| counts.by_trigger[t as usize] - counted.by_trigger[t as usize];
+        assert_eq!(by(Trigger::Requested), 2, "collect and collect_compacting");
+        assert_eq!(by(Trigger::LocalSpaceFull), 1);
+        assert_eq!(by(Trigger::Idle), 1);
+        assert_eq!(by(Trigger::Backstop), 1);
+        assert_eq!(by(Trigger::Save), 1);
+        assert_eq!(counts.by_trigger.iter().sum::<u64>(), after.collections);
+        assert_eq!(counts.pause_buckets.iter().sum::<u64>(), after.collections);
+        assert_eq!(
+            after.collections,
+            full.collections + 6,
+            "the quiescence collects nothing"
+        );
+        // The buckets' bounds: below 1 ms, 1 to 10, 10 to 50, 50 to 100, 100 ms and more.
+        for (micros, bucket) in [
+            (0, 0),
+            (999, 0),
+            (1_000, 1),
+            (9_999, 1),
+            (10_000, 2),
+            (49_999, 2),
+            (50_000, 3),
+            (99_999, 3),
+            (100_000, 4),
+            (5_000_000, 4),
+        ] {
+            assert_eq!(
+                Trigger::bucket(Duration::from_micros(micros)),
+                bucket,
+                "{micros} us"
+            );
         }
     }
 }

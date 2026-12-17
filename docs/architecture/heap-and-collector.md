@@ -199,6 +199,17 @@ An allocation that finds the space above the threshold leads a round of the safe
 - **Other rounds.** Authority quiescence is the same round without a copy. A code modification
   (§28.3) rewrites its method dictionary or the globals table inside such a round, a *world stop*
   (ADR-015 H7).
+- **What asked for it, and its pause** (ADR-032 E as amended; WS-E11, the System view's group C). At
+  a collection's end, inside its round, the leader counts it once under its trigger
+  (`mt_heap::Trigger`) and once in its pause's bucket (`PAUSE_BOUNDS`: below 1 ms, 1 to 10, 10 to
+  50, 50 to 100, 100 ms and more), so both sum to the collections (`SharedHeap::collection_counts`;
+  the counts kept in the rule's box, `TriggerCounts`, so that `SharedHeap`'s fields keep their
+  offsets). The trigger is a counter's, never the collector's input: a cause (`gc::Cause`) still
+  decides how the collection runs and what the rule reads, and a leader that knows more names its
+  trigger (`Heap::lead_as`) — the idle trigger's collection and its backstop's compaction
+  (`Heap::collect_idle`), the young space's stop when space 3 is carved out
+  (`Heap::collect_for_local_space`) —, every other leader its cause's (`Trigger::of`: a full space
+  the threshold, a save the save, every request a request).
 
 ## The parallel copy
 
@@ -466,7 +477,8 @@ nothing counted on the allocation path (ADR-032 E, F item 3; D92, D94; WS-R1P.3;
   request, a requested compaction gives a large idle semispace back. `RuntimeDiagnostics
   idleTrigger` answers its counts. The scheduler keeps the quiet (a worker busy from
   a decision that found work to one that found none, read with one load a decision), and the idle
-  worker that claims a gap leads an ordinary stop, a requested collection to the rule. On by
+  worker that claims a gap leads an ordinary stop, a requested collection to the rule, counted
+  under its own trigger (`Trigger::Idle`, the backstop's `Trigger::Backstop`; WS-E11). On by
   default under `serve` and `mcp` (`--gc-idle`), off under `run`, `test` and `verify --fixpoint`.
 
 **Touching ahead and giving back:**

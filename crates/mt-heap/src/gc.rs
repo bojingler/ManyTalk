@@ -243,6 +243,119 @@ impl Cause {
     }
 }
 
+/// What asked for a global collection, as the System view counts it (ADR-032 E, E.10; ADR-037;
+/// slice WS-E11, the counters' plan's group C): a counter of the statistics, never an input of the
+/// collector — the `Cause` decides how the collection runs and what the heap rule reads, the
+/// trigger only where it is counted ([`CollectionCounts::by_trigger`]). Counted once per
+/// collection, at its end inside the round ([`crate::Heap`]'s leader), so that the triggers sum to
+/// [`GcStats::collections`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Trigger {
+    /// The heap rule's threshold: an allocation found the active space past it (`Cause::Full`).
+    Threshold = 0,
+    /// A request: `RuntimeDiagnostics collectGarbage`, `collectGarbageCompacting`,
+    /// `collectCodeGarbage`, the test runner's collection between two tests, GC stress, the actor
+    /// table's — every requested cause no other trigger names.
+    Requested = 1,
+    /// The idle trigger's collection of a quiet image (ADR-032 E.10;
+    /// [`crate::Heap::collect_idle`]).
+    Idle = 2,
+    /// An image's save (`Cause::Save`).
+    Save = 3,
+    /// The idle trigger's memory backstop: a requested compaction after minutes of quiet that gives
+    /// the idle semispace back (E.10; [`crate::Heap::collect_idle`] with `compacting`).
+    Backstop = 4,
+    /// The process-local young space's refill refused (ADR-037 A.3, B.1's build notes 1; slice
+    /// WS-Y3): space 3 carved out to the allocation bound — the ceiling's copying bound, the
+    /// reservation without one — and no pooled chunk or orphan with room, so the allocation asks
+    /// a global stop, which empties the space, before it tries the local route again
+    /// ([`crate::Heap::collect_for_local_space`]). Only under `--low-latency`.
+    LocalSpaceFull = 5,
+}
+
+/// How many [`Trigger`]s there are: [`CollectionCounts::by_trigger`]'s length.
+pub const TRIGGERS: usize = 6;
+
+/// The pause buckets' upper bounds, exclusive (slice WS-E11; the counters' plan's group C): below 1
+/// ms, 1 to 10, 10 to 50, 50 to 100, and 100 ms or more — 50 ms and more the holds' measure of a
+/// hiccup. [`CollectionCounts::pause_buckets`] has one more bucket than bounds.
+pub const PAUSE_BOUNDS: [Duration; 4] = [
+    Duration::from_millis(1),
+    Duration::from_millis(10),
+    Duration::from_millis(50),
+    Duration::from_millis(100),
+];
+
+/// How many pause buckets there are: [`CollectionCounts::pause_buckets`]' length.
+pub const PAUSE_BUCKETS: usize = PAUSE_BOUNDS.len() + 1;
+
+impl Trigger {
+    /// The trigger a collection of `cause` counts under when its leader names none of its own: a
+    /// full space's the threshold, a save's the save, every other cause a request (the count-up's
+    /// copies of its scratch heap too, a heap no reading of the program's counts).
+    pub(crate) fn of(cause: Cause) -> Trigger {
+        match cause {
+            Cause::Full => Trigger::Threshold,
+            Cause::Save => Trigger::Save,
+            Cause::Requested | Cause::CountUp(_) | Cause::Compacting | Cause::CodeGarbage => {
+                Trigger::Requested
+            }
+        }
+    }
+
+    /// The bucket of [`CollectionCounts::pause_buckets`] a pause of `pause` counts in.
+    pub fn bucket(pause: Duration) -> usize {
+        PAUSE_BOUNDS
+            .iter()
+            .position(|&bound| pause < bound)
+            .unwrap_or(PAUSE_BOUNDS.len())
+    }
+}
+
+/// The collections by what asked for them and by their pause (slice WS-E11; ADR-032 E as amended),
+/// as [`SharedHeap::collection_counts`] reads them: each set sums to [`GcStats::collections`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CollectionCounts {
+    /// The collections by [`Trigger`], indexed by its value: `RuntimeDiagnostics collections`'
+    /// `byThreshold` to `byLocalSpaceFull`.
+    pub by_trigger: [u64; TRIGGERS],
+    /// The collections by their pause, `GcStats::last_pause` as each left it, in the buckets of
+    /// [`PAUSE_BOUNDS`]: below 1 ms, 1 to 10, 10 to 50, 50 to 100, 100 ms or more.
+    pub pause_buckets: [u64; PAUSE_BUCKETS],
+}
+
+/// The counts behind [`CollectionCounts`], kept in the heap rule's box ([`RuleCell`]) — not in
+/// [`GcStats`], whose size would move the fields of `SharedHeap` the allocation path and the
+/// interpreter's step load (slice WS-E11: the hot paths' listings identical). Written by a
+/// collection's leader at its end, inside its round, read relaxed.
+#[derive(Debug, Default)]
+pub(crate) struct TriggerCounts {
+    by_trigger: [AtomicU64; TRIGGERS],
+    pause_buckets: [AtomicU64; PAUSE_BUCKETS],
+}
+
+impl TriggerCounts {
+    /// Counts one collection that ended under `trigger` with a pause of `pause`.
+    pub(crate) fn note(&self, trigger: Trigger, pause: Duration) {
+        self.by_trigger[trigger as usize].fetch_add(1, Ordering::Relaxed);
+        self.pause_buckets[Trigger::bucket(pause)].fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The counts now.
+    pub(crate) fn snapshot(&self) -> CollectionCounts {
+        CollectionCounts {
+            by_trigger: self
+                .by_trigger
+                .each_ref()
+                .map(|n| n.load(Ordering::Relaxed)),
+            pause_buckets: self
+                .pause_buckets
+                .each_ref()
+                .map(|n| n.load(Ordering::Relaxed)),
+        }
+    }
+}
+
 /// Whether a collection is running (ADR-029 A.3, `level0-bound` only): the timed run's sampler
 /// counts its time among `π`'s collections, apart from the primitives'.
 #[cfg(feature = "level0-bound")]
@@ -751,6 +864,9 @@ pub(crate) struct RuleCell {
     /// collection — itself a round of the same handshake — reads one value from its start to its
     /// end. Boxed here with the rule, so that [`SharedHeap`]'s fields keep their offsets.
     settings: Settings,
+    /// The collections by trigger and by pause (slice WS-E11; [`TriggerCounts`]), boxed here with
+    /// the rule so that [`SharedHeap`]'s fields keep their offsets.
+    pub(crate) counts: TriggerCounts,
     /// ADR-034 C.6 (the administrator's decision D125, "Cap it"; slice WS-RC4): the words up to
     /// which the next copy commits its to-space ahead at most on Windows' reservation arm, the
     /// room the ceiling leaves, set at each collection's start
@@ -866,6 +982,7 @@ impl RuleCell {
                 break_even_words: AtomicUsize::new(config.copy_break_even_words),
                 compaction: AtomicU8::new(config.compaction.code()),
             },
+            counts: TriggerCounts::default(),
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
             copy_cap: AtomicUsize::new(usize::MAX),
         }
