@@ -231,7 +231,8 @@
 //! transactions' ends where the boundary frame decides them — never per read, store or send: a
 //! commit (`Interpreter::commit_exit`'s success), a retry at the retry point
 //! ([`Interpreter::retry_attempt_for`]'s step 3, a conflict's or a wait's), an abort by a crossing
-//! exception, a cancellation or a witness exhaustion. `RuntimeDiagnostics transactions` answers
+//! exception, a cancellation — inside the attempt, or delivered at the retry point — or a witness
+//! exhaustion. `RuntimeDiagnostics transactions` answers
 //! them summed (primitive `transactionStats`), the web tools' System view shows them beside
 //! `diag.attempts`' live ones.
 //!
@@ -280,20 +281,21 @@ use crate::{Interpreter, Step, VmError};
 pub struct TxCounters {
     /// Outer attempts committed (B.5 step 3), read-only ones included.
     pub commits: AtomicU64,
-    /// Outer attempts rolled back to their retry point (B.6): every retry, the sum of
-    /// [`conflicts`](Self::conflicts) and [`waits`](Self::waits).
-    pub retries: AtomicU64,
-    /// Of them, the retries that wait for nothing beyond the backoff (`RetryWait::None`): a read
-    /// that could not be made consistent, a failed commit — its validation, an older holder,
-    /// authority or code changed —, a doomed transaction.
+    /// The outer attempts rolled back to their retry point (B.6) that wait for nothing beyond the
+    /// backoff (`RetryWait::None`): a read that could not be made consistent, a failed commit — its
+    /// validation, an older holder, authority or code changed —, a doomed transaction. The record's
+    /// `retries` is this and [`waits`](Self::waits) summed at the read, never a count of its own,
+    /// so that a reading meets no retry counted in one and not yet in the other (RV-E11's finding).
     pub conflicts: AtomicU64,
-    /// Of them, the retries that wait at the retry point: for an ordinary grant that suspends a
-    /// waiting access (I.3), another attempt's transaction-local grant (F.3) or a pending state
-    /// to clear.
+    /// The outer attempts rolled back to their retry point that wait there: for an ordinary grant
+    /// that suspends a waiting access (I.3), another attempt's transaction-local grant (F.3) or a
+    /// pending state to clear.
     pub waits: AtomicU64,
     /// Outer attempts an exception crossed (L.2–L.4): rolled back, its failure exported.
     pub aborts_by_exception: AtomicU64,
-    /// Outer attempts a cancellation ended (B.7): rolled back, the cancellation going on below.
+    /// Outer transactions a cancellation ended: inside an attempt (B.7: rolled back, the
+    /// cancellation going on below) or at the retry point (B.6 step 3's delivery, the attempt
+    /// rolled back already; RV-E11's finding).
     pub aborts_by_cancellation: AtomicU64,
     /// Outer attempts a witness exhaustion ended without a retry (ADR-020 F.6).
     pub aborts_by_exhaustion: AtomicU64,
@@ -316,9 +318,11 @@ impl TxCounters {
         "abortsByExhaustion",
     ];
 
-    /// The counts in the record's order.
+    /// The counts in the record's order: the retries and the aborts summed from their parts, each
+    /// part loaded once, so that every reading's sums hold.
     pub fn snapshot(&self) -> [u64; Self::COUNTS] {
         let load = |c: &AtomicU64| c.load(Ordering::Relaxed);
+        let (conflicts, waits) = (load(&self.conflicts), load(&self.waits));
         let (exception, cancellation, exhaustion) = (
             load(&self.aborts_by_exception),
             load(&self.aborts_by_cancellation),
@@ -326,9 +330,9 @@ impl TxCounters {
         );
         [
             load(&self.commits),
-            load(&self.retries),
-            load(&self.conflicts),
-            load(&self.waits),
+            conflicts.wrapping_add(waits),
+            conflicts,
+            waits,
             exception + cancellation + exhaustion,
             exception,
             cancellation,
@@ -3509,9 +3513,9 @@ impl Interpreter {
         process.stack.truncate(operand_base);
         // Step 2.
         self.rollback_attempt(heap, process);
-        // Slice WS-E11: the session's retries, a conflict's or a wait's.
+        // Slice WS-E11: the session's retries, a conflict's or a wait's (one count: the retries
+        // are their sum).
         let counters = self.world.tx_counters().worker(self.worker);
-        bump(&counters.retries);
         bump(if matches!(wait, RetryWait::None) {
             &counters.conflicts
         } else {
@@ -3587,6 +3591,14 @@ impl Interpreter {
         };
         // 2.
         if process.accept_cancellation() {
+            // Slice WS-E11 (RV-E11's finding): the transaction ends here, cancelled.
+            bump(
+                &self
+                    .world
+                    .tx_counters()
+                    .worker(self.worker)
+                    .aborts_by_cancellation,
+            );
             pop_frame(process);
             return self.unwind(heap, process, Pending::Terminate(Termination::Cancelled));
         }

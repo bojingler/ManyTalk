@@ -1088,7 +1088,10 @@ impl Region {
     /// The census of the region's code (slice WS-K80; [`decide`](Self::decide)'s input, and a
     /// compacting flush's case): its compiled entries' code bytes whose method `live` answers
     /// live — the runtime's weak array still holds it — and dead, and the live entries. The
-    /// caller holds the world stopped, so that the weak array's slots do not change meanwhile.
+    /// caller holds the world stopped where `live` reads the weak array, so that its slots do not
+    /// change meanwhile; a `live` that reads nothing of the runtime needs no stop:
+    /// `RuntimeDiagnostics jit` (slice WS-E11) passes `|_| true` from a running process, counting
+    /// every entry with code, under the table's and the code's locks as here.
     pub fn census(&self, live: impl Fn(u32) -> bool) -> Census {
         let table = lock(&self.table);
         let mut census = Census {

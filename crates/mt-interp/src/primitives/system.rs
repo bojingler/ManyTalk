@@ -3351,10 +3351,11 @@ pub fn local_space_stats(
 /// retries. conflicts. waits. aborts. abortsByException. abortsByCancellation. abortsByExhaustion
 /// }` — the outer attempts committed; those rolled back to their retry point, and of them those
 /// that waited for nothing beyond the backoff (a conflict) and those that waited for a grant or a
-/// pending state; the aborts in all and by a crossing exception, a cancellation and a witness
-/// exhaustion (`crate::transactions::TxCounters`, every worker's summed). Counted where an attempt
-/// ends, never per access. Counts only. Diagnostics: runs inside a transaction unrolled back — its
-/// own attempt, not ended yet, is in no count.
+/// pending state; the aborts in all and by a crossing exception, a cancellation (inside the attempt
+/// or delivered at its retry point) and a witness exhaustion; the retries and the aborts their
+/// parts' sums, each part loaded once (`crate::transactions::TxCounters`, every worker's summed).
+/// Counted where an attempt ends, never per access. Counts only. Diagnostics: runs inside a
+/// transaction unrolled back — its own attempt, not ended yet, is in no count.
 pub fn transaction_stats(
     interp: &mut Interpreter,
     heap: &mut Heap,

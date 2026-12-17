@@ -14,7 +14,7 @@ with these names ([views.md](views.md)).
 
 | Message | Answers |
 |---|---|
-| `processes` | a row per process: `{ pid. name. band. state. waitKind. steps. pool. inTransaction. workers. workerParts }`, states and wait kinds as Symbols (`#waiting`, `#future`) |
+| `processes` | a row per process: `{ pid. name. band. state. waitKind. steps. pool. inTransaction. workers. workerParts. localWords. localFreezes }`, states and wait kinds as Symbols (`#waiting`, `#future`); the last two the process's young-space words and freezes under `--low-latency`, `nil` without it |
 | `waitChains` | the known chains, each `{ edges. cycle }`, an edge `{ pid. actor. waitKind. request. target. targetPid. known }` |
 | `actors` | a row per actor that exists, in spawn order: `{ name. state. activeTurn. queued. capacity. pendingSenders. turns. failures. referenceHash }` |
 | `actorCounts` | `{ existing. reclaimed. capacity }` |
@@ -27,7 +27,11 @@ with these names ([views.md](views.md)).
 | `levelZero` | `{ mode. candidates. attempts. accepted. dropped. … }`, every count 0 when disabled |
 | `speculationWindow` | how far parallel members inside a transaction may run ahead (16 by default) |
 | `seed` | the scheduler's seed: every decision of the reference executor, a mere label under the parallel one |
-| `collections` | `{ count. totalMillis. maxMillis. lastLiveWords. lastRootsVisited }` |
+| `collections` | `{ count. totalMillis. maxMillis. lastLiveWords. lastRootsVisited. byThreshold. byRequest. byIdle. bySave. byBackstop. byLocalSpaceFull. pausesBelow1Ms. pauses1To10Ms. pauses10To50Ms. pauses50To100Ms. pausesFrom100Ms }`: the collections by what asked for them (the heap's threshold, a request, the idle trigger, a save, the idle trigger's memory backstop, the young space's space 3 full) and by their pause, each set summing to `count` |
+| `idleTrigger` | `{ on. collections. waits. backstops. backstopWaits. unworthy. unfit. pendingTurns. deferred. lastPredictedMicros. lastMicros. longestPredictedMicros. longestMicros }`: a quiet image's collections (on under `serve` and `mcp`), the quiet gaps declined by reason, the last and the longest predicted pause against the actual one |
+| `localSpace` | the young space's counters under `--low-latency` (`on` false and every count 0 without it): what is in force, the words local and global by reason, the freezes by cause, the local collections, the escapes, the stops; long — read it through the `system` view |
+| `transactions` | `{ commits. retries. conflicts. waits. aborts. abortsByException. abortsByCancellation. abortsByExhaustion }`: the session's transactions committed, retried (a conflict, or a wait for a grant), aborted by cause; `attempts` lists the live ones |
+| `jit` | `{ setting. entries. compiled. compiledBytes. usedBytes. budgetBytes. limitBytes. flushes. grows. full. exits }`: `#off`, `#on` or `#stress`, the compiled code against the region's size and its limit, its flushes and growths; `exits` the exits to the interpreter by cause, `{ cause. count }` each, only under `MANYTALK_JIT_STATS`, else `nil` |
 | `heap` | `{ ceilingWords. fixedWords. thresholdWords. carvedWords. touchedWords. lastMillis. elapsedMillis. copyThreads. breakEvenWords. switched. copyThreadsMaximum }` |
 | `compactions` | `{ compactions. lastMillis. maxMillis. lastLiveWords. lastMovedWords. densePrefixWords. lastThreads. setting. switches. sideTableWords }` |
 | `weakReferences` | `{ cleared. ephemeronsCleared. symbolsDropped. actorsCollected }` |

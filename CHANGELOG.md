@@ -11,8 +11,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 - **The System view's pressure counters** (slice WS-E11; the counters' plan's groups A, C and D,
   the administrator's words of 2026-12-15; ADR-021, ADR-032 E, ADR-019 N and ADR-036 as amended).
-  Four sections, every number a count of what happened, counted where a collection, a
-  transaction's attempt or a compile ends and never per store, allocation, send or exit:
+  Four sections, every number a count of what happened, counted where a collection or a
+  transaction's attempt ends — the JIT's reading counts nothing of its own — and never per store,
+  allocation, send or exit:
   *Collections by trigger and pause* — every global collection by what asked for it (the heap
   rule's threshold, a request, the idle trigger, a save, the idle trigger's memory backstop, and
   under `--low-latency` the young space's space 3 full) and by its pause (below 1 ms, 1 to 10, 10

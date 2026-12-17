@@ -591,8 +591,10 @@ AwaitAccessTest >> testCancellationWhileWaitingAtTheRetryPointEndsTheTransaction
 	the task ends cancelled, no further attempt begins (#atomicEntered once), and the outer
 	ensure: block, below the boundary, finds the owned slot the attempt wrote at its entry value.
 	The borrow is unaffected and the cell unchanged; a writer that queues afterwards writes at
-	the return."
-	| control ref flag report |
+	the return. Since slice WS-E11 (RV-E11's finding) RuntimeDiagnostics transactions counts the
+	transaction's end as an abort by a cancellation, beside its retry that waited."
+	| control ref flag report before var after |
+	before := RuntimeDiagnostics transactions.
 	control := SharedStorage managedSize: 1 initial: 0.
 	ref := control readWrite.
 	flag := SharedStorage size: 2 initial: false.
@@ -610,6 +612,7 @@ AwaitAccessTest >> testCancellationWhileWaitingAtTheRetryPointEndsTheTransaction
 		self waitUntil: [ self isProcessNamed: 'cancelledRetry' waitingOn: #access ].
 		task cancel.
 		self assert: task awaitOutcome isCancelled.
+		after := RuntimeDiagnostics transactions.
 		self assert: #entry equals: (report at: 1).
 		self assert: 0 equals: (ref at: 1).
 		self deny: holder isSettled.
@@ -620,7 +623,10 @@ AwaitAccessTest >> testCancellationWhileWaitingAtTheRetryPointEndsTheTransaction
 		self assert: #writer equals: writer value ].
 	self assert: #writer equals: (ref at: 1).
 	self assert: 1 equals: (self arrivalsAt: #atomicEntered).
-	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying).
+	self assert: (after at: 4) >= ((before at: 4) + 1).
+	self assert: (after at: 7) >= ((before at: 7) + 1).
+	self assert: (after at: 5) >= ((before at: 5) + 1)
 ]
 
 { #category : #'tests - transactions' }

@@ -4738,13 +4738,19 @@ abortsByException. abortsByCancellation. abortsByExhaustion }`:
 - *Where they are counted*: where the boundary frame ends an outer attempt — B.5 step 3's commit
   (`commit_exit`'s success), B.6's retry point reached (`retry_attempt_for`'s step 3, after the
   member, Level 0, exhaustion and cancellation branches), B.7's cancellation (`abort_cancelled`'s
-  rollback), L.2–L.4's crossing (`abort_crossing`'s) and ADR-020 F.6's exhaustion
-  (`abort_exhausted`'s) — once each, a hold's re-arrival finding the record gone. Never per read,
-  store or send: one relaxed increment in the worker's own `TxCounters`, on a cache line of its own
-  (`TxSessionCounters` in the world, as Level 0's counters are kept), summed at the read. The
-  world holds them last, behind a pointer without a niche, so that its fields the step, the send
-  and the method cache read keep their offsets: `step::<Plain>`, `send_at::<Plain>`, the hot
-  primitives and their callees list as main's (WS-Y2's tool at depth 1, 94 functions).
+  rollback) and B.6 step 3's delivery of a cancellation at the retry point (`step_retry_point`'s
+  step 2, the attempt rolled back already: the transaction ends there; RV-E11's finding), L.2–L.4's
+  crossing (`abort_crossing`'s) and ADR-020 F.6's exhaustion (`abort_exhausted`'s) — once each, a
+  hold's re-arrival finding the record gone. Never per read, store or send: one relaxed increment in
+  the worker's own `TxCounters`, on a cache line of its own (`TxSessionCounters` in the world, as
+  Level 0's counters are kept), summed at the read. `retries` and `aborts` are no counts of their
+  own but their parts' sums at the read, each part loaded once, so that every reading's sums hold (a
+  retry counted twice, then and in its kind, tore under concurrent readers: RV-E11's finding). The
+  world holds them last, behind a pointer without a niche, so that its fields the step, the send and
+  the method cache read keep their offsets: `step::<Plain>`, `send_at::<Plain>` and the hot
+  primitives list as main's, and so do their direct callees but `step_atomic_boundary`, into which
+  the retry point's step is inlined: its one difference is the count on the branch that delivers a
+  cancellation there (WS-Y2's tool at depth 1, 94 functions).
 - *A conflict* is a retry that waits for nothing beyond the backoff (`RetryWait::None`): a read that
   could not be made consistent, a failed commit (D.5), code changed (B.10), a doom; a *wait* one
   that waits at the retry point (I.3's grants, F.3's transaction-local grant, a pending state). The
@@ -4752,10 +4758,12 @@ abortsByException. abortsByCancellation. abortsByExhaustion }`:
   through would touch the access paths' callers, the steps' among them.
 - *Not counted*: a family member's re-execution or abandonment and a layer's merge or discard (no
   transaction ends there; `attempts` lists the members), a speculative attempt's drop (Level 0's
-  counters), and a fatal end inside an attempt (the settlement's rollback, D.6).
+  counters), a fatal end inside an attempt (the settlement's rollback, D.6), and a transaction
+  whose next attempt finds the session's attempt ids spent (`begin_next_attempt`'s
+  `ResourceExhausted` at the retry point, A.1).
 
 Tests: `TransactionTest >> testRuntimeDiagnosticsCountsTheSessionsRetriesCommitsAndAborts` (a forced
 conflict's retry and conflict, the retried commit, a cancellation's abort), `AwaitAccessTest` (a
-retry that waits), `InspectorPrimitivesTest` (a commit, a crossing exception, the sums), and
+retry that waits; a cancellation delivered at the retry point, an abort), `InspectorPrimitivesTest` (a commit, a crossing exception, the sums), and
 `mt-interp`'s `an_outer_witness_exhaustion_delivers_the_reservation_armed_at_its_delivery` (one
 abort by exhaustion, no retry).

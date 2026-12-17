@@ -731,10 +731,11 @@ RuntimeDiagnostics class >> transactions [
 	attempts rolled back to their retry point, and of them those that waited for nothing beyond the
 	backoff — a conflict: a read that could not be made consistent, a failed commit, code changed —
 	and those that waited for a grant or a pending state to clear; the transactions aborted, and by
-	cause an exception that crossed the boundary, a cancellation and a witness exhaustion. Counted
-	where an outer transaction's attempt ends, never per access; a family member's re-execution is
-	not a transaction's end (attempts lists those). Read inside a transaction, its own attempt is in
-	no count yet. Counts only, beside attempts' live ones."
+	cause an exception that crossed the boundary, a cancellation (inside an attempt, or delivered at
+	its retry point) and a witness exhaustion; the retries and the aborts are their parts' sums.
+	Counted where an outer transaction's attempt ends, never per access; a family member's
+	re-execution is not a transaction's end (attempts lists those). Read inside a transaction, its
+	own attempt is in no count yet. Counts only, beside attempts' live ones."
 	<primitive: #transactionStats>
 	self primitiveFailed
 ]

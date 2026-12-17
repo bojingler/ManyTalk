@@ -920,8 +920,8 @@ fn the_region_grows_up_to_its_limit_and_no_further() {
 /// the region where its counts already are: the setting, the entries with code, the bytes used
 /// within the size, the limit it grows up to and its growths — here the doit's two, to its limit —
 /// and the exits by cause only while `MANYTALK_JIT_STATS`' collecting merges every quantum's counts
-/// (`nil` otherwise: no count of its own on the exit path). With the JIT off nothing compiles and
-/// the reading counts nothing.
+/// (`nil` otherwise: no count of its own on the exit path); full at its limit, and a small region
+/// under the exit stress flushed. With the JIT off nothing compiles and the reading counts nothing.
 #[test]
 fn the_jit_reading_answers_the_regions_counts_and_the_exits_only_where_merged() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
@@ -937,9 +937,19 @@ fn the_jit_reading_answers_the_regions_counts_and_the_exits_only_where_merged() 
         4 * mt_jit::MIN_BUDGET,
     );
     assert_eq!(session.eval(&doit), answer);
+    let region = Arc::clone(session.interp.world.jit_region().expect("the region"));
+    assert!(
+        region.full(),
+        "at its limit the region waits for its payback"
+    );
     let read = |session: &mut Session, expression: &str| {
         session.eval(&format!("| r | r := RuntimeDiagnostics jit. {expression}"))
     };
+    assert_eq!(
+        read(&mut session, "r at: 10"),
+        "true",
+        "full, as the region is"
+    );
     assert_eq!(read(&mut session, "r size"), "11");
     assert_eq!(read(&mut session, "(r at: 1) == #on"), "true");
     assert_eq!(
@@ -1002,6 +1012,24 @@ fn the_jit_reading_answers_the_regions_counts_and_the_exits_only_where_merged() 
         "the causes by their names, a Symbol each"
     );
     mt_interp::jit::collect_stats(false);
+    // A forced flush (RV-E11's nit): under the exit stress a small region is flushed whenever it
+    // fills, and the reading counts the region's flushes.
+    let mut stressed = open_with_budget(
+        Mode::Parallel { workers: 1 },
+        JIT_STRESS,
+        mt_jit::MIN_BUDGET,
+    );
+    assert_eq!(stressed.eval(&doit), answer);
+    let flushes = Arc::clone(stressed.interp.world.jit_region().expect("the region")).flushes();
+    assert!(flushes > 0, "the stressed region flushed");
+    assert_eq!(
+        read(
+            &mut stressed,
+            "(r at: 1) == #stress and: [ (r at: 8) >= 1 ]"
+        ),
+        "true",
+        "the setting and the flushes"
+    );
     let mut off = open(Mode::Parallel { workers: 1 }, JIT_OFF);
     assert_eq!(off.eval(&doit), answer);
     assert_eq!(
