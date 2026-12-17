@@ -27,8 +27,9 @@
 //! test recipient (`createIfAbsent`, or a recipient without idempotency, §6.4.2), reports the
 //! recipient's answer, or that it is unknown, to the journal, asks the journal to acknowledge the
 //! resolution, and compacts the item on that acknowledgement, the compaction evidence of §6.4.5
-//! L1771. The journal and the recipient are abstract dependencies whose contracts are
-//! assumptions (L2791, below). Their faults are events: the journal or the recipient unavailable
+//! L1771. The journal and the recipient are abstract dependencies: the journal's rules are
+//! modelled, and what it keeps, and the recipient's contract, are assumptions (L2791, below).
+//! Their faults are events: the journal or the recipient unavailable
 //! for a while (§6.4.5 L1773), a journal call whose answer is lost or ambiguous (it took effect;
 //! the leader learns nothing, so the two are one event here), a dispatch lost before it arrives,
 //! a dispatch handled whose reply is lost or ambiguous (L1774), a timer that fires while a dispatch
@@ -115,21 +116,24 @@
 //! are events that come.
 //!
 //! **Dependencies, as assumptions** (L2791, by name). *The journal* keeps what it has registered:
-//! the association and with it the dispatch and reconciliation state (§6.4.1 L1595); it is keyed
-//! by the request key, re-registration of the same association is idempotent and another one is
-//! quarantined (L1597); it is outside image rollback (L1778); it authorizes a further attempt of an
-//! effect only from a state that allows one (registered, an unknown outcome at an idempotent
-//! recipient, or a reconciliation that allowed another), resolves on a definite outcome of the
-//! latest attempt, and acknowledges a resolved effect. `the_journal_assumption_and_its_failing_
-//! variant` runs the journal that loses an authorization it gave, and shows (N) and (O) falling.
-//! *The recipient*: `createIfAbsent` atomically creates one order or recognizes it (§6.4.2), a
-//! recipient without idempotency makes one order for each dispatch it handles, and a dispatch in
-//! flight may arrive at any time until it is handled or lost. `the_recipient_assumption_and_its_
-//! failing_variant` runs the recipient that writes "seen" before it creates the order and crashes
-//! between, and shows (V) falling (§7.6 L2649). *The operator*, through the reconciliation
-//! interface, sees the recipient's orders and decides only once no dispatch of the effect is in
-//! flight (L1631, L1765); `fault_a_reconciliation_on_a_timeout` runs one that does not. *The
-//! identity authority*: effect IDs are unique and given with each item (allocation from
+//! the association and with it the dispatch and reconciliation state (§6.4.1 L1595), outside image
+//! rollback (L1778). Its rules are modelled, and the faults that break them are checked: it is
+//! keyed by the request key, re-registration of the same association is idempotent and another
+//! one is quarantined (L1597); it authorizes a further attempt of an effect only from a state that
+//! allows one (registered, an unknown outcome at an idempotent recipient, or a reconciliation that
+//! allowed another), records `UnresolvedDelivery` for an unknown outcome at a recipient without
+//! idempotency (L1631), resolves on a definite outcome of the latest attempt, and acknowledges a
+//! resolved effect. What is assumed is that it keeps all of it: `the_journal_assumption_and_its_
+//! failing_variant` runs the journal that loses an authorization it gave, and shows (N) and (O)
+//! falling. *The recipient*: `createIfAbsent` atomically creates one order or recognizes it
+//! (§6.4.2), a recipient without idempotency makes one order for each dispatch it handles (a crash
+//! of it is a dispatch lost, with no order, or handled with its reply lost or ambiguous), and a
+//! dispatch in flight may arrive at any time until it is handled or lost. `the_recipient_
+//! assumption_and_its_failing_variant` runs the recipient that writes "seen" before it creates the
+//! order and crashes between, and shows (V) falling (§7.6 L2649). *The operator*, through the
+//! reconciliation interface, sees the recipient's orders and decides only once no dispatch of the
+//! effect is in flight (L1631, L1765); `fault_a_reconciliation_on_a_timeout` runs one that does
+//! not. *The identity authority*: effect IDs are unique and given with each item (allocation from
 //! reservations is the 0a model's). *The directory* names one group for the homes and a caller's
 //! delivery reaches the current leader. *A voter's storage* keeps what it acknowledged: a home's
 //! committed state is never lost. *The old lineage is fenced*: there is one lineage and no
@@ -1996,6 +2000,17 @@ fn the_lifecycle_at_a_recipient_without_idempotency() {
         None,
         &[W_UNRESOLVED, W_COMPACTED_UNRESOLVED],
     );
+    let cfg = one_item(Recipient::NonIdempotent)
+        .with(ELECT, 2)
+        .with(JLOST, 1)
+        .with(EARLY, 1)
+        .with(AMBIG, 1);
+    holds(
+        "without idempotency, two changes of leader",
+        cfg,
+        None,
+        &[W_UNRESOLVED, W_ANOTHER, W_RESUMED],
+    );
 }
 
 /// §7.6 L2650: two effects in one request committed with the journal unavailable; the result
@@ -2022,6 +2037,17 @@ fn two_effects_in_one_request() {
         cfg,
         None,
         &[W_UNRESOLVED, W_TWO],
+    );
+    let cfg = Config::new(Recipient::NonIdempotent, vec![effect(0, &[1, 1], Some(0))])
+        .with(ELECT, 1)
+        .with(JLOST, 1)
+        .with(EARLY, 1)
+        .with(AMBIG, 1);
+    holds(
+        "two effects without idempotency, a change of leader",
+        cfg,
+        None,
+        &[W_UNRESOLVED, W_ANOTHER, W_RESUMED, W_TWO],
     );
 }
 
@@ -2075,6 +2101,12 @@ fn a_group_quota_shared_by_two_homes() {
         two_homes().with(ELECT, 1),
         None,
         &[W_REFUSED, W_GOES_ON, W_RESTORED],
+    );
+    holds(
+        "two homes, two changes of leader",
+        two_homes().with(ELECT, 2).with(JLOST, 1),
+        None,
+        &[W_REFUSED, W_GOES_ON, W_RESTORED, W_RESUMED],
     );
 }
 
