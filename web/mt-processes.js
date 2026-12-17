@@ -486,6 +486,7 @@ export function activityText(event, ownSession = null) {
 
 class MtProcesses extends HTMLElement {
   #rows = null;
+  #processesTable = null;
   #ledger = null;
   #actorRows = null;
   #chains = null;
@@ -833,6 +834,12 @@ class MtProcesses extends HTMLElement {
         workspaces.set(Number(match[1]), match[2]);
       }
     }
+    // The local columns (ADR-037, slice WS-Y4) only where some process has a local domain, that
+    // is under --low-latency: without it they are blank and would only push the Server control
+    // column out of a narrow window.
+    const local = processes.some(
+      (row) => Number.isInteger(row.localWords) || Number.isInteger(row.localFreezes));
+    this.#processesTable.dataset.local = local ? 'on' : 'off';
     this.#rows.replaceChildren();
     for (const row of processes) {
       const tr = document.createElement('tr');
@@ -1667,6 +1674,13 @@ class MtProcesses extends HTMLElement {
     note.textContent = 'Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every tab\'s session runs in a task named session <n>, which serves its connection and every tool, and its evaluations in the turns of an actor named session <n> evaluations, which holds its inspector\'s objects (a connection runs in a task named connection <handle> until its session takes it). Cancel… on an evaluation\'s row — this tab\'s too — cancels that evaluation alone (server.cancelEvaluation): its session and its objects go on. Cancel… on another session\'s row cancels that task (server.cancelConnection): the session ends, and its tab reconnects to a new one. Workers counts the workers active for a process now — the one running it, those running its speculative attempts and those running the members of its structured operations, at any depth, so an evaluation running a parallelCollect: over fifteen workers shows 15 —, and the line above the table the busy workers of the total; a process another worker runs is listed with its name and steps. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.';
     const table = document.createElement('table');
     table.className = 'mt-table';
+    table.dataset.local = 'off';
+    this.#processesTable = table;
+    // The table scrolls sideways where the window is narrower than its columns, so that every
+    // row's Server control stays within reach.
+    const tableScroll = document.createElement('div');
+    tableScroll.className = 'mt-table-scroll';
+    tableScroll.append(table);
     const thead = document.createElement('thead');
     const headRow = document.createElement('tr');
     for (const [key, title] of COLUMNS) {
@@ -1691,7 +1705,7 @@ class MtProcesses extends HTMLElement {
     this.#workersLine = document.createElement('p');
     this.#workersLine.className = 'mt-processes-note mt-workers-line';
     this.#workersLine.title = 'diag.workers: the executor\'s workers by number — busy, polling for work, asleep — never which worker runs what (§31)';
-    tableSection.append(tableHeading, note, this.#workersLine, table);
+    tableSection.append(tableHeading, note, this.#workersLine, tableScroll);
 
     const attemptsSection = document.createElement('section');
     attemptsSection.className = 'mt-processes-section mt-attempts';

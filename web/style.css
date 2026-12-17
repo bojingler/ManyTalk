@@ -1151,6 +1151,17 @@ mt-inspector[data-busy="true"] * {
   font-weight: 600;
 }
 
+/* The processes table scrolls sideways in a narrow window, its Server control within reach; its
+   local columns (ADR-037) show only under --low-latency (data-local="on"). */
+.mt-table-scroll {
+  overflow-x: auto;
+}
+
+.mt-table[data-local="off"] .mt-table-localWords,
+.mt-table[data-local="off"] .mt-table-localFreezes {
+  display: none;
+}
+
 .mt-table-pid,
 .mt-table-band,
 .mt-table-steps,
