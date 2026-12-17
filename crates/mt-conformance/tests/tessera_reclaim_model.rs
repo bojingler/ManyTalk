@@ -1167,8 +1167,8 @@ impl Reclaim {
                     s.ev |= EV_COVER_ONLY;
                 }
                 for &(lo, hi) in rs {
-                    for i in usize::from(lo)..=usize::from(hi) {
-                        if let Seg::S(x) = &mut s.segs[i] {
+                    for seg in &mut s.segs[usize::from(lo)..=usize::from(hi)] {
+                        if let Seg::S(x) = seg {
                             if closes(x) {
                                 x.close = Some(ci);
                             }
