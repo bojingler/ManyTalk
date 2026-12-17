@@ -2053,6 +2053,10 @@ flushes). Its findings and what became of them:
    at 0, has not: the file is regenerated on `TESSERA` (`MANYTALK_UPDATE_GOLDEN=1`; 4,489
    instructions, matched by `tools/x64_golden_check.py` against the system's assembler), and main
    takes it with the branch's merge, as it takes the mask.
+   *Amended 2026-12-17 (TESSERA, at its merge of main 86601f54):* for the same reason
+   `mt-jit`'s `the_off_emission_is_the_emitters_before_the_switch` (ADR-037 F.3, WS-Y2) expects
+   the branch's own digests of the off emission under the mask `REMOTE`, and main's under the
+   mask 0; with the mask set to 0 for one run the merged emitters gave main's digests.
 4. *Notes, fixed*: `CodeRegion::rewind`'s contract named a world stop alone (a deferred rewind runs
    at a lookup or a compilation); the development guide's row of `mt-interp`; two lines over 100
    characters.

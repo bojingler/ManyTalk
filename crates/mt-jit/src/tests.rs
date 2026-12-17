@@ -911,9 +911,18 @@ fn the_off_emission_is_the_emitters_before_the_switch() {
     }
     let arm64 = emission_digest(compile::compile);
     let x64 = emission_digest(compile_x64::compile);
+    // On the branch TESSERA the send prelude's mask is the stand-in's bit (`Header0::REMOTE`;
+    // ADR-T01 D.2, ADR-036's amendment of 2026-12-04), so every compiled cache hit tests it and
+    // the digests are the branch's own; under main's mask, 0, they are main's (checked at the
+    // merge of main's batch BB, 2026-12-17, with the mask set to 0 for the run).
+    let expected = if mt_core::Header0::SEND_PRELUDE_MASK == 0 {
+        (0x08A1_AA26_536D_CD48, 0x5C61_AEE7_2379_F426)
+    } else {
+        (0x9FBF_042B_BF2B_F1EE, 0xC640_37F5_7F53_1DDA)
+    };
     assert_eq!(
         (arm64, x64),
-        (0x08A1_AA26_536D_CD48, 0x5C61_AEE7_2379_F426),
+        expected,
         "the off emission's digests (arm64, x86-64): {arm64:#018x}, {x64:#018x}"
     );
 }
