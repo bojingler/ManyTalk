@@ -64,14 +64,16 @@
 //! authorized before its home commits `Registered`. Only the operator's reconciliation, through
 //! the test journal's interface (§6.4.5 L1781), takes the key's items further. It reconciles the
 //! key once its home holds each of its items `UnresolvedDelivery`, `Resolved` or compacted, and,
-//! at a recipient without idempotency, once no dispatch of them is in flight. It records the
-//! key's complete association anew, from the outbox item (the new registration), and with it,
-//! for each item, what it found: an unresolved item whose order the recipient holds is resolved;
-//! one whose order it does not hold is allowed one further attempt under the new registration
-//! (at an idempotent recipient whatever may still arrive, `createIfAbsent` making it safe; at a
-//! recipient without idempotency on the finding that there is no order and nothing in flight,
-//! §6.4.2 L1636, §6.4.4 L1770); and a `Resolved` item that the journal had not acknowledged is
-//! given the compaction evidence in place of the journal's acknowledgement (L1618, L1620).
+//! at a recipient without idempotency, once no dispatch of them is in flight and none can still
+//! be made under an authorization that the lost registration gave (which the journal no longer
+//! shows, and the home may not have recorded). It records the key's complete association anew,
+//! from the outbox item (the new registration), and with it, for each item, what it found: an
+//! unresolved item whose order the recipient holds is resolved; one whose order it does not hold
+//! is allowed one further attempt under the new registration (at an idempotent recipient whatever
+//! may still arrive, `createIfAbsent` making it safe; at a recipient without idempotency on the
+//! finding that there is no order and that nothing can still arrive, §6.4.2 L1636, §6.4.4
+//! L1770); and a `Resolved` item that the journal had not acknowledged is given the compaction
+//! evidence in place of the journal's acknowledgement (L1618, L1620).
 //!
 //! # What is checked
 //!
@@ -80,9 +82,10 @@
 //! - **(G)** the association the journal holds for a key is the key's complete association, its
 //!   items and no others (§6.4.1 L1596, L1598): a replacement is quarantined;
 //! - **(B)** an item is dispatched only once the journal has registered the key's complete
-//!   association and authorized the attempt, which is open, and after its home has committed
-//!   `Registered` (§6.4.1 L1600–L1606: "durable registration of complete association →
-//!   authorized external dispatch"; §7.6 L2726: "no dispatch before registration");
+//!   association and authorized the attempt, which is open (no answer of the journal has closed
+//!   it since), and after its home has committed `Registered` (§6.4.1 L1600–L1606: "durable
+//!   registration of complete association → authorized external dispatch"; §7.6 L2726: "no
+//!   dispatch before registration");
 //! - **(N)** at a recipient without idempotency, at most one attempt outstanding: no dispatch while
 //!   another of the effect is in flight, no more dispatches than one and one for each
 //!   reconciliation that authorized a further attempt, and no automatic authorization of a
@@ -115,7 +118,8 @@
 //! the journal gave before it lost them. The model keeps what the journal held when it lost a key
 //! (its association, and each item's state) as the record by which (G), (B), (C) and (L) judge
 //! what the home did, until a registration of the key takes effect again; the journal itself
-//! answers from it no longer.
+//! answers from it no longer. An authorization stays open for (B) until an answer of the journal
+//! closes it (a report of its outcome), which a loss is not.
 //!
 //! And **progress**, over the reachable graph that the same model enumerates, for each obligation
 //! a configuration owes: in every strongly connected component in which the obligation stays
@@ -132,7 +136,13 @@
 //! pending or unresolved), §7.6's two effects in one request (L2655: the complete association
 //! registered after the result is retired, the session compacted and the leader replaced), a new
 //! leader that finds at the journal an attempt it did not get, an item left `UnresolvedDelivery`
-//! and resolved after a further attempt that a reconciliation allowed.
+//! and resolved after a further attempt that a reconciliation allowed; and, for a lost
+//! registration (L1620), an item taken to `UnresolvedDelivery` from `Registered` and from
+//! `Dispatching`, one resolved on the order that reconciliation found, one resolved under the
+//! new registration that reconciliation made, and a `Resolved` item compacted on reconciliation's
+//! evidence, at each recipient. Where reconciliation never comes, an item whose registration was
+//! lost is never compacted, even at an idempotent recipient (row 3 suspended for it, as for an
+//! `UnresolvedDelivery`), and L2800's scoped progress holds with the loss as well.
 //!
 //! # Fairness and dependencies, published (§7.8, L2794–L2798)
 //!
@@ -142,16 +152,17 @@
 //! reply can no longer arrive); the recipient's handling of a dispatch in flight while it is up;
 //! the journal's and the recipient's recovery from unavailability; a strict read and a retry;
 //! retirement, session closure and compaction once their conditions hold; and, where a
-//! configuration says so, the operator's reconciliation of an `UnresolvedDelivery`. Not assumed,
-//! and bounded in number by each configuration, so that leadership and the dependencies are stable
-//! after the last of them (the point that L2794 asks to publish): a change of leader, the journal
-//! or the recipient going down, a journal answer lost or ambiguous, a dispatch lost, a reply lost
-//! or ambiguous, a timer that fires early, a crash between seen and create, the gate's replacement
-//! attempt, and the journal's loss. No premise says that a key is admitted, an item resolved or a
-//! delivery reconciled (L2794): the model asserts what is owed, and a configuration in which the
-//! operator never reconciles owes no resolution of an unresolved item. The model has no clock: the
-//! retry delays, the staging deadline, `T_retire` and the other delays of the profile (§1.3, §1.5)
-//! are events that come.
+//! configuration says so, the operator's reconciliation of an `UnresolvedDelivery` and of a lost
+//! registration. Not assumed, and bounded in number by each configuration, so that leadership and
+//! the dependencies are stable after the last of them (the point that L2794 asks to publish): a
+//! change of leader, the journal or the recipient going down, a journal answer lost or ambiguous,
+//! a dispatch lost, a reply lost or ambiguous, a timer that fires early, a crash between seen and
+//! create, the gate's replacement attempt, and the journal's loss of an authorization or of a
+//! registration. No premise says that a key is admitted, an item resolved or a delivery
+//! reconciled (L2794): the model asserts what is owed, and a configuration in which the operator
+//! never reconciles owes no resolution of an unresolved item, nor the compaction of an item whose
+//! registration was lost. The model has no clock: the retry delays, the staging deadline,
+//! `T_retire` and the other delays of the profile (§1.3, §1.5) are events that come.
 //!
 //! **Dependencies, as assumptions** (L2796, by name). *The journal* keeps what it has registered:
 //! the association and with it the dispatch and reconciliation state (§6.4.1 L1596), outside image
@@ -163,8 +174,13 @@
 //! idempotency (L1636), resolves on a definite outcome of the latest attempt, and acknowledges a
 //! resolved effect. What is assumed is that it keeps all of it:
 //! `the_journal_assumption_and_its_failing_variant` runs the journal that loses an authorization
-//! it gave, and shows (N) and (O) falling ("An effect is dispatched twice", §6.3 L1542). *The
-//! recipient*: `createIfAbsent` atomically creates one order or recognizes it (§6.4.2), a
+//! it gave, and shows (N) and (O) falling ("An effect is dispatched twice", §6.3 L1542). A journal
+//! that loses a key's whole registration fails the same assumption in a way the home can see: a
+//! lookup finds no registration (§6.4.1 L1620). The model runs it as an event with the home's
+//! and the operator's answers that L1620 prescribes, under which no property falls, and row 3
+//! waits for reconciliation; the tests `a_lost_registration_*` and the sweep run it, and four
+//! faults of the home or the operator show (R), (N), (O) and (C) falling without those answers.
+//! *The recipient*: `createIfAbsent` atomically creates one order or recognizes it (§6.4.2), a
 //! recipient without idempotency makes one order for each dispatch it handles (a crash of it is a
 //! dispatch lost, with no order, or handled with its reply lost or ambiguous), and a dispatch in
 //! flight may arrive at any time until it is handled or lost.
@@ -172,8 +188,15 @@
 //! it creates the order and crashes between, and shows (V) falling (§7.6 L2654). *The operator*,
 //! through the reconciliation interface, sees the recipient's orders and decides only once no
 //! dispatch of the effect is in flight (L1636, L1770); `fault_a_reconciliation_on_a_timeout` runs
-//! one that does not. *The identity authority*: effect IDs are unique and given with each item
-//! (allocation from reservations is the 0a model's). *The directory* names one group for the homes
+//! one that does not. Where the journal has lost the registration, at a recipient without
+//! idempotency, it decides only once no dispatch can still be made under an authorization that
+//! the lost registration gave as well: the journal no longer shows those, and the home has not
+//! recorded one that its leader got and has not yet used, so the finding rests on the leader
+//! (here: no leader holds an authorization of the effect).
+//! `fault_a_new_registration_over_an_unseen_authorization` runs an operator that does not look,
+//! and `fault_a_new_registration_on_no_finding` one that looks at nothing. *The identity
+//! authority*: effect IDs are unique and given with each item (allocation from reservations is
+//! the 0a model's). *The directory* names one group for the homes
 //! and a caller's delivery reaches the current leader. *A voter's storage* keeps what it
 //! acknowledged: a home's committed state is never lost. *The old lineage is fenced*: there is one
 //! lineage and no restoration. *The timer* plays no part (no delay is measured). *Machine trust*
@@ -199,6 +222,17 @@
 //! room makes the delivery wait for it here). A recipient's `rejected` answer (other instruction
 //! data under an ID): no instruction is ever presented twice with other data.
 //!
+//! Of a lost registration (L1620): a loss once every item of the key is compacted (nothing at the
+//! home acts on it; the unsafe reuse that the journal's record refuses, L1618 and L1622, is not
+//! modelled: no instruction is presented again); the gate's replacement attempt on a key the
+//! journal has lost (L2656 names a journaled key); the reconciliation of one item of a lost key
+//! apart from the others (the operator reconciles the key's items together, with one new
+//! registration); and the journal's numbering of attempts after a loss: attempts keep their
+//! numbers across it, the model naming each attempt by its number. A leader's authorization
+//! before its home commits `Registered`, which the batching of L1616 might allow, is not modelled:
+//! an item that its home holds `Pending` has no attempt, so its registration again after a loss is
+//! safe.
+//!
 //! # Deliberate faults
 //!
 //! Each [`Fault`] is a switch whose run yields a counterexample, each asserted by a test of its own
@@ -211,9 +245,13 @@
 //! the home and at the group (§2.4 L1018, L1022); a new leader that dispatches under an attempt it
 //! found at the journal (L1636; §7.6 L2654's concurrent dispatch); a reconciliation on a timeout
 //! (L1636); a registration of each item on its own, which is not the complete association (L1596);
-//! a journal that accepts a replacement association (L1598, L2656); and outbox items charged to
-//! the general budget (§2.4 L1006–L1009, L1023: no isolation; by progress alone, L2800). Of the
-//! other faults of L2835–L2973 none involves an outbox item: they concern staging and queries, the
+//! a journal that accepts a replacement association (L1598, L2656); outbox items charged to
+//! the general budget (§2.4 L1006–L1009, L1023: no isolation; by progress alone, L2800); and, for
+//! a journal that has lost a registration (§6.4.1 L1620), a home that registers the key again on
+//! its own, a home that compacts a `Resolved` item on no evidence, a reconciliation that makes a
+//! new registration at a recipient without idempotency on no finding, and one that makes it on a
+//! finding that leaves out an attempt the lost registration authorized (L1636). Of the other
+//! faults of L2835–L2973 none involves an outbox item: they concern staging and queries, the
 //! session records and the ledger, allocation, restoration and fences, and are left to the models
 //! of those (the staging, query, 0a and reclamation models). L2852's second half (work that
 //! allocates nothing refused for a spent reservation) touches effect-ID reservations (§6.4.1
