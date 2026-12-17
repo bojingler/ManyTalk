@@ -485,6 +485,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **`build --project` of an application of 4 000 classes and more** (slice WS-K94; the size
+  audit's F22 and F23, found by the design round WS-S0). The boot's walk for the kernel's classes
+  tested each class it visited against every application class, O((K + A) × A) steps, and an
+  application of 4 000 classes failed the build at the step budget ("Smalltalk bootstrapExcept:
+  exhausted the step budget"); it now looks each class up by the name it was defined under in a
+  dictionary of the application's classes (`Behavior nameOf:`, so the privileged boot still sends
+  an application class nothing), about 305 steps a class. The load step looked each method's
+  selector up by a copy and scan of the whole symbol table, O(M × S), and found the live
+  compiler's `ScaledDecimal` by a walk of the class table for each method, O(M × C), which every
+  compilation at run time paid too: `ImageView::find_symbol` is a binary search of the sorted table
+  in place, the globals table's search with it, and `code_classes` takes the class from the
+  session's values. An application of 3 000 classes boots in 0.03 s where it took 3.5 s and loads
+  in 0.3 s where it took 2.2 s; one of 30 000 classes and 300 000 methods builds in 10.4 s
+  (untimed; the size audit, section 6).
+  `build` reports the boot's steps (`boot: Smalltalk … done in 0.04 s, 1474837 steps`). Forced by
+  `an_application_of_4000_classes_builds` and a count of the boot's steps at A, 2A and 4A classes
+  (`manytalk/tests/project.rs`) and of the keys a table's search reads (`mt-boot`'s inspect tests).
 - **A panic of a world stop's leader ends the process at once** (slice WS-K88; found on the
   administrator's Linux machine). A panic between a round's open and its close — a verifier's
   fault after a collection, a quiescence round's work — unwound the leader while the other

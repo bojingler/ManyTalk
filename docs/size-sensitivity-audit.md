@@ -59,18 +59,19 @@ size-sensitive legs run on each, every outcome compared.
 
 ## 2. The findings
 
-Twenty-one findings above "no issue". Four of correctness: F1 a defect, F10 the tests' fixed
+Twenty-four findings above "no issue". Four of correctness: F1 a defect, F10 the tests' fixed
 budgets, F16 the tools' inexact answers, F19 the test runner's leftovers. None of liveness after
 WS-K69; two of determinism (F11, F12); four of advice (F2 to F5; F3 also a cliff at application
-size); six performance cliffs (F6 to F9, F18, F20) and five costs without a cliff (F13 to F15, F17,
-F21).
+size); eight performance cliffs (F6 to F9, F18, F20, F22, F23; F22 failed an application's build
+at 4 000 classes) and six costs without a cliff (F13 to F15, F17, F21, F24).
 
 The first report to the integrator listed F1 to F17; F18 came from the sweep's selector-heavy point,
-F19 and F20 from the review, F21 from the review of slice WS-K76. Headroom is given against today's
-image (656 classes, 9 884 methods, 13 293 symbols, 659 globals), a Pharo-sized one (10 000 classes,
-150 000 methods) and a large application (30 000 classes, 300 000 methods). "Size" in the fix
-column is the expected change: S a function or two, M a module's mechanism, L a design change with
-an ADR.
+F19 and F20 from the review, F21 from the review of slice WS-K76, F22 and F23 from the design round
+WS-S0 (ADR-038's findings beside its question), both fixed by slice WS-K94, F24 from the review of
+WS-K94. Headroom is given against today's image (656 classes, 9 884 methods, 13 293 symbols, 659
+globals), a Pharo-sized one (10 000 classes, 150 000 methods) and a large application (30 000
+classes, 300 000 methods). "Size" in the fix column is the expected change: S a function or two, M
+a module's mechanism, L a design change with an ADR.
 
 | # | Place | Mechanism | Class | Headroom | Forcing | Proposed fix (size) |
 |---|---|---|---|---|---|---|
@@ -95,6 +96,9 @@ an ADR.
 | F19 | `manytalk/src/test.rs:853-861` (a test's end), `:879-905` (`cancel_leftovers`); the module documentation, `:71-77` | Every test of a run shares one session. A test that ends at its limit leaves its processes live; the runner asks them to cancel, runs them for one more time limit, then forgets the test and goes on. A process that does not settle by then keeps running beside the next tests: they time out while it runs, and their reports name it (`process N running`). The step budget counts every step a worker runs, the other processes' too (`mt-interp/src/executor.rs:523-526`), so a leftover also spends later tests' step budgets, and those reports name no process: the traced knock-ons are lower bounds. `cancel_leftovers` runs only while the test's own process is live, so the children of a test that settled are never cancelled. In the sweep's suites one leftover of `McpEndpointTest>>testTheSeamHasNoSecondPath` failed 11 later tests of four classes at application size, and leftovers of two tests failed three later ones at Pharo size. | correctness (test outcomes) | Not size-bound, but at size the first test to overrun starts it: at application size 30 of the 80 failures with the JIT off and 16 of the 61 with it on name another test's process | The trace of the suites' reports (section 7) | The runner ends a leftover that does not settle (without unwinding) or moves the next tests to a fresh session, and reports a later failure that names it as the first test's (M). **Fixed by WS-K77**: what outlives its cancellation ends with the session and the next tests run in a fresh one, what a settled test began is cancelled too (never what an actor's turn began), a failure at a limit beside a passing test's active turn, or one naming it, is run again in a fresh session and reported as a knock-on, and the step budget counts the test's own processes. After, at application size (measured at a7ea1b0d): no failure names another test's process (0 of 1 in either leg; main's runner on the same image: 28 of 74 with the JIT off, section 7: 30 and 16); one fresh session, after `testTheSeamHasNoSecondPath`'s `PackageManager` turn; no knock-on; `what_a_test_leaves_never_reaches_the_next` (`manytalk/tests/test_cmd.rs`) forces both cases. **Amended by slice WS-K79**: the runner kept only each actor's active turn, so a passing test that ended while its actor's init turn ran left the turn of the message it sent queued and unrecorded (a message's turn has its pid from its acceptance on), and a later test held to its limit by that turn failed as its own: test8 of that test under load, in 0.8.1's first check after its release. A queued turn is now a leftover turn and a knock-on suspect too, live until it has run, and an actor's turns are one entry in the reports and in the runner's record however many messages wait (ADR-022's amendment of the slice); `turns_queued_behind_an_init_turn_are_a_knock_on_suspect` forces it with a thousand queued messages |
 | F20 | `mt-interp/src/primitives/system.rs:2111-2126` (`SUBCLASSES`), `:240` (the global); `primitives/objects.rs:1218` (the method dictionary) | Loading code at run time. A class definition copies its superclass's and its metaclass's superclass's `SUBCLASSES` arrays with one entry more and inserts its global at its sorted place (O(G), F7); a method's installation scans its class's selectors (O(M)); each under a world stop. Loading N classes under one superclass copies O(N²) words, N methods into one class compares O(N²) selectors. | performance cliff (quadratic) | 10 000 classes defined and bound at run time take 21.5 s in today's image (0.95 ms each in the first thousand, 3.3 ms in the last) and 137 s in the application-size one (10.8 to 16 ms each); a 30 000-class application loaded at run time would spend about 2.5 minutes in its class definitions alone, where the build takes 4.5 s. 20 000 methods into one class: 19.8 s, 0.88 to 1.09 ms each, the compiler's share dominating | The load runs (section 6) | `SUBCLASSES` grown by doubling, the globals and the method dictionaries hashed or filled in bulk (with F6, F7) (M). **Fixed by slice WS-K81 for the classes**: a class's `SUBCLASSES` is an Array with nil spare room, appended in place under the world stop and moved into one of twice the count when full (saved images hold exact Arrays); the global's insertion one binary search and one shift under the stop, no bulk form (ADR-021 C.3's order and each class's announcement come first). After, on a busy machine (untimed, both arms alike, section 6): 10 000 classes in today's image 23.3 s against 61.8 s, 2.2 → 2.8 ms each against 3.3 → 8.7 ms; in the application-size image 61.5 s against 256 s, 5.4 to 8.0 ms each without growth against 12.2 → 32 ms, three quarters of it Symbol interning (F8). The method dictionary's scan stays (section 9, item 8) |
 | F21 | `mt-boot/src/inspect.rs:504` (`ImageView::global_binding`), `:520` (`global_names`); `mt-boot/src/live.rs:879` (`compile_doit_into_image`), `:974` (`compile_method_into_image`), `:1173` (`doit_warnings_in_image`) | The live compiler's global lookups scan the globals table. `ImageView::global_binding` copies the table's keys and compares them in turn, for each global a compiled method or doit names (`LiveHeap::find_global_binding`); `global_names` copies every global's name, as a `String`, for each compilation, doit and warning check. Since WS-K76 the interpreter's lookups are binary searches; these are not. | cost (linear per global literal and per compilation, on code modification) | Not measured. At application size (30 659 globals) every compilation copies 30 659 names, and each global literal scans up to as many keys; a load of N methods pays N such copies, beside F20 | A method naming a global compiled into the application-size image | Binary search in `ImageView::global_binding`, the table being sorted; the names looked up on demand instead of copied (S). **Fixed by slice WS-K81**: `global_binding` a binary search for the first key of the name, and the compiler's scope (`mt_boot::ImageGlobals`, an `mt_compiler::GlobalScope`) asks the table for each name it meets instead of a copy of every name. After, at application size: a method naming `IdentityObject` compiled and installed 1.3 ms each against 3.1 ms before (4 × 250 compilations, section 6), as in today's image (1.2 ms) |
+| F22 | `System/SystemDictionary.class.st:249-256` (`kernelClassesUnder:except:into:`, ADR-035 B.7's `bootstrapExcept:`); `manytalk/src/build.rs:121` (`application_classes`) (main at 86601f54) | `build --project`'s boot finds the kernel's classes by a walk of the hierarchy that stops at the application's, in the privileged boot process under the step budget (2·10^8). It tested each class it visited with `applicationClasses anySatisfy: [ :each \| each == aClass ]`, a scan of every application class: O((K + A) × A) steps for K kernel and A application classes. On the host the application's classes were gathered by a pass over the plan's classes for each application package, O(P × C). | performance cliff (quadratic); the build fails | An application of 1 000, 2 000 and 3 000 classes (4 methods each) booted in 0.55, 1.71 and 3.45 s, and one of 4 000 failed the build, "Smalltalk bootstrapExcept: exhausted the step budget" (WS-S0, a second build machine). Counted (WS-K94): 6.0, 13.6 and 34.3 million steps at 250, 500 and 1 000 classes, 30 484 and then 41 359 a class added | Since WS-K94 `manytalk/tests/project.rs`: `an_application_of_4000_classes_builds` (failed before, at the step budget) and `the_boots_steps_grow_linearly_with_the_applications_classes` (A, 2A, 4A classes: the steps a class adds under 1 000 and within a quarter of each other; 30 484 and 41 359 before) | An `IdentitySet`, or the classes marked (S). **Fixed by slice WS-K94**: the application's classes kept in an `IdentityDictionary` by the name they were defined under (`Behavior nameOf:`, which sends a class nothing; an `IdentitySet` would send each `identityHash`, which a class side may define), one lookup a visited class, the identity compared as before; the host groups the plan's classes by package in one pass; `build` reports the boot's steps. After: 305 and 318 steps a class added; 4 000, 10 000 and 30 000 classes boot in 1.5, 3.3 and 9.3 million steps, 0.04, 0.09 and 0.26 s (untimed, section 6) |
+| F23 | `mt-boot/src/inspect.rs:288` (`ImageView::find_symbol`), `:601` (`method_at`); `mt-boot/src/live.rs:836` (`code_classes`) via `inspect.rs:823` (`scaled_decimal_class`) and `mt-values/src/lib.rs:169` (`with_scaled_decimal_of`); `manytalk/src/build.rs:306` (`load_application`) (main at 86601f54) | `build --project`'s load step asks `ImageView::method_at` for each method of the application (B.7's check that it is absent) and for each class (its `initialize`, its generated `initializeDeclaredBindings`). `find_symbol` copied the whole symbol table and compared each entry's bytes, O(S) a lookup; `method_at` copied the class's selectors too. Each method's assembly asked `code_classes` for the live compiler's classes, whose `ScaledDecimal` no name finds (D175): a walk of the class table, O(C) a method, as for each compilation, doit and class definition at run time. The load step was O(M × (S + C)). | performance cliff (quadratic) | The load step took 0.71, 1.94 and 3.11 s for 4 000, 8 000 and 12 000 methods (WS-S0); 0.60, 1.45 and 2.23 s for 2 000, 4 000 and 6 000 (WS-K94, main's build). With `find_symbol` alone fixed, 1.98 and 11.5 s for 20 000 and 60 000, a third of the latter in the class-table walk (a sample) | Since WS-K94 `mt-boot` `inspect::tests::a_sorted_tables_lookup_reads_logarithmically_many_keys` (the keys read for S and 2S keys); `image_round_trip`'s `builds_and_reloads_a_small_kernel` (every Symbol found) and `scaled_decimals_are_found_by_class_and_their_scale_is_bounded` (the class from the session's values, no walk) | A binary search of the sorted table (S). **Fixed by slice WS-K94**: `find_symbol` a binary search of the table in place for the first entry of the text, the search `global_binding` makes (one function for both), at most ⌈log₂(S + 1)⌉ + 1 entries read; `method_at` and `lookup` scan a class's selectors in place, the Symbol found once; `code_classes` takes `ScaledDecimal` from the session's values, found by class when the image opened. After: 0.09, 0.19 and 0.30 s for 2 000, 4 000 and 6 000 methods; 0.43, 1.40 and 7.0 s for 8 000, 20 000 and 60 000 (4 000, 10 000 and 30 000 classes), nine tenths of the last in interning each new selector, F8's sorted insertion (ADR-038's S1) |
+| F24 | `mt-boot/src/live.rs:1180` (`doit_warnings_in_image`), `:1135` (`boundary_table`); `manytalk/src/host.rs:920` (`compile_warnings`), `session.rs:2206` (`Session::doit_warnings`) (main at 86601f54) | A doit's boundary-capture warnings are checked against the image's boundary operations, the methods whose pragmas include `<boundaryBlock:kind:>`, and `boundary_table` finds them by a walk of every class and metaclass and of every method's pragmas, for each doit: `run --eval`, `Session::doit_warnings`, and the hosts' `compile_warnings`, which the MCP server's and the tools' evaluations reach. | cost (linear per doit in the classes and methods) | Not measured; at application size a walk of some 61 000 behaviors and 300 000 methods for each evaluation | — | The table kept per code-modification epoch, as `allClasses`' list is (F17), or the boundary operations recorded as their methods are installed (S). Found by the review of slice WS-K94; not fixed |
 
 ## 3. Limits and headroom at Pharo size and at application size
 
@@ -125,6 +129,7 @@ and c30000m10 (30 656 classes, 309 884 methods) are those two sizes with today's
 | Level 0 chain (`level0.rs:338`) | 4 096 entries | as above | — | — | the chain resolves (F2) |
 | Orec stripes (`orecs.rs:89`) | 2^18 | — | — | — | false conflicts, retried (F13) |
 | Per-test step budget, time limit (`session.rs:165`, `:171`) | 2·10^8 steps; 10 s | the suite fits | 7 tests fail alone (15 in the suites) | 47 fail alone (85 in the suites) | the test fails (F10), and a leftover may fail later ones (F19) |
+| The boot's step budget (`session.rs:167`, `Session::boot_except`) | 2·10^8 steps, the budget of every run the host bounds | 0.61 million (the kernel's `bootstrap`) | 3.3 million with 10 000 application classes | 9.3 million with 30 000 | the build fails, "exhausted the step budget": reached at 4 000 application classes before slice WS-K94 (F22); `build` reports the boot's steps since |
 | Identity hash (`header.rs:597`) | 32 bits | 223 000 objects: about 6 pairs share a hash | 1.1 million: about 140 | 2.3 million: about 600 | nothing new: every table keyed by a hash compares the object too, but for the shared lessons' tag (advice, F5) and the orec stripes (a false conflict, F13) |
 | Heap ceiling (`session.rs:971`) | a quarter of the memory (4 GiB where unknown, 2 GiB at least) | 19 MB image | 64 MB | 125 MB | not near: the heap rule sizes the collections from the live words (F12) |
 
@@ -232,6 +237,8 @@ sense, recorded for scale, never compared against a threshold.
 | The dependency registry (`CodeRegistry`) | `CodeRegistry.class.st` | by aspects and dependents, indexed | — | — | no issue: sized by the registrations, not the image |
 | MCP listings and the browser's class list | the walks above | as above | | | F7, F17 |
 | Loading classes or methods at run time | `system.rs:2111-2126`, `:240`; `objects.rs:1218` | quadratic per load (the subclasses copied, the globals inserted, the selectors scanned) | 0.95 ms a class, 3.3 ms after 9 000 more | 10.8 to 16 ms a class (10 000 classes 137 s) | F20; the classes without growth since WS-K81 but for F8's interning, the selectors still scanned |
+| An application's build (`build --project`): the boot's walk for the kernel's classes and the load step's lookups | `SystemDictionary.class.st:249` (`kernelClassesUnder:except:into:`); `build.rs:306` (`load_application`) with `ImageView::find_symbol`, `method_at` and `code_classes` | quadratic: (K + A) × A steps in the boot, M × (S + C) in the load step | — (the kernel has no application) | the build fails from 4 000 classes; 3 000 classes boot in 3.5 s and load 6 000 methods in 2.2 s | F22, F23; linear since WS-K94 but for F8's interning: `c30000m10` builds in 10.4 s (section 6) |
+| A doit's boundary warnings | `live.rs:1180` (`doit_warnings_in_image`), `:1135` (`boundary_table`): every `run --eval`, MCP and tool evaluation | linear per doit in the classes and methods | not measured | not measured | F24 |
 
 Nothing on an execution hot path walks by class or method count: compiled code reaches globals
 through its bindings, sends through the method cache and the inline caches; the walks are the tools'
@@ -346,6 +353,33 @@ the first. A sample of the run puts three quarters of its time (75 % of the main
 in interning Symbols — the class's name and its metaclass's, its category, its package —, whose
 sorted insertion shifts some 370 000 Symbols (F8); in today's image 17 %. The remaining slight
 growth in today's image is that shift and the globals table's one shift a class.
+
+**An application's build at size (F22, F23; slice WS-K94).** `build --project` of generated
+applications, untimed, on a second build machine with other work beside, the release builds
+of main at 86601f54 and of the slice: WS-S0's shape (`size_sweep.py padding` as the project's one
+package, `c<N>m<K>`) and the slice's test shape (N classes under `IdentityObject` in several
+packages, an instance and a class-side method each). The boot's steps are the build's own count
+(since the slice), which a machine's speed does not move.
+
+| Application | Methods | Boot, main | Boot, the slice (steps) | Load step, main | Load step, the slice | Build, main | Build, the slice |
+|---|---|---|---|---|---|---|---|
+| 1 000 classes, test shape | 2 000 | 0.67 s | 0.013 s (0.56 M) | 0.60 s | 0.09 s | — | — |
+| 2 000 classes, test shape | 4 000 | 1.87 s | 0.021 s (0.86 M) | 1.45 s | 0.19 s | — | — |
+| 3 000 classes, test shape | 6 000 | 3.50 s | 0.028 s (1.16 M) | 2.23 s | 0.30 s | — | — |
+| `c3000m4` | 12 000 | 3.61 s | — | 3.33 s | — | 7.5 s | — |
+| `c4000m4` (WS-S0's failure) | 16 000 | fails: "exhausted the step budget" | 0.036 s (1.44 M) | — | 0.39 s | fails | 1.1 s |
+| 4 000 classes, test shape | 8 000 | fails | 0.037 s (1.47 M) | — | 0.42 s | fails | 1.1 s |
+| 10 000 classes, test shape | 20 000 | — | 0.089 s (3.30 M) | — | 1.40 s | — | 2.4 s |
+| `c10000m14` (Pharo size) | 140 000 | — | 0.083 s (3.25 M) | — | 3.52 s | — | 4.8 s |
+| 30 000 classes, test shape | 60 000 | — | 0.26 s (9.35 M) | — | 7.0 s | — | 9.1 s |
+| `c30000m10` (application size) | 300 000 | — | 0.24 s (9.30 M) | — | 7.6 s | — | 10.4 s |
+
+The boot now spends about 305 steps an application class whatever the size (main: 30 484 a class
+from 250 to 500 classes, 41 359 from 500 to 1 000). What still grows in the load step is the
+interning of each method's new selector, F8's sorted insertion (nine tenths of the load step of
+30 000 classes of the test shape in a sample, whose selectors land amid the table; WS-S0's padding
+selectors land near its end and shift few): ADR-038's S1. Before the slice's third fix the
+class-table walk of `code_classes` took a third of that load step (11.5 s, F23's row).
 
 ## 7. The size sweep
 
@@ -721,5 +755,18 @@ the other cliffs, and advice last. Sizes as in section 2.
     WS-K76's review), and the compiler's scope asking for a global's name instead of a copy of
     every name for each compilation. Found by the review of WS-K76. *Done by WS-K81*
     (`ImageGlobals`).
+
+12. **An application's build at size (F22, F23; the build fails at 4 000 classes; S).** The boot's
+    walk over an `IdentitySet` of the application's classes, or the classes marked, and
+    `ImageView::find_symbol` a binary search of the sorted symbol table. Found by the design round
+    WS-S0 (ADR-038). *Done by slice WS-K94*: the walk's lookup by name in an `IdentityDictionary`
+    (no message to an application class), the search in place for the symbol and the globals
+    tables alike, the class's selectors scanned in place, and `code_classes`' `ScaledDecimal` from
+    the session's values instead of a walk of the class table per method, a third cliff of the
+    load step the slice found by a sample (section 6 has the numbers).
+
+13. **The doit's boundary table (F24; cost per evaluation; S).** `boundary_table` kept per
+    code-modification epoch, as `allClasses`' list is, or the boundary operations recorded as their
+    methods are installed. Found by the review of WS-K94; not measured.
 
 F13 to F15 need no slice of their own.
