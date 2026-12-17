@@ -174,9 +174,6 @@ dependencies = [
 [[package]]
 name = "mt-bytecode"
 version = "0.8.2"
-dependencies = [
- "mt-core",
-]
 
 [[package]]
 name = "mt-compiler"
@@ -279,7 +276,6 @@ dependencies = [
 name = "mt-net"
 version = "0.8.2"
 dependencies = [
- "mt-core",
  "mt-platform",
 ]
 
