@@ -3730,7 +3730,7 @@ TesseraHome >> journalAcknowledged: anEffectId reply: aReply [
 
 { #category : #dispatch }
 TesseraHome >> journalLookedUp: anEffectId reply: aReply [
-	"The journal's record of the effect, { state. attempts. resolution }, decides: resolved (or acknowledged) commits Resolved under its last attempt; #retryable — the operator authorized one further attempt, or an idempotent recipient's unknown outcome — has it authorized again; #unresolved commits UnresolvedDelivery where this home's entries do not record it yet, and is looked up again in 5 s; an attempt #dispatching at the journal that no answer of this term covers is reported #unknown (a new leader's case, §6.4.2); anything else holds the item back for its backoff. A record that shows the item can move on — resolved, or retryable — releases it from the poll's hold at once (TesseraDispatcher settle:)."
+	"The journal's record of the effect, { state. attempts. resolution }, decides: resolved (or acknowledged) commits Resolved under its last attempt; #retryable — the operator authorized one further attempt, or an idempotent recipient's unknown outcome — has it authorized again; #unresolved commits UnresolvedDelivery where this home's entries do not record it yet, and is looked up again in 5 s; an attempt #dispatching at the journal that no answer of this term covers is reported #unknown (a new leader's case, §6.4.2); #unknown — the journal has no record of an item this home holds Registered or Dispatching n: it failed its assumption (§6.3; §6.4.1 L1620; TM6's slice 6m) — commits UnresolvedDelivery under the item's own last attempt, from Registered directly (L1616: 'An item enters it from Registered as well'), never registering it again (only pending items are registered), and is looked up again as an unresolved one is: only reconciliation takes it further; a Resolved item the journal does not know stays Resolved, compacted only on reconciliation's evidence (L1620); anything else holds the item back for its backoff. A record that shows the item can move on — resolved, or retryable — releases it from the poll's hold at once (TesseraDispatcher settle:)."
 	| state held attempt |
 	state := aReply first.
 	held := self outboxStateOf: anEffectId.
@@ -3747,6 +3747,11 @@ TesseraHome >> journalLookedUp: anEffectId reply: aReply [
 		(#(#registered #dispatching) includes: held) ifTrue: [ self commitOutbox: (self outboxChanges: 4 of: anEffectId attempt: attempt) ].
 		^ dispatcher pollLater: anEffectId at: log reading ].
 	state = #dispatching ifTrue: [ ^ dispatcher noteReport: anEffectId attempt: attempt outcome: #unknown evidence: #[] ].
+	state = #unknown ifTrue: [
+		(#(#registered #dispatching) includes: held) ifTrue: [
+			self commitOutbox: { { anEffectId. 4. (outbox at: anEffectId) at: 2. #[] } } ].
+		(#(#registered #dispatching #unresolvedDelivery) includes: held) ifTrue: [
+			^ dispatcher pollLater: anEffectId at: log reading ] ].
 	self backOff: { anEffectId }
 ]
 

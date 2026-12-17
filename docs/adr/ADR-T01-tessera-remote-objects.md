@@ -5164,3 +5164,19 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   L1020's "reconciled", that resume rule, a journal that no longer knows a recorded item, L2796's
   "registered", L857's "first covered", the rate factor in L2831's bound, L2531's "count must
   clear", and L2855's party).
+- **Slice 6m, a journal that does not know an item** (v1.6's third draft, §6.4.1 L1620, L1616;
+  2026-12-17). The third draft makes the fourth of those points normative: where a lookup finds
+  no registration at the journal for an item the home holds `Registered` or later, the journal
+  has failed its assumption (§6.3), and the home does not register the item again, since an
+  attempt may have been authorized and dispatched under the registration that was lost.
+  `TesseraHome journalLookedUp:reply:` takes the record `#unknown` of an item held `#registered`
+  or `#dispatching` to `UnresolvedDelivery` (OBC code 4) under the item's own last attempt, from
+  `Registered` directly with attempt 0 (L1616's diagram now has that edge), and polls it as an
+  unresolved one; a `Resolved` item stays `Resolved`, compacted only on evidence the test journal
+  cannot give. Only pending items are ever registered, so no second registration follows. The
+  test journal's `forget:` loses an effect and the registration naming it (the world's fault
+  `{ #forget. effectId }`); its reconciliation refuses an effect it does not know, so the new
+  registration L1620 allows under the recipient's idempotency is not offered, a difference of the
+  profile. `TesseraForgettingJournalTest` runs the item at `Registered` and at `Dispatching`, with
+  another key dispatched beside it. The history format's version 11 adds the `journal` event
+  `forget`, and the checker written apart reads it (T27).

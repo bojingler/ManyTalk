@@ -83,3 +83,9 @@ TesseraDispatchCase >> sellTwo: aToken [
 	"Alice's two sales in one request through the leader, orders aToken , '-a' and aToken , '-b': two effects of one key (stock-1's sellOneFor:andOneFor:; §7.6 L2655)."
 	^ self submit: (self attempt: #sellOneFor:andOneFor: with: { aToken , '-a'. aToken , '-b' } token: aToken session: alice attempt: 1) at: self leader
 ]
+
+{ #category : #helpers }
+TesseraDispatchCase >> forget: anEffectId [
+	"The journal fails its assumption (§6.3; §6.4.1 L1620; TM6's slice 6m): it loses the effect and the registration naming it (TesseraTestJournal forget:), scheduled as a fault at the present time, which the world's next run fires before anything later."
+	^ self fault: { #forget. anEffectId } asReadOnlyCopy
+]

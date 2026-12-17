@@ -193,9 +193,12 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   across processes (6k1, a session closed at the authority's process and its range compacted
   across processes, done 2026-12-16; 6k2, the journal's process and the drain test's item 4
   across processes, done 2026-12-17); **6l** the models (done 2026-12-17: the reclamation
-  model and the outbox model, each with its faults); **6z** the close-out and the conformance report,
-  with the gate runs apart from the suites (§7.3's steps 1 to 12 under leaders that do not stay, in
-  both regimes; the drain test's repeat at three `T_retire`).
+  model and the outbox model, each with its faults); **6m** a journal that does not know an item
+  (v1.6's third draft, §6.4.1 L1620: the item to `UnresolvedDelivery`, never registered again; in
+  progress 2026-12-17); **6z** the close-out and the conformance report, with the gate runs apart
+  from the suites (the drain test's repeat at three `T_retire`; the administrator's decision T66,
+  2026-12-17: §7.3's steps 1 to 12 under leaders that do not stay, in both regimes, and L2512's
+  per-entry eligibility are named not yet run and come as the slice after the close-out).
 
 ## TM7: the security layer
 

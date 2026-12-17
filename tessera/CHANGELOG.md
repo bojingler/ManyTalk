@@ -120,6 +120,15 @@ administrator's decisions T61 to T64; ROADMAP.md).
   item's lifecycle against the test journal and recipient with their faults, reconciliation, the
   quotas with the drain test, and scoped progress (L2791, L2796, L2800), and finds the outbox's
   faults (L2854 among them).
+- **A journal that does not know an item** (slice 6m; v1.6's third draft, §6.4.1 L1620, L1616):
+  where the leader's lookup finds no record at the journal of an item its home holds `Registered`
+  or `Dispatching` n, the journal has failed its assumption (§6.3); the home commits the item
+  `UnresolvedDelivery` under its last attempt — from `Registered` directly, attempt 0 — and never
+  registers it again, and only reconciliation takes it further. The test journal's `forget:`
+  makes it fail so (the world's fault `{ #forget. effectId }`), and two simulated cases run it, at
+  `Registered` and at `Dispatching`; a `Resolved` item the journal does not know stays `Resolved`.
+  The test journal reconciles nothing it does not know (a difference of the profile). Every
+  simulated run's history is of the format's version 11, the `journal` event `forget` added.
 
 ## Since TM5
 

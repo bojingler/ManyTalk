@@ -1,4 +1,4 @@
-# The history format of TESSERA's gate runs (version 10)
+# The history format of TESSERA's gate runs (version 11)
 
 The image's gate runs (milestone TM2 onward) write what happened in each run as a **history**, and
 a checker written apart from the implementation reads it (TESSERA §7.1: "a checker written
@@ -225,11 +225,27 @@ them two effects in one request, L2655):
   completion enqueues two instructions, so that one key's association holds two items.
 - `"version": 10`. Everything else is version 9's.
 
-Since TM6's slice 6j every history a simulated run writes is of version 10 (from slice 6h until
-then, version 9; from slice 6d, version 8; from slice 6c, version 7; from slice
-tessera-checker-gaps, version 6). A node's caller across processes writes version 5, and its
-retirement and drain runs version 10 since slices 6k and 6k2 (below, 'How the histories are
-made').
+**What version 11 changes from version 10** (TM6's slice 6m, 2026-12: TESSERA v1.6's third draft,
+a journal that does not know an item, §6.4.1 L1620):
+
+- **The test may make the journal fail its assumption** (§6.3: the journal keeps what it has
+  registered and recorded): a `journal` event `forget` (below) after which the journal no longer
+  knows an effect, nor the registration that named it.
+- **A home that finds the journal does not know an item** it holds `registered` or `dispatching`
+  (attempt n) commits it `unresolvedDelivery`: under its last attempt, 0 for an item never
+  dispatched, which goes there from `registered` directly (§6.4.1 L1616: "An item enters it from
+  `Registered` as well"), or under n. The change's evidence is a `lookup` of the item answered
+  `"unknown"` after a `forget` of it. The home never registers the item again (L1620: "The home
+  MUST NOT register the item again on its own"), and only reconciliation could take it further,
+  which the test journal refuses for an effect it does not know; a `resolved` item stays resolved,
+  never compacted without the acknowledgement no journal can give it.
+- `"version": 11`. Everything else is version 10's.
+
+Since TM6's slice 6m every history a simulated run writes is of version 11 (from slice 6j until
+then, version 10; from slice 6h, version 9; from slice 6d, version 8; from slice 6c, version 7;
+from slice tessera-checker-gaps, version 6). A node's caller across processes writes version 5,
+and its retirement and drain runs version 10 since slices 6k and 6k2 (below, 'How the histories
+are made').
 
 **In every version** the header's `operations` names one of the operation specifications below,
 `stock-1`, `shop-1` or (from version 2) `shop-2`, and `initial` is that specification's starting
@@ -469,7 +485,8 @@ test's own reconciliation, with the answer the caller got.
   ordinal order); the registration of the key's complete association. `answer` `"registered"`
   or `"quarantined"` (another association under a registered key, which authorizes nothing).
 - `op` `"authorize"`: `effectId`; `answer` `"authorized"`, with `attempt` the attempt it authorizes
-  (1, 2, …, one more than the effect's last), or `"refused"` (none allowed in its state).
+  (1, 2, …, one more than the effect's last), or `"refused"` (none allowed in its state), or
+  `"unknown"` (no registration names the effect: from version 11, after a `forget` of it).
 - `op` `"report"`: `effectId`, `attempt`, `outcome` (`"created"`, `"exists"`, `"rejected"` — the
   recipient's definite answers — or `"unknown"`); `answer` `"resolved"`, `"retryable"` (the
   outcome unknown, the recipient idempotent: another attempt may be authorized), `"unresolved"`
@@ -481,6 +498,11 @@ test's own reconciliation, with the answer the caller got.
   and `attempt`, its last.
 - `op` `"reconcile"` (no `home`: the test as the operator, §6.4.5 L1781): `effectId`,
   `"resolution": "resolve" | "another"`; `answer` `"resolved"`, `"retryable"` or `"refused"`.
+- `op` `"forget"` (version 11; no `home`: the test making the journal fail its assumption, §6.3):
+  `effectId`; `answer` `"forgotten"` (or `"unknown"` for an effect it did not know). From then
+  the journal answers a `lookup` of the effect `"unknown"`, an `authorize` `"unknown"`, a `report`
+  `"stale"`, and an `acknowledge` and a `reconcile` `"refused"`, as for an effect it never
+  registered.
 - In each, `answer` may instead be a fault: `"unavailable"` (the call was refused and changed
   nothing), `"lost"` or `"ambiguous"` (the call took effect, and its answer was lost or
   ambiguous; the event's other answer fields are then absent).
@@ -814,8 +836,11 @@ again (§1.5). Once its session is closed, a key with no completion is never adm
 
 ## How the histories are made
 
-A simulated world's `historyLines` writes version 10 for every run (TM6's slice 6j), version 9's
-records with `stock-1`'s `sellOneFor:andOneFor:` among its requests. From slice 6h it wrote
+A simulated world's `historyLines` writes version 11 for every run (TM6's slice 6m): version 10's,
+with the test's `forget` of an effect at the journal where a case makes the journal fail its
+assumption, and the home's `unresolvedDelivery` change of an item it held `registered` or
+`dispatching` once a `lookup` of it answers `unknown`. From slice 6j it wrote version 10, version
+9's records with `stock-1`'s `sellOneFor:andOneFor:` among its requests. From slice 6h it wrote
 version 9 for every run: where the run
 has a test journal and recipient, the leaders' calls to them as `journal` and `recipient` events and
 the homes' `outboxControl` entries, and otherwise `"dispatch": "none"`. From slice 6d it wrote

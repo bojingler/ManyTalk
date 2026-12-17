@@ -135,3 +135,12 @@ TesseraWorldDispatch >> registrationOf: anEffectId [
 	"The bytes of the association the journal registered for the key that names anEffectId — a JREG, { 33. key. binding. transition. receipt digest. effects } —, or nil: bytes, which cross to a case's actor."
 	^ journal registrationNaming: anEffectId
 ]
+
+{ #category : #faults }
+TesseraWorldDispatch >> forget: anEffectId [
+	"The test makes the journal fail its assumption (§6.3; §6.4.1 L1620; TM6's slice 6m): it forgets anEffectId and the registration naming it (TesseraTestJournal forget:); noted as a journal event with no home."
+	| answer |
+	answer := (journal forget: anEffectId) asReadOnlyCopy.
+	world note: { world now. #dispatch. nil. #journal. #forget. { anEffectId } asReadOnlyCopy. answer } asReadOnlyCopy.
+	^ answer
+]

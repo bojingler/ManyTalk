@@ -6,9 +6,9 @@ Authorization (authorize:): durable before dispatch (L1603's order), attempt n +
 
 Reports (report:attempt:outcome:evidence:): #created, #exists and #rejected are the recipient's definite answers, which resolve the effect with their evidence; #unknown — a lost reply, an ambiguous one, a crash — leaves it #retryable (idempotent recipient) or #unresolved. A report of an attempt that is not the latest is #stale.
 
-Reconciliation, the operator's part (L1616, L1781): reconcile:resolve: resolves an #unresolved effect with the operator's evidence; reconcileAuthorizingAnother: allows one further attempt. acknowledge: answers the compaction evidence for a resolved effect (L1776), H of its resolution, after which its home may compact the item; there is no discard (L1785).
+Reconciliation, the operator's part (L1616, L1781): reconcile:resolve: resolves an #unresolved effect with the operator's evidence; reconcileAuthorizingAnother: allows one further attempt. acknowledge: answers the compaction evidence for a resolved effect (L1776), H of its resolution, after which its home may compact the item; there is no discard (L1785). An effect I do not know is reconciled by neither: the new registration L1620 allows where the recipient's idempotency makes it safe is not offered (the port's profile says so).
 
-Faults (§6.4.5 L1778–L1781): beUnavailable refuses every call, recording nothing, until beAvailable; loseNextReply has the next call take effect and its answer lost; ambiguousNextReply has it take effect and answer #ambiguous. Every answer is a read-only Array, its first element the status."
+Faults (§6.4.5 L1778–L1781): beUnavailable refuses every call, recording nothing, until beAvailable; loseNextReply has the next call take effect and its answer lost; ambiguousNextReply has it take effect and answer #ambiguous. forget: has me fail my assumption (§6.3; §6.4.1 L1620; TM6's slice 6m): I lose an effect and the registration naming it, as a journal that lost them, and a home that finds me so takes the item to UnresolvedDelivery (TesseraHome journalLookedUp:reply:), never registering it again. Every answer is a read-only Array, its first element the status."
 Class {
 	#name : #TesseraTestJournal,
 	#superclass : #IdentityObject,
@@ -203,4 +203,16 @@ TesseraTestJournal >> statusOf: anEffectId [
 TesseraTestJournal >> registrationNaming: anEffectId [
 	"The bytes registered for the key whose association names anEffectId, or nil (TM6's slice 6j: what a case alters to try another association under the key)."
 	^ registrations values detect: [ :bytes | ((TesseraTce decode: bytes) at: 6) anySatisfy: [ :each | (each at: 2) = anEffectId ] ] ifNone: [ nil ]
+]
+
+{ #category : #faults }
+TesseraTestJournal >> forget: anEffectId [
+	"The journal fails its assumption (§6.3; §6.4.1 L1620; TM6's slice 6m): it no longer knows anEffectId, nor the registration whose association names it, as a journal that lost them. From then a lookup answers { #unknown }, an authorization { #unknown }, an acknowledgement { #refused. #unknown }, a report { #stale } and a reconciliation { #refused. #unknown }; a registration of the same bytes again would be taken as new, which a correct home never sends (L1620). Answers { #forgotten }, or { #unknown } for an effect it did not know."
+	| bytes |
+	(effects includesKey: anEffectId) ifFalse: [ ^ #(#unknown) ].
+	bytes := self registrationNaming: anEffectId.
+	bytes notNil ifTrue: [
+		registrations removeKey: (registrations keys detect: [ :each | (registrations at: each) = bytes ]) ].
+	effects removeKey: anEffectId.
+	^ #(#forgotten)
 ]
