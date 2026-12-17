@@ -1454,6 +1454,92 @@ fn staging_across_homes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Whether a process of `processes` has ended: a node that cannot listen on its port ends at once.
+fn any_ended(processes: &mut Processes) -> bool {
+    processes
+        .0
+        .iter_mut()
+        .flatten()
+        .any(|child| matches!(child.try_wait(), Ok(Some(_))))
+}
+
+/// The drain case's five processes (the module's sixth case), each said ready: the three nodes
+/// dispatching to the journal's process, the identity authority's and the journal's, on fresh
+/// ports from `free_ports(8)`: peers, clients, the authority's and the journal's. A port that
+/// `free_ports` chose may be taken by another process before the one it was chosen for listens
+/// on it (the test binaries run side by side): a group in which a process ended saying it cannot
+/// listen is stopped and started again on fresh ports, in a fresh directory, at most three times.
+/// Answers the ports, the processes (slots 0 to 2 the nodes, 3 the authority, 4 the journal), the
+/// lines' channel and every line read so far.
+fn start_drain_group(
+    tessera: &Path,
+    corpus: &Path,
+    dir: &Path,
+) -> (
+    Vec<u16>,
+    Processes,
+    Sender<(usize, String)>,
+    Receiver<(usize, String)>,
+    Vec<String>,
+) {
+    for attempt in 1..=3 {
+        let ports = free_ports(8);
+        let (lines, received) = std::sync::mpsc::channel();
+        let mut seen = Vec::new();
+        let mut processes = Processes(Vec::new());
+        {
+            let (peers, rest) = ports.split_at(3);
+            let (clients, rest) = rest.split_at(3);
+            let (authority, journal) = (rest[0], rest[1]);
+            let group: Ports = (peers, clients, authority);
+            let dispatching = Start {
+                built: false,
+                scaled: None,
+                homes: None,
+                dispatch: Some((journal, DRAIN_QUOTA)),
+            };
+            for id in 1..=3 {
+                let child = start_node(tessera, corpus, dir, id, group, dispatching, &lines);
+                processes.0.push(Some(child));
+            }
+            let child = start_authority(tessera, corpus, dir, authority, false, &lines);
+            processes.0.push(Some(child));
+            let child = start_journal(tessera, corpus, dir, journal, false, &lines);
+            processes.0.push(Some(child));
+        }
+        let deadline = Instant::now() + Duration::from_secs(300);
+        let mut ready = BTreeSet::new();
+        let mut ended = false;
+        while ready.len() < 5 && Instant::now() < deadline {
+            let said = wait_for_line(&received, Duration::from_secs(2), &mut seen, |tag, line| {
+                let line = line.trim();
+                (tag == AUTHORITY && line == "tessera authority ready")
+                    || (tag == JOURNAL && line == "tessera journal ready")
+                    || line == format!("tessera node {tag} ready")
+            });
+            if let Some((id, _)) = said {
+                ready.insert(id);
+            } else if any_ended(&mut processes) {
+                ended = true;
+                break;
+            }
+        }
+        if ready.len() == 5 {
+            return (ports, processes, lines, received, seen);
+        }
+        let errors = errors(dir);
+        if ended && errors.contains("cannot listen") && attempt < 3 {
+            println!("a port was taken before its process listened; the group starts again");
+            drop(processes);
+            let _ = std::fs::remove_dir_all(dir);
+            std::fs::create_dir_all(dir).expect("the scratch directory");
+            continue;
+        }
+        panic!("the processes did not all start: {seen:#?}\n{errors}");
+    }
+    unreachable!("the third attempt returns or panics")
+}
+
 /// TM6's slice 6k2: §7.3's drain test across processes (L2478–L2486), its item 4 with the
 /// non-production journal's process killed and started again. The three nodes dispatch the
 /// example home's outbox to the journal's process under an outbox quota of `DRAIN_QUOTA` bytes;
@@ -1470,49 +1556,11 @@ fn the_outbox_drains_across_the_journals_restart() {
         return;
     };
     let dir = scratch("drain");
-    let ports = free_ports(8);
-    let (peers, rest) = ports.split_at(3);
+    let (ports, mut processes, lines, received, mut seen) =
+        start_drain_group(&tessera, &corpus, &dir);
+    let (_, rest) = ports.split_at(3);
     let (clients, rest) = rest.split_at(3);
-    let (authority, journal) = (rest[0], rest[1]);
-    let ports: Ports = (peers, clients, authority);
-    let (lines, received) = std::sync::mpsc::channel();
-    let mut seen = Vec::new();
-    let mut processes = Processes(Vec::new());
-    let dispatching = Start {
-        built: false,
-        scaled: None,
-        homes: None,
-        dispatch: Some((journal, DRAIN_QUOTA)),
-    };
-    for id in 1..=3 {
-        let child = start_node(&tessera, &corpus, &dir, id, ports, dispatching, &lines);
-        processes.0.push(Some(child));
-    }
-    let child = start_authority(&tessera, &corpus, &dir, authority, false, &lines);
-    processes.0.push(Some(child));
-    let child = start_journal(&tessera, &corpus, &dir, journal, false, &lines);
-    processes.0.push(Some(child));
-    let mut ready = BTreeSet::new();
-    while ready.len() < 5 {
-        let said = wait_for_line(
-            &received,
-            Duration::from_secs(300),
-            &mut seen,
-            |tag, line| {
-                let line = line.trim();
-                (tag == AUTHORITY && line == "tessera authority ready")
-                    || (tag == JOURNAL && line == "tessera journal ready")
-                    || line == format!("tessera node {tag} ready")
-            },
-        );
-        let Some((id, _)) = said else {
-            panic!(
-                "the processes did not all start: {seen:#?}\n{}",
-                errors(&dir)
-            );
-        };
-        ready.insert(id);
-    }
+    let journal = rest[1];
     let mut more = Vec::new();
     for port in clients.iter().chain([&journal]) {
         more.push("--connect".to_string());
