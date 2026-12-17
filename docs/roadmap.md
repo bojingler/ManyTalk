@@ -346,6 +346,17 @@ of round GC0 that D189 took, and the process-local young space behind `--low-lat
   through the session's reporter. A process's out of memory outside a lease reaches its creator as a
   `ResourceExhausted` — `on: ResourceExhausted do:` catches it at a value, a join, an aggregate, a
   transactional operation's owner, an actor's reply —; the main process's stays fatal.
+- **The young space's on form toward the prototype's cost** (WS-Y7; D197): a store's and an
+  allocation's primitive paths under the switch no dearer than they must be (the row's class read
+  inline, a fast frame for local allocation, the engaged store inlined), arm64's compiled test
+  shorter. With the switch, under the JIT: a reference store 1.016 to 1.024 of the off form's time
+  (1.053 to 1.057 before), an object 1.015 to 1.038 (1.14), an Array 1.006 to 1.013 (1.12), an
+  actor's turn 1.07 (1.17); the off form unchanged (ADR-037 K.8; timed under D150's form).
+- **The collector's job slot made sound** (WS-K99 after WS-K98's look; ADR-032 A.3): the slot
+  published the address of a fat reference on the leader's stack, whose vtable word the
+  heap-verify build's code stored after the publish — a helper entering between the two crashed
+  (once in a check's verifying leg on a loaded machine, on main since WS-K87); it now holds the
+  job's address and its entry as two words, the job written before a publish that is never inlined.
 - **The architecture's parts follow the modules** (D194; WS-D4): each part names its modules, and
   `tools/architecture_check.py` in `scripts/check.sh` fails a change to a module that neither
   updates its part nor says `Architecture: unchanged (reason)`; a bug fix changes the CHANGELOG
@@ -487,15 +498,12 @@ profiling round, every program's —
 ### Smaller items
 
 Each is recorded in the documents for the stream that next works there:
-- **The young space's on form, where it costs more than the prototype** (ADR-037 K.7; D193 (5);
-  D197: the young space's next slice): the compiled store test, about 3.3 ns against the prototype's
-  2 (storeRef 1.053 to 1.057 with the switch, above D193 (5)'s 5 %); the allocation's route under
-  the switch, about 9 ns an object (the on twin's `basicNew` and `new:` through B.1's route out of
-  line; allocation-heavy compiled rows 1.12 to 1.15 against the prototype's 1.05 to 1.08); an
-  actor's turn, 15 to 17 % (its domain lives one turn); the parallel suite's wall, 7.4 % against the
-  prototype's 4 %. In the same hold the off form read 1.008 and 1.010 of main's time under
-  `--parallel --jit on` at L0 and L1, outside D196's rule: to read at five placements. D197 asks the
-  store test back under 5 %, the allocation's route toward the prototype's cost and that reading.
+- **The young space's on form, what WS-Y7 left** (ADR-037 K.8; D197): an actor's turn still
+  costs 7 % with the switch (the attach and detach of each quantum, and its domain living one turn,
+  departure F3); the compiled instance-variable store reads 1.046, near D193 (5)'s 5 %; the off form
+  under `--parallel --jit on` read 1.0094 of the build before the young space at five placements
+  (P2 and P3 1.011), outside D196's rule; the suite's wall with the switch was not read again. Both
+  of WS-Y7's holds ran under D150's form (the release machine in use, 8–10 %).
 - **The young space's remaining parts** (ADR-037 H, J.6 and the notes of WS-Y3 and WS-Y4):
   Level 0 with the switch, refused today (M); the off form's paths that still test the switch
   (`new_object`, `new_array`, `copy_array`, `build_environment`, `copy_shared`); Float and
@@ -514,7 +522,7 @@ Each is recorded in the documents for the stream that next works there:
   (S–M: a TLAB bounded by the room, WS-K95's chunk suspicion confirmed — at a fixed heap near its
   live words 4 to 16 workers used 11 to 38 % of the words carved, one worker 96 % —, and space 3's
   three like faults), WS-LS1 (M, after WS-E11, whose `LocalSpaceFull` trigger it reads as
-  allocation-driven: F1), WS-LS2 (S–M) and WS-LS4 (S–M, the clients).
+  allocation-driven: F1), WS-LS2 (S–M) and WS-LS4 (S–M, the clients), after 0.8.2.
 - **The size audit's slices** ([size-sensitivity-audit.md](size-sensitivity-audit.md), section
   9; the administrator, 2026-12-08: test runs are not to be trusted to find size edge cases, and
   applications will add many classes and methods), in D179's order after 0.8.1:
@@ -595,7 +603,14 @@ Each is recorded in the documents for the stream that next works there:
   Two more on main as on the young space's branch: a Level 0 debug assertion in the unwinding
   (`unwind.rs`) under heavy load, about once in 1 400 runs on either, and
   `McpEndpointTest>>testTheLoopHandsACancelWhenTheEvaluationsPidIsRecorded`, which timed out at
-  10 s once in a check's verifying leg and not again in 5 900 runs beside six suites.
+  10 s once in a check's verifying leg and not again in 5 900 runs beside six suites. On a second
+  build machine under a load of 88 to 355 (2026-12-17): the hygiene test above once more in the
+  verifying workers' leg, and `ConcurrencyFacilitiesTest>>testUnitsLeftSealedAndDiscardsRetireWithTheirOwners`
+  timed out at 10 s in the JIT's parallel leg at 31 workers, the oracle passing it. Not in the
+  check: mt-heap's `auto_tests::a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_workers`
+  hangs in about 3 of 10 runs of the unfiltered barrier-verify library suite, on main as well
+  (WS-K99's finding: the test's loop that attaches and spawns its workers against a worker already
+  leading a collection).
 - **Level 0's tables at run time** (WS-K82): sized when the session opens, so an application
   loaded into the image later keeps the start-time sizes; growing them on evictions is the option
   left.
@@ -683,9 +698,6 @@ Each is recorded in the documents for the stream that next works there:
   three checks met on main with the JIT on at both layouts (G.5 9.15×, Q.2 8.60×, D38 3.43×);
   whether the §34.4 checks bind the shipped arm again, as D172 foresaw, is the administrator's
   decision; until then 0.8.1's gates bind with the JIT off (D172, D181).
-- **Low space** ([ADR-032 E.11](adr/ADR-032-parallel-copying.md), Proposed): its six questions
-  (E.11.9: the levels' values, the harder bound, the program's form, the reporter's lines, the
-  young space's stops, the names), every default agreed by the review RV-K97.
 - **0.8.2's acceptance** (D198): the release is tagged once both release gates pass and the
   administrator accepts it.
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
