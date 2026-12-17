@@ -1101,10 +1101,13 @@ suite — for a later slice to take, if wanted.
 
 **K.8 The follow-up** (slice WS-Y7, 2026-12-17; the administrator's decision D197 (3); the notes of
 WS-Y7 have the findings and the untimed counts, `crates/mt-conformance/benches/RESULTS.md`, "WS-Y7",
-the rule, the builds and every ratio). ws-y7 bb9ac76c on the release machine. **H1 ran under
-D150's 10 % form** (MEASURING 12:20:52–12:53:03, after a wait from 10:55: macOS's media analysis,
-system intelligence, the machine in use; the load median 8.0 %; 253 of its 258 second tries read
-at 5 % or more again), so every ratio of hold (a) carries that caveat.
+the rule, the builds and every ratio). ws-y7 bb9ac76c on the release machine. **Both holds ran
+under D150's 10 % form**: H1 (MEASURING 12:20:52–12:53:03) after a wait from 10:55 (macOS's media
+analysis, system intelligence, the machine in use; the load median 8.0 %; 253 of its 258 second
+tries read at 5 % or more again), H2 (13:09:09–13:56:36) in that form from its start on the
+integrator's grant (the day's background 6–8 %; the load median 10.0 %, the parallel suite's own
+included), so every ratio carries that caveat. `--reference`'s actor, ivarRef and ivarOld are
+H2's, the rest of hold (a) H1's.
 
 - *The on form's rows* (`--low-latency` over the off form, L0 / L1), WS-Y6's build (K.7) and the
   prototype's (K.5) beside them:
@@ -1113,12 +1116,12 @@ at 5 % or more again), so every ratio of hold (a) carries that caveat.
   |---|---|---|---|---|---|
   | storeRef | 1.007 / 1.009 | 1.022 / 1.015 | **1.024 / 1.016** | 1.057 / 1.053 | 1.032 / 1.032 |
   | storeOld | 1.002 / 1.015 | 1.007 / 1.016 | 1.008 / 1.004 | 1.057 / 1.049 | 1.024 / 1.020 |
-  | ivarRef (a compiled store) | – | – | **1.046 / 1.046** | – | – |
-  | ivarOld | – | – | 1.000 / 1.000 | – | – |
+  | ivarRef (a compiled store) | 1.015 / 1.029 | – | **1.046 / 1.046** | – | – |
+  | ivarOld | 1.005 / 1.012 | – | 1.000 / 1.000 | – | – |
   | object | 1.016 / 1.012 | 1.075 / 1.067 | **1.038 / 1.015** | 1.137 / 1.145 | 1.079 / 1.062 |
   | Array | 1.012 / 1.015 | 1.051 / 1.053 | **1.013 / 1.006** | 1.124 / 1.121 | 1.073 / 1.053 |
   | garbage | 0.770 / 0.773 | 0.845 / 0.831 | 0.664 / 0.654 | 0.675 / 0.675 | 0.621 / 0.621 |
-  | actor | – | 1.153 / 1.153 | 1.077 / 1.066 | 1.169 / 1.169 | – |
+  | actor | 1.071 / 1.075 | 1.153 / 1.153 | 1.077 / 1.066 | 1.169 / 1.169 | – |
 
 - *The gates* (the slice's brief and the integrator's addition): storeRef, ivarRef and ivarOld
   at most D193 (5)'s 1.05 at both layouts under the JIT — met (ivarRef within a tick of the clock
@@ -1126,22 +1129,27 @@ at 5 % or more again), so every ratio of hold (a) carries that caveat.
   prototype's. storeRef's price was the on twin's primitive call, not compiled code's predicate
   (the notes, item 1); what compiled code's predicate costs, ivarRef reads: about 0.5 ns a store,
   4.6 %, on a loop of 11 ns a store.
-- *An actor's turn*: 1.077 / 1.066 under the JIT, apart, where 1.169 / 1.169 — about halved; the
-  attach and detach of each quantum and the domain's life of one turn (F3) are left for a later
-  slice.
-- *The off form under `--parallel --jit on`* (D197 (3)): read in H2, under D150's form from its
-  start on the integrator's grant (RESULTS.md, "WS-Y7").
+- *An actor's turn*: 1.077 / 1.066 under the JIT and 1.071 / 1.075 under `--reference`, apart, where
+  1.169 / 1.169 and 1.153 / 1.153 — its cost about halved; the attach and detach of each quantum
+  and the domain's life of one turn (F3) are left for a later slice.
+- *The off form under `--parallel --jit on`* (D197 (3); H2): ws-y7 without the switch over main
+  before the young space (deb0ea59), the suite's wall, each pair whole: L0 1.0094, L1 1.0049, P2
+  1.0114, P3 1.0110 (apart), P4 1.0076 — **M 1.0094**, within D196's 1 % (WS-Y6's 1.010 and
+  1.008 at L0 and L1). The off form's code is main's by listing, so this reads the young space's
+  off form as merged.
 
-*D193 (8)'s balance restated.* Without the switch nothing measurable is paid (D196; the off twins'
-listings main's, the JIT's off digest unchanged; H2 above). With it, **the gain** is K.7's — the
-latency: no global stop over 50 ms inside a request of the heavy session, none meeting the
-concurrent client, the longest stop halved — and garbage-heavy code 23 to 35 % faster; **the
-cost**, read again here: a store through a primitive 0.2 to 2.4 %, a compiled instance-variable
-store 4.6 %, live allocation 0.6 to 3.8 % where K.7 read 5 to 15 %, an actor's turn 6.6 to 7.7 %
-where 15 to 17 %. The suite's wall with the switch, K.7's 2.7 to 3.2 % and 7.4 %, was not read
-again (no hold of the slice's rule); the rows that drove it are now within a few per cent. D193
-(8)'s 1:2 stays a question of what the pauses are worth, as at K.6 and K.7, with a smaller cost on
-the other side.
+*D193 (8)'s balance restated.* Without the switch the young space costs what D196 accepted: under
+one per cent (M 1.0094 under the parallel suite; the off twins' listings main's, the JIT's off
+digest unchanged). With it, **the gain** is K.7's latency — no global stop over 50 ms inside a
+request of the heavy session, none meeting the concurrent client, the longest stop halved —, and
+garbage-heavy code takes 23 to 35 % less time (K.7: 15 to 33 %); **the cost**, read again here:
+stores through a primitive 0.2 to 2.4 % where K.7 read 1.5 to 5.7 %, a compiled
+instance-variable store (a new row) 1.5 to 4.6 %, live allocation 0.6 to 3.8 % where 5 to 15 %, an
+actor's turn 6.6 to 7.7 % where 15 to 17 %. The suite's wall with the switch (K.7: 2.7 to 3.2 %
+under the reference executor, 7.4 % under `--parallel --jit on`) was not read again — the slice's
+rule read the off form there —; the rows that drove it now cost a few per cent at most. D193 (8)'s
+1:2 stays a question of what the pauses are worth, as at K.6 and K.7, with a smaller cost on the
+other side.
 
 ## Consequences
 

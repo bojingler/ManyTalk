@@ -272,8 +272,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   its answer the same. Untimed, instructions with the switch over without it, main's build against
   this one: a store through `at:put:` under the JIT +108 to +54, `basicNew` +256 to +3 an object,
   `new:` +132 to −96, an actor's turn +11 257 to +6 179, a compiled instance-variable store +18.5
-  to +13.6; the timed readings follow (the release machine was not quiet on the day). Without the
-  switch nothing changed: the off twins' listings are main's.
+  to +13.6. Timed on the release machine under D150's 10 % form (the machine in use), on over
+  off at two layouts under the JIT: a store through `at:put:` 1.024 / 1.016 (before 1.057 /
+  1.053), a compiled instance-variable store 1.046 / 1.046, `basicNew` 1.038 / 1.015 (1.137 /
+  1.145), `new:` 1.013 / 1.006 (1.124 / 1.121), an actor's turn 1.077 / 1.066 (1.169 / 1.169);
+  the off form under the parallel suite 0.94 % over main before the young space, the median of
+  five placements. Without the switch nothing changed: the off twins' listings are main's.
 
 - **Identity is the VM's** (slice WS-K93; the administrator's decision D190; ADR-004's amendment,
   ADR-036's notes, ADR-023's amendment). The runtime answers `==` and `~~` before any lookup, for

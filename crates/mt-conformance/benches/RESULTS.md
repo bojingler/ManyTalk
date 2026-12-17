@@ -55583,6 +55583,30 @@ medians of five runs a configuration):
 | local pauses a request, summed; p99; longest | – | 3.98 ms; 0.044 ms; 0.06 ms |
 | request latency p50 / p95 / sum | 19.3 ms / 10.60 s / 50.2 s | 19.5 ms / 11.17 s / 52.5 s |
 
+actor, ivarRef and ivarOld under `--reference` were read in H2 (D150's form from the start, the
+load median 10.0 %); the rest in H1 (D150's form, the load median 8.0 %).
+
+### Hold (b): the off form under the parallel suite (H2, D150's form from the start)
+
+`manytalk test --parallel --jit on` on the corpus, the suite's wall in seconds, the median of five
+rounds with min–max; ρ = ws-y7 (no switch, bb9ac76c) over main before the young space (deb0ea59),
+each placement's pair whole in the hold:
+
+| placement | main deb0ea59 | ws-y7, no switch | ρ |
+|---|---:|---:|---:|
+| L0 | 31.1 (30.9–31.4) | 31.4 (31.4–31.5) | **1.0094** |
+| L1 | 31.3 (31.0–31.7) | 31.4 (31.2–31.8) | **1.0049** |
+| P2 | 31.0 (30.9–31.3) | 31.3 (31.1–31.5) | **1.0114** |
+| P3 | 30.9 (30.9–30.9) | 31.2 (31.0–31.3) | **1.0110** apart |
+| P4 | 30.8 (30.8–30.9) | 31.1 (30.9–31.2) | **1.0076** |
+
+M (the median of 5 placements) = **1.0094**
+
+M, the median over the five placements, **1.0094**: within D196's 1 % (WS-Y6's off form over main
+read 1.010 and 1.008 at L0 and L1, K.7); P2 and P3 1.1 %, P3's ranges apart. The off form's code
+is main's by listing (the notes of WS-Y7), so this reads the young space's off form as merged, not
+this slice; under D150's form, with the suite's own parallel load in the samples.
+
 *The rule's verdicts.* HA: no row above 1.03 at both layouts with ranges apart (object and Array
 under m3 above 1.03 at L0 alone, layout swings by the rule). HB: m3 on storeRef (1.032, 1.032)
 and on object (1.079, 1.062) and Array (1.073, 1.053), ranges apart — the design's price, about 2
@@ -56132,10 +56156,12 @@ machine on AC):
   and ivarOld deferred whole at the deadline (117 s left). **Under D150's form a run is marked at
   5 %: 253 of the 258 second tries were read at 5 % or more again**, so the robustness reading
   that drops them leaves too few values; every ratio below is read with that caveat.
-- *H2*, hold (b) and H1's three deferred `--reference` rows, slot 13:05: **MEASURING from 13:09:09
-  under D150's form from the start, on the integrator's grant of 13:07** ("today's background
-  6–8 %"; the administrator using the machine), floor median 3.65 % (3.0–10.6), its deadline
-  14:20 (TESSERA's check at 14:30).
+- *H2*, hold (b) and H1's three deferred `--reference` rows, slot 13:05: **MEASURING
+  13:09:09–13:56:36 under D150's form from the start, on the integrator's grant of 13:07**
+  ("today's background 6–8 %"; the administrator using the machine), floor median 3.65 %
+  (3.0–10.6), the load through the hold median 10.0 % (4–26 %, the measured runs' own included:
+  the suite is parallel); the five pairs whole, then actor, ivarRef and ivarOld under
+  `--reference` whole; 287 of the 296 second tries read at 5 % or more again.
 
 ### Hold (a): the on form (`--low-latency` over the off form; H1, D150's form)
 
@@ -56177,12 +56203,12 @@ off) over the row's n.
 | Array | L1 | 412 (409–416) | 418 (415–432) | **1.015** | +3.00 | 1.053 |
 | garbage | L0 | 244 (241–250) | 188 (187–193) | **0.770** apart | -140.00 | 0.845 |
 | garbage | L1 | 242 (240–247) | 187 (185–188) | **0.773** apart | -137.50 | 0.831 |
-| actor | L0 | – (n 0) | – (n 0) | | | |
-| actor | L1 | – (n 0) | – (n 0) | | | |
-| ivarRef | L0 | – (n 0) | – (n 0) | | | |
-| ivarRef | L1 | – (n 0) | – (n 0) | | | |
-| ivarOld | L0 | – (n 0) | – (n 0) | | | |
-| ivarOld | L1 | – (n 0) | – (n 0) | | | |
+| actor | L0 | 364 (361–376) | 390 (385–397) | **1.071** apart | +325.00 | 1.153 |
+| actor | L1 | 358 (353–363) | 385 (382–390) | **1.075** apart | +337.50 | 1.153 |
+| ivarRef | L0 | 584 (580–588) | 593 (589–600) | **1.015** apart | +2.25 | – |
+| ivarRef | L1 | 581 (579–586) | 598 (595–599) | **1.029** apart | +4.25 | – |
+| ivarOld | L0 | 583 (578–589) | 586 (584–607) | **1.005** | +0.75 | – |
+| ivarOld | L1 | 582 (578–587) | 589 (586–592) | **1.012** | +1.75 | – |
 
 *The rule's verdicts.* **Met, under D150's form**: under the JIT storeRef **1.024 / 1.016** (D193
 (5)'s 1.05 at both layouts; WS-Y6 1.057 / 1.053), about 1.0 to 1.5 ns a store, its ranges
@@ -56191,12 +56217,13 @@ at 109 ms one tick of the clock is 0.9 %, so it lies within a tick of 1.05) and 
 1.000, at most 1.05 at both layouts; object **1.038 / 1.015** and Array **1.013 / 1.006** under the
 JIT and 1.016 / 1.012 and 1.012 / 1.015 under the reference executor, each below WS-Y6's at both
 layouts (1.137 / 1.145, 1.124 / 1.121; 1.075 / 1.067, 1.051 / 1.053) and below the prototype's aim
-(1.05–1.08 compiled, 1.03–1.04 interpreted), none of them apart but object's L0 range under the
-JIT. storeOld 1.008 / 1.004 (JIT), 1.002 / 1.015 (`--reference`). **Gains**: garbage 0.664 / 0.654
-under the JIT (WS-Y6 0.675 / 0.675) and 0.770 / 0.773 under the reference executor (0.845 / 0.831).
-**Left**: the actor row 1.077 / 1.066 under the JIT, apart (WS-Y6 1.169 / 1.169) — an actor's
-turn's cost about halved, the attach and detach of each quantum and the domain's life of one turn
-left (ADR-037 K.8).
+(1.05–1.08 compiled, 1.03–1.04 interpreted), none of them apart. storeOld 1.008 / 1.004 (JIT),
+1.002 / 1.015 (`--reference`); under `--reference` (H2) ivarRef 1.015 / 1.029, apart, and ivarOld
+1.005 / 1.012. **Gains**: garbage 0.664 / 0.654 under the JIT (WS-Y6 0.675 / 0.675) and 0.770 /
+0.773 under the reference executor (0.845 / 0.831). **Left**: the actor row 1.077 / 1.066 under the
+JIT and 1.071 / 1.075 under `--reference`, apart (WS-Y6 1.169 / 1.169 and 1.153 / 1.153) — an
+actor's turn's cost about halved, the attach and detach of each quantum and the domain's life of one
+turn left (ADR-037 K.8).
 
 ## Commands
 
