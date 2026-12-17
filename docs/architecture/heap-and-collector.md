@@ -208,8 +208,9 @@ An allocation that finds the space above the threshold leads a round of the safe
   decides how the collection runs and what the rule reads, and a leader that knows more names its
   trigger (`Heap::lead_as`) — the idle trigger's collection and its backstop's compaction
   (`Heap::collect_idle`), the young space's stop when space 3 is carved out
-  (`Heap::collect_for_local_space`) —, every other leader its cause's (`Trigger::of`: a full space
-  the threshold, a save the save, every request a request).
+  (`Heap::collect_for_local_space`, the local route's `LocalRefused::Full`) —, every other leader
+  its cause's (`Trigger::of`: a full space the threshold, a save the save, every request a request).
+  `RuntimeDiagnostics collections` appends both sets after its first five elements.
 
 ## The parallel copy
 

@@ -185,7 +185,14 @@ D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A1
 
 - `classUpdate` regenerates the method for an added `local`, `dynamic` or `once` class variable.
 - `Heap::collect` keeps the longest pause, the live words and the roots of the last collection
-  for `collections`, and a lease record names its region in `RuntimeDiagnostics leases`.
+  for `collections`, and a lease record names its region in `RuntimeDiagnostics leases`. Since
+  WS-E11 `collectionStats` appends the collections by trigger and by pause bucket after its first
+  five elements (`mt_heap::SharedHeap::collection_counts`).
+- WS-E11's two diagnostics (the System view's group D): `transactionStats` (`RuntimeDiagnostics
+  transactions`) answers the session's transaction totals, every worker's `TxCounters` summed,
+  and `jitStats` (`RuntimeDiagnostics jit`) the code region's counts as they stand with the exits
+  by cause where `MANYTALK_JIT_STATS` merges them, `nil` otherwise; both read-only records, counts
+  only.
 - `localSpaceStats` (`RuntimeDiagnostics localSpace`; ADR-037, WS-Y3) answers the local space's
   counters in `mt_heap::LocalCounters::pairs`' order; WS-Y4 appended the System view's group B —
   the bounds in force, the words the route left global by reason, the slow collections, the

@@ -1356,6 +1356,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     ),
     // ADR-037 (slice WS-Y3; the brief's item 11): the local space's counters, read-only.
     entry("localSpaceStats", E::Diagnostics, system::local_space_stats),
+    // Slice WS-E11 (the System view's group D): the session's transaction totals (ADR-019 N as
+    // amended) and the JIT's reading (ADR-036 as amended), read-only.
+    entry(
+        "transactionStats",
+        E::Diagnostics,
+        system::transaction_stats,
+    ),
+    entry("jitStats", E::Diagnostics, system::jit_stats),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
     entry("clockMonotonicMillis", E::External, system::host_operation).safe(),
     entry("clockSleepMillis", E::Suspension, system::clock_sleep).safe(),
@@ -2468,7 +2476,9 @@ mod tests {
         // class list linear at size (the size audit's F7, F17); slice WS-K92's
         // `idleTriggerStats`, the idle trigger's counts (ADR-032 E.10); slice WS-Y3's
         // `collectLocalGarbage` and `localSpaceStats`, the process-local young space's local
-        // collection on request and its counters (ADR-037 D, E.3; D193 (3)).
+        // collection on request and its counters (ADR-037 D, E.3; D193 (3)); slice WS-E11's
+        // `transactionStats` and `jitStats`, the session's transaction totals and the JIT's
+        // reading (ADR-019 N, ADR-036 as amended).
         assert_eq!(
             PRIMITIVES.len(),
             137 + 20
@@ -2492,6 +2502,7 @@ mod tests {
                 + 1
                 + 3
                 + 1
+                + 2
                 + 2
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());

@@ -616,6 +616,12 @@ pub struct World {
     /// `SystemDictionary >> allClasses` and `classNamed:` (slice WS-K76; [`class_order`]): class
     /// indices, no oop, under a lock never held across a safepoint.
     pub(crate) class_order: class_order::ClassOrderCache,
+    /// The session's transaction totals (slice WS-E11; ADR-019 N as amended;
+    /// [`transactions::TxSessionCounters`]: one record per worker on its own cache line), what
+    /// `RuntimeDiagnostics transactions` answers summed. Last, and of a type without a niche, so
+    /// that the layout places it after every word-aligned field the step and the send read: their
+    /// offsets are as before it (the hot paths' listings identical, slice WS-E11's gate).
+    tx_counters: transactions::TxSessionCounters,
 }
 
 impl Default for World {
@@ -809,6 +815,7 @@ impl World {
             jit_region: OnceLock::new(),
             jit_methods: AtomicU64::new(Oop::NULL.raw()),
             level0_counters: level0::SessionCounters::default(),
+            tx_counters: transactions::TxSessionCounters::default(),
             level0_lessons: level0_predictor::SharedLessons::with_entries(sizes.lessons),
             level0_sizes: sizes,
             class_order: class_order::ClassOrderCache::default(),
@@ -928,6 +935,12 @@ impl World {
     /// levelZero`): per worker, summed by [`level0::SessionCounters::snapshot`].
     pub fn level0_counters(&self) -> &level0::SessionCounters {
         &self.level0_counters
+    }
+
+    /// The session's transaction totals (slice WS-E11; `RuntimeDiagnostics transactions`): per
+    /// worker, summed by [`transactions::TxSessionCounters::snapshot`].
+    pub fn tx_counters(&self) -> &transactions::TxSessionCounters {
+        &self.tx_counters
     }
 
     /// The lessons of Level 0's predictor that the workers share, and the generation its reset

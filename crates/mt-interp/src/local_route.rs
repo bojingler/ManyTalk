@@ -209,8 +209,9 @@ impl Interpreter {
                     Ok(oop) => return Ok(oop),
                     Err(LocalRefused::Full) => {
                         {
+                            // Counted as the local space's stop, not a request (slice WS-E11).
                             let mut roots: [&mut dyn Roots; 2] = [process, self];
-                            heap.collect(&mut roots);
+                            heap.collect_for_local_space(&mut roots);
                         }
                         if self.local_route(heap, process, &request).is_ok()
                             && let Ok(oop) = heap.alloc_local(request)

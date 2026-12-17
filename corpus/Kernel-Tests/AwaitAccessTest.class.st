@@ -474,8 +474,10 @@ AwaitAccessTest >> testABorrowRollsTheAttemptBackToWaitAtItsRetryPointUntilTheRe
 	RuntimeDiagnostics processes reports as a wait on #access, the borrow unaffected. At the
 	borrow's return it re-executes from its start, performs the access once and commits: the
 	block began twice and passed the access once, and the counter, incremented in each attempt,
-	is 1."
-	| control ref other flag |
+	is 1. Since slice WS-E11 RuntimeDiagnostics transactions counts the rollback as a retry that
+	waits (ADR-019 N as amended): retries and waits one more at least, and a commit."
+	| control ref other flag before after |
+	before := RuntimeDiagnostics transactions.
 	control := SharedStorage managedSize: 1 initial: 0.
 	ref := control readWrite.
 	other := SharedStorage size: 1 initial: 0.
@@ -506,7 +508,11 @@ AwaitAccessTest >> testABorrowRollsTheAttemptBackToWaitAtItsRetryPointUntilTheRe
 	self assert: #tentative equals: (other at: 1).
 	self assert: 2 equals: (self arrivalsAt: #beforeAwait).
 	self assert: 1 equals: (self arrivalsAt: #afterAwait).
-	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying).
+	after := RuntimeDiagnostics transactions.
+	self assert: (after at: 2) >= ((before at: 2) + 1).
+	self assert: (after at: 4) >= ((before at: 4) + 1).
+	self assert: (after at: 1) >= ((before at: 1) + 1)
 ]
 
 { #category : #'tests - transactions' }

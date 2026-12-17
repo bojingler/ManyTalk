@@ -805,6 +805,17 @@ ADR-008; WS-E6.1, WS-E7.1):
 - **The tree.** `diag.attempts` answers the records as a tree, which the Processes view draws, a
   candidate outcome marked provisional until established (§20.12.1). Both selectors answer a
   process's `String` name as a copy, so that no snapshot reaches into a discarded attempt's chunks.
+- **The session's totals** (ADR-019 N as amended; WS-E11, the System view's group D). Beside the
+  live attempts, `RuntimeDiagnostics transactions` (primitive `transactionStats`) answers what ended
+  since the session began: the commits, the retries — those that wait for nothing beyond the
+  backoff, the conflicts, and those that wait for a grant or a pending state —, and the aborts by a
+  crossing exception, a cancellation and a witness exhaustion. The boundary frame counts them where
+  it ends an outer attempt (`commit_exit`'s success, `retry_attempt_for`'s step 3, `abort_crossing`,
+  `abort_cancelled`, `abort_exhausted`), never per read, store or send, one relaxed increment in the
+  worker's own `TxCounters` on a cache line of its own (`TxSessionCounters`, the `World`'s last
+  field and one without a niche, so that the fields the step and the send read keep their offsets;
+  summed at the read). A family member's re-execution or abandonment and a speculative attempt's
+  drop are not transactions' ends; the System view shows the totals.
 
 ## Broader Level 0's release
 

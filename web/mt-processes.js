@@ -18,8 +18,12 @@
 //                             referenceHash }] }
 //   diag.waitChains  {}  → { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind,
 //                             request, target, targetPid, known }] }] }
-//   diag.collections {}  → { count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited }
-//                             (the collector's counters, ADR-021 D.7, E.1: counts only)
+//   diag.collections {}  → { count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited,
+//                             byThreshold, byRequest, byIdle, bySave, byBackstop,
+//                             byLocalSpaceFull, pausesBelow1Ms, pauses1To10Ms, pauses10To50Ms,
+//                             pauses50To100Ms, pausesFrom100Ms }
+//                             (the collector's counters, ADR-021 D.7, E.1: counts only; the
+//                             triggers and the pause buckets since slice WS-E11, ADR-032 E)
 //                                                        (bounded: at most 50 records, the
 //                                                        live actors and the cycles first, the
 //                                                        attempts oldest first)
@@ -212,6 +216,19 @@ const COLLECTION_LABELS = {
   maxMillis: 'longest pause (ms)',
   lastLiveWords: 'live words after the last',
   lastRootsVisited: 'root slots the last visited',
+  // Slice WS-E11 (ADR-032 E, E.10): what asked for them and their pauses, each summing to the
+  // collections; the System view groups them.
+  byThreshold: 'by the threshold',
+  byRequest: 'requested',
+  byIdle: 'by the idle trigger',
+  bySave: 'by a save',
+  byBackstop: 'by the memory backstop',
+  byLocalSpaceFull: 'by the young space\'s space 3 full',
+  pausesBelow1Ms: 'pauses below 1 ms',
+  pauses1To10Ms: 'pauses of 1 to 10 ms',
+  pauses10To50Ms: 'pauses of 10 to 50 ms',
+  pauses50To100Ms: 'pauses of 50 to 100 ms',
+  pausesFrom100Ms: 'pauses of 100 ms and more',
 };
 // The counts of diag.levelZero (ADR-022 N.1) as the Level 0 line words them, in the record's
 // order: [key, singular, plural]; the drops by cause follow the drops, the non-zero ones only.
@@ -1767,7 +1784,7 @@ class MtProcesses extends HTMLElement {
     collectionsHeading.append(' ', this.#kindBadge('diag.collections'));
     const collectionsNote = document.createElement('p');
     collectionsNote.className = 'mt-processes-note';
-    collectionsNote.textContent = 'Diagnostics (§29.1, §31): the stop-the-world collector\'s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited; counts only.';
+    collectionsNote.textContent = 'Diagnostics (§29.1, §31): the stop-the-world collector\'s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited, and what asked for them and their pauses in buckets (the System view groups them); counts only.';
     this.#collections = document.createElement('dl');
     this.#collections.className = 'mt-collections-counters';
     collectionsSection.append(collectionsHeading, collectionsNote, this.#collections);

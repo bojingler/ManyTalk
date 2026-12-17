@@ -1522,3 +1522,44 @@ TransactionTest >> testConstructionStorageOlderThanTheAttemptIsNotCompletedInsid
 	storage complete.
 	self assert: storage isCompleted
 ]
+
+{ #category : #tests }
+TransactionTest >> testRuntimeDiagnosticsCountsTheSessionsRetriesCommitsAndAborts [
+	"Slice WS-E11 (ADR-019 N as amended; §31: attempts and retries, conflict metadata):
+	RuntimeDiagnostics transactions counts the session's ends of transactions where the boundary
+	decides them. A conflict forced as testAConflictRetriesTheTransaction forces it — the commit
+	fails its validation — is one retry and one conflict, the transaction retried one commit; a
+	cancellation delivered inside the attempt, the process seen inside it first, one abort by a
+	cancellation. Other processes may end transactions meanwhile: the counts grow at least so,
+	and their sums hold."
+	| before counter script var answer var holder spin task after |
+	before := RuntimeDiagnostics transactions.
+	counter := SharedStorage size: 1 initial: 0.
+	script := ScheduleScript named: #countedConflictRetries.
+	script checkpoint: #atomicBeforeCommit for: 'countedIncrementer' occurrence: 1.
+	script checkpoint: #countedConflictWritten.
+	script order: #countedConflictWritten before: #atomicBeforeCommit.
+	self runSchedule: script during: [
+		holder := [
+			Processor activeProcess name: 'countedIncrementer'.
+			Transaction atomic: [ counter at: 1 put: (counter at: 1) + 1 ] ] future.
+		Checkpoint await: #atomicBeforeCommit.
+		counter at: 1 put: 10.
+		Checkpoint reach: #countedConflictWritten.
+		answer := holder value ].
+	self assert: 11 equals: answer.
+	spin := SharedStorage size: 1 initial: true.
+	task := Task execute: [
+		Processor activeProcess name: 'countedCancelled'.
+		Transaction atomic: [ [ spin at: 1 ] whileTrue: [ Processor yield ] ] ].
+	[ (self attemptRowOf: 'countedCancelled') notNil ] whileFalse: [ Processor yield ].
+	task cancel.
+	self assert: task awaitOutcome isCancelled.
+	after := RuntimeDiagnostics transactions.
+	self assert: (after at: 1) >= ((before at: 1) + 1).
+	self assert: (after at: 2) >= ((before at: 2) + 1).
+	self assert: (after at: 3) >= ((before at: 3) + 1).
+	self assert: (after at: 7) >= ((before at: 7) + 1).
+	self assert: (after at: 2) equals: (after at: 3) + (after at: 4).
+	self assert: (after at: 5) equals: (after at: 6) + (after at: 7) + (after at: 8)
+]

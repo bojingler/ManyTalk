@@ -12,12 +12,19 @@ returned to the budget (ADR-018 G.3; ADR-022 J row 5): a census may raise the re
 returned, so the tests bound the remainder by the tags reissued meanwhile. Since slice WS-RC2
 (ADR-034 B.4) RuntimeDiagnostics collectGarbageCompacting runs a collection as collectGarbage
 does, compacting under every setting but never, and RuntimeDiagnostics compactions reports the
-compactions in ten fields, the setting among them; collections keeps its five. Since slice
+compactions in ten fields, the setting among them; collections kept its five. Since slice
 WS-E10.2 (the System reporter) RuntimeDiagnostics heap reports the heap now in ten fields and seed
 the scheduler's seed, and the collector's two settings change at run time: copyThreads: and
 compactionSetting: answer what they replaced, the heap and compactions report the setting in force,
 a refusal is InvalidArgument before any change, and each test sets back what it changed, the start's
-copy-thread count bringing the start's V0 back."
+copy-thread count bringing the start's V0 back. Since slice WS-E11 (the System view's pressure
+counters) collections has sixteen fields, its first five in their places: the collections by what
+asked for them and by their pause, each set summing to the count, a requested collection counted
+under byRequest; RuntimeDiagnostics transactions answers eight counts, the aborts the sum of their
+three causes and the retries of the conflicts and the waits, a commit and a crossing exception
+counted (TransactionTest and AwaitAccessTest force the retries); and RuntimeDiagnostics jit eleven
+fields, the setting one of three Symbols, its counts consistent, code compiled wherever the session
+runs the JIT."
 Class {
 	#name : #InspectorPrimitivesTest,
 	#superclass : #TestCase,
@@ -132,7 +139,7 @@ InspectorPrimitivesTest >> testCollectGarbageCompactingCompactsAndCompactionsRep
 	never the collection compacted: the count of compactions grew, its pauses are Floats of
 	milliseconds, the longest no less than the last, the live words set, the words moved and the
 	dense prefix no more than them, at least one thread. Under never it copied and the count
-	stayed. Collections stays five fields, counting both methods."
+	stayed. Collections counts both methods (sixteen fields since slice WS-E11)."
 	| before count after |
 	before := RuntimeDiagnostics compactions.
 	self assert: 10 equals: before size.
@@ -157,8 +164,87 @@ InspectorPrimitivesTest >> testCollectGarbageCompactingCompactsAndCompactionsRep
 	self assert: (after at: 9) >= 0.
 	self assert: (after at: 10) isInteger.
 	self assert: (after at: 10) >= 0.
-	self assert: 5 equals: RuntimeDiagnostics collections size.
+	self assert: 16 equals: RuntimeDiagnostics collections size.
 	self assert: (RuntimeDiagnostics collections at: 1) >= count
+]
+
+{ #category : #tests }
+InspectorPrimitivesTest >> testCollectionsCountEachCollectionByItsTriggerAndItsPause [
+	"Slice WS-E11 (ADR-032 E, E.10; the System view's group C): collections' elements 6 to 11 count
+	the collections by what asked for them — the threshold, a request, the idle trigger, a save,
+	the backstop, the young space's full space 3 — and 12 to 16 by their pause — below 1 ms, 1 to
+	10, 10 to 50, 50 to 100, 100 ms and more —, each set summing to the count in one reading, at
+	each collection's end. A requested collection led here moves byRequest and one bucket; a
+	compacting one is a request too."
+	| before after sum |
+	before := RuntimeDiagnostics collections.
+	RuntimeDiagnostics collectGarbage.
+	RuntimeDiagnostics collectGarbageCompacting.
+	after := RuntimeDiagnostics collections.
+	self assert: 16 equals: after size.
+	(6 to: 16) do: [ :i |
+		self assert: (after at: i) isInteger.
+		self assert: (after at: i) >= (before at: i) ].
+	sum := [ :record :from :to | (from to: to) inject: 0 into: [ :total :i | total + (record at: i) ] ].
+	self assert: (after at: 1) equals: (sum value: after value: 6 value: 11).
+	self assert: (after at: 1) equals: (sum value: after value: 12 value: 16).
+	self assert: (after at: 7) >= ((before at: 7) + 2).
+	self assert: (sum value: after value: 12 value: 16) >= ((sum value: before value: 12 value: 16) + 2).
+	RuntimeDiagnostics localSpace first ifFalse: [ self assert: 0 equals: (after at: 11) ]
+]
+
+{ #category : #tests }
+InspectorPrimitivesTest >> testTransactionsCountTheSessionsCommitsAndAborts [
+	"Slice WS-E11 (ADR-019 N as amended; §31): RuntimeDiagnostics transactions answers eight counts
+	{ commits. retries. conflicts. waits. aborts. abortsByException. abortsByCancellation.
+	abortsByExhaustion } — the aborts the sum of their causes, the retries of the conflicts and the
+	waits. A transaction committed here moves commits, one an exception crossed abortsByException;
+	read inside a transaction, its own attempt is in no count yet."
+	| before inside after |
+	before := RuntimeDiagnostics transactions.
+	self assert: 8 equals: before size.
+	before do: [ :each | self assert: (each isInteger and: [ each >= 0 ]) ].
+	self assert: (before at: 5) equals: (before at: 6) + (before at: 7) + (before at: 8).
+	self assert: (before at: 2) equals: (before at: 3) + (before at: 4).
+	inside := Transaction atomic: [ RuntimeDiagnostics transactions at: 1 ].
+	self assert: inside >= (before at: 1).
+	self assert: #crossed equals: ([ Transaction atomic: [ Error signal: 'out' ] ] on: Error do: [ :e | e return: #crossed ]).
+	after := RuntimeDiagnostics transactions.
+	self assert: (after at: 1) >= (inside + 1).
+	self assert: (after at: 6) >= ((before at: 6) + 1).
+	self assert: (after at: 5) equals: (after at: 6) + (after at: 7) + (after at: 8).
+	self assert: (after at: 2) equals: (after at: 3) + (after at: 4)
+]
+
+{ #category : #tests }
+InspectorPrimitivesTest >> testTheJitReadingCountsTheCodeRegion [
+	"Slice WS-E11 (ADR-036 as amended; the System view's group D): RuntimeDiagnostics jit answers
+	eleven fields — the setting #off, #on or #stress, the table's entries and those compiled, their
+	bytes within the bytes used, the region's size within its limit, its flushes and growths, whether
+	it is full, and the exits by cause, nil unless MANYTALK_JIT_STATS merges them, else one
+	{ cause. count } a cause. With the JIT off every count is 0; under the parallel executor with it
+	on and no Level 0 form, this test's own methods ran compiled, so code is counted."
+	| jit |
+	jit := RuntimeDiagnostics jit.
+	self assert: 11 equals: jit size.
+	self assert: (#(#off #on #stress) includes: (jit at: 1)).
+	(2 to: 9) do: [ :i | self assert: ((jit at: i) isInteger and: [ (jit at: i) >= 0 ]) ].
+	self assert: (jit at: 3) <= (jit at: 2).
+	self assert: (jit at: 4) <= (jit at: 5).
+	self assert: (jit at: 6) <= (jit at: 7).
+	self assert: ((jit at: 10) == true or: [ (jit at: 10) == false ]).
+	(jit at: 11) isNil ifFalse: [
+		(jit at: 11) do: [ :each |
+			self assert: 2 equals: each size.
+			self assert: (each at: 1) isSymbol.
+			self assert: (each at: 2) >= 0 ] ].
+	(jit at: 1) = #off ifTrue: [
+		self assert: { 0. 0. 0. 0 } equals: { jit at: 2. jit at: 3. jit at: 8. jit at: 9 } ].
+	((jit at: 1) ~= #off
+		and: [ (RuntimeDiagnostics workers at: 1) = #parallel
+		and: [ RuntimeDiagnostics levelZeroMode = #disabled ] ]) ifTrue: [
+			self assert: (jit at: 3) > 0.
+			self assert: (jit at: 4) > 0 ]
 ]
 
 { #category : #tests }
@@ -168,7 +254,7 @@ InspectorPrimitivesTest >> testCollectionsCountsEveryCollectionWithItsPausesLive
 	than the total, and the last collection left live words and visited roots."
 	| before after |
 	before := RuntimeDiagnostics collections.
-	self assert: 5 equals: before size.
+	self assert: 16 equals: before size.
 	RuntimeDiagnostics collectGarbage.
 	after := RuntimeDiagnostics collections.
 	self assert: (after at: 1) >= ((before at: 1) + 1).

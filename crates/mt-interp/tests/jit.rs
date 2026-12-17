@@ -916,6 +916,105 @@ fn the_region_grows_up_to_its_limit_and_no_further() {
     mt_interp::jit::collect_stats(false);
 }
 
+/// `RuntimeDiagnostics jit` (slice WS-E11; ADR-036 as amended, the System view's group D) reads
+/// the region where its counts already are: the setting, the entries with code, the bytes used
+/// within the size, the limit it grows up to and its growths — here the doit's two, to its limit —
+/// and the exits by cause only while `MANYTALK_JIT_STATS`' collecting merges every quantum's counts
+/// (`nil` otherwise: no count of its own on the exit path). With the JIT off nothing compiles and
+/// the reading counts nothing.
+#[test]
+fn the_jit_reading_answers_the_regions_counts_and_the_exits_only_where_merged() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let (doit, answer) = growing_doit(200, 20);
+    mt_interp::jit::collect_stats(false);
+    let mut session = open_growing(
+        Mode::Parallel { workers: 1 },
+        JIT_ON,
+        mt_jit::MIN_BUDGET,
+        4 * mt_jit::MIN_BUDGET,
+    );
+    assert_eq!(session.eval(&doit), answer);
+    let read = |session: &mut Session, expression: &str| {
+        session.eval(&format!("| r | r := RuntimeDiagnostics jit. {expression}"))
+    };
+    assert_eq!(read(&mut session, "r size"), "11");
+    assert_eq!(read(&mut session, "(r at: 1) == #on"), "true");
+    assert_eq!(
+        read(
+            &mut session,
+            "(r at: 3) > 0 and: [ (r at: 3) <= (r at: 2) ]"
+        ),
+        "true"
+    );
+    assert_eq!(
+        read(
+            &mut session,
+            "(r at: 4) > 0 and: [ (r at: 4) <= (r at: 5) ]"
+        ),
+        "true"
+    );
+    assert_eq!(read(&mut session, "(r at: 5) <= (r at: 6)"), "true");
+    assert_eq!(
+        read(&mut session, "r at: 7"),
+        (4 * mt_jit::MIN_BUDGET).to_string(),
+        "the limit (--jit-code-limit)"
+    );
+    assert_eq!(
+        read(&mut session, "r at: 9"),
+        "2",
+        "grown twice, to its limit"
+    );
+    assert_eq!(
+        read(
+            &mut session,
+            "(r at: 8) >= 0 and: [ (r at: 10) == true or: [ (r at: 10) == false ] ]"
+        ),
+        "true"
+    );
+    assert_eq!(read(&mut session, "(r at: 11) isNil"), "true", "not merged");
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    assert_eq!(session.eval(&doit), answer);
+    assert_eq!(
+        read(&mut session, "(r at: 11) size"),
+        "15",
+        "every cause but none"
+    );
+    assert_eq!(
+        read(
+            &mut session,
+            "(r at: 11) inject: 0 into: [ :sum :each | sum + (each at: 2) ]"
+        )
+        .parse::<u64>()
+        .map(|n| n > 0),
+        Ok(true),
+        "the doit's exits, merged at its quanta's ends"
+    );
+    assert_eq!(
+        read(
+            &mut session,
+            "((r at: 11) first at: 1) asString = 'step_instr'"
+        ),
+        "true",
+        "the causes by their names, a Symbol each"
+    );
+    mt_interp::jit::collect_stats(false);
+    let mut off = open(Mode::Parallel { workers: 1 }, JIT_OFF);
+    assert_eq!(off.eval(&doit), answer);
+    assert_eq!(
+        off.eval(
+            "| r | r := RuntimeDiagnostics jit. \
+             (r at: 1) == #off and: [ (r at: 2) = 0 and: [ (r at: 3) = 0 \
+               and: [ (r at: 9) = 0 and: [ (r at: 10) == false ] ] ] ]"
+        ),
+        "true",
+        "nothing compiled with the JIT off"
+    );
+}
+
 /// The dead-code rule (slice WS-K80; D185 as the integrator widened it), the residual case of a
 /// doit stream, whatever the image's size: a region of 256K, which may grow to 16 times it (the
 /// hot set below needs about 60K of code, a doit about 6K), fills with doits run once — each a new method, collected once it answered —; then a
