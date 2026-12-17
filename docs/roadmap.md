@@ -475,6 +475,15 @@ Each is recorded in the documents for the stream that next works there:
   (`new_object`, `new_array`, `copy_array`, `build_environment`, `copy_shared`); Float and
   LargeInteger boxes allocated global under the switch; the compaction's evacuation of space 3,
   serial on the leader; the decommit of a worker's local pages on Windows (N5).
+- **Low space, the almost-out-of-memory signal** (WS-K97 after WS-K95; the administrator's words of
+  2026-12-17; [ADR-032 E.11](adr/ADR-032-parallel-copying.md), **Proposed**, D200 to record; not in
+  0.8.2): low space when a collection leaves three quarters of the heap's bound live, critical when
+  five in a row leave under 2 % free, read in words so that a seed repeats it; a line on standard
+  error, `RuntimeDiagnostics lowSpace` and a watcher's park (Squeak's low-space watcher), never an
+  error, the out of memory and D199's exhaustion unchanged (the harder bound question 2). Slices
+  WS-LS0 (S: a TLAB bounded by the room, WS-K95's chunk suspicion confirmed: at a fixed heap near its
+  live words 4 to 16 workers used 11 to 38 % of the words carved, one worker 96 %), WS-LS1 (M) and
+  WS-LS2 (S–M); under `--low-latency` the stop a full space 3 asks counts as `requested` today (F1).
 - **The System view's pressure counters** (WS-E11; not urgent): the idle trigger's counts on the
   page, the collections by trigger and their pauses in buckets, the transactions' totals and a
   JIT reading; the young space's own counters are there since WS-Y4.
