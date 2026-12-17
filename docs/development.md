@@ -19,7 +19,7 @@
   Chrome (`MT_BROWSER` names another browser on any platform). `.gitattributes` checks every text
   file out with LF whatever `core.autocrlf` says, and `.cargo/config.toml` links the C runtime in
   and gives the main thread 8 MiB, as on macOS (slices WS-N1.1 and WS-N1.2). Set the Mac's toolchain
-  version for the checkout (`rustup override set 1.99.1`); `python3` there may be an app execution
+  version for the checkout (`rustup override set 1.100.1`); `python3` there may be an app execution
   alias, so the scripts call the interpreter by its own path (ADR-024's notes of slices N1.2 and
   N2.1).
 - No Node.js toolchain: the web tools are plain HTML, CSS and ES modules served by the image.

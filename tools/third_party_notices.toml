@@ -31,8 +31,8 @@ not_linked = ["getopts", "proc_macro", "profiler_builtins", "rustc_literal_escap
               "rustc_std_workspace_std", "sysroot", "test"]
 
 [toolchain]
-rustc = "rustc 1.99.1 (58cf8f9c3 2026-10-13)"
-commit = "58cf8f9c35b355199727627d07ae34a4e2846d67"
+rustc = "rustc 1.100.1 (20ddd0171 2026-11-25)"
+commit = "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf"
 
 # The in-tree entries of COPYRIGHT-library.html: those the executable carries code of, and those
 # it does not, with the reason. Every entry of the record is in one of the two.

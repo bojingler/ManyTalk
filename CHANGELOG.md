@@ -26,7 +26,7 @@ Identity is the VM's (D190), and the compiler inlines the `ifNil:` family. The d
 optimised at level 1 and the release build uses thin LTO (D187), and `scripts/check.sh` runs its
 tail side by side: about 5 minutes on the release machine, quiet and warm, where it took 31. For
 macOS on Apple Silicon and Windows 11 on x86_64, with image format 1, bytecode 2 and runtime layout
-10 as in 0.8.1. Built with rustc 1.99.1 (58cf8f9c3 2026-10-13) on both platforms; the archives
+10 as in 0.8.1. Built with rustc 1.100.1 (20ddd0171 2026-11-25) on both platforms; the archives
 `manytalk-0.8.2-macos-arm64.tar.gz` and `manytalk-0.8.2-windows-x86_64.zip`, which replace 0.8.1's
 as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`,
 `corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents, each with its
@@ -546,6 +546,10 @@ SHA-256 beside it.
   layer, and opens with an overview of the heap's spaces, the one collector and the designs
   parked or Proposed. The paragraphs moved unchanged but for their links and the pointers left
   where they were; the index gives each part's sections and what it holds.
+- **Built with rustc 1.100.1** (20ddd0171 2026-11-25), the stable toolchain since 2026-12-17
+  (slice WS-T100): `THIRD-PARTY-NOTICES.txt` and its list name it, the crates and their texts
+  as under 1.99.1; the code its new lints flag rewritten, the dependencies cargo now calls
+  unused dropped or made dev-dependencies, nothing behaving differently.
 
 ### Fixed
 
