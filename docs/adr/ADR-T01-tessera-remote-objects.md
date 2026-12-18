@@ -5345,3 +5345,28 @@ does not yet model a journal that loses a whole registration (L1620), which the 
   (`TesseraUnresolvedDeliveryTest`). The home needed no change for it: its leader never holds an
   authorization unsent past the turn that records it, and the test journal offers no new
   registration for an item it does not know (the profile's difference 30, L1622).
+- *The outbox model and the oracle on the fifth draft* (T27, 2026-12-18). The model decides a
+  further attempt by one finding before a loss and after one (L1638, L1620), and adds a worker
+  of a deposed leader that keeps the leader's unsent authorization and sends it later: without
+  it, held unsent never happens before a loss in the model, since the journal authorizes nothing
+  while an item is unresolved and a change of leader ends what the leader held. A new
+  registration carries each item's state (L1622), a property (A) of its own; an attempt a
+  reconciliation answered stays answered, so the row-3 suspension after a lost dispatch is gone.
+  Two faults more, 38 tests, the sweep 362 combinations. The oracle takes a call after an
+  unknown outcome for the attempt's late packet (the history notes a call when it reaches the
+  recipient, and the port's new case holds one on its way), and rejects a reconciliation that
+  allows another attempt after an order at a recipient without idempotency; its fixture of
+  version 9 that did so is now a rejected one, and the accepted fixtures reach a further attempt
+  only where no call reached the recipient. Three findings go to the administrator:
+  10. *Who establishes "none a worker holds unsent" before a loss.* L1638 requires it for every
+      further attempt; only L1620, after a loss, says that the deployment states how it is
+      established for a deposed leader's worker. Before a loss the journal does not show it
+      either.
+  11. *L1622's MAY, and how the home learns the outcome.* Where reconciliation makes no new
+      registration, the text does not say how the home learns that an `UnresolvedDelivery` item
+      was resolved, or how a `Resolved` item's compaction evidence reaches it. The model
+      registers whenever it resolves or opens an item, and the operator hands the evidence to
+      the leader.
+  12. *A quarantined item taken further.* That a later reconciliation, once it has the finding,
+      may resolve a quarantined item or open it to a further attempt is only implied (L1616);
+      one sentence in L1620 or L1622 would settle it.

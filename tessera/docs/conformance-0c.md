@@ -87,16 +87,19 @@ mt-conformance` ([checker.md](checker.md)).
   the test journal and recipient with their faults, reconciliation as the only way out of
   `UnresolvedDelivery`, the home and group quotas with the drain test, and scoped progress (L2793,
   L2798, L2802); the outbox's deliberate faults (L2856, L2869 and eleven more) each yield a
-  counterexample. Its 35 tests pass in about 25 s. It models a journal that loses an
-  authorization, and one that loses a whole registration (L1620, v1.6's fourth draft): the leader
-  sends nothing it holds under the lost registration and reports it, and the operator makes a new
-  attempt at a recipient without idempotency only on proof that nothing under the lost
-  registration was dispatched, the item otherwise kept quarantined (slice 6n). No attempt is
+  counterexample. Its 38 tests pass in about 27 s. It models a journal that loses an
+  authorization, and one that loses a whole registration (L1620): the leader sends nothing it
+  holds under the lost registration and reports it. With v1.6's fifth draft one finding decides a
+  further attempt before a loss and after one (L1638, L1620): no order at the recipient, nothing
+  in flight, nothing held unsent by a leader or by a deposed leader's worker; a new registration
+  carries each item resolved, quarantined or open (L1622), so a lost dispatch no longer
+  quarantines an item for ever (slice 6n; the sweep 362 combinations). No attempt is
   authorized before the home commits `Registered` (L1616), a property of its own. Six faults of
   those answers and of L1616 each yield a counterexample: a registration again on the home's own,
   a compaction on no evidence, a send after the loss was found, a new registration on no finding
   or on L2858's finding of the recipient and the flight alone, and L2859's attempt authorized
-  while the item is `Pending`.
+  while the item is `Pending`; two more of the fifth draft, a reconciliation over an attempt held
+  unsent and a new registration without the state found, do too.
 - **The oracle of §7.2 in the history format's version 11** ([history-format.md](history-format.md)):
   closures of certified ranges, a session's first closure the earlier of its own and its range's
   (version 7); compaction of runs to retired ranges, each token's answer under them, and the
@@ -105,7 +108,10 @@ mt-conformance` ([checker.md](checker.md)).
   reconciliation, and an item dispatched only under an attempt the journal authorized (version
   9); two effects of one key registered together (version 10); and a journal that no longer
   knows an item, which takes it to `UnresolvedDelivery` and is never registered again (version
-  11). Its own 328 tests pass: histories accepted, and histories seeded with defects.
+  11). A call after an unknown outcome is taken for the attempt's late packet where it can be
+  one, and a reconciliation that allows another attempt after an order at a recipient without
+  idempotency is rejected (L1638, v1.6's fifth draft). Its own 331 tests pass: histories
+  accepted, and histories seeded with defects.
 - **0a's model, the staging and query models of 0b, and the run's fence oracle**, as before.
 
 ## What was tested

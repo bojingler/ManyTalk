@@ -82,6 +82,15 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   world notes each request for certification with its voter's term, and the runs under churn
   assert that every new leader asked once its term began
   (`TesseraChurnCase assertEveryLeaderAskedForCertificationSince:`).
+- **The outbox model and the oracle learn the fifth draft** (§6.4.2 L1638; §6.4.1 L1620, L1622;
+  T27): one finding decides a further attempt before a loss and after one, a worker of a deposed
+  leader among what can still send; a new registration carries each item resolved, quarantined
+  or open, and the journal authorizes nothing for the first two, a property (A); a lost dispatch
+  no longer quarantines an item for ever; a reconciliation over an attempt held unsent and a new
+  registration without the state found yield their counterexamples (38 tests in about 27 s, the
+  sweep 362 combinations). The oracle takes a call after an unknown outcome for the attempt's
+  late packet, and rejects another attempt allowed after an order at a recipient without
+  idempotency (331 tests). Three findings against the text go to the administrator (ADR-T01).
 
 ## TM6 — Phase 0c, reclamation at scale and the outbox (2026-12-17)
 
