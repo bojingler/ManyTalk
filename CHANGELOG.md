@@ -7,7 +7,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
-## [0.8.2] - 2026-12-XX
+## [0.8.2] - 2026-12-18
 
 ManyTalk 0.8.2, the 0.8 series' second patch release (the administrator's decision D198): main since
 0.8.1, below. A process-local young space is behind `--low-latency`, off by default (ADR-037; D193,
@@ -730,6 +730,11 @@ SHA-256 beside it.
 - **The §34.4 baseline is 0.8.0's** (D182, kept by D198): the release gate's step 5 reran the three
   checks, G.5, Q.2 and D38's row with the JIT off, on 0.8.2's tree, the cost categories not
   measured again; 0.9.0 measures the whole baseline again.
+- **Two tests of `check.sh`'s interrupt handling fail on Windows** (D202; found by 0.8.2's Windows
+  release gate, step 7): `tools/tests/test_check_interrupt.py` hands its bash program, 9 121
+  characters since WS-K88's last commit, to `bash -c` as one argument, which Git Bash's runtime cuts
+  at 8 186 characters, so bash exits 2 before the lanes start. `check.sh`'s trap itself works on
+  Windows (both tests pass with the program run from a file); the test's fix lands after the tag.
 - **The young space is an experiment** (`--low-latency`, off by default; ADR-037):
   - Level 0 with the switch is refused, either form, in either order;
   - its costs with the switch on, after WS-Y7 (on over off under the JIT, two layouts): a store
