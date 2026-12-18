@@ -77,7 +77,7 @@ WebAssets class >> join: pieces [
 
 { #category : #assets }
 WebAssets class >> indexHtml [
-	"web/index.html, 9682 bytes, in 2 literals of at most 8192 bytes."
+	"web/index.html, 9839 bytes, in 2 literals of at most 8192 bytes."
 	^ (self join: {
 		'<!doctype html>
 <html lang="en">
@@ -139,6 +139,9 @@ WebAssets class >> indexHtml [
     <div id="floor-notice" class="mt-floor-notice" role="status" hidden>
       <span class="mt-floor-notice-text"></span>
     </div>
+    <div id="low-space-notice" class="mt-floor-notice mt-low-space-notice" role="status" hidden>
+      <span class="mt-floor-notice-text"></span>
+    </div>
     <form id="token-form" class="mt-token" hidden autocomplete="off">
       <label for="token">Session token</label>
       <input id="token" name="token" type="password" autocomplete="off" spellcheck="false"
@@ -186,9 +189,9 @@ WebAssets class >> indexHtml [
         <mt-processes></mt-processes>
       </section>
     </section>
-    <section id="view-regions" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-regions" data-view="regions" hidden>
 '.
-		'      <section class="mt-pane mt-pane-full" aria-labelledby="regions-heading">
+		'    <section id="view-regions" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-regions" data-view="regions" hidden>
+      <section class="mt-pane mt-pane-full" aria-labelledby="regions-heading">
         <h2 id="regions-heading" class="mt-pane-title">Regions and leases</h2>
         <mt-regions></mt-regions>
       </section>
@@ -223,7 +226,7 @@ WebAssets class >> indexHtml [
 
 { #category : #assets }
 WebAssets class >> appJs [
-	"web/app.js, 24029 bytes, in 3 literals of at most 8192 bytes."
+	"web/app.js, 25683 bytes, in 4 literals of at most 8192 bytes."
 	^ (self join: {
 		'// ManyTalk web tools: the WebSocket client and the page glue (ADR-008).
 //
@@ -750,6 +753,37 @@ function showFloor(writer, before, setAside = null) {
   floorTimer = setTimeout(() => { floor.hidden = true; }, FLOOR_NOTICE_MS);
 }
 
+/**
+ * The low-space banner (ADR-032 E.11.10; the administrator''s decision D200; slice WS-LS4): over
+ * the tools while the heap is low or critical, gone when it is back to normal. `reading` is
+ * system.lowSpace''s data or session.attached''s lowSpace — { state, episodes, criticals, liveWords,
+ * boundWords, lowestRoomWords } —, or null for normal.
+ */
+function showLowSpace(reading) {
+  const banner = document.getElementById(''low-space-notice'');
+  if (!banner) {
+    return;
+  }
+  const state = reading && typeof reading.state === ''string'' ? reading.state : ''normal'';
+  banner.dataset.state = state;
+  banner.hidden = state !== ''low'' && state !== ''critical'';
+  const text = banner.querySelector(''.mt-floor-notice-text'');
+  if (!text) {
+    return;
+  }
+  const live = Number(reading?.liveWords);
+  const bound = Number(reading?.boundWords);
+  const share = bound > 0 ? `${Math.floor((100 * live) / bound)} % of the heap''s bound live` : ''the heap near its bound'';
+  text.textContent = state === ''critical''
+    ? `Critical: collections in a row freed almost nothing — the image is at its memory bound (${share}). A larger --heap-limit at the next start, or less held in the image, would help.`
+    : state === ''low''
+      ? `Low space: ${share} after a collection (episode ${reading?.episodes ?? ''?''}; ADR-032 E.11).`
+      : '''';
+}
+
+// Slice WS-LS4 (ADR-032 E.11.10): the heap''s low-space level changed while this tab was attached.
+client.events.on(''system.lowSpace'', (data) => showLowSpace(data ?? null));
+
 // Slice WS-MV10 (ADR-035 K.7): the floor changed while this tab was attached.
 client.events.on(''session.floor'', (data) => {
   showFloor(typeof data?.readOnly === ''string'' ? data.readOnly : null,
@@ -787,6 +821,8 @@ if (form && input && status) {
   client.events.on(''session.attached'', (session) => {
     // ADR-035 K6 (b) (slice WS-MV5): a server on a project another process writes serves it read-only.
     showFloor(typeof session.readOnly === ''string'' ? session.readOnly : null, null);
+    // ADR-032 E.11.10 (slice WS-LS4): a tab that (re)attaches while the heap is low learns it.
+    showLowSpace(session.lowSpace ?? null);
     if (client.isConnected && Number.isInteger(session.number)) {
       status.textContent = `Connected, session ${session.number}`;
       status.title = session.resumed
@@ -855,7 +891,8 @@ export function selectView(name, focusItem = false) {
 /** The view selected now, or null without a menu. */
 export function selectedView() {
   const item = menu ? menu.querySelector(''[role="tab"][aria-selected="true"]'') : null;
-  return item ? item.dataset.view : null;
+'.
+		'  return item ? item.dataset.view : null;
 }
 
 if (menu) {
@@ -12454,7 +12491,7 @@ customElements.define(''mt-system'', MtSystem);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 40787 bytes, in 5 literals of at most 8192 bytes."
+	"web/style.css, 40963 bytes, in 6 literals of at most 8192 bytes."
 	^ (self join: {
 		'/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
@@ -12590,6 +12627,11 @@ body {
 /* After a take-over (ADR-035 K.7; slice WS-MV10) the banner says that this server writes now. */
 .mt-floor-notice[data-state="writes"] {
   border-color: var(--mt-ok);
+}
+
+/* Low space (ADR-032 E.11.10; slice WS-LS4): the floor notice''s form, red while critical. */
+.mt-low-space-notice[data-state="critical"] {
+  border-color: var(--mt-error);
 }
 
 .mt-token {
@@ -12860,7 +12902,8 @@ mt-inspector[data-busy="true"] * {
 }
 
 .mt-browser-column:last-child {
-  border-right: 0;
+'.
+		'  border-right: 0;
 }
 
 .mt-browser-column-head {
@@ -12869,8 +12912,7 @@ mt-inspector[data-busy="true"] * {
   justify-content: space-between;
   gap: 6px;
   padding: 4px 8px;
-'.
-		'  border-bottom: 1px solid var(--mt-border);
+  border-bottom: 1px solid var(--mt-border);
   background: var(--mt-bg);
 }
 
@@ -13243,7 +13285,8 @@ mt-inspector[data-busy="true"] * {
   overflow: auto;
 }
 
-.mt-browser-header:focus-visible,
+'.
+		'.mt-browser-header:focus-visible,
 .mt-browser-comment:focus-visible {
   outline: 2px solid var(--mt-focus);
   outline-offset: -2px;
@@ -13251,8 +13294,7 @@ mt-inspector[data-busy="true"] * {
 
 .mt-browser-pane-label {
   padding: 2px 12px;
-'.
-		'  border-top: 1px solid var(--mt-border);
+  border-top: 1px solid var(--mt-border);
   font-size: 11px;
   font-weight: 600;
   color: var(--mt-muted);
@@ -13623,15 +13665,15 @@ mt-inspector[data-busy="true"] * {
 }
 
 .mt-table-pid,
-.mt-table-band,
+'.
+		'.mt-table-band,
 .mt-table-steps,
 .mt-table-workers {
   text-align: right;
 }
 
 /* The busy workers of the total above the processes table (diag.workers; D43, slice WS-E9.2). */
-'.
-		'.mt-workers-line {
+.mt-workers-line {
   font-family: var(--mt-mono);
 }
 
@@ -14046,7 +14088,8 @@ mt-inspector[data-busy="true"] * {
 }
 
 /* System reporter (slice WS-E10.2; shares the .mt-processes-* section, note, status rules, the
-   .mt-collections-counters grid and the .mt-table rules) */
+'.
+		'   .mt-collections-counters grid and the .mt-table rules) */
 
 .mt-system-toolbar {
   flex-wrap: wrap;
@@ -14059,8 +14102,7 @@ mt-inspector[data-busy="true"] * {
 }
 
 .mt-system-show {
-'.
-		'  display: inline-flex;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 10px;
@@ -14463,7 +14505,8 @@ mt-inspector[data-busy="true"] * {
 
 .mt-browser-load-keep {
   display: block;
-  margin: 2px 0 4px;
+'.
+		'  margin: 2px 0 4px;
   font-size: 13px;
 }
 

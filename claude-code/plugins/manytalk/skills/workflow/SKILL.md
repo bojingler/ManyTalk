@@ -404,6 +404,13 @@ sandbox, and never something to get around: if one stops you, tell the user why.
   the user, report the change to the user and ask what to do; never act on it unasked.
 - **Between turns** the plugin's prompt hook may add a reminder such as "2 changes by other
   writers to code that workspace 3 depends on": call a tool naming that workspace to read them.
+- **Low space** (a notice of kind `lowSpace`, beginning `low space:`, `critical:` or `low space
+  ended:`): a statement about the image's memory, not about code — it never holds a call. On
+  `low space`, tell the user once and go on. On `critical`, tell the user that the image is at its
+  memory bound and that a larger `--heap-limit` at the next start, or less held in the image
+  (workspaces closed, results not kept), would help — and act on neither unasked. On its end, say
+  nothing. A watch task's result that is only a low-space notice wakes you to report it, never to
+  act. `image_info`'s `lowSpace` shows the present state.
 
 ## 11. The executor: more workers, the JIT
 

@@ -2561,3 +2561,88 @@ fn both_runners_select_the_same_tests_honouring_the_class_side_overrides() {
     }
     let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }
+
+/// ADR-032 E.11.10 end to end (slice WS-LS4; the administrator's decision D200): under
+/// `--heap-fixed 24M` a workspace's evaluation holds an Array that brings the heap past 3/4 across
+/// a requested collection, and a reply after it heads exactly one `low` notice; the Array gone and
+/// `RuntimeDiagnostics collectGarbage` evaluated, a later reply heads exactly one `normal`. The
+/// endpoint was woken by the change (`watchLowSpace`), never by its backstop alone: no missed wake
+/// is reported when it stops. On main c52e00f6 no notice comes (the image has no `lowSpace`).
+#[test]
+fn a_low_space_entry_and_exit_head_the_workspaces_replies() {
+    let Some(image) = kernel("low-space") else {
+        return;
+    };
+    let mut mcp = Mcp::start(&["--heap-fixed", "24M", "--image", image.to_str().unwrap()]);
+    let handle = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"low"}"#)));
+    let source = |text: &str| format!(r#"{{"workspace":"{handle}","source":"{text}"}}"#);
+    let reading = mcp.ask(
+        2,
+        &modern_call(
+            2,
+            "evaluate",
+            &source("RuntimeDiagnostics collectGarbage. ((RuntimeDiagnostics lowSpace at: 6) * 4 // 5) - (RuntimeDiagnostics lowSpace at: 5)"),
+        ),
+    );
+    let words = json_string(&reading, "printString")
+        .and_then(|p| p.parse::<u64>().ok())
+        .unwrap_or_else(|| panic!("{reading}"));
+    let lows = |reply: &str, state: &str| {
+        reply
+            .matches(r#""kind":"lowSpace""#)
+            .count()
+            .min(reply.matches(&format!(r#""state":"{state}""#)).count())
+    };
+    let held = mcp.ask(
+        3,
+        &modern_call(
+            3,
+            "evaluate",
+            &source(&format!(
+                "| a | a := Array new: {words}. RuntimeDiagnostics collectGarbage. a size"
+            )),
+        ),
+    );
+    let after = mcp.ask(
+        4,
+        &modern_call(
+            4,
+            "list_packages",
+            &format!(r#"{{"workspace":"{handle}"}}"#),
+        ),
+    );
+    assert_eq!(
+        lows(&held, "low") + lows(&after, "low"),
+        1,
+        "{held}\n{after}"
+    );
+    let dropped = mcp.ask(
+        5,
+        &modern_call(
+            5,
+            "evaluate",
+            &source("RuntimeDiagnostics collectGarbage. 0"),
+        ),
+    );
+    let last = mcp.ask(
+        6,
+        &modern_call(
+            6,
+            "list_packages",
+            &format!(r#"{{"workspace":"{handle}"}}"#),
+        ),
+    );
+    assert_eq!(
+        lows(&dropped, "normal") + lows(&last, "normal"),
+        1,
+        "{dropped}\n{last}"
+    );
+    mcp.close();
+    let (status, _, stderr) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{stderr}");
+    assert!(
+        !stderr.contains("found work no signal announced"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("manytalk: low space: "), "{stderr}");
+}

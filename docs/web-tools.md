@@ -4003,6 +4003,17 @@ the process that writes now (another reader took it first) —; the page's banne
 server writes, naming the writer before, the bar of Load from disk… is read again, and saves are
 written. Under `--mcp` the server's change journal opens first, and the saves wait for it.
 
+**Low space** (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4). Each connected
+tab's pump compares the heap's count of low-space level changes (`RuntimeDiagnostics
+lowSpaceChanges`, a load, nothing allocated while it is unchanged) with the one it pushed last and
+pushes `system.lowSpace { state, episodes, criticals, liveWords, boundWords, lowestRoomWords }` at
+each change; `session.attached` carries `lowSpace`, the present state, when it is not `normal`, so
+that a tab that reattaches learns it. While the state is `low` or `critical` the page shows a banner
+over the tools (`#low-space-notice`, red while critical) — the share of the heap's bound live, and
+on critical that a larger `--heap-limit` at the next start or less held in the image would help —,
+gone when the state is back to `normal`. An MCP workspace's own session pushes nothing: the
+endpoint tells its client (docs/claude-code.md).
+
 ### Adding a tool
 
 1. **Operation.** Add the `op` to `ToolSession>>dispatch:args:id:` in its namespace (`eval.*`,

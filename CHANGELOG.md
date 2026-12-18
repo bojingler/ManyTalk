@@ -30,6 +30,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   changes without allocating. The System view's "The heap now" shows the level, the episodes and
   the least room, and its lists wrap a long value — the young space's "Global by reason" — within
   the section in a narrow window.
+- **Claude and the browser tabs are told of low space** (ADR-032 E.11.10; D200; slice WS-LS4).
+  Every workspace open on the MCP endpoint is told each entry into low space or critical and each
+  exit by a notice of kind `lowSpace` heading its next reply — at most one, of the present state,
+  however many changes came between two calls —, which holds no call, completes a watch task and
+  is counted by the prompt hook; a workspace opened in low space is told with its first reply, and
+  `image_info` shows the present state (`lowSpace`; additions, the toolset stays 2). The endpoint
+  registers itself with the level changes, so a change ends its wait at once. A browser tab is
+  pushed `system.lowSpace` at each change and `session.attached` carries a state that is not
+  normal; the page shows a banner while the heap is low or critical. The workflow skill reports
+  low space once and, on critical, what would help, acting on neither unasked.
 
 ### Fixed
 

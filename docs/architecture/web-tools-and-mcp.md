@@ -531,6 +531,17 @@ See: ADR-035 K.4; D140; WS-MV3.
 - **Watching.** The watch task, an `McpTask` too, completes when the workspace has a notice, its
   result delivering nothing; `notices` counts a client's workspaces' notices for the plugin's
   prompt hook.
+- **Low space** (ADR-032 E.11.10; D200; WS-LS4). The endpoint registers its process with the heap's
+  low-space level changes (`RuntimeDiagnostics watchLowSpace`, in `serveInbox:`); each round
+  compares their count (`lowSpaceChanges`, allocation-free, which `probe:` reads too) with the one
+  it handled last and tells every open workspace the present state: its undelivered `lowSpace`
+  notice gives way to one of the present state, none where the state is the one it was last
+  delivered (`McpWorkspace >> lowSpaceTold`, set by `deliver:`). Such a notice never holds a call
+  (`hasGatingNotices`), completes a watch task and is counted; a workspace opened in low space is
+  told with its first reply; `image_info` carries `lowSpace`. A browser tab's pump pushes
+  `system.lowSpace` at each change and `session.attached` carries a state that is not normal
+  (`ToolSession >> pushLowSpaceIfChanged`, `lowSpaceAtAttach`); the page shows a banner
+  (`#low-space-notice`). Both read the heap through a seam the tests stub (`stubLowSpace:`).
 
 **Other writers' code.** A workspace's evaluation cannot install or remove another writer's method:
 the install point refuses it (`CodeChangeConflict`, from the notifier's record of each method's

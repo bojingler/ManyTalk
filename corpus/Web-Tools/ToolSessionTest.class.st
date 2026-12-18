@@ -5307,3 +5307,35 @@ ToolSessionTest >> testAClassFileMovedToAnotherPackageDirectoryIsOneChange [
 	self assert: #original equals: ToolSessionEditFixture new original.
 	self assert: #classOriginal equals: ToolSessionEditFixture classOriginal
 ]
+
+{ #category : #'tests - low space' }
+ToolSessionTest >> testThePumpPushesEachLowSpaceChangeOnceAndAttachTellsAStateNotNormal [
+	"ADR-032 E.11.10 (slice WS-LS4; the administrator's decision D200), from a stubbed reading: a tab's pump pushes system.lowSpace once per change of the heap's level — nothing while the count is unmoved —, and session.attached carries the present state when it is not normal (nil when it is)."
+	| session reading |
+	connection keepOpen.
+	session := self durableSessionOn: connection.
+	reading := [ :state :changes |
+		Dictionary new
+			at: 'changes' put: changes;
+			at: 'reading' put: (Dictionary new at: 'state' put: state; at: 'episodes' put: 1; at: 'criticals' put: 0; at: 'liveWords' put: 820; at: 'boundWords' put: 1000; at: 'lowestRoomWords' put: 180; yourself);
+			yourself ].
+	[ session stubLowSpace: (reading value: 'normal' value: 0).
+	session announce: false.
+	self assert: nil equals: ((self events: 'session.attached' on: connection) first at: 'lowSpace').
+	session pump.
+	self assert: 0 equals: (self events: 'system.lowSpace' on: connection) size.
+	session stubLowSpace: (reading value: 'low' value: 1).
+	session pump.
+	session pump.
+	self assert: #('low') equals: ((self events: 'system.lowSpace' on: connection) collect: [ :each | each at: 'state' ]).
+	self assert: 820 equals: ((self events: 'system.lowSpace' on: connection) first at: 'liveWords').
+	session stubLowSpace: (reading value: 'normal' value: 2).
+	session pump.
+	self assert: #('low' 'normal') equals: ((self events: 'system.lowSpace' on: connection) collect: [ :each | each at: 'state' ]).
+	session stubLowSpace: (reading value: 'critical' value: 3).
+	session announce: true.
+	self assert: 'critical' equals: (((self events: 'session.attached' on: connection) last at: 'lowSpace') at: 'state').
+	session pump.
+	self assert: 2 equals: (self events: 'system.lowSpace' on: connection) size ]
+		ensure: [ session finish ]
+]

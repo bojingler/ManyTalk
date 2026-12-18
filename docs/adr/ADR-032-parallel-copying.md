@@ -1064,7 +1064,8 @@ global heap when the image has been quiet for a while:
 **E.11 Low space: the almost-out-of-memory signal** *(proposed 2026-12-17 by slice WS-K97, a design
 round after WS-K95's bounded look; **accepted by the administrator's decision D200 (2026-12-17)**,
 its questions as recommended and every registered MCP client and browser tab told, E.11.9 and
-E.11.10; nothing built yet; spec §27.6, §29.1, §31; ADR-011 A.1, ADR-018 C.6, ADR-034 B.2, ADR-037
+E.11.10; built by slices WS-LS0, WS-LS1, WS-LS2 and WS-LS4 on 2026-12-18, WS-LS3 not built, their
+notes at E.11.11; spec §27.6, §29.1, §31; ADR-011 A.1, ADR-018 C.6, ADR-034 B.2, ADR-037
 A.3 and E.3; this section's number is not the slice WS-E11, whose amendment of the same day, at the
 end of this record, counts E's collections by trigger and which E.11 reads)*. The heap has one
 memory signal today, the out of memory of a request that does not fit after a collection (E.8):
@@ -1480,6 +1481,46 @@ entry and exit, and so is every browser tab.
   collectGarbage` evaluated, the next reply heads `normal`; the endpoint's `missedWakes` stays 0. In
   `Web-Tools`, `ToolSessionTest`: the pump pushes `system.lowSpace` once per change from a stubbed
   reading, and `session.attached` carries a state that is not `normal`.
+
+**E.11.11 Build notes (slices WS-LS0 to WS-LS4, 2026-12-18; where the build departs).**
+
+- *WS-LS0.* F2's bound is `space::room_chunk_words`, a quarter of B divided among the workers; the
+  dedicated chunk for a request above half the bounded size applies only where the bound took the
+  size below today's, so the default heap is unchanged (its forcing test asserts the size equal).
+  The quarter against the half: in the forcing test's scenario (a fixed heap whose room holds 2.5
+  of today's 1 024-word chunks, four workers taking turns with 202-word objects) both read 0.97 of
+  the room per collection, main's sizing 0.24; the quarter is kept for its bound on the tails (a
+  quarter of the room, against a half). F3 (a): `Heap::collect_for_local_space` answers whether it
+  led; the route carves again after a stop it parked through. F3 (b): the carve takes the room's
+  whole granules; a pooled chunk is still looked up at the full size. The slow path of the TLAB's
+  refill reads one more atomic, the live words; the bump is unchanged.
+- *WS-LS1.* The step runs in `Heap::lead_as` after the collection, the trigger at hand; the young
+  space's stop counts as allocation-driven where its leader finds, at the round's start, less than
+  a granule of room for space 3 and no pooled chunk (`SharedHeap::local_carved_out`). The record
+  appends two elements to E.11.4's twelve, `enteredAt` and `criticalAt`, the heap's collection
+  count at the last entry into each level, which the forcing tests' replay reads. The reproducer
+  (its main process watching `lowSpace` and cancelling the tasks at critical) under `--reference
+  --heap-fixed 24M` at seed 1 is low at the 1st collection and critical at the 5th on this build
+  (the replay of E.11.6 read the 5th and the 24th), under `--low-latency` critical at the 62nd
+  stop; at 28M and the default never. The low line names the default ceiling as "the default
+  ceiling of N, a quarter of memory". `test`'s results file carries `low_space` of the run's
+  session (a `--jobs` run's shards report on standard error). The suite's guard runs in
+  `check.sh`'s reference leg and in the parallel interpreter's leg, which now runs under
+  `--heap-limit 48M`, rather than in a leg of its own.
+- *WS-LS2.* The executor's poll is at every scheduling decision (`Executor::run_one`, after the
+  timers), two relaxed loads; the waiters and watchers are the scheduler's lists, a settled process
+  leaving them. The forcing tests are Rust tests over the kernel image
+  (`crates/mt-facilities/tests/low_space.rs`) rather than SUnit; "a signal from an idle worker's
+  collection wakes a watcher" has no test of its own: the poll reads the heap's counts whatever
+  worker led the collection, which the waiting Task's test shows with the main process leading.
+  The new rows keep the young space's default escape class (`Freeze`). The same slice counts the
+  job slot's refused claims (RV-K99's nit; A.3): `RuntimeDiagnostics copyThreads`' twelfth field,
+  the measuring build's probe record moved to the thirteenth.
+- *WS-LS4.* The notice's fields are E.11.10's; the toolset stays 2 (a new notice kind and a new
+  `image_info` field are additions under ADR-035 E.10). A watch task's result that is only a
+  low-space notice says so and asks Claude to report, not act; a reply headed only by such a
+  notice begins `Notices:` alone. The tests' seams are `stubLowSpace:` on `McpEndpoint` and
+  `ToolSession`.
 
 ### F. What else the build carries or leaves (item 6; the administrator's to decide, question 10)
 

@@ -130,6 +130,15 @@ Notices: other writers changed code this workspace took into account — read it
       	^ side * side * 1
 ```
 
+The heap's low-space level heads a reply too, at most one notice of the present state however
+many changes came between two calls (`kind: "lowSpace"`, with `state`, `since`, `episodes`,
+`criticals`, `liveWords`, `boundWords`, `lowestRoomWords`; ADR-032 E.11.10). It holds no call:
+
+```text
+Notices:
+  low space: 82 % of the heap's bound live after a collection (37.0 of 45.1 MiB; episode 2)
+```
+
 ## Changing code
 
 `save_method`, a new method, then an extension of a kernel class:

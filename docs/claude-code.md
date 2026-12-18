@@ -862,6 +862,15 @@ The workflow skill teaches it; this is its outline (ADR-035 F).
 - **Other writers** — you in the browser, another workspace — are told to Claude as notices heading
   its replies; its writes and evaluations wait until it has read them, every write carries the
   base it read, and replacing your version asks you first (section 12).
+- **Low space** (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4): every
+  workspace open on the endpoint is told when the image's heap enters low space or critical and
+  when it leaves them — a notice of kind `lowSpace` heading its next reply, at most one, of the
+  present state, however many changes came between two calls; it holds no call, the watch task
+  completes with it and the prompt hook counts it. The endpoint registers itself with the level
+  changes (`RuntimeDiagnostics watchLowSpace`), so a change ends its wait at once; `image_info`'s
+  `lowSpace` shows the present state. The workflow skill tells you once on `low space`, and on
+  `critical` that a larger `--heap-limit` at the next start or less held in the image would help,
+  acting on neither unasked.
 - **Close a unit** when a piece of work is done: `checkpoint`, which the plugin's hooks also call
   at every turn's end, snapshots the project's files into the change journal (section 11).
 - **A stop or a crash** loses the image's state alone — objects, workspaces, handles, changes made

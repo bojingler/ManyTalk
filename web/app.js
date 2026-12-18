@@ -521,6 +521,37 @@ function showFloor(writer, before, setAside = null) {
   floorTimer = setTimeout(() => { floor.hidden = true; }, FLOOR_NOTICE_MS);
 }
 
+/**
+ * The low-space banner (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4): over
+ * the tools while the heap is low or critical, gone when it is back to normal. `reading` is
+ * system.lowSpace's data or session.attached's lowSpace — { state, episodes, criticals, liveWords,
+ * boundWords, lowestRoomWords } —, or null for normal.
+ */
+function showLowSpace(reading) {
+  const banner = document.getElementById('low-space-notice');
+  if (!banner) {
+    return;
+  }
+  const state = reading && typeof reading.state === 'string' ? reading.state : 'normal';
+  banner.dataset.state = state;
+  banner.hidden = state !== 'low' && state !== 'critical';
+  const text = banner.querySelector('.mt-floor-notice-text');
+  if (!text) {
+    return;
+  }
+  const live = Number(reading?.liveWords);
+  const bound = Number(reading?.boundWords);
+  const share = bound > 0 ? `${Math.floor((100 * live) / bound)} % of the heap's bound live` : 'the heap near its bound';
+  text.textContent = state === 'critical'
+    ? `Critical: collections in a row freed almost nothing — the image is at its memory bound (${share}). A larger --heap-limit at the next start, or less held in the image, would help.`
+    : state === 'low'
+      ? `Low space: ${share} after a collection (episode ${reading?.episodes ?? '?'}; ADR-032 E.11).`
+      : '';
+}
+
+// Slice WS-LS4 (ADR-032 E.11.10): the heap's low-space level changed while this tab was attached.
+client.events.on('system.lowSpace', (data) => showLowSpace(data ?? null));
+
 // Slice WS-MV10 (ADR-035 K.7): the floor changed while this tab was attached.
 client.events.on('session.floor', (data) => {
   showFloor(typeof data?.readOnly === 'string' ? data.readOnly : null,
@@ -558,6 +589,8 @@ if (form && input && status) {
   client.events.on('session.attached', (session) => {
     // ADR-035 K6 (b) (slice WS-MV5): a server on a project another process writes serves it read-only.
     showFloor(typeof session.readOnly === 'string' ? session.readOnly : null, null);
+    // ADR-032 E.11.10 (slice WS-LS4): a tab that (re)attaches while the heap is low learns it.
+    showLowSpace(session.lowSpace ?? null);
     if (client.isConnected && Number.isInteger(session.number)) {
       status.textContent = `Connected, session ${session.number}`;
       status.title = session.resumed

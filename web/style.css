@@ -134,6 +134,11 @@ body {
   border-color: var(--mt-ok);
 }
 
+/* Low space (ADR-032 E.11.10; slice WS-LS4): the floor notice's form, red while critical. */
+.mt-low-space-notice[data-state="critical"] {
+  border-color: var(--mt-error);
+}
+
 .mt-token {
   display: flex;
   flex-wrap: wrap;
