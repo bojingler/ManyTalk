@@ -126,8 +126,11 @@
 //!   own"); an item still pending at its home is registered as any pending item is;
 //! - only reconciliation takes an `unresolvedDelivery` item further, and the journal refuses it
 //!   for an effect it does not know, so the item stays; a `resolved` item whose journal record was
-//!   forgotten before the journal acknowledged it is never compacted (L1620: "A `Resolved` item is
-//!   compacted only on evidence that reconciliation gives in place of the journal's").
+//!   forgotten before the journal acknowledged it is compacted only once an `acknowledge` of it is
+//!   answered `acknowledged` (TESSERA v1.6's sixth draft, L1622: "A `Resolved` item whose
+//!   resolution the journal had not acknowledged before the loss is compacted once the journal
+//!   acknowledges it in the new registration"), which the test journal, refusing the
+//!   reconciliation that would make that registration, never answers, so it is never compacted.
 //!
 //! What the journal still holds of the other items of a forgotten effect's key is not in the
 //! format, so their answers are judged as before, and the quarantine of a later `register` of that
@@ -1255,11 +1258,12 @@ impl Lifecycle {
                 if let (true, Some(at)) = (s.acknowledged.is_empty(), s.forgotten) {
                     wrong.push(format!(
                         "compacted, resolved, where the journal forgot its record at seq {at} \
-                         before it acknowledged the resolution: no acknowledgement can be given \
-                         for it, and \"A Resolved item is compacted only on evidence that \
-                         reconciliation gives in place of the journal's\" (§6.4.1 L1620), which \
-                         the test journal refuses for an effect it does not know (the format, \
-                         version 11)"
+                         before it acknowledged the resolution, and no acknowledgement of it was \
+                         answered: \"A Resolved item whose resolution the journal had not \
+                         acknowledged before the loss is compacted once the journal acknowledges \
+                         it in the new registration\" (§6.4.1 L1622), which the reconciliation \
+                         that the test journal refuses for an effect it does not know would make \
+                         (the format, version 11)"
                     ));
                 } else if s.acknowledged.is_empty() {
                     wrong.push(format!(
