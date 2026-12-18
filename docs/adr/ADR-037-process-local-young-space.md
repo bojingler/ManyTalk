@@ -653,7 +653,7 @@ prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled
 | A structured scope's record (§7; `accept_scope`): its callable, receiver, inputs, bindings and minimal failures | each escapes when the record is accepted |
 | A new process's roots (the structured spawn, `spawn_invocation`, the host's spawn) | escape before it is scheduled |
 | A process's remains: its result and its exceptions, `TestSkipped` held by the world and a parked process | escape at the process's true end (its settlement), not at its `Done` step |
-| `basicResize`'s object | escapes (the world table names it) |
+| `basicResize`'s object | escapes (the world table names it); since slice WS-PF6 no table does — the object carries its length (H0's RESIZED, D205; ADR-001's amendment) — and it no longer escapes for it, its row staying `Freeze` (B.2) |
 | A structured invocation's process (ADR-018 G.4) | allocates global: a parked invocation held a plain `BlockClosure` and `Context` |
 | A primitive whose effect category is not Pure, ImmutableRead, ManagedReadWrite or Unclassified | allocates global while it runs (the prototype's rule, K.1; the build's is B.2's column, slice WS-Y1's audit: `Freeze` unless audited) |
 

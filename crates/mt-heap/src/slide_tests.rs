@@ -740,8 +740,9 @@ impl Roots for Faulty {
     }
 }
 
-/// A holder of a table keyed by oops — the sizes of `World`'s resized objects, say — handed in an
-/// order it keeps across its rebuild: the keys and, beside them, a length per key.
+/// A holder of a table keyed by oops — the sizes of `World`'s resized objects before slice
+/// WS-PF6, say — handed in an order it keeps across its rebuild: the keys and, beside them, a
+/// length per key.
 pub(crate) struct Keyed {
     pub(crate) order: Vec<u64>,
     pub(crate) lens: HashMap<u64, u32>,

@@ -56,7 +56,8 @@ use crate::{HeapConfig, SettingRefused, SharedHeap, lock};
 /// visits every root twice in its stop — [`Visit::Mark`], then [`Visit::Rewrite`] — and its test
 /// builds a third time, [`Visit::Read`]. A holder hands the same locations in the same order in
 /// every visit of one stop; only where [`Visit::rewrites`] does it rebuild a structure keyed by
-/// oops, as `mt_interp`'s `World` rebuilds its table of resized objects.
+/// oops, as `mt_interp`'s `World` rebuilt its table of resized objects until slice WS-PF6 (D205:
+/// a resized object carries its logical length since).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Visit {
     /// A copy's one visit (ADR-032): the visitor replaces every oop by its object's new address

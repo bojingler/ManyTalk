@@ -788,6 +788,19 @@ impl View<'_> {
         self.words[i].store(w, Ordering::Relaxed);
     }
 
+    /// Sets `bits` in word `i` by one atomic read-modify-write, so that a header bit written
+    /// outside a stop never loses another's (HAS_ID, RESIZED; slice WS-PF6).
+    #[inline]
+    pub(crate) fn or_bits(&self, i: usize, bits: u64) {
+        self.words[i].fetch_or(bits, Ordering::Relaxed);
+    }
+
+    /// Clears `bits` in word `i`, as [`View::or_bits`] sets them.
+    #[inline]
+    pub(crate) fn clear_bits(&self, i: usize, bits: u64) {
+        self.words[i].fetch_and(!bits, Ordering::Relaxed);
+    }
+
     /// [`Space::shape_at`] over the borrow (inlined across crates: every slot accessor of
     /// `SharedHeap` that another crate inlines calls it; ADR-021 E.4 c), always: out of line its
     /// answer would go through memory (WS-N4.1's finding 6). `None` past the borrow.
@@ -1201,6 +1214,21 @@ impl Space {
     #[inline]
     pub(crate) fn store(&self, i: usize, w: u64) {
         self.words[i].store(w, Ordering::Relaxed);
+    }
+
+    /// Sets `bits` in word `i` by one atomic read-modify-write ([`View::or_bits`]); the heap's
+    /// operations take the view instead on the reservation's arm.
+    #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+    #[inline]
+    pub(crate) fn or_bits(&self, i: usize, bits: u64) {
+        self.words[i].fetch_or(bits, Ordering::Relaxed);
+    }
+
+    /// Clears `bits` in word `i` ([`View::clear_bits`]).
+    #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+    #[inline]
+    pub(crate) fn clear_bits(&self, i: usize, bits: u64) {
+        self.words[i].fetch_and(!bits, Ordering::Relaxed);
     }
 
     /// Carves `words` fresh words off the top below `limit` (the GC threshold, or the reservation

@@ -48,7 +48,7 @@ use std::borrow::Cow;
 
 use mt_core::layout::IMAGE_SHARED_TAG;
 use mt_core::{Format, Oop, Tag};
-use mt_heap::{ByFlag, Heap, StoreForm};
+use mt_heap::{ByFlag, Heap, StoreForm, TrustedSlot};
 
 use crate::boundary::{self, Mode, Recipient, Violation};
 use crate::context::{Access, AuthorityContext};
@@ -1459,6 +1459,10 @@ fn shared_bytes<M: AccessMode>(
 /// owner-only storage and the attempt's own allocations. A slot that may be a shared location —
 /// a region-0 object's — is read with [`read_shared_slot_trusted`], a `var` binding's `VALUE`
 /// with [`read_binding_trusted`].
+///
+/// One locate and one header read ([`mt_heap::SharedHeap::slot_checked`]; slice WS-PF6, round
+/// PF's C1): `slot_ok`'s checks and the load located the object three times, about a fifth of
+/// the reference suite's CPU. The checks are `slot_ok`'s, which the barrier's own reads keep.
 #[inline]
 pub fn read_slot_trusted(
     heap: &Heap,
@@ -1466,10 +1470,7 @@ pub fn read_slot_trusted(
     index: usize,
     _: Trusted,
 ) -> Result<Oop, AccessFault> {
-    if !slot_ok(heap, oop, index) {
-        return Err(AccessFault::NoSuchSlot);
-    }
-    Ok(heap.slot(oop, index))
+    heap.slot_checked(oop, index).ok_or(AccessFault::NoSuchSlot)
 }
 
 /// A trusted read of oop slot `index` of `oop` in `mode`, for a slot that may be a **shared
@@ -1496,13 +1497,14 @@ pub fn read_shared_slot_trusted<M: AccessMode>(
     index: usize,
     _: Trusted,
 ) -> Result<Oop, AccessFault> {
-    if !slot_ok(heap, oop, index) {
-        return Err(AccessFault::NoSuchSlot);
+    // The checks, [`shares`]' tag and the plain load in one locate (slice WS-PF6).
+    match heap.slot_checked_unless(oop, index, |tag| tables.is_shared_tag(tag)) {
+        TrustedSlot::Loaded(value) => Ok(value),
+        TrustedSlot::Shared => {
+            read_shared_location_trusted(mode, tables, heap, oop, index, Trusted(()))
+        }
+        TrustedSlot::NoSuchSlot => Err(AccessFault::NoSuchSlot),
     }
-    if shares(tables, heap, oop) {
-        return read_shared_location_trusted(mode, tables, heap, oop, index, Trusted(()));
-    }
-    Ok(heap.slot(oop, index))
 }
 
 /// A trusted read of oop slot `index` of `oop`, an object whose slots the caller knows to be
@@ -1912,10 +1914,8 @@ pub fn read_byte_trusted(
     index: usize,
     _: Trusted,
 ) -> Result<u8, AccessFault> {
-    if !byte_ok(heap, oop, index) {
-        return Err(AccessFault::NoSuchSlot);
-    }
-    Ok(heap.byte(oop, index))
+    // [`byte_ok`] and the load in one locate (slice WS-PF6).
+    heap.byte_checked(oop, index).ok_or(AccessFault::NoSuchSlot)
 }
 
 /// Trusted byte write (completed values refuse), under ADR-019 C.11's rule as
@@ -1946,10 +1946,8 @@ pub fn read_word_trusted(
     index: usize,
     _: Trusted,
 ) -> Result<u64, AccessFault> {
-    if !word_ok(heap, oop, index) {
-        return Err(AccessFault::NoSuchSlot);
-    }
-    Ok(heap.word(oop, index))
+    // [`word_ok`] and the load in one locate (slice WS-PF6).
+    heap.word_checked(oop, index).ok_or(AccessFault::NoSuchSlot)
 }
 
 /// Trusted word write (completed values refuse), under ADR-019 C.11's rule as
@@ -1976,10 +1974,8 @@ pub fn write_word_trusted(
 /// Application storage only after the barrier admitted the read ([`Trusted`]); a plain read in
 /// every mode, as [`read_byte_trusted`].
 pub fn bytes_trusted(heap: &Heap, oop: Oop, _: Trusted) -> Result<&[u8], AccessFault> {
-    if !(oop.is_reference() && heap.format(oop) == Format::Bytes) {
-        return Err(AccessFault::NoSuchSlot);
-    }
-    Ok(heap.bytes(oop))
+    // The check and the view in one locate (slice WS-PF6).
+    heap.bytes_checked(oop).ok_or(AccessFault::NoSuchSlot)
 }
 
 /// The `barrier-stats` feature's counters (ADR-021 E.4 a; slice WS-P1.2): a **measuring build,

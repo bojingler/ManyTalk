@@ -1335,10 +1335,12 @@ pub fn footprint_union(
 }
 
 /// `Object >> basicResize:` (§4.13.4): shrinks an owned, writable indexed identity object to
-/// `n` indexed slots. The heap cannot shrink an object in place, so the interpreter records the
-/// logical size (`Interpreter::logical_len`): identity, hash, class and membership are unchanged,
-/// the dropped slots are unreachable through every primitive, and the registered ranges a
-/// shrink cannot preserve are invalidated atomically. Growth fails into the body.
+/// `n` indexed slots. The heap cannot shrink an object in place, so the object carries its
+/// logical size (`Interpreter::logical_len`; H0's RESIZED and the dropped tail, the
+/// administrator's decision D205): identity, hash, class and membership are unchanged, the
+/// dropped slots are `nil` or zero and unreachable through every primitive, and the registered
+/// ranges a shrink cannot preserve are invalidated atomically. A growth back within the physical
+/// size is performed in place, its slots `nil` or zero; a growth beyond it fails into the body.
 pub fn basic_resize(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1397,16 +1399,17 @@ pub fn basic_resize(
             },
         );
     }
-    let current = indexed_size(interp, heap, receiver) as i64;
-    if n > current {
+    // A growth within the physical count — back over slots an earlier shrink dropped, which read
+    // `nil` or zero — is performed in place; beyond it the body runs (D205; slice WS-PF6).
+    let fixed = if heap.format(receiver).holds_oops() {
+        instance_size(heap, receiver)
+    } else {
+        0
+    };
+    if n as usize > heap.len(receiver).saturating_sub(fixed) {
         return Ok(PrimResult::Fail);
     }
-    let total = if heap.format(receiver).holds_oops() {
-        instance_size(heap, receiver) + n as usize
-    } else {
-        n as usize
-    };
-    interp.set_logical_len(receiver, total);
+    interp.set_logical_len(receiver, fixed + n as usize);
     if let Some(region) = interp.authority.region_of_tag(tag) {
         let control = interp.authority.region_control(region);
         if !control.is_null() {

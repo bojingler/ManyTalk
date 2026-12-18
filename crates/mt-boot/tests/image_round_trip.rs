@@ -1133,7 +1133,7 @@ fn lowering_errors_name_the_cause() {
 
     // ADR-023 A.6, D.2 (slice WS-W2.1, runtime layout version 10): a `#weak` class plans and
     // lowers to the heap's weak format, its class record and FORMAT slot naming it, and the image
-    // of layout 10 travels with it.
+    // of the binary's layout (10 then, 11 since slice WS-PF6) travels with it.
     let plan = plan_kernel(
         "weak",
         &[(
@@ -1150,7 +1150,7 @@ fn lowering_errors_name_the_cause() {
     )
     .unwrap();
     let loaded = Heap::load(&bytes, 0x4000_0000).unwrap();
-    assert_eq!(RUNTIME_LAYOUT_VERSION, 10);
+    assert_eq!(RUNTIME_LAYOUT_VERSION, 11);
     assert_eq!(
         image_flags::layout_version(loaded.meta.flags),
         RUNTIME_LAYOUT_VERSION
