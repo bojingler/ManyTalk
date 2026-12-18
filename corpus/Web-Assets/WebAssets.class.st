@@ -7623,7 +7623,7 @@ customElements.define(''mt-approvals'', MtApprovals);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 91493 bytes, in 12 literals of at most 8192 bytes."
+	"web/mt-processes.js, 92284 bytes, in 12 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
 // docs/web-tools.md). Two kinds of facts, labelled as such in the page:
@@ -8116,6 +8116,7 @@ export function activityText(event, ownSession = null) {
 
 class MtProcesses extends HTMLElement {
   #rows = null;
+  #processesTable = null;
   #ledger = null;
   #actorRows = null;
   #chains = null;
@@ -8301,9 +8302,9 @@ class MtProcesses extends HTMLElement {
   }
 
   /** The last diag.collections answer shown, as a plain object, or null. */
-  get collections() {
 '.
-		'    return this.#collectionData === null ? null : { ...this.#collectionData };
+		'  get collections() {
+    return this.#collectionData === null ? null : { ...this.#collectionData };
   }
 
   /** The rows shown, as plain objects. */
@@ -8464,6 +8465,12 @@ class MtProcesses extends HTMLElement {
         workspaces.set(Number(match[1]), match[2]);
       }
     }
+    // The local columns (ADR-037, slice WS-Y4) only where some process has a local domain, that
+    // is under --low-latency: without it they are blank and would only push the Server control
+    // column out of a narrow window.
+    const local = processes.some(
+      (row) => Number.isInteger(row.localWords) || Number.isInteger(row.localFreezes));
+    this.#processesTable.dataset.local = local ? ''on'' : ''off'';
     this.#rows.replaceChildren();
     for (const row of processes) {
       const tr = document.createElement(''tr'');
@@ -8485,15 +8492,15 @@ class MtProcesses extends HTMLElement {
       if (isSelf) {
         tr.title = ''This connection'';
       }
-      for (const [key] of COLUMNS) {
+'.
+		'      for (const [key] of COLUMNS) {
         const td = document.createElement(''td'');
         td.className = `mt-table-cell mt-table-${key}`;
         const value = row[key];
         if (key === ''inTransaction'') {
           td.textContent = value === true ? IN_TRANSACTION_TEXT : '''';
           if (value === true) {
-'.
-		'            td.title = ''Runs a transaction — inside an attempt, at its retry point or as a member of a closed-child family —, provisional until it commits: see Provisional attempts (diagnostics, §4.16.7)'';
+            td.title = ''Runs a transaction — inside an attempt, at its retry point or as a member of a closed-child family —, provisional until it commits: see Provisional attempts (diagnostics, §4.16.7)'';
           }
         } else if (key === ''workers'') {
           // The owner''s decision D43 (slice WS-E9.2): the workers active for the process — the one
@@ -8644,12 +8651,12 @@ class MtProcesses extends HTMLElement {
   }
 
   /**
-   * Closes the actor this session keeps under ref (lifecycle.closeActor, slice WS-E9.2; §15.7),
+'.
+		'   * Closes the actor this session keeps under ref (lifecycle.closeActor, slice WS-E9.2; §15.7),
    * after a confirmation unless confirmed is true; answers whether the image closed it.
    */
   async closeActor(ref, name = null, confirmed = false) {
-'.
-		'    const label = typeof name === ''string'' ? `the actor ''${name}''` : `the actor ${ref}`;
+    const label = typeof name === ''string'' ? `the actor ''${name}''` : `the actor ${ref}`;
     if (!confirmed && !window.confirm(`Close ${label}? New messages fail, queued ones never start, and a running turn is cancelled (§15.7).`)) {
       return false;
     }
@@ -8802,7 +8809,8 @@ class MtProcesses extends HTMLElement {
     // transactions; an image before slice WS-E9.2 answers no level0, and lists none.
     const level0 = Number.isInteger(attempts.level0) ? attempts.level0 : records.filter(isLevelZeroAttempt).length;
     const transactions = Math.max(total - level0, 0);
-    this.#attemptTotals = {
+'.
+		'    this.#attemptTotals = {
       total,
       byState: { ...(attempts.byState ?? {}) },
       retries,
@@ -8812,8 +8820,7 @@ class MtProcesses extends HTMLElement {
       level0,
       level0ByState: { ...(attempts.level0ByState ?? {}) },
     };
-'.
-		'    const notes = [counted(transactions, ''live transaction'')];
+    const notes = [counted(transactions, ''live transaction'')];
     if (transactions > 0) {
       const states = describeTally(attempts.byState);
       if (states) {
@@ -8975,7 +8982,8 @@ class MtProcesses extends HTMLElement {
         if (edge.actor) {
           names.add(edge.actor);
         }
-        if (edge.target) {
+'.
+		'        if (edge.target) {
           names.add(edge.target);
         }
       }
@@ -8986,8 +8994,7 @@ class MtProcesses extends HTMLElement {
   /** The pids of the processes on a chain that is a cycle: the waiting ones and their targets. */
   #cyclePids() {
     const pids = new Set();
-'.
-		'    for (const chain of this.#chainData) {
+    for (const chain of this.#chainData) {
       if (chain.cycle !== true) {
         continue;
       }
@@ -9201,7 +9208,8 @@ class MtProcesses extends HTMLElement {
     box.type = ''checkbox'';
     box.addEventListener(''change'', onChange);
     wrapper.append(box, document.createTextNode(` ${label}`));
-    return [wrapper, box];
+'.
+		'    return [wrapper, box];
   }
 
   #build() {
@@ -9209,8 +9217,7 @@ class MtProcesses extends HTMLElement {
     const bar = document.createElement(''div'');
     bar.className = ''mt-toolbar'';
     const refreshButton = document.createElement(''button'');
-'.
-		'    refreshButton.type = ''button'';
+    refreshButton.type = ''button'';
     refreshButton.className = ''mt-button'';
     refreshButton.textContent = ''Refresh'';
     refreshButton.title = ''Ask the image for its processes, provisional attempts, actors and ledger counts now'';
@@ -9303,6 +9310,13 @@ class MtProcesses extends HTMLElement {
     note.textContent = ''Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every tab\''s session runs in a task named session <n>, which serves its connection and every tool, and its evaluations in the turns of an actor named session <n> evaluations, which holds its inspector\''s objects (a connection runs in a task named connection <handle> until its session takes it). Cancel… on an evaluation\''s row — this tab\''s too — cancels that evaluation alone (server.cancelEvaluation): its session and its objects go on. Cancel… on another session\''s row cancels that task (server.cancelConnection): the session ends, and its tab reconnects to a new one. Workers counts the workers active for a process now — the one running it, those running its speculative attempts and those running the members of its structured operations, at any depth, so an evaluation running a parallelCollect: over fifteen workers shows 15 —, and the line above the table the busy workers of the total; a process another worker runs is listed with its name and steps. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.'';
     const table = document.createElement(''table'');
     table.className = ''mt-table'';
+    table.dataset.local = ''off'';
+    this.#processesTable = table;
+    // The table scrolls sideways where the window is narrower than its columns, so that every
+    // row''s Server control stays within reach.
+    const tableScroll = document.createElement(''div'');
+    tableScroll.className = ''mt-table-scroll'';
+    tableScroll.append(table);
     const thead = document.createElement(''thead'');
     const headRow = document.createElement(''tr'');
     for (const [key, title] of COLUMNS) {
@@ -9316,7 +9330,8 @@ class MtProcesses extends HTMLElement {
     controlHead.scope = ''col'';
     controlHead.className = ''mt-table-head mt-table-control'';
     controlHead.textContent = ''Server control'';
-    controlHead.title = ''server.cancelEvaluation: cancel a session\''s evaluation alone (slice WS-E9.0); server.cancelConnection: cancel another session\''s task (ADR-021 D.5) — controls of the server, not lifecycle or debug operations'';
+'.
+		'    controlHead.title = ''server.cancelEvaluation: cancel a session\''s evaluation alone (slice WS-E9.0); server.cancelConnection: cancel another session\''s task (ADR-021 D.5) — controls of the server, not lifecycle or debug operations'';
     headRow.append(controlHead);
     thead.append(headRow);
     this.#rows = document.createElement(''tbody'');
@@ -9326,9 +9341,8 @@ class MtProcesses extends HTMLElement {
     // The busy workers of the total (diag.workers; the owner''s decision D43, slice WS-E9.2).
     this.#workersLine = document.createElement(''p'');
     this.#workersLine.className = ''mt-processes-note mt-workers-line'';
-'.
-		'    this.#workersLine.title = ''diag.workers: the executor\''s workers by number — busy, polling for work, asleep — never which worker runs what (§31)'';
-    tableSection.append(tableHeading, note, this.#workersLine, table);
+    this.#workersLine.title = ''diag.workers: the executor\''s workers by number — busy, polling for work, asleep — never which worker runs what (§31)'';
+    tableSection.append(tableHeading, note, this.#workersLine, tableScroll);
 
     const attemptsSection = document.createElement(''section'');
     attemptsSection.className = ''mt-processes-section mt-attempts'';
@@ -9421,7 +9435,8 @@ class MtProcesses extends HTMLElement {
     collectionsHeading.append('' '', this.#kindBadge(''diag.collections''));
     const collectionsNote = document.createElement(''p'');
     collectionsNote.className = ''mt-processes-note'';
-    collectionsNote.textContent = ''Diagnostics (§29.1, §31): the stop-the-world collector\''s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited, and what asked for them and their pauses in buckets (the System view groups them); counts only.'';
+'.
+		'    collectionsNote.textContent = ''Diagnostics (§29.1, §31): the stop-the-world collector\''s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited, and what asked for them and their pauses in buckets (the System view groups them); counts only.'';
     this.#collections = document.createElement(''dl'');
     this.#collections.className = ''mt-collections-counters'';
     collectionsSection.append(collectionsHeading, collectionsNote, this.#collections);
@@ -9430,8 +9445,7 @@ class MtProcesses extends HTMLElement {
     const activitySection = document.createElement(''section'');
     activitySection.className = ''mt-processes-section mt-activity'';
     activitySection.dataset.kind = ''diagnostics'';
-'.
-		'    const activityHeading = document.createElement(''h3'');
+    const activityHeading = document.createElement(''h3'');
     activityHeading.className = ''mt-processes-heading'';
     activityHeading.textContent = ''Activity'';
     // Not lifecycle (the review of slice WS-MV2): what the listener tells of every session — its
@@ -12427,7 +12441,7 @@ customElements.define(''mt-system'', MtSystem);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 40142 bytes, in 5 literals of at most 8192 bytes."
+	"web/style.css, 40483 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
 		'/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
@@ -13584,6 +13598,17 @@ mt-inspector[data-busy="true"] * {
   font-weight: 600;
 }
 
+/* The processes table scrolls sideways in a narrow window, its Server control within reach; its
+   local columns (ADR-037) show only under --low-latency (data-local="on"). */
+.mt-table-scroll {
+  overflow-x: auto;
+}
+
+.mt-table[data-local="off"] .mt-table-localWords,
+.mt-table[data-local="off"] .mt-table-localFreezes {
+  display: none;
+}
+
 .mt-table-pid,
 .mt-table-band,
 .mt-table-steps,
@@ -13592,7 +13617,8 @@ mt-inspector[data-busy="true"] * {
 }
 
 /* The busy workers of the total above the processes table (diag.workers; D43, slice WS-E9.2). */
-.mt-workers-line {
+'.
+		'.mt-workers-line {
   font-family: var(--mt-mono);
 }
 
@@ -13615,8 +13641,7 @@ mt-inspector[data-busy="true"] * {
 
 .mt-processes-ledger {
   display: grid;
-'.
-		'  grid-template-columns: max-content max-content;
+  grid-template-columns: max-content max-content;
   gap: 2px 16px;
   margin: 0;
   font: 13px/1.5 var(--mt-mono);
@@ -14021,7 +14046,8 @@ mt-inspector[data-busy="true"] * {
 }
 
 .mt-system-show {
-  display: inline-flex;
+'.
+		'  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 10px;
@@ -14040,8 +14066,7 @@ mt-inspector[data-busy="true"] * {
 .mt-system-collect-line {
   margin: 0;
   padding: 6px 12px;
-'.
-		'  border-bottom: 1px solid var(--mt-border);
+  border-bottom: 1px solid var(--mt-border);
   font-family: var(--mt-mono);
 }
 

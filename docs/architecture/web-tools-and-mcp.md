@@ -80,7 +80,8 @@ handles (§28.1, §31):
   cause with the footprint bound's first as D193 (6)'s pressure, the local collections, escapes,
   the space now, the stops' take, the `Freeze` rows that froze the most, the checks; `{ on }` alone
   without the switch), shown by the System view's section of its own, and each process's local
-  words and freezes in the Processes view's table
+  words and freezes in the Processes view's table, whose two local columns show only under the
+  switch and which scrolls sideways where the window is narrower than its columns
   ([part 5](heap-and-collector.md#the-process-local-young-space)). Since WS-E11 (the counters'
   plan's groups A, C and D) `diag.system` answers the pressure counters too, each read generically
   and shown by a System view section of its own: `triggers` and `pauses`, the collections by what
