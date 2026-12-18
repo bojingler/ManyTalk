@@ -101,7 +101,7 @@
 //! - **(B)** an item is dispatched only once the journal has registered the key's complete
 //!   association and authorized the attempt, which is open (no answer of the journal has closed
 //!   it since), and after its home has committed `Registered` (§6.4.1 L1600–L1606: "durable
-//!   registration of complete association → authorized external dispatch"; §7.6 L2726: "no
+//!   registration of complete association → authorized external dispatch"; L1616; §7.6 L2726: "no
 //!   dispatch before registration");
 //! - **(N)** at a recipient without idempotency, at most one attempt outstanding: no dispatch while
 //!   another of the effect is in flight, no more dispatches than one and one for each
@@ -1009,10 +1009,11 @@ impl Outbox {
             // The fault: the leader registers a key the journal lost, its items past `Pending`.
             return Some(self.key_mask[k]);
         }
-        let first = self.items_of(k).find(|&i| {
-            s.items[i].home == Life::Pending
-                && !matches!(s.items[i].know, Know::Reg | Know::Quarantined)
-        })?;
+        // A pending item that the leader has not registered in its term. It knows nothing else of
+        // a pending item, which has had no attempt (L1616), but under the faults that dispatch it.
+        let first = self
+            .items_of(k)
+            .find(|&i| s.items[i].home == Life::Pending && s.items[i].know == Know::Nothing)?;
         if self.cfg.fault == Some(Fault::PartialAssociation) {
             Some(1 << first)
         } else {
