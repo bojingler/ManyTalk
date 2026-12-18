@@ -40,6 +40,14 @@
 //! - a `register` of a key no committed completion of the home holds; a call naming an effect ID
 //!   of no item, or of another home's; and the registrations of a key, judged by what the journal
 //!   holds (below, 'One key, several items');
+//! - at a recipient without idempotency, a reconciliation that allows a further attempt (a
+//!   `reconcile` with `another` that took effect) after a call of the effect made its order:
+//!   answered `created`, or `lost` or `ambiguous`, which took effect (§6.4.5). TESSERA v1.6's
+//!   fifth draft (§6.4.2 L1638): "A further attempt is such an action only where reconciliation
+//!   establishes that no attempt authorized for the item made an order ... What the recipient
+//!   holds shows the first". The second half, that none can still be dispatched or arrive, the
+//!   history shows only after the fact, by a call that reaches the recipient after the
+//!   reconciliation (below);
 //! - an attempt authorized for an effect that no registration that took effect holds, once the
 //!   effect is resolved, or numbered at or below an attempt the journal had already given or
 //!   shown ("one more than the effect's last"); for a recipient without idempotency, attempt n
@@ -49,7 +57,16 @@
 //! - a dispatch to the recipient that is not under the effect's latest authorization still open:
 //!   no authorization answered before it, or one whose attempt a `report` or a reconciliation has
 //!   since closed (a blind retry, L1638: "suspends blind retry"); for a recipient without
-//!   idempotency, a second call under one attempt that may have made a second order;
+//!   idempotency, a second call under one attempt that may have made a second order. A call is
+//!   noted when it reaches the recipient, so one after the latest attempt's outcome was reported
+//!   unknown is accepted as that attempt's own packet, sent before the report and late (L1638:
+//!   "A worker lease expiring does not prove its earlier packet cannot arrive"; TESSERA v1.6's
+//!   fifth draft: "none in flight"), where it can be: no call of it has reached the recipient
+//!   before (but one answered `unavailable`), and no reconciliation has answered it since, after
+//!   which none can arrive (L1638, §6.4.1 L1620: "An attempt that an earlier reconciliation
+//!   answered stays answered"). The recipient event names no attempt, so a resend of an attempt
+//!   whose first packet never arrived looks the same and is accepted too: either way one call of
+//!   it arrives;
 //! - from an idempotent recipient (or the defect), a second `created` for one effect ID after a
 //!   call that made the order or may have, and an `exists` for an effect ID that no earlier call
 //!   created: the defect "seen before create" of §7.6 L2656 shows itself so (§6.4.2 L1630 to
@@ -122,8 +139,9 @@
 use std::collections::{HashMap, HashSet};
 
 use super::super::history::{
-    Body, Dispatch, Entry, Fault, History, ItemState, JournalAnswer, JournalCall, JournalState,
-    Key, Oid, OutboxChange, Outcome, RecipientAnswer, RecipientKind, Record, Resolution,
+    Body, Delivered, Dispatch, Entry, Fault, History, ItemState, JournalAnswer, JournalCall,
+    JournalState, Key, Oid, OutboxChange, Outcome, RecipientAnswer, RecipientKind, Record,
+    Resolution,
 };
 use super::{Check, Finding, Verdict};
 
@@ -270,11 +288,18 @@ struct Shown {
     /// reconciliation of it has taken effect since.
     latest: Option<u64>,
     open: bool,
-    /// A recipient without idempotency: the dispatches under the latest attempt that may have
-    /// made an order (any but one answered `unavailable`).
+    /// The dispatches under the latest attempt that reached the recipient and may have made an
+    /// order (any but one answered `unavailable`).
     calls: u32,
+    /// Whether a packet of the latest attempt may still be on its way: its outcome was reported
+    /// unknown, and no reconciliation has answered it since (§6.4.2 L1638: "A worker lease
+    /// expiring does not prove its earlier packet cannot arrive").
+    late: bool,
     /// An idempotent recipient (or the defect): whether a dispatch made the order or may have.
     ordered: bool,
+    /// The `seq` of the first call of the effect that made its order at the recipient: answered
+    /// `created` or `exists`, or `lost` or `ambiguous`, which took effect (§6.4.5).
+    made: Option<u64>,
     /// Version 11: the `seq` of the `forget` that took effect while the journal knew the effect,
     /// where no registration of it has taken effect since: the journal knows neither the effect
     /// nor the registration that named it (§6.4.1 L1620; the format's `forget`).
@@ -306,6 +331,7 @@ impl Shown {
             self.latest = Some(n);
             self.open = true;
             self.calls = 0;
+            self.late = false;
         }
     }
 
@@ -597,7 +623,12 @@ impl Lifecycle {
                 }
                 s.authorize(seq, n);
             }
-            (JournalCall::Report { attempt, .. }, answer) => {
+            (
+                JournalCall::Report {
+                    attempt, outcome, ..
+                },
+                answer,
+            ) => {
                 if answer == JournalAnswer::Resolved {
                     s.resolved.push(seq);
                 }
@@ -608,6 +639,11 @@ impl Lifecycle {
                     JournalAnswer::Fault(f) => took_effect(f),
                     _ => false,
                 };
+                if closes && s.open && s.latest == Some(*attempt) {
+                    // An outcome reported unknown leaves the attempt's packet possibly on its way;
+                    // a definite one, or a resolution, does not.
+                    s.late = *outcome == Delivered::Unknown && answer != JournalAnswer::Resolved;
+                }
                 if closes {
                     s.close(Some(*attempt));
                 }
@@ -656,9 +692,27 @@ impl Lifecycle {
                     }
                     _ => None,
                 };
+                // TESSERA v1.6's fifth draft: a further attempt at a recipient without idempotency
+                // only where no attempt made an order, which what the recipient holds shows.
+                if allows == Some(Resolution::Another)
+                    && kind == RecipientKind::NonIdempotent
+                    && let Some(at) = s.made
+                {
+                    wrong.push(format!(
+                        "a reconciliation allows a further attempt of effect ID {id}, at a \
+                         recipient without idempotency, after the call at seq {at} made its \
+                         order (created, or lost or ambiguous: the call took effect, §6.4.5): \
+                         \"A further attempt is such an action only where reconciliation \
+                         establishes that no attempt authorized for the item made an order ... \
+                         What the recipient holds shows the first\" (§6.4.2 L1638)"
+                    ));
+                }
                 if let Some(r) = allows {
+                    // It answers the attempt, which stays answered: no packet of it can still
+                    // arrive (§6.4.2 L1638; §6.4.1 L1620).
                     s.reconciled.push((seq, r));
                     s.close(None);
+                    s.late = false;
                 }
             }
             _ => {}
@@ -979,10 +1033,19 @@ impl Lifecycle {
                  it: the order is durable registration, then authorized external dispatch \
                  (§6.4.1 L1602), and each dispatch is under an authorized attempt (the format)"
             )),
+            // The history notes a call when it reaches the recipient: after an outcome reported
+            // unknown, attempt n's own packet may still arrive, sent before the report, and that
+            // is no retry (§6.4.2 L1638: "A worker lease expiring does not prove its earlier
+            // packet cannot arrive"). It can be that packet while none of attempt n has reached
+            // the recipient and no reconciliation has answered the attempt.
+            (Some(_), false) if s.late && s.calls == 0 => {}
             (Some(n), false) => wrong.push(format!(
                 "a dispatch of effect ID {id} once its latest attempt {n} is reported or \
-                 reconciled, before another is authorized: a dispatch is under the effect's \
-                 latest authorization, and uncertainty \"suspends blind retry\" (§6.4.2 L1638)"
+                 reconciled, before another is authorized, where it cannot be attempt {n}'s \
+                 packet still on its way (one reached the recipient before, a reconciliation \
+                 answered the attempt, or its outcome was definite): a dispatch is under the \
+                 effect's latest authorization, and uncertainty \"suspends blind retry\" (§6.4.2 \
+                 L1638)"
             )),
             (Some(_), true) => {}
         }
@@ -1006,17 +1069,25 @@ impl Lifecycle {
                 RecipientAnswer::Rejected | RecipientAnswer::Crashed => false,
             };
             s.ordered |= ordered;
-        } else if let (Some(n), true) = (s.latest, s.open) {
-            if s.calls >= 1 {
-                wrong.push(format!(
-                    "a second dispatch of effect ID {id} under attempt {n}, to a recipient \
-                     without idempotency, after one that made an order or may have: \"durably \
-                     authorize at most one outbound attempt\" (§6.4.2 L1638)"
-                ));
-            }
-            if answer != RecipientAnswer::Fault(Fault::Unavailable) {
-                s.calls += 1;
-            }
+        } else if let (Some(n), true) = (s.latest, s.open)
+            && s.calls >= 1
+        {
+            wrong.push(format!(
+                "a second dispatch of effect ID {id} under attempt {n}, to a recipient without \
+                 idempotency, after one that made an order or may have: \"durably authorize at \
+                 most one outbound attempt\" (§6.4.2 L1638)"
+            ));
+        }
+        if answer != RecipientAnswer::Fault(Fault::Unavailable) {
+            s.calls += 1;
+        }
+        let made = match answer {
+            RecipientAnswer::Created | RecipientAnswer::Exists => true,
+            RecipientAnswer::Fault(f) => took_effect(f),
+            RecipientAnswer::Rejected | RecipientAnswer::Crashed => false,
+        };
+        if made && s.made.is_none() {
+            s.made = Some(seq);
         }
         for msg in wrong {
             self.reject(Check::Recipient, seq, msg);

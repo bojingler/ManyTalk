@@ -4988,15 +4988,25 @@ def a_v9_whole_lifecycle(g: Group):
 @fixture3
 def a_v9_unresolved_reconciled(g: Group):
     """§6.4.2 L1638 ("A crash, timeout, or ambiguous response produces UnresolvedDelivery(effectId)
-    and suspends blind retry ... Reconciliation may authorize a safe next action"), §6.4.1 L1616,
-    §6.4.5 L1783, §1.5 and §7.3 (retirement while an item is unresolved): a recipient without
-    idempotency. The first item's reply is ambiguous, its outcome unknown: unresolvedDelivery; the
-    journal refuses another attempt; the sale's key is retired meanwhile; the test reconciles
-    with another attempt, which is authorized, dispatched and resolved. The second item's reply is
-    lost, it is unresolved, and the test reconciles it resolved. Both are compacted."""
-    a = unresolved9(g)
+    and suspends blind retry ... Reconciliation may authorize a safe next action"; TESSERA v1.6's
+    fifth draft: a further attempt only where no attempt made an order and none can still be
+    dispatched or arrive), §6.4.1 L1616, §6.4.5 L1783, §1.5 and §7.3 (retirement while an item is
+    unresolved): a recipient without idempotency. The first item's attempt 1 is authorized and
+    committed dispatching, and the leader crashes before it sends it: no call reaches the
+    recipient. The new leader reports the outcome unknown: unresolvedDelivery; the journal refuses
+    another attempt; the sale's key is retired meanwhile; the test, finding no order and nothing
+    on its way, reconciles with another attempt, which is authorized, dispatched and resolved. The
+    second item's reply is lost, it is unresolved, and the test reconciles it resolved. Both are
+    compacted."""
+    stock9(g, "nonIdempotent")
+    a = sell9(g, "o-1")
     b = sell9(g, "o-2")
+    registered9(g, a)
     registered9(g, b)
+    dispatching9(g, a, 1)
+    g.new_term(2)
+    report(g, a, 1, "unknown", "unresolved")
+    obc(g, (a, "unresolvedDelivery", 1))
     authorize(g, a, "refused")
     g.retire(2, a["key"])
     reconcile(g, a, "another", "retryable")
@@ -5242,6 +5252,20 @@ def r_v9_second_attempt_outstanding(g: Group):
     dispatching9(g, a, 1)
     deliver(g, a, "lost")
     g.mark("reject", authorize(g, a, attempt=2))
+
+
+@fixture3
+def r_v9_another_after_an_order(g: Group):
+    """TESSERA v1.6's fifth draft, §6.4.2 L1638 ("A further attempt is such an action only where
+    reconciliation establishes that no attempt authorized for the item made an order ... What the
+    recipient holds shows the first"), §6.4.5 (a lost or ambiguous call took effect): a recipient
+    without idempotency; attempt 1's reply is ambiguous, so its order exists, the outcome is
+    reported unknown and the item unresolvedDelivery; the test reconciles it with another attempt,
+    which is authorized, dispatched and makes a second order."""
+    a = unresolved9(g)
+    g.mark("reject", reconcile(g, a, "another", "retryable"))
+    dispatching9(g, a, 2)
+    deliver(g, a, "created")
 
 
 @fixture3
@@ -5628,14 +5652,15 @@ def a_v10_replacement_quarantined(g: Group):
 def a_v10_items_apart(g: Group):
     """§6.4.1 L1607, L1616, §6.4.2 L1638, the format ("Dispatch order": none across the ordinals
     of one request, §6.4.1): a recipient without idempotency; the two items of one key, registered
-    together, then each on its own: the first's reply is ambiguous and it is unresolvedDelivery,
-    while the second is created, resolved and compacted; the first is then reconciled to another
-    attempt, created, resolved and compacted."""
+    together, then each on its own: the first's dispatch is lost on its way, no call of it
+    reaching the recipient, its outcome reported unknown and it unresolvedDelivery, while the
+    second is created, resolved and compacted; the first is then reconciled to another attempt
+    (no order, nothing on its way: TESSERA v1.6's fifth draft, L1638), created, resolved and
+    compacted."""
     stock10(g, "nonIdempotent", count=2)
     a, b = sell_two(g, "o-12", "o-1", "o-2")
     both_registered(g, [a, b])
     dispatching9(g, a, 1)
-    deliver(g, a, "ambiguous")
     report(g, a, 1, "unknown", "unresolved")
     obc(g, (a, "unresolvedDelivery", 1))
     created_and_resolved(g, b)
@@ -6173,6 +6198,49 @@ def r_v11_authorize_unknown_while_known(g: Group):
     effect): a registered item, not forgotten, and its authorize answered unknown."""
     a, _ = two_sales11(g)
     g.mark("reject", authorize(g, a, "unknown"))
+
+
+@fixture3
+def a_v11_late_packet(g: Group):
+    """§6.4.2 L1638 ("A worker lease expiring does not prove its earlier packet cannot arrive";
+    v1.6's fifth draft: "none that a leader or a worker holds unsent, and none in flight"): a
+    recipient without idempotency. Attempt 1 is authorized and the home commits it dispatching;
+    the leader crashes with the attempt's packet on its way. The new leader reports the outcome
+    unknown (unresolved) and commits the item unresolvedDelivery, and no reconciliation allows
+    anything. Then attempt 1's late packet reaches the recipient and makes the one order (the
+    history notes a call when it arrives: no retry), the test reconciles the item resolved, and it
+    is acknowledged and compacted."""
+    stock11(g, "nonIdempotent")
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    dispatching9(g, a, 1)
+    g.new_term(2)
+    report(g, a, 1, "unknown", "unresolved")
+    obc(g, (a, "unresolvedDelivery", 1))
+    authorize(g, a, "refused")
+    deliver(g, a, "created")
+    reconcile(g, a, "resolve", "resolved")
+    obc(g, (a, "resolved", 1))
+    compacted9(g, a, 1)
+
+
+@fixture3
+def r_v11_packet_after_reconciliation(g: Group):
+    """§6.4.2 L1638 (v1.6's fifth draft: a further attempt only where reconciliation establishes
+    that no attempt can still be dispatched or arrive), §6.4.1 L1620 ("An attempt that an earlier
+    reconciliation answered stays answered"): a recipient without idempotency. Attempt 1's outcome
+    is reported unknown (unresolved), no call of it having reached the recipient, and the test
+    reconciles it with another attempt; then a call of the effect reaches the recipient before
+    attempt 2 is authorized. It cannot be attempt 1's late packet, which the reconciliation
+    answered."""
+    stock11(g, "nonIdempotent")
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    dispatching9(g, a, 1)
+    report(g, a, 1, "unknown", "unresolved")
+    obc(g, (a, "unresolvedDelivery", 1))
+    reconcile(g, a, "another", "retryable")
+    g.mark("reject", deliver(g, a, "created"))
 
 
 def stock10_registered(g: Group) -> dict:

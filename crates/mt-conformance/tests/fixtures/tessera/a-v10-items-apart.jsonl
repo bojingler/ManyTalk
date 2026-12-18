@@ -11,21 +11,20 @@
 {"seq": 10, "kind": "entry", "index": 5, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 5, "record": {"changes": [{"effectId": "00000000000000020000000000000001", "state": "registered", "attempt": 0}, {"effectId": "00000000000000020000000000000002", "state": "registered", "attempt": 0}]}}
 {"seq": 11, "time": 11000, "kind": "journal", "op": "authorize", "home": 2, "effectId": "00000000000000020000000000000001", "attempt": 1, "answer": "authorized"}
 {"seq": 12, "kind": "entry", "index": 6, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 6, "record": {"changes": [{"effectId": "00000000000000020000000000000001", "state": "dispatching", "attempt": 1}]}}
-{"seq": 13, "time": 13000, "kind": "recipient", "home": 2, "op": "create", "effectId": "00000000000000020000000000000001", "order": [2, 4, 1], "answer": "ambiguous"}
-{"seq": 14, "time": 14000, "kind": "journal", "op": "report", "home": 2, "effectId": "00000000000000020000000000000001", "attempt": 1, "outcome": "unknown", "answer": "unresolved"}
-{"seq": 15, "kind": "entry", "index": 7, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 7, "record": {"changes": [{"effectId": "00000000000000020000000000000001", "state": "unresolvedDelivery", "attempt": 1}]}}
-{"seq": 16, "time": 16000, "kind": "journal", "op": "authorize", "home": 2, "effectId": "00000000000000020000000000000002", "attempt": 1, "answer": "authorized"}
-{"seq": 17, "kind": "entry", "index": 8, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 8, "record": {"changes": [{"effectId": "00000000000000020000000000000002", "state": "dispatching", "attempt": 1}]}}
-{"seq": 18, "time": 18000, "kind": "recipient", "home": 2, "op": "create", "effectId": "00000000000000020000000000000002", "order": [2, 4, 2], "answer": "created"}
-{"seq": 19, "time": 19000, "kind": "journal", "op": "report", "home": 2, "effectId": "00000000000000020000000000000002", "attempt": 1, "outcome": "created", "answer": "resolved"}
-{"seq": 20, "kind": "entry", "index": 9, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 9, "record": {"changes": [{"effectId": "00000000000000020000000000000002", "state": "resolved", "attempt": 1}]}}
-{"seq": 21, "time": 21000, "kind": "journal", "op": "acknowledge", "home": 2, "effectId": "00000000000000020000000000000002", "answer": "acknowledged"}
-{"seq": 22, "kind": "entry", "index": 10, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 10, "record": {"changes": [{"effectId": "00000000000000020000000000000002", "state": "compacted", "attempt": 1}]}}
-{"seq": 23, "time": 23000, "kind": "journal", "op": "reconcile", "effectId": "00000000000000020000000000000001", "resolution": "another", "answer": "retryable"}
-{"seq": 24, "time": 24000, "kind": "journal", "op": "authorize", "home": 2, "effectId": "00000000000000020000000000000001", "attempt": 2, "answer": "authorized"}
-{"seq": 25, "kind": "entry", "index": 11, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 11, "record": {"changes": [{"effectId": "00000000000000020000000000000001", "state": "dispatching", "attempt": 2}]}}
-{"seq": 26, "time": 26000, "kind": "recipient", "home": 2, "op": "create", "effectId": "00000000000000020000000000000001", "order": [2, 4, 1], "answer": "created"}
-{"seq": 27, "time": 27000, "kind": "journal", "op": "report", "home": 2, "effectId": "00000000000000020000000000000001", "attempt": 2, "outcome": "created", "answer": "resolved"}
-{"seq": 28, "kind": "entry", "index": 12, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 12, "record": {"changes": [{"effectId": "00000000000000020000000000000001", "state": "resolved", "attempt": 2}]}}
-{"seq": 29, "time": 29000, "kind": "journal", "op": "acknowledge", "home": 2, "effectId": "00000000000000020000000000000001", "answer": "acknowledged"}
-{"seq": 30, "kind": "entry", "index": 13, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 13, "record": {"changes": [{"effectId": "00000000000000020000000000000001", "state": "compacted", "attempt": 2}]}}
+{"seq": 13, "time": 13000, "kind": "journal", "op": "report", "home": 2, "effectId": "00000000000000020000000000000001", "attempt": 1, "outcome": "unknown", "answer": "unresolved"}
+{"seq": 14, "kind": "entry", "index": 7, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 7, "record": {"changes": [{"effectId": "00000000000000020000000000000001", "state": "unresolvedDelivery", "attempt": 1}]}}
+{"seq": 15, "time": 15000, "kind": "journal", "op": "authorize", "home": 2, "effectId": "00000000000000020000000000000002", "attempt": 1, "answer": "authorized"}
+{"seq": 16, "kind": "entry", "index": 8, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 8, "record": {"changes": [{"effectId": "00000000000000020000000000000002", "state": "dispatching", "attempt": 1}]}}
+{"seq": 17, "time": 17000, "kind": "recipient", "home": 2, "op": "create", "effectId": "00000000000000020000000000000002", "order": [2, 4, 2], "answer": "created"}
+{"seq": 18, "time": 18000, "kind": "journal", "op": "report", "home": 2, "effectId": "00000000000000020000000000000002", "attempt": 1, "outcome": "created", "answer": "resolved"}
+{"seq": 19, "kind": "entry", "index": 9, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 9, "record": {"changes": [{"effectId": "00000000000000020000000000000002", "state": "resolved", "attempt": 1}]}}
+{"seq": 20, "time": 20000, "kind": "journal", "op": "acknowledge", "home": 2, "effectId": "00000000000000020000000000000002", "answer": "acknowledged"}
+{"seq": 21, "kind": "entry", "index": 10, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 10, "record": {"changes": [{"effectId": "00000000000000020000000000000002", "state": "compacted", "attempt": 1}]}}
+{"seq": 22, "time": 22000, "kind": "journal", "op": "reconcile", "effectId": "00000000000000020000000000000001", "resolution": "another", "answer": "retryable"}
+{"seq": 23, "time": 23000, "kind": "journal", "op": "authorize", "home": 2, "effectId": "00000000000000020000000000000001", "attempt": 2, "answer": "authorized"}
+{"seq": 24, "kind": "entry", "index": 11, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 11, "record": {"changes": [{"effectId": "00000000000000020000000000000001", "state": "dispatching", "attempt": 2}]}}
+{"seq": 25, "time": 25000, "kind": "recipient", "home": 2, "op": "create", "effectId": "00000000000000020000000000000001", "order": [2, 4, 1], "answer": "created"}
+{"seq": 26, "time": 26000, "kind": "journal", "op": "report", "home": 2, "effectId": "00000000000000020000000000000001", "attempt": 2, "outcome": "created", "answer": "resolved"}
+{"seq": 27, "kind": "entry", "index": 12, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 12, "record": {"changes": [{"effectId": "00000000000000020000000000000001", "state": "resolved", "attempt": 2}]}}
+{"seq": 28, "time": 28000, "kind": "journal", "op": "acknowledge", "home": 2, "effectId": "00000000000000020000000000000001", "answer": "acknowledged"}
+{"seq": 29, "kind": "entry", "index": 13, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 13, "record": {"changes": [{"effectId": "00000000000000020000000000000001", "state": "compacted", "attempt": 2}]}}
