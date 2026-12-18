@@ -6175,6 +6175,49 @@ def r_v11_authorize_unknown_while_known(g: Group):
     g.mark("reject", authorize(g, a, "unknown"))
 
 
+@fixture3
+def a_v11_late_packet(g: Group):
+    """§6.4.2 L1638 ("A worker lease expiring does not prove its earlier packet cannot arrive";
+    v1.6's fifth draft: "none that a leader or a worker holds unsent, and none in flight"): a
+    recipient without idempotency. Attempt 1 is authorized and the home commits it dispatching;
+    the leader crashes with the attempt's packet on its way. The new leader reports the outcome
+    unknown (unresolved) and commits the item unresolvedDelivery, and no reconciliation allows
+    anything. Then attempt 1's late packet reaches the recipient and makes the one order (the
+    history notes a call when it arrives: no retry), the test reconciles the item resolved, and it
+    is acknowledged and compacted."""
+    stock11(g, "nonIdempotent")
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    dispatching9(g, a, 1)
+    g.new_term(2)
+    report(g, a, 1, "unknown", "unresolved")
+    obc(g, (a, "unresolvedDelivery", 1))
+    authorize(g, a, "refused")
+    deliver(g, a, "created")
+    reconcile(g, a, "resolve", "resolved")
+    obc(g, (a, "resolved", 1))
+    compacted9(g, a, 1)
+
+
+@fixture3
+def r_v11_packet_after_reconciliation(g: Group):
+    """§6.4.2 L1638 (v1.6's fifth draft: a further attempt only where reconciliation establishes
+    that no attempt can still be dispatched or arrive), §6.4.1 L1620 ("An attempt that an earlier
+    reconciliation answered stays answered"): a recipient without idempotency. Attempt 1's outcome
+    is reported unknown (unresolved), no call of it having reached the recipient, and the test
+    reconciles it with another attempt; then a call of the effect reaches the recipient before
+    attempt 2 is authorized. It cannot be attempt 1's late packet, which the reconciliation
+    answered."""
+    stock11(g, "nonIdempotent")
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    dispatching9(g, a, 1)
+    report(g, a, 1, "unknown", "unresolved")
+    obc(g, (a, "unresolvedDelivery", 1))
+    reconcile(g, a, "another", "retryable")
+    g.mark("reject", deliver(g, a, "created"))
+
+
 def stock10_registered(g: Group) -> dict:
     """Version 10, home 2: a sale's item registered; returns it."""
     stock10(g)

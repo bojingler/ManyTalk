@@ -273,6 +273,11 @@ accept! {
     v11_forgotten_registered: "a-v11-forgotten-registered.jsonl",
     v11_forgotten_dispatching: "a-v11-forgotten-dispatching.jsonl",
     v11_forgotten_resolved_and_pending: "a-v11-forgotten-resolved-and-pending.jsonl",
+    // TESSERA v1.6's fifth draft, §6.4.2 L1638 ("A worker lease expiring does not prove its
+    // earlier packet cannot arrive"): at a recipient without idempotency, attempt 1's packet on
+    // its way when its leader crashes, its outcome reported unknown by the next, and the packet
+    // arriving late, after the report, with the one order; reconciled resolved and compacted.
+    v11_late_packet: "a-v11-late-packet.jsonl",
 }
 
 reject! {
@@ -677,6 +682,10 @@ reject! {
         "r-v11-forget-of-a-known-effect-unknown.jsonl" => Journal at 16,
     v11_authorize_unknown_while_known:
         "r-v11-authorize-unknown-while-known.jsonl" => Journal at 16,
+    // The fifth draft, §6.4.2 L1638, §6.4.1 L1620: a call that reaches the recipient after a
+    // reconciliation answered its attempt cannot be that attempt's late packet.
+    v11_packet_after_reconciliation:
+        "r-v11-packet-after-reconciliation.jsonl" => Recipient at 16,
 }
 
 /// One test per history the reader must refuse, naming the line.
@@ -1998,7 +2007,7 @@ fn v11_each_rejection_is_its_own() {
             "{name} must be rejected once:\n{v}"
         );
     }
-    assert_eq!(n, 18, "the rejected fixtures of version 11");
+    assert_eq!(n, 19, "the rejected fixtures of version 11");
 }
 
 /// A version 5 history of one shop-1 home: its creation, a price list of `listed` objects, a
@@ -2172,7 +2181,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 301, "the fixtures generate.py writes");
+    assert_eq!(n, 303, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.
