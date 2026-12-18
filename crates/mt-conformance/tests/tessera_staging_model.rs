@@ -136,7 +136,7 @@
 //!
 //! Each [`Fault`] is a switch; `every_staging_fault_is_found` finds a counterexample with each,
 //! naming the property it breaks, and `the_progress_faults_are_found` the faults that break
-//! progress alone or first (L2859–L2871, L2883–L2887, L2853, and further faults of L2897–L2938
+//! progress alone or first (L2861–L2873, L2885–L2889, L2853, and further faults of L2899–L2940
 //! that one staging home shows); `the_dependency_variants_show_what_falls` runs the variants of
 //! L2794 in which a dependency's assumption fails (a reservation given out again, a timer that
 //! stops) and shows the guarantee that falls with each.
@@ -267,77 +267,77 @@ enum BgOp {
 /// A deliberate fault of §7.8 (L2833 on), each a switch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Fault {
-    /// L2859: staging asserted to complete for every fitting closure whatever time its replies
+    /// L2861: staging asserted to complete for every fitting closure whatever time its replies
     /// take: the model takes a late home for a dependency that holds (an assertion's fault).
     OwedWhenLate,
-    /// L2860, L2902: staging kept past its deadline so that a fitting closure can finish (and a
+    /// L2862, L2904: staging kept past its deadline so that a fitting closure can finish (and a
     /// place kept by an attempt whose supplier never answers).
     KeepPastDeadline,
-    /// L2861: `LimitExceeded(stagedBytes)` for a fitting binding whose replies were slow.
+    /// L2863: `LimitExceeded(stagedBytes)` for a fitting binding whose replies were slow.
     SlowIsTooBig,
-    /// L2862: fit decided by the order of the fetches: a member reached twice counts twice.
+    /// L2864: fit decided by the order of the fetches: a member reached twice counts twice.
     CountTwice,
-    /// L2863: a turn evaluated once its declared roots are staged, before their closures are.
+    /// L2865: a turn evaluated once its declared roots are staged, before their closures are.
     EvaluateEarly,
-    /// L2863: staged again after an evaluation (the re-entry of v1.2).
+    /// L2865: staged again after an evaluation (the re-entry of v1.2).
     ReEnter,
-    /// L2867: an object fetched because the turn reaches it (the field's), not as declared.
+    /// L2869: an object fetched because the turn reaches it (the field's), not as declared.
     FetchReached,
-    /// L2868: an undeclared read answered with a refusal that is not recorded.
+    /// L2870: an undeclared read answered with a refusal that is not recorded.
     RefuseUndeclared,
-    /// L2869: a read declaration required for a reference that a turn only stores.
+    /// L2871: a read declaration required for a reference that a turn only stores.
     StoreNeedsRead,
-    /// L2869: a test declaration that stages the object's closure.
+    /// L2871: a test declaration that stages the object's closure.
     TestStagesClosure,
-    /// L2870: a count toward the bound that differs with the cache: a cached member counts nothing.
+    /// L2872: a count toward the bound that differs with the cache: a cached member counts nothing.
     CacheFree,
-    /// L2871: what an attempt was answered kept for the key's next attempt.
+    /// L2873: what an attempt was answered kept for the key's next attempt.
     KeepAcrossAttempts,
-    /// L2883: a staging place given out of the order of the attempt queue.
+    /// L2885: a staging place given out of the order of the attempt queue.
     PlaceOutOfOrder,
-    /// L2884: the slot given strictly in queue order.
+    /// L2886: the slot given strictly in queue order.
     SlotInQueueOrder,
-    /// L2885: the slot given to a ready attempt ahead of a ready one with an earlier position.
+    /// L2887: the slot given to a ready attempt ahead of a ready one with an earlier position.
     SlotToLater,
-    /// L2886: an attempt refused, and not made to wait, when every staging place is taken.
+    /// L2888: an attempt refused, and not made to wait, when every staging place is taken.
     RefuseWhenFull,
-    /// L2887: two attempts of one key staged and evaluated at once.
+    /// L2889: two attempts of one key staged and evaluated at once.
     NoCoalesce,
-    /// L2853, L2929: an answer of publication that serves an attempt which began staging after
+    /// L2853, L2931: an answer of publication that serves an attempt which began staging after
     /// its request was sent (an attempt answered from an observation evaluated before it was
     /// received).
     AnswerServesLater,
-    /// L2897: a rejection that §1.4 requires reported as a refusal (`NotYetPublished`).
+    /// L2899: a rejection that §1.4 requires reported as a refusal (`NotYetPublished`).
     RefuseNotPublished,
-    /// L2905: a place given up at the staging deadline by an attempt whose staging completed.
+    /// L2907: a place given up at the staging deadline by an attempt whose staging completed.
     DeadlineEndsReady,
-    /// L2906: early shedding with no bound on the age of its evidence.
+    /// L2908: early shedding with no bound on the age of its evidence.
     NoShedBound,
-    /// L2907: early shedding on evidence that another machine reports.
+    /// L2909: early shedding on evidence that another machine reports.
     ShedOnOthers,
-    /// L2907: early shedding on a failed probe that the leader carried from an earlier term.
+    /// L2909: early shedding on a failed probe that the leader carried from an earlier term.
     ProbesAcrossTerms,
-    /// L2908: a leader that does not shed when the conditions of rule 8 hold.
+    /// L2910: a leader that does not shed when the conditions of rule 8 hold.
     NoShed,
-    /// L2913: a fetch after an answer that showed an OID published, answered by any supplier.
+    /// L2915: a fetch after an answer that showed an OID published, answered by any supplier.
     RefetchAny,
-    /// L2925: an attempt that holds its staging place past its deadline while it awaits
+    /// L2927: an attempt that holds its staging place past its deadline while it awaits
     /// publication.
     HoldWhileAwaiting,
-    /// L2927: an attempt kept in progress after its session closes, while it awaits publication.
+    /// L2929: an attempt kept in progress after its session closes, while it awaits publication.
     KeepAfterClose,
-    /// L2928: an attempt that keeps its queue position while it awaits publication, against a
+    /// L2930: an attempt that keeps its queue position while it awaits publication, against a
     /// delivery that finds the queue full.
     ParkedKeepsPosition,
-    /// L2931: a decision for an OID that no home holds on a cache of ranges made before the
+    /// L2933: a decision for an OID that no home holds on a cache of ranges made before the
     /// attempt began.
     RangeCacheDecides,
-    /// L2932: a decision for an OID that no home holds on the lookup's answer after the turn's own
+    /// L2934: a decision for an OID that no home holds on the lookup's answer after the turn's own
     /// home has come to hold its range.
     LookupOverOwnState,
-    /// L2935: an answer kept after the floor refuses its credential.
+    /// L2937: an answer kept after the floor refuses its credential.
     KeepRefusedAnswer,
-    /// L2938: early shedding on a staging that ended at its deadline.
+    /// L2940: early shedding on a staging that ended at its deadline.
     ShedOnDeadline,
     /// §1.2 rule 5, 'Nothing else serves' (§7.2 L2265): a supplier's statement that nothing is
     /// published, from its applied state, taken as the fact.
@@ -523,7 +523,7 @@ enum Refusal {
     Unstaged,
     StagedBytes,
     QueueFull,
-    /// Only under a fault: a reason that must be recorded, refused (L2868, L2897).
+    /// Only under a fault: a reason that must be recorded, refused (L2870, L2899).
     Undeclared,
     NotYetPublished,
 }
@@ -3132,7 +3132,7 @@ fn rises_without_end_keep_no_attempt_from_a_place() {
         p.states,
         started.elapsed()
     );
-    // L2883: with places given out of queue order, the same rises keep an attempt from a place.
+    // L2885: with places given out of queue order, the same rises keep an attempt from a place.
     let mut cfg = churn();
     cfg.fault = Some(Fault::PlaceOutOfOrder);
     let p = progress_of(&Staging { cfg }, Staging::waits);
@@ -3598,7 +3598,7 @@ fn every_staging_fault_is_found() {
 }
 
 /// The faults that break progress: each yields a fair component that leaves an owed key
-/// undecided (L2859 also breaks no safety property: it is a fault of the assertion).
+/// undecided (L2861 also breaks no safety property: it is a fault of the assertion).
 #[test]
 fn the_progress_faults_are_found() {
     let cases: Vec<(Fault, Config)> = vec![

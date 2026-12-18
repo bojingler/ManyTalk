@@ -439,7 +439,7 @@ read, tested, or stored into, counted once"; L573: a rejection bears them as a c
 L912 and L914). On every completion, committed or rejected (check `dependencies`):
 
 - each object once, in the order of the OIDs' bytes (the format), and at most 10,000 (Appendix A
-  L3288; §7.2 L2186: a turn at the bound commits);
+  L3290; §7.2 L2186: a turn at the bound commits);
 - each a published object of the completion's own home in the state the evaluation read, through
   the revision before the completion: not an object the completion publishes (the format: "Not in
   it: what the evaluation published"), not one of another home (by the other homes' publications
@@ -462,7 +462,7 @@ L912 and L914). On every completion, committed or rejected (check `dependencies`
   turn tests the object it sends `publishDeeplyImmutable` to).
 
 **The refusal `LimitExceeded(dependencySet)`** (§2.5 row 1: a request is refused naming a bound it
-passes; Appendix A L3288) stands only at a home whose log publishes more than 10,000 objects: a
+passes; Appendix A L3290) stands only at a home whose log publishes more than 10,000 objects: a
 dependency set holds published objects of the turn's own home, so at a smaller home none passes the
 bound (check `not-admitted`).
 
@@ -620,7 +620,7 @@ from the specification:
 - *A range outside the certified coverage*: a session of `[low, high]` that no `closeRange` before
   the entry holds and no `compactRange` before it holds either. L854 lets a home close a range on
   the authority's certification, L866 says a session open at the authority pins at every home
-  "because no certified range can contain it", and L2858 names the broken variant: "a retired range
+  "because no certified range can contain it", and L2860 names the broken variant: "a retired range
   that contains a pinned session or a session still open at the authority, or that is committed
   without the authority's certification" (§7.3 step 6, L2527: a range "without the authority's
   certification" must be refused). A session closed at its caller's request and compacted alone,
@@ -1131,7 +1131,7 @@ token of it `Unrecorded`), then joined by the range `[5, 9]` once session 7's ke
 authority certifies it closed (`[7, 7]`) and its delay has passed, its run session 7 alone,
 admitted. And these seeded defects: a run holding session 7 while it is open at the home (§7.3 step
 6, "a range that includes A"); a range holding session 7, closed at its caller's request alone, that
-no certification covers, conditions 1, 2 and 4 met (L2858); a run compacted once `T_retire` is
+no certification covers, conditions 1, 2 and 4 met (L2860); a run compacted once `T_retire` is
 credited since the inclusion of the range `[5, 7]` but not of the wider `[5, 9]`, which first closed
 sessions 8 and 9; a run with a completion not retired (condition 2); `admitted` leaving out session
 6, whose key then answers `NoAdmissions` (rejected at the entry, the logged observation and the
@@ -1217,7 +1217,7 @@ reachable state, authority (no committed entry lost), no duplicate application, 
 outbox, exact responses, the status order, real time, reads and allocation; and progress (§2.5, row
 1) over the reachable graph under the published fairness assumption. Each seeded defect yields a
 counterexample naming the property it breaks, and a seeded progress defect (members received after
-an entry's evaluation left waiting, L2900) is found by the progress check alone.
+an entry's evaluation left waiting, L2902) is found by the progress check alone.
 
 ## What the staging model checks
 
@@ -1245,8 +1245,8 @@ session closed first (L2816); and one attempt for a key whose replies all come w
 (L2811). Progress (§2.5 row 1) is checked for each key over the graph restricted to the states in
 which it is owed a decision, which is exact under weak fairness, and the same check shows that
 rises of the floor without end among other keys keep no waiting attempt from a place (L2808).
-Each staging fault of L2859–L2871 and L2883–L2887, L2853 (an answer that serves an attempt begun
-after its request), and further faults of L2897–L2938 is a switch whose run yields a counterexample
+Each staging fault of L2861–L2873 and L2885–L2889, L2853 (an answer that serves an attempt begun
+after its request), and further faults of L2899–L2940 is a switch whose run yields a counterexample
 naming the property it breaks, or a fair component that the progress check finds; two variants in
 which a dependency fails (a reservation given out again, a timer that stops) show what falls with
 each (L2794). Queries with declared dependencies (L2820, L2821), home batches, and the quantities of
@@ -1273,7 +1273,7 @@ a root of a closure larger than the bound), the caller's learning of it, and for
 leader and its stepping down (§7.2 L2315) are events of their own; A's log is a single committed
 log. It checks, in every reachable state: every answer ordered inside its invocation, judged
 against X's publication and B's observations (L2820); a caller that saw X published never told
-that it is not (L2888, §7.2 L2319); with healthy suppliers, every delivery invoked after the
+that it is not (L2890, §7.2 L2319); with healthy suppliers, every delivery invoked after the
 publication answered as a fresh attempt answers it, `true` or the constant or
 `Unavailable(LimitExceeded(stagedBytes))` (L2821); no delivery served on a fact that nothing is
 published whose request was sent before it arrived, whether the evaluation used the fact or the
@@ -1285,10 +1285,10 @@ query key whose staging began after it arrived, at the latest; every attempt sta
 attempt of the query key at a time (L2819); and progress, every delivery answered, under weak
 fairness, by the same search for fair components as the staging model's. Witnesses show each
 configuration reaching the case of §7.2 that it is for, and one test checks every combination of
-the model's switches (208 configurations). The faults of L2888, L2889 (which is §7.2 L2339's
-leader that counts only the facts that the evaluator consulted), L2887's query half, §7.2 L2319,
-L2853, L2871 and L2872 as they concern a query key, and two seeded defects of L2821's clauses are
-switches whose runs yield counterexamples naming the properties they break; L2900's, as it
+the model's switches (208 configurations). The faults of L2890, L2891 (which is §7.2 L2339's
+leader that counts only the facts that the evaluator consulted), L2889's query half, §7.2 L2319,
+L2853, L2873 and L2874 as they concern a query key, and two seeded defects of L2821's clauses are
+switches whose runs yield counterexamples naming the properties they break; L2902's, as it
 concerns a query key, is found by the progress check alone; and the variant in which machine
 trust fails (L2798: an answer taken for B's leader's that a lagging follower gave) shows a caller
 that saw X published told that it is not. Staging places, the queue and other keys, Raft and
@@ -1321,10 +1321,10 @@ key, and no key run twice or after its session closed; under a leader that stays
 the lag bound and one delay (L2831). Progress (§2.5, row 5) is checked by the same search for fair
 components as the 0a model's, under churn (L2829) and late inclusion (L2831) too. For L2827 it shows
 a cycle that issues sessions, records that do not grow with the run's window, and a home restricted
-to markers that does. The faults of L2839–L2849, L2855–L2858, L2864, L2877, L2945/L2954, L2950,
-L2951, L2953 and L2956, and two variants of the dependencies (a timer past its rate bound; an
+to markers that does. The faults of L2839–L2849, L2855–L2860, L2866, L2879, L2947/L2956, L2952,
+L2953, L2955 and L2958, and two variants of the dependencies (a timer past its rate bound; an
 authority that forgets an open session), each yield a counterexample naming the property they break,
-or a fair component. The claims L2873–L2876 are shown to fail. Recovery, checkpoint replacement,
+or a fair component. The claims L2875–L2878 are shown to fail. Recovery, checkpoint replacement,
 terms shorter than the tick interval, §2.4's budgets, admission and staging, and the outbox are not
 modelled; the file's header lists all it leaves out, with its fairness and dependency assumptions.
 
@@ -1357,7 +1357,7 @@ L2655), a group quota shared by two homes, and L2800's scoped progress, in which
 unresolved for ever while work without effects, the read, the retry and the reclamation of the
 item's own completion and session complete. A sweep runs 352 fault combinations (176 at each
 recipient).
-L2854 and outbox items charged to the general budget are found by the progress check alone; L2865, a
+L2854 and outbox items charged to the general budget are found by the progress check alone; L2867, a
 second authorization, a dispatch before registration, compaction before acknowledgement, a blind
 retry out of `UnresolvedDelivery`, quota checks skipped at the home and at the group, a new leader
 that dispatches under an attempt it found, a reconciliation on a timeout, a partial association and

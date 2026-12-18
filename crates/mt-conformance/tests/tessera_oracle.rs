@@ -456,7 +456,7 @@ reject! {
     // under which nothing is published named; an object named twice, and out of order; a version
     // that differs with no change between; a sale that reads the count naming nothing; shop-2's
     // labelOf: not naming its own blob; and LimitExceeded(dependencySet) at a home of one object
-    // (Appendix A L3288, §2.5 row 1).
+    // (Appendix A L3290, §2.5 row 1).
     v5_changed_not_a_dependency: "r-v5-changed-not-a-dependency.jsonl" => Dependencies at 4,
     v5_dependency_it_publishes: "r-v5-dependency-it-publishes.jsonl" => Dependencies at 4,
     v5_dependency_of_another_home:
@@ -511,7 +511,7 @@ reject! {
     v7_close_answered_outside_the_range:
         "r-v7-close-answered-outside-the-range.jsonl" => Unexplained at 5,
     v7_closed_after_compaction: "r-v7-closed-after-compaction.jsonl" => StatusOrder at 13,
-    // Version 8, §1.5 conditions 1, 2 and 4, 'Pinned sessions' (L864, L866), L2858: a run that
+    // Version 8, §1.5 conditions 1, 2 and 4, 'Pinned sessions' (L864, L866), L2860: a run that
     // holds a session open at the home; a range outside the certified coverage; a run compacted
     // before T_retire since the inclusion of the wider range that first closed two of its
     // sessions; a run with a completion not retired.
@@ -1498,7 +1498,7 @@ fn what_version_8_and_the_others_do_not_know_names_its_line() {
     }
 }
 
-/// Version 8 (§1.5 conditions 1, 2 and 4, L846, L864, L866, L2858): each rejected compaction of a
+/// Version 8 (§1.5 conditions 1, 2 and 4, L846, L864, L866, L2860): each rejected compaction of a
 /// run is rejected for its own rule, the range outside the certified coverage for that alone,
 /// and an `admitted` that leaves out an admission at the entry, at the logged observation and at
 /// the reply that answer NoAdmissions.
@@ -2112,7 +2112,7 @@ fn dependency_set_of(listed: u64, named: u64) -> (String, u64, u64) {
     (lines.join("\n") + "\n", 6, 8)
 }
 
-/// Appendix A L3288 (a dependency set of at most 10,000 objects), §7.2 L2186 (a turn with its
+/// Appendix A L3290 (a dependency set of at most 10,000 objects), §7.2 L2186 (a turn with its
 /// dependency set at its bound commits), §2.5 row 1 (a refusal names a bound the request passes):
 /// at a home that publishes 10,003 objects, a completion naming 10,000 of them is accepted, one
 /// naming 10,001 is rejected; and the refusal `LimitExceeded(dependencySet)` there is accepted,

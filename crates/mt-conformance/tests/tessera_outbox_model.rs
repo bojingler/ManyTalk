@@ -108,7 +108,7 @@
 //!   §1.5 L876);
 //! - **(K)** `OutboxBacklogExceeded` only after evaluation, and only for a request whose items do
 //!   not fit what is left of a quota (§2.4 L1022, L1079); a mutation that adds no item is never
-//!   refused for the quota (L1023; L2865);
+//!   refused for the quota (L1023; L2867);
 //! - **(R)** a registration of a key takes effect at a journal that holds none for it (none yet,
 //!   or one it lost) only while the home holds the key's items `Pending`: a key whose items the
 //!   home holds `Registered` or later is registered again only by a reconciliation (§6.4.1 L1620:
@@ -238,7 +238,7 @@
 //! Each [`Fault`] is a switch whose run yields a counterexample, each asserted by a test of its own
 //! (`fails`, naming the properties it breaks, or `stuck`, finding the obligation that a fair
 //! behaviour leaves undischarged): L2854 (a pending item that blocks retirement and session
-//! compaction, by progress alone); L2865 (a refusal for the outbox quota at the slot's checks); a
+//! compaction, by progress alone); L2867 (a refusal for the outbox quota at the slot's checks); a
 //! second automatic authorization at a recipient without idempotency (§6.4.2 L1636); a dispatch
 //! before registration (L1602, L2726); compaction before the journal's acknowledgement; a home
 //! that leaves `UnresolvedDelivery` without a reconciliation (L1616); the quota check skipped, at
@@ -251,11 +251,11 @@
 //! its own, a home that compacts a `Resolved` item on no evidence, a reconciliation that makes a
 //! new registration at a recipient without idempotency on no finding, and one that makes it on a
 //! finding that leaves out an attempt the lost registration authorized (L1636). Of the other
-//! faults of L2835–L2973 none involves an outbox item: they concern staging and queries, the
+//! faults of L2835–L2975 none involves an outbox item: they concern staging and queries, the
 //! session records and the ledger, allocation, restoration and fences, and are left to the models
 //! of those (the staging, query, 0a and reclamation models). L2852's second half (work that
 //! allocates nothing refused for a spent reservation) touches effect-ID reservations (§6.4.1
-//! L1590), which the 0a model's allocation covers; L2963–L2967 and §7.6 L2684 (no dispatch after a
+//! L1590), which the 0a model's allocation covers; L2965–L2969 and §7.6 L2684 (no dispatch after a
 //! restoration) need a restoration, which this model has not.
 
 use std::collections::hash_map::DefaultHasher;
@@ -411,7 +411,7 @@ enum Fault {
     /// The evaluation checks the home's quota and not the group's (§2.4 L1008, L1018:
     /// "Accounting must include concurrent work across homes in the group").
     GroupQuotaUnchecked,
-    /// L2865: the quota checked at the slot, before the evaluation: a mutation that may add items
+    /// L2867: the quota checked at the slot, before the evaluation: a mutation that may add items
     /// is refused while the quota is exhausted.
     QuotaAtTheSlot,
     /// A leader that finds at the journal an open attempt it did not get takes it for its own and
@@ -2665,7 +2665,7 @@ fn fault_l2849_a_pending_item_blocks_retirement() {
     );
 }
 
-/// L2865: a refusal for the outbox quota at the slot's checks, before the evaluation. The
+/// L2867: a refusal for the outbox quota at the slot's checks, before the evaluation. The
 /// conditional mutation is refused while the quota is full (K), and, with the delivery
 /// unresolved for ever, is never decided.
 #[test]

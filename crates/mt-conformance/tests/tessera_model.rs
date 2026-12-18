@@ -69,7 +69,7 @@
 //!
 //! Each [`Defect`] is a switch; `every_seeded_defect_is_found` finds a counterexample with each,
 //! naming the property it breaks, and `the_seeded_progress_defect_is_found` one that breaks no
-//! safety property and only progress (the broken variants of L2447–L2474 and L2833–L2973 that one
+//! safety property and only progress (the broken variants of L2447–L2474 and L2833–L2975 that one
 //! home in 0a can show).
 
 use std::collections::hash_map::DefaultHasher;
@@ -118,7 +118,7 @@ enum Defect {
     NoSerialization,
     /// A new leader allocates above the highest committed ID, inside an earlier block (L2470).
     HighWaterMark,
-    /// A new leader allocates from its predecessor's block, with no block of its own (L2879).
+    /// A new leader allocates from its predecessor's block, with no block of its own (L2881).
     NoOwnBlock,
     /// A voter elected without the election restriction: a log shorter than every other voter's
     /// wins (§2.1; authority uniqueness, L2794).
@@ -128,9 +128,9 @@ enum Defect {
     /// A status lookup of an unrecorded key executes its request (L2463, L2850).
     LookupExecutes,
     /// A mutating delivery of a recorded key made an attempt in progress and evaluated again
-    /// (L2898; a retry reserves twice).
+    /// (L2900; a retry reserves twice).
     NoRequestTableCheck,
-    /// Members received after an entry's evaluation left to wait for a further delivery (L2900):
+    /// Members received after an entry's evaluation left to wait for a further delivery (L2902):
     /// a progress defect, found by the progress check and by no safety property.
     LateMembersWait,
 }

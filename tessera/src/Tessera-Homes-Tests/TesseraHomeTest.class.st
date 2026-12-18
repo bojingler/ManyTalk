@@ -788,7 +788,7 @@ TesseraHomeTest >> testAFullOutboxRefusesOnlyEffectProducingMutations [
 
 { #category : #'tests - outbox quota' }
 TesseraHomeTest >> testTheConfigurationCarriesTheBoundsOfAGateRun [
-	"A configuration starts with the profile's outbox quota and maxBatch (Appendix A: 32 MiB, 1), with no cache of verified objects and facts (§1.2 rule 8; TM5's slice 5f) and with the profile's bound of a dependency set (Appendix A L3288: 10,000; slice 5q); a gate run scales the first, and each copying method changes what it sets alone (copyWith:), the cache's room and the dependency set's bound among them. maxBatch is carried as a parameter (§7.1), and a value other than 1 is refused: home batches (§1.2) are not built."
+	"A configuration starts with the profile's outbox quota and maxBatch (Appendix A: 32 MiB, 1), with no cache of verified objects and facts (§1.2 rule 8; TM5's slice 5f) and with the profile's bound of a dependency set (Appendix A L3290: 10,000; slice 5q); a gate run scales the first, and each copying method changes what it sets alone (copyWith:), the cache's room and the dependency set's bound among them. maxBatch is carried as a parameter (§7.1), and a value other than 1 is refused: home batches (§1.2) are not built."
 	| scaled cached bounded |
 	self assert: configuration outboxQuota equals: TesseraProfile outboxQuota.
 	self assert: configuration maxBatch equals: 1.
@@ -917,7 +917,7 @@ TesseraHomeTest >> testARejectedTurnRecordsItsDependencies [
 
 { #category : #'tests - dependencies' }
 TesseraHomeTest >> testADependencySetAtItsBoundCommitsAndOnePastIsRefused [
-	"Appendix A L3288, §7.2 L2186 (TESSERA v1.6; slice 5q): a configuration carries the profile's bound of 10,000 objects; a dependency set at the bound commits, and with one object more the attempt is refused NotAdmitted(LimitExceeded(dependencySet)), nothing recorded against its key. The bound is scaled to 100 here, as a run may scale it (reopenWithDependencySet:): the shop, the Array it keeps and 98 items of it read. At the profile's bound the case would publish 9,999 objects in one turn, some 8 seconds in the image and past a test's step budget under manytalk test."
+	"Appendix A L3290, §7.2 L2186 (TESSERA v1.6; slice 5q): a configuration carries the profile's bound of 10,000 objects; a dependency set at the bound commits, and with one object more the attempt is refused NotAdmitted(LimitExceeded(dependencySet)), nothing recorded against its key. The bound is scaled to 100 here, as a run may scale it (reopenWithDependencySet:): the shop, the Array it keeps and 98 items of it read. At the profile's bound the case would publish 9,999 objects in one turn, some 8 seconds in the image and past a test's step budget under manytalk test."
 	| committed refused |
 	self assert: TesseraProfile dependencySet equals: 10000.
 	self assert: configuration dependencySet equals: TesseraProfile dependencySet.
@@ -956,7 +956,7 @@ TesseraHomeTest >> testAnObjectStoredIntoIsADependencyAndOnePublishedIsNot [
 
 { #category : #helpers }
 TesseraHomeTest >> reopenWithDependencySet: aCount [
-	"Replace the test's home by one over a fresh log, its configuration the same but for a dependency set's bound of aCount objects, as a run may scale it (TesseraHomeConfiguration withDependencySet:; Appendix A L3288): the same home, reservations and root."
+	"Replace the test's home by one over a fresh log, its configuration the same but for a dependency set's bound of aCount objects, as a run may scale it (TesseraHomeConfiguration withDependencySet:; Appendix A L3290): the same home, reservations and root."
 	configuration := configuration withDependencySet: aCount.
 	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
 	home := TesseraHome spawnWith: configuration log: log.
@@ -983,7 +983,7 @@ TesseraHomeTest >> testAnObjectWhoseFlagIsTestedIsADependency [
 
 { #category : #helpers }
 TesseraHomeTest >> reopenWithOpenSessions: aCount [
-	"Replace the test's home by one over a fresh log, its configuration the same but for the bound on the sessions recorded and open at the home, aCount, as a run may scale it (TesseraHomeConfiguration withOpenSessions:; Appendix A L3317; decision T64): the same home, reservations and root."
+	"Replace the test's home by one over a fresh log, its configuration the same but for the bound on the sessions recorded and open at the home, aCount, as a run may scale it (TesseraHomeConfiguration withOpenSessions:; Appendix A L3319; decision T64): the same home, reservations and root."
 	configuration := configuration withOpenSessions: aCount.
 	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
 	home := TesseraHome spawnWith: configuration log: log.
@@ -1004,7 +1004,7 @@ TesseraHomeTest >> use: aToken of: anIssuance [
 
 { #category : #tests }
 TesseraHomeTest >> testOpenSessionsAtTheirBound [
-	"§7.3 'Open sessions at their bounds' (L2537), the home's half; §1.4 L617, L1093; Appendix A L3317 (TM6's slice 6e): a configuration carries the profile's bound of 10,000, which the case scales to 3 (decision T64). With three sessions recorded and open, a first use of a fourth, on a statement of issuance that verifies, is refused NotAdmitted(LimitExceeded(openSessions)) before it is evaluated and records nothing; a request under a recorded session still commits, and a caller's request to close an unrecorded session is still admitted. Once one recorded session is closed at its caller's request, the refused request is admitted; once another is closed on the authority's certification, a range of one (§1.5 L821), a further first use is too."
+	"§7.3 'Open sessions at their bounds' (L2537), the home's half; §1.4 L617, L1093; Appendix A L3319 (TM6's slice 6e): a configuration carries the profile's bound of 10,000, which the case scales to 3 (decision T64). With three sessions recorded and open, a first use of a fourth, on a statement of issuance that verifies, is refused NotAdmitted(LimitExceeded(openSessions)) before it is evaluated and records nothing; a request under a recorded session still commits, and a caller's request to close an unrecorded session is still admitted. Once one recorded session is closed at its caller's request, the refused request is admitted; once another is closed on the authority's certification, a range of one (§1.5 L821), a further first use is too."
 	| issuances before refused unrecorded certification |
 	self assert: TesseraProfile openSessionsAtAHome equals: 10000.
 	self assert: configuration openSessions equals: TesseraProfile openSessionsAtAHome.

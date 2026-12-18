@@ -243,7 +243,7 @@ TesseraAuthorityTest >> testLeaseRequestsAreRefusedOutsideTheGroup [
 
 { #category : #tests }
 TesseraAuthorityTest >> testAReplayRestoresEveryAct [
-	"§7.2 L2377; L1561, L3324: every act is recorded before it is answered, so an authority restarted on its journal knows its homes, incarnations, ranges, sessions and their closures, a scaled T_session, its grants and its clock, and goes on from them; its genesis's voters and lease hold, whatever the restart passes."
+	"§7.2 L2377; L1561, L3326: every act is recorded before it is answered, so an authority restarted on its journal knows its homes, incarnations, ranges, sessions and their closures, a scaled T_session, its grants and its clock, and goes on from them; its genesis's voters and lease hold, whatever the restart passes."
 	| store authority home oids alice bob again |
 	store := self memoryStore.
 	authority := self authorityOn: store incarnation: 1 machines: 3.
@@ -497,7 +497,7 @@ TesseraAuthorityTest >> testTheDeploymentsHomesAreMadeOnceAndTravelInItsFacts [
 
 { #category : #tests }
 TesseraAuthorityTest >> testClosedRunsSplitAtAnOpenSessionAndOnlyClosedRangesAreCertified [
-	"§1.5 L821, L866, L3231 (TM6's slice 6b): the authority answers the maximal runs closed at or above an ID, each its own type-3 statement, as many as asked with whether more remain; an open session splits them, and a range that holds it, or an ID not issued, is not certified. A close of a session already closed is answered with its certification, whoever asks."
+	"§1.5 L821, L866, L3233 (TM6's slice 6b): the authority answers the maximal runs closed at or above an ID, each its own type-3 statement, as many as asked with whether more remain; an open session splits them, and a range that holds it, or an ID not issued, is not certified. A close of a session already closed is answered with its certification, whoever asks."
 	| authority ids answer bodies cut range |
 	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
 	ids := (1 to: 5) collect: [ :each | (TesseraStatement fromSigned: (authority issueSessionTo: 'caller-A' utf8Encoded)) body first ].
@@ -633,7 +633,7 @@ TesseraAuthorityTest >> testAnIdNeverIssuedIsNeverClosedNorCertified [
 
 { #category : #'gate runs' }
 TesseraAuthorityTest >> openSessionsAtTheAuthoritysCount [
-	"The run at the profile's count that decision T64 asks for, apart from the suites, whose step budget it passes (§1.5 L813, §7.3 L2537, Appendix A L3317; TM6's slice 6z): 100,000 sessions open at the identity authority under its default bound, the profile's (TesseraProfile openSessionsAtTheAuthority), the next request refused LimitExceeded(openSessions) with nothing recorded, and the same count open after a restart, which replays the journal. The journal's store holds 256 MiB here, the suites' 1 MB being too small for 100,000 records. Run apart from the suites: (TesseraAuthorityTest selector: #testAtItsBoundTheAuthorityIssuesNoSessionUntilOneCloses) setUp; openSessionsAtTheAuthoritysCount. Answers { the sessions open. the refusal's text, or nil. whether the refusal recorded nothing. the sessions open after the restart. the journal's bytes. the microseconds it took }."
+	"The run at the profile's count that decision T64 asks for, apart from the suites, whose step budget it passes (§1.5 L813, §7.3 L2537, Appendix A L3319; TM6's slice 6z): 100,000 sessions open at the identity authority under its default bound, the profile's (TesseraProfile openSessionsAtTheAuthority), the next request refused LimitExceeded(openSessions) with nothing recorded, and the same count open after a restart, which replays the journal. The journal's store holds 256 MiB here, the suites' 1 MB being too small for 100,000 records. Run apart from the suites: (TesseraAuthorityTest selector: #testAtItsBoundTheAuthorityIssuesNoSessionUntilOneCloses) setUp; openSessionsAtTheAuthoritysCount. Answers { the sessions open. the refusal's text, or nil. whether the refusal recorded nothing. the sessions open after the restart. the journal's bytes. the microseconds it took }."
 	| store authority count started size refused |
 	store := TesseraMemoryStore node: 0 quota: 256 * 1024 * 1024.
 	authority := self authorityOn: store incarnation: 1 machines: 3.

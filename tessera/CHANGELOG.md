@@ -27,6 +27,15 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   its items to `UnresolvedDelivery`, and the operator's reconciliation; a new property (R) and four
   faults that each yield a counterexample (`tessera_outbox_model.rs`, 32 tests in about 18 s). Four
   findings against L1620's text go to the administrator (ADR-T01).
+- **TESSERA v1.6's fourth draft** (2026-12-18): the administrator's revision answers slice 6n's
+  five findings (no attempt authorized before the home commits `Registered`, a change batched with
+  none that follows an authorization; after a lost registration the leader sends no attempt under
+  an authorization of it and reports those it holds, and reconciliation's new registration at a
+  recipient without idempotency needs its proof that none can still be dispatched; L2518's new
+  leader ticks first, and a leader that commits another entry first runs the case again with one
+  made to tick first; two broken variants more in §7.8, L2856 and L2857), and changes nothing else.
+  The port needed no change. Committed unedited; the port's 323 references to the specification's
+  lines from L2856 on, in 42 files, now cite it.
 
 ## TM6 — Phase 0c, reclamation at scale and the outbox (2026-12-17)
 
@@ -285,7 +294,7 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   both stores: a voter that votes and then has its log corrupted keeps its vote and grants no
   second in its term; one whose record of its term and vote is corrupted is not rebuilt, and the
   other two elect and commit without it.
-- **The dependency set** (slice 5q; §1.3 L572, L573, §2.1 L912, L914, Appendix A L3288, §7.2
+- **The dependency set** (slice 5q; §1.3 L572, L573, §2.1 L912, L914, Appendix A L3290, §7.2
   L2186): a turn records its dependency set, each published object of its own home that it read,
   tested or stored into, once, in the order of their OIDs, with the version it read
   (`C(TCE(OBJ))`), as its transition's expected versions; a rejection records its set as a commit
@@ -1235,8 +1244,8 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   publication, the evaluation and the entry it proposes (a result's observation, a failure's
   `NoOp`), the next attempt staged afresh, a publication, the caller's learning of it and a
   deposed leader. Eleven properties hold in every reachable state and progress holds under weak
-  fairness; a sweep checks all 208 configurations (823,846 states), and the faults of L2887's
-  query half, L2888, L2889, §7.2 L2319, L2853, L2871, L2872 and L2900, two seeded defects of
+  fairness; a sweep checks all 208 configurations (823,846 states), and the faults of L2889's
+  query half, L2890, L2891, §7.2 L2319, L2853, L2873, L2874 and L2902, two seeded defects of
   L2821 and a failing dependency each yield a counterexample. Ten tests run in about 15 s. Four
   questions on the text are ADR-T01's findings 16 to 19.
 
@@ -1405,7 +1414,7 @@ in the conformance report [docs/conformance-0a.md](docs/conformance-0a.md).
   on but reports nothing beyond what was eligible before; a truncation lowers what is eligible.
   A lease holder replaces a request unanswered for a whole lease and says when it next needs to
   be woken. `TesseraLeasedRaftNodeTest` and `TesseraLeaseHolderTest` cover them.
-- **The simulated group holds leases** (TM4's slice 4f3, third step; §6.4.3, Appendix A L3322):
+- **The simulated group holds leases** (TM4's slice 4f3, third step; §6.4.3, Appendix A L3324):
   a simulated world can hold its voters' leases from an identity authority, each voter fenced by
   its own lease holder from its boot, the authority's requests, transitions and grants carried
   as events of the world, and a run's oracle checking that every validation falls under a

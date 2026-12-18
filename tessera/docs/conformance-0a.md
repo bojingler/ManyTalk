@@ -47,7 +47,7 @@ records (§7.1, "What a step claims").
 The fault budget is that of the home group's voters: one voter domain of three (Appendix A). It
 does not cover the trusted dependencies (§6.3); each is stated here with its own budget.
 
-- **The identity authority** (§6.4.1): a single instance, as Phase 0 allows (L3324): an actor on a
+- **The identity authority** (§6.4.1): a single instance, as Phase 0 allows (L3326): an actor on a
   simulated group, a process of its own across processes (T41), every act recorded in its journal
   before it is answered and its state what the journal's replay rebuilds. Its fault budget is
   none: it is one instance. An outage stops nothing while the leases a quorum holds last (with
