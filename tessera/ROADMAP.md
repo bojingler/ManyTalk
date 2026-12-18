@@ -281,6 +281,4 @@ describe.
 The findings against TESSERA's text that the branch collected for the administrator (ADR-T01's
 notes of TM2, TM4 and TM5) are answered by v1.6 (2026-12-05), committed unedited; what they ask of
 the port is under 'Left open by TM5'. Those of TM6 and slice 6n are answered by v1.6's second,
-third and fourth drafts (2026-12-15 to 18). Open: findings 6 to 9 of ADR-T01's 6n note (2026-12-18):
-L1620's proof against L1638's reconciliation, what a new registration covers, who reports for a
-worker, and L871's request "once when it is ready" under leaders that become ready only for work.
+third, fourth and fifth drafts (2026-12-15 to 18); none is open.

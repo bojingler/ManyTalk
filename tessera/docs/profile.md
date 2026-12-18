@@ -306,11 +306,12 @@ record is ADR-T01 (its section G, and the notes of each milestone).
    takes the item to `UnresolvedDelivery` and never registers it again, as the text asks, and
    its leader holds no authorization of the lost registration that it has not sent, so it has none
    to report (an authorized attempt is recorded and sent in the turn that receives it); the test
-   journal then reconciles nothing for it, neither a resolution nor the new registration L1620
-   allows where the recipient's idempotency makes a repeated attempt safe, or where reconciliation
-   proves that no attempt under the lost registration was dispatched and none can still be, so the
-   item stays `UnresolvedDelivery` (and a `Resolved` one `Resolved`) until a journal of Phase 1 or
-   later offers that reconciliation.
+   journal then reconciles nothing for it, neither a resolution nor the new registration of L1622
+   (the key's whole association, each item resolved, quarantined or open to one further attempt),
+   which the recipient's idempotency or the finding of §6.4.2 L1638 allows, so the item stays
+   `UnresolvedDelivery` (and a `Resolved` one `Resolved`) until a journal of Phase 1 or later
+   offers that reconciliation. The test as the operator authorizes a further attempt of an item
+   the journal knows only on that finding (`TesseraWorldDispatch reconcile:as:`).
 31. **A new leader asks for certification at its election** (version 5; TM6's slice 6n,
    2026-12-18; §1.5 L871). No longer a difference since v1.6's fifth draft (2026-12-18), whose
    L871 has a new leader ask once its term begins, ready or not; the entry keeps its number. The

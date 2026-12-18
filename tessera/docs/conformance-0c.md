@@ -27,7 +27,7 @@ differences the profile states, among them four that bound the claim:
   process and its range compacted, and the drain test's item 4 against the journal's process.
 - **The test journal reconciles nothing it does not know** (difference 30): a journal that does
   not know an item leaves it `UnresolvedDelivery` (§6.4.1 L1620), and the new registration that
-  L1620 allows under the recipient's idempotency is not offered.
+  L1622 describes is not offered.
 - **Production dispatch is disabled**, as Appendix A disables it: the outbox runs in
   NonProduction mode against the test journal and the test recipient (§6.4.5).
 
@@ -113,8 +113,8 @@ mt-conformance` ([checker.md](checker.md)).
 The commit that carries this text, on the branch `TESSERA`, under one full `scripts/check.sh` on
 its exact tree before it was pushed (the branch's rule, T21, T33):
 
-- every test of the project from its files under both of ManyTalk's executors: 695 tests, 655
-  passed and 40 skipped under the reference executor, 694 passed and 1 skipped under the parallel
+- every test of the project from its files under both of ManyTalk's executors: 696 tests, 656
+  passed and 40 skipped under the reference executor, 695 passed and 1 skipped under the parallel
   one with 31 workers and with 2 (the reference executor's 39 extra skips are the node, authority
   and journal loops' cases, which run in real time; the one skip under both is a power loss,
   which cannot be injected into real files);
@@ -128,7 +128,9 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
   slice 6n), the waiting tail
   (`TesseraWaitingTailTest`), the outbox's dispatch, its effect gate and quotas
   (`TesseraDispatchTest`, `TesseraEffectGateTest`, `TesseraGroupOutboxQuotaTest`,
-  `TesseraTwoEffectsTest`), an unresolved delivery and the drain test's repeat
+  `TesseraTwoEffectsTest`), an unresolved delivery, which the test as the operator authorizes a
+  further attempt of only on its finding that no attempt made an order and none can still arrive
+  (§6.4.2 L1638, v1.6's fifth draft), and the drain test's repeat
   (`TesseraUnresolvedDeliveryTest`, `TesseraUnresolvedDrainTest`), the recipient that writes
   "seen" first (`TesseraSeenBeforeCreateTest`, L2656) and a journal that does not know an item
   (`TesseraForgettingJournalTest`, L1620);
@@ -161,7 +163,9 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
     one interval and c), 22 keys' and 69 sessions' delays measured, 4,848 simulated seconds
     (`gateRunUnderTermsLongerThanTheTickInterval`); terms of 1 to 4 s, shorter than it, 1,461
     changes, 595 tails (592 and 11), 22 and 69, 5,045 simulated seconds
-    (`gateRunUnderTermsShorterThanTheTickInterval`). A's record of its disposition went 82 s and
+    (`gateRunUnderTermsShorterThanTheTickInterval`). Each new leader asked for certification once
+    its term began, ready or not (L2508, v1.6's fifth draft): 224 and 1,467 leaders, each within
+    22 ms of its election. A's record of its disposition went 82 s and
     199 s after its period of real time, the credited time lagging real time under churn; step 9's
     session-retirement records stayed between 6 and 11 over five rounds while the retired range
     advanced. The run found two faults of the port, which slice 6n fixed (ADR-T01): a checkpoint's
@@ -171,7 +175,7 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
 
 ## The oracle over every simulated case
 
-`export_histories.py --every` writes the history of every simulated group case: 249 of
+`export_histories.py --every` writes the history of every simulated group case: 250 of
 2026-12-18, in the format's version 11, every one of which the oracle accepts, the cases of TM6
 among them. The checker that reads them is written apart from the implementation (T27); it
 learned each of TM6's versions, 7 to 11, in a round of its own beside the slice that wrote it.
@@ -190,7 +194,7 @@ The differences [profile.md](profile.md) lists, among them those above; across p
 and one case of each half. What the oracle cannot see is named in [checker.md](checker.md), 'Not
 yet checked'. The gate runs of §7.3's steps 1 to 12 under churn run in the live image, not
 across processes. The outbox model, like the simulated cases, runs a journal that loses a whole
-registration (L1620). This report's runs are those of v1.6's third and fourth drafts (2026-12-17
-and 18), and it cites the fourth's line numbers. The findings
+registration (L1620). This report's runs are those of v1.6's third, fourth and fifth drafts
+(2026-12-17 and 18), and it cites the fifth's line numbers. The findings
 against the specification's text that the branch has sent to the administrator, and the
 administrator's answers, are listed in the design record (ADR-T01).

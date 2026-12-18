@@ -93,10 +93,12 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   timer may start at a base of its own, set before the voters boot (`prepareWorld`, the world's
   `timerBase:node:`); a home's wakes run on its voter's timer. `TesseraChurnCase` changes the
   leader with no leader for part of each change (`depose`) and reads each term's waiting tail
-  back from the world's log (`tails`: its length L on the leader's own timer, the longest time c
-  a tick was outstanding, its sampled span), asserting §1.5's bounds (`assertTails:`) and that
-  nothing was retired or compacted before `T_retire` of the run's clock
-  (`assertRealTimeDelays`);
+  back from the world's log (`tails`: from the tick at which the term's last waiting began, its
+  length L on the leader's own timer, the longest time c a tick was outstanding, its sampled
+  span), asserting §1.5's bounds (`assertTails:`), that nothing was retired or compacted before
+  `T_retire` of the run's clock (`assertRealTimeDelays`), and that every leader elected in the run
+  asked for certification once its term began, ready or not (§7.3 L2508;
+  `assertEveryLeaderAskedForCertificationSince:`, from the world's `#certificationAsked` lines);
 - have the leader take a full checkpoint (`checkpointAt:`, §5.1), and read what qualified
   (`inclusions`, every replica's last inclusion record) and how far each voter's log was
   compacted (`bases`: `{ node. base. used }`); the world's `log` notes `#restored`,
@@ -389,8 +391,12 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   `#nonIdempotent`). Their faults are `{ #journal. #unavailable }`, `#available`, `#loseReply`
   (the next call takes effect and its answer is lost) and `#ambiguous`, the same for
   `#recipient`, and `{ #recipient. #crashBetweenSeenAndCreate }` (L2656's defect); the test
-  takes the operator's part with `reconcile: effectId as: #resolve` or `#another` (§6.4.5 L1783)
-  and makes the journal fail its assumption with `forget: effectId` (§6.4.1 L1620). Read the
+  takes the operator's part with `reconcile: effectId as: #resolve` or `#another` (§6.4.5 L1783),
+  the world's operator authorizing a further attempt only on its finding that no attempt made an
+  order and none can still arrive, none held unsent and none in flight (§6.4.2 L1638), and
+  noting what stood against it otherwise (`notAuthorizedOf:`: `#orderMade`, `#callInFlight`,
+  `#authorizationUnsent`), and makes the journal fail its assumption with `forget: effectId`
+  (§6.4.1 L1620). Read the
   journal's record of an effect (`journalRecordOf:`, `{ state. attempts. resolution }`), the
   orders the recipient made (`ordersOf:`), each replica's items (`statesAt:`, `{ effectId.
   state. attempt }`) and the committed `OutboxControl` changes (`outboxControls`,

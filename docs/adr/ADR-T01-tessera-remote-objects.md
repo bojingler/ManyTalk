@@ -5329,3 +5329,19 @@ does not yet model a journal that loses a whole registration (L1620), which the 
   once when it is ready" presumes a new leader that becomes ready; one that takes its readiness
   only for work never asks under churn. Perhaps "once at the start of its term", or readiness at
   election.
+- *The fifth draft in the port* (2026-12-18). Findings 6 to 9 are answered by v1.6's fifth draft
+  (above). Its L871 states what the port does since the churn run, so the profile's difference
+  31 is one no longer, and L2508 asks the run under churn to assert it: the simulated world notes
+  each request for certification with its voter's term, and the suites' runs under churn and
+  both gate runs assert that every leader elected in them asked once its term began (224 and
+  1,467 leaders, each within 22 ms of its election). Its §6.4.2 L1638 asks reconciliation, before
+  a further attempt at a recipient without idempotency, to establish that no attempt made an
+  order and that none can still be dispatched or arrive. The simulated world's test as the
+  operator now authorizes one further attempt only on that finding (`TesseraWorldDispatch
+  findingAgainstAnotherAttemptOf:`: no order at the recipient, no call to it on its way, no
+  authorization on its way back to a leader or held while its Dispatching entry waits); until
+  then a case authorized a further attempt over the order a lost reply had made and showed its
+  second order as the operator's decision, which the fifth draft forbids
+  (`TesseraUnresolvedDeliveryTest`). The home needed no change for it: its leader never holds an
+  authorization unsent past the turn that records it, and the test journal offers no new
+  registration for an item it does not know (the profile's difference 30, L1622).

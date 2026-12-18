@@ -73,6 +73,15 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   longer; §7.3's 'Leaders that do not stay' asserts it, L2508), and changes no value or encoding.
   Committed unedited; the port's 2,706 references to the specification's lines from L1622 on, in
   122 files, now cite it.
+- **The fifth draft in the port** (§6.4.2 L1638; §7.3 L2508): the simulated world's test as the
+  operator authorizes a further attempt only on its finding that no attempt made an order and
+  none can still arrive, none held unsent and none in flight (`TesseraWorldDispatch
+  findingAgainstAnotherAttemptOf:`, `TesseraDispatchCase notAuthorizedOf:`); the case that showed
+  a second order as the operator's decision now shows the operator resolve instead, and a new one
+  a further attempt that waits while a call is on its way (`TesseraUnresolvedDeliveryTest`). The
+  world notes each request for certification with its voter's term, and the runs under churn
+  assert that every new leader asked once its term began
+  (`TesseraChurnCase assertEveryLeaderAskedForCertificationSince:`).
 
 ## TM6 — Phase 0c, reclamation at scale and the outbox (2026-12-17)
 
