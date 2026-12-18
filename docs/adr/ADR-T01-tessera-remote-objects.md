@@ -8,8 +8,8 @@ and the spikes of `tessera/src/Tessera-Spikes` only. Its number is the branch's 
 decisions are T1, T2, …: it gets its ADR number, and they their D-numbers, when the branch merges
 into `main`, which is its outcome (T5).
 Date: 2026-11-24
-Spec: TESSERA v1.6, its fifth draft since 2026-12-18 noon (its fourth from that morning, its third
-from 2026-12-17, its second from 2026-12-15; v1.5's fourteenth draft until 2026-12-05)
+Spec: TESSERA v1.6, its sixth draft since 2026-12-18 13:19 (its fifth from that noon, its fourth
+from that morning, its third from 2026-12-17, its second from 2026-12-15; v1.5's fourteenth draft until 2026-12-05)
 ([`spec/TESSERA_foundation_specification.md`](../../spec/TESSERA_foundation_specification.md))
 §0 to §2, §6.1 to §6.5, §7.1, §8, Appendix A; its reproducibility part, edition 16
 ([`spec/TESSERA-A1-edition-16.md`](../../spec/TESSERA-A1-edition-16.md)), R1 to R8; the Foundation
@@ -3793,6 +3793,22 @@ certification closes, as the port does since slice 6n; and §7.3's 'Leaders that
 (L2508) asserts that each new leader asks when its term begins. No value or encoding changes; edition
 16's files are unchanged. The draft is committed unedited, and the port's line numbers were mapped
 to it (2,706 references in 122 files: those from L1622 on move by two lines).
+
+**TESSERA v1.6, its sixth draft (2026-12-18, 13:19).** The administrator's revision answers findings
+10 to 12 of the 6n note, in five lines changed in place (L152, L1616, L1620, L1622, L1638), so no
+line number moves. §6.4.2 L1638 says that the journal does not show either whether an attempt can
+still be dispatched or arrive, and that the deployment states how its reconciliation establishes it,
+a deposed leader's worker among them, before a loss as after one; §6.4.1 L1620 keeps only what a
+loss adds, the attempts the journal no longer shows and the leader's report. L1616: reconciliation
+records what it decides at the journal and the home learns it there by lookup, as it learns any
+outcome; a later reconciliation may resolve an item an earlier one left quarantined, or open it to
+a further attempt, once it has the evidence the earlier one lacked. L1622: after a loss
+reconciliation records its decisions in a new registration, made once it resolves an item of the
+key or opens one, and later decisions for the key go into it (the fifth draft's MAY is gone); a
+`Resolved` item the journal had not acknowledged before the loss is compacted once the journal
+acknowledges it in the new registration, in place of the fifth draft's compaction on evidence
+reconciliation gives. No value or encoding changes; edition 16's files are unchanged. The draft is
+committed unedited.
 
 **What the port decides itself:**
 

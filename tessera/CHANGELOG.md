@@ -65,6 +65,13 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   tick at which the term's last waiting began, as §1.5 defines it. A finding against L871's text
   goes to the administrator. The project's tests: 695 (655 passed and 40 skipped under the
   reference executor, 694 and 1 under the parallel one); the oracle accepts all 249 histories.
+- **TESSERA v1.6's sixth draft** (2026-12-18, 13:19): the administrator's revision answers findings
+  10 to 12 in five lines changed in place, so no line number moves: the deployment's statement of
+  how reconciliation establishes that nothing can still arrive covers the ordinary case too
+  (§6.4.2 L1638); reconciliation records its decisions at the journal and the home learns them by
+  lookup (§6.4.1 L1616), after a loss in a new registration made once it resolves or opens an item,
+  a `Resolved` item compacted once the journal acknowledges it there (L1622); a later
+  reconciliation may take a quarantined item further (L1616). Committed unedited.
 - **TESSERA v1.6's fifth draft** (2026-12-18, noon): the administrator's revision answers findings
   6 to 9 (one rule for a further attempt at a recipient without idempotency, §6.4.2 L1638, which
   §6.4.1 L1620 follows after a loss; what a new registration carries, L1622; a deposed leader's
