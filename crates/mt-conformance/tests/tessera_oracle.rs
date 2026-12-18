@@ -240,8 +240,9 @@ accept! {
     // Version 9 (slice tessera-checker-v9; TESSERA v1.6 §6.4.1 L1602, L1607, L1616, §6.4.2 L1630
     // to L1638, §6.4.5, §2.4 L1020 to L1023, §7.3 items 2 to 4): the whole lifecycle of two items
     // of an idempotent recipient, the journal unavailable at first, both registered in one entry,
-    // a lost reply retried under the same effect ID; a recipient without idempotency, an
-    // ambiguous and a lost reply unresolved and reconciled, the key retired meanwhile; the outbox
+    // a lost reply retried under the same effect ID; a recipient without idempotency, a leader
+    // that crashes before it sends and a lost reply, each unresolved and reconciled (another
+    // attempt only where no call reached the recipient), the key retired meanwhile; the outbox
     // quota, a sale refused and a reorder above its threshold committed, the refused key
     // committing once the item is compacted; stock-1's replenish:reorderingBelow:, below and
     // above; Phase 0a's dispatch none; every lost answer found by a lookup.
@@ -582,6 +583,9 @@ reject! {
         "r-v9-dispatch-without-authorization.jsonl" => Recipient at 12,
     v9_dispatch_after_unknown_outcome:
         "r-v9-dispatch-after-unknown-outcome.jsonl" => Recipient at 15,
+    // TESSERA v1.6's fifth draft, §6.4.2 L1638: a reconciliation allows another attempt at a
+    // recipient without idempotency after an ambiguous call made the order.
+    v9_another_after_an_order: "r-v9-another-after-an-order.jsonl" => Journal at 16,
     v9_second_order_under_one_attempt:
         "r-v9-second-order-under-one-attempt.jsonl" => Recipient at 14,
     v9_created_twice: "r-v9-created-twice.jsonl" => Recipient at 17,
@@ -1770,9 +1774,9 @@ fn v9_each_rejection_is_its_own() {
             "{name} must be rejected once for each of {expected:?}:\n{v}"
         );
     }
-    // 28 of the outbox's lifecycle, and (slice tessera-checker-v10) version 10's two sales in a
+    // 29 of the outbox's lifecycle, and (slice tessera-checker-v10) version 10's two sales in a
     // version 9 history, unsupported.
-    assert_eq!(n, 29, "the rejected fixtures of version 9");
+    assert_eq!(n, 30, "the rejected fixtures of version 9");
 }
 
 /// The reader and the oracle (slice tessera-checker-v10): version 10 is version 9 with
@@ -1815,7 +1819,7 @@ fn version_10_is_version_9_with_two_sales() {
         }
         n += 1;
     }
-    assert_eq!(n, 35, "the fixtures of version 9");
+    assert_eq!(n, 36, "the fixtures of version 9");
     let v10 = std::fs::read_to_string(fixture("a-v10-two-sales.jsonl")).expect("a fixture");
     let header = v10.lines().next().expect("a header");
     assert!(header.contains("\"version\": 10"), "{header}");
@@ -1981,7 +1985,7 @@ fn version_11_is_version_10_with_a_journal_that_forgets() {
         }
         n += 1;
     }
-    assert_eq!(n, 35 + 24, "the fixtures of versions 9 and 10");
+    assert_eq!(n, 36 + 24, "the fixtures of versions 9 and 10");
 }
 
 /// Version 11 (§6.4.1 L1616 to L1620; the format's `forget`): each rejected fixture is rejected
@@ -2181,7 +2185,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 303, "the fixtures generate.py writes");
+    assert_eq!(n, 304, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

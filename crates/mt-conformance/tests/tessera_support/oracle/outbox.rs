@@ -40,6 +40,14 @@
 //! - a `register` of a key no committed completion of the home holds; a call naming an effect ID
 //!   of no item, or of another home's; and the registrations of a key, judged by what the journal
 //!   holds (below, 'One key, several items');
+//! - at a recipient without idempotency, a reconciliation that allows a further attempt (a
+//!   `reconcile` with `another` that took effect) after a call of the effect made its order:
+//!   answered `created`, or `lost` or `ambiguous`, which took effect (§6.4.5). TESSERA v1.6's
+//!   fifth draft (§6.4.2 L1638): "A further attempt is such an action only where reconciliation
+//!   establishes that no attempt authorized for the item made an order ... What the recipient
+//!   holds shows the first". The second half, that none can still be dispatched or arrive, the
+//!   history shows only after the fact, by a call that reaches the recipient after the
+//!   reconciliation (below);
 //! - an attempt authorized for an effect that no registration that took effect holds, once the
 //!   effect is resolved, or numbered at or below an attempt the journal had already given or
 //!   shown ("one more than the effect's last"); for a recipient without idempotency, attempt n
@@ -289,6 +297,9 @@ struct Shown {
     late: bool,
     /// An idempotent recipient (or the defect): whether a dispatch made the order or may have.
     ordered: bool,
+    /// The `seq` of the first call of the effect that made its order at the recipient: answered
+    /// `created` or `exists`, or `lost` or `ambiguous`, which took effect (§6.4.5).
+    made: Option<u64>,
     /// Version 11: the `seq` of the `forget` that took effect while the journal knew the effect,
     /// where no registration of it has taken effect since: the journal knows neither the effect
     /// nor the registration that named it (§6.4.1 L1620; the format's `forget`).
@@ -681,6 +692,21 @@ impl Lifecycle {
                     }
                     _ => None,
                 };
+                // TESSERA v1.6's fifth draft: a further attempt at a recipient without idempotency
+                // only where no attempt made an order, which what the recipient holds shows.
+                if allows == Some(Resolution::Another)
+                    && kind == RecipientKind::NonIdempotent
+                    && let Some(at) = s.made
+                {
+                    wrong.push(format!(
+                        "a reconciliation allows a further attempt of effect ID {id}, at a \
+                         recipient without idempotency, after the call at seq {at} made its \
+                         order (created, or lost or ambiguous: the call took effect, §6.4.5): \
+                         \"A further attempt is such an action only where reconciliation \
+                         establishes that no attempt authorized for the item made an order ... \
+                         What the recipient holds shows the first\" (§6.4.2 L1638)"
+                    ));
+                }
                 if let Some(r) = allows {
                     // It answers the attempt, which stays answered: no packet of it can still
                     // arrive (§6.4.2 L1638; §6.4.1 L1620).
@@ -1054,6 +1080,14 @@ impl Lifecycle {
         }
         if answer != RecipientAnswer::Fault(Fault::Unavailable) {
             s.calls += 1;
+        }
+        let made = match answer {
+            RecipientAnswer::Created | RecipientAnswer::Exists => true,
+            RecipientAnswer::Fault(f) => took_effect(f),
+            RecipientAnswer::Rejected | RecipientAnswer::Crashed => false,
+        };
+        if made && s.made.is_none() {
+            s.made = Some(seq);
         }
         for msg in wrong {
             self.reject(Check::Recipient, seq, msg);
