@@ -11260,7 +11260,7 @@ customElements.define(''mt-inspector'', MtInspector);
 
 { #category : #assets }
 WebAssets class >> mtSystemJs [
-	"web/mt-system.js, 60680 bytes, in 8 literals of at most 8192 bytes."
+	"web/mt-system.js, 60864 bytes, in 8 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/web-tools.md "The System
 // reporter"). What the session runs with and what its heap does now, every number an
@@ -12000,7 +12000,8 @@ class MtSystem extends HTMLElement {
     const data = this.#data;
     const wordBytes = this.#wordBytes();
     this.#fill(''options'', rowsOf(data.options, OPTION_ROWS, wordBytes));
-    this.#fill(''heap'', rowsOf(data.heap, HEAP_ROWS, wordBytes));
+    // The entries into critical stand beside the episodes'' row (slice WS-LS2).
+    this.#fill(''heap'', rowsOf(data.heap, HEAP_ROWS, wordBytes, [''lowSpaceCriticals'']));
     this.#fill(''triggers'', rowsOf(data.triggers, TRIGGER_ROWS, wordBytes));
     this.#fill(''pauses'', rowsOf(data.pauses, PAUSE_ROWS, wordBytes));
     this.#fill(''idleTrigger'', rowsOf(data.idleTrigger, IDLE_ROWS, wordBytes));
@@ -12092,9 +12093,9 @@ class MtSystem extends HTMLElement {
   #renderTunables(tunables) {
     const names = tunables.map((t) => `${t && t.name}:${t && t.kind}`).join('','');
     if (this.#tunableRows.dataset.shape !== names) {
-      this.#tunableRows.replaceChildren(...tunables.map((t) => this.#tunableRow(t)));
 '.
-		'      this.#tunableRows.dataset.shape = names;
+		'      this.#tunableRows.replaceChildren(...tunables.map((t) => this.#tunableRow(t)));
+      this.#tunableRows.dataset.shape = names;
     }
     for (const tunable of tunables) {
       if (!tunable || typeof tunable.name !== ''string'') {
@@ -12302,10 +12303,10 @@ class MtSystem extends HTMLElement {
     const intervalSelect = document.createElement(''select'');
     intervalSelect.className = ''mt-system-interval'';
     intervalSelect.setAttribute(''aria-label'', ''Auto-refresh interval'');
-    intervalSelect.title = ''The auto-refresh interval (kept for this tab)'';
-    for (const seconds of INTERVALS) {
 '.
-		'      const option = document.createElement(''option'');
+		'    intervalSelect.title = ''The auto-refresh interval (kept for this tab)'';
+    for (const seconds of INTERVALS) {
+      const option = document.createElement(''option'');
       option.value = String(seconds);
       option.textContent = `${seconds} s`;
       intervalSelect.append(option);
@@ -12352,7 +12353,7 @@ class MtSystem extends HTMLElement {
 
     const heap = this.#section(''heap'', ''The heap now'',
       ''diag.system (RuntimeDiagnostics heap, collections, compactions)'',
-      ''Diagnostics (§29.1, §31): the live words the last collection left, the threshold (the live words and the budget the heap rule placed above them), the words carved and the pages touched or planned as the heap\''s marks hold them, the collections with their pauses and the share of the session\''s wall time spent in them, the compactions and auto\''s switches (ADR-032 E, ADR-034 B). Counts only, never an address.'');
+      ''Diagnostics (§29.1, §31): the live words the last collection left, the threshold (the live words and the budget the heap rule placed above them), the words carved and the pages touched or planned as the heap\''s marks hold them, the collections with their pauses and the share of the session\''s wall time spent in them, the compactions and auto\''s switches (ADR-032 E, ADR-034 B), and the heap\''s low-space level with its episodes and least room (ADR-032 E.11). Counts only, never an address.'');
     heap.append(this.#list(''heap''));
 
     const collector = this.#section(''collector'', ''Collections by trigger and pause'',
@@ -12422,10 +12423,10 @@ class MtSystem extends HTMLElement {
       ''Diagnostics (ADR-019 N, §31: attempts and retries, conflict metadata): the session\''s transactions committed, retried — a conflict, or a wait for a grant or a pending state — and aborted by cause, counted where an attempt ends; the Processes view lists the live attempts. Counts only.'');
     transactions.append(this.#list(''transactions''));
 
-    const jit = this.#section(''jit'', ''The JIT'',
-      ''diag.system (RuntimeDiagnostics jit)'',
 '.
-		'      ''Diagnostics (ADR-036, §31): the JIT\''s setting, the code table\''s entries and those compiled, the code\''s bytes against the region\''s size and its limit, the flushes and growths, and the exits from compiled code to the interpreter by cause — counted on each worker, shown only while MANYTALK_JIT_STATS merges them. Counts only, never a method or an address.'');
+		'    const jit = this.#section(''jit'', ''The JIT'',
+      ''diag.system (RuntimeDiagnostics jit)'',
+      ''Diagnostics (ADR-036, §31): the JIT\''s setting, the code table\''s entries and those compiled, the code\''s bytes against the region\''s size and its limit, the flushes and growths, and the exits from compiled code to the interpreter by cause — counted on each worker, shown only while MANYTALK_JIT_STATS merges them. Counts only, never a method or an address.'');
     const jitParts = document.createElement(''div'');
     jitParts.className = ''mt-system-parts'';
     jitParts.append(

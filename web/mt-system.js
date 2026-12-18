@@ -732,7 +732,8 @@ class MtSystem extends HTMLElement {
     const data = this.#data;
     const wordBytes = this.#wordBytes();
     this.#fill('options', rowsOf(data.options, OPTION_ROWS, wordBytes));
-    this.#fill('heap', rowsOf(data.heap, HEAP_ROWS, wordBytes));
+    // The entries into critical stand beside the episodes' row (slice WS-LS2).
+    this.#fill('heap', rowsOf(data.heap, HEAP_ROWS, wordBytes, ['lowSpaceCriticals']));
     this.#fill('triggers', rowsOf(data.triggers, TRIGGER_ROWS, wordBytes));
     this.#fill('pauses', rowsOf(data.pauses, PAUSE_ROWS, wordBytes));
     this.#fill('idleTrigger', rowsOf(data.idleTrigger, IDLE_ROWS, wordBytes));
@@ -1082,7 +1083,7 @@ class MtSystem extends HTMLElement {
 
     const heap = this.#section('heap', 'The heap now',
       'diag.system (RuntimeDiagnostics heap, collections, compactions)',
-      'Diagnostics (§29.1, §31): the live words the last collection left, the threshold (the live words and the budget the heap rule placed above them), the words carved and the pages touched or planned as the heap\'s marks hold them, the collections with their pauses and the share of the session\'s wall time spent in them, the compactions and auto\'s switches (ADR-032 E, ADR-034 B). Counts only, never an address.');
+      'Diagnostics (§29.1, §31): the live words the last collection left, the threshold (the live words and the budget the heap rule placed above them), the words carved and the pages touched or planned as the heap\'s marks hold them, the collections with their pauses and the share of the session\'s wall time spent in them, the compactions and auto\'s switches (ADR-032 E, ADR-034 B), and the heap\'s low-space level with its episodes and least room (ADR-032 E.11). Counts only, never an address.');
     heap.append(this.#list('heap'));
 
     const collector = this.#section('collector', 'Collections by trigger and pause',

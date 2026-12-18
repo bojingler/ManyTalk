@@ -1276,7 +1276,8 @@ looped.
   section in a narrow window instead of running past its right edge.
 
   ![The heap now: the live words, the threshold, the carved and touched words, the collections and
-  compactions with their pauses](images/web-tools/system-heap.png)
+  compactions with their pauses, and the low-space level with its episodes and least
+  room](images/web-tools/system-heap.png)
 
 - **Collections by trigger and pause** (since slice WS-E11; ADR-032 E, E.10; `RuntimeDiagnostics
   collections` read by `ToolSession >> triggersOver:` and `pausesOver:`), every global collection
