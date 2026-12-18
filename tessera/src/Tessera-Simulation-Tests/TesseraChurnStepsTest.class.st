@@ -19,11 +19,12 @@ TesseraChurnStepsTest >> assertToken: aToken of: aSession retiredAs: aDispositio
 
 { #category : #churn }
 TesseraChurnStepsTest >> churnFor: someTicks [
-	"Run the world for someTicks while the leader is changed whenever its term has lasted the length termLength gives for the term's number (depose: the leader cut off alone until the other two elect one, with no leader meanwhile)."
+	"Run the world for someTicks while the leader is changed whenever its term has lasted the length termLength gives for the term's number (depose: the leader cut off alone until the other two elect one, with no leader meanwhile). The identity authority's clock reads the world's time after every run (closeExpiredAt:, as TesseraSessionLifetimeTest's authorityClock reads it), so that it closes each session whose T_session has ended on its clock (§1.5 'Session lifetime'); the home learns of it only by asking for certification."
 	| end |
 	end := self now + someTicks.
 	[ self now < end ] whileTrue: [
 		self runFor: ((nextChange min: end) - self now max: 1).
+		(authority request: #closeExpiredAt: with: self now * 1000) observation value.
 		self now >= nextChange ifTrue: [
 			self depose.
 			changes := changes + 1.
@@ -339,7 +340,7 @@ TesseraChurnStepsTest >> stepsEightToTen: s [
 
 { #category : #steps }
 TesseraChurnStepsTest >> stepsElevenAndTwelve: s [
-	"Steps 11 and 12 (L2532, L2533) under churn. Step 11: T_session ends for A at the authority, which closes it and certifies it as the home asks, not before; after A's delay the horizon advances past every session and absorbs the range, the markers and the coverage, and a token of A looked up for the first time only then answers SessionRetired(NoAdmissions) while the record that retired it is kept. Step 12: the disposition period passes after the commit of A's compaction, by the run's clock: the record is kept until its period of real time has passed, and the home, which drops a record once its period has been credited since its anchor, drops it within the run's allowance — the credited time grows only within terms, so under churn it lags real time, and the run reports how long after the period the record went —; then every token of A and B answers SessionRetired with no disposition, and no token ever read the other disposition. Then the bound: seventeen sessions with an admission each, compacted alone within one period, name more than the bound of 64 units (four each), and the oldest record goes first; then twenty-two sessions with none, three units each, the same; the home goes on committing."
+	"Steps 11 and 12 (L2532, L2533) under churn. Step 11: T_session ends for A at the authority, whose clock reads the world's time (churnFor:) and read 0 at A's issue, which closes it and certifies it as the home asks, not before; after A's delay the horizon advances past every session and absorbs the range, the markers and the coverage, and a token of A looked up for the first time only then answers SessionRetired(NoAdmissions) while the record that retired it is kept. Step 12: the disposition period passes after the commit of A's compaction, by the run's clock: the record is kept until its period of real time has passed, and the home, which drops a record once its period has been credited since its anchor, drops it within the run's allowance — the credited time grows only within terms, so under churn it lags real time, and the run reports how long after the period the record went —; then every token of A and B answers SessionRetired with no disposition, and no token ever read the other disposition. Then the bound: seventeen sessions with an admission each, compacted alone within one period, name more than the bound of 64 units (four each), and the oldest record goes first; then twenty-two sessions with none, three units each, the same; the home goes on committing."
 	| a b sessions single retiredA closeA commitA log decoded var dropped period admitted empty |
 	a := s at: #a.
 	b := s at: #b.
@@ -351,7 +352,7 @@ TesseraChurnStepsTest >> stepsElevenAndTwelve: s [
 	log := self ask: #log.
 	decoded := (self ask: #committedLog) collect: [ :each | { each index. [ TesseraTce decode: each payload ] on: Error do: [ :e | e return: #(0) ] } ].
 	closeA := decoded detect: [ :each | | r | r := each last. (r first = 75 and: [ (r at: 3) = a session ]) or: [ r first = 78 and: [ a session between: (r at: 3) and: (r at: 4) ] ] ].
-	self assert: (self commitTimeOf: closeA first after: 0 in: log) >= (self electionTicks + (self sessionLifetime // 1000)) description: 'A closed on the authority''s certification once its T_session ended, not before'.
+	self assert: (self commitTimeOf: closeA first after: 0 in: log) >= (self sessionLifetime // 1000) description: 'A closed on the authority''s certification once its T_session ended on the authority''s clock, not before'.
 	commitA := self commitTimeOf: (decoded detect: [ :each | each last first = 92 and: [ a session between: (each last at: 3) and: (each last at: 4) ] ]) first after: 0 in: log.
 	self assert: (self retirement at: 1) first last >= single last session.
 	self assert: (self retirement at: 2) isEmpty description: 'the horizon absorbs the markers'.
