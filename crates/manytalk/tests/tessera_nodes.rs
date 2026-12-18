@@ -175,78 +175,80 @@ fn two_processes_exchange_a_request() {
     let Some((corpus, tessera)) = roots() else {
         return;
     };
-    let dir = scratch("exchange");
-    let mut server = node(
-        &tessera,
-        &corpus,
-        &dir.join("server"),
-        &[
-            "--no-step-limit",
-            "--eval",
-            "TesseraNodeExample serveStock: 0 port: 0",
-        ],
-    )
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .expect("the manytalk binary runs");
-    let (lines, received) = std::sync::mpsc::channel();
-    let out = server.stdout.take().unwrap();
-    std::thread::spawn(move || {
-        for line in std::io::BufReader::new(out).lines() {
-            let Ok(line) = line else { break };
-            if lines.send(line).is_err() {
-                break;
+    with_fresh_ports_on_a_taken_port("exchange", |dir| {
+        let dir = dir.to_path_buf();
+        let mut server = node(
+            &tessera,
+            &corpus,
+            &dir.join("server"),
+            &[
+                "--no-step-limit",
+                "--eval",
+                "TesseraNodeExample serveStock: 0 port: 0",
+            ],
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the manytalk binary runs");
+        let (lines, received) = std::sync::mpsc::channel();
+        let out = server.stdout.take().unwrap();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(out).lines() {
+                let Ok(line) = line else { break };
+                if lines.send(line).is_err() {
+                    break;
+                }
             }
-        }
-    });
-    // The server builds its image first (a debug build takes a while), then announces its port.
-    let announced = received.recv_timeout(Duration::from_secs(300));
-    let port = match announced
-        .as_deref()
-        .ok()
-        .and_then(|line| line.strip_prefix("tessera node listening on "))
-    {
-        Some(port) => port.trim().to_string(),
-        None => {
-            let _ = server.kill();
-            let output = server.wait_with_output().unwrap();
-            panic!(
-                "the server announced no port: {announced:?}\n{}",
-                String::from_utf8_lossy(&output.stderr)
+        });
+        // The server builds its image first (a debug build takes a while), then announces its port.
+        let announced = received.recv_timeout(Duration::from_secs(300));
+        let port = match announced
+            .as_deref()
+            .ok()
+            .and_then(|line| line.strip_prefix("tessera node listening on "))
+        {
+            Some(port) => port.trim().to_string(),
+            None => {
+                let _ = server.kill();
+                let output = server.wait_with_output().unwrap();
+                panic!(
+                    "the server announced no port: {announced:?}\n{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+        };
+        let exchange = format!("TesseraNodeExample exchangeWithPort: {port}");
+        // The caller is granted the server's port (the branch's decision T32): without the grant
+        // its connect would be refused, the port being no listener of its own.
+        let caller = node(
+            &tessera,
+            &corpus,
+            &dir.join("caller"),
+            &["--connect", &port, "--eval", &exchange],
+        )
+        .output()
+        .expect("the manytalk binary runs");
+        let status = stop(server);
+        let printed = String::from_utf8_lossy(&caller.stdout);
+        assert!(
+            caller.status.success(),
+            "the caller failed: {printed}\n{}",
+            String::from_utf8_lossy(&caller.stderr)
+        );
+        assert!(
+            printed.contains("'committed 2; retry same receipt true; read 2'"),
+            "the caller's line: {printed}"
+        );
+        assert_eq!(status.signal(), Some(15), "the server: {status:?}");
+        for name in ["server", "caller"] {
+            assert!(
+                dir.join(name).join("Tessera.mtimage").is_file(),
+                "the {name} built its own image"
             );
         }
-    };
-    let exchange = format!("TesseraNodeExample exchangeWithPort: {port}");
-    // The caller is granted the server's port (the branch's decision T32): without the grant its
-    // connect would be refused, the port being no listener of its own.
-    let caller = node(
-        &tessera,
-        &corpus,
-        &dir.join("caller"),
-        &["--connect", &port, "--eval", &exchange],
-    )
-    .output()
-    .expect("the manytalk binary runs");
-    let status = stop(server);
-    let printed = String::from_utf8_lossy(&caller.stdout);
-    assert!(
-        caller.status.success(),
-        "the caller failed: {printed}\n{}",
-        String::from_utf8_lossy(&caller.stderr)
-    );
-    assert!(
-        printed.contains("'committed 2; retry same receipt true; read 2'"),
-        "the caller's line: {printed}"
-    );
-    assert_eq!(status.signal(), Some(15), "the server: {status:?}");
-    for name in ["server", "caller"] {
-        assert!(
-            dir.join(name).join("Tessera.mtimage").is_file(),
-            "the {name} built its own image"
-        );
-    }
-    let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+    });
 }
 
 /// `count` loopback ports free now, for the processes started next: drawn from 20000 to 31999,
@@ -294,6 +296,28 @@ fn free_ports(count: usize) -> Vec<u16> {
         "free loopback ports from 20000 to 31999"
     );
     ports
+}
+
+/// Runs a case of this module in a fresh scratch directory named after `name`. Its processes
+/// listen on ports that `free_ports` chose, and such a port may be taken by another process before
+/// the one it was chosen for listens on it: the test binaries run side by side, and a node builds
+/// its image first (a full check of 2026-12-18 on a second build machine, a node's client port in
+/// `staging_across_homes`). That process then ends saying it cannot listen, and the case fails. A
+/// run that fails so runs again on fresh ports, in a fresh directory, at most three times in all;
+/// a failure of any other kind is the case's own, and stands.
+fn with_fresh_ports_on_a_taken_port(name: &str, case: impl Fn(&Path)) {
+    for attempt in 1..=3 {
+        let dir = scratch(name);
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| case(&dir)));
+        let Err(failure) = run else {
+            return;
+        };
+        if attempt < 3 && errors(&dir).contains("cannot listen") {
+            println!("a port was taken before its process listened; the case runs again");
+            continue;
+        }
+        std::panic::resume_unwind(failure);
+    }
 }
 
 /// Ports as a ManyTalk literal array, `#(7401 7402 7403)`.
@@ -634,189 +658,191 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
     let Some((corpus, tessera)) = roots() else {
         return;
     };
-    let dir = scratch("group");
-    let ports = free_ports(7);
-    let (peers, rest) = ports.split_at(3);
-    let (clients, authority) = rest.split_at(3);
-    let ports: Ports = (peers, clients, authority[0]);
-    let (lines, received) = std::sync::mpsc::channel();
-    let mut seen = Vec::new();
-    let mut processes = Processes(Vec::new());
-    for id in 1..=3 {
-        let child = start_node(&tessera, &corpus, &dir, id, ports, FIRST, &lines);
+    with_fresh_ports_on_a_taken_port("group", |dir| {
+        let dir = dir.to_path_buf();
+        let ports = free_ports(7);
+        let (peers, rest) = ports.split_at(3);
+        let (clients, authority) = rest.split_at(3);
+        let ports: Ports = (peers, clients, authority[0]);
+        let (lines, received) = std::sync::mpsc::channel();
+        let mut seen = Vec::new();
+        let mut processes = Processes(Vec::new());
+        for id in 1..=3 {
+            let child = start_node(&tessera, &corpus, &dir, id, ports, FIRST, &lines);
+            processes.0.push(Some(child));
+        }
+        let child = start_authority(&tessera, &corpus, &dir, authority[0], false, &lines);
         processes.0.push(Some(child));
-    }
-    let child = start_authority(&tessera, &corpus, &dir, authority[0], false, &lines);
-    processes.0.push(Some(child));
-    // The authority and the nodes build their images side by side and say they are ready in any
-    // order; a node asks the authority for the deployment's facts until it answers.
-    let mut ready = BTreeSet::new();
-    while ready.len() < 4 {
-        let said = wait_for_line(
+        // The authority and the nodes build their images side by side and say they are ready in any
+        // order; a node asks the authority for the deployment's facts until it answers.
+        let mut ready = BTreeSet::new();
+        while ready.len() < 4 {
+            let said = wait_for_line(
+                &received,
+                Duration::from_secs(300),
+                &mut seen,
+                |tag, line| {
+                    let line = line.trim();
+                    (tag == AUTHORITY && line == "tessera authority ready")
+                        || line == format!("tessera node {tag} ready")
+                },
+            );
+            let Some((id, _)) = said else {
+                panic!(
+                    "the processes did not all start: {seen:#?}\n{}",
+                    errors(&dir)
+                );
+            };
+            ready.insert(id);
+        }
+        if let Some(lease) = seen
+            .iter()
+            .find_map(|entry| entry.strip_prefix(&format!("{AUTHORITY}: tessera authority lease ")))
+        {
+            println!("the authority's lease {lease}");
+        }
+        // The caller, tagged 0, granted the three client ports.
+        let mut more = Vec::new();
+        for port in clients {
+            more.push("--connect".to_string());
+            more.push(port.to_string());
+        }
+        more.push("--eval".to_string());
+        more.push(format!(
+            "TesseraNodeCaller decisiveCaseWithPorts: {} deployment: 'tessera-tm3' \
+             root: #TesseraStock classes: #(#TesseraStock)",
+            literal(clients)
+        ));
+        let more: Vec<&str> = more.iter().map(String::as_str).collect();
+        let mut caller = node(&tessera, &corpus, &dir.join("caller"), &more)
+            .stdout(Stdio::piped())
+            .stderr(error_file(&dir, "caller"))
+            .spawn()
+            .expect("the manytalk binary runs");
+        forward_lines(&mut caller, 0, &lines);
+        processes.0.push(Some(caller));
+        // Phase 1: the leader's process crashes after the commit.
+        let Some((_, committed)) = wait_for_line(
             &received,
             Duration::from_secs(300),
             &mut seen,
-            |tag, line| {
-                let line = line.trim();
-                (tag == AUTHORITY && line == "tessera authority ready")
-                    || line == format!("tessera node {tag} ready")
-            },
-        );
-        let Some((id, _)) = said else {
+            |tag, line| tag == 0 && line.starts_with("committed at node "),
+        ) else {
+            panic!("the caller committed nothing: {seen:#?}\n{}", errors(&dir));
+        };
+        let first = node_after(&committed, "committed at node ");
+        kill_node(&mut processes, first);
+        let Some((_, phase1)) = wait_for_line(
+            &received,
+            Duration::from_secs(180),
+            &mut seen,
+            |tag, line| tag == 0 && line.starts_with("phase 1: "),
+        ) else {
             panic!(
-                "the processes did not all start: {seen:#?}\n{}",
+                "the caller's retry was not answered: {seen:#?}\n{}",
                 errors(&dir)
             );
         };
-        ready.insert(id);
-    }
-    if let Some(lease) = seen
-        .iter()
-        .find_map(|entry| entry.strip_prefix(&format!("{AUTHORITY}: tessera authority lease ")))
-    {
-        println!("the authority's lease {lease}");
-    }
-    // The caller, tagged 0, granted the three client ports.
-    let mut more = Vec::new();
-    for port in clients {
-        more.push("--connect".to_string());
-        more.push(port.to_string());
-    }
-    more.push("--eval".to_string());
-    more.push(format!(
-        "TesseraNodeCaller decisiveCaseWithPorts: {} deployment: 'tessera-tm3' \
-         root: #TesseraStock classes: #(#TesseraStock)",
-        literal(clients)
-    ));
-    let more: Vec<&str> = more.iter().map(String::as_str).collect();
-    let mut caller = node(&tessera, &corpus, &dir.join("caller"), &more)
-        .stdout(Stdio::piped())
-        .stderr(error_file(&dir, "caller"))
-        .spawn()
-        .expect("the manytalk binary runs");
-    forward_lines(&mut caller, 0, &lines);
-    processes.0.push(Some(caller));
-    // Phase 1: the leader's process crashes after the commit.
-    let Some((_, committed)) = wait_for_line(
-        &received,
-        Duration::from_secs(300),
-        &mut seen,
-        |tag, line| tag == 0 && line.starts_with("committed at node "),
-    ) else {
-        panic!("the caller committed nothing: {seen:#?}\n{}", errors(&dir));
-    };
-    let first = node_after(&committed, "committed at node ");
-    kill_node(&mut processes, first);
-    let Some((_, phase1)) = wait_for_line(
-        &received,
-        Duration::from_secs(180),
-        &mut seen,
-        |tag, line| tag == 0 && line.starts_with("phase 1: "),
-    ) else {
-        panic!(
-            "the caller's retry was not answered: {seen:#?}\n{}",
+        assert!(
+            phase1.starts_with(&format!("phase 1: leader {first} ended; retry at node "))
+                && phase1.ends_with(": committed, same receipt true; read 2"),
+            "the caller's line: {phase1}\n{seen:#?}\n{}",
             errors(&dir)
         );
-    };
-    assert!(
-        phase1.starts_with(&format!("phase 1: leader {first} ended; retry at node "))
-            && phase1.ends_with(": committed, same receipt true; read 2"),
-        "the caller's line: {phase1}\n{seen:#?}\n{}",
-        errors(&dir)
-    );
-    println!("the caller, {phase1}");
-    // The node that ended restarts over its data directory; the caller waits for its replica.
-    let run = (tessera.as_path(), corpus.as_path(), dir.as_path());
-    restart_node(
-        run,
-        first,
-        ports,
-        &mut processes,
-        &lines,
-        &received,
-        &mut seen,
-    );
-    // Phase 2: a sale's reply is lost and its leader killed at once.
-    let Some((_, sent)) = wait_for_line(
-        &received,
-        Duration::from_secs(300),
-        &mut seen,
-        |tag, line| tag == 0 && line.starts_with("sent at node "),
-    ) else {
-        panic!("the caller sent no sale: {seen:#?}\n{}", errors(&dir));
-    };
-    let second = node_after(&sent, "sent at node ");
-    kill_node(&mut processes, second);
-    let Some((_, answer)) = wait_for_line(
-        &received,
-        Duration::from_secs(300),
-        &mut seen,
-        |tag, line| tag == 0 && line.contains("'phase 2: "),
-    ) else {
-        panic!(
-            "the caller's sale was not answered: {seen:#?}\n{}",
+        println!("the caller, {phase1}");
+        // The node that ended restarts over its data directory; the caller waits for its replica.
+        let run = (tessera.as_path(), corpus.as_path(), dir.as_path());
+        restart_node(
+            run,
+            first,
+            ports,
+            &mut processes,
+            &lines,
+            &received,
+            &mut seen,
+        );
+        // Phase 2: a sale's reply is lost and its leader killed at once.
+        let Some((_, sent)) = wait_for_line(
+            &received,
+            Duration::from_secs(300),
+            &mut seen,
+            |tag, line| tag == 0 && line.starts_with("sent at node "),
+        ) else {
+            panic!("the caller sent no sale: {seen:#?}\n{}", errors(&dir));
+        };
+        let second = node_after(&sent, "sent at node ");
+        kill_node(&mut processes, second);
+        let Some((_, answer)) = wait_for_line(
+            &received,
+            Duration::from_secs(300),
+            &mut seen,
+            |tag, line| tag == 0 && line.contains("'phase 2: "),
+        ) else {
+            panic!(
+                "the caller's sale was not answered: {seen:#?}\n{}",
+                errors(&dir)
+            );
+        };
+        assert!(
+            answer.contains(&format!(
+                "'phase 2: leader {second} ended after a lost reply; retry at node "
+            )) && answer.contains(": committed 1; bob committed 0; carol rejected; read 0'"),
+            "the caller's line: {answer}\n{seen:#?}\n{}",
             errors(&dir)
         );
-    };
-    assert!(
-        answer.contains(&format!(
-            "'phase 2: leader {second} ended after a lost reply; retry at node "
-        )) && answer.contains(": committed 1; bob committed 0; carol rejected; read 0'"),
-        "the caller's line: {answer}\n{seen:#?}\n{}",
-        errors(&dir)
-    );
-    println!("the caller, {}", answer.trim().trim_matches('\''));
-    // The run's history (T27): the checker finds one serial history in which every answer the
-    // caller received stands, computed again from the operations over the committed log.
-    let Some((name, history)) = caller_history(&seen) else {
-        panic!("the caller wrote no history: {seen:#?}\n{}", errors(&dir));
-    };
-    let file = dir.join(format!("{name}.jsonl"));
-    std::fs::write(&file, history.join("\n") + "\n").expect("the history is written");
-    match tessera_support::check_file(&file) {
-        Ok(verdict) if verdict.accepted() => {
-            let verdict = verdict.to_string();
-            println!(
-                "the checker: {} ({} lines)",
-                verdict.trim_end(),
-                history.len()
-            )
+        println!("the caller, {}", answer.trim().trim_matches('\''));
+        // The run's history (T27): the checker finds one serial history in which every answer the
+        // caller received stands, computed again from the operations over the committed log.
+        let Some((name, history)) = caller_history(&seen) else {
+            panic!("the caller wrote no history: {seen:#?}\n{}", errors(&dir));
+        };
+        let file = dir.join(format!("{name}.jsonl"));
+        std::fs::write(&file, history.join("\n") + "\n").expect("the history is written");
+        match tessera_support::check_file(&file) {
+            Ok(verdict) if verdict.accepted() => {
+                let verdict = verdict.to_string();
+                println!(
+                    "the checker: {} ({} lines)",
+                    verdict.trim_end(),
+                    history.len()
+                )
+            }
+            Ok(verdict) => panic!(
+                "the checker rejects the run's history: {verdict}\n{}",
+                history.join("\n")
+            ),
+            Err(error) => panic!("the run's history does not read: {error}"),
         }
-        Ok(verdict) => panic!(
-            "the checker rejects the run's history: {verdict}\n{}",
-            history.join("\n")
-        ),
-        Err(error) => panic!("the run's history does not read: {error}"),
-    }
-    // The second node that ended restarts too, and its replica holds the home again.
-    restart_node(
-        run,
-        second,
-        ports,
-        &mut processes,
-        &lines,
-        &received,
-        &mut seen,
-    );
-    let port = clients[second - 1].to_string();
-    let ask = format!("TesseraNodeCaller rootAtPort: {port} within: 120000");
-    let again = node(
-        &tessera,
-        &corpus,
-        &dir.join("caller"),
-        &["--connect", &port, "--eval", &ask],
-    )
-    .output()
-    .expect("the manytalk binary runs");
-    let printed = String::from_utf8_lossy(&again.stdout);
-    assert!(
-        printed.contains(&format!("'root known at port {port}'")),
-        "the restarted node: {printed}\n{}\n{seen:#?}\n{}",
-        String::from_utf8_lossy(&again.stderr),
-        errors(&dir)
-    );
-    drop(processes);
-    let _ = std::fs::remove_dir_all(&dir);
+        // The second node that ended restarts too, and its replica holds the home again.
+        restart_node(
+            run,
+            second,
+            ports,
+            &mut processes,
+            &lines,
+            &received,
+            &mut seen,
+        );
+        let port = clients[second - 1].to_string();
+        let ask = format!("TesseraNodeCaller rootAtPort: {port} within: 120000");
+        let again = node(
+            &tessera,
+            &corpus,
+            &dir.join("caller"),
+            &["--connect", &port, "--eval", &ask],
+        )
+        .output()
+        .expect("the manytalk binary runs");
+        let printed = String::from_utf8_lossy(&again.stdout);
+        assert!(
+            printed.contains(&format!("'root known at port {port}'")),
+            "the restarted node: {printed}\n{}\n{seen:#?}\n{}",
+            String::from_utf8_lossy(&again.stderr),
+            errors(&dir)
+        );
+        drop(processes);
+        let _ = std::fs::remove_dir_all(&dir);
+    });
 }
 
 /// The lines of a run, each with the moment the harness received it: the clock of the phased
@@ -923,247 +949,248 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
     let Some((corpus, tessera)) = roots() else {
         return;
     };
-    let dir = scratch("outages");
-    let ports = free_ports(7);
-    let (peers, rest) = ports.split_at(3);
-    let (clients, authority) = rest.split_at(3);
-    let authority = authority[0];
-    let ports: Ports = (peers, clients, authority);
-    let (lines, received) = std::sync::mpsc::channel();
-    let mut run = Timed {
-        received,
-        lines: Vec::new(),
-    };
-    let mut processes = Processes(Vec::new());
-    for id in 1..=3 {
-        let child = start_node(&tessera, &corpus, &dir, id, ports, FIRST, &lines);
+    with_fresh_ports_on_a_taken_port("outages", |dir| {
+        let dir = dir.to_path_buf();
+        let ports = free_ports(7);
+        let (peers, rest) = ports.split_at(3);
+        let (clients, authority) = rest.split_at(3);
+        let authority = authority[0];
+        let ports: Ports = (peers, clients, authority);
+        let (lines, received) = std::sync::mpsc::channel();
+        let mut run = Timed {
+            received,
+            lines: Vec::new(),
+        };
+        let mut processes = Processes(Vec::new());
+        for id in 1..=3 {
+            let child = start_node(&tessera, &corpus, &dir, id, ports, FIRST, &lines);
+            processes.0.push(Some(child));
+        }
+        let child = start_authority(&tessera, &corpus, &dir, authority, false, &lines);
         processes.0.push(Some(child));
-    }
-    let child = start_authority(&tessera, &corpus, &dir, authority, false, &lines);
-    processes.0.push(Some(child));
-    let mut ready = BTreeSet::new();
-    while ready.len() < 4 {
-        let said = run.wait_for(Duration::from_secs(300), |tag, line| {
-            let line = line.trim();
-            (tag == AUTHORITY && line == "tessera authority ready")
-                || line == format!("tessera node {tag} ready")
-        });
-        let Some((_, tag)) = said else {
+        let mut ready = BTreeSet::new();
+        while ready.len() < 4 {
+            let said = run.wait_for(Duration::from_secs(300), |tag, line| {
+                let line = line.trim();
+                (tag == AUTHORITY && line == "tessera authority ready")
+                    || line == format!("tessera node {tag} ready")
+            });
+            let Some((_, tag)) = said else {
+                panic!(
+                    "the processes did not all start:\n{}\n{}",
+                    run.tail(),
+                    errors(&dir)
+                );
+            };
+            ready.insert(tag);
+        }
+        let mut more = Vec::new();
+        for port in clients {
+            more.push("--connect".to_string());
+            more.push(port.to_string());
+        }
+        more.push("--eval".to_string());
+        more.push(format!(
+            "TesseraNodeCaller commitsWithPorts: {} deployment: 'tessera-tm3' \
+             root: #TesseraStock classes: #(#TesseraStock)",
+            literal(clients)
+        ));
+        let more: Vec<&str> = more.iter().map(String::as_str).collect();
+        let mut caller = node(&tessera, &corpus, &dir.join("caller"), &more)
+            .stdout(Stdio::piped())
+            .stderr(error_file(&dir, "caller"))
+            .spawn()
+            .expect("the manytalk binary runs");
+        forward_lines(&mut caller, 0, &lines);
+        processes.0.push(Some(caller));
+        assert!(
+            run.next_commit(Duration::from_secs(300)).is_some(),
+            "the caller committed nothing:\n{}\n{}",
+            run.tail(),
+            errors(&dir)
+        );
+        run.drain(Duration::from_secs(3));
+        if let Some((_, _, lease)) = run.lines.iter().find(|(_, tag, line)| {
+            *tag == AUTHORITY && line.starts_with("tessera authority lease ")
+        }) {
+            println!("{lease}");
+        }
+        let restart_authority = |processes: &mut Processes| {
+            let child = start_authority(&tessera, &corpus, &dir, authority, true, &lines);
+            processes.0[3] = Some(child);
+        };
+
+        // A: an outage shorter than the margin stops nothing (L2379).
+        let started = run.lines.first().map(|(at, _, _)| *at).unwrap();
+        let killed = Instant::now();
+        kill_slot(&mut processes, 3);
+        run.drain(Duration::from_secs(5));
+        restart_authority(&mut processes);
+        let Some(back) = run.authority_ready(Duration::from_secs(60)) else {
             panic!(
-                "the processes did not all start:\n{}\n{}",
+                "the authority did not start again:\n{}\n{}",
                 run.tail(),
                 errors(&dir)
             );
         };
-        ready.insert(tag);
-    }
-    let mut more = Vec::new();
-    for port in clients {
-        more.push("--connect".to_string());
-        more.push(port.to_string());
-    }
-    more.push("--eval".to_string());
-    more.push(format!(
-        "TesseraNodeCaller commitsWithPorts: {} deployment: 'tessera-tm3' \
-         root: #TesseraStock classes: #(#TesseraStock)",
-        literal(clients)
-    ));
-    let more: Vec<&str> = more.iter().map(String::as_str).collect();
-    let mut caller = node(&tessera, &corpus, &dir.join("caller"), &more)
-        .stdout(Stdio::piped())
-        .stderr(error_file(&dir, "caller"))
-        .spawn()
-        .expect("the manytalk binary runs");
-    forward_lines(&mut caller, 0, &lines);
-    processes.0.push(Some(caller));
-    assert!(
-        run.next_commit(Duration::from_secs(300)).is_some(),
-        "the caller committed nothing:\n{}\n{}",
-        run.tail(),
-        errors(&dir)
-    );
-    run.drain(Duration::from_secs(3));
-    if let Some((_, _, lease)) = run
-        .lines
-        .iter()
-        .find(|(_, tag, line)| *tag == AUTHORITY && line.starts_with("tessera authority lease "))
-    {
-        println!("{lease}");
-    }
-    let restart_authority = |processes: &mut Processes| {
-        let child = start_authority(&tessera, &corpus, &dir, authority, true, &lines);
-        processes.0[3] = Some(child);
-    };
-
-    // A: an outage shorter than the margin stops nothing (L2379).
-    let started = run.lines.first().map(|(at, _, _)| *at).unwrap();
-    let killed = Instant::now();
-    kill_slot(&mut processes, 3);
-    run.drain(Duration::from_secs(5));
-    restart_authority(&mut processes);
-    let Some(back) = run.authority_ready(Duration::from_secs(60)) else {
-        panic!(
-            "the authority did not start again:\n{}\n{}",
-            run.tail(),
-            errors(&dir)
+        let outage = back - killed;
+        assert!(
+            outage < Duration::from_secs(9),
+            "precondition: phase A needs the authority back within 9 s, less than the margin (10 s) \
+             less a renewal's own time; it took {outage:?}"
         );
-    };
-    let outage = back - killed;
-    assert!(
-        outage < Duration::from_secs(9),
-        "precondition: phase A needs the authority back within 9 s, less than the margin (10 s) \
-         less a renewal's own time; it took {outage:?}"
-    );
-    run.drain(Duration::from_secs(5));
-    let after = Instant::now();
-    let gap = longest_gap(killed, &run.caller("commit ", killed, after), after);
-    assert!(
-        gap <= Duration::from_secs(3),
-        "phase A: {gap:?} without a commit while the authority was away for {outage:?}:\n{}",
-        run.tail()
-    );
-    let refused = run.caller("no session ", started, after);
-    let slack = Duration::from_millis(2500);
-    assert!(
-        refused
-            .iter()
-            .all(|at| *at >= killed && *at <= back + slack),
-        "phase A: a session refused while the authority was there:\n{}",
-        run.tail()
-    );
-    println!(
-        "phase A: the authority away {outage:?}; the longest time without a commit {gap:?}; \
-         {} sessions refused while it was away",
-        refused.len()
-    );
-
-    // B: the sessions issued after its return are new ones (its journal replayed).
-    let before = run.sessions(started, killed);
-    let later = run.sessions(back, after);
-    assert!(
-        !before.is_empty() && !later.is_empty(),
-        "phase B: sessions before {before:?}, after {later:?}:\n{}",
-        run.tail()
-    );
-    let (last_before, first_later) = (before.iter().max().unwrap(), later.iter().min().unwrap());
-    assert!(
-        first_later > last_before,
-        "phase B: session {first_later} after the restart, {last_before} before it"
-    );
-    println!(
-        "phase B: the last session before the outage {last_before}, the first after {first_later}"
-    );
-
-    // C: an outage longer than a lease stops commits until grants resume (L2383).
-    let killed = Instant::now();
-    kill_slot(&mut processes, 3);
-    run.drain(Duration::from_secs(30));
-    let now = Instant::now();
-    let ended = killed + Duration::from_millis(LEASE_MILLIS + 1500);
-    let carried = run.caller("commit ", killed, ended);
-    let late = run.caller("commit ", ended, now);
-    let unanswered = run.caller("unanswered ", ended, now);
-    assert!(
-        !carried.is_empty(),
-        "phase C: no commit under the leases held when the authority went:\n{}",
-        run.tail()
-    );
-    assert!(
-        late.is_empty() && !unanswered.is_empty(),
-        "phase C: {} commits and {} unanswered requests after every lease had ended:\n{}",
-        late.len(),
-        unanswered.len(),
-        run.tail()
-    );
-    restart_authority(&mut processes);
-    let Some(back) = run.authority_ready(Duration::from_secs(60)) else {
-        panic!(
-            "the authority did not start again:\n{}\n{}",
-            run.tail(),
-            errors(&dir)
+        run.drain(Duration::from_secs(5));
+        let after = Instant::now();
+        let gap = longest_gap(killed, &run.caller("commit ", killed, after), after);
+        assert!(
+            gap <= Duration::from_secs(3),
+            "phase A: {gap:?} without a commit while the authority was away for {outage:?}:\n{}",
+            run.tail()
         );
-    };
-    let Some(resumed) = run.next_commit(Duration::from_secs(30)) else {
-        panic!(
-            "phase C: no commit within 30 s of the authority's return:\n{}\n{}",
-            run.tail(),
-            errors(&dir)
+        let refused = run.caller("no session ", started, after);
+        let slack = Duration::from_millis(2500);
+        assert!(
+            refused
+                .iter()
+                .all(|at| *at >= killed && *at <= back + slack),
+            "phase A: a session refused while the authority was there:\n{}",
+            run.tail()
         );
-    };
-    println!(
-        "phase C: {} commits under the leases held, the last {:?} after the kill; {} unanswered \
-         after every lease had ended; commits again {:?} after the authority's return",
-        carried.len(),
-        carried.last().unwrap().saturating_duration_since(killed),
-        unanswered.len(),
-        resumed.saturating_duration_since(back)
-    );
+        println!(
+            "phase A: the authority away {outage:?}; the longest time without a commit {gap:?}; \
+             {} sessions refused while it was away",
+            refused.len()
+        );
 
-    // D: every node restarted while the authority is away, from the facts it keeps (L2382).
-    kill_slot(&mut processes, 3);
-    for id in 1..=3 {
-        kill_node(&mut processes, id);
-    }
-    for id in 1..=3 {
-        let child = start_node(
-            &tessera,
-            &corpus,
-            &dir,
-            id,
-            ports,
-            Start {
-                built: true,
-                scaled: None,
-                homes: None,
-                dispatch: None,
-            },
-            &lines,
+        // B: the sessions issued after its return are new ones (its journal replayed).
+        let before = run.sessions(started, killed);
+        let later = run.sessions(back, after);
+        assert!(
+            !before.is_empty() && !later.is_empty(),
+            "phase B: sessions before {before:?}, after {later:?}:\n{}",
+            run.tail()
         );
-        processes.0[id - 1] = Some(child);
-    }
-    let mut again = BTreeSet::new();
-    while again.len() < 3 {
-        let said = run.wait_for(Duration::from_secs(120), |tag, line| {
-            line.trim() == format!("tessera node {tag} ready")
-        });
-        let Some((_, tag)) = said else {
+        let (last_before, first_later) =
+            (before.iter().max().unwrap(), later.iter().min().unwrap());
+        assert!(
+            first_later > last_before,
+            "phase B: session {first_later} after the restart, {last_before} before it"
+        );
+        println!(
+            "phase B: the last session before the outage {last_before}, the first after {first_later}"
+        );
+
+        // C: an outage longer than a lease stops commits until grants resume (L2383).
+        let killed = Instant::now();
+        kill_slot(&mut processes, 3);
+        run.drain(Duration::from_secs(30));
+        let now = Instant::now();
+        let ended = killed + Duration::from_millis(LEASE_MILLIS + 1500);
+        let carried = run.caller("commit ", killed, ended);
+        let late = run.caller("commit ", ended, now);
+        let unanswered = run.caller("unanswered ", ended, now);
+        assert!(
+            !carried.is_empty(),
+            "phase C: no commit under the leases held when the authority went:\n{}",
+            run.tail()
+        );
+        assert!(
+            late.is_empty() && !unanswered.is_empty(),
+            "phase C: {} commits and {} unanswered requests after every lease had ended:\n{}",
+            late.len(),
+            unanswered.len(),
+            run.tail()
+        );
+        restart_authority(&mut processes);
+        let Some(back) = run.authority_ready(Duration::from_secs(60)) else {
             panic!(
-                "phase D: the nodes did not start again while the authority was away:\n{}\n{}",
+                "the authority did not start again:\n{}\n{}",
                 run.tail(),
                 errors(&dir)
             );
         };
-        again.insert(tag);
-    }
-    let nodes_back = Instant::now();
-    run.drain(Duration::from_secs(5));
-    restart_authority(&mut processes);
-    let Some(back) = run.authority_ready(Duration::from_secs(60)) else {
-        panic!(
-            "the authority did not start again:\n{}\n{}",
-            run.tail(),
-            errors(&dir)
+        let Some(resumed) = run.next_commit(Duration::from_secs(30)) else {
+            panic!(
+                "phase C: no commit within 30 s of the authority's return:\n{}\n{}",
+                run.tail(),
+                errors(&dir)
+            );
+        };
+        println!(
+            "phase C: {} commits under the leases held, the last {:?} after the kill; {} unanswered \
+             after every lease had ended; commits again {:?} after the authority's return",
+            carried.len(),
+            carried.last().unwrap().saturating_duration_since(killed),
+            unanswered.len(),
+            resumed.saturating_duration_since(back)
         );
-    };
-    assert!(
-        run.caller("commit ", nodes_back, back).is_empty(),
-        "phase D: a commit before the authority was back:\n{}",
-        run.tail()
-    );
-    let Some(resumed) = run.next_commit(Duration::from_secs(60)) else {
-        panic!(
-            "phase D: no commit within 60 s of the authority's return:\n{}\n{}",
-            run.tail(),
-            errors(&dir)
+
+        // D: every node restarted while the authority is away, from the facts it keeps (L2382).
+        kill_slot(&mut processes, 3);
+        for id in 1..=3 {
+            kill_node(&mut processes, id);
+        }
+        for id in 1..=3 {
+            let child = start_node(
+                &tessera,
+                &corpus,
+                &dir,
+                id,
+                ports,
+                Start {
+                    built: true,
+                    scaled: None,
+                    homes: None,
+                    dispatch: None,
+                },
+                &lines,
+            );
+            processes.0[id - 1] = Some(child);
+        }
+        let mut again = BTreeSet::new();
+        while again.len() < 3 {
+            let said = run.wait_for(Duration::from_secs(120), |tag, line| {
+                line.trim() == format!("tessera node {tag} ready")
+            });
+            let Some((_, tag)) = said else {
+                panic!(
+                    "phase D: the nodes did not start again while the authority was away:\n{}\n{}",
+                    run.tail(),
+                    errors(&dir)
+                );
+            };
+            again.insert(tag);
+        }
+        let nodes_back = Instant::now();
+        run.drain(Duration::from_secs(5));
+        restart_authority(&mut processes);
+        let Some(back) = run.authority_ready(Duration::from_secs(60)) else {
+            panic!(
+                "the authority did not start again:\n{}\n{}",
+                run.tail(),
+                errors(&dir)
+            );
+        };
+        assert!(
+            run.caller("commit ", nodes_back, back).is_empty(),
+            "phase D: a commit before the authority was back:\n{}",
+            run.tail()
         );
-    };
-    println!(
-        "phase D: the nodes started again from their facts while the authority was away; \
-         commits again {:?} after its return",
-        resumed.saturating_duration_since(back)
-    );
-    drop(processes);
-    let _ = std::fs::remove_dir_all(&dir);
+        let Some(resumed) = run.next_commit(Duration::from_secs(60)) else {
+            panic!(
+                "phase D: no commit within 60 s of the authority's return:\n{}\n{}",
+                run.tail(),
+                errors(&dir)
+            );
+        };
+        println!(
+            "phase D: the nodes started again from their facts while the authority was away; \
+             commits again {:?} after its return",
+            resumed.saturating_duration_since(back)
+        );
+        drop(processes);
+        let _ = std::fs::remove_dir_all(&dir);
+    });
 }
 
 /// A gate run's scaled intervals for the retirement case (Appendix A: `T_retire` no less than 60
@@ -1187,141 +1214,143 @@ fn a_key_retires_across_processes() {
     let Some((corpus, tessera)) = roots() else {
         return;
     };
-    let dir = scratch("retirement");
-    let ports = free_ports(7);
-    let (peers, rest) = ports.split_at(3);
-    let (clients, authority) = rest.split_at(3);
-    let ports: Ports = (peers, clients, authority[0]);
-    let (lines, received) = std::sync::mpsc::channel();
-    let mut seen = Vec::new();
-    let mut processes = Processes(Vec::new());
-    let scaled = Start {
-        built: false,
-        scaled: Some(RETIREMENT_SCALE),
-        homes: None,
-        dispatch: None,
-    };
-    for id in 1..=3 {
-        let child = start_node(&tessera, &corpus, &dir, id, ports, scaled, &lines);
+    with_fresh_ports_on_a_taken_port("retirement", |dir| {
+        let dir = dir.to_path_buf();
+        let ports = free_ports(7);
+        let (peers, rest) = ports.split_at(3);
+        let (clients, authority) = rest.split_at(3);
+        let ports: Ports = (peers, clients, authority[0]);
+        let (lines, received) = std::sync::mpsc::channel();
+        let mut seen = Vec::new();
+        let mut processes = Processes(Vec::new());
+        let scaled = Start {
+            built: false,
+            scaled: Some(RETIREMENT_SCALE),
+            homes: None,
+            dispatch: None,
+        };
+        for id in 1..=3 {
+            let child = start_node(&tessera, &corpus, &dir, id, ports, scaled, &lines);
+            processes.0.push(Some(child));
+        }
+        let child = start_authority(&tessera, &corpus, &dir, authority[0], false, &lines);
         processes.0.push(Some(child));
-    }
-    let child = start_authority(&tessera, &corpus, &dir, authority[0], false, &lines);
-    processes.0.push(Some(child));
-    let mut ready = BTreeSet::new();
-    while ready.len() < 4 {
-        let said = wait_for_line(
+        let mut ready = BTreeSet::new();
+        while ready.len() < 4 {
+            let said = wait_for_line(
+                &received,
+                Duration::from_secs(300),
+                &mut seen,
+                |tag, line| {
+                    let line = line.trim();
+                    (tag == AUTHORITY && line == "tessera authority ready")
+                        || line == format!("tessera node {tag} ready")
+                },
+            );
+            let Some((id, _)) = said else {
+                panic!(
+                    "the processes did not all start: {seen:#?}\n{}",
+                    errors(&dir)
+                );
+            };
+            ready.insert(id);
+        }
+        let mut more = Vec::new();
+        for port in clients.iter().chain(authority) {
+            more.push("--connect".to_string());
+            more.push(port.to_string());
+        }
+        // The caller waits for T_retire and more: a long-running process, without the step budget.
+        more.push("--no-step-limit".to_string());
+        more.push("--eval".to_string());
+        more.push(format!(
+            "TesseraNodeCaller retirementCaseWithPorts: {} authorityPort: {} \
+             deployment: 'tessera-tm3' root: #TesseraStock classes: #(#TesseraStock) \
+             scaled: {RETIREMENT_SCALE}",
+            literal(clients),
+            authority[0]
+        ));
+        let more: Vec<&str> = more.iter().map(String::as_str).collect();
+        let mut caller = node(&tessera, &corpus, &dir.join("caller"), &more)
+            .stdout(Stdio::piped())
+            .stderr(error_file(&dir, "caller"))
+            .spawn()
+            .expect("the manytalk binary runs");
+        forward_lines(&mut caller, 0, &lines);
+        processes.0.push(Some(caller));
+        let Some((_, answer)) = wait_for_line(
             &received,
-            Duration::from_secs(300),
+            Duration::from_secs(600),
             &mut seen,
             |tag, line| {
-                let line = line.trim();
-                (tag == AUTHORITY && line == "tessera authority ready")
-                    || line == format!("tessera node {tag} ready")
+                tag == 0
+                    && (line.contains("'retirement: ")
+                        || line.contains("'no ")
+                        || line.contains("'the "))
             },
-        );
-        let Some((id, _)) = said else {
-            panic!(
-                "the processes did not all start: {seen:#?}\n{}",
-                errors(&dir)
-            );
+        ) else {
+            panic!("the caller did not finish: {seen:#?}\n{}", errors(&dir));
         };
-        ready.insert(id);
-    }
-    let mut more = Vec::new();
-    for port in clients.iter().chain(authority) {
-        more.push("--connect".to_string());
-        more.push(port.to_string());
-    }
-    // The caller waits for T_retire and more: a long-running process, without the step budget.
-    more.push("--no-step-limit".to_string());
-    more.push("--eval".to_string());
-    more.push(format!(
-        "TesseraNodeCaller retirementCaseWithPorts: {} authorityPort: {} \
-         deployment: 'tessera-tm3' root: #TesseraStock classes: #(#TesseraStock) \
-         scaled: {RETIREMENT_SCALE}",
-        literal(clients),
-        authority[0]
-    ));
-    let more: Vec<&str> = more.iter().map(String::as_str).collect();
-    let mut caller = node(&tessera, &corpus, &dir.join("caller"), &more)
-        .stdout(Stdio::piped())
-        .stderr(error_file(&dir, "caller"))
-        .spawn()
-        .expect("the manytalk binary runs");
-    forward_lines(&mut caller, 0, &lines);
-    processes.0.push(Some(caller));
-    let Some((_, answer)) = wait_for_line(
-        &received,
-        Duration::from_secs(600),
-        &mut seen,
-        |tag, line| {
-            tag == 0
-                && (line.contains("'retirement: ")
-                    || line.contains("'no ")
-                    || line.contains("'the "))
-        },
-    ) else {
-        panic!("the caller did not finish: {seen:#?}\n{}", errors(&dir));
-    };
-    assert!(
-        answer.contains("retiredRequest #WasCommitted; under another binding: retiredRequest #WasCommitted; read 3;")
-            && answer.contains("closed by range and compacted"),
-        "the caller's line: {answer}\n{seen:#?}\n{}",
-        errors(&dir)
-    );
-    println!("the caller, {}", answer.trim().trim_matches('\''));
-    // The run's history, in the format's version 10 (version 5 from slice 5q until TM6's slice
-    // 6k, version 2 from TM4's slice 4g): the checker written apart (T27) finds the retirement
-    // after the completion's verified inclusion and `T_retire` credited by the ledger (§1.5), the
-    // range's closure on the authority's certification and its compaction (`closeRange`,
-    // `compactRange`), and every answer the caller received standing.
-    // `TESSERA_KEEP_HISTORIES`, a directory, keeps a copy, and the caller's line beside it (the
-    // conformance report's values).
-    let Some((name, history)) = caller_history(&seen) else {
-        panic!("the caller wrote no history: {seen:#?}\n{}", errors(&dir));
-    };
-    assert!(
-        history
-            .iter()
-            .any(|line| line.contains("\"type\":\"retirement\"")),
-        "the history holds no retirement: {}",
-        history.join("\n")
-    );
-    for control in ["closeRange", "compactRange"] {
+        assert!(
+            answer.contains("retiredRequest #WasCommitted; under another binding: retiredRequest #WasCommitted; read 3;")
+                && answer.contains("closed by range and compacted"),
+            "the caller's line: {answer}\n{seen:#?}\n{}",
+            errors(&dir)
+        );
+        println!("the caller, {}", answer.trim().trim_matches('\''));
+        // The run's history, in the format's version 10 (version 5 from slice 5q until TM6's slice
+        // 6k, version 2 from TM4's slice 4g): the checker written apart (T27) finds the retirement
+        // after the completion's verified inclusion and `T_retire` credited by the ledger (§1.5),
+        // the range's closure on the authority's certification and its compaction (`closeRange`,
+        // `compactRange`), and every answer the caller received standing. `TESSERA_KEEP_HISTORIES`,
+        // a directory, keeps a copy, and the caller's line beside it (the conformance report's
+        // values).
+        let Some((name, history)) = caller_history(&seen) else {
+            panic!("the caller wrote no history: {seen:#?}\n{}", errors(&dir));
+        };
         assert!(
             history
                 .iter()
-                .any(|line| line.contains(&format!("\"control\":\"{control}\""))),
-            "the history holds no {control}: {}",
+                .any(|line| line.contains("\"type\":\"retirement\"")),
+            "the history holds no retirement: {}",
             history.join("\n")
         );
-    }
-    let file = dir.join(format!("{name}.jsonl"));
-    std::fs::write(&file, history.join("\n") + "\n").expect("the history is written");
-    if let Some(keep) = std::env::var_os("TESSERA_KEEP_HISTORIES") {
-        let keep = PathBuf::from(keep);
-        std::fs::create_dir_all(&keep).expect("the directory for histories");
-        std::fs::copy(&file, keep.join(format!("{name}.jsonl"))).expect("the history is kept");
-        std::fs::write(
-            keep.join(format!("{name}.caller.txt")),
-            answer.trim().trim_matches('\'').to_string() + "\n",
-        )
-        .expect("the caller's line is kept");
-    }
-    match tessera_support::check_file(&file) {
-        Ok(verdict) if verdict.accepted() => {
-            let verdict = verdict.to_string();
-            println!("the checker: {}", verdict.trim_end())
+        for control in ["closeRange", "compactRange"] {
+            assert!(
+                history
+                    .iter()
+                    .any(|line| line.contains(&format!("\"control\":\"{control}\""))),
+                "the history holds no {control}: {}",
+                history.join("\n")
+            );
         }
-        Ok(verdict) => panic!(
-            "the checker rejects the run's history: {verdict}\n{}",
-            history.join("\n")
-        ),
-        Err(error) => panic!("the run's history does not read: {error}"),
-    }
-    println!("the history: {} lines", history.len());
-    drop(processes);
-    let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join(format!("{name}.jsonl"));
+        std::fs::write(&file, history.join("\n") + "\n").expect("the history is written");
+        if let Some(keep) = std::env::var_os("TESSERA_KEEP_HISTORIES") {
+            let keep = PathBuf::from(keep);
+            std::fs::create_dir_all(&keep).expect("the directory for histories");
+            std::fs::copy(&file, keep.join(format!("{name}.jsonl"))).expect("the history is kept");
+            std::fs::write(
+                keep.join(format!("{name}.caller.txt")),
+                answer.trim().trim_matches('\'').to_string() + "\n",
+            )
+            .expect("the caller's line is kept");
+        }
+        match tessera_support::check_file(&file) {
+            Ok(verdict) if verdict.accepted() => {
+                let verdict = verdict.to_string();
+                println!("the checker: {}", verdict.trim_end())
+            }
+            Ok(verdict) => panic!(
+                "the checker rejects the run's history: {verdict}\n{}",
+                history.join("\n")
+            ),
+            Err(error) => panic!("the run's history does not read: {error}"),
+        }
+        println!("the history: {} lines", history.len());
+        drop(processes);
+        let _ = std::fs::remove_dir_all(&dir);
+    });
 }
 
 /// The deployment's two homes in TM5's staging case, as each node runs a replica of each: two
@@ -1349,145 +1378,148 @@ fn staging_across_homes() {
     let Some((corpus, tessera)) = roots() else {
         return;
     };
-    let dir = scratch("staging");
-    let ports = free_ports(7);
-    let (peers, rest) = ports.split_at(3);
-    let (clients, authority) = rest.split_at(3);
-    let ports: Ports = (peers, clients, authority[0]);
-    let (lines, received) = std::sync::mpsc::channel();
-    let mut seen = Vec::new();
-    let mut processes = Processes(Vec::new());
-    let shops = Start {
-        built: false,
-        scaled: None,
-        homes: Some(SHOPS),
-        dispatch: None,
-    };
-    for id in 1..=3 {
-        let child = start_node(&tessera, &corpus, &dir, id, ports, shops, &lines);
+    with_fresh_ports_on_a_taken_port("staging", |dir| {
+        let dir = dir.to_path_buf();
+        let ports = free_ports(7);
+        let (peers, rest) = ports.split_at(3);
+        let (clients, authority) = rest.split_at(3);
+        let ports: Ports = (peers, clients, authority[0]);
+        let (lines, received) = std::sync::mpsc::channel();
+        let mut seen = Vec::new();
+        let mut processes = Processes(Vec::new());
+        let shops = Start {
+            built: false,
+            scaled: None,
+            homes: Some(SHOPS),
+            dispatch: None,
+        };
+        for id in 1..=3 {
+            let child = start_node(&tessera, &corpus, &dir, id, ports, shops, &lines);
+            processes.0.push(Some(child));
+        }
+        let child = start_authority_of(&tessera, &corpus, &dir, (authority[0], 2), false, &lines);
         processes.0.push(Some(child));
-    }
-    let child = start_authority_of(&tessera, &corpus, &dir, (authority[0], 2), false, &lines);
-    processes.0.push(Some(child));
-    let mut ready = BTreeSet::new();
-    while ready.len() < 4 {
-        let said = wait_for_line(
+        let mut ready = BTreeSet::new();
+        while ready.len() < 4 {
+            let said = wait_for_line(
+                &received,
+                Duration::from_secs(300),
+                &mut seen,
+                |tag, line| {
+                    let line = line.trim();
+                    (tag == AUTHORITY && line == "tessera authority ready")
+                        || line == format!("tessera node {tag} ready")
+                },
+            );
+            let Some((id, _)) = said else {
+                panic!(
+                    "the processes did not all start: {seen:#?}\n{}",
+                    errors(&dir)
+                );
+            };
+            ready.insert(id);
+        }
+        // The caller, tagged 0, granted the three client ports and the authority's, whose facts
+        // give the history's homes.
+        let mut more = Vec::new();
+        for port in clients.iter().chain(authority) {
+            more.push("--connect".to_string());
+            more.push(port.to_string());
+        }
+        more.push("--no-step-limit".to_string());
+        more.push("--eval".to_string());
+        more.push(format!(
+            "TesseraNodeCaller stagingCaseWithPorts: {} authorityPort: {} \
+             deployment: 'tessera-tm3' homes: {SHOPS}",
+            literal(clients),
+            authority[0]
+        ));
+        let more: Vec<&str> = more.iter().map(String::as_str).collect();
+        let mut caller = node(&tessera, &corpus, &dir.join("caller"), &more)
+            .stdout(Stdio::piped())
+            .stderr(error_file(&dir, "caller"))
+            .spawn()
+            .expect("the manytalk binary runs");
+        forward_lines(&mut caller, 0, &lines);
+        processes.0.push(Some(caller));
+        let ended = |tag: usize, line: &str| {
+            tag == 0
+                && (line.contains("'staging: ") || line.contains("'no ") || line.contains("'the "))
+        };
+        // The lost reply: the leader's process is killed at once.
+        let Some((_, sent)) = wait_for_line(
+            &received,
+            Duration::from_secs(600),
+            &mut seen,
+            |tag, line| ended(tag, line) || (tag == 0 && line.starts_with("sent at node ")),
+        ) else {
+            panic!("the caller sent nothing: {seen:#?}\n{}", errors(&dir));
+        };
+        assert!(
+            sent.starts_with("sent at node "),
+            "the caller's line: {sent}\n{seen:#?}\n{}",
+            errors(&dir)
+        );
+        let leader = node_after(&sent, "sent at node ");
+        kill_node(&mut processes, leader);
+        let Some((_, answer)) = wait_for_line(
             &received,
             Duration::from_secs(300),
             &mut seen,
-            |tag, line| {
-                let line = line.trim();
-                (tag == AUTHORITY && line == "tessera authority ready")
-                    || line == format!("tessera node {tag} ready")
-            },
-        );
-        let Some((id, _)) = said else {
-            panic!(
-                "the processes did not all start: {seen:#?}\n{}",
-                errors(&dir)
-            );
+            |tag, line| ended(tag, line) || (tag == 0 && line.contains("'node ")),
+        ) else {
+            panic!("the caller did not finish: {seen:#?}\n{}", errors(&dir));
         };
-        ready.insert(id);
-    }
-    // The caller, tagged 0, granted the three client ports and the authority's, whose facts give
-    // the history's homes.
-    let mut more = Vec::new();
-    for port in clients.iter().chain(authority) {
-        more.push("--connect".to_string());
-        more.push(port.to_string());
-    }
-    more.push("--no-step-limit".to_string());
-    more.push("--eval".to_string());
-    more.push(format!(
-        "TesseraNodeCaller stagingCaseWithPorts: {} authorityPort: {} \
-         deployment: 'tessera-tm3' homes: {SHOPS}",
-        literal(clients),
-        authority[0]
-    ));
-    let more: Vec<&str> = more.iter().map(String::as_str).collect();
-    let mut caller = node(&tessera, &corpus, &dir.join("caller"), &more)
-        .stdout(Stdio::piped())
-        .stderr(error_file(&dir, "caller"))
-        .spawn()
-        .expect("the manytalk binary runs");
-    forward_lines(&mut caller, 0, &lines);
-    processes.0.push(Some(caller));
-    let ended = |tag: usize, line: &str| {
-        tag == 0 && (line.contains("'staging: ") || line.contains("'no ") || line.contains("'the "))
-    };
-    // The lost reply: the leader's process is killed at once.
-    let Some((_, sent)) = wait_for_line(
-        &received,
-        Duration::from_secs(600),
-        &mut seen,
-        |tag, line| ended(tag, line) || (tag == 0 && line.starts_with("sent at node ")),
-    ) else {
-        panic!("the caller sent nothing: {seen:#?}\n{}", errors(&dir));
-    };
-    assert!(
-        sent.starts_with("sent at node "),
-        "the caller's line: {sent}\n{seen:#?}\n{}",
-        errors(&dir)
-    );
-    let leader = node_after(&sent, "sent at node ");
-    kill_node(&mut processes, leader);
-    let Some((_, answer)) = wait_for_line(
-        &received,
-        Duration::from_secs(300),
-        &mut seen,
-        |tag, line| ended(tag, line) || (tag == 0 && line.contains("'node ")),
-    ) else {
-        panic!("the caller did not finish: {seen:#?}\n{}", errors(&dir));
-    };
-    let answer = answer.trim().trim_matches('\'').to_string();
-    assert!(
-        answer.starts_with(&format!(
-            "staging: staged read committed 2; observation committed 3; lookup committed 4; \
-             leader {leader} ended after a lost reply; retry at node "
-        )) && answer.ends_with(": committed 1; read gadget 1, widget 4"),
-        "the caller's line: {answer}\n{seen:#?}\n{}",
-        errors(&dir)
-    );
-    println!("the caller, {answer}");
-    // The run's history, in the format's version 5: the checker written apart (T27) finds each
-    // home's results from its own operations, the observation of publication at the first home,
-    // and the lost reply's key run once. `TESSERA_KEEP_HISTORIES`, a directory, keeps a copy.
-    let Some((name, history)) = caller_history(&seen) else {
-        panic!("the caller wrote no history: {seen:#?}\n{}", errors(&dir));
-    };
-    assert!(
-        history
-            .first()
-            .is_some_and(|header| header.contains("\"version\":5")),
-        "the history is not of version 5: {}",
-        history.join("\n")
-    );
-    let file = dir.join(format!("{name}.jsonl"));
-    std::fs::write(&file, history.join("\n") + "\n").expect("the history is written");
-    if let Some(keep) = std::env::var_os("TESSERA_KEEP_HISTORIES") {
-        let keep = PathBuf::from(keep);
-        std::fs::create_dir_all(&keep).expect("the directory for histories");
-        std::fs::copy(&file, keep.join(format!("{name}.jsonl"))).expect("the history is kept");
-        std::fs::write(
-            keep.join(format!("{name}.caller.txt")),
-            answer.clone() + "\n",
-        )
-        .expect("the caller's line is kept");
-    }
-    match tessera_support::check_file(&file) {
-        Ok(verdict) if verdict.accepted() => {
-            let verdict = verdict.to_string();
-            println!("the checker: {}", verdict.trim_end())
-        }
-        Ok(verdict) => panic!(
-            "the checker rejects the run's history: {verdict}\n{}",
+        let answer = answer.trim().trim_matches('\'').to_string();
+        assert!(
+            answer.starts_with(&format!(
+                "staging: staged read committed 2; observation committed 3; lookup committed 4; \
+                 leader {leader} ended after a lost reply; retry at node "
+            )) && answer.ends_with(": committed 1; read gadget 1, widget 4"),
+            "the caller's line: {answer}\n{seen:#?}\n{}",
+            errors(&dir)
+        );
+        println!("the caller, {answer}");
+        // The run's history, in the format's version 5: the checker written apart (T27) finds each
+        // home's results from its own operations, the observation of publication at the first home,
+        // and the lost reply's key run once. `TESSERA_KEEP_HISTORIES`, a directory, keeps a copy.
+        let Some((name, history)) = caller_history(&seen) else {
+            panic!("the caller wrote no history: {seen:#?}\n{}", errors(&dir));
+        };
+        assert!(
+            history
+                .first()
+                .is_some_and(|header| header.contains("\"version\":5")),
+            "the history is not of version 5: {}",
             history.join("\n")
-        ),
-        Err(error) => panic!("the run's history does not read: {error}"),
-    }
-    println!("the history: {} lines", history.len());
-    drop(processes);
-    let _ = std::fs::remove_dir_all(&dir);
+        );
+        let file = dir.join(format!("{name}.jsonl"));
+        std::fs::write(&file, history.join("\n") + "\n").expect("the history is written");
+        if let Some(keep) = std::env::var_os("TESSERA_KEEP_HISTORIES") {
+            let keep = PathBuf::from(keep);
+            std::fs::create_dir_all(&keep).expect("the directory for histories");
+            std::fs::copy(&file, keep.join(format!("{name}.jsonl"))).expect("the history is kept");
+            std::fs::write(
+                keep.join(format!("{name}.caller.txt")),
+                answer.clone() + "\n",
+            )
+            .expect("the caller's line is kept");
+        }
+        match tessera_support::check_file(&file) {
+            Ok(verdict) if verdict.accepted() => {
+                let verdict = verdict.to_string();
+                println!("the checker: {}", verdict.trim_end())
+            }
+            Ok(verdict) => panic!(
+                "the checker rejects the run's history: {verdict}\n{}",
+                history.join("\n")
+            ),
+            Err(error) => panic!("the run's history does not read: {error}"),
+        }
+        println!("the history: {} lines", history.len());
+        drop(processes);
+        let _ = std::fs::remove_dir_all(&dir);
+    });
 }
 
 /// The drain case's group as `start_drain_group` started it: its ports (peers, clients, the
@@ -1596,137 +1628,139 @@ fn the_outbox_drains_across_the_journals_restart() {
     let Some((corpus, tessera)) = roots() else {
         return;
     };
-    let dir = scratch("drain");
-    let DrainGroup {
-        ports,
-        mut processes,
-        lines,
-        received,
-        mut seen,
-    } = start_drain_group(&tessera, &corpus, &dir);
-    let (_, rest) = ports.split_at(3);
-    let (clients, rest) = rest.split_at(3);
-    let journal = rest[1];
-    let mut more = Vec::new();
-    for port in clients.iter().chain([&journal]) {
-        more.push("--connect".to_string());
-        more.push(port.to_string());
-    }
-    more.push("--no-step-limit".to_string());
-    more.push("--eval".to_string());
-    more.push(format!(
-        "TesseraNodeCaller drainCaseWithPorts: {} journalPort: {journal} \
-         deployment: 'tessera-tm3' root: #TesseraStock classes: #(#TesseraStock) \
-         quota: {DRAIN_QUOTA}",
-        literal(clients)
-    ));
-    let more: Vec<&str> = more.iter().map(String::as_str).collect();
-    let mut caller = node(&tessera, &corpus, &dir.join("caller"), &more)
-        .stdout(Stdio::piped())
-        .stderr(error_file(&dir, "caller"))
-        .spawn()
-        .expect("the manytalk binary runs");
-    forward_lines(&mut caller, 0, &lines);
-    processes.0.push(Some(caller));
-    let ended = |line: &str| line.contains("'no ") || line.contains("'the ");
-    let said = wait_for_line(
-        &received,
-        Duration::from_secs(300),
-        &mut seen,
-        |tag, line| tag == 0 && (line.contains("kill the journal") || ended(line)),
-    );
-    match said {
-        Some((_, line)) if line.contains("kill the journal") => {}
-        _ => panic!(
-            "the caller did not reach the journal's end: {seen:#?}\n{}",
-            errors(&dir)
-        ),
-    }
-    kill_slot(&mut processes, 4);
-    let said = wait_for_line(
-        &received,
-        Duration::from_secs(300),
-        &mut seen,
-        |tag, line| tag == 0 && (line.contains("restart the journal") || ended(line)),
-    );
-    match said {
-        Some((_, line)) if line.contains("restart the journal") => {}
-        _ => panic!(
-            "the caller did not reach the quota: {seen:#?}\n{}",
-            errors(&dir)
-        ),
-    }
-    processes.0[4] = Some(start_journal(
-        &tessera, &corpus, &dir, journal, true, &lines,
-    ));
-    let Some((_, answer)) = wait_for_line(
-        &received,
-        Duration::from_secs(600),
-        &mut seen,
-        |tag, line| tag == 0 && (line.contains("'drain: ") || ended(line)),
-    ) else {
-        panic!("the caller did not finish: {seen:#?}\n{}", errors(&dir));
-    };
-    assert!(
-        answer.contains("refused OutboxBacklogExceeded")
-            && answer.contains("the refused key committed"),
-        "the caller's line: {answer}\n{seen:#?}\n{}",
-        errors(&dir)
-    );
-    let line = answer.trim().trim_matches('\'');
-    let admitted: u64 = line["drain: ".len()..]
-        .split(' ')
-        .next()
-        .and_then(|count| count.parse().ok())
-        .expect("the number of sales admitted");
-    // The stock: 10, less the first sale, the sales admitted and the refused key's, plus the
-    // mutation's 1; a retry sells nothing.
-    let read: u64 = line
-        .rsplit("read ")
-        .next()
-        .and_then(|count| count.trim().parse().ok())
-        .expect("the count read");
-    assert_eq!(read, 10 + 1 - (admitted + 2), "the caller's line: {line}");
-    println!("the caller, {line}");
-    let Some((name, history)) = caller_history(&seen) else {
-        panic!("the caller wrote no history: {seen:#?}\n{}", errors(&dir));
-    };
-    for wanted in [
-        "\"kind\":\"journal\"",
-        "\"kind\":\"recipient\"",
-        "\"state\":\"compacted\"",
-        "OutboxBacklogExceeded",
-    ] {
-        assert!(
-            history.iter().any(|line| line.contains(wanted)),
-            "the history holds no {wanted}: {}",
-            history.join("\n")
-        );
-    }
-    let file = dir.join(format!("{name}.jsonl"));
-    std::fs::write(&file, history.join("\n") + "\n").expect("the history is written");
-    if let Some(keep) = std::env::var_os("TESSERA_KEEP_HISTORIES") {
-        let keep = PathBuf::from(keep);
-        std::fs::create_dir_all(&keep).expect("the directory for histories");
-        std::fs::copy(&file, keep.join(format!("{name}.jsonl"))).expect("the history is kept");
-        std::fs::write(
-            keep.join(format!("{name}.caller.txt")),
-            line.to_string() + "\n",
-        )
-        .expect("the caller's line is kept");
-    }
-    match tessera_support::check_file(&file) {
-        Ok(verdict) if verdict.accepted() => {
-            let verdict = verdict.to_string();
-            println!("the checker: {}", verdict.trim_end())
+    with_fresh_ports_on_a_taken_port("drain", |dir| {
+        let dir = dir.to_path_buf();
+        let DrainGroup {
+            ports,
+            mut processes,
+            lines,
+            received,
+            mut seen,
+        } = start_drain_group(&tessera, &corpus, &dir);
+        let (_, rest) = ports.split_at(3);
+        let (clients, rest) = rest.split_at(3);
+        let journal = rest[1];
+        let mut more = Vec::new();
+        for port in clients.iter().chain([&journal]) {
+            more.push("--connect".to_string());
+            more.push(port.to_string());
         }
-        Ok(verdict) => panic!(
-            "the checker rejects the run's history: {verdict}\n{}",
-            history.join("\n")
-        ),
-        Err(error) => panic!("the run's history does not read: {error}"),
-    }
-    println!("the history: {} lines", history.len());
-    drop(processes);
-    let _ = std::fs::remove_dir_all(&dir);
+        more.push("--no-step-limit".to_string());
+        more.push("--eval".to_string());
+        more.push(format!(
+            "TesseraNodeCaller drainCaseWithPorts: {} journalPort: {journal} \
+             deployment: 'tessera-tm3' root: #TesseraStock classes: #(#TesseraStock) \
+             quota: {DRAIN_QUOTA}",
+            literal(clients)
+        ));
+        let more: Vec<&str> = more.iter().map(String::as_str).collect();
+        let mut caller = node(&tessera, &corpus, &dir.join("caller"), &more)
+            .stdout(Stdio::piped())
+            .stderr(error_file(&dir, "caller"))
+            .spawn()
+            .expect("the manytalk binary runs");
+        forward_lines(&mut caller, 0, &lines);
+        processes.0.push(Some(caller));
+        let ended = |line: &str| line.contains("'no ") || line.contains("'the ");
+        let said = wait_for_line(
+            &received,
+            Duration::from_secs(300),
+            &mut seen,
+            |tag, line| tag == 0 && (line.contains("kill the journal") || ended(line)),
+        );
+        match said {
+            Some((_, line)) if line.contains("kill the journal") => {}
+            _ => panic!(
+                "the caller did not reach the journal's end: {seen:#?}\n{}",
+                errors(&dir)
+            ),
+        }
+        kill_slot(&mut processes, 4);
+        let said = wait_for_line(
+            &received,
+            Duration::from_secs(300),
+            &mut seen,
+            |tag, line| tag == 0 && (line.contains("restart the journal") || ended(line)),
+        );
+        match said {
+            Some((_, line)) if line.contains("restart the journal") => {}
+            _ => panic!(
+                "the caller did not reach the quota: {seen:#?}\n{}",
+                errors(&dir)
+            ),
+        }
+        processes.0[4] = Some(start_journal(
+            &tessera, &corpus, &dir, journal, true, &lines,
+        ));
+        let Some((_, answer)) = wait_for_line(
+            &received,
+            Duration::from_secs(600),
+            &mut seen,
+            |tag, line| tag == 0 && (line.contains("'drain: ") || ended(line)),
+        ) else {
+            panic!("the caller did not finish: {seen:#?}\n{}", errors(&dir));
+        };
+        assert!(
+            answer.contains("refused OutboxBacklogExceeded")
+                && answer.contains("the refused key committed"),
+            "the caller's line: {answer}\n{seen:#?}\n{}",
+            errors(&dir)
+        );
+        let line = answer.trim().trim_matches('\'');
+        let admitted: u64 = line["drain: ".len()..]
+            .split(' ')
+            .next()
+            .and_then(|count| count.parse().ok())
+            .expect("the number of sales admitted");
+        // The stock: 10, less the first sale, the sales admitted and the refused key's, plus the
+        // mutation's 1; a retry sells nothing.
+        let read: u64 = line
+            .rsplit("read ")
+            .next()
+            .and_then(|count| count.trim().parse().ok())
+            .expect("the count read");
+        assert_eq!(read, 10 + 1 - (admitted + 2), "the caller's line: {line}");
+        println!("the caller, {line}");
+        let Some((name, history)) = caller_history(&seen) else {
+            panic!("the caller wrote no history: {seen:#?}\n{}", errors(&dir));
+        };
+        for wanted in [
+            "\"kind\":\"journal\"",
+            "\"kind\":\"recipient\"",
+            "\"state\":\"compacted\"",
+            "OutboxBacklogExceeded",
+        ] {
+            assert!(
+                history.iter().any(|line| line.contains(wanted)),
+                "the history holds no {wanted}: {}",
+                history.join("\n")
+            );
+        }
+        let file = dir.join(format!("{name}.jsonl"));
+        std::fs::write(&file, history.join("\n") + "\n").expect("the history is written");
+        if let Some(keep) = std::env::var_os("TESSERA_KEEP_HISTORIES") {
+            let keep = PathBuf::from(keep);
+            std::fs::create_dir_all(&keep).expect("the directory for histories");
+            std::fs::copy(&file, keep.join(format!("{name}.jsonl"))).expect("the history is kept");
+            std::fs::write(
+                keep.join(format!("{name}.caller.txt")),
+                line.to_string() + "\n",
+            )
+            .expect("the caller's line is kept");
+        }
+        match tessera_support::check_file(&file) {
+            Ok(verdict) if verdict.accepted() => {
+                let verdict = verdict.to_string();
+                println!("the checker: {}", verdict.trim_end())
+            }
+            Ok(verdict) => panic!(
+                "the checker rejects the run's history: {verdict}\n{}",
+                history.join("\n")
+            ),
+            Err(error) => panic!("the run's history does not read: {error}"),
+        }
+        println!("the history: {} lines", history.len());
+        drop(processes);
+        let _ = std::fs::remove_dir_all(&dir);
+    });
 }
