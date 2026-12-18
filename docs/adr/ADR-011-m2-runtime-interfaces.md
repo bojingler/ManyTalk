@@ -4527,3 +4527,10 @@ workers sleep and finds positive when the release's wakes are left out). The mea
 included (`stop_ns`), and the timeout wakes so far, beside the pause, which leaves the close out.
 WS-PF3's adaptive skip (park at once after long waits) is left out: on both x86 machines it read
 within noise of the plain form (WS-AVW, WS-AVL).
+
+**The readings** (RESULTS.md, WS-PF7; ws-pf7 cd08dacd against main c52e00f6, L0 and L1): the
+verifying compact form at 15 workers kept its wall (0.995–0.998) with system time 0.13 of base's on
+the Mac and 0.08–0.09 on Windows; at 127 workers on Windows wall 0.975 and system time 0.04; the
+ordinary parallel run (63 workers), par15 and scal15 within 1 % of wall. Not flagged by the rule,
+but reported: G.5's 10 µs bodies inside a transaction lost 15–17 % of their speed-up on Windows at
+both layouts. The Mac's par and scal15 rows were not read (the second hold cancelled).

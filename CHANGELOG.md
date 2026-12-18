@@ -15,6 +15,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **The stopped workers sleep through a long stop** (round PF's C3; ADR-011 A.2 and ADR-032 B.1 as
+  amended; WS-PF7): a worker parked at a safepoint or held in its managed wait spins, yields, and
+  then parks until the release or a seat offer wakes it, instead of yielding through the whole stop
+  — the system time a collection's idle workers spent in the kernel. No wake is lost (a model with
+  three seeded lost wakes); the park's 50 ms timeout is a backstop whose wakes are counted
+  (`SharedHeap::stop_sleeps`, 0 in a healthy run), and `gc-log` records each collection's whole
+  stop with the wakes (`stop_ns`). Timed (RESULTS.md, WS-PF7): the verifying compact form's system
+  time 91 → 12 s on the Mac and 61 → 5 s on Windows at 15 workers, its wall unchanged; at 127
+  workers on Windows wall 0.975, system time 801 → 30 s; the ordinary parallel runs and scal15's
+  walls within 1 %; G.5's 10 µs bodies inside a transaction read 15–17 % less speed-up on Windows
+  (still above 2.5×). The Mac's par and scal15 rows stay unread.
 - **The job slot's compiler defect reported upstream** (ADR-032 A.3's note):
   [llvm/llvm-project#253694](https://github.com/llvm/llvm-project/issues/253694), the AArch64
   load/store pair optimizer moving a store below a store-release; it reproduces with LLVM main.

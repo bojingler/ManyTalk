@@ -4821,3 +4821,10 @@ consistent, so the offer and the sleeper's second look are the same Dekker pair 
 `OfferWakesHeldOnly`). The copy still never waits for a seat (B.3): a sleeper woken late, or a
 sleeper of another heap that shares the copy threads, which its own heap's offer alone wakes, simply
 does not join. A retract wakes nobody.
+
+**The readings** (RESULTS.md, WS-PF7; ws-pf7 cd08dacd against main c52e00f6, L0 and L1): the
+verifying compact form at 15 workers kept its wall (0.995–0.998) with system time 0.13 of base's on
+the Mac and 0.08–0.09 on Windows; at 127 workers on Windows wall 0.975 and system time 0.04; the
+ordinary parallel run (63 workers), par15 and scal15 within 1 % of wall. Not flagged by the rule,
+but reported: G.5's 10 µs bodies inside a transaction lost 15–17 % of their speed-up on Windows at
+both layouts. The Mac's par and scal15 rows were not read (the second hold cancelled).
