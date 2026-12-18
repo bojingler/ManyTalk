@@ -1549,3 +1549,13 @@ TesseraWorld >> endEligibilityHold: anEvent [
 	node revalidate.
 	leases ifNotNil: [ leases service: (anEvent at: 2) ]
 ]
+
+{ #category : #ports }
+TesseraWorld >> noteWaitingEnded: aHome replica: aReplica incarnation: anIncarnation replyTo: aQueue [
+	"A replica's leader found nothing at its home waiting on elapsed time any more at a wake of its ledger's schedule, and stopped ticking (§1.5; TesseraHome endWaiting; TM6's slice 6n): noted as { time. node. #waitingEnded. home. term. reading } where its voter leads, so that a run measures a waiting tail only where something waited throughout to the term's end (§1.5 'What a term credits'; TesseraChurnCase tailOf:at:in:committed:); answered at once."
+	| node |
+	node := nodes at: aReplica first ifAbsent: [ nil ].
+	((self isCurrent: aReplica incarnation: anIncarnation) and: [ node notNil and: [ node isLeader ] ]) ifTrue: [
+		log add: { time. aReplica first. #waitingEnded. aHome. node term. self readingOf: aReplica first } ].
+	(SharedQueue on: aQueue) nextPut: #noted
+]

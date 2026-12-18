@@ -186,3 +186,9 @@ TesseraLocalLogPort >> releaseOutbox [
 	"Nobody keeps a group's account on the local log."
 	^ true
 ]
+
+{ #category : #ticks }
+TesseraLocalLogPort >> noteWaitingEndedFor: aHome [
+	"That aHome's leader stopped ticking is a simulated world's note for its run's log (TesseraWorldLogPort; TM6's slice 6n): nothing on the local log."
+	^ nil
+]

@@ -234,3 +234,9 @@ TesseraWorldLogPort >> releaseOutbox [
 	"My home's reserved transition is resolved: the voter's account drops its reservation (TesseraRaftNode releaseOutbox:)."
 	^ self ask: #releaseOutboxOf:incarnation:replyTo: with: { replica. incarnation }
 ]
+
+{ #category : #ticks }
+TesseraWorldLogPort >> noteWaitingEndedFor: aHome [
+	"Tell the world that aHome's leader stopped ticking, nothing waiting on elapsed time any more (TesseraWorld noteWaitingEnded:replica:incarnation:replyTo:; TesseraHome endWaiting; TM6's slice 6n): a line of the run's log, answered at once."
+	^ self ask: #noteWaitingEnded:replica:incarnation:replyTo: with: { aHome. replica. incarnation }
+]

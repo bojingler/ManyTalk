@@ -85,3 +85,25 @@ TesseraLeadersThatDoNotStayTest >> testACutQualifiesOnceEveryVoterHasLed [
 	self runFor: 2000.
 	self assert: self digests asSet size equals: 1
 ]
+
+{ #category : #tests }
+TesseraLeadersThatDoNotStayTest >> testAnExpiredSessionIsClosedAtTheHomeUnderIdleLeaders [
+	"§1.5 L871 ('A home MUST request this certification at the interval the profile sets'; a new leader does not know when the home last asked, and asks once at the start of its term) under leaders that do not stay (L2506; §7.3 step 11, L2532; TM6's slice 6n, which the steps under churn found): a session the home never saw expires at the authority (T_session scaled to 60 s, the authority's clock reading the world's time), while the leader is changed every two seconds, far within the configuration's certification interval, and nothing at the home waits or needs readiness. Each new leader asks at its election, ready or not, and becomes ready only to commit what the answer certifies: the home closes the session by range on the authority's certification, and a key of it that never ran answers ClosedSession."
+	| zed var changes var closed |
+	(authority request: #sessionLifetime: with: 60000000) observation value.
+	zed := TesseraSession issuedBy: authority to: 'zed' utf8Encoded.
+	changes := 0.
+	closed := false.
+	[ closed ] whileFalse: [
+		self assert: changes < 60 description: 'the expired session closed at the home under idle leaders'.
+		self runFor: 2000.
+		(authority request: #closeExpiredAt: with: self now * 1000) observation value.
+		self depose.
+		changes := changes + 1.
+		closed := (self ask: #committedLog) anySatisfy: [ :each |
+			each type = #sessionControl and: [ | record |
+				record := [ TesseraTce decode: each payload ] on: Error do: [ :e | e return: #(0) ].
+				record first = 78 and: [ zed session between: (record at: 3) and: (record at: 4) ] ] ] ].
+	self assert: self now >= 60000 description: 'not before its T_session ended at the authority'.
+	self assert: (self lookUp: (self attempt: #replenish: with: #(1) token: 'z-1' session: zed attempt: 1) at: self currentLeader) kind equals: #closedSession
+]
