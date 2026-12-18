@@ -7,6 +7,19 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`check.sh`'s interrupt tests on Windows** (0.8.2's known limit; D202):
+  `tools/tests/test_check_interrupt.py` hands its bash program to bash as a file instead of one
+  `-c` argument, which Git Bash's runtime cut at 8 186 characters; both Windows tests pass again.
+
+### Changed
+
+- **The job slot's compiler defect reported upstream** (ADR-032 A.3's note):
+  [llvm/llvm-project#253694](https://github.com/llvm/llvm-project/issues/253694), the AArch64
+  load/store pair optimizer moving a store below a store-release; it reproduces with LLVM main.
+- **0.8.2 accepted** (D203) and released; the roadmap moves to 0.9.0.
+
 ## [0.8.2] - 2026-12-18
 
 ManyTalk 0.8.2, the 0.8 series' second patch release (the administrator's decision D198): main since
