@@ -35,7 +35,7 @@ Within that scope it claims what §7.1 assigns to Phase 0c: certified coverage o
 session, with the certification of a range of sessions, retired ranges, horizons, pins, and the
 bound on session-retirement records (§1.5); rows 2 and 3 of §2.5 once a quota is reached; and the
 outbox lifecycle against the non-production journal and recipient (§6.4.1, §6.4.2, §6.4.5). Its
-gate is §7.3's drain test with its repeat, §7.6's outbox lifecycle cases (L2096), and the models
+gate is §7.3's drain test with its repeat, §7.6's outbox lifecycle cases (L2098), and the models
 of §7.8 for reclamation and the outbox (below).
 
 ## The profile
@@ -64,7 +64,7 @@ of its own, storage, timers and the fencing machinery of mechanism 3. What 0c ad
   test); a lost or ambiguous answer is taken as a lost reply; a journal that fails its assumption
   (§6.3) leaves its items `UnresolvedDelivery` (§6.4.1 L1620; `TesseraForgettingJournalTest`).
   Across processes they are a process of their own, which records every call before it answers.
-- **The operator** reconciles an `UnresolvedDelivery` item (§6.4.5 L1781); in the runs the test
+- **The operator** reconciles an `UnresolvedDelivery` item (§6.4.5 L1783); in the runs the test
   takes the operator's part.
 
 ## Clock-rate assumptions
@@ -81,12 +81,12 @@ mt-conformance` ([checker.md](checker.md)).
 - **The reclamation model of §7.8** (`tessera_reclaim_model.rs`, on `stateright`; slice 6l):
   retirement, closure at the authority and certified ranges, compaction to markers, retired
   ranges and the horizon, a pin without a time bound, retirement under churn and late inclusion
-  (L2786, L2827, L2829, L2831). Every reclamation fault of L2839 to L2958 that one home can show
+  (L2788, L2829, L2831, L2833). Every reclamation fault of L2841 to L2960 that one home can show
   is a switch whose run yields a counterexample. Its 14 tests pass in about 13 s.
 - **The outbox model of §7.8** (`tessera_outbox_model.rs`; slice 6l): an item's lifecycle against
   the test journal and recipient with their faults, reconciliation as the only way out of
-  `UnresolvedDelivery`, the home and group quotas with the drain test, and scoped progress (L2791,
-  L2796, L2800); the outbox's deliberate faults (L2854, L2867 and eleven more) each yield a
+  `UnresolvedDelivery`, the home and group quotas with the drain test, and scoped progress (L2793,
+  L2798, L2802); the outbox's deliberate faults (L2856, L2869 and eleven more) each yield a
   counterexample. Its 35 tests pass in about 25 s. It models a journal that loses an
   authorization, and one that loses a whole registration (L1620, v1.6's fourth draft): the leader
   sends nothing it holds under the lost registration and reports it, and the operator makes a new
@@ -95,7 +95,7 @@ mt-conformance` ([checker.md](checker.md)).
   authorized before the home commits `Registered` (L1616), a property of its own. Six faults of
   those answers and of L1616 each yield a counterexample: a registration again on the home's own,
   a compaction on no evidence, a send after the loss was found, a new registration on no finding
-  or on L2856's finding of the recipient and the flight alone, and L2857's attempt authorized
+  or on L2858's finding of the recipient and the flight alone, and L2859's attempt authorized
   while the item is `Pending`.
 - **The oracle of §7.2 in the history format's version 11** ([history-format.md](history-format.md)):
   closures of certified ranges, a session's first closure the earlier of its own and its range's
@@ -120,7 +120,7 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
   which cannot be injected into real files);
 - on simulated groups, the cases of TM6's sixteen classes: certification and coverage
   (`TesseraCertificationTest`), retired ranges and their compaction (`TesseraRetiredRangeTest`,
-  `TesseraRetirementRecordsTest`), the ledger's anchors and inclusion held back, and L2518's late
+  `TesseraRetirementRecordsTest`), the ledger's anchors and inclusion held back, and L2520's late
   commit across a change of leader with eligibility held per entry (slice 6n)
   (`TesseraDelayedAnchorTest`, `TesseraHeldInclusionTest`, `TesseraLedgerVariantTest`), terms
   shorter and longer than the tick interval, a cut that qualifies once every voter has led, and a
@@ -130,7 +130,7 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
   (`TesseraDispatchTest`, `TesseraEffectGateTest`, `TesseraGroupOutboxQuotaTest`,
   `TesseraTwoEffectsTest`), an unresolved delivery and the drain test's repeat
   (`TesseraUnresolvedDeliveryTest`, `TesseraUnresolvedDrainTest`), the recipient that writes
-  "seen" first (`TesseraSeenBeforeCreateTest`, L2654) and a journal that does not know an item
+  "seen" first (`TesseraSeenBeforeCreateTest`, L2656) and a journal that does not know an item
   (`TesseraForgettingJournalTest`, L1620);
 - across processes, beside 0a's and 0b's cases: a key retired and a closed session's range
   compacted across the identity authority's process (`a_key_retires_across_processes`, slice 6k1),
@@ -151,7 +151,7 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
   - §7.3's drain test repeated with a delivery unresolved for three `T_retire` and three
     certification intervals at `T_retire` 60 s, 190 simulated seconds
     (`TesseraUnresolvedDrainTest>>gateRunAtTheLeastRetireTime`, 1.6 s);
-  - §7.3's steps 1 to 12 under leaders that do not stay (L2506 to L2511 with L2522 to L2533;
+  - §7.3's steps 1 to 12 under leaders that do not stay (L2508 to L2513 with L2524 to L2535;
     slice 6n), the retirement and session test as one sequence while the leader is changed at
     intervals shorter than `T_retire` throughout, each new leader's timer far from the last one's,
     one fast by the rate bound and one slow, the steps asserted as the suites assert them, and at
@@ -166,7 +166,7 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
     session-retirement records stayed between 6 and 11 over five rounds while the retired range
     advanced. The run found two faults of the port, which slice 6n fixed (ADR-T01): a checkpoint's
     content carried each voter's own allocation cursors, so that once every voter had led no cut
-    qualified (L2506), and a new leader asked for certification only once ready, which an idle
+    qualified (L2508), and a new leader asked for certification only once ready, which an idle
     leader never was, so that no leader asked (L871; the profile's difference 31).
 
 ## The oracle over every simulated case
@@ -182,7 +182,7 @@ Everything Appendix A disables (migration, deletion, `ProtectedInputsOnly`, reta
 forks, production dispatch, restore activation, Appendix B); of Phase 0b, the trust layer
 (enrollment, renewal, key rotation, floor rises by statement, revocation, exclusion,
 re-attestation, the signed statements of staging); `CodeControl` and resident code; and §7.6's
-cases of old backups and fences (L2643 to L2655), which wait for restoration (decision T44).
+cases of old backups and fences (L2645 to L2657), which wait for restoration (decision T44).
 
 ## Unresolved limitations
 

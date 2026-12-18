@@ -1,4 +1,4 @@
-"§7.3 'A delayed anchor', its last bullet (TESSERA L2518; §1.5 'Anchors', 'Verified inclusion'; TM6's slice 6d2b): the commit of an entry that records a verified inclusion (INC) held back both ways — no majority holding it eligible for 65 seconds, or the leader learning of it 65 seconds late (the world's { #holdOnProposal. 73. kind. 65000 }). The completion is retired no sooner than T_retire of real time from the inclusion, whose tick the INC carries, and as soon as the credited time allows, however late the record committed or the leader learned of it. A leader that records an inclusion before it holds the verifications that make the manifest qualify (the configuration's #includesBeforeVerifying) is caught: with the followers' checkpoint storage withheld, it retires the completion before T_retire of real time from the moment the copies could first qualify, where the ledger as §1.5 states it waits. T_retire 60 seconds, ticks of 6.4 seconds, an inclusion lag bound of 12.8 seconds; Raft ten times slower than the port's default."
+"§7.3 'A delayed anchor', its last bullet (TESSERA L2520; §1.5 'Anchors', 'Verified inclusion'; TM6's slice 6d2b): the commit of an entry that records a verified inclusion (INC) held back both ways — no majority holding it eligible for 65 seconds, or the leader learning of it 65 seconds late (the world's { #holdOnProposal. 73. kind. 65000 }). The completion is retired no sooner than T_retire of real time from the inclusion, whose tick the INC carries, and as soon as the credited time allows, however late the record committed or the leader learned of it. A leader that records an inclusion before it holds the verifications that make the manifest qualify (the configuration's #includesBeforeVerifying) is caught: with the followers' checkpoint storage withheld, it retires the completion before T_retire of real time from the moment the copies could first qualify, where the ledger as §1.5 states it waits. T_retire 60 seconds, ticks of 6.4 seconds, an inclusion lag bound of 12.8 seconds; Raft ten times slower than the port's default."
 Class {
 	#name : #TesseraHeldInclusionTest,
 	#superclass : #TesseraGroupCase,
@@ -64,7 +64,7 @@ TesseraHeldInclusionTest >> inclusionHeldAs: aKind [
 
 { #category : #tests }
 TesseraHeldInclusionTest >> testAnInclusionWhoseCommitIsHeldBack [
-	"L2518, a late commit of the inclusion record: no majority holds it eligible for 65 seconds. The completion is retired no sooner than T_retire of real time after the inclusion record's tick, and as soon as the credited time allows once it commits — within two tick intervals of second 65."
+	"L2520, a late commit of the inclusion record: no majority holds it eligible for 65 seconds. The completion is retired no sooner than T_retire of real time after the inclusion record's tick, and as soon as the credited time allows once it commits — within two tick intervals of second 65."
 	| included retired |
 	included := self inclusionHeldAs: #validation.
 	retired := self retirementCommitWithin: 120000.
@@ -75,7 +75,7 @@ TesseraHeldInclusionTest >> testAnInclusionWhoseCommitIsHeldBack [
 
 { #category : #tests }
 TesseraHeldInclusionTest >> testAnInclusionWhoseNewsIsHeldBack [
-	"L2518, late knowledge of the inclusion record's commit: a majority holds it eligible at once, and the leader learns of it 65 seconds later. The completion is retired no sooner than T_retire of real time after the inclusion record's tick, and as soon as the credited time allows once the leader knows."
+	"L2520, late knowledge of the inclusion record's commit: a majority holds it eligible at once, and the leader learns of it 65 seconds later. The completion is retired no sooner than T_retire of real time after the inclusion record's tick, and as soon as the credited time allows once the leader knows."
 	| included retired |
 	included := self inclusionHeldAs: #acks.
 	retired := self retirementCommitWithin: 120000.
@@ -108,7 +108,7 @@ TesseraHeldInclusionTest >> testAnInclusionWaitsForTheVerifications [
 
 { #category : #tests }
 TesseraHeldInclusionTest >> testAnInclusionRecordedBeforeTheVerificationsIsCaught [
-	"L2518: 'A leader that records an inclusion before it holds the verifications must yield the counterexample.' The broken leader (#includesBeforeVerifying) records the inclusion on its own copy while the followers' storage is withheld, and retires the completion before T_retire of real time after the storage came back, before which no manifest could qualify — where testAnInclusionWaitsForTheVerifications waits."
+	"L2520: 'A leader that records an inclusion before it holds the verifications must yield the counterexample.' The broken leader (#includesBeforeVerifying) records the inclusion on its own copy while the followers' storage is withheld, and retires the completion before T_retire of real time after the storage came back, before which no manifest could qualify — where testAnInclusionWaitsForTheVerifications waits."
 	| result |
 	result := self withheldVerifications.
 	self assert: result last notNil description: 'retired'.

@@ -41,26 +41,26 @@ Appendix B are beyond this plan's horizon.
   the entries (5e5a), and more than one request to a home, each naming whole attempts in the
   order of positions, as many as fit, with `k` at 478 and a configuration value and each
   attempt's round reported (5e5b), and the fetch window, up to 16 fetches of a staging at once
-  within the bound, a root too large for its share fetched again (5e5c, L2292), and more than a
+  within the bound, a root too large for its share fetched again (5e5c, L2294), and more than a
   request holding, an attempt awaiting more OIDs than `k` named `k` at a time with each next
   request at once, and a staging's turn after a reply costing as many steps as its homes, not its
-  OIDs (5e5c, L2298), and further waits — one begun while another home holds a fetch back, an
+  OIDs (5e5c, L2300), and further waits — one begun while another home holds a fetch back, an
   attempt ahead that begins to wait later named first, an answer from before a commit deciding no
-  later key — and a chain behind a lagging replica awaited once (5e6, L2293, L2295, L2297, L2300;
+  later key — and a chain behind a lagging replica awaited once (5e6, L2295, L2297, L2299, L2302;
   v1.6 describes these cases with a lagging replica and moves their collected members to §7.5),
   and the leader's optional cache of verified objects and facts, off by default, which changes no
   outcome and no count toward the bound, spares from early shedding an attempt whose declaration
-  it holds, and loses what a rise of the floor refuses (5f, L2207, L2208, L2233, L2254, L2309),
+  it holds, and loses what a rise of the floor refuses (5f, L2209, L2210, L2235, L2256, L2311),
   and an answer that a rise of the floor drops named again by the next request (5g, v1.6's 'A
-  second wait in the same pass', L2294). §7.5's cases of collected members (L2586 to L2589) are
-  not run: deletion is disabled at the gate (ADR-T01, finding 8); L2271's cache of ranges is not
+  second wait in the same pass', L2296). §7.5's cases of collected members (L2588 to L2591) are
+  not run: deletion is disabled at the gate (ADR-T01, finding 8); L2273's cache of ranges is not
   built. §7.8's staging model runs on
   `stateright`, written apart from the implementation, with every staging fault of its list
   found. A strict query declares what it reads at other homes and is staged as a request is
-  (5h1, L2310–L2314), and an evaluation of it serves only the joined deliveries that arrived
+  (5h1, L2312–L2316), and an evaluation of it serves only the joined deliveries that arrived
   before every changeable fact it relied on was requested, the others staged afresh (5h2,
-  L2327–L2339), and §7.2's remaining query and staging cases run (5h3, L2315–L2321, L2342).
-  §7.8's query model, written apart as well, checks the query cases (L2820, L2821). A node
+  L2329–L2341), and §7.2's remaining query and staging cases run (5h3, L2317–L2323, L2344).
+  §7.8's query model, written apart as well, checks the query cases (L2822, L2823). A node
   process runs a replica of each home of its group (5i1) and stages across them, with lookups at
   the authority's process (5i2); a staged read, an observation and a lookup commit across
   processes through a leader's crash, the checker accepting the history (5i3). TM5 claims Phase
@@ -74,7 +74,7 @@ Appendix B are beyond this plan's horizon.
   bound on open sessions at the authority and at a home, and the outbox lifecycle against a test
   journal and a test recipient with reconciliation, its quotas and §7.3's drain test with its
   repeat (below, 'TM6: Phase 0c'). Two of §7.3's runs were named as not yet run (T66), the next
-  slice, 6n: L2518's late commit across a change of leader, which needs eligibility held per entry
+  slice, 6n: L2520's late commit across a change of leader, which needs eligibility held per entry
   (run 2026-12-17), and steps 1 to 12 under leaders that do not stay, in both regimes of terms (run
   2026-12-18; it found and fixed two faults of the port).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
@@ -137,8 +137,8 @@ batch reruns run in the model; the implementation keeps `maxBatch = 1`.
 
 - **Several groups across processes**, and fetches from another node's replica (T52: TM5 runs
   one case across processes).
-- **L2271's cache of ranges** (above).
-- **TESSERA v1.6** (2026-12-05), in slices: 5k, L2293's added assertion (done) and L2297's repeat
+- **L2273's cache of ranges** (above).
+- **TESSERA v1.6** (2026-12-05), in slices: 5k, L2295's added assertion (done) and L2299's repeat
   without a collection (done in 5m); 5l, an observation that follows an observation where nothing
   else waits, the NoOp dropped (done); 5m, routing by range reservation records, a lookup's range
   dropped when the floor refuses its answer, early shedding only for ranges the leader holds (done);
@@ -163,7 +163,7 @@ batch reruns run in the model; the implementation keeps `maxBatch = 1`.
 
 ## TM6: Phase 0c
 
-Reclamation at scale and the outbox (§7.1 L2041), claimed as Phase 0c's step (T61); `CodeControl`
+Reclamation at scale and the outbox (§7.1 L2043), claimed as Phase 0c's step (T61); `CodeControl`
 gets a milestone of its own after TM7. The administrator's decisions T61 to T64 set its scope: one
 run of each half across processes (T62), §7.6's outbox cases in the gate (T63), Appendix A's counts
 without a scaling clause scaled in the suites with one run at the profile's count (T64). Slices:
@@ -180,7 +180,7 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   run). The record bullet of 'Checkpoints withheld' is 6d2a's (done 2026-12-16). 6d2b, two ledger
   cases of 0a that TM4 did not build: 'Leaders that do not stay' in both regimes, each term's
   waiting tail and §1.5's two examples, late waiting and the ledger's broken variants, and 'A
-  delayed anchor' but for L2518's late commit across a change of leader (done 2026-12-16), which
+  delayed anchor' but for L2520's late commit across a change of leader (done 2026-12-16), which
   needs eligibility held per entry in the simulated Raft node and is 6n's; so is the sequence of
   steps 1 to 12 under such churn, a gate run apart from the suites (T66).
 - **6e** the bound on open sessions at a home (done 2026-12-16).
@@ -192,12 +192,12 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   lost reply resolved under the same effect ID; a new leader taking up an earlier attempt; the
   history format's version 9; 6h2 done the same day: the recipient without idempotency,
   UnresolvedDelivery and the operator's reconciliation, a crash between Dispatching and the
-  dispatch, the drain test's repeat with a delivery left unresolved (L2492: three `T_retire` in
+  dispatch, the drain test's repeat with a delivery left unresolved (L2494: three `T_retire` in
   a gate run apart from the suites, 1.58 in them, within a test's step budget), and the journal
-  made unavailable alone with every voter domain present (L2482)).
+  made unavailable alone with every voter domain present (L2484)).
 - **6i** the outbox quota across a group's homes (done 2026-12-16: the leader's account and the
   reservation before a proposal; the per-home storage quota beside the store's shares, and §7.3's
-  general exhaustion with concurrent homes and entries of the largest size, L2495 to L2502, are
+  general exhaustion with concurrent homes and entries of the largest size, L2497 to L2504, are
   still to build); **6j** §7.6's outbox cases (done 2026-12-16); **6k** the runs
   across processes (6k1, a session closed at the authority's process and its range compacted
   across processes, done 2026-12-16; 6k2, the journal's process and the drain test's item 4
@@ -207,10 +207,10 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   done 2026-12-17); **6z** the close-out and the conformance report, with the gate runs apart
   from the suites (done 2026-12-17: the drain test's repeat at three `T_retire`, and the runs at
   the profile's counts, T64; the administrator's decision T66, 2026-12-17: §7.3's steps 1 to 12
-  under leaders that do not stay, in both regimes, and L2518's late commit across a change of
+  under leaders that do not stay, in both regimes, and L2520's late commit across a change of
   leader, which needs eligibility held per entry, are named not yet run and come as the slice
   after the close-out, 6n, with the outbox model taught L1620's lost registration).
-- **6n** the runs T66 named: L2518's late commit across a change of leader, with the simulated
+- **6n** the runs T66 named: L2520's late commit across a change of leader, with the simulated
   Raft node's eligibility held from one entry on, the port's new leader and one that ticks at its
   start, and the broken ledger that takes the new leader's first tick for the anchor (done
   2026-12-17); §7.3's steps 1 to 12 under leaders that do not stay, in both regimes of terms, a
@@ -282,5 +282,5 @@ The findings against TESSERA's text that the branch collected for the administra
 notes of TM2, TM4 and TM5) are answered by v1.6 (2026-12-05), committed unedited; what they ask of
 the port is under 'Left open by TM5'. Those of TM6 and slice 6n are answered by v1.6's second,
 third and fourth drafts (2026-12-15 to 18). Open: findings 6 to 9 of ADR-T01's 6n note (2026-12-18):
-L1620's proof against L1636's reconciliation, what a new registration covers, who reports for a
+L1620's proof against L1638's reconciliation, what a new registration covers, who reports for a
 worker, and L871's request "once when it is ready" under leaders that become ready only for work.

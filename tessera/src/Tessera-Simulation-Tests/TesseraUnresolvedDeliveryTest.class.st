@@ -1,4 +1,4 @@
-"The outbox lifecycle with a test recipient without atomic idempotency (TESSERA §6.4.2 L1636, §6.4.1 L1616, §6.4.5 L1781; TM6's slice 6h2; the ground is TesseraDispatchCase's): the journal authorizes at most one attempt at a time, and an attempt whose outcome is unknown — a lost reply, or one a crashed leader recorded and never made — leaves the item UnresolvedDelivery, blind retry suspended, until the test as the operator reconciles it: resolving it with its own evidence, or authorizing one further attempt, which the leader learns by looking the item up every 5 s."
+"The outbox lifecycle with a test recipient without atomic idempotency (TESSERA §6.4.2 L1638, §6.4.1 L1616, §6.4.5 L1783; TM6's slice 6h2; the ground is TesseraDispatchCase's): the journal authorizes at most one attempt at a time, and an attempt whose outcome is unknown — a lost reply, or one a crashed leader recorded and never made — leaves the item UnresolvedDelivery, blind retry suspended, until the test as the operator reconciles it: resolving it with its own evidence, or authorizing one further attempt, which the leader learns by looking the item up every 5 s."
 Class {
 	#name : #TesseraUnresolvedDeliveryTest,
 	#superclass : #TesseraDispatchCase,
@@ -7,7 +7,7 @@ Class {
 
 { #category : #running }
 TesseraUnresolvedDeliveryTest >> recipientMode [
-	"A recipient without atomic idempotency: every create makes an order (§6.4.2 L1636)."
+	"A recipient without atomic idempotency: every create makes an order (§6.4.2 L1638)."
 	^ #nonIdempotent
 ]
 
@@ -19,7 +19,7 @@ TesseraUnresolvedDeliveryTest >> stateEverywhere [
 
 { #category : #tests }
 TesseraUnresolvedDeliveryTest >> testAnAttemptANewLeaderDidNotMakeIsUnresolved [
-	"The leader crashes after it commits Dispatching 1 and before it dispatches (crash point #afterDispatching). The new leader reports the attempt's outcome unknown, and for a recipient without idempotency the item is UnresolvedDelivery 1 (§6.4.2 L1636: a lease or a leader ending does not show that an earlier packet cannot arrive). The operator finds no order and authorizes one further attempt, which makes the one order."
+	"The leader crashes after it commits Dispatching 1 and before it dispatches (crash point #afterDispatching). The new leader reports the attempt's outcome unknown, and for a recipient without idempotency the item is UnresolvedDelivery 1 (§6.4.2 L1638: a lease or a leader ending does not show that an earlier packet cannot arrive). The operator finds no order and authorizes one further attempt, which makes the one order."
 	| sale id old |
 	old := self leader.
 	self arm: #afterDispatching at: old.
@@ -42,7 +42,7 @@ TesseraUnresolvedDeliveryTest >> testAnAttemptANewLeaderDidNotMakeIsUnresolved [
 
 { #category : #tests }
 TesseraUnresolvedDeliveryTest >> testAnUnknownOutcomeIsUnresolvedUntilTheOperatorResolvesIt [
-	"§6.4.2 L1636: the recipient makes the order and its reply is lost; the outcome unknown, the item is UnresolvedDelivery 1 and no further attempt is made while it waits — the leader only looks it up —; the operator resolves it with its own evidence (§6.4.5 L1781), and the leader, finding it resolved, resolves and compacts the item: one order, one attempt."
+	"§6.4.2 L1638: the recipient makes the order and its reply is lost; the outcome unknown, the item is UnresolvedDelivery 1 and no further attempt is made while it waits — the leader only looks it up —; the operator resolves it with its own evidence (§6.4.5 L1783), and the leader, finding it resolved, resolves and compacts the item: one order, one attempt."
 	| id record |
 	id := self unresolvedSale.
 	self assert: (self journalRecordOf: id) first equals: #unresolved.
@@ -92,7 +92,7 @@ TesseraUnresolvedDeliveryTest >> unresolvedSale [
 
 { #category : #tests }
 TesseraUnresolvedDeliveryTest >> testAnAmbiguousAnswerAcrossAChangeOfLeaderIsNotRetried [
-	"§7.6 L2654, the ambiguous non-idempotent recipient (§6.4.2 L1636: 'A crash, timeout, or ambiguous response produces UnresolvedDelivery(effectId) and suspends blind retry'; TM6's slice 6j): the recipient makes the order and answers ambiguously. The item is UnresolvedDelivery 1, and the leader then crashes: the new leader, which finds the attempt at the journal, makes no further one, concurrent or replacing, while the item waits for reconciliation. The recipient holds the one order."
+	"§7.6 L2656, the ambiguous non-idempotent recipient (§6.4.2 L1638: 'A crash, timeout, or ambiguous response produces UnresolvedDelivery(effectId) and suspends blind retry'; TM6's slice 6j): the recipient makes the order and answers ambiguously. The item is UnresolvedDelivery 1, and the leader then crashes: the new leader, which finds the attempt at the journal, makes no further one, concurrent or replacing, while the item waits for reconciliation. The recipient holds the one order."
 	| sale id old |
 	self fault: #(#recipient #ambiguous).
 	self assert: (self replenish: 2 token: 'r1') isCommitted.

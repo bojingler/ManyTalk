@@ -220,24 +220,24 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   floor past those identities (`answerRecords` gives them): refused answers are dropped and asked
   again (`#answerDropped`), and an attempt that staged a member under one ends
   `UnstagedDependency`.
-- **Requests and rounds** (§2.3; §7.2 L2288–L2291): `requesterRecords` gives each request's named
+- **Requests and rounds** (§2.3; §7.2 L2290–L2293): `requesterRecords` gives each request's named
   and left attempts (by key digest, as `placeHolds` names a hold's attempt), when it was sent and
   answered, and what was still awaited after the answer. Scale the stager's queue
   (`withQueueOf:groupsOf:`) and `k` (`withObservationOids:`) and report both;
   `{ #holdObservations. home }` holds the requests to a home until `#releaseObservations`. Refill
   freed positions one per reply, never into a full queue. `TesseraObservationRoundsTest` is the
   example.
-- **The fetch window** (§1.2 rule 6; §7.2 L2292): up to 16 fetches of a staging on their way at
+- **The fetch window** (§1.2 rule 6; §7.2 L2294): up to 16 fetches of a staging on their way at
   once (`fetchWindow`, not scaled), their limits shares of what the bound has left; `fetchLog` gives
   the limits and the arrivals (a probe's limit is zero). `{ #holdFetchesOf. oid }` holds a root's
   fetches until `#releaseFetchesOf`, and `publishBlob:` makes a root too large for a share.
   `TesseraFetchWindowTest` is the example.
-- **More than a request holds** (§7.2 L2298): 60 objects of B behind one of a third home, B's
+- **More than a request holds** (§7.2 L2300): 60 objects of B behind one of a third home, B's
   replica on the stager's machine cut off before B publishes them, `k` scaled to 40
   (`withObservationOids:`; at 478 the case passes the step budget) and the profile's deadline;
   an attempt named in part shows a named count below what it awaits in `requesterRecords`.
   `TesseraMoreThanARequestTest` is the example.
-- **Further waits, a chain behind a lagging replica** (§7.2 L2293 to L2295, L2297, L2300):
+- **Further waits, a chain behind a lagging replica** (§7.2 L2295 to L2297, L2299, L2302):
   `TesseraLaggingReplicaCase` cuts B's replica on the stager's machine off
   (`cutOffTheStagersSupplier`) and publishes at B and a third home C
   (`publishAtB:with:reading:token:`, `publishAtC:with:reading:token:`); the cases with a collected
@@ -246,14 +246,14 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   only while its turn does not wait for its proposal (`waitsForProposal:`), or the question and the
   run wait for each other. `TesseraFurtherWaitTest` and `TesseraChainBehindALaggingReplicaTest` are
   the examples.
-- **The cache** (§1.2 rule 8; §7.2 L2207, L2208, L2233, L2254, L2309): off unless a configuration
+- **The cache** (§1.2 rule 8; §7.2 L2209, L2210, L2235, L2256, L2311): off unless a configuration
   gives it room (`withCacheBytes:`; 3 MiB at the gate staging scale). The leader answers
   `cacheReport` (`{ entries. bytes. hits. kept. evicted. dropped }`) and `evictCache`, asked only
   while its turn does not wait for its proposal; `placeHolds` ends with each hold's count toward
   the bound. A case that needs a failed probe lets two deadlines pass after the last answered
   one. `TesseraCacheTest` is the example.
 - **Strict queries with declared dependencies** (§2.3, 'Queries that read across homes'; §6.2;
-  §7.2 L2310–L2314, L2327–L2339): deliver a QUERY built with `declared` as `#query:`; its
+  §7.2 L2312–L2316, L2329–L2341): deliver a QUERY built with `declared` as `#query:`; its
   arguments' stand-ins arrive as qualified references, so reach another home's object through a
   field of the root (`TesseraShopFixture keep:`). Count `readsAt:` and `noOpsAt:` in the
   committed log. For joined deliveries, hold a second dependency at a third home

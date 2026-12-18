@@ -46,13 +46,13 @@ TesseraDispatchCase >> outboxControls [
 
 { #category : #running }
 TesseraDispatchCase >> recipientMode [
-	"The test recipient's mode, #idempotent (createIfAbsent, §6.4.2 L1628) unless a subclass says otherwise."
+	"The test recipient's mode, #idempotent (createIfAbsent, §6.4.2 L1630) unless a subclass says otherwise."
 	^ #idempotent
 ]
 
 { #category : #helpers }
 TesseraDispatchCase >> reconcile: anEffectId as: aResolution [
-	"The test as the operator (§6.4.5 L1781): #resolve resolves the unresolved effect, #another authorizes one further attempt."
+	"The test as the operator (§6.4.5 L1783): #resolve resolves the unresolved effect, #another authorizes one further attempt."
 	^ self fault: { #reconcile. anEffectId. aResolution } asReadOnlyCopy
 ]
 
@@ -80,7 +80,7 @@ TesseraDispatchCase >> statesAt: aNode [
 
 { #category : #helpers }
 TesseraDispatchCase >> sellTwo: aToken [
-	"Alice's two sales in one request through the leader, orders aToken , '-a' and aToken , '-b': two effects of one key (stock-1's sellOneFor:andOneFor:; §7.6 L2655)."
+	"Alice's two sales in one request through the leader, orders aToken , '-a' and aToken , '-b': two effects of one key (stock-1's sellOneFor:andOneFor:; §7.6 L2657)."
 	^ self submit: (self attempt: #sellOneFor:andOneFor: with: { aToken , '-a'. aToken , '-b' } token: aToken session: alice attempt: 1) at: self leader
 ]
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the fixtures of `tests/tessera_oracle.rs` (slice tessera-checker): small histories in the
 format of `tessera/docs/history-format.md`, one per case of TESSERA §7.2's oracle paragraph
-(L2128-L2144) and per broken variant of L2447-L2474 that one home in Phase 0a can show, for
+(L2130-L2146) and per broken variant of L2449-L2476 that one home in Phase 0a can show, for
 version 2 of the format (slice tessera-history-v2) one per check of §1.5 and §1.1.1 that it adds,
 and (slice tessera-history-v2b) for the operation specification `shop-1`, the invocation `close`
 and stale reads (§2.3); and (slice tessera-checker-v3) histories of version 3, several homes in one
@@ -394,7 +394,7 @@ def sale(caller: str, session: int, order: str, receiver: str = ROOT) -> tuple[d
 
 @fixture
 def a_race_and_retry(h: Hist):
-    """§7.2 L2124, L2148-L2149: two buyers race for the last item, a concurrent same-key retry, a
+    """§7.2 L2126, L2150-L2151: two buyers race for the last item, a concurrent same-key retry, a
     later strict read, a recorded rejection, a replenishment, and the rejection unchanged after it."""
     h.preamble()
     replenish(h, 1, 1)
@@ -439,7 +439,7 @@ def a_uncertainty_0_2(h: Hist):
 
 @fixture
 def a_l2135_unknown_full_committed(h: Hist):
-    """L2130: Committed(r); the leader is isolated and a retry returns OutcomeUnknown; the queue is
+    """L2132: Committed(r); the leader is isolated and a retry returns OutcomeUnknown; the queue is
     full and a retry returns NotAdmitted(QueueFull); the partition heals and a retry returns
     Committed(r)."""
     h.preamble()
@@ -477,20 +477,20 @@ def excluded_then(h: Hist, committed: bool):
 
 @fixture
 def a_l2137_excluded_then_committed(h: Hist):
-    """L2132: OutcomeUnknown for an attempt whose entry was excluded, Unrecorded from a later
+    """L2134: OutcomeUnknown for an attempt whose entry was excluded, Unrecorded from a later
     lookup, then Committed from a later attempt."""
     excluded_then(h, True)
 
 
 @fixture
 def a_l2137_excluded_then_rejected(h: Hist):
-    """L2132, with the later attempt recorded as Rejected."""
+    """L2134, with the later attempt recorded as Rejected."""
     excluded_then(h, False)
 
 
 @fixture
 def a_l2137_had_admissions_of_another_key(h: Hist):
-    """L2132: a later SessionRetired with HadAdmissions, where another key of the session ran, does
+    """L2134: a later SessionRetired with HadAdmissions, where another key of the session ran, does
     not show that the lost key's entry committed."""
     h.preamble()
     k1, b1 = sale("bob", 7, "order-lost")
@@ -507,7 +507,7 @@ def a_l2137_had_admissions_of_another_key(h: Hist):
 
 @fixture
 def a_l2136_unknown_after_statuses(h: Hist):
-    """L2131: OutcomeUnknown after ClosedSession, after RetiredRequest, and after SessionRetired."""
+    """L2133: OutcomeUnknown after ClosedSession, after RetiredRequest, and after SessionRetired."""
     h.preamble()
     k1, b1 = sale("alice", 5, "order-x")
     h.close(5)
@@ -535,7 +535,7 @@ def a_l2136_unknown_after_statuses(h: Hist):
 
 @fixture
 def a_l2141_closed_then_session_retired(h: Hist):
-    """L2136, the first history: a lookup observes ClosedSession before the session is compacted,
+    """L2138, the first history: a lookup observes ClosedSession before the session is compacted,
     and a later lookup observes SessionRetired."""
     h.preamble()
     k, b = sale("alice", 9, "order-x")
@@ -551,7 +551,7 @@ def a_l2141_closed_then_session_retired(h: Hist):
 
 @fixture
 def a_l2141_only_session_retired(h: Hist):
-    """L2136, the second history: every attempt and lookup of the key is answered NotAdmitted or
+    """L2138, the second history: every attempt and lookup of the key is answered NotAdmitted or
     OutcomeUnknown, or loses its reply, until the session is compacted, and the first authoritative
     response is SessionRetired; with no disposition alike for a key that never ran and for one that
     completed and was retired."""
@@ -580,7 +580,7 @@ def a_l2141_only_session_retired(h: Hist):
 
 @fixture
 def a_l2143_overlapping_lookups(h: Hist):
-    """L2138: two lookups overlap; the first observes Committed(r) and its reply is delayed; the key
+    """L2140: two lookups overlap; the first observes Committed(r) and its reply is delayed; the key
     is retired; the second observes RetiredRequest and its reply arrives; the first reply then
     arrives."""
     h.preamble()
@@ -600,7 +600,7 @@ def a_l2143_overlapping_lookups(h: Hist):
 
 @fixture
 def a_l2145_unrecorded_then_committed(h: Hist):
-    """L2140: a lookup returns Unrecorded at r (twice, the second at a revision no lower); the key's
+    """L2142: a lookup returns Unrecorded at r (twice, the second at a revision no lower); the key's
     first submission, delayed until then, commits; a later lookup returns Committed."""
     h.preamble()
     replenish(h, 1, 1)
@@ -621,7 +621,7 @@ def a_l2145_unrecorded_then_committed(h: Hist):
 
 @fixture
 def a_l2148_refused_and_committed(h: Hist):
-    """L2143: NotAdmitted for one delivery of a key and Committed for another with another attempt
+    """L2145: NotAdmitted for one delivery of a key and Committed for another with another attempt
     ID."""
     h.preamble()
     replenish(h, 1, 1)
@@ -635,7 +635,7 @@ def a_l2148_refused_and_committed(h: Hist):
 
 @fixture
 def a_l2148_reused_attempt(h: Hist):
-    """L2143, L2189: one envelope with one attempt ID on two connections; the first delivery is shed
+    """L2145, L2191: one envelope with one attempt ID on two connections; the first delivery is shed
     with QueueFull, the leader is replaced, the second is admitted. The key runs once; the oracle
     reports the sender's reuse and nothing against the home."""
     h.preamble()
@@ -677,7 +677,7 @@ def two_runs(h: Hist, burned: bool):
 
 @fixture
 def a_l2149_two_runs_burned(h: Hist):
-    """L2144, L2262 at the home's own OIDs: an evaluation took and burned X (its attempt ends
+    """L2146, L2264 at the home's own OIDs: an evaluation took and burned X (its attempt ends
     NotAdmitted); a send to X is NotYetPublished before the change of leader, and ObjectGone after,
     as is a send to an OID of the old term's block never given out."""
     two_runs(h, True)
@@ -685,7 +685,7 @@ def a_l2149_two_runs_burned(h: Hist):
 
 @fixture
 def a_l2149_two_runs_not_burned(h: Hist):
-    """L2144: the same committed prefix with no evaluation taking X: the same answers."""
+    """L2146: the same committed prefix with no evaluation taking X: the same answers."""
     two_runs(h, False)
 
 
@@ -710,7 +710,7 @@ def a_batch_of_two(h: Hist):
 
 @fixture
 def r_l2138_closed_after_committed(h: Hist):
-    """L2133: ClosedSession after Committed."""
+    """L2135: ClosedSession after Committed."""
     h.preamble()
     k = replenish(h, 1, 1)
     h.close(5)
@@ -721,7 +721,7 @@ def r_l2138_closed_after_committed(h: Hist):
 
 @fixture
 def r_l2138_committed_after_closed(h: Hist):
-    """L2133: Committed after ClosedSession: a key admitted under its closed session."""
+    """L2135: Committed after ClosedSession: a key admitted under its closed session."""
     h.preamble()
     k, b = key("alice", 5, "restock-1"), binding("replenish:", [1])
     h.close(5)
@@ -736,7 +736,7 @@ def r_l2138_committed_after_closed(h: Hist):
 
 @fixture
 def r_l2139_committed_after_retired(h: Hist):
-    """L2134: Committed after RetiredRequest."""
+    """L2136: Committed after RetiredRequest."""
     h.preamble()
     k = replenish(h, 1, 1)
     h.retire(k)
@@ -747,7 +747,7 @@ def r_l2139_committed_after_retired(h: Hist):
 
 @fixture
 def r_l2139_changed_receipt(h: Hist):
-    """L2134: a changed receipt."""
+    """L2136: a changed receipt."""
     h.preamble()
     k = replenish(h, 1, 1)
     b = binding("replenish:", [1])
@@ -761,7 +761,7 @@ def r_l2139_changed_receipt(h: Hist):
 
 @fixture
 def r_l2139_changed_reason(h: Hist):
-    """L2134, L2149: a changed reason: the losing rejection changes after replenishment."""
+    """L2136, L2151: a changed reason: the losing rejection changes after replenishment."""
     h.preamble()
     k, b = sale("carol", 7, "order-c")
     h.invoke("carol", 3, "c-1", "request", k, b)
@@ -777,7 +777,7 @@ def r_l2139_changed_reason(h: Hist):
 
 @fixture
 def r_l2139_wrong_disposition(h: Hist):
-    """L2134: a disposition that does not match the completion."""
+    """L2136: a disposition that does not match the completion."""
     h.preamble()
     k = replenish(h, 1, 1)
     h.retire(k)
@@ -788,7 +788,7 @@ def r_l2139_wrong_disposition(h: Hist):
 
 @fixture
 def r_l2140_closed_after_session_retired(h: Hist):
-    """L2135: an authoritative response other than SessionRetired after SessionRetired."""
+    """L2137: an authoritative response other than SessionRetired after SessionRetired."""
     h.preamble()
     k, b = sale("alice", 9, "order-x")
     h.close(9)
@@ -803,7 +803,7 @@ def r_l2140_closed_after_session_retired(h: Hist):
 
 @fixture
 def r_l2140_no_admissions_answered(h: Hist):
-    """L2135: NoAdmissions for a key of a session under which a key was admitted."""
+    """L2137: NoAdmissions for a key of a session under which a key was admitted."""
     h.preamble()
     k1, b1 = sale("bob", 7, "order-lost")
     k2 = replenish(h, 1, 1, caller="bob", session=7, token="restock-b", conn=2)
@@ -817,7 +817,7 @@ def r_l2140_no_admissions_answered(h: Hist):
 
 @fixture
 def r_l2140_no_admissions_recorded(h: Hist):
-    """L2135: a compaction that records NoAdmissions for a session under which a key was admitted."""
+    """L2137: a compaction that records NoAdmissions for a session under which a key was admitted."""
     h.preamble()
     k2 = replenish(h, 1, 1, caller="bob", session=7, token="restock-b", conn=2)
     h.retire(k2)
@@ -828,7 +828,7 @@ def r_l2140_no_admissions_recorded(h: Hist):
 
 @fixture
 def r_l2140_disposition_after_none(h: Hist):
-    """L2135, §1.5: a disposition once dropped is not given again (none, then a disposition)."""
+    """L2137, §1.5: a disposition once dropped is not given again (none, then a disposition)."""
     h.preamble()
     k, b = sale("alice", 9, "order-x")
     h.close(9)
@@ -843,7 +843,7 @@ def r_l2140_disposition_after_none(h: Hist):
 
 @fixture
 def r_l2142_refused_attempt_executes(h: Hist):
-    """L2137: a NotAdmitted attempt that later executes."""
+    """L2139: a NotAdmitted attempt that later executes."""
     h.preamble()
     replenish(h, 1, 1)
     k, b = sale("bob", 6, "order-b")
@@ -855,7 +855,7 @@ def r_l2142_refused_attempt_executes(h: Hist):
 
 @fixture
 def r_l2144_committed_after_retired_received(h: Hist):
-    """L2139: a lookup invoked after a RetiredRequest response for the key has been received returns
+    """L2141: a lookup invoked after a RetiredRequest response for the key has been received returns
     Committed(r)."""
     h.preamble()
     k = replenish(h, 1, 1)
@@ -873,7 +873,7 @@ def r_l2144_committed_after_retired_received(h: Hist):
 
 @fixture
 def r_l2146_unrecorded_after_committed(h: Hist):
-    """L2141: Unrecorded from a lookup invoked after a Committed response for the key was
+    """L2143: Unrecorded from a lookup invoked after a Committed response for the key was
     received."""
     h.preamble()
     k = replenish(h, 1, 1)
@@ -884,7 +884,7 @@ def r_l2146_unrecorded_after_committed(h: Hist):
 
 @fixture
 def r_l2146_lookup_executes(h: Hist):
-    """L2141: a status lookup that executes its request."""
+    """L2143: a status lookup that executes its request."""
     h.preamble()
     k, b = key("alice", 5, "restock-1"), binding("replenish:", [1])
     h.invoke("alice", 1, "a-1", "lookup", k, b)
@@ -895,7 +895,7 @@ def r_l2146_lookup_executes(h: Hist):
 
 @fixture
 def r_l2146_mutating_unrecorded(h: Hist):
-    """L2141: a mutating attempt answered Unrecorded."""
+    """L2143: a mutating attempt answered Unrecorded."""
     h.preamble()
     k, b = key("alice", 5, "restock-1"), binding("replenish:", [1])
     h.invoke("alice", 1, "a-1", "request", k, b)
@@ -905,7 +905,7 @@ def r_l2146_mutating_unrecorded(h: Hist):
 
 @fixture
 def r_l2148_every_delivery_refused(h: Hist):
-    """L2143: every delivery of a key answered NotAdmitted, and the key later found recorded."""
+    """L2145: every delivery of a key answered NotAdmitted, and the key later found recorded."""
     h.preamble()
     replenish(h, 1, 1)
     k, b = sale("bob", 6, "order-b")
@@ -922,7 +922,7 @@ def r_l2148_every_delivery_refused(h: Hist):
 
 @fixture
 def r_l2149_gone_not_spent(h: Hist):
-    """L2144: ObjectGone for an OID that the prefix does not show spent at the revision named (X in
+    """L2146: ObjectGone for an OID that the prefix does not show spent at the revision named (X in
     the current term's block, never published)."""
     h.preamble()
     x = oid(100)
@@ -935,7 +935,7 @@ def r_l2149_gone_not_spent(h: Hist):
 
 @fixture
 def r_l2149_not_yet_published_spent(h: Hist):
-    """L2144: NotYetPublished for an OID that the prefix shows spent (X of an earlier term's
+    """L2146: NotYetPublished for an OID that the prefix shows spent (X of an earlier term's
     block)."""
     h.preamble()
     x = oid(100)
@@ -949,7 +949,7 @@ def r_l2149_not_yet_published_spent(h: Hist):
 
 @fixture
 def r_l2149_not_yet_published_published(h: Hist):
-    """L2144: NotYetPublished for an OID that the prefix shows published (the stock itself)."""
+    """L2146: NotYetPublished for an OID that the prefix shows published (the stock itself)."""
     h.preamble()
     replenish(h, 1, 1)
     k, b = sale("bob", 6, "order-b")
@@ -961,7 +961,7 @@ def r_l2149_not_yet_published_published(h: Hist):
 
 @fixture
 def r_v_read_too_early(h: Hist):
-    """L2447: a logged read evaluated too early: a read invoked after a sale's known completion sees
+    """L2449: a logged read evaluated too early: a read invoked after a sale's known completion sees
     the stock before it."""
     h.preamble()
     replenish(h, 1, 1)
@@ -976,7 +976,7 @@ def r_v_read_too_early(h: Hist):
 
 @fixture
 def r_v_inherited_prefix(h: Hist):
-    """L2448, L2155: validating before the inherited prefix is applied: a new leader admits a second
+    """L2450, L2157: validating before the inherited prefix is applied: a new leader admits a second
     sale of the last item against the stock before the inherited sale (both buyers win)."""
     h.preamble()
     replenish(h, 1, 1)
@@ -995,7 +995,7 @@ def r_v_inherited_prefix(h: Hist):
 
 @fixture
 def r_v_transient_recorded(h: Hist):
-    """L2450: a transient refusal recorded as Rejected."""
+    """L2452: a transient refusal recorded as Rejected."""
     h.preamble()
     replenish(h, 1, 1)
     k, b = sale("bob", 6, "order-b")
@@ -1007,7 +1007,7 @@ def r_v_transient_recorded(h: Hist):
 
 @fixture
 def r_v_read_without_observation(h: Hist):
-    """L2451 in Phase 0a, where reads are logged only: a strict read answered from no logged
+    """L2453 in Phase 0a, where reads are logged only: a strict read answered from no logged
     observation."""
     h.preamble()
     replenish(h, 1, 1)
@@ -1017,7 +1017,7 @@ def r_v_read_without_observation(h: Hist):
 
 @fixture
 def r_v_closed_while_open(h: Hist):
-    """L2463: a status lookup of an unrecorded key answered ClosedSession while the session is
+    """L2465: a status lookup of an unrecorded key answered ClosedSession while the session is
     open."""
     h.preamble()
     k, b = sale("alice", 5, "order-x")
@@ -1028,7 +1028,7 @@ def r_v_closed_while_open(h: Hist):
 
 @fixture
 def r_v_allocation_refuses_nothing(h: Hist):
-    """L2465: refusing a request that allocates nothing because the home's reservation is spent."""
+    """L2467: refusing a request that allocates nothing because the home's reservation is spent."""
     h.preamble()
     k, b = key("alice", 5, "restock-1"), binding("replenish:", [1])
     h.invoke("alice", 1, "a-1", "request", k, b)
@@ -1037,7 +1037,7 @@ def r_v_allocation_refuses_nothing(h: Hist):
 
 @fixture
 def r_v_reread_completion(h: Hist):
-    """L2468: reading the completion again after the observation has committed (a reply that reports
+    """L2470: reading the completion again after the observation has committed (a reply that reports
     RetiredRequest from an observation that found Committed)."""
     h.preamble()
     k = replenish(h, 1, 1)
@@ -1049,7 +1049,7 @@ def r_v_reread_completion(h: Hist):
 
 @fixture
 def r_v_high_water_mark(h: Hist):
-    """L2470: allocation resumed after a change of leader from the highest committed ID, inside the
+    """L2472: allocation resumed after a change of leader from the highest committed ID, inside the
     earlier term's block."""
     h.preamble()
     replenish(h, 2, 2)
@@ -1086,7 +1086,7 @@ def r_v_no_block_of_its_own(h: Hist):
 
 @fixture
 def r_v_wrong_connection(h: Hist):
-    """L2472: answering one delivery on another's connection."""
+    """L2474: answering one delivery on another's connection."""
     h.preamble()
     k, b = key("alice", 5, "restock-1"), binding("replenish:", [1])
     h.invoke("alice", 1, "a-1", "request", k, b)
@@ -1096,7 +1096,7 @@ def r_v_wrong_connection(h: Hist):
 
 @fixture
 def r_v_answered_from_earlier_observation(h: Hist):
-    """L2474: answering an attempt from an observation evaluated before the attempt was received."""
+    """L2476: answering an attempt from an observation evaluated before the attempt was received."""
     h.preamble()
     k, b = sale("bob", 6, "order-b")
     h.invoke("bob", 2, "b-1", "lookup", k, b)
@@ -1108,7 +1108,7 @@ def r_v_answered_from_earlier_observation(h: Hist):
 
 @fixture
 def r_duplicate_application(h: Hist):
-    """L2149: a retry reserves twice."""
+    """L2151: a retry reserves twice."""
     h.preamble()
     replenish(h, 2, 2)
     k, b = sale("bob", 6, "order-b")
@@ -1125,7 +1125,7 @@ def r_duplicate_application(h: Hist):
 
 @fixture
 def r_both_buyers_win(h: Hist):
-    """L2148: both buyers cannot win."""
+    """L2150: both buyers cannot win."""
     h.preamble()
     replenish(h, 1, 1)
     kb, bb = sale("bob", 6, "order-b")
@@ -1141,7 +1141,7 @@ def r_both_buyers_win(h: Hist):
 
 @fixture
 def r_read_sees_original_stock(h: Hist):
-    """L2148: a read begun after the winner's known completion cannot see the original stock."""
+    """L2150: a read begun after the winner's known completion cannot see the original stock."""
     h.preamble()
     replenish(h, 1, 1)
     h.invoke("dave", 5, "d-0", "query", query=COUNT)
@@ -1169,7 +1169,7 @@ def r_outbox_missing_instruction(h: Hist):
 
 @fixture
 def r_rejection_enqueues(h: Hist):
-    """L2152: a rejected turn that enqueued an instruction publishes none of it."""
+    """L2154: a rejected turn that enqueued an instruction publishes none of it."""
     h.preamble()
     k, b = sale("carol", 7, "order-c")
     h.invoke("carol", 3, "c-1", "request", k, b)
@@ -2651,7 +2651,7 @@ def await_two(g: Group, conn: int, token: str, x: str) -> tuple[int, int]:
 
 @fixture3
 def r_v3_observations_while_ready(g: Group):
-    """TESSERA v1.6 §2.3 L955, §7.2 L2286: bob sends a restock to home 3, declaring nothing, then
+    """TESSERA v1.6 §2.3 L955, §7.2 L2288: bob sends a restock to home 3, declaring nothing, then
     a restock to home 2, on one connection, whose records arrive in order (§6.5.4 'Records'); the
     second commits, then home 3 makes two observations of publication in a row for carol's sales
     at home 2, and only then the first restock. Its attempt reached the leader before the second
@@ -2694,7 +2694,7 @@ def a_v3_observations_while_perhaps_ready(g: Group):
 
 @fixture3
 def a_v3_request_after_an_observation(g: Group):
-    """TESSERA v1.6 §7.2 L2287: home 3 is idle; carol's first sale at home 2 awaits it, and its
+    """TESSERA v1.6 §7.2 L2289: home 3 is idle; carol's first sale at home 2 awaits it, and its
     observation of publication begins; her second sale's request reaches home 3 just after, and
     the next entry of home 3's slot is the observation that answers it, with no entry before it
     (§2.3 L955, L956 'Coalesced': the first does not answer a request received after it)."""
@@ -2708,7 +2708,7 @@ def a_v3_request_after_an_observation(g: Group):
 
 @fixture3
 def r_v3_entry_to_make_room(g: Group):
-    """TESSERA v1.6 §7.2 L2287, §2.3 L955: as a-v3-request-after-an-observation, with a NoOp of
+    """TESSERA v1.6 §7.2 L2289, §2.3 L955: as a-v3-request-after-an-observation, with a NoOp of
     home 3 between the two observations that confirms no strict query of the home: an entry made
     to make room for the second observation, which the leader does not make ("Where no other work
     waits, an observation follows an observation, and the leader makes no entry between them to
@@ -2796,7 +2796,7 @@ def publish_new(g: Group, home: int, conn: int, token: str, x: str) -> int:
 
 @fixture3
 def a_v3_not_yet_published_elsewhere(g: Group):
-    """§1.2 rule 5, §7.2 L2261 and L2264 (TM5's slice 5e2): a sale at home 2 to X, an OID of home
+    """§1.2 rule 5, §7.2 L2263 and L2266 (TM5's slice 5e2): a sale at home 2 to X, an OID of home
     3's block that home 3 has not given out, declared by the binding, is recorded NotYetPublished
     naming X, home 3 and the revision of home 3's observation of publication, which follows the
     delivery and precedes the completion; a retry under the key answers the same rejection. Home 3
@@ -2820,7 +2820,7 @@ def a_v3_not_yet_published_elsewhere(g: Group):
 
 @fixture3
 def a_v3_object_gone_elsewhere(g: Group):
-    """§1.1.1 'Spent OIDs', §1.2 rule 5, §7.2 L2262 (TM5's slice 5e2): before home 3's change of
+    """§1.1.1 'Spent OIDs', §1.2 rule 5, §7.2 L2264 (TM5's slice 5e2): before home 3's change of
     leader a send at home 2 to X, an OID of home 3's block never given out, is NotYetPublished on
     an observation of publication of home 3; after it, a new key's send to X, and a send to Y of
     the same old block declared for testing alone (§1.2 rule 7), are ObjectGone, each on an
@@ -2887,7 +2887,7 @@ def r_v3_rests_on_no_observation(g: Group):
 
 @fixture3
 def r_v3_published_at_observation(g: Group):
-    """§1.1.1, L2144: NotYetPublished at home 2 for X, which home 3 published before the
+    """§1.1.1, L2146: NotYetPublished at home 2 for X, which home 3 published before the
     observation of publication the rejection names."""
     g.home(2)
     g.home(3, "shop-1")
@@ -2901,7 +2901,7 @@ def r_v3_published_at_observation(g: Group):
 
 @fixture3
 def r_v3_not_yet_published_but_spent(g: Group):
-    """§1.1.1 'Spent OIDs', L2144: NotYetPublished at home 2 for X of home 3's block of an earlier
+    """§1.1.1 'Spent OIDs', L2146: NotYetPublished at home 2 for X of home 3's block of an earlier
     term than the observation's, which the prefix shows spent."""
     g.home(2)
     g.home(3)
@@ -2914,7 +2914,7 @@ def r_v3_not_yet_published_but_spent(g: Group):
 
 @fixture3
 def r_v3_gone_but_not_spent(g: Group):
-    """§1.1.1 'Spent OIDs', L2144: ObjectGone at home 2 for X of home 3's block of the
+    """§1.1.1 'Spent OIDs', L2146: ObjectGone at home 2 for X of home 3's block of the
     observation's own term, which the prefix does not show spent."""
     g.home(2)
     g.home(3)
@@ -2969,7 +2969,7 @@ def r_v3_unpublished_undeclared(g: Group):
 
 @fixture3
 def r_v3_published_after_object_gone(g: Group):
-    """§1.1.1 'Spent OIDs', §7.2 L2262: ObjectGone at home 2 for X of home 3's block of the old
+    """§1.1.1 'Spent OIDs', §7.2 L2264: ObjectGone at home 2 for X of home 3's block of the old
     term, rightly; home 3 then publishes an object under X."""
     g.home(2)
     g.home(3, "shop-1")
@@ -3601,7 +3601,7 @@ def r_v4_shop_2_catalogue_result_unpublished(g: Group):
 
 @fixture3
 def r_v4_shop_2_unpublished_but_published(g: Group):
-    """§1.1.1, L2144, the format's 'Several groups': labelOf: home 3's catalogue at home 2, of
+    """§1.1.1, L2146, the format's 'Several groups': labelOf: home 3's catalogue at home 2, of
     another group, recorded NotYetPublished on an observation of home 3 after the catalogue's
     publication."""
     two_shops(g)
@@ -4000,7 +4000,7 @@ def r_v5_shop_2_read_without_its_shelf(g: Group):
 
 @fixture3
 def r_v5_dependency_set_refusal_unfounded(g: Group):
-    """Appendix A L3290, §2.5 row 1: a request refused LimitExceeded(dependencySet) at a home
+    """Appendix A L3292, §2.5 row 1: a request refused LimitExceeded(dependencySet) at a home
     whose whole log publishes one object, so no dependency set there passes 10,000."""
     v5(g)
     g.home(2)
@@ -4094,7 +4094,7 @@ def two_stocks(g: Group):
 
 @fixture3
 def a_v6_unpublished_reserved_elsewhere(g: Group):
-    """TESSERA v1.6 §1.2 rule 5 'An OID that no home holds', 'Looked up at once' (§7.2 L2274),
+    """TESSERA v1.6 §1.2 rule 5 'An OID that no home holds', 'Looked up at once' (§7.2 L2276),
     §1.1.2: the identity authority reserves home 3 its second range of OIDs, which home 3's log
     never holds; a sale at home 2 to W of that range, declared, is NotYetPublished naming home 3
     on its observation of publication (version 5 could not decide it: W lay in no range its
@@ -4159,7 +4159,7 @@ def r_v6_reserved_after_the_reply(g: Group):
 
 @fixture3
 def r_v6_own_home_for_reserved_range(g: Group):
-    """TESSERA v1.6 §1.2 rule 5 'The fact', 'Looked up at once' (§7.2 L2274): the identity
+    """TESSERA v1.6 §1.2 rule 5 'The fact', 'Looked up at once' (§7.2 L2276): the identity
     authority reserves W's range to home 3, whose log never holds it; a sale at home 2 to W,
     invoked after, is NotYetPublished naming home 2: the lookup, made after the attempt began,
     finds W of home 3, so the rejection names home 3 on its observation."""
@@ -4207,14 +4207,14 @@ def r_v6_reservation_given_twice(g: Group):
 @fixture3
 def a_v6_shop_2_republish(g: Group):
     """shop-2's republish: (version 6), publishDeeplyImmutable sent to x (§1.1.3 'No in-place
-    conversion', 'The same in every home', L316-L317, L334; §1.1.4 L357; §7.2 L2361-L2364): home
+    conversion', 'The same in every home', L316-L317, L334; §1.1.4 L357; §7.2 L2363-L2366): home
     3's catalogue, staged deeply immutable under a declaration for testing alone and for reading,
     answered unchanged, committing and publishing nothing; home 3's root, a published mutable
     object declared for testing alone and for reading, ImmutabilityViolation (not
     CrossHomeTransaction), and undeclared UndeclaredRead, as is the undeclared catalogue; home 2's
     own blob answered unchanged and its root ImmutabilityViolation; X of home 3, declared for
     testing and never given out, NotYetPublished on home 3's observation of publication, and Y of
-    home 2's own block NotYetPublished naming home 2 and its state (§7.2 L2220)."""
+    home 2's own block NotYetPublished naming home 2 and its state (§7.2 L2222)."""
     v6(g)
     two_shops(g)
     cat, _, _ = catalogue(g, 3, "cat-1", 2, 1)
@@ -4252,7 +4252,7 @@ def r_v6_shop_2_republish_mutable_committed(g: Group):
 
 @fixture3
 def r_v6_shop_2_republish_cross_home_recorded_3(g: Group):
-    """§1.1.3 'The same in every home' (L317), §1.1.4 L357, §7.2 L2361-L2362: republish: of home
+    """§1.1.3 'The same in every home' (L317), §1.1.4 L357, §7.2 L2363-L2364: republish: of home
     3's root, declared for reading and staged mutable, recorded CrossHomeTransaction (3); the
     primitive is no send to its receiver for §1.1.4's table, and the turn is ImmutabilityViolation
     (4)."""
@@ -4433,7 +4433,7 @@ def range_again(g: Group) -> Home:
 @fixture3
 def a_v7_same_range_again(g: Group):
     """§1.5 L855 ("Closing a certified range again, or a wider range that contains it, therefore
-    restarts nothing"), L856, §7.3 step 10 (L2531: "Present the same certification again: nothing
+    restarts nothing"), L856, §7.3 step 10 (L2533: "Present the same certification again: nothing
     may change"): the range [5, 9], then the same range again and the wider [3, 12]; session 7
     compacted with NoAdmissions once T_retire is credited since the first range's inclusion, not
     since the later ones'; session 11, which [3, 12] first closed, still ClosedSession. The same
@@ -4563,7 +4563,7 @@ def unseen_range_with_bob(g: Group) -> tuple[Home, dict, dict]:
 @fixture3
 def a_v8_compact_range_unseen(g: Group):
     """TESSERA v1.6 §1.5 L858 ("A session in a retired range that the home never saw is thereby
-    retired at that home"), L840, L846, §1.4 rule 1, §7.3 step 6 (L2527: "a key under an unseen
+    retired at that home"), L840, L846, §1.4 rule 1, §7.3 step 6 (L2529: "a key under an unseen
     session inside a range returns SessionRetired with NoAdmissions"): the range [5, 9] compacted
     once T_retire is credited since its closure's inclusion, its record naming bob's session 6
     admitted. Gap tokens of sessions 5, 7 and 9, which the home never saw, answer SessionRetired
@@ -4604,7 +4604,7 @@ def marker_then_range(g: Group) -> tuple[Home, dict, dict]:
 def a_v8_range_absorbs_a_marker(g: Group):
     """§1.5 L846 ("A range or a horizon that absorbs markers and ranges does not retire the sessions
     that they cover"; "A disposition is read only from the record of the compaction that retired
-    the session"), L859, §7.3 steps 6 and 12 (L2527, L2533): bob's session 6, compacted alone with
+    the session"), L859, §7.3 steps 6 and 12 (L2529, L2535): bob's session 6, compacted alone with
     HadAdmissions, is absorbed by the range [5, 9], whose run is sessions 5, 7, 8 and 9, none
     admitted. Bob's key still answers HadAdmissions, from the marker's record, and a gap token of
     session 8 NoAdmissions."""
@@ -4656,7 +4656,7 @@ def a_v8_runs_joined(g: Group):
 @fixture3
 def r_v8_compact_range_holds_an_open_session(g: Group):
     """§1.5 condition 1, 'Pinned sessions' (L864: a session still open pins, and "no retired range
-    may contain it"), §7.3 step 6 (L2527: "A range that includes A ... must each be refused"):
+    may contain it"), §7.3 step 6 (L2529: "A range that includes A ... must each be refused"):
     a_v8_runs_joined's open session 7, its key retired, compacted inside the range [5, 9] while
     still open at the home and outside every certified range."""
     h, kb, bb = open_seven(g)
@@ -4667,8 +4667,8 @@ def r_v8_compact_range_holds_an_open_session(g: Group):
 @fixture3
 def r_v8_range_without_certification(g: Group):
     """§1.5 L864, L866 (a session still open at the authority pins "because no certified range can
-    contain it"), §7.3 step 6 (L2527: a range "without the authority's certification" must be
-    refused), L2860 (a retired range "committed without the authority's certification"): carol
+    contain it"), §7.3 step 6 (L2529: a range "without the authority's certification" must be
+    refused), L2862 (a retired range "committed without the authority's certification"): carol
     closes her session 7 at home 2 at her request, and no certification covers it; the certified
     ranges [5, 6] and [8, 9] are closed, and once T_retire is credited since every closure's
     inclusion the range [5, 9] is compacted, session 7 in its run. Conditions 1, 2 and 4 hold."""
@@ -4738,7 +4738,7 @@ def r_v8_admitted_without_admission(g: Group):
 @fixture3
 def r_v8_admitted_outside_the_run(g: Group):
     """§1.5 L846 ("Its run leaves them out"; "A disposition is read only from the record of the
-    compaction that retired the session"), §7.3 step 12 (L2533: the compactions that absorbed B's
+    compaction that retired the session"), §7.3 step 12 (L2535: the compactions that absorbed B's
     marker "do not hold B in their runs"): a_v8_range_absorbs_a_marker's range names bob's session
     6 admitted, which the marker retired."""
     marker_then_range(g)
@@ -4748,7 +4748,7 @@ def r_v8_admitted_outside_the_run(g: Group):
 @fixture3
 def r_v8_absorbed_marker_answered_no_admissions(g: Group):
     """§1.5 L846, L849 ("a disposition once given is followed by the same one or by none"), §7.3
-    step 12 (L2533: "a token of B must never read NoAdmissions from them"):
+    step 12 (L2535: "a token of B must never read NoAdmissions from them"):
     a_v8_range_absorbs_a_marker, and bob's key answered NoAdmissions once the range has absorbed
     the marker whose record gives it HadAdmissions."""
     _, kb, bb = marker_then_range(g)
@@ -4808,7 +4808,7 @@ def stock9(
 
 def enqueued(g: Group, token: str) -> dict:
     """The item the last completion at home 2 enqueued, under alice's key `token`: its key,
-    effect ID and instruction's [homeId, revision, ordinal] (§6.4.1 L1624)."""
+    effect ID and instruction's [homeId, revision, ordinal] (§6.4.1 L1626)."""
     eff = g.last_effects[0]
     return {
         "key": key("alice", 5, token),
@@ -4943,7 +4943,7 @@ def through9(g: Group, it: dict):
 def unresolved9(g: Group) -> dict:
     """Version 9, a recipient without idempotency: a sale's item registered, attempt 1
     authorized and dispatched, its reply ambiguous, the outcome reported unknown (unresolved)
-    and the item's change to unresolvedDelivery (§6.4.2 L1636)."""
+    and the item's change to unresolvedDelivery (§6.4.2 L1638)."""
     stock9(g, "nonIdempotent")
     a = sell9(g, "o-1")
     registered9(g, a)
@@ -4956,7 +4956,7 @@ def unresolved9(g: Group) -> dict:
 
 @fixture3
 def a_v9_whole_lifecycle(g: Group):
-    """TESSERA v1.6 §6.4.1 L1602, L1607, L1616, §6.4.2 L1628 to L1632, §6.4.5: home 2 sells
+    """TESSERA v1.6 §6.4.1 L1602, L1607, L1616, §6.4.2 L1630 to L1634, §6.4.5: home 2 sells
     twice. The journal is unavailable at the first registration and the items stay pending; then
     each key's complete association is registered, and both items registered in one outboxControl
     (L1616: "may be batched"). The first item: attempt 1 authorized and dispatched, its reply lost
@@ -4987,9 +4987,9 @@ def a_v9_whole_lifecycle(g: Group):
 
 @fixture3
 def a_v9_unresolved_reconciled(g: Group):
-    """§6.4.2 L1636 ("A crash, timeout, or ambiguous response produces UnresolvedDelivery(effectId)
+    """§6.4.2 L1638 ("A crash, timeout, or ambiguous response produces UnresolvedDelivery(effectId)
     and suspends blind retry ... Reconciliation may authorize a safe next action"), §6.4.1 L1616,
-    §6.4.5 L1781, §1.5 and §7.3 (retirement while an item is unresolved): a recipient without
+    §6.4.5 L1783, §1.5 and §7.3 (retirement while an item is unresolved): a recipient without
     idempotency. The first item's reply is ambiguous, its outcome unknown: unresolvedDelivery; the
     journal refuses another attempt; the sale's key is retired meanwhile; the test reconciles
     with another attempt, which is authorized, dispatched and resolved. The second item's reply is
@@ -5047,7 +5047,7 @@ def a_v9_reorder_below(g: Group):
 
 @fixture3
 def a_v9_no_dispatch(g: Group):
-    """The format's version 9 ("none" where no item leaves the outbox, Phase 0a), §7.3 L2493 ("In
+    """The format's version 9 ("none" where no item leaves the outbox, Phase 0a), §7.3 L2495 ("In
     Phase 0a no item leaves the outbox ... and the quota, once full, stays full"): a sale's item
     stays pending, a second sale is refused OutboxBacklogExceeded, a replenishment commits."""
     h = stock9(g, dispatch="none")
@@ -5147,7 +5147,7 @@ def r_v9_dispatch_without_authorization(g: Group):
 
 @fixture3
 def r_v9_dispatch_after_unknown_outcome(g: Group):
-    """§6.4.2 L1636 ("suspends blind retry"): a recipient without idempotency; attempt 1's reply is
+    """§6.4.2 L1638 ("suspends blind retry"): a recipient without idempotency; attempt 1's reply is
     lost, its outcome reported unknown (unresolved), and the leader dispatches again under
     attempt 1."""
     stock9(g, "nonIdempotent")
@@ -5161,7 +5161,7 @@ def r_v9_dispatch_after_unknown_outcome(g: Group):
 
 @fixture3
 def r_v9_second_order_under_one_attempt(g: Group):
-    """§6.4.2 L1636 ("durably authorize at most one outbound attempt"): a recipient without
+    """§6.4.2 L1638 ("durably authorize at most one outbound attempt"): a recipient without
     idempotency; attempt 1's reply is lost and the leader dispatches it again under attempt 1,
     which makes a second order."""
     stock9(g, "nonIdempotent")
@@ -5201,7 +5201,7 @@ def r_v9_compacted_before_acknowledged(g: Group):
 
 @fixture3
 def r_v9_seen_before_create(g: Group):
-    """§6.4.2 L1634 ("Writing 'seen' before creating the order is not equivalent"), §7.6 L2654 ("a
+    """§6.4.2 L1636 ("Writing 'seen' before creating the order is not equivalent"), §7.6 L2656 ("a
     broken recipient that marks 'seen' before order creation"): the defect's recipient crashes
     between marking the effect ID seen and creating the order; the outcome is reported unknown,
     attempt 2 is dispatched, and the recipient answers exists, though no order was created."""
@@ -5218,7 +5218,7 @@ def r_v9_seen_before_create(g: Group):
 
 @fixture3
 def r_v9_created_twice(g: Group):
-    """§6.4.2 L1630 (createIfAbsent "atomically creates one durable order or recognizes the same
+    """§6.4.2 L1632 (createIfAbsent "atomically creates one durable order or recognizes the same
     one"): attempt 1's reply is lost (the order made), and the idempotent recipient answers
     created again to attempt 2 under the same effect ID."""
     stock9(g)
@@ -5233,7 +5233,7 @@ def r_v9_created_twice(g: Group):
 
 @fixture3
 def r_v9_second_attempt_outstanding(g: Group):
-    """§6.4.2 L1636 ("Do not authorize concurrent or replacement attempts automatically"): a
+    """§6.4.2 L1638 ("Do not authorize concurrent or replacement attempts automatically"): a
     recipient without idempotency; attempt 1 is dispatched, its reply lost, and the journal
     authorizes attempt 2 while attempt 1 is outstanding."""
     stock9(g, "nonIdempotent")
@@ -5246,7 +5246,7 @@ def r_v9_second_attempt_outstanding(g: Group):
 
 @fixture3
 def r_v9_attempt_after_unknown_outcome(g: Group):
-    """§6.4.2 L1636, §6.4.1 L1616: a recipient without idempotency; attempt 1's outcome is unknown
+    """§6.4.2 L1638, §6.4.1 L1616: a recipient without idempotency; attempt 1's outcome is unknown
     and the item unresolvedDelivery, and the journal authorizes attempt 2 with no reconciliation;
     the home dispatches under it."""
     a = unresolved9(g)
@@ -5264,7 +5264,7 @@ def r_v9_unresolved_left_without_reconciliation(g: Group):
 
 @fixture3
 def r_v9_compacted_unresolved(g: Group):
-    """§6.4.5 L1785 ("There is no discard transition"), §1.5, §2.4 L1020: the item, unresolved,
+    """§6.4.5 L1787 ("There is no discard transition"), §1.5, §2.4 L1020: the item, unresolved,
     compacted."""
     a = unresolved9(g)
     g.mark("reject", obc(g, (a, "compacted", 1)))
@@ -5273,7 +5273,7 @@ def r_v9_compacted_unresolved(g: Group):
 @fixture3
 def r_v9_register_not_the_association(g: Group):
     """§6.4.1 L1596, L1598 (the journal registers the complete association; another effect set
-    for the key is quarantined), §7.6 L2655: the leader registers the first sale's key with the
+    for the key is quarantined), §7.6 L2657: the leader registers the first sale's key with the
     effect IDs of both sales."""
     stock9(g)
     a = sell9(g, "o-1")
@@ -5317,7 +5317,7 @@ def r_v9_attempt_given_again(g: Group):
 
 @fixture3
 def r_v9_order_not_the_item(g: Group):
-    """§6.4.1 L1624 ("Each instruction carries (homeId, home revision, ordinal)"): a dispatch names
+    """§6.4.1 L1626 ("Each instruction carries (homeId, home revision, ordinal)"): a dispatch names
     the revision after the completion's."""
     stock9(g)
     a = sell9(g, "o-1")
@@ -5359,7 +5359,7 @@ def r_v9_backlog_sold_out(g: Group):
 
 @fixture3
 def r_v9_backlog_reorder_not_below(g: Group):
-    """§2.4 L1023, §7.3 L2488, the format's stock-1: with the count 2 and a sale's item held, a
+    """§2.4 L1023, §7.3 L2490, the format's stock-1: with the count 2 and a sale's item held, a
     replenishment of 1 reordering below 2, which would reach 3 and enqueue nothing, is refused
     OutboxBacklogExceeded."""
     stock9(g)
@@ -5400,7 +5400,7 @@ def r_v9_no_dispatch_journal(g: Group):
 @fixture3
 def r_v8_reordering_before_version_9(g: Group):
     """The format: stock-1's `replenish: n reorderingBelow: t` is version 9's; in a version 8
-    history it is no operation of stock-1, refused as unsupported (§7.2 L2126)."""
+    history it is no operation of stock-1, refused as unsupported (§7.2 L2128)."""
     one_stock8(g)
     k, b = key("alice", 5, "r-1"), binding3("replenish:reorderingBelow:", [1, 5], g.homes[2].root)
     g.invoke(2, "alice", 1, "r-1", "request", k, b)
@@ -5449,7 +5449,7 @@ def m_v8_dispatch_in_the_profile(g: Group):
     g.mark("line", 1)
 
 
-# ----- slice tessera-checker-v10: version 10, two effects in one request (§7.6 L2655) -----------
+# ----- slice tessera-checker-v10: version 10, two effects in one request (§7.6 L2657) -----------
 
 TWO_SALES = "sellOneFor:andOneFor:"
 
@@ -5457,7 +5457,7 @@ TWO_SALES = "sellOneFor:andOneFor:"
 def v10(g: Group, recipient: str = "idempotent", dispatch: str = "nonProduction"):
     """Makes `g` a version 10 history (slice tessera-checker-v10): version 9's, with stock-1's
     `sellOneFor: a andOneFor: b`, two sales in one request, whose key owns two items (TM6's slice
-    6j; TESSERA v1.6 §7.6 L2655)."""
+    6j; TESSERA v1.6 §7.6 L2657)."""
     v9(g, recipient, dispatch)
     g.version = 10
 
@@ -5476,7 +5476,7 @@ def stock10(
 
 def items_of(g: Group, k: dict) -> list:
     """The items the last completion at home 2 enqueued under key `k`, in ordinal order: each its
-    key, effect ID and instruction's [homeId, revision, ordinal] (§6.4.1 L1624)."""
+    key, effect ID and instruction's [homeId, revision, ordinal] (§6.4.1 L1626)."""
     rev = g.homes[2].revision
     return [
         {"key": k, "id": e["effectId"], "order": [2, rev, e["ordinal"]]} for e in g.last_effects
@@ -5517,7 +5517,7 @@ def created_and_resolved(g: Group, it: dict, n: int = 1):
 
 @fixture3
 def a_v10_two_sales(g: Group):
-    """The format's stock-1, version 10 (`sellOneFor: a andOneFor: b`), §7.2 L2126: with the count
+    """The format's stock-1, version 10 (`sellOneFor: a andOneFor: b`), §7.2 L2128: with the count
     3, two sales in one request commit, the count 1, two items enqueued, ordinals 1 and 2; the
     journal is unavailable and they stay pending. Two more sales in one request are sold out below
     a count of 2: rejected with reason 1 and `sellOneFor:`'s detail, nothing changed (the count
@@ -5540,7 +5540,7 @@ def a_v10_two_sales(g: Group):
 
 @fixture3
 def a_v10_two_effects_lifecycle(g: Group):
-    """§6.4.1 L1596 to L1616, §6.4.2 L1628 to L1632, §2.4 L1022, the format's version 10: two
+    """§6.4.1 L1596 to L1616, §6.4.2 L1630 to L1634, §2.4 L1022, the format's version 10: two
     sales in one request, the count 4 to 2; the journal is unavailable at the registration of its
     key; two more sales in one request, which would enqueue, are refused OutboxBacklogExceeded
     while the items are held. The key's complete association is registered, and both items in one
@@ -5569,7 +5569,7 @@ def a_v10_two_effects_lifecycle(g: Group):
 
 @fixture3
 def a_v10_l2650_two_effects_in_one_request(g: Group):
-    """§7.6 L2655 ("two effects in one request: commit with journal unavailable, retire the result,
+    """§7.6 L2657 ("two effects in one request: commit with journal unavailable, retire the result,
     close and compact the session, replace its checkpoint, ..., fail over, restore journal
     availability, then register the original complete association"), §6.4.1 L1611 ("The outbox
     remains pending and independently recoverable, including after result or session
@@ -5603,7 +5603,7 @@ def a_v10_l2650_two_effects_in_one_request(g: Group):
 @fixture3
 def a_v10_replacement_quarantined(g: Group):
     """§6.4.1 L1598 ("Re-registration of the same association is idempotent. A different binding
-    or effect set for that key is quarantined; it cannot authorize a second set"), §7.6 L2656 ("an
+    or effect set for that key is quarantined; it cannot authorize a second set"), §7.6 L2658 ("an
     attempt to replace the binding or effect set of a journaled key"): a sale's key and a key of
     two sales; the latter's complete association is registered with its answer lost, then again
     (registered); attempts to register it with one of its items, with both in the other order, and
@@ -5626,7 +5626,7 @@ def a_v10_replacement_quarantined(g: Group):
 
 @fixture3
 def a_v10_items_apart(g: Group):
-    """§6.4.1 L1607, L1616, §6.4.2 L1636, the format ("Dispatch order": none across the ordinals
+    """§6.4.1 L1607, L1616, §6.4.2 L1638, the format ("Dispatch order": none across the ordinals
     of one request, §6.4.1): a recipient without idempotency; the two items of one key, registered
     together, then each on its own: the first's reply is ambiguous and it is unresolvedDelivery,
     while the second is created, resolved and compacted; the first is then reconciled to another
@@ -5713,7 +5713,7 @@ def r_v10_backlog_two_sales_sold_out(g: Group):
 @fixture3
 def r_v9_two_sales_before_version_10(g: Group):
     """The format: stock-1's `sellOneFor: a andOneFor: b` is version 10's; in a version 9 history
-    it is no operation of stock-1, refused as unsupported (§7.2 L2126)."""
+    it is no operation of stock-1, refused as unsupported (§7.2 L2128)."""
     stock9(g)
     outcome = ("committed", 1, [ship("o-1"), ship("o-2")])
     g.mark("reject", stock_request(g, 2, "o-12", TWO_SALES, ["o-1", "o-2"], outcome))
@@ -5721,7 +5721,7 @@ def r_v9_two_sales_before_version_10(g: Group):
 
 @fixture3
 def r_v10_register_one_of_two(g: Group):
-    """§6.4.1 L1596 ("durably register the complete association"), L1598, §7.6 L2655: the first
+    """§6.4.1 L1596 ("durably register the complete association"), L1598, §7.6 L2657: the first
     registration of a key of two sales names its first item alone, and the journal registers it."""
     stock10(g)
     a, b = sell_two(g, "o-12", "o-1", "o-2")
@@ -5751,7 +5751,7 @@ def r_v10_register_item_of_another_key(g: Group):
 @fixture3
 def r_v10_replacement_registered(g: Group):
     """§6.4.1 L1598 ("A different binding or effect set for that key is quarantined; it cannot
-    authorize a second set"), §7.6 L2656: the key's complete association registered, an attempt
+    authorize a second set"), §7.6 L2658: the key's complete association registered, an attempt
     to register it with its first item alone is answered registered."""
     stock10(g)
     a, b = sell_two(g, "o-12", "o-1", "o-2")
@@ -5846,7 +5846,7 @@ def r_v10_resolved_on_the_others_report(g: Group):
 
 @fixture3
 def r_v10_order_of_the_other_ordinal(g: Group):
-    """§6.4.1 L1624 ("Each instruction carries (homeId, home revision, ordinal)"): the second
+    """§6.4.1 L1626 ("Each instruction carries (homeId, home revision, ordinal)"): the second
     item of a key dispatched naming ordinal 1, the first item's."""
     stock10(g)
     a, b = sell_two(g, "o-12", "o-1", "o-2")
@@ -5930,7 +5930,7 @@ def a_v11_forgotten_registered(g: Group):
 
 @fixture3
 def a_v11_forgotten_dispatching(g: Group):
-    """§6.4.1 L1620, §6.4.2 L1636, the format's version 11: two sales' items registered; attempt
+    """§6.4.1 L1620, §6.4.2 L1638, the format's version 11: two sales' items registered; attempt
     1 of the first is authorized and dispatched, and the order created; the test makes the journal
     forget it before the outcome is reported, and the report is answered stale; the leader's
     lookup answers unknown, and the home commits the item unresolvedDelivery under attempt 1. The

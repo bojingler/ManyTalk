@@ -1,4 +1,4 @@
-"§7.6 L2654, the broken recipient that marks an effect ID seen before it creates the order (TESSERA §6.4.2 L1634: 'Writing ""seen"" before creating the order is not equivalent'; TM6's slice 6j; the ground is TesseraDispatchCase's, with the test recipient of mode #seenBeforeCreate). It stops once after marking the ID seen and before creating the order; the leader, which cannot tell that from a lost reply, retries under the same effect ID as §6.4.2 allows for a recipient that offers createIfAbsent, and the retry is answered #exists: the item is resolved and compacted, and no order was ever made. The run shows the counterexample a dispatcher cannot pass, which an idempotent recipient under a lost reply does not show (TesseraDispatchTest). The case runs a broken double, so its history is left out of the export of every case (isCounterexample)."
+"§7.6 L2656, the broken recipient that marks an effect ID seen before it creates the order (TESSERA §6.4.2 L1636: 'Writing ""seen"" before creating the order is not equivalent'; TM6's slice 6j; the ground is TesseraDispatchCase's, with the test recipient of mode #seenBeforeCreate). It stops once after marking the ID seen and before creating the order; the leader, which cannot tell that from a lost reply, retries under the same effect ID as §6.4.2 allows for a recipient that offers createIfAbsent, and the retry is answered #exists: the item is resolved and compacted, and no order was ever made. The run shows the counterexample a dispatcher cannot pass, which an idempotent recipient under a lost reply does not show (TesseraDispatchTest). The case runs a broken double, so its history is left out of the export of every case (isCounterexample)."
 Class {
 	#name : #TesseraSeenBeforeCreateTest,
 	#superclass : #TesseraDispatchCase,
@@ -7,7 +7,7 @@ Class {
 
 { #category : #running }
 TesseraSeenBeforeCreateTest >> recipientMode [
-	"The defect of §7.6 L2654."
+	"The defect of §7.6 L2656."
 	^ #seenBeforeCreate
 ]
 

@@ -72,7 +72,7 @@ TesseraJournalLoopTest >> testARecordThatReplaysToAnotherAnswerStopsTheJournal [
 
 { #category : #tests }
 TesseraJournalLoopTest >> testAnItemGoesThroughTheJournalsLoop [
-	"§6.4.1 L1594 to L1624, §6.4.2 L1628, §6.4.5: a leader's calls, each recorded before it is answered and noted with its answer, in order."
+	"§6.4.1 L1594 to L1626, §6.4.2 L1630, §6.4.5: a leader's calls, each recorded before it is answered and noted with its answer, in order."
 	| records loop |
 	records := TesseraJournalRecords inMemory.
 	loop := TesseraJournalLoop records: records recipient: #idempotent.

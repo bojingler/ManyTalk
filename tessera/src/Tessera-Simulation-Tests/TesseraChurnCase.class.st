@@ -1,4 +1,4 @@
-"The ground of §7.3's 'Leaders that do not stay' (TESSERA L2506 to L2511; §1.5 'Elapsed time across a change of leader'; TM6's slice 6d2b): a simulated group of three whose leader is changed at intervals (depose: the leader cut off alone until the other two elect one, with no leader meanwhile, then the cut healed, so that it learns the new term and steps down), whose voters' timers start far apart and run one fast by the rate bound, one slow by it and one at real time (prepareWorld, timerBases, timerRates), and whose terms are read back from the world's log (tails): each term's waiting tail, from the tick at which its last waiting began — its first tick, or its first after the leader found nothing waiting any more and stopped ticking (the world's line #waitingEnded; TesseraHome endWaiting; TM6's slice 6n) — to the term's end, its length L on the leader's own timer, the longest time c one of its ticks was outstanding — to its commit as the world first saw it, or to the term's end for one that never committed —, and its sampled span, the difference between the readings of its first tick and of its last committed one. assertTails: asserts §1.5's bounds: a span of at least (L − c) / 2 where L − c exceeds a sixty-fourth of the tick interval, and of at least L less one tick interval and c in a tail longer than two intervals; nothing of a shorter tail. T_retire 60 seconds, ticks of 6.4 seconds, an inclusion lag bound of 12.8 seconds, as a gate run may scale them and must report them (Appendix A; decision T64)."
+"The ground of §7.3's 'Leaders that do not stay' (TESSERA L2508 to L2513; §1.5 'Elapsed time across a change of leader'; TM6's slice 6d2b): a simulated group of three whose leader is changed at intervals (depose: the leader cut off alone until the other two elect one, with no leader meanwhile, then the cut healed, so that it learns the new term and steps down), whose voters' timers start far apart and run one fast by the rate bound, one slow by it and one at real time (prepareWorld, timerBases, timerRates), and whose terms are read back from the world's log (tails): each term's waiting tail, from the tick at which its last waiting began — its first tick, or its first after the leader found nothing waiting any more and stopped ticking (the world's line #waitingEnded; TesseraHome endWaiting; TM6's slice 6n) — to the term's end, its length L on the leader's own timer, the longest time c one of its ticks was outstanding — to its commit as the world first saw it, or to the term's end for one that never committed —, and its sampled span, the difference between the readings of its first tick and of its last committed one. assertTails: asserts §1.5's bounds: a span of at least (L − c) / 2 where L − c exceeds a sixty-fourth of the tick interval, and of at least L less one tick interval and c in a tail longer than two intervals; nothing of a shorter tail. T_retire 60 seconds, ticks of 6.4 seconds, an inclusion lag bound of 12.8 seconds, as a gate run may scale them and must report them (Appendix A; decision T64)."
 Class {
 	#name : #TesseraChurnCase,
 	#superclass : #TesseraGroupCase,
@@ -13,13 +13,13 @@ TesseraChurnCase >> configure: aConfiguration [
 
 { #category : #running }
 TesseraChurnCase >> timerBases [
-	"Each voter's timer at its boot, in microseconds: node 1 about four months, node 2 ten seconds, node 3 some thirty years, so that each new leader's timer starts far above or far below the last one's (L2506)."
+	"Each voter's timer at its boot, in microseconds: node 1 about four months, node 2 ten seconds, node 3 some thirty years, so that each new leader's timer starts far above or far below the last one's (L2508)."
 	^ #(10000000000000 10000000 1000000000000000)
 ]
 
 { #category : #running }
 TesseraChurnCase >> timerRates [
-	"Each voter's timer rate against the run's clock: node 1 fast by the rate bound, node 2 slow by it, node 3 at real time (L2509: one leader's timer run fast by the rate bound and another's slow)."
+	"Each voter's timer rate against the run's clock: node 1 fast by the rate bound, node 2 slow by it, node 3 at real time (L2511: one leader's timer run fast by the rate bound and another's slow)."
 	^ { 101 / 100. 100 / 101. 1 }
 ]
 
@@ -97,7 +97,7 @@ TesseraChurnCase >> tailOf: aLeaderLine at: aPosition in: aLog committed: someTi
 
 { #category : #terms }
 TesseraChurnCase >> tails [
-	"The waiting tail of every term that proposed a tick, in the order the terms began (tailOf:at:in:committed:): the run's report of each term, its length on its own timer, its sampled span, and how many of its ticks committed (L2506)."
+	"The waiting tail of every term that proposed a tick, in the order the terms began (tailOf:at:in:committed:): the run's report of each term, its length on its own timer, its sampled span, and how many of its ticks committed (L2508)."
 	| log committed var out |
 	log := self ask: #log.
 	committed := self ticks.
@@ -110,7 +110,7 @@ TesseraChurnCase >> tails [
 
 { #category : #terms }
 TesseraChurnCase >> assertTails: someTails [
-	"§7.3 L2508 'What each term credited', of every waiting tail (tails): where L − c exceeds a sixty-fourth of the tick interval, a sampled span of at least (L − c) / 2; in a tail longer than twice the tick interval, at least L less one tick interval and c. Nothing is asserted of a shorter tail. The world's events fall on whole milliseconds, so a leader proposes a tick up to a millisecond after its offset and the bound is exact only to that: each is asserted less one millisecond on the leader's timer. Answers how many tails each bound was asserted of, { half. lessOneInterval }."
+	"§7.3 L2510 'What each term credited', of every waiting tail (tails): where L − c exceeds a sixty-fourth of the tick interval, a sampled span of at least (L − c) / 2; in a tail longer than twice the tick interval, at least L less one tick interval and c. Nothing is asserted of a shorter tail. The world's events fall on whole milliseconds, so a leader proposes a tick up to a millisecond after its offset and the bound is exact only to that: each is asserted less one millisecond on the leader's timer. Answers how many tails each bound was asserted of, { half. lessOneInterval }."
 	| interval var halves var longs |
 	interval := configuration tickInterval.
 	halves := 0.
@@ -131,7 +131,7 @@ TesseraChurnCase >> assertTails: someTails [
 
 { #category : #terms }
 TesseraChurnCase >> assertRealTimeDelays [
-	"§7.3 L2509 'Whether each record lived long enough', against the run's clock, which the home does not see: no completion retired and no session compacted before T_retire of real time has passed from the verified inclusion of its event — the commit of the first INC whose cut covers the completion, or the session's SessionClose. Every completion before a retirement is taken as one it may retire, so a case runs one completion at a time; a compaction (SRT) is measured from its session's SessionClose. Answers { retirements. compactions } measured."
+	"§7.3 L2511 'Whether each record lived long enough', against the run's clock, which the home does not see: no completion retired and no session compacted before T_retire of real time has passed from the verified inclusion of its event — the commit of the first INC whose cut covers the completion, or the session's SessionClose. Every completion before a retirement is taken as one it may retire, so a case runs one completion at a time; a compaction (SRT) is measured from its session's SessionClose. Answers { retirements. compactions } measured."
 	| log entries decoded commitOf includedAt delay var retirements var compactions |
 	log := self ask: #log.
 	entries := self ask: #committedLog.
@@ -212,7 +212,7 @@ TesseraChurnCase >> tailOf: aNode term: aTerm since: aReading [
 
 { #category : #helpers }
 TesseraChurnCase >> lateWaitingTail [
-	"§7.3 L2510: a term that begins with nothing waiting (depose), waiting that begins more than a tick interval later (a probe, 8 seconds in at a tick interval of 6.4), and the term deposed 2 seconds after, within one interval. Answers { the term's ticks before waiting began. the tail since waiting began (tailOf:term:since:) }."
+	"§7.3 L2512: a term that begins with nothing waiting (depose), waiting that begins more than a tick interval later (a probe, 8 seconds in at a tick interval of 6.4), and the term deposed 2 seconds after, within one interval. Answers { the term's ticks before waiting began. the tail since waiting began (tailOf:term:since:) }."
 	| leader term before since |
 	self probe: false.
 	leader := self depose.

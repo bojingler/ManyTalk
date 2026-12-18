@@ -116,7 +116,7 @@ TesseraProfile class >> waitingAttemptsPerKey [
 
 { #category : #'elapsed time' }
 TesseraProfile class >> tickIntervalMicros [
-	"Appendix A, Elapsed-time evidence: the tick interval, 60 seconds, in microseconds. A gate run that scales T_retire scales it with it (L3314)."
+	"Appendix A, Elapsed-time evidence: the tick interval, 60 seconds, in microseconds. A gate run that scales T_retire scales it with it (L3316)."
 	^ 60000000
 ]
 
@@ -134,7 +134,7 @@ TesseraProfile class >> checkpointCopies [
 
 { #category : #retirement }
 TesseraProfile class >> retireMicros [
-	"Appendix A, T_retire: 24 hours, in microseconds, from a completion's verified inclusion in a qualifying manifest to its earliest retirement (§1.5 condition 3). Gate runs may scale it to no less than 60 seconds and must report the value used (L3313)."
+	"Appendix A, T_retire: 24 hours, in microseconds, from a completion's verified inclusion in a qualifying manifest to its earliest retirement (§1.5 condition 3). Gate runs may scale it to no less than 60 seconds and must report the value used (L3315)."
 	^ 86400000000
 ]
 
@@ -152,13 +152,13 @@ TesseraProfile class >> retirementBatch [
 
 { #category : #sessions }
 TesseraProfile class >> sessionLifetimeMicros [
-	"Appendix A, Session lifetime T_session: at most 7 days open, in microseconds on the identity authority's own clock, from a session's issuance to its closure there, which the authority certifies to homes (§1.5). Gate runs may scale it to no less than 60 seconds and must report the value used (L3318)."
+	"Appendix A, Session lifetime T_session: at most 7 days open, in microseconds on the identity authority's own clock, from a session's issuance to its closure there, which the authority certifies to homes (§1.5). Gate runs may scale it to no less than 60 seconds and must report the value used (L3320)."
 	^ 604800000000
 ]
 
 { #category : #sessions }
 TesseraProfile class >> dispositionPeriodMicros [
-	"Appendix A, Session dispositions: the disposition period, 30 days in microseconds, measured as T_retire is (§1.5), from the anchor of a compaction's commit; a home keeps the record of a compaction at least so long, within the disposition bound. Gate runs may scale it to no less than 60 seconds and must report the value used (L3317)."
+	"Appendix A, Session dispositions: the disposition period, 30 days in microseconds, measured as T_retire is (§1.5), from the anchor of a compaction's commit; a home keeps the record of a compaction at least so long, within the disposition bound. Gate runs may scale it to no less than 60 seconds and must report the value used (L3319)."
 	^ 2592000000000
 ]
 
@@ -297,7 +297,7 @@ TesseraProfile class >> leasesPerGroup [
 
 { #category : #leases }
 TesseraProfile class >> grantsPerTransition [
-	"Appendix A, Leases: at most 3 grants in one transition of the authority (§6.4.3, L1701; §7.6 L2708)."
+	"Appendix A, Leases: at most 3 grants in one transition of the authority (§6.4.3, L1703; §7.6 L2710)."
 	^ 3
 ]
 
@@ -363,7 +363,7 @@ TesseraProfile class >> stagingCacheBytes [
 
 { #category : #transition }
 TesseraProfile class >> dependencySet [
-	"Appendix A, Dependency set: at most 10,000 objects in a turn's dependency set (TESSERA v1.6 §1.3 L572, A L3290); passing it is NotAdmitted(LimitExceeded(dependencySet)), the port's name for the bound (slice 5q)."
+	"Appendix A, Dependency set: at most 10,000 objects in a turn's dependency set (TESSERA v1.6 §1.3 L572, A L3292); passing it is NotAdmitted(LimitExceeded(dependencySet)), the port's name for the bound (slice 5q)."
 	^ 10000
 ]
 
@@ -381,25 +381,25 @@ TesseraProfile class >> certifiedRunsPerAnswer [
 
 { #category : #sessions }
 TesseraProfile class >> openSessionsAtTheAuthority [
-	"Appendix A, Open sessions (L3319): at most 100,000 open at the identity authority (§1.5 L813): while that many are open there it issues no session, refusing the request with LimitExceeded(openSessions) and recording nothing. The figure bounds the retired ranges a home can hold. The suites scale it, and one gate run holds it at this count (decision T64; TM6's slice 6b)."
+	"Appendix A, Open sessions (L3321): at most 100,000 open at the identity authority (§1.5 L813): while that many are open there it issues no session, refusing the request with LimitExceeded(openSessions) and recording nothing. The figure bounds the retired ranges a home can hold. The suites scale it, and one gate run holds it at this count (decision T64; TM6's slice 6b)."
 	^ 100000
 ]
 
 { #category : #sessions }
 TesseraProfile class >> certificationCount [
-	"Appendix A, Retired-range certification (L3320): a home asks at once, before its interval, when more than 1,024 sessions have been closed at the home, outside certified coverage, since it last asked (§1.5 L871; TM6's slice 6c). The count runs from the last request, whatever the answer was; a session inside certified coverage is not counted. The suites scale it (decision T64)."
+	"Appendix A, Retired-range certification (L3322): a home asks at once, before its interval, when more than 1,024 sessions have been closed at the home, outside certified coverage, since it last asked (§1.5 L871; TM6's slice 6c). The count runs from the last request, whatever the answer was; a session inside certified coverage is not counted. The suites scale it (decision T64)."
 	^ 1024
 ]
 
 { #category : #sessions }
 TesseraProfile class >> certificationIntervalMicros [
-	"Appendix A, Retired-range certification (L3320): a home asks the identity authority for the certification of the closed runs of session IDs above each pin at least once every 6 hours, in microseconds on its leader's clock (§1.5 L871; TM6's slice 6c). Gate runs may scale it with T_retire and must report the value used."
+	"Appendix A, Retired-range certification (L3322): a home asks the identity authority for the certification of the closed runs of session IDs above each pin at least once every 6 hours, in microseconds on its leader's clock (§1.5 L871; TM6's slice 6c). Gate runs may scale it with T_retire and must report the value used."
 	^ 21600000000
 ]
 
 { #category : #sessions }
 TesseraProfile class >> openSessionsAtAHome [
-	"Appendix A, Open sessions (L3319): at most 10,000 sessions recorded at a home and open there (§1.4 L617): while a home holds that many, an attempt under a session it has not recorded, other than a request to close it, ends at step 3 with NotAdmitted(LimitExceeded(openSessions)) and records nothing (L1093: never for a recorded session). The suites scale it, and one run holds it at this count (decision T64; TM6's slice 6e)."
+	"Appendix A, Open sessions (L3321): at most 10,000 sessions recorded at a home and open there (§1.4 L617): while a home holds that many, an attempt under a session it has not recorded, other than a request to close it, ends at step 3 with NotAdmitted(LimitExceeded(openSessions)) and records nothing (L1093: never for a recorded session). The suites scale it, and one run holds it at this count (decision T64; TM6's slice 6e)."
 	^ 10000
 ]
 

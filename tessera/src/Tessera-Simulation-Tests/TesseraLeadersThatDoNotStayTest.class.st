@@ -1,4 +1,4 @@
-"§7.3 'Leaders that do not stay' (TESSERA L2506 to L2509; TM6's slice 6d2b; the ground is TesseraChurnCase's): a completion and a session closed at the home under a leader changed at intervals shorter than T_retire, with no leader for part of each change and each new leader's timer far above or below the last one's, one fast by the rate bound and one slow; run twice, with terms longer than the tick interval and with terms shorter than it and longer than a sixty-fourth of it and a tick's commit. In both the completion is retired and the session compacted; every waiting tail sampled what §1.5 bounds (assertTails:); and against the run's clock nothing was retired or compacted before T_retire of real time from its inclusion (assertRealTimeDelays). Raft runs elections after 0.5 to 1 second and heartbeats every 0.2 seconds, so that a run of minutes stays within a test's step budget."
+"§7.3 'Leaders that do not stay' (TESSERA L2508 to L2511; TM6's slice 6d2b; the ground is TesseraChurnCase's): a completion and a session closed at the home under a leader changed at intervals shorter than T_retire, with no leader for part of each change and each new leader's timer far above or below the last one's, one fast by the rate bound and one slow; run twice, with terms longer than the tick interval and with terms shorter than it and longer than a sixty-fourth of it and a tick's commit. In both the completion is retired and the session compacted; every waiting tail sampled what §1.5 bounds (assertTails:); and against the run's clock nothing was retired or compacted before T_retire of real time from its inclusion (assertRealTimeDelays). Raft runs elections after 0.5 to 1 second and heartbeats every 0.2 seconds, so that a run of minutes stays within a test's step budget."
 Class {
 	#name : #TesseraLeadersThatDoNotStayTest,
 	#superclass : #TesseraChurnCase,
@@ -19,7 +19,7 @@ TesseraLeadersThatDoNotStayTest >> electionTicks [
 
 { #category : #helpers }
 TesseraLeadersThatDoNotStayTest >> runUnderTerms: aBlock [
-	"A completion and a session closed at the home, then the leader changed after each term (depose) whose length in ticks aBlock answers for the term's number, until the completion is retired and the session compacted, at most 200 terms; then the run's assertions (L2506 to L2509). Answers the report: { terms. tails. bounds asserted. delays measured }."
+	"A completion and a session closed at the home, then the leader changed after each term (depose) whose length in ticks aBlock answers for the term's number, until the completion is retired and the session compacted, at most 200 terms; then the run's assertions (L2508 to L2511). Answers the report: { terms. tails. bounds asserted. delays measured }."
 	| carol var terms tails bounds delays late |
 	carol := TesseraSession issuedBy: authority to: 'carol' utf8Encoded.
 	self assert: (self submit: (self attempt: #replenish: with: #(5) token: 'c1' session: carol attempt: 1) at: self currentLeader) isCommitted.
@@ -45,19 +45,19 @@ TesseraLeadersThatDoNotStayTest >> runUnderTerms: aBlock [
 
 { #category : #tests }
 TesseraLeadersThatDoNotStayTest >> testTermsLongerThanTheTickInterval [
-	"L2506, the first run: terms of 15 to 25 seconds, longer than the tick interval (6.4 s) and shorter than T_retire (60 s)."
+	"L2508, the first run: terms of 15 to 25 seconds, longer than the tick interval (6.4 s) and shorter than T_retire (60 s)."
 	self runUnderTerms: [ :n | 15000 + (n * 7 \\ 11 * 1000) ]
 ]
 
 { #category : #tests }
 TesseraLeadersThatDoNotStayTest >> testTermsShorterThanTheTickInterval [
-	"L2506, the second run: terms of 1 to 4 seconds, shorter than the tick interval (6.4 s) and longer than a sixty-fourth of it (0.1 s) and than a tick's commit (some tens of milliseconds here)."
+	"L2508, the second run: terms of 1 to 4 seconds, shorter than the tick interval (6.4 s) and longer than a sixty-fourth of it (0.1 s) and than a tick's commit (some tens of milliseconds here)."
 	self runUnderTerms: [ :n | 1000 + (n * 7 \\ 31 * 100) ]
 ]
 
 { #category : #tests }
 TesseraLeadersThatDoNotStayTest >> testACutQualifiesOnceEveryVoterHasLed [
-	"L2506, 'Completions must still be retired and sessions compacted in both' (§5.1; Appendix A 'Checkpoints'; TM6's slice 6n, which the steps of §7.3 under churn found): a completion, then the leader changed until every voter has led, at least twice, each new leader serving a status lookup of the key — it commits its block first, its readiness entry, and then an observation, no transition —, then the session closed at the home. Each voter's own allocation cursors now differ — those of the last block it took as leader, leader memory —, and a cut qualifies only where two voters' copies of it agree, so a checkpoint's content must be a function of the applied prefix alone: a qualifying checkpoint whose cut covers the closure is committed within the inclusion lag bound and a few ticks, and once the group has settled every replica holds one state."
+	"L2508, 'Completions must still be retired and sessions compacted in both' (§5.1; Appendix A 'Checkpoints'; TM6's slice 6n, which the steps of §7.3 under churn found): a completion, then the leader changed until every voter has led, at least twice, each new leader serving a status lookup of the key — it commits its block first, its readiness entry, and then an observation, no transition —, then the session closed at the home. Each voter's own allocation cursors now differ — those of the last block it took as leader, leader memory —, and a cut qualifies only where two voters' copies of it agree, so a checkpoint's content must be a function of the applied prefix alone: a qualifying checkpoint whose cut covers the closure is committed within the inclusion lag bound and a few ticks, and once the group has settled every replica holds one state."
 	| dave led var changes closure var included var waited |
 	dave := TesseraSession issuedBy: authority to: 'dave' utf8Encoded.
 	self assert: (self submit: (self attempt: #replenish: with: #(5) token: 'd1' session: dave attempt: 1) at: self currentLeader) isCommitted.
@@ -88,7 +88,7 @@ TesseraLeadersThatDoNotStayTest >> testACutQualifiesOnceEveryVoterHasLed [
 
 { #category : #tests }
 TesseraLeadersThatDoNotStayTest >> testAnExpiredSessionIsClosedAtTheHomeUnderIdleLeaders [
-	"§1.5 L871 ('A home MUST request this certification at the interval the profile sets'; a new leader does not know when the home last asked, and asks once at the start of its term) under leaders that do not stay (L2506; §7.3 step 11, L2532; TM6's slice 6n, which the steps under churn found): a session the home never saw expires at the authority (T_session scaled to 60 s, the authority's clock reading the world's time), while the leader is changed every two seconds, far within the configuration's certification interval, and nothing at the home waits or needs readiness. Each new leader asks at its election, ready or not, and becomes ready only to commit what the answer certifies: the home closes the session by range on the authority's certification, and a key of it that never ran answers ClosedSession."
+	"§1.5 L871 ('A home MUST request this certification at the interval the profile sets'; a new leader does not know when the home last asked, and asks once at the start of its term) under leaders that do not stay (L2508; §7.3 step 11, L2534; TM6's slice 6n, which the steps under churn found): a session the home never saw expires at the authority (T_session scaled to 60 s, the authority's clock reading the world's time), while the leader is changed every two seconds, far within the configuration's certification interval, and nothing at the home waits or needs readiness. Each new leader asks at its election, ready or not, and becomes ready only to commit what the answer certifies: the home closes the session by range on the authority's certification, and a key of it that never ran answers ClosedSession."
 	| zed var changes var closed |
 	(authority request: #sessionLifetime: with: 60000000) observation value.
 	zed := TesseraSession issuedBy: authority to: 'zed' utf8Encoded.

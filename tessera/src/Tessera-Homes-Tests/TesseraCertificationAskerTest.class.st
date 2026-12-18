@@ -1,4 +1,4 @@
-"A leader's memory of its requests for certification (TesseraCertificationAsker; TESSERA §1.5 L871, Appendix A L3320, §7.3 L2535; TM6's slice 6c): when it asks, what resets the count, one request at a time, pages, pending certifications, and the broken variant that keeps the count."
+"A leader's memory of its requests for certification (TesseraCertificationAsker; TESSERA §1.5 L871, Appendix A L3322, §7.3 L2537; TM6's slice 6c): when it asks, what resets the count, one request at a time, pages, pending certifications, and the broken variant that keeps the count."
 Class {
 	#name : #TesseraCertificationAskerTest,
 	#superclass : #TestCase,
@@ -66,7 +66,7 @@ TesseraCertificationAskerTest >> testPagesAndPendingCertifications [
 
 { #category : #tests }
 TesseraCertificationAskerTest >> testTheBrokenVariantKeepsTheCount [
-	"§7.3 L2535, L2955: a home whose request does not reset the count asks again at every closure while the sessions closed at the home stay open at the authority."
+	"§7.3 L2537, L2957: a home whose request does not reset the count asks again at every closure while the sessions closed at the home stay open at the authority."
 	| asker |
 	asker := TesseraCertificationAsker new.
 	asker keepsCount: true.

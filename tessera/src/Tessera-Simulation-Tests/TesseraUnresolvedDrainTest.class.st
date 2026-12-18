@@ -1,4 +1,4 @@
-"§7.3's drain test repeated with a delivery left unresolved (TESSERA L2492; TM6's slice 6h2; the ground is TesseraDispatchCase's): a recipient without idempotency loses a reply, so the item is UnresolvedDelivery; the journal is made unavailable and sales fill the outbox quota; then, for a span of rounds of 19/24 of T_retire each, item 3 holds at each round while completions retire and a closed session is compacted; then the journal recovers, the test as the operator resolves the delivery, and item 4 holds (runTheRepeat). T_retire is Appendix A's least for a gate run, 60 seconds, the certification interval 60 seconds, the tick interval and the inclusion lag bound with them (6.4 and 12.8 seconds), as a gate run may and must report; Raft runs ten times slower than the port's default. The gate run apart from the suites, gateRunAtTheLeastRetireTime, holds the delivery unresolved for four rounds, 190 simulated seconds — three T_retire and three certification intervals, as L2492 asks; the suites' case for two rounds, 1.58 T_retire, enough for the retirement and the compaction within the span: the elapsed-time ledger's work over three T_retire passes a test's step budget."
+"§7.3's drain test repeated with a delivery left unresolved (TESSERA L2494; TM6's slice 6h2; the ground is TesseraDispatchCase's): a recipient without idempotency loses a reply, so the item is UnresolvedDelivery; the journal is made unavailable and sales fill the outbox quota; then, for a span of rounds of 19/24 of T_retire each, item 3 holds at each round while completions retire and a closed session is compacted; then the journal recovers, the test as the operator resolves the delivery, and item 4 holds (runTheRepeat). T_retire is Appendix A's least for a gate run, 60 seconds, the certification interval 60 seconds, the tick interval and the inclusion lag bound with them (6.4 and 12.8 seconds), as a gate run may and must report; Raft runs ten times slower than the port's default. The gate run apart from the suites, gateRunAtTheLeastRetireTime, holds the delivery unresolved for four rounds, 190 simulated seconds — three T_retire and three certification intervals, as L2494 asks; the suites' case for two rounds, 1.58 T_retire, enough for the retirement and the compaction within the span: the elapsed-time ledger's work over three T_retire passes a test's step budget."
 Class {
 	#name : #TesseraUnresolvedDrainTest,
 	#superclass : #TesseraDispatchCase,
@@ -36,7 +36,7 @@ TesseraUnresolvedDrainTest >> recipientMode [
 
 { #category : #tests }
 TesseraUnresolvedDrainTest >> testTheDrainTestWithADeliveryLeftUnresolved [
-	"§7.3 L2492 in the suites: a span of two rounds, 1.58 T_retire (rounds), in which completions retire and a closed session is compacted while the delivery stays unresolved. The span of §7.3's three T_retire is gateRunAtTheLeastRetireTime, apart from the suites."
+	"§7.3 L2494 in the suites: a span of two rounds, 1.58 T_retire (rounds), in which completions retire and a closed session is compacted while the delivery stays unresolved. The span of §7.3's three T_retire is gateRunAtTheLeastRetireTime, apart from the suites."
 	self runTheRepeat
 ]
 
@@ -60,7 +60,7 @@ TesseraUnresolvedDrainTest >> retireMicros [
 
 { #category : #helpers }
 TesseraUnresolvedDrainTest >> runTheRepeat [
-	"§7.3 L2492: an UnresolvedDelivery left unresolved for a span of rounds of 19/24 of T_retire each (rounds: four in the gate run, 3.17 T_retire and three certification intervals; two in the suites); item 3 holds at each round, completions are retired and sessions compacted within the span while the delivery stays unresolved; then it is resolved through the test reconciliation interface, and item 4 holds. The followers learn the last commit at the next heartbeat, 5 seconds under this timing, before the digests are compared."
+	"§7.3 L2494: an UnresolvedDelivery left unresolved for a span of rounds of 19/24 of T_retire each (rounds: four in the gate run, 3.17 T_retire and three certification intervals; two in the suites); item 3 holds at each round, completions are retired and sessions compacted within the span while the delivery stays unresolved; then it is resolved through the test reconciliation interface, and item 4 holds. The followers learn the last commit at the next heartbeat, 5 seconds under this timing, before the digests are compared."
 	| unresolved var count var refused carol retirementsBefore compactionsBefore round |
 	round := self retireMicros // 1000 * 19 // 24.
 	self fault: #(#recipient #loseReply).
@@ -100,7 +100,7 @@ TesseraUnresolvedDrainTest >> runTheRepeat [
 
 { #category : #'gate runs' }
 TesseraUnresolvedDrainTest >> gateRunAtTheLeastRetireTime [
-	"§7.3 L2492 at Appendix A's least T_retire for a gate run, 60 seconds, the certification interval 60 seconds: a span of four rounds, 190 simulated seconds — three T_retire and three certification intervals —, past a test's step budget, so run apart from the suites: (self selector: #gateRunAtTheLeastRetireTime) setUp; gateRunAtTheLeastRetireTime, then tearDown. Answers { the span in simulated milliseconds. the milliseconds the run took }."
+	"§7.3 L2494 at Appendix A's least T_retire for a gate run, 60 seconds, the certification interval 60 seconds: a span of four rounds, 190 simulated seconds — three T_retire and three certification intervals —, past a test's step budget, so run apart from the suites: (self selector: #gateRunAtTheLeastRetireTime) setUp; gateRunAtTheLeastRetireTime, then tearDown. Answers { the span in simulated milliseconds. the milliseconds the run took }."
 	| started |
 	started := SystemClock monotonicMillis.
 	self runTheRepeat.
@@ -109,7 +109,7 @@ TesseraUnresolvedDrainTest >> gateRunAtTheLeastRetireTime [
 
 { #category : #running }
 TesseraUnresolvedDrainTest >> rounds [
-	"The span's rounds, each 19/24 of T_retire: four in the gate run apart from the suites (gateRunAtTheLeastRetireTime), 3.17 T_retire and three certification intervals, as §7.3 L2492 asks; two in the suites, 1.58 T_retire, enough for completions to retire and a closed session to be compacted while the delivery stays unresolved — the elapsed-time ledger's ticks, checkpoints and retirements of three T_retire pass a test's step budget, whatever T_retire is scaled to, since what they cost goes with the cycles."
+	"The span's rounds, each 19/24 of T_retire: four in the gate run apart from the suites (gateRunAtTheLeastRetireTime), 3.17 T_retire and three certification intervals, as §7.3 L2494 asks; two in the suites, 1.58 T_retire, enough for completions to retire and a closed session to be compacted while the delivery stays unresolved — the elapsed-time ledger's ticks, checkpoints and retirements of three T_retire pass a test's step budget, whatever T_retire is scaled to, since what they cost goes with the cycles."
 	^ self selector = #gateRunAtTheLeastRetireTime
 		ifTrue: [ 4 ]
 		ifFalse: [ 2 ]
