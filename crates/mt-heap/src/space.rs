@@ -348,6 +348,21 @@ pub(crate) fn chunk_words_for(capacity: usize, max_words: usize, workers: usize)
         .clamp(64, CHUNK_WORDS)
 }
 
+/// The share of the budget B (the logical threshold less the live words) that N workers' open
+/// chunks may hold between them (ADR-032 E.11.7's F2; slice WS-LS0): a quarter. With it the chunk
+/// tails a collection drops when one worker's refill finds no room are at most a quarter of the
+/// room, so that the words allocated between two collections are at least three quarters of it.
+pub(crate) const ROOM_SHARE: usize = 4;
+
+/// [`chunk_words_for`]'s size `today` bounded by the room (ADR-032 E.11.7's F2; slice WS-LS0): at
+/// most `budget` ÷ [`ROOM_SHARE`] ÷ `workers`, within `[64, CHUNK_WORDS]`, never above `today`.
+/// The bound binds only where the budget is below a third of the live words (a fixed heap or a
+/// ceiling near them, E.11.2's x past 3/4): above that the cap lies over `today`, a sixteenth of
+/// the threshold per worker, and the size is unchanged.
+pub(crate) fn room_chunk_words(today: usize, budget: usize, workers: usize) -> usize {
+    today.min((budget / ROOM_SHARE / workers.max(1)).clamp(64, CHUNK_WORDS))
+}
+
 /// Copy chunk size of the collector: depends on the bound only, never on the current threshold,
 /// so that a heap and its restored image lay their objects out identically.
 pub(crate) fn copy_chunk_words_for(max_words: usize) -> usize {

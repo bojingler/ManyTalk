@@ -2962,15 +2962,29 @@ impl Heap {
     /// 1): the global stop a refill asks when space 3 is carved out, a requested collection to the
     /// heap rule as before, counted under [`Trigger::LocalSpaceFull`] (slice WS-E11) so that the
     /// System view tells the young space's stops from the program's requests.
-    pub fn collect_for_local_space(&mut self, roots: &mut [&mut dyn Roots]) {
-        while !self.lead_as(
-            roots,
-            RoundKind::Collect,
-            Cause::Requested,
-            Trigger::LocalSpaceFull,
-            0,
-            |_, _| (),
-        ) {}
+    ///
+    /// Answers whether this call led the stop. `false` when the worker parked through another
+    /// worker's collection instead, which emptied space 3 as well: the caller carves again and
+    /// asks again only if still refused, as `reserve_after_collecting` does for the global carve
+    /// (ADR-032 E.11.7's F3 (a); slice WS-LS0 — before it the call led a stop of its own anyway, so
+    /// that N domains refused at once gave N stops, the later ones freeing nothing).
+    pub fn collect_for_local_space(&mut self, roots: &mut [&mut dyn Roots]) -> bool {
+        let seen = self.shared.collections();
+        loop {
+            if self.lead_as(
+                roots,
+                RoundKind::Collect,
+                Cause::Requested,
+                Trigger::LocalSpaceFull,
+                0,
+                |_, _| (),
+            ) {
+                return true;
+            }
+            if self.shared.collections() != seen {
+                return false;
+            }
+        }
     }
 
     /// A requested collection that compacts the heap in place and gives memory back

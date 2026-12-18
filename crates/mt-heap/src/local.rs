@@ -1914,12 +1914,15 @@ impl SharedHeap {
         self.local.debited.load(Ordering::Acquire)
     }
 
-    /// A chunk of at least `words` words (a multiple of the granule) for domain `id`: from the
-    /// pool, else carved off space 3 with its tables. `None` when the space is carved out, or when
-    /// the carve would pass the ceiling (A.3: space 3's carved words count against it with the
-    /// active space's), so that the allocation takes the global route and its collection — which
-    /// empties space 3 — or its orderly out-of-memory failure.
-    fn local_chunk(&self, id: u32, words: usize) -> Option<(usize, usize)> {
+    /// A chunk of `words` words (a multiple of the granule) for domain `id`, at least `need`: from
+    /// the pool, else carved off space 3 with its tables — where less than `words` is left below
+    /// the allocation bound, the room's whole granules, as the TLAB's last chunk takes the room
+    /// (ADR-032 E.11.7's F3 (b); slice WS-LS0: before it a chunk that had doubled past the room was
+    /// refused, and the domain asked a global stop with room left). `None` when the space is
+    /// carved out, or when the carve would pass the ceiling (A.3: space 3's carved words count
+    /// against it with the active space's), so that the allocation takes the global route and its
+    /// collection — which empties space 3 — or its orderly out-of-memory failure.
+    fn local_chunk(&self, id: u32, words: usize, need: usize) -> Option<(usize, usize)> {
         let local = &self.local;
         let mut pool = lock(&local.pool);
         if let Some(k) = pool.free.iter().position(|&(s, e)| e - s >= words) {
@@ -1935,14 +1938,18 @@ impl SharedHeap {
         // takes both, never passes the to-space's reservation (`copy_parallel`'s tail budget).
         // Under the chunk table's lock, as the global carve (`open_chunk`), so the two carves see
         // each other's tops; the limit bounds the commit ahead on Windows' reservation arm too.
-        let start = {
+        let carved = {
             let _table = lock(&self.chunks);
             let room = self
                 .allocation_bound()
                 .saturating_sub(self.active_space().top());
-            space.acquire(words, room)
+            // F3 (b): the room's whole granules when the chunk is larger, at least `need`. Under
+            // the lock the other carves of space 3 wait, so its top stays as read.
+            let left = room.saturating_sub(space.top());
+            let words = words.min(left - left % GRANULE_WORDS).max(need);
+            space.acquire(words, room).map(|start| (start, words))
         };
-        let Some(start) = start else {
+        let Some((start, words)) = carved else {
             LocalStats::add(&local.stats.ceiling_refusals, 1);
             return None;
         };
@@ -2752,9 +2759,8 @@ impl SharedHeap {
             }
         }
         let budget = self.local.config.budget_words;
-        let words = dom
-            .next_chunk_words
-            .max(total.next_multiple_of(GRANULE_WORDS));
+        let need = total.next_multiple_of(GRANULE_WORDS);
+        let words = dom.next_chunk_words.max(need);
         // An ended domain's orphan first (C.4 as amended by slice WS-Y3b): its free lines become
         // this domain's holes, its escaped objects stay where they are, pinned.
         if let Some(adopted) = self.local_adopt(dom.id, total) {
@@ -2774,7 +2780,7 @@ impl SharedHeap {
                 }
             }
         }
-        let Some((s, e)) = self.local_chunk(dom.id, words) else {
+        let Some((s, e)) = self.local_chunk(dom.id, words, need) else {
             LocalStats::add(&self.local.stats.space_full, 1);
             return Err(LocalRefused::Full);
         };

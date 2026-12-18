@@ -9,6 +9,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **Tight heaps lose less of their room to chunk tails** (ADR-032 E.11.7's F2 and F3; slice
+  WS-LS0). A TLAB's chunk is at most a quarter of the room the last collection left, divided among
+  the workers, a request above half of it in a chunk of its own: under a fixed heap or a ceiling
+  near the live words a few workers' first refills took the room while the others' chunks were
+  dropped nearly empty (four workers at a tight fixed heap allocated 0.24 of the room between two
+  collections, now 0.97; the default heap's sizes are unchanged). Under `--low-latency` one
+  worker's TLAB is bounded too, a domain whose chunk is larger than the room left takes the room's
+  whole granules, and the global stop space 3 asks is led only while the domain is still refused:
+  four domains refused at once led four stops, now one.
 - **`check.sh`'s interrupt tests on Windows** (0.8.2's known limit; D202):
   `tools/tests/test_check_interrupt.py` hands its bash program to bash as a file instead of one
   `-c` argument, which Git Bash's runtime cut at 8 186 characters; both Windows tests pass again.

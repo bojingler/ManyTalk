@@ -45,7 +45,13 @@ with its domains, local allocation, escapes and local collections (WS-Y3;
   versioned protocol over their orecs, every access of it SeqCst (§3.3; ADR-019 D.2; WS-T2.2 for
   region 0; [part 6](transactions.md#shared-locations)).
 - **Worker handles.** Each worker holds a `Heap` handle with its own TLAB, attempt chunks,
-  identity-hash stream and ID block.
+  identity-hash stream and ID block. A TLAB's chunk is a sixteenth of the threshold per worker
+  and a sixty-fourth of the bound (`space::chunk_words_for`), and since WS-LS0 at most a quarter
+  of the room the last collection left, divided among the workers (`room_chunk_words`; ADR-032
+  E.11.7's F2): under a fixed heap or a ceiling near the live words a few workers' first refills
+  no longer take the whole room while the others' chunks are dropped nearly empty. Where that
+  bound binds, a request above half the chunk gets a chunk of its own; one worker's chunk is
+  bounded only under `--low-latency` (F3 (c)), and the default heap's sizes are unchanged.
 
 **The store site** (ADR-033 B; D101; WS-Z0). Every store of an oop slot passes one function,
 `SharedHeap::store_site`, which the three physical stores call — `set_slot`, `set_slot_seqcst` and
@@ -97,7 +103,10 @@ attaches it (`Heap::local_attach`: the record into the thread's slot, its bump f
 the running domain set) and detaches it at the quantum's end, so a migration moves the record.
 `Heap::alloc_local` bumps through the current hole, the next hole that fits, a pooled chunk or a
 fresh one (the first a granule, doubling to the budget, `--gc-local-budget`, 1 MiB by default); an
-object above 8 KiB goes global. A domain that finds space 3 carved out asks a global stop. **The
+object above 8 KiB goes global. A domain that finds space 3 carved out asks a global stop, and
+leads it only while still refused after any stop it parked through (`Heap::collect_for_local_space`
+answers whether it led; ADR-032 E.11.7's F3 (a), WS-LS0); a chunk larger than the room left takes
+the room's whole granules first (`local_chunk`; F3 (b)). **The
 ceiling** (A.3; WS-Y3b, RV-Y3's F1): space 3's carved words and the active space's top stay within
 the allocation bound together — both carves under the chunk table's lock, `local_chunk` refusing
 past it (the allocation then takes the global route, its collection or its orderly out-of-memory

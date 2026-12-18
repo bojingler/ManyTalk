@@ -193,7 +193,9 @@ executor, and costs nothing where it is off
   `local_route` but the slot's) and the worker's fast frame
   ([part 5](heap-and-collector.md#the-process-local-young-space)), a bump; anything else takes the
   route with its reasons, the due collection and the refill out of line
-  (`alloc_low_latency_slow`), which open the frame again. Debug builds assert that every object
+  (`alloc_low_latency_slow`), which open the frame again; a refill refused for a carved-out space 3
+  asks the global stop and carves again, asking again only after a stop it parked through rather
+  led (WS-LS0; ADR-032 E.11.7's F3 (a)). Debug builds assert that every object
   the fast path places passes `local_route` and B.1's size cut, headers counted (review RV-Y7's
   finding: the fast path's cut once missed them). Compiled code allocates through the helpers and
   so through the same path (ADR-037 B.1).

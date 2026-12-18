@@ -1032,3 +1032,90 @@ fn the_allocation_counts_are_the_worker_s_until_a_slow_point() {
     assert_eq!(read.global_words[3], before.global_words[3] + 6);
     heap.local_detach();
 }
+
+/// ADR-032 E.11.7's F3 (a) (slice WS-LS0; the forcing test of E.11.8): four domains on four
+/// workers refused at once — space 3 carved out — ask the global stop together, and one stop is
+/// led: the others park through it and carve again, which succeeds. On main c52e00f6 each call
+/// led a stop of its own, four in all, the last three freeing nothing.
+#[test]
+fn four_domains_refused_at_once_lead_one_stop() {
+    let _serial = serial();
+    const WORKERS: u32 = 4;
+    let mut h0 = crate::with_local_config(small_budget(), || {
+        Heap::new(HeapConfig {
+            workers: WORKERS,
+            low_latency: true,
+            ..HeapConfig::fixed(1 << 16)
+        })
+    });
+    let class = define(&mut h0, Format::Pointers);
+    let shared = std::sync::Arc::clone(h0.shared());
+    let before = shared.collections();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(WORKERS as usize));
+    let mut handles = vec![h0];
+    for k in 1..WORKERS {
+        handles.push(std::sync::Arc::clone(&shared).attach(crate::WorkerId(k)));
+    }
+    let threads: Vec<_> = handles
+        .into_iter()
+        .enumerate()
+        .map(|(k, mut h)| {
+            let barrier = std::sync::Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                h.register_idle_thread();
+                h.local_attach(60 + k as u64);
+                // Worker 0's domain carves space 3 out to the allocation bound; then every domain
+                // is refused.
+                if k == 0 {
+                    while h.alloc_local(AllocRequest::pointers(class, 1000)).is_ok() {}
+                }
+                barrier.wait();
+                let refused = h.alloc_local(AllocRequest::pointers(class, 1000));
+                assert_eq!(refused.err(), Some(LocalRefused::Full), "domain {k}");
+                barrier.wait();
+                let mut roots = RootSet::new();
+                let led = h.collect_for_local_space(&mut [&mut roots]);
+                let fresh = h.alloc_local(AllocRequest::pointers(class, 1000));
+                assert!(fresh.is_ok(), "domain {k} carves after the stop");
+                h.local_detach();
+                led
+            })
+        })
+        .collect();
+    let led: Vec<bool> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+    assert_eq!(shared.collections() - before, 1, "one stop, not four");
+    assert_eq!(led.iter().filter(|&&l| l).count(), 1, "{led:?}");
+}
+
+/// ADR-032 E.11.7's F3 (b) (slice WS-LS0; the forcing test of E.11.8): a domain whose chunk, its
+/// size doubled towards the budget, is larger than the room left below the allocation bound takes
+/// the room's whole granules before it is refused, as the TLAB's last chunk does. On main c52e00f6
+/// the carve was refused with room left: at this heap, about 22 granules of room, chunks of 1, 2,
+/// 4 and 8 granules carved and the 16-granule one refused, nearly 7 granules left.
+#[test]
+fn a_domain_fills_the_room_before_it_stops() {
+    let _serial = serial();
+    let mut heap = Heap::new(HeapConfig {
+        low_latency: true,
+        ..HeapConfig::fixed(90_000)
+    });
+    let class = define(&mut heap, Format::Pointers);
+    heap.local_attach(70);
+    let mut refused = None;
+    for _ in 0..1_000 {
+        if let Err(e) = heap.alloc_local(AllocRequest::pointers(class, 1000)) {
+            refused = Some(e);
+            break;
+        }
+    }
+    assert_eq!(refused, Some(LocalRefused::Full));
+    let room = heap
+        .allocation_bound()
+        .saturating_sub(heap.active_space().top());
+    let left = room.saturating_sub(heap.local_space().top());
+    assert!(
+        left < GRANULE_WORDS,
+        "{left} words left of a room of {room} when the domain stopped"
+    );
+    heap.local_detach();
+}
