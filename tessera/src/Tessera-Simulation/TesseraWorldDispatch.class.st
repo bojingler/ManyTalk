@@ -1,4 +1,4 @@
-"I carry a simulated deployment's requests to its test journal and test recipient of NonProduction mode (TESSERA §6.4.1, §6.4.2, §6.4.5; TM6's slice 6h): a plain object a TesseraWorld owns once it is told to use them (useDispatch:seed:), which keeps the journal (TesseraTestJournal) and the recipient (TesseraTestRecipient, mode #idempotent, #nonIdempotent or #seenBeforeCreate) as the world's own objects, kept across every crash and restart of the homes as a journal outside image rollback is, and never handed to a test: they are mutable, and only what is read-only at every level crosses an actor. A leader's request { home. target. operation. arguments. token } arrives after a network delay ({ #dispatchCall. replica. incarnation. request }; want:replica:incarnation:), is performed (perform:) and noted in the world's log as { time. #dispatch. home. target. operation. arguments. answer }, which the history writes as a journal or recipient event (version 9), and its answer goes back after another delay as { #dispatched. replica. incarnation. { token. answer } }. My delays come from a generator of my own, seeded apart, so that a run without dispatch draws and schedules exactly what it did before. Faults (fault:): { #journal. #unavailable | #available | #loseReply | #ambiguous }, the same for #recipient, { #recipient. #crashBetweenSeenAndCreate } for the defect's recipient, { #recipient. #holdNext. ms }, which holds the next call to the recipient on its way ms longer — a packet of an earlier attempt that arrives late, after its sender was deposed (§6.4.2 L1638: 'A worker lease expiring does not prove its earlier packet cannot arrive'; TM6's slice 6j; held) —, and { #journal. #replace. effectId. #binding | #effects }, an attempt to register another binding or another effect set for the key that registered the effect (§6.4.1 L1598; replace:with:), its answer noted in the world's log as { time. #replacement. effectId. answer }; reconcile:as: is the test as the operator (§6.4.5 L1783), noted as a journal event of its own. report, journalRecordOf: and ordersOf: answer read-only copies for the cases."
+"I carry a simulated deployment's requests to its test journal and test recipient of NonProduction mode (TESSERA §6.4.1, §6.4.2, §6.4.5; TM6's slice 6h): a plain object a TesseraWorld owns once it is told to use them (useDispatch:seed:), which keeps the journal (TesseraTestJournal) and the recipient (TesseraTestRecipient, mode #idempotent, #nonIdempotent or #seenBeforeCreate) as the world's own objects, kept across every crash and restart of the homes as a journal outside image rollback is, and never handed to a test: they are mutable, and only what is read-only at every level crosses an actor. A leader's request { home. target. operation. arguments. token } arrives after a network delay ({ #dispatchCall. replica. incarnation. request }; want:replica:incarnation:), is performed (perform:) and noted in the world's log as { time. #dispatch. home. target. operation. arguments. answer }, which the history writes as a journal or recipient event (version 9), and its answer goes back after another delay as { #dispatched. replica. incarnation. { token. answer }. request }. My delays come from a generator of my own, seeded apart, so that a run without dispatch draws and schedules exactly what it did before. Faults (fault:): { #journal. #unavailable | #available | #loseReply | #ambiguous }, the same for #recipient, { #recipient. #crashBetweenSeenAndCreate } for the defect's recipient, { #recipient. #holdNext. ms }, which holds the next call to the recipient on its way ms longer — a packet of an earlier attempt that arrives late, after its sender was deposed (§6.4.2 L1638: 'A worker lease expiring does not prove its earlier packet cannot arrive'; TM6's slice 6j; held) —, and { #journal. #replace. effectId. #binding | #effects }, an attempt to register another binding or another effect set for the key that registered the effect (§6.4.1 L1598; replace:with:), its answer noted in the world's log as { time. #replacement. effectId. answer }; reconcile:as: is the test as the operator (§6.4.5 L1783), noted as a journal event of its own, which authorizes a further attempt only on its finding that no attempt of the effect made an order and none can still be dispatched or arrive — no order at the recipient, no call to it on its way, no authorization on its way back to a leader or held while the leader's Dispatching entry waits (§6.4.2 L1638, v1.6's fifth draft; findingAgainstAnotherAttemptOf:; TM6's slice 6n) —, and otherwise notes { time. #operator. #notAuthorized. effectId. what stood against it }, no journal event. report, journalRecordOf: and ordersOf: answer read-only copies for the cases."
 Class {
 	#name : #TesseraWorldDispatch,
 	#superclass : #IdentityObject,
@@ -35,12 +35,12 @@ TesseraWorldDispatch >> fault: aFault [
 
 { #category : #events }
 TesseraWorldDispatch >> handle: anEvent [
-	"{ #dispatchCall. replica. incarnation. request } at the journal or the recipient: performed and noted, its answer sent back after another delay to the replica that asked."
+	"{ #dispatchCall. replica. incarnation. request } at the journal or the recipient: performed and noted, its answer sent back after another delay to the replica that asked, as { #dispatched. replica. incarnation. { token. answer }. request }, the request beside it so that the test as the operator can see an authorization still on its way (findingAgainstAnotherAttemptOf:; TM6's slice 6n)."
 	| request answer |
 	request := anEvent at: 4.
 	answer := (self perform: request) asReadOnlyCopy.
 	world note: { world now. #dispatch. request first. request at: 2. request at: 3. request at: 4. answer } asReadOnlyCopy.
-	world schedule: { #dispatched. anEvent at: 2. anEvent at: 3. { request at: 5. answer } asReadOnlyCopy } asReadOnlyCopy after: self delay
+	world schedule: { #dispatched. anEvent at: 2. anEvent at: 3. { request at: 5. answer } asReadOnlyCopy. request } asReadOnlyCopy after: self delay
 ]
 
 { #category : #accessing }
@@ -78,8 +78,12 @@ TesseraWorldDispatch >> perform: aRequest [
 
 { #category : #faults }
 TesseraWorldDispatch >> reconcile: anEffectId as: aResolution [
-	"The test as the operator (§6.4.1 L1616; §6.4.5 L1783): #resolve resolves an unresolved effect, #another authorizes one further attempt; noted as a journal event with no home."
+	"The test as the operator (§6.4.1 L1616; §6.4.5 L1783): #resolve resolves an unresolved effect, #another authorizes one further attempt; noted as a journal event with no home. A further attempt is authorized only on the operator's finding that no attempt of the effect made an order and none can still be dispatched or arrive (§6.4.2 L1638, v1.6's fifth draft; findingAgainstAnotherAttemptOf:; TM6's slice 6n): where something stands against it, the operator authorizes nothing and the journal is not asked; the world's log notes { time. #operator. #notAuthorized. effectId. what stood against it }, which is no journal event, and the answer is { #notAuthorized. what stood against it }."
 	| answer |
+	aResolution = #another ifTrue: [
+		(self findingAgainstAnotherAttemptOf: anEffectId) ifNotNil: [ :against |
+			world note: { world now. #operator. #notAuthorized. anEffectId. against } asReadOnlyCopy.
+			^ { #notAuthorized. against } asReadOnlyCopy ] ].
 	answer := (aResolution = #resolve
 		ifTrue: [ journal reconcile: anEffectId resolve: 'reconciled by the test' utf8Encoded ]
 		ifFalse: [ journal reconcileAuthorizingAnother: anEffectId ]) asReadOnlyCopy.
@@ -143,4 +147,16 @@ TesseraWorldDispatch >> forget: anEffectId [
 	answer := (journal forget: anEffectId) asReadOnlyCopy.
 	world note: { world now. #dispatch. nil. #journal. #forget. { anEffectId } asReadOnlyCopy. answer } asReadOnlyCopy.
 	^ answer
+]
+
+{ #category : #faults }
+TesseraWorldDispatch >> findingAgainstAnotherAttemptOf: anEffectId [
+	"What keeps the test as the operator from authorizing a further attempt of anEffectId (§6.4.2 L1638, v1.6's fifth draft: 'only where reconciliation establishes that no attempt authorized for the item made an order, and that none can still be dispatched or arrive: none that a leader or a worker holds unsent, and none in flight'; TM6's slice 6n), or nil where nothing does: #orderMade where the recipient holds an order under it; #callInFlight where a call to the recipient under it is on its way; #authorizationUnsent where an authorization of it is on its way back to a leader, or a leader's turn waits for the commit of its Dispatching entry, after which it sends the attempt. The simulated world sees all three; it is the deployment's statement of how its reconciliation establishes the finding (§6.3), a deposed leader's process ending with its crash."
+	(recipient ordersOf: anEffectId) isEmpty ifFalse: [ ^ #orderMade ].
+	(world anyPendingEvent: [ :event |
+		event first = #dispatchCall and: [ ((event at: 4) at: 2) = #recipient and: [ ((event at: 4) at: 4) first = anEffectId ] ] ]) ifTrue: [ ^ #callInFlight ].
+	(world anyPendingEvent: [ :event |
+		event first = #dispatched and: [ event size >= 5 and: [ ((event at: 5) at: 3) = #authorize: and: [ ((event at: 5) at: 4) first = anEffectId and: [ (event at: 4) last first = #authorized ] ] ] ] ]) ifTrue: [ ^ #authorizationUnsent ].
+	(world proposesDispatchingOf: anEffectId) ifTrue: [ ^ #authorizationUnsent ].
+	^ nil
 ]

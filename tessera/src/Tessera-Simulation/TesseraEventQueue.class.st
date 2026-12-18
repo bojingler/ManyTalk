@@ -58,3 +58,9 @@ TesseraEventQueue >> setUp [
 TesseraEventQueue >> size [
 	^ events size
 ]
+
+{ #category : #accessing }
+TesseraEventQueue >> anySatisfy: aBlock [
+	"Whether a pending event satisfies aBlock (TesseraWorld anyPendingEvent:; TM6's slice 6n)."
+	^ events anySatisfy: [ :each | aBlock value: (each at: 3) ]
+]

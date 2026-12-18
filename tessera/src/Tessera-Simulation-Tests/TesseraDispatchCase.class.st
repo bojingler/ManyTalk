@@ -52,7 +52,7 @@ TesseraDispatchCase >> recipientMode [
 
 { #category : #helpers }
 TesseraDispatchCase >> reconcile: anEffectId as: aResolution [
-	"The test as the operator (§6.4.5 L1783): #resolve resolves the unresolved effect, #another authorizes one further attempt."
+	"The test as the operator (§6.4.5 L1783), a fault scheduled at the present time, which the world's next run takes: #resolve resolves the unresolved effect, #another authorizes one further attempt, only on the operator's finding that no attempt of it made an order and none can still arrive (§6.4.2 L1638, v1.6's fifth draft; what stood against it is in notAuthorizedOf:)."
 	^ self fault: { #reconcile. anEffectId. aResolution } asReadOnlyCopy
 ]
 
@@ -88,4 +88,23 @@ TesseraDispatchCase >> sellTwo: aToken [
 TesseraDispatchCase >> forget: anEffectId [
 	"The journal fails its assumption (§6.3; §6.4.1 L1620; TM6's slice 6m): it loses the effect and the registration naming it (TesseraTestJournal forget:), scheduled as a fault at the present time, which the world's next run fires before anything later."
 	^ self fault: { #forget. anEffectId } asReadOnlyCopy
+]
+
+{ #category : #helpers }
+TesseraDispatchCase >> runUntil: aTarget answered: anOperation [
+	"Run a millisecond at a time until the world has answered a call of anOperation at aTarget (#journal or #recipient) other than #unavailable or #lost, at most 5 seconds: its log notes each call as { time. #dispatch. home. target. operation. arguments. answer }."
+	| var looks var found |
+	looks := 0.
+	found := false.
+	[ found not and: [ looks < 5000 ] ] whileTrue: [
+		self runFor: 1.
+		looks := looks + 1.
+		found := (self ask: #log) anySatisfy: [ :each | (each at: 2) = #dispatch and: [ (each at: 4) = aTarget and: [ (each at: 5) = anOperation and: [ (#(#unavailable #lost) includes: each last first) not ] ] ] ] ].
+	self assert: found description: 'the call was answered'
+]
+
+{ #category : #helpers }
+TesseraDispatchCase >> notAuthorizedOf: anEffectId [
+	"What stood against each further attempt of anEffectId that the test as the operator was asked for and did not authorize, in order (#orderMade, #callInFlight, #authorizationUnsent; TesseraWorldDispatch reconcile:as:, §6.4.2 L1638; TM6's slice 6n)."
+	^ ((self ask: #log) select: [ :each | (each at: 2) = #operator and: [ (each at: 3) = #notAuthorized and: [ (each at: 4) = anEffectId ] ] ]) collect: [ :each | each last ]
 ]

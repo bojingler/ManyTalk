@@ -390,8 +390,9 @@ TesseraChurnStepsTest >> stepsElevenAndTwelve: s [
 
 { #category : #steps }
 TesseraChurnStepsTest >> runStepsUnderTerms: aBlock [
-	"§7.3 steps 1 to 12 (L2524 to L2535) while the leader is changed after each term, whose length aBlock answers for the term's number (L2508), with T_session at the authority set first; then the run's assertions of L2510 and L2511: every waiting tail sampled what §1.5 bounds (assertTails:, of several tails), and nothing was retired or compacted sooner than T_retire of real time after the verified inclusion of its event (assertDelaysOfRealTime); every replica holds the same. Answers the report: { changes of leader. tails. the bounds asserted. { keys. sessions } measured. the simulated milliseconds. how long after its period A's record went. step 9's session-retirement records at each round. step 9's upper end of the retired range at each round }."
-	| s tails bounds delays |
+	"§7.3 steps 1 to 12 (L2524 to L2535) while the leader is changed after each term, whose length aBlock answers for the term's number (L2508), with T_session at the authority set first; then the run's assertions of L2508 to L2511: each new leader asked for certification once its term began, ready or not (assertEveryLeaderAskedForCertificationSince:; v1.6's fifth draft), every waiting tail sampled what §1.5 bounds (assertTails:, of several tails), and nothing was retired or compacted sooner than T_retire of real time after the verified inclusion of its event (assertDelaysOfRealTime); every replica holds the same. Answers the report: { changes of leader. tails. the bounds asserted. { keys. sessions } measured. the simulated milliseconds. how long after its period A's record went. step 9's session-retirement records at each round. step 9's upper end of the retired range at each round. { leaders that asked. the longest time from an election to its request } }."
+	| start s tails bounds delays asks |
+	start := self now.
 	termLength := aBlock.
 	changes := 0.
 	nextChange := self now + (aBlock value: 0).
@@ -402,12 +403,14 @@ TesseraChurnStepsTest >> runStepsUnderTerms: aBlock [
 	self stepsEightToTen: s.
 	self stepsElevenAndTwelve: s.
 	self runFor: 2000.
+	asks := self assertEveryLeaderAskedForCertificationSince: start.
+	self assert: asks first >= changes description: 'every leader of the churn asked'.
 	tails := self tails.
 	bounds := self assertTails: tails.
 	self assert: bounds first >= 3 description: 'the bound asserted of several tails'.
 	delays := self assertDelaysOfRealTime.
 	self assert: self digests asSet size equals: 1.
-	^ { changes. tails size. bounds. delays. self now. s at: #droppedAfterPeriod. s at: #counts. s at: #ends }
+	^ { changes. tails size. bounds. delays. self now. s at: #droppedAfterPeriod. s at: #counts. s at: #ends. asks }
 ]
 
 { #category : #'gate runs' }

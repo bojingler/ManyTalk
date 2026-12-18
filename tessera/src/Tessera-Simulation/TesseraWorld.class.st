@@ -1418,9 +1418,10 @@ TesseraWorld >> noteReservation: aRecord [
 
 { #category : #leases }
 TesseraWorld >> wantCertification: aRequest replica: aReplica incarnation: anIncarnation [
-	"A replica's request for the runs of sessions closed at the identity authority, { home. low. limit. token } (TesseraHome askForCertificationIfDue; TM6's slice 6c): carried to the authority with the leases' traffic (TesseraWorldLeases wantCertification:replica:incarnation:), as a request for a range is (wantRange:replica:incarnation:); dropped from a replica that is not current, or in a world without an authority."
+	"A replica's request for the runs of sessions closed at the identity authority, { home. low. limit. token } (TesseraHome askForCertificationIn:; TM6's slices 6c and 6n): noted as { time. node. #certificationAsked. home. term }, the voter's term, so that a run can see each new leader ask once its term begins (§7.3 L2508), and carried to the authority with the leases' traffic (TesseraWorldLeases wantCertification:replica:incarnation:), as a request for a range is (wantRange:replica:incarnation:); dropped from a replica that is not current, or in a world without an authority."
 	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ self ].
 	leases ifNil: [ ^ self ].
+	log add: { time. aReplica first. #certificationAsked. aRequest first. (nodes at: aReplica first) term }.
 	leases wantCertification: aRequest replica: aReplica incarnation: anIncarnation
 ]
 
@@ -1558,4 +1559,22 @@ TesseraWorld >> noteWaitingEnded: aHome replica: aReplica incarnation: anIncarna
 	((self isCurrent: aReplica incarnation: anIncarnation) and: [ node notNil and: [ node isLeader ] ]) ifTrue: [
 		log add: { time. aReplica first. #waitingEnded. aHome. node term. self readingOf: aReplica first } ].
 	(SharedQueue on: aQueue) nextPut: #noted
+]
+
+{ #category : #dispatch }
+TesseraWorld >> anyPendingEvent: aBlock [
+	"Whether an event due later, or one put off for a replica whose turn waits for its proposal (deferred), satisfies aBlock: the test as the operator looks for an attempt still on its way before it authorizes a further one (TesseraWorldDispatch findingAgainstAnotherAttemptOf:; §6.4.2 L1638; TM6's slice 6n)."
+	(events anySatisfy: aBlock) ifTrue: [ ^ true ].
+	^ deferred values anySatisfy: [ :each | each anySatisfy: aBlock ]
+]
+
+{ #category : #dispatch }
+TesseraWorld >> proposesDispatchingOf: anEffectId [
+	"Whether a replica's turn waits for the commit of an outbox entry that records Dispatching for anEffectId (OBC [93, home, changes], a change of code 2): its leader holds the journal's authorization and sends the attempt once the entry commits (TesseraHome journalAuthorized:reply:), an attempt held unsent (§6.4.2 L1638; TM6's slice 6n)."
+	pending keysAndValuesDo: [ :replica :proposal | | entry |
+		entry := [ (nodes at: replica first) store entryAt: proposal first ] on: Error do: [ :e | e return: nil ].
+		(entry notNil and: [ entry type = #outboxControl ]) ifTrue: [ | record |
+			record := [ TesseraTce decode: entry payload ] on: Error do: [ :e | e return: #(0) ].
+			(record first = 93 and: [ (record at: 3) anySatisfy: [ :change | change first = anEffectId and: [ (change at: 2) = 2 ] ] ]) ifTrue: [ ^ true ] ] ].
+	^ false
 ]

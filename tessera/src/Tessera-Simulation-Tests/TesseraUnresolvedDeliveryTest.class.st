@@ -61,22 +61,6 @@ TesseraUnresolvedDeliveryTest >> testAnUnknownOutcomeIsUnresolvedUntilTheOperato
 	self assert: self digests asSet size equals: 1
 ]
 
-{ #category : #tests }
-TesseraUnresolvedDeliveryTest >> testTheOperatorAuthorizesOneFurtherAttempt [
-	"§6.4.1 L1616: reconciliation may authorize one further attempt; the leader, finding the item retryable, has it authorized and dispatched again — a second order, the operator's decision for a recipient without idempotency —, then resolved and compacted."
-	| id record |
-	id := self unresolvedSale.
-	self reconcile: id as: #another.
-	self runFor: 7000.
-	self assert: self stateEverywhere asArray equals: #(nil nil nil).
-	record := self journalRecordOf: id.
-	self assert: record first equals: #acknowledged.
-	self assert: (record at: 2) equals: 2.
-	self assert: (self ordersOf: id) size equals: 2.
-	self assert: self codesOfControls equals: #(1 2 4 2 3 5).
-	self assert: self digests asSet size equals: 1
-]
-
 { #category : #helpers }
 TesseraUnresolvedDeliveryTest >> unresolvedSale [
 	"A sale whose reply the recipient loses: its item ends UnresolvedDelivery at every replica. Answers its effect ID."
@@ -110,4 +94,56 @@ TesseraUnresolvedDeliveryTest >> testAnAmbiguousAnswerAcrossAChangeOfLeaderIsNot
 	self assert: ((self journalRecordOf: id) at: 2) = 1 description: 'one attempt authorized, no blind retry across the change of leader'.
 	self assert: (self ordersOf: id) size equals: 1.
 	self assert: ((self ask: #log) count: [ :each | (each at: 2) = #dispatch and: [ (each at: 4) = #recipient ] ]) equals: 1
+]
+
+{ #category : #tests }
+TesseraUnresolvedDeliveryTest >> testTheOperatorAuthorizesNoFurtherAttemptOverAnOrderMade [
+	"§6.4.2 L1638 (v1.6's fifth draft): a further attempt is a safe next action only where reconciliation establishes that no attempt of the item made an order and that none can still arrive. The recipient makes the order and its reply is lost, the item UnresolvedDelivery 1. The operator finds the order and authorizes no further attempt, the journal not asked (TesseraWorldDispatch findingAgainstAnotherAttemptOf:); it resolves the item instead (§6.4.5 L1783), and the leader resolves and compacts it: one order, one attempt. Until the fifth draft this case authorized the further attempt and showed its second order as the operator's decision."
+	| id |
+	id := self unresolvedSale.
+	self reconcile: id as: #another.
+	self runFor: 10.
+	self assert: (self notAuthorizedOf: id) asArray equals: #(#orderMade).
+	self assert: (self journalRecordOf: id) first equals: #unresolved.
+	self assert: ((self journalRecordOf: id) at: 2) equals: 1.
+	self reconcile: id as: #resolve.
+	self runFor: 7000.
+	self assert: self stateEverywhere asArray equals: #(nil nil nil).
+	self assert: (self ordersOf: id) size equals: 1.
+	self assert: self codesOfControls equals: #(1 2 4 3 5).
+	self assert: self digests asSet size equals: 1
+]
+
+{ #category : #tests }
+TesseraUnresolvedDeliveryTest >> testAFurtherAttemptWaitsUntilNoneCanStillArrive [
+	"§6.4.2 L1638 (v1.6's fifth draft), 'none in flight': the leader's call to the recipient is held on its way for 20 seconds and the leader crashes before its answer. The new leader, which does not know whether the attempt arrived, reports it unknown, and the item is UnresolvedDelivery 1 (§6.4.2: a leader ending does not show that an earlier packet cannot arrive). The operator finds no order, but the call on its way, and authorizes nothing; once the call has arrived and made the order, it finds the order, again authorizes nothing, and resolves the item: one order."
+	| sale id old |
+	self assert: (self replenish: 2 token: 'r1') isCommitted.
+	self fault: #(#journal #unavailable).
+	sale := self sell: 's1'.
+	self assert: sale isCommitted.
+	id := (self effectIdsOf: sale) first.
+	self fault: #(#recipient #holdNext 20000).
+	self fault: #(#journal #available).
+	old := self leader.
+	self runUntil: #journal answered: #authorize:.
+	self runFor: 100.
+	self fault: { #crash. old } asReadOnlyCopy.
+	self runFor: 12000.
+	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#unresolvedDelivery).
+	self assert: (self ordersOf: id) isEmpty.
+	self reconcile: id as: #another.
+	self runFor: 10.
+	self assert: (self notAuthorizedOf: id) asArray equals: #(#callInFlight).
+	self runFor: 10000.
+	self assert: (self ordersOf: id) size equals: 1.
+	self reconcile: id as: #another.
+	self runFor: 10.
+	self assert: (self notAuthorizedOf: id) asArray equals: #(#callInFlight #orderMade).
+	self reconcile: id as: #resolve.
+	self fault: { #restart. old } asReadOnlyCopy.
+	self runFor: 12000.
+	self assert: self stateEverywhere asArray equals: #(nil nil nil).
+	self assert: (self ordersOf: id) size equals: 1.
+	self assert: self digests asSet size equals: 1
 ]

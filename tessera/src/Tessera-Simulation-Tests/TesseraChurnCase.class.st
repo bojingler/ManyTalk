@@ -226,3 +226,18 @@ TesseraChurnCase >> lateWaitingTail [
 	self probe: false.
 	^ { before. self tailOf: leader term: term since: since }
 ]
+
+{ #category : #terms }
+TesseraChurnCase >> assertEveryLeaderAskedForCertificationSince: aTime [
+	"§7.3 L2508 (v1.6's fifth draft): 'each new leader must ask for certification once its term begins, whether or not work has made it ready (§1.5)'. Every leader elected at aTime or later — a #leader line { time. node. #leader. term } of the run's log — has a request for certification of its node and term ({ time. node. #certificationAsked. home. term }, TesseraWorld wantCertification:replica:incarnation:). Answers { leaders. the longest time from an election to its request, in milliseconds }."
+	| log asked leaders var most |
+	log := self ask: #log.
+	asked := log select: [ :each | each size >= 5 and: [ (each at: 3) = #certificationAsked ] ].
+	leaders := log select: [ :each | each size >= 4 and: [ (each at: 2) isInteger and: [ (each at: 3) = #leader and: [ each first >= aTime ] ] ] ].
+	most := 0.
+	leaders do: [ :line | | request |
+		request := asked detect: [ :each | (each at: 2) = (line at: 2) and: [ (each at: 5) = (line at: 4) ] ] ifNone: [ nil ].
+		self assert: request notNil description: 'the leader of term ' , (line at: 4) printString , ' asks for certification once its term begins'.
+		most := most max: request first - line first ].
+	^ { leaders size. most }
+]

@@ -6,19 +6,6 @@ Class {
 }
 
 { #category : #helpers }
-TesseraEffectGateTest >> runUntil: aTarget answered: anOperation [
-	"Run a millisecond at a time until the world has answered a call of anOperation at aTarget (#journal or #recipient) other than #unavailable or #lost, at most 5 seconds: its log notes each call as { time. #dispatch. home. target. operation. arguments. answer }."
-	| var looks var found |
-	looks := 0.
-	found := false.
-	[ found not and: [ looks < 5000 ] ] whileTrue: [
-		self runFor: 1.
-		looks := looks + 1.
-		found := (self ask: #log) anySatisfy: [ :each | (each at: 2) = #dispatch and: [ (each at: 4) = aTarget and: [ (each at: 5) = anOperation and: [ (#(#unavailable #lost) includes: each last first) not ] ] ] ] ].
-	self assert: found description: 'the call was answered'
-]
-
-{ #category : #helpers }
 TesseraEffectGateTest >> assertOneOrderEach: someEffectIds [
 	"Every effect dispatched to one durable order at the recipient (§6.4.2 L1636), its journal record acknowledged, every item compacted at every replica, and the replicas' states alike."
 	someEffectIds do: [ :each |

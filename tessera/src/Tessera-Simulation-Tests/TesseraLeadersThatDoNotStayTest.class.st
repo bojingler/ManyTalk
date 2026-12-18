@@ -19,8 +19,9 @@ TesseraLeadersThatDoNotStayTest >> electionTicks [
 
 { #category : #helpers }
 TesseraLeadersThatDoNotStayTest >> runUnderTerms: aBlock [
-	"A completion and a session closed at the home, then the leader changed after each term (depose) whose length in ticks aBlock answers for the term's number, until the completion is retired and the session compacted, at most 200 terms; then the run's assertions (L2508 to L2511). Answers the report: { terms. tails. bounds asserted. delays measured }."
-	| carol var terms tails bounds delays late |
+	"A completion and a session closed at the home, then the leader changed after each term (depose) whose length in ticks aBlock answers for the term's number, until the completion is retired and the session compacted, at most 200 terms; then the run's assertions (L2508 to L2511), each new leader's request for certification once its term began among them (v1.6's fifth draft; assertEveryLeaderAskedForCertificationSince:). Answers the report: { terms. tails. bounds asserted. delays measured. { leaders that asked. the longest time from an election to its request } }."
+	| start carol var terms tails bounds delays late asks |
+	start := self now.
 	carol := TesseraSession issuedBy: authority to: 'carol' utf8Encoded.
 	self assert: (self submit: (self attempt: #replenish: with: #(5) token: 'c1' session: carol attempt: 1) at: self currentLeader) isCommitted.
 	self assert: (self close: carol closeRequest at: self currentLeader) kind equals: #closed.
@@ -34,13 +35,15 @@ TesseraLeadersThatDoNotStayTest >> runUnderTerms: aBlock [
 	late := self lookUp: (self attempt: #replenish: with: #(5) token: 'c1' session: carol attempt: 2) at: self currentLeader.
 	self assert: late kind equals: #sessionRetired.
 	self assert: late disposition equals: #HadAdmissions.
+	asks := self assertEveryLeaderAskedForCertificationSince: start.
+	self assert: asks first >= terms description: 'every leader of the churn asked'.
 	tails := self tails.
 	bounds := self assertTails: tails.
 	self assert: bounds first >= 3 description: 'the bound asserted of several tails'.
 	delays := self assertRealTimeDelays.
 	self assert: delays equals: #(1 1).
 	self assert: self digests asSet size equals: 1.
-	^ { terms. tails. bounds. delays }
+	^ { terms. tails. bounds. delays. asks }
 ]
 
 { #category : #tests }
