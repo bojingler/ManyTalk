@@ -2,7 +2,7 @@
 //! the branch's decision T27), beside the 0a model `tessera_model.rs`, the staging model and the
 //! query model: the quotas, an item's life from its enqueue to its compaction, the test journal
 //! and the test recipient with their faults, reconciliation, and the deliberate faults of §7.8
-//! that concern them. Written from the specification alone (v1.6, its fifth draft), never from
+//! that concern them. Written from the specification alone (v1.6, its sixth draft), never from
 //! the implementation.
 //!
 //! # What is modelled
@@ -44,21 +44,25 @@
 //! on its finding (§6.4.2 L1638): it resolves the effect where the recipient holds its order, and
 //! authorizes one further attempt where the recipient holds none, which shows that no attempt
 //! made one, and where none can still be dispatched or arrive, "none that a leader or a worker
-//! holds unsent, and none in flight" (L1616, L1638); until then it leaves the item as it is. The
+//! holds unsent, and none in flight" (L1616, L1638); until then it leaves the item as it is. It
+//! records what it decides at the journal, and the leader learns it there by lookup (L1616:
+//! "Reconciliation records what it decides at the journal, and the home learns it there by
+//! lookup, as it learns any outcome"). The
 //! gate's attempt to replace a journaled key's effect set is an event (§7.6 L2658). Raft is
 //! abstract: each home's committed log is its state, a change commits when the leader takes it,
 //! and a change of leader is an event that loses what the leader had learned and not committed; a
 //! new leader resumes from the committed state, looking each item up at the journal. A dispatch in
 //! flight survives its sender's deposition, and a change of leader may leave a worker of the
 //! deposed leader holding an authorization that the leader held unsent, which it sends later
-//! (L1620: "a worker of a deposed leader"; L1638: "A worker lease expiring does not prove its
-//! earlier packet cannot arrive"): an event of its own, at a recipient without idempotency, where
+//! (L1638: "A worker lease expiring does not prove its earlier packet cannot arrive"; "for a
+//! worker of a deposed leader among them"): an event of its own, at a recipient without
+//! idempotency, where
 //! it matters (below, 'Not modelled'). Retirement of a completion,
 //! closure of a session once its keys are decided, and its compaction once its completions are
 //! retired are events whose conditions of §1.5 (checkpoints, delays, the ledger) are abstracted;
 //! they never inspect the outbox (§1.5 L877).
 //!
-//! **A journal that does not know an item** (§6.4.1 L1620, L1622, v1.6's fifth draft). The
+//! **A journal that does not know an item** (§6.4.1 L1620, L1622, v1.6's sixth draft). The
 //! journal's loss of a key's registration, its association and everything under it
 //! (authorizations, reports, the resolution and its acknowledgement), is an event, at any point
 //! after the registration took effect while an item of the key is still at its home. From then
@@ -88,26 +92,35 @@
 //! the attempts that the lost registration authorized, which the journal no longer shows and the
 //! home may not have recorded: the leader's reports are part of it, one that a leader holds unsent
 //! and has not reported, not having found the loss, keeps it from the finding, and one held by a
-//! worker of a deposed leader as well (L1620: "The leader's report is part of it. The deployment
-//! states how its reconciliation establishes the rest, for a worker of a deposed leader among
-//! them"). An attempt that an earlier reconciliation answered stays answered (L1620): what can no
-//! longer arrive never can, and the finding rests on what the recipient holds, not on whether an
-//! attempt was dispatched, so an attempt dispatched and lost on its way no longer quarantines its
-//! item for ever, as the fourth draft's proof that none was dispatched did. The operator makes a
-//! new registration (L1622): the key's complete association, from the outbox item, carrying each
-//! item's state as reconciliation found it. An unresolved item whose order the recipient holds is
+//! worker of a deposed leader as well (L1620: "The leader's report is part of it, and the
+//! deployment's statement covers the rest, as it does without a loss (§6.4.2)"; L1638: "the
+//! deployment states how its reconciliation establishes it, for a worker of a deposed leader
+//! among them"). An attempt that an earlier reconciliation answered stays answered (L1620): what
+//! can no longer arrive never can, and the finding rests on what the recipient holds, not on
+//! whether an attempt was dispatched, so an attempt dispatched and lost on its way no longer
+//! quarantines its item for ever, as the fourth draft's proof that none was dispatched did. The
+//! operator records its decisions in a new registration, which it makes once it resolves an item
+//! of the key or opens one to a further attempt, and later decisions for the key go into it
+//! (L1622: "After a loss, reconciliation records its decisions in such a registration, as it
+//! records them at the journal otherwise"); until then it records nothing, and the items stay
+//! quarantined. The new
+//! registration is the key's complete association, from the outbox item, carrying each item's
+//! state as reconciliation found it. An unresolved item whose order the recipient holds is
 //! resolved (§6.4.4 L1772: "confirming an existing order"); one open to one further attempt, at an
 //! idempotent recipient whatever may still arrive (`createIfAbsent` makes it safe), and at one
 //! without idempotency on the finding, is allowed it under the new registration; one without the
 //! finding is carried quarantined (L1620: "Without the finding or the idempotency, the item stays
 //! quarantined"), and the journal authorizes nothing for it, nor for a resolved one (L1622). A
 //! later reconciliation, once it has its finding, resolves a quarantined item on its order or
-//! opens it to a further attempt, as it does an `UnresolvedDelivery` (L1616). A `Resolved` item
-//! that the journal had not acknowledged is given the compaction evidence in place of the
-//! journal's acknowledgement (L1618, L1622). Where it would open no item and resolve none, the
-//! operator may instead make no new registration (L1622: "MAY make one to give the journal back
-//! its record of the key") and give a `Resolved` item its compaction evidence alone, which needs
-//! none; the key stays lost, and an item it leaves quarantined waits for a later reconciliation.
+//! opens it to a further attempt, as it does an `UnresolvedDelivery` (L1616: "A later
+//! reconciliation may resolve an item that an earlier one left quarantined, or open it to a
+//! further attempt, once it has the evidence that the earlier one lacked"). A `Resolved` item
+//! counts as resolved: the new registration carries it so, and the leader, learning it by lookup,
+//! asks the journal to acknowledge it, and compacts it on that acknowledgement (L1622: "A
+//! `Resolved` item whose resolution the journal had not acknowledged before the loss is compacted
+//! once the journal acknowledges it in the new registration"); one the journal had acknowledged
+//! before the loss it carries acknowledged, and a leader that holds that acknowledgement compacts
+//! it as above (L1618, L1622).
 //!
 //! # What is checked
 //!
@@ -133,9 +146,8 @@
 //!   resolved it or opened it to a further attempt, not one that kept it quarantined (§6.4.1
 //!   L1616, L1620; §6.4.2 L1638);
 //! - **(C)** an item is compacted only after its resolution is acknowledged: by the journal, or,
-//!   where the journal lost the registration before it acknowledged it, by the evidence that
-//!   reconciliation gives in its place, with a new registration or without one (§1.5 L878; §6.4.5
-//!   L1778; §2.4 L1020; §6.4.1 L1622);
+//!   where the journal lost the registration before it acknowledged it, by the journal in the new
+//!   registration (§1.5 L878; §6.4.5 L1778; §2.4 L1020; §6.4.1 L1622);
 //! - **(L)** each home-side change follows the lifecycle of L1611–L1614 and an answer of the
 //!   journal that allows it: `Registered` once the journal holds the association, `Dispatching(n)`
 //!   once it authorized attempt n, `UnresolvedDelivery(n)` once it answered n unresolved, or, on a
@@ -191,11 +203,11 @@
 //! `UnresolvedDelivery` from `Registered` and from `Dispatching`, one resolved on the order that
 //! reconciliation found, one resolved under the new registration that reconciliation made, one
 //! resolved so after its leader withheld and reported an authorization it held, one resolved so
-//! after an attempt of it was dispatched and lost, a `Resolved` item compacted on reconciliation's
-//! evidence with a new registration and without one, and one compacted on the acknowledgement its
-//! leader held from before the loss, at each recipient; and, at a recipient without idempotency,
-//! an item that the new registration carries quarantined while an attempt may still arrive or a
-//! leader or a worker holds one unsent, and that a later reconciliation resolves. Where
+//! after an attempt of it was dispatched and lost, a `Resolved` item compacted once the journal
+//! acknowledged it in the new registration, and one compacted on the acknowledgement its leader
+//! held from before the loss, at each recipient; and, at a recipient without idempotency, for a
+//! key of two items, an item that the new registration, made for the other, carries quarantined
+//! while its dispatch may still arrive, and that a later reconciliation resolves. Where
 //! reconciliation never comes, an item whose registration was lost is never compacted, even at an
 //! idempotent recipient (row 3 suspended for it, as for an `UnresolvedDelivery`), and L2802's
 //! scoped progress holds with the loss as well.
@@ -210,7 +222,7 @@
 //! recipient's recovery from unavailability; a strict read and a retry; retirement, session
 //! closure and compaction once their conditions hold; and, where a configuration says so, the
 //! operator's reconciliation of an `UnresolvedDelivery`, of an item a new registration carries
-//! quarantined, and of a lost registration, with a new registration or without one. Not assumed,
+//! quarantined, and of a lost registration once it resolves or opens an item. Not assumed,
 //! and bounded in number by each configuration, so that leadership and the dependencies are stable
 //! after the last of them (the point that L2796 asks to publish): a change of leader, one that
 //! leaves a worker of the deposed leader holding an authorization, the journal or the recipient
@@ -237,10 +249,11 @@
 //! that loses a key's whole registration fails the same assumption in a way the home can see: a
 //! lookup finds no registration (§6.4.1 L1620). The model runs it as an event with the home's
 //! and the operator's answers that L1620 and L1622 prescribe, under which no property falls, and
-//! row 3 waits for reconciliation; the tests `a_lost_registration_*` and the sweep run it, and six
-//! faults of the home, the operator or the new registration show (R), (B), (N), (O), (C) and (A)
-//! falling without those answers. A seventh, an attempt authorized while the home holds its item
-//! `Pending` (L1616, L2859), shows (P) and (B) falling, and with the loss (N) and (O) as well.
+//! row 3 waits for reconciliation; the tests `a_lost_registration_*` and the sweep run it, and
+//! seven faults of the home, the operator or the new registration show (R), (B), (N), (O), (C) and
+//! (A) falling without those answers. An eighth, an attempt authorized while the home holds its
+//! item `Pending` (L1616, L2859), shows (P) and (B) falling, and with the loss (N) and (O) as
+//! well.
 //! *The recipient*: `createIfAbsent` atomically creates one order or recognizes it (§6.4.2), a
 //! recipient without idempotency makes one order for each dispatch it handles (a crash of it is a
 //! dispatch lost, with no order, or handled with its reply lost or ambiguous), and a dispatch in
@@ -252,21 +265,27 @@
 //! and opens it to one further attempt only where the recipient holds none and none can still be
 //! dispatched or arrive, none in flight, none that a leader holds unsent and has not reported, and
 //! none that a worker of a deposed leader holds; at an idempotent recipient after a loss, whatever
-//! may still arrive. The journal does not show what a leader or a worker holds unsent, nor, after
-//! a loss, what the lost registration authorized; the leader's reports and, for the rest, the
-//! model's knowledge stand for the means that the deployment states (L1620: "The deployment states
-//! how its reconciliation establishes the rest, for a worker of a deposed leader among them
-//! (§6.3)"). One that a leader has reported it sends no more. Before a loss the operator waits for
-//! its finding; after one it makes the new registration at once, carrying an item without the
-//! finding quarantined (L1622), and takes it further later. `fault_a_reconciliation_on_a_timeout`
+//! may still arrive. The journal does not show what a leader or a worker holds unsent, before a
+//! loss or after one, nor, after a loss, what the lost registration authorized; the leader's
+//! reports after a loss and, for the rest, the model's knowledge stand for the means that the
+//! deployment states (L1638: "The journal does not show the second either, and the deployment
+//! states how its reconciliation establishes it, for a worker of a deposed leader among them
+//! (§6.3)"; L1620: "the deployment's statement covers the rest, as it does without a loss"). One
+//! that a leader has reported it sends no more. The operator records its decisions at the journal,
+//! from which the leader learns them by lookup (L1616); it waits for its finding, and after a loss
+//! makes the new registration once it resolves an item of the key or opens one, carrying another
+//! item without the finding quarantined, and takes that one further later (L1616, L1622).
+//! `fault_a_reconciliation_on_a_timeout`
 //! runs an operator that does not wait for what is in flight,
 //! `fault_a_reconciliation_over_an_attempt_held_unsent` one that does not look for what a deposed
 //! leader's worker holds (L1638), `fault_a_new_registration_over_an_unseen_authorization` one that
 //! after a loss looks only at what the recipient holds and what is in flight (L2858),
 //! `fault_a_new_registration_on_no_finding` one that looks at nothing,
 //! `fault_a_send_after_the_loss_was_found` a leader that reports an authorization it holds and
-//! still sends it, and `fault_a_new_registration_without_the_state_found` a new registration that
-//! does not carry what reconciliation found (L1622). *The identity
+//! still sends it, `fault_a_new_registration_without_the_state_found` a new registration that
+//! does not carry what reconciliation found (L1622), and
+//! `fault_compaction_on_evidence_outside_the_journal` an operator that hands a `Resolved` item's
+//! compaction evidence to the leader with no new registration (L1622). *The identity
 //! authority*: effect IDs are unique and given with each item (allocation from reservations is
 //! the 0a model's). *The directory* names one group for the homes
 //! and a caller's delivery reaches the current leader. *A voter's storage* keeps what it
@@ -295,7 +314,7 @@
 //! one the journal may authorize a replacement attempt before the worker sends (§6.4.2's automatic
 //! retries), and (B), a dispatch under the open authorization, would take the worker's later
 //! dispatch under the replaced one for a fault, which `createIfAbsent` makes harmless. A worker
-//! that never sends, which the deployment's statement would have to rule out (L1620), is not run:
+//! that never sends, which the deployment's statement would have to rule out (L1638), is not run:
 //! its dispatch is weakly fair. Staging, the attempt queue and `QueueFull` (the staging
 //! model's). The binding inside an association (another binding under the same effect set is
 //! another association, as a replacement is). Dispatch order and the triple `(homeId, revision,
@@ -311,11 +330,7 @@
 //! not modelled: no instruction is presented again); the gate's replacement attempt on a key the
 //! journal has lost (L2658 names a journaled key); the reconciliation of one item of a lost key
 //! apart from the others (the operator reconciles the key's items together, with one new
-//! registration); a reconciliation without a new registration that does more than give a
-//! `Resolved` item its compaction evidence (L1622's "MAY": where it resolves an item that its home
-//! holds `UnresolvedDelivery`, the model's operator makes the new registration, from which the
-//! leader learns it); how that evidence reaches the home, which the model has the operator give
-//! to the home's leader, again after a change of leader; the journal's numbering of attempts
+//! registration); the journal's numbering of attempts
 //! after a loss: attempts keep their numbers across it, the model naming each attempt by its
 //! number; and the content of the leader's reports to reconciliation, which the model's operator
 //! reads as the true state of what the leader holds.
@@ -338,7 +353,9 @@
 //! replacement association (L1598, L2658); outbox items charged to the general budget (§2.4
 //! L1006–L1009, L1023: no isolation; by progress alone, L2802); and, for a journal that has lost a
 //! registration (§6.4.1 L1620, L1622), a home that registers the key again on its own, a home that
-//! compacts a `Resolved` item on no evidence, a leader that still sends an attempt it holds under
+//! compacts a `Resolved` item on no evidence, an operator that gives it compaction evidence of
+//! its own outside the journal, with no new registration (the fifth draft's path, which L1622
+//! removed), a leader that still sends an attempt it holds under
 //! the lost registration after it found the loss and reported it, a reconciliation that opens an
 //! item to a further attempt at a recipient without idempotency on no finding, L2858's, which opens
 //! it on a finding of what the recipient holds and what is in flight alone, leaving out an attempt
@@ -396,7 +413,6 @@ const WB_RESTORED: u8 = 1 << 2;
 const WB_REG_AFTER: u8 = 1 << 3;
 const WB_RESUMED: u8 = 1 << 4;
 const WB_WORKER_LATE: u8 = 1 << 5;
-const WB_APART: u8 = 1 << 6;
 
 const W_REFUSED: &str = "witness: an effect-producing request refused OutboxBacklogExceeded";
 const W_GOES_ON: &str = "witness: a mutation without items committed while the quota is full";
@@ -419,7 +435,7 @@ const W_LOST_FOUND: &str =
 const W_LOST_ANOTHER: &str =
     "witness: an item of a lost registration resolved under a new one reconciliation made";
 const W_LOST_EVIDENCE: &str =
-    "witness: a Resolved item of a lost registration compacted on reconciliation's evidence";
+    "witness: a Resolved item of a lost registration compacted, acknowledged in the new one";
 const W_LOST_HELD_ACK: &str =
     "witness: a Resolved item compacted after the loss on the acknowledgement its leader held";
 const W_LOST_WITHHELD: &str =
@@ -432,8 +448,6 @@ const W_LOST_AFTER_SENT: &str =
     "witness: an item of a lost registration with an attempt sent, resolved after another";
 const W_WORKER_LATE: &str =
     "witness: a deposed leader's worker sends an attempt the journal shows unresolved";
-const W_LOST_APART: &str =
-    "witness: a Resolved item of a lost registration compacted with no new registration";
 
 // An item's ghosts of a registration that the journal lost (`Item::loss`).
 
@@ -446,9 +460,9 @@ const LG_FOUND: u8 = 1 << 1;
 /// Reconciliation opened it to one further attempt: at the new registration it made, or later,
 /// of an item it had kept quarantined.
 const LG_ANOTHER: u8 = 1 << 2;
-/// Reconciliation gave the compaction evidence of a `Resolved` item that the journal had not
-/// acknowledged before it lost it.
-const LG_EVIDENCE: u8 = 1 << 3;
+/// The new registration carried a `Resolved` item whose resolution the journal had not
+/// acknowledged before the loss, for the journal to acknowledge in it (§6.4.1 L1622).
+const LG_ACK_NEW: u8 = 1 << 3;
 /// The leader that found the loss held an authorization of the lost registration that it had not
 /// sent: it sends none under it, and reports it to reconciliation (§6.4.1 L1620).
 const LG_WITHHELD: u8 = 1 << 4;
@@ -491,8 +505,8 @@ const FORGET: usize = 10;
 /// The journal loses a key's whole registration (§6.4.1 L1620).
 const LOSE: usize = 11;
 /// A change of leader at which a worker of the deposed leader keeps an authorization that the
-/// leader held unsent, and may still send it (L1620: "a worker of a deposed leader"; §6.4.2 L1638:
-/// "none that a leader or a worker holds unsent").
+/// leader held unsent, and may still send it (§6.4.2 L1638: "none that a leader or a worker holds
+/// unsent ... for a worker of a deposed leader among them").
 const WORKER: usize = 12;
 const BUDGETS: usize = 13;
 
@@ -576,8 +590,8 @@ enum Fault {
     /// home MUST NOT register the item again on its own").
     RegisterAgain,
     /// A leader that finds no registration at the journal for a `Resolved` item compacts it
-    /// on no evidence (L1622: "compacted only on evidence that reconciliation gives in place of
-    /// the journal's").
+    /// on no evidence (L1622: "compacted once the journal acknowledges it in the new
+    /// registration").
     CompactWithoutEvidence,
     /// The operator's reconciliation of a lost registration at a recipient without idempotency
     /// opens each unresolved item to a further attempt under the new registration on no finding:
@@ -593,6 +607,11 @@ enum Fault {
     /// journal no longer shows"; L1638: "What the recipient holds shows the first, and not the
     /// second").
     UnseenAuthorization,
+    /// The operator gives a `Resolved` item of a lost registration compaction evidence of its own,
+    /// with no new registration, and the leader compacts it on that, without the journal's
+    /// acknowledgement (the fifth draft's path; §6.4.1 L1622 of the sixth: "compacted once the
+    /// journal acknowledges it in the new registration").
+    EvidenceOutsideTheJournal,
     /// L2859: the leader asks for an authorization while its home still holds the item `Pending`:
     /// its change to `Registered` is batched with the `Dispatching` change that follows the
     /// authorization, and it dispatches before that batch commits (§6.4.1 L1616: "No attempt is
@@ -842,9 +861,6 @@ struct Item {
     /// An authorization (attempt, the deposed leader's term) that a worker of a deposed leader
     /// holds unsent and may still send (attempt 0: none; §6.4.1 L1620, §6.4.2 L1638).
     stray: (u8, u8),
-    /// Reconciliation of a lost registration gave the home the compaction evidence of the
-    /// `Resolved` item without a new registration (§6.4.1 L1622), in place of the journal's.
-    evidence: bool,
 }
 
 impl Item {
@@ -1154,38 +1170,44 @@ impl Outbox {
     }
 
     /// Whether the operator reconciles key `k`, whose registration the journal lost (§6.4.1
-    /// L1620): once its home holds each of its items `UnresolvedDelivery`, `Resolved` or
-    /// compacted, one of them not compacted. It need not wait for its finding: an item it cannot
-    /// yet find open to a further attempt, the new registration carries quarantined (L1622), and a
-    /// later reconciliation takes it further.
+    /// L1620, L1622): once its home holds each of its items `UnresolvedDelivery`, `Resolved` or
+    /// compacted, and it resolves one of them or opens one to a further attempt. It records its
+    /// decisions in a new registration, which it makes then (L1622: "it makes one once it
+    /// resolves an item of the key or opens one to a further attempt"): a `Resolved` item it
+    /// finds resolved, for the journal to acknowledge, and an unresolved one on its order or its
+    /// finding. Until then it records nothing, and the items stay quarantined (L1620). The new
+    /// registration carries another item without the finding quarantined, and later decisions
+    /// for the key go into it.
     fn lost_reconcilable(&self, s: &State, k: usize) -> bool {
-        let mut owed = false;
+        let fault = self.cfg.fault;
+        let idempotent = self.cfg.recipient != Recipient::NonIdempotent;
+        let blind = fault == Some(Fault::BlindReregistration);
+        let sees = fault != Some(Fault::UnseenAuthorization);
+        let mut decides = false;
         for i in self.items_of(k) {
             match s.items[i].home {
-                Life::Unresolved(_) | Life::Resolved => owed = true,
+                Life::Resolved => decides = true,
+                Life::Unresolved(_) => {
+                    decides |=
+                        blind || idempotent || self.finding(s, i, sees) != Finding::Undecided;
+                }
                 Life::Compacted => {}
                 _ => return false,
             }
         }
-        owed
+        decides
     }
 
-    /// Whether the operator may reconcile key `k`, whose registration the journal lost, without a
-    /// new registration (§6.4.1 L1622: "Reconciliation makes one where an item of the key is open
-    /// to a further attempt, and MAY make one to give the journal back its record of the key"):
-    /// where it would open no item and resolve none, each item that the home holds
-    /// `UnresolvedDelivery` staying quarantined, and it gives a `Resolved` item whose leader does
-    /// not hold the evidence the compaction evidence, which needs no new registration.
+    /// The fault `EvidenceOutsideTheJournal` only: the operator would give key `k`'s `Resolved`
+    /// items their compaction evidence without a new registration, its leader not holding the
+    /// journal's acknowledgement (the fifth draft's path, which the sixth draft removed).
     fn evidence_apart(&self, s: &State, k: usize) -> bool {
-        let idempotent = self.cfg.recipient != Recipient::NonIdempotent;
         let mut gives = false;
         for i in self.items_of(k) {
             let it = &s.items[i];
             match it.home {
                 Life::Resolved => gives |= it.know != Know::Acked,
-                Life::Compacted => {}
-                Life::Unresolved(_)
-                    if !idempotent && self.finding(s, i, true) == Finding::Undecided => {}
+                Life::Compacted | Life::Unresolved(_) => {}
                 _ => return false,
             }
         }
@@ -1198,9 +1220,11 @@ impl Outbox {
     /// for the item made one, and none can still be dispatched or arrive: none in flight, none
     /// that a leader holds unsent and has not reported, none that a worker of a deposed leader
     /// holds unsent (L1638: "none that a leader or a worker holds unsent, and none in flight").
-    /// After a loss the journal no longer shows the attempts of the lost registration; the
-    /// leader's report is part of the finding (L1620), and for the rest, a deposed leader's
-    /// worker among them, the model's knowledge stands for the means that the deployment states.
+    /// The journal does not show the second half, nor, after a loss, the attempts of the lost
+    /// registration; the leader's report is part of the finding after a loss (L1620), and for the
+    /// rest, a deposed leader's worker among them, before a loss as after one, the model's
+    /// knowledge stands for the means that the deployment states (L1638: "the deployment states
+    /// how its reconciliation establishes it, for a worker of a deposed leader among them").
     /// One that a leader has reported it sends no more. `sees`: whether it looks for an attempt
     /// held unsent, which the faults of L2858 and of L1638 do not. An attempt that an earlier
     /// reconciliation answered stays answered (L1620): what can no longer arrive never can.
@@ -1565,7 +1589,6 @@ impl Model for Outbox {
             loss: 0,
             held: 0,
             stray: (0, 0),
-            evidence: false,
         };
         vec![State {
             term: vec![0; usize::from(self.cfg.homes)],
@@ -1624,7 +1647,11 @@ impl Model for Outbox {
             if cfg.reconcile && s.journal_up && s.lost[k] && self.lost_reconcilable(s, k) {
                 out.push(Action::ReconcileLost(k8));
             }
-            if cfg.reconcile && s.lost[k] && self.evidence_apart(s, k) {
+            if cfg.fault == Some(Fault::EvidenceOutsideTheJournal)
+                && cfg.reconcile
+                && s.lost[k]
+                && self.evidence_apart(s, k)
+            {
                 out.push(Action::EvidenceLost(k8));
             }
             if kc.session.is_some()
@@ -1885,12 +1912,10 @@ impl Model for Outbox {
                 let i = usize::from(i);
                 let lost = s.lost[self.item_key[i]];
                 let it = &mut s.items[i];
-                if it.journal != J::Acked && !it.evidence {
+                if it.journal != J::Acked {
                     s.broke |= PC;
                 }
-                if lost && it.evidence {
-                    s.witness |= WB_APART;
-                } else if lost && it.know == Know::Acked {
+                if lost && it.know == Know::Acked {
                     it.loss |= LG_HELD_ACK;
                 }
                 it.home = Life::Compacted;
@@ -1987,7 +2012,7 @@ impl Model for Outbox {
             Action::Elect(h) | Action::ElectKeeping(h) => {
                 // A change of leader ends what the leader learned. With `ElectKeeping`, a worker
                 // of the deposed leader keeps each authorization the leader held unsent, and may
-                // still send it (L1620: "a worker of a deposed leader"; L1638).
+                // still send it (L1638: "for a worker of a deposed leader among them").
                 let keeping = matches!(action, Action::ElectKeeping(_));
                 s.budget[ELECT] -= 1;
                 if keeping {
@@ -2027,25 +2052,25 @@ impl Model for Outbox {
                 s.lost[usize::from(k)] = true;
             }
             Action::EvidenceLost(k) => {
-                // The operator's reconciliation of a lost key that makes no new registration
-                // (§6.4.1 L1622: "MAY make one"): it gives each `Resolved` item the compaction
-                // evidence in place of the journal's, which reaches the home's leader; the key's
-                // other items stay as they are.
+                // The fault: the operator gives each `Resolved` item of a lost key compaction
+                // evidence of its own, handed to the home's leader, with no new registration and
+                // no acknowledgement of the journal (the fifth draft's path; §6.4.1 L1622 of the
+                // sixth: "compacted once the journal acknowledges it in the new registration").
                 for i in self.items_of(usize::from(k)) {
                     let it = &mut s.items[i];
                     if it.home == Life::Resolved {
-                        it.evidence = true;
                         it.know = Know::Acked;
                     }
                 }
             }
             Action::ReconcileLost(k) => {
                 // The operator, through the test journal's reconciliation interface (§6.4.5
-                // L1783), makes a new registration: the key's complete association, from the
-                // outbox item, carrying each item's state as reconciliation found it, resolved,
-                // quarantined, or open to one further attempt (§6.4.1 L1622). It makes one
-                // whatever it found, which L1622 allows ("MAY make one to give the journal back
-                // its record of the key").
+                // L1783), records its decisions in a new registration, which it makes once it
+                // resolves an item of the key or opens one to a further attempt
+                // (`lost_reconcilable`): the key's complete association, from the outbox item,
+                // carrying each item's state as reconciliation found it, resolved, quarantined,
+                // or open to one further attempt (§6.4.1 L1622). The leader learns each by lookup
+                // at the journal (L1616).
                 let k = usize::from(k);
                 let blind = fault == Some(Fault::BlindReregistration);
                 let sees = fault != Some(Fault::UnseenAuthorization);
@@ -2060,12 +2085,15 @@ impl Model for Outbox {
                     let it = &mut s.items[i];
                     match it.home {
                         Life::Resolved => {
-                            // The compaction evidence in place of the journal's acknowledgement
-                            // (L1622).
+                            // Carried resolved, for the journal to acknowledge in the new
+                            // registration (L1622: "A `Resolved` item whose resolution the
+                            // journal had not acknowledged before the loss is compacted once the
+                            // journal acknowledges it in the new registration"); one it had
+                            // acknowledged, whose acknowledgement a leader may hold, acknowledged.
                             if it.journal != J::Acked {
-                                it.loss |= LG_EVIDENCE;
+                                it.loss |= LG_ACK_NEW;
+                                it.journal = J::Resolved;
                             }
-                            it.journal = J::Acked;
                         }
                         Life::Unresolved(_) => {
                             // L1620: "A further attempt needs what §6.4.2 requires of
@@ -2185,7 +2213,7 @@ impl Model for Outbox {
             Property::sometimes(W_LOST_EVIDENCE, |_, s: &State| {
                 s.items
                     .iter()
-                    .any(|it| it.loss & LG_EVIDENCE != 0 && it.home == Life::Compacted)
+                    .any(|it| it.loss & LG_ACK_NEW != 0 && it.home == Life::Compacted)
             }),
             Property::sometimes(W_LOST_HELD_ACK, |_, s: &State| {
                 s.items.iter().any(|it| it.loss & LG_HELD_ACK != 0)
@@ -2216,7 +2244,6 @@ impl Model for Outbox {
             Property::sometimes(W_WORKER_LATE, |_, s: &State| {
                 s.witness & WB_WORKER_LATE != 0
             }),
-            Property::sometimes(W_LOST_APART, |_, s: &State| s.witness & WB_APART != 0),
         ]
     }
 }
@@ -3025,9 +3052,10 @@ fn the_recipient_assumption_and_its_failing_variant() {
 /// `UnresolvedDelivery` from `Registered` or from `Dispatching`, and the operator's
 /// reconciliation makes a new registration that carries it resolved, on the order it finds, or
 /// open to one further attempt, which `createIfAbsent` makes safe whatever may still arrive
-/// (L1620, L1622); a `Resolved` item the journal had not acknowledged is compacted on
-/// reconciliation's evidence, given with a new registration or without one (L1622: "MAY make
-/// one"), and one whose acknowledgement the leader already held is compacted on that (L1618).
+/// (L1620, L1622); the leader learns each by lookup at the journal (L1616). A `Resolved` item the
+/// journal had not acknowledged is carried resolved and compacted once the journal acknowledges
+/// it in the new registration, and one whose acknowledgement the leader already held is compacted
+/// on that (L1618, L1622).
 #[test]
 fn a_lost_registration_at_an_idempotent_recipient() {
     holds(
@@ -3045,7 +3073,6 @@ fn a_lost_registration_at_an_idempotent_recipient() {
             W_LOST_EVIDENCE,
             W_LOST_HELD_ACK,
             W_LOST_WITHHELD,
-            W_LOST_APART,
         ],
     );
 }
@@ -3054,9 +3081,9 @@ fn a_lost_registration_at_an_idempotent_recipient() {
 /// at an idempotent recipient, except that the operator opens an item to a further attempt under
 /// the new registration only on the finding that §6.4.2 L1638 requires before a loss as well: no
 /// order at the recipient, and none that can still be dispatched or arrive, none in flight and
-/// none that a leader holds unsent and has not reported. Where it cannot yet find that, the new
-/// registration carries the item quarantined (L1622), and a later reconciliation resolves it on
-/// its order or opens it; the loss meets the journal's own `UnresolvedDelivery`.
+/// none that a leader holds unsent and has not reported. Where it cannot yet find that, it
+/// records nothing and makes no new registration, and the item stays quarantined (L1620, L1622);
+/// the loss meets the journal's own `UnresolvedDelivery`.
 #[test]
 fn a_lost_registration_at_a_recipient_without_idempotency() {
     holds(
@@ -3074,9 +3101,6 @@ fn a_lost_registration_at_a_recipient_without_idempotency() {
             W_LOST_EVIDENCE,
             W_LOST_HELD_ACK,
             W_LOST_WITHHELD,
-            W_LOST_QUARANTINED,
-            W_LOST_REOPENED,
-            W_LOST_APART,
             W_UNRESOLVED,
         ],
     );
@@ -3087,8 +3111,8 @@ fn a_lost_registration_at_a_recipient_without_idempotency() {
 /// quarantined for ever, row 3 suspended for it. The fifth draft's finding is what the recipient
 /// holds, no order, and that nothing can still be dispatched or arrive: the item whose dispatch
 /// was lost is opened to a further attempt and resolved, every obligation owed. With a timer that
-/// fires while the dispatch is still in flight, the new registration carries the item quarantined,
-/// and a later reconciliation opens it once the dispatch is lost or resolves it on its order.
+/// fires while the dispatch is still in flight, reconciliation records nothing until the dispatch
+/// is lost, and opens the item then, or resolves it on its order.
 #[test]
 fn a_lost_registration_whose_dispatch_was_lost() {
     holds(
@@ -3111,12 +3135,7 @@ fn a_lost_registration_whose_dispatch_was_lost() {
             .with(PLOST, 1)
             .with(EARLY, 1),
         None,
-        &[
-            W_LOST_AFTER_SENT,
-            W_LOST_QUARANTINED,
-            W_LOST_REOPENED,
-            W_LOST_FOUND,
-        ],
+        &[W_LOST_AFTER_SENT, W_LOST_FOUND],
     );
 }
 
@@ -3124,10 +3143,11 @@ fn a_lost_registration_whose_dispatch_was_lost() {
 /// leader held unsent, and sends it after the new leader found the attempt open at the journal
 /// and reported it unknown. The operator reconciles the `UnresolvedDelivery` only once nothing
 /// can still be dispatched or arrive: it waits for the worker's dispatch, and resolves the item on
-/// its order or, the dispatch lost, opens it to a further attempt. After a loss the same finding
-/// covers the worker (L1620: "for a worker of a deposed leader among them"): the new registration
-/// carries the item quarantined while the worker holds its attempt, and a later reconciliation
-/// takes it further.
+/// its order or, the dispatch lost, opens it to a further attempt; the deployment's statement
+/// covers the worker (L1638: "for a worker of a deposed leader among them"). After a loss the
+/// same finding covers it, as it does without a loss (L1620): reconciliation records nothing
+/// while the worker holds its attempt, and resolves the item on the order the worker's dispatch
+/// makes.
 #[test]
 fn a_worker_of_a_deposed_leader() {
     holds(
@@ -3146,14 +3166,20 @@ fn a_worker_of_a_deposed_leader() {
             .with(WORKER, 1)
             .with(LOSE, 1),
         None,
-        &[W_LOST_QUARANTINED, W_LOST_REOPENED, W_LOST_REGISTERED],
+        &[W_LOST_REGISTERED, W_LOST_FOUND],
     );
 }
 
 /// L1620 for a key with two items (§7.6 L2657's request), at each recipient, with a change of
 /// leader: the journal loses the association of both, each item goes its own way at the home, a
 /// lookup that finds the loss withholds what the leader holds unsent for either item, and one
-/// reconciliation of the key records the complete association anew with what it found for each.
+/// reconciliation of the key records the complete association anew with what it found for each
+/// (L1622). At a recipient without idempotency with a timer that fires early, the new
+/// registration that the resolution of one item makes carries the other quarantined while its
+/// dispatch may still arrive, and a later reconciliation, which records its decision there,
+/// resolves it on its order or opens it (L1616: "A later reconciliation may resolve an item that
+/// an earlier one left quarantined, or open it to a further attempt, once it has the evidence that
+/// the earlier one lacked").
 #[test]
 fn a_lost_registration_of_two_effects_in_one_request() {
     for recipient in [Recipient::Idempotent, Recipient::NonIdempotent] {
@@ -3174,6 +3200,14 @@ fn a_lost_registration_of_two_effects_in_one_request() {
             ],
         );
     }
+    holds(
+        "lost registration, two effects, an early timer",
+        Config::new(Recipient::NonIdempotent, vec![effect(0, &[1, 1], Some(0))])
+            .with(LOSE, 1)
+            .with(EARLY, 1),
+        None,
+        &[W_LOST_QUARANTINED, W_LOST_REOPENED, W_LOST_EVIDENCE],
+    );
 }
 
 /// L1620 with no reconciliation ever. L2802's scoped progress holds with the journal's loss of
@@ -3394,7 +3428,8 @@ fn fault_a_lost_registration_made_again_by_the_home() {
 }
 
 /// L1622: a home that compacts a `Resolved` item on no evidence, once the journal has lost its
-/// registration before it acknowledged the resolution.
+/// registration before it acknowledged the resolution ("compacted once the journal acknowledges
+/// it in the new registration").
 #[test]
 fn fault_a_lost_item_compacted_on_no_evidence() {
     fails(
@@ -3402,6 +3437,21 @@ fn fault_a_lost_item_compacted_on_no_evidence() {
         one_item(Recipient::Idempotent)
             .with(LOSE, 1)
             .faulty(Fault::CompactWithoutEvidence),
+        &[C_],
+    );
+}
+
+/// L1622 of the sixth draft: an operator that gives a `Resolved` item of a lost registration
+/// compaction evidence of its own, with no new registration (the fifth draft's "evidence that
+/// reconciliation gives in place of the journal's", which the sixth removed), and a leader that
+/// compacts it on that, without the journal's acknowledgement in a new registration.
+#[test]
+fn fault_compaction_on_evidence_outside_the_journal() {
+    fails(
+        "EvidenceOutsideTheJournal",
+        one_item(Recipient::Idempotent)
+            .with(LOSE, 1)
+            .faulty(Fault::EvidenceOutsideTheJournal),
         &[C_],
     );
 }

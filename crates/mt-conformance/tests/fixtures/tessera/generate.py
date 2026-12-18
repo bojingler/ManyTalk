@@ -6098,9 +6098,10 @@ def r_v11_registered_again_while_dispatching(g: Group):
 
 @fixture3
 def r_v11_compacted_after_forget(g: Group):
-    """§6.4.1 L1618, L1620 ("A `Resolved` item is compacted only on evidence that reconciliation
-    gives in place of the journal's"): a resolved item forgotten before its acknowledgement; the
-    acknowledge is refused, and the home compacts it."""
+    """§6.4.1 L1618, L1622 ("A `Resolved` item whose resolution the journal had not acknowledged
+    before the loss is compacted once the journal acknowledges it in the new registration"): a
+    resolved item forgotten before its acknowledgement; the acknowledge is refused, and the home
+    compacts it."""
     a, _ = two_sales11(g)
     created_and_resolved(g, a)
     forget(g, a)
