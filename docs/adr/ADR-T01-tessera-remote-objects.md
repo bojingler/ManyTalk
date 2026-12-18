@@ -5263,3 +5263,51 @@ does not yet model a journal that loses a whole registration (L1620), which the 
   recorded `Dispatching` and sent in the turn that receives the authorization
   (`journalAuthorized:reply:`), so a leader that learns of a lost registration holds no unsent
   authorization of it, and has none to report (L1620); and its L2518 case runs both ways already.
+- *The outbox model learns the fourth draft* (§6.4.1 L1616, L1620; §7.8 L2856, L2857; T27; by
+  an agent written apart, branch `tessera-outbox-l2857`, 2026-12-18). A property (P): no attempt is
+  authorized before the home commits `Registered`. After a lost registration the leader withholds
+  and reports every authorization it holds unsent, and the operator registers anew at a recipient
+  without idempotency only on its proof that nothing under the lost registration was dispatched;
+  the recipient's lack of an order proves nothing, so an item whose dispatch was lost stays
+  quarantined. Two faults more yield their counterexamples, L2857's attempt authorized while the
+  item is `Pending` and a leader that sends after it found the loss; `UnseenAuthorization` is
+  L2856's. 35 tests, about 24 s. Findings against the text, sent to the administrator: (6) L1620's
+  proof and L1636's ordinary reconciliation differ on the same facts ("no order found, nothing in
+  flight"), so that after a loss an item stays quarantined for ever that L1636 alone would let go
+  on; (7) what "a new registration" covers, an item resolved on its order or kept quarantined, and
+  whether the proof is per item while the registration is the key's; (8) who reports an
+  authorization that a deposed leader's worker holds unsent.
+- *§7.3's steps 1 to 12 under leaders that do not stay* (L2506 to L2511 with L2522 to L2533;
+  decision T66; 2026-12-17 to 18). `TesseraChurnStepsTest` runs the retirement and session test as
+  one sequence while the leader is changed at intervals shorter than `T_retire` throughout, in
+  both regimes of terms, a gate run apart from the suites (T64), headless or in the live image.
+  The run found two faults of the port. **A checkpoint carried each voter's own allocation
+  cursors** (CKC fields 8 and 9): `applyBlock:` moves them on the block's leader alone, and refused
+  turns burn IDs there, so once every voter had led a term with no transition after its block, no
+  two copies of a cut agreed, none qualified, and nothing was retired or compacted (L2506's
+  "Completions must still be retired and sessions compacted in both"). The content now carries
+  the first serial and effect ID that no committed block has taken, a function of the applied
+  prefix; a restored replica allocates only from a block of its own term, above every earlier one
+  (§1.1.1). **A new leader asked for certification only once it was ready**, and the port's
+  leader takes its readiness, its block, only for work: under terms shorter than the interval and
+  nothing waiting, no leader was ready and none asked, so a session whose `T_session` ended at the
+  authority was never closed at the home and the horizon did not advance (step 11; L871: "A home
+  MUST request this certification at the interval the profile sets"). The leader now asks at its
+  election, ready or not, and becomes ready only to commit a range the answer certifies (the
+  profile's difference 31; finding 9 below). Each has a suite case that failed before its fix
+  (`TesseraLeadersThatDoNotStayTest>>testACutQualifiesOnceEveryVoterHasLed`,
+  `testAnExpiredSessionIsClosedAtTheHomeUnderIdleLeaders`). The run's own measures learned three
+  things: a question to a replica whose turn waits for its proposal waits behind it while no run
+  goes on (the first trials deadlocked, in the image past its 1,500 s limit), so it asks only a
+  replica whose turn waits for none; the authority's clock must read the world's time for
+  `T_session` to end there; and a waiting tail is measured from the tick at which the term's last
+  waiting began, since a leader stops ticking when nothing waits (§1.5), which the home now tells
+  its port (`endWaiting`, the world's line `#waitingEnded`). Step 9's session-retirement records
+  are asserted not to grow with the sessions retired, as L871 bounds them, and reported (6 to 11
+  over five rounds); the suites' constant of 8 holds without churn. Both regimes pass: 224
+  changes of leader and 82 waiting tails with terms longer than the tick interval, 1,461 changes
+  and 595 tails with shorter ones, every retirement and compaction no sooner than `T_retire` of
+  real time after its inclusion (conformance-0c.md). Finding (9), the session's: L871's "It asks
+  once when it is ready" presumes a new leader that becomes ready; one that takes its readiness
+  only for work never asks under churn. Perhaps "once at the start of its term", or readiness at
+  election.

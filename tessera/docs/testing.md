@@ -116,8 +116,8 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   compacted `T_retire` after its closure's inclusion, and its keys answer `#sessionRetired` with
   their `disposition` (§1.4 rule 1);
 - scale the leader's requests for certification in `configure:` (`withCertificationEvery:count:`,
-  Appendix A's 6 hours and 1,024) and report them; the leader asks once when it becomes ready, and
-  its record is `certificationReport` (`{ asks. count. askedAt. outstanding }`) at its replica; the
+  Appendix A's 6 hours and 1,024) and report them; the leader asks once at its election, ready or
+  not (the profile's difference 31), and its record is `certificationReport` (`{ asks. count. askedAt. outstanding }`) at its replica; the
   authority's answers are noted in `ask: #authorityLog` as `#certified` (`#certificationRefused`
   while it is down); `keepCertificationCount: true` at the leader's replica is the broken variant of
   §7.3 L2535, which asks again at every closure;

@@ -1364,19 +1364,26 @@ that dispatches under an attempt it found, a reconciliation on a timeout, a part
 an accepted replacement each yield a counterexample naming the properties they break. The journal
 that loses an authorization it gave (L2796, §6.3 L1542) shows an effect dispatched twice, and the
 seen-before-create recipient that crashes (§7.6 L2654) shows an effect resolved with no order.
-The journal's loss of a key's whole registration (§6.4.1 L1620) is an event as well. The leader
-notices it at a lookup that finds no registration, never registers the key again on its own, and
-takes an item not yet `Resolved` to `UnresolvedDelivery`, from `Registered` or from `Dispatching`.
-Only the operator's reconciliation goes further. It resolves an item whose order it finds. It makes
-a new registration with one further attempt: at an idempotent recipient, or at one without
-idempotency once it has established that the recipient holds no order and that nothing authorized
-under the lost registration can still arrive. It gives a `Resolved` item the compaction evidence in
+The journal's loss of a key's whole registration (§6.4.1 L1620, v1.6's fourth draft) is an event
+as well. The leader notices it at a lookup that finds no registration, never registers the key again
+on its own, sends nothing it holds unsent under an authorization of the lost registration and
+reports it to reconciliation, takes an item not yet `Resolved` to `UnresolvedDelivery`, from
+`Registered` or from `Dispatching`, and compacts a `Resolved` item only on an acknowledgement it
+already held (L1618). Only the operator's reconciliation goes further. It resolves an item whose
+order it finds. It makes a new registration with one further attempt at an idempotent recipient,
+or, at one without idempotency, only on its proof that no attempt under the lost registration was
+dispatched and none can still be (nothing in flight, no authorization held unsent and unreported);
+the recipient's lack of an order proves nothing, so an item whose dispatch was lost stays
+quarantined, with row 3 suspended for it. It gives a `Resolved` item the compaction evidence in
 place of the journal's acknowledgement. Every property holds with it, the sweep's 352 combinations
-included, and so does a new one, (R): a key whose items its home holds `Registered` or later is
-registered again only by reconciliation. A home that registers again on its own, one that compacts a
-`Resolved` item on no evidence, and a reconciliation that makes the new registration on no finding,
-or on one that leaves out an attempt the lost registration authorized, each yield a counterexample
-(slice 6n; the last is a finding against L1620's text, which the design record lists). The checker's
+included, and so do (R), a key whose items its home holds `Registered` or later is registered again
+only by reconciliation, and (P), no attempt is authorized before the home commits `Registered`
+(L1616). A registration again on the home's own, a compaction on no evidence, a leader that sends
+an authorization it reported, a new registration on no finding, L2856's on a finding of what the
+recipient holds and what is in flight alone, and L2857's attempt authorized while the home holds
+the item `Pending`, which breaks (P) and (B), and with the loss (N) and (O), each yield a
+counterexample (slice 6n; 35 tests in about 25 s; the findings against L1620's text are in the
+design record). The checker's
 reading of version 11 has the journal refuse a reconciliation of a forgotten effect, as the
 implementation's test journal does (the profile's difference 30), so the histories show none of the
 reconciliation paths the model runs.

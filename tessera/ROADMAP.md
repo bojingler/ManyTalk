@@ -13,7 +13,7 @@ specification is
 Phases 1 to 3 (an authority home, moves, distributed GC, retained history, forks) and its
 Appendix B are beyond this plan's horizon.
 
-## Where it stands (2026-12-17)
+## Where it stands (2026-12-18)
 
 - TM0 to TM4 are complete. TM4 claims Phase 0a under the port's profile MT-P0-1
   ([docs/profile.md](docs/profile.md)), with the two differences it states (T38): the ledger of
@@ -75,8 +75,8 @@ Appendix B are beyond this plan's horizon.
   journal and a test recipient with reconciliation, its quotas and §7.3's drain test with its
   repeat (below, 'TM6: Phase 0c'). Two of §7.3's runs were named as not yet run (T66), the next
   slice, 6n: L2518's late commit across a change of leader, which needs eligibility held per entry
-  (run 2026-12-17), and steps 1 to 12 under leaders that do not stay, in both regimes of terms (to
-  run).
+  (run 2026-12-17), and steps 1 to 12 under leaders that do not stay, in both regimes of terms (run
+  2026-12-18; it found and fixed two faults of the port).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).
@@ -214,8 +214,10 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   Raft node's eligibility held from one entry on, the port's new leader and one that ticks at its
   start, and the broken ledger that takes the new leader's first tick for the anchor (done
   2026-12-17); §7.3's steps 1 to 12 under leaders that do not stay, in both regimes of terms, a
-  gate run apart from the suites; the outbox model taught L1620's lost registration (T27; done
-  2026-12-17, four findings against the text sent to the administrator).
+  gate run apart from the suites (done 2026-12-18; it found and fixed two faults of the port, a
+  checkpoint's allocation cursors and a new leader's certification at its election); the outbox
+  model taught L1620's lost registration (T27; done 2026-12-17, four findings against the text
+  sent to the administrator) and v1.6's fourth draft (done 2026-12-18, three findings more).
 
 ## TM7: the security layer
 
@@ -276,6 +278,9 @@ describe.
 
 ## Open questions on the specification's text
 
-None open. The findings against TESSERA's text that the branch collected for the administrator
-(ADR-T01's notes of TM2, TM4 and TM5) are answered by v1.6 (2026-12-05), committed unedited;
-what they ask of the port is under 'Left open by TM5'.
+The findings against TESSERA's text that the branch collected for the administrator (ADR-T01's
+notes of TM2, TM4 and TM5) are answered by v1.6 (2026-12-05), committed unedited; what they ask of
+the port is under 'Left open by TM5'. Those of TM6 and slice 6n are answered by v1.6's second,
+third and fourth drafts (2026-12-15 to 18). Open: findings 6 to 9 of ADR-T01's 6n note (2026-12-18):
+L1620's proof against L1636's reconciliation, what a new registration covers, who reports for a
+worker, and L871's request "once when it is ready" under leaders that become ready only for work.

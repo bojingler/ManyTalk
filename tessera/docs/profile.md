@@ -311,6 +311,13 @@ record is ADR-T01 (its section G, and the notes of each milestone).
    proves that no attempt under the lost registration was dispatched and none can still be, so the
    item stays `UnresolvedDelivery` (and a `Resolved` one `Resolved`) until a journal of Phase 1 or
    later offers that reconciliation.
+31. **A new leader asks for certification at its election** (version 5; TM6's slice 6n,
+   2026-12-18; §1.5 L871). The text has a new leader ask "once when it is ready". The port's
+   leader takes its readiness, its allocation block (§1.1.1), only for work, so under leaders that
+   do not stay an idle one was never ready and the home never asked, against L871's "A home MUST
+   request this certification at the interval the profile sets". The port's leader asks at its
+   election, ready or not, and again at the interval while it leads; it becomes ready only to
+   commit a range the answer certifies (`TesseraHome askForCertificationAtElection`).
 
 ## Gate runs
 
@@ -379,4 +386,8 @@ profile's count, apart from the suites, whose step budget it passes:
 the certification count of 1,024 and at 100,000 sessions open at the authority. Their results are in
 the conformance report of Phase 0c ([conformance-0c.md](conformance-0c.md)), as are §7.3's steps 1
 to 12 under leaders that do not stay, in both regimes, which TM6 does not run (decision T66) and
-slice 6n will, and L2518's late commit across a change of leader, which slice 6n runs (2026-12-17).
+slice 6n runs apart from the suites (2026-12-18; `TesseraChurnStepsTest`'s gate runs: `T_retire`
+60 s, ticks of 6.4 s, an inclusion lag bound of 12.8 s, a disposition period of 300 s and a bound of
+64 units, certification every 120 s and past 3 sessions, `T_session` 4,000 s, an outbox quota of
+1,000 bytes, Raft's elections after 0.5 to 1 s and heartbeats every 0.2 s), and L2518's late commit
+across a change of leader, which slice 6n runs (2026-12-17).

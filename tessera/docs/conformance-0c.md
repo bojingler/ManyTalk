@@ -2,7 +2,8 @@
 
 TESSERA §7 asks a conformance report to identify what it claims and on what it rests. This is the
 port's report for Phase 0c, the third of Phase 0's three steps (§7.1): reclamation at scale, and
-the outbox. Its runs are those of milestone TM6 (2026-12-15 to 17). The reports for the steps
+the outbox. Its runs are those of milestone TM6 (2026-12-15 to 17) and of slice 6n (2026-12-17 to
+18), which ran the two runs decision T66 had left out. The reports for the steps
 before it are [conformance-0a.md](conformance-0a.md) and [conformance-0b.md](conformance-0b.md); a
 step's report claims what its step and the steps before it assign (§7.1, "What a step claims"), so
 this one claims 0a's and 0b's staging half as well, under the same differences.
@@ -14,18 +15,13 @@ implementations interoperate: no second implementation has been checked against 
 ## The claim
 
 Phase 0c's step, under the profile MT-P0-1, version 5 ([profile.md](profile.md)), with the
-differences the profile states, among them five that bound the claim:
+differences the profile states, among them four that bound the claim:
 
 - **Phase 0 conformance is not claimed** (decision T61). It is claimed at the end of 0c only where
   0b is whole, and 0b's trust layer is milestone TM7's (difference 25): no enrollment, renewal, key
   rotation, revocation, exclusion or re-attestation, and §6.5's rules for 0b and 0c with §7.10's
   two-peer run are not claimed. `CodeControl` and resident code are not built either
   (difference 19); they get a milestone of their own after TM7.
-- **One of the gate's runs is not run yet** (decision T66): §7.3's steps 1 to 12 under leaders that
-  do not stay, in both regimes of terms. TM6 runs the steps without that churn and the two regimes
-  of terms apart (below, 'What was tested'); the run comes with slice 6n, and until then this
-  report does not claim what rests on it. The other run T66 named, L2518's late commit across a
-  change of leader, which needs eligibility held per entry, slice 6n runs (below).
 - **Across processes every home of a deployment is in one group** (difference 26), and TM6 runs
   one case of each half across processes (decision T62): a session closed at the authority's
   process and its range compacted, and the drain test's item 4 against the journal's process.
@@ -91,11 +87,16 @@ mt-conformance` ([checker.md](checker.md)).
   the test journal and recipient with their faults, reconciliation as the only way out of
   `UnresolvedDelivery`, the home and group quotas with the drain test, and scoped progress (L2791,
   L2796, L2800); the outbox's deliberate faults (L2854, L2867 and eleven more) each yield a
-  counterexample. Its 32 tests pass in about 18 s. It models a journal that loses an
-  authorization, and one that loses a whole registration (L1620), with the home's and the
-  operator's answers to it (slice 6n); four faults of those answers (a registration again on the
-  home's own, a compaction on no evidence, a new registration on no finding or over an
-  authorization the lost registration gave) each yield a counterexample.
+  counterexample. Its 35 tests pass in about 25 s. It models a journal that loses an
+  authorization, and one that loses a whole registration (L1620, v1.6's fourth draft): the leader
+  sends nothing it holds under the lost registration and reports it, and the operator makes a new
+  attempt at a recipient without idempotency only on proof that nothing under the lost
+  registration was dispatched, the item otherwise kept quarantined (slice 6n). No attempt is
+  authorized before the home commits `Registered` (L1616), a property of its own. Six faults of
+  those answers and of L1616 each yield a counterexample: a registration again on the home's own,
+  a compaction on no evidence, a send after the loss was found, a new registration on no finding
+  or on L2856's finding of the recipient and the flight alone, and L2857's attempt authorized
+  while the item is `Pending`.
 - **The oracle of §7.2 in the history format's version 11** ([history-format.md](history-format.md)):
   closures of certified ranges, a session's first closure the earlier of its own and its range's
   (version 7); compaction of runs to retired ranges, each token's answer under them, and the
@@ -112,8 +113,8 @@ mt-conformance` ([checker.md](checker.md)).
 The commit that carries this text, on the branch `TESSERA`, under one full `scripts/check.sh` on
 its exact tree before it was pushed (the branch's rule, T21, T33):
 
-- every test of the project from its files under both of ManyTalk's executors: 693 tests, 653
-  passed and 40 skipped under the reference executor, 692 passed and 1 skipped under the parallel
+- every test of the project from its files under both of ManyTalk's executors: 695 tests, 655
+  passed and 40 skipped under the reference executor, 694 passed and 1 skipped under the parallel
   one with 31 workers and with 2 (the reference executor's 39 extra skips are the node, authority
   and journal loops' cases, which run in real time; the one skip under both is a power loss,
   which cannot be injected into real files);
@@ -122,7 +123,9 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
   `TesseraRetirementRecordsTest`), the ledger's anchors and inclusion held back, and L2518's late
   commit across a change of leader with eligibility held per entry (slice 6n)
   (`TesseraDelayedAnchorTest`, `TesseraHeldInclusionTest`, `TesseraLedgerVariantTest`), terms
-  shorter and longer than the tick interval (`TesseraLeadersThatDoNotStayTest`), the waiting tail
+  shorter and longer than the tick interval, a cut that qualifies once every voter has led, and a
+  session that expires at the authority under idle leaders (`TesseraLeadersThatDoNotStayTest`;
+  slice 6n), the waiting tail
   (`TesseraWaitingTailTest`), the outbox's dispatch, its effect gate and quotas
   (`TesseraDispatchTest`, `TesseraEffectGateTest`, `TesseraGroupOutboxQuotaTest`,
   `TesseraTwoEffectsTest`), an unresolved delivery and the drain test's repeat
@@ -147,12 +150,29 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
     (`TesseraCertificationTest>>gateRunAtTheProfilesCount`, 122.8 s);
   - §7.3's drain test repeated with a delivery unresolved for three `T_retire` and three
     certification intervals at `T_retire` 60 s, 190 simulated seconds
-    (`TesseraUnresolvedDrainTest>>gateRunAtTheLeastRetireTime`, 1.6 s).
+    (`TesseraUnresolvedDrainTest>>gateRunAtTheLeastRetireTime`, 1.6 s);
+  - §7.3's steps 1 to 12 under leaders that do not stay (L2506 to L2511 with L2522 to L2533;
+    slice 6n), the retirement and session test as one sequence while the leader is changed at
+    intervals shorter than `T_retire` throughout, each new leader's timer far from the last one's,
+    one fast by the rate bound and one slow, the steps asserted as the suites assert them, and at
+    the end every retirement and every compaction against the run's clock and every waiting tail
+    (`TesseraChurnStepsTest`, the profile's gate values): terms of 15 to 25 s, longer than the
+    tick interval, 224 changes of leader, 82 waiting tails (82 held to (L − c) / 2, 81 to L less
+    one interval and c), 22 keys' and 69 sessions' delays measured, 4,848 simulated seconds
+    (`gateRunUnderTermsLongerThanTheTickInterval`); terms of 1 to 4 s, shorter than it, 1,461
+    changes, 595 tails (592 and 11), 22 and 69, 5,045 simulated seconds
+    (`gateRunUnderTermsShorterThanTheTickInterval`). A's record of its disposition went 82 s and
+    199 s after its period of real time, the credited time lagging real time under churn; step 9's
+    session-retirement records stayed between 6 and 11 over five rounds while the retired range
+    advanced. The run found two faults of the port, which slice 6n fixed (ADR-T01): a checkpoint's
+    content carried each voter's own allocation cursors, so that once every voter had led no cut
+    qualified (L2506), and a new leader asked for certification only once ready, which an idle
+    leader never was, so that no leader asked (L871; the profile's difference 31).
 
 ## The oracle over every simulated case
 
-`export_histories.py --every` writes the history of every simulated group case: 247 of
-2026-12-17, in the format's version 11, every one of which the oracle accepts, the cases of TM6
+`export_histories.py --every` writes the history of every simulated group case: 249 of
+2026-12-18, in the format's version 11, every one of which the oracle accepts, the cases of TM6
 among them. The checker that reads them is written apart from the implementation (T27); it
 learned each of TM6's versions, 7 to 11, in a round of its own beside the slice that wrote it.
 
@@ -168,10 +188,9 @@ cases of old backups and fences (L2643 to L2655), which wait for restoration (de
 
 The differences [profile.md](profile.md) lists, among them those above; across processes, one group
 and one case of each half. What the oracle cannot see is named in [checker.md](checker.md), 'Not
-yet checked'. Not run yet, by decision T66: §7.3's steps 1 to 12 under leaders that do not stay in
-both regimes of terms (slice 6n). The outbox model, like the simulated
-cases, runs a journal that loses a whole registration (L1620). This report's
-runs are those of v1.6's third draft (2026-12-17); it cites the line numbers of the fourth
-(2026-12-18), which changes none of those runs (ADR-T01). The findings
+yet checked'. The gate runs of §7.3's steps 1 to 12 under churn run in the live image, not
+across processes. The outbox model, like the simulated cases, runs a journal that loses a whole
+registration (L1620). This report's runs are those of v1.6's third and fourth drafts (2026-12-17
+and 18), and it cites the fourth's line numbers. The findings
 against the specification's text that the branch has sent to the administrator, and the
 administrator's answers, are listed in the design record (ADR-T01).

@@ -166,6 +166,15 @@ slice 6d2b builds them (2026-12-16; [ROADMAP.md](../ROADMAP.md)), but for L2518'
 across a change of leader, which slice 6n builds once the simulated Raft node holds eligibility
 back from one entry on (2026-12-17); this report's next version claims what is built.
 
+**A fault found later** (2026-12-18, slice 6n). §7.3's steps 1 to 12 under leaders that do not stay
+found that a checkpoint's content carried each voter's own allocation cursors, which differ once
+every voter has led a term with no transition after its block: then no two copies of a cut agreed,
+no cut qualified, and nothing was retired or compacted, against L2506. 'Leaders that do not stay'
+(L2506 to L2511) passed in this report's runs because their cases allocated almost nothing after a
+change of leader. The content now carries what the committed blocks give, and a case of its own
+holds it (`TesseraLeadersThatDoNotStayTest>>testACutQualifiesOnceEveryVoterHasLed`); the run and
+the fix are in the conformance report of Phase 0c ([conformance-0c.md](conformance-0c.md)).
+
 ## Unresolved limitations
 
 The differences [profile.md](profile.md) lists, among them: the trust layer and `CodeControl`

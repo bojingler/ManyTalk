@@ -36,6 +36,35 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   made to tick first; two broken variants more in §7.8, L2856 and L2857), and changes nothing else.
   The port needed no change. Committed unedited; the port's 323 references to the specification's
   lines from L2856 on, in 42 files, now cite it.
+- **The outbox model learns the fourth draft** (§6.4.1 L1616, L1620; §7.8 L2856, L2857; T27): a
+  property (P), no attempt authorized before the home commits `Registered`; after a lost
+  registration the leader withholds and reports what it holds unsent, and the operator registers
+  anew at a recipient without idempotency only on its proof that nothing under the lost
+  registration was dispatched; L2857's attempt authorized while `Pending` and a send after the loss
+  was found yield their counterexamples (35 tests in about 25 s). Three findings against the text
+  go to the administrator (ADR-T01).
+- **§7.3's steps 1 to 12 under leaders that do not stay** (L2506 to L2511 with L2522 to L2533;
+  2026-12-18): `TesseraChurnStepsTest` runs the retirement and session test as one sequence while
+  the leader is changed at intervals shorter than `T_retire` throughout, in both regimes of terms,
+  a gate run apart from the suites (T64), and both pass: 224 changes of leader and 82 waiting tails
+  with terms of 15 to 25 s, 1,461 changes and 595 tails with terms of 1 to 4 s, every retirement and
+  compaction no sooner than `T_retire` of real time after its inclusion (conformance-0c.md). The
+  run found two faults of the port, each now with a case of its own in the suites:
+  - **a checkpoint carried each voter's own allocation cursors** (§5.1; L2506), so that once every
+    voter had led a term with no transition after its block no cut qualified and nothing was
+    retired or compacted; it now carries the first serial and effect ID that no committed block
+    has taken (`TesseraHome checkpointContent`; `testACutQualifiesOnceEveryVoterHasLed`);
+  - **a new leader asked for certification only once ready** (§1.5 L871), and an idle one under
+    churn never was, so a session whose `T_session` ended at the authority was never closed at
+    the home; the leader now asks at its election, ready or not, and becomes ready only to commit
+    what is certified (`askForCertificationAtElection`, `TesseraCertificationAsker` version 2; the
+    profile's difference 31; `testAnExpiredSessionIsClosedAtTheHomeUnderIdleLeaders`).
+
+  A leader that stops ticking because nothing waits now tells its port (`TesseraHome endWaiting`;
+  the simulated world's line `#waitingEnded`), and the churn cases measure a waiting tail from the
+  tick at which the term's last waiting began, as §1.5 defines it. A finding against L871's text
+  goes to the administrator. The project's tests: 695 (655 passed and 40 skipped under the
+  reference executor, 694 and 1 under the parallel one); the oracle accepts all 249 histories.
 
 ## TM6 — Phase 0c, reclamation at scale and the outbox (2026-12-17)
 
