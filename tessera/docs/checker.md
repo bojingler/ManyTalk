@@ -1390,11 +1390,14 @@ never registers the key again on its own, sends nothing it holds unsent under an
 the lost registration and reports it, takes an item not yet `Resolved` to `UnresolvedDelivery`,
 from `Registered` or from `Dispatching`, and compacts a `Resolved` item only on an acknowledgement
 it already held. After the loss the same finding covers what the lost registration authorized,
-the leader's reports part of it. The new registration carries the key's whole association, each
-item resolved, quarantined or open to one further attempt (L1622), and the journal authorizes
-nothing for an item it shows resolved or quarantined, a property of its own (A); a later
-reconciliation takes a quarantined item further, and a `Resolved` item is compacted on
-reconciliation's evidence with a new registration or without one. An attempt a reconciliation
+the leader's reports part of it. Reconciliation records its decisions at the journal and the
+leader learns them by lookup (L1616, v1.6's sixth draft); after a loss the operator makes the new
+registration once it resolves an item of the key or opens one to a further attempt, and records
+later decisions in it (L1622). It carries the key's whole association, each item resolved,
+quarantined or open to one further attempt, and the journal authorizes nothing for an item it
+shows resolved or quarantined, a property of its own (A); a later reconciliation takes a
+quarantined item further (a key of two items shows it), and a `Resolved` item the journal had not
+acknowledged is compacted only once the journal acknowledges it in the new registration. An attempt a reconciliation
 answered stays answered, so an item whose dispatch was lost is no longer quarantined for ever:
 wherever reconciliation comes every obligation is owed, the sweep's 362 combinations included, and
 row 3 is suspended only where reconciliation never comes. Every property holds, and so do (R), a
@@ -1403,9 +1406,10 @@ and (P), no attempt is authorized before the home commits `Registered` (L1616). 
 again on the home's own, a compaction on no evidence, a leader that sends an authorization it
 reported, a new registration on no finding, L2858's on a finding of what the recipient holds and
 what is in flight alone, L2859's attempt authorized while the home holds the item `Pending`, a
-reconciliation that overlooks an attempt a worker holds unsent, and a new registration that does
-not carry what reconciliation found each yield a counterexample naming the properties they break
-(slice 6n; 38 tests in about 27 s; the findings against L1620's text are in the design record). The checker's
+reconciliation that overlooks an attempt a worker holds unsent, a new registration that does not
+carry what reconciliation found, and a compaction on evidence outside the journal, which breaks
+(C), each yield a counterexample naming the properties they break (slice 6n; 39 tests in about
+30 s; the findings against L1620's text are in the design record). The checker's
 reading of version 11 has the journal refuse a reconciliation of a forgotten effect, as the
 implementation's test journal does (the profile's difference 30), so the histories show none of the
 reconciliation paths the model runs.

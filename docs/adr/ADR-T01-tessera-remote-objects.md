@@ -5386,3 +5386,15 @@ does not yet model a journal that loses a whole registration (L1620), which the 
   12. *A quarantined item taken further.* That a later reconciliation, once it has the finding,
       may resolve a quarantined item or open it to a further attempt is only implied (L1616);
       one sentence in L1620 or L1622 would settle it.
+- *The sixth draft in the port and the model* (2026-12-18). v1.6's sixth draft answers findings
+  10 to 12 (above). The port needed no change: its home learns a reconciliation's decision by
+  lookup (`TesseraHome journalLookedUp:reply:`), as L1616 now says; the simulated operator's
+  finding is the deployment's statement for the ordinary case too (L1638); the test journal still
+  makes no new registration after a loss (the profile's difference 30). The outbox model's leader
+  learns every decision by lookup, the operator's hand-off is gone; after a loss the new
+  registration comes with the first decision that resolves or opens an item of the key, so only a
+  key of two items shows an item carried quarantined and later taken further; a `Resolved` item
+  the journal had not acknowledged is compacted once the journal acknowledges it there, and the
+  fifth draft's compaction on reconciliation's evidence is a fault breaking (C). 39 tests. The
+  model counts a `Resolved` item the journal had not acknowledged as a decision that "resolves
+  an item of the key", since otherwise no new registration would be made for it. No finding.

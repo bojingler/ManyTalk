@@ -65,6 +65,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   tick at which the term's last waiting began, as §1.5 defines it. A finding against L871's text
   goes to the administrator. The project's tests: 695 (655 passed and 40 skipped under the
   reference executor, 694 and 1 under the parallel one); the oracle accepts all 249 histories.
+- **The outbox model and the oracle learn the sixth draft** (§6.4.1 L1616, L1622; T27): the leader
+  learns reconciliation's decisions by lookup at the journal, after a loss the new registration
+  comes with the first decision that resolves or opens an item of the key, and a `Resolved` item
+  the journal had not acknowledged is compacted once the journal acknowledges it there; the
+  compaction on reconciliation's evidence that the fifth draft allowed is now a fault breaking
+  (C) (39 tests in about 30 s). The oracle quotes L1622; no verdict changes.
 - **TESSERA v1.6's sixth draft** (2026-12-18, 13:19): the administrator's revision answers findings
   10 to 12 in five lines changed in place, so no line number moves: the deployment's statement of
   how reconciliation establishes that nothing can still arrive covers the ordinary case too
