@@ -10,10 +10,12 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.8.1** (2026-12-09), a patch release of the 0.8 series (D181), is the current release:
-both release gates passed on its tag's commit but for the items D182 and D183 waived, and the
-administrator accepted it (D184; [conformance.md](conformance.md), "At 0.8.1's cut"); 0.8.0
-(2026-12-07) was the JIT's release (D173). The 0.8 series is the one supported series (D45).
+**ManyTalk 0.8.2** (2026-12-18), the 0.8 series' second patch release (D198), is the current
+release: both release gates passed on its tree but for the items D182 and D202 waived, and the
+administrator accepted it (D203). It brings the process-local young space behind `--low-latency`
+(ADR-037), the idle trigger, the System view's counters and the job slot's fix for an LLVM
+miscompile (reported upstream). 0.8.1 (2026-12-09) and 0.8.0 (2026-12-07, the JIT's release, D173)
+came before it. The 0.8 series is the one supported series (D45).
 - **Platforms and formats:** macOS on Apple Silicon and Windows 11 on x86_64; image format 1,
   bytecode 2, runtime layout 10.
 - **The JIT** ([ADR-036](adr/ADR-036-jit.md)): on by default wherever the parallel executor runs
@@ -368,25 +370,27 @@ The [README](../README.md) gives the status in short, a line per release.
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
-**0.8.2, then 0.9.0** (D198): 0.8.2 is cut with this push (the version, its documents and the
-CHANGELOG's `[0.8.2]`), its release gates as 0.8.1's (the JIT off binding, 0.8.0's baseline) on the
-release machine and the administrator's Windows machine, then the administrator's acceptance. Then
-0.9.0: ADR-038's and ADR-039's slices (both Accepted by D201: image format 2, no older format loaded
-before 1.0) — S1 and M1 in one batch (the hashed symbol table and method dictionaries, the format's
-one move), M2 (the cache sized from the image, its clears in O(1), `--method-cache-sets`), then one
-hold for S2 and M3 —, the §34.4 baseline measured again and the checks' arm decided (D172). Before
-the table's items resume, round PF's second round (D187 (4)): the runtime's findings of the
-profiling round, every program's — - trusted slot reads in one locate, with the resized objects'
-table made weak or a header bit (one slice; the reference suite 0.91 of its time in WS-PF3's
-prototype on the Mac, 0.86 on the Linux machine at both layouts; the table a strong root that keeps
-resized objects alive); - adaptive parking, the stop's "sense of stress" (ADR-011 A.2, ADR-032 B.1
-amended; the system time of long stops down by 92 to 96 % in the prototype on the Mac, the pauses
-unchanged; on the x86 machines at 127 workers the verifying form's wall 0.85 (Windows) and 0.91
-(Linux) of the yielding base, its pauses shorter, no row slower at either layout; the waiters woken
-one after another by the release and the seat offers, a timed park a safety net only, since Windows
-rounds every short timeout to about 16 ms; a count of the wakes by timeout, and the stop timed to
-its close, wake-ups included); - an index for `sendersOf:` (about 155 ms a query at 10 000 methods,
-linear in their number).
+**0.9.0 next** (D198; 0.8.2 released 2026-12-18, D203): ADR-038's and ADR-039's slices (both
+Accepted by D201: image format 2, no older format loaded before 1.0) — S1 and M1 in one batch (the
+hashed symbol table and method dictionaries, the format's one move), M2 (the cache sized from the
+image, its clears in O(1), `--method-cache-sets`), then one hold for S2 and M3 —, the §34.4 baseline
+measured again and the checks' arm decided (D172). Before the table's items resume, round PF's
+second round (D187 (4)): the runtime's findings of the profiling round, every program's — - trusted
+slot reads in one locate, with the resized objects' table made weak or a header bit (one slice; the
+reference suite 0.91 of its time in WS-PF3's prototype on the Mac, 0.86 on the Linux machine at both
+layouts; the table a strong root that keeps resized objects alive); - adaptive parking, the stop's
+"sense of stress" (ADR-011 A.2, ADR-032 B.1 amended; the system time of long stops down by 92 to 96
+% in the prototype on the Mac, the pauses unchanged; on the x86 machines at 127 workers the
+verifying form's wall 0.85 (Windows) and 0.91 (Linux) of the yielding base, its pauses shorter, no
+row slower at either layout; the waiters woken one after another by the release and the seat offers,
+a timed park a safety net only, since Windows rounds every short timeout to about 16 ms; a count of
+the wakes by timeout, and the stop timed to its close, wake-ups included); - an index for
+`sendersOf:` (about 155 ms a query at 10 000 methods, linear in their number).
+
+Smaller items from 0.8.2's release: the System view's young-space section keeps its "Global by
+reason" line on one line, which runs past the section's right edge in a narrow window (wrap it, as
+the Processes table now scrolls); the low-space slices LS0 to LS4 of ADR-032 E.11 (D200); WS-K99's
+review nit, a count of the job slot's refused claims in the diagnostics.
 
 
 

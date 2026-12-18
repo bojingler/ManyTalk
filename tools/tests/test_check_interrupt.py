@@ -85,7 +85,11 @@ class InterruptTests(unittest.TestCase):
             out = Path(tmp)
             env = dict(os.environ, IGNORE_TERM="1") if ignore_term else None
             own_group = how in ("hup", "limiter")
-            proc = subprocess.Popen(proctree.args([BASH, "-c", program(out)]), cwd=REPO, stdout=subprocess.PIPE,
+            # The program goes to bash as a file, not as one `-c` argument: Git Bash's
+            # runtime cuts an argument a native caller passes at 8 186 characters (D202).
+            script = out / "program.sh"
+            script.write_text(program(out), encoding="utf-8", newline="\n")
+            proc = subprocess.Popen(proctree.args([BASH, script.as_posix()]), cwd=REPO, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, env=env, start_new_session=own_group)
             try:
                 files = [out / f"{n}.{kind}" for n in ("a", "b") for kind in ("subshell", "child", "grandchild")]

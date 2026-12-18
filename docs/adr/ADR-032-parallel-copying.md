@@ -4761,6 +4761,13 @@ operation, none read by another thread — two in the standard library's `mpmc::
 for them; the pass's move is a defect only where another thread reads the moved store, as the job
 slot's helpers did.
 
+**Upstream** (2026-12-18): reported as
+[llvm/llvm-project#253694](https://github.com/llvm/llvm-project/issues/253694), with a reduced
+test case of ten IR lines and its mirror for an acquire load: `AArch64LoadStoreOptimizer` checks the
+instructions between a pair with `MachineInstr::mayAlias` alone, which ignores atomic ordering. It
+reproduces with LLVM 23.1.5 (rustc 1.100.1's), 23.1.7, 23.1.8 and main (24.0.0git, 2026-12-17);
+WS-K99's form stands until a rustc carries the fix.
+
 **As built** (WS-K99, from WS-K98's proposal, after RV-K99). The slot holds four words on its cache
 line: the job's own address, its entry (`join::<H>`, a function that takes part in a job of type
 `H` under `or_abort_job`), `users` and `seats`. `publish::<H>` claims the slot by a compare-and-swap

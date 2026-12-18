@@ -814,8 +814,13 @@ evaluator closes with its session, and the listener with **Stop server…**.
 - the logical kind of a wait (`service` for a socket read or accept, `future`, `checkpoint`,
   `sleep`, `access` for a waiting shared-storage access, …);
 - the interpreter steps so far;
-- and, in the **Transaction** column, the mark `attempt` on a process that runs a transaction
-  (inside an attempt or at its retry point; ADR-019 N).
+- in the **Transaction** column, the mark `attempt` on a process that runs a transaction (inside
+  an attempt or at its retry point; ADR-019 N);
+- and under `--low-latency` (since slice WS-Y4; ADR-037) **Local words** and **Local freezes**, the
+  chunk words and the freezes of the process's local domain, both columns hidden without the switch.
+
+The table scrolls sideways where the window is narrower than its columns, so every row's **Server
+control** stays within reach.
 
 There is one row per process the scheduler knows:
 
@@ -1212,12 +1217,6 @@ reports what the session runs with and what its heap does now, from one operatio
 which `ToolSession` builds from `RuntimeDiagnostics` ([Protocol](#protocol)). It also runs a
 collection on request and changes the tunable parameters while the session runs.
 
-![The System tab: Options in effect, The heap now, The copy threads' count-up, Counts and Tunables,
-each under the diagnostics badge, below Refresh, Auto-refresh every, the two Collect garbage buttons
-and Show](images/web-tools/system.png)
-
-*Notice the Tunables' Apply, and Collect garbage and Show in the toolbar.*
-
 The toolbar has:
 
 - **Refresh**;
@@ -1242,6 +1241,10 @@ outside the logical lifecycle APIs and outside the Level 0 refinement guarantee 
 an application decides on. Words are shown with MiB beside them, times in milliseconds, the share in
 per cent.
 
+Each section below is pictured from a 0.8.2 server started with `--parallel` and `--low-latency`
+and `MANYTALK_JIT_STATS=1`, after a few evaluations that allocated, committed transactions and
+looped.
+
 - **Options in effect**: the session's runtime options ([cli.md](cli.md), section 2) as the image
   reads them back:
   - the executor and its worker threads with the pools, the secondary pool (`--secondary-pool`);
@@ -1252,6 +1255,11 @@ per cent.
     (`--heap-fixed`);
   - the copy threads in force with the start's knee — the count-up's, or `--gc-threads`' count — and
     V₀ in force, the placement and the compaction setting in force.
+
+  ![Options in effect: the executor, its workers and pools, the seed, Level 0, the ledger's
+  capacities, the heap's ceiling, the copy threads, V₀, the placement and the
+  compaction](images/web-tools/system-options.png)
+
 - **The heap now**:
   - the live words the last collection left, the threshold (the live words and the budget the heap
     rule placed above them);
@@ -1261,6 +1269,10 @@ per cent.
     time spent in pauses;
   - the compactions with their last and longest pause, `auto`'s switches and whether the heap is
     switched (ADR-032 E, ADR-034 B).
+
+  ![The heap now: the live words, the threshold, the carved and touched words, the collections and
+  compactions with their pauses](images/web-tools/system-heap.png)
+
 - **Collections by trigger and pause** (since slice WS-E11; ADR-032 E, E.10; `RuntimeDiagnostics
   collections` read by `ToolSession >> triggersOver:` and `pausesOver:`), every global collection
   counted once in each part at its end, each part summing to the collections:
@@ -1270,11 +1282,19 @@ per cent.
     full (a refill refused at the allocation bound asks a global stop);
   - **By pause**: below 1 ms, 1 to 10, 10 to 50, 50 to 100, 100 ms and more, and the hiccups, those
     of 50 ms and more — the timed holds' measure.
+
+  ![Collections by trigger and pause: the global collections by what asked for them and by their
+  pause](images/web-tools/system-collector.png)
+
 - **The idle trigger** (since slice WS-E11; ADR-032 E.10; `RuntimeDiagnostics idleTrigger`): whether
   it is on (`--gc-idle`; on by default under `serve` and `mcp`), its collections and those a process
   waited for, the memory backstop's compactions and their waits, the quiet gaps it declined — not
   worthwhile, the predicted pause past the bound, an actor's turn pending —, the decisions a timer
   put off, and the last and the longest idle collection's predicted pause against the actual one.
+
+  ![The idle trigger: its setting, its collections and waits, the gaps it declined and its predicted
+  pauses](images/web-tools/system-idle-trigger.png)
+
 - **The process-local young space** (since slice WS-Y4; ADR-037, the administrator's decision D193
   (6); `RuntimeDiagnostics localSpace` read by `ToolSession >> localSpaceDiagnostics`): without
   `--low-latency` one line, that it is not engaged — nothing of it is counted then —; with it:
@@ -1302,16 +1322,29 @@ per cent.
   - **Checks**: the foreign slow paths and the violations the checks found (0 unless they run).
 
   The Processes view's table gains **Local words** and **Local freezes**, each process's domain's
-  chunk words and freezes (blank without the switch).
+  chunk words and freezes, shown only under the switch.
+
+  ![The process-local young space under --low-latency: in force, words, freezes by cause, local
+  collections, escapes, the space now, global stops, the Freeze rows and the
+  checks](images/web-tools/system-local-space.png)
+
 - **The copy threads' count-up**: `RuntimeDiagnostics copyThreads` — the knee, V₀, the placement,
   the count-up's time and why it ended, its steps (threads, words, time), the threads the last
   collection copied with and was offered, the observer's comparison (ADR-032 D.3 to D.5). The
   start's knee stays reported when the copy threads are set at run time.
+
+  ![The copy threads' count-up: the knee, V₀, the placement, the count-up's time and
+  steps](images/web-tools/system-copy-threads.png)
+
 - **Transactions over the session** (since slice WS-E11; ADR-019 N as amended; `RuntimeDiagnostics
   transactions`): the transactions committed; retried, a conflict's retries (nothing waited for
   beyond the backoff) and those that waited for a grant or a pending state apart; aborted, by an
   exception that crossed the boundary, a cancellation and a witness exhaustion — counted where an
   attempt ends, beside the Processes view's live *Provisional attempts*.
+
+  ![Transactions over the session: committed, retried and aborted by
+  cause](images/web-tools/system-transactions.png)
+
 - **The JIT** (since slice WS-E11; ADR-036 as amended; `RuntimeDiagnostics jit` read by
   `ToolSession >> jitDiagnostics`):
   - **The code region**: the setting (`--jit`), the code table's entries — a method in a mode each —
@@ -1321,10 +1354,21 @@ per cent.
   - **Exits to the interpreter by cause**: one row per cause while `MANYTALK_JIT_STATS` merges the
     workers' counts; otherwise a line saying so — an exit is counted on its worker alone, and the
     page adds no count to the exit path.
+
+  ![The JIT: the code region and the exits to the interpreter by
+  cause](images/web-tools/system-jit.png)
+
 - **Counts**: the admission ledger's fifteen counts with their capacities, the actors' counts, the
   weak references the collections cleared and, under a Level 0 form, Level 0's counts.
+
+  ![Counts: the admission ledger's counts, the actors and the weak
+  references](images/web-tools/system-counts.png)
+
 - **Tunables**: a row per parameter — its value in force, its allowed range, a field for a new value
   and **Apply** (`system.set`).
+
+  ![Tunables: the copy threads and the compaction, each with its value in force, its range and
+  Apply](images/web-tools/system-tunables.png)
 
 The administrator chose two tunables on 2026-11-19, the collector's knobs:
 
