@@ -179,6 +179,7 @@ mod image;
 #[cfg(feature = "interp-stats")]
 pub mod interp_stats;
 mod local;
+mod low_space;
 #[cfg(any(feature = "gc-log", feature = "gc-census"))]
 pub mod nursery;
 pub mod roots;
@@ -237,6 +238,10 @@ pub use local::{
     MAX_LOCAL_WORDS, MIN_BUDGET_WORDS, OWNER_DOMAIN, OWNER_FROZEN, OWNER_LX, POISON,
     SLOW_COLLECTION_NS, StackMark, StoreForm, TOP_ROWS, Unengaged, local_slow_paths,
     note_native as local_note_native, report_from_env as local_report_from_env, with_local_config,
+};
+pub use low_space::{
+    CRITICAL_FREE, CRITICAL_LEAVE, CRITICAL_ROW, LOW_ENTER, LOW_LEAVE, LowSpaceMark,
+    LowSpaceReading, LowSpaceState,
 };
 pub use roots::{
     RecordDifference, RootRecord, TEST_BUILD, VisitRecords, VisitsDiffer, check_visits,
@@ -1547,6 +1552,33 @@ impl SharedHeap {
     /// collection's end counts both inside its round).
     pub fn collection_counts(&self) -> CollectionCounts {
         self.rule.counts.snapshot()
+    }
+
+    /// The low-space levels' reading (ADR-032 E.11.4 part 1; slice WS-LS1):
+    /// `RuntimeDiagnostics lowSpace`'s record but its `waiting`, which the scheduler counts.
+    pub fn low_space(&self) -> LowSpaceReading {
+        self.rule.low.reading()
+    }
+
+    /// The low-space signal count, entries into either level: one relaxed load, for the
+    /// executor's scheduling points and `RuntimeDiagnostics awaitLowSpaceAfter:` (E.11.4 part 2).
+    #[inline]
+    pub fn low_space_signals(&self) -> u64 {
+        self.rule.low.signals()
+    }
+
+    /// The low-space change count, entries and exits: one relaxed load, for the registered
+    /// watchers and `RuntimeDiagnostics lowSpaceChanges` (E.11.10).
+    #[inline]
+    pub fn low_space_changes(&self) -> u64 {
+        self.rule.low.changes()
+    }
+
+    /// Turns the low-space reporter on with the setting its low line names (`--heap-limit 64M`),
+    /// or off with `None` (ADR-032 E.11.4 part 1): the session's `run`, `test`, `serve` and `mcp`
+    /// turn it on; a library's heap writes nothing.
+    pub fn set_low_space_reporter(&self, setting: Option<String>) {
+        self.rule.low.set_reporter(setting);
     }
 
     /// Whether every allocation first collects.
@@ -2872,6 +2904,13 @@ impl Heap {
             };
             self.shared.handshake.wait_parked(&others);
             self.publish_tlab();
+            // ADR-032 E.11.7's F1 (slice WS-LS1): the young space's stop is allocation-driven
+            // where it was needed — its leader finds space 3 carved out at the round's start.
+            let driven = match trigger {
+                Trigger::Threshold => true,
+                Trigger::LocalSpaceFull => self.shared.local_carved_out(),
+                _ => false,
+            };
             if kind == RoundKind::Collect {
                 // At most the leader, the stopped workers and the woken copy threads (the
                 // review's finding m2): a leader that copies alone lays the heap out at one
@@ -2883,8 +2922,29 @@ impl Heap {
                 self.shared
                     .collect_world(roots, &others, cause, threads, request);
                 // Slice WS-E11: the collection's trigger and its pause's bucket, at its end.
-                let pause = lock(&self.shared.stats).last_pause;
+                let (pause, collections) = {
+                    let stats = lock(&self.shared.stats);
+                    (stats.last_pause, stats.collections)
+                };
                 self.shared.rule.counts.note(trigger, pause);
+                // ADR-032 E.11 (slice WS-LS1): the low-space levels' step, inside the round.
+                if !matches!(cause, Cause::CountUp(_)) {
+                    let _mark = self.shared.rule.low.step(
+                        self.shared.live.load(Ordering::Acquire),
+                        self.shared.rule.low.bound(),
+                        driven,
+                        collections,
+                        {
+                            let now = std::time::Instant::now();
+                            now.checked_sub(pause).unwrap_or(now)
+                        },
+                        pause,
+                    );
+                    #[cfg(feature = "gc-log")]
+                    if let Some(mark) = _mark {
+                        gc_log::amend_low_space(mark.name());
+                    }
+                }
             }
             // The copy threads woken for the round park again (also on a panic's unwinding).
             drop(round);
@@ -2896,6 +2956,13 @@ impl Heap {
             kind == RoundKind::Collect && self.shared.post_pages()
         });
         self.shared.handshake.close(epoch, &others);
+        // ADR-032 E.11.4 part 1 (slice WS-LS1): the reporter's lines, after the release, never
+        // inside the stop.
+        if kind == RoundKind::Collect {
+            for line in self.shared.rule.low.take_lines() {
+                eprintln!("{line}");
+            }
+        }
         // ADR-032 B.4: once a collection's live words pass the mark, the copy threads are created,
         // after the round, never inside one.
         if kind == RoundKind::Collect

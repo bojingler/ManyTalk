@@ -207,6 +207,9 @@ D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A1
   frames the collections' roots read, the frozen and pooled words, the stops' words — and last
   `topRows`, the `Freeze` rows that froze the most as read-only `{ row. freezes }` records (the
   row's name a Symbol), the earlier elements in their places.
+- `lowSpaceStats` (`RuntimeDiagnostics lowSpace`; ADR-032 E.11.4 part 1, WS-LS1) answers the heap's
+  low-space levels (`mt_heap::SharedHeap::low_space`) as a read-only record, its state a Symbol
+  (`#normal`, `#low`, `#critical`), the rest counts; a diagnostic.
 - `AuthorityTables` keeps a sorted index of each region's valid range registrations, so that
   §4.13.4's disjointness test costs O(log n).
 

@@ -378,6 +378,22 @@ words** (ADR-033 H.5; slice WS-FC2), with the region formed (`--gc-frozen-code o
 a reservation of its own, committed as the load and each re-form fill it — about 16 MiB for the
 kernel image —, above the semispaces' halves of the ceiling, as the side tables are.
 
+**Low space** ([ADR-032 E.11](adr/ADR-032-parallel-copying.md); the administrator's decision D200;
+slice WS-LS1). Under a ceiling — `--heap-limit`, or the default — or `--heap-fixed`, the heap reads
+at the end of every global collection its live words against the threshold's bound: it enters **low
+space** at a collection that leaves 3/4 of the bound or more live (left at 0.6 or less) and, while
+low, becomes **critical** after 5 allocation-driven collections in a row each leaving under 2 % of
+the bound free (left at 5 %). `run`, `test`, `serve` and `mcp` write one line on standard error at
+each entry, at most one a minute per level — the low level's a statement, `manytalk: low space: 82 %
+of the heap's bound live after a collection (37.0 of 45.1 MiB, --heap-limit 64M; ADR-032 E.11)`,
+the critical one's with advice, `manytalk: critical: 5 collections in a row left under 2 % of the
+heap's bound free (0.6 %; 98 % of the time since in collections); give the program more memory or
+let it free some`. A signal, never an error: a request that does not fit after a collection is out
+of memory as before (E.8; D199). `test`'s results file names the run's episodes (`low_space`), and
+the measuring build `gc-log` marks the collection that enters or leaves a level
+(`low_space=enter|leave|critical`). `RuntimeDiagnostics lowSpace` reads the levels
+([below](#7-diagnostics-from-inside-the-image)).
+
 ### The copy threads
 
 **`--gc-threads N`** ([ADR-032 B, D.4, D.6](adr/ADR-032-parallel-copying.md); slice WS-R1P.1) copies
@@ -1695,6 +1711,11 @@ What a session runs with, read from inside it (`corpus/System/RuntimeDiagnostics
   ([getting-started.md](getting-started.md#13-the-collector));
 - `RuntimeDiagnostics compactions` — the compactions and the `--gc-compact` setting in force;
 - `RuntimeDiagnostics collections` — the collections' count and pauses;
+- `RuntimeDiagnostics lowSpace` (slice WS-LS1) — the heap's low-space level (`#normal`, `#low`,
+  `#critical`), its signals, episodes and entries into critical, the last collection's live words,
+  bound and room, the episode's least room and age, the critical row's length, the processes
+  waiting for a signal, the level changes and the collections that entered each level
+  ([low space](#the-heap));
 - `RuntimeDiagnostics idleTrigger` (slice WS-K92) — the idle trigger's counts: on or off, its
   collections and the waits on them, the backstop's, the gaps it declined and the decisions put
   off, the last and the longest idle collection's predicted pause and pause in microseconds

@@ -301,11 +301,12 @@ mod tests {
         // space's collection on request and its counters, diagnostics. Slice WS-E11 (ADR-019 N,
         // ADR-036 as amended): `transactionStats` and `jitStats`, the session's transaction totals
         // and the JIT's reading behind `RuntimeDiagnostics transactions` and `jit`, diagnostics.
+        // Slice WS-LS1 (ADR-032 E.11): `lowSpaceStats`, the heap's low-space levels, a diagnostic.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 306);
+        assert_eq!(entries.len(), 307);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -313,7 +314,7 @@ mod tests {
         assert_eq!(
             classes,
             BTreeMap::from([
-                ("diagnostic", 47),
+                ("diagnostic", 48),
                 ("forbidden", 94),
                 ("transactional", 165),
             ])

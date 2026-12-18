@@ -3300,6 +3300,48 @@ pub fn idle_trigger_stats(
     Ok(PrimResult::Return(record))
 }
 
+/// `RuntimeDiagnostics class >> lowSpace` (ADR-032 E.11.4 part 1; §29.1, §31; slice WS-LS1): the
+/// heap's low-space levels, a read-only record `{ state. signals. episodes. criticals. liveWords.
+/// boundWords. roomWords. lowestRoomWords. inRow. sinceMillis. waiting. changes. enteredAt.
+/// criticalAt }` — `#normal`, `#low` or `#critical`; the signals (entries into either level), the
+/// episodes and the entries into critical so far; the last global collection's live words, the
+/// bound it read and the room between them; the least room since the episode began; the critical
+/// row's length; the episode's age in wall-clock milliseconds (0 when normal; a diagnostic that
+/// differs between runs of a seed); the processes waiting in `awaitLowSpaceAfter:`; the level
+/// changes, entries and exits; and, appended by the slice, the heap's collection count at the last
+/// entry into low space and into critical (0 for none). A heap without a ceiling or a fixed size
+/// has no bound: every element 0, `#normal`. Counts only. Diagnostics: runs inside a transaction
+/// unrolled back.
+pub fn low_space_stats(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let r = heap.low_space();
+    let state = interp.intern(heap, process, r.state.name().as_bytes())?;
+    let count = |n: u64| small(i64::try_from(n).unwrap_or(i64::MAX));
+    let words = |n: usize| small(i64::try_from(n).unwrap_or(i64::MAX));
+    let values = [
+        state,
+        count(r.signals),
+        count(r.episodes),
+        count(r.criticals),
+        words(r.live_words),
+        words(r.bound_words),
+        words(r.room_words),
+        words(r.lowest_room_words),
+        count(u64::from(r.in_row)),
+        count(r.since_millis),
+        count(0),
+        count(r.changes),
+        count(r.entered_at),
+        count(r.critical_at),
+    ];
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
 /// `RuntimeDiagnostics class >> localSpace` (ADR-037; §29.1, §31; slice WS-Y3, the brief's item
 /// 11): the process-local young space's counters, a read-only record `{ on. budgetWords. objects.
 /// words. collections. collectionNanos. longestNanos. markedWords. walks. escapedObjects.

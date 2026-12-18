@@ -7,6 +7,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Added
+
+- **Low space, the almost-out-of-memory signal** (ADR-032 E.11; the administrator's decision
+  D200; slice WS-LS1). Under a ceiling or `--heap-fixed` the heap reads at every global
+  collection its live words against its bound: **low** at 3/4 or more (left at 0.6), and while
+  low **critical** after 5 allocation-driven collections in a row under 2 % free (left at 5 %),
+  the young space's needed stops counted as allocation-driven (E.11.7's F1). `run`, `test`,
+  `serve` and `mcp` write one line on standard error at each entry, at most one a minute per
+  level; `RuntimeDiagnostics lowSpace` answers the levels' record; `gc-log` marks the collection
+  (`low_space=enter|leave|critical`); `test`'s results file names the run's episodes. A signal,
+  never an error: the out of memory of a request that does not fit is unchanged. `check.sh`'s
+  suite legs guard E.11.2's margin — no episode at the default ceiling, nor at `--heap-limit 48M`,
+  which the parallel interpreter's leg now runs under.
+
 ### Fixed
 
 - **Tight heaps lose less of their room to chunk tails** (ADR-032 E.11.7's F2 and F3; slice

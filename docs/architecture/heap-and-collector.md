@@ -535,6 +535,24 @@ nothing counted on the allocation path (ADR-032 E, F item 3; D92, D94; WS-R1P.3;
   reservation arm, whose tables are reservations of their own committed ahead of the mark and
   decommitted (WS-RC3); elsewhere they are freed.
 
+**Low space** (ADR-032 E.11; D200; WS-LS1; `mt_heap::low_space`). At the end of every global
+collection, inside its leader's round (`Heap::lead_as`, after the trigger's count), the heap steps
+two levels from words alone — never on the allocation path: L, the live words the collection left,
+against the **bound** the rule step placed (`Placed::bound`, noted beside the threshold:
+`SharedHeap::note_low_space_bound`), the copying bound or C′ under a ceiling, the fixed heap less
+the region under `--heap-fixed`; a heap with neither has no bound and no signal. **Low** is entered
+at x = L ÷ bound ≥ 3/4 and left at ≤ 0.6; while low, **critical** follows 5 allocation-driven
+collections in a row each under 2 % of the bound free and is left at 5 % (the constants `LOW_ENTER`,
+`LOW_LEAVE`, `CRITICAL_ROW`, `CRITICAL_FREE`, `CRITICAL_LEAVE`). Allocation-driven are a full space
+(`Trigger::Threshold`) and the young space's stop where its leader finds space 3 carved out at the
+round's start (`SharedHeap::local_carved_out`; E.11.7's F1); every request neither counts nor breaks
+the row. The state lives in the rule's box (`RuleCell::low`), so `SharedHeap`'s fields keep their
+offsets; two counts — signals (entries) and changes (entries and exits) — are atomics for one
+relaxed load at the executor's scheduling points. `SharedHeap::low_space` answers the reading
+(`RuntimeDiagnostics lowSpace`), `gc-log` marks the collection (`low_space=enter|leave|critical`),
+and the leader writes the reporter's lines after the round's release, at most one a minute per
+level, when the session turned the reporter on (`set_low_space_reporter`).
+
 ## The count-up
 
 At every start of `run`, `test`, `serve` and `verify --fixpoint`, before the image loads, the

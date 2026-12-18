@@ -1904,6 +1904,22 @@ impl SharedHeap {
         eprintln!("local: I1 violation: {what}");
     }
 
+    /// Whether space 3 is carved out (ADR-032 E.11.7's F1 and F3 (a); slice WS-LS1): less than a
+    /// granule left below the allocation bound, the active space's carve counted, and no pooled
+    /// chunk — what a domain's refill would find. Read at a stop's start, inside its round, so
+    /// that the young space's stop counts toward E.11's critical row only where it was needed.
+    /// `false` without the switch.
+    pub(crate) fn local_carved_out(&self) -> bool {
+        if !self.config.low_latency {
+            return false;
+        }
+        let room = self
+            .allocation_bound()
+            .saturating_sub(self.active_space().top())
+            .saturating_sub(self.space3().top());
+        room < GRANULE_WORDS && lock(&self.local.pool).free.is_empty()
+    }
+
     /// The words debited from the threshold since the last stop (escapes, whole freezes, orphans
     /// past their allowance): what the idle trigger counts as allocated beside the global chunks'
     /// words (ADR-032 E.10 as amended by slice WS-Y3b). 0 without the switch.

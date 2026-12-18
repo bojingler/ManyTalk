@@ -1190,6 +1190,28 @@ impl RuntimeOptions {
             })
     }
 
+    /// The heap's bound as the low-space reporter's line names it (ADR-032 E.11.4 part 1; slice
+    /// WS-LS1): `--heap-fixed 24M`, `--heap-limit 64M`, or the default ceiling with its size.
+    pub fn heap_setting_text(&self) -> String {
+        let size = |words: usize| {
+            let bytes = (words as u64).saturating_mul(8);
+            match bytes {
+                b if b % (1 << 30) == 0 => format!("{}G", b >> 30),
+                b if b % (1 << 20) == 0 => format!("{}M", b >> 20),
+                b if b % (1 << 10) == 0 => format!("{}K", b >> 10),
+                b => format!("{b}"),
+            }
+        };
+        match (self.heap_fixed_words, self.heap_limit_words) {
+            (Some(fixed), _) => format!("--heap-fixed {}", size(fixed)),
+            (None, Some(limit)) => format!("--heap-limit {}", size(limit)),
+            (None, None) => format!(
+                "the default ceiling of {}, a quarter of memory",
+                size(default_ceiling_words())
+            ),
+        }
+    }
+
     /// The session's own heap ceiling in bytes, its memory over both semispaces (ADR-032 E.8):
     /// `--heap-limit`, twice `--heap-fixed` (its two semispaces each held at the size), else the
     /// default ([`default_ceiling_words`]: a quarter of the memory, a cgroup's or a Job Object's
@@ -1849,6 +1871,12 @@ impl Session {
         } = opened;
         let mut session =
             Session::over_with(heap, values, echo, image_flags::booted(meta.flags), options);
+        // ADR-032 E.11.4 part 1 (slice WS-LS1): the low-space reporter's lines on standard error
+        // for every session a command opens from an image (`run`, `test`, `serve`, `mcp`).
+        session
+            .heap
+            .shared()
+            .set_low_space_reporter(Some(options.heap_setting_text()));
         // The image's idle actors (ADR-017 H), before anything allocates: nothing has run yet,
         // so the persisted roots are where the load put them.
         session

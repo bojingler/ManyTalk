@@ -617,11 +617,28 @@ features_cargo test -p mt-heap --lib --features mt-heap/barrier-verify -- barrie
 step "cargo test --features heap-verify (the heap's property tests, the verifier after every collection; ADR-034 E.4)"
 features_cargo test -p mt-heap --test properties --features mt-heap/heap-verify
 
+# ADR-032 E.11.8 (slice WS-LS1): a guard on E.11.2's margin. The image suite enters no low-space
+# episode — the reporter writes no line on standard error — at the default ceiling and at
+# `--heap-limit 48M` (E.11.6: x at most 0.157 there, low space at 3/4). Runs its arguments with
+# their standard error copied into the file $1 and fails on a reporter's line.
+without_low_space() {
+    local log=$1 status=0
+    shift
+    { "$@" 2>&1 1>&3 3>&- | tee "$log" >&2; } 3>&1 || status=$?
+    if grep -Eq '^manytalk: (low space|critical): ' "$log"; then
+        printf 'error: the suite entered low space (ADR-032 E.11.2): %s\n' \
+            "$(grep -Em1 '^manytalk: (low space|critical): ' "$log")" >&2
+        return 1
+    fi
+    return "$status"
+}
+
 # b. The whole image suite under the reference executor, alone: its three tests that time
 # themselves and two classes that serve in real time. Since slice WS-J1c with its results file, the
-# oracle of the JIT's differential below.
+# oracle of the JIT's differential below. Since slice WS-LS1 under the low-space guard.
 step "the whole image suite, the reference executor, on the release binary (WS-K14; the suite's per-test limits need it)"
-./target/release/manytalk test --image "$image" --coverage -o "$check_dir/reference.json"
+without_low_space "$check_dir/reference.stderr" \
+    ./target/release/manytalk test --image "$image" --coverage -o "$check_dir/reference.json"
 
 # c. Side by side (slice WS-K85), each run as it ran alone, into a log of its own printed whole as
 # it ends; every run goes whatever another answered.
@@ -641,9 +658,11 @@ tail_legs() {
 
 tail_parallel() {
     # Since slice WS-J5a the interpreter's run, `--jit off` stated (the JIT's differential below
-    # runs the same suite with the JIT on).
-    step "the whole image suite, the parallel executor, the interpreter (--jit off), on the release binary (WS-K14; slice WS-J5a)"
-    ./target/release/manytalk test --image "$image" --parallel --jit off
+    # runs the same suite with the JIT on). Since slice WS-LS1 under a ceiling of 48 MiB and the
+    # low-space guard (ADR-032 E.11.8: no episode; E.11.6 counted the suite passing there).
+    step "the whole image suite, the parallel executor, the interpreter (--jit off), --heap-limit 48M, on the release binary (WS-K14; slices WS-J5a, WS-LS1)"
+    without_low_space "$check_dir/parallel.stderr" \
+        ./target/release/manytalk test --image "$image" --parallel --jit off --heap-limit 48M
     step "done"
 }
 

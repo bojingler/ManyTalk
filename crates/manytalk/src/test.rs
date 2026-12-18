@@ -2537,6 +2537,17 @@ pub fn run(args: &TestArgs) -> ExitCode {
             &runner.limits,
             &results,
         );
+        // ADR-032 E.11.4 part 1 (slice WS-LS1): the run's low-space episodes and entries into
+        // critical, the session's heap's (a `--jobs` run's shards report theirs on standard error).
+        let low = session.heap.low_space();
+        let json = json.replacen(
+            "  \"run\": {\n",
+            &format!(
+                "  \"run\": {{\n    \"low_space\": {{\"episodes\": {}, \"criticals\": {}}},\n",
+                low.episodes, low.criticals
+            ),
+            1,
+        );
         if let Some(parent) = output.parent()
             && !parent.as_os_str().is_empty()
             && let Err(error) = std::fs::create_dir_all(parent)

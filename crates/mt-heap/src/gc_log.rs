@@ -76,6 +76,9 @@ pub struct GcRecord {
     /// nanoseconds and whether a process waited for it (became runnable, or its sleep's deadline
     /// passed, during the stop); `None` for every other collection.
     pub idle: Option<(u64, bool)>,
+    /// The low-space level this collection entered or left (ADR-032 E.11.4 part 1; slice
+    /// WS-LS1): `enter`, `leave` or `critical`; `None` for a collection that changed none.
+    pub low_space: Option<&'static str>,
     /// The probe's reading when this collection was one (the owner's decision D108; slice
     /// WS-R1P.9; with the measuring build `count-up-knobs` and `MANYTALK_GC_PROBE=1`,
     /// `count_up::GcProbe`).
@@ -376,6 +379,21 @@ pub(crate) fn amend_idle(predicted_ns: u64, waited: bool) {
     }
 }
 
+/// Amends the record this thread appended last — inside the collection's round — with the
+/// low-space level it entered or left (ADR-032 E.11.4 part 1; slice WS-LS1).
+pub(crate) fn amend_low_space(mark: &'static str) {
+    let Some(at) = LAST.with(Cell::get) else {
+        return;
+    };
+    if let Some(record) = RECORDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_mut(at)
+    {
+        record.low_space = Some(mark);
+    }
+}
+
 /// The records so far, a copy (for tests).
 pub fn records() -> Vec<GcRecord> {
     RECORDS.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -388,7 +406,8 @@ pub fn records() -> Vec<GcRecord> {
 /// back in it `given_back_words=<w> give_back_ns=<n>` (ADR-034 B.2, C.5), with the nursery knob
 /// set (slice WS-Z1; ADR-033 D.2) `nursery_words=<b> labelled_words=<u>`, for a collection the
 /// count-up's observer compared `slowdown_permille=<s> mismatch=<0|1>` (ADR-032 D.5; slice
-/// WS-R1P.4), for a probe of the
+/// WS-R1P.4), for one that entered or left a low-space level `low_space=<enter|leave|critical>`
+/// (ADR-032 E.11.4 part 1; slice WS-LS1), for a probe of the
 /// measuring build `count-up-knobs` `probe=<threads> probe_joined=<j> base_n=<n>
 /// base_threads=<k> base_live_words=<w> base_pause_ns=<p> gain_permille=<g>
 /// outcome=<kept|back|void>` and for an observed collection it passed over for an open attempt's
@@ -469,6 +488,10 @@ pub fn line(n: usize, r: &GcRecord) -> String {
             " idle_predicted_ns={predicted} idle_waited={}",
             u8::from(waited)
         ));
+    }
+    // ADR-032 E.11.4 part 1 (slice WS-LS1): the low-space level entered or left.
+    if let Some(mark) = r.low_space {
+        line.push_str(&format!(" low_space={mark}"));
     }
     #[cfg(feature = "count-up-knobs")]
     if let Some(p) = &r.probe {

@@ -228,7 +228,22 @@ where an outer attempt ends (ADR-019 N as amended), and jit the JIT's reading { 
 compiled. compiledBytes. usedBytes. budgetBytes. limitBytes. flushes. grows. full. exits }, the
 code region's counts as they stand and the exits from compiled code by cause only where
 MANYTALK_JIT_STATS merges them already (ADR-036 as amended). Like everything here, counts only,
-counted on slow paths, never per store, allocation, send or exit."
+counted on slow paths, never per store, allocation, send or exit.
+
+Low space, the almost-out-of-memory signal (ADR-032 E.11; the administrator's decision D200; slice
+WS-LS1): under a ceiling (--heap-limit, or the default of a quarter of memory) or --heap-fixed the
+heap reads, at the end of every global collection, its live words against its bound. It enters
+low space at a collection that leaves 3/4 of the bound or more live and leaves it at one that
+leaves 0.6 or less; while low it becomes critical after 5 allocation-driven collections in a row
+each leaving under 2 % of the bound free, and returns to low at one that leaves 5 % or more.
+lowSpace answers the read-only { state. signals. episodes. criticals. liveWords. boundWords.
+roomWords. lowestRoomWords. inRow. sinceMillis. waiting. changes. enteredAt. criticalAt }: #normal,
+#low or #critical, the entries into either level, the episodes, the entries into critical, the
+last collection's words, the least room of the episode, the critical row's length, the episode's
+age in milliseconds, the processes waiting for a signal, the level changes, and the collection
+count at the last entry into each level. manytalk run, test, serve and mcp write one line on
+standard error at each entry, at most one a minute per level. A signal, never an error: the out of
+memory of a request that does not fit stays as it was (ADR-032 E.8, D199)."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -720,6 +735,25 @@ RuntimeDiagnostics class >> idleTrigger [
 	within the predicted pause put off; and the last idle collection's predicted pause and pause,
 	and the longest one's, in microseconds (Integers). All 0 with the trigger off. Counts only."
 	<primitive: #idleTriggerStats>
+	self primitiveFailed
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> lowSpace [
+	"The heap's low-space levels, a read-only record { state. signals. episodes. criticals.
+	liveWords. boundWords. roomWords. lowestRoomWords. inRow. sinceMillis. waiting. changes.
+	enteredAt. criticalAt } (ADR-032 E.11.4; §29.1, §31; slice WS-LS1): #normal, #low (the last
+	global collection left 3/4 of the bound or more live, until one leaves 0.6 or less) or
+	#critical (while low, 5 allocation-driven collections in a row left under 2 % free, until one
+	leaves 5 %); the signals, entries into either level, so far; the episodes and the entries into
+	critical; the last collection's live words, the bound it read and the room between them; the
+	least room since the episode began; the critical row's length; the episode's age in wall-clock
+	milliseconds (0 when normal; it differs between runs of a seed); the processes waiting for a
+	signal; the level changes, entries and exits; the collection count at the last entry into low
+	space and into critical (0 for none). Without a ceiling or a fixed heap there is no bound:
+	#normal and zeros. Counts only, a diagnostic: when an episode begins depends on the
+	implementation's collection points (§31)."
+	<primitive: #lowSpaceStats>
 	self primitiveFailed
 ]
 

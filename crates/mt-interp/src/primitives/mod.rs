@@ -1356,6 +1356,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     ),
     // ADR-037 (slice WS-Y3; the brief's item 11): the local space's counters, read-only.
     entry("localSpaceStats", E::Diagnostics, system::local_space_stats),
+    // ADR-032 E.11.4 part 1 (slice WS-LS1): the low-space levels, read-only.
+    entry("lowSpaceStats", E::Diagnostics, system::low_space_stats),
     // Slice WS-E11 (the System view's group D): the session's transaction totals (ADR-019 N as
     // amended) and the JIT's reading (ADR-036 as amended), read-only.
     entry(
@@ -2478,7 +2480,8 @@ mod tests {
         // `collectLocalGarbage` and `localSpaceStats`, the process-local young space's local
         // collection on request and its counters (ADR-037 D, E.3; D193 (3)); slice WS-E11's
         // `transactionStats` and `jitStats`, the session's transaction totals and the JIT's
-        // reading (ADR-019 N, ADR-036 as amended).
+        // reading (ADR-019 N, ADR-036 as amended); slice WS-LS1's `lowSpaceStats`, the heap's
+        // low-space levels (ADR-032 E.11).
         assert_eq!(
             PRIMITIVES.len(),
             137 + 20
@@ -2504,6 +2507,7 @@ mod tests {
                 + 1
                 + 2
                 + 2
+                + 1
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

@@ -60,6 +60,14 @@ How the interpreter and authority treat a store or a conflict inside a transacti
 mode-specialised dispatch ([part 3](ownership-and-authority.md#attempt-modes)), not by a trait: the
 `TxPolicy` trait an earlier layer map named was never built (ADR-019).
 
+The `manytalk` crate's session (`session.rs`) opens a command's heap from its options
+(`--heap-limit`, `--heap-fixed`, else the default ceiling) and, for every session opened from an
+image (`run`, `test`, `serve`, `mcp`), turns the heap's low-space reporter on with the setting its
+line names (`RuntimeOptions::heap_setting_text`; ADR-032 E.11.4 part 1, WS-LS1;
+[part 5](heap-and-collector.md#the-heap-rule-and-the-ceiling)); `test`'s results file carries the
+session's episodes (`low_space`). `RuntimeDiagnostics lowSpace` is a diagnostics primitive of
+`mt_interp` (`lowSpaceStats`).
+
 Above the crates, the image carries the kernel written in ManyTalk, built from `corpus/`
 ([part 9](bootstrap-and-corpus.md)). Among it are the in-image compiler
 (`Kernel-Compiler`, [part 7](syntax-sources-image.md)), `PackageManager`,

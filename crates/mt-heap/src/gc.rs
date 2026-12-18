@@ -867,6 +867,9 @@ pub(crate) struct RuleCell {
     /// The collections by trigger and by pause (slice WS-E11; [`TriggerCounts`]), boxed here with
     /// the rule so that [`SharedHeap`]'s fields keep their offsets.
     pub(crate) counts: TriggerCounts,
+    /// The low-space levels (ADR-032 E.11; slice WS-LS1), boxed here with the rule so that
+    /// [`SharedHeap`]'s fields keep their offsets.
+    pub(crate) low: crate::low_space::LowSpace,
     /// ADR-034 C.6 (the administrator's decision D125, "Cap it"; slice WS-RC4): the words up to
     /// which the next copy commits its to-space ahead at most on Windows' reservation arm, the
     /// room the ceiling leaves, set at each collection's start
@@ -983,6 +986,7 @@ impl RuleCell {
                 compaction: AtomicU8::new(config.compaction.code()),
             },
             counts: TriggerCounts::default(),
+            low: crate::low_space::LowSpace::default(),
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
             copy_cap: AtomicUsize::new(usize::MAX),
         }
@@ -1342,6 +1346,14 @@ impl SharedHeap {
         self.capacity.store(capacity, Ordering::Release);
         self.threshold.store(threshold, Ordering::Release);
         self.rule.bound.store(bound, Ordering::Release);
+    }
+
+    /// Notes the bound in force for the low-space levels (ADR-032 E.11.1; slice WS-LS1): the
+    /// threshold's bound under a ceiling or a fixed heap, none (0) without either.
+    pub(crate) fn note_low_space_bound(&self, bound: usize) {
+        self.rule
+            .low
+            .note_bound(if self.config.held() { bound } else { 0 });
     }
 
     /// The copying bound (ADR-034 B.1, B.2; slices WS-RC2, WS-RC2d), after a collection that left
@@ -2964,6 +2976,7 @@ impl SharedHeap {
         });
         let target = placed.capacity;
         self.place_threshold(target, top.saturating_sub(live), placed.bound);
+        self.note_low_space_bound(placed.bound);
         self.live.store(live, Ordering::Release);
         // C.5: on the return the side tables' pages are given back, in the pause's note (slice
         // WS-RC2c: on macOS and Linux the tables kept; slice WS-RC3: on Windows' reservation arm
@@ -3076,6 +3089,7 @@ impl SharedHeap {
                 slowdown_permille: observed.map(|o| o.slowdown_permille),
                 mismatch: observed.is_some_and(|o| o.mismatch),
                 idle: None,
+                low_space: None,
                 #[cfg(feature = "count-up-knobs")]
                 probe: probed,
                 #[cfg(feature = "count-up-knobs")]
