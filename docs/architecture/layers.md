@@ -66,7 +66,8 @@ image (`run`, `test`, `serve`, `mcp`), turns the heap's low-space reporter on wi
 line names (`RuntimeOptions::heap_setting_text`; ADR-032 E.11.4 part 1, WS-LS1;
 [part 5](heap-and-collector.md#the-heap-rule-and-the-ceiling)); `test`'s results file carries the
 session's episodes (`low_space`). `RuntimeDiagnostics lowSpace` is a diagnostics primitive of
-`mt_interp` (`lowSpaceStats`).
+`mt_interp` (`lowSpaceStats`); the feature `count-up-knobs` of `mt_interp` puts the probe's record
+in `copyThreads`' thirteenth field since WS-LS2.
 
 Above the crates, the image carries the kernel written in ManyTalk, built from `corpus/`
 ([part 9](bootstrap-and-corpus.md)). Among it are the in-image compiler

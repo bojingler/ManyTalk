@@ -4381,7 +4381,8 @@ ToolSessionTest >> testAnswersTheSystemDiagnosticsInOneReply [
 	self assert: (#('compact' 'spread' 'none') includes: (options at: 'placement')).
 	self assert: (RuntimeDiagnostics compactions at: 8) asString equals: (options at: 'compaction').
 	heap := result at: 'heap'.
-	self assert: #('carvedWords' 'collections' 'compactionLastMillis' 'compactionMaxMillis' 'compactions' 'elapsedMillis' 'lastMillis' 'liveWords' 'maxMillis' 'pauseShare' 'sideTableWords' 'switched' 'switches' 'thresholdWords' 'totalMillis' 'touchedWords') equals: (self keysOf: heap).
+	self assert: #('carvedWords' 'collections' 'compactionLastMillis' 'compactionMaxMillis' 'compactions' 'elapsedMillis' 'lastMillis' 'liveWords' 'lowSpace' 'lowSpaceCriticals' 'lowSpaceEpisodes' 'lowestRoomWords' 'maxMillis' 'pauseShare' 'sideTableWords' 'switched' 'switches' 'thresholdWords' 'totalMillis' 'touchedWords') equals: (self keysOf: heap).
+	self assert: (RuntimeDiagnostics lowSpace at: 1) asString equals: (heap at: 'lowSpace').
 	self assert: (heap at: 'collections') >= 1.
 	self assert: (heap at: 'liveWords') > 0.
 	self assert: (heap at: 'touchedWords') >= (heap at: 'carvedWords').
@@ -4391,7 +4392,7 @@ ToolSessionTest >> testAnswersTheSystemDiagnosticsInOneReply [
 	self assert: ((heap at: 'switched') == true or: [ (heap at: 'switched') == false ]).
 	self assert: ToolSession collectionFieldNames sorted asArray equals: (self keysOf: (result at: 'collections')).
 	self assert: 10 equals: (result at: 'compactions') size.
-	self assert: 11 equals: (result at: 'copyThreads') size.
+	self assert: 12 equals: (result at: 'copyThreads') size.
 	((result at: 'copyThreads') at: 'steps') do: [ :step | self assert: #('nanos' 'threads' 'words') equals: (self keysOf: step) ].
 	self assert: 15 equals: (result at: 'ledger') size.
 	self assert: #('capacity' 'existing' 'reclaimed') equals: (self keysOf: (result at: 'actors')).

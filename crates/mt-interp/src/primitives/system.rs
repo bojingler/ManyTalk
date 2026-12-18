@@ -3333,7 +3333,7 @@ pub fn low_space_stats(
         words(r.lowest_room_words),
         count(u64::from(r.in_row)),
         count(r.since_millis),
-        count(0),
+        count(interp.sched.low_space_waiting()),
         count(r.changes),
         count(r.entered_at),
         count(r.critical_at),
@@ -3702,19 +3702,23 @@ pub fn compaction_set(
 /// that copied the last collection and those it was offered, and the observer's (D.5): the full
 /// collections over 64 MiB live it compared, the last one's slowdown against the count-up in per
 /// mille (`nil` before one) and whether it reports a mismatch (at least 4 of the last 8 observed
-/// collections past `mt_heap::count_up::OBSERVER_FACTOR`, 2 500 per mille since slice WS-P9.1).
-/// Counts only, never an address or a worker. Diagnostics.
+/// collections past `mt_heap::count_up::OBSERVER_FACTOR`, 2 500 per mille since slice WS-P9.1),
+/// and since slice WS-LS2 (RV-K99's nit; ADR-032 A.3) a twelfth, `refusedClaims`, the jobs that
+/// found the copy threads' job slot holding another job's — a second heap sharing the threads —
+/// and ran without helpers (`mt_heap::SharedHeap::job_slot_refusals`). Counts only, never an
+/// address or a worker. Diagnostics.
 ///
 /// **The probe** (the owner's decision D108; slice WS-R1P.9): in the measuring build
-/// `count-up-knobs` under `MANYTALK_GC_PROBE=1` the record has a twelfth field, a read-only `{
+/// `count-up-knobs` under `MANYTALK_GC_PROBE=1` the record has a thirteenth field (the twelfth
+/// before slice WS-LS2), a read-only `{
 /// inUse. armed. ended. probes. passed }` — the count in use (the knee until a probe was kept),
 /// the step the next eligible full collection probes (0 when none is armed), whether the probe
 /// has ended for the session, an Array of read-only `{ collection. threads. joined. liveWords.
 /// nanos. baseCollection. baseThreads. baseLiveWords. baseNanos. gainPermille. outcome }`, one a
 /// probe, the outcome `#kept`, `#back` or `#void`, and the observed collections passed over,
 /// neither probe nor comparison, for an open attempt's chunk (`mt_heap::count_up::GcProbe`).
-/// Without the variable, and in the shipped build, eleven fields as above; with it the corpus's
-/// eleven-field pin (`InspectorPrimitivesTest`) fails, as documented.
+/// Without the variable, and in the shipped build, twelve fields as above; with it the corpus's
+/// twelve-field pin (`InspectorPrimitivesTest`) fails, as documented.
 pub fn copy_thread_stats(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -3790,8 +3794,10 @@ pub fn copy_thread_stats(
             nil
         },
         interp.boolean(stats.copy_mismatch),
+        // RV-K99's nit (slice WS-LS2): the job slot's refused claims.
+        count(heap.job_slot_refusals()),
     ];
-    // D108 (measuring build): the probe's twelfth field, built before the values were read.
+    // D108 (measuring build): the probe's thirteenth field, built before the values were read.
     #[cfg(feature = "count-up-knobs")]
     let values = {
         let mut values = values.to_vec();
@@ -3805,7 +3811,7 @@ pub fn copy_thread_stats(
     Ok(PrimResult::Return(record))
 }
 
-/// `copyThreads`' twelfth field in the measuring build `count-up-knobs` (D108; slice WS-R1P.9;
+/// `copyThreads`' thirteenth field in the measuring build `count-up-knobs` (D108; slice WS-R1P.9;
 /// [`copy_thread_stats`]): `{ inUse. armed. ended. probes. passed }`, the probes an Array of
 /// read-only records, every part held on the interpreter's scratch stack while the next is
 /// allocated.

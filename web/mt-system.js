@@ -286,7 +286,18 @@ const HEAP_ROWS = [
   ['compactionLastMillis', 'Last compaction\'s pause', (v) => formatMillis(v)],
   ['compactionMaxMillis', 'Longest compaction\'s pause', (v) => formatMillis(v)],
   ['switches', 'Auto\'s switches', (v) => formatGeneric(v)],
+  // ADR-032 E.11.4 part 1 (slice WS-LS2): the low-space level, its episodes and the least room.
+  ['lowSpace', 'Low space (ADR-032 E.11)', (v) => (LOW_SPACE_STATES[v] || formatGeneric(v))],
+  ['lowSpaceEpisodes', 'Low-space episodes (entries into critical)', (v, r) => `${formatGeneric(v)} (${formatGeneric(r.lowSpaceCriticals)})`],
+  ['lowestRoomWords', 'Least room of the last episode', (v, r, w) => (r.lowSpaceEpisodes ? formatWords(v, w) : '—')],
 ];
+
+/** The low-space levels as the page names them (ADR-032 E.11.2, E.11.3). */
+const LOW_SPACE_STATES = {
+  normal: 'normal',
+  low: 'low: 3/4 or more of the heap\'s bound live after a collection',
+  critical: 'critical: collections free almost nothing',
+};
 
 const COPY_ROWS = [
   ['knee', 'Knee (the most threads a collection copies with at the start)', (v) => formatGeneric(v)],
@@ -729,7 +740,9 @@ class MtSystem extends HTMLElement {
     this.#fill('jit', rowsOf(data.jit, JIT_ROWS, wordBytes, ['exits']));
     this.#fill('jitExits', data.jit && typeof data.jit === 'object' ? exitsOf(data.jit.exits) : []);
     this.#renderLocalSpace(data.localSpace, wordBytes);
-    this.#fill('copyThreads', rowsOf(data.copyThreads, COPY_ROWS, wordBytes, ['steps']));
+    // RV-K99's nit (slice WS-LS2): the job slot's refused claims are a diagnostic's count alone; the
+    // section shows no claim's counter, so the page leaves it out.
+    this.#fill('copyThreads', rowsOf(data.copyThreads, COPY_ROWS, wordBytes, ['steps', 'refusedClaims']));
     this.#renderSteps(data.copyThreads && Array.isArray(data.copyThreads.steps) ? data.copyThreads.steps : [], wordBytes);
     this.#fill('ledger', rowsOf(data.ledger, LEDGER_ROWS, wordBytes));
     this.#fill('actors', rowsOf(data.actors, ACTOR_ROWS, wordBytes));

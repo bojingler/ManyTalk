@@ -115,6 +115,19 @@ See: ADR-011, "Implementation notes (M2 exit)".
   until the count moves or the deadline passes, comparing the count its caller read before it
   looked at its inputs, so that a process with many inputs waits without polling and loses no
   signal to a park in between.
+- **Low space's watchers** (ADR-032 E.11.4 part 2, E.11.10; D200; WS-LS2). The heap counts its
+  low-space signals (entries into low and critical) and level changes (entries and exits) at a
+  global collection's end ([part 5](heap-and-collector.md#the-heap-rule-and-the-ceiling)). The
+  executor's every scheduling decision (`Executor::run_one`, after the timers) hands both counts to
+  `Scheduler::low_space_poll`, two relaxed loads and two compares while nothing moved: the first
+  worker that sees the signal count moved wakes every process listed in `awaitLowSpaceAfter:`
+  (`lowSpaceAwait`, wait kind `#lowSpace`, `WaitReason::LowSpace`), whose re-executed send
+  compares again and parks again while unmoved; a moved change count signals the events of every
+  process registered by `watchLowSpace` (`lowSpaceWatch`; withdrawn by `lowSpaceUnwatch`,
+  `processUnwatchAll` and the process's settlement). So a signal from any collection, whoever led
+  it, wakes them after its stop, and under the reference executor at the same step of every run
+  of a seed. A low-space wait waits for allocation alone: the deadlock report names it ("waiting
+  for low space") as any wait but a service's or a sleep's.
 
 ### Hand-overs, shared state and code modification
 

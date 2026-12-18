@@ -93,7 +93,8 @@ pub fn unwatch_cell(
 }
 
 /// `Processor unwatchAll` (`processUnwatchAll`): withdraws every registration of the active
-/// process; answers how many there were.
+/// process — since slice WS-LS2 its low-space registration (`watchLowSpace`) too —; answers how
+/// many there were.
 pub fn unwatch_all(
     interp: &mut Interpreter,
     _heap: &mut Heap,
@@ -103,7 +104,9 @@ pub fn unwatch_all(
     let sink = sink_of(interp);
     let held = watch::watched_by(process.pid, &sink);
     watch::unwatch_all(process.pid, &sink);
-    ret(small(held as i64))
+    // Slice WS-LS2 (ADR-032 E.11.10): the low-space registration too.
+    let low = interp.sched.unwatch_low_space(Pid(process.pid));
+    ret(small((held + usize::from(low)) as i64))
 }
 
 /// `Processor eventCount` (`processEventCount`): the active process's event count. Fails outside
@@ -119,6 +122,85 @@ pub fn event_count(
         Some(count) => ret(small((count & ((1 << 60) - 1)) as i64)),
         None => fail(),
     }
+}
+
+/// `RuntimeDiagnostics awaitLowSpaceAfter: aCount` (`lowSpaceAwait`; ADR-032 E.11.4 part 2; slice
+/// WS-LS2): the heap's low-space signal count — its entries into low space and into critical —
+/// at once when it is not `aCount`; otherwise the process parks (`WaitReason::LowSpace`, wait kind
+/// `#lowSpace`) with no GC point between the comparison and the park, listed among the waiters
+/// the executor wakes once the count moved ([`mt_sched::Scheduler::low_space_poll`]). The send is
+/// re-executed when the process is woken: it compares again and parks again while the count has
+/// not moved, so a spurious wake costs a comparison and a signal between a watcher's last answer
+/// and its next send is never lost. Fails outside the scheduler and for an argument that is no
+/// non-negative SmallInteger.
+pub fn await_low_space(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let pid = Pid(process.pid);
+    if interp.sched.events_of(pid).is_none() {
+        return fail();
+    }
+    let Some(seen) = call
+        .arg(process, 0)
+        .small_integer_value()
+        .and_then(|n| u64::try_from(n).ok())
+    else {
+        return fail();
+    };
+    process.last_wait = None;
+    let now = heap.low_space_signals() & ((1 << 60) - 1);
+    if now != seen {
+        return ret(small(now as i64));
+    }
+    interp.sched.await_low_space(pid);
+    Ok(PrimResult::Park(WaitReason::LowSpace))
+}
+
+/// `RuntimeDiagnostics watchLowSpace` (`lowSpaceWatch`; ADR-032 E.11.10; slice WS-LS2): registers
+/// the active process as a low-space watcher, in the form of `sharedWatchCell`: every later level
+/// change — an entry or an exit — signals the process, raising its event count and ending its
+/// `Processor awaitEventAfter:forMillis:`. Answers the receiver. Fails outside the scheduler.
+pub fn watch_low_space(
+    interp: &mut Interpreter,
+    _heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let pid = Pid(process.pid);
+    if interp.sched.events_of(pid).is_none() {
+        return fail();
+    }
+    interp.sched.watch_low_space(pid);
+    ret(call.receiver(process))
+}
+
+/// `RuntimeDiagnostics unwatchLowSpace` (`lowSpaceUnwatch`; ADR-032 E.11.10; slice WS-LS2):
+/// withdraws the active process's low-space registration, if any (`Processor unwatchAll` does
+/// too); answers the receiver.
+pub fn unwatch_low_space(
+    interp: &mut Interpreter,
+    _heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    interp.sched.unwatch_low_space(Pid(process.pid));
+    ret(call.receiver(process))
+}
+
+/// `RuntimeDiagnostics lowSpaceChanges` (`lowSpaceChanges`; ADR-032 E.11.10; slice WS-LS2): the
+/// heap's count of low-space level changes, entries and exits, a SmallInteger read without
+/// allocating — what a watcher compares with the count it handled last before it reads
+/// `lowSpace`.
+pub fn low_space_changes(
+    _interp: &mut Interpreter,
+    heap: &mut Heap,
+    _process: &mut Process,
+    _call: &PrimCall,
+) -> Out {
+    ret(small((heap.low_space_changes() & ((1 << 60) - 1)) as i64))
 }
 
 /// `Processor awaitEventAfter: aCount forMillis: someMillis` (`processAwaitEvent`): `true` once the

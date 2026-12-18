@@ -259,7 +259,8 @@ seats — k − 1 for k copying threads, chosen per collection by the count-up
   retract clears the address, waits until `users` is zero, and clears the seats and the entry. The
   copy, the compaction, the re-form's mark and the verifiers' scans publish through it, one job at
   a time — a job that finds the slot claimed (a second heap sharing the copy threads) runs without
-  helpers. A helper reads nothing of the leader's frame but the job itself (WS-K98, WS-K99: the
+  helpers, counted (`JobSlot::refused`, `RuntimeDiagnostics copyThreads`' `refusedClaims`; RV-K99's
+  nit, WS-LS2). A helper reads nothing of the leader's frame but the job itself (WS-K98, WS-K99: the
   slot held the address of a fat reference on that frame, one of whose words AArch64's store-pair
   optimizer moved past the publish's release store in the heap verifier's build).
 - **Work.** Threads claim objects by a compare-and-swap of their header, scan from private stacks,

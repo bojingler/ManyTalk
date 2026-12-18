@@ -209,7 +209,11 @@ D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A1
   row's name a Symbol), the earlier elements in their places.
 - `lowSpaceStats` (`RuntimeDiagnostics lowSpace`; ADR-032 E.11.4 part 1, WS-LS1) answers the heap's
   low-space levels (`mt_heap::SharedHeap::low_space`) as a read-only record, its state a Symbol
-  (`#normal`, `#low`, `#critical`), the rest counts; a diagnostic.
+  (`#normal`, `#low`, `#critical`), the rest counts; a diagnostic. Since WS-LS2 `copyThreadStats`
+  appends the job slot's refused claims (`refusedClaims`; ADR-032 A.3), the measuring build's
+  probe record after it, and the low-space watchers' rows are `mt_facilities`' (`lowSpaceAwait`,
+  `lowSpaceWatch`, `lowSpaceUnwatch`, `lowSpaceChanges`;
+  [part 4](processes-and-scheduler.md#the-scheduler)).
 - `AuthorityTables` keeps a sorted index of each region's valid range registrations, so that
   §4.13.4's disjointness test costs O(log n).
 

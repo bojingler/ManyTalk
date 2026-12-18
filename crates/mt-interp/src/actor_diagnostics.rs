@@ -178,7 +178,8 @@ fn wait_edge(
         WaitReason::Lease(_)
         | WaitReason::Checkpoint(_)
         | WaitReason::Service(_)
-        | WaitReason::Sleep(_) => {}
+        | WaitReason::Sleep(_)
+        | WaitReason::LowSpace => {}
     }
     edge
 }

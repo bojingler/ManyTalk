@@ -92,17 +92,18 @@ InspectorPrimitivesTest >> testOwnerOfNamesTheDomainNeverATagAnAddressOrAWorker 
 
 { #category : #tests }
 InspectorPrimitivesTest >> testCopyThreadsReportTheCountThePlacementAndTheObserver [
-	"ADR-032 D.3 to D.5 (slice WS-R1P.4): copyThreads' eleven fields — the knee at least one, V0 a
+	"ADR-032 D.3 to D.5 (slice WS-R1P.4): copyThreads' twelve fields — the knee at least one, V0 a
 	count, the placement one of three, the count-up's time and its reason both present or both
 	nil, its steps { threads. words. nanos } from two threads up (D95: V0 first), the last
 	collection copied by no more threads than it was offered and offered no more than the knee,
-	and no mismatch while the observer has no factor. Under the reference executor with a Level 0 form every copy is at one
+	and no mismatch while the observer has no factor; since slice WS-LS2 the job slot's refused
+	claims, a count (RV-K99's nit). Under the reference executor with a Level 0 form every copy is at one
 	thread and no count-up runs, but under --gc-compact always, where compactions take the
 	session's count (ADR-034 A.8, question 7; slice WS-E10.2's review, n10)."
 	| record steps |
 	RuntimeDiagnostics collectGarbage.
 	record := RuntimeDiagnostics copyThreads.
-	self assert: 11 equals: record size.
+	self assert: 12 equals: record size.
 	self assert: (record at: 1) isInteger.
 	self assert: (record at: 1) >= 1.
 	self assert: (record at: 2) isInteger.
@@ -123,6 +124,7 @@ InspectorPrimitivesTest >> testCopyThreadsReportTheCountThePlacementAndTheObserv
 	self assert: (record at: 9) >= 0.
 	self assert: ((record at: 10) isNil or: [ (record at: 10) isInteger ]).
 	self assert: false equals: (record at: 11).
+	self assert: (record at: 12) >= 0.
 	((RuntimeDiagnostics workers at: 1) = #reference
 		and: [ RuntimeDiagnostics levelZeroMode ~= #disabled
 		and: [ (RuntimeDiagnostics compactions at: 8) ~= #always ] ]) ifTrue: [

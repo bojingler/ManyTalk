@@ -1656,7 +1656,7 @@ and what it measures). The default build compiles none of them.
 | `gc-census` | measuring | `MANYTALK_GC_CENSUS`, `MANYTALK_GC_NURSERY` | ADR-031 I.2, J.3 |
 | `interp-stats` | measuring | `MANYTALK_INTERP_STATS` | The engine plan's J0 (D163) |
 | `compact-regions` | measuring | The region size from `MANYTALK_COMPACT_REGION_WORDS` at compile time | ADR-034 E.2 |
-| `count-up-knobs` | measuring | `MANYTALK_COUNT_UP_SALT`, `MANYTALK_COUNT_UP_KNEE_TIMES`, `MANYTALK_COUNT_UP_REF_STRIDE`, `MANYTALK_COUNT_UP_NIL`, `MANYTALK_GC_PROBE`; `RuntimeDiagnostics copyThreads` gains a twelfth field | ADR-032 D.4, D.5; D105, D108 |
+| `count-up-knobs` | measuring | `MANYTALK_COUNT_UP_SALT`, `MANYTALK_COUNT_UP_KNEE_TIMES`, `MANYTALK_COUNT_UP_REF_STRIDE`, `MANYTALK_COUNT_UP_NIL`, `MANYTALK_GC_PROBE`; `RuntimeDiagnostics copyThreads` gains a thirteenth field (the twelfth before slice WS-LS2) | ADR-032 D.4, D.5; D105, D108 |
 | `placement` | measuring | `MT_PLACEMENT`, `MANYTALK_PLACEMENT_REPORT`, `MT_CACHE_SIMS` | ADR-025 H.4, H.5; ADR-026 B.5 |
 | `timer-period` | measuring, Windows | Nothing to give: a 1 ms system timer for the process's life; changes nothing elsewhere | ADR-025 V3 |
 | `zeroed-semispaces` | measuring, Windows | Nothing to give: the zeroed semispaces always (the option `--zeroed-semispaces` asks for them per run), and with the region formed the frozen code region's whole reservation as a zeroed allocation, at least 64 MiB committed at once (slice WS-FC2), where the shipped build commits the region's words alone; changes nothing elsewhere | ADR-025 V4 |
@@ -1707,7 +1707,8 @@ What a session runs with, read from inside it (`corpus/System/RuntimeDiagnostics
   counts;
 - `RuntimeDiagnostics copyThreads` — the knee, V₀, the placement, the count-up's time, why it ended
   (`#knee`, `#cores`, `#budget`, `#noBreakEven`, `#oneCore`, `#refused`, `#memory`) and its steps,
-  the threads the last collection copied with
+  the threads the last collection copied with, and since slice WS-LS2 the job slot's refused claims
+  (jobs that found it holding another heap's and ran without helpers)
   ([getting-started.md](getting-started.md#13-the-collector));
 - `RuntimeDiagnostics compactions` — the compactions and the `--gc-compact` setting in force;
 - `RuntimeDiagnostics collections` — the collections' count and pauses;

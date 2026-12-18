@@ -1087,6 +1087,9 @@ pub struct Scheduler {
     deques: Vec<WorkDeque>,
     /// Parallel mode's idle workers.
     idle: IdleWorkers,
+    /// The heap's low-space signals as the executor acts on them (ADR-032 E.11.4 part 2, E.11.10;
+    /// slice WS-LS2).
+    low_space: LowSpaceWaits,
     runnable: Condvar,
     /// Workers waiting on `runnable` (reference mode, and a thread that is not a worker).
     idle_workers: AtomicUsize,
@@ -1207,6 +1210,22 @@ pub enum Level0Reach {
     Hold(Pid),
 }
 
+/// The heap's low-space signals as the executor acts on them (ADR-032 E.11.4 part 2, E.11.10;
+/// slice WS-LS2): the signal and change counts it last acted on, the processes parked in
+/// `RuntimeDiagnostics awaitLowSpaceAfter:` (`WaitReason::LowSpace`) and those registered by
+/// `RuntimeDiagnostics watchLowSpace`. The executor compares the heap's counts with the acted ones
+/// at its scheduling points ([`Scheduler::low_space_poll`]): a moved signal count wakes every
+/// waiter, a moved change count signals every watcher's events.
+#[derive(Default)]
+struct LowSpaceWaits {
+    signals: AtomicU64,
+    changes: AtomicU64,
+    /// How many waiters and watchers there are, read without the locks (a settlement's look).
+    listed: AtomicUsize,
+    waiters: Mutex<Vec<Pid>>,
+    watchers: Mutex<Vec<Pid>>,
+}
+
 impl std::fmt::Debug for Scheduler {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Scheduler")
@@ -1242,6 +1261,7 @@ impl Scheduler {
             secondary: false,
             secondary_workers: 0,
             idle: IdleWorkers::new(deques.len()),
+            low_space: LowSpaceWaits::default(),
             deques,
             runnable: Condvar::new(),
             idle_workers: AtomicUsize::new(0),
@@ -2716,6 +2736,8 @@ impl Scheduler {
         if slot.watching.swap(false, Ordering::AcqRel) {
             mt_authority::watch::unwatch_process(pid.0, std::ptr::from_ref(self).cast::<()>());
         }
+        // Slice WS-LS2: and leaves the low-space lists.
+        self.unlist_low_space(pid);
         let was_live = slot.state() != SlotState::Terminal && slot.counted.load(Ordering::Acquire);
         *lock(&slot.process) = process;
         slot.wake_pending.store(false, Ordering::Release);
@@ -2974,6 +2996,103 @@ impl Scheduler {
     pub fn wake_workers(&self) {
         self.runnable.notify_all();
         self.idle.rouse_all();
+    }
+
+    // --- low space (ADR-032 E.11.4 part 2, E.11.10; slice WS-LS2) ---
+
+    /// The executor's look at the heap's low-space counts at a scheduling point: `signals`, the
+    /// entries into either level, and `changes`, entries and exits (`mt_heap::SharedHeap`'s
+    /// `low_space_signals` and `low_space_changes`, one relaxed load each). The first worker that
+    /// sees a count moved since the last look acts on it: a moved signal count wakes every process
+    /// parked in `awaitLowSpaceAfter:` — each re-executes its send, which compares again —, a
+    /// moved change count signals every registered watcher's events (`watchLowSpace`). So a
+    /// signal from any collection, whoever led it, wakes them after its round, never inside a
+    /// stop, and under the reference executor at the same step of every run of a seed. Two
+    /// relaxed loads and two compares while nothing moved.
+    #[inline]
+    pub fn low_space_poll(&self, signals: u64, changes: u64) {
+        let low = &self.low_space;
+        if low.signals.load(Ordering::Relaxed) != signals
+            && low.signals.swap(signals, Ordering::AcqRel) != signals
+        {
+            self.wake_low_space_waiters();
+        }
+        if low.changes.load(Ordering::Relaxed) != changes
+            && low.changes.swap(changes, Ordering::AcqRel) != changes
+        {
+            self.signal_low_space_watchers();
+        }
+    }
+
+    #[cold]
+    fn wake_low_space_waiters(&self) {
+        let waiters = std::mem::take(&mut *lock(&self.low_space.waiters));
+        self.low_space
+            .listed
+            .fetch_sub(waiters.len(), Ordering::AcqRel);
+        for pid in waiters {
+            self.wake(pid);
+        }
+    }
+
+    #[cold]
+    fn signal_low_space_watchers(&self) {
+        let watchers = lock(&self.low_space.watchers);
+        for &pid in watchers.iter() {
+            self.signal_event(pid);
+        }
+    }
+
+    /// Lists process `pid` among the low-space waiters before its send parks on
+    /// `WaitReason::LowSpace` (`awaitLowSpaceAfter:`); listed once.
+    pub fn await_low_space(&self, pid: Pid) {
+        let mut waiters = lock(&self.low_space.waiters);
+        if !waiters.contains(&pid) {
+            waiters.push(pid);
+            self.low_space.listed.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    /// The processes listed as waiting for a low-space signal (`RuntimeDiagnostics lowSpace`'s
+    /// `waiting`).
+    pub fn low_space_waiting(&self) -> u64 {
+        lock(&self.low_space.waiters).len() as u64
+    }
+
+    /// Registers process `pid` as a low-space watcher (`RuntimeDiagnostics watchLowSpace`;
+    /// E.11.10): every later level change, entry or exit, signals its events. Registered once;
+    /// its settlement and `unwatchAll` withdraw it.
+    pub fn watch_low_space(&self, pid: Pid) {
+        let mut watchers = lock(&self.low_space.watchers);
+        if !watchers.contains(&pid) {
+            watchers.push(pid);
+            self.low_space.listed.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    /// Withdraws process `pid`'s low-space registration (`unwatchLowSpace`, `unwatchAll`);
+    /// `true` when it had one.
+    pub fn unwatch_low_space(&self, pid: Pid) -> bool {
+        let mut watchers = lock(&self.low_space.watchers);
+        let Some(k) = watchers.iter().position(|&p| p == pid) else {
+            return false;
+        };
+        watchers.swap_remove(k);
+        self.low_space.listed.fetch_sub(1, Ordering::AcqRel);
+        true
+    }
+
+    /// A settled process leaves the low-space lists (a lock each only while any is listed).
+    fn unlist_low_space(&self, pid: Pid) {
+        if self.low_space.listed.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        self.unwatch_low_space(pid);
+        let mut waiters = lock(&self.low_space.waiters);
+        if let Some(k) = waiters.iter().position(|&p| p == pid) {
+            waiters.swap_remove(k);
+            self.low_space.listed.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 
     // --- events (slice WS-K89) ---
@@ -4155,6 +4274,11 @@ impl Scheduler {
                             format!("process {} awaiting #{awaited}", pid.0)
                         }
                     }
+                }
+                // ADR-032 E.11.4 part 2 (slice WS-LS2): a low-space wait waits for allocation
+                // alone, no pending service.
+                Some(WaitReason::LowSpace) => {
+                    format!("process {} waiting for low space", pid.0)
                 }
                 Some(other) => format!("process {} waiting on a {}", pid.0, other.kind()),
                 None => format!("process {} parked", pid.0),

@@ -370,7 +370,7 @@ ToolSession class >> compactionFieldNames [
 { #category : #constants }
 ToolSession class >> copyThreadFieldNames [
 	"The names diag.system gives the elements of RuntimeDiagnostics copyThreads (ADR-032 D.3 to D.5; slice WS-E10.2); each step's are copyThreadStepNames."
-	^ #('knee' 'breakEvenWords' 'placement' 'countUpMicros' 'ended' 'steps' 'lastThreads' 'lastPlanned' 'observed' 'lastSlowdownPermille' 'mismatch')
+	^ #('knee' 'breakEvenWords' 'placement' 'countUpMicros' 'ended' 'steps' 'lastThreads' 'lastPlanned' 'observed' 'lastSlowdownPermille' 'mismatch' 'refusedClaims')
 ]
 
 { #category : #constants }
@@ -3265,8 +3265,9 @@ ToolSession >> localSpaceDiagnostics [
 
 { #category : #'operations - system' }
 ToolSession >> heapNow: heap collections: collections compactions: compactions [
-	"diag.system's heap (slice WS-E10.2; section 29.1, 31): { liveWords, thresholdWords, carvedWords, touchedWords, sideTableWords, switched, collections, lastMillis, maxMillis, totalMillis, elapsedMillis, pauseShare, compactions, compactionLastMillis, compactionMaxMillis, switches } — the words the last collection left live, the threshold, the carved and the touched words, the side tables' words, auto's switch, the collections with their last, longest and total pause in milliseconds, the session's wall time and the share of it in pauses (totalMillis over elapsedMillis, null before any time passed), the compactions with their last and longest pause and auto's switches."
-	| total elapsed |
+	"diag.system's heap (slice WS-E10.2; section 29.1, 31): { liveWords, thresholdWords, carvedWords, touchedWords, sideTableWords, switched, collections, lastMillis, maxMillis, totalMillis, elapsedMillis, pauseShare, compactions, compactionLastMillis, compactionMaxMillis, switches, lowSpace, lowSpaceEpisodes, lowSpaceCriticals, lowestRoomWords } — the words the last collection left live, the threshold, the carved and the touched words, the side tables' words, auto's switch, the collections with their last, longest and total pause in milliseconds, the session's wall time and the share of it in pauses (totalMillis over elapsedMillis, null before any time passed), the compactions with their last and longest pause and auto's switches, and since slice WS-LS2 the low-space level (normal, low or critical), its episodes, its entries into critical and the least room of the last episode (RuntimeDiagnostics lowSpace; ADR-032 E.11)."
+	| total elapsed low |
+	low := RuntimeDiagnostics lowSpace.
 	total := collections at: 'totalMillis' ifAbsent: [ nil ].
 	elapsed := heap at: 'elapsedMillis' ifAbsent: [ nil ].
 	^ Dictionary new
@@ -3288,6 +3289,10 @@ ToolSession >> heapNow: heap collections: collections compactions: compactions [
 		at: 'compactionLastMillis' put: (compactions at: 'lastMillis' ifAbsent: [ nil ]);
 		at: 'compactionMaxMillis' put: (compactions at: 'maxMillis' ifAbsent: [ nil ]);
 		at: 'switches' put: (compactions at: 'switches' ifAbsent: [ nil ]);
+		at: 'lowSpace' put: (low at: 1) asString;
+		at: 'lowSpaceEpisodes' put: (low at: 3);
+		at: 'lowSpaceCriticals' put: (low at: 4);
+		at: 'lowestRoomWords' put: (low at: 8);
 		yourself
 ]
 

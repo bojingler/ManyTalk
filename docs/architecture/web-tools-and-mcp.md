@@ -73,7 +73,10 @@ handles (§28.1, §31):
   the idle trigger's counts; `transactions`, the session's transaction totals beside the live
   attempts ([part 6](transactions.md#the-provisional-attempts-view)); and `jit`, the JIT's reading,
   its exits by cause where `MANYTALK_JIT_STATS` merges them (`jitDiagnostics`,
-  [part 1](layers.md#the-code-region-and-the-code-table)).
+  [part 1](layers.md#the-code-region-and-the-code-table)). Since WS-LS2 its `heap` carries the
+  low-space level, episodes and least room (`heapNow:collections:compactions:` over
+  `RuntimeDiagnostics lowSpace`; ADR-032 E.11), which "The heap now" shows, and the System view's
+  lists wrap a long value within their section (`.mt-system-list`).
 - Later subsections add `test.run`, the `changes.*` operations and `approvals.answer`.
 
 ## Browsing code

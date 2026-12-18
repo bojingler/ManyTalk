@@ -1626,9 +1626,16 @@ mt-inspector[data-busy="true"] * {
   color: var(--mt-error);
 }
 
+/* The System view's lists keep a long value within their section, wrapped, rather than running
+   past its right edge in a narrow window (slice WS-LS2: the young space's "Global by reason"). */
+.mt-system-list {
+  grid-template-columns: max-content minmax(0, max-content);
+}
+
 .mt-system-list dd {
   text-align: left;
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .mt-system-parts {

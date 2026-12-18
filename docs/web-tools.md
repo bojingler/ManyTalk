@@ -1267,7 +1267,13 @@ looped.
   - the collections with their last, longest and total pause and the share of the session's wall
     time spent in pauses;
   - the compactions with their last and longest pause, `auto`'s switches and whether the heap is
-    switched (ADR-032 E, ADR-034 B).
+    switched (ADR-032 E, ADR-034 B);
+  - since slice WS-LS2 low space (ADR-032 E.11): the level — normal, low (3/4 or more of the
+    heap's bound live after a collection) or critical (collections free almost nothing) —, the
+    episodes with the entries into critical, and the least room of the last episode.
+
+  Since slice WS-LS2 a long value — the young space's "Global by reason" — wraps within its
+  section in a narrow window instead of running past its right edge.
 
   ![The heap now: the live words, the threshold, the carved and touched words, the collections and
   compactions with their pauses](images/web-tools/system-heap.png)
@@ -3232,7 +3238,9 @@ and `jit` — and `Actor defaultMailboxCapacity`.
 - `switched` (`auto`'s switch, ADR-034 B.2);
 - `collections` with `lastMillis`, `maxMillis` and `totalMillis`, `elapsedMillis` (the session's
   wall time) and `pauseShare` (the total over the wall time, `null` before any time passed);
-- and `compactions`, `compactionLastMillis`, `compactionMaxMillis` and `switches`.
+- `compactions`, `compactionLastMillis`, `compactionMaxMillis` and `switches`;
+- and since slice WS-LS2 `lowSpace` (`normal`, `low` or `critical`), `lowSpaceEpisodes`,
+  `lowSpaceCriticals` and `lowestRoomWords` (`RuntimeDiagnostics lowSpace`; ADR-032 E.11).
 
 `collections`, `compactions`, `copyThreads` (its `steps` as `{ threads, words, nanos }` records),
 `ledger` (the fifteen counts of `ledgerCounts` under their names), `actors` (`{ existing, reclaimed,

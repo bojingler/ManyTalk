@@ -1310,6 +1310,14 @@ impl SharedHeap {
         }
     }
 
+    /// The job slot's refused claims (ADR-032 A.3, slice WS-K99's claim of the entry word; RV-K99's
+    /// nit, slice WS-LS2): the jobs that found the slot holding another job's — a second heap
+    /// sharing the copy threads — and ran without helpers. `RuntimeDiagnostics copyThreads`'
+    /// `refusedClaims`, beside the threads the last collection was offered and copied with.
+    pub fn job_slot_refusals(&self) -> u64 {
+        self.copiers.slot().refused()
+    }
+
     /// The count-up's result for this heap's copy threads (ADR-032 D.4; slice WS-R1P.4), when the
     /// session ran one: what `RuntimeDiagnostics copyThreads` reports and the observer compares
     /// with (D.5).

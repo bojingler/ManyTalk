@@ -11223,7 +11223,7 @@ customElements.define(''mt-inspector'', MtInspector);
 
 { #category : #assets }
 WebAssets class >> mtSystemJs [
-	"web/mt-system.js, 59782 bytes, in 8 literals of at most 8192 bytes."
+	"web/mt-system.js, 60680 bytes, in 8 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/web-tools.md "The System
 // reporter"). What the session runs with and what its heap does now, every number an
@@ -11515,7 +11515,18 @@ const HEAP_ROWS = [
   [''compactionLastMillis'', ''Last compaction\''s pause'', (v) => formatMillis(v)],
   [''compactionMaxMillis'', ''Longest compaction\''s pause'', (v) => formatMillis(v)],
   [''switches'', ''Auto\''s switches'', (v) => formatGeneric(v)],
+  // ADR-032 E.11.4 part 1 (slice WS-LS2): the low-space level, its episodes and the least room.
+  [''lowSpace'', ''Low space (ADR-032 E.11)'', (v) => (LOW_SPACE_STATES[v] || formatGeneric(v))],
+  [''lowSpaceEpisodes'', ''Low-space episodes (entries into critical)'', (v, r) => `${formatGeneric(v)} (${formatGeneric(r.lowSpaceCriticals)})`],
+  [''lowestRoomWords'', ''Least room of the last episode'', (v, r, w) => (r.lowSpaceEpisodes ? formatWords(v, w) : ''—'')],
 ];
+
+/** The low-space levels as the page names them (ADR-032 E.11.2, E.11.3). */
+const LOW_SPACE_STATES = {
+  normal: ''normal'',
+  low: ''low: 3/4 or more of the heap\''s bound live after a collection'',
+  critical: ''critical: collections free almost nothing'',
+};
 
 const COPY_ROWS = [
   [''knee'', ''Knee (the most threads a collection copies with at the start)'', (v) => formatGeneric(v)],
@@ -11620,7 +11631,8 @@ const IDLE_ROWS = [
   [''backstops'', ''The memory backstop\''s compactions'', (v) => formatGeneric(v)],
   [''backstopWaits'', ''Of them, a process waited for'', (v) => formatGeneric(v)],
   [''unworthy'', ''Gaps declined: not worthwhile'', (v) => formatGeneric(v)],
-  [''unfit'', ''Gaps declined: the predicted pause past the bound'', (v) => formatGeneric(v)],
+'.
+		'  [''unfit'', ''Gaps declined: the predicted pause past the bound'', (v) => formatGeneric(v)],
   [''pendingTurns'', ''Gaps declined: an actor\''s turn pending'', (v) => formatGeneric(v)],
   [''deferred'', ''Decisions a timer put off'', (v) => formatGeneric(v)],
   [''lastPredictedMicros'', ''Last idle pause, predicted'', (v) => formatMicros(v)],
@@ -11631,8 +11643,7 @@ const IDLE_ROWS = [
 const TRANSACTION_ROWS = [
   [''commits'', ''Committed'', (v) => formatGeneric(v)],
   [''retries'', ''Retried'', (v) => formatGeneric(v)],
-'.
-		'  [''conflicts'', ''Of them, a conflict (no wait)'', (v) => formatGeneric(v)],
+  [''conflicts'', ''Of them, a conflict (no wait)'', (v) => formatGeneric(v)],
   [''waits'', ''Of them, waiting for a grant or a pending state'', (v) => formatGeneric(v)],
   [''aborts'', ''Aborted'', (v) => formatGeneric(v)],
   [''abortsByException'', ''By an exception that crossed'', (v) => formatGeneric(v)],
@@ -11846,7 +11857,8 @@ class MtSystem extends HTMLElement {
       return null;
     } finally {
       this.#busy = false;
-      this.#collectButton.disabled = false;
+'.
+		'      this.#collectButton.disabled = false;
       this.#applyCompactState();
     }
   }
@@ -11866,8 +11878,7 @@ class MtSystem extends HTMLElement {
     try {
       const reply = await client.request(''system.set'', { name, value });
       answer = reply;
-'.
-		'      const state = this.#tunableState.get(name);
+      const state = this.#tunableState.get(name);
       if (state) {
         state.dirty = false;
       }
@@ -11960,7 +11971,9 @@ class MtSystem extends HTMLElement {
     this.#fill(''jit'', rowsOf(data.jit, JIT_ROWS, wordBytes, [''exits'']));
     this.#fill(''jitExits'', data.jit && typeof data.jit === ''object'' ? exitsOf(data.jit.exits) : []);
     this.#renderLocalSpace(data.localSpace, wordBytes);
-    this.#fill(''copyThreads'', rowsOf(data.copyThreads, COPY_ROWS, wordBytes, [''steps'']));
+    // RV-K99''s nit (slice WS-LS2): the job slot''s refused claims are a diagnostic''s count alone; the
+    // section shows no claim''s counter, so the page leaves it out.
+    this.#fill(''copyThreads'', rowsOf(data.copyThreads, COPY_ROWS, wordBytes, [''steps'', ''refusedClaims'']));
     this.#renderSteps(data.copyThreads && Array.isArray(data.copyThreads.steps) ? data.copyThreads.steps : [], wordBytes);
     this.#fill(''ledger'', rowsOf(data.ledger, LEDGER_ROWS, wordBytes));
     this.#fill(''actors'', rowsOf(data.actors, ACTOR_ROWS, wordBytes));
@@ -12043,7 +12056,8 @@ class MtSystem extends HTMLElement {
     const names = tunables.map((t) => `${t && t.name}:${t && t.kind}`).join('','');
     if (this.#tunableRows.dataset.shape !== names) {
       this.#tunableRows.replaceChildren(...tunables.map((t) => this.#tunableRow(t)));
-      this.#tunableRows.dataset.shape = names;
+'.
+		'      this.#tunableRows.dataset.shape = names;
     }
     for (const tunable of tunables) {
       if (!tunable || typeof tunable.name !== ''string'') {
@@ -12062,8 +12076,7 @@ class MtSystem extends HTMLElement {
       state.input.disabled = !settable;
       state.apply.disabled = !settable;
       state.apply.title = settable
-'.
-		'        ? `Set ${tunable.option || tunable.name} at run time (system.set): it applies from the next collection, never inside one`
+        ? `Set ${tunable.option || tunable.name} at run time (system.set): it applies from the next collection, never inside one`
         : (tunable.reason || ''Not settable in this session'');
       if (!state.dirty && document.activeElement !== state.input) {
         state.input.value = String(tunable.value ?? '''');
@@ -12254,7 +12267,8 @@ class MtSystem extends HTMLElement {
     intervalSelect.setAttribute(''aria-label'', ''Auto-refresh interval'');
     intervalSelect.title = ''The auto-refresh interval (kept for this tab)'';
     for (const seconds of INTERVALS) {
-      const option = document.createElement(''option'');
+'.
+		'      const option = document.createElement(''option'');
       option.value = String(seconds);
       option.textContent = `${seconds} s`;
       intervalSelect.append(option);
@@ -12272,8 +12286,7 @@ class MtSystem extends HTMLElement {
     this.#compactButton.classList.add(''mt-system-compact'');
     const show = document.createElement(''fieldset'');
     show.className = ''mt-system-show'';
-'.
-		'    const legend = document.createElement(''legend'');
+    const legend = document.createElement(''legend'');
     legend.textContent = ''Show'';
     show.append(legend);
     for (const [key, title] of SECTIONS) {
@@ -12374,7 +12387,8 @@ class MtSystem extends HTMLElement {
 
     const jit = this.#section(''jit'', ''The JIT'',
       ''diag.system (RuntimeDiagnostics jit)'',
-      ''Diagnostics (ADR-036, §31): the JIT\''s setting, the code table\''s entries and those compiled, the code\''s bytes against the region\''s size and its limit, the flushes and growths, and the exits from compiled code to the interpreter by cause — counted on each worker, shown only while MANYTALK_JIT_STATS merges them. Counts only, never a method or an address.'');
+'.
+		'      ''Diagnostics (ADR-036, §31): the JIT\''s setting, the code table\''s entries and those compiled, the code\''s bytes against the region\''s size and its limit, the flushes and growths, and the exits from compiled code to the interpreter by cause — counted on each worker, shown only while MANYTALK_JIT_STATS merges them. Counts only, never a method or an address.'');
     const jitParts = document.createElement(''div'');
     jitParts.className = ''mt-system-parts'';
     jitParts.append(
@@ -12385,8 +12399,7 @@ class MtSystem extends HTMLElement {
 
     const counts = this.#section(''counts'', ''Counts'',
       ''diag.system (RuntimeDiagnostics ledgerCounts, actorCounts, weakReferences, levelZero)'',
-'.
-		'      ''Diagnostics (§31, §31.1, §21.6): the admission ledger\''s counts with their capacities, the actors that exist, were reclaimed and may exist, the weak references the collections cleared and, under a Level 0 form, Level 0\''s counts — implementation observations outside the refinement guarantee.'');
+      ''Diagnostics (§31, §31.1, §21.6): the admission ledger\''s counts with their capacities, the actors that exist, were reclaimed and may exist, the weak references the collections cleared and, under a Level 0 form, Level 0\''s counts — implementation observations outside the refinement guarantee.'');
     this.#levelZeroPart = this.#part(''Level 0'', this.#list(''levelZero''));
     this.#levelZeroPart.hidden = true;
     const other = this.#part(''Other readings'', this.#list(''other''));
@@ -12441,7 +12454,7 @@ customElements.define(''mt-system'', MtSystem);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 40483 bytes, in 5 literals of at most 8192 bytes."
+	"web/style.css, 40787 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
 		'/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
@@ -14075,9 +14088,16 @@ mt-inspector[data-busy="true"] * {
   color: var(--mt-error);
 }
 
+/* The System view''s lists keep a long value within their section, wrapped, rather than running
+   past its right edge in a narrow window (slice WS-LS2: the young space''s "Global by reason"). */
+.mt-system-list {
+  grid-template-columns: max-content minmax(0, max-content);
+}
+
 .mt-system-list dd {
   text-align: left;
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .mt-system-parts {

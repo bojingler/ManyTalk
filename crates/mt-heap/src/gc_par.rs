@@ -229,6 +229,9 @@ pub(crate) struct JobSlot {
     entry: AtomicPtr<()>,
     users: AtomicUsize,
     seats: AtomicIsize,
+    /// The claims [`publish`](Self::publish) found the slot holding another job's, so that its job
+    /// ran without helpers (RV-K99's nit; slice WS-LS2): counts only, written on that path alone.
+    refused: AtomicU64,
 }
 
 /// How a helper takes part in a job published as an `H` (slices WS-K98, WS-K99): `join::<H>`,
@@ -254,7 +257,14 @@ impl JobSlot {
             entry: AtomicPtr::new(std::ptr::null_mut()),
             users: AtomicUsize::new(0),
             seats: AtomicIsize::new(0),
+            refused: AtomicU64::new(0),
         }
+    }
+
+    /// The claims refused so far: jobs that found the slot holding another's and ran without
+    /// helpers (a second heap sharing the copy threads, [`CopyPool::lend`]).
+    pub(crate) fn refused(&self) -> u64 {
+        self.refused.load(Ordering::Relaxed)
     }
 
     /// A helper's look (a stopped worker's safepoint spin or held wait, a woken copy thread):
@@ -325,6 +335,7 @@ impl JobSlot {
             )
             .is_err()
         {
+            self.refused.fetch_add(1, Ordering::Relaxed);
             return false;
         }
         self.seats.store(

@@ -848,6 +848,11 @@ impl<'vm> Executor<'vm> {
         );
         self.ran = None;
         self.sched.fire_timers();
+        // ADR-032 E.11.4 part 2, E.11.10 (slice WS-LS2): a low-space signal or level change since
+        // the last look wakes the waiters and signals the watchers — two relaxed loads of the
+        // heap's counts and two compares while nothing moved.
+        self.sched
+            .low_space_poll(self.heap.low_space_signals(), self.heap.low_space_changes());
         // Region retirement (ADR-018 G.3): a batch when enough forgotten processes or reclaimed
         // actors are pending; a few relaxed loads otherwise.
         self.interp.retire_settled(false);

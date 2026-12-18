@@ -20,6 +20,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   never an error: the out of memory of a request that does not fit is unchanged. `check.sh`'s
   suite legs guard E.11.2's margin — no episode at the default ceiling, nor at `--heap-limit 48M`,
   which the parallel interpreter's leg now runs under.
+- **Watching for low space** (ADR-032 E.11.4 part 2 and E.11.10; slice WS-LS2).
+  `RuntimeDiagnostics awaitLowSpaceAfter: aCount` answers the heap's signal count at once when it
+  moved past `aCount` and otherwise waits (wait kind `#lowSpace`) until the executor wakes it after
+  the signal's collection — at the same step of every run of a seed under the reference
+  executor; with every process parked the wait is a deadlock. `watchLowSpace` registers a
+  process's events with every level change, entries and exits, as `watchAt:` registers a cell's
+  (`unwatchLowSpace` and `Processor unwatchAll` withdraw it), and `lowSpaceChanges` counts the
+  changes without allocating. The System view's "The heap now" shows the level, the episodes and
+  the least room, and its lists wrap a long value — the young space's "Global by reason" — within
+  the section in a narrow window.
 
 ### Fixed
 
@@ -38,6 +48,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **The job slot's refused claims are counted** (ADR-032 A.3, slice WS-K99's claim of the entry
+  word; RV-K99's nit; slice WS-LS2): `RuntimeDiagnostics copyThreads` appends `refusedClaims`, the
+  jobs that found the copy threads' slot holding another heap's and ran without helpers; the
+  measuring build's probe record moves to the thirteenth field. The System view shows no claim
+  counter and leaves it out.
 - **The job slot's compiler defect reported upstream** (ADR-032 A.3's note):
   [llvm/llvm-project#253694](https://github.com/llvm/llvm-project/issues/253694), the AArch64
   load/store pair optimizer moving a store below a store-release; it reproduces with LLVM main.
