@@ -127,7 +127,9 @@ See: ADR-011, "Implementation notes (M2 exit)".
   `processUnwatchAll` and the process's settlement). So a signal from any collection, whoever led
   it, wakes them after its stop, and under the reference executor at the same step of every run
   of a seed. A low-space wait waits for allocation alone: the deadlock report names it ("waiting
-  for low space") as any wait but a service's or a sleep's.
+  for low space") as any wait but a service's or a sleep's, and the report's confirmation polls the
+  counts first (`Executor::deadlock`), so that a waiter whose wake is still due — the collection's
+  leader held between its run's end and its next decision — is not reported.
 
 ### Hand-overs, shared state and code modification
 

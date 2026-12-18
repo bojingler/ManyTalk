@@ -302,8 +302,8 @@ McpWorkspace >> takeNotices: aBlock [
 
 { #category : #notices }
 McpWorkspace >> addNotice: aNotice [
-	"Keep aNotice for my next reply; beyond CodeDependent noticeLimit counted instead."
-	notices size >= CodeDependent noticeLimit
+	"Keep aNotice for my next reply; beyond CodeDependent noticeLimit counted instead — but a low-space notice, of which I hold one at most (McpEndpoint >> tellLowSpace:to: replaces it), which is kept whatever I hold, so that its state is told and it is never counted as a change of code (slice WS-LS4; RV-LS's note 1)."
+	((aNotice at: 'kind' ifAbsent: [ nil ]) ~= 'lowSpace' and: [ notices size >= CodeDependent noticeLimit ])
 		ifTrue: [ noticesMore := noticesMore + 1 ]
 		ifFalse: [ notices addLast: aNotice ]
 ]

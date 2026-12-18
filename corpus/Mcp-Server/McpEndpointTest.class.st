@@ -4207,3 +4207,20 @@ McpEndpointTest >> testALowSpaceNoticeHoldsNoCallAndReachesANewWorkspaceTheHookA
 			endpoint watch: false.
 			endpoint stubLowSpace: nil ]
 ]
+
+{ #category : #'tests - low space' }
+McpEndpointTest >> testALowSpaceNoticeReachesAWorkspaceHoldingItsLimitOfNotices [
+	"ADR-032 E.11.10 (slice WS-LS4; RV-LS's note 1): a workspace that already holds CodeDependent noticeLimit notices still keeps the low-space notice — never counted among the changes beyond the limit (noticesMore), which would say other writers changed code and leave the state untold —, one at most, of the present state."
+	| handle workspace |
+	handle := self open: 'full'.
+	workspace := endpoint workspaces detect: [ :each | each handle = handle ].
+	[ CodeDependent noticeLimit timesRepeat: [
+		workspace addNotice: (Dictionary new at: 'kind' put: 'gap'; at: 'count' put: 1; at: 'text' put: 'a change'; yourself) ].
+	self stubLowSpace: 'normal' changes: 0.
+	self stubLowSpace: 'low' changes: 1.
+	self stubLowSpace: 'critical' changes: 2.
+	self assert: 0 equals: workspace noticesMore.
+	self assert: #('critical') equals: ((workspace pendingNotices select: [ :each | (each at: 'kind') = 'lowSpace' ]) collect: [ :each | each at: 'state' ]) asArray.
+	self assert: CodeDependent noticeLimit + 1 equals: workspace pendingNotices size ]
+		ensure: [ endpoint stubLowSpace: nil ]
+]

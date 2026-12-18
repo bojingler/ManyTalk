@@ -425,6 +425,11 @@ impl<'vm> Executor<'vm> {
         let ledger = Arc::clone(&self.interp.ledger);
         let tables = Arc::clone(&self.interp.authority);
         let full = |heap: &Heap| {
+            // ADR-032 E.11.4 part 2 (slice WS-LS2; RV-LS's note 2): a low-space signal whose
+            // poll is still due — a collection's leader held by this confirmation between the end
+            // of its run and its next scheduling decision — wakes its waiters first, so that a
+            // waiter whose wake is pending is never reported parked for good.
+            sched.low_space_poll(heap.low_space_signals(), heap.low_space_changes());
             let mut report = sched.deadlock_report()?;
             if let Some(actors) =
                 crate::actor_diagnostics::describe_actor_waits(&ledger, &sched, &tables, heap)

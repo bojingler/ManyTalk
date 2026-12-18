@@ -536,8 +536,8 @@ See: ADR-035 K.4; D140; WS-MV3.
   compares their count (`lowSpaceChanges`, allocation-free, which `probe:` reads too) with the one
   it handled last and tells every open workspace the present state: its undelivered `lowSpace`
   notice gives way to one of the present state, none where the state is the one it was last
-  delivered (`McpWorkspace >> lowSpaceTold`, set by `deliver:`). Such a notice never holds a call
-  (`hasGatingNotices`), completes a watch task and is counted; a workspace opened in low space is
+  delivered (`McpWorkspace >> lowSpaceTold`, set by `deliver:`); it is kept beyond the
+  workspace's notice limit, one at most. Such a notice never holds a call (`hasGatingNotices`), completes a watch task and is counted; a workspace opened in low space is
   told with its first reply; `image_info` carries `lowSpace`. A browser tab's pump pushes
   `system.lowSpace` at each change and `session.attached` carries a state that is not normal
   (`ToolSession >> pushLowSpaceIfChanged`, `lowSpaceAtAttach`); the page shows a banner

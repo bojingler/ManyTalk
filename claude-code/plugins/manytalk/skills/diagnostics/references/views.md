@@ -227,7 +227,9 @@ weakReferences, levelZero, localSpace, triggers, pauses, idleTrigger, transactio
 - `heap`: `liveWords`, `thresholdWords`, `carvedWords`, `touchedWords`, `sideTableWords`,
   `switched`, `collections`, `lastMillis`, `maxMillis`, `totalMillis`, `elapsedMillis`,
   `pauseShare` (the share of the session's time spent in pauses), `compactions` and their pauses,
-  `switches`;
+  `switches`, and since slice WS-LS2 `lowSpace` (`normal`, `low` or `critical`; ADR-032 E.11),
+  `lowSpaceEpisodes`, `lowSpaceCriticals` and `lowestRoomWords` (the least room of the last
+  episode);
 - `actors`: `{ existing, reclaimed, capacity }`; `weakReferences`: `{ cleared, ephemeronsCleared,
   symbolsDropped, actorsCollected }`; `levelZero`: the `levelZero` view's record, null when
   disabled;

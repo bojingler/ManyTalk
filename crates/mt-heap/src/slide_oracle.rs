@@ -1024,6 +1024,8 @@ impl SharedHeap {
         });
         let target = placed.capacity;
         self.place_threshold(target, 0, placed.bound);
+        // As a compaction's and a copy's (slice WS-LS1; RV-LS's note 5).
+        self.note_low_space_bound(placed.bound);
         self.live.store(live, Ordering::Release);
         // ADR-034 C.5, B.4 (the review's n6): the compactor's side tables given back where the
         // rule step says so, as after a compaction's.
