@@ -54,3 +54,34 @@ TesseraLeadersThatDoNotStayTest >> testTermsShorterThanTheTickInterval [
 	"L2506, the second run: terms of 1 to 4 seconds, shorter than the tick interval (6.4 s) and longer than a sixty-fourth of it (0.1 s) and than a tick's commit (some tens of milliseconds here)."
 	self runUnderTerms: [ :n | 1000 + (n * 7 \\ 31 * 100) ]
 ]
+
+{ #category : #tests }
+TesseraLeadersThatDoNotStayTest >> testACutQualifiesOnceEveryVoterHasLed [
+	"L2506, 'Completions must still be retired and sessions compacted in both' (§5.1; Appendix A 'Checkpoints'; TM6's slice 6n, which the steps of §7.3 under churn found): a completion, then the leader changed until every voter has led, at least twice, each new leader serving a status lookup of the key — it commits its block first, its readiness entry, and then an observation, no transition —, then the session closed at the home. Each voter's own allocation cursors now differ — those of the last block it took as leader, leader memory —, and a cut qualifies only where two voters' copies of it agree, so a checkpoint's content must be a function of the applied prefix alone: a qualifying checkpoint whose cut covers the closure is committed within the inclusion lag bound and a few ticks, and once the group has settled every replica holds one state."
+	| dave led var changes closure var included var waited |
+	dave := TesseraSession issuedBy: authority to: 'dave' utf8Encoded.
+	self assert: (self submit: (self attempt: #replenish: with: #(5) token: 'd1' session: dave attempt: 1) at: self currentLeader) isCommitted.
+	led := Set with: self currentLeader.
+	changes := 0.
+	[ led size < 3 or: [ changes < 2 ] ] whileTrue: [ | elected |
+		self assert: changes < 40 description: 'every voter leads in turn'.
+		self runFor: 2000.
+		elected := self depose.
+		led add: elected.
+		changes := changes + 1.
+		self assert: (self lookUp: (self attempt: #replenish: with: #(5) token: 'd1' session: dave attempt: changes + 1) at: elected) isCommitted ].
+	self assert: (self close: dave closeRequest at: self currentLeader) kind equals: #closed.
+	closure := ((self ask: #committedLog) select: [ :each | each type = #sessionControl ]) last index.
+	waited := 0.
+	included := false.
+	[ included ] whileFalse: [
+		self assert: waited < 60000 description: 'a cut that covers the closure qualifies'.
+		self runFor: 500.
+		waited := waited + 500.
+		included := (self ask: #committedLog) anySatisfy: [ :each |
+			each type = #checkpointControl and: [ | record |
+				record := [ TesseraTce decode: each payload ] on: Error do: [ :e | e return: #(0) ].
+				record first = 73 and: [ (record at: 3) >= closure ] ] ] ].
+	self runFor: 2000.
+	self assert: self digests asSet size equals: 1
+]
