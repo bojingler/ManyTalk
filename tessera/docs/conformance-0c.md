@@ -200,7 +200,7 @@ The differences [profile.md](profile.md) lists, among them those above; across p
 and one case of each half. What the oracle cannot see is named in [checker.md](checker.md), 'Not
 yet checked'. The gate runs of §7.3's steps 1 to 12 under churn run in the live image, not
 across processes. The outbox model, like the simulated cases, runs a journal that loses a whole
-registration (L1620). This report's runs are those of v1.6's third, fourth and fifth drafts
-(2026-12-17 and 18), and it cites the fifth's line numbers. The findings
+registration (L1620). This report's runs are those of v1.6's third to sixth drafts (2026-12-17
+and 18), and it cites the sixth's line numbers, which are the fifth's. The findings
 against the specification's text that the branch has sent to the administrator, and the
 administrator's answers, are listed in the design record (ADR-T01).

@@ -918,8 +918,8 @@ these as violations:
   hold for a forgotten item as for any, judged against the forgotten journal's answers. An
   `unresolvedDelivery` item goes nowhere, since no reconciliation of it can take effect, and a
   `resolved` item whose record the journal forgot before it acknowledged the resolution is never
-  compacted (L1620: "A `Resolved` item is compacted only on evidence that reconciliation gives in
-  place of the journal's").
+  compacted (v1.6's sixth draft, L1622: such an item "is compacted once the journal acknowledges
+  it in the new registration", which the test journal does not make).
 
 **What the oracle decided, and why.**
 
