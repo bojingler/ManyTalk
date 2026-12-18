@@ -4330,7 +4330,7 @@ impl SharedHeap {
             .filter(|slot| unsafe { slot.publish(&job, threads - 1) });
         if slot.is_some() {
             for slot in lent {
-                slot.unpark_if_held();
+                slot.wake_for_seats();
             }
         }
         let finish = Finish { job: &job, slot };
@@ -4852,6 +4852,9 @@ impl SharedHeap {
                 give_back_ns: placed.given_back.1,
                 charge_words: placed.charge.map(|(p, a)| (p as u64, a as u64)),
                 reform: None,
+                // Slice WS-PF7: the leader amends them after its round's close.
+                stop_ns: 0,
+                timeout_wakes: 0,
                 pause,
                 used_words_before: top,
                 copied_words: words,

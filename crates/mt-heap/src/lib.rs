@@ -226,7 +226,7 @@ pub use gc::{
     Visit,
 };
 pub use gc_par::{CopyPool, MAX_COPY_THREADS};
-pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, WorkerSlot};
+pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, StopSleeps, WorkerSlot};
 pub use idle::{IdleCollected, IdleReading};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
 pub use image::{FORMAT_VERSION, ImageError, ImageMeta, LoadedImage, MAGIC};
@@ -1334,6 +1334,26 @@ impl SharedHeap {
     #[inline]
     pub(crate) fn help_copy(&self) -> bool {
         self.copiers.slot().help()
+    }
+
+    /// Whether a collection's copy offers a seat now (slice WS-PF7): a stopped worker's look
+    /// before it sleeps, after which a seat offer wakes it (`WorkerSlot::wake_for_seats`).
+    pub(crate) fn copy_offered(&self) -> bool {
+        self.copiers.slot().offered()
+    }
+
+    /// The stopped workers' sleeps so far, summed over every slot (slice WS-PF7; ADR-011 A.2 as
+    /// amended): how often a worker slept through a stop, and how often a sleep ended by the
+    /// backstop's timeout after the round's release had passed it over — a lost wake, 0 in a
+    /// healthy run.
+    pub fn stop_sleeps(&self) -> StopSleeps {
+        self.slots().iter().map(|s| s.sleep_counts()).fold(
+            StopSleeps::default(),
+            |acc, (sleeps, timeout_wakes)| StopSleeps {
+                sleeps: acc.sleeps + sleeps,
+                timeout_wakes: acc.timeout_wakes + timeout_wakes,
+            },
+        )
     }
 
     /// The index in the active semispace allocation may reach after a collection (ADR-032 C.3,
@@ -2793,7 +2813,14 @@ impl Heap {
                 backoff.reset();
                 continue;
             }
-            backoff.snooze();
+            // Slice WS-PF7: a stop that lasts, the worker sleeps until the release or a seat
+            // offer wakes it.
+            if backoff.snooze_or_sleep() {
+                let shared = &self.shared;
+                self.slot.sleep(|| {
+                    (!shared.handshake.released(epoch) && !shared.copy_offered()).then_some(epoch)
+                });
+            }
         }
         self.slot.unpark();
         self.refresh();
@@ -2855,6 +2882,9 @@ impl Heap {
             self.shared.copiers.background().cancel_and_join();
         }
         let slots = self.shared.slots();
+        // Slice WS-PF7 (`gc-log`): the round's whole stop, from its open to its close's end.
+        #[cfg(feature = "gc-log")]
+        let (opened, last) = (std::time::Instant::now(), crate::gc_log::last());
         let (epoch, others) = self.shared.handshake.open(me, kind, &slots);
         let stopped = others.len();
         // Slice WS-K88: from the open to the close the other workers wait for this leader, so a
@@ -2896,6 +2926,14 @@ impl Heap {
             kind == RoundKind::Collect && self.shared.post_pages()
         });
         self.shared.handshake.close(epoch, &others);
+        #[cfg(feature = "gc-log")]
+        if kind == RoundKind::Collect {
+            crate::gc_log::amend_stop(
+                last,
+                opened.elapsed(),
+                self.shared.stop_sleeps().timeout_wakes,
+            );
+        }
         // ADR-032 B.4: once a collection's live words pass the mark, the copy threads are created,
         // after the round, never inside one.
         if kind == RoundKind::Collect
@@ -3060,7 +3098,11 @@ impl Heap {
         // ADR-032 B.1: while a leader holds this worker, it takes a seat of the round's copy when
         // one is offered.
         let shared = &self.shared;
-        self.slot.wake_helping(|| shared.help_copy());
+        self.slot.wake_helping(
+            &shared.handshake,
+            || shared.help_copy(),
+            || shared.copy_offered(),
+        );
         self.refresh();
         result
     }

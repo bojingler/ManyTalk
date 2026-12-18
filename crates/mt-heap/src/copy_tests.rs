@@ -730,6 +730,96 @@ fn the_stopped_workers_take_the_copys_seats() {
     drop(idle.join().unwrap());
     assert_eq!(heap.copy_threads_created(), 0, "no copy thread");
     assert!(most >= 2, "a stopped worker joined the copy: {most}");
+    // Slice WS-PF7: a stopped worker that slept was woken by the release or a seat offer.
+    assert_eq!(shared.stop_sleeps().timeout_wakes, 0, "no wake was lost");
+}
+
+/// A worker's loop for the sleep tests (slice WS-PF7): managed waits of a millisecond, its thread
+/// registered, a safepoint between two waits, so that a stop finds it held or parked and its wait
+/// outlasts its spins and yields.
+fn idles_briefly(mut heap: Heap, done: Arc<AtomicBool>) -> Heap {
+    heap.register_idle_thread();
+    let mut roots = RootSet::new();
+    while !done.load(Ordering::Acquire) {
+        heap.safepoint(&mut [&mut roots]);
+        heap.idle(&mut [&mut roots], || {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        });
+    }
+    heap
+}
+
+/// Four world stops, each held until both stopped workers slept in it — one parked at its
+/// safepoint (its handle moved to its thread unregistered, so its sleep registers it), one held or
+/// parked by turns —, with the release's wakes left out when `skip` (the seeded lost wake).
+/// Answers the heap's sleeps and timeout wakes, and whether every stop saw both sleep.
+fn sleep_through_stops(skip: bool) -> (crate::StopSleeps, bool) {
+    let mut heap = Heap::new(HeapConfig {
+        workers: 3,
+        copy_threads_at_live_words: usize::MAX,
+        ..config(3)
+    });
+    let (mut roots, _) = build_into(&mut heap, 2_000);
+    let shared = Arc::clone(heap.shared());
+    shared.handshake.skip_wakes.store(skip, Ordering::Relaxed);
+    let done = Arc::new(AtomicBool::new(false));
+    let parked = {
+        let (worker, done) = (shared.attach(WorkerId(1)), Arc::clone(&done));
+        std::thread::spawn(move || parks(worker, done))
+    };
+    let idle = {
+        let (worker, done) = (shared.attach(WorkerId(2)), Arc::clone(&done));
+        std::thread::spawn(move || idles_briefly(worker, done))
+    };
+    let slots = shared.slots();
+    let mut every = true;
+    for _ in 0..4 {
+        let before: Vec<u64> = slots[1..3].iter().map(|s| s.sleep_counts().0).collect();
+        let stop = heap.stop_world(&mut [&mut roots]);
+        // No assertion while the others are stopped: a panic there aborts the process (WS-K88).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let slept = loop {
+            let both = slots[1..3]
+                .iter()
+                .zip(&before)
+                .all(|(s, b)| s.sleep_counts().0 > *b);
+            if both || std::time::Instant::now() > deadline {
+                break both;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        every &= slept;
+        drop(stop);
+    }
+    done.store(true, Ordering::Release);
+    drop(parked.join().unwrap());
+    drop(idle.join().unwrap());
+    (shared.stop_sleeps(), every)
+}
+
+/// Slice WS-PF7 (ADR-011 A.2, ADR-032 B.1 as amended): the stopped workers sleep through a long
+/// stop, and its release wakes every one of them — the backstop's timeout ends none.
+#[test]
+fn the_release_wakes_every_stopped_worker_that_sleeps() {
+    let (sleeps, every) = sleep_through_stops(false);
+    assert!(
+        every,
+        "both stopped workers slept in every stop: {sleeps:?}"
+    );
+    assert!(sleeps.sleeps >= 8, "{sleeps:?}");
+    assert_eq!(sleeps.timeout_wakes, 0, "a wake was lost: {sleeps:?}");
+}
+
+/// Slice WS-PF7, the seeded lost wake: a release that wakes nobody leaves its sleepers to the
+/// backstop's timeout, and each such wake is counted.
+#[test]
+fn a_lost_wake_is_counted_by_the_backstop() {
+    let (sleeps, every) = sleep_through_stops(true);
+    assert!(
+        every,
+        "both stopped workers slept in every stop: {sleeps:?}"
+    );
+    assert!(sleeps.timeout_wakes >= 4, "{sleeps:?}");
 }
 
 /// ADR-032 B.4: the copy threads are created after the round of the first collection whose live

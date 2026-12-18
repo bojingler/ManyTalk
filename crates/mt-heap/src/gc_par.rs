@@ -269,6 +269,12 @@ impl JobSlot {
         self.enter()
     }
 
+    /// Whether a job offers a seat now: a stopped worker's second look before it sleeps
+    /// (`WorkerSlot::sleep`; slice WS-PF7), sequentially consistent, after its flag's fence.
+    pub(crate) fn offered(&self) -> bool {
+        !self.job.load(Ordering::SeqCst).is_null() && self.seats.load(Ordering::SeqCst) > 0
+    }
+
     #[cold]
     fn enter(&self) -> bool {
         // A thread inside a settlement zone (§27.6.8) does not join: taking part allocates its
@@ -2561,7 +2567,7 @@ mod imp {
                 };
                 if published {
                     for slot in lent {
-                        slot.unpark_if_held();
+                        slot.wake_for_seats();
                     }
                 }
                 super::or_abort("leader", || body(&mut leader));
