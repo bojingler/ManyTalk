@@ -1398,9 +1398,8 @@ fn no_method_cache_answers_from_before_a_collection_or_another_workers_change() 
 fn the_method_cache_follows_the_images_methods_at_a_collection() {
     // ADR-039 C.2 through the runtime's own primitives, whatever the corpus's size: the session
     // counts the image's methods at its start and at every installation and removal; the cache is
-    // sized from the count at the start; twice as many methods, and a collection, give it the size
-    // of today's count, not before the collection, and never a smaller one. A sibling worker
-    // created meanwhile has the size of its creator, and the switch's size stays.
+    // sized from the count at the start; F's 30 000 methods loaded, twice as many at least, and a
+    // collection give it the size of the count then, and no removal a smaller one.
     use mt_interp::level0_predictor::image_methods;
     use mt_interp::method_cache_sets_for;
     let (mut s, class, method) = dictionary_session();
@@ -1414,8 +1413,9 @@ fn the_method_cache_follows_the_images_methods_at_a_collection() {
     assert_eq!(sets, method_cache_sets_for(start));
     assert!(!s.interp.method_cache().is_fixed());
     let mut selectors: Vec<usize> = Vec::new();
-    // From the largest size on there is nothing to follow.
-    let enough = (2 * start).max(8 * sets + 1);
+    // Past 8 times the sets, so that the rule's size is another one; from the largest size on there
+    // is nothing to follow.
+    let enough = (start + 30_000).max(2 * start).max(8 * sets + 1);
     while s.interp.world.image_methods() < enough {
         let selector = fresh_symbol(&mut s, &format!("wsM2Selector{}", selectors.len()));
         install_pinned(&mut s, class, selector, method);

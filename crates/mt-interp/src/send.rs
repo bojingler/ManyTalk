@@ -213,12 +213,11 @@ pub(crate) fn selector_key(heap: &Heap, selector: Oop) -> u64 {
 /// - **The size**: [`method_cache_sets_for`] the image's methods at the session's start, a set per
 ///   8 — 2 048 sets for today's image, 16 384 (1 MiB) from 65 537 methods on —, or the sets
 ///   `--method-cache-sets` fixes (ADR-039 I). Where the methods have doubled since the size was
-///   taken, a collection's clear asks for the new size
-///   ([`clear_at_collection`](Self::clear_at_collection)) and the first fill after it makes the
-///   arrays: the cache is empty until that fill, and a collection's leader, which clears every
-///   worker's cache inside its stop, allocates nothing. Where the memory is refused the old
-///   arrays stay, and the next collection asks again. The size follows counts alone, so a seed
-///   repeats.
+///   taken, a collection's clear asks for the new size (`clear_at_collection`) and the first fill
+///   after it makes the arrays: the cache is empty until that fill, and a collection's leader,
+///   which clears every worker's cache inside its stop, allocates nothing. Where the memory is
+///   refused the old arrays stay, and the next collection asks again. The size follows counts
+///   alone, so a seed repeats.
 /// - **The index**: the set of `(ClassIndex, selector)` is `(h >> 40) mod sets` of the wrapping
 ///   `h = (class × 0x9E37_79B9_7F4A_7C15 + k) × 0xD6E8_FEB8_6659_FD93`, `k` the selector's
 ///   identity hash (`selector_key`): one dependent load of the selector's `H1`, where the
@@ -227,7 +226,7 @@ pub(crate) fn selector_key(heap: &Heap, selector: Oop) -> u64 {
 ///   or the frozen code region (ADR-033 stage C) places the selectors: 0.6.0's `Plain` loop lost
 ///   about 13 % at `--gc-frozen-code on` to two of its keys sharing one slot there (D152, WS-PL1).
 /// - **The stamp and the clear**: an entry answers only under its own stamp, the epoch above
-///   [`CLEAR_BITS`] bits of the clears since the last full one. So a clear is an increment, whatever
+///   `CLEAR_BITS` bits of the clears since the last full one. So a clear is an increment, whatever
 ///   the size, and makes every entry an empty way; a full clear writes the arrays once in 2²⁴ − 1
 ///   clears, before a count would come round again.
 /// - **The replacement**: a lookup compares the set's first way's tags (class, selector, stamp),
@@ -237,7 +236,7 @@ pub(crate) fn selector_key(heap: &Heap, selector: Oop) -> u64 {
 ///   nothing, while two keys of one set used in turn — the `Plain` loop's `removeFirst` and
 ///   `isEmpty` where they share a set — write it at every hit. Two keys of one set therefore never
 ///   evict each other; a third evicts the one used longest ago. The bit lies in the set's own
-///   line since slice WS-M2 ([`LRU_BIT`]), so that a hit reads no second array, whose address a
+///   line since slice WS-M2 (`LRU_BIT`), so that a hit reads no second array, whose address a
 ///   size of the session's would make one load more.
 /// - **Why** (ADR-026 B.5's counts, WS-P4.1 in 0.2.1 and WS-SC1 on 0.6.0's image): the reference
 ///   suite's misses fall about fivefold against the 1 024 direct-mapped entries, the identity index
@@ -269,7 +268,7 @@ pub(crate) fn selector_key(heap: &Heap, selector: Oop) -> u64 {
 ///
 /// | Bit | Name | Meaning |
 /// |---|---|---|
-/// | — | `SUMMARY_UNKNOWN` (0) | not classified yet: set at every fill and when the cache is emptied |
+/// | — | `SUMMARY_UNKNOWN` (0) | not classified yet: set at every fill and at the predictor's reset |
 /// | 7 | `SUMMARY_KNOWN` | the entry was classified |
 /// | 0 | `SUMMARY_CANDIDATE` | worth trying: the summary says `MAY_SPECULATE`, the cost hint holds, and the predictor neither suppresses the method nor has lost its record |
 /// | 1 | `SUMMARY_NO_RECEIVER_READ` | B.3's bit: an ordinary receiver is admitted (C.1) |

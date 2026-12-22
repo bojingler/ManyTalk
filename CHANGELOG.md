@@ -40,6 +40,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   pushed `system.lowSpace` at each change and `session.attached` carries a state that is not
   normal; the page shows a banner while the heap is low or critical. The workflow skill reports
   low space once and, on critical, what would help, acting on neither unasked.
+- **`--method-cache-sets N`** (ADR-039 I; D201 (5); slice WS-M2) fixes the sets of every worker's
+  method cache for a session of `run`, `test`, `serve`, `verify --fixpoint` or `mcp`: a power of
+  two from 64 to 65 536, 64 bytes a set for each worker. `MANYTALK_METHOD_CACHE_SETS` stands for it.
+  `RuntimeDiagnostics methodCache` answers the sets in force, whether they are fixed and the count
+  of the image's methods; the System view's runtime options show them.
 
 ### Fixed
 
@@ -125,6 +130,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   be found. A Symbol made by `Symbol basicNew:` and not completed can no longer be installed as a
   selector. Image format 2 and runtime layout version 12: rebuild an image with `manytalk build`
   (the kernel image is 0.7 % larger); the bytecode version (2) is unchanged.
+- **A method cache of the image's size** (ADR-039 C.2; the administrator's decision D201; slice
+  WS-M2; the size audit's F6). Each worker's method cache has a set of two entries per 8 of the
+  image's methods, from 1 024 sets (64 KiB, the fixed size before) to 16 384 (1 MiB), 2 048 for
+  today's image, and grows at a collection when loaded code has doubled the methods. Emptying it,
+  as every collection does for every worker, is an increment where it wrote the whole cache. The
+  reference suite misses 1.62 million times where it missed 1.77 million; at 30 000 classes a
+  program that sends 4 000 methods to as many classes misses 0.5 of the 3 lookups a send brings
+  where it missed all 3, and one of 16 000 still 2.5. No timing was taken yet.
 - **The job slot's compiler defect reported upstream** (ADR-032 A.3's note):
   [llvm/llvm-project#253694](https://github.com/llvm/llvm-project/issues/253694), the AArch64
   load/store pair optimizer moving a store below a store-release; it reproduces with LLVM main.

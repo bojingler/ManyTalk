@@ -7,7 +7,8 @@ record of its own and bound to no release (C.3, C.4). Written by slice WS-S0, 0.
 (documents and untimed counts only, no runtime code changed), amended the same day after the
 review RV-S0 (`level0_follow` under the stamp, the epoch's share at today's geometry, the clear as
 a pause, resizing, option g for later, the migration's list) and after D201 (slice WS-S0b: the
-decisions, the switch, the format policy). To be built by M1, M2 and M3 (section E).
+decisions, the switch, the format policy). Built by M1 and M2 (their notes at the end); the hold,
+M3, is to come (sections E, H).
 Date: 2026-12-17
 Spec: §2.2, §28.3 ("Bindings, method dictionaries, layouts, and dispatch assumptions are validated
 resources. Code and layout modification establish synchronization boundaries and invalidate
@@ -530,3 +531,93 @@ and 200 deep, colliding Symbols found at test time, a removal in a heap that ref
 arrays), and `ClassDefinitionTest` a class update at every size of the class side from 0 to 12
 methods. Each was seen failing under a seeded defect, the linear scan's cost among them (every home
 slot 0).
+
+## Notes of slice WS-M2 (2026-12-22): the cache as built
+
+M2 is built as sections B (option b), C.2, D, E.2, F and I say, in `mt-interp`'s `send.rs`. What
+the build settled, added or corrected:
+
+1. **The arrays change at the first fill after the clear**, not in it (B, "Sized when?"). A
+   collection's leader clears every worker's cache inside the stop (`Roots::trace`), so an
+   allocation there would lengthen every worker's pause by all the workers' arrays. The clear
+   compares the image's methods with twice the count the size was taken from and notes the new
+   count; the worker makes its arrays when it next fills an entry, outside the stop. The cache is
+   as empty then as at the clear. No worker resizes another's cache.
+2. **A resize that cannot be allocated keeps the cache as it is** — all arrays are allocated before
+   any is replaced — and the next collection asks again. A cache never shrinks: when methods are
+   removed, a smaller count keeps the size.
+3. **The methods are counted by the session's `World`**, by the installations that add an entry and
+   the removals; an installation that replaces a method counts nothing.
+4. **The stamp is the epoch above 24 bits of clears.** 0 names an empty way, so the clears count
+   from 1, and a full clear empties the arrays when they would pass 2²⁴ − 1. The epoch keeps 40
+   bits.
+5. **The least-recently-used bit moved into the entry** (the first way's class word, bit 31; class
+   indices have 24 bits). With the mask a field, the hit would otherwise load two words more: the
+   sets' count and the clears, beside the array of bits. **The hit path**, read in the generated
+   code of the release build's `lookup_cached` (arm64, and x86-64 for Windows; one codegen unit):
+
+   | | Before | After |
+   |---|---|---|
+   | Words loaded | the sets' address, the way's tag, class, selector and stamp, the hit count, the method, the resolution, the word of LRU bits | the sets' address, **the sets' count, the clears**, the way's class (with its bit), selector and stamp, the hit count, the method, the resolution |
+   | Compared, first way | tag, class, selector, epoch | class, selector, stamp (on arm64 one branch for the three) |
+   | Branches added | — | one, for a cache of no set, which the compiler cannot rule out |
+
+   One load more, as B allows. The set's index needs no bounds check. Section I's reason for 64 as
+   the smallest size, that the bits fill one word, no longer applies; the range stays as decided.
+6. **A clear leaves Level 0's bytes and record indices** where it wrote them all before: a slot's
+   are reset by its fill, and no send reads a slot's without a hit in it.
+7. **`level0_follow` compares the stamp** (D), and an issue's set that lies past the arrays of the
+   cache that learns the lesson finds nothing. After a resize a set of before names another set of
+   the new arrays; the lesson then needs an entry of the same class and method with today's stamp,
+   which is the entry it is for.
+8. **`RuntimeDiagnostics methodCache`** (primitive `methodCacheStats`, a diagnostic) answers the sets
+   in force, whether the switch fixed them and the count of the image's methods; the System view
+   shows them.
+
+**The counts taken again** (untimed; the measuring build `placement` of the parent of this slice
+and of the slice; every outcome of the suite the same in both). The simulations follow the
+shipped geometry: `shipped-2048x2` counts what the cache counts, hit for hit.
+
+| The reference suite | Lookups | Misses | Evictions | Clears |
+|---|---:|---:|---:|---:|
+| Reference executor, before (1 024 sets) | 517.9 million | 1 767 354 | 346 946 | 4 194 |
+| Reference executor, after (2 048 sets) | 518.6 million | 1 615 518 (−8.6 %) | 122 558 (−65 %) | 4 197 |
+| On `c30000m10`, before (1 024 sets) | 2 527.2 million | 7 985 871 | 6 508 199 | 4 206 |
+| On `c30000m10`, after (16 384 sets) | 2 523.9 million | 5 699 894 (−29 %) | 2 842 642 (−56 %) | 4 208 |
+| `--parallel --jit on`, 15 workers, before (two runs) | 241.9, 241.5 million | 2.66, 2.64 million | 146 534, 144 029 | 7 325, 7 310 |
+| `--parallel --jit on`, 15 workers, after (two runs) | 242.0, 242.2 million | 2.63, 2.63 million (−1 %) | 55 278, 57 587 (−61 %) | 7 343, 7 358 |
+
+Under the parallel executor with the JIT the inline caches answer half of the sends before the
+cache is asked. 98 % of the misses that remain fill an empty way: they are the first lookups of
+fifteen caches after a clear, which no size saves. At application size it is the working set that
+misses:
+
+| W elements (keys), `c30000m10` | Misses an element and pass before (1 024 sets) | After (16 384 sets, the default) | `--method-cache-sets 65536` |
+|---|---:|---:|---:|
+| 1 000 (3 000) | 2.35 | 0.02 | 0.00 |
+| 4 000 (12 000) | 3.00 | 0.51 | 0.03 |
+| 16 000 (48 000) | 3.00 | 2.49 | 0.47 |
+| 64 000 (192 000) | 2.97 to 3.00 | 2.54 to 2.89 | 1.06 to 1.16 |
+| 256 000 (768 000) | 2.96 to 3.00 | 2.33 to 2.98 | — |
+
+They are section A's simulated values. No timed number was taken: the prices are M3's hold.
+
+**Forcing tests** (F's cache rows; each at any size of the corpus, each seen failing under a seeded
+defect):
+
+| Row | Where | Seeded defects it failed under |
+|---|---|---|
+| Thrash | `send.rs` (a model of least recent use beside the cache, four times its entries, in order and at random), `tests/image.rs` (against `lookup_method` at 64 to 65 536 sets) | the wrong victim, no bit written, a selector not compared, a mask of the old size |
+| The stamp | `send.rs` (the wrap), `tests/image.rs` (collections that exchange the selectors' addresses) | a clear that does not count, a wrap that does not empty |
+| The epoch | `tests/image.rs` (one worker's installation, another worker's filled cache), `tests/jit.rs` (every executor) | a stamp without the epoch |
+| Level 0 | `send.rs` (an issue's set before and after a resize, at the largest set), `tests/level0.rs` | a lesson that ignores the stamp, the method or the set's range; a fill that keeps the slot's byte; arrays that stay behind |
+| Resize | `send.rs`, `tests/image.rs` (30 000 methods loaded into today's image, then removed), `tests/jit.rs` (a cache of 1 024 sets resized under every executor, one worker and four, the JIT off and on) | no resize, one before the doubling, one inside the stop, one counted though refused, a replacement or a removal miscounted |
+| Sizes, the switch | `send.rs`, `manytalk`'s `session.rs` and `tests/cli.rs` | another rule, a fixed size that resizes, a worker of the default's size, the variable over the option, a size that is no power of two |
+
+The image suite under `--method-cache-sets 64` and `65536` answers the default's
+outcomes and messages, test for test (`tools/level0_diff.py`'s pairing), in every form run: the
+reference executor, the same with `--low-latency` and `--level0=broad`, `--parallel` with the JIT
+off and on, and in the build of the three verifiers (`barrier-verify`, `heap-verify`,
+`frozen-verify`) a collection forced every 10 000 allocations under the reference executor and
+under `--parallel --jit on`; at 64 sets also `--level0=broad --parallel`, and in the verifiers'
+build `--gc-compact always` with collections forced and `--low-latency` in parallel.

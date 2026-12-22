@@ -247,7 +247,9 @@ pub struct Level0Issue {
     /// The method cache's set of the send's entry (B.1; slice WS-L1.2, the set since slice
     /// WS-SC1, ADR-026 B.5): where the lesson that suppresses the method sets its entry's
     /// suppression bit, on the observing worker, in the way of the set that holds the method's
-    /// entry there still — which need not be the way the issuing worker's cache gave it.
+    /// entry there still — which need not be the way the issuing worker's cache gave it. A cache
+    /// has at most 65 536 sets, so that a set fits; one resized since the issue (ADR-039 C.2,
+    /// slice WS-M2) may have the send's entry in another set, and the lesson then finds none.
     pub cache_index: u16,
     /// The issuing code's identity hash — the `CompiledMethod` or `CompiledBlock` of the frame
     /// that sent (ADR-028 J.4 item 1; slice WS-L2.3): with [`pc`](Self::pc) and the callee, the

@@ -2633,3 +2633,25 @@ index (`level0_record`) is a `u32` a slot where it was two bytes, since the pred
 sized from the image's methods since the slice (ADR-022's amendment), pass 65 536 from 262 145
 methods on: 8 KiB a worker, the arrays 10 KiB beside the entries' 64 KiB. The geometry, the index,
 the replacement and an issue record's `cache_index` (the set, a `u16`) stay as B.5 has them.
+
+## Amendment (ADR-039 C.2, slice WS-M2: B.5's geometry from the session, its clear an increment, 2026-12-22)
+
+B.5's index, its two ways in a line of 64 bytes, its replacement and its key stay. What changes:
+
+- **The sets.** 1 024 becomes a set per 8 of the image's methods at the session's start, a power of
+  two from 1 024 to 16 384 (2 048 today), taken again when a collection finds the methods doubled,
+  or the number `--method-cache-sets` fixes. A.2's bound of 64 KiB a worker no longer holds: 128 KiB
+  today, 1 MiB at application size (ADR-039 B weighs it, D201 (5) decides it).
+- **The stamp.** An entry's 64 bits are the epoch above the worker's count of clears; a clear, at
+  every collection and at the worker's own epoch moves, is an increment.
+- **The least-recently-used bits** lie in the entries: the set's bit is the top bit of the first
+  way's class word, no longer a bit of a separate array. A hit so loads one word more than before
+  (the sets' count and the clears for the array's word), and writes only where the bit changes, as
+  before.
+- **Restricted Level 0's arrays** have a slot an entry at every size, move with a resize, and are
+  reset by a slot's fill alone. An issue's `cache_index` stays the set, a `u16`: 65 536 sets are the
+  switch's largest.
+- **The measuring build's simulations** add `shipped-<sets>x2`, the cache's own geometry, which
+  follows a resize; `ident-1024x2-lru` is a candidate like the others again.
+
+The hit path's instructions, the counts and the tests are in ADR-039's notes of the slice.
