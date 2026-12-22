@@ -1386,9 +1386,10 @@ pub fn basic_resize(
     // transfer unit's region refuses below (a transferred unit's objects have one owner at a
     // time), a shared region's refuses below; Level 0 runs the primitive as a barrier, the chain
     // resolved first, never inside a speculative attempt (ADR-028 B.5); failure export copies
-    // completed values only, which a resize never makes; and an object that reaches region 0
-    // through an image's save and load keeps the length it had, which no store reaches: its
-    // writers check the logical size, and no resize can change it there any more.
+    // completed values only, which a resize never makes; and an image's save and load keep every
+    // object's tag (the review's re-check), so no resized object becomes region 0's — the loader
+    // refuses a RESIZED region-0 object and the heap asserts it where the bit is set
+    // (`SharedHeap::set_logical_len`), so a shared read of an object's bytes reads every byte.
     if tag.0 == IMAGE_SHARED_TAG {
         return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
     }

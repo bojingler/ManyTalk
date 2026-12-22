@@ -2332,6 +2332,12 @@ impl Interpreter {
     /// count): [`mt_heap::SharedHeap::set_logical_len`]. The object carries the length, so it
     /// stays local where it was (ADR-037 G as slice WS-PF6 amends it: no world table names it).
     pub fn set_logical_len(&mut self, oop: Oop, len: usize) {
+        // No shared object is resized: `basicResize:` refuses region 0 and the shared regions, so
+        // a shared read reads every byte (`mt_authority::read_bytes`; the review RV-PF6).
+        debug_assert!(
+            !self.authority.is_shared_tag(self.shared_heap.tag(oop)),
+            "{oop:?}: a shared object resized"
+        );
         self.shared_heap.set_logical_len(oop, len, self.nil);
     }
 

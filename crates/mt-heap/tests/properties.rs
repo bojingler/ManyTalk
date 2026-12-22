@@ -3160,4 +3160,12 @@ fn a_resized_objects_length_travels_in_the_image_and_a_corrupt_one_is_refused() 
     heap.set_byte(r[1], 19, 0);
     let forged = heap.save(&mut [&mut r], &ImageMeta::default()).unwrap();
     assert_eq!(Heap::load_with(&forged, BASE_B, 1 << 20).err(), corrupt);
+    // A sound byte object again, the oop object retagged region 0's (tag 2): a shared object is
+    // never resized (the review's re-check), so its RESIZED is refused too.
+    heap.set_byte(r[1], 19, 10);
+    let fine = heap.save(&mut [&mut r], &ImageMeta::default()).unwrap();
+    assert!(Heap::load_with(&fine, BASE_B, 1 << 20).is_ok());
+    heap.set_tag(r[0], Tag(2));
+    let forged = heap.save(&mut [&mut r], &ImageMeta::default()).unwrap();
+    assert_eq!(Heap::load_with(&forged, BASE_B, 1 << 20).err(), corrupt);
 }

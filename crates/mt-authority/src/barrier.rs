@@ -1414,10 +1414,12 @@ pub fn read_bytes<'h, M: AccessMode>(
     match dispatch(mode, tables, ctx, heap.tag(oop), Access::Read, Some(at))? {
         Admit::Owned => {
             bound!(bound_read(heap, tables, ctx, oop));
-            // The bytes as Smalltalk sees them: a `basicResize:`d buffer's logical size (RV-PF6's
-            // finding 3; D205). A shared object is never resized (region 0 and the shared regions
-            // refuse it), so the shared read below reads them all.
-            Ok(Cow::Borrowed(&heap.bytes(oop)[..heap.logical_len(oop)]))
+            // The bytes as Smalltalk sees them, a `basicResize:`d buffer's up to its logical size,
+            // in one locate (RV-PF6's finding 3 and its re-check; D205). No shared object is
+            // resized — `basicResize:` refuses region 0 and the shared regions, the image loader a
+            // RESIZED region-0 object, and the heap asserts it where the bit is set —, so the
+            // shared read below reads every byte.
+            Ok(Cow::Borrowed(heap.logical_bytes(oop)))
         }
         Admit::Shared => {
             bound!(bound_read(heap, tables, ctx, oop));

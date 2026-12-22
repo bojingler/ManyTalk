@@ -1991,6 +1991,14 @@ impl SharedHeap {
     /// Panics when `len` exceeds the physical count or the object's format has no elements.
     pub fn set_logical_len(&self, oop: Oop, len: usize, nil: Oop) {
         let (space, i, shape) = self.object(oop);
+        // No shared object is ever resized (`basicResize:` refuses region 0 and the shared
+        // regions; the image loader refuses a RESIZED region-0 object): a shared read of its
+        // bytes or units reads them all (`mt_authority::read_bytes`).
+        debug_assert_ne!(
+            Header1::from_raw(space.load(i + 1)).tag().0,
+            mt_core::layout::IMAGE_SHARED_TAG,
+            "{oop:?}: a region-0 object resized"
+        );
         let physical = shape.len;
         assert!(
             len <= physical,
@@ -2651,6 +2659,26 @@ impl SharedHeap {
         let (space, i, shape) = self.object(oop);
         assert_eq!(shape.format, Format::Bytes, "{oop:?} is not a byte object");
         Self::byte_view(space, i, &shape)
+    }
+
+    /// The bytes of a byte object as Smalltalk sees them: [`bytes`](Self::bytes) up to its
+    /// logical length, a `basicResize:`d object's (H0's RESIZED, D205) — one locate and one
+    /// header read, the readers' hot path's (`String >> at:` and `size` through
+    /// `mt_authority::read_bytes`; the review RV-PF6's re-check).
+    ///
+    /// # Panics
+    ///
+    /// Panics when `oop` is not a byte object.
+    pub fn logical_bytes(&self, oop: Oop) -> &[u8] {
+        let (space, i, shape) = self.object(oop);
+        assert_eq!(shape.format, Format::Bytes, "{oop:?} is not a byte object");
+        let body = i + shape.body_offset;
+        let len = if shape.header.resized() {
+            Self::stored_len(space, body, shape.format, shape.len)
+        } else {
+            shape.len
+        };
+        Self::body_bytes(&space.words[body..i + shape.total_words()], len)
     }
 
     /// The bytes of the byte object whose header is at word `i` of `space`, of shape `shape`.

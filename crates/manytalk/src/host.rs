@@ -715,7 +715,7 @@ fn timeout(heap: &Heap, oop: Oop) -> Result<Option<Duration>, HostError> {
 fn bytes_of(heap: &Heap, oop: Oop) -> Result<Vec<u8>, HostError> {
     if oop.is_reference() && heap.format(oop) == Format::Bytes {
         // A `basicResize:`d buffer's bytes up to its logical size (RV-PF6's finding 3; D205).
-        Ok(heap.bytes(oop)[..heap.logical_len(oop)].to_vec())
+        Ok(heap.logical_bytes(oop).to_vec())
     } else {
         Err(HostError::Unsupported)
     }
@@ -734,7 +734,8 @@ fn optional_paths(heap: &Heap, oop: Oop) -> Result<Option<Vec<String>>, HostErro
     if !oop.is_reference() || heap.format(oop) != Format::Pointers {
         return Err(HostError::Unsupported);
     }
-    (0..heap.len(oop))
+    // The Array's logical size (`basicResize:`; RV-PF6's re-check).
+    (0..heap.logical_len(oop))
         .map(|i| {
             String::from_utf8(bytes_of(heap, heap.slot(oop, i))?)
                 .map_err(|_| HostError::Unsupported)
@@ -939,7 +940,10 @@ impl Host for CliHost {
         // under the calling process's authority (`mt_interp::Host`, ADR-002).
         let elements = |oop: Oop| -> Result<Vec<Oop>, HostError> {
             if oop.is_reference() && heap.format(oop) == Format::Pointers {
-                Ok((0..heap.len(oop)).map(|i| heap.slot(oop, i)).collect())
+                // The logical size (`basicResize:`; RV-PF6's re-check).
+                Ok((0..heap.logical_len(oop))
+                    .map(|i| heap.slot(oop, i))
+                    .collect())
             } else {
                 Err(HostError::Unsupported)
             }
