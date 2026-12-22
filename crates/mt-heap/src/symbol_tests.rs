@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use mt_core::layout::{special_objects, symbol_table, well_known_classes};
-use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Oop};
+use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Oop, Tag};
 
 use crate::copy_tests::{Rng, config};
 use crate::gc::{SYMBOL_PIECE, last_symbol_pass, share_symbols_here};
@@ -1634,7 +1634,7 @@ fn taken(image: &Image) -> Vec<(usize, Slot)> {
 /// young, short one: in an attempt's chunk, whose copy goes to the label's (ADR-032 A.4), and of
 /// 2^24 slots, whose length is a word of its own behind the headers. Every collector leaves the
 /// serial copy's table, shared or on the leader, twice: the second collection reads what the first
-/// one stored, tombstones among it.
+/// one stored, tombstones among it. The array keeps its hash, tag, ID and label.
 #[test]
 fn a_labelled_array_and_one_of_overflow_length_are_settled_from_their_reservation() {
     const NAMES: usize = 3000;
@@ -1653,14 +1653,25 @@ fn a_labelled_array_and_one_of_overflow_length_are_settled_from_their_reservatio
                 if labelled {
                     image.heap.begin_attempt(w, LABEL);
                 }
-                let request = AllocRequest::pointers(image.pointers, slots);
+                let request = AllocRequest::pointers(image.pointers, slots).with_tag(Tag(5));
                 let array = image.heap.alloc(w, &mut image.roots, request).unwrap();
                 let (table, _) = image.table();
                 image.heap.set_slot(table, symbol_table::SYMBOLS, array);
                 if labelled {
                     image.heap.end_attempt(w, LABEL).unwrap();
                 }
-                assert_eq!(image.heap.attempt_of(array), labelled.then_some(LABEL));
+                // What its headers and the serial steps carry: hash, tag, ID and label.
+                let kept = |image: &mut Image| {
+                    let array = image.table().1;
+                    (
+                        image.heap.ident_hash(array),
+                        image.heap.tag(array),
+                        image.heap.object_id(w, array).unwrap(),
+                        image.heap.attempt_of(array),
+                    )
+                };
+                let before = kept(&mut image);
+                assert_eq!((before.1, before.3), (Tag(5), labelled.then_some(LABEL)));
                 for i in 0..NAMES {
                     image.hold(&name(i));
                 }
@@ -1674,6 +1685,7 @@ fn a_labelled_array_and_one_of_overflow_length_are_settled_from_their_reservatio
                         (slots, held, NAMES - held),
                         "{what}, {collector}"
                     );
+                    assert_eq!(kept(&mut image), before, "{what}, {collector}");
                     left.push(taken(&image));
                 }
                 assert_eq!(
@@ -1681,8 +1693,6 @@ fn a_labelled_array_and_one_of_overflow_length_are_settled_from_their_reservatio
                     least == 0 && collector.contains("parallel"),
                     "{what}, {collector}: shared"
                 );
-                let array = image.table().1;
-                assert_eq!(image.heap.attempt_of(array), labelled.then_some(LABEL));
                 let serial = serial.get_or_insert_with(|| left.clone());
                 assert!(left == *serial, "{what}, {collector}: a slot");
             }
