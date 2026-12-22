@@ -228,3 +228,11 @@ TesseraNodeLoopTest >> testTheAuthoritysFactsBuildTheConfigurationEveryNodeBuilt
 	fromAuthority := TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: 'tm3' utf8Encoded) deployment: 'tm3' utf8Encoded root: #TesseraStock classes: #(#TesseraStock).
 	self assert: ({ fromFacts. fromAuthority } collect: [ :each | { each home. each timeline. each group. each manifest. each credential. each floor. each lowSerial. each highSerial. each lowEffect. each highEffect. each rootClass. each classNames } ]) asSet size equals: 1
 ]
+
+{ #category : #tests }
+TesseraNodeLoopTest >> testLoopsMadeAtTheSameInstantDrawApart [
+	"Loops made within the same millisecond draw from generators of their own (TesseraNodeLoop newRandom): two voters with one sequence of election timeouts would split every vote. A hundred generators, made one after the other, begin with a hundred different values."
+	| firsts |
+	firsts := (1 to: 100) collect: [ :i | TesseraNodeLoop newRandom next ].
+	self assert: firsts asSet size equals: 100
+]

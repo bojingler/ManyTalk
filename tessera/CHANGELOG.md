@@ -30,6 +30,10 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - **The simulated store checks a checkpoint copy once while it stays the same**, as it does an
   entry (`TesseraMemoryStore`): a run with several large homes no longer spends most of its steps
   on hashing them at every heartbeat. A damaged copy is another value and is found as before.
+- **A node draws its election timeouts from the system's entropy** (`TesseraNodeLoop newRandom`).
+  Its seed was its id plus the wall clock's milliseconds, one number for two nodes started as far
+  apart as their ids: after the loss of their leader such a pair split every vote and elected
+  nobody. A full check met it in `staging_across_homes`; ADR-T01's TM6 notes have the evidence.
 
 ## After TM6 — the runs T66 named (slice 6n)
 

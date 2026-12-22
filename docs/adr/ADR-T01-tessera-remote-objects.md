@@ -5472,3 +5472,12 @@ does not yet model a journal that loses a whole registration (L1620), which the 
     (`outrunsTheHistoryFormat`). Found on the way, for the format's next round: the format says
     that `publishPriceList: c of: s` publishes `c` objects, and the fixture publishes `c + 1`, the
     list and its entries. No history had shown a price list committed, only refused.
+- **A node draws its election timeouts from entropy** (2026-12-22; §2.1). A node's loop seeded its
+  generator with its id plus the wall clock's milliseconds (since TM3's slice 3c), which is one
+  number for two nodes whose starts lie as far apart as their ids. Such a pair draws the same
+  timeouts: once the leader is gone both campaign at the same instants, each votes for itself, and
+  no leader is elected. A full check found it: `staging_across_homes` had no answer in 60 s, and
+  the two survivors' vote files both stood at term 21, each vote its own. With one seed forced on
+  all three nodes the case failed in three runs of three; seeded from the operating system's
+  entropy (`TesseraNodeLoop newRandom`) it passed in five of five. Simulated groups were never
+  concerned: a world draws every node's timeouts from one seeded generator.

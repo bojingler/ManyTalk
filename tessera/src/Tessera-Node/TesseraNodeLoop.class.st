@@ -594,7 +594,7 @@ TesseraNodeLoop >> setAddress: anAddress peers: someIds group: aGroup store: aSt
 	outgoing := Dictionary new.
 	retryAt := Dictionary new.
 	readers := OrderedCollection new.
-	random := TesseraSeededRandom seed: id + (SystemClock wallMillis \\ 1000000).
+	random := self class newRandom.
 	origin := SystemClock monotonicMillis.
 	pending := Dictionary new.
 	notified := 0.
@@ -786,4 +786,12 @@ TesseraNodeLoop >> dispatched: aHome token: aToken answer: anAnswer [
 TesseraNodeLoop >> readJournal [
 	"The answers the journal's process sent since the last pass, each to the home it names (TesseraJournalLink readFor:)."
 	journalLink isNil ifFalse: [ journalLink readFor: self ]
+]
+
+{ #category : #'instance creation' }
+TesseraNodeLoop class >> newRandom [
+	"The generator one loop draws its election timeouts from, seeded with 64 bits of the operating system's entropy (Random new). The voters of a group must draw apart: two that draw the same timeouts campaign at the same instants, each votes for itself, and once their leader is gone neither is ever elected. Until 2026-12-22 the seed was the node's id plus the wall clock's milliseconds, which is one number for two nodes whose starts lie as far apart as their ids."
+	| source |
+	source := Random new.
+	^ TesseraSeededRandom seed: (source nextWord bitShift: 32) + source nextWord
 ]
