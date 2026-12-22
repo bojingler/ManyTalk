@@ -167,7 +167,8 @@ module documentation is the authoritative table. Essentials:
   manifests (with their arrays) `Tag::VALUE` as read-only identity objects; global and
   class-variable bindings, the globals table and the `#globals` instances `IMAGE_SHARED_TAG`.
 - Method dictionaries: parallel SELECTORS/METHODS arrays, capacity `(size + 1).next_power_of_two()`,
-  entries in plan order, linear scan comparing Symbol identity.
+  entries in plan order, linear scan comparing Symbol identity. Since image format 2 the arrays are
+  hashed by the selectors (ADR-039 B and G; the note of slice WS-M1 below).
 - Compiled code: PRIMITIVE = `nil` or a 4-slot Array `[name Symbol, module Symbol|nil, effect
   Symbol, error-variable temp index|nil]`; BYTECODES = a completed ByteArray; TEMPS = Array of
   `[name Symbol, #argument|#temporary|#binding]` pairs; PRAGMAS = `nil` or Array of `[selector
@@ -791,3 +792,21 @@ writes the heap (`mt_boot::trim_subclasses`, over the class table). Before this 
 was exact already, so an image saved by this slice and one saved before it are read alike. The
 lowering writes exact Arrays as before. A session over the image grows an Array at the first append
 into it, as it does a build-time class's.
+
+## Note (hashed method dictionaries in image format 2; slice WS-M1, 2026-12-22)
+
+ADR-039 B, option 2, and G. A method dictionary keeps its three slots, `{ SELECTORS. METHODS.
+SIZE }`, and its class; what the slots of its two arrays mean changes. Both have `2^k` slots,
+`k ≥ 2`. A selector lies at the first slot that was free for it from its home slot
+`h & (2^k − 1)` on, cyclically, `h` the identity hash in its `H1` — a completed Symbol's semantic
+hash, a function of its spelling and the header's salt —, its method at the same slot of METHODS;
+every other slot is `nil` in both. SIZE is the count of the entries, wherever they lie, at most two
+thirds of the slots. The builder adds the entries in plan order to arrays made for their number, so
+two builds stay byte-identical.
+
+The loader validates every dictionary of the class table before it relocates anything (ADR-039
+E.1): the three slots; two pointer arrays of one power of two from 4 on; SIZE a count within the
+load factor and equal to the slots taken; both arrays free in the same slots; every selector
+completed and found by the probe from its home slot at its own slot, so reachable and in one slot
+only. Anything else is `corrupt image`, with the defect's name. The bytecode version (2) is
+unchanged; the runtime layout version is 12 (ADR-039's notes of the slice).

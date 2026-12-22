@@ -1,7 +1,7 @@
 //! The hashed method dictionaries (ADR-039 B option 2, C.1, D; ADR-005's image format 2; slice
-//! WS-M1): the one module that finds, inserts, removes and walks the entries of
-//! a class's `mt_core::layout::method_dictionary`, shared by the interpreter, the boot's builder and
-//! live compiler, the image's readers and the tests' image builder.
+//! WS-M1): the one module that finds, inserts, removes, walks and validates the entries of a
+//! class's `mt_core::layout::method_dictionary`, shared by the interpreter, the boot's builder and
+//! live compiler, the image's readers, the loader and the tests' image builder.
 //!
 //! # The layout
 //!
@@ -13,9 +13,10 @@
 //! nothing ever rehashes a dictionary for a move. A free slot holds `nil` in both Arrays. No
 //! tombstone exists: a removal shifts the entries after it back ([`MethodDictionary::remove`]).
 //!
-//! **The invariant**, which every function here keeps: no free slot lies between a selector's home
-//! and its slot, a selector lies in one slot only, `SIZE` counts the slots taken, and at most two
-//! thirds of the slots are taken ([`has_room`]), so that every probe sequence ends.
+//! **The invariant**, which every function here keeps and the loader checks
+//! (`validate_loaded`): no free slot lies between a selector's home and its slot, a selector lies
+//! in one slot only, `SIZE` counts the slots taken, and at most two thirds of the slots are taken
+//! ([`has_room`]), so that every probe sequence ends.
 //!
 //! # The load factor and the sizes
 //!
@@ -33,10 +34,11 @@
 //! allocation or safepoint, as any oop is.
 
 use mt_core::layout::{class_object, method_dictionary};
-use mt_core::{Format, Oop};
+use mt_core::{Format, Header0, Header1, Oop};
 
 use crate::SharedHeap;
-use crate::space::Shape;
+use crate::classes::ClassTable;
+use crate::space::{Shape, shape_at};
 
 /// The slots of the smallest dictionary, `2^2` (ADR-039 B, option 2).
 pub const MIN_CAPACITY: usize = 4;
@@ -389,4 +391,80 @@ fn pair_capacity(heap: &SharedHeap, selectors: Oop, methods: Oop) -> Result<usiz
     slots(selectors)
         .filter(|n| slots(methods) == Some(*n) && *n >= MIN_CAPACITY && n.is_power_of_two())
         .ok_or(Malformed)
+}
+
+/// The loader's check of every method dictionary of a saved heap, before anything is relocated
+/// (ADR-039 E.1; ADR-005: "`load` validates everything"): `words` the saved words at `base`, every
+/// reference in them already known to name an object's start. For every class and metaclass of the
+/// class table that has a dictionary: its shape as [`MethodDictionary::read`] checks it, `SIZE` the
+/// count of the slots taken, the two arrays free in the same slots, and every selector — completed,
+/// so that its hash is final — found by the probe from its home slot at its own slot: reachable,
+/// and in one slot only. A class object of fewer slots than a class has (a test heap's stand-in)
+/// has no dictionary to check.
+pub(crate) fn validate_loaded(
+    words: &[u64],
+    base: u64,
+    nil: Oop,
+    classes: &ClassTable,
+) -> Result<(), &'static str> {
+    let index_of = |o: Oop| ((o.raw() - base) >> 3) as usize;
+    let pointers = |o: Oop| -> Option<(usize, usize)> {
+        if !o.is_reference() || o == nil {
+            return None;
+        }
+        let i = index_of(o);
+        let shape = shape_at(words, i)?;
+        (shape.format == Format::Pointers).then_some((i + shape.body_offset, shape.len))
+    };
+    let slot = |body: usize, k: usize| Oop::from_raw(words[body + k]);
+    for (_, record) in classes.iter() {
+        let Some((class, slots)) = pointers(record.class_object) else {
+            continue;
+        };
+        if slots < class_object::SLOT_COUNT {
+            continue;
+        }
+        let object = slot(class, class_object::METHOD_DICTIONARY);
+        if object.is_null() || object == nil {
+            continue;
+        }
+        let (dictionary, _) = pointers(object)
+            .filter(|(_, slots)| *slots >= method_dictionary::SLOT_COUNT)
+            .ok_or("a method dictionary's shape")?;
+        let (selectors, capacity) = pointers(slot(dictionary, method_dictionary::SELECTORS))
+            .filter(|(_, n)| *n >= MIN_CAPACITY && n.is_power_of_two())
+            .ok_or("a method dictionary's selectors are no array of 2^k slots, k at least 2")?;
+        let (methods, _) = pointers(slot(dictionary, method_dictionary::METHODS))
+            .filter(|(_, n)| *n == capacity)
+            .ok_or("a method dictionary's arrays differ in length")?;
+        let size = slot(dictionary, method_dictionary::SIZE)
+            .small_integer_value()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| has_room(*n, capacity))
+            .ok_or("a method dictionary's size is no count within its load factor")?;
+        let mut taken = 0;
+        for k in 0..capacity {
+            let selector = slot(selectors, k);
+            if free(selector, nil) != free(slot(methods, k), nil) {
+                return Err("a method dictionary's selector without a method, or the reverse");
+            }
+            if free(selector, nil) {
+                continue;
+            }
+            taken += 1;
+            let i = index_of(selector);
+            if !Header0::from_raw(words[i]).completed() {
+                return Err("a method dictionary's selector is not completed");
+            }
+            let hash = Header1::from_raw(words[i + 1]).ident_hash();
+            let at = probe(capacity, hash, selector, nil, |k| slot(selectors, k));
+            if at.is_none_or(|at| at.slot != k) {
+                return Err("a method dictionary's selector is not reachable from its home slot");
+            }
+        }
+        if taken != size {
+            return Err("a method dictionary's size is not the count of its selectors");
+        }
+    }
+    Ok(())
 }

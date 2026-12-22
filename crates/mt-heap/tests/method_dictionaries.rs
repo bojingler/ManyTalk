@@ -524,3 +524,170 @@ fn a_dictionary_is_the_same_after_collections_and_a_load() {
         assert_eq!(layout(&heap, &roots), before, "{name}");
     }
 }
+
+#[test]
+fn the_loader_refuses_a_dictionary_that_would_lose_a_selector() {
+    // ADR-039 E.1: each defect written into a sound dictionary of eight slots — the cluster
+    // 3 4 5 of home 3 and a lone selector at 7 — is refused by name; the dictionary put right
+    // loads.
+    let small = |n: i64| Oop::small_integer(n).unwrap();
+    type Defect = (&'static str, fn(&mut World));
+    let slots = |world: &World| world.dictionary().oops();
+    let mut world = World::new();
+    world.selectors(&[3, 3, 3, 7, 1]);
+    world.rehash(8);
+    (0..4).for_each(|i| {
+        world.install(i, i);
+    });
+    assert!(reload(&mut world).is_ok(), "sound");
+    let unreachable = "a method dictionary's selector is not reachable from its home slot";
+    let defects: Vec<Defect> = vec![
+        (
+            "a method dictionary's size is not the count of its selectors",
+            |w| {
+                let [d, _, _] = w.dictionary().oops();
+                w.heap
+                    .set_slot(d, method_dictionary::SIZE, Oop::small_integer(3).unwrap());
+            },
+        ),
+        (
+            "a method dictionary's size is no count within its load factor",
+            |w| {
+                let [d, _, _] = w.dictionary().oops();
+                w.heap
+                    .set_slot(d, method_dictionary::SIZE, Oop::small_integer(6).unwrap());
+            },
+        ),
+        (
+            "a method dictionary's size is no count within its load factor",
+            |w| {
+                let [d, _, _] = w.dictionary().oops();
+                w.heap
+                    .set_slot(d, method_dictionary::SIZE, Oop::small_integer(-1).unwrap());
+            },
+        ),
+        // The entry of slot 5 beyond a free slot of its sequence.
+        (unreachable, |w| {
+            let [_, s, m] = w.dictionary().oops();
+            for array in [s, m] {
+                let moved = w.heap.slot(array, 5);
+                w.heap.set_slot(array, 6, moved);
+                w.heap.set_slot(array, 5, w.heap.nil());
+            }
+        }),
+        // A selector twice: the second entry is never found.
+        (unreachable, |w| {
+            let [d, s, m] = w.dictionary().oops();
+            for array in [s, m] {
+                let first = w.heap.slot(array, 3);
+                w.heap.set_slot(array, 6, first);
+            }
+            w.heap
+                .set_slot(d, method_dictionary::SIZE, Oop::small_integer(5).unwrap());
+        }),
+        // The entries as a format-1 image had them: the first SIZE slots, in installation order.
+        (unreachable, |w| {
+            let [_, s, m] = w.dictionary().oops();
+            for (array, first) in [(s, 1), (m, 2)] {
+                for k in 0..8 {
+                    let entry = if k < 4 {
+                        w.roots[first + 2 * k]
+                    } else {
+                        w.heap.nil()
+                    };
+                    w.heap.set_slot(array, k, entry);
+                }
+            }
+        }),
+        (
+            "a method dictionary's selector without a method, or the reverse",
+            |w| {
+                let [_, _, m] = w.dictionary().oops();
+                w.heap.set_slot(m, 4, w.heap.nil());
+            },
+        ),
+        (
+            "a method dictionary's selector without a method, or the reverse",
+            |w| {
+                let [_, _, m] = w.dictionary().oops();
+                let method = w.method(0);
+                w.heap.set_slot(m, 1, method);
+            },
+        ),
+        ("a method dictionary's arrays differ in length", |w| {
+            let longer = w.array(16);
+            let [d, _, _] = w.dictionary().oops();
+            w.heap.set_slot(d, method_dictionary::METHODS, longer);
+        }),
+        (
+            "a method dictionary's selectors are no array of 2^k slots, k at least 2",
+            |w| {
+                let odd = w.array(12);
+                let [d, _, _] = w.dictionary().oops();
+                w.heap.set_slot(d, method_dictionary::SELECTORS, odd);
+            },
+        ),
+        ("a method dictionary's selector is not completed", |w| {
+            // Under construction: its hash changes at its completion.
+            let request = AllocRequest::bytes(class(SYMBOL), 3).in_branch(Branch::Value);
+            let symbol = w.heap.alloc(W0, &mut w.roots, request).unwrap();
+            let home = w.heap.ident_hash(symbol) as usize & 7;
+            let [_, s, m] = w.dictionary().oops();
+            let method = w.method(0);
+            w.heap.set_slot(s, home, symbol);
+            w.heap.set_slot(m, home, method);
+        }),
+        ("a method dictionary's shape", |w| {
+            let short = w.array(2);
+            w.heap
+                .set_slot(w.roots[0], class_object::METHOD_DICTIONARY, short);
+        }),
+    ];
+    for (k, (refusal, defect)) in defects.into_iter().enumerate() {
+        let [dictionary, selectors, methods] = slots(&world);
+        let contents = |array: Oop, n: usize| -> Vec<Oop> {
+            (0..n).map(|i| world.heap.slot(array, i)).collect()
+        };
+        let (kept_selectors, kept_methods) = (contents(selectors, 8), contents(methods, 8));
+        let mark = world.roots.len();
+        for oop in [dictionary, selectors, methods] {
+            world.roots.push(oop);
+        }
+        for oop in kept_selectors.into_iter().chain(kept_methods) {
+            world.roots.push(oop);
+        }
+        defect(&mut world);
+        assert_eq!(
+            reload(&mut world).err(),
+            Some(ImageError::Corrupt(refusal)),
+            "defect {k}"
+        );
+        // Put right again.
+        let (dictionary, selectors, methods) = (
+            world.roots[mark],
+            world.roots[mark + 1],
+            world.roots[mark + 2],
+        );
+        for i in 0..8 {
+            let (s, m) = (world.roots[mark + 3 + i], world.roots[mark + 11 + i]);
+            world.heap.set_slot(selectors, i, s);
+            world.heap.set_slot(methods, i, m);
+        }
+        let heap = &world.heap;
+        heap.set_slot(dictionary, method_dictionary::SELECTORS, selectors);
+        heap.set_slot(dictionary, method_dictionary::METHODS, methods);
+        heap.set_slot(dictionary, method_dictionary::SIZE, small(4));
+        heap.set_slot(world.roots[0], class_object::METHOD_DICTIONARY, dictionary);
+        while world.roots.len() > mark {
+            world.roots.pop();
+        }
+        assert!(reload(&mut world).is_ok(), "put right after defect {k}");
+    }
+    // A class without a dictionary has none to check.
+    world.heap.set_slot(
+        world.roots[0],
+        class_object::METHOD_DICTIONARY,
+        world.heap.nil(),
+    );
+    assert!(reload(&mut world).is_ok());
+}

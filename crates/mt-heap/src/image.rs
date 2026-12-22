@@ -562,6 +562,9 @@ impl Heap {
         validate(
             words, &chunks, saved_base, nil, image_root, &classes, roots, &ids,
         )?;
+        // ADR-039 E.1 (slice WS-M1): every method dictionary of the class table.
+        crate::method_dictionary::validate_loaded(words, saved_base, nil, &classes)
+            .map_err(ImageError::Corrupt)?;
 
         let config = HeapConfig {
             hash_salt,

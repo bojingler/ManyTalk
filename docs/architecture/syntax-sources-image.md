@@ -243,6 +243,9 @@ hashed by the selectors:
 - **Under the world stop** (§28.3, ADR-015 H7) an installation, a removal and a class update's
   regenerated method store what they allocated before it; one that finds the dictionary changed
   meanwhile prepares again, and a removal whose smaller arrays the heap refuses keeps the old ones.
+- **The loader checks each one** (E.1): the shape, both Arrays free in the same slots, every
+  selector completed and reachable from its home, `SIZE` the count. An image that fails is refused
+  as corrupt.
 
 ## The one writer
 
