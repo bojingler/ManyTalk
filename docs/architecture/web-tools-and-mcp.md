@@ -76,7 +76,9 @@ handles (§28.1, §31):
   [part 1](layers.md#the-code-region-and-the-code-table)). Since WS-LS2 its `heap` carries the
   low-space level, episodes and least room (`heapNow:collections:compactions:` over
   `RuntimeDiagnostics lowSpace`; ADR-032 E.11), which "The heap now" shows, and the System view's
-  lists wrap a long value within their section (`.mt-system-list`).
+  lists wrap a long value within their section (`.mt-system-list`). Since WS-M2 its runtime options
+  show the method cache's sets in force (`methodCache`, `RuntimeDiagnostics methodCache`;
+  [part 1](layers.md)).
 - Later subsections add `test.run`, the `changes.*` operations and `approvals.answer`.
 
 ## Browsing code

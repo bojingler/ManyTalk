@@ -6078,7 +6078,7 @@ def assess_system_reading(view):
                     and isinstance(options.get("copyThreads"), int) and options.get("compaction") in ("auto", "always", "never")
                     and all(key in listed_options for key in ("executor", "seed", "levelZero", "speculationWindow",
                                                              "ledgerCapacities", "mailboxCapacity", "copyThreads",
-                                                             "placement", "compaction"))
+                                                             "placement", "compaction", "methodCache"))
                     and ("MiB" in listed_options.get("ceilingWords", "") or "MiB" in listed_options.get("fixedWords", ""))),
         "heap": (isinstance(heap.get("liveWords"), int) and isinstance(heap.get("thresholdWords"), int)
                  and "MiB" in listed_heap.get("liveWords", "") and "MiB" in listed_heap.get("thresholdWords", "")

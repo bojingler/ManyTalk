@@ -3427,6 +3427,29 @@ pub fn jit_stats(
     Ok(PrimResult::Return(record))
 }
 
+/// `RuntimeDiagnostics class >> methodCache` (ADR-039 C.2, I; §31; slice WS-M2): the method cache
+/// of the worker that asks, a read-only record `{ sets. fixed. methods }` — its sets of two entries
+/// in force, whether `--method-cache-sets` or its variable fixed them for the session, and the
+/// image's methods as the session counts them, from which the default size follows
+/// (`crate::method_cache_sets_for`), a worker resizing its own cache at its first miss after a
+/// collection that found them doubled. Counts only. Diagnostics: runs inside a transaction
+/// unrolled back.
+pub fn method_cache_stats(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let count = |n: usize| small(i64::try_from(n).unwrap_or(i64::MAX));
+    let values = [
+        count(interp.method_cache().sets()),
+        interp.boolean(interp.method_cache().is_fixed()),
+        count(interp.world.image_methods()),
+    ];
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
 /// `RuntimeDiagnostics class >> frozenCode` (ADR-033 stage C, H.1; §29.1, §31; slice WS-FC1): the
 /// frozen code region the session's load formed, a read-only record `{ setting. words. objects.
 /// outwardSlots. formMillis. loadMillis. reforms. declined. reclaimedWords. foldedWords. lastReform
