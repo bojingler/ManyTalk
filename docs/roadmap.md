@@ -622,6 +622,13 @@ Each is recorded in the documents for the stream that next works there:
   `copy_threads_raised_at_run_time_find_their_buffers` (WS-S3's look). And mt-heap's library tests
   built with `gc-census` and the verifiers together, no form of the check's, fail at times with an
   index out of bounds: that measuring build keeps its remembered sets per process, not per heap.
+- **Two runs of the whole suite under `--level0` differ in a few tests' checkpoint counts** (found by
+  RV-M2 and WS-M2, on the tree before 0.9.0 as well; every outcome the same): both runs that were
+  followed part first in the turns `BehaviorSnapshotTest>>testMethodDictionarySnapshotsStayConsistentUnderInstallsAndRemovals`
+  leaves over (269 to 290). What moves that count is not known; a bounded look (D75).
+- **The settings a measurement drops are listed in several places** (`check.sh`, the gates,
+  `baseline_check.py`, `level0_diff.py`; WS-M2 found three gates behind): one list in `tools/` that
+  the scripts read.
 - **A re-form's rebuild of the symbol table** (ADR-038's notes of slice WS-S3) is one thread's: 2.9 %
   of the re-form's stop in today's image, 13.6 % at 10 000 classes and 18.6 % at 30 000 (0.3, 4.5
   and 11.9 ms of 10, 32 and 65 ms, counted, for scale only). It places each Symbol by those before
