@@ -675,13 +675,13 @@ TesseraWorld >> startWithQuota: aByteCount [
 
 { #category : #inspecting }
 TesseraWorld >> storage [
-	"{ node. normal. reclamation. readiness. used. quota } of every voter's store: the bytes of its entries of each storage class after its base, as its voter counts them (TesseraRaftNode bytesOfClass:, §2.4), the bytes it holds in all, its checkpoint copy with them, and its quota; nil in place of the counts for a voter that is down or whose store stopped it. Read-only, so that they cross to the asker."
+	"{ node. normal. reclamation. readiness. used. quota } of every voter's store: the bytes of its entries of each storage class after its base, as its voter counts them (TesseraStorageAccount bytesOfClass:, §2.4), the bytes it holds in all, its checkpoint copies with them, and its quota; nil in place of the counts for a voter that is down or whose store stopped it. Read-only, so that they cross to the asker."
 	^ (voters collect: [ :each | | node store counts |
 		node := nodes at: each ifAbsent: [ nil ].
 		store := stores at: each.
 		counts := node isNil
 			ifTrue: [ #(nil nil nil) ]
-			ifFalse: [ [ #(#normal #reclamation #readiness) collect: [ :class | node bytesOfClass: class ] ]
+			ifFalse: [ [ #(#normal #reclamation #readiness) collect: [ :class | node storageAccount bytesOfClass: class ] ]
 				on: TesseraLogFault
 				do: [ :e | e return: #(nil nil nil) ] ].
 		({ each } , counts , { store used. store quota }) asReadOnlyCopy ]) asArray asReadOnlyCopy
@@ -1476,9 +1476,14 @@ TesseraWorld >> timerBase: aReading node: aNode [
 
 { #category : #ports }
 TesseraWorld >> wake: aReplica incarnation: anIncarnation afterReading: someMicros token: aToken [
-	"A replica asks to be woken once its voter's timer has run someMicros microseconds from its reading now, with aToken (worldWake:), as a real home's wake runs on the oscillator its timer reads: on a timer that runs fast or slow (setRate:of:) the wait in simulated ticks is shorter or longer, so that a leader's ticks fall at their offsets on its own timer (§1.5; found by §7.3 'Leaders that do not stay', TM6's slice 6d2b, where a leader fast by the rate bound ticked a hundredth late by its own timer). At rate 1 it is wake:incarnation:after:token: with the microseconds rounded up to whole ticks. A wake for an incarnation that is gone by then is dropped."
+	"A replica asks to be woken once its voter's timer has run someMicros microseconds from its reading now, with aToken (worldWake:), as a real home's wake runs on the oscillator its timer reads: on a timer that runs fast or slow (setRate:of:) the wait in simulated ticks is shorter or longer, so that a leader's ticks fall at their offsets on its own timer (§1.5; found by §7.3 'Leaders that do not stay', TM6's slice 6d2b, where a leader fast by the rate bound ticked a hundredth late by its own timer). At rate 1 it is wake:incarnation:after:token: with the microseconds rounded up to whole ticks. A wake for an incarnation that is gone by then is dropped. With the token { #room }, a home's request for room in its voter's store (TesseraHome askForRoom; §2.4; TM6's slice 6i2), the wake goes to every home of the voter whose checkpoint would give some (TesseraStorageAccount homesBehindAt:after:)."
+	| node delay behind |
 	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ self ].
-	self schedule: { #wake. aReplica. anIncarnation. aToken } after: (self tickOf: (self readingOf: aReplica first) + someMicros node: aReplica first) - time
+	node := aReplica first.
+	delay := (self tickOf: (self readingOf: node) + someMicros node: node) - time.
+	aToken first = #room ifFalse: [ ^ self schedule: { #wake. aReplica. anIncarnation. aToken } after: delay ].
+	behind := [ (nodes at: node) storageAccount homesBehindAt: time after: delay ] on: TesseraLogFault do: [ :e | e return: #() ].
+	behind do: [ :each | self schedule: { #wake. self replicaOf: node home: each. anIncarnation. aToken } after: delay ]
 ]
 
 { #category : #faults }
@@ -1577,4 +1582,10 @@ TesseraWorld >> proposesDispatchingOf: anEffectId [
 			record := [ TesseraTce decode: entry payload ] on: Error do: [ :e | e return: #(0) ].
 			(record first = 93 and: [ (record at: 3) anySatisfy: [ :change | change first = anEffectId and: [ (change at: 2) = 2 ] ] ]) ifTrue: [ ^ true ] ] ].
 	^ false
+]
+
+{ #category : #inspecting }
+TesseraWorld >> homeStorageAt: aNode [
+	"{ home. log. copy. holdings } of each home that takes something of aNode's store, in ascending order of home, as its voter counts them (TesseraStorageAccount report; §2.4; TM6's slice 6i2): each home's use of its quota, which a run reports."
+	^ (nodes at: aNode) storageAccount report
 ]

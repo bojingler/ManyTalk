@@ -188,7 +188,7 @@ TesseraProfile class >> outboxRecordBound [
 
 { #category : #storage }
 TesseraProfile class >> homeQuota [
-	"Appendix A, Per-home quota: 1 GiB (§2.4), an eighth of Q. A group of the port carries one home, whose entries are its voter's store's: normal entries fill a store no further than this, scaled with Q (storageShareOf:quota:)."
+	"Appendix A, Per-home quota: 1 GiB (§1.1.2 'Size', §2.4), an eighth of Q, and scaled with Q where a gate run scales it (homeShareOf:): what a voter's store keeps for one home, whichever other homes its group hosts (TesseraStorageAccount; TM6's slice 6i2)."
 	^ 1073741824
 ]
 
@@ -230,8 +230,8 @@ TesseraProfile class >> recoveryReserve [
 
 { #category : #storage }
 TesseraProfile class >> storageClassOf: aType [
-	"The storage class of a log entry of type aType (§2.4: normal admission must not consume what is reserved for control transitions; Appendix A, Normal admission and Reserves): #reclamation for the control transitions that reclaim (Retirement, SessionControl, CheckpointControl), #readiness for a term's allocation block, a further range of the home's reservations (TM4's slice 4f5) and the ledger's ticks (election and readiness), #normal for everything else — requests and their rejections, observations, a query's NoOp, the home's creation (PlacementControl, §2.1's HomeCreate). Recovery and checkpoint staging are the store's checkpoint copies, which are not entries."
-	(#(#retirement #sessionControl #checkpointControl) includes: aType) ifTrue: [ ^ #reclamation ].
+	"The storage class of a log entry of type aType (§2.4: normal admission must not consume what is reserved for control transitions; Appendix A, Normal admission and Reserves): #reclamation for the control transitions that reclaim (L1013: Retirement, SessionControl, CheckpointControl and, since TM6's slice 6i2, OutboxControl, without which a full home could not compact the outbox items it holds), #readiness for a term's allocation block, a further range of the home's reservations (TM4's slice 4f5) and the ledger's ticks (election and readiness), #normal for everything else — requests and their rejections, observations, a query's NoOp, the home's creation (PlacementControl, §2.1's HomeCreate). Recovery and checkpoint staging are the store's checkpoint copies, which are not entries."
+	(#(#retirement #sessionControl #checkpointControl #outboxControl) includes: aType) ifTrue: [ ^ #reclamation ].
 	(#(#allocationBlock #rangeReservation #tick) includes: aType) ifTrue: [ ^ #readiness ].
 	^ #normal
 ]
@@ -250,8 +250,8 @@ TesseraProfile class >> controlEntryRecords [
 
 { #category : #storage }
 TesseraProfile class >> storageShareOf: aClass quota: aQuota [
-	"The bytes of entries of storage class aClass (storageClassOf:) that a voter's store of quota aQuota (Q) may hold (§2.4: separate reserves, and normal admission never consumes what is reserved for control work; Appendix A): normal entries up to the normal high-water mark, 70% of Q, and no more than the per-home quota — a group of the port carries one home, whose entries are its store's —, which is 1 GiB of 8 GiB, an eighth of Q, and scales with Q as a gate run scales it, so that a checkpoint copy of what normal entries hold fits the recovery share; reclamation control entries 10% of Q; election and readiness entries 5% of Q. The remaining 15% is for recovery and checkpoint staging, a voter's checkpoint copy, which the store's quota bounds. A class never spends another's share. A reserve is finite: control work that its share cannot hold waits."
-	aClass = #normal ifTrue: [ ^ (aQuota * (self normalAdmission min: self homeQuota / self storageQuota)) floor ].
+	"The bytes that storage class aClass (storageClassOf:) may take of a voter's store of quota aQuota (Q) (§2.4: separate reserves, and normal admission never consumes what is reserved for control work; Appendix A). Normal: the normal high-water mark, 70% of Q, for every home of the group together — their normal entries and what their next checkpoint copies can take (TesseraStorageAccount) —, each home within its own quota besides (homeShareOf:). Reclamation control entries 10% of Q; election and readiness entries 5% of Q. The remaining 15% is for recovery and checkpoint staging, a new copy beside the one it replaces. A class never spends another's share. A reserve is finite: control work that its share cannot hold waits."
+	aClass = #normal ifTrue: [ ^ (aQuota * self normalAdmission) floor ].
 	aClass = #reclamation ifTrue: [ ^ (aQuota * self reclamationReserve) floor ].
 	aClass = #readiness ifTrue: [ ^ (aQuota * self readinessReserve) floor ].
 	^ (aQuota * self recoveryReserve) floor
@@ -407,4 +407,30 @@ TesseraProfile class >> openSessionsAtAHome [
 TesseraProfile class >> outboxQuotaRatio [
 	"The ratio of a home's outbox quota to its group's, which a deployment MUST report (§2.4 L1096): 1/8 under Appendix A, so that no single home can consume the group's quota alone, though eight stalled homes can; a run that scales the quotas reports its own (TesseraHomeConfiguration outboxQuota / groupOutboxQuota)."
 	^ self outboxQuota / self groupOutboxQuota
+]
+
+{ #category : #storage }
+TesseraProfile class >> homeShareOf: aQuota [
+	"The per-home quota at a voter's store of quota aQuota (Q): homeQuota scaled with Q, an eighth of it (Appendix A; a gate run that scales Q scales it alike and reports both). It is less than the 15% of Q kept for recovery and checkpoint staging, so that a new copy of any home within its quota finds room beside the copy it replaces; the difference, a fortieth of Q, holds the little that no entry's bytes show (TesseraStorageAccount)."
+	^ (aQuota * (self homeQuota / self storageQuota)) floor
+]
+
+{ #category : #storage }
+TesseraProfile class >> completionCharge [
+	"The port's own value (Appendix A gives none), 512 bytes: what a completion can add to its home's checkpoint copy beyond twice its entry's bytes and its outbox items' own (copyGrowthOf:size:; §2.4: 'Where exact size is not yet known, reserve a safe upper bound') — the digests of its key, twice, and of its binding, twice, its manifest's identity, and the frames of its receipt and of its rows, at most sixteen outbox items' (effectsPerRequest) among them."
+	^ 512
+]
+
+{ #category : #storage }
+TesseraProfile class >> copyGrowthOf: aType size: aCount [
+	"How much an entry of type aType and of aCount bytes can add to its home's next checkpoint copy, its outbox items apart, which the outbox account counts (TesseraOutboxAccount). Nothing for an observation — of a query, a status or a publication — and a query's NoOp, which leave the home as large as it was, nor for a tick, whose reading takes the place of the one before. Twice its bytes and the completion charge for a request's completion, for a recorded rejection, which is one, and for the home's creation and an installation: a copy holds a completion's outcome and its key twice, by themselves and in the receipt, and beside each new object's version a row of its publication, which is shorter than the version. Its own bytes and the control charge for any other control entry. An upper bound (§2.4: 'reserve a safe upper bound'), so it is often more than the copy grows by: a version that replaces an older one is counted whole, until the next copy shows what the home holds."
+	(#(#strictObservation #publicationObservation #noOp #tick) includes: aType) ifTrue: [ ^ 0 ].
+	(self storageClassOf: aType) = #normal ifTrue: [ ^ aCount * 2 + self completionCharge ].
+	^ aCount + self controlCharge
+]
+
+{ #category : #storage }
+TesseraProfile class >> controlCharge [
+	"The port's own value (Appendix A gives none), 128 bytes: what a control entry can add to its home's checkpoint copy beyond its own bytes (copyGrowthOf:size:): the row it makes — a checkpoint's capture, a retirement delay, a session's marker or record —, and the integers of the copy's head, which can grow with any entry. Every copy follows the checkpoint entry that made the one before, so each copy is given it at least once."
+	^ 128
 ]

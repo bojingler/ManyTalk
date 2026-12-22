@@ -631,8 +631,14 @@ TesseraNodeLoop >> tellHome: aHomeOrNil selector: aSelector arguments: someArgum
 
 { #category : #'elapsed time' }
 TesseraNodeLoop >> wakeAfter: someMicros token: aToken home: aHomeOrNil [
-	"The replica of aHomeOrNil asks to be woken after someMicros microseconds (whole milliseconds, rounded up) with aToken."
-	wakes add: { self now + ((someMicros + 999) // 1000). aToken. aHomeOrNil } asReadOnlyCopy
+	"The replica of aHomeOrNil asks to be woken after someMicros microseconds (whole milliseconds, rounded up) with aToken. With the token { #room }, a home's request for room in the voter's store (TesseraHome askForRoom; §2.4; TM6's slice 6i2), every home whose checkpoint would give some is woken (TesseraStorageAccount homesBehindAt:after:)."
+	| delay behind |
+	delay := (someMicros + 999) // 1000.
+	aToken first = #room ifFalse: [
+		wakes add: { self now + delay. aToken. aHomeOrNil } asReadOnlyCopy.
+		^ self ].
+	behind := self guarded: [ raft storageAccount homesBehindAt: self now after: delay ] otherwise: #().
+	behind do: [ :each | wakes add: { self now + delay. aToken. each } asReadOnlyCopy ]
 ]
 
 { #category : #'elapsed time' }

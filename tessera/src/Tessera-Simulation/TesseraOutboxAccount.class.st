@@ -51,3 +51,9 @@ TesseraOutboxAccount >> release: aHome [
 	"aHome's reserved transition is resolved — applied, and reported with the backlog, or never appended —: its reservation is over."
 	reserved removeKey: aHome ifAbsent: [ nil ]
 ]
+
+{ #category : #accounting }
+TesseraOutboxAccount >> bytesOf: aHome [
+	"What aHome's outbox takes, or will once its reserved transition is applied: its applied backlog and its reservation (TesseraStorageAccount holdingsOf:; TM6's slice 6i2)."
+	^ (backlogs at: aHome ifAbsent: [ 0 ]) + (reserved at: aHome ifAbsent: [ 0 ])
+]

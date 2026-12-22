@@ -594,3 +594,17 @@ TesseraFileStoreTest >> testAHomesInclusionCompactsAsFarAsEveryCopyCovers [
 	self deny: again isStopped.
 	self assert: again base equals: 6
 ]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testTheCopiesSizesAreKnownWithoutReading [
+	"What each home's copy takes of the quota (copySizes; TM6's slice 6i2): home, cut and size, as written, replaced with a later cut, and read again when the store is opened."
+	| store sizes |
+	store := self fill: self store count: 3.
+	self assert: store copySizes isEmpty.
+	store putCheckpoint: #[1 2 3] home: 1 cut: 1 by: #w.
+	store putCheckpoint: #[1 2 3 4 5] home: 2 cut: 2 by: #w.
+	store putCheckpoint: #[1 2 3 4] home: 1 cut: 3 by: #w.
+	sizes := [ :aStore | ((aStore copySizes asArray sorted: [ :a :b | a first <= b first ]) collect: [ :each | each asArray ]) asArray ].
+	self assert: (sizes value: store) equals: #(#(1 3 4) #(2 2 5)).
+	self assert: (sizes value: self store) equals: #(#(1 3 4) #(2 2 5))
+]

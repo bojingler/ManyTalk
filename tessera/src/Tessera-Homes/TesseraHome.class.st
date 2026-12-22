@@ -882,7 +882,7 @@ TesseraHome >> place: aDelivery kind: aKind key: aKeyDigest digest: aDigest [
 
 { #category : #queue }
 TesseraHome >> serveNext [
-	"Give the slot to the next state-dependent entry. Where the leader holds a request for an observation of publication, that entry is an observation (observePublication), unless the preceding one was an observation and other work waits for the slot — a ready group, or work a tick may have made due — which then goes first (§2.3 L955, 'Within two entries': 'Where no other work waits, an observation follows an observation, and the leader makes no entry between them to make room for it'; TM5's slice 5e1; TESSERA v1.6 in slice 5l, which drops the NoOp the port committed between two observations at an idle home, finding 9). Where a tick was proposed while the last entry was unresolved, the work it may have made due takes the slot next (TesseraAttemptQueue takeWorkDue, takeDueWork; TM5's slice 5e5a). Otherwise serve the queue's first ready group, which leaves the queue (§6.2; §2.5 claim 2), giving up the staging place it held (§1.2 rule 8): its one entry — or the response of an attempt in progress that proposed none — answers every member, each by its digest; a leadership lost while its entry waits answers each as lostLeadershipResponseFor: says, an entry the voter's store has no room for as exhaustedResponseFor: says (§2.4). The record of the hold, released at the leader's timer's reading once the turn is over, is kept, naming the group's key (TesseraAttemptQueue noteHold:of:; TM5's slices 5d1 and 5e5b). The places free then go to the groups that wait for one (stageWaiting). A crash point may end the turn before the replies."
+	"Give the slot to the next state-dependent entry. Where the leader holds a request for an observation of publication, that entry is an observation (observePublication), unless the preceding one was an observation and other work waits for the slot — a ready group, or work a tick may have made due — which then goes first (§2.3 L955, 'Within two entries': 'Where no other work waits, an observation follows an observation, and the leader makes no entry between them to make room for it'; TM5's slice 5e1; TESSERA v1.6 in slice 5l, which drops the NoOp the port committed between two observations at an idle home, finding 9). Where a tick was proposed while the last entry was unresolved, the work it may have made due takes the slot next (TesseraAttemptQueue takeWorkDue, takeDueWork; TM5's slice 5e5a). Otherwise serve the queue's first ready group, which leaves the queue (§6.2; §2.5 claim 2), giving up the staging place it held (§1.2 rule 8): its one entry — or the response of an attempt in progress that proposed none — answers every member, each by its digest; a leadership lost while its entry waits answers each as lostLeadershipResponseFor: says, an entry the voter's store has no room for as exhaustedResponseFor: says (§2.4), and the home asks for room (askForRoom; TM6's slice 6i2). The record of the hold, released at the leader's timer's reading once the turn is over, is kept, naming the group's key (TesseraAttemptQueue noteHold:of:; TM5's slices 5d1 and 5e5b). The places free then go to the groups that wait for one (stageWaiting). A crash point may end the turn before the replies."
 	| group answers |
 	(queue publications isHolding and: [ lastWasPublication not or: [ queue hasWorkDue not and: [ queue next isNil ] ] ]) ifTrue: [ ^ self observePublication ].
 	queue takeWorkDue ifTrue: [ ^ self takeDueWork ].
@@ -895,7 +895,9 @@ TesseraHome >> serveNext [
 				leaderTerm := nil.
 				e return: (self every: group gets: (self lostLeadershipResponseFor: group)) ] ]
 		on: TesseraLogExhausted
-		do: [ :e | e return: (self every: group gets: (self exhaustedResponseFor: group)) ].
+		do: [ :e |
+			self askForRoom.
+			e return: (self every: group gets: (self exhaustedResponseFor: group)) ].
 	(group staging notNil and: [ group staging hasPlace ]) ifTrue: [ queue noteHold: (group staging holdReleasedAt: log reading) of: group ].
 	self crashPoint: #beforeReply.
 	answers do: [ :each | self answer: each first with: each last ].
@@ -1221,9 +1223,10 @@ TesseraHome >> worldWake: aToken [
 
 { #category : #'elapsed time' }
 TesseraHome >> wake: aToken [
-	"A wake this replica asked for (wakeAfter:token:): { #qualify. cut } asks again whether a checkpoint's copies qualify (qualify:); { #checkpoint } cuts a checkpoint where completions or closures wait for inclusion (checkpointWake); { #staging. pass } is a staging's deadline (stagingDeadline:); { #probe. token } a probe's (probeDeadline:; TM5's slice 5d2); { #certify. term } the leader's interval of requests for certification (certifyWake:; TM6's slice 6c); { #dispatch. term } the leader's next due retry of its outbox's dispatch (dispatchWake:; TM6's slice 6h); { epoch. offset } is the ledger's schedule — at the offset, commit a tick while something waits (keepsTicking) and this replica still leads the term its schedule began in (proposeTick), then take the work it makes due (takeDueWork: retireDue, compactDue); otherwise waiting has ended (endWaiting), and no wake follows. A wake of the schedule that falls due while the turn waits for its entry comes to wakeWhileEntryWaits: instead (TM5's slice 5e5a)."
+	"A wake this replica asked for (wakeAfter:token:): { #qualify. cut } asks again whether a checkpoint's copies qualify (qualify:); { #checkpoint } cuts a checkpoint where completions or closures wait for inclusion (checkpointWake); { #room }, which any home of the group may have asked for, cuts one because the voter's store was full (roomWake; TM6's slice 6i2); { #staging. pass } is a staging's deadline (stagingDeadline:); { #probe. token } a probe's (probeDeadline:; TM5's slice 5d2); { #certify. term } the leader's interval of requests for certification (certifyWake:; TM6's slice 6c); { #dispatch. term } the leader's next due retry of its outbox's dispatch (dispatchWake:; TM6's slice 6h); { epoch. offset } is the ledger's schedule — at the offset, commit a tick while something waits (keepsTicking) and this replica still leads the term its schedule began in (proposeTick), then take the work it makes due (takeDueWork: retireDue, compactDue); otherwise waiting has ended (endWaiting), and no wake follows. A wake of the schedule that falls due while the turn waits for its entry comes to wakeWhileEntryWaits: instead (TM5's slice 5e5a)."
 	aToken first = #qualify ifTrue: [ ^ self qualify: aToken last ].
 	aToken first = #checkpoint ifTrue: [ ^ self checkpointWake ].
+	aToken first = #room ifTrue: [ ^ self roomWake ].
 	aToken first = #staging ifTrue: [ ^ self stagingDeadline: aToken last ].
 	aToken first = #probe ifTrue: [ ^ self probeDeadline: aToken last ].
 	aToken first = #certify ifTrue: [ ^ self certifyWake: aToken last ].
@@ -2449,7 +2452,7 @@ TesseraHome >> holdPublicationRequest: aDelivery [
 
 { #category : #publication }
 TesseraHome >> observePublication [
-	"An observation of publication takes the slot (§2.3): one OBP at the revision it will be applied at (TesseraHomeEntries publicationHome:revision:, log type publicationObservation — §2.1's PublicationObservation, which records its revision alone, TESSERA v1.6 L907 and L912, slice 5o; nextRevision, past the ticks appended ahead of it) answers every request held, from every home (§2.3, 'Coalesced'), each OID's answer read from the state at that revision once the entry is applied — whether an OID is spent depends on the term of the entry applied last (§1.1.1) — (publicationAnswerTo:). A leadership lost while the entry waits, or an entry the voter's store has no room for, answers each with a redirect, its channel closed, and its requester sends it again (§2.3, 'One request at a time'). A crash point may end the turn before the replies (TM5's slice 5e1)."
+	"An observation of publication takes the slot (§2.3): one OBP at the revision it will be applied at (TesseraHomeEntries publicationHome:revision:, log type publicationObservation — §2.1's PublicationObservation, which records its revision alone, TESSERA v1.6 L907 and L912, slice 5o; nextRevision, past the ticks appended ahead of it) answers every request held, from every home (§2.3, 'Coalesced'), each OID's answer read from the state at that revision once the entry is applied — whether an OID is spent depends on the term of the entry applied last (§1.1.1) — (publicationAnswerTo:). A leadership lost while the entry waits, or an entry the voter's store has no room for, answers each with a redirect, its channel closed, and its requester sends it again (§2.3, 'One request at a time'); for want of room the home also asks for some (askForRoom; TM6's slice 6i2). A crash point may end the turn before the replies (TM5's slice 5e1)."
 	| held answers |
 	held := queue publications takeAll.
 	answers := [ [ self commit: (TesseraTce encode: (TesseraHomeEntries publicationHome: configuration home revision: self nextRevision)) type: #publicationObservation.
@@ -2460,7 +2463,9 @@ TesseraHome >> observePublication [
 				leaderTerm := nil.
 				e return: (held collect: [ :each | { each at: 2. TesseraResponse redirect: log leaderHint } ]) ] ]
 		on: TesseraLogExhausted
-		do: [ :e | e return: (held collect: [ :each | { each at: 2. TesseraResponse redirect: log leaderHint } ]) ].
+		do: [ :e |
+			self askForRoom.
+			e return: (held collect: [ :each | { each at: 2. TesseraResponse redirect: log leaderHint } ]) ].
 	self crashPoint: #beforeReply.
 	answers do: [ :each | self answer: each first with: each last ]
 ]
@@ -3888,4 +3893,18 @@ TesseraHome >> endWaiting [
 	"A wake of the ledger's schedule finds nothing waiting on elapsed time any more, or this replica leading no more: waiting ends, and no tick is proposed until it begins again (§1.5: 'Waiting begins … when something comes to wait after a time in which nothing did'). The port is told (noteWaitingEndedFor:; a simulated world's line #waitingEnded, TM6's slice 6n), so that a run measures a waiting tail only where something waited throughout to the term's end (§1.5 'What a term credits')."
 	waiting := false.
 	log noteWaitingEndedFor: configuration home
+]
+
+{ #category : #checkpoints }
+TesseraHome >> askForRoom [
+	"The voter's store refused an entry of mine for want of room (§2.4; TesseraLogExhausted). Room comes from checkpoints, and a home cuts one by itself only while a completion or a closure waits for its inclusion (checkpointWake), so that a home its observations fill, one that has just retired what it held, or one beside a quiet home, whose old copy holds the group's log back, would stay full for good. So ask, with the wake { #room }, that every home of the group whose copy is behind cut a checkpoint in a tick interval (roomWake), at most one round in that time (TesseraStorageAccount homesBehindAt:after:): the caller, who sends again under the same key, is then admitted (§7.3 'General resource exhaustion test', item 4; TM6's slice 6i2)."
+	log wakeAfter: configuration tickInterval token: { #room } asReadOnlyCopy
+]
+
+{ #category : #checkpoints }
+TesseraHome >> roomWake [
+	"The wake a home of my group asked for because the voter's store was full (askForRoom), mine or another: where this replica still leads, cut a checkpoint (checkpoint), whose copies then qualify as every cut's do, and let the voters drop their logs' prefix."
+	[ self checkpoint ] on: TesseraLeadershipLost do: [ :e |
+		leaderTerm := nil.
+		e return: nil ]
 ]

@@ -196,12 +196,12 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   a gate run apart from the suites, 1.58 in them, within a test's step budget), and the journal
   made unavailable alone with every voter domain present (L2484)).
 - **6i** the outbox quota across a group's homes (done 2026-12-16: the leader's account and the
-  reservation before a proposal; the per-home storage quota beside the store's shares, and §7.3's
-  general exhaustion with concurrent homes and entries of the largest size, L2497 to L2504, are
-  still to build); **6j** §7.6's outbox cases (done 2026-12-16); **6k** the runs
-  across processes (6k1, a session closed at the authority's process and its range compacted
-  across processes, done 2026-12-16; 6k2, the journal's process and the drain test's item 4
-  across processes, done 2026-12-17); **6l** the models (done 2026-12-17: the reclamation
+  reservation before a proposal; 6i2 done 2026-12-22: the per-home storage quota beside the
+  store's shares, room asked for when a store refuses an entry, and §7.3's general exhaustion with
+  concurrent homes and entries of the largest size, L2497 to L2504); **6j** §7.6's outbox cases
+  (done 2026-12-16); **6k** the runs across processes (6k1, a session closed at the authority's
+  process and its range compacted across processes, done 2026-12-16; 6k2, the journal's process
+  and the drain test's item 4 across processes, done 2026-12-17); **6l** the models (done 2026-12-17: the reclamation
   model and the outbox model, each with its faults); **6m** a journal that does not know an item
   (v1.6's third draft, §6.4.1 L1620: the item to `UnresolvedDelivery`, never registered again;
   done 2026-12-17); **6z** the close-out and the conformance report, with the gate runs apart
@@ -218,6 +218,11 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   checkpoint's allocation cursors and a new leader's certification at its election); the outbox
   model taught L1620's lost registration (T27; done 2026-12-17, four findings against the text
   sent to the administrator) and v1.6's fourth draft (done 2026-12-18, three findings more).
+- **Open: the history format's next round**, with the checker's part written apart (T27): the time
+  of sending and the attempt of a recipient's call, so that a deposed leader's late packet can be
+  judged (6j); operations with many effects and with new objects kept without a publication (6i2);
+  and `publishPriceList: c of: s`, which publishes `c + 1` objects, the list and its entries,
+  where the format and the checker say `c` (found with 6i2).
 
 ## TM7: the security layer
 

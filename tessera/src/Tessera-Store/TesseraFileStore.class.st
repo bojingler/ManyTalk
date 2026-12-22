@@ -956,3 +956,9 @@ TesseraFileStore >> compactThrough: aCut home: aHome by: anIncarnation [
 	covered isNil ifTrue: [ ^ base ].
 	^ self compactThrough: (aCut min: covered) by: anIncarnation
 ]
+
+{ #category : #checkpoints }
+TesseraFileStore >> copySizes [
+	"{ home. cut. size } of every copy I hold: what the copies take of my quota (TesseraStorageAccount, TM6's slice 6i2), asked at every proposal, so without reading a file."
+	^ (checkpoints values collect: [ :each | { each first. each at: 2. each last } asReadOnlyCopy ]) asArray asReadOnlyCopy
+]

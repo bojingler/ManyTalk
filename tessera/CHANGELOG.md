@@ -9,6 +9,28 @@ and commands, the branch's hood items H1 to H14 —, which goes into ManyTalk's 
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
 hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
 
+## After TM6 — the per-home storage quota (slice 6i2)
+
+- **A home has its own quota of a voter's store** (§1.1.2 'Size', §2.4; Appendix A's Per-home
+  quota; 2026-12-22): one home's log and what its next checkpoint copy can take fill at most an
+  eighth of Q, and the homes of a group together 70%, where one ceiling of an eighth held the whole
+  group's entries before. A home at its quota refuses what would grow it and is still read, while
+  its neighbours commit. The voter that leads counts its store by class and by home
+  (`TesseraStorageAccount`), what an entry can add to a copy by an upper bound
+  (`TesseraProfile copyGrowthOf:size:`); `homeStorageAt:` reports it for a simulated voter.
+- **A full home comes free again**: a refusal for want of room has every home of the group whose
+  copy is behind cut a checkpoint within a tick interval (`askForRoom`, `roomWake`). Before, a home
+  filled by its reads, one that had just retired what it held, and a busy home beside a quiet one
+  could stay full with checkpoint storage at hand, against §7.3's fourth point.
+- **`OutboxControl` takes the reclamation reserve** (L1013), so that a full home can resolve and
+  compact the outbox items it holds.
+- **§7.3's general exhaustion test with concurrent homes and entries of the largest size** (L2497 to
+  L2504): `TesseraGeneralExhaustionTest`, eight homes with Q scaled to 32 MiB; the quota's own cases
+  are `TesseraHomeQuotaTest`'s. ADR-T01's note of slice 6i2 has the reasons and the measurements.
+- **The simulated store checks a checkpoint copy once while it stays the same**, as it does an
+  entry (`TesseraMemoryStore`): a run with several large homes no longer spends most of its steps
+  on hashing them at every heartbeat. A damaged copy is another value and is found as before.
+
 ## After TM6 — the runs T66 named (slice 6n)
 
 - **L2520's late commit across a change of leader** (§7.3 'A delayed anchor'; §1.5 'A commit';

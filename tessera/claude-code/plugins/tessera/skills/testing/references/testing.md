@@ -127,8 +127,9 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   while it is down); `keepCertificationCount: true` at the leader's replica is the broken variant of
   §7.3 L2537, which asks again at every closure;
 - shrink each voter's store (`storeQuota`, Appendix A's Q scaled, 64 MiB by default) to reach
-  the storage classes' shares (§2.4): normal entries an eighth of Q, reclamation control 10%,
-  readiness 5%, each from its own; past its share a write is answered `#notAdmitted`
+  the quotas (§2.4): a home's log and what its next copy can take an eighth of Q, those of every
+  home of the group together 70%, reclamation control 10%, readiness 5%, each from its own; a home
+  at its quota is still read until its log alone fills it; past its share a write is answered `#notAdmitted`
   (`ResourceExhausted`), a status lookup or a retry of a recorded key `#outcomeUnknown`, and a
   query `#unavailable` (`ResourceExhausted`, as L991 spells it), and `storage` reads
   each store's bytes by class (`{ node. normal. reclamation. readiness. used. quota }`); the
