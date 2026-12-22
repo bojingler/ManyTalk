@@ -4059,10 +4059,10 @@ McpEndpoint >> keyOfRecord: aSystemChange [
 
 { #category : #bases }
 McpEndpoint >> methodTargetsWrittenIn: aClassName [
-	"The methods of the class aClassName names whose latest change I recorded: what a removal of the class removes besides its definition."
+	"The methods of the class aClassName names whose latest change I recorded, in the order of their names, which the approval lists to the user: what a removal of the class removes besides its definition."
 	| prefix |
 	prefix := 'method ', aClassName asString, ' '.
-	^ ((lastWriters keys select: [ :each | each beginsWith: prefix ]) collect: [ :key | | parts |
+	^ ((lastWriters keys select: [ :each | each beginsWith: prefix ]) sorted collect: [ :key | | parts |
 		parts := (key copyFrom: prefix size + 1 to: key size) substrings: ' '.
 		self methodTarget: aClassName side: (parts at: 1) selector: (parts at: 2) ]) asArray
 ]

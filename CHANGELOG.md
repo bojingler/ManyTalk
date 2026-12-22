@@ -62,7 +62,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   included): 330 to 530 steps whatever the source's load, as from a list; lookups cost what they
   did, a walk 21 to 132 steps more. **The enumeration order of collections of more than 64 slots
   changes** (§11.2 leaves it open): `printString`, `asArray`, `keys`, JSON members and exported
-  descriptions follow it.
+  descriptions follow it. A test class's tests, the methods `remove_class` asks about and a
+  refusal's latest writers are now sorted by name.
 - **`check.sh`'s interrupt tests on Windows** (0.8.2's known limit; D202):
   `tools/tests/test_check_interrupt.py` hands its bash program to bash as a file instead of one
   `-c` argument, which Git Bash's runtime cut at 8 186 characters; both Windows tests pass again.
