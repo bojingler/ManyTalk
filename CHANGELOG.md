@@ -7,7 +7,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
-## [0.9.0] - 2026-12-XX
+## [0.9.0] - 2026-12-23
 
 ManyTalk 0.9.0 opens the 0.9 series (the administrator's decisions D198 and D204): main since 0.8.2,
 below. Its theme is size: loading a class, making a Symbol and finding a method no longer cost more
@@ -259,15 +259,26 @@ SHA-256 beside it.
 
 - **Images of 0.8 and older are not read** (D201): rebuild them with `manytalk build`. A project's
   image is built afresh at every start and needs nothing. Before 1.0 no older image format is read.
+- **A cancellation can skip or cut off the cleanup of `ensure:`** (D209; §8.3): when a process is
+  cancelled just after the receiver of `ensure:` has ended normally, the cleanup may never begin, and
+  a cancellation that arrives while that cleanup runs cuts it off at its next send. Earlier releases
+  do the same; the fix comes with the next release. The cleanup runs whole without a cancellation,
+  and when the receiver is left by an error, by `^` or by the cancellation itself; `ifCurtailed:` is
+  not affected. Safe today: leave the protected block with `^`, in a method of its own,
+  `work  [ ^ self doIt ] ensure: [ self cleanUp ]`, which a block started as a task then calls. A
+  cleanup run that way cannot be cancelled, so it must end by itself. Library methods that use
+  `ensure:` inside, such as `DynamicBinding value:during:`, keep the limit.
 - **Short pieces of work inside one transaction scale less than we want** (D208). Bodies of about
   10 µs, run in parallel inside one transaction, reach about 3.7 times the speed of one worker on 15
   workers (3.65 to 3.82 over six readings of the candidate on the release machine, a Mac with an M4
-  Max). 0.9 is held to at least 2.5 times; 5 times stays an open target for a later release, bound
-  to none.
+  Max; 3.86 in its gate's first run). 0.9 is held to at least 2.5 times; 5 times stays an open target
+  for a later release, bound to none.
 - **The scaling checks count in the default configuration, the JIT on** (D206). In the 0.8 series they
   counted with the JIT off, so the two series' numbers are not to be compared.
 - **The full performance baseline was not measured again** (D207): 0.8.0's stands, the three scaling
-  checks are run again on each release, and the next full baseline comes with 0.10.0.
+  checks are run again on each release (in the first run of 0.9.0's gate 9.57 times for G.5, 9.01
+  for Q.2 and 3.86 for D38's row, all above their limits), and the next full baseline comes with
+  0.10.0.
 - **Two interpreter loops read 1 to 2 % slower** than before the format change (`RESULTS.md`, WS-M3):
   `ifNotNil:` in a loop (1.011 and 1.023 at two code layouts, not above 1.01 at both when read again)
   and a loop that allocates large Arrays (1.013 at both). `do:` over a Set takes 1.1 to 1.6 % more
