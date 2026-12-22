@@ -66,7 +66,7 @@ layout. Every tool answers `--help`.
 | `python3 tools/conformance_results.py RESULTS.json [...]` | Set `passing`/`failing` from one or more results files (schema below); a `skipped` test is listed with its reason and never counts as passing; `--stage N` additionally fails unless every row of stage 1..N is passing; `--require-mode reference\|parallel` fails unless every file declares that `run.mode`, and the comma list `reference,parallel` admits either mode and requires each to be present (both executors ran; the worst outcome over both decides every row); `--require-soak N` fails unless every test of the gated stages passed with `seeds_run >= N` or is skipped with a message; `--dry-run` reports without writing |
 | `python3 tools/stage_plan.py --stage N [--check]` | Report the stage-N plan (`conformance/stageN-plan.toml`, sections "Stage 2 plan" to "Stage 7 plan" below; stage 4's vocabulary is ADR-018 M.4, stage 5's ADR-019 Q.5, stage 6's ADR-020 R.5 with the flag `m6b` of J.5's rows, which WS-D6 planned in M6's round 1, stage 7's ADR-022 K.1 with the flags `level0` and `deterministic` and the form `differential`, which WS-D8.1 planned in M8's round 1) per test form, package, facility, stream and — for stages 3 to 7 — runtime checkpoint, and the rows a stage's flag marks; `--check` fails when the plan and the stage-N rows of the matrix disagree, an entry is malformed against the stage's vocabulary (`STAGES` in the tool; a flag is `true` or absent), or an `interleaving` row lists fewer matrix tests than orders (covered by the tools' tests) |
 | `python3 tools/stage2_plan.py [--check]` | The same for stage 2 under the tool's original name (`stage_plan.py --stage 2`) |
-| `python3 tools/baseline_check.py [RESULTS.md] [--with-benches] [--this-machine MODEL:P:E]` | The release gate's step 5 (ADR-021 E.6, J.1): the §34.4 baseline section of `crates/mt-conformance/benches/RESULTS.md` complete under its contract and measured on an ancestor of `HEAD` with nothing measured changed since, else "re-measure"; the two ratified numbers and the administrator's target as checks; the machine they bind, the section's `**Machine:**` paragraph against the machine the tool runs on (D39, slice WS-D8.1); `--with-benches` reruns the regression rows on a quiet machine under the measuring lock, verdicts on the release machine and data elsewhere; from 0.8 on the checks bind with the JIT off and the rerun runs with `MANYTALK_JIT=off`, D38's at 2.5× in the 0.8 series (D172, slice WS-J5c) ("The baseline check" below) |
+| `python3 tools/baseline_check.py [RESULTS.md] [--with-benches] [--this-machine MODEL:P:E]` | The release gate's step 5 (ADR-021 E.6, J.1): the §34.4 baseline section of `crates/mt-conformance/benches/RESULTS.md` complete under its contract and measured on an ancestor of `HEAD` with nothing measured changed since, else "re-measure"; the two ratified numbers and the administrator's target as checks; the machine they bind, the section's `**Machine:**` paragraph against the machine the tool runs on (D39, slice WS-D8.1); `--with-benches` reruns the regression rows on a quiet machine under the measuring lock, verdicts on the release machine and data elsewhere; the checks bind with the JIT off in the 0.8 series, D38's at 2.5× there (D172, slice WS-J5c), and with the JIT on from 0.9 on (D206, slice WS-R090), D38's at 2.5× in the 0.9 series too (D208), the rerun running in the arm of the tree's release ("The baseline check" below) |
 | `python3 tools/quickstart_check.py lines\|run [--root DIR] README.md` | The half of `scripts/quickstart-check.sh` that reads README.md's quickstart block and runs it line by line, the serve line's interaction replaced (ADR-021 G.5; "The quickstart check" below) |
 | `python3 tools/browser_legs.py --manytalk BIN --image IMAGE --out DIR -- FLAG...` | The release gate's step 4 (ADR-021 D.9, J.1): every leg of `tools/browser_check.py` against one throw-away server whose session token never reaches a log, each leg's verdict read from its summary, a flag the check does not offer yet "not built yet"; `--offered` lists the flags it offers ("The release gate" below) |
 | `python3 tools/gc_checks.py counts\|heap-tests\|aligned\|determinism …` | The release gate's step 1d (ADR-032 G.4; slice WS-H6.2): the machine's copy-thread counts, `cargo test -p mt-heap` at them (`MT_COPY_COUNTS`), the aligned comparison of the oracle build's `Copier` against the parallel copy at every count, collection by collection, and C.3's determinism test seed by seed ("The collector's checks" below) |
@@ -159,7 +159,7 @@ the documentation; `docs/programming-model/` holds the narrative form.
   "version": 1,
   "run": {
     "tool": "manytalk test --coverage",
-    "manytalk": "0.8.2",
+    "manytalk": "0.9.0",
     "image": "build/kernel.mtimage",
     "mode": "reference",
     "seed": 1,
@@ -3383,14 +3383,13 @@ skipped, in 310 s —, 3 493 outcomes and 65 traces the oracle's, 800 workload r
 (ADR-028's notes of slice WS-D9.3, with the estimates for 1000 seeds and the administrator's Windows
 machine).
 
-## The staged-conformance statement of ManyTalk 0.8
+## The staged-conformance statement of ManyTalk 0.9
 
 ADR-021 A.2 as ADR-022 A.3 and ADR-028 A.4 change it (§21.1, §21.4, §21.6, §34.1, §34.2; slices
-WS-D7.1, WS-D8.1, WS-D8.2, WS-H2.2, WS-D9.1, WS-H5.2, WS-H6.1, WS-RCH, WS-FCH, WS-MCH and
-WS-J5a). ManyTalk 0.8 is a conforming implementation of the reference language; every execution
-without `--level0` is a reference execution, as 0.1's to 0.7's were, with the JIT as without it
-(ADR-036 B). With `--level0`
-(`--level0=restricted`) it runs
+WS-D7.1, WS-D8.1, WS-D8.2, WS-H2.2, WS-D9.1, WS-H5.2, WS-H6.1, WS-RCH, WS-FCH, WS-MCH,
+WS-J5a and WS-R090). ManyTalk 0.9 is a conforming implementation of the reference language; every
+execution without `--level0` is a reference execution, as 0.1's to 0.8's were, with the JIT as
+without it (ADR-036 B). With `--level0` (`--level0=restricted`) it runs
 **restricted Level 0** (stage 7): speculative pure prefetch with deferred references, off by
 default, under which the committed projection of an execution refines the reference language
 (§21.4), checked by the differential oracle over seeds (ADR-022 F) and by the stage-7 rows. With
@@ -3408,7 +3407,7 @@ perform — members of a closed-child family running ahead of their turn as cand
 speculation window (ADR-020 J) — is §16.7's and §20's, inside transactions, and is not Level 0
 (§21–26). Diagnostics (`RuntimeDiagnostics`, the `diag.*` operations) are implementation
 observations outside the lifecycle APIs (§21.6, §31), and an application that depends on them is
-outside the whole-execution guarantee, which 0.8 states; `RuntimeDiagnostics levelZero`,
+outside the whole-execution guarantee, which 0.9 states; `RuntimeDiagnostics levelZero`,
 `levelZeroMode` and `withoutLevelZeroDo:` are diagnostics like the others: an application that
 reads them, or turns candidacy off with the third, is outside the whole-execution refinement
 guarantee (§21.6). So are the chain's counts in the same record and `resetLevelZeroPredictor`
@@ -3447,7 +3446,7 @@ release gate's step 1c, ADR-028 N.4); the oracle stays the reference executor wi
 (§34.2), `--reference --level0=broad` its deterministic form, and the committed projection is also
 checked on a trace recorder's log (K.2).
 
-The statement lists every facility 0.8 leaves out, how it is **rejected before effect**, and the
+The statement lists every facility 0.9 leaves out, how it is **rejected before effect**, and the
 test that proves the rejection: `corpus/Conformance-Statement`, the class `StagedConformanceTest`,
 every test under both executors, without the flag, with `--level0` (slice WS-D8.1) and with
 `--level0=broad` (slice WS-D9.1), and in the stage-6 gate's soak (`Conformance-` selects the
@@ -3460,7 +3459,7 @@ reference language is §34.2's reference core, Level 0 disabled from the first s
 `--stage N` gate from 1 on, the stage-6 gate among them, requires them; the rows name their cargo
 tests in their notes.
 
-| Left out of 0.8 | Specification | Rejected before effect | Test | Expected in |
+| Left out of 0.9 | Specification | Rejected before effect | Test | Expected in |
 |---|---|---|---|---|
 | Level 0 without the flag: restricted Level 0 (stage 7, deferred references) and broader Level 0 (stage 8 — segments, conditional views, the irrevocable prefix, fallback) | §21–26, §16.7.14 | off by default; one entry point, the session flag, in two forms; no class, no application primitive (ADR-022 A.3, slice WS-D8.1; ADR-028 A.2, A.4, slice WS-D9.1). The flag is `--level0` (`--level0=restricted`; A.1), accepted by `run`, `test`, `serve` and `verify`, under which the session runs restricted Level 0 (slices WS-L1.1 to WS-L1.4), and `--level0=broad`, accepted by the same commands, under which it runs broader Level 0 (ADR-028; slice M9.0 the value, slice WS-L2.1 the chain), while any other value of it (`--level0=wide`, `--level0=Broad`, `--level0=`), `--level-0` and `build --level0` in either form are usage errors (exit status 2); none of Level 0's classes is a global, a deferred reference never being an object and a segment an execution strategy; its only primitives are diagnostics, `RuntimeDiagnostics levelZeroMode`, `levelZero` and `withoutLevelZeroDo:` (slice WS-L1.2), the session's mode and counts — since slice M9.0 with the chain's fourteen (ADR-028 R.1) — and a block's extent without candidacy, and `level0ResetPredictor`, the predictor's reset (slice M9.0's placeholder, built with its façade `resetLevelZeroPredictor` by WS-L2.3); `StagedConformance current levelZero` answers `#disabled` without the flag, `#restricted` with `--level0` and `#broad` with `--level0=broad`; without the flag every count is 0 (F.6), and under restricted Level 0 every count of the chain is 0 (ADR-028 C.6); the stage-7 rows are restricted Level 0's, the stage-8 rows broader Level 0's, both passing behind the flag (listed below) | `R-21.1-01` ("Level 0 off by default, behind `--level0`", naming both forms): `StagedConformanceTest` (the record and its `printOn:` against the session's mode, the namespace's readers and the predictor's reset, no class and no primitive of Level 0 in the classes an application reaches, the counts without the flag and the chain's under restricted) and `statement.rs` (the flag's two forms and refusals, `run`, `test`, `serve` and `verify` under each form and both executors, the help naming `--level0=broad`, the record's version against `manytalk --version`, every primitive of Level 0 a diagnostic) | M8 (stage 7, behind `--level0`), M9 (stage 8, behind `--level0=broad`) |
 | Replay (§32) | §32.1–32.7, F-34.3-199 | no manifest, no recording: `manytalk run --replay` and `--record` are usage errors (exit status 2); no replay class or selector exists; `StagedConformance current replay` answers `#absent` | `R-21.1-02`: `StagedConformanceTest` and `statement.rs` | M10 |
@@ -3469,7 +3468,7 @@ tests in their notes.
 | Describers (ADR-016 §4) | §19.11, ADR-016 §4 | a class may declare the header key `#exportDescriber`, which the Tonel reader and `ClassDefinitionReader` keep as data since slices WS-B7.1 and WS-B6.1 (ADR-016's amendment) and nothing runs; a field declared `#described` is exported through its class's projection and a describer method is never sent; `StagedConformance current describers` answers `#notRun`. As A.2 says, the key is read and kept as data; the test's header leg — a class declaring the key, its describer never sent — is still to be added (WS-D7) | `R-21.1-05`: a `#described` field crosses a future's boundary as its class's projection, the would-be describer — counting its runs in a shared probe cell — never sent | when projections prove insufficient (ADR-016 §4) |
 | Persisted non-quiescent images (A7) | §29, ADR-005 "Images are saved only at quiescence through stage 6" | the only image save is `manytalk build`'s at the end of the boot phase; it fails when an actor is not idle (`persist_actors`) or a shared region is live; no run-time save protocol exists (`Smalltalk` understands no snapshot or save selector, no image writer is a global); `StagedConformance current persistedImages` answers `#quiescentOnly` | `R-21.1-06`: `StagedConformanceTest` (no save protocol) and `cli.rs`'s `a_build_whose_boot_phase_leaves_a_shared_region_writes_no_image` (the refusal, cited as the row's test) | M10 |
 | Parcels | §4.17–4.20 as a load mechanism, decision D9 | `manytalk pack` is refused with exit status 2 and the message "not implemented yet"; no parcel class or loader exists, and `PackageManager` (WS-C8.1) loads no parcel; `StagedConformance current parcels` answers `#absent` | `R-21.1-07`: `StagedConformanceTest` and `cli.rs`'s `usage_and_unimplemented_commands` | M10 |
-| A debugger (edit and restart) | §31 ("Debugger mutation requires its own authority and synchronization protocol") | no `<mt-debugger>`, no `DebugAuthority`; 0.8 ships the error-report viewer of ADR-021 D.5 and the cancellation of a connection or of an evaluation (D.5; since slice WS-E9.0 `server.cancelEvaluation`, the administrator's decision D42), which grant no context inspection or mutation (§28.2): `inspect.*`, `server.cancelConnection` and `server.cancelEvaluation` reach no other process's context — since WS-E8.3 `inspect.*` reads under the session's own authority (since WS-E9.0 in its evaluator actor's turns), where another principal's object answers `notReadable` with the reason `OwnershipError` and never its contents, since WS-E9.2 `inspect.elements`' pages too (cut from 0.1, `unavailable` until then) —; since WS-E8.4 `server.cancelConnection` is a control of the listener over the connection tasks' cancellation capabilities — a session without a listener answers `unavailable`, and the listener's table answers `#notFound` for a pid it does not hold, reading nothing of that process —, and `server.cancelEvaluation` cancels an evaluation through the session that started it, reading nothing of it; `StagedConformance current debugger` answers `#absent` | `R-21.1-08`: `StagedConformanceTest` over a `ToolSession` on a `RecordingConnection` (the inspector's `notReadable` answers since E8.3 and `inspect.elements`' since E9.2, `server.cancelConnection`'s since E8.4) | M10 |
+| A debugger (edit and restart) | §31 ("Debugger mutation requires its own authority and synchronization protocol") | no `<mt-debugger>`, no `DebugAuthority`; 0.9 ships the error-report viewer of ADR-021 D.5 and the cancellation of a connection or of an evaluation (D.5; since slice WS-E9.0 `server.cancelEvaluation`, the administrator's decision D42), which grant no context inspection or mutation (§28.2): `inspect.*`, `server.cancelConnection` and `server.cancelEvaluation` reach no other process's context — since WS-E8.3 `inspect.*` reads under the session's own authority (since WS-E9.0 in its evaluator actor's turns), where another principal's object answers `notReadable` with the reason `OwnershipError` and never its contents, since WS-E9.2 `inspect.elements`' pages too (cut from 0.1, `unavailable` until then) —; since WS-E8.4 `server.cancelConnection` is a control of the listener over the connection tasks' cancellation capabilities — a session without a listener answers `unavailable`, and the listener's table answers `#notFound` for a pid it does not hold, reading nothing of that process —, and `server.cancelEvaluation` cancels an evaluation through the session that started it, reading nothing of it; `StagedConformance current debugger` answers `#absent` | `R-21.1-08`: `StagedConformanceTest` over a `ToolSession` on a `RecordingConnection` (the inspector's `notReadable` answers since E8.3 and `inspect.elements`' since E9.2, `server.cancelConnection`'s since E8.4) | M10 |
 | Linux and every platform but macOS on Apple Silicon and Windows on x86_64 (ARM64 Windows builds from source and is not tested); remote access (TLS, non-loopback binding) | mission statement ("More Virtual Machines" later); ADR-008, ADR-024 | `mt-net` refuses every address but loopback unconditionally; the release archives are arm64 macOS's and, since 0.2 (ADR-024; the administrator's decision D52), x86_64 Windows's, one image format on both; `StagedConformance current platforms` answers `#(#'macos-arm64' #'windows-x86_64')` | the existing `mt-net` tests, `SECURITY.md` | M10 (Linux); when remote development is requested (ADR-008) |
 
 Four things the statement also says: (1) **Of §27.6.10's exhaustion scenarios**, row 6 ("After an
@@ -3485,7 +3484,7 @@ run time with `BoundaryViolation` (ADR-011 E.3). (4) **Weak references** (§28.4
 of the reference language and no facility left out (its E.4): `WeakArray`, `WeakIdentitySet`,
 `Ephemeron` and `WeakIdentityKeyDictionary` hold identity objects without keeping them alive, a
 collection clearing an entry nothing else reaches (slices WS-W2.1 and WS-W2.2), and a weak position
-refuses a value at the store (the administrator's decision D47); in 0.8 their structures hold
+refuses a value at the store (the administrator's decision D47); in 0.9 their structures hold
 strongly in region 0 and shared storage, in lent regions and while their owner is inside a
 transaction attempt; and ManyTalk has no finalization and no instance enumeration, which §28.4 names
 beside them. Their rows are `R-28.4-01` to `R-28.4-04`, hand-selected at stage 1 as the statement's
@@ -3610,8 +3609,9 @@ administrator's decisions D136 and D148), for MCP's own release slice WS-MCH set
 (ADR-035 I, the administrator's decisions D136, question 4, and D153), for the JIT's release
 slice WS-J5a set it to 0.8.0 (ADR-036 F, the administrator's decision D164 (2)) and added the runs
 with `--jit off` and the check of the JIT's default ("The gate with the JIT on" below), for the
-0.8 series' patch release slice WS-R081 set it to 0.8.1 (the administrator's decision D181), and
-for its second slice WS-R082 set it to 0.8.2 (the administrator's decision D198) — thirteen steps:
+0.8 series' patch release slice WS-R081 set it to 0.8.1 (the administrator's decision D181), for
+its second slice WS-R082 set it to 0.8.2 (the administrator's decision D198), and for the
+release of image format 2 slice WS-R090 set it to 0.9.0 (D198 (2), D201, D204) — thirteen steps:
 
 ```sh
 scripts/release-gate.sh --seeds 1000                       # the gate, a milestone's exit (the default count)
@@ -3728,11 +3728,12 @@ off. The gate unsets `MANYTALK_JIT`, `MANYTALK_JIT_STRESS`, `MANYTALK_JIT_CODE_B
 `MANYTALK_JIT_STATS` at its start, the stage gates inheriting it, so that no setting of the caller's
 shell decides a run; `scripts/stage5-gate.sh` and `scripts/stage6-gate.sh` unset them too, run
 alone, their soaks — stage 5's `soak` and `soak-fi`, stage 6's `soak` and `soak-fi` — running with
-the JIT, the default. Step 5 is the exception: the §34.4 checks bind with the JIT off (the
-administrator's go/no-go, D172; contract item 7 below), so with `--with-benches` its rerun of the
-scaling rows runs with `MANYTALK_JIT=off` and none of the caller's other `MANYTALK_JIT*`,
-`MANYTALK_GC_STRESS` or `MANYTALK_GC_FROZEN_CODE` settings, the JIT-on readings
-standing beside the recorded checks as data; since slice WS-J5b (the administrator's decision
+the JIT, the default. Step 5's rerun of the scaling rows (`--with-benches`) runs as the release
+ships too since 0.9: the §34.4 checks bind with the JIT on (the administrator's decision D206;
+contract item 7 below), `MANYTALK_JIT=on` stated so that the bench's header names the arm, and
+none of the caller's other `MANYTALK_JIT*`, `MANYTALK_GC_STRESS`, `MANYTALK_GC_FROZEN_CODE` or
+`MANYTALK_METHOD_CACHE_SETS` settings; in the 0.8 series they bound with the JIT off, the one
+exception (the administrator's go/no-go, D172); since slice WS-J5b (the administrator's decision
 D171) G.5's bodies are sized by their duration in the arm being read, no longer fixed iteration
 counts that the JIT ran in a tenth of their nominal time, and the step guards each check's body
 duration (contract item 6 below).
@@ -3778,10 +3779,10 @@ slice N2.1").
 | 2 | `manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel` | the bootstrap fixpoint over the whole corpus (ADR-021 B.4, WS-B6.3), 0 differences, about 20 s; since slice WS-J5a with the JIT, the default, and again with `--jit off` (`fixpoint-jit-off`) | 1800 s each |
 | 3 | `manytalk test --image DIR/kernel.mtimage --filter Conformance-Statement --coverage -o DIR/statement.json`, the same with `--parallel`, each again with `--level0` (`statement-level0.json`, `statement-parallel-level0.json`) and with `--level0=broad` (`statement-broad.json`, `statement-parallel-broad.json`), since slice WS-J5a with `--parallel --jit off` (`statement-parallel-jit-off.json`) and the check of the JIT's default (`jit-default`, above), then `python3 tools/spec_matrix.py --check` | the statement's tests under both executors without the flag and with either form (ADR-022 A.3, K.4; ADR-028 N.4), under the parallel executor with the JIT, the default, and without it, and the statement's rows against the matrix (above) | 600 s each, 120 s `jit-default` |
 | 4 | `python3 tools/browser_legs.py --manytalk ./target/release/manytalk --image DIR/kernel.mtimage --out DIR/browser --leg-limit 600 -- '' --two-tabs --actor-cycle --regions --attempts --edit --inspect --reload --busy --cancel-evaluation --takeover --cancel --workers --menus` | the browser checks (ADR-021 D.9), every leg of `tools/browser_check.py` — since WS-D8.2 with the durable sessions' four legs of slice WS-E9.0 (D42), since WS-E9.2 its `--cancel` (D37, question 6, cut for 0.1) and `--workers` (D43), and since WS-E10.1 `--menus` (the browser's pane menus) —, each against a throw-away server of its own, below; `--no-browser` skips the step | 600 s and 600 s per leg |
-| 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` (and `--with-benches` when the gate has it) | the §34.4 baseline present and measured on this tree, the two ratified numbers and the administrator's target as checks (ADR-021 E.1, E.3, E.6; D37, question 3), below; `--with-benches` reruns the scaling with `--brackets off` since slice WS-D9.3 (ADR-027's kit finding 7, ADR-028 M row 4d), and with `MANYTALK_JIT=off` since slice WS-J5c, the arm the checks bind from 0.8 on, D38's at 2.5× in the 0.8 series (D172); the 0.8 series' patches keep 0.8.0's baseline, the step passing when the commit item's "re-measure" is its only failure and the rerun on the candidate holds every check (the administrator's decisions D182 and D198) | 120 s (3600 s with `--with-benches`) |
+| 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` (and `--with-benches` when the gate has it) | the §34.4 baseline present and measured on this tree, the two ratified numbers and the administrator's target as checks (ADR-021 E.1, E.3, E.6; D37, question 3), below; `--with-benches` reruns the scaling with `--brackets off` since slice WS-D9.3 (ADR-027's kit finding 7, ADR-028 M row 4d), and with the JIT's setting stated, the arm the checks bind for the tree's release: `MANYTALK_JIT=on` from 0.9 on (D206, slice WS-R090), D38's at 2.5× in the 0.9 series (D208), `MANYTALK_JIT=off` in the 0.8 series, D38's at 2.5× there (D172, slice WS-J5c); the 0.8 series' patches keep 0.8.0's baseline (the administrator's decisions D182 and D198), and so does 0.9.0 (D207; the next full one with 0.10.0): the commit item's "re-measure" is the step's expected failure, accepted when it is the only one and the rerun on the candidate holds every check | 120 s (3600 s with `--with-benches`) |
 | 6 | `scripts/quickstart-check.sh` | the README quickstart on a clean machine (ADR-021 G.5 as amended), below | 1800 s |
 | 7 | `scripts/check.sh` | fmt, build, test, clippy, doc, `lint`, the matrix with the statement's check, `docs_check.py`, `cli_doc_check.py`, `architecture_check.py`, `web/embed.py --check`, the tools' tests | 3600 s |
-| 8 | the release's version, `0.8.2` (the 0.8 series' second patch release, the administrator's decision D198; `0.8.1` before it, the first, as the administrator's decision D181 chose it, `0.8.0`, ADR-036 F as the administrator's decision D164 (2) chose it, `0.7.0`, ADR-035 I as the administrator's decisions D136, question 4, and D153 chose it, `0.6.0`, ADR-033 H.3 as the administrator's decisions D136 and D148 chose it, `0.5.0`, ADR-034 F.3 as the administrator's word of 2026-11-20 chose it, `0.4.0`, ADR-032 H as the administrator's decision D94, question 11, chose it, `0.3.0`, ADR-028 P.1 as D74, item 9, and D76 chose it, `0.2.2`, ADR-027 E (a) as D69 chose it, `0.2.1`, ADR-026 D (a) as D62 chose it, and `0.2.0`, ADR-022 M.1 as D47 amends it), against `Cargo.toml`'s workspace version, `manytalk --version` and `grep '^## [0.8.2]' CHANGELOG.md` | the workspace version, the version line `manytalk 0.8.2 (image format 1, bytecode 2, runtime layout 10)` (layout 10 since slice WS-W2.1, ADR-023 D.2; the check reads the version, whatever the three numbers) and the CHANGELOG's `## [0.8.2]` heading — failing until the round sets the version and cuts the section (slice WS-FCH; ADR-021 G.6; ADR-036 F; D198), as J.1 intends | 60 s |
+| 8 | the release's version, `0.9.0` (the release of image format 2, the administrator's decisions D198 (2), D201 and D204; `0.8.2` before it, the 0.8 series' second patch release, D198, `0.8.1`, the first, as the administrator's decision D181 chose it, `0.8.0`, ADR-036 F as the administrator's decision D164 (2) chose it, `0.7.0`, ADR-035 I as the administrator's decisions D136, question 4, and D153 chose it, `0.6.0`, ADR-033 H.3 as the administrator's decisions D136 and D148 chose it, `0.5.0`, ADR-034 F.3 as the administrator's word of 2026-11-20 chose it, `0.4.0`, ADR-032 H as the administrator's decision D94, question 11, chose it, `0.3.0`, ADR-028 P.1 as D74, item 9, and D76 chose it, `0.2.2`, ADR-027 E (a) as D69 chose it, `0.2.1`, ADR-026 D (a) as D62 chose it, and `0.2.0`, ADR-022 M.1 as D47 amends it), against `Cargo.toml`'s workspace version, `manytalk --version` and `grep '^## [0.9.0]' CHANGELOG.md` | the workspace version, the version line `manytalk 0.9.0 (image format 2, bytecode 2, runtime layout 12)` (format 2 and layout 12 since slice WS-S1, ADR-038 and ADR-039; the check reads the version, whatever the three numbers) and the CHANGELOG's `## [0.9.0]` heading — failing until the round sets the version and cuts the section (slice WS-FCH; ADR-021 G.6; D198), as J.1 intends | 60 s |
 | 9 | `scripts/package.sh --out DIR/package --no-build` | the archive of step 0's binary (ADR-021 G.1, WS-H1.1) with its SHA-256, and its smoke test inside the script: unpacked, `./manytalk --version`, `./manytalk run --eval '3 + 4'` with the image found next to the executable, `./manytalk verify corpus kernel.mtimage`, since slice WS-K48 the third-party notice beside `LICENSE`, written for the binary (D154); the summary names the archive's size and digest | 1800 s |
 
 **The browser step and the session token** (step 4, `tools/browser_legs.py`). Every leg gets a
@@ -3963,7 +3964,11 @@ P1.3's release-candidate pass satisfy:
    ancestor of `HEAD`, and `git diff <commit>` against the working tree must list no change to
    `**/*.rs`, `**/Cargo.*`, `corpus/` or `web/`, Markdown excluded (`RESULTS.md` lies under
    `crates/`); otherwise the check says **re-measure** and fails. The benches' own `.rs` files
-   count, so the release candidate's pass names the candidate itself.
+   count, so the release candidate's pass names the candidate itself. A release that keeps an
+   earlier baseline by the administrator's decision — 0.8.1 and 0.8.2 (D182, D198) and 0.9.0 (D207,
+   the next full one measured with 0.10.0), 0.8.0's in each — fails this item and this item alone,
+   as expected, and its rerun of the three checks (`--with-benches`, item 7) must hold; the tool
+   knows no exception, the gate's reader compares the one failure with the decision.
 3. **The categories**: a table whose header's first cell is `§34.4 category`, one row per category
    of E.1, its first cell beginning (case aside, emphasis stripped) with `explicit scheduling
    overhead`, `context establishment`, `ownership checks`, `transaction tracking`, `speculative
@@ -3979,7 +3984,7 @@ P1.3's release-candidate pass satisfy:
    Q.2, ratified) and one with `10 µs bodies inside one transaction` (at least 5×: the
    administrator's target of M4 parity, 8× by D37 question 3, was not reached, and by D38 the value
    measured after slice A11.4, 6.04×, is 0.1's check, less the margin the ratified checks keep; at
-   least 2.5× in the 0.8 series, item 7); the number is the first `N.NN×` of the `measured` cell.
+   least 2.5× in the 0.8 and 0.9 series, item 7); the number is the first `N.NN×` of the `measured` cell.
    Each is reported as a check, and a missing row or a number under its criterion fails. Since slice
    WS-P2.1 (ADR-022 J row 2) a column whose header begins with `warm` — the same check measured
    warm, `family_costs --only scaling --warm`'s three operations in one process, the first discarded
@@ -4008,42 +4013,52 @@ P1.3's release-candidate pass satisfy:
    `family_costs` chooses L per body and worker count before the timed runs, so that one body's
    median in the inline loop is the nominal duration within ±5 %, and prints L and `body, µs`
    beside each speed-up.
-7. **The binding arm** (from 0.8 on, the section's version read as item 6 reads it; the
-   administrator's go/no-go of ADR-036 F, D172, slice WS-J5c): the JIT stays on by default, and the
-   checks, which measure the runtime's parallel machinery, bind with it off (`MANYTALK_JIT=off`),
-   the JIT-on readings recorded beside them. The criteria read the last checks table (item 4), so
-   the section has one checks table, each `measured` cell with the JIT-off arm's number first and
-   the JIT-on arm's in parentheses (`10.19× (7.20×)`); the criteria read the first `N.NN×`, and item
-   6 guards every number of the `body, µs` cell, both arms'. This is a convention the section's text
-   states: the tool does not tell the arms apart, the column's header staying `measured` and a
-   parenthesis meaning what the section says, as L1's did by D62; from 0.8 on its report says which
-   arm binds. **D38's check is at least 2.5× in the 0.8 series alone** — a heading that opens with
-   ManyTalk 0.8 (`## ManyTalk 0.8: …`, `## ManyTalk 0.8.1: …`) — by D172 as amended, D38's own
-   rule: the bench row that `--with-benches` reruns read 2.93× with the JIT off on the candidate,
-   its runs 2.85 to 3.08× (the cold doits 3.02×); less D38's margin, about 0.83 (5× under 6.04× at
-   0.1), that is 2.43×, rounded to the half: 2.5×. A known limit whose cause the CHANGELOG and
-   ADR-021's and ADR-036's notes record; 5× stays the target of the tuning round. Sections before
-   0.8, from 0.9 on and headings without a version keep 5×, unless a new decision says otherwise.
+7. **The binding arm**, by series (ADR-036 F): the checks bind with the JIT **off** in the 0.8
+   series (`MANYTALK_JIT=off`; the administrator's go/no-go, D172, slice WS-J5c: with the JIT on
+   0.8.0 read G.5 at 7.20×), and with the JIT **on**, as the release ships, from 0.9 on
+   (`MANYTALK_JIT=on`; the administrator's decision D206, slice WS-R090: since WS-J6 main meets all
+   three with it). Two things are read, each in an arm of its own, and the report names both:
+   - *the recorded section*, by the version its heading opens with (read as item 6 reads it; a
+     heading without one as from 0.9 on). The criteria read the last checks table (item 4), so the
+     section has one checks table, each `measured` cell with the binding arm's number first and the
+     other arm's in parentheses (0.8.0's `10.19× (7.20×)`: the JIT off, then on); the criteria read
+     the first `N.NN×`, and item 6 guards every number of the `body, µs` cell, both arms'. This is a
+     convention the section's text states: the tool does not tell the arms apart, the column's header
+     staying `measured` and a parenthesis meaning what the section says, as L1's did by D62;
+   - *the bench's rerun*, by the release of the tree it runs on, the workspace version of
+     `Cargo.toml` (without one the section's version): a release may keep an earlier baseline (D182),
+     and its rerun binds in its own arm, not in the baseline's.
+
+   **D38's check** is at least 5×, but for the series that `D38_BY_SERIES` in
+   `tools/baseline_check.py` names, the one place that decides it, read by the same two versions: at
+   least 2.5× in the 0.8 series — a heading that opens with ManyTalk 0.8 (`## ManyTalk 0.8: …`, `##
+   ManyTalk 0.8.1: …`) or a tree of that version — by D172 as amended, D38's own rule: the bench row
+   that `--with-benches` reruns read 2.93× with the JIT off on the candidate, its runs 2.85 to 3.08×
+   (the cold doits 3.02×); less D38's margin, about 0.83 (5× under 6.04× at 0.1), that is 2.43×,
+   rounded to the half: 2.5×. A known limit whose cause the CHANGELOG and ADR-021's and ADR-036's
+   notes record. At least 2.5× in the 0.9 series too, read with the JIT on (the administrator's
+   decision D208, slice WS-R090; WS-P15 read 3.43×): 5× stays an open target, bound to no release.
+   Every other series, and headings without a version, keep 5×, unless a new decision says otherwise.
 
 `--with-benches` then reruns the regression rows — `cargo build --release -p manytalk` and
-`MANYTALK_JIT=off cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling
+`MANYTALK_JIT=on cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling
 --brackets off`, unbracketed since slice WS-D9.3 as the gate's choice (ADR-027 C.2's brackets nearly
 doubled the step, the kit's finding 7; ADR-028 M row 4d), the section's readings before and after
-it still marking a disturbed run, and since slice WS-J5c in the binding arm (item 7): the bench's
-environment carries `MANYTALK_JIT=off` and no other `MANYTALK_JIT*` setting of the caller's, since
-the release gate unsets the JIT's settings at its start and the rerun would otherwise read the
-shipped default, the JIT on, against criteria that bind the JIT off, nor `MANYTALK_GC_STRESS` or
-`MANYTALK_GC_FROZEN_CODE`, so that the shipped collector's settings run — on a quiet machine (total
-CPU usage below 5 %, the second sample of `top -l 2 -n 0 -s 2`, waited for up to `--quiet-wait`,
+it still marking a disturbed run, and since slice WS-J5c in the binding arm of the tree's release
+(item 7; `MANYTALK_JIT=off` on a tree of the 0.8 series): the bench's environment states that arm,
+so that its header names it, and carries no other `MANYTALK_JIT*` setting of the caller's, nor
+`MANYTALK_GC_STRESS`, `MANYTALK_GC_FROZEN_CODE` or `MANYTALK_METHOD_CACHE_SETS`, so that the shipped
+settings of the collector and the method cache run — on a quiet machine (total CPU usage below 5 %, the second sample of `top -l 2 -n 0 -s 2`, waited for up to `--quiet-wait`,
 1800 s) under the measuring lock: it waits while the lock file exists, polling every 2 s, creates it
 with its pid inside and removes it afterwards (`--lock FILE`, else `$MT_MEASURING_LOCK`, else no
 lock). The bench's 15-worker rows give the same three numbers (window 16 inside a transaction),
 reported as checks against the same criteria on the release machine and as data elsewhere (item 5;
 "Which machine the checks bind" below), each row's body duration guarded as item 6 says — a row
 outside its nominal ± 10 %, or a table without the `L` and `body, µs` columns, fails on the release
-machine —, from 0.8 on the header's JIT line (`` - JIT: `MANYTALK_JIT=off` … ``, which every
-spawning bench prints since 0.8) naming the binding arm — an output naming another setting, or
-without the line, fails on the release machine and is data elsewhere —, and a run
+machine —, from 0.8 on the header's JIT line (`` - JIT: `MANYTALK_JIT=on` … ``, which every
+spawning bench prints since 0.8) naming the binding arm — an output naming another setting, the
+unstated default among them, or without the line, fails on the release machine and is data
+elsewhere —, and a run
 the bench marked for its CPU readings is reported as marked; `--bench-output FILE` reads a saved
 bench output instead of running it, and an output of `--warm` gives its table "The checks warm" beside the checks, never checked. Exit status 0 when
 everything that binds here holds, 1 otherwise.
@@ -4055,11 +4070,12 @@ malformed or after the first `###`, the release machine and another — a differ
 count, or keys that cannot be read — over the same saved bench output, and since slice WS-J5b each
 check's body duration from 0.8 on, inside and outside ± 10 %, missing, and sections before 0.8 read
 as before; since slice WS-J5c D38's row at 2.6× passing a 0.8 or 0.8.1 section and failing a 0.7,
-0.9, 1.0 or unversioned one, its bounds at 2.5×, the bench's header naming the JIT off, another arm
-or none), parses a saved scaling
+0.9, 1.0 or unversioned one, its bounds at 2.5×, the bench's header naming the binding arm, another
+or none; since slice WS-R090 each series' arm in the report and in the header, and 0.8's section on
+a later tree, whose rerun binds in the tree's arm and at its criteria), parses a saved scaling
 section, its rows' durations guarded, runs the rerun with the subprocess mocked to show that the
-bench's environment carries `MANYTALK_JIT=off` and no other `MANYTALK_JIT*`, `MANYTALK_GC_STRESS`
-or `MANYTALK_GC_FROZEN_CODE` setting, holds the
+bench's environment states the arm and carries no other `MANYTALK_JIT*`, `MANYTALK_GC_STRESS`,
+`MANYTALK_GC_FROZEN_CODE` or `MANYTALK_METHOD_CACHE_SETS` setting, holds the
 tool's categories to E.1's table and the repository's section to the release machine.
 
 **Which machine the checks bind** (the administrator's decision D39, 2026-10-28). The three
@@ -4140,7 +4156,7 @@ either form; that step 1d follows step 1c with every part at the machine's count
 `tools/gc_checks.py counts` reads them, its oracle built in step 0, the stage gates' test threads
 reaching its `cargo test`, its selections the stage-6 gate's verbatim and its soak's seeds N up to
 100 (slice WS-H6.2; `tools/tests/test_gc_checks.py` checks the tool); that step 8's shell, run
-against a stand-in binary, `Cargo.toml` and `CHANGELOG.md` in a scratch tree, passes on `0.8.2`
+against a stand-in binary, `Cargo.toml` and `CHANGELOG.md` in a scratch tree, passes on `0.9.0`
 everywhere and fails on each of the three wrong; that the four runs with `--jit off`, and only
 they, are listed with their commands, the fault-injection soak's selection the stage-6 gate's
 verbatim, and step 3's check of the JIT's default, its shell run against a stand-in binary
