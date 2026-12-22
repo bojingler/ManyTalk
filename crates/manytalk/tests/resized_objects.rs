@@ -183,3 +183,97 @@ fn a_resized_objects_logical_length_survives_collections() {
         }
     }
 }
+
+/// The executors and forms the review's refusals run under: both executors, and the reference
+/// executor once with the process-local young space.
+const FORMS: [&[&str]; 3] = [
+    &["--reference"],
+    &["--parallel"],
+    &["--reference", "--low-latency"],
+];
+
+/// RV-PF6's finding 1 (slice WS-K40's rule, §6.8.1, §28.2): a closure's slots are the runtime's
+/// alone, so `basicResize:` refuses one with `OwnershipError`, as `basicAt:put:` does, before any
+/// effect — the shrink cleared its outer context and receiver, and the closure's next activation
+/// ended the run with a fatal error; main recorded the size and the closure ran on. The closure
+/// still runs, its variable updated.
+#[test]
+fn a_closure_refuses_basic_resize() {
+    let Some(image) = kernel() else {
+        return;
+    };
+    let doit = "| var t blk refused | t := 0. blk := [ :x | t := t + x ]. \
+         refused := [ blk basicResize: 1. #resized ] on: OwnershipError do: [ :e | e return: #refused ]. \
+         blk value: 5. { refused. t. blk numArgs }";
+    for options in FORMS {
+        assert_eq!(
+            run(image, options, doit),
+            "#(#refused 5 1)",
+            "{options:?}: the closure refused the resize and ran"
+        );
+    }
+}
+
+/// RV-PF6's finding 2: a region-0 object (`TransactionRegionZeroMixed slots`, an Array the boot
+/// process allocated) is no owned storage — every process reads and writes its slots, an
+/// attempt's buffered stores among them —, so `basicResize:` refuses it with `OwnershipError`
+/// before any effect, its size unchanged; main recorded a length any process's store could
+/// overwrite.
+#[test]
+fn a_region_0_object_refuses_basic_resize() {
+    let Some(image) = kernel() else {
+        return;
+    };
+    let doit = "| a n refused | a := TransactionRegionZeroMixed slots. n := a size. \
+         refused := [ a basicResize: 1. #resized ] on: OwnershipError do: [ :e | e return: #refused ]. \
+         { refused. a size = n. (a at: n) isNil not }";
+    for options in FORMS {
+        assert_eq!(
+            run(image, options, doit),
+            "#(#refused true true)",
+            "{options:?}: region 0 refused the resize"
+        );
+    }
+}
+
+/// RV-PF6's finding 2, the review's program on four workers: a writer storing into a region-0
+/// Array's last slot, a reader collecting its sizes and the doit resizing it, side by side. With
+/// the resize refused every size read is the one size and the run ends normally; on main the
+/// sizes moved and a store landed on the stored length (wrong sizes, a panic, an abort).
+#[test]
+fn a_region_0_object_resized_beside_writers_and_readers_keeps_its_size() {
+    let Some(image) = kernel() else {
+        return;
+    };
+    let doit = "| a n w r var refusals | a := TransactionRegionZeroMixed slots. n := a size. refusals := 0. \
+         w := [ 1 to: 20000 do: [ :i | [ a at: n put: i ] on: Error do: [ :e | nil ] ]. #w ] future. \
+         r := [ | s | s := IdentitySet new. 1 to: 20000 do: [ :i | s add: a size ]. s size ] future. \
+         1 to: 20000 do: [ :i | [ a basicResize: 1 ] on: OwnershipError do: [ :e | refusals := refusals + 1 ] ]. \
+         w value. { r value. a size = n. refusals }";
+    assert_eq!(
+        run(image, &["--parallel", "--workers", "4"], doit),
+        "#(1 true 20000)",
+        "every size read was the one size, every resize refused"
+    );
+}
+
+/// RV-PF6's finding 3: `valueWithArguments:` (a closure's and a safe callable's) and
+/// `perform:withArguments:` spread an Array by its logical size, so a resized Array spreads the
+/// elements Smalltalk sees; main read the physical size and refused them as of the wrong arity.
+#[test]
+fn a_resized_array_spreads_its_logical_elements() {
+    let Some(image) = kernel() else {
+        return;
+    };
+    let doit = "| a b c | a := Array new: 4. a at: 1 put: 3; at: 2 put: 4. a basicResize: 2. \
+         b := Array new: 3. b at: 1 put: 10. b basicResize: 1. \
+         c := [ :x :y | x * y ] asSafeCallable. \
+         { [ :x :y | x + y ] valueWithArguments: a. 5 perform: #+ withArguments: b. c valueWithArguments: a }";
+    for options in FORMS {
+        assert_eq!(
+            run(image, options, doit),
+            "#(7 15 12)",
+            "{options:?}: the arguments spread by the logical size"
+        );
+    }
+}

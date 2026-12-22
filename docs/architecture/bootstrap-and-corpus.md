@@ -160,6 +160,12 @@ index moves.
   started from it.
 - **The declarations record's pairs** (F.1) are read by `mt-core`'s constant and shape,
   `mt-boot`'s lowering, and `mt-interp`'s class-side store and `bindingsSeal` paths.
+- **`basicResize`** (§4.13.4; D205; slice WS-PF6 and its review RV-PF6) shrinks an owned object
+  by marking it (H0's RESIZED, [part 2](object-header.md#the-two-header-words)) and grows it back
+  within its physical size; it refuses with `OwnershipError` a region-0 object, a shared region's,
+  a closure and tag 0, and `Object >> basicResize:`'s comment names them. The primitives that spread
+  or walk a program's Array — `valueWithArguments:`, `perform:withArguments:`, `fromFields:`, the
+  footprint and borrow requests — read its logical size (`Interpreter::logical_len`).
 - **Notifications and tool operations.** `SystemChange` has the six kinds of C.7, and
   `ToolSession` the eighteen operation names of D.1, D.3, D.5 and D.7 (`diag.workers` and
   `lifecycle.actors` cut, D37).

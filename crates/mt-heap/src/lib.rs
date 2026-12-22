@@ -1034,6 +1034,44 @@ impl BytesAt {
     }
 }
 
+/// The logical length the dropped tail of a resized object holds (H0's RESIZED; the
+/// administrator's decision D205, slice WS-PF6), `word(k)` its body's word `k`, `format` its
+/// format and `len` its physical element count; `None` when the tail holds no valid encoding —
+/// a length below `len` as [`SharedHeap::set_logical_len`] writes it: an oop object's last slot a
+/// SmallInteger from 0 below `len`, a word object's last word below `len`, a byte object's last
+/// byte the count dropped from 1 to 254, or 255 with the length in the eight bytes before it and
+/// at least 255 bytes dropped. The heap's reads ([`SharedHeap::logical_len`]) and the image
+/// loader (RV-PF6's finding 4) decide by it alike.
+pub(crate) fn resized_len(
+    word: impl Fn(usize) -> u64,
+    format: Format,
+    len: usize,
+) -> Option<usize> {
+    let last = len.checked_sub(1)?;
+    let byte = |k: usize| (word(k / 8) >> (8 * (k % 8))) as u8;
+    match format {
+        Format::Bytes => match byte(last) {
+            0 => None,
+            255 => {
+                let start = len.checked_sub(9)?;
+                let mut le = [0; 8];
+                for (j, b) in le.iter_mut().enumerate() {
+                    *b = byte(start + j);
+                }
+                let logical = usize::try_from(u64::from_le_bytes(le)).ok()?;
+                (logical.checked_add(255)? <= len).then_some(logical)
+            }
+            dropped => len.checked_sub(usize::from(dropped)),
+        },
+        Format::Words => usize::try_from(word(last)).ok().filter(|&l| l < len),
+        f if f.holds_oops() => Oop::from_raw(word(last))
+            .small_integer_value()
+            .and_then(|v| usize::try_from(v).ok())
+            .filter(|&l| l < len),
+        _ => None,
+    }
+}
+
 /// What [`SharedHeap::slot_checked_unless`] found (slice WS-PF6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrustedSlot {
@@ -1920,27 +1958,19 @@ impl SharedHeap {
     }
 
     /// The logical length a resized object's dropped tail holds: the body at word `body`, of
-    /// `format` and physical length `len` (D205; [`SharedHeap::set_logical_len`]).
+    /// `format` and physical length `len` (D205; [`SharedHeap::set_logical_len`]). A tail without
+    /// a valid encoding is an invariant broken — only `set_logical_len` writes one, and the image
+    /// loader refuses an image carrying another ([`resized_len`]) —: a debug build panics, a
+    /// release build answers the physical length, never a wrapped one (RV-PF6's finding 2).
     #[cold]
     fn stored_len(space: View<'_>, body: usize, format: Format, len: usize) -> usize {
-        let byte = |k: usize| (space.load(body + k / 8) >> (8 * (k % 8))) as u8;
-        match format {
-            Format::Bytes => match byte(len - 1) {
-                255 => {
-                    let mut le = [0; 8];
-                    for (j, b) in le.iter_mut().enumerate() {
-                        *b = byte(len - 9 + j);
-                    }
-                    usize::try_from(u64::from_le_bytes(le)).unwrap_or(len)
-                }
-                dropped => len - usize::from(dropped),
-            },
-            Format::Words => usize::try_from(space.load(body + len - 1)).unwrap_or(len),
-            _ => Oop::from_raw(space.load(body + len - 1))
-                .small_integer_value()
-                .and_then(|v| usize::try_from(v).ok())
-                .unwrap_or(len),
-        }
+        resized_len(|k| space.load(body + k), format, len).unwrap_or_else(|| {
+            debug_assert!(
+                false,
+                "a RESIZED object of {len} elements without a valid length"
+            );
+            len
+        })
     }
 
     /// Makes `len` the logical element count of `oop` (`basicResize:`, §4.13.4; the
@@ -1952,7 +1982,9 @@ impl SharedHeap {
     /// the length in the eight bytes before it —, and elements a growth brings back read `nil` or
     /// zero. The oop stores go through the store site ([`set_slot`](Self::set_slot)). The owner's
     /// structural change (ADR-018 C.8): the caller holds the authority, and nothing else writes
-    /// the object meanwhile.
+    /// the object meanwhile — true because `basicResize:` refuses every object another process may
+    /// write (region 0's, a shared region's, lent storage) and runs outside every attempt
+    /// (`mt_interp`'s `basic_resize` argues each route; the review RV-PF6).
     ///
     /// # Panics
     ///

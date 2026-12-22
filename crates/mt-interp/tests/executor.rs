@@ -1436,13 +1436,6 @@ fn an_actor_request_cycle_is_reported_in_actor_terms() {
     assert!(cycle.edges.iter().all(|e| e.known));
 }
 
-/// ADR-017 H (slice A4.6, amended in M4 slice 0): idle actors travel in the image. A session's
-/// idle actor becomes persisted roots 1 and 2 with the actor table's slots; an actor closed
-/// before the save was reclaimed and does not travel, but the idle actor's behaviour keeps its
-/// reference. The heap is saved and opened again: the restore recreates the actor region under
-/// its saved tag with a fresh id beyond the retired ones, the restored actor keeps its id and
-/// runs later messages on its behaviour, and the kept reference of the reclaimed actor refuses
-/// every message — also after a fresh actor reuses its slot under the next generation.
 /// D205 (slice WS-PF6; round PF's C2): a resized object's logical length travels in the image —
 /// H0's RESIZED and the length in its dropped tail, copied with the object —, where the world's
 /// table of resized objects, never saved, left a reloaded object at its physical size. An Array
@@ -1486,6 +1479,13 @@ fn a_resized_object_keeps_its_logical_length_in_the_image() {
     assert_eq!(interp.logical_len(&opened.heap, opened.roots[1]), 2);
 }
 
+/// ADR-017 H (slice A4.6, amended in M4 slice 0): idle actors travel in the image. A session's
+/// idle actor becomes persisted roots 1 and 2 with the actor table's slots; an actor closed
+/// before the save was reclaimed and does not travel, but the idle actor's behaviour keeps its
+/// reference. The heap is saved and opened again: the restore recreates the actor region under
+/// its saved tag with a fresh id beyond the retired ones, the restored actor keeps its id and
+/// runs later messages on its behaviour, and the kept reference of the reclaimed actor refuses
+/// every message — also after a fresh actor reuses its slot under the next generation.
 #[test]
 fn idle_actors_travel_in_the_image() {
     let mut s = Session::open(1, None);

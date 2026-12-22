@@ -714,7 +714,8 @@ fn timeout(heap: &Heap, oop: Oop) -> Result<Option<Duration>, HostError> {
 /// under the calling process's authority (`mt_interp::Host`, ADR-002).
 fn bytes_of(heap: &Heap, oop: Oop) -> Result<Vec<u8>, HostError> {
     if oop.is_reference() && heap.format(oop) == Format::Bytes {
-        Ok(heap.bytes(oop).to_vec())
+        // A `basicResize:`d buffer's bytes up to its logical size (RV-PF6's finding 3; D205).
+        Ok(heap.bytes(oop)[..heap.logical_len(oop)].to_vec())
     } else {
         Err(HostError::Unsupported)
     }

@@ -3992,3 +3992,11 @@ young_space_stops.rs`: `--gc-compact always` and a 64 MiB ceiling over 40 MB liv
 under the switch before the slice) in the three executors. The image suite with `--low-latency
 --gc-compact always` under the three executors (untimed): every outcome the oracle's, no
 violation.
+
+## Note (slice WS-PF6, 2026-12-18: the world keys nothing by oops; D205)
+
+`World`'s `resized` — the holder A.5's contract and the notes of slice WS-RC0 name, rebuilt by value
+in the rewrite visit, and its E.4 seeded defect — is gone: a resized object carries its logical
+length (H0's RESIZED, ADR-001's amendment of slice WS-PF6), which the compaction slides with the
+object. The world's visits hand the same locations in every visit and rebuild nothing; `mt-heap`'s
+`slide_tests.rs` keeps the contract's test with its own keyed holder (`Keyed`) and defect.

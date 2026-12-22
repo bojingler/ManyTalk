@@ -55,8 +55,10 @@ with its domains, local allocation, escapes and local collections (WS-Y3;
   ([part 2](object-header.md#the-two-header-words)) in the header it reads for the length and,
   where set, reads the length a resized object's dropped tail holds; `set_logical_len`
   (`basicResize:`) writes it, the dropped elements `nil` or zero, its oop stores through the store
-  site. The copy, the compaction, the local space and the image move the bit and the tail with the
-  object, so nothing keys a resized object by its address: the world's table of them is gone, and
+  site; `resized_len` decodes a tail only when it is valid, so a corrupt one is never read as a
+  wrapped length (a debug build panics), and the image loader refuses an image whose RESIZED object
+  is a value or holds no valid length (the review RV-PF6). The copy, the compaction, the local space
+  and the image move the bit and the tail with the object, so nothing keys a resized object by its address: the world's table of them is gone, and
   the object no longer escapes for it (its row stays `Freeze`, ADR-037 B.2). H0 bits written
   outside a stop — HAS_ID, RESIZED — are set and cleared by atomic read-modify-writes, so that
   neither loses the other.

@@ -541,6 +541,25 @@ then pays no lock or hash at all, where weak entries could only filter it approx
 - **Concurrent header writes.** HAS_ID (`Heap::object_id`, under the ID table's lock) and RESIZED (the
   owner's structural change, under no common lock) are now set and cleared by atomic
   read-modify-writes of H0 (`or_bits`, `clear_bits`), so neither can lose the other.
+- **The owner's alone** (the review RV-PF6, 2026-12-22, findings 1 and 2). The length is the
+  owner's structural change because `basicResize:` refuses every object another process may write:
+  region 0's (`IMAGE_SHARED_TAG`, `OwnershipError` before any effect, as a shared region's — §4.13.4's
+  "owned, writable", which main had not enforced: a transaction's buffered store landed on the
+  length at its commit, a concurrent `at:put:` passed the logical bound and stored later), lent and
+  sealed storage, tag 0 and values; and it refuses a closure (`OwnershipError`, as `basicAt:put:`
+  does: slice WS-K40's rule, the closure's slots the runtime's alone, which the shrink cleared). It
+  is forbidden in an attempt (TxClass Forbidden) and a barrier for Level 0, and failure export
+  copies completed values only, so no two processes meet on a stored length (the primitive's
+  comment argues each route). `logical_len` decodes through `resized_len`, which answers no length
+  for an invalid tail — a debug build panics, a release build reads the physical length, never a
+  wrapped one —, and the image loader refuses an image whose RESIZED object is a value or holds no
+  valid length (`corrupt image: RESIZED on an object without a valid logical length`).
+- **The readers** (finding 3). `valueWithArguments:` (a closure's and a safe callable's),
+  `perform:withArguments:`, `fromFields:`, the footprint, registration and borrow primitives that
+  walk a program's Array, the barrier's bulk byte read (`read_bytes`) and the host's byte
+  arguments read the logical size; the runtime's own structures and the shape checks against a
+  layout's slot count read the physical one, which a resize never makes smaller than a named
+  part.
 - **Versions.** Runtime layout version 11 (`RUNTIME_LAYOUT_VERSION`; the administrator's word with
   D205): an image of layout 11 may carry the bit, which a binary of layout 10 ignores, reading such an
   object at its physical size (as it did after any reload). An image of layout 10 holds no resized

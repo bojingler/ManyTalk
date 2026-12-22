@@ -42,7 +42,8 @@ format) and the administrator's decision D205 (the resized mark; slice WS-PF6).
   keeps nothing alive (`SharedHeap::set_logical_len`, `logical_len`). The bit and the tail travel
   with the object through every collection and the image, so no table keyed by address exists:
   until WS-PF6 the interpreter's world held the lengths in a table that was a strong root behind a
-  lock, and an image save lost them. A growth back to the physical size clears the bit.
+  lock, and an image save lost them. A growth back to the physical size clears the bit. The image
+  loader refuses a RESIZED value or a tail without a valid length, as it refuses the other marks.
 - **Bit 7** stays unused: an attempt's allocations, a transaction's or a speculative attempt's,
   are told apart by its chunk ranges instead (ADR-022 M.2). It is the last of ADR-006 hook 2's two
   reserved bits.

@@ -1018,6 +1018,20 @@ fn validate(
                     ));
                 }
             }
+            // D205 (slice WS-PF6; RV-PF6's finding 4): RESIZED marks an identity object
+            // `basicResize:` shrank — never a value, which the primitive refuses —, whose dropped
+            // tail holds a valid logical length (`resized_len`, the heap's own reader's rule).
+            if h0.resized() {
+                let body = &words[i + shape.body_offset..i + shape.total_words()];
+                if h0.branch() != Branch::Identity
+                    || h0.completed()
+                    || crate::resized_len(|k| body[k], shape.format, shape.len).is_none()
+                {
+                    return Err(ImageError::Corrupt(
+                        "RESIZED on an object without a valid logical length",
+                    ));
+                }
+            }
             // ADR-023 D.1 (slice WS-W2.2): an ephemeron is an identity object the collector
             // writes, never a value's — completion refuses it, and so does the loader.
             if shape.format == Format::Ephemeron && h0.branch() == Branch::Value {

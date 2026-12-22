@@ -29,9 +29,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   every resized object stayed alive for the session, and after a few resizes every indexed-size read
   took its lock and a SipHash probe (3 to 10 % of the suite's CPU). The length now survives an image
   save, which dropped the table, and a growth back within the physical size is performed in place,
-  its slots `nil` or zero, where every growth failed into the body. Runtime layout version 11: rebuild
-  an image with `manytalk build`; the image format (1) and bytecode (2) are unchanged (ADR-001's
-  amendment of slice WS-PF6, ADR-006's note).
+  its slots `nil` or zero, where every growth failed into the body. `basicResize:` now refuses with
+  `OwnershipError` a region-0 object, which every process may write (a store or a transaction's
+  commit landed on the length), and a block closure, whose slots only the runtime writes (the
+  shrink cleared its outer context); `valueWithArguments:`, `perform:withArguments:` and the other
+  readers of a program's Array use its logical size; the image loader refuses a RESIZED object
+  without a valid length (the review RV-PF6). Runtime layout version 11: rebuild an image with
+  `manytalk build`; the image format (1) and bytecode (2) are unchanged (ADR-001's amendment of
+  slice WS-PF6, ADR-006's note).
 - **The job slot's compiler defect reported upstream** (ADR-032 A.3's note):
   [llvm/llvm-project#253694](https://github.com/llvm/llvm-project/issues/253694), the AArch64
   load/store pair optimizer moving a store below a store-release; it reproduces with LLVM main.

@@ -130,8 +130,12 @@ Evidence).
 - **`basicResize:`** (§4.13.4; D205) shrinks by marking the object (H0's RESIZED, its logical length
   in its dropped tail, [part 2](object-header.md#the-two-header-words)), the dropped slots `nil` or
   zero; a growth back within the physical size is performed in place, a growth beyond it fails into
-  the body. Every indexed-size read goes through `Interpreter::logical_len`; the slot checks above
-  and the JIT's bound the physical length, as before.
+  the body. It is the owner's alone (the review RV-PF6): region 0's objects and a shared region's,
+  which every process may write, lent and sealed storage, tag 0 and a closure (slice WS-K40's rule)
+  refuse it before any effect, and it is forbidden in an attempt. Every indexed-size read of a
+  program's object goes through `Interpreter::logical_len` — the arguments `valueWithArguments:`
+  and `perform:withArguments:` spread, the barrier's bulk byte read and the host's byte arguments
+  among them —; the slot checks above and the JIT's bound the physical length, as before.
 - **Positive identity.** What a trusted primitive reads or writes *through* — a class's method
   dictionary, a control's registrations, a closure's block and outer context, a handle's record
   index — it takes by positive identity, never by class, shape or length. Any method may name any
