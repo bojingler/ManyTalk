@@ -841,7 +841,9 @@ two builds stay byte-identical.
 
 The loader validates every dictionary of the class table before it relocates anything (ADR-039
 E.1): the three slots; two pointer arrays of one power of two from 4 on; SIZE a count within the
-load factor and equal to the slots taken; both arrays free in the same slots; every selector
-completed and found by the probe from its home slot at its own slot, so reachable and in one slot
-only. Anything else is `corrupt image`, with the defect's name. The bytecode version (2) is
+load factor and equal to the slots taken; both arrays free in the same slots and the dictionary's
+own, neither one array nor shared with another dictionary; every method a CompiledMethod; every
+selector a completed Symbol, found by the probe from its home slot at its own slot, so reachable and
+in one slot only. A class object's dictionary is checked wherever a lookup would read one, whatever
+the object's length. Anything else is `corrupt image`, with the defect's name. The bytecode version (2) is
 unchanged; the runtime layout version is 12 (ADR-039's notes of the slice).

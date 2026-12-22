@@ -569,9 +569,6 @@ impl Heap {
         validate(
             words, &chunks, saved_base, nil, image_root, &classes, roots, &ids, hash_salt,
         )?;
-        // ADR-039 E.1 (slice WS-M1): every method dictionary of the class table.
-        crate::method_dictionary::validate_loaded(words, saved_base, nil, &classes)
-            .map_err(ImageError::Corrupt)?;
 
         let config = HeapConfig {
             hash_salt,
@@ -888,7 +885,8 @@ fn all_ascii(body: &[u64], len: usize) -> bool {
 /// bits, the forwarding bit or the GC mark, which a copy writes in its from-space only. Since slice
 /// WS-K93 (the administrator's decision D190 (2)) no object of the well-known classes of nil, true
 /// and false is any but nil, true or false. Since slice WS-S1 the image's symbol table is what
-/// every probe relies on ([`crate::symbols::validate`]; ADR-038 B).
+/// every probe relies on ([`crate::symbols::validate`]; ADR-038 B), and since slice WS-M1 so is every
+/// method dictionary ([`crate::method_dictionary::validate_loaded`]; ADR-039 E.1).
 #[allow(clippy::too_many_arguments)]
 fn validate(
     words: &[u64],
@@ -1078,6 +1076,16 @@ fn validate(
         well_known(well_known_classes::SYMBOL),
         hash_salt,
     )?;
+    // ADR-039 E.1 (slice WS-M1): every method dictionary of the class table.
+    crate::method_dictionary::validate_loaded(
+        words,
+        base,
+        nil,
+        classes,
+        well_known(well_known_classes::SYMBOL),
+        well_known(well_known_classes::COMPILED_METHOD),
+    )
+    .map_err(ImageError::Corrupt)?;
     if ids.len() != objects_with_id {
         return Err(ImageError::Corrupt("IdTable size disagrees with HAS_ID"));
     }

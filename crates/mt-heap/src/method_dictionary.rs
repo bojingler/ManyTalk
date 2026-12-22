@@ -34,7 +34,7 @@
 //! allocation or safepoint, as any oop is.
 
 use mt_core::layout::{class_object, method_dictionary};
-use mt_core::{Format, Header0, Header1, Oop};
+use mt_core::{Branch, ClassIndex, Format, Header0, Header1, Oop};
 
 use crate::SharedHeap;
 use crate::classes::ClassTable;
@@ -396,16 +396,22 @@ fn pair_capacity(heap: &SharedHeap, selectors: Oop, methods: Oop) -> Result<usiz
 /// The loader's check of every method dictionary of a saved heap, before anything is relocated
 /// (ADR-039 E.1; ADR-005: "`load` validates everything"): `words` the saved words at `base`, every
 /// reference in them already known to name an object's start. For every class and metaclass of the
-/// class table that has a dictionary: its shape as [`MethodDictionary::read`] checks it, `SIZE` the
-/// count of the slots taken, the two arrays free in the same slots, and every selector — completed,
-/// so that its hash is final — found by the probe from its home slot at its own slot: reachable,
-/// and in one slot only. A class object of fewer slots than a class has (a test heap's stand-in)
-/// has no dictionary to check.
+/// class table with a dictionary a lookup would read ([`MethodDictionary::of_class`]'s slot, whatever
+/// the class object's length): its shape as [`MethodDictionary::read`] checks it, its two arrays its
+/// own — not each other, nor another dictionary's, whose installations would write into both —,
+/// `SIZE` the count of the slots taken, the two arrays free in the same slots, every method a
+/// `CompiledMethod` — a send runs what it finds, its slots as a method's —, and every selector a
+/// completed Symbol, so that its hash is final, found by the probe from its home slot at its own
+/// slot: reachable, and in one slot only. `symbol_class` and `method_class` are the image's
+/// well-known classes; an image whose root names none (a test heap's) has a completed byte value
+/// for a Symbol and compiled code for a method.
 pub(crate) fn validate_loaded(
     words: &[u64],
     base: u64,
     nil: Oop,
     classes: &ClassTable,
+    symbol_class: Option<ClassIndex>,
+    method_class: Option<ClassIndex>,
 ) -> Result<(), &'static str> {
     let index_of = |o: Oop| ((o.raw() - base) >> 3) as usize;
     let pointers = |o: Oop| -> Option<(usize, usize)> {
@@ -417,11 +423,21 @@ pub(crate) fn validate_loaded(
         (shape.format == Format::Pointers).then_some((i + shape.body_offset, shape.len))
     };
     let slot = |body: usize, k: usize| Oop::from_raw(words[body + k]);
+    let is_symbol = |h: Header0| match symbol_class {
+        Some(class) => h.class_index() == class,
+        None => h.format() == Some(Format::Bytes) && h.branch() == Branch::Value,
+    };
+    let is_method = |h: Header0| match method_class {
+        Some(class) => h.class_index() == class,
+        None => h.format() == Some(Format::CompiledCode),
+    };
+    // Every dictionary's arrays, by the index of their bodies.
+    let mut arrays = Vec::new();
     for (_, record) in classes.iter() {
         let Some((class, slots)) = pointers(record.class_object) else {
             continue;
         };
-        if slots < class_object::SLOT_COUNT {
+        if slots <= class_object::METHOD_DICTIONARY {
             continue;
         }
         let object = slot(class, class_object::METHOD_DICTIONARY);
@@ -437,6 +453,10 @@ pub(crate) fn validate_loaded(
         let (methods, _) = pointers(slot(dictionary, method_dictionary::METHODS))
             .filter(|(_, n)| *n == capacity)
             .ok_or("a method dictionary's arrays differ in length")?;
+        if methods == selectors {
+            return Err("a method dictionary's selectors and methods are one array");
+        }
+        arrays.extend([selectors, methods]);
         let size = slot(dictionary, method_dictionary::SIZE)
             .small_integer_value()
             .and_then(|n| usize::try_from(n).ok())
@@ -444,8 +464,8 @@ pub(crate) fn validate_loaded(
             .ok_or("a method dictionary's size is no count within its load factor")?;
         let mut taken = 0;
         for k in 0..capacity {
-            let selector = slot(selectors, k);
-            if free(selector, nil) != free(slot(methods, k), nil) {
+            let (selector, method) = (slot(selectors, k), slot(methods, k));
+            if free(selector, nil) != free(method, nil) {
                 return Err("a method dictionary's selector without a method, or the reverse");
             }
             if free(selector, nil) {
@@ -453,8 +473,15 @@ pub(crate) fn validate_loaded(
             }
             taken += 1;
             let i = index_of(selector);
-            if !Header0::from_raw(words[i]).completed() {
+            let header = Header0::from_raw(words[i]);
+            if !is_symbol(header) {
+                return Err("a method dictionary's selector is no Symbol");
+            }
+            if !header.completed() {
                 return Err("a method dictionary's selector is not completed");
+            }
+            if !is_method(Header0::from_raw(words[index_of(method)])) {
+                return Err("a method dictionary's method is no CompiledMethod");
             }
             let hash = Header1::from_raw(words[i + 1]).ident_hash();
             let at = probe(capacity, hash, selector, nil, |k| slot(selectors, k));
@@ -465,6 +492,10 @@ pub(crate) fn validate_loaded(
         if taken != size {
             return Err("a method dictionary's size is not the count of its selectors");
         }
+    }
+    arrays.sort_unstable();
+    if arrays.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err("two method dictionaries share an array");
     }
     Ok(())
 }

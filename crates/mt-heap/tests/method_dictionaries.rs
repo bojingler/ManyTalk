@@ -99,15 +99,13 @@ impl World {
             )
             .unwrap();
         roots.push(object);
-        let mut record = heap.classes().get(class(TESTED)).unwrap();
-        record.class_object = object;
-        heap.classes_mut().set(class(TESTED), record).unwrap();
         let mut world = World {
             heap,
             roots,
             moved: 0,
             rehashes: 0,
         };
+        world.set_class_object(TESTED, object);
         let dictionary = world.array(method_dictionary::SLOT_COUNT);
         world.roots.push(dictionary);
         for slot in [method_dictionary::SELECTORS, method_dictionary::METHODS] {
@@ -124,6 +122,13 @@ impl World {
             .heap
             .set_slot(world.roots[0], class_object::METHOD_DICTIONARY, dictionary);
         world
+    }
+
+    /// Makes `object` the class object of the class `index`, `Oop::NULL` for none.
+    fn set_class_object(&mut self, index: u32, object: Oop) {
+        let mut record = self.heap.classes().get(class(index)).unwrap();
+        record.class_object = object;
+        self.heap.classes_mut().set(class(index), record).unwrap();
     }
 
     fn array(&mut self, len: usize) -> Oop {
@@ -529,7 +534,9 @@ fn a_dictionary_is_the_same_after_collections_and_a_load() {
 fn the_loader_refuses_a_dictionary_that_would_lose_a_selector() {
     // ADR-039 E.1: each defect written into a sound dictionary of eight slots — the cluster
     // 3 4 5 of home 3 and a lone selector at 7 — is refused by name; the dictionary put right
-    // loads.
+    // loads. What an entry holds and whose the arrays are is refused as well as where it lies: a
+    // send runs the method it finds, and an installation writes into the arrays it has (the review
+    // of slice WS-M1).
     let small = |n: i64| Oop::small_integer(n).unwrap();
     type Defect = (&'static str, fn(&mut World));
     let slots = |world: &World| world.dictionary().oops();
@@ -637,6 +644,72 @@ fn the_loader_refuses_a_dictionary_that_would_lose_a_selector() {
             w.heap.set_slot(s, home, symbol);
             w.heap.set_slot(m, home, method);
         }),
+        // A completed value that is no byte object, in a free slot.
+        ("a method dictionary's selector is no Symbol", |w| {
+            let request = AllocRequest::pointers(class(ARRAY), 0).in_branch(Branch::Value);
+            let value = w.heap.alloc(W0, &mut w.roots, request).unwrap();
+            w.heap.complete_value(value, 1).unwrap();
+            let [_, s, m] = w.dictionary().oops();
+            let method = w.method(0);
+            w.heap.set_slot(s, 1, value);
+            w.heap.set_slot(m, 1, method);
+        }),
+        ("a method dictionary's method is no CompiledMethod", |w| {
+            let [_, _, m] = w.dictionary().oops();
+            let symbol = w.selector(0);
+            w.heap.set_slot(m, 4, symbol);
+        }),
+        (
+            "a method dictionary's selectors and methods are one array",
+            |w| {
+                let [d, s, _] = w.dictionary().oops();
+                w.heap.set_slot(d, method_dictionary::METHODS, s);
+            },
+        ),
+        // Another class's dictionary with the same methods array, and one that is the same object.
+        ("two method dictionaries share an array", |w| {
+            let other = w.array(method_dictionary::SLOT_COUNT);
+            w.roots.push(other);
+            let selectors = w.array(8);
+            let other = w.roots.pop().unwrap();
+            let [_, s, m] = w.dictionary().oops();
+            for k in 0..8 {
+                let selector = w.heap.slot(s, k);
+                w.heap.set_slot(selectors, k, selector);
+            }
+            for (slot, value) in [
+                (method_dictionary::SELECTORS, selectors),
+                (method_dictionary::METHODS, m),
+                (method_dictionary::SIZE, Oop::small_integer(4).unwrap()),
+            ] {
+                w.heap.set_slot(other, slot, value);
+            }
+            w.roots.push(other);
+            let object = w.array(class_object::SLOT_COUNT);
+            let other = w.roots.pop().unwrap();
+            w.heap
+                .set_slot(object, class_object::METHOD_DICTIONARY, other);
+            w.set_class_object(ARRAY, object);
+        }),
+        ("two method dictionaries share an array", |w| {
+            let object = w.array(class_object::SLOT_COUNT);
+            let [d, _, _] = w.dictionary().oops();
+            w.heap.set_slot(object, class_object::METHOD_DICTIONARY, d);
+            w.set_class_object(ARRAY, object);
+        }),
+        // A class object of fewer slots than a class has, whose dictionary a lookup reads all the
+        // same: an unreachable selector.
+        (unreachable, |w| {
+            let object = w.array(class_object::METHOD_DICTIONARY + 1);
+            let [d, s, m] = w.dictionary().oops();
+            w.heap.set_slot(object, class_object::METHOD_DICTIONARY, d);
+            w.set_class_object(TESTED, object);
+            for array in [s, m] {
+                let moved = w.heap.slot(array, 5);
+                w.heap.set_slot(array, 6, moved);
+                w.heap.set_slot(array, 5, w.heap.nil());
+            }
+        }),
         ("a method dictionary's shape", |w| {
             let short = w.array(2);
             w.heap
@@ -678,6 +751,9 @@ fn the_loader_refuses_a_dictionary_that_would_lose_a_selector() {
         heap.set_slot(dictionary, method_dictionary::METHODS, methods);
         heap.set_slot(dictionary, method_dictionary::SIZE, small(4));
         heap.set_slot(world.roots[0], class_object::METHOD_DICTIONARY, dictionary);
+        let tested = world.roots[0];
+        world.set_class_object(TESTED, tested);
+        world.set_class_object(ARRAY, Oop::NULL);
         while world.roots.len() > mark {
             world.roots.pop();
         }

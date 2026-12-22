@@ -256,8 +256,9 @@ hashed by the selectors:
 - **A walk is in slot order**, which is the order of the hashes' low bits: a hashed table filled from
   it is made at its full size, as `Behavior >> methodDictionary`'s `IdentityDictionary` is, since one
   that grows meanwhile clusters and costs the square of the entries.
-- **The loader checks each one** (E.1): the shape, both Arrays free in the same slots, every
-  selector completed and reachable from its home, `SIZE` the count. An image that fails is refused as corrupt.
+- **The loader checks each one** (E.1): the shape, two Arrays of its own, free in the same slots,
+  every method a CompiledMethod, every selector a completed Symbol reachable from its home, `SIZE`
+  the count. An image that fails is refused as corrupt.
 
 ## The one writer
 

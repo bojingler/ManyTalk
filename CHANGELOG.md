@@ -123,7 +123,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   method, now 2.7). A dictionary shrinks when removals leave fewer than a quarter of its slots
   taken. `Behavior >> methodDictionary` takes about a third of the steps it took (130 a method,
   whatever the class's size). The image loader checks every dictionary and refuses an image in which
-  a selector could not be found. A Symbol made by `Symbol basicNew:` and not completed can no longer be installed as a
+  a selector could not be found, an entry is no Symbol with a CompiledMethod, or two dictionaries
+  share an Array. A Symbol made by `Symbol basicNew:` and not completed can no longer be installed as a
   selector. Image format 2 and runtime layout version 12: rebuild an image with `manytalk build`
   (the kernel image is 0.7 % larger); the bytecode version (2) is unchanged.
 - **The job slot's compiler defect reported upstream** (ADR-032 A.3's note):

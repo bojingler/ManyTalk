@@ -14,10 +14,11 @@ use mt_boot::{
 use mt_bytecode::layout::{block, method};
 use mt_bytecode::{Instruction, SpecialSelector};
 use mt_core::layout::{
-    IMAGE_SHARED_TAG, RUNTIME_LAYOUT_VERSION, class_object, global_binding, special_objects,
-    symbol_table, well_known_classes,
+    IMAGE_SHARED_TAG, RUNTIME_LAYOUT_VERSION, class_object, global_binding, method_dictionary,
+    special_objects, symbol_table, well_known_classes,
 };
 use mt_core::{Branch, Format, Oop, Tag};
+use mt_heap::method_dictionary::MethodDictionary;
 use mt_heap::{Heap, HeapConfig};
 use mt_syntax::tonel::{ClassKind, InstanceShape};
 use mt_values::{Constraint, DeclarationError, DomainId, ValuesState};
@@ -1013,6 +1014,79 @@ fn an_image_carrying_a_second_nil_true_or_false_is_refused() {
                 "{special:?}"
             ),
         }
+    }
+}
+
+#[test]
+fn an_image_whose_method_dictionary_holds_no_selector_or_no_method_is_refused() {
+    // ADR-039 E.1, the review of slice WS-M1: in a kernel image a selector is an instance of the
+    // image's own Symbol, not any completed byte value, and a method one of its CompiledMethod, not
+    // any compiled code — a block's, whose slots a send would read as a method's. The image as
+    // built, and saved again, loads.
+    let plan = plan_kernel("dictionaries", TEST_CLASSES, GLOBALS);
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let (bytes, _) = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(ValuesCompleter::new()),
+    )
+    .unwrap();
+    for refusal in [
+        None,
+        Some("a method dictionary's selector is no Symbol"),
+        Some("a method dictionary's method is no CompiledMethod"),
+    ] {
+        let loaded = Heap::load(&bytes, 0x4000_0000).unwrap();
+        let mut heap = loaded.heap;
+        let mut roots = mt_heap::RootSet {
+            oops: loaded.roots.clone(),
+        };
+        if let Some(refusal) = refusal {
+            let selector = refusal.contains("selector");
+            let view = ImageView::new(&heap).unwrap();
+            let object = view.well_known(well_known_classes::OBJECT);
+            let (index, request) = if selector {
+                let class = known_classes(&view).unwrap().string;
+                (
+                    method_dictionary::SELECTORS,
+                    mt_heap::AllocRequest::bytes(class, 3).in_branch(Branch::Value),
+                )
+            } else {
+                let class = view.well_known(well_known_classes::COMPILED_BLOCK);
+                (
+                    method_dictionary::METHODS,
+                    mt_heap::AllocRequest::new(
+                        class_index_of(&view, class).unwrap(),
+                        Format::CompiledCode,
+                        block::LITERALS_START,
+                    )
+                    .with_tag(Tag::RUNTIME),
+                )
+            };
+            let worker = heap.worker();
+            roots.push(object);
+            let other = heap.alloc(worker, &mut roots, request).unwrap();
+            let object = roots.pop().unwrap();
+            let dictionary = MethodDictionary::of_class(&heap, object).unwrap().unwrap();
+            let [_, selectors, _] = dictionary.oops();
+            let (held, _) = dictionary.entries(&heap).next().unwrap();
+            let slot = (0..dictionary.capacity())
+                .find(|k| heap.slot(selectors, *k) == held)
+                .unwrap();
+            if selector {
+                // The hash of the Symbol it replaces: the entry stays reachable.
+                heap.complete_value(other, heap.ident_hash(held)).unwrap();
+            }
+            let array = heap.slot(dictionary.oops()[0], index);
+            heap.set_slot(array, slot, other);
+        }
+        let saved = heap
+            .save(&mut [&mut roots], &image_meta(&plan, true))
+            .unwrap();
+        assert_eq!(
+            Heap::load(&saved, 0x5000_0000).err(),
+            refusal.map(mt_heap::ImageError::Corrupt)
+        );
     }
 }
 

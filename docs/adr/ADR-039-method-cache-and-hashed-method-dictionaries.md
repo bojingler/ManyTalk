@@ -505,7 +505,19 @@ the cache (C.2, I) is M2's. What the build settled, added or corrected:
    to the frozen region's ceiling (ADR-033 H.9), as the installation's is.
 7. **The loader's check** (E.1) also refuses a selector in two slots, a method without a selector or
    the reverse, arrays of different lengths or of no power of two, and a SIZE outside the load
-   factor. It reads each dictionary's slots once, plus one probe sequence a selector.
+   factor. Since the slice's review it refuses as well what an entry must not hold and arrays that
+   are not a dictionary's own: a selector that is no Symbol and a method that is no CompiledMethod
+   (by the image's well-known classes; compiled code of a block passed before, whose slots a send
+   would read as a method's), METHODS being the SELECTORS array, and an array two dictionaries
+   share, into which an installation in one class would write the other's. And it checks the
+   dictionary of every class object a lookup would read one from, one of fewer than sixteen slots
+   too, which it left out. It reads each dictionary's slots once, plus one probe sequence a
+   selector, and one header of each selector and each method; the arrays are compared by sorting
+   their places. At `c30000m10`: 61 346 dictionaries, 624 340 slots in each of the two kinds of
+   array, 310 232 entries, 469 335 slots read by their probes and 122 692 places sorted: about 2.7
+   million words read, where the loader's general checks go over the image's 17.0 million. The
+   review's additions are the 310 232 methods' headers and the sort; the kernel image has 1 346
+   dictionaries and 10 232 entries.
 8. **The snapshot is made at its full size.** `Behavior >> methodDictionary` copies the entries in
    slot order, sorted by their hashes' low bits, and answers an `IdentityDictionary`, which probes
    by the same bits. Grown from its smallest size as it was before, it took each half of the
@@ -557,6 +569,8 @@ primitives and lookup over the kernel image (20 000 and 70 000 methods in one cl
 and 200 deep, colliding Symbols found at test time, a removal in a heap that refuses the smaller
 arrays), and `ClassDefinitionTest` a class update at every size of the class side from 0 to 12
 methods. The review added the snapshot's steps at up to 20 000 methods, the re-check's cases (9),
-the frozen region's count of a replaced and a removed method (6), and in `BehaviorSnapshotTest` two
-races: writers and readers of one dictionary, and a class update beside writers of the class side. Each was seen failing under a seeded defect, the linear scan's cost among them (every home
+the frozen region's count of a replaced and a removed method (6), the loader's further refusals (7),
+those by well-known class over a kernel image in `mt-boot`'s `tests/image_round_trip.rs`, and in
+`BehaviorSnapshotTest` two races: writers and readers of one dictionary, and a class update beside
+writers of the class side. Each was seen failing under a seeded defect, the linear scan's cost among them (every home
 slot 0).
