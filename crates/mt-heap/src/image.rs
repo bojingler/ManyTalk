@@ -885,8 +885,10 @@ fn all_ascii(body: &[u64], len: usize) -> bool {
 /// bits, the forwarding bit or the GC mark, which a copy writes in its from-space only. Since slice
 /// WS-K93 (the administrator's decision D190 (2)) no object of the well-known classes of nil, true
 /// and false is any but nil, true or false. Since slice WS-S1 the image's symbol table is what
-/// every probe relies on ([`crate::symbols::validate`]; ADR-038 B), and since slice WS-M1 so is every
-/// method dictionary ([`crate::method_dictionary::validate_loaded`]; ADR-039 E.1).
+/// every probe relies on ([`crate::symbols::validate`]; ADR-038 B), and every completed Symbol, in
+/// the table or not, has a UTF-8 name and that name's hash ([`crate::symbols::validate_symbol`]).
+/// Since slice WS-M1 every method dictionary is what every lookup relies on
+/// ([`crate::method_dictionary::validate_loaded`]; ADR-039 E.1).
 #[allow(clippy::too_many_arguments)]
 fn validate(
     words: &[u64],
@@ -1007,6 +1009,8 @@ fn validate(
             OopKind::Null | OopKind::Deferred => false,
         }
     };
+    let symbol_class = well_known(well_known_classes::SYMBOL);
+    let mut name = Vec::new();
     for c in chunks {
         let mut i = c.start;
         while i < c.top {
@@ -1062,27 +1066,24 @@ fn validate(
                     "ASCII kind on an object that is not an all-ASCII byte value",
                 ));
             }
+            // ADR-038 B (RV-S1's finding 3): every completed Symbol, interned or a program's copy.
+            if symbol_class == Some(h0.class_index()) && h0.completed() {
+                crate::symbols::validate_symbol(words, i, &shape, hash_salt, &mut name)?;
+            }
             i += shape.total_words();
         }
     }
     for o in roots {
         check(o, "dangling root")?;
     }
-    crate::symbols::validate(
-        words,
-        index_of,
-        nil,
-        image_root,
-        well_known(well_known_classes::SYMBOL),
-        hash_salt,
-    )?;
+    crate::symbols::validate(words, index_of, nil, image_root, symbol_class, hash_salt)?;
     // ADR-039 E.1 (slice WS-M1): every method dictionary of the class table.
     crate::method_dictionary::validate_loaded(
         words,
         base,
         nil,
         classes,
-        well_known(well_known_classes::SYMBOL),
+        symbol_class,
         well_known(well_known_classes::COMPILED_METHOD),
     )
     .map_err(ImageError::Corrupt)?;

@@ -420,7 +420,9 @@ D133, D135, D136; WS-FC1; `mt_heap::frozen`):
 
 - **Selection.** The load runs G.1's rule over the saved words: every compiled method and block,
   their inner objects and read-only literals that are no binding, every Symbol, `nil`, `true`,
-  `false` and every completed value — about 13 MiB of the kernel image's 13.9, 94.8 %.
+  `false` and every completed value — about 13 MiB of the kernel image's 13.9, 94.8 %. The loader
+  refuses an image whose symbol table is a value (ADR-038 B): in the region it would be weak no
+  longer.
 - **Placement.** It lays the selection out at `base + 2·SPACE_STRIDE`, a mapping of exactly its
   words (`mt_platform::Mapping`) filled once, each selected object's from-space header forwarding
   there, so that the load's copy answers it at its region address.

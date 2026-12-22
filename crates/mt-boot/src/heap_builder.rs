@@ -891,11 +891,26 @@ mod tests {
             )))
         );
 
-        // Saving: the root set is dropped, the state root persisted.
-        let root = b
-            .allocate(array, Format::Pointers, 10, Tag::RUNTIME)
-            .unwrap();
-        b.set_slot(root, 0, known.nil).unwrap();
+        // Saving: the root set is dropped, the state root persisted. The image root is laid out as
+        // the lowering lays it out as far as the loader looks: its symbol table, empty.
+        use mt_core::layout::{special_objects, symbol_table};
+        let mut runtime = |len| {
+            b.allocate(array, Format::Pointers, len, Tag::RUNTIME)
+                .unwrap()
+        };
+        let root = runtime(special_objects::COUNT);
+        let table = runtime(symbol_table::SLOT_COUNT);
+        let slots = runtime(mt_heap::symbols::MIN_SLOTS);
+        let none = b.small_integer(0).unwrap();
+        for (object, index, value) in [
+            (table, symbol_table::SYMBOLS, slots),
+            (table, symbol_table::SIZE, none),
+            (table, symbol_table::TOMBSTONES, none),
+            (root, special_objects::SYMBOL_TABLE, table),
+            (root, 0, known.nil),
+        ] {
+            b.set_slot(object, index, value).unwrap();
+        }
         b.set_image_root(root).unwrap();
         let meta = ImageMeta {
             bytecode_version: 1,
@@ -910,7 +925,10 @@ mod tests {
         assert_eq!(loaded.heap.len(loaded.roots[0]), 0);
         assert_eq!(loaded.heap.class_index(loaded.roots[0]), bytes);
         assert!(loaded.heap.is_completed(loaded.roots[0]));
-        assert_eq!(loaded.heap.len(loaded.heap.image_root()), 10);
+        assert_eq!(
+            loaded.heap.len(loaded.heap.image_root()),
+            special_objects::COUNT
+        );
     }
 
     #[test]

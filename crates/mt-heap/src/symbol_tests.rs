@@ -8,14 +8,15 @@
 use std::collections::HashMap;
 
 use mt_core::layout::{special_objects, symbol_table, well_known_classes};
-use mt_core::{Branch, ClassIndex, Format, Oop};
+use mt_core::{Branch, ClassIndex, Format, Header0, Oop};
 
-use crate::copy_tests::config;
+use crate::copy_tests::{Rng, config};
 use crate::symbols::{
     Counts, Insertion, MIN_SLOTS, SymbolCounts, TOMBSTONE, count_oop, counted, has_room, slots_for,
 };
 use crate::{
     AllocRequest, ClassRecord, Compaction, Heap, HeapConfig, ImageError, ImageMeta, RootSet,
+    SharedHeap,
 };
 
 /// A heap with an image root as `mt-boot` lays it out as far as the symbol table goes: `nil` an
@@ -194,6 +195,13 @@ impl Image {
             .set_slot(table, symbol_table::TOMBSTONES, count_oop(n.tombstones + 1));
     }
 
+    /// A pointer object of `len` `nil`s.
+    fn array(&mut self, len: usize, branch: Branch) -> Oop {
+        let request = AllocRequest::pointers(self.pointers, len).in_branch(branch);
+        let w = self.heap.worker();
+        self.heap.alloc(w, &mut self.roots, request).unwrap()
+    }
+
     fn collect(&mut self) {
         self.heap.collect(&mut [&mut self.roots]);
     }
@@ -220,7 +228,7 @@ fn collectors() -> [(&'static str, HeapConfig); 4] {
 
 /// *Sizes.* 2^20 fresh names interned one after another: a probe sequence reads fewer than three
 /// slots in the mean at every size of the table, the table is never past half full and every rehash
-/// leaves at least four slots a live entry; afterwards every name is found and `SIZE` is exact.
+/// leaves four slots for each entry it moved; afterwards every name is found and `SIZE` is exact.
 #[test]
 fn a_million_names_are_interned_by_probes_that_stay_short() {
     const NAMES: usize = 1 << 20;
@@ -238,7 +246,9 @@ fn a_million_names_are_interned_by_probes_that_stay_short() {
         assert!(2 * n.symbols <= n.slots, "{n:?}: more than half in use");
         if did.rehashes > 0 {
             assert_eq!((did.rehashes, did.rehashed), (1, i as u64));
-            assert!(n.slots >= 4 * n.symbols, "{n:?} after a rehash");
+            // Half the slots in use, every one by a Symbol: the table doubles, no more (RV-S1's
+            // finding 5).
+            assert_eq!(n.slots, 4 * i, "{n:?} after a rehash");
         }
         if (i + 1).is_power_of_two() && i >= 63 {
             assert!(
@@ -346,6 +356,7 @@ fn every_collector_drops_what_nothing_holds_and_moves_no_entry() {
 #[test]
 fn a_re_form_drops_the_regions_symbols_and_rebuilds_the_table() {
     const NAMES: usize = 100_000;
+    const KEPT: usize = NAMES / 4;
     let mut built = Image::new(config(1));
     for i in 0..NAMES {
         built.hold(&name(i));
@@ -366,8 +377,8 @@ fn a_re_form_drops_the_regions_symbols_and_rebuilds_the_table() {
         let before = image.check();
         assert_eq!((before.symbols, before.tombstones), (NAMES, 0));
         assert!(image.heap.shared.in_region(image.roots[HELD]));
-        // Run-time names: the first half held until the re-form folds them, the others dropped.
-        image.roots.truncate(HELD + NAMES / 2);
+        // Run-time names: the first 1 000 held until the re-form folds them, the others dropped.
+        image.roots.truncate(HELD + KEPT);
         for i in NAMES..NAMES + 2000 {
             image.hold(&name(i));
         }
@@ -385,7 +396,7 @@ fn a_re_form_drops_the_regions_symbols_and_rebuilds_the_table() {
         );
         image.heap.collect_code_garbage(&mut [&mut image.roots]);
         assert_eq!(image.heap.frozen_code().reforms.count, 1, "{threads}");
-        let live = NAMES / 2 + 1000;
+        let live = KEPT + 1000;
         assert!(slots_for(live) < before.slots, "the rebuild shortens it");
         assert_eq!(
             image.check(),
@@ -398,9 +409,9 @@ fn a_re_form_drops_the_regions_symbols_and_rebuilds_the_table() {
         );
         for i in 0..NAMES + 2000 {
             let held = match i {
-                i if i < NAMES / 2 => Some(image.roots[HELD + i]),
+                i if i < KEPT => Some(image.roots[HELD + i]),
                 i if (NAMES..NAMES + 1000).contains(&i) => {
-                    Some(image.roots[HELD + NAMES / 2 + i - NAMES])
+                    Some(image.roots[HELD + KEPT + i - NAMES])
                 }
                 _ => None,
             };
@@ -525,6 +536,273 @@ fn churn(image: &mut Image, live: usize, rounds: usize, collect: bool) -> (u64, 
     (moved, inserted)
 }
 
+/// *Tombstones, taken again.* An insertion takes the first tombstone its probe passes, in the wrap
+/// around the table's end too, and gives `TOMBSTONES` one back; the names behind it stay found.
+#[test]
+fn an_insertion_takes_the_first_tombstone_of_its_probe_sequence() {
+    const SLOTS: usize = 32;
+    for home in [3, SLOTS - 2] {
+        let mut image = Image::new(config(1));
+        let array = image.array(SLOTS, Branch::Identity);
+        let (table, _) = image.table();
+        image.heap.set_slot(table, symbol_table::SYMBOLS, array);
+        let mut names = (0..)
+            .map(name)
+            .filter(|n| image.heap.symbol_hash(n) as usize & (SLOTS - 1) == home);
+        let names: Vec<Vec<u8>> = names.by_ref().take(7).collect();
+        let at = |image: &Image, k: usize| image.heap.slot(array, (home + k) & (SLOTS - 1));
+        let first: Vec<Oop> = names[..4].iter().map(|n| image.hold(n)).collect();
+        for (k, &symbol) in first.iter().enumerate() {
+            assert_eq!(at(&image, k), symbol, "one after another");
+        }
+        image.drop_entry(first[0]);
+        image.drop_entry(first[2]);
+        for (n, place, left) in [(4, 0, 1), (5, 2, 0), (6, 4, 0)] {
+            let symbol = image.hold(&names[n]);
+            assert_eq!(at(&image, place), symbol, "home {home}: name {n}");
+            assert_eq!(image.check().tombstones, left);
+        }
+        for (n, found) in [
+            (0, None),
+            (1, Some(first[1])),
+            (2, None),
+            (3, Some(first[3])),
+        ] {
+            assert_eq!(image.find(&names[n]), found);
+        }
+    }
+}
+
+/// *The lock.* Every lookup and insertion, and every reader of the whole table, waits for the symbol
+/// lock: none answers while another thread holds it.
+#[test]
+fn nothing_reads_or_changes_the_table_without_the_symbol_lock() {
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
+    let mut image = Image::new(config(1));
+    let known = image.hold(b"known");
+    let hash = image.heap.symbol_hash(b"new");
+    let new = image.symbol_of(b"new", hash);
+    type Operation = fn(&SharedHeap, Oop);
+    let operations: [(&str, Operation); 4] = [
+        ("find_symbol", |heap, _| {
+            let found = heap.find_symbol(heap.symbol_hash(b"known"), b"known");
+            assert!(found.unwrap().is_some());
+        }),
+        ("insert_symbol", |heap, new| {
+            let done = heap.insert_symbol(new, None).unwrap();
+            assert_eq!(done, Insertion::Interned(new));
+        }),
+        ("symbols", |heap, _| assert!(!heap.symbols().is_empty())),
+        ("check_symbols", |heap, _| {
+            heap.check_symbols().unwrap();
+        }),
+    ];
+    for (what, operation) in operations {
+        let shared = Arc::clone(image.heap.shared());
+        let (started, starts) = mpsc::channel();
+        let (done, ends) = mpsc::channel();
+        let held = shared.symbols_lock();
+        let thread = {
+            let shared = Arc::clone(&shared);
+            std::thread::spawn(move || {
+                started.send(()).unwrap();
+                operation(&shared, new);
+                done.send(()).unwrap();
+            })
+        };
+        starts.recv().unwrap();
+        let early = ends.recv_timeout(Duration::from_millis(100));
+        assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout), "{what}");
+        drop(held);
+        ends.recv().unwrap();
+        thread.join().unwrap();
+    }
+    assert_eq!(image.find(b"known"), Some(known));
+    assert_eq!(image.find(b"new"), Some(new));
+}
+
+/// *The lock*, from eight threads at once (RV-S1's test): each inserts a Symbol of its own for every
+/// one of 3 000 names, through every rehash, and all are answered the one the table took.
+#[test]
+fn threads_inserting_the_same_names_get_one_symbol_a_spelling() {
+    use std::sync::{Arc, Barrier};
+    const THREADS: usize = 8;
+    const NAMES: usize = 3000;
+    for round in 0..10 {
+        let mut image = Image::new(config(1));
+        // Every thread's own completed Symbols and larger tables, allocated before the race.
+        let own: Vec<(Vec<Oop>, Vec<Oop>)> = (0..THREADS)
+            .map(|_| {
+                let symbols = (0..NAMES).map(|i| {
+                    let hash = image.heap.symbol_hash(&name(i));
+                    image.symbol_of(&name(i), hash)
+                });
+                let symbols = symbols.collect();
+                let tables = (3..15).map(|k| image.array(1 << k, Branch::Identity));
+                (symbols, tables.collect())
+            })
+            .collect();
+        let shared = Arc::clone(image.heap.shared());
+        let barrier = Arc::new(Barrier::new(THREADS));
+        let threads: Vec<_> = own
+            .into_iter()
+            .enumerate()
+            .map(|(t, (mine, mut tables))| {
+                let (shared, barrier) = (Arc::clone(&shared), Arc::clone(&barrier));
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    let mut got = vec![Oop::NULL; NAMES];
+                    for n in 0..NAMES {
+                        let i = (n + t * 7) % NAMES;
+                        let mut larger = None;
+                        got[i] = loop {
+                            match shared.insert_symbol(mine[i], larger).unwrap() {
+                                Insertion::Interned(symbol) => break symbol,
+                                Insertion::Rehash { slots } => {
+                                    let at = tables
+                                        .iter()
+                                        .position(|&array| shared.len(array) >= slots)
+                                        .unwrap();
+                                    larger = Some(tables.remove(at));
+                                }
+                            }
+                        };
+                        let hash = shared.symbol_hash(&name(i));
+                        let found = shared.find_symbol(hash, &name(i)).unwrap();
+                        assert_eq!(found, Some(got[i]));
+                    }
+                    got
+                })
+            })
+            .collect();
+        let got: Vec<Vec<Oop>> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        assert!(got.iter().all(|g| *g == got[0]), "{round}: one a spelling");
+        let n = image.check();
+        assert_eq!((n.symbols, n.tombstones), (NAMES, 0), "{round}");
+    }
+}
+
+/// *A model of the table* (RV-S1's test): names interned, held, dropped, collected and re-formed at
+/// random over universes of 6 to 2 100 names, by every collector, with the frozen region and
+/// without it, with `--low-latency` and without it. The invariants hold and every held name is found
+/// throughout; a re-form leaves the held Symbols alone, no tombstone and the rule's slots for them,
+/// or the slots it had where those are fewer; what is left is saved and loaded.
+#[test]
+fn a_model_of_the_table_holds_over_every_collector() {
+    let mut configs = Vec::new();
+    for (threads, low_latency) in [(0, false), (1, false), (1, true), (4, false), (4, true)] {
+        for compaction in [Compaction::Never, Compaction::Always] {
+            for frozen in [false, true] {
+                configs.push(HeapConfig {
+                    compaction,
+                    frozen,
+                    low_latency,
+                    ..config(threads)
+                });
+            }
+        }
+    }
+    for config in configs {
+        let (threads, compaction) = (config.copy_threads, config.compaction);
+        let what = format!(
+            "{threads} threads, {compaction:?}, frozen {}, low latency {}",
+            config.frozen, config.low_latency
+        );
+        for (seed, universe) in [6, 12, 40, 200, 900, 2100].into_iter().enumerate() {
+            let mut rng = Rng(0x9E37_79B9 ^ ((seed as u64 + 1) * 7919));
+            let (saved, classes) = saved_image(universe / 3);
+            let mut image = Image::load(&saved, config, classes);
+            // `roots[HELD + k]` is the Symbol of the name `held[k]`.
+            let mut held: Vec<usize> = (0..universe / 3).collect();
+            let mut reforms = 0;
+            for step in 0..1200 {
+                let at = format!("{what}: {universe} names, step {step}");
+                match rng.next(100) {
+                    0..=44 => {
+                        let i = rng.next(universe as u64) as usize;
+                        let symbol = image.intern(&name(i));
+                        match held.iter().position(|&h| h == i) {
+                            Some(k) => assert_eq!(symbol, image.roots[HELD + k], "{at}"),
+                            None => {
+                                image.roots.push(symbol);
+                                held.push(i);
+                            }
+                        }
+                    }
+                    45..=60 => {
+                        let i = rng.next(universe as u64) as usize;
+                        let symbol = image.intern(&name(i));
+                        assert_eq!(symbol, image.intern(&name(i)), "{at}");
+                    }
+                    61..=90 if !held.is_empty() => {
+                        let k = rng.next(held.len() as u64) as usize;
+                        held.swap_remove(k);
+                        image.roots.swap_remove(HELD + k);
+                    }
+                    61..=96 => {
+                        image.collect();
+                        let n = image.check();
+                        assert!(n.symbols >= held.len(), "{at}: {n:?}");
+                        assert!(config.frozen || n.symbols == held.len(), "{at}: {n:?}");
+                    }
+                    _ => {
+                        let before = image.numbers();
+                        image.heap.collect_code_garbage(&mut [&mut image.roots]);
+                        let n = image.check();
+                        let done = image.heap.frozen_code().reforms.count;
+                        if done > reforms {
+                            reforms = done;
+                            let expected = SymbolCounts {
+                                slots: slots_for(held.len()).min(before.slots),
+                                symbols: held.len(),
+                                tombstones: 0,
+                            };
+                            assert_eq!(n, expected, "{at}");
+                        }
+                    }
+                }
+                if step % 10 == 0 {
+                    image.check();
+                    for (k, &i) in held.iter().enumerate() {
+                        assert_eq!(image.find(&name(i)), Some(image.roots[HELD + k]), "{at}");
+                    }
+                }
+            }
+            assert_eq!(
+                config.frozen,
+                reforms > 0,
+                "{what}: re-forms where a region is"
+            );
+            if config.frozen {
+                continue;
+            }
+            let saved = image
+                .heap
+                .save(&mut [&mut image.roots], &ImageMeta::default())
+                .unwrap();
+            let back = Image::load(&saved, config, classes);
+            assert_eq!(back.check().symbols, held.len());
+            for (k, &i) in held.iter().enumerate() {
+                assert_eq!(back.find(&name(i)), Some(back.roots[HELD + k]), "{what}");
+            }
+        }
+    }
+}
+
+/// An image of `names` interned Symbols, each held by a root, and its classes.
+fn saved_image(names: usize) -> (Vec<u8>, [ClassIndex; 2]) {
+    let mut image = Image::new(config(1));
+    for i in 0..names {
+        image.hold(&name(i));
+    }
+    let saved = image
+        .heap
+        .save(&mut [&mut image.roots], &ImageMeta::default())
+        .unwrap();
+    (saved, [image.pointers, image.symbol])
+}
+
 /// *Churn at the threshold.* A steady live set just below, at and just above every rehash point up
 /// to 2^16, one Symbol dropped and one interned a round, 50 000 rounds: the entries rehashed an
 /// insertion stay under two, the slots a live entry at least two and at most eight after a rehash.
@@ -548,15 +826,15 @@ fn churn_at_every_rehash_point_rehashes_less_than_two_entries_an_insertion() {
 
 /// The rule itself at every live set from 1 to 2^16, by arithmetic: a rehash with `live - 1`
 /// entries, its insertion the first of those that fill the table's half with no tombstone taken
-/// again — the worst case —, moves fewer than two entries for each, and leaves two to eight slots a
-/// live entry.
+/// again — the worst case —, moves at most one entry for each, and leaves two to eight slots a live
+/// entry.
 #[test]
 fn the_rehash_rule_is_amortised_at_every_live_set() {
     for live in 1..=1usize << 16 {
         let slots = slots_for(live - 1);
         assert!(has_room(live - 1, 0, slots));
         let insertions = slots / 2 - (live - 1);
-        assert!(live - 1 < 2 * insertions, "{live} live in {slots} slots");
+        assert!(live - 1 <= insertions, "{live} live in {slots} slots");
         assert!((2 * live..=8 * live).contains(&slots), "{live}: {slots}");
     }
 }
@@ -754,9 +1032,68 @@ fn table_words(saved: &[u8], n: SymbolCounts) -> (usize, usize, u64) {
     (size, first, nil)
 }
 
+/// *Images.* A completed Symbol outside the table — what `Symbol basicNew:` and `complete` leave — is
+/// loaded, whether the table holds its spelling or not (RV-S1's finding 3): the table's Symbol of
+/// the spelling stays the one a lookup and an interning answer, and the copy equals it by its bytes
+/// and hash. One with another hash than its name's, or a name that is not UTF-8, is refused outside
+/// the table too, since no completion leaves it.
+#[test]
+fn an_images_symbols_outside_the_table_are_loaded_when_a_completion_could_leave_them() {
+    let saved_with = |stray: &[u8], flip: u32| {
+        let mut image = Image::new(config(1));
+        for i in 0..20 {
+            image.hold(&name(i));
+        }
+        let hash = image.heap.symbol_hash(stray) ^ flip;
+        let symbol = image.symbol_of(stray, hash);
+        image.roots.push(symbol);
+        let saved = image
+            .heap
+            .save(&mut [&mut image.roots], &ImageMeta::default())
+            .unwrap();
+        (saved, [image.pointers, image.symbol])
+    };
+    for (stray, interned) in [(name(3), true), (b"stray".to_vec(), false)] {
+        let (saved, classes) = saved_with(&stray, 0);
+        for frozen in [false, true] {
+            let config = HeapConfig {
+                frozen,
+                ..config(1)
+            };
+            let mut image = Image::load(&saved, config, classes);
+            for _ in 0..2 {
+                let copy = *image.roots.last().unwrap();
+                assert_eq!(image.check().symbols, 20);
+                assert_eq!(
+                    image.find(&stray),
+                    interned.then(|| image.roots[HELD + 3]),
+                    "never the copy"
+                );
+                assert_eq!(image.heap.bytes(copy), &stray[..]);
+                assert_eq!(image.heap.ident_hash(copy), image.heap.symbol_hash(&stray));
+                image.collect();
+            }
+            let copy = image.roots.len() - 1;
+            let symbol = image.intern(&stray);
+            assert_ne!(symbol, image.roots[copy], "the copy is not interned");
+        }
+    }
+    for (stray, flip, what) in [
+        (&b"stray"[..], 1, "a Symbol's stored hash is not its name's"),
+        (&[0xFF, 0xFE][..], 0, "a Symbol's name is not UTF-8"),
+    ] {
+        let (saved, _) = saved_with(stray, flip);
+        assert_eq!(
+            Heap::load_configured(&saved, config(1)).map(|_| ()).err(),
+            Some(ImageError::Corrupt(what))
+        );
+    }
+}
+
 /// *Images.* The loader refuses a table no probe can trust: an entry beyond an empty slot of its
-/// probe sequence, a stored hash that is not its name's, a spelling twice, an entry that is no
-/// Symbol, wrong counts, a length that is no 2^k, a table past half full.
+/// probe sequence, a stored hash that is not its name's, a name that is not UTF-8, a spelling
+/// twice, an entry that is no Symbol, wrong counts, a length that is no 2^k, a table past half full;
+/// an image without a table; and a table, its array or an image root that is a value.
 #[test]
 fn an_image_with_a_table_no_probe_can_trust_is_refused() {
     const NAMES: usize = 37;
@@ -808,6 +1145,20 @@ fn an_image_with_a_table_no_probe_can_trust_is_refused() {
         .find(|&i| Oop::from_raw(word(i)).is_reference() && word(i) != nil)
         .unwrap();
     refused(&patched(entry, TOMBSTONE), wrong_counts);
+    // An entry whose header says it is completed and yet an identity object, which no completion
+    // writes: the word index of its header by its distance from the array's.
+    let array = word(size - symbol_table::SIZE + symbol_table::SYMBOLS);
+    let header = first - 2 + (word(entry).wrapping_sub(array) as i64 / 8) as usize;
+    let h0 = Header0::from_raw(word(header));
+    assert!(h0.completed() && h0.branch() == Branch::Value, "a Symbol's");
+    let identity = h0
+        .with_flag(Header0::BRANCH, false)
+        .with_reference_free(false)
+        .with_ascii(false);
+    refused(
+        &patched(header, Oop::from_raw(identity.raw())),
+        "a completed Symbol that is no byte value",
+    );
 
     // In the heap: an entry moved past an empty slot.
     let mut image = build();
@@ -853,7 +1204,7 @@ fn an_image_with_a_table_no_probe_can_trust_is_refused() {
     put(&mut image, symbol);
     refused(
         &save(&mut image),
-        "symbol table: a Symbol's stored hash is not its name's",
+        "a Symbol's stored hash is not its name's",
     );
 
     // A spelling twice.
@@ -883,6 +1234,100 @@ fn an_image_with_a_table_no_probe_can_trust_is_refused() {
     image.heap.set_bytes(raw, b"other");
     put(&mut image, raw);
     refused(&save(&mut image), no_symbol);
+
+    // A name that is not UTF-8.
+    let mut image = build();
+    let not_text = [0xFF, 0xFE];
+    let hash = image.heap.symbol_hash(&not_text);
+    let symbol = image.symbol_of(&not_text, hash);
+    put(&mut image, symbol);
+    refused(&save(&mut image), "a Symbol's name is not UTF-8");
+
+    // A table past half full by its tombstones alone, and by both.
+    for (names, tombstones) in [(0, 9), (4, 5), (8, 1)] {
+        let mut image = Image::new(config(1));
+        let array = image.array(16, Branch::Identity);
+        let (table, _) = image.table();
+        image.heap.set_slot(table, symbol_table::SYMBOLS, array);
+        for i in 0..names {
+            image.hold(&name(i));
+        }
+        let nil = image.heap.nil();
+        for _ in 0..tombstones {
+            let at = (0..16).find(|&k| image.heap.slot(array, k) == nil).unwrap();
+            image.heap.set_slot(array, at, TOMBSTONE);
+        }
+        let left = count_oop(tombstones);
+        image.heap.set_slot(table, symbol_table::TOMBSTONES, left);
+        refused(
+            &save(&mut image),
+            "symbol table: more than half its slots in use",
+        );
+    }
+
+    // No table: slot 5 `nil`, an immediate, format 1's two slots; an image root of another length,
+    // whatever its table is.
+    let shape = "symbol table: its shape";
+    for table in [None, Some(TOMBSTONE)] {
+        let mut image = build();
+        let root = image.heap.image_root();
+        let word = table.unwrap_or(image.heap.nil());
+        image
+            .heap
+            .set_slot(root, special_objects::SYMBOL_TABLE, word);
+        refused(&save(&mut image), shape);
+    }
+    let mut image = build();
+    let old = image.array(2, Branch::Identity);
+    let (_, slots) = image.table();
+    image.heap.set_slot(old, symbol_table::SYMBOLS, slots);
+    image
+        .heap
+        .set_slot(old, symbol_table::SIZE, count_oop(NAMES));
+    let root = image.heap.image_root();
+    image
+        .heap
+        .set_slot(root, special_objects::SYMBOL_TABLE, old);
+    refused(&save(&mut image), shape);
+    let no_root = "the image root is no special-objects array";
+    for len in [special_objects::COUNT - 1, special_objects::COUNT + 1] {
+        let mut image = build();
+        let root = image.array(len, Branch::Identity);
+        for k in 0..len.min(special_objects::COUNT) {
+            let value = image.heap.slot(image.heap.image_root(), k);
+            image.heap.set_slot(root, k, value);
+        }
+        image.heap.set_image_root(root);
+        refused(&save(&mut image), no_root);
+    }
+
+    // The array, the table or the root a value, completed or not: it would be frozen with the code,
+    // its entries no longer weak.
+    let no_slots = "symbol table: its slots are no Array of 2^k, k at least 3";
+    for completed in [false, true] {
+        for (of, what) in [(0, no_slots), (1, shape), (2, no_root)] {
+            let mut image = build();
+            let (table, slots) = image.table();
+            let root = image.heap.image_root();
+            let old = [slots, table, root][of];
+            let len = image.heap.len(old);
+            let value = image.array(len, Branch::Value);
+            for k in 0..len {
+                image.heap.set_slot(value, k, image.heap.slot(old, k));
+            }
+            if completed {
+                image.heap.complete_value(value, 7).unwrap();
+            }
+            match of {
+                0 => image.heap.set_slot(table, symbol_table::SYMBOLS, value),
+                1 => image
+                    .heap
+                    .set_slot(root, special_objects::SYMBOL_TABLE, value),
+                _ => image.heap.set_image_root(value),
+            }
+            refused(&save(&mut image), what);
+        }
+    }
 
     // A length that is no 2^k, and a table past half full, the entries of each placed by their
     // hashes.

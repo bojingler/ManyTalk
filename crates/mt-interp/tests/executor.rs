@@ -14,6 +14,7 @@ use mt_boot::{
     BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
     plan_corpus,
 };
+use mt_core::layout::{special_objects, symbol_table, well_known_classes};
 use mt_core::{Oop, Pid, ServiceId};
 use mt_heap::symbols::SymbolCounts;
 use mt_heap::{Heap, HeapConfig, Roots};
@@ -3079,6 +3080,17 @@ fn the_symbol_table_rehashes_under_concurrent_interning(held: bool) {
         "one Symbol per name, whichever worker interned it"
     );
     let now = symbol_table_shape(&s);
+    // The array a rehash installed, whichever worker allocated it: an Array of the runtime's tag,
+    // as the builder's.
+    let table = s
+        .heap
+        .slot(s.heap.image_root(), special_objects::SYMBOL_TABLE);
+    let array = s.heap.slot(table, symbol_table::SYMBOLS);
+    let class = s.interp.require_class(well_known_classes::ARRAY).unwrap();
+    assert_eq!(
+        (s.heap.class_index(array), s.heap.tag(array)),
+        (class, mt_core::Tag::RUNTIME)
+    );
     if held {
         assert!(now.slots > full.slots, "{full:?} grew: {now:?}");
     } else {

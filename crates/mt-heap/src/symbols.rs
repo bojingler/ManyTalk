@@ -20,7 +20,9 @@
 //!   and twice the live entries' need, do not: ADR-038 B).
 //! - **The lock.** Every lookup and insertion here takes the heap's symbol lock
 //!   ([`SharedHeap::symbols_lock`]) for its reads and stores alone; the Symbol and the larger
-//!   table are allocated outside it by the caller, since an allocation is a GC point.
+//!   table are allocated outside it by the caller, since an allocation is a GC point. **Nothing
+//!   reads the table without it** but a collection, in its stop: slots are stored relaxed, so the
+//!   lock alone orders a new array's header before the slot that names it (RV-S1's finding 1).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -40,10 +42,12 @@ pub(crate) const TOMBSTONE: Oop = match Oop::small_integer(symbol_table::TOMBSTO
     None => unreachable!(),
 };
 
-/// The slots of a table rehashed or built for `symbols` live Symbols: the least 2^k ≥ 4 ×
-/// (`symbols` + 1), k ≥ 3 (ADR-038 B, the rehash rule).
+/// The slots of a table rehashed or built for the `symbols` live Symbols it is to take over: the
+/// least 2^k ≥ 4 × `symbols`, k ≥ 3 (ADR-038 B, the rehash rule). The Symbol whose insertion asked
+/// for the rehash is not among them: a table grown by insertions alone is rehashed with exactly
+/// half its slots in use, and counting one more would round four times that half up twice.
 pub const fn slots_for(symbols: usize) -> usize {
-    let slots = (4 * (symbols + 1)).next_power_of_two();
+    let slots = (4 * symbols).next_power_of_two();
     if slots < MIN_SLOTS { MIN_SLOTS } else { slots }
 }
 
@@ -442,13 +446,59 @@ pub(crate) fn count_oop(n: usize) -> Oop {
         .expect("a table's count fits a SmallInteger")
 }
 
+/// Appends the bytes of the byte object at `i` to `into`, emptied first.
+fn name_of(words: &[u64], i: usize, shape: &Shape, into: &mut Vec<u8>) {
+    into.clear();
+    for w in &words[i + shape.body_offset..i + shape.total_words()] {
+        into.extend_from_slice(&w.to_le_bytes());
+    }
+    into.truncate(shape.len);
+}
+
+/// **The loader's validation of a completed Symbol**, one in the symbol table or not, at word `i`:
+/// a byte value whose bytes are UTF-8 and whose stored hash is the hash of the image's salt and
+/// those bytes. No session saves another: `mt-values` completes a Symbol, a program's own copy
+/// (`Symbol basicNew:`, `complete`) too, with that hash and refuses other bytes. `name` is a buffer.
+///
+/// A completed Symbol **outside** the table is valid, whether the table holds its spelling or not:
+/// such a copy is one. It is harmless: Symbols are `==` by their bytes (§1.1), a probe reads the
+/// table's entries alone, and a name bound or interned by way of a copy is the table's Symbol
+/// (slice WS-K76). A load changes none of that.
+pub(crate) fn validate_symbol(
+    words: &[u64],
+    i: usize,
+    shape: &Shape,
+    salt: u64,
+    name: &mut Vec<u8>,
+) -> Result<(), ImageError> {
+    let h0 = Header0::from_raw(words[i]);
+    if shape.format != Format::Bytes || h0.branch() != Branch::Value || !h0.completed() {
+        return Err(ImageError::Corrupt(
+            "a completed Symbol that is no byte value",
+        ));
+    }
+    name_of(words, i, shape, name);
+    if !h0.ascii() && std::str::from_utf8(name).is_err() {
+        return Err(ImageError::Corrupt("a Symbol's name is not UTF-8"));
+    }
+    if Header1::from_raw(words[i + 1]).ident_hash() != symbol_hash(salt, name) {
+        return Err(ImageError::Corrupt(
+            "a Symbol's stored hash is not its name's",
+        ));
+    }
+    Ok(())
+}
+
 /// **The loader's validation of the symbol table** (ADR-038 B; slice WS-S1), over the saved words
-/// before anything is relocated, their objects and references checked already: the table's shape,
-/// every entry a completed byte value — of the well-known class `Symbol` where the image names it —
-/// whose stored hash is the hash of the image's salt and its bytes, reachable from its home slot
-/// without an empty slot between and the first of its spelling there, `SIZE` and `TOMBSTONES` the
-/// counts, and the load factor. An image root that is no special-objects array, or whose slot 5 is
-/// no object, has no table to check (the tests' heaps). `index_of` answers an object's first word.
+/// before anything is relocated, their objects and references checked already, every ASCII kind and
+/// every completed Symbol's name and hash too ([`validate_symbol`]; here where the image names no
+/// class `Symbol`): the table's shape, every entry a completed byte value — of the well-known class
+/// `Symbol` where the image names it —, reachable from its home slot without an empty slot between
+/// and the first of its spelling there, `SIZE` and `TOMBSTONES` the counts, and the load factor. An
+/// image root is the special-objects array, slot 5 its table: the array, the table and `SYMBOLS`
+/// are the runtime's own mutable objects, since a value would be frozen with the code (ADR-033 G.1)
+/// and its entries no longer weak. Only a heap saved without an image root has no table (the
+/// tests' heaps). `index_of` answers an object's first word.
 pub(crate) fn validate(
     words: &[u64],
     index_of: impl Fn(Oop) -> Option<usize>,
@@ -459,20 +509,20 @@ pub(crate) fn validate(
 ) -> Result<(), ImageError> {
     let refuse = |what| Err(ImageError::Corrupt(what));
     let pointers = |o: Oop| -> Option<&[u64]> {
-        let i = index_of(o)?;
+        let i = (o != nil).then(|| index_of(o)).flatten()?;
         let shape = shape_at(words, i)?;
-        (shape.format == Format::Pointers)
+        (shape.format == Format::Pointers && shape.header.branch() == Branch::Identity)
             .then(|| &words[i + shape.body_offset..i + shape.total_words()])
     };
-    let Some(root) = pointers(image_root).filter(|root| root.len() == special_objects::COUNT)
-    else {
-        return Ok(());
-    };
-    let table = Oop::from_raw(root[special_objects::SYMBOL_TABLE]);
-    if !table.is_reference() || table == nil {
+    if !image_root.is_reference() || image_root == nil {
         return Ok(());
     }
-    let Some(table) = pointers(table).filter(|table| table.len() == symbol_table::SLOT_COUNT)
+    let Some(root) = pointers(image_root).filter(|root| root.len() == special_objects::COUNT)
+    else {
+        return refuse("the image root is no special-objects array");
+    };
+    let Some(table) = pointers(Oop::from_raw(root[special_objects::SYMBOL_TABLE]))
+        .filter(|table| table.len() == symbol_table::SLOT_COUNT)
     else {
         return refuse("symbol table: its shape");
     };
@@ -490,13 +540,6 @@ pub(crate) fn validate(
         Some((i, shape_at(words, i)?))
     };
     let stored = |i: usize| Header1::from_raw(words[i + 1]).ident_hash();
-    let bytes = |(i, shape): (usize, Shape), into: &mut Vec<u8>| {
-        into.clear();
-        for w in &words[i + shape.body_offset..i + shape.total_words()] {
-            into.extend_from_slice(&w.to_le_bytes());
-        }
-        into.truncate(shape.len);
-    };
     let (mut name, mut other) = (Vec::new(), Vec::new());
     for (at, &word) in slots.iter().enumerate() {
         if word == nil.raw() {
@@ -506,10 +549,9 @@ pub(crate) fn validate(
             tombstones += 1;
             continue;
         }
-        let Some(symbol) = entry(word) else {
+        let Some((i, shape)) = entry(word) else {
             return refuse("symbol table: an entry that is no Symbol");
         };
-        let (i, shape) = symbol;
         let h0 = Header0::from_raw(words[i]);
         if shape.format != Format::Bytes
             || h0.branch() != Branch::Value
@@ -519,11 +561,11 @@ pub(crate) fn validate(
             return refuse("symbol table: an entry that is no Symbol");
         }
         size += 1;
-        let hash = stored(i);
-        bytes(symbol, &mut name);
-        if hash != symbol_hash(salt, &name) {
-            return refuse("symbol table: a Symbol's stored hash is not its name's");
+        if symbol_class.is_none() {
+            validate_symbol(words, i, &shape, salt, &mut name)?;
         }
+        let hash = stored(i);
+        name_of(words, i, &shape, &mut name);
         let mut probe = hash as usize & mask;
         while probe != at {
             if slots[probe] == nil.raw() {
@@ -532,7 +574,7 @@ pub(crate) fn validate(
             if let Some(before) = entry(slots[probe])
                 && stored(before.0) == hash
             {
-                bytes(before, &mut other);
+                name_of(words, before.0, &before.1, &mut other);
                 if other == name {
                     return refuse("symbol table: a spelling twice");
                 }

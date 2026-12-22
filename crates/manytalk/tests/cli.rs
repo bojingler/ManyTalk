@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Output, Stdio};
 
@@ -155,6 +155,7 @@ fn build_inspect_verify_the_corpus() {
         &["run", "--image", format1_text, "--eval", "3 + 4"],
         &["test", "--image", format1_text, "--filter", "RuntimeTables"],
         &["serve", "--image", format1_text, "--port", "0"],
+        &["mcp", "--image", format1_text, "--list-tools"],
     ] {
         let refused = manytalk(args);
         assert!(!refused.status.success(), "{args:?}");
@@ -168,6 +169,33 @@ fn build_inspect_verify_the_corpus() {
         );
         assert!(!err.contains("panicked"), "{err}");
     }
+    // `mcp` as a client starts it, its input held open: the request is answered that the image did
+    // not start, and standard error says why.
+    let mut server = common::manytalk_command()
+        .args(["mcp", "--image", format1_text])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = server.stdin.take().unwrap();
+    let request = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#;
+    writeln!(input, "{request}").unwrap();
+    let mut answer = String::new();
+    BufReader::new(server.stdout.take().unwrap())
+        .read_line(&mut answer)
+        .unwrap();
+    drop(input);
+    let refused = server.wait_with_output().unwrap();
+    assert!(answer.contains("The image did not start"), "{answer}");
+    assert!(!refused.status.success());
+    let err = stderr(&refused);
+    assert!(
+        err.contains(&format!(
+            "{format1_text}: unsupported image format version 1"
+        )),
+        "{err}"
+    );
     std::fs::remove_file(&format1).unwrap();
 
     // ADR-023 D.2, G.8 (slice WS-W2.1): an image of another runtime layout than this build's — 11,

@@ -1038,7 +1038,9 @@ fn a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_
                         errors.fetch_add(1, Ordering::Relaxed);
                     }
                 }
-                other
+                // Detached here: a handle that lived on, attached and polling no safepoint, would
+                // be waited for by the collection another worker's last request leads.
+                drop(other);
             })
         })
         .collect();
@@ -1053,13 +1055,11 @@ fn a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_
         }
     }
     stop.store(true, Ordering::Release);
-    let others = heap.idle(&mut [&mut roots], || {
-        workers
-            .into_iter()
-            .map(|t| t.join().unwrap())
-            .collect::<Vec<_>>()
+    heap.idle(&mut [&mut roots], || {
+        for worker in workers {
+            worker.join().unwrap();
+        }
     });
-    drop(others);
     assert!(
         heap.stats().collections > 20 && served > 0,
         "{:?}",
