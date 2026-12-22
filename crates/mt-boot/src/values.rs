@@ -290,9 +290,12 @@ impl ValueCompleter for ValuesCompleter {
 /// class index and the payload (slot words, bytes or words), folded to 32 bits. Its
 /// descriptors are `ValueDescriptor` instances with every slot `nil`, so it requires the
 /// corpus to define `ValueDescriptor`. It keeps counts for tests. Not for images that are
-/// run: its hashes are not semantic hashes.
+/// run: its hashes are not semantic hashes — but the Symbols', which every completer hashes alike
+/// (`mt_heap::symbol_hash`; ADR-038 A): the image's symbol table finds them by it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TestCompleter {
+    /// The class `Symbol`, once installed.
+    symbol: Option<ClassIndex>,
     /// Values completed so far.
     pub completed: usize,
     /// Value classes declared so far.
@@ -335,7 +338,8 @@ impl TestCompleter {
 }
 
 impl ValueCompleter for TestCompleter {
-    fn install(&mut self, _heap: &Heap, _classes: &CoreClasses) -> Result<(), CompleterError> {
+    fn install(&mut self, _heap: &Heap, classes: &CoreClasses) -> Result<(), CompleterError> {
+        self.symbol = Some(classes.symbol);
         Ok(())
     }
 
@@ -348,6 +352,11 @@ impl ValueCompleter for TestCompleter {
 
     fn complete_bytes_value(&mut self, heap: &mut Heap, oop: Oop) -> Result<(), CompleterError> {
         let payload = heap.bytes(oop).to_vec();
+        if self.symbol == Some(heap.class_index(oop)) {
+            heap.complete_value(oop, heap.symbol_hash(&payload))?;
+            self.completed += 1;
+            return Ok(());
+        }
         self.complete(heap, oop, payload)
     }
 

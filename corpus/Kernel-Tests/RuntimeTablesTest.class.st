@@ -12,17 +12,18 @@ soak inserts new entries at every seed. The patterns live on the class side so t
 blocks reach them without capturing the test case, which is process-owned.
 
 Since slice WS-W2.3 the symbol table is weak on allocations (ADR-023 D.3): a collection drops a
-Symbol nothing but the table holds and compacts the table in place, in its order, so a spelling
-interned again later answers a Symbol == to every Symbol of that spelling and hashing alike
-(identityHash = hash, §1.1) — interning stays unobservable but for RuntimeDiagnostics
-weakReferences' symbolsDropped. A full table grows by a copy made and installed under the
-symbol lock in one critical section, the larger array alone allocated outside it, so that a
-compaction can never let a stale copy replace insertions made meanwhile. Two legs check it: a
+Symbol nothing but the table holds, so a spelling interned again later answers a Symbol == to
+every Symbol of that spelling and hashing alike (identityHash = hash, §1.1) — interning stays
+unobservable but for RuntimeDiagnostics weakReferences' symbolsDropped. The table is hashed by
+the Symbols' hash (ADR-038 B, slice WS-S1): a dropped Symbol leaves a tombstone in its slot and no
+other entry moves. A table half full of Symbols and tombstones is rehashed into a fresh array
+under the symbol lock in one critical section, the array alone allocated outside it, so that a
+collection can never let a stale copy replace insertions made meanwhile. Two legs check it: a
 Symbol only the table held dropped by a forced collection and interned again, and several
-processes interning at once — held names and transient ones — while collections compact the
-table between their insertions (run under MANYTALK_GC_STRESS=1 a collection falls at every
+processes interning at once — held names and transient ones — while collections drop entries
+between their insertions (run under MANYTALK_GC_STRESS=1 a collection falls at every
 allocation; the Rust test the_symbol_table_grows_under_concurrent_interning_and_collector_stress
-of mt-interp fills the table first, so that its workers grow it)."
+of mt-interp fills the table first, so that its workers rehash it)."
 Class {
 	#name : #RuntimeTablesTest,
 	#superclass : #TestCase,
@@ -53,8 +54,8 @@ RuntimeTablesTest class >> hashesOfSymbolsAfter: prefix count: count [
 { #category : #patterns }
 RuntimeTablesTest class >> intern: n namesAfter: prefix into: cells from: first dropping: gone [
 	"As intern:namesAfter:into:from:, and beside each name interns gone , i printString, which
-	nothing holds, so that a collection drops it from the symbol table and compacts the array
-	while the other processes intern (ADR-023 D.3); halfway through it forces one."
+	nothing holds, so that a collection drops it from the symbol table while the other processes
+	intern (ADR-023 D.3); halfway through it forces one."
 	1 to: n do: [ :i | | name |
 		name := prefix , i printString.
 		cells at: first + (2 * i) - 2 put: name asSymbol.
@@ -90,8 +91,8 @@ RuntimeTablesTest >> testASymbolOnlyTheTableHeldIsDroppedAndInternedAgain [
 { #category : #tests }
 RuntimeTablesTest >> testInterningAcrossCompactionsKeepsOneSymbolPerName [
 	"ADR-023 D.3 (slice WS-W2.3): four processes intern names they hold and names nobody holds
-	at once, and each forces a collection halfway, which drops the unheld Symbols and compacts
-	the table under the others' insertions: every held name still has exactly one Symbol,
+	at once, and each forces a collection halfway, which drops the unheld Symbols between the
+	others' insertions: every held name still has exactly one Symbol,
 	whichever path and process interned it, and every unheld one is interned again as one."
 	| processes names prefix transient cells futures |
 	processes := 4.

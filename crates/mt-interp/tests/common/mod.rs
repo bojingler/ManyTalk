@@ -576,16 +576,14 @@ impl World {
     }
 
     fn build_tables(&mut self) {
-        // Symbol table (symbols interned so far are re-registered below).
+        // Symbol table: the Symbols interned so far register below, once the image root names it.
+        // 4096 slots: at most half of them ever hold a Symbol (ADR-038 B).
         let table = self.table(symbol_table::SLOT_COUNT);
-        let symbols = self.table(1024);
+        let symbols = self.table(4096);
         self.set_h(table, symbol_table::SYMBOLS, symbols);
         self.set(table, symbol_table::SIZE, small(0));
-        self.symbol_table = table;
+        self.set(table, symbol_table::TOMBSTONES, small(0));
         let existing: Vec<Handle> = self.symbols.values().copied().collect();
-        for h in existing {
-            self.register_symbol(h);
-        }
         let globals = self.table(globals_table::SLOT_COUNT);
         let keys = self.table(256);
         let bindings = self.table(256);
@@ -598,7 +596,13 @@ impl World {
         self.set_h(special, special_objects::NIL, self.nil);
         self.set_h(special, special_objects::TRUE, self.true_);
         self.set_h(special, special_objects::FALSE, self.false_);
-        self.set_h(special, special_objects::SYMBOL_TABLE, self.symbol_table);
+        self.set_h(special, special_objects::SYMBOL_TABLE, table);
+        let root = self.oop(special);
+        self.heap.set_image_root(root);
+        self.symbol_table = table;
+        for h in existing {
+            self.register_symbol(h);
+        }
         self.set_h(special, special_objects::GLOBALS, self.globals_table);
         let count = self.heap.classes().len();
         let class_table = self.table(count);
@@ -620,8 +624,6 @@ impl World {
             }
         }
         self.set_h(special, special_objects::WELL_KNOWN_CLASSES, known);
-        let root = self.oop(special);
-        self.heap.set_image_root(root);
         for def in CLASSES {
             let class = self.classes[def.name].class;
             self.define_global(def.name, class);
@@ -640,28 +642,15 @@ impl World {
         }
     }
 
-    /// Inserts the Symbol `h` into the symbol table in byte order, the order the runtime's
-    /// binary search expects (`mt_interp::runtime::find_symbol`, as in a built image).
+    /// Inserts the Symbol `h` into the symbol table, as the runtime inserts one
+    /// (`mt_heap::symbols`; ADR-038 B).
     fn register_symbol(&mut self, h: Handle) {
-        let table = self.symbol_table;
-        let symbols_oop = self.heap.slot(self.oop(table), symbol_table::SYMBOLS);
-        let size = self
-            .heap
-            .slot(self.oop(table), symbol_table::SIZE)
-            .small_integer_value()
-            .unwrap() as usize;
-        assert!(size < self.heap.len(symbols_oop), "symbol table full");
-        let s = self.oop(h);
-        let name = self.heap.bytes(s).to_vec();
-        let at = (0..size)
-            .find(|&i| self.heap.bytes(self.heap.slot(symbols_oop, i)) > name.as_slice())
-            .unwrap_or(size);
-        for i in (at..size).rev() {
-            let entry = self.heap.slot(symbols_oop, i);
-            self.heap.set_slot(symbols_oop, i + 1, entry);
-        }
-        self.heap.set_slot(symbols_oop, at, s);
-        self.set(table, symbol_table::SIZE, small(size as i64 + 1));
+        let symbol = self.oop(h);
+        assert_eq!(
+            self.heap.insert_symbol(symbol, None),
+            Ok(mt_heap::symbols::Insertion::Interned(symbol)),
+            "the symbol table is full or holds the spelling"
+        );
     }
 
     /// Interns a Symbol.

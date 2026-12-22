@@ -264,6 +264,10 @@ pub trait ImageBuilder {
     /// Handles to every symbol interned so far, sorted by name (UTF-8 byte order).
     fn interned_symbols(&mut self) -> Result<Vec<Self::Handle>, Self::Error>;
 
+    /// The semantic hashes the headers of these completed Symbols hold: what places them in the
+    /// image's symbol table (`mt_heap::symbols`; ADR-038 B).
+    fn symbol_hashes(&self, symbols: &[Self::Handle]) -> Result<Vec<u32>, Self::Error>;
+
     /// A completed byte value of `class` holding `bytes` (String, ByteArray, LargeInteger).
     fn value_bytes(&mut self, class: ClassIndex, bytes: &[u8])
     -> Result<Self::Handle, Self::Error>;

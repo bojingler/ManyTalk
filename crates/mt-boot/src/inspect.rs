@@ -14,7 +14,7 @@ use mt_bytecode::{
 };
 use mt_core::layout::{
     actor_table_entry, class_object, global_binding, globals_table, method_dictionary,
-    special_objects, symbol_table, well_known_classes,
+    special_objects, well_known_classes,
 };
 use mt_core::{ClassIndex, Format, Oop, Tag};
 use mt_heap::{Heap, HeapConfig, ImageError, ImageMeta, LoadedImage, MAGIC};
@@ -275,40 +275,25 @@ impl<'h> ImageView<'h> {
         self.slots(array).into_iter().take(size).collect()
     }
 
-    /// Every interned Symbol, in table order (byte order of the names).
+    /// Every interned Symbol, in table order: the hash's (ADR-038 B), not the names'.
     pub fn symbols(&self) -> Vec<Oop> {
-        self.table_entries(
-            self.special(special_objects::SYMBOL_TABLE),
-            symbol_table::SYMBOLS,
-            symbol_table::SIZE,
-        )
+        self.heap.symbols()
     }
 
-    /// The interned Symbol with this text, if any: a binary search of the symbol table, whose
-    /// first SIZE entries are sorted by their bytes (`mt_core::layout::symbol_table`; the lowering
-    /// writes them so, and the runtime's and the live compiler's insertions keep them so), for the
-    /// first entry of the text — the one a scan in table order finds —, without copying the
-    /// table (`sorted_position`; slice WS-K94, the size audit's F23: each lookup copied every
-    /// entry and compared them in turn, and `build --project`'s load step asks [`method_at`]
-    /// for every method of the application, O(M × S)). An entry that is no byte object, which no
-    /// image holds, leaves the search to that scan.
-    ///
-    /// [`method_at`]: Self::method_at
+    /// The interned Symbol with this text, if any: a probe of the hashed symbol table, the one the
+    /// runtime's and the live compiler's lookups make (`mt_heap::symbols`; ADR-038 B, slice
+    /// WS-S1). `None` for a table that is not laid out as one, which no loaded image holds.
     pub fn find_symbol(&self, text: &str) -> Option<Oop> {
-        let table = self.special(special_objects::SYMBOL_TABLE);
-        let symbols = self.slot(table, symbol_table::SYMBOLS)?;
-        let position = self.position_in_sorted(
-            symbols,
-            self.slot(table, symbol_table::SIZE)?,
-            text.as_bytes(),
-        )?;
-        self.slot(symbols, position)
+        let name = text.as_bytes();
+        self.heap
+            .find_symbol(self.heap.symbol_hash(name), name)
+            .ok()?
     }
 
     /// The position of the first of the first `size` slots of the pointer object `array`, sorted
-    /// by their bytes, whose bytes are `name` ([`sorted_position`]): the symbol table's and the
-    /// globals table's search. `size` is clamped to the array; a slot that is no byte object
-    /// leaves the search to a scan in table order, nothing copied.
+    /// by their bytes, whose bytes are `name` ([`sorted_position`]): the globals table's search.
+    /// `size` is clamped to the array; a slot that is no byte object leaves the search to a scan in
+    /// table order, nothing copied.
     fn position_in_sorted(&self, array: Oop, size: Oop, name: &[u8]) -> Option<usize> {
         if !self.has_slots(array) {
             return None;
@@ -608,7 +593,7 @@ impl<'h> ImageView<'h> {
     }
 
     /// The class's own method for `selector`, by Symbol identity: the Symbol found by
-    /// [`find_symbol`](Self::find_symbol)'s binary search, then the class's own selectors
+    /// [`find_symbol`](Self::find_symbol)'s probe, then the class's own selectors
     /// scanned in place ([`own_method`](Self::own_method)).
     pub fn method_at(&self, class: Oop, selector: &str) -> Option<Oop> {
         self.own_method(class, self.find_symbol(selector)?)
@@ -810,10 +795,10 @@ impl<'h> ImageView<'h> {
 
 /// The position of the first of `size` keys, sorted in byte order, that is `name`: a binary
 /// search for the first key not below `name` (a lower bound), which reads at most ⌈log₂(size +
-/// 1)⌉ keys, and one read more to compare that key with `name` — the symbol table's and the globals
-/// table's lookups ([`ImageView::find_symbol`], [`ImageView::global_binding`]; slice WS-K94, the
-/// size audit's F23). `key_at(i)` answers the bytes of key `i`, `None` for a key that is no byte
-/// object: then the search answers `None` and its caller scans. `Some(None)` when no key is
+/// 1)⌉ keys, and one read more to compare that key with `name` — the globals table's lookup
+/// ([`ImageView::global_binding`]; slice WS-K94, the size audit's F23; the symbol table is hashed
+/// since slice WS-S1, ADR-038 B). `key_at(i)` answers the bytes of key `i`, `None`
+/// for a key that is no byte object: then the search answers `None` and its caller scans. `Some(None)` when no key is
 /// `name`.
 pub(crate) fn sorted_position<'k>(
     size: usize,
@@ -1314,7 +1299,7 @@ pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
 mod tests {
     use super::*;
 
-    /// The size audit's F23 (slice WS-K94): the symbol table's and the globals table's lookup
+    /// The size audit's F23 (slice WS-K94): the globals table's lookup
     /// reads at most ⌈log₂(S + 1)⌉ + 1 keys of a table of S, for every key, for a name between
     /// two keys and for one before or after them all — so a table twice as large costs one read
     /// more, where the scan it replaced read twice as many (S for an absent name). Two tables of

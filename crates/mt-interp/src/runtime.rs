@@ -12,8 +12,6 @@
 //! `rt_set_owned_byte` store, on the program's behalf, into storage the program could write
 //! itself, through the mode's `write_owned`.
 
-use std::sync::Arc;
-
 use mt_authority::{
     AccessFault, Selection, Trusted, bytes_trusted, read_slot_trusted, write_slot_trusted_as,
 };
@@ -21,6 +19,7 @@ use mt_core::layout::{
     class_object, globals_table, special_objects, symbol_table, well_known_classes,
 };
 use mt_core::{Branch, ClassIndex, LeaseIdx, Oop, Tag};
+use mt_heap::symbols::Insertion;
 use mt_heap::{AllocRequest, Heap};
 use mt_process::Process;
 
@@ -458,47 +457,18 @@ pub(crate) fn special(heap: &Heap, interp: &Interpreter, index: usize) -> Result
     rt_slot(heap, interp.special, index)
 }
 
-/// The interned Symbol spelled `name`, if any: a binary search of the symbol table under the
-/// heap's symbol lock (`SharedHeap::symbols_lock`; another worker may be inserting), so the
-/// lock is held for O(log n) reads, never for a scan of the table.
+/// The interned Symbol spelled `name`, if any: a probe of the hashed symbol table (ADR-038 B;
+/// `mt_heap::symbols`) under the heap's symbol lock (`SharedHeap::symbols_lock`; another worker
+/// may be inserting), held for the few slots it reads. The table is the image's of `heap`, whose
+/// root `interp` runs over.
 pub fn find_symbol(heap: &Heap, interp: &Interpreter, name: &str) -> Option<Oop> {
     find_symbol_bytes(heap, interp, name.as_bytes())
 }
 
 /// [`find_symbol`] for a name given as bytes.
 pub(crate) fn find_symbol_bytes(heap: &Heap, interp: &Interpreter, name: &[u8]) -> Option<Oop> {
-    let _symbols = heap.symbols_lock();
-    let table = special(heap, interp, special_objects::SYMBOL_TABLE).ok()?;
-    if table.is_null() || table == interp.nil {
-        return None;
-    }
-    let symbols = rt_slot(heap, table, symbol_table::SYMBOLS).ok()?;
-    let size = rt_int(heap, table, symbol_table::SIZE).ok()? as usize;
-    let at = search_symbols(heap, symbols, size, name).ok()?.ok()?;
-    rt_slot(heap, symbols, at).ok()
-}
-
-/// Binary search of the first `size` entries of the symbol array `symbols`, which are sorted in
-/// byte order (the boot image's order, kept by every insertion here and in the live compiler,
-/// `mt_boot::LiveHeap`): `Ok(index)` of the Symbol spelled `name`, or `Err(insertion point)`.
-/// The caller holds the symbol lock.
-fn search_symbols(
-    heap: &Heap,
-    symbols: Oop,
-    size: usize,
-    name: &[u8],
-) -> Result<Result<usize, usize>, VmError> {
-    let (mut low, mut high) = (0usize, size);
-    while low < high {
-        let mid = low + (high - low) / 2;
-        let entry = rt_slot(heap, symbols, mid)?;
-        match rt_bytes(heap, entry)?.cmp(name) {
-            std::cmp::Ordering::Less => low = mid + 1,
-            std::cmp::Ordering::Greater => high = mid,
-            std::cmp::Ordering::Equal => return Ok(Ok(mid)),
-        }
-    }
-    Ok(Err(low))
+    debug_assert_eq!(interp.special, heap.image_root(), "one image, one table");
+    heap.find_symbol(heap.symbol_hash(name), name).ok()?
 }
 
 /// The privileged value classes for `mt_values`, from the well-known classes; `None` when any
@@ -890,14 +860,16 @@ impl Interpreter {
         self.new_byte_value(heap, process, well_known_classes::STRING, text.as_bytes())
     }
 
-    /// The Symbol spelled `name`, interned in the symbol table (created when absent; the table
-    /// stays sorted by UTF-8 bytes, as the image builder leaves it, and grows by doubling). An
-    /// interned Symbol is runtime metadata: inside a transaction's attempt it and a grown table
-    /// are allocated outside the attempt's chunks (ADR-019 C.6), so an abort's discard takes no
-    /// entry of the shared table with it; the Symbol survives the abort harmlessly.
+    /// The Symbol spelled `name`, interned in the image's symbol table and created when absent. The
+    /// table is hashed by the Symbols' semantic hash (ADR-038 B, slice WS-S1; `mt_heap::symbols`):
+    /// a lookup and an insertion read a few slots under the symbol lock at every size of the table,
+    /// a rare rehash apart. The name is hashed once, for the probes and for the Symbol's completion
+    /// alike. An interned Symbol is runtime metadata: inside a transaction's attempt it and a
+    /// larger table are allocated outside the attempt's chunks (ADR-019 C.6), so an abort's discard
+    /// takes no entry of the shared table with it; the Symbol survives the abort harmlessly.
     ///
     /// The table is weak on allocations (ADR-023 D.3; slice WS-W2.3): a collection drops a Symbol
-    /// nothing else reaches and compacts the array in place, so the answer stays interned exactly
+    /// nothing else reaches, leaving a tombstone in its slot, so the answer stays interned exactly
     /// while something holds it, and interning the spelling again later answers a Symbol `==` to
     /// every Symbol of that spelling (§1.1).
     pub fn intern(
@@ -906,108 +878,90 @@ impl Interpreter {
         process: &mut Process,
         name: &[u8],
     ) -> Result<Oop, VmError> {
-        if let Some(existing) = find_symbol_bytes(heap, self, name) {
+        let fault = |f: mt_heap::symbols::SymbolTableFault| VmError::Layout(f.0);
+        let hash = heap.symbol_hash(name);
+        if let Some(existing) = heap.find_symbol(hash, name).map_err(fault)? {
             return Ok(existing);
         }
         // Several workers may intern at once (ADR-011 A.2), and so may the live compiler
         // (`mt_boot::LiveHeap::intern_symbol`): every lookup and insertion runs under the heap's
-        // symbol lock (`SharedHeap::symbols_lock`), which is never held across an allocation (a
-        // GC point that may need every worker to park). The Symbol is allocated first; the
-        // locked re-check below then sees the table as it is, and a Symbol another worker
-        // interned meanwhile wins.
-        let shared = Arc::clone(heap.shared());
+        // symbol lock, which `mt_heap::symbols` takes for its reads and stores and never holds
+        // across an allocation (a GC point that may need every worker to park). The Symbol is
+        // allocated first; the insertion then searches the table as it is, and a Symbol another
+        // worker interned meanwhile wins. C.11 bookkeeping: the symbol table under its lock,
+        // runtime metadata that outlives every attempt (C.6) — the Symbol and a larger table lie
+        // outside the attempt's chunks, and an abort leaves the Symbol interned.
         let mark = self.scratch.len();
-        let symbol = self.new_byte_value_for(
-            heap,
-            process,
-            well_known_classes::SYMBOL,
-            name,
-            mt_core::AllocationClass::Application,
-            true,
-        )?;
+        let symbol = self.new_symbol(heap, process, name, hash)?;
         self.scratch.push(symbol);
-        // A larger array for a full table, prepared outside the lock in an earlier round: its
-        // place in the scratch holder.
-        let mut larger: Option<usize> = None;
         loop {
-            let (full, class, tag) = {
-                let _symbols = shared.symbols_lock();
-                let table = special(heap, self, special_objects::SYMBOL_TABLE)?;
-                let mut symbols = rt_slot(heap, table, symbol_table::SYMBOLS)?;
-                let size = rt_int(heap, table, symbol_table::SIZE)? as usize;
-                let at = match search_symbols(heap, symbols, size, name)? {
-                    Ok(found) => {
-                        let existing = rt_slot(heap, symbols, found)?;
-                        self.scratch.truncate(mark);
-                        return Ok(existing);
-                    }
-                    Err(at) => at,
-                };
-                if size == heap.len(symbols)
-                    && let Some(grown) = larger
-                        .map(|i| self.scratch[i])
-                        .filter(|grown| heap.len(*grown) > size)
-                {
-                    // ADR-023 D.3: the full table is copied into the prepared array and the copy
-                    // installed in this one critical section — no insertion and no collection can
-                    // come between the two, as `LiveHeap::intern_symbol` does —, since a
-                    // collection compacts the table in place: a copy made outside the lock could
-                    // miss an insertion into the room a compaction made, and be installed all the
-                    // same once `SIZE` came back to its value. C.11 bookkeeping: the symbol table
-                    // under its lock; the grown array lies outside every attempt's chunks (C.6).
-                    for i in 0..size {
-                        let entry = rt_slot(heap, symbols, i)?;
-                        rt_set_bookkeeping_slot(heap, grown, i, entry)?;
-                    }
-                    rt_set_bookkeeping_slot(heap, table, symbol_table::SYMBOLS, grown)?;
-                    symbols = grown;
-                }
-                if size < heap.len(symbols) {
-                    let symbol = self.scratch[mark];
-                    // Insert at `at` (byte order); the entries after it shift up by one. C.11
-                    // bookkeeping: the symbol table under its lock, runtime metadata that
-                    // outlives every attempt (C.6) — the Symbol was allocated outside the
-                    // attempt's chunks, and an abort leaves it interned, harmlessly.
-                    for i in (at..size).rev() {
-                        let entry = rt_slot(heap, symbols, i)?;
-                        rt_set_bookkeeping_slot(heap, symbols, i + 1, entry)?;
-                    }
-                    rt_set_bookkeeping_slot(heap, symbols, at, symbol)?;
-                    rt_set_bookkeeping_slot(
-                        heap,
-                        table,
-                        symbol_table::SIZE,
-                        small(size as i64 + 1),
-                    )?;
+            let larger = self.scratch.get(mark + 1).copied();
+            let slots = match heap.insert_symbol(self.scratch[mark], larger) {
+                Ok(Insertion::Interned(symbol)) => {
                     self.scratch.truncate(mark);
                     return Ok(symbol);
                 }
-                (size, heap.class_index(symbols), heap.tag(symbols))
+                Ok(Insertion::Rehash { slots }) => slots,
+                Err(f) => {
+                    self.scratch.truncate(mark);
+                    return Err(fault(f));
+                }
             };
-            // The table is full: a larger array is allocated outside the lock — the allocation
-            // alone, a GC point after which the table may have grown, filled or been compacted —
-            // and the next round finds the table as it is.
-            let grown = match self.alloc(
-                heap,
-                process,
-                AllocRequest::pointers(class, (full * 2).max(8))
-                    .with_tag(tag)
-                    .outside_attempt(),
-            ) {
+            // The rehash rule asks for a table of `slots` slots: allocated here, outside the lock —
+            // a GC point after which the table may have been rehashed, filled or lost Symbols —,
+            // and offered in the next round, which finds the table as it is. The rehash into it
+            // and its installation are one critical section there (ADR-023 D.3).
+            let grown = match self.new_symbol_slots(heap, process, slots) {
                 Ok(grown) => grown,
                 Err(refused) => {
                     self.scratch.truncate(mark);
                     return Err(refused);
                 }
             };
-            match larger {
-                Some(i) => self.scratch[i] = grown,
-                None => {
-                    larger = Some(self.scratch.len());
-                    self.scratch.push(grown);
-                }
-            }
+            self.scratch.truncate(mark + 1);
+            self.scratch.push(grown);
         }
+    }
+
+    /// A completed Symbol spelled `name`, whose hash is `hash`, not interned: outside every
+    /// attempt, as [`new_byte_value_for`](Self::new_byte_value_for) allocates it, and completed
+    /// with the hash the caller's probe took (ADR-038 A: one hash a new Symbol).
+    fn new_symbol(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        name: &[u8],
+        hash: u32,
+    ) -> Result<Oop, VmError> {
+        let class = self.require_class(well_known_classes::SYMBOL)?;
+        let request = AllocRequest::bytes(class, name.len())
+            .in_branch(Branch::Value)
+            .with_tag(self.runtime_tag(process)?)
+            .for_runtime()
+            .outside_attempt();
+        let symbol = self.alloc(heap, process, request)?;
+        heap.set_bytes(symbol, name);
+        // What `mt_values` checks before it completes a Symbol (§1.8): its bytes are UTF-8.
+        if std::str::from_utf8(name).is_err() || heap.complete_value(symbol, hash).is_err() {
+            return Err(VmError::Layout("completion of a fresh byte value"));
+        }
+        Ok(symbol)
+    }
+
+    /// An empty `SYMBOLS` array of `slots` slots, of the class and tag of the table's own, outside
+    /// every attempt (ADR-019 C.6).
+    fn new_symbol_slots(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        slots: usize,
+    ) -> Result<Oop, VmError> {
+        let table = special(heap, self, special_objects::SYMBOL_TABLE)?;
+        let symbols = rt_slot(heap, table, symbol_table::SYMBOLS)?;
+        let request = AllocRequest::pointers(heap.class_index(symbols), slots)
+            .with_tag(heap.tag(symbols))
+            .outside_attempt();
+        self.alloc(heap, process, request)
     }
 
     /// The interned Symbol spelled `name` (under the heap's symbol lock, as every lookup).
