@@ -154,11 +154,13 @@
 #      — the §34.4 baseline section with every category of E.1 filled, measured on an ancestor of
 #      HEAD with no change since to *.rs, Cargo.*, corpus/ or web/ (else "re-measure"), the two
 #      ratified numbers and the owner's target row (at least 5×, D38; 2.5× for 0.8, D172) as
-#      checks, binding with the JIT off from 0.8 on (D172) —; --with-benches reruns the
-#      regression rows (family_costs --only scaling --runs 3 --brackets off: the brackets nearly
-#      doubled the step, ADR-027's kit finding 7, ADR-028 M row 4d) on a quiet machine under the
-#      measuring lock, with MANYTALK_JIT=off (and none of the caller's MANYTALK_JIT*,
-#      MANYTALK_GC_STRESS or MANYTALK_GC_FROZEN_CODE), which baseline_check.py sets for the bench.
+#      checks, binding with the JIT on from 0.9 on (D206; off in the 0.8 series, D172) —;
+#      --with-benches reruns the regression rows (family_costs --only scaling --runs 3 --brackets
+#      off: the brackets nearly doubled the step, ADR-027's kit finding 7, ADR-028 M row 4d) on a
+#      quiet machine under the measuring lock, with MANYTALK_JIT=on, the arm that binds the tree's
+#      release (and none of the caller's MANYTALK_JIT*, MANYTALK_GC_STRESS, MANYTALK_GC_FROZEN_CODE
+#      or MANYTALK_METHOD_CACHE_SETS), which baseline_check.py sets for the bench; the summary's
+#      lines say which arm the recorded section and which the rerun was read in.
 #      The 0.8 series' patches keep 0.8.0's baseline (the administrator's decisions D182 and D198):
 #      the commit item says "re-measure" and fails, and the step passes when that is its only
 #      failure and the rerun on the candidate holds every check in the arm that binds;
@@ -203,8 +205,10 @@
 # fault-injection binary —, 2 fixpoint-jit-off, 3 statement-parallel-jit-off), and 3 jit-default
 # checks that the default ran. The gate unsets the JIT's settings at its start, and the method
 # cache's (MANYTALK_METHOD_CACHE_SETS, ADR-039 I), so that no setting of the caller's shell
-# decides a run, the stage gates' included. Step 5's rerun is the exception: the §34.4 checks bind
-# with the JIT off (D172), and baseline_check.py runs the bench with MANYTALK_JIT=off.
+# decides a run, the stage gates' included. Step 5's rerun reads the shipped arm too since 0.9: the
+# §34.4 checks bind with the JIT on (D206), and baseline_check.py runs the bench with
+# MANYTALK_JIT=on stated, so that its header names the arm (in the 0.8 series they bound with the
+# JIT off, D172).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_CODE_LIMIT MANYTALK_JIT_STATS \

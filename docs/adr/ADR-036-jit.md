@@ -1267,7 +1267,8 @@ were put, the record of what was weighed; the text they settle follows the decis
    - *Decided 2026-12-01 by D164*: (b), on by default once J5's gates and baseline pass with it on,
      `--jit off` the opt-out, as recommended. *Amended 2026-12-06 by D172* (J5's go/no-go): on by
      default, the §34.4 checks binding with the JIT off and the JIT-on readings recorded beside them
-     (the notes of slice WS-J5c).
+     (the notes of slice WS-J5c). *Amended 2026-12-22 by D206*: from 0.9 on the checks bind with the
+     JIT on (the notes of slice WS-R090).
 3. **Which modes it must cover before a release** (D).
    - (a) `Plain` alone for a release behind the flag (after J2, a preview); transactions (J3) before
      the default is switched on; Level 0 left interpreted (D.4 (b)).
@@ -4748,3 +4749,24 @@ The templates and the compile driver are untouched: the off emission's digests a
 `the_jit_reading_answers_the_regions_counts_and_the_exits_only_where_merged` (a doit grows the
 region twice to its limit, the exits `nil` until collecting is on, the JIT off counting nothing),
 `InspectorPrimitivesTest >> testTheJitReadingCountsTheCodeRegion` under every executor.
+
+## Implementation notes (slice WS-R090: the checks bind with the JIT on from 0.9, D206, 2026-12-22)
+
+D172 bound the §34.4 checks with the JIT off since 0.8.0 read G.5 at 7.20× with it on, against 8×:
+a compiled body passed through the scheduler 13 times as often as an interpreted one. WS-J6 and
+WS-J6b scaled the parallel quantum, and the readings of the three on the release machine with the
+JIT on hold since, L0 (L1): WS-P15 at 3c1bf8b0 9.15× (10.11×) for G.5, 8.60× (8.63×) for Q.2 and
+3.43× (3.49×) for D38's row; WS-K91's hold 10.60× (10.63×), 9.17× (9.19×) and 3.81× (3.81×)
+(RESULTS.md). By the administrator's decision D206 the checks bind, from 0.9 on, the arm that ships.
+
+- *Two arms are read at once.* A release may keep an earlier baseline (D182), so the arm is no longer
+  one fact of the section. `tools/baseline_check.py` (contract item 7) reads the recorded section in
+  the arm of the version its heading opens with — 0.8.0's stays the JIT off —, and the rerun in the
+  arm of the tree's release, `Cargo.toml`'s workspace version; the criteria follow the same two
+  versions. The report names each arm and where it was read, and the release gate's summary repeats
+  the lines.
+- *The arm is stated*, `MANYTALK_JIT=on`, though it is the default, so that the bench's header names
+  it: a header that names the other arm, or leaves the setting to the default, is refused on the
+  release machine.
+- *What moves with it:* the three numbers of a 0.9 gate are not to be compared with the 0.8 gates',
+  which read the JIT off.

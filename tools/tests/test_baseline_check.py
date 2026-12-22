@@ -9,12 +9,15 @@ HEAD with no change since to ``*.rs``, ``Cargo.*``, ``corpus/`` or ``web/`` (Mar
 every way the contract can be broken; the parsing of ``family_costs --only scaling``'s rows for
 ``--with-benches``, verdicts on the release machine and data on another one, where the step passes
 with the note "not the release machine (D39)"; since slice WS-J5b each check's body duration from 0.8
-on (D171); since slice WS-J5c the binding arm (D172): D38's 2.5× from 0.8 on, 5× before, the bench's
-header naming the JIT off and the rerun's environment carrying ``MANYTALK_JIT=off``; and the tool's
-category list against ADR-021 E.1's table."""
+on (D171); since slice WS-J5c the binding arm (D172): D38's 2.5× in the 0.8 series, 5× before, the
+bench's header naming the JIT off and the rerun's environment carrying ``MANYTALK_JIT=off``; since
+slice WS-R090 the JIT on from 0.9 (D206), a recorded section read in its own series' arm and the
+rerun in the tree's; and the tool's category list against ADR-021 E.1's table."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import re
 import subprocess
@@ -22,6 +25,7 @@ import sys
 import tempfile
 import textwrap
 import time
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -147,6 +151,12 @@ class Repository:
 
     def head(self) -> str:
         return self.git("rev-parse", "HEAD")
+
+    def release(self, version: str) -> None:
+        """The tree's workspace version, committed: the release whose rerun the bench is."""
+        self.write("Cargo.toml", f"[workspace]\nmembers = []\n\n[workspace.package]\nedition = \"2024\"\n"
+                                 f"version = \"{version}\"\n\n[profile.release]\ndebug = false\n")
+        self.commit(f"the version {version}")
 
     def check(self, text: str, machine: baseline_check.Machine | None = RELEASE,
               bench_text: str | None = None) -> baseline_check.Report:
@@ -445,8 +455,8 @@ class BaselineCheckTests(unittest.TestCase):
     def test_in_the_0_8_series_d38s_check_is_2_5x(self):
         # Contract item 7 (the administrator's decision D172 (2), amended "2.5×, by D38's own rule"; slice
         # WS-J5c): in the 0.8 series D38's row binds at 2.5×, the bench row's 2.93× with the JIT off less
-        # D38's margin (about 0.83), 2.43×, rounded to the half; before 0.8, from 0.9 on and in a heading
-        # without a version at 5×, until a new decision says otherwise.
+        # D38's margin (about 0.83), 2.43×, rounded to the half; in a series without a row of its own and
+        # in a heading without a version at 5×, until a new decision says otherwise.
         commit = f"**Commit:** `{self.short}`"
         d38 = lambda measured: (CHECK_ROWS[0], CHECK_ROWS[1],  # noqa: E731
                                 ("the owner's target: G.5's 10 µs bodies inside one transaction", measured, "at least 2.5×"))
@@ -482,16 +492,8 @@ class BaselineCheckTests(unittest.TestCase):
         self.assertEqual(criteria("## ManyTalk 0.9: the §34.4 baseline"), [8.0, 7.0, 5.0])
         self.assertEqual(criteria("## The §34.4 baseline"), [8.0, 7.0, 5.0])
         self.assertEqual(baseline_check.checks_for(None), baseline_check.CHECKS)
-        # From 0.8 on — a heading without a version too — the report says which arm binds and where it
-        # reads it; before 0.8 it does not.
-        for heading in (later, "## The §34.4 baseline", "## ManyTalk 0.9: the §34.4 baseline"):
-            with self.subTest(arm=heading):
-                self.assertTrue(any(line.startswith("checks: from 0.8 on the checks bind with the JIT off (D172): "
-                                                    "each check's number is the first N.NN× of its measured cell "
-                                                    "in the last checks table")
-                                    for line in self.repo.check(results(section(heading, commit))).lines))
-        self.assertFalse(any("JIT off" in line for line in self.repo.check(results(section(before, commit))).lines))
-        # The bench's row binds at the section's criterion too: 2.60× passes a 0.8 section's rerun.
+        # Where neither the tree nor a rule says otherwise the bench's row binds at the section's
+        # criterion too: 2.60× passes a 0.8 section's rerun.
         bench = BENCH_OUTPUT.replace("| 573.0 | 1.79× |", "| 395.0 | 2.60× |")
         report = self.repo.check(results(section(later, commit)), bench_text=bench)
         self.assert_passes(report)
@@ -500,41 +502,115 @@ class BaselineCheckTests(unittest.TestCase):
         self.assert_fails(self.repo.check(results(section(before, commit)), bench_text=bench),
                           "bench check G.5's 10 µs bodies inside one transaction", "2.60× is under 5×")
 
+    def test_the_report_says_which_arm_the_recorded_section_is_read_in(self):
+        # Contract item 7: a 0.8 section's first number is the JIT-off arm's (D172), one of 0.9 on,
+        # or without a version, the JIT-on arm's (D206); before 0.8 the report says nothing of it.
+        commit = f"**Commit:** `{self.short}`"
+        said = lambda heading: [line for line in self.repo.check(results(section(heading, commit))).lines  # noqa: E731
+                                if "the JIT o" in line]
+        for heading in (f"## ManyTalk 0.8: the §34.4 baseline (release candidate {self.short})",
+                        "## ManyTalk 0.8.1: the §34.4 baseline"):
+            with self.subTest(off=heading):
+                self.assertEqual(said(heading), [
+                    "checks: the recorded section is read with the JIT off (D172, the 0.8 series): each check's "
+                    "number is the first N.NN× of its measured cell in the last checks table, the JIT-off arm's, the "
+                    "JIT-on arm's beside it in parentheses (the section's convention; the tool does not tell the "
+                    "arms apart)"])
+        for heading in ("## ManyTalk 0.9: the §34.4 baseline", "## ManyTalk 0.10: the §34.4 baseline",
+                        "## ManyTalk 1.0: the §34.4 baseline", "## The §34.4 baseline"):
+            with self.subTest(on=heading):
+                lines = said(heading)
+                self.assertEqual(len(lines), 1, lines)
+                self.assertIn("read with the JIT on (D206, from 0.9 on): each check's number is the first N.NN× of its "
+                              "measured cell in the last checks table, the JIT-on arm's, the JIT-off arm's beside it",
+                              lines[0])
+        for heading in ("## ManyTalk 0.7: the §34.4 baseline (release candidate 88b60ca9)",
+                        f"## The §34.4 baseline, pass 1 (M7.0 base {self.short})"):
+            with self.subTest(neither=heading):
+                self.assertEqual(said(heading), [])
+
     def test_from_0_8_the_benchs_header_names_the_binding_arm(self):
-        # Contract item 7 (D172): every spawning bench since 0.8 names its JIT setting in its header
-        # (`support::jit_setting`); from 0.8 on a rerun's rows bind only when it names
-        # `MANYTALK_JIT=off`: another setting, or no line, fails on the release machine and is data
+        # Contract item 7: every spawning bench since 0.8 names its JIT setting in its header
+        # (`support::jit_setting`); from 0.8 on a rerun's rows bind only when it names the arm that
+        # binds the release, `MANYTALK_JIT=off` in the 0.8 series (D172), `MANYTALK_JIT=on` from 0.9 on
+        # (D206): the other, the default, or no line, fails on the release machine and is data
         # elsewhere; before 0.8 nothing is said.
         commit = f"**Commit:** `{self.short}`"
-        later = results(section(f"## ManyTalk 0.8: the §34.4 baseline (release candidate {self.short})", commit))
-        before = results(section("## ManyTalk 0.7: the §34.4 baseline (release candidate 88b60ca9)", commit))
-        off = BENCH_OUTPUT.replace("| 573.0 | 1.79× |", "| 395.0 | 2.60× |")
-        self.assertIn("- " + JIT_OFF_LINE + "\n", off)
-        on = off.replace(JIT_OFF_LINE, JIT_DEFAULT_LINE)
-        missing = off.replace("- " + JIT_OFF_LINE + "\n", "")
-        report = self.repo.check(later, bench_text=off)
-        self.assert_passes(report)
-        self.assertIn("bench: the binding arm ran, the JIT off (D172): " + JIT_OFF_LINE, report.lines)
-        report = self.repo.check(later, bench_text=on)
-        self.assert_fails(report, "bench: the bench ran another arm than the binding one: \"JIT: `MANYTALK_JIT` unset, "
-                          "the default", "from 0.8 on the checks bind with the JIT off, MANYTALK_JIT=off (D172)")
-        self.assertEqual(len(report.failures), 1, report.failures)
-        self.assert_fails(self.repo.check(later, bench_text=off.replace("`MANYTALK_JIT=off`", "`MANYTALK_JIT=on`")),
-                          "ran another arm than the binding one")
-        report = self.repo.check(later, bench_text=missing)
-        self.assert_fails(report, "bench: the bench's header names no JIT setting (no line \"- JIT: …\", which every "
-                          "spawning bench prints since 0.8)")
-        self.assertEqual(len(report.failures), 1, report.failures)
-        for bench_text, said in ((on, "ran another arm"), (missing, "names no JIT setting")):
-            with self.subTest(elsewhere=said):
-                report = self.repo.check(later, machine=OTHER, bench_text=bench_text)
+        passing = BENCH_OUTPUT.replace("| 573.0 | 1.79× |", "| 195.0 | 5.27× |")
+        self.assertIn("- " + JIT_OFF_LINE + "\n", passing)
+        texts = {"off": passing, "on": passing.replace(JIT_OFF_LINE, JIT_ON_LINE),
+                 "default": passing.replace(JIT_OFF_LINE, JIT_DEFAULT_LINE),
+                 "missing": passing.replace("- " + JIT_OFF_LINE + "\n", "")}
+        for version, arm, source in (("0.8", "off", "D172, the 0.8 series"), ("0.9", "on", "D206, from 0.9 on"),
+                                     ("1.0", "on", "D206, from 0.9 on")):
+            recorded = results(section(f"## ManyTalk {version}: the §34.4 baseline (release candidate {self.short})", commit))
+            with self.subTest(version=version):
+                report = self.repo.check(recorded, bench_text=texts[arm])
                 self.assert_passes(report)
-                self.assertTrue(any(said in line and "data on this machine" in line for line in report.lines))
-        for bench_text in (on, missing):
-            with self.subTest(before=bench_text is on):
+                line = JIT_ON_LINE if arm == "on" else JIT_OFF_LINE
+                self.assertIn(f"bench check: the binding arm ran, the JIT {arm} ({source}): {line}", report.lines)
+            for ran in [ran for ran in texts if ran != arm]:
+                with self.subTest(version=version, ran=ran):
+                    report = self.repo.check(recorded, bench_text=texts[ran])
+                    said = ("bench check: the bench's header names no JIT setting (no line \"- JIT: …\", which every "
+                            "spawning bench prints since 0.8): " if ran == "missing" else
+                            "bench check: the bench's header does not name the binding arm: \"JIT: `MANYTALK_JIT")
+                    self.assert_fails(report, said, f"the checks bind with the JIT {arm}, MANYTALK_JIT={arm} ({source})")
+                    self.assertEqual(len(report.failures), 1, report.failures)
+                    report = self.repo.check(recorded, machine=OTHER, bench_text=texts[ran])
+                    self.assert_passes(report)
+                    self.assertTrue(any(line.startswith(said) and "data on this machine" in line
+                                        for line in report.lines), report.lines)
+        before = results(section("## ManyTalk 0.7: the §34.4 baseline (release candidate 88b60ca9)", commit))
+        for ran, bench_text in texts.items():
+            with self.subTest(before=ran):
                 report = self.repo.check(before, bench_text=bench_text)
-                self.assertFalse(any("arm ran" in line or "another arm" in line or "no JIT setting" in line
-                                     for line in report.lines), report.lines)
+                self.assert_passes(report)
+                self.assertFalse(any(line.startswith("bench check: ") for line in report.lines), report.lines)
+
+    def test_a_kept_baselines_rerun_binds_in_the_arm_of_the_trees_release(self):
+        # Contract item 7 (D206; D182's form of a kept baseline): 0.8.0's section stays the recorded one
+        # on a later tree, read with the JIT off at 2.5×, while the rerun on that tree binds in the arm
+        # and at the criteria of the tree's own release, its Cargo.toml's workspace version.
+        commit = f"**Commit:** `{self.short}`"
+        d38 = lambda ratio: BENCH_OUTPUT.replace("| 573.0 | 1.79× |", f"| 300.0 | {ratio}× |")  # noqa: E731
+        kept = (CHECK_ROWS[0], CHECK_ROWS[1], ("G.5's 10 µs bodies inside one transaction", "**3.02×** (3.27×)", "at least 2.5×"))
+        text = results(section(f"## ManyTalk 0.8: the §34.4 baseline (release candidate {self.short})", commit, checks=kept))
+        d38_line = lambda report: next(line for line in report.lines  # noqa: E731
+                                       if line.startswith("bench check G.5's 10 µs bodies inside") and "×" in line.split(":")[-1])
+        for version, arm, criterion in (("0.8.2", "off", 2.5), ("0.10.0", "on", 5.0), ("1.0.0", "on", 5.0)):
+            with self.subTest(version=version):
+                self.repo.release(version)
+                series = ".".join(version.split(".")[:2])
+                self.assertEqual(baseline_check.tree_series(self.repo.root), tuple(int(n) for n in series.split(".")))
+                self.assertEqual(baseline_check.rerun_arm(self.repo.root / "RESULTS.md", self.repo.root), arm)
+                right = d38("5.27").replace(JIT_OFF_LINE, JIT_ON_LINE if arm == "on" else JIT_OFF_LINE)
+                report = self.repo.check(text, bench_text=right)
+                # The version's bump is a change to what was measured: the commit item's "re-measure"
+                # is the one failure, as at a release that keeps an earlier baseline.
+                self.assertEqual(len(report.failures), 1, report.failures)
+                self.assertIn("re-measure", report.failures[0])
+                joined = "\n".join(report.lines)
+                self.assertIn("checks: the recorded section is read with the JIT off (D172, the 0.8 series)", joined)
+                self.assertIn(f"bench check: the rerun is read with the JIT {arm} (", joined)
+                self.assertIn(f"by Cargo.toml's workspace version, {series}", joined)
+                self.assertIn("(at least 2.5× on 15 workers", next(
+                    line for line in report.lines if line.startswith("recorded check G.5's 10 µs bodies inside")))
+                self.assertIn(f"(at least {criterion:g}× on 15 workers", d38_line(report))
+                wrong = d38("5.27").replace(JIT_OFF_LINE, JIT_OFF_LINE if arm == "on" else JIT_ON_LINE)
+                self.assert_fails(self.repo.check(text, bench_text=wrong), "does not name the binding arm")
+                under = d38("2.45").replace(JIT_OFF_LINE, JIT_ON_LINE if arm == "on" else JIT_OFF_LINE)
+                self.assert_fails(self.repo.check(text, bench_text=under), f"2.45× is under {criterion:g}×")
+        # A tree that names no version is read by the section, as before.
+        self.repo.write("Cargo.toml", "[workspace]\n")
+        self.assertIsNone(baseline_check.tree_series(self.repo.root))
+        self.assertEqual(baseline_check.rerun_arm(self.repo.root / "RESULTS.md", self.repo.root), "off")
+        report = self.repo.check(text, bench_text=d38("2.60"))
+        self.assertIn("bench check: the rerun is read with the JIT off (D172, the 0.8 series), by the section's heading, "
+                      "Cargo.toml naming no workspace version", report.lines)
+        self.assertIsNone(baseline_check.tree_series(self.repo.root / "nowhere"))
+        # Neither: the rules in force, the JIT on.
+        self.assertEqual(baseline_check.rerun_arm(self.repo.root / "none.md", self.repo.root), "on")
 
     def test_no_section_fails(self):
         report = self.repo.check(results())
@@ -633,15 +709,17 @@ class BaselineCheckTests(unittest.TestCase):
         self.assertIn("1.79× is under 5×", out)
 
 
-# The JIT line of a bench's header since 0.8 (`support::jit_setting`; contract item 7, D172): the
-# binding arm's, and the default's, the JIT on.
+# The JIT line of a bench's header since 0.8 (`support::jit_setting`; contract item 7): the 0.8
+# series' binding arm's (D172), the one's from 0.9 on (D206), and the default's, the JIT on too but
+# not stated.
 JIT_OFF_LINE = "JIT: `MANYTALK_JIT=off` for every doit that states no `--jit` (ADR-036 F)"
+JIT_ON_LINE = "JIT: `MANYTALK_JIT=on` for every doit that states no `--jit` (ADR-036 F)"
 JIT_DEFAULT_LINE = ("JIT: `MANYTALK_JIT` unset, the default: on under the parallel executor where the binary "
                     "compiles, the reference executor interpreted (ADR-036 F)")
 
 # `family_costs --only scaling`'s output since slice WS-J5b (D171): the columns `L` and `body, µs`
-# after the speed-up, the bench's `- doit:` lines between its rows; its header's JIT line the
-# binding arm's, as `--with-benches` runs it (D172).
+# after the speed-up, the bench's `- doit:` lines between its rows; its header's JIT line the 0.8
+# series' binding arm's, as `--with-benches` runs it there (D172).
 BENCH_OUTPUT = textwrap.dedent("""
     # ADR-020 Q: closed child transactions
 
@@ -768,26 +846,38 @@ class BenchOutputTests(unittest.TestCase):
         baseline_check.parse_bench(OLD_BENCH_OUTPUT, report, binding=False)
         self.assertEqual(report.failures, [], report.lines)
 
-    def test_the_rerun_runs_the_bench_with_the_jit_off(self):
-        # Contract item 7 (D172): `--with-benches` reruns the bench in the binding arm — MANYTALK_JIT=off
-        # in its environment, no other MANYTALK_JIT* setting of the caller's —, whatever the shell
-        # holds; the release gate unsets them, which alone would leave the default, the JIT on.
+    def test_the_rerun_runs_the_bench_in_the_binding_arm(self):
+        # Contract item 7: `--with-benches` reruns the bench in the arm that binds the tree's release —
+        # MANYTALK_JIT=on from 0.9 on (D206), off in the 0.8 series (D172) — stated in its environment,
+        # with no other MANYTALK_JIT* setting of the caller's, whatever the shell holds.
+        for arm, against, source in (("on", "off", "D206, from 0.9 on"), ("off", "on", "D172, the 0.8 series")):
+            with self.subTest(arm=arm):
+                self.run_in(arm, against, source)
+        # The environment alone: any spelling of a MANYTALK_JIT* key is dropped (Windows' keys ignore
+        # case), the arm set where nothing was.
+        for arm in ("on", "off"):
+            self.assertEqual(baseline_check.bench_environment(arm, {"manytalk_jit_stats": "x", "manytalk_gc_stress": "1",
+                                                                    "manytalk_jit": "x", "Path": "p"}),
+                             {"Path": "p", "MANYTALK_JIT": arm})
+            self.assertIn(f"MANYTALK_JIT={arm}", baseline_check.__doc__)
+
+    def run_in(self, arm: str, against: str, source: str) -> None:
         calls = []
 
         def fake_run(argv, **kwargs):
             calls.append((tuple(argv), kwargs))
             return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
-        caller = {"MANYTALK_JIT": "on", "MANYTALK_JIT_STATS": "stats.txt", "MANYTALK_JIT_STRESS": "exit",
+        caller = {"MANYTALK_JIT": against, "MANYTALK_JIT_STATS": "stats.txt", "MANYTALK_JIT_STRESS": "exit",
                   "MANYTALK_JIT_CODE_BUDGET": "1M", "MANYTALK_GC_STRESS": "10000", "MANYTALK_GC_FROZEN_CODE": "off",
                   "MANYTALK_METHOD_CACHE_SETS": "64", "MT_MEASURING_LOCK_TEST_MARK": "kept"}
         report = baseline_check.Report()
         with mock.patch.dict(os.environ, caller), mock.patch.object(baseline_check, "cpu_usage", return_value=1.0), \
                 mock.patch.object(baseline_check.subprocess, "run", side_effect=fake_run):
-            self.assertEqual(baseline_check.run_bench(REPO, None, 5.0, report), "")
+            self.assertEqual(baseline_check.run_bench(REPO, None, 5.0, report, arm), "")
         self.assertEqual([argv for argv, _ in calls], [baseline_check.BUILD, baseline_check.BENCH])
         environment = calls[1][1]["env"]
-        self.assertEqual(environment["MANYTALK_JIT"], "off")
+        self.assertEqual(environment["MANYTALK_JIT"], arm)
         self.assertEqual(sorted(key for key in environment if key.upper().startswith("MANYTALK_JIT")), ["MANYTALK_JIT"])
         # The collector's settings and the method cache's go too (as tools/level0_diff.py's runs drop
         # them): the shipped ones run.
@@ -796,16 +886,40 @@ class BenchOutputTests(unittest.TestCase):
         self.assertNotIn("MANYTALK_METHOD_CACHE_SETS", environment)
         self.assertEqual(environment["MT_MEASURING_LOCK_TEST_MARK"], "kept")
         self.assertEqual(environment.get("PATH"), os.environ.get("PATH"))
-        self.assertIn("bench: the binding arm, the JIT off (D172): MANYTALK_JIT=off cargo bench -p mt-conformance "
-                      "--bench family_costs -- --runs 3 --only scaling --brackets off (no other MANYTALK_JIT* "
-                      "setting, nor MANYTALK_GC_STRESS, MANYTALK_GC_FROZEN_CODE, MANYTALK_METHOD_CACHE_SETS, inherited)", report.lines)
+        self.assertIn(f"bench: the binding arm, the JIT {arm} ({source}): MANYTALK_JIT={arm} cargo bench -p "
+                      "mt-conformance --bench family_costs -- --runs 3 --only scaling --brackets off (no other "
+                      "MANYTALK_JIT* setting, nor MANYTALK_GC_STRESS, MANYTALK_GC_FROZEN_CODE, "
+                      "MANYTALK_METHOD_CACHE_SETS, inherited)", report.lines)
         self.assertEqual(report.failures, [], report.lines)
-        # The environment alone: any spelling of a MANYTALK_JIT* key is dropped (Windows' keys ignore
-        # case), MANYTALK_JIT=off set where nothing was.
-        self.assertEqual(baseline_check.bench_environment({"manytalk_jit_stats": "x", "manytalk_gc_stress": "1",
-                                                          "Path": "p"}),
-                         {"Path": "p", "MANYTALK_JIT": "off"})
-        self.assertIn("MANYTALK_JIT=off", baseline_check.__doc__)
+
+    def test_with_benches_runs_the_arm_the_report_then_asks_for(self):
+        # The command line, the bench a stand-in: on a tree of 0.9 whose recorded baseline is 0.8's the
+        # bench is run with the JIT on, and the same arm is asked of its header.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repository(Path(tmp))
+            heading = f"## ManyTalk 0.8: the §34.4 baseline (release candidate {repo.measured[:7]})"
+            repo.write("RESULTS.md", results(section(heading, f"**Commit:** `{repo.measured[:7]}`")))
+            for version, arm in (("0.8.2", "off"), ("0.9.0", "on")):
+                with self.subTest(version=version):
+                    repo.release(version)
+                    ran = []
+
+                    def stand_in(_repo, _lock, _wait, _report, given):
+                        ran.append(given)
+                        return BENCH_OUTPUT.replace("| 573.0 | 1.79× |", "| 195.0 | 5.27× |").replace(
+                            JIT_OFF_LINE, f"JIT: `MANYTALK_JIT={given}` for every doit that states no `--jit` (ADR-036 F)")
+
+                    out = io.StringIO()
+                    with mock.patch.object(baseline_check, "run_bench", side_effect=stand_in), \
+                            mock.patch.object(baseline_check.signal, "signal"), contextlib.redirect_stdout(out):
+                        code = baseline_check.main([str(repo.root / "RESULTS.md"), "--repo", str(repo.root),
+                                                    "--with-benches", "--this-machine", "Mac16,6:12:4"])
+                    self.assertEqual(ran, [arm])
+                    self.assertIn(f"baseline_check: bench check: the binding arm ran, the JIT {arm} (", out.getvalue())
+                    # D182's form: the version's bump alone fails, "re-measure".
+                    self.assertEqual(code, 1)
+                    self.assertIn("baseline_check: FAILED: 1 problem(s); re-measure the baseline on this tree",
+                                  out.getvalue())
 
     def test_a_missing_row_fails(self):
         report = baseline_check.Report()
@@ -825,11 +939,25 @@ class ContractTests(unittest.TestCase):
 
     def test_the_criteria_are_the_ratified_numbers_and_d38s_check(self):
         self.assertEqual([c.criterion for c in baseline_check.CHECKS], [8.0, 7.0, 5.0])
-        # In the 0.8 series D38's is 2.5× (D172 as amended), the row and its body the same.
-        self.assertEqual(baseline_check.D38_FOR_0_8.criterion, 2.5)
-        self.assertEqual(baseline_check.D38_FOR_0_8.key, baseline_check.CHECKS[2].key)
-        self.assertEqual(baseline_check.D38_FOR_0_8.nominal, baseline_check.CHECKS[2].nominal)
-        self.assertIn("2.43×, rounded to the half", baseline_check.D38_FOR_0_8.source)
+        # By series D38's alone changes (`D38_BY_SERIES`), the row and its body the same: 2.5× in the 0.8
+        # series (D172 as amended).
+        self.assertEqual({series: criterion for series, (criterion, _) in baseline_check.D38_BY_SERIES.items()},
+                         {(0, 8): 2.5})
+        for series, (criterion, source) in baseline_check.D38_BY_SERIES.items():
+            with self.subTest(series=series):
+                checks = baseline_check.checks_in(series)
+                self.assertEqual(checks[:2], baseline_check.CHECKS[:2])
+                self.assertEqual((checks[2].criterion, checks[2].source), (criterion, source))
+                self.assertEqual((checks[2].key, checks[2].nominal, checks[2].body, checks[2].operation),
+                                 (baseline_check.CHECKS[2].key, baseline_check.CHECKS[2].nominal,
+                                  baseline_check.CHECKS[2].body, baseline_check.CHECKS[2].operation))
+        self.assertIn("2.43×, rounded to the half", baseline_check.D38_BY_SERIES[(0, 8)][1])
+        self.assertEqual(baseline_check.checks_in(None), baseline_check.CHECKS)
+
+    def test_the_repositorys_release_is_read_from_its_workspace_version(self):
+        # Contract item 7: the rerun's arm follows the version `manytalk --version` prints.
+        workspace = tomllib.loads((REPO / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+        self.assertEqual(baseline_check.tree_series(REPO), tuple(int(n) for n in workspace.split(".")[:2]))
 
     def test_the_rerun_is_the_scaling_section_unbracketed(self):
         # ADR-028 M row 4d (slice WS-D9.3; ADR-027's kit finding 7): the release gate's step 5

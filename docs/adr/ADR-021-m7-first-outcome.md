@@ -1040,7 +1040,10 @@ number `L0 (L1)`, and the checks table gains a column whose header begins with `
 column; the criteria bind L0. *Amendment (the administrator's decision D172, slice WS-J5c,
 2026-12-06):* from 0.8 on the checks bind with the JIT off, the JIT-on numbers beside them, and
 D38's row is checked at **at least 2.5×** for the 0.8 series alone, by D38's own rule (the notes
-of slice WS-J5c).
+of slice WS-J5c). *Amendment (the administrator's decision D206, slice WS-R090, 2026-12-22):* from
+0.9 on the checks bind with the JIT on, as the release ships, the JIT-off numbers beside them; a
+recorded section is read in its own series' arm, a rerun in the arm of the tree it runs on
+(ADR-036's notes of the slice).
 
 **E.4 The decisions the baseline makes**, each with its experiment and its rule (the rule decides;
 the administrator is told; a rule's outcome that changes a layout goes through the amendment it
