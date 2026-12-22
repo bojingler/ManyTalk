@@ -115,6 +115,20 @@ the invariants of ADR-036 B:
 - the interpreter's polls and step counts;
 - `locate`'s checks.
 
+**The method cache** (ADR-026 B.5, ADR-039 C.2; WS-SC1, WS-M2) is each worker's own: sets of two
+ways, 64 bytes a set, the set chosen by the receiver's class index and the selector's identity
+hash.
+
+- *Its size* follows the image's methods, counted at the session's start and by every installation
+  and removal: a set per 8 methods, a power of two from 1 024 to 16 384 sets (64 KiB to 1 MiB a
+  worker), or what `--method-cache-sets` fixes. When the methods have doubled, a collection's
+  clear asks for the new size and the worker's first miss after it allocates the arrays. Nothing is
+  allocated inside the stop, and a refused allocation keeps the old arrays until the next
+  collection.
+- *An entry answers under its stamp*: the code epoch and the count of the cache's clears. So a
+  code modification empties every worker's cache at once, and the clear of a collection, which the
+  stop's leader makes for every worker, is one increment whatever the size.
+
 **A method cache's miss** (ADR-039 B, C.1; WS-M1) walks the superclass chain and makes one probe
 sequence in each class's method dictionary: from the selector's home slot, the low bits of its
 identity hash, to the selector or the first free slot. The hash is read once for the chain, so a

@@ -1367,12 +1367,15 @@ pub(super) fn install_prepared(
             .and_then(|()| dictionary.insert(heap, selector, method))
             .map_err(malformed_dictionary)?;
     }
-    if let Inserted::Replaced(replaced) = inserted {
+    match inserted {
+        // ADR-039 C.2: the methods the method cache's size follows.
+        Inserted::Added => interp.world.method_added(),
         // ADR-033 H.9 (the batch review's m4): the replaced method, if frozen, is the region's
         // garbage the ceiling's trigger estimates.
-        heap.note_code_replaced(replaced);
+        Inserted::Replaced(replaced) => heap.note_code_replaced(replaced),
+        Inserted::Full => return Ok(false),
     }
-    Ok(inserted != Inserted::Full)
+    Ok(true)
 }
 
 /// A fresh, empty method dictionary (runtime-protected; its class is `Array` because the corpus
@@ -1512,6 +1515,7 @@ fn remove_prepared(
     // ADR-033 H.9 (the batch review's m4): the removed method, if frozen, is the region's garbage
     // the ceiling's trigger estimates.
     heap.note_code_replaced(removed);
+    interp.world.method_removed();
     if let Some(at) = smaller {
         let (selectors, methods) = (interp.scratch[at], interp.scratch[at + 1]);
         if shrunk_capacity(dictionary.size(), dictionary.capacity()) == Some(heap.len(selectors)) {

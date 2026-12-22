@@ -1213,3 +1213,145 @@ fn a_removal_keeps_its_arrays_where_the_heap_refuses_smaller_ones() {
     assert_eq!((shrunk.size(), shrunk.capacity()), ((1 << 12) - 2, 1 << 13));
     check(&s, gone, &selectors);
 }
+
+/// Every method's class and selector, pinned: their places among the pinned oops.
+fn methods_of_the_image(s: &mut Session) -> Vec<(usize, usize)> {
+    let classes: Vec<Oop> = s
+        .heap
+        .classes()
+        .iter()
+        .map(|(_, record)| record.class_object)
+        .collect();
+    let mut methods = Vec::new();
+    for class in classes {
+        let Ok(Some(dictionary)) = MethodDictionary::of_class(&s.heap, class) else {
+            continue;
+        };
+        let selectors: Vec<Oop> = dictionary.entries(&s.heap).map(|(sel, _)| sel).collect();
+        let class = pin(s, class);
+        for selector in selectors {
+            let selector = pin(s, selector);
+            methods.push((class, selector));
+        }
+    }
+    methods
+}
+
+#[test]
+fn a_send_finds_what_the_lookup_finds_at_every_size_of_the_method_cache() {
+    // ADR-039 F, thrash, epoch and stamp over the image's own classes: 200 000 sends' lookups
+    // through the method cache answer what the uncached lookup answers — a method, or none —, half
+    // of them of forty methods, a quarter of any method and a quarter of any class and any
+    // selector, at the switch's smallest size, whose every set they fill hundreds of times over,
+    // at the image's own and at the largest, with collections, epochs and the clears' full one
+    // between.
+    for sets in [Some(64), None, Some(1 << 16)] {
+        let mut s = Session::open();
+        if let Some(sets) = sets {
+            s.interp.set_method_cache_sets(sets);
+        }
+        let in_force = s.interp.method_cache().sets();
+        if let Some(sets) = sets {
+            assert_eq!(in_force, sets);
+        }
+        let methods = methods_of_the_image(&mut s);
+        let mut x = 0x2545_F491_4F6C_DD1Du64;
+        let (mut found, mut collections) = (0, 0);
+        for step in 0..200_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let any = methods[(x >> 8) as usize % methods.len()];
+            let (class, selector) = match x >> 62 {
+                0 | 1 => methods[(x >> 8) as usize % 40],
+                2 => any,
+                _ => (any.0, methods[(x >> 32) as usize % methods.len()].1),
+            };
+            let roots = s.interp.pinned_roots();
+            let (class, selector) = (roots[class], roots[selector]);
+            let expected = s.interp.lookup_method(&s.heap, class, selector).unwrap();
+            let answered = s
+                .interp
+                .lookup_through_cache(&s.heap, class, selector)
+                .unwrap();
+            assert_eq!(answered, expected, "{sets:?}, step {step}");
+            found += usize::from(expected.is_some());
+            match step % 20_000 {
+                5_000 => {
+                    if step == 105_000 {
+                        // The clears' full one falls into the next collections.
+                        s.interp.method_cache_mut().clear_until_full(1);
+                    }
+                    s.heap.collect(&mut [&mut s.interp, &mut s.process]);
+                    collections += 1;
+                }
+                15_000 => s.interp.bump_code_epoch(),
+                _ => {}
+            }
+        }
+        assert!(collections == 10 && found > 150_000, "{found} found");
+        let (hits, misses) = s.interp.cache_stats();
+        assert!(
+            hits > 10_000 && misses > 10_000,
+            "{hits} hits, {misses} misses"
+        );
+        assert_eq!(s.interp.method_cache().sets(), in_force);
+    }
+}
+
+#[test]
+fn the_method_cache_follows_the_images_methods_at_a_collection() {
+    // ADR-039 C.2 through the runtime's own primitives, whatever the corpus's size: the session
+    // counts the image's methods at its start and at every installation and removal; the cache is
+    // sized from the count at the start; twice as many methods, and a collection, give it the size
+    // of today's count, not before the collection, and never a smaller one. A sibling worker
+    // created meanwhile has the size of its creator, and the switch's size stays.
+    use mt_interp::level0_predictor::image_methods;
+    use mt_interp::method_cache_sets_for;
+    let (mut s, class, method) = dictionary_session();
+    let counted = |s: &Session| {
+        let methods = image_methods(&s.heap);
+        assert_eq!(s.interp.world.image_methods(), methods);
+        methods
+    };
+    let start = counted(&s);
+    let sets = s.interp.method_cache().sets();
+    assert_eq!(sets, method_cache_sets_for(start));
+    assert!(!s.interp.method_cache().is_fixed());
+    let mut selectors: Vec<usize> = Vec::new();
+    // From the largest size on there is nothing to follow.
+    let enough = (2 * start).max(8 * sets + 1);
+    while s.interp.world.image_methods() < enough {
+        let selector = fresh_symbol(&mut s, &format!("wsM2Selector{}", selectors.len()));
+        install_pinned(&mut s, class, selector, method);
+        selectors.push(selector);
+    }
+    // A replacement is no other method.
+    install_pinned(&mut s, class, selectors[0], method);
+    assert_eq!(counted(&s), enough);
+    s.heap.collect(&mut [&mut s.interp, &mut s.process]);
+    let some = selectors[selectors.len() / 2];
+    let cached = |s: &mut Session, selector: usize| {
+        let roots = s.interp.pinned_roots();
+        let (class, selector) = (roots[class], roots[selector]);
+        s.interp
+            .lookup_through_cache(&s.heap, class, selector)
+            .unwrap()
+    };
+    let expected = Some(s.interp.pinned_roots()[method]);
+    assert_eq!(cached(&mut s, some), expected);
+    let grown = s.interp.method_cache().sets();
+    assert_eq!(grown, method_cache_sets_for(enough));
+    assert!(grown > sets || sets == method_cache_sets_for(usize::MAX));
+    for &selector in &selectors {
+        assert_eq!(cached(&mut s, selector), expected);
+        assert_eq!(cached(&mut s, selector), expected);
+    }
+    for &selector in &selectors {
+        remove_pinned(&mut s, class, selector);
+    }
+    assert_eq!(counted(&s), start);
+    s.heap.collect(&mut [&mut s.interp, &mut s.process]);
+    assert_eq!(cached(&mut s, some), None);
+    assert_eq!(s.interp.method_cache().sets(), grown, "never smaller");
+}
