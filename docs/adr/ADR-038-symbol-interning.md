@@ -627,8 +627,8 @@ the two collectors share.
 handed on by the releases and acquires alone (its properties V and T), with four seeded defects —
 the pass opened beside the last copies, the phase published without a release, joined without an
 acquire, the counts summed before the phase's end. (The leader's own stores between the phases, and
-what slice WS-S3b's pass reads and leaves, are in it since that slice.) No run was seen to fail with
-these orderings relaxed: the model alone guards them.
+what slice WS-S3b's pass reads and leaves, are in it since that slice.) In RV-S3's review no run
+failed with these orderings relaxed: the model alone guards them.
 
 **When it is shared.** A table is shared where every thread of the collection has at least a piece
 of it, 8 192 slots: today's 65 536 at up to 8 threads, 131 072 at up to 16. It is a count of slots
@@ -829,6 +829,9 @@ caught on this form. New ones, in `symbol_tests.rs`:
 | the slots read from the headers on, or one word early; read in to-space, as before this slice | the table's check in nearly every test |
 | a tombstone not stored; the array's first slot not handed to the helpers | the same |
 | the array's range left as scan work, in the open chunk or in a chunk of its own | the fill word, at the first slot scanned |
+
+The image suite ran as for slice WS-S3, twelve runs with the three verifiers in one binary, the pass
+shared at 4, 8 and 15 threads. An image built by this form is byte for byte the one S3's form built.
 
 **Beside the question: other large objects.** The copy moves every object whole on the one thread
 that claimed it, and only its scan is shared, so any other array of a million slots costs its thread
