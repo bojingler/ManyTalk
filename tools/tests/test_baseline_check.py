@@ -278,7 +278,7 @@ class BaselineCheckTests(unittest.TestCase):
         target = (CHECK_ROWS[0], CHECK_ROWS[1], ("the owner's target: G.5's 10 µs bodies inside one transaction", "**1.79×**", "at least 5×"))
         self.assert_fails(self.repo.check(results(section("## The §34.4 baseline", commit, checks=target))),
                           "G.5's 10 µs bodies inside one transaction", "1.79× is under 5×")
-        # D38's check: 5× passes, just under it fails (in the 0.8 series 2.5×, D172: below).
+        # D38's check: 5× passes, just under it fails (in the 0.8 and 0.9 series 2.5×, D172, D208: below).
         at = (CHECK_ROWS[0], CHECK_ROWS[1], ("the owner's target: G.5's 10 µs bodies inside one transaction", "5.00×", "at least 5×"))
         self.assert_passes(self.repo.check(results(section("## The §34.4 baseline", commit, checks=at))))
         under_d38 = (CHECK_ROWS[0], CHECK_ROWS[1], ("the owner's target: G.5's 10 µs bodies inside one transaction", "4.95×", "at least 5×"))
@@ -452,11 +452,12 @@ class BaselineCheckTests(unittest.TestCase):
             with self.subTest(heading=heading):
                 self.assertEqual(baseline_check.guards_bodies(baseline_check.Section(heading, 1, [])), expected)
 
-    def test_in_the_0_8_series_d38s_check_is_2_5x(self):
+    def test_in_the_0_8_and_0_9_series_d38s_check_is_2_5x(self):
         # Contract item 7 (the administrator's decision D172 (2), amended "2.5×, by D38's own rule"; slice
         # WS-J5c): in the 0.8 series D38's row binds at 2.5×, the bench row's 2.93× with the JIT off less
-        # D38's margin (about 0.83), 2.43×, rounded to the half; in a series without a row of its own and
-        # in a heading without a version at 5×, until a new decision says otherwise.
+        # D38's margin (about 0.83), 2.43×, rounded to the half; in the 0.9 series at 2.5× too (D208; slice
+        # WS-R090); in a series without a row of its own and in a heading without a version at 5×, until a
+        # new decision says otherwise.
         commit = f"**Commit:** `{self.short}`"
         d38 = lambda measured: (CHECK_ROWS[0], CHECK_ROWS[1],  # noqa: E731
                                 ("the owner's target: G.5's 10 µs bodies inside one transaction", measured, "at least 2.5×"))
@@ -471,9 +472,12 @@ class BaselineCheckTests(unittest.TestCase):
         self.assert_fails(report, "recorded check G.5's 10 µs bodies inside one transaction (at least 5× on 15 workers, "
                           "D38: 6.04× measured after slice A11.4, the owner's 8× not reached): 2.60× is under 5×")
         self.assertEqual(len(report.failures), 1, report.failures)
-        # The 0.8 series alone: 0.8.1 binds at 2.5×; 0.9, 1.0 and a heading without a version at 5×.
+        # The two series alone: 0.8.1, 0.9 and 0.9.1 bind at 2.5×; 0.10, 1.0 and a heading without a
+        # version at 5×.
         for heading, passes in (("## ManyTalk 0.8.1: the §34.4 baseline", True),
-                                ("## ManyTalk 0.9: the §34.4 baseline (release candidate abc1234)", False),
+                                ("## ManyTalk 0.9: the §34.4 baseline (release candidate abc1234)", True),
+                                ("## ManyTalk 0.9.1: the §34.4 baseline", True),
+                                ("## ManyTalk 0.10: the §34.4 baseline", False),
                                 ("## ManyTalk 1.0: the §34.4 baseline", False),
                                 ("## The §34.4 baseline", False)):
             with self.subTest(heading=heading):
@@ -489,7 +493,13 @@ class BaselineCheckTests(unittest.TestCase):
             baseline_check.Section(heading, 1, []))]
         self.assertEqual(criteria(later), [8.0, 7.0, 2.5])
         self.assertEqual(criteria(before), [8.0, 7.0, 5.0])
-        self.assertEqual(criteria("## ManyTalk 0.9: the §34.4 baseline"), [8.0, 7.0, 5.0])
+        self.assertEqual(criteria("## ManyTalk 0.9: the §34.4 baseline"), [8.0, 7.0, 2.5])
+        self.assertEqual(criteria("## ManyTalk 0.10: the §34.4 baseline"), [8.0, 7.0, 5.0])
+        self.assertIn("recorded check G.5's 10 µs bodies inside one transaction (at least 2.5× on 15 workers, D208: "
+                      "2.5× in the 0.9 series as in 0.8, read with the JIT on; a known limit; 5× an open target, "
+                      "bound to no release): 2.60× passes",
+                      self.repo.check(results(section("## ManyTalk 0.9: the §34.4 baseline", commit,
+                                                      checks=d38("2.60×")))).lines)
         self.assertEqual(criteria("## The §34.4 baseline"), [8.0, 7.0, 5.0])
         self.assertEqual(baseline_check.checks_for(None), baseline_check.CHECKS)
         # Where neither the tree nor a rule says otherwise the bench's row binds at the section's
@@ -507,7 +517,7 @@ class BaselineCheckTests(unittest.TestCase):
         # or without a version, the JIT-on arm's (D206); before 0.8 the report says nothing of it.
         commit = f"**Commit:** `{self.short}`"
         said = lambda heading: [line for line in self.repo.check(results(section(heading, commit))).lines  # noqa: E731
-                                if "the JIT o" in line]
+                                if line.startswith("checks: the recorded section is read with")]
         for heading in (f"## ManyTalk 0.8: the §34.4 baseline (release candidate {self.short})",
                         "## ManyTalk 0.8.1: the §34.4 baseline"):
             with self.subTest(off=heading):
@@ -578,7 +588,8 @@ class BaselineCheckTests(unittest.TestCase):
         text = results(section(f"## ManyTalk 0.8: the §34.4 baseline (release candidate {self.short})", commit, checks=kept))
         d38_line = lambda report: next(line for line in report.lines  # noqa: E731
                                        if line.startswith("bench check G.5's 10 µs bodies inside") and "×" in line.split(":")[-1])
-        for version, arm, criterion in (("0.8.2", "off", 2.5), ("0.10.0", "on", 5.0), ("1.0.0", "on", 5.0)):
+        for version, arm, criterion in (("0.8.2", "off", 2.5), ("0.9.0", "on", 2.5), ("0.10.0", "on", 5.0),
+                                        ("1.0.0", "on", 5.0)):
             with self.subTest(version=version):
                 self.repo.release(version)
                 series = ".".join(version.split(".")[:2])
@@ -940,9 +951,9 @@ class ContractTests(unittest.TestCase):
     def test_the_criteria_are_the_ratified_numbers_and_d38s_check(self):
         self.assertEqual([c.criterion for c in baseline_check.CHECKS], [8.0, 7.0, 5.0])
         # By series D38's alone changes (`D38_BY_SERIES`), the row and its body the same: 2.5× in the 0.8
-        # series (D172 as amended).
+        # series (D172 as amended) and in the 0.9 series (D208).
         self.assertEqual({series: criterion for series, (criterion, _) in baseline_check.D38_BY_SERIES.items()},
-                         {(0, 8): 2.5})
+                         {(0, 8): 2.5, (0, 9): 2.5})
         for series, (criterion, source) in baseline_check.D38_BY_SERIES.items():
             with self.subTest(series=series):
                 checks = baseline_check.checks_in(series)
@@ -952,6 +963,7 @@ class ContractTests(unittest.TestCase):
                                  (baseline_check.CHECKS[2].key, baseline_check.CHECKS[2].nominal,
                                   baseline_check.CHECKS[2].body, baseline_check.CHECKS[2].operation))
         self.assertIn("2.43×, rounded to the half", baseline_check.D38_BY_SERIES[(0, 8)][1])
+        self.assertIn("5× an open target, bound to no release", baseline_check.D38_BY_SERIES[(0, 9)][1])
         self.assertEqual(baseline_check.checks_in(None), baseline_check.CHECKS)
 
     def test_the_repositorys_release_is_read_from_its_workspace_version(self):

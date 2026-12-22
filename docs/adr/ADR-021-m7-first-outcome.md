@@ -1043,7 +1043,9 @@ D38's row is checked at **at least 2.5×** for the 0.8 series alone, by D38's ow
 of slice WS-J5c). *Amendment (the administrator's decision D206, slice WS-R090, 2026-12-22):* from
 0.9 on the checks bind with the JIT on, as the release ships, the JIT-off numbers beside them; a
 recorded section is read in its own series' arm, a rerun in the arm of the tree it runs on
-(ADR-036's notes of the slice).
+(ADR-036's notes of the slice). *Amendment (the administrator's decision D208, slice WS-R090,
+2026-12-22):* D38's row is checked at at least 2.5× in the 0.9 series too, read with the JIT on; 5×
+stays an open target, bound to no release.
 
 **E.4 The decisions the baseline makes**, each with its experiment and its rule (the rule decides;
 the administrator is told; a rule's outcome that changes a layout goes through the amendment it
@@ -9246,6 +9248,12 @@ about 100 iterations where 0.7.0's took 50, and the operation follows L on both 
 own binary reads 4.28× at 100 iterations (5.92× at 50). 5× stays the target of the tuning round.
 `tools/baseline_check.py`'s contract item 7 applies 2.5× to a section whose heading opens with
 ManyTalk 0.8 and 5× to any other (ADR-036's notes of the slice).
+
+*Note (slice WS-R090, 2026-12-22):* new decisions say otherwise for 0.9. The checks bind with the JIT
+on (D206), and D38's row at 2.5× in the 0.9 series too (D208): with the JIT on it read 3.43× (3.49×
+at L1) in WS-P15 and 3.81× at both layouts in WS-K91's hold. 5× stays the target, open and bound to
+no release. A series after 0.9 is at 5× until a decision gives it a row in the tool's
+`D38_BY_SERIES`.
 
 ## Implementation notes of slice WS-L1a2 (scaled-decimal literals in both compilers, 2026-12-08)
 

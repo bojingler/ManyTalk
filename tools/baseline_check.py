@@ -3,7 +3,8 @@
 E.3, E.6, J.1 step 5; D37, question 3; D38; slice WS-D7.2; the warm numbers beside the checks,
 slice WS-P2.1, ADR-022 J row 2; the reshuffle beside them, slice WS-P4.1, ADR-026 C.2; the
 bodies' durations, D171, slice WS-J5b; the binding arm, the JIT off, and D38's 2.5× for 0.8,
-D172, slice WS-J5c; the JIT on from 0.9, D206, slice WS-R090). The release gate's step 5.
+D172, slice WS-J5c; the JIT on from 0.9, D206, and 2.5× for 0.9 too, D208, slice WS-R090). The
+release gate's step 5.
 
 The section's contract, which P1.1's pass and P1.3's release-candidate pass of
 ``crates/mt-conformance/benches/RESULTS.md`` satisfy:
@@ -33,7 +34,7 @@ The section's contract, which P1.1's pass and P1.3's release-candidate pass of
    inside one transaction`` (at least 7×, ADR-020 Q.2) and ``10 µs bodies inside one transaction``
    (at least 5×: the owner's target of 8×, M4 parity by D37 question 3, was not reached, and by D38
    the value measured after slice A11.4, 6.04×, is 0.1's check, less the margin the ratified checks
-   keep; at least 2.5× in the 0.8 series, item 7) —, the number being the first ``N.NN×`` of its
+   keep; at least 2.5× in the 0.8 and 0.9 series, item 7) —, the number being the first ``N.NN×`` of its
    ``measured`` cell. Each is reported as a check; a missing row or a number under its criterion
    fails. A column whose header begins with ``warm`` (slice WS-P2.1; ADR-022 J row 2: ``family_costs
    --only scaling --warm``, three operations in one process, the first discarded) is reported beside
@@ -104,9 +105,10 @@ The section's contract, which P1.1's pass and P1.3's release-candidate pass of
    ManyTalk 0.8: …``, ``## ManyTalk 0.8.1: …``) or a tree of that version — by D172 as amended,
    D38's own rule: the bench row that ``--with-benches`` reruns read 2.93× with the JIT off (its
    runs 2.85 to 3.08×; the cold doits 3.02×), less D38's margin (about 0.83, 5× under 6.04×), 2.43×,
-   rounded to the half: 2.5×; a known limit whose cause ADR-021's and ADR-036's notes record, 5×
-   staying the target of the tuning round. Every other series, and a heading without a version,
-   keep 5×, unless a new decision adds a row.
+   rounded to the half: 2.5×; a known limit whose cause ADR-021's and ADR-036's notes record. At
+   least 2.5× in the 0.9 series too, read with the JIT on (the administrator's decision D208, slice
+   WS-R090; WS-P15 read 3.43×): 5× stays an open target, bound to no release. Every other series,
+   and a heading without a version, keep 5×, unless a new decision adds a row.
 
 ``--with-benches`` reruns the regression rows: ``cargo build --release -p manytalk`` and
 ``MANYTALK_JIT=on cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling
@@ -284,12 +286,15 @@ CHECKS = (
 # D38's own rule"; slice WS-J5c): the measured value less D38's margin — the bench row that
 # `--with-benches` reruns read 2.93× with the JIT off on 0.8.0's candidate, its runs 2.85 to 3.08×
 # (the cold doits 3.02×); less the margin D38 kept at 0.1 (about 0.83, 5× under 6.04×), 2.43×,
-# rounded to the half: 2.5× —, a known limit whose cause ADR-021's and ADR-036's notes record; 5×
-# stays the target of the tuning round. A series without a row, and a heading without a version,
-# keep 5×, unless a new decision adds one.
+# rounded to the half: 2.5× —, a known limit whose cause ADR-021's and ADR-036's notes record. 0.9
+# (the administrator's decision D208, 2026-12-22; slice WS-R090): the same 2.5×, read with the JIT on
+# (D206; WS-P15 read 3.43×), 5× an open target bound to no release. A series without a row, and a
+# heading without a version, keep 5×, unless a new decision adds one.
 D38_BY_SERIES = {
     (0, 8): (2.5, "D172: 2.5× for 0.8 alone, the bench row's 2.93× less D38's margin (about "
                   "0.83), 2.43×, rounded to the half; a known limit; 5× the target"),
+    (0, 9): (2.5, "D208: 2.5× in the 0.9 series as in 0.8, read with the JIT on; a known limit; 5× an "
+                  "open target, bound to no release"),
 }
 
 

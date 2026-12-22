@@ -153,8 +153,9 @@
 #   5. the baseline (E.6): python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md
 #      — the §34.4 baseline section with every category of E.1 filled, measured on an ancestor of
 #      HEAD with no change since to *.rs, Cargo.*, corpus/ or web/ (else "re-measure"), the two
-#      ratified numbers and the owner's target row (at least 5×, D38; 2.5× for 0.8, D172) as
-#      checks, binding with the JIT on from 0.9 on (D206; off in the 0.8 series, D172) —;
+#      ratified numbers and the owner's target row (at least 5×, D38; 2.5× for 0.8, D172, and for
+#      0.9, D208, 5× an open target) as checks, binding with the JIT on from 0.9 on (D206; off in
+#      the 0.8 series, D172) —;
 #      --with-benches reruns the regression rows (family_costs --only scaling --runs 3 --brackets
 #      off: the brackets nearly doubled the step, ADR-027's kit finding 7, ADR-028 M row 4d) on a
 #      quiet machine under the measuring lock, with MANYTALK_JIT=on, the arm that binds the tree's

@@ -1267,8 +1267,8 @@ were put, the record of what was weighed; the text they settle follows the decis
    - *Decided 2026-12-01 by D164*: (b), on by default once J5's gates and baseline pass with it on,
      `--jit off` the opt-out, as recommended. *Amended 2026-12-06 by D172* (J5's go/no-go): on by
      default, the §34.4 checks binding with the JIT off and the JIT-on readings recorded beside them
-     (the notes of slice WS-J5c). *Amended 2026-12-22 by D206*: from 0.9 on the checks bind with the
-     JIT on (the notes of slice WS-R090).
+     (the notes of slice WS-J5c). *Amended 2026-12-22 by D206 and D208*: from 0.9 on the checks bind
+     with the JIT on, D38's at 2.5× in the 0.9 series too (the notes of slice WS-R090).
 3. **Which modes it must cover before a release** (D).
    - (a) `Plain` alone for a release behind the flag (after J2, a preview); transactions (J3) before
      the default is switched on; Level 0 left interpreted (D.4 (b)).
@@ -3654,7 +3654,9 @@ L or duration, and so does a rerun's row on the release machine.
    88b60ca9 at L 50, 100 and 200: 151, 403 and 503 ms; df19e2d0 with the JIT off: 147, 335 and
    389 ms). 0.7.0's own binary reads 4.28× at 100 iterations; it read 5.92× at 50 only because its
    slower interpreter filled 10 µs with them. Not a regression. 5× stays the target of the tuning
-   round.
+   round. *Note (slice WS-R090, 2026-12-22):* both answers hold for the 0.8 series alone. From 0.9 on
+   the checks bind with the JIT on (D206), and D38's row stays at 2.5× in the 0.9 series (D208), 5×
+   an open target bound to no release (the notes of slice WS-R090).
 
 **The slice** (tools and documents only, so that the baseline measured that night stays valid:
 `tools/baseline_check.py`'s `MEASURED_PATHS`). `tools/baseline_check.py`'s contract item 7:
@@ -4750,7 +4752,7 @@ The templates and the compile driver are untouched: the off emission's digests a
 region twice to its limit, the exits `nil` until collecting is on, the JIT off counting nothing),
 `InspectorPrimitivesTest >> testTheJitReadingCountsTheCodeRegion` under every executor.
 
-## Implementation notes (slice WS-R090: the checks bind with the JIT on from 0.9, D206, 2026-12-22)
+## Implementation notes (slice WS-R090: the checks from 0.9 on, D206 and D208, 2026-12-22)
 
 D172 bound the §34.4 checks with the JIT off since 0.8.0 read G.5 at 7.20× with it on, against 8×:
 a compiled body passed through the scheduler 13 times as often as an interpreted one. WS-J6 and
@@ -4770,3 +4772,7 @@ JIT on hold since, L0 (L1): WS-P15 at 3c1bf8b0 9.15× (10.11×) for G.5, 8.60× 
   release machine.
 - *What moves with it:* the three numbers of a 0.9 gate are not to be compared with the 0.8 gates',
   which read the JIT off.
+- *D38's row* is checked at 2.5× in the 0.9 series too (D208), a second row of the tool's
+  `D38_BY_SERIES`, the one place that decides it. The criterion D172 (2) took from a reading with the
+  JIT off keeps more room under the JIT-on readings above; 5× is not met in either arm and stays an
+  open target, bound to no release. A series without a row is at 5×.
