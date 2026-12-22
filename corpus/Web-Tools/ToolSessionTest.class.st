@@ -532,7 +532,8 @@ ToolSessionTest >> testShowsNoAttemptOfASharedRegion [
 				#held ] ] future.
 		self waitUntil: [ self isProcessNamed: 'toolSharedAttempt' waitingOn: #checkpoint ].
 		description := self regionsReplyKeeping: { shared }.
-		attempts := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {}}') at: 'result'.
+		attempts := self resultOf: 'diag.attempts' until: [ :result |
+			(self attemptNamed: 'toolSharedAttempt' in: result) notNil ].
 		Checkpoint reach: #toolSharedAttemptLooked.
 		self assert: #held equals: holder value ].
 	self assert: 1 equals: (description at: 'kept').
@@ -566,7 +567,8 @@ ToolSessionTest >> testListsAGrantOverASharedRegionAsDiagnostics [
 				under: (BorrowRequest readOnly: footprint).
 			self waitUntil: [ self isProcessNamed: 'toolSharedReader' waitingOn: #checkpoint ].
 			managerView := shared grants.
-			diagnostics := (self replyTo: '{"id": 1, "op": "diag.grants", "args": {}}') at: 'result'.
+			diagnostics := self resultOf: 'diag.grants' until: [ :result |
+				((result at: 'leases') at: 'records') anySatisfy: [ :each | (each at: 'holderName') = 'toolSharedReader' ] ].
 			Checkpoint reach: #toolSharedLeaseLooked.
 			scope join ] ].
 	self assert: 1 equals: managerView size.
@@ -687,8 +689,28 @@ ToolSessionTest >> isProcessNamed: aString waitingOn: aKind [
 
 { #category : #support }
 ToolSessionTest >> pidOf: aString [
-	"The pid of the live process named aString; a parked process's row names it (a running one's record is out of its slot under the parallel executor)."
-	^ (RuntimeDiagnostics processes detect: [ :row | (row at: 2) = aString ]) at: 1
+	"The pid of the live process named aString; a parked process's row names it (a running one's record is out of its slot under the parallel executor), so the look is repeated until it does: a parked process may be awake for nothing during one (ADR-011 B.2)."
+	| var row |
+	self waitUntil: [ (row := RuntimeDiagnostics processes detect: [ :each | (each at: 2) = aString ] ifNone: [ nil ]) notNil ].
+	^ row at: 1
+]
+
+{ #category : #support }
+ToolSessionTest >> resultOf: anOperation until: aBlock [
+	"The result of the diagnostics operation anOperation, without arguments, from the first answer of which aBlock answers true: a parked process may be awake for nothing during one look (ADR-011 B.2), and its row then carries neither its name nor its wait."
+	| var result |
+	self waitUntil: [
+		result := (self replyTo: '{"id": 1, "op": "' , anOperation , '", "args": {}}') at: 'result'.
+		aBlock value: result ].
+	^ result
+]
+
+{ #category : #support }
+ToolSessionTest >> isAttemptNamed: aString waitingOn: aKind in: aResult [
+	"Whether the diag.attempts result aResult lists the process named aString waiting on aKind."
+	| record |
+	record := self attemptNamed: aString in: aResult.
+	^ record notNil and: [ (record at: 'waitKind') = aKind ]
 ]
 
 { #category : #support }
@@ -771,7 +793,10 @@ ToolSessionTest >> testBoundsTheAttemptDiagnostics [
 			Processor activeProcess name: 'toolNewer'.
 			Transaction atomic: [ Checkpoint reach: #toolNewerHeld. #newer ] ] future.
 		self waitUntil: [ self isProcessNamed: 'toolNewer' waitingOn: #checkpoint ].
-		limited := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {"limit": 1}}') at: 'result'.
+		"Repeated until both show as parked: one may be awake for nothing during a look (ADR-011 B.2)."
+		self waitUntil: [
+			limited := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {"limit": 1}}') at: 'result'.
+			((limited at: 'byState') at: 'parked' ifAbsent: [ 0 ]) = 2 ].
 		Checkpoint reach: #toolBoundLooked.
 		self assert: #older equals: older value.
 		self assert: #newer equals: newer value ].
@@ -880,9 +905,14 @@ ToolSessionTest >> testListsAnAttemptWaitingForAccessAtItsRetryPoint [
 		self waitUntil: [ self isProcessNamed: 'toolRetryHolder' waitingOn: #future ].
 		waiterPid := self pidOf: 'toolRetryWaiter'.
 		holderPid := self pidOf: 'toolRetryHolder'.
-		attempts := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {}}') at: 'result'.
-		rows := ((self replyTo: '{"id": 2, "op": "diag.processes", "args": {}}') at: 'result') at: 'processes'.
-		chains := (self replyTo: '{"id": 3, "op": "diag.waitChains", "args": {}}') at: 'result'.
+		attempts := self resultOf: 'diag.attempts' until: [ :result |
+			self isAttemptNamed: 'toolRetryWaiter' waitingOn: 'access' in: result ].
+		rows := (self resultOf: 'diag.processes' until: [ :result |
+			#('toolRetryWaiter' 'toolRetryHolder') allSatisfy: [ :name |
+				(result at: 'processes') anySatisfy: [ :each | (each at: 'name') = name and: [ (each at: 'waitKind') notNil ] ] ] ]) at: 'processes'.
+		chains := self resultOf: 'diag.waitChains' until: [ :result |
+			(result at: 'chains') anySatisfy: [ :chain |
+				(chain at: 'cycle') and: [ (chain at: 'edges') anySatisfy: [ :edge | (edge at: 'pid') = waiterPid ] ] ] ].
 		w cancel.
 		w awaitOutcome.
 		scope join ].
@@ -1079,9 +1109,13 @@ ToolSessionTest >> testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics [
 			window > 0 ifTrue: [ self waitUntil: [ self isProcessNamed: 'toolC2' waitingOn: #turn ] ].
 			self waitUntil: [ self isProcessNamed: 'toolFamilyOwner' waitingOn: #checkpoint ].
 			description := self regionsReplyKeeping: { shared }.
-			attempts := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {}}') at: 'result'.
+			attempts := self resultOf: 'diag.attempts' until: [ :result |
+				(self isAttemptNamed: 'toolFamilyOwner' waitingOn: 'checkpoint' in: result)
+					and: [ (self isAttemptNamed: 'toolC1' waitingOn: 'turn' in: result)
+					and: [ window = 0 or: [ self isAttemptNamed: 'toolC2' waitingOn: 'turn' in: result ] ] ] ].
 			grants := ((self replyTo: '{"id": 2, "op": "diag.grants", "args": {}}') at: 'result') at: 'leases'.
-			rows := ((self replyTo: '{"id": 3, "op": "diag.processes", "args": {}}') at: 'result') at: 'processes'.
+			rows := (self resultOf: 'diag.processes' until: [ :result |
+				(result at: 'processes') anySatisfy: [ :each | (each at: 'name') = 'toolC1' ] ]) at: 'processes'.
 			Checkpoint reach: #toolFamilyLooked.
 			scope join ] ].
 	owner := self attemptNamed: 'toolFamilyOwner' in: attempts.

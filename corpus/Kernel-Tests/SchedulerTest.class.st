@@ -149,7 +149,10 @@ SchedulerTest >> testOccurrenceBindsOnlyTheNthArrivalOfTheRole [
 		self assert: #third equals: third value.
 		other := [ Processor activeProcess name: 'idler'. Checkpoint reach: #step. #other ] future.
 		self assert: #other equals: other value.
-		self assert: (self isWaitingAtACheckpoint: 'worker').
+		"Still held: the look is repeated, since a parked process may be awake for nothing (ADR-011 B.2)."
+		[ self isWaitingAtACheckpoint: 'worker' ] whileFalse: [
+			self deny: second isCompleted.
+			Processor yield ].
 		Checkpoint reach: #release.
 		self assert: #second equals: second value ]
 ]

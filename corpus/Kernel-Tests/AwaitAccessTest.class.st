@@ -54,8 +54,14 @@ AwaitAccessTest >> isProcessNamed: aString waitingOn: aKind [
 
 { #category : #diagnostics }
 AwaitAccessTest >> pidOf: aString [
-	"The pid of the live process named aString."
-	^ (RuntimeDiagnostics processes detect: [ :row | (row at: 2) = aString ]) at: 1
+	"The pid of the live process named aString, which waits until the test goes on. The look is
+	repeated until it finds the process: a parked process may be woken for nothing (ADR-011 B.2),
+	and until it has parked again its row carries no name."
+	| var row |
+	self waitUntil: [
+		row := RuntimeDiagnostics processes detect: [ :each | (each at: 2) = aString ] ifNone: [ nil ].
+		row notNil ].
+	^ row at: 1
 ]
 
 { #category : #diagnostics }
@@ -70,11 +76,23 @@ AwaitAccessTest >> chainOf: aString [
 ]
 
 { #category : #diagnostics }
+AwaitAccessTest >> cycleOf: aString [
+	"The chain of the process named aString, from the first look that shows it as a cycle: a
+	process of the cycle woken for nothing (ADR-011 B.2) has no edge until it has parked again."
+	| var chain |
+	self waitUntil: [
+		chain := self chainOf: aString.
+		chain notNil and: [ chain at: 2 ] ].
+	^ chain
+]
+
+{ #category : #diagnostics }
 AwaitAccessTest >> edgeOf: aString [
-	"The wait-chain edge of the process named aString."
-	| pid |
+	"The wait-chain edge of the process named aString, from the first look that shows one."
+	| pid var chain |
 	pid := self pidOf: aString.
-	^ ((self chainOf: aString) at: 1) detect: [ :edge | (edge at: 1) = pid ]
+	self waitUntil: [ (chain := self chainOf: aString) notNil ].
+	^ (chain at: 1) detect: [ :edge | (edge at: 1) = pid ]
 ]
 
 { #category : #fixtures }
@@ -347,8 +365,7 @@ AwaitAccessTest >> testWaitChainsFollowAWaitingAccessToItsBorrowerAndNameTheCycl
 		self waitUntil: [ self isProcessNamed: 'accessHolder' waitingOn: #future ].
 		holderPid := self pidOf: 'accessHolder'.
 		self assert: holderPid equals: (edge at: 6).
-		chain := self chainOf: 'accessWaiter'.
-		self assert: (chain at: 2).
+		chain := self cycleOf: 'accessWaiter'.
 		self assert: ((chain at: 1) anySatisfy: [ :each | (each at: 1) = holderPid and: [ (each at: 3) == #future ] ]).
 		w cancel.
 		self assert: w awaitOutcome isCancelled.
@@ -660,8 +677,7 @@ AwaitAccessTest >> testWaitChainsFollowAnAttemptWaitingAtItsRetryPointToTheBorro
 		self waitUntil: [ self isProcessNamed: 'retryHolder' waitingOn: #future ].
 		holderPid := self pidOf: 'retryHolder'.
 		self assert: holderPid equals: (edge at: 6).
-		chain := self chainOf: 'retryWaiter'.
-		self assert: (chain at: 2).
+		chain := self cycleOf: 'retryWaiter'.
 		self assert: ((chain at: 1) anySatisfy: [ :each | (each at: 1) = holderPid and: [ (each at: 3) == #future ] ]).
 		w cancel.
 		self assert: w awaitOutcome isCancelled.

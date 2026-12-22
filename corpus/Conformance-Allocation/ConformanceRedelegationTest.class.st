@@ -423,8 +423,9 @@ ConformanceRedelegationTest class >> watchTreeLog: aLog [
 	its cleanup and the child and the root have parked in their joins, which accepted the
 	cancellation and keep waiting (§10.7), no lease of the tree has returned; after the
 	grandchild's first lease return fewer leases are live. A runtime that let an ancestor settle
-	first never parks it here, and the test times out."
-	| before |
+	first never parks it here, and the test times out. The second look at the two is repeated
+	too: a parked process may be awake for nothing during one (ADR-011 B.2)."
+	| before var tries |
 	Processor activeProcess name: 'watcher170'.
 	Checkpoint await: #grandchildHolding.
 	before := RuntimeDiagnostics ledgerCounts at: 11.
@@ -432,9 +433,12 @@ ConformanceRedelegationTest class >> watchTreeLog: aLog [
 		and: [ (self isProcess: 'child170' waitingOn: #scope)
 		and: [ self isProcess: 'root170' waitingOn: #scope ] ] ] whileFalse: [ Processor yield ].
 	ConformanceAllocationCase logEntry: (RuntimeDiagnostics ledgerCounts at: 11) = before in: aLog.
-	ConformanceAllocationCase
-		logEntry: ((self isProcess: 'child170' waitingOn: #scope) and: [ self isProcess: 'root170' waitingOn: #scope ])
-		in: aLog.
+	tries := 0.
+	[ ((self isProcess: 'child170' waitingOn: #scope) and: [ self isProcess: 'root170' waitingOn: #scope ])
+		or: [ tries >= 10000 ] ] whileFalse: [
+			tries := tries + 1.
+			Processor yield ].
+	ConformanceAllocationCase logEntry: tries < 10000 in: aLog.
 	Checkpoint reach: #watcherChecked.
 	Checkpoint reach: #watcherSawReturn.
 	ConformanceAllocationCase logEntry: (RuntimeDiagnostics ledgerCounts at: 11) < before in: aLog.

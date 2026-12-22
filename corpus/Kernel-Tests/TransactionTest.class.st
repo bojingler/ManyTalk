@@ -1207,7 +1207,7 @@ TransactionTest >> testAHoldAtTheInterceptionPrecedesTheInScopeUnwinding [
 		[ RuntimeDiagnostics processes anySatisfy: [ :each |
 			(each at: 2) = 'intercepted' and: [ (each at: 5) == #checkpoint ] ] ] whileFalse: [ Processor yield ].
 		cleanups := self arrivalsAt: #cleanupRan.
-		row := self attemptRowOf: 'intercepted'.
+		row := self parkedAttemptRowOf: 'intercepted'.
 		Checkpoint reach: #looked.
 		self assert: #caught equals: holder value ].
 	self assert: 0 equals: cleanups.
@@ -1374,6 +1374,16 @@ TransactionTest >> attemptRowOf: aName [
 	^ RuntimeDiagnostics attempts detect: [ :each | (each at: 2) = aName ] ifNone: [ nil ]
 ]
 
+{ #category : #support }
+TransactionTest >> parkedAttemptRowOf: aName [
+	"The attempts record of the process named aName from the first look that shows it parked: a
+	parked process may be awake for nothing during a look (ADR-011 B.2)."
+	| var row |
+	[ row := self attemptRowOf: aName.
+		row notNil and: [ (row at: 4) == #parked ] ] whileFalse: [ Processor yield ].
+	^ row
+]
+
 { #category : #fixture }
 TransactionTest >> isWaitingAtTheRetryPoint: aName [
 	"Whether the process named aName is held at its retry point (RuntimeDiagnostics attempts)."
@@ -1451,10 +1461,15 @@ TransactionTest >> testRuntimeDiagnosticsListsHeldAndRetryingAttempts [
 		other at: 1 put: 5.
 		Checkpoint reach: #cellWritten.
 		[ self isWaitingAtTheRetryPoint: 'retrier' ] whileFalse: [ Processor yield ].
-		rows := RuntimeDiagnostics attempts.
-		limited := RuntimeDiagnostics attempts: 1.
-		marks := (RuntimeDiagnostics processes select: [ :each | (each at: 8) == true ])
-			collect: [ :each | each at: 2 ].
+		"Each look is repeated until it shows both parked: a parked process may be awake for
+		nothing during one (ADR-011 B.2)."
+		[ rows := RuntimeDiagnostics attempts.
+			(rows count: [ :each | (each at: 5) == #checkpoint ]) = 2 ] whileFalse: [ Processor yield ].
+		[ limited := RuntimeDiagnostics attempts: 1.
+			limited notEmpty and: [ ((limited at: 1) at: 2) = 'held' ] ] whileFalse: [ Processor yield ].
+		[ marks := (RuntimeDiagnostics processes select: [ :each | (each at: 8) == true ])
+				collect: [ :each | each at: 2 ].
+			(marks includes: 'held') and: [ marks includes: 'retrier' ] ] whileFalse: [ Processor yield ].
 		Checkpoint reach: #looked.
 		self assert: #held equals: holder value.
 		self assert: #retried equals: retrier value ].

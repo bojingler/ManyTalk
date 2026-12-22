@@ -465,7 +465,11 @@ McpEndpointTest >> testTwoWorkspacesEvaluateSideBySide [
 		self serveUntil: [ (endpoint workspaceAt: first) evaluationPid notNil ].
 		self assert: '7' equals: ((self structured: (self evaluate: '3 + 4' in: second)) at: 'printString').
 		self assert: false equals: ((self call: 'find_class' arguments: (Dictionary new at: 'pattern' put: 'Fraction'; yourself)) at: 'isError').
-		rows := ((self structured: (self call: 'diagnostics' arguments: (Dictionary new at: 'view' put: 'processes'; yourself))) at: 'records') at: 'processes'.
+		"Repeated until both sessions' rows carry their names: a parked process may be awake for nothing during a look (ADR-011 B.2)."
+		self serveUntil: [
+			rows := ((self structured: (self call: 'diagnostics' arguments: (Dictionary new at: 'view' put: 'processes'; yourself))) at: 'records') at: 'processes'.
+			{ first. second } allSatisfy: [ :each |
+				rows anySatisfy: [ :row | (row at: 'name') = (endpoint workspaceAt: each) processName ] ] ].
 		evaluations := ((self structured: (self call: 'diagnostics' arguments: (Dictionary new at: 'view' put: 'evaluations'; yourself))) at: 'records') at: 'evaluations'.
 		self assert: (transport responseTo: 900) isNil.
 		Checkpoint reach: #mcpSideBySideReleased.

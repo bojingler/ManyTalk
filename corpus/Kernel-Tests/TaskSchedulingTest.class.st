@@ -28,14 +28,17 @@ TaskSchedulingTest >> rowNamed: aName [
 
 { #category : #fixture }
 TaskSchedulingTest >> waitUntilWaiting: aName [
-	"Yields until the process named aName is parked (it may run on another worker meanwhile).
+	"Yields until the process named aName is parked (it may run on another worker meanwhile), and
+	answers the record that showed it.
 	Each look reads one snapshot: a process another worker runs at the moment of a snapshot is in
 	it without its name (§31, RuntimeDiagnostics processes), so a second snapshot could miss the
-	process the first one found — the stage-7 gate's flagged soak met it, slice WS-D8.2."
-	[ | row |
-		row := self rowNamed: aName.
+	process the first one found — the stage-7 gate's flagged soak met it, slice WS-D8.2 — also
+	one that parked, when it is woken for nothing (ADR-011 B.2)."
+	| var row |
+	[ row := self rowNamed: aName.
 		row notNil and: [ (row at: 4) == #waiting ] ]
-		whileFalse: [ Processor yield ]
+		whileFalse: [ Processor yield ].
+	^ row
 ]
 
 { #category : #tests }
@@ -55,13 +58,12 @@ TaskSchedulingTest >> testAWaitingTaskChangesBand [
 		Processor activeProcess name: 'bandWaiter'.
 		Checkpoint await: go.
 		Processor activeProcess priority ].
-	self waitUntilWaiting: 'bandWaiter'.
-	self assert: 1 equals: ((self rowNamed: 'bandWaiter') at: 3).
+	self assert: 1 equals: ((self waitUntilWaiting: 'bandWaiter') at: 3).
 	task priority: 2.
 	self assert: 2 equals: task priority.
-	self assert: 2 equals: ((self rowNamed: 'bandWaiter') at: 3).
+	self assert: 2 equals: ((self waitUntilWaiting: 'bandWaiter') at: 3).
 	task priority: 0.
-	self assert: 0 equals: ((self rowNamed: 'bandWaiter') at: 3).
+	self assert: 0 equals: ((self waitUntilWaiting: 'bandWaiter') at: 3).
 	Checkpoint reach: go.
 	self assert: 0 equals: task value.
 	self assert: 0 equals: task priority
@@ -107,8 +109,7 @@ TaskSchedulingTest >> testAPriorityOutsideTheRangeChangesNothing [
 	self should: [ task priority: nil ] raise: InvalidPriority.
 	self should: [ task priority: #high ] raise: InvalidPriority.
 	self assert: 1 equals: task priority.
-	self waitUntilWaiting: 'rangeWaiter'.
-	self assert: 1 equals: ((self rowNamed: 'rangeWaiter') at: 3).
+	self assert: 1 equals: ((self waitUntilWaiting: 'rangeWaiter') at: 3).
 	Checkpoint reach: go.
 	self assert: 1 equals: task value
 ]

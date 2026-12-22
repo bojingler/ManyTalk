@@ -92,7 +92,10 @@ Level0DiagnosticsTest >> testAHeldAttemptIsListedByAttempts [
 		task := Task execute: [ Level0DiagnosticsTest heldAs: 'diag0' ].
 		Checkpoint await: #level0Completed.
 		self waitUntil: [ self isProcessNamed: 'diag0' waitingOn: #level0 ].
-		listed := RuntimeDiagnostics attempts select: [ :row | row includes: #level0 ].
+		"Repeated: the parked owner may be awake for nothing during a look (ADR-011 B.2)."
+		self waitUntil: [
+			listed := RuntimeDiagnostics attempts select: [ :row | row includes: #level0 ].
+			listed notEmpty ].
 		Checkpoint reach: #listed0.
 		answer := task observation value ].
 	self assert: 500500 equals: answer.
