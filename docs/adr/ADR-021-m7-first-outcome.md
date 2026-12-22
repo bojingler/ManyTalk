@@ -9255,7 +9255,7 @@ ManyTalk 0.8 and 5× to any other (ADR-036's notes of the slice).
 
 *Note (slice WS-R090, 2026-12-22):* new decisions say otherwise for 0.9. The checks bind with the JIT
 on (D206), and D38's row at 2.5× in the 0.9 series too (D208): with the JIT on it read 3.43× (3.49×
-at L1) in WS-P15 and 3.81× at both layouts in WS-K91's hold. 5× stays the target, open and bound to
+at L1) in WS-P15 and 3.84× (3.88×) in WS-PF6's hold, the last before 0.9.0's image format. 5× stays the target, open and bound to
 no release. A series after 0.9 is at 5× until a decision gives it a row in the tool's
 `D38_BY_SERIES`.
 
