@@ -63,6 +63,22 @@
 //! - **(D2)** the leader goes on from a phase only once every helper registered in it handed in;
 //! - **(J2)** no state is stuck: every terminal state has the leader done and every helper out.
 //!
+//! # The symbol table's pass (`mt_heap`'s `gc::SymbolPass`; ADR-038 H (d); slice WS-S3)
+//!
+//! The same model: its first phase is the last that copies, its second the pass over the symbol
+//! table, which reads what the first stored — a survivor's forwarding header, or its bit — by
+//! relaxed loads. So here, beside the steps' order, **what each thread has seen** is modelled: a
+//! mask of the stores that happen before its next step, handed on by a release and an acquire of
+//! the phase word and of `left`, and by nothing else. A thread stores its copy, and settles its
+//! pieces and adds their counts, while it is busy: in the step that lowers the busy count, before
+//! it. A plain store of the phase word hands on its thread's mask alone, a read-modify-write adds
+//! to the word's.
+//!
+//! - **(V)** whenever a thread settles a piece, no copy is still to come and it has seen every one
+//!   made;
+//! - **(T)** the leader sums the pieces' counts, and later gives the job up, only when no thread is
+//!   settling any more and it has seen every piece settled.
+//!
 //! # Batch claims (`Job::gather`, `Job::place_batch`, `Job::label_block`; slice WS-R1P.10)
 //!
 //! With helpers, a thread scanning an item claims the unclaimed objects of a label its slots
@@ -111,14 +127,15 @@
 //! # Seeded defects
 //!
 //! Each [`Defect`] switches one step to a plausible wrong form, and `every_seeded_defect_is_found`
-//! finds the counterexample to the property it breaks: twenty, three of them the sleepers' (a park
-//! without the second look, the release's wakes before its store, a seat offer that unparks the
-//! held worker alone), five of them the job slot's (the
-//! last two the entry stored after the address, the order WS-K98 found the code generator to have
-//! made of the fat reference's two words, and the entry cleared before the retract's wait), four
-//! the consecutive phases' (`left` never reset, a hand-in after the count, no exit on finishing, a
-//! stale join) and three the batch claims' (a wait for a claim while holding one, a block taken
-//! without the fit, a refill that does not read the word again).
+//! finds the counterexample to the property it breaks: twenty-four, three of them the sleepers' (a
+//! park without the second look, the release's wakes before its store, a seat offer that unparks
+//! the held worker alone), five of them the job slot's (the last two the entry stored after the
+//! address, the order WS-K98 found the code generator to have made of the fat reference's two
+//! words, and the entry cleared before the retract's wait), four the consecutive phases' (`left`
+//! never reset, a hand-in after the count, no exit on finishing, a stale join), four the symbol
+//! table's pass's (opened beside the last copies, the phase published without a release, joined
+//! without an acquire, summed before its end) and three the batch claims' (a wait for a claim while
+//! holding one, a block taken without the fit, a refill that does not read the word again).
 
 use std::fmt;
 
@@ -159,6 +176,14 @@ enum Defect {
     /// A helper registers by an add on a stale reading of the phase word, not by a
     /// compare-and-swap of the word it read.
     StaleJoin,
+    /// The leader opens the symbol table's pass once its own copies are done, not the phase's.
+    PassBesideTheCopies,
+    /// The leader publishes a phase by a relaxed store.
+    PublishRelaxed,
+    /// A helper reads the phase word and registers relaxed.
+    RegisterRelaxed,
+    /// The leader sums the pass's counts once its own pieces are done, not the phase's.
+    SumsBeforeTheEnd,
     /// A thread that holds claims waits for another claim instead of leaving its slot waiting.
     WaitWhileHolding,
     /// A block takes the whole batch's words whether or not they fit in the open chunk.
@@ -186,6 +211,8 @@ const PROPERTY_W: &str = "(W) no work is lost and no phase state is stuck";
 const PROPERTY_E2: &str = "(E2) no thread registers in a phase that ended";
 const PROPERTY_D2: &str = "(D2) the leader goes on after every helper of the phase handed in";
 const PROPERTY_J2: &str = "(J2) no state of consecutive phases is stuck";
+const PROPERTY_V: &str = "(V) the symbol table's pass sees every copy, and none comes after it";
+const PROPERTY_T: &str = "(T) the pass's counts are summed when every piece is settled";
 const PROPERTY_K: &str = "(K) no state of batch claims is stuck";
 const PROPERTY_H: &str = "(H) a chunk holds whole objects back to back";
 const PROPERTY_R: &str = "(R) a label gets a new chunk only when an object does not fit";
@@ -795,9 +822,18 @@ impl Model for PhaseModel {
 
 /// The helpers of the consecutive phases' model.
 const ROUND_HELPERS: usize = 2;
-/// The phases the leader opens one after the other (a scan, then another, as the weak policy's
-/// settlement and the ephemeron roots ask).
+/// The phases the leader opens one after the other: a scan, then another, as the weak policy's
+/// settlement and the ephemeron roots ask, or the symbol table's pass (slice WS-S3).
 const PHASES: u8 = 2;
+/// The last phase that copies, and the symbol table's pass after it.
+const COPIES: u8 = 1;
+const PASS: u8 = 2;
+
+/// What thread `t` (the leader 0, helper `h` at `h + 1`) stored in phase `g`, in a mask: a copy's
+/// forwarding, or its pieces' slots and counts.
+const fn stored(g: u8, t: usize) -> u8 {
+    1 << (t + if g == COPIES { 0 } else { ROUND_HELPERS + 1 })
+}
 
 /// Where the leader of consecutive phases stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -859,11 +895,19 @@ struct RoundsState {
     handed_in: [u8; ROUND_HELPERS],
     /// The phases whose busy count reached zero.
     ended: u8,
+    /// What was stored ([`stored`]), and what of it each thread has seen, the leader first.
+    done: u8,
+    seen: [u8; ROUND_HELPERS + 1],
+    /// What an acquire of the phase word and of `left` hands on.
+    word_view: u8,
+    left_view: u8,
     broke: u8,
 }
 
 const BROKE_E2: u8 = 1;
 const BROKE_D2: u8 = 2;
+const BROKE_V: u8 = 4;
+const BROKE_T: u8 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum RoundsAction {
@@ -897,10 +941,35 @@ impl RoundsModel {
         s.busy += 1;
     }
 
+    /// Thread `t`'s work in phase `g` and its last step in it: the copy stored, or the pieces
+    /// settled by what the thread has seen, then the busy count lowered, which hands on what it
+    /// has seen and shows it the word's.
+    fn work(s: &mut RoundsState, t: usize, g: u8) {
+        if g == PASS {
+            let copying = s.leader == RoundLeader::Busy && s.phase == COPIES
+                || s.helpers.contains(&RoundHelper::Busy(COPIES));
+            let copies = s.done & (stored(PASS, 0) - 1);
+            if copying || s.seen[t] & copies != copies {
+                s.broke |= BROKE_V;
+            }
+        }
+        s.done |= stored(g, t);
+        s.seen[t] |= stored(g, t);
+        Self::busy_down(s);
+        s.word_view |= s.seen[t];
+        s.seen[t] = s.word_view;
+    }
+
+    /// The leader goes on without waiting for the phase's other threads: two of the defects.
+    fn hurried(&self, s: &RoundsState) -> bool {
+        self.has(Defect::PassBesideTheCopies) && s.phase == COPIES
+            || self.has(Defect::SumsBeforeTheEnd) && s.phase == PASS
+    }
+
     fn leader_enabled(&self, s: &RoundsState) -> bool {
         match s.leader {
-            RoundLeader::WaitEnd => s.busy == 0,
-            RoundLeader::WaitLeft(r) => s.left + 1 >= r,
+            RoundLeader::WaitEnd => s.busy == 0 || self.hurried(s),
+            RoundLeader::WaitLeft(r) => s.left + 1 >= r || self.hurried(s),
             RoundLeader::Retract => s.users == 0,
             RoundLeader::Done => false,
             _ => true,
@@ -939,6 +1008,10 @@ impl Model for RoundsModel {
             registered_in: [0; ROUND_HELPERS],
             handed_in: [0; ROUND_HELPERS],
             ended: 0,
+            done: 0,
+            seen: [0; ROUND_HELPERS + 1],
+            word_view: 0,
+            left_view: 0,
             broke: 0,
         }]
     }
@@ -961,6 +1034,7 @@ impl Model for RoundsModel {
                 RoundLeader::Reset => {
                     if !self.has(Defect::LeftNeverReset) {
                         s.left = 0;
+                        s.left_view = 0;
                     }
                     s.leader = RoundLeader::Publish;
                 }
@@ -968,14 +1042,31 @@ impl Model for RoundsModel {
                     s.generation = s.phase;
                     s.busy = 1;
                     s.registered = 1;
+                    s.word_view = if self.has(Defect::PublishRelaxed) {
+                        0
+                    } else {
+                        s.seen[0]
+                    };
                     s.leader = RoundLeader::Busy;
                 }
                 RoundLeader::Busy => {
-                    Self::busy_down(&mut s);
+                    let g = s.phase;
+                    Self::work(&mut s, 0, g);
                     s.leader = RoundLeader::WaitEnd;
                 }
-                RoundLeader::WaitEnd => s.leader = RoundLeader::WaitLeft(s.registered),
+                RoundLeader::WaitEnd => {
+                    s.seen[0] |= s.word_view;
+                    s.leader = RoundLeader::WaitLeft(s.registered);
+                }
                 RoundLeader::WaitLeft(_) => {
+                    s.seen[0] |= s.left_view;
+                    // The pass's counts summed: whole, and seen.
+                    if s.phase == PASS
+                        && (s.helpers.contains(&RoundHelper::Busy(PASS))
+                            || s.seen[0] & s.done != s.done)
+                    {
+                        s.broke |= BROKE_T;
+                    }
                     // Every helper registered in this phase has handed in its weak objects.
                     for h in 0..ROUND_HELPERS {
                         if s.registered_in[h] == s.phase && s.handed_in[h] != s.phase {
@@ -993,7 +1084,12 @@ impl Model for RoundsModel {
                     s.finished = true;
                     s.leader = RoundLeader::Retract;
                 }
-                RoundLeader::Retract => s.leader = RoundLeader::Done,
+                RoundLeader::Retract => {
+                    if s.helpers.contains(&RoundHelper::Busy(PASS)) {
+                        s.broke |= BROKE_T;
+                    }
+                    s.leader = RoundLeader::Done;
+                }
                 RoundLeader::Done => return None,
             },
             RoundsAction::Helper(h) => {
@@ -1007,6 +1103,9 @@ impl Model for RoundsModel {
                             s.users = s.users.saturating_sub(1);
                             RoundHelper::Gone
                         } else {
+                            if !self.has(Defect::RegisterRelaxed) {
+                                s.seen[h + 1] |= s.word_view;
+                            }
                             RoundHelper::Read {
                                 seen,
                                 word: (s.generation, s.busy, s.registered),
@@ -1030,19 +1129,27 @@ impl Model for RoundsModel {
                             Self::busy_up(&mut s);
                             s.registered += 1;
                             s.registered_in[h] = g;
+                            if !self.has(Defect::RegisterRelaxed) {
+                                s.word_view |= s.seen[h + 1];
+                                s.seen[h + 1] = s.word_view;
+                            }
                             RoundHelper::Busy(g)
                         } else {
                             RoundHelper::Look { seen }
                         }
                     }
                     RoundHelper::Busy(g) => {
-                        Self::busy_down(&mut s);
+                        Self::work(&mut s, h + 1, g);
                         RoundHelper::Idle(g)
                     }
-                    RoundHelper::Idle(g) => RoundHelper::Ended(g),
+                    RoundHelper::Idle(g) => {
+                        s.seen[h + 1] |= s.word_view;
+                        RoundHelper::Ended(g)
+                    }
                     RoundHelper::Ended(g) => {
                         if self.has(Defect::HandInAfterLeft) {
                             s.left += 1;
+                            s.left_view |= s.seen[h + 1];
                             RoundHelper::LeftFirst(g)
                         } else {
                             s.handed_in[h] = g;
@@ -1055,6 +1162,7 @@ impl Model for RoundsModel {
                     }
                     RoundHelper::HandedIn(g) => {
                         s.left += 1;
+                        s.left_view |= s.seen[h + 1];
                         RoundHelper::Look { seen: g }
                     }
                     RoundHelper::Gone => return None,
@@ -1068,6 +1176,8 @@ impl Model for RoundsModel {
         vec![
             Property::always(PROPERTY_E2, |_, s: &RoundsState| s.broke & BROKE_E2 == 0),
             Property::always(PROPERTY_D2, |_, s: &RoundsState| s.broke & BROKE_D2 == 0),
+            Property::always(PROPERTY_V, |_, s: &RoundsState| s.broke & BROKE_V == 0),
+            Property::always(PROPERTY_T, |_, s: &RoundsState| s.broke & BROKE_T == 0),
             Property::always(PROPERTY_J2, |m: &RoundsModel, s: &RoundsState| {
                 let mut out = Vec::new();
                 m.actions(s, &mut out);
@@ -1789,6 +1899,11 @@ const SEEDED: &[(Defect, &str)] = &[
     (Defect::HandInAfterLeft, PROPERTY_D2),
     (Defect::NoExitOnFinished, PROPERTY_J2),
     (Defect::StaleJoin, PROPERTY_E2),
+    // The symbol table's pass (slice WS-S3): its beginning, what it sees and its end.
+    (Defect::PassBesideTheCopies, PROPERTY_V),
+    (Defect::PublishRelaxed, PROPERTY_V),
+    (Defect::RegisterRelaxed, PROPERTY_V),
+    (Defect::SumsBeforeTheEnd, PROPERTY_T),
     // Batch claims (slice WS-R1P.10): the wait, the fit and the refill's second reading.
     (Defect::WaitWhileHolding, PROPERTY_K),
     (Defect::TakeWithoutFit, PROPERTY_H),
@@ -1812,7 +1927,11 @@ fn every_seeded_defect_is_found() {
             Defect::LeftNeverReset
             | Defect::HandInAfterLeft
             | Defect::NoExitOnFinished
-            | Defect::StaleJoin => rounds(Some(defect)),
+            | Defect::StaleJoin
+            | Defect::PassBesideTheCopies
+            | Defect::PublishRelaxed
+            | Defect::RegisterRelaxed
+            | Defect::SumsBeforeTheEnd => rounds(Some(defect)),
             Defect::WaitWhileHolding | Defect::TakeWithoutFit | Defect::RefillWithoutRecheck => {
                 claims(Some(defect))
             }
