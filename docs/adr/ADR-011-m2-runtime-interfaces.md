@@ -4582,7 +4582,10 @@ of the two transitions wins. The look is a load now, so the two pairs — `Waiti
 loaded; the flag stored, the transition tried — are sequentially consistent. By the assembly, not
 timed: on Apple's AArch64 the stores stay what they were and a park has one atomic fewer; on Windows'
 AArch64 a park and a wake each gain a barrier (`dmb ish`); on x86-64 a park's locked instruction
-moves from the swap to the store, and a wake gains one, as does a park that finds a wake.
+moves from the swap to the store, and a wake gains one, as does a park that finds a wake. Timed
+afterwards on the release Mac alone (slice WS-M3's third hold, 2026-12-22; `RESULTS.md`), against
+main at ccb0cbfb: an actor's request and a future, each awaited before the next, take 0.992 to 1.001
+of their time at one worker and 0.988 to 1.009 at 15, so neither a cost nor a gain is seen.
 
 **Evidence.** `a_late_look_of_a_park_leaves_the_wake_remembered_for_the_next_park` holds a worker at
 the publication and fails on the old look; its neighbour holds it until the next park is published

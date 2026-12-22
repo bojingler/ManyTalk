@@ -407,18 +407,20 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 image format 2, no older format loaded before 1.0):
 1. S1 and M1, the hashed symbol table and method dictionaries: done (above);
 2. S3 and M2, the shared weak pass and the sized method cache, and WS-K100's walk: done (above);
-3. the holds for S2 and M3 (WS-M3, 2026-12-22; `RESULTS.md`), main against main before 0.9.0: read
-   but for the last hold. The method cache's hit path reads 1.005 in `Plain` and 1.01 to 1.02 in
-   `ifNotNil`, which the cache's size does not cause; at 30 000 classes the working sets take 0.73
-   to 0.86 of their time and a class loads in 0.25. **The collections' pauses decide against a
-   second symbol table** (ADR-038 H): p99 1.032 in today's image and 0.920 at 30 000 classes, though
-   today's median pause is 7.5 % longer (+0.024 ms) and its p99 pooled over all runs 1.18, the
-   collections planning more threads there: slice WS-S3c. Of what earlier rounds left, `storeOld`
-   reads 0.93 and 0.94 of 0.8.2's time and the parallel suite 0.88, and the seven lanes cost nothing
-   more over a table larger than the caches (F25). **Open, with slice WS-S3c in main**: scal15-on
-   (G.5, Q.2 and D38's row at 15 workers, the JIT on, as the checks bind from 0.9.0, D206), whose
-   hold with the JIT off was void, and today's image's pauses again; and ADR-039 H's rows on the
-   administrator's Windows machine;
+3. the holds for S2 and M3 (WS-M3, 2026-12-22; `RESULTS.md`), main against main before 0.9.0: read.
+   The method cache's hit path reads 1.005 in `Plain` and 1.01 to 1.02 in `ifNotNil`, which the
+   cache's size does not cause; at 30 000 classes the working sets take 0.73 to 0.86 of their time
+   and a class loads in 0.25. **The collections' pauses decide against a second symbol table**
+   (ADR-038 H): p99 1.032 in today's image and 0.920 at 30 000 classes, though today's median pause
+   is 7.5 % longer (+0.024 ms) and its p99 pooled over all runs 1.18, the collections planning more
+   threads there: slice WS-S3c. Of what earlier rounds left, `storeOld` reads 0.93 and 0.94 of
+   0.8.2's time and the parallel suite 0.88, and the seven lanes cost nothing more over a table
+   larger than the caches (F25). Read again that evening on the candidate 225bd8ab, with slice
+   WS-S3c: today's median pause 5 % longer (+0.018 ms), the runs' p99 level, the pooled p99 1.060,
+   flagged against its limit of 1.05 and no bar to the release; the three scaling checks hold with
+   the JIT on (G.5 9.38× and 9.80×, Q.2 8.97× and 8.86×, D38's row 3.69× and 3.74×), and WS-MW's
+   change of a park costs nothing to be seen. **Open**: ADR-039 H's rows on the administrator's
+   Windows machine;
 4. the checks' arm and the baseline, decided: the §34.4 checks bind with the JIT on (D206), D38's at
    2.5× (D208), and 0.8.0's baseline stands for 0.9.0, the next full one measured with 0.10.0 (D207).
 
@@ -645,8 +647,9 @@ Each is recorded in the documents for the stream that next works there:
 - **The threads a collection plans on today's image** (WS-M3's hold; ADR-038's notes of the slice):
   min(knee, L ÷ V₀) with the symbol table's array counted in L, so that at a knee of 15 a collection
   plans 15 threads where it planned 12 before 0.9.0, and a pause's p99 is 0.85 ms for 0.68; at a
-  knee of 8 it is 0.63 for 0.62. Slice WS-S3c takes the array out of L, and WS-M3's last hold reads
-  it.
+  knee of 8 it is 0.63 for 0.62. Slice WS-S3c took the array out of L, and WS-M3's last hold read
+  it: the threads of before 0.9.0 at every knee and V₀ both trees met, and a pooled p99 1.060 of
+  what it was then, for 1.273. The median pause stays 0.018 ms longer.
 - **The settings a measurement drops are listed in several places** (`check.sh`, the gates,
   `baseline_check.py`, `level0_diff.py`; WS-M2 found three gates behind): one list in `tools/` that
   the scripts read.

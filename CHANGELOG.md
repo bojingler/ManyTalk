@@ -234,11 +234,15 @@ SHA-256 beside it.
   main against the tree before 0.9.0 on the release machine. At 30 000 classes a class loads in 0.25
   of the time, a program over 4 000 or 16 000 objects of as many classes takes 0.73 to 0.86, and a
   collection's pause is 8 % shorter (p99 4.40 to 4.05 ms). In today's image a class loads in 0.84, a
-  Symbol's lookup by name takes 0.79, a new Symbol 0.5 µs for 65; the median pause is 7.5 % longer
-  (+0.024 ms, p99 +0.019; pooled over all runs p99 0.66 to 0.78 ms, since a collection there can
-  plan more threads, slice WS-S3c), and two of the interpreter's rows cost 1 to 2 % more. The
-  parallel suite takes 0.98 of its time. The pauses decide against a second symbol table. The
-  scaling rows at 15 workers are still to be read.
+  Symbol's lookup by name takes 0.79, a new Symbol 0.5 µs for 65, and two of the interpreter's rows
+  cost 1 to 2 % more. The parallel suite takes 0.98 of its time. The pauses decide against a second
+  symbol table. Read again on the release's candidate, where a collection plans the threads it did
+  before 0.9.0 (slice WS-S3c): in today's image the median pause is 5 % longer (+0.018 ms), p99 is
+  level (0.613 and 0.616 ms) and p99 pooled over all runs 1.060 of what it was (0.61 to 0.65 ms;
+  1.27 without that slice), a flag against a limit of 1.05 that does not hold the release. The three
+  §34.4 scaling checks hold with the JIT on, at two code layouts: G.5 9.38 and 9.80 times (at least
+  8), Q.2 8.97 and 8.86 (7), D38's row 3.69 and 3.74 (2.5). The mended park (WS-MW, above) costs
+  nothing to be seen.
 - **The job slot's compiler defect reported upstream** (ADR-032 A.3's note):
   [llvm/llvm-project#253694](https://github.com/llvm/llvm-project/issues/253694), the AArch64
   load/store pair optimizer moving a store below a store-release; it reproduces with LLVM main.
@@ -249,9 +253,10 @@ SHA-256 beside it.
 - **Images of 0.8 and older are not read** (D201): rebuild them with `manytalk build`. A project's
   image is built afresh at every start and needs nothing. Before 1.0 no older image format is read.
 - **Short pieces of work inside one transaction scale less than we want** (D208). Bodies of about
-  10 µs, run in parallel inside one transaction, reach about 3.4 to 3.9 times the speed of one worker
-  on 15 workers. 0.9 is held to at least 2.5 times; 5 times stays an open target for a later release,
-  bound to none.
+  10 µs, run in parallel inside one transaction, reach about 3.7 times the speed of one worker on 15
+  workers (3.65 to 3.82 over six readings of the candidate on the release machine, a Mac with an M4
+  Max). 0.9 is held to at least 2.5 times; 5 times stays an open target for a later release, bound
+  to none.
 - **The scaling checks count in the default configuration, the JIT on** (D206). In the 0.8 series they
   counted with the JIT off, so the two series' numbers are not to be compared.
 - **The full performance baseline was not measured again** (D207): 0.8.0's stands, the three scaling
@@ -260,8 +265,11 @@ SHA-256 beside it.
   `ifNotNil:` in a loop (1.011 and 1.023 at two code layouts, not above 1.01 at both when read again)
   and a loop that allocates large Arrays (1.013 at both). `do:` over a Set takes 1.1 to 1.6 % more
   without the JIT, under 1 % with it.
-- **A collection's pause in today's small image** read 7.5 % longer in the median (+0.024 ms, 0.33 to
-  0.35 ms) before the change of its thread count above.
+- **A collection's median pause in today's small image** is about 5 % longer than before the format
+  change (+0.018 ms, 0.327 to 0.345 ms; `RESULTS.md`, WS-M3), the p99 of a run level. Pooled over
+  all runs p99 is 6 % longer (0.61 to 0.65 ms), above the 5 % set before the reading; without two of
+  the 14 runs, which started with more copy threads, it would be 1.5 % (computed afterwards). At
+  30 000 classes the pauses are 8 to 10 % shorter.
 - **Large hashed collections enumerate in another order** (more than 64 slots; §11.2 leaves it open).
   A block that removes *other* elements from the collection it is walking now misses some that stay
   and meets others twice: of 24 000 elements, half of them removed half way, about 800 of the 12 000
