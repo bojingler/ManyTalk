@@ -1823,6 +1823,10 @@ fn a_collections_threads_are_counted_without_the_tables_array() {
                         assert_eq!(reported, live as u64, "{what}: the array is live");
                     }
                     plans.push((planned, copied));
+                    // The heap grows between the collections, so that a count that stayed the load's
+                    // or an earlier collection's fails (the review's finding 1).
+                    let more = image.array(V0, Branch::Identity);
+                    image.roots.push(more);
                     if frozen && round == 1 {
                         image.heap.collect_code_garbage(&mut [&mut image.roots]);
                         assert_eq!(image.numbers().slots, short, "the re-form shortens it");

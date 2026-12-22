@@ -239,7 +239,9 @@ scan and before the helpers are let go, in the compaction after the marking's la
 stores the two counts. A small table, a collection at one thread and a re-form's rebuild stay on the
 leader (ADR-038's notes of slice WS-S3). Since slice WS-S3b the copy's first step moves no array
 either: the leader reserves the array's place, and the pass reads its slots in from-space (ADR-038's
-notes of slice WS-S3b).
+notes of slice WS-S3b). Since slice WS-S3c the leader that settles a small table alone, in the copy
+and in a re-form's rebuild, does so once the job is finished and while the helpers leave it, and waits
+for them after the pass (ADR-038's notes of slice WS-S3c).
 
 **A.6 Where the prototype and the earlier records disagree.**
 
@@ -565,10 +567,10 @@ take more than some ms and prelude is not critical.").
   collection): k = 1 below V₀, and above it k = min(knee, ⌊L ÷ V₀⌋), so that every thread has at
   least a break-even's worth of copying (the rule a judgement). Seats follow k (B.3).
   *Amended 2026-12-22 (slice WS-S3c):* L leaves out the symbol table's array, headers and slots. No
-  thread copies it since slice WS-S3b (ADR-038 H (d)), and with 4 to 8 slots a Symbol it stood for
-  more than a third of L in today's image, which asked for a third more threads than the copy has
-  work for. The live words that the statistics, the heap rule and the copy chunks read hold it as
-  before.
+  copy moves it as work to share since slice WS-S3b (ADR-038 H (d); a compaction may slide it, one
+  move on one thread), and with 4 to 8 slots a Symbol it stood for more than a third of L in today's
+  image, which asked for a third more threads than the copy has work for. The live words that the
+  statistics, the heap rule and the copy chunks read hold it as before.
 - *Where V₀ can lie on the release machine* (labelled: anchors, not a reading of V₀). WS-P8.5's
   rung 11 copied 12.4 MiB (the image) to about 23 MiB of live data, and its pause already fell 3.1
   to 3.2 times at 4 workers and 3.8 to 4.4 times at 8, about 1.5 to 3 MiB a thread; so the
