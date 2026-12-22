@@ -613,9 +613,9 @@ defect):
 | Row | Where | Seeded defects it failed under |
 |---|---|---|
 | Thrash | `send.rs` (a model of least recent use beside the cache, four times its entries, in order and at random), `tests/image.rs` (against `lookup_method` at 64 to 65 536 sets) | the wrong victim, no bit written, a selector not compared, a mask of the old size |
-| The stamp | `send.rs` (the wrap), `tests/image.rs` (collections that exchange the selectors' addresses) | a clear that does not count, a wrap that does not empty |
-| The epoch | `tests/image.rs` (one worker's installation, another worker's filled cache), `tests/jit.rs` (every executor) | a stamp without the epoch |
-| Level 0 | `send.rs` (an issue's set before and after a resize, at the largest set), `tests/level0.rs` | a lesson that ignores the stamp, the method or the set's range; a fill that keeps the slot's byte; arrays that stay behind |
+| The stamp | `send.rs` (the wrap), `tests/image.rs` (collections that exchange the selectors' addresses, looked up through two workers' caches) | a clear that does not count, a wrap that does not empty, a collection that clears its leader's cache alone |
+| The epoch | `send.rs` (epochs that differ in one bit), `tests/image.rs` (one worker's installation, another worker's filled cache), `tests/jit.rs` (every executor) | a stamp without the epoch, or with 16 bits of it |
+| Level 0 | `send.rs` (an issue's set before and after a resize, at the largest set), `tests/level0.rs` (also the counts at 64, 2 048 and 65 536 sets) | an issue that keeps 8 bits of the set; a lesson that ignores the stamp, the method or the set's range; a fill that keeps the slot's byte; arrays that stay behind |
 | Resize | `send.rs`, `tests/image.rs` (30 000 methods loaded into today's image, then removed), `tests/jit.rs` (a cache of 1 024 sets resized under every executor, one worker and four, the JIT off and on) | no resize, one before the doubling, one inside the stop, one counted though refused, a replacement or a removal miscounted, a definition's generated method not counted |
 | Sizes, the switch | `send.rs`, `manytalk`'s `session.rs` and `tests/cli.rs` | another rule, a fixed size that resizes, a worker of the default's size, the variable over the option, a size that is no power of two |
 

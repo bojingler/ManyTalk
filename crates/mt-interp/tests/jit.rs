@@ -14,6 +14,7 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use mt_boot::{
     BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
@@ -33,6 +34,9 @@ use mt_values::Values;
 static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
 /// The tests share the process-wide counts ([`mt_interp::jit::take_totals`]): one at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
+/// The longest a doit under collections forced may run, where it takes a second or two: a stale
+/// cache can send a program round for ever, and the test then fails instead of hanging.
+const STRESSED_LIMIT: Duration = Duration::from_secs(60);
 
 fn registry() -> PrimitiveRegistry {
     // The transactions' primitives (`Transaction atomic:`) for the doits inside attempts.
@@ -286,8 +290,10 @@ impl Session {
         let pid = executor.admit(process).expect("admitted");
         self.heap.set_gc_stress_every(every);
         let mut executor = Executor::new(&mut self.interp, &mut self.heap);
-        let run = executor.run_until(pid, Some(500_000_000), None);
+        let deadline = Instant::now() + STRESSED_LIMIT;
+        let run = executor.run_until(pid, Some(500_000_000), Some(deadline));
         self.heap.set_gc_stress_every(0);
+        assert!(!matches!(run, Run::Timeout), "{STRESSED_LIMIT:?} passed");
         self.answer(&run)
     }
 

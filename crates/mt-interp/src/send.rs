@@ -1850,6 +1850,22 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_answers_under_no_other_epoch_however_far_apart() {
+        // ADR-039 C.2: the stamp holds 40 bits of the epoch above the clears, the lowest and the
+        // highest of them told apart (the review of slice WS-M2: a stamp that kept 16 bits of the
+        // epoch failed no test). No collection and no clear come between.
+        let (class, key) = (11, 7);
+        for bit in 0..40 {
+            for (filled, asked) in [(0, 1 << bit), (1 << bit, 0)] {
+                let mut cache = empty();
+                assert!(!lookup(&mut cache, class, key, 1, filled).0);
+                assert!(cache.get(class, sel(key), key, asked).is_none(), "{bit}");
+                assert!(cache.get(class, sel(key), key, filled).is_some(), "{bit}");
+            }
+        }
+    }
+
+    #[test]
     fn each_slot_has_its_own_level0_byte() {
         // ADR-022 B.1 as WS-SC1 amends it: the summary byte and the record index are per slot, so
         // two keys of one set keep two bytes; a fill resets its own slot's byte alone, and the

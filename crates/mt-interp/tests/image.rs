@@ -1393,8 +1393,8 @@ fn no_method_cache_answers_from_before_a_collection_or_another_workers_change() 
     // of two under every selector, their selectors of one length, half of the methods new each
     // round. Every one is in two workers' caches when the one worker exchanges the methods of a
     // third, which empties its own cache alone: the other's entries are the last epoch's. Then
-    // collections exchange the selectors' addresses, no code changed: a stale entry's address is
-    // another selector's, half of them with the other method.
+    // collections, which empty every worker's cache, exchange the selectors' addresses, no code
+    // changed: a stale entry's address is another selector's, half of them with the other method.
     let (mut s, class, one) = dictionary_session();
     let selector = s.symbol("isNil");
     let own = s.interp.pinned_roots()[class];
@@ -1434,9 +1434,8 @@ fn no_method_cache_answers_from_before_a_collection_or_another_workers_change() 
                 )),
             );
             let oop = |s: &Session, at: usize| s.interp.pinned_roots()[at];
-            let find = |s: &mut Session, worker: Option<&mut Interpreter>, methods: &[_]| {
-                let mut interps = vec![&mut s.interp];
-                interps.extend(worker);
+            let find = |s: &mut Session, worker: &mut Interpreter, methods: &[_]| {
+                let mut interps = [&mut s.interp, worker];
                 for &(selector, method) in methods.iter().chain(methods) {
                     let roots = interps[0].pinned_roots();
                     let (class, selector, method) = (roots[class], roots[selector], roots[method]);
@@ -1447,12 +1446,12 @@ fn no_method_cache_answers_from_before_a_collection_or_another_workers_change() 
                 }
             };
             let collections = s.heap.collections();
-            find(&mut s, Some(&mut worker), &methods);
+            find(&mut s, &mut worker, &methods);
             for (selector, method) in methods.iter_mut().step_by(3) {
                 *method = if *method == one { other } else { one };
                 install_pinned(&mut s, class, *selector, *method);
             }
-            find(&mut s, Some(&mut worker), &methods);
+            find(&mut s, &mut worker, &methods);
             assert_eq!(s.heap.collections(), collections, "none without the worker");
             // The selectors' places among the roots exchanged two by two, and with them, two
             // collections on in the semispace of before, their addresses, no code changed since the
@@ -1461,7 +1460,7 @@ fn no_method_cache_answers_from_before_a_collection_or_another_workers_change() 
             // ones in their places after.
             let half = methods.len() / 2;
             for _ in 0..8 {
-                find(&mut s, None, &methods[half..]);
+                find(&mut s, &mut worker, &methods[half..]);
                 let before: Vec<u64> = methods[..half].iter().map(|m| oop(&s, m.0).raw()).collect();
                 for at in 0..half {
                     let (a, b) = (methods[at].0, methods[at + half].0);
@@ -1469,14 +1468,15 @@ fn no_method_cache_answers_from_before_a_collection_or_another_workers_change() 
                     (methods[at].0, methods[at + half].0) = (b, a);
                 }
                 for _ in 0..2 {
-                    s.heap.collect(&mut [&mut s.interp, &mut s.process]);
+                    s.heap
+                        .collect(&mut [&mut s.interp, &mut worker, &mut s.process]);
                 }
                 let exchanged = (0..half)
                     .filter(|&at| oop(&s, methods[at + half].0).raw() == before[at])
                     .count();
                 assert!(exchanged > half / 2, "{exchanged} addresses exchanged");
                 let last: Vec<_> = methods[..half].iter().rev().copied().collect();
-                find(&mut s, None, &last);
+                find(&mut s, &mut worker, &last);
             }
         }
         for (selector, _) in methods {

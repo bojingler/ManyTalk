@@ -1034,6 +1034,33 @@ fn a_method_cache_resized_while_attempts_are_live_teaches_no_other_methods_entry
 }
 
 #[test]
+fn the_counts_are_the_same_at_every_size_of_the_method_cache() {
+    // ADR-039 D, F: the set an issue carries is the whole index at every size `--method-cache-sets`
+    // takes, so a lesson finds the method's entry, and suppresses it, in a large cache as in a
+    // small one: attempts, acceptances, drops and suppressions are the same (the review of slice
+    // WS-M2: an issue that kept 8 bits of the set failed no test).
+    let source = "| oc var sum | oc := OrderedCollection new. sum := 0. 1 to: 200 do: [ :i | \
+                  oc addLast: (i + 20) factorial printString size. \
+                  sum := sum + (i * 1071 gcd: 462) + (i + 20) factorial ]. { sum. oc asArray }";
+    for form in [Level0Form::Restricted, Level0Form::Broad] {
+        for seed in 1..=3 {
+            let run = |sets: usize| {
+                let mut s = Session::in_form(seed, form);
+                s.interp.set_method_cache_sets(sets);
+                let answer = s.eval(source);
+                assert_eq!(s.interp.method_cache().sets(), sets);
+                (answer, s.counts())
+            };
+            let small = run(64);
+            assert!(small.1.attempts > 40, "{form:?}, seed {seed}: {small:?}");
+            for sets in [2048, 1 << 16] {
+                assert_eq!(run(sets), small, "{form:?}, seed {seed}, {sets} sets");
+            }
+        }
+    }
+}
+
+#[test]
 fn an_owner_cancelled_with_live_attempts_gives_each_back_to_the_live_gauge_once() {
     // ADR-022 C.8, N.3 (slice WS-L1.4, WS-P2.2's question): a structured child with private
     // allocation issues an attempt it never observes and loops; a sibling's failure cancels it
