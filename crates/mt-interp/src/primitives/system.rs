@@ -2723,7 +2723,7 @@ pub fn class_update(
                 }
             };
             // The change, with the world stopped and nothing allocated.
-            let stop = interp.stop_world(heap, process);
+            let stop = super::objects::code_stop(interp, heap, process);
             let class = interp.scratch[base];
             let metaclass = interp.class_of(&stop, class)?;
             let current_bindings = stop.slot(class, class_object::CLASS_VARIABLES);

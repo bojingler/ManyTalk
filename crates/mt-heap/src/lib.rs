@@ -1853,6 +1853,13 @@ impl SharedHeap {
         }
     }
 
+    /// The estimate [`note_code_replaced`](Self::note_code_replaced) adds to, in words, for the
+    /// tests of its callers.
+    #[doc(hidden)]
+    pub fn code_replaced_words(&self) -> u64 {
+        self.frozen.replaced_words.load(Ordering::Relaxed)
+    }
+
     /// The frozen region's space (ADR-033 stage C).
     pub(crate) fn region_space(&self) -> &Space {
         &self.spaces[REGION]

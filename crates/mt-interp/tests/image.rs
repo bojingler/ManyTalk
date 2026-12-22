@@ -13,8 +13,9 @@ use mt_core::{Oop, WorkerId};
 use mt_heap::method_dictionary::MethodDictionary;
 use mt_heap::{Heap, HeapConfig, Roots};
 use mt_interp::{
-    AllocContext, BigIntegerOps, CompareOp, CompileRequest, CompletionFailure, Host, HostError,
-    IntegerOp, Interpreter, PrimitiveRegistry, Step, ValueSemantics,
+    AllocContext, BigIntegerOps, ClassSideBinding, CompareOp, CompileRequest, CompletionFailure,
+    DeclaredBindingsUpdate, Host, HostError, IntegerOp, Interpreter, PrimitiveRegistry, Step,
+    ValueSemantics,
 };
 use mt_process::Process;
 use mt_values::Values;
@@ -117,8 +118,9 @@ impl BigIntegerOps for BigInts {
     }
 }
 
-/// A host that keeps the transcript (unhandled-exception reports included).
-struct ReportHost(Arc<Mutex<String>>);
+/// A host that keeps the transcript (unhandled-exception reports included) and regenerates a
+/// class's declared bindings for `classUpdate`, as `manytalk`'s does.
+struct ReportHost(Arc<Mutex<String>>, Values);
 
 impl Host for ReportHost {
     fn transcript_write(&mut self, bytes: &[u8]) {
@@ -126,6 +128,27 @@ impl Host for ReportHost {
             .lock()
             .unwrap()
             .push_str(&String::from_utf8_lossy(bytes));
+    }
+
+    fn update_declared_bindings(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        class: Oop,
+        additions: &[ClassSideBinding],
+    ) -> Result<DeclaredBindingsUpdate, HostError> {
+        let additions: Vec<_> = additions
+            .iter()
+            .map(|a| {
+                mt_boot::runtime_declaration(a.form.marker(), &a.name, a.rule.as_deref()).unwrap()
+            })
+            .collect();
+        mt_boot::update_declared_bindings(heap, roots, &self.1, class, &additions)
+            .map(|updated| DeclaredBindingsUpdate {
+                method: updated.method,
+                bindings: updated.bindings,
+            })
+            .map_err(|e| HostError::Compilation(e.to_string()))
     }
 
     fn compile_and_install(
@@ -184,7 +207,10 @@ impl Session {
         interp.set_value_semantics(Box::new(Semantics(opened.values)));
         interp.set_big_integers(Box::new(BigInts(Values::new(&heap, known))));
         let transcript = Arc::new(Mutex::new(String::new()));
-        interp.set_host(Box::new(ReportHost(transcript.clone())));
+        interp.set_host(Box::new(ReportHost(
+            transcript.clone(),
+            Values::new(&heap, known),
+        )));
         let mut heap = heap;
         // The in-image boot phase (ADR-009), as `manytalk build` runs it: `Smalltalk bootstrap`
         // in a shared process initialises the `#globals` instances and the class-side state
@@ -1287,4 +1313,275 @@ fn a_removal_keeps_its_arrays_where_the_heap_refuses_smaller_ones() {
     let shrunk = dictionary_at(&s, class);
     assert_eq!((shrunk.size(), shrunk.capacity()), ((1 << 12) - 2, 1 << 13));
     check(&s, gone, &selectors);
+}
+
+/// What another worker's installations do to the class at place `class` of the pinned oops: the
+/// method at `method` under each of `selectors`, the dictionary grown where it has no room.
+#[cfg(debug_assertions)]
+fn install_elsewhere(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    class: usize,
+    selectors: &[usize],
+    method: usize,
+) {
+    use mt_heap::method_dictionary::{Inserted, capacity_for};
+    let array_class = interp
+        .well_known_class(mt_core::layout::well_known_classes::ARRAY)
+        .unwrap();
+    let dictionary = |interp: &Interpreter, heap: &Heap| {
+        MethodDictionary::of_class(heap, interp.pinned_roots()[class])
+            .unwrap()
+            .unwrap()
+    };
+    for &selector in selectors {
+        let insert = |interp: &Interpreter, heap: &Heap| {
+            let [selector, method] = [selector, method].map(|i| interp.pinned_roots()[i]);
+            dictionary(interp, heap).insert(heap, selector, method)
+        };
+        if insert(interp, heap) != Ok(Inserted::Full) {
+            continue;
+        }
+        let mark = interp.pinned_roots().len();
+        let capacity = capacity_for(dictionary(interp, heap).size() + 1);
+        for _ in 0..2 {
+            let request = mt_heap::AllocRequest::pointers(array_class, capacity)
+                .with_tag(mt_core::Tag::RUNTIME);
+            let array = interp.alloc(heap, process, request).unwrap();
+            interp.pinned().push(array);
+        }
+        let [selectors, methods] = [mark, mark + 1].map(|i| interp.pinned_roots()[i]);
+        dictionary(interp, heap)
+            .move_into(heap, selectors, methods)
+            .unwrap();
+        interp.pinned().truncate(mark);
+        assert_eq!(insert(interp, heap), Ok(Inserted::Added));
+    }
+}
+
+/// Makes `change`, then answers the world stops it entered, the class at `class` changed before the
+/// first of them, after the preparation, as another worker would: `others` installed, or, for
+/// `None`, its dictionary taken away.
+#[cfg(debug_assertions)]
+fn stops_beside_another_worker(
+    s: &mut Session,
+    class: usize,
+    others: Option<&[usize]>,
+    method: usize,
+    change: impl FnOnce(&mut Session),
+) -> usize {
+    use mt_interp::primitives::before_code_stops;
+    let stops = std::rc::Rc::new(std::cell::Cell::new(0));
+    let (counted, others) = (stops.clone(), others.map(<[usize]>::to_vec));
+    before_code_stops(Some(Box::new(move |interp, heap, process| {
+        counted.set(counted.get() + 1);
+        match &others {
+            _ if counted.get() > 1 => {}
+            Some(others) => install_elsewhere(interp, heap, process, class, others, method),
+            None => heap.set_slot(
+                interp.pinned_roots()[class],
+                mt_core::layout::class_object::METHOD_DICTIONARY,
+                heap.nil(),
+            ),
+        }
+    })));
+    change(s);
+    before_code_stops(None);
+    stops.get()
+}
+
+/// Installs fresh selectors into the class at `class` until its dictionary has room for exactly
+/// `room` more: their places.
+#[cfg(debug_assertions)]
+fn fill_dictionary(s: &mut Session, class: usize, method: usize, room: usize) -> Vec<usize> {
+    use mt_heap::method_dictionary::has_room;
+    let mut selectors = Vec::new();
+    loop {
+        let d = dictionary_at(s, class);
+        if has_room(d.size() + room, d.capacity()) && !has_room(d.size() + room + 1, d.capacity()) {
+            return selectors;
+        }
+        let name = format!("wsM1Fill{}", s.interp.pinned_roots().len());
+        let selector = fresh_symbol(s, &name);
+        install_pinned(s, class, selector, method);
+        selectors.push(selector);
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_change_prepared_before_another_workers_is_prepared_again_or_made_in_what_is_there() {
+    // The re-check inside the stop (ADR-039 D; ADR-015 H7), the review of slice WS-M1: another
+    // worker's change between the preparation and the stop, made there by `before_code_stops`
+    // rather than by a race. An installation whose preparation is stale writes nothing and is
+    // prepared again; answered as made, its method would be lost without a word.
+    use mt_heap::method_dictionary::{has_room, shrunk_capacity};
+    let fresh = |s: &mut Session, n: usize| -> Vec<usize> {
+        (0..n)
+            .map(|_| {
+                let name = format!("wsM1Other{}", s.interp.pinned_roots().len());
+                fresh_symbol(s, &name)
+            })
+            .collect()
+    };
+    let (mut s, class, method) = dictionary_session();
+    let own = dictionary_at(&s, class).size();
+    let mut installed: Vec<usize> = Vec::new();
+    let all_found = |s: &Session, installed: &[usize]| {
+        assert_eq!(dictionary_at(s, class).size(), own + installed.len());
+        let expected = Some(s.interp.pinned_roots()[method]);
+        assert!(
+            installed
+                .iter()
+                .all(|i| looked_up(s, class, *i) == expected)
+        );
+    };
+    // The last room taken; the larger arrays, twice the slots, outgrown by as many as fill four
+    // times the slots; the same selector installed, the larger arrays not needed any more.
+    for (case, room, stops) in [("taken", 1, 2), ("outgrown", 0, 2), ("the same", 0, 1)] {
+        installed.extend(fill_dictionary(&mut s, class, method, room));
+        let before = dictionary_at(&s, class);
+        let others = match case {
+            "outgrown" => {
+                let slots = 4 * before.capacity();
+                let most = (1..).take_while(|n| has_room(*n, slots)).count();
+                fresh(&mut s, most - before.size())
+            }
+            _ => fresh(&mut s, 1),
+        };
+        let selector = match case {
+            "the same" => others[0],
+            _ => fresh(&mut s, 1)[0],
+        };
+        let epoch = s.interp.code_epoch();
+        let made = stops_beside_another_worker(&mut s, class, Some(&others), method, |s| {
+            install_pinned(s, class, selector, method);
+        });
+        assert_eq!(made, stops, "{case}");
+        assert_eq!(s.interp.code_epoch(), epoch + 1, "{case}: one change");
+        installed.extend(others);
+        if case != "the same" {
+            installed.push(selector);
+        }
+        all_found(&s, &installed);
+    }
+    // A removal whose smaller arrays no longer hold the entries is made in the arrays there are:
+    // never prepared again, never refused.
+    let smaller = loop {
+        let d = dictionary_at(&s, class);
+        if let Some(smaller) = shrunk_capacity(d.size() - 1, d.capacity()) {
+            break smaller;
+        }
+        let gone = installed.pop().unwrap();
+        remove_pinned(&mut s, class, gone);
+    };
+    let before = dictionary_at(&s, class);
+    let others = fresh(&mut s, smaller / 2);
+    assert!(!has_room(before.size() - 1 + others.len(), smaller));
+    let gone = installed.pop().unwrap();
+    let made = stops_beside_another_worker(&mut s, class, Some(&others), method, |s| {
+        remove_pinned(s, class, gone);
+    });
+    assert_eq!(made, 1, "a removal is never prepared again");
+    installed.extend(others);
+    assert_eq!(dictionary_at(&s, class).capacity(), before.capacity());
+    assert_eq!(looked_up(&s, class, gone), None);
+    all_found(&s, &installed);
+    // A dictionary gone altogether, which no primitive does: none was prepared for a class that
+    // had one.
+    let selector = fresh(&mut s, 1)[0];
+    let made = stops_beside_another_worker(&mut s, class, None, method, |s| {
+        install_pinned(s, class, selector, method);
+    });
+    assert_eq!(made, 2, "no dictionary: prepared again");
+    assert_eq!(dictionary_at(&s, class).size(), 1);
+    assert_eq!(
+        looked_up(&s, class, selector),
+        Some(s.interp.pinned_roots()[method])
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_class_update_prepared_before_another_workers_installation_is_prepared_again() {
+    // `classUpdate`'s regenerated `initializeDeclaredBindings` (ADR-021 C.8) goes into the
+    // metaclass's dictionary through the installation's module (ADR-039 D): another worker takes
+    // the last room between the preparation and the stop, and the update is prepared again, its
+    // method and its binding installed together (the review of slice WS-M1: without the second
+    // round the binding came without the method, and no test said so).
+    let (mut s, class, method) = dictionary_session();
+    let metaclass = s.eval(s.interp.pinned_roots()[class], "class", &[]);
+    let metaclass = pin(&mut s, metaclass);
+    let generated = s.symbol("initializeDeclaredBindings");
+    let generated = pin(&mut s, generated);
+    assert_eq!(looked_up(&s, metaclass, generated), None);
+    let filled = fill_dictionary(&mut s, metaclass, method, 1);
+    let size = dictionary_at(&s, metaclass).size();
+    let other = fresh_symbol(&mut s, "wsM1BesideTheUpdate");
+    let entry = s.string("dynamic WsM1Mode := #off");
+    let entries = s.eval(s.global("Array"), "with:", &[entry]);
+    let key = s.symbol("classVars");
+    let pair = s.eval(s.global("Association"), "key:value:", &[key, entries]);
+    let update = s.eval(s.global("Array"), "with:", &[pair]);
+    let update = pin(&mut s, update);
+    let epoch = s.interp.code_epoch();
+    let made = stops_beside_another_worker(&mut s, metaclass, Some(&[other]), method, |s| {
+        let [class, update] = [class, update].map(|i| s.interp.pinned_roots()[i]);
+        s.eval(class, "privateUpdate:", &[update]);
+    });
+    assert_eq!(made, 2, "prepared again");
+    assert_eq!(s.interp.code_epoch(), epoch + 1, "one change");
+    assert_eq!(dictionary_at(&s, metaclass).size(), size + 2);
+    assert!(looked_up(&s, metaclass, generated).is_some_and(|m| m != s.heap.nil()));
+    let expected = Some(s.interp.pinned_roots()[method]);
+    for selector in filled.into_iter().chain([other]) {
+        assert_eq!(looked_up(&s, metaclass, selector), expected);
+    }
+    let names = s.eval(s.interp.pinned_roots()[class], "classVariableNames", &[]);
+    let names: Vec<String> = (0..s.heap.len(names))
+        .map(|i| s.text(s.heap.slot(names, i)))
+        .collect();
+    assert_eq!(
+        names,
+        ["Limit", "Hits", "WsM1Mode"],
+        "the binding came with it"
+    );
+}
+
+#[test]
+fn a_frozen_method_replaced_or_removed_is_counted_as_the_regions_garbage() {
+    // ADR-033 H.9 (the batch review's m4): the estimate a ceiling's collection reads grows by the
+    // method an installation replaces and by the one a removal takes out, where the load put them
+    // into the frozen region; a new entry adds nothing. The review of slice WS-M1: dropping either
+    // call failed no test.
+    let (mut s, class, method) = dictionary_session_with(HeapConfig {
+        frozen: true,
+        ..HeapConfig::default()
+    });
+    assert!(s.heap.frozen_code().formed);
+    let metaclass = s.eval(s.interp.pinned_roots()[class], "class", &[]);
+    let metaclass = pin(&mut s, metaclass);
+    let [replaced, removed] = ["limit", "hits"].map(|name| {
+        let selector = s.symbol(name);
+        pin(&mut s, selector)
+    });
+    // An object's words: its two headers and its slots.
+    let words = |s: &Session, selector: usize| {
+        let held = looked_up(s, metaclass, selector).expect("the fixture's own method");
+        2 + s.heap.len(held) as u64
+    };
+    let expected = [words(&s, replaced), words(&s, removed)];
+    assert_eq!(s.heap.code_replaced_words(), 0);
+    let new = fresh_symbol(&mut s, "wsM1NewBesideTheFrozen");
+    install_pinned(&mut s, metaclass, new, method);
+    assert_eq!(s.heap.code_replaced_words(), 0, "nothing replaced");
+    install_pinned(&mut s, metaclass, replaced, method);
+    assert_eq!(s.heap.code_replaced_words(), expected[0], "replaced");
+    remove_pinned(&mut s, metaclass, removed);
+    assert_eq!(
+        s.heap.code_replaced_words(),
+        expected[0] + expected[1],
+        "removed"
+    );
 }

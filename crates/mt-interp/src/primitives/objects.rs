@@ -1267,7 +1267,7 @@ pub fn behavior_install_method(
             call.receiver(process),
             call.arg(process, 0),
         )?;
-        let stop = interp.stop_world(heap, process);
+        let stop = code_stop(interp, heap, process);
         let (class, selector, new_method) = (
             call.receiver(process),
             call.arg(process, 0),
@@ -1283,6 +1283,42 @@ pub fn behavior_install_method(
             return ret(call.receiver(process));
         }
     }
+}
+
+/// The world stop of a change of a method dictionary ([`Interpreter::stop_world`]), entered with
+/// what the change needs prepared. The wait for it is where another worker's change makes the
+/// preparation stale; a debug build runs there what a test set ([`before_code_stops`]).
+pub(super) fn code_stop<'h>(
+    interp: &mut Interpreter,
+    heap: &'h mut Heap,
+    process: &mut Process,
+) -> mt_heap::WorldStop<'h> {
+    #[cfg(debug_assertions)]
+    if let Some(mut change) = BEFORE_CODE_STOPS.take() {
+        change(interp, heap, process);
+        BEFORE_CODE_STOPS.set(Some(change));
+    }
+    interp.stop_world(heap, process)
+}
+
+/// What a test runs between a dictionary change's preparation and its world stop.
+#[cfg(debug_assertions)]
+pub type BeforeCodeStop = Box<dyn FnMut(&mut Interpreter, &mut Heap, &mut Process)>;
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static BEFORE_CODE_STOPS: std::cell::Cell<Option<BeforeCodeStop>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Debug builds, for the tests: has this thread run `change` — in place of another worker's —
+/// after the preparation of an installation, a removal or a class update and before its world stop
+/// ([`code_stop`]), at every one until it is set anew; `None` for nothing. A GC point, as the wait
+/// for the stop is.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn before_code_stops(change: Option<BeforeCodeStop>) {
+    BEFORE_CODE_STOPS.set(change);
 }
 
 /// What the installation of one entry into a class's method dictionary needs of the heap,
@@ -1447,7 +1483,7 @@ pub fn behavior_remove_selector(
     }
     let mark = interp.scratch.len();
     let smaller = prepare_shrinking(interp, heap, process, class)?;
-    let stop = interp.stop_world(heap, process);
+    let stop = code_stop(interp, heap, process);
     let (class, selector) = (call.receiver(process), call.arg(process, 0));
     let removed = remove_prepared(interp, &stop, class, selector, smaller)?;
     if removed {

@@ -38,6 +38,9 @@ mod speculative;
 mod system;
 mod text;
 
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub use objects::{BeforeCodeStop, before_code_stops};
 pub(crate) use text::CharPositions;
 #[doc(hidden)]
 pub use text::char_positions_stale;

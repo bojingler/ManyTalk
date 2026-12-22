@@ -529,6 +529,11 @@ the cache (C.2, I) is M2's. What the build settled, added or corrected:
    most now, so that they no longer cluster (a class of 20 000: 413 steps an entry, 8 537 before
    the slice). What a hashed collection of the corpus costs that grows while it takes another's
    elements is the collections' own and older than this ADR.
+9. **The re-check inside the stop** is forced, not raced: a debug build runs what a test set between
+   the preparation and the stop (`mt_interp::primitives::before_code_stops`), so that another
+   worker's change falls there every time — the last room taken, the prepared arrays outgrown, the
+   selector installed meanwhile, the smaller arrays too small, and a class update's dictionary
+   filled.
 
 **The counts taken again** (untimed; section Evidence's patch at the lookup and the installation,
 over the parent of this slice and over the slice; the second build machine). The suite is the
@@ -551,5 +556,7 @@ wrap around the arrays' end arise at any size; `mt-interp`'s `tests/image.rs` dr
 primitives and lookup over the kernel image (20 000 and 70 000 methods in one class, hierarchies 40
 and 200 deep, colliding Symbols found at test time, a removal in a heap that refuses the smaller
 arrays), and `ClassDefinitionTest` a class update at every size of the class side from 0 to 12
-methods. The review added the snapshot's steps at up to 20 000 methods. Each was seen failing under a seeded defect, the linear scan's cost among them (every home
+methods. The review added the snapshot's steps at up to 20 000 methods, the re-check's cases (9),
+the frozen region's count of a replaced and a removed method (6), and in `BehaviorSnapshotTest` two
+races: writers and readers of one dictionary, and a class update beside writers of the class side. Each was seen failing under a seeded defect, the linear scan's cost among them (every home
 slot 0).
