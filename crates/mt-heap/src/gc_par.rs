@@ -2595,6 +2595,7 @@ mod imp {
                 };
                 body(&mut leader);
             }
+            lap!(leader.laps, join_ns);
             // ADR-023 D.3: the strong edges are closed and the fixpoint done — nothing copies a
             // Symbol from here on —, the helpers gone (on the reservation's arm the to-space viewed
             // once more: the job's retraction waited for every helper, after their carves).

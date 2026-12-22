@@ -3912,6 +3912,9 @@ struct Slid {
     /// The ends of the mark, the summary, the slide and the clear (measuring build `gc-log`).
     #[cfg(feature = "gc-log")]
     phases: [Instant; 4],
+    /// The symbol table's pass, in nanoseconds (measuring build `gc-log`).
+    #[cfg(feature = "gc-log")]
+    symbols_ns: u64,
 }
 
 impl SharedHeap {
@@ -4347,6 +4350,8 @@ impl SharedHeap {
             holding,
             #[cfg(feature = "gc-log")]
             phases,
+            #[cfg(feature = "gc-log")]
+            symbols_ns,
         } = or_abort("leader", || {
             // Step 1, the mark (A.2): the symbol table's array first, its slots never traced.
             if let Some(table) = symbols {
@@ -4384,9 +4389,13 @@ impl SharedHeap {
                 }
             }
             leader.finish_ephemerons();
+            #[cfg(feature = "gc-log")]
+            let symbols_start = Instant::now();
             if let Some(table) = symbols {
                 leader.settle_symbols(table);
             }
+            #[cfg(feature = "gc-log")]
+            let symbols_ns = symbols_start.elapsed().as_nanos() as u64;
             leader.process_weak();
             // ADR-037 H (slice WS-Y4): space 3's marked objects to the tail.
             let tail_end = leader.evacuate();
@@ -4605,6 +4614,8 @@ impl SharedHeap {
                 holding: ne_len,
                 #[cfg(feature = "gc-log")]
                 phases: [mark_end, summary_end, slide_end, Instant::now()],
+                #[cfg(feature = "gc-log")]
+                symbols_ns,
             }
         });
         finish.end();
@@ -4838,6 +4849,8 @@ impl SharedHeap {
                     chain_run: u64::from(run_longest(&job.run)),
                     rescans,
                     mark_ns: ns(started, mark_end),
+                    symbols_ns,
+                    symbol_slots: symbols.map_or(0, |table| table.slots as u64),
                     summary_ns: ns(mark_end, summary_end),
                     slide_ns: ns(summary_end, slide_end),
                     clear_ns: ns(slide_end, clear_end),
