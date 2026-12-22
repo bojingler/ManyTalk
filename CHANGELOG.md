@@ -55,6 +55,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **`check.sh`'s interrupt tests on Windows** (0.8.2's known limit; D202):
   `tools/tests/test_check_interrupt.py` hands its bash program to bash as a file instead of one
   `-c` argument, which Git Bash's runtime cut at 8 186 characters; both Windows tests pass again.
+- **A heap test that hung on a loaded machine** (WS-K66, WS-K99; slice WS-S3): a finished worker's
+  handle stayed attached, and the last collection waited for it for ever. The test's defect alone.
 
 ### Changed
 
@@ -76,6 +78,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   a Symbol after a rehash, 384 KiB more in today's image, and doubles as it grows. The loader
   refuses an image without a symbol table, with one a lookup could not trust, or with a completed
   Symbol whose name is not UTF-8 or whose stored hash is not its name's.
+- **The symbol table's weak pass runs on the collection's threads** (ADR-038 H (d); slice WS-S3).
+  One thread read the table's every slot while the copy ran on up to sixteen: 23 % of a global stop
+  at 30 000 classes, 46 % without the code region, now below 5 % and about 10 % (counted on a shared
+  machine, no timed reading). The slots are shared where each thread has 8 192 of them, in the
+  parallel copy and in the compaction; `gc-log` reads the pass of a compaction too, and the helpers'
+  end apart from it.
 - **The job slot's refused claims are counted** (ADR-032 A.3, slice WS-K99's claim of the entry
   word; RV-K99's nit; slice WS-LS2): `RuntimeDiagnostics copyThreads` appends `refusedClaims`, the
   jobs that found the copy threads' slot holding another heap's and ran without helpers; the
