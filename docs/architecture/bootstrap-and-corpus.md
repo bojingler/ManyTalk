@@ -111,8 +111,10 @@ audit's F25). The cure is the walk, not the probe: `HashedCollection class >> sl
 to 64 slots ascending and a larger table in seven lanes, slots 1, 8, 15 and so on, then 2, 9, 16.
 
 - **One place knows it.** The hashed collections' `do:` and `associationsDo:`, the weak collections'
-  and `SharedDictionary`'s over its snapshot of the buckets call it; no other method reads a table
-  in its own order. Lookups, insertions and removals are as they were. `growTo:` rehashes ascending:
+  and `SharedDictionary`'s over its snapshot of the buckets call it; no other method of the corpus
+  reads a table in an order of its own. The host reads two ascending (`host.rs`'s
+  `hashed_collection_array`): the Dictionaries of a run-time value class's constraints and
+  projection. Lookups, insertions and removals are as they were. `growTo:` rehashes ascending:
   the new table is twice the old one.
 - **Positions.** The parallel and transactional operations take theirs from `do:` (`asArray`) before
   the first callback (§11.2, §20.2), so the reference executor and the parallel one agree.

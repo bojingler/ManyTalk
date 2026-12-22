@@ -17,11 +17,16 @@ positions from it before the first callback (§11.2), and their children use tha
 (§20.2): a mapping's results stand where do: supplied their elements, under every executor.
 
 A block that changes the collection it is walked on: at:put: under a present key moves nothing;
-what add: or at:put: adds may make the table grow, and the walk goes on over the one it began on,
-supplying each entry that stayed there once. A removal moves entries after it in their run, as it
-always has, so that the walk may miss some or supply some again — again up to one in a hundred in
-a large table, whose runs the lanes pass several times. Every walk ends. To remove while
-enumerating, enumerate a copy or use reject:."
+what add: or at:put: adds may make the table grow, and the walk goes on over the one it began
+on, supplying each entry that stayed there once. A removal moves entries after it in their run,
+so that a walk under way misses some that stay and supplies others twice. A block that removes
+every second entry it is given misses a quarter to a third of those that stay in a table three
+quarters full, as it always has, and above 64 slots meets up to one in a hundred of the table's
+entries again. A block that removes other entries disturbs, above 64 slots, the runs of the
+whole table, which the lanes pass seven times: it misses two to three in a hundred of such a
+table's entries though they stay, and meets as many again, where the ascending walk disturbed
+one or two entries in all. Every walk ends. To remove while enumerating, enumerate a copy, or
+collect first and remove after."
 Class {
 	#name : #HashedCollection,
 	#superclass : #Collection,

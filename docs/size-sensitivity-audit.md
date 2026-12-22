@@ -410,6 +410,13 @@ Set taken into another of the same capacity, 38 % full:
 | 90 000 into 49 300 | over 10 000 | 2 942 | 355 | 342 | 341 | 347 |
 | 98 304 into 49 300 | over 10 000 | 321 | 351 | 331 | 328 | 334 |
 
+The weak collections, whose tables are their own, cost 545 to 829 steps an element (WeakIdentitySet)
+and 627 to 918 (WeakIdentityKeyDictionary) at 1 000 to 100 000 elements. A Dictionary filled from a
+SharedDictionary of 1 024 buckets costs 413, 422, 453 and 462 at 768, 1 536, 3 072 and 5 120
+entries, where slot order cost 397, 3 735, 6 834 and 8 022. Buckets hold chains and can be more
+crowded than the 3/4 the bound below assumes: at ten and twenty entries a bucket the cost is 912 and
+1 319 (from a list 370), and `new:` with the number of entries avoids it.
+
 *Why the walk and not the probe.* A probe start that depends on the capacity (`hash // capacity +
 hash \\ capacity`) cures the growing table but not the merge at equal capacity (8 104 and 33 203
 steps, the first two rows), and costs every lookup 4 to 7 steps of 110 to 150, at 12 elements 23 to
@@ -437,6 +444,20 @@ C, and stayed within the same probes in the simulation.
 `do:` over 1 000 slots 25 400 → 25 532 steps sparse and 29 528 → 29 660 full, over 100 000 slots
 2 537 528 → 2 537 660 and 2 950 028 → 2 950 160, and the same differences for `keysAndValuesDo:`,
 `detect:ifNone:` and `Dictionary includes:`; `size`, `isEmpty` and `includes:` are unchanged.
+
+*A block that removes from the collection it is walked on.* The lanes pass each run several times,
+so a removal of other entries disturbs the whole table under the walk, not only the run it stands
+in. A Set of 24 000 in 32 768 slots, elements that stay but are never supplied / supplied twice:
+
+| Removed by the block | Slot order | Seven lanes |
+|---|---|---|
+| every other element, once, half way (12 000 stay) | 2 / 1 | 801 / 787 |
+| each element's double (14 586; 14 666 stay) | 0 / 1 | 640 / 706 |
+| one in sixteen, once, half way (22 500 stay) | 2 / 1 | 434 / 504 |
+| the element supplied, when even (14 146; 13 775 stay) | 4 300 / 0 | 3 582 / 243 |
+
+No enumeration was defined under such a block, and the structured operations take a snapshot
+(§11.2); HashedCollection's comment says what to do instead.
 
 *Open, for a timed run*: seven slots are 56 bytes, less than a cache line, so each lane reads nearly
 every line of the table, and a table far larger than the caches is streamed from memory seven times
@@ -840,5 +861,13 @@ the other cliffs, and advice last. Sizes as in section 2.
 14. **The hashed collections' walk (F25; quadratic from a thousand elements; S).** *Done by slice
     WS-K100*: one walk in seven lanes for every hashed collection of the corpus, the exporter's
     order with it.
+
+15. **Elements chosen by their hashes (F25's rest; open, no slice).** No walk cures a table whose
+    elements were chosen by hash: the first ten elements of each of many Sets of 1 000 come from the
+    same few slots, and all want the same few slots of the Set they are put into. 1 000 such
+    elements cost 29 944 steps each and 3 000 cost 47 270 (slot order 35 998 and 52 296), and
+    sorting them first changes nothing (29 932 and 47 264). A probe start that differs from table to
+    table might (not counted), at a price for every lookup (section 6); a program that takes a few
+    elements of many collections can gather them in an OrderedCollection.
 
 F13 to F15 need no slice of their own.
