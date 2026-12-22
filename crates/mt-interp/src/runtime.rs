@@ -367,8 +367,8 @@ pub struct KnownSelectors {
     pub value: Oop,
     /// `value:`
     pub value1: Oop,
-    /// `new`
-    pub new: Oop,
+    /// `new:`
+    pub new_sized: Oop,
     /// `at:put:`
     pub at_put: Oop,
     /// `==`: answered by the runtime before any lookup, for every receiver (the administrator's
@@ -413,7 +413,7 @@ impl KnownSelectors {
             signal: find("signal"),
             value: find("value"),
             value1: find("value:"),
-            new: find("new"),
+            new_sized: find("new:"),
             at_put: find("at:put:"),
             identical: special_selector(mt_bytecode::SpecialSelector::Identical, "=="),
             not_identical: special_selector(mt_bytecode::SpecialSelector::NotIdentical, "~~"),
@@ -431,7 +431,7 @@ impl KnownSelectors {
             &mut self.signal,
             &mut self.value,
             &mut self.value1,
-            &mut self.new,
+            &mut self.new_sized,
             &mut self.at_put,
             &mut self.identical,
             &mut self.not_identical,

@@ -225,7 +225,7 @@ empty or out of range, which it already treats as "no way holds the method".
 | `manytalk` `cli.rs` (the runtime options), the session's configuration, `docs/cli.md` | `--method-cache-sets` and `MANYTALK_METHOD_CACHE_SETS` (section I) |
 | Restricted Level 0's per-slot arrays (`level0`, `level0_record`, `level0-bound`'s) | sized with the cache: 5 bytes a slot, 160 KiB a worker at 16 384 sets, only where the flag considers a send |
 | The JIT (`mt-jit`, `mt-interp`'s `jit.rs`) | nothing: its inline caches keep their layout and the epoch; an inline cache's miss reaches a cheaper lookup |
-| `Behavior >> methodDictionary`'s snapshot (ADR-021 L.12) | its order becomes the slots' (an `IdentityDictionary` answers it, whose order is its own already) |
+| `Behavior >> methodDictionary`'s snapshot (ADR-021 L.12) | its copy follows the slots, the order of the hashes' low bits; the `IdentityDictionary` that answers it is made at its full size (`new:` the count) — one that grew while it took the entries in that order probed ever longer runs, quadratic in the methods (the notes of slice WS-M1, 8) |
 
 ADR-026 B.5 is amended by the slice that builds b (the geometry from the session, the stamp's
 clear); ADR-005 by section G's format; ADR-036 B.6 gains a note that the clears in O(1) leave the
@@ -506,6 +506,29 @@ the cache (C.2, I) is M2's. What the build settled, added or corrected:
 7. **The loader's check** (E.1) also refuses a selector in two slots, a method without a selector or
    the reverse, arrays of different lengths or of no power of two, and a SIZE outside the load
    factor. It reads each dictionary's slots once, plus one probe sequence a selector.
+8. **The snapshot is made at its full size.** `Behavior >> methodDictionary` copies the entries in
+   slot order, sorted by their hashes' low bits, and answers an `IdentityDictionary`, which probes
+   by the same bits. Grown from its smallest size as it was before, it took each half of the
+   entries into one half of its slots, in one run: the review counted 12.8 million interpreter
+   steps for a class of 5 000 methods and 158 million for one of 20 000, where the linear
+   dictionary's order of installation had cost 1.7 and 7.2 million. `IdentityDictionary new: count`
+   has room for every entry from the start, and in a table that does not grow the order of the
+   entries does not change what they cost together:
+
+   | Steps a method | 250 | 1 000 | 5 000 | 20 000 | every kernel class |
+   |---|---:|---:|---:|---:|---:|
+   | Before the slice | 396 | 377 | 349 | 358 | 2.56 million in all |
+   | The slice as first built | 550 | 536 | 2 562 | 7 919 | 2.69 million |
+   | Made at its full size | 126 | 131 | 130 | 130 | 1.33 million |
+
+   Every other reader of a dictionary's or the symbol table's slots was read for the same pattern.
+   `move_into`, the symbol table's growth, the re-form's and the builder's tables are made at their
+   full size; `methodsHoldingBindingsNamed` answers an Array; `ImageView`'s readers are the host's,
+   whose tables hash otherwise. The corpus's readers go through the snapshot: `allSelectors`' Set
+   and the selector index's dictionaries grow while they take its keys, and those are half full at
+   most now, so that they no longer cluster (a class of 20 000: 413 steps an entry, 8 537 before
+   the slice). What a hashed collection of the corpus costs that grows while it takes another's
+   elements is the collections' own and older than this ADR.
 
 **The counts taken again** (untimed; section Evidence's patch at the lookup and the installation,
 over the parent of this slice and over the slice; the second build machine). The suite is the
@@ -528,5 +551,5 @@ wrap around the arrays' end arise at any size; `mt-interp`'s `tests/image.rs` dr
 primitives and lookup over the kernel image (20 000 and 70 000 methods in one class, hierarchies 40
 and 200 deep, colliding Symbols found at test time, a removal in a heap that refuses the smaller
 arrays), and `ClassDefinitionTest` a class update at every size of the class side from 0 to 12
-methods. Each was seen failing under a seeded defect, the linear scan's cost among them (every home
+methods. The review added the snapshot's steps at up to 20 000 methods. Each was seen failing under a seeded defect, the linear scan's cost among them (every home
 slot 0).

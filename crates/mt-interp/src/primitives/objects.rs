@@ -994,7 +994,7 @@ pub fn behavior_subclasses(
 }
 
 /// `Behavior >> methodDictionary`: a fresh `IdentityDictionary` snapshot, built by a native
-/// continuation frame (`IdentityDictionary new`, then one `at:put:` per entry) over a
+/// continuation frame (`IdentityDictionary new:` the count, then one `at:put:` per entry) over a
 /// **consistent copy** of the method dictionary (ADR-021 L.12, slice A11.1). The method
 /// dictionary is changed in place by its installers (a method replaced or a new entry placed by its
 /// selector's hash, the entries after a removed one shifted back; ADR-039 B, slice WS-M1), under

@@ -637,7 +637,7 @@ impl World {
             "signal",
             "value",
             "value:",
-            "new",
+            "new:",
             "at:put:",
         ] {
             self.intern(s);

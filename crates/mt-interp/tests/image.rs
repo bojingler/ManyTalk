@@ -285,6 +285,25 @@ transcript:
         )
     }
 
+    /// The interpreter's steps of [`eval`](Self::eval)'s send, its answer pinned.
+    fn steps(&mut self, receiver: Oop, selector: &str, args: &[Oop]) -> u64 {
+        let sel = self.symbol(selector);
+        self.interp
+            .start_send(&mut self.heap, &mut self.process, receiver, sel, args)
+            .unwrap();
+        for steps in 1..=50_000_000 {
+            match self.interp.step(&mut self.heap, &mut self.process) {
+                Step::Continue | Step::Yield => {}
+                Step::Done(v) => {
+                    self.interp.pinned().push(v);
+                    return steps;
+                }
+                other => panic!("{selector}: {other:?}\n{}", describe(self)),
+            }
+        }
+        panic!("{selector}: step budget exhausted")
+    }
+
     fn eval(&mut self, receiver: Oop, selector: &str, args: &[Oop]) -> Oop {
         match self.send(receiver, selector, args) {
             Step::Done(v) => {
@@ -1171,6 +1190,41 @@ fn a_dictionarys_snapshot_holds_every_entry_wherever_it_lies() {
             let answered = s.eval(held, "at:", &[selector]);
             assert_eq!(answered, s.interp.pinned_roots()[method]);
         }
+    }
+}
+
+#[test]
+fn a_dictionarys_snapshot_costs_steps_by_its_entries_not_by_their_square() {
+    // ADR-039 D, the review of slice WS-M1: the snapshot's copy follows the slots, the order of
+    // the hashes' low bits, and an `IdentityDictionary` that grew while it took them in that order
+    // laid them in one run — 640 steps a method of 1 000, 7 900 of 20 000. Made at its full size
+    // it reads as many slots whatever the order: the steps a method costs are bounded for classes
+    // of a hundred methods as for one of 20 000, and for the counts at which the copied table is
+    // fullest (2^k + 2^k / 3) and emptiest (the entry that doubled it), and at a power of two,
+    // where the new table's home slots order the entries as the copy does.
+    let (mut s, class, method) = dictionary_session();
+    let own = dictionary_at(&s, class).size();
+    let mut installed = own;
+    for methods in [100, 1_000, 2_730, 2_731, 16_384, 20_000] {
+        while installed < methods {
+            let selector = fresh_symbol(&mut s, &format!("wsM1Steps{installed}"));
+            install_pinned(&mut s, class, selector, method);
+            s.interp.pinned().truncate(selector);
+            installed += 1;
+        }
+        let receiver = s.interp.pinned_roots()[class];
+        let steps = s.steps(receiver, "methodDictionary", &[]);
+        let snapshot = s.interp.pinned().pop().unwrap();
+        let size = s.eval(snapshot, "size", &[]);
+        assert_eq!(s.int(size) as usize, methods);
+        println!(
+            "{methods} methods: {steps} steps, {} a method",
+            steps / methods as u64
+        );
+        assert!(
+            steps <= 200 * methods as u64,
+            "{steps} steps for the snapshot of {methods} methods"
+        );
     }
 }
 
