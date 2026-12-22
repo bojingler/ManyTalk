@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 
 use mt_boot::inspect::INSPECT_BASE;
 use mt_boot::{
-    BootOptions, BootPlan, CompleterError, HeapBuildError, HeapImageBuilder, ImageView, LowerError,
-    ValuesCompleter, build_image_bytes, class_index_of, image_flags, image_meta, inspect_image,
-    known_classes, lower_plan, open_image_bytes, persisted_values_state, plan_corpus,
-    restore_values,
+    BootOptions, BootPlan, CompleterError, HeapBuildError, HeapImageBuilder, ImageView, LiveHeap,
+    LowerError, ValuesCompleter, build_image_bytes, class_index_of, image_flags, image_meta,
+    inspect_image, known_classes, lower_plan, open_image_bytes, persisted_values_state,
+    plan_corpus, restore_values,
 };
 use mt_bytecode::layout::{block, method};
 use mt_bytecode::{Instruction, SpecialSelector};
@@ -1010,6 +1010,46 @@ fn an_image_carrying_a_second_nil_true_or_false_is_refused() {
             ),
         }
     }
+}
+
+/// The live compiler's interning (`LiveHeap::intern_symbol`; ADR-038 B) through two rehashes of the
+/// table it shares with the interpreter: it allocates the array the rule asks for, every name is one
+/// Symbol, and the image's own stay found.
+#[test]
+fn the_live_compiler_interns_through_a_rehash() {
+    use mt_boot::ImageBuilder;
+    let plan = plan_kernel("live-rehash", TEST_CLASSES, GLOBALS);
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let options = BootOptions::default();
+    let (bytes, _) = build_image_bytes(&plan, &options, Box::new(ValuesCompleter::new())).unwrap();
+    let loaded = Heap::load(&bytes, 0x4000_0000).unwrap();
+    let mut heap = loaded.heap;
+    let values = restore_values(&heap, &loaded.roots).unwrap();
+    let mut roots = mt_heap::RootSet { oops: loaded.roots };
+    let yourself = ImageView::new(&heap).unwrap().find_symbol("yourself");
+    let before = heap.check_symbols().unwrap();
+    let mut live = LiveHeap::new(&mut heap, &mut roots, &values).unwrap();
+    let mut names = Vec::new();
+    while live.heap().check_symbols().unwrap().slots < 4 * before.slots {
+        let name = format!("live{}", names.len());
+        let symbol = live.intern_symbol(&name).unwrap();
+        let again = live.intern_symbol(&name).unwrap();
+        assert_eq!(
+            live.oop(symbol).unwrap(),
+            live.oop(again).unwrap(),
+            "{name}"
+        );
+        names.push((name, symbol));
+    }
+    for (name, symbol) in &names {
+        let hash = live.heap().symbol_hash(name.as_bytes());
+        let found = live.heap().find_symbol(hash, name.as_bytes()).unwrap();
+        assert_eq!(found, Some(live.oop(*symbol).unwrap()), "{name}");
+    }
+    let after = heap.check_symbols().unwrap();
+    assert_eq!(after.symbols, before.symbols + names.len());
+    let view = ImageView::new(&heap).unwrap();
+    assert_eq!(view.find_symbol("yourself"), yourself);
 }
 
 #[test]
