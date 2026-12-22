@@ -66,7 +66,8 @@
 //! # The symbol table's pass (`mt_heap`'s `gc::SymbolPass`; ADR-038 H (d); slice WS-S3)
 //!
 //! The same model: its first phase is the last that copies, its second the pass over the symbol
-//! table, which reads by relaxed loads what was stored before it:
+//! table, which reads by relaxed loads what was stored before it (and in its other form, below, the
+//! pass is the leader's alone, once it has finished the job, slice WS-S3c):
 //!
 //! - the array as the mutators left it in from-space, whose slots the pass reads there, and its
 //!   place in to-space, which the leader reserved (slice WS-S3b): both the leader's at the start;
@@ -88,6 +89,13 @@
 //!   settling any more and it has seen every piece settled;
 //! - **(M)** a mutator that runs after the stop, a stopped worker that did not help among them, sees
 //!   every piece settled, and none is settled any more.
+//!
+//! **The leader's pass** (`Leader::settle_alone`; slice WS-S3c), for a table the threads do not
+//! share: one phase, the last that copies; then the leader finishes the job, settles the whole table
+//! as one step while the helpers leave, and retracts the job. The same properties, all but (T),
+//! whose counts are the leader's own: (V) says that the last phase's end alone hands on what the
+//! pass reads. What a helper touches as it leaves — its lane — the pass neither reads nor stores;
+//! the model has no step for it.
 //!
 //! # Batch claims (`Job::gather`, `Job::place_batch`, `Job::label_block`; slice WS-R1P.10)
 //!
@@ -201,7 +209,8 @@ enum Defect {
     /// A thread lowers the busy count and counts itself left relaxed. Either alone is made good by
     /// the other.
     LeavesRelaxed,
-    /// A helper settles its last piece after it counted itself left (slice WS-S3b).
+    /// A helper settles its last piece after it counted itself left (slice WS-S3b); before the
+    /// leader's pass, it stores its last copy so (slice WS-S3c).
     SettlesAfterLeft,
     /// The leader ends the stop by a relaxed store (slice WS-S3b).
     StopEndsRelaxed,
@@ -878,6 +887,8 @@ enum RoundLeader {
     WaitLeft(u8),
     /// Every phase done: the job finishes (`finished`).
     Finish,
+    /// The leader settles the table alone, the job finished and not yet retracted.
+    Alone,
     /// The retract: waiting until no helper is inside the job (`users`).
     Retract,
     /// The stop's end: the leader lets the mutators run.
@@ -950,6 +961,8 @@ enum RoundsAction {
 
 struct RoundsModel {
     defect: Option<Defect>,
+    /// The pass on the leader alone, in place of the second phase.
+    alone: bool,
 }
 
 impl RoundsModel {
@@ -974,21 +987,33 @@ impl RoundsModel {
         s.busy += 1;
     }
 
+    /// The last phase, in which `SettlesAfterLeft` stores too late.
+    fn last_phase(&self) -> u8 {
+        if self.alone { COPIES } else { PHASES }
+    }
+
+    /// Thread `t` settles: no store the pass reads is still to come, and it has seen every one.
+    fn reads(&self, s: &mut RoundsState, t: usize) {
+        let copying = s.leader == RoundLeader::Busy && s.phase == COPIES
+            || s.helpers.contains(&RoundHelper::Busy(COPIES))
+            || self.has(Defect::SettlesAfterLeft)
+                && s.helpers.contains(&RoundHelper::LeftFirst(COPIES))
+            || s.done & BETWEEN == 0;
+        let copies = stored(PASS, 0) - 1;
+        let read = s.done & (copies | LAID | BETWEEN);
+        if copying || s.seen[t] & read != read {
+            s.broke |= BROKE_V;
+        }
+    }
+
     /// Thread `t`'s work in phase `g` and its last step in it: the copy stored, or the pieces
     /// settled by what the thread has seen, then the busy count lowered, which hands on what it
     /// has seen and shows it the word's.
     fn work(&self, s: &mut RoundsState, t: usize, g: u8) {
         if g == PASS {
-            let copying = s.leader == RoundLeader::Busy && s.phase == COPIES
-                || s.helpers.contains(&RoundHelper::Busy(COPIES))
-                || s.done & BETWEEN == 0;
-            let copies = stored(PASS, 0) - 1;
-            let read = s.done & (copies | LAID | BETWEEN);
-            if copying || s.seen[t] & read != read {
-                s.broke |= BROKE_V;
-            }
+            self.reads(s, t);
         }
-        if !(self.has(Defect::SettlesAfterLeft) && g == PASS && t != 0) {
+        if !(self.has(Defect::SettlesAfterLeft) && g == self.last_phase() && t != 0) {
             Self::store(s, t, stored(g, t));
         }
         Self::busy_down(s);
@@ -1127,7 +1152,7 @@ impl Model for RoundsModel {
                             s.broke |= BROKE_D2;
                         }
                     }
-                    if s.phase < PHASES {
+                    if s.phase < self.last_phase() {
                         s.phase += 1;
                         s.leader = RoundLeader::Reset;
                     } else {
@@ -1136,6 +1161,17 @@ impl Model for RoundsModel {
                 }
                 RoundLeader::Finish => {
                     s.finished = true;
+                    s.leader = if self.alone {
+                        RoundLeader::Alone
+                    } else {
+                        RoundLeader::Retract
+                    };
+                }
+                RoundLeader::Alone => {
+                    // Its own copies between the last scan and the pass, then every slot.
+                    Self::store(&mut s, 0, BETWEEN);
+                    self.reads(&mut s, 0);
+                    Self::store(&mut s, 0, stored(PASS, 0));
                     s.leader = RoundLeader::Retract;
                 }
                 RoundLeader::Retract => {
@@ -1230,7 +1266,7 @@ impl Model for RoundsModel {
                         if !self.has(Defect::LeavesRelaxed) {
                             s.left_view |= s.seen[h + 1];
                         }
-                        if self.has(Defect::SettlesAfterLeft) && g == PASS {
+                        if self.has(Defect::SettlesAfterLeft) && g == self.last_phase() {
                             RoundHelper::LeftFirst(g)
                         } else {
                             RoundHelper::Look { seen: g }
@@ -1869,8 +1905,8 @@ fn phase(defect: Option<Defect>) -> Found {
     }
 }
 
-fn rounds(defect: Option<Defect>) -> Found {
-    let checker = RoundsModel { defect }.checker().spawn_bfs().join();
+fn rounds(defect: Option<Defect>, alone: bool) -> Found {
+    let checker = RoundsModel { defect, alone }.checker().spawn_bfs().join();
     let broken = checker
         .discoveries()
         .into_iter()
@@ -1932,13 +1968,15 @@ fn batch_claims_hold() {
 
 #[test]
 fn consecutive_phases_hold() {
-    let found = rounds(None);
-    eprintln!("copy_model, consecutive phases: {found}");
-    assert!(found.broken.is_empty(), "{found}");
-    assert!(
-        found.states > 100,
-        "the search explored the phases: {found}"
-    );
+    for alone in [false, true] {
+        let found = rounds(None, alone);
+        eprintln!("copy_model, consecutive phases, the pass the leader's {alone}: {found}");
+        assert!(found.broken.is_empty(), "{found}");
+        assert!(
+            found.states > 100,
+            "the search explored the phases: {found}"
+        );
+    }
 }
 
 #[test]
@@ -1995,9 +2033,24 @@ const SEEDED: &[(Defect, &str)] = &[
     (Defect::OfferWakesHeldOnly, PROPERTY_O),
 ];
 
+/// The seeded defects of the pass on the leader alone (slice WS-S3c), all of what it sees.
+const SEEDED_ALONE: &[(Defect, &str)] = &[
+    (Defect::PassBesideTheCopies, PROPERTY_V),
+    (Defect::LeavesRelaxed, PROPERTY_V),
+    (Defect::SettlesAfterLeft, PROPERTY_V),
+    (Defect::NoExitOnFinished, PROPERTY_J2),
+];
+
 #[test]
 fn every_seeded_defect_is_found() {
     let mut missed = Vec::new();
+    for &(defect, property) in SEEDED_ALONE {
+        let found = rounds(Some(defect), true);
+        eprintln!("seeded {defect:?}, the pass the leader's: {found}");
+        if !found.broken.iter().any(|(name, _)| *name == property) {
+            missed.push(format!("{defect:?}, alone ({property}): {found}"));
+        }
+    }
     for &(defect, property) in SEEDED {
         let found = match defect {
             Defect::LoadBeforeUsers
@@ -2016,7 +2069,7 @@ fn every_seeded_defect_is_found() {
             | Defect::StoresAfterPublish
             | Defect::LeavesRelaxed
             | Defect::SettlesAfterLeft
-            | Defect::StopEndsRelaxed => rounds(Some(defect)),
+            | Defect::StopEndsRelaxed => rounds(Some(defect), false),
             Defect::WaitWhileHolding | Defect::TakeWithoutFit | Defect::RefillWithoutRecheck => {
                 claims(Some(defect))
             }

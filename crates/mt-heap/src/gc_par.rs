@@ -90,7 +90,8 @@
 //! more phase of the job, over a table large enough to be worth it: the threads share the array's
 //! slots and copy no object. Why each of them then sees every survivor's forwarding, and why the
 //! phase can begin no earlier and end no later, is written at [`crate::gc::SymbolPass`]. A small
-//! table's pass, one thread's and a re-form's rebuild run on the leader once the helpers are gone.
+//! table's pass, one thread's and a re-form's rebuild run on the leader, while the helpers, which
+//! have nothing left to do, leave the job (`Leader::settle_alone`; slice WS-S3c).
 //! Whoever settles them, the slots are read in from-space, and nothing copies them: the leader's
 //! first step reserves the array's place and stores its headers (`Job::reserve`; slice WS-S3b).
 //!
@@ -2083,6 +2084,8 @@ mod imp {
                 let mut backoff = Backoff::new();
                 loop {
                     if self.finished.load(Ordering::Acquire) {
+                        #[cfg(test)]
+                        self.pass.hold();
                         if lane.touched() {
                             lock(&self.lanes).push(lane);
                         }
@@ -2368,8 +2371,8 @@ mod imp {
 
         /// The symbol table's pass shared by the job's threads ([`SymbolPass`]; ADR-038 H (d),
         /// slice WS-S3), its array's place at `at`: a phase of the job after the fixpoint's last,
-        /// then the counts. `None` when the pass stays the leader's, for [`settle_symbols`] once
-        /// the helpers are gone.
+        /// then the counts. `None` when the pass stays the leader's
+        /// ([`settle_alone`](Self::settle_alone)).
         fn share_symbols(&mut self, at: usize) -> Option<crate::gc::SymbolsSettled> {
             let job = self.job;
             let table = job.symbols.as_ref()?;
@@ -2398,6 +2401,41 @@ mod imp {
                 dropped: settled.dropped as u64,
                 slots: settled.slots as u64,
             })
+        }
+
+        /// The symbol table's pass on the leader alone ([`settle_symbols`]; slice WS-S3c), its
+        /// array's place at `at` and the frozen region `region` for a re-form's rebuild. No phase
+        /// follows, so the job is finished first: the helpers leave it while the leader settles, and
+        /// their end (`Finish`'s drop) overlaps the pass instead of coming before it.
+        ///
+        /// **What the pass reads is there without that end.** Every word a helper stores for the
+        /// copy, forwarding headers and to-space alike, it stores in a phase, before it counts
+        /// itself out of it: `left.fetch_add(1, Release)` in `Job::participate`. The leader left
+        /// that phase, the last scan's too, by `left.load(Acquire)` in `Job::scan`, once every
+        /// helper registered in it was counted; none registers in a phase that ended. So each of
+        /// those stores happens before the pass (`copy_model.rs`, its form with the leader's pass).
+        ///
+        /// **What a helper still touches** once it was counted out of the last phase: the phase
+        /// word and `finished`, by loads; its own lane — its open chunk's bounds, its counters,
+        /// pairs, tags and censuses' records —, which it moves to `Job::lanes` under that mutex, or
+        /// drops when it copied nothing; and the job slot's words. One that comes late takes a seat
+        /// at most, reads the to-space's top for its lane's view and leaves. The pass reads and
+        /// stores none of these; the leader merges the lanes after the retract has seen every
+        /// helper out.
+        fn settle_alone(&self, at: usize, region: &Space) -> crate::gc::SymbolsSettled {
+            let job = self.job;
+            let Some(table) = job.symbols.as_ref() else {
+                return crate::gc::SymbolsSettled::default();
+            };
+            job.finish();
+            #[cfg(test)]
+            job.pass
+                .await_held(job.next_seat.load(Ordering::SeqCst).min(job.deques.len()) - 1);
+            let reform = job.region_map.map(|map| (map, region.view()));
+            let settled = settle_symbols(job.from, self.to(), job.nil(), table, at, reform);
+            #[cfg(test)]
+            job.pass.let_go();
+            settled
         }
     }
 
@@ -2607,15 +2645,14 @@ mod imp {
                 },
             };
             let mut visited: u64 = 0;
-            let mut symbol_array = None;
-            let mut shared = None;
+            let mut settled = crate::gc::SymbolsSettled::default();
             let mut body = |leader: &mut Leader<'_, '_>| {
                 lap!(leader.laps, prep_ns);
                 // ADR-023 D.3: the symbol table's array first, its slots never traced — nor
                 // copied (slice WS-S3b).
                 #[cfg(feature = "gc-log")]
                 let array_start = std::time::Instant::now();
-                symbol_array = job
+                let symbol_array = job
                     .symbols
                     .as_ref()
                     .map(|table| leader.reserve_symbols(table.array));
@@ -2681,7 +2718,11 @@ mod imp {
                 lap!(leader.laps, eph_ns);
                 // ADR-023 D.3: the strong edges are closed and the fixpoint done — nothing copies
                 // a Symbol from here on (ADR-038 H (d)).
-                shared = symbol_array.and_then(|at| leader.share_symbols(at));
+                if let Some(at) = symbol_array {
+                    settled = leader
+                        .share_symbols(at)
+                        .unwrap_or_else(|| leader.settle_alone(at, self.region_space()));
+                }
                 lap!(leader.laps, symbols_ns);
             };
             if threads > 1 {
@@ -2713,23 +2754,6 @@ mod imp {
             // job's retraction waited for every helper, after their carves).
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
             let to = to.view();
-            #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
-            let region = self.region_space();
-            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-            let region = self.region_space().view();
-            // The symbol table's pass where the threads did not share it.
-            let settled = shared.unwrap_or_else(|| match (&symbols, symbol_array) {
-                (Some(table), Some(at)) => settle_symbols(
-                    from,
-                    to,
-                    job.nil(),
-                    table,
-                    at,
-                    job.region_map.map(|map| (map, region)),
-                ),
-                _ => crate::gc::SymbolsSettled::default(),
-            });
-            lap!(leader.laps, symbols_ns);
             let weak_cleared = process_weak(
                 from,
                 job.local,

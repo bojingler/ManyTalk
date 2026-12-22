@@ -246,7 +246,9 @@ pub const WHAT_IF_NAMES: [&str; WHAT_IF_FIELDS] = [
 /// parallel scan phase), `weak` (the weak policy's decisions), `eph` (the ephemeron roots taken and
 /// the fixpoint's end), `symbols` (the symbol table's settlement, on the leader or in a phase of
 /// the threads'), `weakpass` (the weak pass), `join` (the helpers' end and the chunks merged; until
-/// slice WS-S3 the helpers' end was counted in `symbols`), `ids` (the `IdTable` rebuilt), `census`
+/// slice WS-S3 the helpers' end was counted in `symbols`; since slice WS-S3c it begins with a pass on
+/// the leader, and `join` holds what is left of it after the pass), `ids` (the `IdTable` rebuilt),
+/// `census`
 /// (the tags noted), `install` (the chunk table, the `IdTable` and the space installed, the
 /// ephemeron roots settled, the census's hooks, the threshold and the statistics).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

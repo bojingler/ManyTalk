@@ -611,6 +611,11 @@ impl SymbolTable {
         })
     }
 
+    /// The words of the array, its headers among them, in `space`, where it was found.
+    pub(crate) fn words(&self, space: View<'_>) -> usize {
+        self.body + self.slots - space.index(self.array)
+    }
+
     /// The Symbol the word `w` of a slot is, or `None` for an empty slot and a tombstone.
     #[inline]
     pub(crate) fn symbol(&self, w: u64) -> Option<Oop> {
@@ -673,7 +678,8 @@ pub(crate) const SYMBOL_PIECE: usize = 8192;
 /// on no other slot's, so the table is the serial pass's at every thread count and in every order.
 ///
 /// **It stays on the leader** in a collection at one thread, for a table of fewer slots than a piece
-/// a thread, and in a re-form's copy, whose rebuild places each Symbol by those placed before it.
+/// a thread, and in a re-form's copy, whose rebuild places each Symbol by those placed before it. In
+/// the copy the helpers leave the job meanwhile (`gc_par`'s `Leader::settle_alone`; slice WS-S3c).
 ///
 /// **Why every thread sees every survivor.** A slot's Symbol lives when its header holds a
 /// forwarding address (the copy) or its bit is set in the bitmap (the compaction). Each was stored
@@ -731,6 +737,14 @@ pub(crate) struct SymbolPass {
     /// The pieces the helpers settled (the tests, [`last_symbol_pass`]).
     #[cfg(test)]
     helped: AtomicUsize,
+    /// Whether the helpers are held at their exit while the leader settles, those held, and
+    /// whether they may go (the tests, [`hold_helpers_here`]).
+    #[cfg(test)]
+    holds: bool,
+    #[cfg(test)]
+    held: AtomicUsize,
+    #[cfg(test)]
+    over: std::sync::atomic::AtomicBool,
 }
 
 impl SymbolPass {
@@ -749,7 +763,43 @@ impl SymbolPass {
             dropped: AtomicUsize::new(0),
             #[cfg(test)]
             helped: AtomicUsize::new(0),
+            #[cfg(test)]
+            holds: HELD.with(std::cell::Cell::get).is_some(),
+            #[cfg(test)]
+            held: AtomicUsize::new(0),
+            #[cfg(test)]
+            over: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// A helper at its exit from the job, its lane still its own: held until the leader has
+    /// settled the table, where the test asks it ([`hold_helpers_here`]). A leader that waited for
+    /// the helpers' end first would wait for ever: the minute ends the test.
+    #[cfg(test)]
+    pub(crate) fn hold(&self) {
+        if self.holds {
+            self.held.fetch_add(1, Ordering::Relaxed);
+            hold_until("a held helper", || self.over.load(Ordering::Relaxed));
+        }
+    }
+
+    /// The leader before its pass, where the test holds helpers: until the `helpers` that took a
+    /// seat are held.
+    #[cfg(test)]
+    pub(crate) fn await_held(&self, helpers: usize) {
+        if self.holds {
+            hold_until("the leader", || {
+                self.held.load(Ordering::Relaxed) >= helpers
+            });
+            HELD.with(|h| h.set(h.get().max(Some(helpers))));
+        }
+    }
+
+    /// The leader after its pass: the held helpers go. Relaxed, so that the test hands on nothing
+    /// the code does not.
+    #[cfg(test)]
+    pub(crate) fn let_go(&self) {
+        self.over.store(true, Ordering::Relaxed);
     }
 
     /// The ranges `threads` threads start on the slots `slots` with, ascending, each slot in
@@ -838,6 +888,26 @@ thread_local! {
         const { std::cell::Cell::new((SYMBOL_PIECE, SYMBOL_PIECE)) };
     /// The pieces the helpers settled in the last pass this thread's collections shared.
     static LAST_PASS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// The most helpers held through one pass of this thread's collections, `None` while none is
+    /// to be ([`hold_helpers_here`]).
+    static HELD: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Has the copies this thread leads hold each helper at its exit until the leader has settled the
+/// symbol table alone (`hold`), or no longer; answers the most held through one pass since.
+#[cfg(test)]
+pub(crate) fn hold_helpers_here(hold: bool) -> Option<usize> {
+    HELD.with(|h| h.replace(hold.then_some(0)))
+}
+
+/// Yields until `ready`, a minute at most.
+#[cfg(test)]
+fn hold_until(who: &str, ready: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !ready() {
+        assert!(Instant::now() < deadline, "{who} waited a minute");
+        std::thread::yield_now();
+    }
 }
 
 /// Has the collections this thread leads share the pass over a table of `least` slots a thread, 0
@@ -2900,7 +2970,7 @@ impl SharedHeap {
     /// V₀ in force ([`copy_break_even_words`](Self::copy_break_even_words); slice WS-R1P.4) one
     /// thread while the last copy's live words L lie below V₀ and min(k, ⌊L ÷ V₀⌋) above it — L the
     /// image's at the first collection, an exact count (C.3), so the count follows the program and
-    /// not the layout.
+    /// not the layout; without the symbol table's array ([`note_live`](Self::note_live)).
     pub(crate) fn collection_threads(&self, cause: Cause) -> usize {
         match cause {
             Cause::Save => 1,
@@ -2931,7 +3001,7 @@ impl SharedHeap {
                             cause,
                             k,
                             self.copy_break_even_words(),
-                            self.live.load(Ordering::Acquire),
+                            self.counted.load(Ordering::Acquire),
                             labelled,
                         )
                         .clamp(1, MAX_COPY_THREADS as usize)
@@ -2939,10 +3009,26 @@ impl SharedHeap {
                 crate::count_up::per_collection_threads(
                     k,
                     self.copy_break_even_words(),
-                    self.live.load(Ordering::Acquire),
+                    self.counted.load(Ordering::Acquire),
                 )
             }
         }
+    }
+
+    /// The live words a collection or the load read, noted inside the stop once its space is the
+    /// heap's: `live`, which the heap rule, the copy chunks and the statistics read, and the words
+    /// the next collection's threads are counted from (ADR-032 D.4 as amended by slice WS-S3c),
+    /// `live` without the symbol table's array. V₀ is the least copy two threads did faster than
+    /// one, and no thread copies that array (ADR-038 H (d)): the pass settles its slots, shared by
+    /// a rule of its own ([`SymbolPass::ranges`]). At four to eight slots a Symbol it would ask for
+    /// threads that find nothing to copy.
+    pub(crate) fn note_live(&self, live: usize) {
+        let space = self.active_space().view();
+        let array = SymbolTable::find(space, self.image_root(), self.nil())
+            .map_or(0, |table| table.words(space));
+        self.counted
+            .store(live.saturating_sub(array), Ordering::Release);
+        self.live.store(live, Ordering::Release);
     }
 
     /// The probe after a collection (the owner's decision D108; slice WS-R1P.9; the measuring
@@ -2984,7 +3070,7 @@ impl SharedHeap {
         let wanted = lock(&self.probe).wanted(
             knee,
             self.copy_break_even_words(),
-            self.live.load(Ordering::Acquire),
+            self.counted.load(Ordering::Acquire),
         );
         if let Some(threads) = wanted {
             self.copiers
@@ -3148,9 +3234,9 @@ impl SharedHeap {
         #[cfg(feature = "gc-census")]
         crate::gc_census::collection_begins();
         let started = Instant::now();
-        // D108 (measuring build): L, the last copy's live words, from which the probe chose.
+        // D108 (measuring build): L as this collection's count was chosen from it, the probe's too.
         #[cfg(feature = "count-up-knobs")]
-        let prev_live = self.live.load(Ordering::Acquire);
+        let prev_live = self.counted.load(Ordering::Acquire);
         let from_i = self.active.load(Ordering::Acquire);
         let (from, to) = (&self.spaces[from_i], &self.spaces[1 - from_i]);
         // ADR-034 C.6 (the administrator's decisions D124 and D125; slice WS-RC4): on Windows'
@@ -3337,7 +3423,7 @@ impl SharedHeap {
         let target = placed.capacity;
         self.place_threshold(target, top.saturating_sub(live), placed.bound);
         self.note_low_space_bound(placed.bound);
-        self.live.store(live, Ordering::Release);
+        self.note_live(live);
         // C.5: on the return the side tables' pages are given back, in the pause's note (slice
         // WS-RC2c: on macOS and Linux the tables kept; slice WS-RC3: on Windows' reservation arm
         // decommitted, the reservations kept; elsewhere freed).

@@ -613,7 +613,8 @@ shipped copy (ADR-032 D.3 to D.6; D95; WS-R1P.4):
   takes. Those of the knee stay and are lent to the session's heap (`CopyPool`).
 - **Per collection.** Each collection copies with one thread below V₀ of the last live words L and
   with min(knee, ⌊L ÷ V₀⌋) above it. L is an exact count, so the count follows the program and
-  moves no collection point.
+  moves no collection point. It leaves out the symbol table's array, which no thread copies
+  (`SharedHeap::note_live`; WS-S3c): the live words reported and the heap rule's hold it.
 - **No memory.** Nothing is kept between starts. `--gc-threads` replaces the count-up, and the
   reference executor with a Level 0 form copies at one thread without one. Windows' reservation arm
   counts up and places alike (WS-R1P.2).
@@ -693,7 +694,8 @@ The weak pass then clears the weak slots whose referents did not survive.
   WS-S1; `gc-log`'s `symbols_ns` and `symbol_slots` count the pass). No slot depends on another, so
   a large table's pass is a phase of the collection's job, the copy's and the compaction's, its
   threads sharing the slots (`gc::SymbolPass`; WS-S3); a small table's, a collection's at one thread
-  and a re-form's rebuild run on the leader. The copy reserves the array's place as its first step
+  and a re-form's rebuild run on the leader, in the copy while the helpers leave the job
+  (`Leader::settle_alone`; WS-S3c). The copy reserves the array's place as its first step
   and copies no slot (`gc_par`'s `Job::reserve`; WS-S3b): the pass reads each slot in from-space and
   stores the settled word in to-space, and until then nothing reads the slots there;
 - the actor table, whose idle, unheld records the ledger names to the copy as **ephemeron roots**:

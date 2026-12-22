@@ -365,8 +365,9 @@ pub const OBSERVER_FACTOR: Option<u32> = Some(2_500);
 
 /// Each collection's copying threads (ADR-032 D.4): with no break-even volume (`break_even` 0:
 /// `--gc-threads`, the library's default) the knee `k`; else one thread while the last copy's live
-/// words `live` lie below V₀, and min(k, ⌊L ÷ V₀⌋) above it, so that every thread has at least a
-/// break-even's worth of copying (the rule a judgement).
+/// words `live` — without the symbol table's array, which no thread copies
+/// (`SharedHeap::note_live`) — lie below V₀, and min(k, ⌊L ÷ V₀⌋) above it, so that every thread
+/// has at least a break-even's worth of copying (the rule a judgement).
 pub fn per_collection_threads(k: usize, break_even: usize, live: usize) -> usize {
     match break_even {
         0 => k.max(1),
@@ -1848,6 +1849,16 @@ mod tests {
             "the knee at most"
         );
         assert_eq!(per_collection_threads(0, v0, 1000 * v0), 1);
+        // The kernel image's copied words, about 115 500 beside the symbol table's array (slice
+        // WS-S3c), at the two V0 its sweep finds most: the knee, or six threads.
+        for (knee, v0, threads) in [
+            (15, 9198, 12),
+            (8, 9198, 8),
+            (15, 18_367, 6),
+            (8, 18_367, 6),
+        ] {
+            assert_eq!(per_collection_threads(knee, v0, 115_500), threads);
+        }
     }
 
     #[test]

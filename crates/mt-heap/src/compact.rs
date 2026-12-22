@@ -4846,7 +4846,7 @@ impl SharedHeap {
         let target = placed.capacity;
         self.place_threshold(target, 0, placed.bound);
         self.note_low_space_bound(placed.bound);
-        self.live.store(live, Ordering::Release);
+        self.note_live(live);
         // The stop's pause: the compaction's and the pages given back in it (B.2's switch, B.4's
         // requested compaction, C.5's shrink, the side tables' share); the rule read the
         // compaction's alone.
