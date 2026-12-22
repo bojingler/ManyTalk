@@ -664,16 +664,19 @@ SystemChangeNotifierTest >> testAWriterNameIsOneWriterForEverySession [
 { #category : #tests }
 SystemChangeNotifierTest >> testTheLatestWritersOfAClassAreInTheOrderOfTheirTexts [
 	"A refusal names the first of another writer's (conflictOfEvaluationForName:methods:): the name's
-	own, then the methods in the order of their texts, not in the order of the record's hash
-	table (slice WS-K100). The forged records are under one name every seed."
+	own, then the methods in the order of their texts, the instance side first, not in the order
+	of the record's hash table (slice WS-K100). The forged records are under one name every seed."
 	| selectors writers texts |
 	selectors := #(#alpha #beta #delta #epsilon #eta #gamma #iota #kappa #lambda #theta #zeta).
 	ChangeJournal writer: 'browser session 9' during: [
 		selectors reverse do: [ :each |
-			SystemChangeNotifier notify: (SystemChange kind: #methodAdded className: #SystemChangeNotifierTestOrder side: #instance selector: each epoch: RuntimeDiagnostics codeModificationEpoch method: nil replacing: nil package: nil since: nil advances: 0) ].
+			#(#class #instance) do: [ :side |
+				SystemChangeNotifier notify: (SystemChange kind: #methodAdded className: #SystemChangeNotifierTestOrder side: side selector: each epoch: RuntimeDiagnostics codeModificationEpoch method: nil replacing: nil package: nil since: nil advances: 0) ] ].
 		SystemChangeNotifier notify: (SystemChange kind: #globalBound className: #SystemChangeNotifierTestOrder side: nil selector: nil epoch: RuntimeDiagnostics codeModificationEpoch method: nil replacing: nil package: nil since: nil advances: 0) ].
 	writers := SystemChangeNotifier lastWritersOfName: #SystemChangeNotifierTestOrder methods: true.
 	texts := (writers collect: [ :each | each at: 1 ]) asArray.
 	self assert: texts first equals: 'SystemChangeNotifierTestOrder'.
-	self assert: texts equals: { 'SystemChangeNotifierTestOrder' }, (selectors collect: [ :each | 'SystemChangeNotifierTestOrder >> ', each asString ]) asArray
+	self
+		assert: texts
+		equals: { 'SystemChangeNotifierTestOrder' }, (selectors collect: [ :each | 'SystemChangeNotifierTestOrder >> ', each asString ]), (selectors collect: [ :each | 'SystemChangeNotifierTestOrder class >> ', each asString ])
 ]

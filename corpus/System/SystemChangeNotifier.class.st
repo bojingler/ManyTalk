@@ -331,7 +331,7 @@ SystemChangeNotifier class >> nameChangeKinds [
 
 { #category : #querying }
 SystemChangeNotifier class >> lastWritersOfName: aName methods: aBoolean [
-	"A request: { what. writer } for the latest class-level or global change of aName — and with aBoolean for the latest change of each method of the class it names, both sides —, each what a text naming it ('Shape', 'Shape class >> area'), in the texts' order; the name's first. Answered once every change notified before it has been handled (slice WS-MV3b). Empty while the service is not active."
+	"A request: { what. writer } for the latest class-level or global change of aName — and with aBoolean for the latest change of each method of the class it names, both sides —, each what a text naming it ('Shape', 'Shape class >> area'), in the texts' order: the name's first, then the instance side, then the class side, each by selector. Answered once every change notified before it has been handled (slice WS-MV3b). Empty while the service is not active."
 	self isActive ifFalse: [ ^ #() ].
 	^ ((Service request: #lastWritersOfName:methods: with: aName asSymbol with: aBoolean == true) value collect: [ :each |
 		{ (each at: 2) isNil

@@ -862,15 +862,18 @@ McpEndpointTest >> testIdentityIsNeitherDefinedNorSubclassedOverMcp [
 
 { #category : #'tests - code' }
 McpEndpointTest >> testTheMethodsARemovalAsksAboutAreInTheOrderOfTheirNames [
-	"The approval of remove_class lists the methods other writers changed last: in the order of
-	their names, which the user reads, not in the order of the record's hash table (slice WS-K100)."
-	| selectors |
+	"The approval of remove_class lists the methods other writers changed last: the instance side
+	first, each side by selector, as the browser's lists are and as SystemChangeNotifier's
+	lastWritersOfName:methods: is, not in the order of the record's hash table (slice WS-K100)."
+	| selectors listed |
 	selectors := #(#alpha #beta #delta #epsilon #eta #gamma #iota #kappa #lambda #theta #zeta).
 	selectors reverse do: [ :each |
-		endpoint noteWriterOf: (SystemChange kind: #methodAdded className: #McpEndpointTestOrder side: #instance selector: each epoch: 1) ].
+		#(#class #instance) do: [ :side |
+			endpoint noteWriterOf: (SystemChange kind: #methodAdded className: #McpEndpointTestOrder side: side selector: each epoch: 1) ] ].
+	listed := (endpoint methodTargetsWrittenIn: 'McpEndpointTestOrder') collect: [ :each | (each at: 'side') asString, ' ', (each at: 'selector') asString ].
 	self
-		assert: ((endpoint methodTargetsWrittenIn: 'McpEndpointTestOrder') collect: [ :each | (each at: 'selector') asString ]) asArray
-		equals: (selectors collect: [ :each | each asString ]) asArray
+		assert: listed
+		equals: (selectors collect: [ :each | 'instance ', each asString ]), (selectors collect: [ :each | 'class ', each asString ])
 ]
 
 { #category : #'tests - code' }
