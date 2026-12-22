@@ -52,6 +52,22 @@ with its domains, local allocation, escapes and local collections (WS-Y3;
   no longer take the whole room while the others' chunks are dropped nearly empty. Where that
   bound binds, a request above half the chunk gets a chunk of its own; one worker's chunk is
   bounded only under `--low-latency` (F3 (c)), and the default heap's sizes are unchanged.
+- **Checked reads in one locate** (WS-PF6; round PF's C1). `slot_checked`, `slot_checked_unless`
+  (the ownership tag handed to a predicate before the load: a shared location is read through its
+  mode instead), `byte_checked`, `word_checked` and `bytes_checked` answer an element, or `None`,
+  with the format and bounds checks over one locate and one header read — the authority's trusted
+  reads, which located the object three times (about a fifth of the reference suite's CPU).
+- **Logical lengths** (WS-PF6; D205; round PF's C2). `logical_len` tests H0's RESIZED
+  ([part 2](object-header.md#the-two-header-words)) in the header it reads for the length and,
+  where set, reads the length a resized object's dropped tail holds; `set_logical_len`
+  (`basicResize:`) writes it, the dropped elements `nil` or zero, its oop stores through the store
+  site; `resized_len` decodes a tail only when it is valid, so a corrupt one is never read as a
+  wrapped length (a debug build panics), and the image loader refuses an image whose RESIZED object
+  is a value or holds no valid length (the review RV-PF6). The copy, the compaction, the local space
+  and the image move the bit and the tail with the object, so nothing keys a resized object by its
+  address: the world's table of them is gone, and the object no longer escapes for it (its row stays
+  `Freeze`, ADR-037 B.2). H0 bits written outside a stop — HAS_ID, RESIZED — are set and cleared by
+  atomic read-modify-writes, so that neither loses the other.
 
 **The store site** (ADR-033 B; D101; WS-Z0). Every store of an oop slot passes one function,
 `SharedHeap::store_site`, which the three physical stores call — `set_slot`, `set_slot_seqcst` and

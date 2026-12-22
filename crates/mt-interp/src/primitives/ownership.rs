@@ -903,7 +903,7 @@ pub fn region_register_disjoint_ranges(
     if !interp.is_instance_of_well_known(heap, specs, well_known_classes::ARRAY) {
         return Ok(PrimResult::Fail);
     }
-    let count = heap.len(specs);
+    let count = interp.logical_len(heap, specs);
     let mut parsed: Vec<(Oop, i64, i64)> = Vec::with_capacity(count);
     for i in 0..count {
         let spec = rt_slot(heap, specs, i)?;
@@ -1005,7 +1005,7 @@ pub fn region_register_subregion(
         return Ok(PrimResult::Fail);
     }
     let root = interp.authority.root_tag(region);
-    let count = heap.len(members);
+    let count = interp.logical_len(heap, members);
     let mut seen: Vec<Oop> = Vec::with_capacity(count);
     for i in 0..count {
         let member = rt_slot(heap, members, i)?;
@@ -1273,14 +1273,14 @@ pub fn footprint_union(
 ) -> Out {
     let footprints = call.arg(process, 0);
     if !interp.is_instance_of_well_known(heap, footprints, well_known_classes::ARRAY)
-        || heap.len(footprints) == 0
+        || interp.logical_len(heap, footprints) == 0
     {
         return Ok(PrimResult::Fail);
     }
     let mut ids = Vec::new();
     let mut all_leaves = Vec::new();
     let mut region = None;
-    for i in 0..heap.len(footprints) {
+    for i in 0..interp.logical_len(heap, footprints) {
         let d = rt_slot(heap, footprints, i)?;
         let Some(id) = footprint_of(interp, heap, d) else {
             return Ok(PrimResult::Fail);
@@ -1315,7 +1315,12 @@ pub fn footprint_union(
     let Ok(id) = interp.authority.create_union(region, &ids) else {
         return Ok(PrimResult::Fail);
     };
-    let parts = interp.copy_runtime_array(heap, process, footprints, heap.len(footprints))?;
+    let parts = interp.copy_runtime_array(
+        heap,
+        process,
+        footprints,
+        interp.logical_len(heap, footprints),
+    )?;
     let control = interp.authority.region_control(region);
     let descriptor = new_descriptor(
         interp,
@@ -1335,10 +1340,12 @@ pub fn footprint_union(
 }
 
 /// `Object >> basicResize:` (§4.13.4): shrinks an owned, writable indexed identity object to
-/// `n` indexed slots. The heap cannot shrink an object in place, so the interpreter records the
-/// logical size (`Interpreter::logical_len`): identity, hash, class and membership are unchanged,
-/// the dropped slots are unreachable through every primitive, and the registered ranges a
-/// shrink cannot preserve are invalidated atomically. Growth fails into the body.
+/// `n` indexed slots. The heap cannot shrink an object in place, so the object carries its
+/// logical size (`Interpreter::logical_len`; H0's RESIZED and the dropped tail, the
+/// administrator's decision D205): identity, hash, class and membership are unchanged, the
+/// dropped slots are `nil` or zero and unreachable through every primitive, and the registered
+/// ranges a shrink cannot preserve are invalidated atomically. A growth back within the physical
+/// size is performed in place, its slots `nil` or zero; a growth beyond it fails into the body.
 pub fn basic_resize(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1359,6 +1366,33 @@ pub fn basic_resize(
     if tag == Tag::RUNTIME {
         return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
     }
+    // Slice WS-PF6's review (RV-PF6, finding 1): a closure's slots are the runtime's alone
+    // (`Interpreter::is_closure`; slice WS-K40, §6.8.1, §28.2), as `basicAt:put:` refuses them —
+    // its tag is its creator's, so the tag test above does not reach it, and a shrink would clear
+    // its outer context and receiver. Every other object whose slots the runtime alone writes is
+    // tag 0 (contexts, processes, compiled code, the runtime's tables and weak tables, storage
+    // controls) or a value; the runtime's protocol objects of a process's tag (exceptions,
+    // descriptions, outcomes, a `doesNotUnderstand:` message) keep it in named slots, which a
+    // resize never drops (`fixed` below).
+    if interp.is_closure(heap, receiver) {
+        return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
+    }
+    // RV-PF6's finding 2: region 0 (`IMAGE_SHARED_TAG`) is no owned storage either — every
+    // process may read and write its slots, an attempt's buffered stores among them — so its
+    // objects are refused before effect, as a shared region's are below; §4.13.4's "owned,
+    // writable" and the method's contract say so, and before the slice nothing enforced it. A
+    // stored length is then written only by the object's one owner, outside every attempt
+    // (TxClass Forbidden), so no two processes meet on it: lent storage refuses below, a sealed or
+    // transfer unit's region refuses below (a transferred unit's objects have one owner at a
+    // time), a shared region's refuses below; Level 0 runs the primitive as a barrier, the chain
+    // resolved first, never inside a speculative attempt (ADR-028 B.5); failure export copies
+    // completed values only, which a resize never makes; and an image's save and load keep every
+    // object's tag (the review's re-check), so no resized object becomes region 0's — the loader
+    // refuses a RESIZED region-0 object and the heap asserts it where the bit is set
+    // (`SharedHeap::set_logical_len`), so a shared read of an object's bytes reads every byte.
+    if tag.0 == IMAGE_SHARED_TAG {
+        return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
+    }
     // A resize of lent storage is a layout change no grant permits (ADR-018 C.8, §4.13.4).
     if let Some(out) = lent_storage_conflict(interp, heap, process, call, receiver) {
         return Ok(out);
@@ -1371,15 +1405,13 @@ pub fn basic_resize(
     {
         return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
     }
-    if tag.0 != IMAGE_SHARED_TAG
-        && let Err(f) = crate::local_grants::resolve_object_of(
-            interp,
-            heap,
-            process,
-            receiver,
-            mt_authority::Access::Write,
-        )
-    {
+    if let Err(f) = crate::local_grants::resolve_object_of(
+        interp,
+        heap,
+        process,
+        receiver,
+        mt_authority::Access::Write,
+    ) {
         return Ok(fault(interp, heap, process, call, f));
     }
     if interp.authority.is_sealed(tag) {
@@ -1397,16 +1429,17 @@ pub fn basic_resize(
             },
         );
     }
-    let current = indexed_size(interp, heap, receiver) as i64;
-    if n > current {
+    // A growth within the physical count — back over slots an earlier shrink dropped, which read
+    // `nil` or zero — is performed in place; beyond it the body runs (D205; slice WS-PF6).
+    let fixed = if heap.format(receiver).holds_oops() {
+        instance_size(heap, receiver)
+    } else {
+        0
+    };
+    if n as usize > heap.len(receiver).saturating_sub(fixed) {
         return Ok(PrimResult::Fail);
     }
-    let total = if heap.format(receiver).holds_oops() {
-        instance_size(heap, receiver) + n as usize
-    } else {
-        n as usize
-    };
-    interp.set_logical_len(receiver, total);
+    interp.set_logical_len(receiver, fixed + n as usize);
     if let Some(region) = interp.authority.region_of_tag(tag) {
         let control = interp.authority.region_control(region);
         if !control.is_null() {
@@ -2106,7 +2139,7 @@ impl Interpreter {
             |oop: Oop| self.is_instance_of_well_known(heap, oop, well_known_classes::SYMBOL);
         const BORROWED_BINDING: &str = "borrowed bindings of lexical cells are an extension ManyTalk does not provide (spec §6.8.5, ADR-018 B.9): hold the state in an object of a registered region and borrow its footprint, or snapshot the cell";
         let mut sequential_named = false;
-        for index in 0..heap.len(requests) {
+        for index in 0..self.logical_len(heap, requests) {
             let request = rt_slot(heap, requests, index).unwrap_or(Oop::NULL);
             if is_symbol(request) {
                 return Err(BorrowRefusal::InvalidCapture(BORROWED_BINDING));

@@ -10,7 +10,7 @@
 use std::sync::atomic::Ordering;
 
 use mt_core::layout::{special_objects, well_known_classes};
-use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Oop, OopKind, WorkerId};
+use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Header1, Oop, OopKind, WorkerId};
 
 use crate::alloc::WorkerState;
 use crate::classes::{ClassRecord, ClassTable, ImmediateClasses};
@@ -1015,6 +1015,23 @@ fn validate(
                 if !sound {
                     return Err(ImageError::Corrupt(
                         "reference-free mark on an object that is not a reference-free value",
+                    ));
+                }
+            }
+            // D205 (slice WS-PF6; RV-PF6's finding 4): RESIZED marks an identity object
+            // `basicResize:` shrank — never a value, which the primitive refuses, and never
+            // region 0's (tag 2, the one shared tag an image carries: the save carries no shared
+            // region), which it refuses too, so that a shared read reads every byte —, whose
+            // dropped tail holds a valid logical length (`resized_len`, the heap's own rule).
+            if h0.resized() {
+                let body = &words[i + shape.body_offset..i + shape.total_words()];
+                if h0.branch() != Branch::Identity
+                    || h0.completed()
+                    || Header1::from_raw(words[i + 1]).tag().0 == mt_core::layout::IMAGE_SHARED_TAG
+                    || crate::resized_len(|k| body[k], shape.format, shape.len).is_none()
+                {
+                    return Err(ImageError::Corrupt(
+                        "RESIZED on an object without a valid logical length",
                     ));
                 }
             }

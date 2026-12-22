@@ -3125,3 +3125,47 @@ fn gc_throughput_100k_live_objects() {
     assert_eq!(copied, 100_000);
     assert!(best < std::time::Duration::from_secs(2));
 }
+
+#[test]
+fn a_resized_objects_length_travels_in_the_image_and_a_corrupt_one_is_refused() {
+    // D205 (slice WS-PF6; RV-PF6's finding 4): H0's RESIZED and the length in the dropped tail
+    // travel with an object through the save's collection and the load, and the loader refuses an
+    // image whose RESIZED object holds no valid length — a tail slot overwritten, a byte object's
+    // dropped count of zero —, as it refuses the other marks it validates.
+    let corrupt = Some(ImageError::Corrupt(
+        "RESIZED on an object without a valid logical length",
+    ));
+    let mut heap = heap(56, 1);
+    let mut r = RootSet::new();
+    let array = plain(&mut heap, &mut r, 10);
+    let bytes = heap
+        .alloc(W0, &mut r, AllocRequest::bytes(class(13), 20))
+        .unwrap();
+    r.push(bytes);
+    let nil = heap.nil();
+    heap.set_logical_len(array, 3, nil);
+    heap.set_logical_len(bytes, 10, nil);
+    assert_eq!((heap.logical_len(array), heap.logical_len(bytes)), (3, 10));
+    let image = heap.save(&mut [&mut r], &ImageMeta::default()).unwrap();
+    let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
+    let (a, b) = (loaded.roots[0], loaded.roots[1]);
+    assert_eq!((loaded.heap.len(a), loaded.heap.logical_len(a)), (10, 3));
+    assert_eq!((loaded.heap.len(b), loaded.heap.logical_len(b)), (20, 10));
+    // The tail's length slot overwritten: no valid length.
+    heap.set_slot(r[0], 9, nil);
+    let forged = heap.save(&mut [&mut r], &ImageMeta::default()).unwrap();
+    assert_eq!(Heap::load_with(&forged, BASE_B, 1 << 20).err(), corrupt);
+    // A sound oop object again (its length put back), the byte object's dropped count zeroed.
+    heap.set_slot(r[0], 9, Oop::small_integer(3).unwrap());
+    heap.set_byte(r[1], 19, 0);
+    let forged = heap.save(&mut [&mut r], &ImageMeta::default()).unwrap();
+    assert_eq!(Heap::load_with(&forged, BASE_B, 1 << 20).err(), corrupt);
+    // A sound byte object again, the oop object retagged region 0's (tag 2): a shared object is
+    // never resized (the review's re-check), so its RESIZED is refused too.
+    heap.set_byte(r[1], 19, 10);
+    let fine = heap.save(&mut [&mut r], &ImageMeta::default()).unwrap();
+    assert!(Heap::load_with(&fine, BASE_B, 1 << 20).is_ok());
+    heap.set_tag(r[0], Tag(2));
+    let forged = heap.save(&mut [&mut r], &ImageMeta::default()).unwrap();
+    assert_eq!(Heap::load_with(&forged, BASE_B, 1 << 20).err(), corrupt);
+}

@@ -4479,3 +4479,12 @@ workers with the JIT off and on, each run held to a minute; the main process's o
 prints its own line once and no other, exit status 1.
 `crates/manytalk/tests/serve.rs`: under `serve` a Task's report reaches a subscribed tab as
 `transcript.output` and not standard error.
+
+## Note (slice WS-PF6, 2026-12-18 and its review RV-PF6, 2026-12-22: the resized objects' table gone; D205)
+
+The world's table of resized objects that the "Long runs" item above and the list of the world's
+state name — `resized`, which "still holds its objects" — is gone: an object `basicResize:` shrank
+carries its logical length itself, H0's bit 6 RESIZED and the length in its dropped tail (ADR-001's
+amendment of slice WS-PF6, the administrator's decision D205), so nothing roots it and no
+indexed-size read takes a lock. The resize is the owner's alone: region 0's objects, a shared
+region's, a closure, lent and sealed storage refuse it, and it is forbidden in an attempt.

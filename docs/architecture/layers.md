@@ -47,14 +47,19 @@ Dependencies point downward. Two traits break the cycles the runtime would other
 - `Quiescer`: authority asks the scheduler for a safepoint handshake.
 - `Roots`: the heap asks every holder of references to enumerate them for GC, told which visit of
   the collection's stop it is — once in a copy, twice in a sliding compaction's (to mark, then to
-  rewrite) — and given the same oops in the same order each time (ADR-034 A.5; WS-RC0).
+  rewrite) — and given the same oops in the same order each time (ADR-034 A.5; WS-RC0). The
+  interpreter's world keys nothing by oops since WS-PF6, which took its table of resized objects
+  away: a resized object carries its logical length (D205; [part 2](object-header.md)), so none
+  of its visits rebuilds anything.
 
 The interpreter reaches the tool that hosts it through a third trait, `Host` (`mt_interp::traits`:
 the transcript, the compilers' entries, the `Web-*` operations), which roots nothing: a host keeps
 no oop past a call, so that every collection, a global stop or a domain's local collection
 (ADR-037), finds every live object among the roots it reads; the young space's audit counts three
 host rows safe on that contract (slice WS-Y1;
-[part 9](bootstrap-and-corpus.md#the-primitive-table-and-the-versions)).
+[part 9](bootstrap-and-corpus.md#the-primitive-table-and-the-versions)). A byte object a host
+service takes (a file's or a socket's bytes) is read up to its logical size, which `basicResize:`
+may have made smaller than the physical one (slice WS-PF6's review RV-PF6; D205).
 
 How the interpreter and authority treat a store or a conflict inside a transaction is decided by
 mode-specialised dispatch ([part 3](ownership-and-authority.md#attempt-modes)), not by a trait: the

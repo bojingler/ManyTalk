@@ -205,7 +205,7 @@ pub mod unwind;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use mt_authority::SharedTables;
 use mt_core::layout::special_objects;
@@ -487,8 +487,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The state every interpreter of a session shares (ADR-011 A.2): what a process must find
 /// unchanged after migrating to another worker. Every field is behind a lock or an atomic; the
-/// locks are taken on slow paths only (settlement, reflection, resized objects) and never held
-/// across an allocation.
+/// locks are taken on slow paths only (settlement, reflection) and never held across an
+/// allocation.
 pub struct World {
     /// The code-modification epoch (§28.3); bumped by method installation and removal, read at
     /// every method-cache probe.
@@ -528,16 +528,6 @@ pub struct World {
     /// takes no entry: its class is of the boundary kind (`exceptionResume`), so the reservation
     /// every attempt's entry keeps is delivered without allocating.
     boundary_non_resumable: Mutex<WeakTable>,
-    /// Logical sizes of objects shrunk by `basicResize:`; the heap keeps the physical size (it
-    /// cannot shrink an object in place), so the keys are traced and consulted by every
-    /// primitive that reads an indexed size. `resized_count` is the lock-free "nothing resized"
-    /// fast path.
-    /// Keyed by the raw oop and rebuilt where a collection's visit rewrites (`trace`), so the
-    /// probe of every indexed-size read stays one hash lookup however many objects a long run
-    /// resized; its keys are handed in the order of their first resize, kept across the rebuild
-    /// ([`Resized`]; ADR-034 A.5).
-    resized: RwLock<Resized>,
-    resized_count: AtomicUsize,
     /// The governor `faultInject` installed for the running block.
     fault_scope: Mutex<Option<Arc<CountingGovernor>>>,
     /// The retirement batches of the session (ADR-018 G.3; [`retirement`]).
@@ -800,8 +790,6 @@ impl World {
             pending_count: AtomicUsize::new(0),
             non_resumable: Mutex::new(WeakTable::default()),
             boundary_non_resumable: Mutex::new(WeakTable::default()),
-            resized: RwLock::new(Resized::default()),
-            resized_count: AtomicUsize::new(0),
             fault_scope: Mutex::new(None),
             retirement: retirement::RetirementState::default(),
             sequential: Mutex::new(HashMap::new()),
@@ -825,7 +813,6 @@ impl World {
         drop(lock(&world.pending_settlements));
         drop(lock(&world.non_resumable));
         drop(lock(&world.boundary_non_resumable));
-        drop(world.resized.read().unwrap_or_else(PoisonError::into_inner));
         drop(lock(&world.fault_scope));
         drop(lock(&world.sequential));
         drop(lock(&world.families));
@@ -1090,10 +1077,11 @@ impl World {
         taken
     }
 
-    /// Visits every oop the world holds (run while the world is stopped) as `visit`: the keyed
-    /// table of resized objects is rebuilt only where the visit rewrites, in the order it hands its
-    /// keys (ADR-034 A.5).
-    pub fn trace(&self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+    /// Visits every oop the world holds (run while the world is stopped), the same locations in
+    /// the same order in every visit: nothing the world holds is keyed by oops since slice WS-PF6
+    /// took the table of resized objects away (D205; a resized object carries its logical length),
+    /// so no visit rebuilds anything (ADR-034 A.5).
+    pub fn trace(&self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         for step in lock(&self.outcomes).values_mut() {
             match step {
                 Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) => visitor(v),
@@ -1121,76 +1109,7 @@ impl World {
             visitor(&mut methods);
             self.jit_methods.store(methods.raw(), Ordering::Release);
         }
-        // The keyed table, rebuilt with the moved oops where the visit rewrites them (ADR-034
-        // A.5): a compaction's mark visit hands the keys and rebuilds nothing.
-        self.resized
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .trace(visit, visitor);
     }
-}
-
-/// The logical sizes of the objects `basicResize:` shrank ([`World`]'s `resized`): a hash table by
-/// the raw oop for the indexed-size reads, and its keys in the order of their first resize, the
-/// order a collection's visits hand them in (ADR-034 A.5; slice WS-RC0). A rebuild keyed by oops
-/// keeps that order: refilled from a hash table's own iteration, as the table was before slice
-/// WS-RC0, the keys of a compaction's third visit would come in another order than its first
-/// visit's, and the order of a copy's root visits varied from one run to the next with the table's
-/// random seed.
-#[derive(Default)]
-struct Resized {
-    /// The logical size by the raw oop.
-    lens: HashMap<u64, u32>,
-    /// The keys, in the order of their first resize; one entry per key of `lens`, two keys a
-    /// rebuild mapped to one oop — two objects of a discarded chunk mapped to `nil` — kept apart.
-    order: Vec<u64>,
-}
-
-impl Resized {
-    /// The logical size of the object `raw`, if it was shrunk.
-    fn get(&self, raw: u64) -> Option<u32> {
-        self.lens.get(&raw).copied()
-    }
-
-    /// Records `len` as the logical size of the object `raw`; answers how many are recorded.
-    fn insert(&mut self, raw: u64, len: u32) -> usize {
-        if self.lens.insert(raw, len).is_none() {
-            self.order.push(raw);
-        }
-        self.lens.len()
-    }
-
-    /// Hands every key to `visitor` in the table's order, as `visit` (ADR-034 A.5): where the
-    /// visit rewrites, the table is rebuilt from the oops the visitor left, in the same order.
-    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
-        #[cfg(test)]
-        let visit = if visit == Visit::Rewrite && SKIP_RESIZED_REBUILD.with(std::cell::Cell::get) {
-            Visit::Read
-        } else {
-            visit
-        };
-        if !visit.rewrites() {
-            for &raw in &self.order {
-                visitor(&mut Oop::from_raw(raw));
-            }
-            return;
-        }
-        let mut lens = HashMap::with_capacity(self.lens.len());
-        for raw in &mut self.order {
-            let len = self.lens[raw];
-            let mut oop = Oop::from_raw(*raw);
-            visitor(&mut oop);
-            *raw = oop.raw();
-            lens.insert(*raw, len);
-        }
-        self.lens = lens;
-    }
-}
-
-#[cfg(test)]
-thread_local! {
-    /// ADR-034 E.4's seeded defect: `World` skips its rebuild in the rewrite visit (the tests).
-    static SKIP_RESIZED_REBUILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The interpreter of one worker: the authority tables, the pluggable semantics
@@ -2401,32 +2320,25 @@ impl Interpreter {
     }
 
     /// The element count of `oop` as Smalltalk sees it: the heap's length, or the smaller size
-    /// `basicResize:` gave it (the dropped slots stay physically present but unreachable).
+    /// `basicResize:` gave it (the dropped slots stay physically present, `nil` or zero, but
+    /// unreachable): [`mt_heap::SharedHeap::logical_len`], H0's RESIZED and the length the
+    /// dropped tail holds (the administrator's decision D205; slice WS-PF6).
+    #[inline]
     pub fn logical_len(&self, heap: &Heap, oop: Oop) -> usize {
-        if self.world.resized_count.load(Ordering::Acquire) > 0
-            && let Some(len) = self
-                .world
-                .resized
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(oop.raw())
-        {
-            return len as usize;
-        }
-        heap.len(oop)
+        heap.logical_len(oop)
     }
 
-    /// Records the logical element count of `oop` after a shrink.
+    /// Makes `len` the logical element count of `oop` (`basicResize:`; at most its physical
+    /// count): [`mt_heap::SharedHeap::set_logical_len`]. The object carries the length, so it
+    /// stays local where it was (ADR-037 G as slice WS-PF6 amends it: no world table names it).
     pub fn set_logical_len(&mut self, oop: Oop, len: usize) {
-        // ADR-037 C.4, G (slice WS-Y3): the world's table is keyed by the object's address.
-        self.shared_heap.local_escape(oop);
-        let mut resized = self
-            .world
-            .resized
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        let count = resized.insert(oop.raw(), len as u32);
-        self.world.resized_count.store(count, Ordering::Release);
+        // No shared object is resized: `basicResize:` refuses region 0 and the shared regions, so
+        // a shared read reads every byte (`mt_authority::read_bytes`; the review RV-PF6).
+        debug_assert!(
+            !self.authority.is_shared_tag(self.shared_heap.tag(oop)),
+            "{oop:?}: a shared object resized"
+        );
+        self.shared_heap.set_logical_len(oop, len, self.nil);
     }
 
     /// `(hits, misses)` of the method cache since creation.
@@ -2666,86 +2578,4 @@ static LOW_LATENCY_QUANTA: AtomicU64 = AtomicU64::new(0);
 /// `low_latency_quanta`).
 pub fn low_latency_quanta() -> u64 {
     LOW_LATENCY_QUANTA.load(Ordering::Relaxed)
-}
-
-#[cfg(test)]
-mod world_tests {
-    use super::*;
-
-    /// The world as a root holder, as `Interpreter`'s trace presents it to a collection.
-    struct Shared<'a>(&'a World);
-
-    impl Roots for Shared<'_> {
-        fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
-            self.0.trace(visit, visitor);
-        }
-    }
-
-    /// A world with 64 resized objects, recorded in an order that is not their addresses'.
-    fn world() -> (World, Vec<(Oop, u32)>) {
-        let world = World::new();
-        let resized: Vec<(Oop, u32)> = (0..64u64)
-            .map(|k| {
-                (
-                    Oop::from_address(0x10_0000 + 8 * ((k * 37) % 64 + 1)),
-                    k as u32,
-                )
-            })
-            .collect();
-        {
-            let mut table = world.resized.write().unwrap();
-            for &(oop, len) in &resized {
-                table.insert(oop.raw(), len);
-            }
-        }
-        (world, resized)
-    }
-
-    fn moved(o: Oop) -> Oop {
-        if o.is_reference() {
-            Oop::from_address(o.raw() + 0x1000)
-        } else {
-            o
-        }
-    }
-
-    #[test]
-    fn the_worlds_resized_table_keeps_its_order_and_is_rebuilt_where_the_visit_rewrites() {
-        // ADR-034 A.5 (slice WS-RC0): `World` rebuilds its table keyed by oops in the rewrite visit
-        // alone, in the order it hands its keys, so the third visit hands the rewrite's mapping of
-        // the first visit's oops; the lengths follow their objects.
-        let (world, resized) = world();
-        let records = mt_heap::check_visits(&mut Shared(&world), &mut moved)
-            .expect("World keeps ADR-034 A.5's contract");
-        assert_eq!(records.mark.count(), 64);
-        assert_eq!(
-            records.mark.oops().unwrap(),
-            resized.iter().map(|&(o, _)| o).collect::<Vec<_>>(),
-            "the order of the first resize"
-        );
-        let table = world.resized.read().unwrap();
-        for &(oop, len) in &resized {
-            assert_eq!(table.get(moved(oop).raw()), Some(len));
-            assert_eq!(table.get(oop.raw()), None);
-        }
-        // A copy's one visit rebuilds as well.
-        drop(table);
-        let mut shared = Shared(&world);
-        shared.trace(Visit::Copy, &mut |o| *o = moved(*o));
-        let table = world.resized.read().unwrap();
-        assert_eq!(table.get(moved(moved(resized[0].0)).raw()), Some(0));
-    }
-
-    #[test]
-    fn a_world_that_skips_its_rebuild_in_the_rewrite_visit_is_found_by_the_third_visit() {
-        // ADR-034 E.4's seeded defect: `World`'s rebuild skipped in the rewrite visit.
-        let (world, _) = world();
-        SKIP_RESIZED_REBUILD.with(|skip| skip.set(true));
-        let found = mt_heap::check_visits(&mut Shared(&world), &mut moved);
-        SKIP_RESIZED_REBUILD.with(|skip| skip.set(false));
-        assert!(
-            matches!(found, Err(mt_heap::VisitsDiffer::Read(_))),
-            "{found:?}"
-        );
-    }
 }

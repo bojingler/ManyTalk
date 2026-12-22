@@ -101,7 +101,17 @@ use crate::Format;
 /// no binary of layout 10 had been released when it merged; images are rebuilt across the window,
 /// as at every layout change in a milestone): `Ephemeron` is the corpus's first class of the
 /// shape, which a binary of layout 10 without the kind would read as a corrupt header.
-pub const RUNTIME_LAYOUT_VERSION: u16 = 10;
+///
+/// 11 since slice WS-PF6, the resized objects (the administrator's decision D205; round PF's C2;
+/// ADR-001's and ADR-006's notes of slice WS-PF6): H0 bit 6, one of ADR-006 hook 2's two
+/// reserved barrier bits until then, is RESIZED — `basicResize:` shrank the object, whose logical
+/// length lives in its dropped tail (`crate::Header0::RESIZED`) —, which an image built by this
+/// layout carries on the resized objects it holds and which a binary of layout 10 ignores,
+/// reading such an object at its physical size (its world table was never saved). An image of
+/// layout 10 is still read correctly — no object of it carries the bit —, but `manytalk verify`
+/// refuses it (layout mismatch) and `manytalk build` rebuilds it. No slot index, object size or
+/// well-known class changed; the image format (1) and bytecode (2) versions are unchanged.
+pub const RUNTIME_LAYOUT_VERSION: u16 = 11;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -2066,7 +2076,7 @@ mod tests {
         // ADR-023 B.2, D.2 (slice WS-W2.1): kind 4 keeps its number and its every-slot-an-oop
         // body, its meaning the collector's weak policy; no slot index, object size, header bit or
         // well-known class moved.
-        assert_eq!(RUNTIME_LAYOUT_VERSION, 10);
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 10) };
         assert_eq!(Format::Weak as u8, 4);
         assert!(Format::Weak.holds_oops());
         assert_eq!(Format::from_kind(4), Some(Format::Weak));
@@ -2079,6 +2089,17 @@ mod tests {
             class_object::decode(class_object::encode(Format::Ephemeron, 2)),
             Some((Format::Ephemeron, 2))
         );
+        assert_eq!(class_object::SLOT_COUNT, 16);
+        assert_eq!(well_known_classes::COUNT, 76);
+    }
+
+    #[test]
+    fn layout_version_11_takes_bit_6_for_resized_objects_and_moves_nothing() {
+        // D205 (slice WS-PF6): H0 bit 6 is RESIZED, bit 7 alone stays reserved; no slot index,
+        // object size, format kind or well-known class moved.
+        assert_eq!(RUNTIME_LAYOUT_VERSION, 11);
+        assert_eq!(crate::Header0::RESIZED, 1 << 6);
+        assert_eq!(crate::Header0::RESERVED_MASK, 1 << 7);
         assert_eq!(class_object::SLOT_COUNT, 16);
         assert_eq!(well_known_classes::COUNT, 76);
     }

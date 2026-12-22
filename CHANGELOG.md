@@ -63,6 +63,28 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   jobs that found the copy threads' slot holding another heap's and ran without helpers; the
   measuring build's probe record moves to the thirteenth field. The System view shows no claim
   counter and leaves it out.
+- **Trusted slot reads in one locate** (round PF's C1; slice WS-PF6): the runtime's trusted reads
+  (`read_slot_trusted`, `read_shared_slot_trusted`, the byte, word and bytes reads) check the format
+  and the bounds and load over one locate of the object (`SharedHeap::slot_checked` and its kin),
+  where they located it three times — about a fifth of the reference suite's CPU in WS-PF3's
+  profiles. The barrier's reads keep their checks; the JIT's templates already tested the same
+  predicate inline. Timed against main at both layouts: the reference suite in 0.89 of its time,
+  the interpreter's rows 0.90 to 1.0, the scaling checks unchanged (RESULTS.md, WS-PF6).
+- **Resized objects carry their logical size** (round PF's C2; the administrator's decision D205;
+  slice WS-PF6): `basicResize:` sets H0's bit 6, RESIZED — one of ADR-006 hook 2's two reserved
+  bits —, and writes the logical length into the object's dropped tail, the other dropped slots
+  `nil` or zero. The interpreter's world table of resized objects is gone: it was a strong root, so
+  every resized object stayed alive for the session, and after a few resizes every indexed-size read
+  took its lock and a SipHash probe (3 to 10 % of the suite's CPU). The length now survives an image
+  save, which dropped the table, and a growth back within the physical size is performed in place,
+  its slots `nil` or zero, where every growth failed into the body. `basicResize:` now refuses with
+  `OwnershipError` a region-0 object, which every process may write (a store or a transaction's
+  commit landed on the length), and a block closure, whose slots only the runtime writes (the
+  shrink cleared its outer context); `valueWithArguments:`, `perform:withArguments:` and the other
+  readers of a program's Array use its logical size; the image loader refuses a RESIZED object
+  without a valid length (the review RV-PF6). Runtime layout version 11: rebuild an image with
+  `manytalk build`; the image format (1) and bytecode (2) are unchanged (ADR-001's amendment of
+  slice WS-PF6, ADR-006's note).
 - **The job slot's compiler defect reported upstream** (ADR-032 A.3's note):
   [llvm/llvm-project#253694](https://github.com/llvm/llvm-project/issues/253694), the AArch64
   load/store pair optimizer moving a store below a store-release; it reproduces with LLVM main.

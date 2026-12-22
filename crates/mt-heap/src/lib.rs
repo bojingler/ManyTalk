@@ -1039,6 +1039,55 @@ impl BytesAt {
     }
 }
 
+/// The logical length the dropped tail of a resized object holds (H0's RESIZED; the
+/// administrator's decision D205, slice WS-PF6), `word(k)` its body's word `k`, `format` its
+/// format and `len` its physical element count; `None` when the tail holds no valid encoding —
+/// a length below `len` as [`SharedHeap::set_logical_len`] writes it: an oop object's last slot a
+/// SmallInteger from 0 below `len`, a word object's last word below `len`, a byte object's last
+/// byte the count dropped from 1 to 254, or 255 with the length in the eight bytes before it and
+/// at least 255 bytes dropped. The heap's reads ([`SharedHeap::logical_len`]) and the image
+/// loader (RV-PF6's finding 4) decide by it alike.
+pub(crate) fn resized_len(
+    word: impl Fn(usize) -> u64,
+    format: Format,
+    len: usize,
+) -> Option<usize> {
+    let last = len.checked_sub(1)?;
+    let byte = |k: usize| (word(k / 8) >> (8 * (k % 8))) as u8;
+    match format {
+        Format::Bytes => match byte(last) {
+            0 => None,
+            255 => {
+                let start = len.checked_sub(9)?;
+                let mut le = [0; 8];
+                for (j, b) in le.iter_mut().enumerate() {
+                    *b = byte(start + j);
+                }
+                let logical = usize::try_from(u64::from_le_bytes(le)).ok()?;
+                (logical.checked_add(255)? <= len).then_some(logical)
+            }
+            dropped => len.checked_sub(usize::from(dropped)),
+        },
+        Format::Words => usize::try_from(word(last)).ok().filter(|&l| l < len),
+        f if f.holds_oops() => Oop::from_raw(word(last))
+            .small_integer_value()
+            .and_then(|v| usize::try_from(v).ok())
+            .filter(|&l| l < len),
+        _ => None,
+    }
+}
+
+/// What [`SharedHeap::slot_checked_unless`] found (slice WS-PF6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrustedSlot {
+    /// Not a reference to an object of an oop format with that slot.
+    NoSuchSlot,
+    /// The predicate called the object's tag shared: nothing was loaded.
+    Shared,
+    /// The slot's plain load.
+    Loaded(Oop),
+}
+
 /// A pointer object's oop slots and identity hash in one lookup ([`SharedHeap::pointer_body`]).
 #[derive(Clone, Copy, Debug)]
 pub struct PointerBody<'h> {
@@ -1931,6 +1980,114 @@ impl SharedHeap {
         self.object(oop).2.len
     }
 
+    /// The element count of `oop` as Smalltalk sees it, in the unit of the format:
+    /// [`len`](Self::len), or for an object `basicResize:` shrank (H0's RESIZED; the administrator's
+    /// decision D205, slice WS-PF6) the logical length its dropped tail holds
+    /// ([`set_logical_len`](Self::set_logical_len)). One locate and one header read: an object
+    /// never resized pays one test of the header it reads anyway, and no table, lock or hash
+    /// exists (round PF's C2: the world's table of resized objects, a strong root behind a lock and
+    /// a SipHash probe, kept every resized object alive).
+    #[inline]
+    pub fn logical_len(&self, oop: Oop) -> usize {
+        let (space, i, shape) = self.object(oop);
+        if shape.header.resized() {
+            Self::stored_len(space, i + shape.body_offset, shape.format, shape.len)
+        } else {
+            shape.len
+        }
+    }
+
+    /// The logical length a resized object's dropped tail holds: the body at word `body`, of
+    /// `format` and physical length `len` (D205; [`SharedHeap::set_logical_len`]). A tail without
+    /// a valid encoding is an invariant broken — only `set_logical_len` writes one, and the image
+    /// loader refuses an image carrying another ([`resized_len`]) —: a debug build panics, a
+    /// release build answers the physical length, never a wrapped one (RV-PF6's finding 2).
+    #[cold]
+    fn stored_len(space: View<'_>, body: usize, format: Format, len: usize) -> usize {
+        resized_len(|k| space.load(body + k), format, len).unwrap_or_else(|| {
+            debug_assert!(
+                false,
+                "a RESIZED object of {len} elements without a valid length"
+            );
+            len
+        })
+    }
+
+    /// Makes `len` the logical element count of `oop` (`basicResize:`, §4.13.4; the
+    /// administrator's decision D205, slice WS-PF6): H0's RESIZED set and the length written into
+    /// the dropped tail below the physical count, or the bit cleared at it. Every element from
+    /// `len` up is `nil` (`nil`, oop formats) or zero, so the tail keeps nothing alive, but the
+    /// length's own encoding — an oop object's last physical slot as a SmallInteger, a word
+    /// object's last word, a byte object's last byte as the count dropped below 255, else 255 and
+    /// the length in the eight bytes before it —, and elements a growth brings back read `nil` or
+    /// zero. The oop stores go through the store site ([`set_slot`](Self::set_slot)). The owner's
+    /// structural change (ADR-018 C.8): the caller holds the authority, and nothing else writes
+    /// the object meanwhile — true because `basicResize:` refuses every object another process may
+    /// write (region 0's, a shared region's, lent storage) and runs outside every attempt
+    /// (`mt_interp`'s `basic_resize` argues each route; the review RV-PF6).
+    ///
+    /// # Panics
+    ///
+    /// Panics when `len` exceeds the physical count or the object's format has no elements.
+    pub fn set_logical_len(&self, oop: Oop, len: usize, nil: Oop) {
+        let (space, i, shape) = self.object(oop);
+        // No shared object is ever resized (`basicResize:` refuses region 0 and the shared
+        // regions; the image loader refuses a RESIZED region-0 object): a shared read of its
+        // bytes or units reads them all (`mt_authority::read_bytes`).
+        debug_assert_ne!(
+            Header1::from_raw(space.load(i + 1)).tag().0,
+            mt_core::layout::IMAGE_SHARED_TAG,
+            "{oop:?}: a region-0 object resized"
+        );
+        let physical = shape.len;
+        assert!(
+            len <= physical,
+            "a logical length beyond {oop:?}'s {physical} elements"
+        );
+        let was = if shape.header.resized() {
+            Self::stored_len(space, i + shape.body_offset, shape.format, physical)
+        } else {
+            physical
+        };
+        let format = shape.format;
+        // The elements to clear: those dropped now (none for a growth), and the old encoding at
+        // the tail's end; the rest of the old tail is `nil` or zero already, so a run of shrinks
+        // clears each element once.
+        let old_encoding = if was == physical {
+            physical..physical
+        } else if format == Format::Bytes && physical - was >= 255 {
+            physical - 9..physical
+        } else {
+            physical - 1..physical
+        };
+        let clear = (len..was).chain(old_encoding);
+        match format {
+            Format::Bytes => clear.for_each(|k| self.set_byte(oop, k, 0)),
+            Format::Words => clear.for_each(|k| self.set_word(oop, k, 0)),
+            f if f.holds_oops() => clear.for_each(|k| self.set_slot(oop, k, nil)),
+            f => panic!("{oop:?} of format {f:?} has no elements to resize"),
+        }
+        if len == physical {
+            space.clear_bits(i, Header0::RESIZED);
+            return;
+        }
+        match format {
+            Format::Bytes if physical - len >= 255 => {
+                for (j, b) in (len as u64).to_le_bytes().into_iter().enumerate() {
+                    self.set_byte(oop, physical - 9 + j, b);
+                }
+                self.set_byte(oop, physical - 1, 255);
+            }
+            Format::Bytes => self.set_byte(oop, physical - 1, (physical - len) as u8),
+            Format::Words => self.set_word(oop, physical - 1, len as u64),
+            _ => {
+                let length = Oop::small_integer(len as i64).expect("a length is a SmallInteger");
+                self.set_slot(oop, physical - 1, length);
+            }
+        }
+        space.or_bits(i, Header0::RESIZED);
+    }
+
     /// Total words the object occupies, headers included.
     #[inline]
     pub fn object_words(&self, oop: Oop) -> usize {
@@ -2130,6 +2287,103 @@ impl SharedHeap {
         #[cfg(feature = "gc-census")]
         gc_census::load(self, oop, value, gc_census::Path::Plain);
         value
+    }
+
+    /// Oop slot `index` of `oop` when `oop` is a reference to an object of an oop format with
+    /// more than `index` slots, else `None`: the checks of [`SharedHeap::format`] and
+    /// [`SharedHeap::len`] and the load of [`SharedHeap::slot`] over one locate and one header
+    /// read — the trusted reads' (`mt_authority::read_slot_trusted`), which located the object
+    /// three times (slice WS-PF6; round PF's C1). The predicate is the JIT's `checked_object`'s
+    /// (ADR-036 B.7), whose miss the interpreter answers with this one: an object with the
+    /// overflow length is admitted here and missed there.
+    #[inline]
+    pub fn slot_checked(&self, oop: Oop, index: usize) -> Option<Oop> {
+        if !oop.is_reference() {
+            return None;
+        }
+        let (space, i, shape) = self.object(oop);
+        if !shape.format.holds_oops() || index >= shape.len {
+            return None;
+        }
+        let value = Oop::from_raw(space.load(i + shape.body_offset + index));
+        // ADR-031 I.2 (measuring build `gc-census`): a load a barrier would see.
+        #[cfg(feature = "gc-census")]
+        gc_census::load(self, oop, value, gc_census::Path::Plain);
+        Some(value)
+    }
+
+    /// [`slot_checked`](Self::slot_checked) for a slot that may be a shared location: one
+    /// locate, the checks, then the object's ownership tag handed to `shared`; where it answers
+    /// `true` nothing is loaded ([`TrustedSlot::Shared`]: the caller reads the slot through its
+    /// access mode, ADR-019 C.11), otherwise the slot's plain load (slice WS-PF6).
+    #[inline]
+    pub fn slot_checked_unless(
+        &self,
+        oop: Oop,
+        index: usize,
+        shared: impl FnOnce(Tag) -> bool,
+    ) -> TrustedSlot {
+        if !oop.is_reference() {
+            return TrustedSlot::NoSuchSlot;
+        }
+        let (space, i, shape) = self.object(oop);
+        if !shape.format.holds_oops() || index >= shape.len {
+            return TrustedSlot::NoSuchSlot;
+        }
+        if shared(Header1::from_raw(space.load(i + 1)).tag()) {
+            return TrustedSlot::Shared;
+        }
+        let value = Oop::from_raw(space.load(i + shape.body_offset + index));
+        // ADR-031 I.2 (measuring build `gc-census`): a load a barrier would see.
+        #[cfg(feature = "gc-census")]
+        gc_census::load(self, oop, value, gc_census::Path::Plain);
+        TrustedSlot::Loaded(value)
+    }
+
+    /// Byte `index` of `oop` when `oop` is a reference to a byte object with more than `index`
+    /// bytes, else `None`: [`SharedHeap::byte`] with its checks in one locate (slice WS-PF6).
+    #[inline]
+    pub fn byte_checked(&self, oop: Oop, index: usize) -> Option<u8> {
+        if !oop.is_reference() {
+            return None;
+        }
+        let (space, i, shape) = self.object(oop);
+        if shape.format != Format::Bytes || index >= shape.len {
+            return None;
+        }
+        // ADR-031 I.2 (measuring build `gc-census`): a byte access, apart.
+        #[cfg(feature = "gc-census")]
+        gc_census::unit(self, oop, false);
+        Some((space.load(i + shape.body_offset + index / 8) >> (8 * (index % 8))) as u8)
+    }
+
+    /// Raw word `index` of `oop` when `oop` is a reference to a word object with more than
+    /// `index` words, else `None`: [`SharedHeap::word`] with its checks in one locate (slice
+    /// WS-PF6).
+    #[inline]
+    pub fn word_checked(&self, oop: Oop, index: usize) -> Option<u64> {
+        if !oop.is_reference() {
+            return None;
+        }
+        let (space, i, shape) = self.object(oop);
+        if shape.format != Format::Words || index >= shape.len {
+            return None;
+        }
+        // ADR-031 I.2 (measuring build `gc-census`): a word access, apart.
+        #[cfg(feature = "gc-census")]
+        gc_census::unit(self, oop, false);
+        Some(space.load(i + shape.body_offset + index))
+    }
+
+    /// The bytes of `oop` when it is a reference to a byte object, else `None`:
+    /// [`SharedHeap::bytes`] with its check in one locate (slice WS-PF6).
+    #[inline]
+    pub fn bytes_checked(&self, oop: Oop) -> Option<&[u8]> {
+        if !oop.is_reference() {
+            return None;
+        }
+        let (space, i, shape) = self.object(oop);
+        (shape.format == Format::Bytes).then(|| Self::byte_view(space, i, &shape))
     }
 
     /// Writes oop slot `index` (a relaxed store: process-owned storage has one writer by
@@ -2445,6 +2699,26 @@ impl SharedHeap {
         let (space, i, shape) = self.object(oop);
         assert_eq!(shape.format, Format::Bytes, "{oop:?} is not a byte object");
         Self::byte_view(space, i, &shape)
+    }
+
+    /// The bytes of a byte object as Smalltalk sees them: [`bytes`](Self::bytes) up to its
+    /// logical length, a `basicResize:`d object's (H0's RESIZED, D205) — one locate and one
+    /// header read, the readers' hot path's (`String >> at:` and `size` through
+    /// `mt_authority::read_bytes`; the review RV-PF6's re-check).
+    ///
+    /// # Panics
+    ///
+    /// Panics when `oop` is not a byte object.
+    pub fn logical_bytes(&self, oop: Oop) -> &[u8] {
+        let (space, i, shape) = self.object(oop);
+        assert_eq!(shape.format, Format::Bytes, "{oop:?} is not a byte object");
+        let body = i + shape.body_offset;
+        let len = if shape.header.resized() {
+            Self::stored_len(space, body, shape.format, shape.len)
+        } else {
+            shape.len
+        };
+        Self::body_bytes(&space.words[body..i + shape.total_words()], len)
     }
 
     /// The bytes of the byte object whose header is at word `i` of `space`, of shape `shape`.
@@ -2798,7 +3072,8 @@ impl Heap {
             let counter = self.state.next_counter(&mut idgen)?;
             idgen.id_of_counter(counter)
         };
-        space.store(i, h0.with_has_id(true).raw());
+        // One atomic read-modify-write: RESIZED is written outside the ID table's lock.
+        space.or_bits(i, Header0::HAS_ID);
         assert!(
             ids.insert(oop, id),
             "a fresh ID for an object without HAS_ID"

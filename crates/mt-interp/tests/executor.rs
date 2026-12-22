@@ -237,6 +237,12 @@ impl Session {
             .persist_actors(&mut self.heap)
             .expect("every actor is idle")
             .expect("the session has actors");
+        self.save_roots(&roots)
+    }
+
+    /// Saves the heap as [`save`](Self::save) does with `roots` persisted after the values'
+    /// state (`OpenedImage::roots` from 1 on).
+    fn save_roots(&mut self, roots: &[Oop]) -> Vec<u8> {
         let meta = mt_boot::read_header(image_bytes()).unwrap().meta;
         let byte_array = self
             .interp
@@ -254,7 +260,7 @@ impl Session {
                     .map_err(mt_boot::CompleterError::Values)
             },
             &meta,
-            &roots,
+            roots,
         )
         .expect("the heap saves")
     }
@@ -1428,6 +1434,49 @@ fn an_actor_request_cycle_is_reported_in_actor_terms() {
     assert!(cycle.cycle);
     assert_eq!(cycle.edges.len(), 3);
     assert!(cycle.edges.iter().all(|e| e.known));
+}
+
+/// D205 (slice WS-PF6; round PF's C2): a resized object's logical length travels in the image —
+/// H0's RESIZED and the length in its dropped tail, copied with the object —, where the world's
+/// table of resized objects, never saved, left a reloaded object at its physical size. An Array
+/// and a ByteBuffer, each shrunk, persisted as roots, saved (a collection: the objects move) and
+/// read by a fresh interpreter over the loaded image.
+#[test]
+fn a_resized_object_keeps_its_logical_length_in_the_image() {
+    let mut s = Session::open(1, None);
+    let resized = |s: &mut Session, doit: &str| match s.eval(doit) {
+        (Run::Done(v), _) => v,
+        (other, _) => panic!("{doit}: {other:?}"),
+    };
+    let array = resized(
+        &mut s,
+        "| a | a := Array new: 10. a at: 3 put: 3; at: 4 put: 4. a basicResize: 3. a",
+    );
+    assert_eq!(s.interp.logical_len(&s.heap, array), 3);
+    // The array is a root of the save only: no allocation between the run and the save.
+    let bytes = s.save_roots(&[array]);
+    let opened = open_image_bytes(&bytes, HeapConfig::default().base).expect("the image opens");
+    let heap = opened.heap;
+    let array = opened.roots[1];
+    let interp = Interpreter::new(&heap);
+    assert_eq!(heap.len(array), 10, "the physical size travels");
+    assert_eq!(
+        interp.logical_len(&heap, array),
+        3,
+        "the logical size travels with the object"
+    );
+    assert_eq!(heap.slot(array, 2).small_integer_value(), Some(3));
+
+    let mut s = Session::open(1, None);
+    let bytes = resized(
+        &mut s,
+        "| b | b := ByteBuffer new: 1000. b at: 2 put: 2. b basicResize: 2. b",
+    );
+    assert_eq!(s.interp.logical_len(&s.heap, bytes), 2);
+    let saved = s.save_roots(&[bytes]);
+    let opened = open_image_bytes(&saved, HeapConfig::default().base).expect("the image opens");
+    let interp = Interpreter::new(&opened.heap);
+    assert_eq!(interp.logical_len(&opened.heap, opened.roots[1]), 2);
 }
 
 /// ADR-017 H (slice A4.6, amended in M4 slice 0): idle actors travel in the image. A session's

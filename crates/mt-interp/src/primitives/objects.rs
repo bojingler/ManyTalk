@@ -188,7 +188,8 @@ pub fn perform_with_arguments(
         return Ok(PrimResult::Fail);
     }
     let arity = interp.selector_arity(heap, selector)?;
-    if heap.len(array) != arity {
+    // The Array's logical size (RV-PF6's finding 3; `Interpreter::logical_len`).
+    if interp.logical_len(heap, array) != arity {
         return Ok(PrimResult::Fail);
     }
     // Through the barrier with the caller's authority, before anything is sent.
@@ -1906,7 +1907,7 @@ pub fn value_from_fields(
         .numeric_values(heap)
         .and_then(|v| v.describe_class(heap, index))
         .map_or(record.instance_size as usize, |d| d.field_names.len());
-    if record.format != Format::Pointers || heap.len(fields) != expected {
+    if record.format != Format::Pointers || interp.logical_len(heap, fields) != expected {
         return Ok(PrimResult::Fail);
     }
     // The fields are read through the barrier with the caller's authority before anything is
