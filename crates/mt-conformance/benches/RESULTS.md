@@ -56321,6 +56321,70 @@ window 16, as a speed-up 1.015 at L0 (0.982 at L1), its elapsed ÷ L 0.985 and 0
 10.16× and 10.21× with the JIT off (main 10.27× and 10.22×), Q.2 8.975× and 8.995× (8.975× and
 8.835×), D38's row 3.25× and 3.325× (3.30× and 3.265×).
 
+## WS-LS: the low-space signal (ws-ls edaab17b against main c52e00f6, 2026-12-22)
+
+What the low-space slices (ADR-032 E.11; D200) cost where nothing is low: the scheduler's poll at
+each decision, a refill's bound by the room, the space-full test's loop.
+
+**Fixed before any number** (the slice's rule, sent to the integrator on 2026-12-18; the hold was
+cancelled that day and run by the integrator on 2026-12-22):
+- *The arms.* BASE main c52e00f6 and LS ws-ls edaab17b, release builds of `git archive`s at L0 and L1
+  (L1: `-C metadata=placement-1`), each with its own tree's image, every `MANYTALK_*` variable
+  cleared: BASE 77e95c72… (L0) and c393b292… (L1), the image 30082069…; LS 4936d7c5… and 8d3b6c47…,
+  the image bebb7cb8…. The branch's last commit, 6eb0a207 (the review's fixes: a notice's bound, a
+  poll in the deadlock's confirmation), came after the builds and is not in the arms.
+- *The rows.* WS-Y0's eleven interpreter rows (`--workers 1 --jit off`); `actor`, 1 000 000 request
+  round trips; `alloc15`, 15 Tasks each allocating 400 000 Arrays of 1 100 slots at 15 workers, and
+  `alloc15-ll`, the same under `--low-latency`; `scal15-off`, `family_costs --only scaling` at 15
+  workers with the JIT off. Five rounds a row after a warm-up, scal15 two; arms rotated each round,
+  reversed every other.
+- *The decision.* LS/BASE of the medians per row and layout (BASE/LS for a speed-up); a row slower
+  than 1.01 at both layouts is flagged.
+
+**H1** (2026-12-22, MEASURING 01:19:52–01:53:16, 2 026 s). The release machine did not reach D55's
+floor in 30 minutes of waiting, so the hold ran under D150's form: the floor's median 6.59 % (4.5 to
+10.9), its owner's desktop programs the load; a run was marked at 5 % and run once more, and 103 of
+the 200 runs kept were still marked. Medians with their ranges in brackets:
+
+| row | measure | base L0 | lsx L0 | lsx/base L0 | base L1 | lsx L1 | lsx/base L1 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Plain | ms | 2042 (2038–2066) | 2055 (2046–2059) | 1.006 | 2057 (2042–2077) | 2070 (2033–2095) | 1.006 |
+| loop | ms | 264 (263–267) | 269 (267–276) | 1.019 | 261 (257–264) | 262 (261–265) | 1.004 |
+| send | ms | 482 (476–491) | 474 (470–485) | 0.983 | 475 (472–485) | 477 (474–487) | 1.004 |
+| SmallInteger | ms | 320 (315–321) | 316 (312–324) | 0.988 | 315 (311–328) | 313 (309–316) | 0.994 |
+| Float | ms | 497 (494–516) | 496 (493–497) | 0.998 | 505 (497–512) | 493 (493–506) | 0.976 |
+| ifNotNil | ms | 1112 (1089–1119) | 1113 (1095–1116) | 1.001 | 1099 (1092–1108) | 1109 (1095–1115) | 1.009 |
+| storeRef | ms | 871 (866–885) | 870 (863–874) | 0.999 | 868 (857–873) | 870 (867–876) | 1.002 |
+| object | ms | 253 (248–266) | 248 (247–253) | 0.980 | 248 (247–251) | 249 (248–251) | 1.004 |
+| storeOld | ms | 877 (867–884) | 895 (879–904) | **1.021** | 866 (863–886) | 888 (880–895) | **1.025** |
+| Array | ms | 413 (408–426) | 410 (406–417) | 0.993 | 408 (406–415) | 410 (407–423) | 1.005 |
+| garbage | ms | 244 (242–247) | 243 (241–249) | 0.996 | 248 (244–256) | 246 (241–255) | 0.992 |
+| actor | ms | 2774 (2769–2800) | 2696 (2683–2725) | 0.972 | 2843 (2727–2876) | 2741 (2735–2763) | 0.964 |
+| alloc15 | ms | 2413 (2389–2454) | 2430 (2402–2466) | 1.007 | 2448 (2409–2752) | 2477 (2395–2586) | 1.012 |
+| alloc15 collections | count | 84 (81–91) | 81 (78–84) | 0.964 | 82 (60–86) | 84 (81–104) | 1.024 |
+| alloc15-ll | ms | 2389 (2377–2462) | 2434 (2367–2458) | 1.019 | 2435 (2382–2460) | 2450 (2359–2460) | 1.006 |
+| alloc15-ll collections | count | 87 (80–95) | 82 (80–90) | 0.943 | 84 (80–87) | 82 (77–86) | 0.976 |
+| scal15-off 10 µs inside, window 0 | speed-up (base/lsx) | 0.665 (0.66–0.67) | 0.62 (0.61–0.63) | 1.073 | 0.635 (0.6–0.67) | 0.665 (0.66–0.67) | 0.955 |
+| scal15-off 10 µs inside, window 0 | elapsed ÷ L | 15.07 (14.88–15.26) | 15.79 (15.64–15.93) | 1.048 | 15.62 (14.74–16.5) | 14.54 (14.53–14.55) | 0.931 |
+| scal15-off 10 µs inside, window 16 | speed-up (base/lsx) | 3.285 (3.25–3.32) | 3.255 (3.24–3.27) | 1.009 | 3.395 (3.35–3.44) | 3.285 (3.27–3.3) | 1.033 |
+| scal15-off 10 µs inside, window 16 | elapsed ÷ L | 3.01 (2.97–3.05) | 3.02 (3.01–3.03) | 1.003 | 2.891 (2.88–2.903) | 2.995 (2.99–3) | 1.036 |
+| scal15-off 10 µs outside a transaction (M4) | speed-up (base/lsx) | 10.02 (9.74–10.29) | 10.04 (9.99–10.09) | 0.998 | 10.36 (10.36–10.37) | 10.06 (10.04–10.08) | 1.030 |
+| scal15-off 10 µs outside a transaction (M4) | elapsed ÷ L | 0.99 (0.96–1.02) | 0.9701 (0.9604–0.9798) | 0.980 | 0.9507 (0.95–0.9515) | 0.9649 (0.9596–0.9703) | 1.015 |
+| scal15-off 100 µs inside, window 0 | speed-up (base/lsx) | 0.945 (0.94–0.95) | 0.935 (0.93–0.94) | 1.011 | 0.935 (0.93–0.94) | 0.93 (0.93–0.93) | 1.005 |
+| scal15-off 100 µs inside, window 0 | elapsed ÷ L | 1.038 (1.029–1.047) | 1.024 (1.02–1.028) | 0.987 | 1.026 (1.025–1.027) | 1.033 (1.033–1.034) | 1.007 |
+| scal15-off 100 µs inside, window 16 | speed-up (base/lsx) | 8.905 (8.87–8.94) | 8.965 (8.84–9.09) | 0.993 | 8.865 (8.77–8.96) | 8.825 (8.76–8.89) | 1.005 |
+| scal15-off 100 µs inside, window 16 | elapsed ÷ L | 0.1105 (0.11–0.111) | 0.108 (0.107–0.1089) | 0.977 | 0.1092 (0.108–0.1104) | 0.1092 (0.108–0.1104) | 1.000 |
+| scal15-off 100 µs outside a transaction (M4) | speed-up (base/lsx) | 11.67 (11.57–11.77) | 11.62 (11.62–11.63) | 1.004 | 11.6 (11.45–11.75) | 11.62 (11.55–11.69) | 0.998 |
+| scal15-off 100 µs outside a transaction (M4) | elapsed ÷ L | 0.08374 (0.08374–0.08374) | 0.08239 (0.08239–0.08239) | 0.984 | 0.08245 (0.08157–0.08333) | 0.08293 (0.08253–0.08333) | 1.006 |
+
+**One row is flagged: `storeOld`**, a store into an old Array in a loop, 1.021 at L0 and 1.025 at L1;
+the runs hardly overlap (LS 879–904 ms, BASE 863–886), so it is no noise of the hold. The slice
+changes no line of a store's path and the loop's own allocation is none, `storeRef` beside it reads
+0.999 and 1.002, so the binary's code placement is the likely cause; the hold does not prove it. No
+look of its own was taken (D75): 0.9.0's hold reads the row again on the merged tree. Nothing else is
+flagged; `alloc15` and `alloc15-ll` read 1.006 to 1.019, each within its runs' spread, the actor row
+0.972 and 0.964.
+
 ## WS-PF7: the stopped workers sleep through a long stop (ws-pf7 cd08dacd against main c52e00f6, 2026-12-18)
 
 Round PF's C3 (WS-PF3's item 3; ADR-011's and ADR-032's amendments of slice WS-PF7): a stopped
