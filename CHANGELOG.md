@@ -58,6 +58,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **Image format 2: rebuild your images** (ADR-038, ADR-039 G; the administrator's decision D201;
+  slice WS-S1). The symbol table and the method dictionaries of an image are hashed. An image of
+  format 1 is refused, not converted, by every command that reads one, with the remedy in the
+  message: `manytalk build`, or `build --project` for an application's. A `build/kernel.mtimage` an
+  older checkout left in the working directory is refused too, naming the image next to the
+  executable it was taken over. `manytalk version` prints `(image format 2, bytecode 2, runtime
+  layout 12)`.
+- **Interning a Symbol costs the same at every size** (F8; ADR-038; slice WS-S1). The symbol table
+  is hashed by the Symbols' semantic hash and probed linearly, by one module (`mt_heap::symbols`)
+  for the interpreter, the live compiler, the image reader and the collectors; a new Symbol moves no
+  other entry, where it shifted every later one of a sorted array under the symbol lock: loading a
+  class with 23 new names through `PackageManager` moved 7.1 million entries in an image of 30 000
+  classes and moves none now, and a lookup reads 1.0 to 1.4 slots at every size where it read 13 to
+  18. A collection still drops the Symbols nothing else holds, leaving tombstones the next rehash
+  clears; a re-form of the code region rebuilds the table without them. The table takes 4 to 8 slots
+  a Symbol after a rehash, 384 KiB more in today's image.
 - **The job slot's refused claims are counted** (ADR-032 A.3, slice WS-K99's claim of the entry
   word; RV-K99's nit; slice WS-LS2): `RuntimeDiagnostics copyThreads` appends `refusedClaims`, the
   jobs that found the copy threads' slot holding another heap's and ran without helpers; the

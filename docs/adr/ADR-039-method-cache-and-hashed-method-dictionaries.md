@@ -285,8 +285,9 @@ inline caches as they are.
 **What format 2 is.** The header's format version 2 (`mt_heap::image::FORMAT_VERSION`); section 4's
 symbol table hashed (ADR-038 B: `{ SYMBOLS. SIZE. TOMBSTONES }`); every method dictionary hashed
 (section B, option 2). Both are object layouts the runtime reads, so the runtime layout version
-moves to 11 as well (`verify` compares it); the bytecode version stays 2. `manytalk version` prints
-`(image format 2, bytecode 2, runtime layout 11)`.
+moves to 12 as well (`verify` compares it); the bytecode version stays 2. `manytalk version` prints
+`(image format 2, bytecode 2, runtime layout 12)`. (*Corrected by slice WS-S1*: this record said 11,
+which slice WS-PF6 took before the format's move for the RESIZED header bit, D205.)
 
 **A format-1 image is refused, not converted** — and so, until 1.0, is every image of a format
 older than the binary's (D201 (1): "A change in the image format can happen all time with reason.
@@ -309,7 +310,7 @@ leaves to that release, together with M10's saved images.
   every later step runs on it; the bootstrap fixpoint (`verify --fixpoint`, step 2) reads the
   dictionaries through the runtime; the expected `--version` line in `tools/tests/test_package.py`,
   `crates/manytalk/tests/cli.rs` and `crates/mt-boot/tests/image_round_trip.rs` moves to format 2
-  and layout 11. The §34.4 baseline is taken again at the release, as after any change of code.
+  and layout 12. The §34.4 baseline is taken again at the release, as after any change of code.
 - **The bootstrap fixpoint**: unchanged in what it compares (methods by selector, bytecode and
   literals); the dictionaries' order no longer follows installation, which it never compared.
 - **The archives** (`scripts/package.sh`; on Windows ADR-024 E.1's): each builds its image fresh
@@ -398,7 +399,7 @@ another CLI parameter for an override." M2 builds it:
 - At application size a working set of 12 000 keys hits 83 % of the time instead of never; 48 000
   keys still miss mostly — cheaply.
 - The cache's memory grows with the image, to 1 MiB a worker; its clears stop costing its size.
-- The image format moves to 2 with ADR-038, the runtime layout to 11; format-1 images are rebuilt.
+- The image format moves to 2 with ADR-038, the runtime layout to 12; format-1 images are rebuilt.
 - What loads pay most — the epoch's global flush — stays in 0.9; selective invalidation is planned
   in a record of its own, option g first, bound to no release (D201 (4)).
 - The cache's sets can be set for a session (`--method-cache-sets`, section I).

@@ -446,7 +446,10 @@ question 11.
   `KnownSelectors`. The array is compacted in the same round after the weak pass, the entries'
   order kept and `SIZE` lowered, so that no reader — `find_symbol`, `intern`, the live compiler,
   `inspect`, `verify`, a saved image — ever meets a hole. The array keeps its pointer format in
-  the image: the weakness is the runtime's treatment of one well-known object.
+  the image: the weakness is the runtime's treatment of one well-known object. *Amended by ADR-038
+  (slice WS-S1; image format 2)*: the table is hashed, so a dropped Symbol leaves a tombstone in its
+  slot instead of being compacted away, no entry moves, and every reader skips the tombstones; the
+  weakness, the lock and the grower's rule below stand.
 - **The grower changes with it.** `Interpreter::intern`'s copy outside the lock is sound only while
   a full table never changes in place; once a collection compacts it, other workers insert in
   place and `SIZE` can return to the grower's value, so a stale copy would be installed, losing
