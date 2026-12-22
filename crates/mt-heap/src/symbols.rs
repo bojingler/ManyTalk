@@ -20,7 +20,9 @@
 //!   and twice the live entries' need, do not: ADR-038 B).
 //! - **The lock.** Every lookup and insertion here takes the heap's symbol lock
 //!   ([`SharedHeap::symbols_lock`]) for its reads and stores alone; the Symbol and the larger
-//!   table are allocated outside it by the caller, since an allocation is a GC point.
+//!   table are allocated outside it by the caller, since an allocation is a GC point. **Nothing
+//!   reads the table without it** but a collection, in its stop: slots are stored relaxed, so the
+//!   lock alone orders a new array's header before the slot that names it (RV-S1's finding 1).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

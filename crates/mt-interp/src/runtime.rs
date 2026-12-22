@@ -15,9 +15,7 @@
 use mt_authority::{
     AccessFault, Selection, Trusted, bytes_trusted, read_slot_trusted, write_slot_trusted_as,
 };
-use mt_core::layout::{
-    class_object, globals_table, special_objects, symbol_table, well_known_classes,
-};
+use mt_core::layout::{class_object, globals_table, special_objects, well_known_classes};
 use mt_core::{Branch, ClassIndex, LeaseIdx, Oop, Tag};
 use mt_heap::symbols::Insertion;
 use mt_heap::{AllocRequest, Heap};
@@ -948,18 +946,19 @@ impl Interpreter {
         Ok(symbol)
     }
 
-    /// An empty `SYMBOLS` array of `slots` slots, of the class and tag of the table's own, outside
-    /// every attempt (ADR-019 C.6).
+    /// An empty `SYMBOLS` array of `slots` slots, an `Array` of the runtime's tag as the builder's
+    /// and the live compiler's are, outside every attempt (ADR-019 C.6). It asks nothing of the
+    /// table it is for: another worker may be installing a larger array meanwhile, whose header a
+    /// reader sees by the symbol lock alone — the slot that names it is stored relaxed (ADR-038 B).
     fn new_symbol_slots(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         slots: usize,
     ) -> Result<Oop, VmError> {
-        let table = special(heap, self, special_objects::SYMBOL_TABLE)?;
-        let symbols = rt_slot(heap, table, symbol_table::SYMBOLS)?;
-        let request = AllocRequest::pointers(heap.class_index(symbols), slots)
-            .with_tag(heap.tag(symbols))
+        let class = self.require_class(well_known_classes::ARRAY)?;
+        let request = AllocRequest::pointers(class, slots)
+            .with_tag(Tag::RUNTIME)
             .outside_attempt();
         self.alloc(heap, process, request)
     }
