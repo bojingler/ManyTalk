@@ -237,7 +237,9 @@ any more where the table is large. Since the table is hashed (ADR-038 B) no entr
 depends on no other, so its pass is one more phase of the job, in the copy after the fixpoint's last
 scan and before the helpers are let go, in the compaction after the marking's last phase; the leader
 stores the two counts. A small table, a collection at one thread and a re-form's rebuild stay on the
-leader (ADR-038's notes of slice WS-S3).
+leader (ADR-038's notes of slice WS-S3). Since slice WS-S3b the copy's first step moves no array
+either: the leader reserves the array's place, and the pass reads its slots in from-space (ADR-038's
+notes of slice WS-S3b).
 
 **A.6 Where the prototype and the earlier records disagree.**
 

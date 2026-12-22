@@ -361,7 +361,10 @@ helps." What a full collection is in this heap, and where the restriction helps:
 - *Amended 2026-12-22 (slice WS-S3; the integrator's ruling on S1's counts):* the share was above
   5 % at every size, and the follow-up is another one than (d) named: **the pass is split over the
   collection's threads**, which the hashed table allows and which serves the semispace's Symbols
-  too. No second table (the notes of slice WS-S3).
+  too (the notes of slice WS-S3); since slice WS-S3b no thread copies the array beside it. The 5 %
+  met at application size in the default configuration is enough for now; the timed reading on a
+  quiet machine tells whether it is, and a second table is off unless that reading says otherwise
+  (what was counted so far: the notes of slice WS-S3b).
 
 ## Consequences
 
@@ -608,8 +611,9 @@ the two collectors share.
 1. *Every thread sees every survivor.* A Symbol lives when its header holds a forwarding address, or
    when its bit is set. The thread that stored either did so while it was counted busy in an earlier
    phase, and lowered the busy count after it (a release); the leader read that count at zero (an
-   acquire) and published the pass's phase in the same word (a release); a helper joins the phase by
-   a compare-and-swap of that word (an acquire). The pass's own loads are relaxed.
+   acquire). Or the leader stored it itself between two phases, for a root or a value the weak
+   policy kept. Then it published the pass's phase in the same word (a release), and a helper joins
+   the phase by a compare-and-swap of that word (an acquire). The pass's own loads are relaxed.
 2. *The pass cannot begin before the last copy.* Until the ephemerons' fixpoint is done a Symbol not
    yet reached looks like a dead one. The leader opens the pass's phase once the fixpoint's last
    phase has ended — no thread busy, every helper out of it —, and the pass reaches no object, so no
@@ -622,7 +626,9 @@ the two collectors share.
 `copy_model.rs` checks them: its model of consecutive phases now carries what each thread has seen,
 handed on by the releases and acquires alone (its properties V and T), with four seeded defects —
 the pass opened beside the last copies, the phase published without a release, joined without an
-acquire, the counts summed before the phase's end.
+acquire, the counts summed before the phase's end. (The leader's own stores between the phases, and
+what slice WS-S3b's pass reads and leaves, are in it since that slice.) No run was seen to fail with
+these orderings relaxed: the model alone guards them.
 
 **When it is shared.** A table is shared where every thread of the collection has at least a piece
 of it, 8 192 slots: today's 65 536 at up to 8 threads, 131 072 at up to 16. It is a count of slots
@@ -700,14 +706,13 @@ each Symbol by those placed before it: another algorithm, not this pass on more 
 of the re-form's stop is 2.9 % at `c0`, 13.6 % at `c10000m14` and 18.6 % at `c30000m10` (0.3, 4.5
 and 11.9 ms of 10, 32 and 65 ms, for scale only; counted before S1's fixes and ADR-039's
 dictionaries), above 5 % at application size. Only `RuntimeDiagnostics collectCodeGarbage` leads
-one, by hand, so it is recorded and left.
+one, by hand. **An open item** (docs/roadmap.md): a rebuild on the collection's threads.
 
-**Beside the question: the array's own copy.** Every copy moves the table's array first, on the
-leader alone, before the threads have work: 36 µs at `c0`, 570 µs at `c10000m14` and 1 165 µs at
+**Beside the question: the array's own copy.** Every copy moved the table's array first, on the
+leader alone, before the threads had work: 36 µs at `c0`, 570 µs at `c10000m14` and 1 165 µs at
 `c30000m10` (for scale only, counted with the re-form's), about a quarter of the stop at the last
-and several times the shared pass. The pass could read the old array and write the new one, so that
-its threads share the copy too; that changes what the copy reserves and what the ephemerons'
-fixpoint may meet, and is a slice of its own.
+and several times the shared pass. The shares above leave it out. Slice WS-S3b took it away (the
+notes below).
 
 **The forcing tests** (`crates/mt-heap/src/symbol_tests.rs`; the model in `mt-conformance`). Every
 table is shared in them through a seam of the test build (`share_symbols_here`), whatever its size.
@@ -718,7 +723,7 @@ out.
 
 | Test | What it forces | Seeded defects it caught |
 |---|---|---|
-| `the_shared_pass_settles_every_table_as_the_serial_copy_does` | every slot, `SIZE`, `TOMBSTONES` and the Symbols dropped, against the serial copy's: 8 to 16 384 slots, 2 to 16 threads, pieces of 1 to 8 192 slots, the region on and off, two collections | a piece skipped †; a thread's range skipped †; a slot settled twice †; a range's halves overlapping †; `SIZE` or `TOMBSTONES` the last piece's; `SIZE` the leader's alone; a table shorter than the threads cut into ranges of no slot †; the counts not stored |
+| `the_shared_pass_settles_every_table_as_the_serial_copy_does` | every slot, `SIZE`, `TOMBSTONES` and the Symbols dropped, against the serial copy's: 8 to 16 384 slots, 2 to 16 threads, pieces of 1 to 8 192 slots, the region on and off, two collections | a piece skipped †; a thread's range skipped †; a slot settled twice † (in the copy a wrong count alone since slice WS-S3b); a range's halves overlapping †; `SIZE` or `TOMBSTONES` the last piece's; `SIZE` the leader's alone; a table shorter than the threads cut into ranges of no slot †; the counts not stored |
 | `a_table_is_shared_where_each_thread_has_a_piece_of_it` | the threshold, one slot size to each side, and one thread | no threshold; one thread sharing |
 | `the_shared_pass_sees_what_the_ephemerons_fixpoint_reached_last` | a chain of ephemerons whose last value alone holds a Symbol | the pass before the fixpoint |
 | `the_helpers_take_pieces_of_the_shared_pass` | the helpers settle pieces of a large table | their work never handed out |
@@ -728,3 +733,104 @@ out.
 The image suite ran with the pass shared, a stress collection every 10 000 allocations and the
 three verifiers in one binary: both executors, the region on and off, compaction at every
 collection, the JIT on and off, and `--low-latency`.
+
+## Implementation notes (slice WS-S3b, 2026-12-22)
+
+**No thread copies the table's array.** The parallel copy's first step reserves the array's place in
+to-space and stores its two headers, its length word where it has one, and its forwarding header in
+from-space; hash, tag, ID, label and the counts of objects and words are a copied object's. The
+pass reads each slot in from-space and stores the settled word in to-space: the table is read once
+instead of twice, by all the threads where they share the pass. The compaction moves its objects in
+place and had no such copy; it is unchanged.
+
+**One form, not two.** The leader's own pass (one thread, a small table) goes the same way, over
+the whole range, through the same function, `settle_slots`: so there is one rule for what the
+reserved slots hold and who may read them, and the leader reads the table once too. A re-form's
+rebuild already read its entries in from-space and stored every slot of the new array, so it did not
+change. The serial copy (`Copier`, the tests' oracle) still copies the whole array, and the pass
+overwrites every slot of it: the oracle checks the reservation by not having one.
+
+**Nothing reads the reserved slots before the pass has stored them:**
+
+| Reader | Why it does not |
+|---|---|
+| the scans, donated ranges among them | the array's range is taken from the leader's work before any thread has work, as before; in a chunk with other objects the scan begins behind it, and a labelled chunk's objects are work one by one |
+| whoever meets a reference to the array: the table, a grower's root, a weak slot, an ephemeron's key | it takes the address from the forwarding header, stored with the reservation |
+| a walk over a chunk (the shape walk) | it reads headers and length words, which the reservation stores |
+| the weak policy's settlement and the ephemerons' fixpoint | they read weak objects and ephemerons; a key's state is its header's |
+| the tag census, `gc-census`, `frozen-census` | the tag comes from the second header as it is stored; the measuring builds read from-space headers after the copy |
+| `heap-verify`, `barrier-verify`, `frozen-verify` | they check the old space before the copy and the new one after the collection, when every slot is settled; none runs inside it |
+| `--low-latency` | a global stop's copy is this one, with the local spaces as further from-spaces; a local collection copies no shared object |
+| Windows' view of to-space | the reservation covers the whole array in the leader's view; a thread that takes a range covers its end before it stores |
+| a mutator, the image's writer | the space is the heap's, and a save's words are written, only once the copy has returned |
+
+**The order.** The pass reads two things more by relaxed loads than S3's did: the array's slots in
+from-space, which the mutators stored before the stop and the leader holds from the stop on, and
+where the array's slots begin in to-space, which the leader stores before it publishes the phase.
+Both reach a helper as the survivors' headers do. The slots it stores are the leader's once it has
+left the phase, and the mutators' once the leader ends the stop. `copy_model.rs` has each of these
+stores now, the leader's own copies between the phases too (RV-S3's finding), a mutator that reads
+the slots after the stop (its property M), and four more seeded defects: the leader's store after
+the publish, a thread leaving without a release, a piece settled after its thread left, the stop
+ended without a release.
+
+**What the slots hold until then:** what the semispace held there before, an older collection's
+words or zero. In the test builds and under `heap-verify` the reservation fills them with a word
+that no space covers (`UNSETTLED`), so that an early reader, or a slot never settled, fails at once
+and not by chance. **If a collection fails in between,** nobody sees them: a panic in a copy with
+helpers ends the process, as it did; at one thread it unwinds with the to-space not installed, and
+from-space, half forwarded, is as unusable as it was before this slice; a refused commit on Windows
+ends the process.
+
+**What the run-time guard sees now.** It is a count: the slots settled must be as many as the table
+has, in every build (`SymbolPass::total`). A slot settled twice used to become a wrong reference; in
+the copy it takes the same word twice now, and only the counts are wrong, which the sum shows. A
+slot never settled holds an old word, and the sum shows it too. One slot left out and another
+settled twice pass it, in the copy and in the compaction, S3's form as this one. What rules that out
+is the partition: the ranges are cut end to end, a piece is taken from a range's front and a
+donation from its back, so each slot lies in one range at any time. The test builds would find it by
+the fill word and by the comparison with the serial copy, slot for slot; the shipped build does not
+look for it.
+
+**The share of a global stop, the array's place and the pass together.** `gc-log` reads the first as
+`symbol_array_ns`, a part of `roots_ns`. 40 requested collections a run, the parallel executor, the
+shipped choice of threads (mostly 8), five rounds on a machine other work shared (load 11 to 13);
+ratios, no timed reading. The base is S3's form, the images the same. The medians' range, the
+median of the five in brackets:
+
+| Point | Slots | the region on: before | after | `--gc-frozen-code off`: before | after |
+|---|---|---|---|---|---|
+| `c0` | 65 536 | 17.1 to 18.9 % (18.0) | 9.9 to 13.4 % (12.0) | 9.1 to 9.7 % (9.2) | 3.6 to 6.8 % (6.5) |
+| `c10000m14` | 1 048 576 | 29.6 to 31.2 % (30.1) | 8.3 to 10.9 % (8.7) | 17.8 to 21.9 % (21.7) | 11.6 to 12.8 % (11.9) |
+| `c30000m10` | 2 097 152 | 27.0 to 28.8 % (28.2) | 6.5 to 8.5 % (7.0) | 23.6 to 23.9 % (23.7) | 13.7 to 15.8 % (14.1) |
+
+Five rounds at `--gc-threads 8` read alike (18.2 to 11.1, 30.5 to 10.0 and 28.5 to 8.2 %, the region
+on). At one thread, one round, the sum fell too: 18.0 to 11.8, 22.1 to 15.2 and 19.8 to 13.4 % with
+the region on, by a point or less with it off. The place costs under a microsecond at every size,
+where the copy cost 36, 590 and 1 200 µs.
+
+*Beside the 5 % of section H (d).* The pass alone read 4.7 to 7.5 % at application size in the base
+arm here, the region on (S3's rounds, on a less busy machine, 4.5 to 5.8 %). It reads 6.5 to 10.9 %
+now, since it does what the leader's copy did before it: the cold read of the old array and the cold
+store of the new one. So with the array's cost counted, which S3's table left out, the share at
+application size is between a quarter and a third of what it was, and by these counts **still above
+5 %** in the default configuration. The timed reading on a quiet machine decides what follows, as
+section H (d) says.
+
+**The forcing tests.** S3's sixteen defects, and six of them again without the guard, were each
+caught on this form. New ones, in `symbol_tests.rs`:
+
+| Seeded defect | What caught it |
+|---|---|
+| a range left out and another settled twice, which the guard does not see; the same without the fill word; a range left out with neither guard nor fill word | the comparison with the serial copy and the table's own check |
+| the first header not stored; the length word not stored; the forwarding header not stored | the table's check, the array's walk; for the length word an array of 2^24 slots |
+| the second header (hash, tag) not stored | `a_labelled_array_and_one_of_overflow_length_are_settled_from_their_reservation`, by its assertion on hash, tag, ID and label, added because the test passed without it |
+| the array's shape read in from-space after its header had become a forwarding one | the same test: a short array's shape comes out right by chance, the long one's does not |
+| the slots read from the headers on, or one word early; read in to-space, as before this slice | the table's check in nearly every test |
+| a tombstone not stored; the array's first slot not handed to the helpers | the same |
+| the array's range left as scan work, in the open chunk or in a chunk of its own | the fill word, at the first slot scanned |
+
+**Beside the question: other large objects.** The copy moves every object whole on the one thread
+that claimed it, and only its scan is shared, so any other array of a million slots costs its thread
+what the table's did, about 0.6 ms for 8 MiB. It holds up nobody else: the threads have the rest of
+the heap meanwhile, which they did not have while the leader copied the table's array first.

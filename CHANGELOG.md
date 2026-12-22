@@ -79,12 +79,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   a Symbol after a rehash, 384 KiB more in today's image, and doubles as it grows. The loader
   refuses an image without a symbol table, with one a lookup could not trust, or with a completed
   Symbol whose name is not UTF-8 or whose stored hash is not its name's.
-- **The symbol table's weak pass runs on the collection's threads** (ADR-038 H (d); slice WS-S3).
-  One thread read the table's every slot while the copy ran on up to sixteen: 23 % of a global stop
-  at 30 000 classes, 46 % without the code region, now below 5 % and about 10 % (counted on a shared
-  machine, no timed reading). The slots are shared where each thread has 8 192 of them, in the
-  parallel copy and in the compaction; `gc-log` reads the pass of a compaction too, and the helpers'
-  end apart from it.
+- **The symbol table's weak pass runs on the collection's threads** (ADR-038 H (d); slices WS-S3 and
+  WS-S3b). One thread read the table's every slot while the copy ran on up to sixteen, 23 % of a
+  global stop at 30 000 classes, and before that it copied the table's array while the others had no
+  work. The slots are shared now where each thread has 8 192 of them, in the parallel copy and in the
+  compaction (S3: the pass alone about 5 % at 30 000 classes, 6 % at 10 000, 8 to 9 % in today's
+  image). The copy reserves the array's place and the pass reads its slots where they lay (S3b): the
+  array and the pass together fell from 27 to 31 % of a stop to 7 to 11 % at application size, from
+  17 to 19 % to 10 to 13 % in today's image, and without the code region from 18 to 24 % to 12 to
+  16 % at application size. Counted on a shared machine, no timed reading. `gc-log` reads the pass of
+  a compaction too, the helpers' end apart from it, and the array's part (`symbol_array_ns`).
 - **The job slot's refused claims are counted** (ADR-032 A.3, slice WS-K99's claim of the entry
   word; RV-K99's nit; slice WS-LS2): `RuntimeDiagnostics copyThreads` appends `refusedClaims`, the
   jobs that found the copy threads' slot holding another heap's and ran without helpers; the
