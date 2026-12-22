@@ -2574,10 +2574,16 @@ mod imp {
             let mut body = |leader: &mut Leader<'_, '_>| {
                 lap!(leader.laps, prep_ns);
                 // ADR-023 D.3: the symbol table's array first, its slots never traced.
+                #[cfg(feature = "gc-log")]
+                let array_start = std::time::Instant::now();
                 symbol_array = job
                     .symbols
                     .as_ref()
                     .map(|table| leader.copy_unscanned(table.array));
+                #[cfg(feature = "gc-log")]
+                {
+                    leader.laps.log.symbol_array_ns = array_start.elapsed().as_nanos() as u64;
+                }
                 // ADR-023 C.3, D.4: the processes traced from here on report themselves, and the
                 // holders of ephemeron roots name their pairs, on this thread.
                 weak::begin_reports();

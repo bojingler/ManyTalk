@@ -267,6 +267,9 @@ pub struct ParLog {
     pub symbols_ns: u64,
     /// The slots it read, 2^k of them (ADR-038 H (d); slice WS-S1).
     pub symbol_slots: u64,
+    /// The array of the symbol table given its place, the copy's first object: a part of
+    /// [`roots_ns`](Self::roots_ns) (ADR-038 H (d); slice WS-S3b).
+    pub symbol_array_ns: u64,
     /// The weak pass.
     pub weakpass_ns: u64,
     /// The helpers' end and the chunks' merge.
@@ -593,7 +596,7 @@ pub fn line(n: usize, r: &GcRecord) -> String {
         line.push_str(&format!(
             " threads={} prep_ns={} roots_ns={} scan_ns={} weak_ns={} eph_ns={} symbols_ns={} \
              weakpass_ns={} join_ns={} ids_ns={} census_ns={} install_ns={} lane_words_min={} \
-             lane_words_max={} symbol_slots={}",
+             lane_words_max={} symbol_slots={} symbol_array_ns={}",
             p.threads,
             p.prep_ns,
             p.roots_ns,
@@ -608,7 +611,8 @@ pub fn line(n: usize, r: &GcRecord) -> String {
             p.install_ns,
             p.lane_words_min,
             p.lane_words_max,
-            p.symbol_slots
+            p.symbol_slots,
+            p.symbol_array_ns
         ));
     }
     line
