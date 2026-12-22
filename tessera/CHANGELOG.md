@@ -135,7 +135,8 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   every program's Array (`stand_in_tests`, `clean_blocks`). Nothing in the project reads the hashed
   tables. Main changed the enumeration order of hashed collections above 64 slots: the codec sorts
   such a collection's elements by their encoded bytes, and no code of the project removes elements
-  from a collection it is walking.
+  from a collection it is walking. With the hood's methods the kernel's frozen code reached the
+  20 MiB heap limit of one of main's tests; the test now sizes its limit from the image (`frozen`).
 
 ## TM6 — Phase 0c, reclamation at scale and the outbox (2026-12-17)
 

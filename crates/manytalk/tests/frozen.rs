@@ -784,6 +784,10 @@ fn a_request_reforms_the_region_reclaiming_replaced_code_and_folding_new_code() 
 /// replaced methods' words) covers the copy's shortfall, none here, and a request whose copy still
 /// fails the test with the garbage counted is declined, counted, and the collection compacts as it
 /// would have. The run completes.
+///
+/// The ceiling follows the image, as the release gate's fixed heap does (`gc_fixed_heap`): its
+/// bytes rounded up to a MiB and 4 MiB above. The constant before, 20M, ran out of memory once the
+/// kernel had grown to it. The copy needs the region a second time, far above these 4 MiB.
 #[test]
 fn under_a_ceiling_a_re_form_the_copy_cannot_hold_is_declined() {
     let Some(image) = kernel("ceiling") else {
@@ -796,10 +800,12 @@ fn under_a_ceiling_a_re_form_the_copy_cannot_hold_is_declined() {
          RuntimeDiagnostics collectCodeGarbage",
         "3 + 4",
     );
+    let bytes = std::fs::metadata(&image).unwrap().len();
+    let ceiling = format!("{}M", bytes.div_ceil(1 << 20) + 4);
     let (ok, out, err) = run(
         &image,
         &doit,
-        &["--gc-frozen-code", "on", "--heap-limit", "20M"],
+        &["--gc-frozen-code", "on", "--heap-limit", &ceiling],
         &[],
     );
     assert!(ok, "{err}");
