@@ -254,7 +254,8 @@ summary, slides and the clearing of its bitmap are phases of the job.
 
 **B.1 The stopped workers.** As in the prototype: a parked worker takes a seat from its safepoint's
 spin, a held idle worker from its managed wait. They are on a core already, which is why the
-prototype measured well with them.
+prototype measured well with them. (Slice WS-PF7: a stopped worker whose stop lasts sleeps, and
+every seat offer wakes it; the amendment at the end.)
 
 **B.2 Copy threads beside them.** Under the reference executor there is no other worker, and under
 `--workers 2` there is one: neither gains from the stopped workers alone. So the runtime keeps a
@@ -4846,3 +4847,30 @@ address, the order the compiler made of the reference's two words) and `EntryCle
 (the retract clears the entry with the address). Seventeen seeded defects in all. The model takes
 the job as built before the publish's first step and has one leader, whose claim always succeeds;
 the moved store is outside its steps, and the call boundary is what keeps it out of the code.
+
+## Amendment (B.1, slice WS-PF7: a seat offer wakes the stopped workers that sleep, 2026-12-18)
+
+A stopped worker's wait sleeps once its spins and yields are spent (ADR-011's amendment of slice
+WS-PF7): parked or held, it raises its slot's `sleeping` flag, fences, looks at the release and at
+the job slot again (`JobSlot::offered`: an address and a seat left, sequentially consistent) and
+parks when neither holds. Every seat offer — the copy's, the compaction's, the re-form's mark, the
+region verifier's parts — wakes it after the publish: `WorkerSlot::wake_for_seats` (before it
+`unpark_if_held`, which unparked a held worker's thread alone) fences, then unparks a slot whose flag
+is raised, taking it down, and otherwise a held slot's thread as before, so that a held worker
+asleep in its managed wait's park still joins from the start. The publish stores sequentially
+consistent, so the offer and the sleeper's second look are the same Dekker pair as the release's
+(no offer is slept through: `copy_model.rs`' property (O), with the seeded defect
+`OfferWakesHeldOnly`). The copy still never waits for a seat (B.3): a sleeper woken late, or a
+sleeper of another heap that shares the copy threads, which its own heap's offer alone wakes, simply
+does not join. A retract wakes nobody.
+
+**The readings** (RESULTS.md, WS-PF7; ws-pf7 cd08dacd against main c52e00f6, L0 and L1): the
+verifying compact form at 15 workers kept its wall (0.995–0.998) with system time 0.13 of base's on
+the Mac and 0.08–0.09 on Windows; at 127 workers on Windows wall 0.975 and system time 0.04; the
+ordinary parallel run (63 workers), par15 and scal15 within 1 % of wall. Not flagged by the rule,
+but reported: the medians of G.5's 10 µs bodies inside a transaction read 15–17 % less speed-up on
+Windows at both layouts, and outside 3.5–4.6 % less. Neither is the mechanism's: the review
+(RV-PF7) counted no stop of another worker and no sleep in either row; the inside row's times are
+bimodal in both arms (226–257 and 275–318 ms; the slow mode 5 of 13 tries for base, 9 of 14 for
+this slice, p = 0.26), its cause unknown, and the outside row's 3.5 % is unexplained. The Mac's
+par and scal15 rows were not read (the second hold cancelled).

@@ -113,6 +113,15 @@ pub struct GcRecord {
     /// A re-form of the frozen code region in the copy's stop (ADR-033 G.7, H.9; slice WS-FC3):
     /// its phases and words; `None` for every other collection.
     pub reform: Option<ReformLog>,
+    /// The collection's whole stop in nanoseconds (slice WS-PF7): from its round's open to the end
+    /// of its close — the time to the safepoints, the pause, the release and the wakes of the
+    /// stopped workers that slept, until none is parked —, which [`pause`](Self::pause) leaves
+    /// out; 0 when no round's close amended it.
+    pub stop_ns: u64,
+    /// The stopped workers' sleeps the backstop's timeout ended after a release had passed them
+    /// over, the heap's total at this collection's close (slice WS-PF7; `StopSleeps`): 0 in a
+    /// healthy run.
+    pub timeout_wakes: u64,
 }
 
 /// What a re-form of the frozen code region did (ADR-033 H.9's phases; slice WS-FC3), for its
@@ -394,6 +403,29 @@ pub(crate) fn amend_low_space(mark: &'static str) {
     }
 }
 
+/// The place of the record this thread appended last (slice WS-PF7): a round's leader reads it
+/// before its open, so that [`amend_stop`] amends only a record its round appended.
+pub(crate) fn last() -> Option<usize> {
+    LAST.with(Cell::get)
+}
+
+/// Amends the record this thread appended last, when its round appended it (`before` is
+/// [`last`] at the round's open), with the round's whole stop and the timeout wakes so far (slice
+/// WS-PF7); the idle trigger's amendment, after it, still finds it.
+pub(crate) fn amend_stop(before: Option<usize>, stop: Duration, timeout_wakes: u64) {
+    let Some(at) = LAST.with(Cell::get).filter(|&at| Some(at) != before) else {
+        return;
+    };
+    if let Some(record) = RECORDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_mut(at)
+    {
+        record.stop_ns = u64::try_from(stop.as_nanos()).unwrap_or(u64::MAX);
+        record.timeout_wakes = timeout_wakes;
+    }
+}
+
 /// The records so far, a copy (for tests).
 pub fn records() -> Vec<GcRecord> {
     RECORDS.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -401,7 +433,8 @@ pub fn records() -> Vec<GcRecord> {
 
 /// One record as one line: `gc-log: n=<k> cause=<c> pause_ns=<p> used_words=<u> copied_words=<w>
 /// to_top_words=<t> threshold_after_words=<a> workers=<n> weak_cleared=<x> ephemerons_cleared=<y>
-/// symbols_dropped=<z> planned=<k> method=<copy|compact>` (`method` since slice WS-RC2), for a
+/// symbols_dropped=<z> planned=<k> method=<copy|compact> stop_ns=<s> timeout_wakes=<w>` (`method`
+/// since slice WS-RC2, `stop_ns` and `timeout_wakes` since slice WS-PF7), for a
 /// collection whose pause switched or returned `switched=1` or `returned=1` and with pages given
 /// back in it `given_back_words=<w> give_back_ns=<n>` (ADR-034 B.2, C.5), with the nursery knob
 /// set (slice WS-Z1; ADR-033 D.2) `nursery_words=<b> labelled_words=<u>`, for a collection the
@@ -434,6 +467,11 @@ pub fn line(n: usize, r: &GcRecord) -> String {
     line.push_str(&format!(
         " planned={} method={}",
         r.planned_threads, r.method
+    ));
+    // Slice WS-PF7: the whole stop, the stopped workers' wakes included, and the lost wakes.
+    line.push_str(&format!(
+        " stop_ns={} timeout_wakes={}",
+        r.stop_ns, r.timeout_wakes
     ));
     // Slice WS-RC2 (ADR-034 B.2, C.5): the switch, the return and the pages given back.
     if r.switched {

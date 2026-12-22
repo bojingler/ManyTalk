@@ -266,7 +266,7 @@ impl SharedHeap {
             // (ADR-032 B.1; `compact.rs`), so that they join from the start.
             if published {
                 for worker in self.slots() {
-                    worker.unpark_if_held();
+                    worker.wake_for_seats();
                 }
             }
             job.participate();

@@ -56230,11 +56230,11 @@ the fix; no row here allocates more than 1 000 slots, so none meets the cut.
 
 ## WS-PF6: trusted reads in one locate, resized objects marked (ws-pf6 a7b5a870 against main c52e00f6, 2026-12-18)
 
-Round PF's C1 and C2 (WS-PF3's findings 2 and 5; the administrator's decision D205: H0 bit 6
-as measured, bit 7 since the merge, RESIZED): the trusted reads check and load over one locate of the object, and an object
-`basicResize:` shrank carries its logical length in its dropped tail, so the world's table of
-resized objects — a strong root behind a lock and a SipHash probe — is gone (ADR-001's amendment of
-slice WS-PF6).
+Round PF's C1 and C2 (WS-PF3's findings 2 and 5; the administrator's decision D205: H0's RESIZED,
+bit 6 as measured, bit 7 since the merge): the trusted reads check and load over one locate of the
+object, and an object `basicResize:` shrank carries its logical length in its dropped tail, so the
+world's table of resized objects — a strong root behind a lock and a SipHash probe — is gone
+(ADR-001's amendment of slice WS-PF6).
 
 **Fixed before any number** (the slice's rule, sent to the integrator at 11:45 and accepted; amended
 at 11:49, before any lock, for the head's move fcaf6e28 → a7b5a870, a Windows lint fix):
@@ -56320,6 +56320,98 @@ window 16, as a speed-up 1.015 at L0 (0.982 at L1), its elapsed ÷ L 0.985 and 0
 (D75), reported, not looked into. The release gate's checks at 15 workers stay where they were: G.5
 10.16× and 10.21× with the JIT off (main 10.27× and 10.22×), Q.2 8.975× and 8.995× (8.975× and
 8.835×), D38's row 3.25× and 3.325× (3.30× and 3.265×).
+
+## WS-PF7: the stopped workers sleep through a long stop (ws-pf7 cd08dacd against main c52e00f6, 2026-12-18)
+
+Round PF's C3 (WS-PF3's item 3; ADR-011's and ADR-032's amendments of slice WS-PF7): a stopped
+worker's wait spins, yields 64 times more, then parks until the release or a seat offer wakes it,
+a 50 ms timeout its backstop. The question: does it lengthen any row, and what does it take from
+the system time?
+
+**Fixed before any number** (the rule, sent to the integrator at 11:34 and accepted):
+- *The arms.* BASE main c52e00f6, PF7 ws-pf7's code commit cd08dacd, each a release build of a
+  `git archive` in a tree of its own at L0 and L1 (L1: `-C metadata=placement-1`, ADR-026 C.1),
+  with the verifying build (`barrier-verify`, `heap-verify`, `frozen-verify`) for the vc rows; every
+  tree builds the same image (`30082069…`); every `MANYTALK_*` variable cleared. The Mac's arms were
+  built on a second build machine (the same toolchain, rustc 1.100.1), the Windows arms on the
+  administrator's Windows machine (RUSTFLAGS the repository's x86-64 flags and the layout's).
+- *The rows.* vc15: `MANYTALK_GC_STRESS=10000 <verifying> test --workers 15 --gc-compact always
+  --gc-frozen-code on --jit off` (check.sh's compact-region form; Windows also vc127 at 127
+  workers); par: `test --parallel --jit on` (15 workers on the Mac, so also par15 there; 63 on
+  Windows); par15 (Windows): `test --workers 15 --jit on`; scal15: `family_costs --only scaling
+  --brackets off --workers 15 --bodies 10,100`, `MANYTALK_JIT=off` (D172), base's bench binary
+  driving each arm — G.5's 10 µs bodies outside and inside a transaction and Q.2's 100 µs inside.
+  Wall, user and system time per run (the Mac: the children's rusage; Windows: the Job Object's).
+- *The form.* The Mac: WS-J3b1's driver as WS-K89 adapted it (D164 (8): D55's floor first, D150's
+  form after 30 minutes of waiting; MEASURING with O_EXCL; a settle guard before each command, a
+  reading after, a run read at 5 % or more marked and run once more, the second used); a warm-up of
+  every arm, then each row whole, **three rounds** (the 60-minute cap: four arms × three rows), the
+  arms rotated each round and reversed every other. Windows: WS-AVW's driver (D55's floor below
+  1 %, ProBalance off, no cargo, rustc or manytalk of anyone's, WIN-MEASURING through the hold,
+  at most 57 minutes each, a run read at 1 % or more run once more), five rounds, the two arms of a
+  row alternating and reversed every other round.
+- *Flagged:* a row whose median wall PF7/BASE is above 1.01 at both layouts.
+
+**The holds.**
+- *Mac M1* (12:30 slot): the floor did not come in 30 minutes (WindowServer, Spotlight and Little
+  Snitch at 5–7 %); the lock taken 13:01:55 under **D150's form** (floor median 4.07 %, 3.4–5.5;
+  the load through the hold a median of 16 % by `iostat`, the runs' own process among it), released
+  13:22:38 by the slot's deadline: vc15 only, par and scal15 deferred to M2.
+- *Mac M2*, booked at 15:50 for par and scal15 by the integrator's word, was cancelled before it
+  started (the administrator, 14:04: the session's budget). **The Mac's par and scal15 rows stay
+  unread.**
+- *Windows H1* 12:16:01–12:59:36 (floor 0.40 %, after 24 minutes of waiting for the administrator's
+  machine to be left idle): vc15 and par; *H2* 13:05:01–13:50:36 (floor 0.40 %): vc127 and par15;
+  *H3* 13:56:03–14:22:28 (floor below 1 % after 20 s): scal15.
+
+**The readings** (medians; PF7/BASE; user and system time are the process's and its children's):
+
+| machine | row | layout | wall, s (BASE → PF7) | wall | user | system, s (BASE → PF7) | system |
+|---|---|---|---|---|---|---|---|
+| Mac | vc15 | L0 | 67.5 → 67.3 | 0.997 | 0.943 | 90.7 → 12.2 | 0.134 |
+| Mac | vc15 | L1 | 67.6 → 67.3 | 0.995 | 0.925 | 91.0 → 12.1 | 0.133 |
+| Windows | vc15 | L0 | 84.7 → 84.4 | 0.997 | 0.624 | 60.0 → 5.0 | 0.083 |
+| Windows | vc15 | L1 | 84.8 → 84.6 | 0.998 | 0.641 | 61.6 → 5.5 | 0.089 |
+| Windows | vc127 | L0 | 92.5 → 90.2 | **0.975** | 0.140 | 801.3 → 30.1 | 0.038 |
+| Windows | vc127 | L1 | 92.5 → 90.2 | **0.975** | 0.140 | 820.3 → 33.4 | 0.041 |
+| Windows | par (63 w) | L0 | 41.2 → 41.2 | 1.000 | 0.920 | 6.4 → 4.1 | 0.645 |
+| Windows | par (63 w) | L1 | 41.1 → 41.3 | 1.004 | 0.888 | 7.5 → 4.1 | 0.549 |
+| Windows | par15 | L0 | 40.4 → 40.5 | 1.001 | 1.017 | 1.6 → 1.5 | 0.912 |
+| Windows | par15 | L1 | 40.5 → 40.9 | 1.009 | 1.000 | 1.9 → 1.5 | 0.793 |
+| Windows | scal15 | L0 | 47.0 → 46.9 | 0.998 | 1.019 | 22.0 → 22.2 | 1.012 |
+| Windows | scal15 | L1 | 48.0 → 47.7 | 0.995 | 1.007 | 25.9 → 28.0 | 1.081 |
+
+scal15's own checks on Windows (`family_costs`' speed-up over the inline loop, medians of five,
+BASE → PF7): G.5's 10 µs bodies outside a transaction 11.40× → 11.00× (L0), 11.18× → 10.67× (L1);
+**10 µs bodies inside, window 16, 4.19× → 3.56× (L0), 3.91× → 3.25× (L1)**; Q.2's 100 µs inside,
+window 16, 10.55× → 10.82× (L0), 10.54× → 10.26× (L1); 100 µs outside 12.70× → 12.38×, 12.52× →
+12.20×. Every check still passes its criterion (8×, 2.5×, 7×); L1's runs were marked seven times.
+The inside row's elapsed times fall in two modes in both arms, about 226–257 ms and 275–318 ms:
+the slow mode took 5 of BASE's 13 tries and 9 of PF7's 14 (the marked tries counted; Fisher's
+exact test p = 0.26), and the medians fall on either side of the gap.
+
+The base walls' relative standard deviation was 0.2–0.3 % in every row but scal15's (0.9 and 1.4
+%). **No row is flagged by the rule** (no wall above 1.01 at both layouts; par15 at L1 1.009, the
+nearest). Not flagged by the rule but reported: the medians of the 10 µs bodies inside a
+transaction read 15 % and 17 % less speed-up at both layouts, and G.5's outside bodies 3.5 % and
+4.6 % less. **The mechanism is not their cause**: the review (RV-PF7) counted both rows on the
+second build machine (the JIT off, scratch counters, 60 runs an arm) and found no stop of another
+worker and no sleep in either, so no sleeper's wake is on their path. The inside row's medians
+land in one mode or the other of the two above, whose cause is unknown; WS-PF4 read 3.55× and
+2.95× for two layouts of one source on this machine and row (above). The outside row's 3.5 % is
+unexplained and has no stops either. The
+gains: vc127's wall 0.975 at both layouts, its user + system time 1 765 → 165 s; the verifying
+forms' system time −87 % (Mac) to −96 % (Windows, 127 workers).
+
+**Untimed** (the second build machine, the `gc-log` builds at L0, one run each, then three more of
+par alternating): the compact form under stress without verifiers, 2 096 and 2 098 collections,
+pause p50 2.11 → 2.08 ms, p99 4.15 → 4.06, max 9.85 → 11.60; PF7's whole stop (`stop_ns`, the
+release's wakes included) p50 2.13, p99 4.15 ms; par at 15 workers, the first run pause p50
+0.73 → 0.80 ms, p99 2.40 → 2.55, max 3.06 → 18.65, three more each, alternating, p50 0.743 →
+0.715, p90 1.20 → 1.34, p99 13.0 → 8.5, max 29.7 → 13.9 (the tails move with the machine, not the
+arm), PF7's stop p50 0.77, p99 10.0 ms; `timeout_wakes` 0 in every PF7 run. The ordinary forms' system time was small to begin with
+(the compact form without verifiers 49.5 → 46.5 s, par 5 s): what the stopped workers spent
+yielding sat in the long stops, the verifiers' and the 127 workers'.
 
 ## Commands
 

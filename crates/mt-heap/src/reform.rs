@@ -504,7 +504,7 @@ impl SharedHeap {
             let _retract = published.then(|| Retract(slot));
             if published {
                 for slot in lent {
-                    slot.unpark_if_held();
+                    slot.wake_for_seats();
                 }
             }
             // The tests: a leader late to its own job, its helpers in first (m1's case).

@@ -1,6 +1,6 @@
 //! The model check of the collector's copy (ADR-032 A.3, G.4; slice WS-R1P.1): "the job slot's
 //! publish, seat-taking and retract (`users` and `seats`, sequentially consistent) and the phases'
-//! end are model-checked with seeded defects". Three models, each over every interleaving of its
+//! end are model-checked with seeded defects". Its models, each over every interleaving of its
 //! steps by stateright's breadth-first search, checked against the record and the protocol of
 //! `mt_heap`'s `gc_par` module, not against the code, which `mt-heap`'s `copy_tests` test.
 //!
@@ -85,10 +85,35 @@
 //! - **(R)** a label gets a new chunk only when an object does not fit its open one, so its
 //!   ranges are as few as one thread's placing would make and its tails one chunk's.
 //!
+//! # The stop's sleepers (`WorkerSlot::sleep`, `Handshake::close`, `WorkerSlot::wake_for_seats`;
+//! slice WS-PF7)
+//!
+//! Two stopped workers — one parked, waiting for `released`, one held, waiting to be handed back —
+//! look at their wait's condition and at the job slot (taking a seat when one is left), then raise
+//! `sleeping`, look at both again and park when neither holds; a park returns once the thread's
+//! token is set, which the backstop's timeout would also do and the model leaves out. The leader
+//! publishes a job of one seat and wakes each worker (a raised flag taken down and the thread's
+//! token set; the held worker's thread unparked anyway), retracts the job, hands the held worker
+//! back, stores `released`, wakes each worker again, and waits until the parked one left. Each step
+//! is atomic and the accesses sequentially consistent, as the code's fences make them.
+//!
+//! What it cannot see: a missing fence (the model has no store buffers, so a raise or a release
+//! store left in a buffer past the other side's look is outside it — RV-PF7 checked the code's
+//! orderings with a model of its own that has them), more than one round (a held worker taken
+//! again by the next one, the `woke` marks), and a claim that is not one atomic step (the code's
+//! look, swap and unpark are three).
+//!
+//! - **(L)** no stopped worker sleeps through its release: every terminal state has the leader
+//!   done and both workers out;
+//! - **(O)** a seat offer wakes the workers that sleep: once the offer's wakes are done, no worker
+//!   is parked without a token while a seat is left.
+//!
 //! # Seeded defects
 //!
 //! Each [`Defect`] switches one step to a plausible wrong form, and `every_seeded_defect_is_found`
-//! finds the counterexample to the property it breaks: seventeen, five of them the job slot's (the
+//! finds the counterexample to the property it breaks: twenty, three of them the sleepers' (a park
+//! without the second look, the release's wakes before its store, a seat offer that unparks the
+//! held worker alone), five of them the job slot's (the
 //! last two the entry stored after the address, the order WS-K98 found the code generator to have
 //! made of the fat reference's two words, and the entry cleared before the retract's wait), four
 //! the consecutive phases' (`left` never reset, a hand-in after the count, no exit on finishing, a
@@ -140,6 +165,15 @@ enum Defect {
     TakeWithoutFit,
     /// A refill does not read the label's word again under the mutex.
     RefillWithoutRecheck,
+    /// A stopped worker parks right after it raised `sleeping`, without looking at its wait's
+    /// condition again (slice WS-PF7): a release between its first look and the raise is lost.
+    SleepWithoutRecheck,
+    /// The release looks at the sleepers' flags before it stores `released` (slice WS-PF7): a
+    /// parked worker that raises its flag between the two sleeps on.
+    WakeBeforeRelease,
+    /// A seat offer unparks the held worker alone, as before slice WS-PF7 (`unpark_if_held`): a
+    /// parked worker asleep sleeps through the offer.
+    OfferWakesHeldOnly,
 }
 
 const PROPERTY_U: &str = "(U) no helper takes part in a freed job";
@@ -155,6 +189,8 @@ const PROPERTY_J2: &str = "(J2) no state of consecutive phases is stuck";
 const PROPERTY_K: &str = "(K) no state of batch claims is stuck";
 const PROPERTY_H: &str = "(H) a chunk holds whole objects back to back";
 const PROPERTY_R: &str = "(R) a label gets a new chunk only when an object does not fit";
+const PROPERTY_L: &str = "(L) no stopped worker sleeps through its release";
+const PROPERTY_O: &str = "(O) a seat offer wakes the stopped workers that sleep";
 
 // ---------------------------------------------------------------------------------------------
 // The job slot.
@@ -1364,6 +1400,242 @@ impl Model for ClaimsModel {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The stop's sleepers (slice WS-PF7).
+
+/// Where a stopped worker of the sleepers' model stands: worker 0 parked at its safepoint, waiting
+/// for `released`; worker 1 held in its managed wait, waiting until the leader hands it back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum SleeperPc {
+    /// It looks at its wait's condition, then at the job slot (a seat taken, it looks again).
+    Look,
+    /// Its spins and yields spent, it raises `sleeping` and fences.
+    Raise,
+    /// It looks at the condition and the offer again, and parks when neither holds.
+    Recheck,
+    /// Parked: it runs again once its thread's token is set (the backstop's timeout left out).
+    Park,
+    /// Its wait is over.
+    Out,
+}
+
+/// Where the leader of the sleepers' model stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum WakerPc {
+    /// It publishes the copy's job with one seat.
+    Publish,
+    /// It wakes worker `i` for the seat (`WorkerSlot::wake_for_seats`).
+    OfferWake(u8),
+    /// It retracts the job.
+    Retract,
+    /// It hands the held worker back (`HELD` to `IDLE`).
+    HandBack,
+    /// It stores `released` (and fences).
+    Release,
+    /// It wakes worker `i` after the release (`Handshake::close`).
+    ReleaseWake(u8),
+    /// It waits until the parked worker left `PARKED`.
+    WaitParked,
+    /// The round is closed.
+    Done,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct SleepState {
+    leader: WakerPc,
+    job: bool,
+    seats: u8,
+    released: bool,
+    /// Worker 1 is `HELD`.
+    held: bool,
+    sleepers: [SleeperPc; 2],
+    sleeping: [bool; 2],
+    /// The threads' park tokens.
+    token: [bool; 2],
+}
+
+struct SleepModel {
+    defect: Option<Defect>,
+}
+
+impl SleepModel {
+    fn has(&self, d: Defect) -> bool {
+        self.defect == Some(d)
+    }
+
+    /// Whether worker `w`'s wait is over.
+    fn over(s: &SleepState, w: usize) -> bool {
+        if w == 0 { s.released } else { !s.held }
+    }
+
+    /// A waker's look at worker `w`'s flag: a raised one taken down, the thread unparked.
+    fn wake(s: &mut SleepState, w: usize) {
+        if s.sleeping[w] {
+            s.sleeping[w] = false;
+            s.token[w] = true;
+        }
+    }
+
+    /// The leader's next step after waking worker `w` in the release, or after the release.
+    fn after_release_wake(&self, w: u8) -> WakerPc {
+        match (w, self.has(Defect::WakeBeforeRelease)) {
+            (0, _) => WakerPc::ReleaseWake(1),
+            (_, false) => WakerPc::WaitParked,
+            (_, true) => WakerPc::Release,
+        }
+    }
+}
+
+impl Model for SleepModel {
+    type State = SleepState;
+    type Action = usize;
+
+    fn init_states(&self) -> Vec<SleepState> {
+        vec![SleepState {
+            leader: WakerPc::Publish,
+            job: false,
+            seats: 0,
+            released: false,
+            held: true,
+            sleepers: [SleeperPc::Look; 2],
+            sleeping: [false; 2],
+            token: [false; 2],
+        }]
+    }
+
+    /// Action 0 is the leader's step, 1 and 2 the workers'.
+    fn actions(&self, s: &SleepState, out: &mut Vec<usize>) {
+        let leader = match s.leader {
+            WakerPc::Done => false,
+            WakerPc::WaitParked => s.sleepers[0] == SleeperPc::Out,
+            _ => true,
+        };
+        if leader {
+            out.push(0);
+        }
+        for w in 0..2 {
+            match s.sleepers[w] {
+                SleeperPc::Out => {}
+                SleeperPc::Park if !s.token[w] => {}
+                _ => out.push(w + 1),
+            }
+        }
+    }
+
+    fn next_state(&self, last: &SleepState, action: usize) -> Option<SleepState> {
+        let mut s = last.clone();
+        if action == 0 {
+            s.leader = match s.leader {
+                WakerPc::Publish => {
+                    s.job = true;
+                    s.seats = 1;
+                    WakerPc::OfferWake(0)
+                }
+                WakerPc::OfferWake(w) => {
+                    let w = usize::from(w);
+                    if self.has(Defect::OfferWakesHeldOnly) {
+                        // `unpark_if_held`: the held worker's thread unparked, no flag looked at.
+                        if w == 1 && s.held {
+                            s.token[1] = true;
+                        }
+                    } else if s.sleeping[w] {
+                        Self::wake(&mut s, w);
+                    } else if w == 1 && s.held {
+                        s.token[1] = true;
+                    }
+                    if w == 0 {
+                        WakerPc::OfferWake(1)
+                    } else {
+                        WakerPc::Retract
+                    }
+                }
+                WakerPc::Retract => {
+                    s.job = false;
+                    s.seats = 0;
+                    WakerPc::HandBack
+                }
+                WakerPc::HandBack => {
+                    s.held = false;
+                    if self.has(Defect::WakeBeforeRelease) {
+                        WakerPc::ReleaseWake(0)
+                    } else {
+                        WakerPc::Release
+                    }
+                }
+                WakerPc::Release => {
+                    s.released = true;
+                    if self.has(Defect::WakeBeforeRelease) {
+                        WakerPc::WaitParked
+                    } else {
+                        WakerPc::ReleaseWake(0)
+                    }
+                }
+                WakerPc::ReleaseWake(w) => {
+                    Self::wake(&mut s, usize::from(w));
+                    self.after_release_wake(w)
+                }
+                WakerPc::WaitParked => WakerPc::Done,
+                WakerPc::Done => return None,
+            };
+        } else {
+            let w = action - 1;
+            s.sleepers[w] = match s.sleepers[w] {
+                SleeperPc::Look => {
+                    if Self::over(&s, w) {
+                        SleeperPc::Out
+                    } else if s.job && s.seats > 0 {
+                        s.seats -= 1;
+                        SleeperPc::Look
+                    } else {
+                        SleeperPc::Raise
+                    }
+                }
+                SleeperPc::Raise => {
+                    s.sleeping[w] = true;
+                    if self.has(Defect::SleepWithoutRecheck) {
+                        SleeperPc::Park
+                    } else {
+                        SleeperPc::Recheck
+                    }
+                }
+                SleeperPc::Recheck => {
+                    if Self::over(&s, w) || (s.job && s.seats > 0) {
+                        s.sleeping[w] = false;
+                        SleeperPc::Look
+                    } else {
+                        SleeperPc::Park
+                    }
+                }
+                SleeperPc::Park => {
+                    s.token[w] = false;
+                    s.sleeping[w] = false;
+                    SleeperPc::Look
+                }
+                SleeperPc::Out => return None,
+            };
+        }
+        Some(s)
+    }
+
+    fn properties(&self) -> Vec<Property<Self>> {
+        vec![
+            Property::always(PROPERTY_L, |m: &SleepModel, s: &SleepState| {
+                let mut out = Vec::new();
+                m.actions(s, &mut out);
+                !out.is_empty()
+                    || (s.leader == WakerPc::Done
+                        && s.sleepers.iter().all(|&p| p == SleeperPc::Out))
+            }),
+            Property::always(PROPERTY_O, |_, s: &SleepState| {
+                !(s.leader == WakerPc::Retract
+                    && s.job
+                    && s.seats > 0
+                    && (0..2).any(|w| s.sleepers[w] == SleeperPc::Park && !s.token[w]))
+            }),
+        ]
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // The checks.
 
 /// What a search found: the properties broken, with their counterexamples' lengths.
@@ -1437,6 +1709,30 @@ fn claims(defect: Option<Defect>) -> Found {
     }
 }
 
+fn sleepers(defect: Option<Defect>) -> Found {
+    let checker = SleepModel { defect }.checker().spawn_bfs().join();
+    let broken = checker
+        .discoveries()
+        .into_iter()
+        .map(|(name, path)| (name, path.into_actions().len()))
+        .collect();
+    Found {
+        states: checker.unique_state_count(),
+        broken,
+    }
+}
+
+#[test]
+fn the_stops_sleepers_are_woken() {
+    let found = sleepers(None);
+    eprintln!("copy_model, the stop's sleepers: {found}");
+    assert!(found.broken.is_empty(), "{found}");
+    assert!(
+        found.states > 100,
+        "the search explored the sleepers: {found}"
+    );
+}
+
 #[test]
 fn batch_claims_hold() {
     let found = claims(None);
@@ -1497,6 +1793,10 @@ const SEEDED: &[(Defect, &str)] = &[
     (Defect::WaitWhileHolding, PROPERTY_K),
     (Defect::TakeWithoutFit, PROPERTY_H),
     (Defect::RefillWithoutRecheck, PROPERTY_R),
+    // The stop's sleepers (slice WS-PF7): the lost wakes.
+    (Defect::SleepWithoutRecheck, PROPERTY_L),
+    (Defect::WakeBeforeRelease, PROPERTY_L),
+    (Defect::OfferWakesHeldOnly, PROPERTY_O),
 ];
 
 #[test]
@@ -1516,6 +1816,9 @@ fn every_seeded_defect_is_found() {
             Defect::WaitWhileHolding | Defect::TakeWithoutFit | Defect::RefillWithoutRecheck => {
                 claims(Some(defect))
             }
+            Defect::SleepWithoutRecheck
+            | Defect::WakeBeforeRelease
+            | Defect::OfferWakesHeldOnly => sleepers(Some(defect)),
             _ => phase(Some(defect)),
         };
         eprintln!("seeded {defect:?}: {found}");

@@ -235,9 +235,20 @@ An allocation that finds the space above the threshold leads a round of the safe
   (`mt_heap::CollectionHooks`: every survivor's tag noted where the copy reads its header, the
   authority tables reading the bitmap before the release; ADR-022 J row 5; WS-A12.3;
   [part 3](ownership-and-authority.md#the-authority-tables-and-the-tag-budget)).
-- **Waiting.** Every wait of a round spins 256 looks and then yields its thread between looks,
-  never sleeping, so a worker the system has descheduled gets a core back (ADR-011 amendment at
-  M4's close).
+- **Waiting.** Every wait of a round spins 256 looks and then yields its thread between looks, so
+  a worker the system has descheduled gets a core back (ADR-011 amendment at M4's close).
+- **Sleeping through a long stop** (WS-PF7; ADR-011 A.2 and ADR-032 B.1 as amended). A stopped
+  worker's wait for the release — a parked one's at its safepoint, a held one's in its managed wait
+  — sleeps after 64 yields more (`WorkerSlot::sleep`): it raises its slot's `sleeping` flag,
+  fences, looks at the release and the job slot's offer again and parks when neither holds. The
+  release (`Handshake::close`) and every seat offer (`WorkerSlot::wake_for_seats`) store first,
+  fence, look at each slot's flag and unpark the sleepers one after another, taking the flag down;
+  so no wake is lost, which `copy_model.rs`' sleepers' model checks with three seeded lost wakes.
+  The park's 50 ms timeout is a backstop only: the release marks each slot it passed, a sleeper
+  that wakes with its flag still raised after the mark counts a lost wake, as does a waker that
+  sends its unpark to a thread other than the sleeper's (a seat offer's lost wake is a test's)
+  (`SharedHeap::stop_sleeps`' `timeout_wakes`, 0 in a healthy run), and `gc-log` records each
+  collection's whole stop, the wakes included (`stop_ns`), beside its pause.
 - **Other rounds.** Authority quiescence is the same round without a copy. A code modification
   (§28.3) rewrites its method dictionary or the globals table inside such a round, a *world stop*
   (ADR-015 H7).
@@ -260,8 +271,9 @@ The copy is `mt_heap`'s `gc_par` (ADR-032 A to C; D94; WS-R1P.1). The leader off
 seats — k − 1 for k copying threads, chosen per collection by the count-up
 ([below](#the-count-up); WS-R1P.4) — through the heap's job slot:
 
-- **Seats.** The stopped workers take them first, a parked one from its safepoint's spin and a held
-  idle one from its managed wait, whose thread the leader unparks. Then come the heap's **copy
+- **Seats.** The stopped workers take them first, a parked one from its safepoint's wait and a held
+  idle one from its managed wait, whose thread the leader unparks, as it unparks a stopped worker
+  that sleeps (WS-PF7). Then come the heap's **copy
   threads**, parked between collections and woken by the leader before it waits for the workers to
   park. The count-up makes them at the session's start, or `--gc-threads` after the round of the
   first collection past 32 MiB live.

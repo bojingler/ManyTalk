@@ -250,8 +250,9 @@ if the 16-core soak shows the lock, with an ADR-007 amendment for the one `unsaf
 **Quiescence handshake** (`Quiescer for Scheduler`, ADR-002): set `QUIESCE` on every worker's
 attention word, request a `Safepoint` epoch, wait until every slot is `PARKED` or `HELD` (step 6);
 each worker, at its next safepoint, flushes the authority caches of the process it runs
-(`AuthorityContext::flush`) and parks — spinning, never sleeping, for the handshake (Evidence;
-after 256 looks the waits yield their thread, amendment at M4's close);
+(`AuthorityContext::flush`) and parks — spinning for the handshake (Evidence; after 256 looks the
+waits yield their thread, amendment at M4's close; a stopped worker's wait for the release sleeps
+after 64 yields more, woken by the release and by every seat offer, amendment of slice WS-PF7);
 parked processes have their caches flushed at `park` (cheap, and it removes a case). Filtering by
 affected principal is an optimisation the soak may add.
 
@@ -4488,3 +4489,64 @@ carries its logical length itself, H0's bit 7 RESIZED and the length in its drop
 amendment of slice WS-PF6, the administrator's decision D205), so nothing roots it and no
 indexed-size read takes a lock. The resize is the owner's alone: region 0's objects, a shared
 region's, a closure, lent and sealed storage refuse it, and it is forbidden in an attempt.
+
+## Amendment (slice WS-PF7: the stopped workers sleep through a long stop, 2026-12-18)
+
+A.2's handshake spun and then yielded in every wait, never sleeping, since a round completes in
+about a microsecond and parking costs 30–100× with a millisecond tail (Evidence). That holds for
+the round; it does not hold for the stop it opens. A collection's stop lasts milliseconds, and
+every stopped worker yielded through it: in WS-PF3's profile 286 s of 303 s of system time sat in
+idle workers held through each stop (WS-PF3's profile, round PF's item C3).
+
+**The rule.** The round's own waits are as before: the leader's wait for the workers to park, its
+close's wait for them to leave `PARKED`, a requester's wait to lead. A *stopped worker's* wait — a
+parked one's for `released`, a held one's until the leader hands it back — spins 256 looks, yields
+64 more (`Backoff::snooze_or_sleep`), then sleeps (`WorkerSlot::sleep`): it raises its slot's
+`sleeping` flag, fences (sequentially consistent), looks at its wait's condition and at the job
+slot's offer again (ADR-032 B.1: a seat left), and parks when neither holds, for at most 50 ms.
+
+**The wakes.** `Handshake::close` stores `released` (after handing the held slots back), fences,
+and then looks at each stopped slot's flag in turn, unparking the slot's registered thread and
+taking the flag down when it was raised; every seat offer does the same after its publish
+(`WorkerSlot::wake_for_seats`, ADR-032 B.1 as amended). The sleepers are woken one after another
+by the leader: no tree, since a serial unpark of 127 sleepers ends within 0.3 ms (WS-AVL) and the
+close waits for them anyway.
+
+**No wake is lost.** At every path: (close and release) the waker's store, fence, look and the
+sleeper's raise, fence, look are a Dekker pair, so in the fences' total order either the waker's
+look follows the raise and sees the flag, or the sleeper's look follows the store and it does not
+park; an unpark that lands between the sleeper's look and its park leaves the thread's token and
+the park returns at once. (Seat offer) the same pair over the job slot's address and seats, which
+the publish stores sequentially consistent. (Retract) a retracted job only narrows the condition: a
+worker woken for a seat that is gone looks, finds none and sleeps again until the release. (Abort)
+a panic inside a stop with workers stopped ends the process (WS-K88), so nothing waits for a wake.
+The sleeper parks only on the thread the wakers unpark: it registers itself as the slot's thread
+when its handle moved without registering. `copy_model.rs` checks the protocol with two stopped
+workers, a seat offer and the release, and finds three seeded lost wakes: a park without the second
+look, the release's looks before its store, and a seat offer that unparks the held worker alone (the
+code before this amendment).
+
+**The backstop and its counters.** The 50 ms timeout is a safety net, never the mechanism (Windows
+rounds any shorter timeout to its 15.6 ms tick; no `timeBeginPeriod`). The release marks each slot
+it passed (`woke`); a sleeper that wakes with its flag still raised after its round's mark was
+passed over, which the pairs above rule out, counts a lost wake (`SharedHeap::stop_sleeps`'
+`timeout_wakes`, beside the sleeps; 0 in a healthy run, which `copy_tests` asserts over stops whose
+workers sleep and finds positive when the release's wakes are left out); so does a waker that
+claims a flag and finds the thread it unparks is not the one that raised it (RV-PF7: a handle
+moved to another thread). A seat offer that wakes no one is not counted — the release ends that
+sleep — and `copy_tests`' offer test, whose sleeper has no backstop, catches it. The measuring build
+`gc-log` records each collection's whole stop, from the round's open to its close's end, the wakes
+included (`stop_ns`), and the timeout wakes so far, beside the pause, which leaves the close out.
+WS-PF3's adaptive skip (park at once after long waits) is left out: on both x86 machines it read
+within noise of the plain form (WS-AVW, WS-AVL).
+
+**The readings** (RESULTS.md, WS-PF7; ws-pf7 cd08dacd against main c52e00f6, L0 and L1): the
+verifying compact form at 15 workers kept its wall (0.995–0.998) with system time 0.13 of base's on
+the Mac and 0.08–0.09 on Windows; at 127 workers on Windows wall 0.975 and system time 0.04; the
+ordinary parallel run (63 workers), par15 and scal15 within 1 % of wall. Not flagged by the rule,
+but reported: the medians of G.5's 10 µs bodies inside a transaction read 15–17 % less speed-up on
+Windows at both layouts, and outside 3.5–4.6 % less. Neither is the mechanism's: the review
+(RV-PF7) counted no stop of another worker and no sleep in either row; the inside row's times are
+bimodal in both arms (226–257 and 275–318 ms; the slow mode 5 of 13 tries for base, 9 of 14 for
+this slice, p = 0.26), its cause unknown, and the outside row's 3.5 % is unexplained. The Mac's
+par and scal15 rows were not read (the second hold cancelled).
