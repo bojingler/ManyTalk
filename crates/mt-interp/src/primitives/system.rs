@@ -11,7 +11,7 @@
 use mt_authority::{AccessFault, Denied, read_bytes};
 use mt_core::layout::{
     IMAGE_SHARED_TAG, association_object, class_object, global_binding, globals_table,
-    method_dictionary, special_objects, well_known_classes,
+    special_objects, well_known_classes,
 };
 use mt_core::{Branch, Format, Oop, Pid, Tag};
 use mt_heap::{AllocRequest, Heap, Roots, Visit, WorldStop};
@@ -2707,41 +2707,19 @@ pub fn class_update(
             interp.scratch.push(pair);
         }
         loop {
-            // The regenerated method's installation: copy-on-write arrays for the metaclass's
-            // method dictionary (and the dictionary itself when it has none), one entry larger
-            // than the dictionary was when they were prepared.
+            // The regenerated method's installation: a dictionary for a metaclass without one,
+            // larger arrays for a full one (ADR-039 D; slice WS-M1: through the module the
+            // installation primitive uses).
             let dictionary_at = interp.scratch.len();
             let prepared = match generated {
                 None => None,
-                Some(_) => {
+                Some(at) => {
                     let metaclass = interp.class_of(heap, interp.scratch[base])?;
-                    let dictionary = rt_slot(heap, metaclass, class_object::METHOD_DICTIONARY)?;
-                    let present = dictionary.is_reference() && dictionary != interp.nil;
-                    let size = if present {
-                        rt_int(heap, dictionary, method_dictionary::SIZE)? as usize
-                    } else {
-                        0
-                    };
-                    let fresh = if present {
-                        Oop::NULL
-                    } else {
-                        interp.alloc(
-                            heap,
-                            process,
-                            AllocRequest::pointers(array_class, method_dictionary::SLOT_COUNT)
-                                .with_tag(Tag::RUNTIME),
-                        )?
-                    };
-                    interp.scratch.push(fresh);
-                    for _ in 0..2 {
-                        let array = interp.alloc(
-                            heap,
-                            process,
-                            AllocRequest::pointers(array_class, size + 1).with_tag(Tag::RUNTIME),
-                        )?;
-                        interp.scratch.push(array);
-                    }
-                    Some((present, size))
+                    let selector = interp.scratch[symbols + 2];
+                    let prepared = super::objects::prepare_installation(
+                        interp, heap, process, metaclass, selector,
+                    )?;
+                    Some((at, prepared))
                 }
             };
             // The change, with the world stopped and nothing allocated.
@@ -2765,55 +2743,16 @@ pub fn class_update(
                 drop(stop);
                 return Ok(Some(PrimResult::Fail));
             }
-            if let (Some((present, size)), Some(at)) = (prepared, generated) {
-                let dictionary = stop.slot(metaclass, class_object::METHOD_DICTIONARY);
-                let now_present = dictionary.is_reference() && dictionary != interp.nil;
-                let now_size = if now_present {
-                    rt_int(&stop, dictionary, method_dictionary::SIZE)? as usize
-                } else {
-                    0
-                };
-                if now_present != present || now_size != size {
+            if let Some((at, prepared)) = prepared {
+                let (method, selector) = (interp.scratch[at], interp.scratch[symbols + 2]);
+                if !super::objects::install_prepared(
+                    interp, &stop, metaclass, selector, method, &prepared,
+                )? {
                     // A method was installed meanwhile: prepare again.
                     drop(stop);
                     interp.scratch.truncate(dictionary_at);
                     continue;
                 }
-                let (selectors, methods) = (
-                    interp.scratch[dictionary_at + 1],
-                    interp.scratch[dictionary_at + 2],
-                );
-                let (method, selector) = (interp.scratch[at], interp.scratch[symbols + 2]);
-                let dictionary = if present {
-                    let old_selectors = stop.slot(dictionary, method_dictionary::SELECTORS);
-                    let old_methods = stop.slot(dictionary, method_dictionary::METHODS);
-                    for i in 0..size {
-                        let s = stop.slot(old_selectors, i);
-                        let m = stop.slot(old_methods, i);
-                        stop.set_slot(selectors, i, s);
-                        stop.set_slot(methods, i, m);
-                    }
-                    dictionary
-                } else {
-                    let fresh = interp.scratch[dictionary_at];
-                    stop.set_slot(metaclass, class_object::METHOD_DICTIONARY, fresh);
-                    fresh
-                };
-                let index = (0..size).find(|&i| stop.slot(selectors, i) == selector);
-                let new_size = match index {
-                    Some(i) => {
-                        stop.set_slot(methods, i, method);
-                        size
-                    }
-                    None => {
-                        stop.set_slot(selectors, size, selector);
-                        stop.set_slot(methods, size, method);
-                        size + 1
-                    }
-                };
-                stop.set_slot(dictionary, method_dictionary::SELECTORS, selectors);
-                stop.set_slot(dictionary, method_dictionary::METHODS, methods);
-                stop.set_slot(dictionary, method_dictionary::SIZE, small(new_size as i64));
             }
             let new_bindings = interp.scratch[new_bindings_at];
             for i in 0..old_len {

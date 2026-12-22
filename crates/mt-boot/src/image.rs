@@ -329,6 +329,16 @@ pub trait ImageBuilder {
     /// Reads slot `index` of `object` into a fresh handle.
     fn slot(&mut self, object: Self::Handle, index: usize) -> Result<Self::Handle, Self::Error>;
 
+    /// Adds `method` under the interned Symbol `selector` to the method dictionary `dictionary`,
+    /// made for as many entries as it gets (`method_dictionary_for`), through the
+    /// one module that knows where an entry lies (`mt_heap::method_dictionary`; ADR-039 C.1).
+    fn add_method(
+        &mut self,
+        dictionary: Self::Handle,
+        selector: Self::Handle,
+        method: Self::Handle,
+    ) -> Result<(), Self::Error>;
+
     /// The current depth of the handle stack.
     fn mark(&self) -> usize;
 

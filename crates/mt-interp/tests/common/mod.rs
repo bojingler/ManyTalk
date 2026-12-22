@@ -17,6 +17,7 @@ use mt_core::layout::{
     special_objects, symbol_table, well_known_classes,
 };
 use mt_core::{Branch, ClassIndex, Format, Oop, Tag, WorkerId};
+use mt_heap::method_dictionary::{Inserted, MethodDictionary};
 use mt_heap::{AllocRequest, ClassRecord, Heap, HeapConfig, ImmediateClasses, RootSet};
 use mt_interp::{CompileRequest, Host, HostError, Interpreter, Step, StubValues, ValueSemantics};
 use mt_process::Process;
@@ -64,7 +65,7 @@ pub struct Run {
     pub receiver: Handle,
 }
 
-const DICT_CAPACITY: usize = 48;
+const DICT_ENTRIES: usize = 48;
 
 /// A class of the mini image.
 #[derive(Clone, Copy, Debug)]
@@ -567,8 +568,9 @@ impl World {
 
     fn new_method_dictionary(&mut self) -> Handle {
         let md = self.table(method_dictionary::SLOT_COUNT);
-        let selectors = self.table(DICT_CAPACITY);
-        let methods = self.table(DICT_CAPACITY);
+        let capacity = mt_heap::method_dictionary::capacity_for(DICT_ENTRIES);
+        let selectors = self.table(capacity);
+        let methods = self.table(capacity);
         self.set_h(md, method_dictionary::SELECTORS, selectors);
         self.set_h(md, method_dictionary::METHODS, methods);
         self.set(md, method_dictionary::SIZE, small(0));
@@ -787,20 +789,12 @@ impl World {
         let md = self
             .heap
             .slot(self.oop(class), class_object::METHOD_DICTIONARY);
-        let selectors = self.heap.slot(md, method_dictionary::SELECTORS);
-        let methods = self.heap.slot(md, method_dictionary::METHODS);
-        let size = self
-            .heap
-            .slot(md, method_dictionary::SIZE)
-            .small_integer_value()
-            .unwrap() as usize;
-        assert!(size < self.heap.len(selectors), "method dictionary full");
         let sym = self.intern(selector);
         let (sym, method) = (self.oop(sym), self.oop(method));
-        self.heap.set_slot(selectors, size, sym);
-        self.heap.set_slot(methods, size, method);
-        self.heap
-            .set_slot(md, method_dictionary::SIZE, small(size as i64 + 1));
+        let inserted = MethodDictionary::read(&self.heap, md)
+            .and_then(|mut dictionary| dictionary.insert(&self.heap, sym, method))
+            .expect("a method dictionary");
+        assert_ne!(inserted, Inserted::Full, "method dictionary full");
     }
 
     fn lower_method(&mut self, method: &CompiledMethod, class: Handle) -> Handle {

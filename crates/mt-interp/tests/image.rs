@@ -6,8 +6,11 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::{Arc, Mutex};
 
-use mt_boot::{BootOptions, ValuesCompleter, build_image_bytes, open_image_bytes, plan_corpus};
+use mt_boot::{
+    BootOptions, ValuesCompleter, build_image_bytes, open_image_bytes_with, plan_corpus,
+};
 use mt_core::{Oop, WorkerId};
+use mt_heap::method_dictionary::MethodDictionary;
 use mt_heap::{Heap, HeapConfig, Roots};
 use mt_interp::{
     AllocContext, BigIntegerOps, CompareOp, CompileRequest, CompletionFailure, Host, HostError,
@@ -158,8 +161,11 @@ struct Session {
 
 impl Session {
     fn open() -> Session {
-        let opened =
-            open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
+        Session::open_with(HeapConfig::default())
+    }
+
+    fn open_with(config: HeapConfig) -> Session {
+        let opened = open_image_bytes_with(image_bytes(), config).expect("the image opens");
         let known = *opened.values.known();
         let heap = opened.heap;
         let mut interp = Interpreter::new(&heap);
@@ -310,16 +316,11 @@ fn describe(s: &Session) -> String {
 
 /// The `test*` selectors a test class defines itself, in method-dictionary order.
 fn test_selectors(s: &Session, class: Oop) -> Vec<String> {
-    use mt_core::layout::{class_object, method_dictionary};
-    let dictionary = s.heap.slot(class, class_object::METHOD_DICTIONARY);
-    let selectors = s.heap.slot(dictionary, method_dictionary::SELECTORS);
-    let size = s
-        .heap
-        .slot(dictionary, method_dictionary::SIZE)
-        .small_integer_value()
-        .unwrap() as usize;
-    (0..size)
-        .map(|i| s.text(s.heap.slot(selectors, i)))
+    MethodDictionary::of_class(&s.heap, class)
+        .expect("a method dictionary")
+        .expect("a class with one")
+        .entries(&s.heap)
+        .map(|(selector, _)| s.text(selector))
         .filter(|name| name.starts_with("test") && !name.contains(':'))
         .collect()
 }
@@ -768,4 +769,446 @@ fn a_copied_symbol_binds_the_interned_one_and_a_mutable_one_is_refused() {
     for name in ["Array", "Object", "TransactionEffectError", "KeyNotFound"] {
         assert!(s.interp.global(&s.heap, name).is_some(), "{name}");
     }
+}
+
+// ----- the hashed method dictionaries (ADR-039 F; slice WS-M1) ------------------------------
+
+/// A completed Symbol spelled `name`, not interned (the dictionaries ask a selector's identity and
+/// hash alone, and the symbol table is not what these tests measure), its hash the one its
+/// completion computes: its place among the pinned oops.
+fn fresh_symbol(s: &mut Session, name: &str) -> usize {
+    let class = s
+        .interp
+        .well_known_class(mt_core::layout::well_known_classes::SYMBOL)
+        .unwrap();
+    let request = mt_heap::AllocRequest::bytes(class, name.len()).in_branch(mt_core::Branch::Value);
+    let symbol = s
+        .heap
+        .alloc(WorkerId(0), &mut s.interp, request)
+        .expect("a Symbol");
+    s.heap.set_bytes(symbol, name.as_bytes());
+    let values = Values::new(&s.heap, s.known);
+    values.complete_bytes(&mut s.heap, symbol).unwrap();
+    s.interp.pinned().push(symbol);
+    s.interp.pinned_roots().len() - 1
+}
+
+/// The method dictionary of the class at place `class` of the pinned oops.
+fn dictionary_at(s: &Session, class: usize) -> MethodDictionary {
+    MethodDictionary::of_class(&s.heap, s.interp.pinned_roots()[class])
+        .expect("a method dictionary")
+        .expect("a class with one")
+}
+
+/// Installs the method at place `method` of the pinned oops under the selector at `selector` in
+/// the class at `class`, through `Behavior`'s primitive (the load step's right: no announcement).
+fn install_pinned(s: &mut Session, class: usize, selector: usize, method: usize) {
+    let mark = s.interp.pinned_roots().len();
+    let [class, selector, method] = [class, selector, method].map(|i| s.interp.pinned_roots()[i]);
+    s.eval(class, "privateAddSelector:withMethod:", &[selector, method]);
+    s.interp.pinned().truncate(mark);
+}
+
+fn remove_pinned(s: &mut Session, class: usize, selector: usize) {
+    let mark = s.interp.pinned_roots().len();
+    let [class, selector] = [class, selector].map(|i| s.interp.pinned_roots()[i]);
+    s.eval(class, "privateRemoveSelector:", &[selector]);
+    s.interp.pinned().truncate(mark);
+}
+
+/// What the runtime's uncached lookup finds in the class at `class` for the selector at
+/// `selector`.
+fn looked_up(s: &Session, class: usize, selector: usize) -> Option<Oop> {
+    let roots = s.interp.pinned_roots();
+    s.interp
+        .lookup_method(&s.heap, roots[class], roots[selector])
+        .unwrap()
+}
+
+/// Pins `oop` and answers its place.
+fn pin(s: &mut Session, oop: Oop) -> usize {
+    s.interp.pinned().push(oop);
+    s.interp.pinned_roots().len() - 1
+}
+
+/// A session in the load step, with the class `ClassSideStateFixture` and `Object >> yourself`
+/// pinned.
+fn dictionary_session() -> (Session, usize, usize) {
+    dictionary_session_with(HeapConfig::default())
+}
+
+fn dictionary_session_with(config: HeapConfig) -> (Session, usize, usize) {
+    let mut s = Session::open_with(config);
+    s.interp.set_load_step(true);
+    let class = s.global("ClassSideStateFixture");
+    let class = pin(&mut s, class);
+    let yourself = s.symbol("yourself");
+    let method = s
+        .interp
+        .lookup_method(&s.heap, s.interp.pinned_roots()[class], yourself)
+        .unwrap()
+        .expect("Object >> yourself");
+    let method = pin(&mut s, method);
+    (s, class, method)
+}
+
+#[test]
+fn a_class_of_seventy_thousand_methods_is_installed_looked_up_and_emptied_by_probes() {
+    // ADR-039 F through the runtime's own primitives: 20 000 and then 70 000 methods installed
+    // into one class, every selector found by `lookup_method`, the slots its probe reads bounded
+    // whatever the class's size — where the linear dictionary compared half of the class at a
+    // lookup and all of it at an installation —, half of them removed in a mixed order and every
+    // other one still found, at most four slots an entry left; then all but a hundred removed.
+    let (mut s, class, method) = dictionary_session();
+    let own = dictionary_at(&s, class).size();
+    let mut selectors: Vec<usize> = Vec::new();
+    let found = |s: &Session, selectors: &[usize], own: usize| {
+        let dictionary = dictionary_at(s, class);
+        assert_eq!(dictionary.size(), own + selectors.len());
+        assert!(dictionary.capacity() <= 4 * dictionary.size());
+        let expected = Some(s.interp.pinned_roots()[method]);
+        let mut reads = 0;
+        for &selector in selectors {
+            assert_eq!(looked_up(s, class, selector), expected);
+            let oop = s.interp.pinned_roots()[selector];
+            reads += dictionary.probe(&s.heap, oop).unwrap().reads;
+        }
+        let bound = 3 * selectors.len();
+        assert!(
+            reads < bound,
+            "{reads} slots read by {} lookups",
+            selectors.len()
+        );
+    };
+    for n in [20_000, 70_000] {
+        while selectors.len() < n {
+            let selector = fresh_symbol(&mut s, &format!("wsM1Selector{}", selectors.len()));
+            install_pinned(&mut s, class, selector, method);
+            selectors.push(selector);
+        }
+        found(&s, &selectors, own);
+    }
+    // A fixed permutation: 48 271 is prime to 70 000.
+    let mixed: Vec<usize> = (0..70_000)
+        .map(|i| selectors[i * 48_271 % 70_000])
+        .collect();
+    let (gone, kept) = mixed.split_at(35_000);
+    for &selector in gone {
+        remove_pinned(&mut s, class, selector);
+    }
+    found(&s, kept, own);
+    let (gone_too, kept) = kept.split_at(34_900);
+    for &selector in gone_too {
+        remove_pinned(&mut s, class, selector);
+    }
+    found(&s, kept, own);
+    for &selector in gone.iter().chain(gone_too) {
+        assert_eq!(looked_up(&s, class, selector), None);
+    }
+}
+
+#[test]
+fn a_lookup_through_a_deep_hierarchy_costs_probes_by_the_classes_not_by_their_sizes() {
+    // ADR-039 F: hierarchies 40 and 200 deep above `Object`, each class with 50 selectors, and
+    // with 85, the most its 128 slots hold; a selector of `Object` looked up from the leaf reads
+    // at most a bound times the classes it passes, where the linear scan compares every selector
+    // on the way, counted over the same dictionaries.
+    use mt_core::layout::{class_object, method_dictionary};
+    use mt_heap::AllocRequest;
+    use mt_heap::method_dictionary::capacity_for;
+    for (depth, each) in [(40, 50), (200, 50), (40, 85)] {
+        let (mut s, _, method) = dictionary_session();
+        let object = s.global("Object");
+        let array_class = s
+            .interp
+            .well_known_class(mt_core::layout::well_known_classes::ARRAY)
+            .unwrap();
+        let slots = |s: &mut Session, n: usize| {
+            let request = AllocRequest::pointers(array_class, n).with_tag(mt_core::Tag::RUNTIME);
+            let oop = s.heap.alloc(WorkerId(0), &mut s.interp, request).unwrap();
+            pin(s, oop)
+        };
+        let mut leaf = pin(&mut s, object);
+        for level in 0..depth {
+            // What a lookup reads of a class: its superclass and its dictionary.
+            let class = slots(&mut s, class_object::SLOT_COUNT);
+            let dictionary = slots(&mut s, method_dictionary::SLOT_COUNT);
+            let selectors = slots(&mut s, capacity_for(each));
+            let methods = slots(&mut s, capacity_for(each));
+            let at = |s: &Session, i: usize| s.interp.pinned_roots()[i];
+            for (holder, slot, value) in [
+                (class, class_object::SUPERCLASS, at(&s, leaf)),
+                (class, class_object::METHOD_DICTIONARY, at(&s, dictionary)),
+                (dictionary, method_dictionary::SELECTORS, at(&s, selectors)),
+                (dictionary, method_dictionary::METHODS, at(&s, methods)),
+                (
+                    dictionary,
+                    method_dictionary::SIZE,
+                    Oop::small_integer(0).unwrap(),
+                ),
+            ] {
+                s.heap.set_slot(at(&s, holder), slot, value);
+            }
+            for i in 0..each {
+                let selector = fresh_symbol(&mut s, &format!("wsM1Level{level}Selector{i}"));
+                let inserted =
+                    dictionary_at(&s, class).insert(&s.heap, at(&s, selector), at(&s, method));
+                assert_eq!(inserted, Ok(mt_heap::method_dictionary::Inserted::Added));
+            }
+            leaf = class;
+        }
+        let selector = s.symbol("yourself");
+        let selector = pin(&mut s, selector);
+        assert_eq!(
+            looked_up(&s, leaf, selector),
+            Some(s.interp.pinned_roots()[method])
+        );
+        let (mut reads, mut compared, mut passed) = (0, 0, 0);
+        let mut class = s.interp.pinned_roots()[leaf];
+        while class != object_of(&s) {
+            let dictionary = MethodDictionary::of_class(&s.heap, class).unwrap().unwrap();
+            let at = dictionary
+                .probe(&s.heap, s.interp.pinned_roots()[selector])
+                .unwrap();
+            assert!(!at.found);
+            reads += at.reads;
+            compared += dictionary.size();
+            passed += 1;
+            class = s.heap.slot(class, class_object::SUPERCLASS);
+        }
+        assert_eq!((passed, compared), (depth, depth * each));
+        assert!(
+            reads <= 6 * passed,
+            "{reads} slots read over {passed} classes of {each}, {compared} compared before"
+        );
+    }
+}
+
+fn object_of(s: &Session) -> Oop {
+    s.global("Object")
+}
+
+#[test]
+fn selectors_that_share_a_home_slot_or_a_hash_answer_their_own_methods() {
+    // ADR-039 F, colliding selectors: Symbols whose identity hashes, computed by their completion,
+    // are equal in all 32 bits, and Symbols that share a home slot at every capacity up to 256,
+    // both found at test time; each answers its own method through the runtime's lookup and a
+    // send, and a removal from the middle leaves every other one.
+    let (mut s, class, _) = dictionary_session();
+    let mark = s.interp.pinned_roots().len();
+    let mut by_hash = std::collections::HashMap::new();
+    let mut names: Vec<String> = Vec::new();
+    for i in 0..2_000_000 {
+        let name = format!("wsM1Name{i}");
+        let at = fresh_symbol(&mut s, &name);
+        let hash = s.heap.ident_hash(s.interp.pinned_roots()[at]);
+        s.interp.pinned().truncate(mark);
+        if let Some(other) = by_hash.insert(hash, name.clone()) {
+            names = vec![other, name];
+            // Six more of the same low eight bits.
+            names.extend(
+                by_hash
+                    .iter()
+                    .filter(|(h, _)| **h != hash && (**h ^ hash) & 0xFF == 0)
+                    .map(|(_, name)| name.clone())
+                    .take(6),
+            );
+            break;
+        }
+    }
+    assert_eq!(names.len(), 8, "two of one hash and six of one home");
+    let answers = ["yourself", "isNil", "notNil", "isString"];
+    let methods: Vec<usize> = answers
+        .iter()
+        .map(|name| {
+            let selector = s.symbol(name);
+            let found = s
+                .interp
+                .lookup_method(&s.heap, object_of(&s), selector)
+                .unwrap()
+                .unwrap();
+            pin(&mut s, found)
+        })
+        .collect();
+    // Installed in the metaclass, so that the class answers.
+    let metaclass = s
+        .interp
+        .class_of(&s.heap, s.interp.pinned_roots()[class])
+        .unwrap();
+    let metaclass = pin(&mut s, metaclass);
+    let selectors: Vec<usize> = names
+        .iter()
+        .map(|name| fresh_symbol(&mut s, name))
+        .collect();
+    for (i, &selector) in selectors.iter().enumerate() {
+        install_pinned(&mut s, metaclass, selector, methods[i % 4]);
+    }
+    let oop = |s: &Session, i: usize| s.interp.pinned_roots()[i];
+    let homes: Vec<usize> = selectors
+        .iter()
+        .map(|&i| s.heap.ident_hash(oop(&s, i)) as usize % dictionary_at(&s, metaclass).capacity())
+        .collect();
+    assert!(homes.iter().all(|home| *home == homes[0]), "{homes:?}");
+    assert_eq!(
+        s.heap.ident_hash(oop(&s, selectors[0])),
+        s.heap.ident_hash(oop(&s, selectors[1]))
+    );
+    let check = |s: &mut Session, removed: &[usize]| {
+        for (i, &selector) in selectors.iter().enumerate() {
+            let expected = (!removed.contains(&i)).then(|| oop(s, methods[i % 4]));
+            assert_eq!(looked_up(s, metaclass, selector), expected, "{}", names[i]);
+            if expected.is_none() {
+                continue;
+            }
+            let (receiver, selector) = (oop(s, class), oop(s, selector));
+            s.interp
+                .start_send(&mut s.heap, &mut s.process, receiver, selector, &[])
+                .unwrap();
+            let answer = loop {
+                match s.interp.step(&mut s.heap, &mut s.process) {
+                    Step::Continue | Step::Yield => {}
+                    Step::Done(answer) => break answer,
+                    other => panic!("{}: {other:?}", names[i]),
+                }
+            };
+            let expected = match i % 4 {
+                0 => oop(s, class),
+                2 => s.interp.boolean(true),
+                _ => s.interp.boolean(false),
+            };
+            assert_eq!(answer, expected, "{} answers #{}", names[i], answers[i % 4]);
+        }
+    };
+    check(&mut s, &[]);
+    let mut removed = Vec::new();
+    for i in [3, 0, 5, 7, 1] {
+        remove_pinned(&mut s, metaclass, selectors[i]);
+        removed.push(i);
+        check(&mut s, &removed);
+    }
+}
+
+#[test]
+fn a_selector_under_construction_is_not_installed() {
+    // Slice WS-M1: a Symbol `Symbol basicNew:` made and nothing completed has another hash, and
+    // may have other bytes, once it is completed: installed, its entry would be lost at that
+    // moment. Refused before any effect; the same Symbol completed is installed.
+    let (mut s, class, method) = dictionary_session();
+    let symbol = copied_symbol(&mut s, "wsM1Mutable", false);
+    let before = dictionary_at(&s, class);
+    let epoch = s.interp.code_epoch();
+    let [receiver, selector, new_method] =
+        [class, symbol, method].map(|i| s.interp.pinned_roots()[i]);
+    let refused = s.send(
+        receiver,
+        "privateAddSelector:withMethod:",
+        &[selector, new_method],
+    );
+    assert!(!matches!(refused, Step::Done(_)), "{refused:?}");
+    assert_eq!(dictionary_at(&s, class).size(), before.size());
+    assert_eq!(s.interp.code_epoch(), epoch, "refused before any effect");
+    assert_eq!(looked_up(&s, class, symbol), None);
+    // The unhandled exception ended the session's process.
+    s.process = s.interp.new_process(&mut s.heap).unwrap();
+    let symbol = copied_symbol(&mut s, "wsM1Mutable", true);
+    install_pinned(&mut s, class, symbol, method);
+    assert_eq!(
+        looked_up(&s, class, symbol),
+        Some(s.interp.pinned_roots()[method])
+    );
+}
+
+#[test]
+fn a_dictionarys_snapshot_holds_every_entry_wherever_it_lies() {
+    // `Behavior >> methodDictionary` over a dictionary with free slots between its entries, before
+    // and after removals (ADR-021 L.12; ADR-039 D): every selector with its method, nothing else.
+    let (mut s, class, method) = dictionary_session();
+    let own = dictionary_at(&s, class).size();
+    let selectors: Vec<usize> = (0..300)
+        .map(|i| {
+            let selector = fresh_symbol(&mut s, &format!("wsM1Snapshot{i}"));
+            install_pinned(&mut s, class, selector, method);
+            selector
+        })
+        .collect();
+    for removed in [0, 200, 300] {
+        for &selector in &selectors[if removed == 300 { 200 } else { 0 }..removed] {
+            remove_pinned(&mut s, class, selector);
+        }
+        let receiver = s.interp.pinned_roots()[class];
+        let snapshot = s.eval(receiver, "methodDictionary", &[]);
+        let snapshot = pin(&mut s, snapshot);
+        let size = s.eval(s.interp.pinned_roots()[snapshot], "size", &[]);
+        assert_eq!(s.int(size) as usize, own + 300 - removed);
+        for (i, &selector) in selectors.iter().enumerate() {
+            let [held, selector] = [snapshot, selector].map(|i| s.interp.pinned_roots()[i]);
+            let present = s.eval(held, "includesKey:", &[selector]);
+            assert_eq!(present, s.interp.boolean(i >= removed), "{i} of {removed}");
+        }
+        for &selector in &selectors[removed..] {
+            let [held, selector] = [snapshot, selector].map(|i| s.interp.pinned_roots()[i]);
+            let answered = s.eval(held, "at:", &[selector]);
+            assert_eq!(answered, s.interp.pinned_roots()[method]);
+        }
+    }
+}
+
+#[test]
+fn a_removal_keeps_its_arrays_where_the_heap_refuses_smaller_ones() {
+    // Slice WS-M1: a removal that leaves fewer than a quarter of the slots taken allocates smaller
+    // arrays before its stop; a heap filled up to less than one of them refuses it, and the removal
+    // is made all the same, in the arrays the dictionary has. With room again, the next one shrinks
+    // them.
+    let (mut s, class, method) = dictionary_session_with(HeapConfig {
+        max_words: 6 << 20,
+        ..HeapConfig::default()
+    });
+    let mut selectors: Vec<usize> = Vec::new();
+    while dictionary_at(&s, class).capacity() < 1 << 14 {
+        let selector = fresh_symbol(&mut s, &format!("wsM1Tight{}", selectors.len()));
+        install_pinned(&mut s, class, selector, method);
+        selectors.push(selector);
+    }
+    while dictionary_at(&s, class).size() > 1 << 12 {
+        let selector = selectors.pop().unwrap();
+        remove_pinned(&mut s, class, selector);
+    }
+    let full = dictionary_at(&s, class);
+    assert_eq!((full.size(), full.capacity()), (1 << 12, 1 << 14));
+    // The heap filled, from large arrays to small ones, until 2^10 slots — an eighth of one of the
+    // two arrays the shrinking asks for — are refused.
+    let array_class = s
+        .interp
+        .well_known_class(mt_core::layout::well_known_classes::ARRAY)
+        .unwrap();
+    let filled = s.interp.pinned_roots().len();
+    for slots in [1 << 17, 1 << 13, 1 << 10] {
+        while let Ok(filler) = s.heap.alloc(
+            WorkerId(0),
+            &mut s.interp,
+            mt_heap::AllocRequest::pointers(array_class, slots),
+        ) {
+            s.interp.pinned().push(filler);
+        }
+    }
+    let check = |s: &Session, gone: usize, selectors: &[usize]| {
+        assert_eq!(looked_up(s, class, gone), None);
+        let expected = Some(s.interp.pinned_roots()[method]);
+        assert!(
+            selectors
+                .iter()
+                .all(|i| looked_up(s, class, *i) == expected)
+        );
+    };
+    let gone = selectors.pop().unwrap();
+    remove_pinned(&mut s, class, gone);
+    let kept = dictionary_at(&s, class);
+    assert_eq!((kept.size(), kept.capacity()), ((1 << 12) - 1, 1 << 14));
+    check(&s, gone, &selectors);
+    s.interp.pinned().truncate(filled);
+    let gone = selectors.pop().unwrap();
+    remove_pinned(&mut s, class, gone);
+    let shrunk = dictionary_at(&s, class);
+    assert_eq!((shrunk.size(), shrunk.capacity()), ((1 << 12) - 2, 1 << 13));
+    check(&s, gone, &selectors);
 }

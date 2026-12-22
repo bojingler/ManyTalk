@@ -465,3 +465,68 @@ The administrator's words, at about 13:56, answering this record's questions and
    —, with an override on the command line, `--method-cache-sets` (section I).
 3. **A default image of format 1** (question 3): refused, as every image of an older format until
    1.0 (G).
+
+## Notes of slice WS-M1 (2026-12-22): the dictionaries as built
+
+M1 is built as sections B (option 2), C.1, D, E.1, F and G say, in `mt_heap::method_dictionary`;
+the cache (C.2, I) is M2's. What the build settled, added or corrected:
+
+1. **The versions.** The triple is `(image format 2, bytecode 2, runtime layout 12)`. G and the
+   Consequences, as accepted, say 11, which D205 took for the resized objects (slice WS-PF6)
+   afterwards.
+2. **The load factor is two thirds**, B's upper bound. The counts, over the suite as below:
+
+   | Load factor | Slots read a miss | Slots read a class | Image |
+   |---|---:|---:|---:|
+   | the linear scan (before) | 43.0 | 16.7 | 19 361 152 bytes |
+   | 2/3 (built) | 4.52 | 1.76 | 19 495 600 bytes (+0.7 %) |
+   | 1/2 | 3.63 | 1.41 | 19 583 280 bytes (+1.1 %) |
+
+   One half saves 0.9 slots a miss. It was not taken because it cannot keep F's bound of four slots
+   an entry after removals: a dictionary that has just shrunk would be half full, its own limit, and
+   the next installation would grow it again. At two thirds a growth leaves the arrays a third full
+   and a shrinking half full, so at least a quarter of the entries are installed or removed between
+   two rehashes.
+3. **A removal shrinks the arrays** when it leaves fewer than a quarter of the slots taken, which B
+   did not say and F's bound needs. The smaller arrays are allocated before the world stop, as a
+   growth's are; where the heap refuses them, or another worker changed the dictionary meanwhile,
+   the removal keeps the arrays it has, so it never fails for memory. A dictionary then has more
+   slots than the bound until the next removal.
+4. **Only a completed Symbol is installed.** The hash decides an entry's slot, and an instance of
+   Symbol under construction (`Symbol basicNew:`) gets another hash at its completion: the entry
+   would be lost. `behaviorInstallMethod` fails for one before any effect; the linear dictionary
+   took it. The loader refuses an uncompleted selector for the same reason.
+5. **`nil` and immediates.** A free slot is `nil`, and a send can be handed `nil` as a selector
+   (`perform:`), so the lookup answers "none" for `nil` and for what is no reference before it
+   probes.
+6. **One preparation for both writers.** The class update's regenerated method (D's `system.rs` row)
+   uses the installation's own two steps, what the change needs allocated before the stop and stored
+   within it; it copied both arrays at every update before. The method it replaces is now reported
+   to the frozen region's ceiling (ADR-033 H.9), as the installation's is.
+7. **The loader's check** (E.1) also refuses a selector in two slots, a method without a selector or
+   the reverse, arrays of different lengths or of no power of two, and a SIZE outside the load
+   factor. It reads each dictionary's slots once, plus one probe sequence a selector.
+
+**The counts taken again** (untimed; section Evidence's patch at the lookup and the installation,
+over the parent of this slice and over the slice; the second build machine). The suite is the
+reference executor's, 2 471 tests, every outcome the same in both:
+
+| Load | Misses | Classes a miss | Compared or read a miss, before → after | An installation's scan → its probe sequence |
+|---|---:|---:|---:|---:|
+| The reference suite | 1.72 million | 2.57 | 43.0 → 4.52 | 3.9 → 1.7 |
+| The suite on `c1000m4` (1 673 classes) | 2.08 million | 2.88 | 41.5 → 4.87 | 3.9 → 1.7 |
+| A method into a class of 2 000 (`lm`), per method | 540 | 2.23 | 33.3 → 3.8 (17 960 → 2 050 a method) | 999.5 → 2.7 |
+| A class of 12 methods by `PackageManager` (`lp`), per class | 1 052 | 2.24 | 37.3 → 3.8 (39 230 → 4 040 a class) | 55 → 22 |
+| An application's build of 4 000 methods (`build --project`), per method | 1.24 | 5.66 | 50.6 → 7.6 (63 → 9.5 a method) | 1.5 → 1.4 |
+
+An installation makes its probe sequence twice, before the stop and within it, and moves fewer than
+two entries on average over a dictionary's growth. The Consequences expected about 5.5 a miss.
+
+**Forcing tests** (F's first three, and the loader's): `mt-heap`'s `tests/method_dictionaries.rs`
+completes its selectors with hashes it chooses, so that clusters, equal hashes and sequences that
+wrap around the arrays' end arise at any size; `mt-interp`'s `tests/image.rs` drives the runtime's
+primitives and lookup over the kernel image (20 000 and 70 000 methods in one class, hierarchies 40
+and 200 deep, colliding Symbols found at test time, a removal in a heap that refuses the smaller
+arrays), and `ClassDefinitionTest` a class update at every size of the class side from 0 to 12
+methods. Each was seen failing under a seeded defect, the linear scan's cost among them (every home
+slot 0).

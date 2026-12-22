@@ -251,7 +251,8 @@ An allocation that finds the space above the threshold leads a round of the safe
   collection's whole stop, the wakes included (`stop_ns`), beside its pause.
 - **Other rounds.** Authority quiescence is the same round without a copy. A code modification
   (§28.3) rewrites its method dictionary or the globals table inside such a round, a *world stop*
-  (ADR-015 H7).
+  (ADR-015 H7). No collection or compaction rehashes a method dictionary: a Symbol's hash never
+  changes ([part 7](syntax-sources-image.md#packages-declarations-and-the-image-format)).
 - **What asked for it, and its pause** (ADR-032 E as amended; WS-E11, the System view's group C). At
   a collection's end, inside its round, the leader counts it once under its trigger
   (`mt_heap::Trigger`) and once in its pause's bucket (`PAUSE_BOUNDS`: below 1 ms, 1 to 10, 10 to

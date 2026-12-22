@@ -46,9 +46,9 @@ with the application's class names. Its walk of the hierarchy looks each class i
 name it was defined under (`Behavior nameOf:`) in a dictionary of the application's classes and
 compares by identity, so the privileged process sends an application class nothing and the walk
 is linear in the classes (WS-K94; the size audit's F22). The load step after it installs each
-method from the host: `ImageView`'s lookups probe the hashed symbol table (ADR-038 B) and search the
-sorted globals table in place, and the live compiler's classes take `ScaledDecimal` from the
-session's values (F23).
+method from the host: `ImageView`'s lookups probe the hashed symbol table (ADR-038 B) and a class's
+hashed method dictionary (ADR-039; WS-M1) and search the sorted globals table in place, and the
+live compiler's classes take `ScaledDecimal` from the session's values (F23).
 
 **Phase 3's limits.** `manytalk build` keeps the Rust lowering of phase 1 to build the image (the
 administrator's decision D37, question 14: the fixpoint only, a self-hosted build deferred,
@@ -198,7 +198,9 @@ D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A1
 | `ownerOf` | answers an object's domain |
 | `tagBudget` | counts the tag space |
 
-- `classUpdate` regenerates the method for an added `local`, `dynamic` or `once` class variable.
+- `classUpdate` regenerates the method for an added `local`, `dynamic` or `once` class variable and
+  installs it as `behaviorInstallMethod` installs a method, through the same two steps: what the
+  method dictionary needs allocated before the world stop, the entry stored within it (WS-M1).
 - `Heap::collect` keeps the longest pause, the live words and the roots of the last collection
   for `collections`, and a lease record names its region in `RuntimeDiagnostics leases`. Since
   WS-E11 `collectionStats` appends the collections by trigger and by pause bucket after its first
