@@ -77,8 +77,8 @@ handles (§28.1, §31):
   low-space level, episodes and least room (`heapNow:collections:compactions:` over
   `RuntimeDiagnostics lowSpace`; ADR-032 E.11), which "The heap now" shows, and the System view's
   lists wrap a long value within their section (`.mt-system-list`). Since WS-M2 its runtime options
-  show the method cache's sets in force (`methodCache`, `RuntimeDiagnostics methodCache`;
-  [part 1](layers.md)).
+  show the method cache's sets in force (`methodCache`, `RuntimeDiagnostics methodCache`, whose
+  count of methods includes those of classes since redefined or removed; [part 1](layers.md)).
 - Later subsections add `test.run`, the `changes.*` operations and `approvals.answer`.
 
 ## Browsing code

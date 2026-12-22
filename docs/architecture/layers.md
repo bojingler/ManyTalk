@@ -119,8 +119,9 @@ the invariants of ADR-036 B:
 ways, 64 bytes a set, the set chosen by the receiver's class index and the selector's identity
 hash.
 
-- *Its size* follows the image's methods, counted at the session's start and by every installation
-  and removal: a set per 8 methods, a power of two from 1 024 to 16 384 sets (64 KiB to 1 MiB a
+- *Its size* follows the image's methods, counted at the session's start and by every class
+  definition, installation and removal (those of a class since redefined or removed stay in the
+  class table and stay counted): a set per 8 methods, a power of two from 1 024 to 16 384 sets (64 KiB to 1 MiB a
   worker), or what `--method-cache-sets` fixes. When the methods have doubled, a collection's
   clear asks for the new size and the worker's first miss after it allocates the arrays. Nothing is
   allocated inside the stop, and a refused allocation keeps the old arrays until the next

@@ -848,7 +848,9 @@ RuntimeDiagnostics class >> methodCache [
 	C.2, I; §31; slice WS-M2): its sets of two entries in force; whether the session fixed them
 	(manytalk --method-cache-sets, or MANYTALK_METHOD_CACHE_SETS); and the image's methods as the
 	session counts them, from which the size follows otherwise — a set per 8 methods, a power of two
-	from 1024 to 16384, taken again after a collection once the methods have doubled. Counts only."
+	from 1024 to 16384, taken again after a collection once the methods have doubled. The methods of
+	a class since redefined or removed stay in the image and stay counted; only the removal of a
+	method lowers the count. Counts only."
 	<primitive: #methodCacheStats>
 	self primitiveFailed
 ]

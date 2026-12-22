@@ -7,16 +7,19 @@ use std::sync::OnceLock;
 use std::sync::{Arc, Mutex};
 
 use mt_boot::{
-    BootOptions, ValuesCompleter, build_image_bytes, open_image_bytes_with, plan_corpus,
+    BootOptions, RuntimeClassSpec, ValuesCompleter, build_image_bytes, open_image_bytes_with,
+    plan_corpus,
 };
 use mt_core::{Oop, WorkerId};
 use mt_heap::method_dictionary::MethodDictionary;
 use mt_heap::{Heap, HeapConfig, Roots};
 use mt_interp::{
-    AllocContext, BigIntegerOps, CompareOp, CompileRequest, CompletionFailure, Host, HostError,
-    IntegerOp, Interpreter, PrimitiveRegistry, Step, ValueSemantics,
+    AllocContext, BigIntegerOps, ClassDefinitionSpec, ClassSideBinding, CompareOp, CompileRequest,
+    CompletionFailure, DeclaredBindingsUpdate, Host, HostError, IntegerOp, Interpreter,
+    PrimitiveRegistry, Step, ValueSemantics,
 };
 use mt_process::Process;
+use mt_syntax::tonel::{ClassKind, InstanceShape};
 use mt_values::Values;
 
 static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
@@ -117,8 +120,9 @@ impl BigIntegerOps for BigInts {
     }
 }
 
-/// A host that keeps the transcript (unhandled-exception reports included).
-struct ReportHost(Arc<Mutex<String>>);
+/// A host that keeps the transcript (unhandled-exception reports included) and regenerates a
+/// class's declared bindings for `classUpdate`, as `manytalk`'s does.
+struct ReportHost(Arc<Mutex<String>>, Values);
 
 impl Host for ReportHost {
     fn transcript_write(&mut self, bytes: &[u8]) {
@@ -126,6 +130,62 @@ impl Host for ReportHost {
             .lock()
             .unwrap()
             .push_str(&String::from_utf8_lossy(bytes));
+    }
+
+    fn update_declared_bindings(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        class: Oop,
+        additions: &[ClassSideBinding],
+    ) -> Result<DeclaredBindingsUpdate, HostError> {
+        let additions: Vec<_> = additions
+            .iter()
+            .map(|a| {
+                mt_boot::runtime_declaration(a.form.marker(), &a.name, a.rule.as_deref()).unwrap()
+            })
+            .collect();
+        mt_boot::update_declared_bindings(heap, roots, &self.1, class, &additions)
+            .map(|updated| DeclaredBindingsUpdate {
+                method: updated.method,
+                bindings: updated.bindings,
+            })
+            .map_err(|e| HostError::Compilation(e.to_string()))
+    }
+
+    fn define_class(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        spec: &ClassDefinitionSpec,
+    ) -> Result<Oop, HostError> {
+        let declarations = |list: &[ClassSideBinding]| {
+            list.iter()
+                .map(|d| {
+                    mt_boot::runtime_declaration(d.form.marker(), &d.name, d.rule.as_deref())
+                        .unwrap()
+                })
+                .collect::<Vec<_>>()
+        };
+        let spec = RuntimeClassSpec {
+            name: spec.name.clone(),
+            superclass: spec.superclass,
+            kind: ClassKind::Identity,
+            shape: InstanceShape::Normal,
+            instance_variables: spec.instance_variables.clone(),
+            equality_key: None,
+            constraints: Vec::new(),
+            class_variables: declarations(&spec.class_variables),
+            class_instance_variables: declarations(&spec.class_instance_variables),
+            category: spec.category.clone(),
+            package: spec.package.clone(),
+            comment: spec.comment.clone(),
+            escape_schema: None,
+            export_projection: None,
+            seal: false,
+        };
+        mt_boot::define_class(heap, roots, &self.1, &spec)
+            .map_err(|e| HostError::Compilation(e.to_string()))
     }
 
     fn compile_and_install(
@@ -173,7 +233,10 @@ impl Session {
         interp.set_value_semantics(Box::new(Semantics(opened.values)));
         interp.set_big_integers(Box::new(BigInts(Values::new(&heap, known))));
         let transcript = Arc::new(Mutex::new(String::new()));
-        interp.set_host(Box::new(ReportHost(transcript.clone())));
+        interp.set_host(Box::new(ReportHost(
+            transcript.clone(),
+            Values::new(&heap, known),
+        )));
         let mut heap = heap;
         // The in-image boot phase (ADR-009), as `manytalk build` runs it: `Smalltalk bootstrap`
         // in a shared process initialises the `#globals` instances and the class-side state
@@ -816,6 +879,31 @@ fn remove_pinned(s: &mut Session, class: usize, selector: usize) {
     s.interp.pinned().truncate(mark);
 }
 
+/// Defines a subclass of `IdentityObject` with the class variables `forms` declares, neither
+/// sealed nor bound (`classDefine`), and answers its place among the pinned oops.
+fn define_class(s: &mut Session, name: &str, forms: &[&str]) -> usize {
+    let name = fresh_symbol(s, name);
+    let name = s.interp.pinned_roots()[name];
+    let superclass = s.global("IdentityObject");
+    let empty = s.eval(s.global("Array"), "new:", &[Oop::small_integer(0).unwrap()]);
+    let forms = forms.iter().fold(empty, |list, form| {
+        let form = s.string(form);
+        s.eval(list, "copyWith:", &[form])
+    });
+    let mut definition = empty;
+    for (key, value) in [
+        ("name", name),
+        ("superclass", superclass),
+        ("classVars", forms),
+    ] {
+        let key = s.symbol(key);
+        let pair = s.eval(s.global("Association"), "key:value:", &[key, value]);
+        definition = s.eval(definition, "copyWith:", &[pair]);
+    }
+    let class = s.eval(s.global("Behavior"), "privateDefine:", &[definition]);
+    pin(s, class)
+}
+
 /// What the runtime's uncached lookup finds in the class at `class` for the selector at
 /// `selector`.
 fn looked_up(s: &Session, class: usize, selector: usize) -> Option<Oop> {
@@ -1340,7 +1428,10 @@ fn no_method_cache_answers_from_before_a_collection_or_another_workers_change() 
                 &s.heap,
                 Box::new(Semantics(Values::new(&s.heap, known))),
                 Box::new(BigInts(Values::new(&s.heap, known))),
-                Box::new(ReportHost(s.transcript.clone())),
+                Box::new(ReportHost(
+                    s.transcript.clone(),
+                    Values::new(&s.heap, known),
+                )),
             );
             let oop = |s: &Session, at: usize| s.interp.pinned_roots()[at];
             let find = |s: &mut Session, worker: Option<&mut Interpreter>, methods: &[_]| {
@@ -1397,8 +1488,8 @@ fn no_method_cache_answers_from_before_a_collection_or_another_workers_change() 
 #[test]
 fn the_method_cache_follows_the_images_methods_at_a_collection() {
     // ADR-039 C.2 through the runtime's own primitives, whatever the corpus's size: the session
-    // counts the image's methods at its start and at every installation and removal; the cache is
-    // sized from the count at the start; F's 30 000 methods loaded, twice as many at least, and a
+    // counts the image's methods at its start and at every class definition, installation and
+    // removal; the cache is sized from the count at the start; F's 30 000 methods loaded, twice as many at least, and a
     // collection give it the size of the count then, and no removal a smaller one.
     use mt_interp::level0_predictor::image_methods;
     use mt_interp::method_cache_sets_for;
@@ -1412,6 +1503,30 @@ fn the_method_cache_follows_the_images_methods_at_a_collection() {
     let sets = s.interp.method_cache().sets();
     assert_eq!(sets, method_cache_sets_for(start));
     assert!(!s.interp.method_cache().is_fixed());
+    // A class defined with forms brings its generated `initializeDeclaredBindings` (ADR-021 C.8),
+    // which no installation makes and whose removal counts as any other's; one without them brings
+    // no method.
+    let generated = s.symbol("initializeDeclaredBindings");
+    let generated = pin(&mut s, generated);
+    for (name, forms, methods) in [
+        ("WsM2Plain", vec!["Limit"], 0),
+        (
+            "WsM2Forms",
+            vec!["local Cache := 7", "dynamic Mode := #off"],
+            1,
+        ),
+        ("WsM2Once", vec!["once Table := [ 7 ]"], 1),
+    ] {
+        let defined = define_class(&mut s, name, &forms);
+        let metaclass = s.eval(s.interp.pinned_roots()[defined], "class", &[]);
+        let metaclass = pin(&mut s, metaclass);
+        assert_eq!(dictionary_at(&s, metaclass).size(), methods, "{name}");
+        assert_eq!(counted(&s), start + methods, "{name}");
+        if methods > 0 {
+            remove_pinned(&mut s, metaclass, generated);
+        }
+        assert_eq!(counted(&s), start, "{name}");
+    }
     let mut selectors: Vec<usize> = Vec::new();
     // Past 8 times the sets, so that the rule's size is another one; from the largest size on there
     // is nothing to follow.

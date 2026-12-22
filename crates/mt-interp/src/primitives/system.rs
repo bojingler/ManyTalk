@@ -14,6 +14,7 @@ use mt_core::layout::{
     special_objects, well_known_classes,
 };
 use mt_core::{Branch, Format, Oop, Pid, Tag};
+use mt_heap::method_dictionary::MethodDictionary;
 use mt_heap::{AllocRequest, Heap, Roots, Visit, WorldStop};
 use mt_process::{FaultCompletion, Marker, Process, WaitReason};
 
@@ -23,7 +24,7 @@ use crate::runtime::{
     declares_var, globals_search, rt_binding_value, rt_int, rt_set_slot, rt_slot, small, special,
     symbol_is,
 };
-use crate::send::activate_method;
+use crate::send::{activate_method, malformed_dictionary};
 use crate::traits::{
     BindingForm, ClassDefinitionSpec, ClassSideBinding, CompileRequest, DefinedKind, DefinedShape,
     EscapeSchemaSpec, ExportProjectionSpec, NullHost, SchemaDefault,
@@ -1997,6 +1998,14 @@ fn publish_class_table_entries(
         }
         stop.set_slot(table, class_index, class);
         stop.set_slot(table, meta_index, metaclass);
+        // ADR-039 C.2: the generated `initializeDeclaredBindings` comes with the metaclass, not by
+        // an installation.
+        for behavior in [class, metaclass] {
+            let own = MethodDictionary::of_class(&stop, behavior).map_err(malformed_dictionary)?;
+            interp
+                .world
+                .methods_added(own.map_or(0, |dictionary| dictionary.size()));
+        }
         interp.bump_code_epoch();
         drop(stop);
         interp.scratch.truncate(mark);

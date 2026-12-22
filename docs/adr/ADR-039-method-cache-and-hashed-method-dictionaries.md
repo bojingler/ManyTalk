@@ -546,8 +546,13 @@ the build settled, added or corrected:
 2. **A resize that cannot be allocated keeps the cache as it is** — all arrays are allocated before
    any is replaced — and the next collection asks again. A cache never shrinks: when methods are
    removed, a smaller count keeps the size.
-3. **The methods are counted by the session's `World`**, by the installations that add an entry and
-   the removals; an installation that replaces a method counts nothing.
+3. **The methods are counted by the session's `World`**, by the installations that add an entry, the
+   definitions of classes with forms, whose generated `initializeDeclaredBindings` no installation
+   makes, and the removals; an installation that replaces a method counts nothing. The count is what
+   `image_methods` reads of the class table, and a class redefined or removed keeps its place there
+   (ADR-023): its methods stay counted, in the session and in one over an image saved from it. To
+   take them off at the rebinding would need a mark on the retired class that both counts read, and
+   the cost of not doing so is a cache larger than the live methods ask for, 1 MiB a worker at most.
 4. **The stamp is the epoch above 24 bits of clears.** 0 names an empty way, so the clears count
    from 1, and a full clear empties the arrays when they would pass 2²⁴ − 1. The epoch keeps 40
    bits.
@@ -611,7 +616,7 @@ defect):
 | The stamp | `send.rs` (the wrap), `tests/image.rs` (collections that exchange the selectors' addresses) | a clear that does not count, a wrap that does not empty |
 | The epoch | `tests/image.rs` (one worker's installation, another worker's filled cache), `tests/jit.rs` (every executor) | a stamp without the epoch |
 | Level 0 | `send.rs` (an issue's set before and after a resize, at the largest set), `tests/level0.rs` | a lesson that ignores the stamp, the method or the set's range; a fill that keeps the slot's byte; arrays that stay behind |
-| Resize | `send.rs`, `tests/image.rs` (30 000 methods loaded into today's image, then removed), `tests/jit.rs` (a cache of 1 024 sets resized under every executor, one worker and four, the JIT off and on) | no resize, one before the doubling, one inside the stop, one counted though refused, a replacement or a removal miscounted |
+| Resize | `send.rs`, `tests/image.rs` (30 000 methods loaded into today's image, then removed), `tests/jit.rs` (a cache of 1 024 sets resized under every executor, one worker and four, the JIT off and on) | no resize, one before the doubling, one inside the stop, one counted though refused, a replacement or a removal miscounted, a definition's generated method not counted |
 | Sizes, the switch | `send.rs`, `manytalk`'s `session.rs` and `tests/cli.rs` | another rule, a fixed size that resizes, a worker of the default's size, the variable over the option, a size that is no power of two |
 
 The image suite under `--method-cache-sets 64` and `65536` answers the default's

@@ -935,15 +935,17 @@ impl World {
         &self.level0_counters
     }
 
-    /// The image's methods now, as the installations and removals count them (ADR-039 C.2; slice
-    /// WS-M2).
+    /// The image's methods now, as the class definitions, installations and removals count them
+    /// (ADR-039 C.2; slice WS-M2): what [`level0_predictor::image_methods`] reads of the class
+    /// table, which keeps the classes redefined or removed since.
     pub fn image_methods(&self) -> usize {
         self.methods.load(Ordering::Relaxed)
     }
 
-    /// A method was installed under a selector its class did not have, the world stopped.
-    pub(crate) fn method_added(&self) {
-        self.methods.fetch_add(1, Ordering::Relaxed);
+    /// `added` methods were installed under selectors their class did not have, or came with a
+    /// class's definition, the world stopped.
+    pub(crate) fn methods_added(&self, added: usize) {
+        self.methods.fetch_add(added, Ordering::Relaxed);
     }
 
     /// A method was removed, the world stopped.

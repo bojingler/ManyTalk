@@ -824,7 +824,9 @@ in a cache of its own of sets of two entries, 64 bytes a set
 ([ADR-039 C.2](adr/ADR-039-method-cache-and-hashed-method-dictionaries.md)). By default its size
 follows the image: a set per 8 of its methods at the session's start, rounded up to a power of two,
 from 1 024 sets (64 KiB a worker) to 16 384 (1 MiB, from 65 537 methods on). When code loaded into the
-session has doubled the methods, the next collection has every worker size its cache again.
+session has doubled the methods, the next collection has every worker size its cache again. The
+count is of the methods the image holds: those of a class since redefined or removed stay in it and
+stay counted, and only the removal of a method lowers it.
 
 **`--method-cache-sets N`** (the administrator's decision D201 (5)) fixes N sets for the whole
 session instead, a power of two from 64 to 65 536. Set it higher for a session whose sends go to
@@ -1730,7 +1732,7 @@ What a session runs with, read from inside it (`corpus/System/RuntimeDiagnostics
 - `RuntimeDiagnostics actorCounts` — the actor table's capacity (`--ledger-actors`);
 - `RuntimeDiagnostics speculationWindow` — `--speculation-window`;
 - `RuntimeDiagnostics methodCache` (slice WS-M2) — the sets in force of the method cache of the
-  worker that asks, whether `--method-cache-sets` fixed them, and the image's methods
+  worker that asks, whether `--method-cache-sets` fixed them, and the methods the image holds
   ([the method cache](#the-method-cache));
 - `RuntimeDiagnostics levelZeroMode` — `#disabled`, `#restricted` or `#broad`, and
   `StagedConformance current levelZero` with it; `RuntimeDiagnostics levelZero` the attempts'

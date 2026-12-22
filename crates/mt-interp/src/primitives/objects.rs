@@ -1369,7 +1369,7 @@ pub(super) fn install_prepared(
     }
     match inserted {
         // ADR-039 C.2: the methods the method cache's size follows.
-        Inserted::Added => interp.world.method_added(),
+        Inserted::Added => interp.world.methods_added(1),
         // ADR-033 H.9 (the batch review's m4): the replaced method, if frozen, is the region's
         // garbage the ceiling's trigger estimates.
         Inserted::Replaced(replaced) => heap.note_code_replaced(replaced),

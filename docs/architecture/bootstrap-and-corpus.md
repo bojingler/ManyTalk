@@ -212,8 +212,8 @@ D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A1
   `MANYTALK_JIT_STATS` merges them, `nil` otherwise; both read-only records, counts only.
 - `methodCacheStats` (`RuntimeDiagnostics methodCache`; ADR-039 I, WS-M2) answers the asking
   worker's method cache: the sets in force, whether the switch fixed them, and the count of the
-  image's methods, which `behaviorInstallMethod`, `classUpdate` and `behaviorRemoveSelector` keep
-  inside their world stops.
+  image's methods, which `classDefine`, `behaviorInstallMethod`, `classUpdate` and
+  `behaviorRemoveSelector` keep inside their world stops.
 - `localSpaceStats` (`RuntimeDiagnostics localSpace`; ADR-037, WS-Y3) answers the local space's
   counters in `mt_heap::LocalCounters::pairs`' order; WS-Y4 appended the System view's group B —
   the bounds in force, the words the route left global by reason, the slow collections, the
