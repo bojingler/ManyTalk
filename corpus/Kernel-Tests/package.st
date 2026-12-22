@@ -224,6 +224,9 @@ Slice WS-K93 (D190, identity is the VM's) adds IdentityTest: == and ~~ answered 
 by perform: and super, the nil test of every kind of operand, nil, true and false the one instance
 of their class each, == and ~~ installed in Object alone, and no subclass of the three classes; it
 replaces WS-K90's IdentityOverrideFixture, an override of == that the policy now refuses.
+Slice WS-K100 (the size audit's F25) adds HashedWalkTest: the hash tables' one walk, the order of
+every hashed collection's enumerations, of the parallel operations and of an exported description,
+and changes during a walk; HashedFillFixture holds the fillings mt-interp's tests/image.rs counts.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

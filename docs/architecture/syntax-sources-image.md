@@ -257,7 +257,8 @@ hashed by the selectors:
   meanwhile prepares again, and a removal whose smaller arrays the heap refuses keeps the old ones.
 - **A walk is in slot order**, which is the order of the hashes' low bits: a hashed table filled from
   it is made at its full size, as `Behavior >> methodDictionary`'s `IdentityDictionary` is, since one
-  that grows meanwhile clusters and costs the square of the entries.
+  that grows meanwhile clusters and costs the square of the entries. The corpus's own hashed
+  collections are walked in lanes instead ([part 9](bootstrap-and-corpus.md#the-hashed-collections-one-walk)).
 - **The loader checks each one** (E.1): the shape, two Arrays of its own, free in the same slots,
   every method a CompiledMethod, every selector a completed Symbol reachable from its home, `SIZE`
   the count. An image that fails is refused as corrupt.

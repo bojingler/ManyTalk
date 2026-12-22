@@ -4059,12 +4059,11 @@ McpEndpoint >> keyOfRecord: aSystemChange [
 
 { #category : #bases }
 McpEndpoint >> methodTargetsWrittenIn: aClassName [
-	"The methods of the class aClassName names whose latest change I recorded: what a removal of the class removes besides its definition."
-	| prefix |
-	prefix := 'method ', aClassName asString, ' '.
-	^ ((lastWriters keys select: [ :each | each beginsWith: prefix ]) collect: [ :key | | parts |
-		parts := (key copyFrom: prefix size + 1 to: key size) substrings: ' '.
-		self methodTarget: aClassName side: (parts at: 1) selector: (parts at: 2) ]) asArray
+	"The methods of the class aClassName names whose latest change I recorded, the instance side first, each side by selector as the browser's lists are, which the approval lists to the user: what a removal of the class removes besides its definition."
+	^ (#('instance' 'class') flatCollect: [ :side | | prefix |
+		prefix := 'method ', aClassName asString, ' ', side, ' '.
+		(lastWriters keys select: [ :each | each beginsWith: prefix ]) sorted collect: [ :key |
+			self methodTarget: aClassName side: side selector: (key copyFrom: prefix size + 1 to: key size) ] ]) asArray
 ]
 
 { #category : #approval }

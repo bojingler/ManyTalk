@@ -88,14 +88,15 @@ TestCase class >> selector: aSymbol [
 
 { #category : #accessing }
 TestCase class >> testSelectors [
-	"The selectors of the receiver's test methods (own and inherited), as an Array."
+	"The selectors of the receiver's test methods (own and inherited), as an Array in their order:
+	the order a suite of the receiver runs and reports them in."
 	| selectors |
 	selectors := Set new.
 	self withAllSuperclasses do: [ :each |
 		each == TestCase ifFalse: [
 			each selectors do: [ :selector |
 				((selector beginsWith: 'test') and: [ selector numArgs = 0 ]) ifTrue: [ selectors add: selector ] ] ] ].
-	^ selectors asArray
+	^ selectors sorted
 ]
 
 { #category : #accessing }

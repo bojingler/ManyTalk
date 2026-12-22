@@ -160,12 +160,13 @@ fn the_reproducer_under_low_latency_is_critical_within_100_stops() {
     );
 }
 
-/// E.11.8 (WS-LS1): at `--heap-fixed 28M` (x about 0.7 in E.11.6's counts, below 3/4 here) and
-/// at the default ceiling the reproducer never enters low space, and no line is written.
+/// E.11.8 (WS-LS1): at `--heap-fixed 30M` (x 0.63) and at the default ceiling the reproducer never
+/// enters low space, and no line is written. At 28M, E.11.6's count, the kernel image had grown to
+/// x 0.748, and slice WS-K100's test classes took it to 3/4: the bound leaves the corpus room.
 #[test]
-fn the_reproducer_at_28m_and_at_the_default_never_is_low() {
+fn the_reproducer_at_30m_and_at_the_default_never_is_low() {
     for options in [
-        &["--reference", "--seed", "1", "--heap-fixed", "28M"][..],
+        &["--reference", "--seed", "1", "--heap-fixed", "30M"][..],
         &["--reference", "--seed", "1"][..],
     ] {
         let Some((state, low, _, episodes, text)) = levels(options, 500) else {

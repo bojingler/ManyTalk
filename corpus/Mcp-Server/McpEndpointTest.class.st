@@ -861,6 +861,22 @@ McpEndpointTest >> testIdentityIsNeitherDefinedNorSubclassedOverMcp [
 ]
 
 { #category : #'tests - code' }
+McpEndpointTest >> testTheMethodsARemovalAsksAboutAreInTheOrderOfTheirNames [
+	"The approval of remove_class lists the methods other writers changed last: the instance side
+	first, each side by selector, as the browser's lists are and as SystemChangeNotifier's
+	lastWritersOfName:methods: is, not in the order of the record's hash table (slice WS-K100)."
+	| selectors listed |
+	selectors := #(#alpha #beta #delta #epsilon #eta #gamma #iota #kappa #lambda #theta #zeta).
+	selectors reverse do: [ :each |
+		#(#class #instance) do: [ :side |
+			endpoint noteWriterOf: (SystemChange kind: #methodAdded className: #McpEndpointTestOrder side: side selector: each epoch: 1) ] ].
+	listed := (endpoint methodTargetsWrittenIn: 'McpEndpointTestOrder') collect: [ :each | (each at: 'side') asString, ' ', (each at: 'selector') asString ].
+	self
+		assert: listed
+		equals: (selectors collect: [ :each | 'instance ', each asString ]), (selectors collect: [ :each | 'class ', each asString ])
+]
+
+{ #category : #'tests - code' }
 McpEndpointTest >> testClassReferencesShowsTheMethodsOfARemovedClassWithTheirFix [
 	"Slice WS-K43 (ADR-021 C.6; section 28.6.2, 28.6.6; TESSERA's observation of 2026-11-25): over MCP remove_class says how many methods still refer to the removed class, define_class of its name again — on the base describe_class answers for the removed class — warns with their count and the fix, and class_references shows them apart, under retired, with the short text that saving them again with their source rebinds them; save_method of one with its source moves it to the bound references."
 	| handle package name |

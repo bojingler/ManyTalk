@@ -41,7 +41,7 @@ Set >> includes: anObject [
 
 { #category : #enumerating }
 Set >> do: aBlock [
-	array do: [ :each | each ifNotNil: [ aBlock value: each ] ]
+	self slotsDo: aBlock
 ]
 
 { #category : #converting }

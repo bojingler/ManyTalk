@@ -1585,3 +1585,231 @@ fn a_frozen_method_replaced_or_removed_is_counted_as_the_regions_garbage() {
         "removed"
     );
 }
+
+/// A session that fills hashed collections from each other through the corpus's
+/// `HashedFillFixture` and counts the interpreter's steps (slice WS-K100, the size audit's F25).
+/// Everything is named by the index of its pin, since a filling collects.
+struct Fills {
+    s: Session,
+    fixture: usize,
+}
+
+/// The sizes a filling is counted at: a table that grew is 49 % and 61 % full. The audit has the
+/// counts to 100 000; past 10 000 a test takes long and catches no other defect.
+const FILL_SIZES: [i64; 2] = [1_000, 10_000];
+
+/// The most steps an element may cost a Set or a Dictionary that grows while it is filled: about
+/// 330 to 520 whatever the source is, the rehashes of the growing included.
+const FILL_STEPS: u64 = 600;
+
+impl Fills {
+    fn open() -> Fills {
+        let mut s = Session::open();
+        let fixture = s.global("HashedFillFixture");
+        let fixture = pin(&mut s, fixture);
+        Fills { s, fixture }
+    }
+
+    /// Sends `selector` and pins the answer: its pin and the steps, or `None` once they pass
+    /// `most` — a filling gone quadratic would run for minutes.
+    fn count(
+        &mut self,
+        receiver: usize,
+        selector: &str,
+        args: &[usize],
+        most: u64,
+    ) -> Option<(usize, u64)> {
+        let sel = self.s.symbol(selector);
+        let roots = self.s.interp.pinned_roots();
+        let args: Vec<Oop> = args.iter().map(|&arg| roots[arg]).collect();
+        let receiver = roots[receiver];
+        self.s
+            .interp
+            .start_send(&mut self.s.heap, &mut self.s.process, receiver, sel, &args)
+            .unwrap();
+        for steps in 1..=most {
+            match self.s.interp.step(&mut self.s.heap, &mut self.s.process) {
+                Step::Continue | Step::Yield => {}
+                Step::Done(value) => return Some((pin(&mut self.s, value), steps)),
+                other => panic!("{selector}: {other:?}\n{}", describe(&self.s)),
+            }
+        }
+        None
+    }
+
+    fn send(&mut self, receiver: usize, selector: &str, args: &[usize]) -> usize {
+        self.count(receiver, selector, args, 1_000_000_000)
+            .unwrap()
+            .0
+    }
+
+    fn integer(&mut self, value: i64) -> usize {
+        pin(&mut self.s, Oop::small_integer(value).unwrap())
+    }
+
+    /// An `Array` of the Integers from `start` to `stop`.
+    fn integers(&mut self, start: i64, stop: i64) -> usize {
+        let (start, stop) = (self.integer(start), self.integer(stop));
+        self.send(self.fixture, "integersFrom:to:", &[start, stop])
+    }
+
+    fn new_of(&mut self, class: &str) -> usize {
+        let class = self.s.global(class);
+        let class = pin(&mut self.s, class);
+        self.send(class, "new", &[])
+    }
+
+    /// A `class` of `size` elements, which `fill` puts there from the pinned `list`, in a table
+    /// of the slots it would have grown to, made at once: a cheap source.
+    fn filled(&mut self, class: &str, fill: &str, list: usize, size: i64) -> usize {
+        let mut slots = 16;
+        while size * 4 > slots * 3 {
+            slots *= 2;
+        }
+        let class = self.s.global(class);
+        let class = pin(&mut self.s, class);
+        let capacity = self.integer(slots / 2);
+        let collection = self.send(class, "new:", &[capacity]);
+        self.send(self.fixture, fill, &[list, collection])
+    }
+
+    /// `selector` costs at most `each` steps for each of `count` elements; its answer's pin.
+    fn within(
+        &mut self,
+        what: &str,
+        count: i64,
+        each: u64,
+        (receiver, selector, args): (usize, &str, &[usize]),
+    ) -> usize {
+        match self.count(receiver, selector, args, each * count as u64) {
+            Some((answer, _)) => answer,
+            None => panic!("{what}, {count} elements: more than {each} steps for each"),
+        }
+    }
+
+    /// The pinned `collection` holds `size` elements: a walk that left slots out would be cheap.
+    fn holds(&mut self, what: &str, collection: usize, size: i64) {
+        let held = self.send(collection, "size", &[]);
+        let held = self.s.interp.pinned_roots()[held].small_integer_value();
+        assert_eq!(held, Some(size), "{what}: the size");
+    }
+
+    /// At every one of [`FILL_SIZES`] a new collection that grows takes what a filled one of its
+    /// class holds within `each` steps for each: by the program's own loop `copy` and, where the
+    /// class has it, by `addAll:`.
+    fn fills_from_its_own_kind(&mut self, class: &str, each: u64) {
+        let weak = class.starts_with("Weak");
+        let (fill, copy) = match class.ends_with("Dictionary") {
+            true => ("put:in:", "store:in:"),
+            false => ("add:to:", "add:to:"),
+        };
+        for size in FILL_SIZES {
+            let pins = self.s.interp.pinned_roots().len();
+            let list = if weak {
+                let count = self.integer(size);
+                self.send(self.fixture, "objects:", &[count])
+            } else {
+                self.integers(1, size)
+            };
+            let source = self.filled(class, fill, list, size);
+            let target = self.new_of(class);
+            let what = format!("a {class} filled from a {class} by a loop");
+            let args = [source, target];
+            self.within(&what, size, each, (self.fixture, copy, &args));
+            self.holds(&what, target, size);
+            if !weak {
+                let target = self.new_of(class);
+                let what = format!("a {class} filled from a {class} by addAll:");
+                self.within(&what, size, each, (target, "addAll:", &[source]));
+                self.holds(&what, target, size);
+            }
+            self.s.interp.pinned().truncate(pins);
+        }
+    }
+}
+
+/// Slice WS-K100 (the size audit's F25): a table's slots are in the order of the hashes'
+/// remainders, so a collection that grew while it took another's elements in that order filled
+/// from its start, in one run that every probe walked: 4 146 steps for each of 10 000 elements,
+/// 10 261 for each of 90 000, 349 and 341 from a list. The one walk goes through a table in
+/// seven lanes, and a filling costs what it costs from a list whatever the source's load.
+#[test]
+fn a_set_fills_from_a_set_in_linear_steps() {
+    Fills::open().fills_from_its_own_kind("Set", FILL_STEPS);
+}
+
+#[test]
+fn an_identity_set_fills_from_an_identity_set_in_linear_steps() {
+    Fills::open().fills_from_its_own_kind("IdentitySet", FILL_STEPS);
+}
+
+#[test]
+fn a_dictionary_fills_from_a_dictionary_in_linear_steps() {
+    Fills::open().fills_from_its_own_kind("Dictionary", FILL_STEPS);
+}
+
+#[test]
+fn an_identity_dictionary_fills_from_an_identity_dictionary_in_linear_steps() {
+    Fills::open().fills_from_its_own_kind("IdentityDictionary", FILL_STEPS);
+}
+
+/// A Bag counts in a Dictionary, two lookups for each element added.
+#[test]
+fn a_bag_fills_from_a_bag_in_linear_steps() {
+    Fills::open().fills_from_its_own_kind("Bag", 1_100);
+}
+
+/// The weak collections have tables of their own; the pinned list holds what they hold weakly.
+#[test]
+fn a_weak_identity_set_fills_from_a_weak_identity_set_in_linear_steps() {
+    Fills::open().fills_from_its_own_kind("WeakIdentitySet", 1_000);
+}
+
+#[test]
+fn a_weak_identity_key_dictionary_fills_from_its_own_kind_in_linear_steps() {
+    Fills::open().fills_from_its_own_kind("WeakIdentityKeyDictionary", 1_100);
+}
+
+/// select: grows its answer while the receiver is walked: all of the elements, half and one.
+#[test]
+fn select_from_a_set_or_a_dictionary_takes_linear_steps() {
+    let mut fills = Fills::open();
+    for size in FILL_SIZES {
+        let pins = fills.s.interp.pinned_roots().len();
+        let list = fills.integers(1, size);
+        for (class, fill) in [("Set", "add:to:"), ("Dictionary", "put:in:")] {
+            let source = fills.filled(class, fill, list, size);
+            for (step, each) in [(1, FILL_STEPS), (2, 400), (size, 120)] {
+                let divisor = fills.integer(step);
+                let what = format!("{class} >> select: of one element in {step}");
+                let args = [divisor, source];
+                let hits = fills.within(&what, size, each, (fills.fixture, "select:from:", &args));
+                fills.holds(&what, hits, size / step);
+            }
+        }
+        fills.s.interp.pinned().truncate(pins);
+    }
+}
+
+/// A collection taken into another whose table has as many slots, which a probe start that
+/// depends on the capacity would not cure, and the forcing case for the number of lanes: in one
+/// lane each pair costs thousands of steps an element, in two the second pair 2 942 — half of the
+/// second collection, taken into every second slot, overfills the half of the table it has
+/// reached —, in seven at most 341 (docs/size-sensitivity-audit.md, F25). The steps bound the
+/// number of lanes from below only: that there are seven the image's `HashedWalkTest` holds.
+#[test]
+fn a_set_takes_a_set_of_its_capacity_in_linear_steps() {
+    let mut fills = Fills::open();
+    for (held, taken) in [(3_200, 6_000), (49_300, 90_000)] {
+        let pins = fills.s.interp.pinned_roots().len();
+        let first = fills.integers(1, held);
+        let first = fills.filled("Set", "add:to:", first, held);
+        let second = fills.integers(held + 1, held + taken);
+        let second = fills.filled("Set", "add:to:", second, taken);
+        let what = format!("a Set of {held} taking a Set");
+        let args = [second, first];
+        fills.within(&what, taken, FILL_STEPS, (fills.fixture, "add:to:", &args));
+        fills.holds(&what, first, held + taken);
+        fills.s.interp.pinned().truncate(pins);
+    }
+}

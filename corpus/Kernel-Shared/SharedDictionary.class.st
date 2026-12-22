@@ -62,7 +62,8 @@ snapshots; size and isEmpty read the count cell, one linearizable read. Inside o
 size and keys size always agree; outside one they are two reads, each consistent, possibly of two
 moments. select: and collect: answer an owned Dictionary of the enumerating process, as
 Dictionary's do (collect: with my keys, each at the block's value; D174 (5)); isCollection is false (I am not an owned collection).
-§33.2 contract: enumeration is unordered; mutation only through at:put:, at:ifAbsentPut: and
+§33.2 contract: enumeration is unordered (the buckets in the hash tables' one walk,
+HashedCollection class >> slotsOf:do:); mutation only through at:put:, at:ifAbsentPut: and
 removeKey:; results are owned by the caller; a failed or cancelled update leaves the dictionary
 unchanged; inside Transaction atomic: my reads are the transaction's consistent view and my writes
 are published by its commit, all at once (ADR-019 D.3-D.5). Effects (§30.1): managed reads and
@@ -283,10 +284,11 @@ SharedDictionary >> values [
 { #category : #enumerating }
 SharedDictionary >> keysAndValuesDo: aBlock [
 	"Evaluate aBlock with each key and value, bucket by bucket (unordered), over one consistent
-	snapshot of every bucket (chains): aBlock runs after the snapshot's transaction, outside it."
-	| chains |
-	chains := self chains.
-	1 to: bucketCount do: [ :index | (chains at: index) ifNotNil: [ :chain | chain keysAndValuesDo: aBlock ] ]
+	snapshot of every bucket (chains): aBlock runs after the snapshot's transaction, outside it.
+	The buckets are placed by hash as a hash table's slots are, and follow their one walk
+	(HashedCollection class >> slotsOf:do:)."
+	HashedCollection slotsOf: self chains do: [ :chain |
+		chain ifNotNil: [ chain keysAndValuesDo: aBlock ] ]
 ]
 
 { #category : #enumerating }
