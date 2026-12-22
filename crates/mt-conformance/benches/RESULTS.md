@@ -56482,8 +56482,8 @@ yielding sat in the long stops, the verifiers' and the 127 workers'.
 What 0.9.0's format change costs and gives (ADR-038 D and G, S2; ADR-039 E and H, M3): the hashed
 symbol table and its shared weak pass, the hashed method dictionaries, the method cache sized from
 the image, and the hashed collections' walk in seven lanes (WS-K100). **H1 and H2 are read; H3 was
-void** (the machine slept), and its rows, G.5, Q.2 and D38 at 15 workers with the JIT off, are still
-to be taken.
+void** (the machine slept), and G.5, Q.2 and D38's row at 15 workers are still to be taken, with the
+JIT on, as the checks bind from 0.9.0 (D206).
 
 **Fixed before any number** (the rule, sent to the integrator at 05:42 and approved at 05:43 with
 four additions, which are in it here; the first lock was taken at 06:07:58):
@@ -56698,9 +56698,11 @@ with its lid closed and on battery, but for short wakes, until 08:51. The driver
 as waiting for quiet, took MEASURING at 08:37:57 in D150's form and gave it back at 08:52:24 with
 the row deferred: no run of it was taken and no number of H3 exists. The driver now begins its wait
 afresh after a sleep, on battery and with the lid closed, and voids a hold in which one of them
-falls. Still to be taken, once slice WS-S3c is in main: scal15-off with A, B and main at both
-layouts, the speed-ups of G.5 (10 µs outside a transaction), Q.2 (100 µs inside, window 16) and
-D38's row (10 µs inside, window 16), and the pauses of B, C and main again.
+falls. Still to be taken, once slice WS-S3c is in main: scal15-on, the same command under
+`MANYTALK_JIT=on`, with A, B and main at both layouts, the speed-ups of G.5 (10 µs outside a
+transaction), Q.2 (100 µs inside, window 16) and D38's row (10 µs inside, window 16), and the pauses
+of B, C and main again. The row with the JIT off waits for the next full baseline, since the checks
+bind with the JIT on from 0.9.0 (D206).
 
 ## Commands
 
