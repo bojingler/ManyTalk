@@ -311,7 +311,8 @@ change of the copy threads is refused there (`SettingRefused::SerialCopies`), wh
 takes the collection's threads, its layout being its one-thread layout at any count (ADR-034 A.8,
 question 7). The method cache, which Level 0's candidacy reads, chooses a set by the selector's
 identity hash, two ways a set, so which entries it holds does not depend on where objects lie
-(ADR-026 B.5 as amended, D153).
+(ADR-026 B.5 as amended, D153), nor does its size, which follows the count of the image's methods
+(ADR-039 C.2).
 
 **Oracles and verifiers:**
 

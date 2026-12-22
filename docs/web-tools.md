@@ -1253,7 +1253,9 @@ looped.
   - the heap's ceiling (`--heap-limit`, by default a quarter of the memory) or its fixed size
     (`--heap-fixed`);
   - the copy threads in force with the start's knee — the count-up's, or `--gc-threads`' count — and
-    V₀ in force, the placement and the compaction setting in force.
+    V₀ in force, the placement and the compaction setting in force;
+  - the method cache's sets a worker, fixed (`--method-cache-sets`) or by the image's methods (since
+    slice WS-M2; the picture is older).
 
   ![Options in effect: the executor, its workers and pools, the seed, Level 0, the ledger's
   capacities, the heap's ceiling, the copy threads, V₀, the placement and the
@@ -3170,7 +3172,8 @@ runtime.*
                  "mailboxCapacity": 1024, "ceilingWords": 4294967296, "fixedWords": null,
                  "copyThreads": 8,
                  "breakEvenWords": 9216, "knee": 8, "countedUp": true, "placement": "compact",
-                 "compaction": "auto" },
+                 "compaction": "auto",
+                 "methodCache": { "sets": 2048, "fixed": false, "methods": 10230 } },
     "heap": { "liveWords": 1376256, "thresholdWords": 4194304, "carvedWords": 1903104,
               "touchedWords": 5242880,
               "sideTableWords": 0, "switched": false, "collections": 3, "lastMillis": 1.94,
@@ -3215,8 +3218,8 @@ runtime.*
 `diag.system` answers one reply with every section of the System view, built by the session's front
 process from `RuntimeDiagnostics` — `workers`, `seed`, `levelZeroMode`, `speculationWindow`,
 `ledgerCounts`, `actorCounts`, `heap`, `collections`, `compactions`, `copyThreads`,
-`weakReferences`, `levelZero`, `localSpace` and, since slice WS-E11, `idleTrigger`, `transactions`
-and `jit` — and `Actor defaultMailboxCapacity`.
+`weakReferences`, `levelZero`, `localSpace`, since slice WS-E11 `idleTrigger`, `transactions`
+and `jit`, and since slice WS-M2 `methodCache` — and `Actor defaultMailboxCapacity`.
 
 `options` holds what the session runs with:
 
@@ -3229,7 +3232,10 @@ and `jit` — and `Actor defaultMailboxCapacity`.
 - `ceilingWords` (`null` under `--heap-fixed`) and `fixedWords` (`null` without it);
 - `copyThreads` and `breakEvenWords` in force (V₀ 0 once the copy threads were set at run time:
   every collection at the count), `knee` and `countedUp` as the start chose them, `placement` and
-  `compaction` in force.
+  `compaction` in force;
+- since slice WS-M2 `methodCache` (`RuntimeDiagnostics methodCache`; ADR-039 I): the `sets` in
+  force of the method cache of the worker that answers, whether `--method-cache-sets` `fixed` them,
+  and the image's `methods`, from which their number follows otherwise.
 
 `heap` holds the heap now:
 

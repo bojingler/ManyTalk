@@ -70,7 +70,8 @@
 //! stamp is an empty way), and the shared table's words carry the generation, 15 bits of it, so
 //! the table is emptied only once every [`LESSON_CLEAR_PERIOD`] resets; a worker whose
 //! generation is that far behind neither reads nor publishes. Only the method cache's summary
-//! bytes, 2 048 of them whatever the image, are cleared at each reset.
+//! bytes, one a slot — two a set, 4 096 for today's image and at most 32 768 at the default size
+//! (ADR-039 C.2) —, are cleared at each reset.
 //!
 //! # Sizes (slice WS-K82; the size audit's F3 to F5)
 //!

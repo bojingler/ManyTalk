@@ -842,6 +842,19 @@ RuntimeDiagnostics class >> jit [
 	self primitiveFailed
 ]
 
+{ #category : #compiler }
+RuntimeDiagnostics class >> methodCache [
+	"The method cache of the worker that asks, a read-only record { sets. fixed. methods } (ADR-039
+	C.2, I; §31; slice WS-M2): its sets of two entries in force; whether the session fixed them
+	(manytalk --method-cache-sets, or MANYTALK_METHOD_CACHE_SETS); and the image's methods as the
+	session counts them, from which the size follows otherwise — a set per 8 methods, a power of two
+	from 1024 to 16384, taken again after a collection once the methods have doubled. The methods of
+	a class since redefined or removed stay in the image and stay counted; only the removal of a
+	method lowers the count. Counts only."
+	<primitive: #methodCacheStats>
+	self primitiveFailed
+]
+
 { #category : #memory }
 RuntimeDiagnostics class >> localSpace [
 	"The process-local young space's counters, a read-only record { on. budgetWords. objects.

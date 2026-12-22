@@ -201,7 +201,7 @@ IGNORED_SETTING = re.compile(r"^manytalk: (MANYTALK_[A-Z0-9_]+) ignored", re.MUL
 # workloads starts without them and sets only its configuration's.
 JIT_SETTINGS = ("MANYTALK_JIT", "MANYTALK_JIT_STRESS", "MANYTALK_JIT_CODE_BUDGET", JIT_STATS_ENV,
                 "MANYTALK_JIT_CODE_LIMIT", "MANYTALK_JIT_CENSUS", "MANYTALK_GC_STRESS",
-                "MANYTALK_GC_FROZEN_CODE")
+                "MANYTALK_GC_FROZEN_CODE", "MANYTALK_METHOD_CACHE_SETS")
 
 
 def row_doit(temps: str, setup: str, n: str, body: str, check: str, state: str) -> str:

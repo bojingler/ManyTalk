@@ -7,17 +7,19 @@ use std::sync::OnceLock;
 use std::sync::{Arc, Mutex};
 
 use mt_boot::{
-    BootOptions, ValuesCompleter, build_image_bytes, open_image_bytes_with, plan_corpus,
+    BootOptions, RuntimeClassSpec, ValuesCompleter, build_image_bytes, open_image_bytes_with,
+    plan_corpus,
 };
 use mt_core::{Oop, WorkerId};
 use mt_heap::method_dictionary::MethodDictionary;
 use mt_heap::{Heap, HeapConfig, Roots};
 use mt_interp::{
-    AllocContext, BigIntegerOps, ClassSideBinding, CompareOp, CompileRequest, CompletionFailure,
-    DeclaredBindingsUpdate, Host, HostError, IntegerOp, Interpreter, PrimitiveRegistry, Step,
-    ValueSemantics,
+    AllocContext, BigIntegerOps, ClassDefinitionSpec, ClassSideBinding, CompareOp, CompileRequest,
+    CompletionFailure, DeclaredBindingsUpdate, Host, HostError, IntegerOp, Interpreter,
+    PrimitiveRegistry, Step, ValueSemantics,
 };
 use mt_process::Process;
+use mt_syntax::tonel::{ClassKind, InstanceShape};
 use mt_values::Values;
 
 static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
@@ -148,6 +150,41 @@ impl Host for ReportHost {
                 method: updated.method,
                 bindings: updated.bindings,
             })
+            .map_err(|e| HostError::Compilation(e.to_string()))
+    }
+
+    fn define_class(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        spec: &ClassDefinitionSpec,
+    ) -> Result<Oop, HostError> {
+        let declarations = |list: &[ClassSideBinding]| {
+            list.iter()
+                .map(|d| {
+                    mt_boot::runtime_declaration(d.form.marker(), &d.name, d.rule.as_deref())
+                        .unwrap()
+                })
+                .collect::<Vec<_>>()
+        };
+        let spec = RuntimeClassSpec {
+            name: spec.name.clone(),
+            superclass: spec.superclass,
+            kind: ClassKind::Identity,
+            shape: InstanceShape::Normal,
+            instance_variables: spec.instance_variables.clone(),
+            equality_key: None,
+            constraints: Vec::new(),
+            class_variables: declarations(&spec.class_variables),
+            class_instance_variables: declarations(&spec.class_instance_variables),
+            category: spec.category.clone(),
+            package: spec.package.clone(),
+            comment: spec.comment.clone(),
+            escape_schema: None,
+            export_projection: None,
+            seal: false,
+        };
+        mt_boot::define_class(heap, roots, &self.1, &spec)
             .map_err(|e| HostError::Compilation(e.to_string()))
     }
 
@@ -877,6 +914,31 @@ fn remove_pinned(s: &mut Session, class: usize, selector: usize) {
     let [class, selector] = [class, selector].map(|i| s.interp.pinned_roots()[i]);
     s.eval(class, "privateRemoveSelector:", &[selector]);
     s.interp.pinned().truncate(mark);
+}
+
+/// Defines a subclass of `IdentityObject` with the class variables `forms` declares, neither
+/// sealed nor bound (`classDefine`), and answers its place among the pinned oops.
+fn define_class(s: &mut Session, name: &str, forms: &[&str]) -> usize {
+    let name = fresh_symbol(s, name);
+    let name = s.interp.pinned_roots()[name];
+    let superclass = s.global("IdentityObject");
+    let empty = s.eval(s.global("Array"), "new:", &[Oop::small_integer(0).unwrap()]);
+    let forms = forms.iter().fold(empty, |list, form| {
+        let form = s.string(form);
+        s.eval(list, "copyWith:", &[form])
+    });
+    let mut definition = empty;
+    for (key, value) in [
+        ("name", name),
+        ("superclass", superclass),
+        ("classVars", forms),
+    ] {
+        let key = s.symbol(key);
+        let pair = s.eval(s.global("Association"), "key:value:", &[key, value]);
+        definition = s.eval(definition, "copyWith:", &[pair]);
+    }
+    let class = s.eval(s.global("Behavior"), "privateDefine:", &[definition]);
+    pin(s, class)
 }
 
 /// What the runtime's uncached lookup finds in the class at `class` for the selector at
@@ -1812,4 +1874,268 @@ fn a_set_takes_a_set_of_its_capacity_in_linear_steps() {
         fills.holds(&what, first, held + taken);
         fills.s.interp.pinned().truncate(pins);
     }
+}
+
+/// Every method's class and selector, pinned: their places among the pinned oops.
+fn methods_of_the_image(s: &mut Session) -> Vec<(usize, usize)> {
+    let classes: Vec<Oop> = s
+        .heap
+        .classes()
+        .iter()
+        .map(|(_, record)| record.class_object)
+        .collect();
+    let mut methods = Vec::new();
+    for class in classes {
+        let Ok(Some(dictionary)) = MethodDictionary::of_class(&s.heap, class) else {
+            continue;
+        };
+        let selectors: Vec<Oop> = dictionary.entries(&s.heap).map(|(sel, _)| sel).collect();
+        let class = pin(s, class);
+        for selector in selectors {
+            let selector = pin(s, selector);
+            methods.push((class, selector));
+        }
+    }
+    methods
+}
+
+#[test]
+fn a_send_finds_what_the_lookup_finds_at_every_size_of_the_method_cache() {
+    // ADR-039 F, thrash, epoch and stamp over the image's own classes: 200 000 sends' lookups
+    // through the method cache answer what the uncached lookup answers — a method, or none —, half
+    // of them of forty methods, a quarter of any method and a quarter of any class and any
+    // selector, at the switch's smallest size, whose every set they fill hundreds of times over,
+    // at the image's own and at the largest, with collections, epochs and the clears' full one
+    // between.
+    for sets in [Some(64), None, Some(1 << 16)] {
+        let mut s = Session::open();
+        if let Some(sets) = sets {
+            s.interp.set_method_cache_sets(sets);
+        }
+        let in_force = s.interp.method_cache().sets();
+        if let Some(sets) = sets {
+            assert_eq!(in_force, sets);
+        }
+        let methods = methods_of_the_image(&mut s);
+        let mut x = 0x2545_F491_4F6C_DD1Du64;
+        let (mut found, mut collections) = (0, 0);
+        for step in 0..200_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let any = methods[(x >> 8) as usize % methods.len()];
+            let (class, selector) = match x >> 62 {
+                0 | 1 => methods[(x >> 8) as usize % 40],
+                2 => any,
+                _ => (any.0, methods[(x >> 32) as usize % methods.len()].1),
+            };
+            let roots = s.interp.pinned_roots();
+            let (class, selector) = (roots[class], roots[selector]);
+            let expected = s.interp.lookup_method(&s.heap, class, selector).unwrap();
+            let answered = s
+                .interp
+                .lookup_through_cache(&s.heap, class, selector)
+                .unwrap();
+            assert_eq!(answered, expected, "{sets:?}, step {step}");
+            found += usize::from(expected.is_some());
+            match step % 20_000 {
+                5_000 => {
+                    if step == 105_000 {
+                        // The clears' full one falls into the next collections.
+                        s.interp.method_cache_mut().clear_until_full(1);
+                    }
+                    s.heap.collect(&mut [&mut s.interp, &mut s.process]);
+                    collections += 1;
+                }
+                15_000 => s.interp.bump_code_epoch(),
+                _ => {}
+            }
+        }
+        assert!(collections == 10 && found > 150_000, "{found} found");
+        let (hits, misses) = s.interp.cache_stats();
+        assert!(
+            hits > 10_000 && misses > 10_000,
+            "{hits} hits, {misses} misses"
+        );
+        assert_eq!(s.interp.method_cache().sets(), in_force);
+    }
+}
+
+#[test]
+fn no_method_cache_answers_from_before_a_collection_or_another_workers_change() {
+    // ADR-039 F, stamp and epoch, where the answer would be wrong: a class of 2 000 methods, one
+    // of two under every selector, their selectors of one length, half of the methods new each
+    // round. Every one is in two workers' caches when the one worker exchanges the methods of a
+    // third, which empties its own cache alone: the other's entries are the last epoch's. Then
+    // collections, which empty every worker's cache, exchange the selectors' addresses, no code
+    // changed: a stale entry's address is another selector's, half of them with the other method.
+    let (mut s, class, one) = dictionary_session();
+    let selector = s.symbol("isNil");
+    let own = s.interp.pinned_roots()[class];
+    let other = s.interp.lookup_method(&s.heap, own, selector).unwrap();
+    let other = pin(&mut s, other.expect("Object >> isNil"));
+    for sets in [64, 2048, 1 << 16] {
+        s.interp.set_method_cache_sets(sets);
+        let mut methods: Vec<(usize, usize)> = Vec::new();
+        for round in 0..6 {
+            let mut gone = Vec::new();
+            for i in (0..methods.len()).rev().step_by(2) {
+                gone.push(methods.swap_remove(i).0);
+            }
+            for &selector in &gone {
+                remove_pinned(&mut s, class, selector);
+            }
+            while methods.len() < 2000 {
+                let n = 10_000_000 + sets * 16 + round * 10_000 + methods.len();
+                let selector = fresh_symbol(&mut s, &format!("wsM2At{n}"));
+                let method = if methods.len().is_multiple_of(2) {
+                    one
+                } else {
+                    other
+                };
+                install_pinned(&mut s, class, selector, method);
+                methods.push((selector, method));
+            }
+            s.heap.collect(&mut [&mut s.interp, &mut s.process]);
+            let known = s.known;
+            let mut worker = s.interp.sibling(
+                &s.heap,
+                Box::new(Semantics(Values::new(&s.heap, known))),
+                Box::new(BigInts(Values::new(&s.heap, known))),
+                Box::new(ReportHost(
+                    s.transcript.clone(),
+                    Values::new(&s.heap, known),
+                )),
+            );
+            let oop = |s: &Session, at: usize| s.interp.pinned_roots()[at];
+            let find = |s: &mut Session, worker: &mut Interpreter, methods: &[_]| {
+                let mut interps = [&mut s.interp, worker];
+                for &(selector, method) in methods.iter().chain(methods) {
+                    let roots = interps[0].pinned_roots();
+                    let (class, selector, method) = (roots[class], roots[selector], roots[method]);
+                    for interp in &mut interps {
+                        let found = interp.lookup_through_cache(&s.heap, class, selector);
+                        assert_eq!(found.unwrap(), Some(method), "{sets} sets, round {round}");
+                    }
+                }
+            };
+            let collections = s.heap.collections();
+            find(&mut s, &mut worker, &methods);
+            for (selector, method) in methods.iter_mut().step_by(3) {
+                *method = if *method == one { other } else { one };
+                install_pinned(&mut s, class, *selector, *method);
+            }
+            find(&mut s, &mut worker, &methods);
+            assert_eq!(s.heap.collections(), collections, "none without the worker");
+            // The selectors' places among the roots exchanged two by two, and with them, two
+            // collections on in the semispace of before, their addresses, no code changed since the
+            // lookups. The set is the hash's, so a stale entry answers for the selector at its
+            // address now where the two share a set: the last ones looked up before, and first the
+            // ones in their places after.
+            let half = methods.len() / 2;
+            for _ in 0..8 {
+                find(&mut s, &mut worker, &methods[half..]);
+                let before: Vec<u64> = methods[..half].iter().map(|m| oop(&s, m.0).raw()).collect();
+                for at in 0..half {
+                    let (a, b) = (methods[at].0, methods[at + half].0);
+                    s.interp.pinned().swap(a, b);
+                    (methods[at].0, methods[at + half].0) = (b, a);
+                }
+                for _ in 0..2 {
+                    s.heap
+                        .collect(&mut [&mut s.interp, &mut worker, &mut s.process]);
+                }
+                let exchanged = (0..half)
+                    .filter(|&at| oop(&s, methods[at + half].0).raw() == before[at])
+                    .count();
+                assert!(exchanged > half / 2, "{exchanged} addresses exchanged");
+                let last: Vec<_> = methods[..half].iter().rev().copied().collect();
+                find(&mut s, &mut worker, &last);
+            }
+        }
+        for (selector, _) in methods {
+            remove_pinned(&mut s, class, selector);
+        }
+    }
+}
+
+#[test]
+fn the_method_cache_follows_the_images_methods_at_a_collection() {
+    // ADR-039 C.2 through the runtime's own primitives, whatever the corpus's size: the session
+    // counts the image's methods at its start and at every class definition, installation and
+    // removal; the cache is sized from the count at the start; F's 30 000 methods loaded, twice as many at least, and a
+    // collection give it the size of the count then, and no removal a smaller one.
+    use mt_interp::level0_predictor::image_methods;
+    use mt_interp::method_cache_sets_for;
+    let (mut s, class, method) = dictionary_session();
+    let counted = |s: &Session| {
+        let methods = image_methods(&s.heap);
+        assert_eq!(s.interp.world.image_methods(), methods);
+        methods
+    };
+    let start = counted(&s);
+    let sets = s.interp.method_cache().sets();
+    assert_eq!(sets, method_cache_sets_for(start));
+    assert!(!s.interp.method_cache().is_fixed());
+    // A class defined with forms brings its generated `initializeDeclaredBindings` (ADR-021 C.8),
+    // which no installation makes and whose removal counts as any other's; one without them brings
+    // no method.
+    let generated = s.symbol("initializeDeclaredBindings");
+    let generated = pin(&mut s, generated);
+    for (name, forms, methods) in [
+        ("WsM2Plain", vec!["Limit"], 0),
+        (
+            "WsM2Forms",
+            vec!["local Cache := 7", "dynamic Mode := #off"],
+            1,
+        ),
+        ("WsM2Once", vec!["once Table := [ 7 ]"], 1),
+    ] {
+        let defined = define_class(&mut s, name, &forms);
+        let metaclass = s.eval(s.interp.pinned_roots()[defined], "class", &[]);
+        let metaclass = pin(&mut s, metaclass);
+        assert_eq!(dictionary_at(&s, metaclass).size(), methods, "{name}");
+        assert_eq!(counted(&s), start + methods, "{name}");
+        if methods > 0 {
+            remove_pinned(&mut s, metaclass, generated);
+        }
+        assert_eq!(counted(&s), start, "{name}");
+    }
+    let mut selectors: Vec<usize> = Vec::new();
+    // Past 8 times the sets, so that the rule's size is another one; from the largest size on there
+    // is nothing to follow.
+    let enough = (start + 30_000).max(2 * start).max(8 * sets + 1);
+    while s.interp.world.image_methods() < enough {
+        let selector = fresh_symbol(&mut s, &format!("wsM2Selector{}", selectors.len()));
+        install_pinned(&mut s, class, selector, method);
+        selectors.push(selector);
+    }
+    // A replacement is no other method.
+    install_pinned(&mut s, class, selectors[0], method);
+    assert_eq!(counted(&s), enough);
+    s.heap.collect(&mut [&mut s.interp, &mut s.process]);
+    let some = selectors[selectors.len() / 2];
+    let cached = |s: &mut Session, selector: usize| {
+        let roots = s.interp.pinned_roots();
+        let (class, selector) = (roots[class], roots[selector]);
+        s.interp
+            .lookup_through_cache(&s.heap, class, selector)
+            .unwrap()
+    };
+    let expected = Some(s.interp.pinned_roots()[method]);
+    assert_eq!(cached(&mut s, some), expected);
+    let grown = s.interp.method_cache().sets();
+    assert_eq!(grown, method_cache_sets_for(enough));
+    assert!(grown > sets || sets == method_cache_sets_for(usize::MAX));
+    for &selector in &selectors {
+        assert_eq!(cached(&mut s, selector), expected);
+        assert_eq!(cached(&mut s, selector), expected);
+    }
+    for &selector in &selectors {
+        remove_pinned(&mut s, class, selector);
+    }
+    assert_eq!(counted(&s), start);
+    s.heap.collect(&mut [&mut s.interp, &mut s.process]);
+    assert_eq!(cached(&mut s, some), None);
+    assert_eq!(s.interp.method_cache().sets(), grown, "never smaller");
 }

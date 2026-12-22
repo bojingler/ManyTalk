@@ -1,9 +1,9 @@
 //! The measuring feature `placement` (ADR-025 H.4, "the cache's counts"; slice WS-P3.7; never
 //! shipped): per worker the method cache's hits and misses, which every build counts, its
 //! evictions — fills that replaced a valid entry of the current epoch: since slice WS-SC1
-//! (ADR-026 B.5 as amended for 0.7.0, D153) a fill of a set of 1 024 × 2 whose two ways both hold
-//! the epoch's entries, its least recently used given up — and its clears, the collections, the
-//! registry's installation and the epoch's moves that emptied it. The cache is indexed by the
+//! (ADR-026 B.5 as amended for 0.7.0, D153) a fill of a set whose two ways both hold the epoch's
+//! entries, its least recently used given up — and its clears, the collections, the registry's
+//! installation and the epoch's moves that emptied it. The cache is indexed by the
 //! selector's identity hash since slice WS-SC1 (by its virtual address before, ADR-025's
 //! Found 1), so the counts depend on the image's contents, the doit and when the collections fall
 //! alone, no longer on the image's object placement, a shifted virtual layout or the frozen code
@@ -22,16 +22,19 @@
 //! open finding 6). A simulation keeps a key, never a method: a lookup it hits needs no fill; one it
 //! misses is filled when the real cache fills — at once when the real cache hit, at its `put` when
 //! the real cache missed, and not at all when the lookup found no method (`doesNotUnderstand:`, no
-//! `put`) —, so that `ident-1024x2-lru` counts what the cache counts, hit for hit, since slice
-//! WS-SC1 (`addr-1024x1` before; `the_shipped_geometry_counts_what_the_cache_counts`).
+//! `put`). Since slice WS-M2 (ADR-039 C.2) the cache's sets are the session's, so the last
+//! simulation is the cache's own geometry, `shipped-2048x2` for 2 048 sets, and follows its
+//! resizes: it counts what the cache counts, hit for hit
+//! (`the_shipped_geometry_counts_what_the_cache_counts`), as `ident-1024x2-lru` did from slice
+//! WS-SC1 on and `addr-1024x1` before.
 //!
 //! The index functions, as WS-SC1 built them: the key's hash
 //! `h = (class × 0x9E37_79B9_7F4A_7C15 + k) × 0xD6E8_FEB8_6659_FD93` (wrapping), `k` the
 //! selector's address over 8 (the address index, 0.6.0's and before) or its identity hash
 //! (`Header1::ident_hash`, a Symbol's semantic hash, ADR-001; the identity index, ADR-026 Found 4,
 //! the cache's since slice WS-SC1: the key the real cache's caller computes,
-//! `send::selector_key`), and the set `(h >> 40) mod sets` — for 1 024 sets
-//! `MethodCache::set_of` bit for bit. A way is empty when it was never filled since the last
+//! `send::selector_key`), and the set `(h >> 40) mod sets` — for the identity index
+//! `MethodCache::set_among` bit for bit. A way is empty when it was never filled since the last
 //! clear or holds another epoch's entry (which can never hit again); a fill takes the first empty
 //! way, else the way the replacement names: the least recently used (a stamp written on every hit
 //! and fill) or the least recently filled (a stamp written on the fill alone, nothing on the hit
@@ -39,7 +42,7 @@
 
 use std::sync::OnceLock;
 
-use super::{CacheEntry, MethodCache, Resolved};
+use super::{CACHE_WAYS, CacheEntry, MethodCache, Resolved};
 use crate::Interpreter;
 use mt_core::Oop;
 
@@ -47,8 +50,8 @@ use mt_core::Oop;
 pub const SIMS: &str = "MT_CACHE_SIMS";
 
 /// B.5's geometries, sets × ways: 0.6.0's 1 024 × 1, the three others within A.2's 64 KiB a worker
-/// (32 bytes an entry, `size_of::<Option<CacheEntry>>()`), the shipped 1 024 × 2 among them since
-/// slice WS-SC1, and 2 048 × 2 and 1 024 × 4, counted as what more entries would leave.
+/// (32 bytes an entry, `size_of::<CacheEntry>()`), 1 024 × 2 among them, which shipped from slice
+/// WS-SC1 to slice WS-M2, and 2 048 × 2 and 1 024 × 4, counted as what more entries would leave.
 pub const GEOMETRIES: [(usize, usize); 6] = [
     (1024, 1),
     (512, 2),
@@ -109,7 +112,7 @@ impl SimSpec {
 
     /// Its entries' bytes, at the cache's entry size.
     pub fn bytes(&self) -> usize {
-        self.sets * self.ways * std::mem::size_of::<Option<CacheEntry>>()
+        self.sets * self.ways * std::mem::size_of::<CacheEntry>()
     }
 
     /// The set of `(class, selector)` under this index, `ident` the selector's identity hash:
@@ -170,12 +173,13 @@ struct Way {
     class: u32,
 }
 
-/// A miss waiting for its fill: the set and the key.
+/// A miss waiting for its fill: the set, the key and the selector's identity hash.
 #[derive(Clone, Copy, Debug)]
 struct Pending {
     set: usize,
     class: u32,
     selector: u64,
+    ident: u32,
     epoch: u64,
 }
 
@@ -218,6 +222,7 @@ impl Sim {
             set,
             class,
             selector: selector.raw(),
+            ident,
             epoch,
         });
         false
@@ -260,20 +265,62 @@ impl Sim {
         self.ways.fill(Way::default());
         self.pending = None;
     }
+
+    /// Makes the simulation, empty as the cache is, one of `sets` sets, its counts and the pending
+    /// miss kept.
+    fn resize(&mut self, sets: usize) {
+        self.spec.sets = sets;
+        self.ways = vec![Way::default(); sets * self.spec.ways];
+        if let Some(p) = &mut self.pending {
+            p.set = self
+                .spec
+                .set_of(p.class, Oop::from_raw(p.selector), p.ident);
+        }
+    }
 }
 
-/// The simulations of one cache.
+/// The simulation of a cache of `sets` sets as it ships: the identity index, two ways, LRU.
+fn shipped_spec(sets: usize) -> SimSpec {
+    SimSpec {
+        sets,
+        ways: CACHE_WAYS,
+        index: SimIndex::Identity,
+        replacement: Replacement::Lru,
+    }
+}
+
+/// The simulations of one cache: the candidates, then the cache's own geometry.
 struct Sims {
     sims: Vec<Sim>,
     unhashed: u64,
 }
 
 impl Sims {
-    fn new() -> Sims {
+    /// The simulations of a cache of `sets` sets.
+    fn new(sets: usize) -> Sims {
+        let specs = sim_specs().into_iter().chain([shipped_spec(sets)]);
         Sims {
-            sims: sim_specs().into_iter().map(Sim::new).collect(),
+            sims: specs.map(Sim::new).collect(),
             unhashed: 0,
         }
+    }
+
+    /// The simulation of the cache's own geometry.
+    fn shipped(&mut self) -> &mut Sim {
+        self.sims.last_mut().expect("the shipped geometry")
+    }
+
+    /// Each simulation's name and counts.
+    fn counts(&self) -> Vec<(String, SimCounts)> {
+        let mut counts: Vec<_> = self
+            .sims
+            .iter()
+            .map(|s| (s.spec.name(), s.counts))
+            .collect();
+        if let (Some((name, _)), Some(sim)) = (counts.last_mut(), self.sims.last()) {
+            *name = format!("shipped-{}x{}", sim.spec.sets, sim.spec.ways);
+        }
+        counts
     }
 
     /// The selector's identity hash from the real cache's key (`key`, `send::selector_key`:
@@ -328,25 +375,30 @@ pub struct CountingCache {
     sims: Option<Box<Sims>>,
 }
 
-impl Default for CountingCache {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl CountingCache {
-    /// An empty cache, with the simulations when [`SIMS`] turned them on.
-    pub fn new() -> CountingCache {
-        Self::with_sims(sims_on())
+    /// [`MethodCache::for_methods`], with the simulations when [`SIMS`] turned them on.
+    pub fn for_methods(methods: usize) -> CountingCache {
+        Self::over(MethodCache::for_methods(methods), sims_on())
     }
 
-    /// An empty cache, with the simulations or without.
-    pub fn with_sims(sims: bool) -> CountingCache {
+    /// [`MethodCache::fixed`], with the simulations when [`SIMS`] turned them on.
+    pub fn fixed(sets: usize) -> CountingCache {
+        Self::over(MethodCache::fixed(sets), sims_on())
+    }
+
+    /// [`MethodCache::sibling`], with the simulations where this one has them.
+    pub(crate) fn sibling(&self) -> CountingCache {
+        Self::over(self.cache.sibling(), self.sims.is_some())
+    }
+
+    /// The empty `cache`, with the simulations or without.
+    fn over(cache: MethodCache, sims: bool) -> CountingCache {
+        let sims = sims.then(|| Box::new(Sims::new(cache.sets())));
         CountingCache {
-            cache: MethodCache::new(),
+            cache,
             evictions: 0,
             clears: 0,
-            sims: sims.then(|| Box::new(Sims::new())),
+            sims,
         }
     }
 
@@ -358,7 +410,7 @@ impl CountingCache {
         selector: Oop,
         key: u64,
         epoch: u64,
-    ) -> Option<(Oop, Resolved, usize)> {
+    ) -> Option<(&CacheEntry, usize)> {
         let found = self.cache.get(class, selector, key, epoch);
         if let Some(sims) = self.sims.as_deref_mut() {
             let ident = sims.ident(selector, key);
@@ -379,14 +431,19 @@ impl CountingCache {
         resolved: Resolved,
         epoch: u64,
     ) -> usize {
-        let set = &self.cache.sets[MethodCache::set_of(class, key)];
-        if set.0.iter().all(|e| e.is_some_and(|e| e.epoch == epoch)) {
+        let stamp = self.cache.stamp(epoch);
+        let sets = self.cache.sets();
+        let set = &self.cache.sets[MethodCache::set_among(sets, class, key)];
+        if set.0.iter().all(|e| e.stamp == stamp) {
             self.evictions += 1;
         }
         let slot = self
             .cache
             .put(class, selector, key, method, resolved, epoch);
         if let Some(sims) = self.sims.as_deref_mut() {
+            if self.cache.sets() != sets {
+                sims.shipped().resize(self.cache.sets());
+            }
             sims.filled(class, selector, epoch);
         }
         slot
@@ -394,8 +451,18 @@ impl CountingCache {
 
     /// Empties the cache, counting the clear, and the simulations with it.
     pub fn clear(&mut self) {
-        self.clears += 1;
         self.cache.clear();
+        self.cleared();
+    }
+
+    /// [`MethodCache::clear_at_collection`], counted as [`clear`](Self::clear) is.
+    pub(crate) fn clear_at_collection(&mut self, methods: usize) {
+        self.cache.clear_at_collection(methods);
+        self.cleared();
+    }
+
+    fn cleared(&mut self) {
+        self.clears += 1;
         if let Some(sims) = self.sims.as_deref_mut() {
             sims.clear();
         }
@@ -411,11 +478,7 @@ impl CountingCache {
     pub fn sims(&self) -> Option<SimReport> {
         let sims = self.sims.as_deref()?;
         Some(SimReport {
-            counts: sims
-                .sims
-                .iter()
-                .map(|s| (s.spec.name(), s.counts))
-                .collect(),
+            counts: sims.counts(),
             unhashed: sims.unhashed,
         })
     }
@@ -450,12 +513,15 @@ pub struct CacheCounts {
     pub clears: u64,
     /// The address of its first entry.
     pub entries: usize,
+    /// Its sets in force (ADR-039 C.2; slice WS-M2).
+    pub sets: usize,
 }
 
 /// The simulations' counts of one interpreter ([`CountingCache::sims`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SimReport {
-    /// Each simulation's name ([`SimSpec::name`]) and counts, in [`sim_specs`]' order.
+    /// Each simulation's name ([`SimSpec::name`]) and counts, in [`sim_specs`]' order, then the
+    /// cache's own geometry (`shipped-2048x2`).
     pub counts: Vec<(String, SimCounts)>,
     /// Lookups whose selector's identity hash was not read (no heap attached, or no reference).
     pub unhashed: u64,
@@ -481,6 +547,7 @@ impl Interpreter {
             evictions: self.cache.evictions,
             clears: self.cache.clears,
             entries: self.cache.entries_address(),
+            sets: self.cache.sets(),
         }
     }
 
@@ -509,7 +576,11 @@ pub fn hot_functions() -> [(&'static str, usize); 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::send::CACHE_WAYS;
+
+    /// A cache of 1 024 sets, which stays so.
+    fn cache_of_1024(sims: bool) -> CountingCache {
+        CountingCache::over(MethodCache::fixed(1024), sims)
+    }
 
     fn selector(k: u64) -> Oop {
         Oop::from_address(0x0000_1000_0000_0000 + 8 * k)
@@ -556,13 +627,13 @@ mod tests {
         // of one set under one epoch — the first two fill its two ways, the third evicts the least
         // recently used; a fill of an empty way or over another epoch's entries is none; a clear
         // is counted; hits and misses are the cache's own.
-        let set = MethodCache::set_of(7, 1);
+        let set = MethodCache::set_among(1024, 7, 1);
         let keys: Vec<u64> = (1u64..)
-            .filter(|&k| MethodCache::set_of(7, k) == set)
+            .filter(|&k| MethodCache::set_among(1024, 7, k) == set)
             .take(3)
             .collect();
         let method = selector(99);
-        let mut cache = CountingCache::with_sims(false);
+        let mut cache = cache_of_1024(false);
         let first = cache.put(7, selector(keys[0]), keys[0], method, Resolved::Body, 3);
         let second = cache.put(7, selector(keys[1]), keys[1], method, Resolved::Body, 3);
         assert_eq!(cache.evictions, 0, "two empty ways");
@@ -582,10 +653,8 @@ mod tests {
 
     #[test]
     fn an_entry_is_32_bytes() {
-        // ADR-026 Found 5: 32 bytes in `send.rs`'s rustdoc, "about 48 B" in ADR-025's amendment;
-        // the `Option` takes a niche of `Resolved`, adding nothing (slice WS-P4.1).
+        // ADR-026 Found 5: 32 bytes in `send.rs`'s rustdoc, "about 48 B" in ADR-025's amendment.
         assert_eq!(std::mem::size_of::<CacheEntry>(), 32);
-        assert_eq!(std::mem::size_of::<Option<CacheEntry>>(), 32);
         let bytes: Vec<(String, usize)> = sim_specs()
             .iter()
             .filter(|s| s.index == SimIndex::Address)
@@ -611,48 +680,58 @@ mod tests {
 
     #[test]
     fn the_shipped_geometry_counts_what_the_cache_counts() {
-        // ADR-026 B.5 (slice WS-SC1): the simulation of 1 024 × 2 under the identity index with
-        // LRU is the cache — every lookup, fill, eviction and clear, over lookups that collide,
-        // refill, miss a method (no fill), cross an epoch and a clear (a stand-in for a
-        // collection); 0.6.0's 1 024 × 1 under the address index counts otherwise.
-        let mut cache = CountingCache::with_sims(true);
-        let mut x = 0x2545_F491_4F6C_DD1Du64;
-        for step in 0..200_000u64 {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            let class = (x % 37) as u32;
-            let sel = (x >> 8) % 5000;
-            let epoch = 1 + step / 50_000;
-            // A key's method exists or not, as under one epoch's code.
-            let found = !(sel + u64::from(class)).is_multiple_of(101);
-            lookup(
-                &mut cache,
-                class,
-                sel,
-                (sel * 2654435761) as u32,
-                epoch,
-                found,
-            );
-            if step % 30_011 == 30_010 {
-                cache.clear();
+        // ADR-026 B.5 (slice WS-SC1), ADR-039 C.2 (slice WS-M2): the last simulation, of the
+        // cache's own sets × 2 under the identity index with LRU, is the cache — every lookup,
+        // fill, eviction and clear, over lookups that collide, refill, miss a method (no fill),
+        // cross an epoch and collections' clears, at the switch's smallest size, at 1 024 sets, and
+        // through a cache's resizes to 4 096 and 8 192 sets as the image's methods grow; 0.6.0's
+        // 1 024 × 1 under the address index counts otherwise, the simulation of 1 024 × 2 the same
+        // at 1 024 sets alone.
+        for (cache, grows, last) in [
+            (MethodCache::fixed(64), 0, "shipped-64x2"),
+            (MethodCache::fixed(1024), 0, "shipped-1024x2"),
+            (MethodCache::for_methods(5000), 12_000, "shipped-8192x2"),
+        ] {
+            let mut cache = CountingCache::over(cache, true);
+            let mut x = 0x2545_F491_4F6C_DD1Du64;
+            for step in 0..200_000u64 {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                // Half of the lookups among a hundred keys, which 64 sets hold.
+                let (classes, selectors) = if x >> 63 == 0 { (5, 20) } else { (37, 5000) };
+                let class = (x % classes) as u32;
+                let sel = (x >> 8) % selectors;
+                let epoch = 1 + step / 50_000;
+                // A key's method exists or not, as under one epoch's code.
+                let found = !(sel + u64::from(class)).is_multiple_of(101);
+                let ident = (sel * 2_654_435_761) as u32;
+                lookup(&mut cache, class, sel, ident, epoch, found);
+                if step % 30_011 == 30_010 {
+                    // 17 000, 29 000, 41 000 … 77 000 methods: 4 096 sets, then 8 192.
+                    let methods = 5000 + grows * (step / 30_011 + 1);
+                    cache.clear_at_collection(methods as usize);
+                }
             }
-        }
-        let real = SimCounts {
-            hits: cache.hits,
-            misses: cache.misses,
-            evictions: cache.evictions,
-        };
-        assert!(real.evictions > 1000 && real.hits > 1000, "{real:?}");
-        assert_eq!(counts_of(&cache, "ident-1024x2-lru"), real);
-        assert_ne!(counts_of(&cache, "addr-1024x1"), real);
-        assert_ne!(counts_of(&cache, "ident-1024x2-lrf"), real);
-        // The ways never lose a lookup: every simulation sees as many hits and fills as lookups
-        // that found a method.
-        let report = cache.sims().unwrap();
-        let found = real.hits + real.misses;
-        for (name, c) in &report.counts {
-            assert_eq!(c.hits + c.misses, found, "{name}");
+            let real = SimCounts {
+                hits: cache.hits,
+                misses: cache.misses,
+                evictions: cache.evictions,
+            };
+            assert!(real.evictions > 1000 && real.hits > 1000, "{real:?}");
+            assert_eq!(counts_of(&cache, last), real);
+            let of_1024 = counts_of(&cache, "ident-1024x2-lru");
+            assert_eq!(of_1024 == real, last == "shipped-1024x2", "{last}");
+            assert_ne!(counts_of(&cache, "addr-1024x1"), real);
+            assert_ne!(counts_of(&cache, "ident-1024x2-lrf"), real);
+            // The ways never lose a lookup: every simulation sees as many hits and fills as
+            // lookups that found a method.
+            let report = cache.sims().unwrap();
+            assert_eq!(report.counts.len(), 21);
+            let found = real.hits + real.misses;
+            for (name, c) in &report.counts {
+                assert_eq!(c.hits + c.misses, found, "{name}");
+            }
         }
     }
 
@@ -674,7 +753,7 @@ mod tests {
             spec(512, 2).set_of(7, selector(a), 0),
             "a collision of 1 024 sets is one of 512"
         );
-        let mut cache = CountingCache::with_sims(true);
+        let mut cache = cache_of_1024(true);
         for _ in 0..10 {
             lookup(&mut cache, 7, a, 0, 1, true);
             lookup(&mut cache, 7, b, 0, 1, true);
@@ -713,7 +792,7 @@ mod tests {
         let set = spec.set_of(7, selector(1), 0);
         let mut keys = (2u64..1 << 22).filter(|&k| spec.set_of(7, selector(k), 0) == set);
         let (a, b, c) = (1, keys.next().unwrap(), keys.next().unwrap());
-        let mut cache = CountingCache::with_sims(true);
+        let mut cache = cache_of_1024(true);
         for k in [a, b, a, c, a] {
             lookup(&mut cache, 7, k, 0, 1, true);
         }
@@ -737,7 +816,7 @@ mod tests {
 
     #[test]
     fn the_epoch_empties_a_way_and_a_missing_method_fills_nothing() {
-        let mut cache = CountingCache::with_sims(true);
+        let mut cache = cache_of_1024(true);
         lookup(&mut cache, 7, 1, 0, 1, true);
         lookup(&mut cache, 7, 1, 0, 2, true);
         lookup(&mut cache, 7, 2, 0, 2, false);
@@ -784,7 +863,7 @@ mod tests {
             ident.set_of(7, selector(1), ha),
             ident.set_of(7, selector(b), ha)
         );
-        let mut cache = CountingCache::with_sims(true);
+        let mut cache = cache_of_1024(true);
         for _ in 0..10 {
             lookup(&mut cache, 7, 1, ha, 1, true);
             lookup(&mut cache, 7, b, hb, 1, true);
@@ -793,7 +872,7 @@ mod tests {
         assert_eq!(counts_of(&cache, "ident-1024x1").evictions, 0);
         assert_eq!(cache.sims().unwrap().unhashed, 0);
         // A selector that is no reference has no hash: unhashed, keyed by its bits over 8.
-        let mut bare = CountingCache::with_sims(true);
+        let mut bare = cache_of_1024(true);
         let immediate = Oop::small_integer(5).unwrap();
         assert!(bare.get(7, immediate, immediate.raw() >> 3, 1).is_none());
         assert_eq!(bare.sims().unwrap().unhashed, 1);
@@ -806,7 +885,7 @@ mod tests {
         assert_eq!(names[0], "addr-1024x1");
         assert_eq!(names[10], "ident-1024x1");
         assert!(names.contains(&"ident-1024x4-lrf".to_string()));
-        let mut cache = CountingCache::with_sims(true);
+        let mut cache = cache_of_1024(true);
         lookup(&mut cache, 7, 1, 5, 1, true);
         lookup(&mut cache, 7, 1, 5, 1, true);
         let rendered = cache.sims().unwrap().rendered();
@@ -814,6 +893,7 @@ mod tests {
             rendered.starts_with("addr-1024x1:1/1/0,addr-512x2-lru:1/1/0,"),
             "{rendered}"
         );
-        assert_eq!(rendered.split(',').count(), 20);
+        assert_eq!(rendered.split(',').count(), 21);
+        assert!(rendered.ends_with(",shipped-1024x2:1/1/0"), "{rendered}");
     }
 }

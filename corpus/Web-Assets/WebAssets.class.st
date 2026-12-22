@@ -11260,7 +11260,7 @@ customElements.define(''mt-inspector'', MtInspector);
 
 { #category : #assets }
 WebAssets class >> mtSystemJs [
-	"web/mt-system.js, 60864 bytes, in 8 literals of at most 8192 bytes."
+	"web/mt-system.js, 61240 bytes, in 8 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/web-tools.md "The System
 // reporter"). What the session runs with and what its heap does now, every number an
@@ -11269,7 +11269,8 @@ WebAssets class >> mtSystemJs [
 //                      options: { executor, workers, pools, secondaryPool, seed, levelZero,
 //                                 speculationWindow, ledgerCapacities, mailboxCapacity,
 //                                 ceilingWords, fixedWords, copyThreads, breakEvenWords, knee,
-//                                 countedUp, placement, compaction },
+//                                 countedUp, placement, compaction,
+//                                 methodCache: { sets, fixed, methods } (slice WS-M2) },
 //                      heap: { liveWords, thresholdWords, carvedWords, touchedWords,
 //                              sideTableWords, switched, collections, lastMillis, maxMillis,
 //                              totalMillis, elapsedMillis, pauseShare, compactions,
@@ -11315,8 +11316,8 @@ WebAssets class >> mtSystemJs [
 // Ten sections, each under the diagnostics badge: Options in effect (the session''s runtime options,
 // docs/cli.md: the executor and its workers, the secondary pool, the seed, Level 0''s mode, the
 // speculation window, the ledger''s capacities, the mailbox capacity, the heap''s ceiling or fixed
-// size, the copy threads in force with the start''s knee, V₀, the placement and --gc-compact''s
-// setting in force), The heap now (live words, threshold, carved and touched words, the side
+// size, the copy threads in force with the start''s knee, V₀, the placement, --gc-compact''s
+// setting in force and the method cache''s sets), The heap now (live words, threshold, carved and touched words, the side
 // tables, the collections with their last, longest and total pause and the share of the session''s
 // wall time in pauses, the compactions and auto''s switches), Collections by trigger and pause
 // (slice WS-E11, the counters'' plan''s group C: the collections by what asked for them — the heap
@@ -11363,15 +11364,15 @@ export const SECTIONS = [
   [''copyThreads'', ''The copy threads\'' count-up''],
   [''transactions'', ''Transactions over the session''],
   [''jit'', ''The JIT''],
-  [''counts'', ''Counts''],
+'.
+		'  [''counts'', ''Counts''],
   [''tunables'', ''Tunables''],
 ];
 
 const DEFAULT_SETTINGS = {
   auto: false,
   interval: 1,
-'.
-		'  sections: Object.fromEntries(SECTIONS.map(([key]) => [key, true])),
+  sections: Object.fromEntries(SECTIONS.map(([key]) => [key, true])),
 };
 
 /** An integer grouped by thousands, a float with three decimals, anything else as text. */
@@ -11529,10 +11530,11 @@ const OPTION_ROWS = [
   [''copyThreads'', ''Copy threads in force (--gc-threads)'', (v, r) => `${formatGeneric(v)}${v !== r.knee ? ` — set at run time; the start''s ${r.countedUp ? ''knee'' : ''count''} ${formatGeneric(r.knee)}` : ''''}`],
   [''knee'', ''Copy threads at the start'', (v, r) => `${formatGeneric(v)} (${r.countedUp ? ''the count-up\''s knee'' : ''not counted up: --gc-threads, or one thread where a seed must repeat''})`],
   [''countedUp'', ''Counted up at the start'', (v) => formatGeneric(v)],
-  [''breakEvenWords'', ''Break-even volume V₀ in force'', (v, r, w) => (v === 0 ? ''0: every collection at the count in force'' : formatWords(v, w))],
 '.
-		'  [''placement'', ''Placement (--gc-placement)'', (v) => formatGeneric(v)],
+		'  [''breakEvenWords'', ''Break-even volume V₀ in force'', (v, r, w) => (v === 0 ? ''0: every collection at the count in force'' : formatWords(v, w))],
+  [''placement'', ''Placement (--gc-placement)'', (v) => formatGeneric(v)],
   [''compaction'', ''Compaction (--gc-compact)'', (v) => formatGeneric(v)],
+  [''methodCache'', ''Method cache (--method-cache-sets)'', (v) => (v && typeof v === ''object'' ? `${formatGeneric(v.sets)} sets a worker (${v.fixed ? ''fixed for the session'' : `by the image''s ${formatGeneric(v.methods)} methods`})` : formatGeneric(v))],
 ];
 
 const HEAP_ROWS = [
@@ -11662,14 +11664,14 @@ const PAUSE_ROWS = [
   [''hiccups'', ''Hiccups (50 ms and more)'', (v) => formatGeneric(v)],
 ];
 const IDLE_ROWS = [
-  [''on'', ''On (--gc-idle)'', (v) => formatGeneric(v)],
+'.
+		'  [''on'', ''On (--gc-idle)'', (v) => formatGeneric(v)],
   [''collections'', ''Idle collections'', (v) => formatGeneric(v)],
   [''waits'', ''Of them, a process waited for'', (v) => formatGeneric(v)],
   [''backstops'', ''The memory backstop\''s compactions'', (v) => formatGeneric(v)],
   [''backstopWaits'', ''Of them, a process waited for'', (v) => formatGeneric(v)],
   [''unworthy'', ''Gaps declined: not worthwhile'', (v) => formatGeneric(v)],
-'.
-		'  [''unfit'', ''Gaps declined: the predicted pause past the bound'', (v) => formatGeneric(v)],
+  [''unfit'', ''Gaps declined: the predicted pause past the bound'', (v) => formatGeneric(v)],
   [''pendingTurns'', ''Gaps declined: an actor\''s turn pending'', (v) => formatGeneric(v)],
   [''deferred'', ''Decisions a timer put off'', (v) => formatGeneric(v)],
   [''lastPredictedMicros'', ''Last idle pause, predicted'', (v) => formatMicros(v)],
@@ -11883,7 +11885,8 @@ class MtSystem extends HTMLElement {
       const reply = await client.request(''system.collectGarbage'', { compacting: Boolean(compacting) });
       this.#lastCollection = reply;
       this.#collectLine.textContent = describeCollection(reply, this.#wordBytes());
-      this.#collectLine.dataset.kind = ''result'';
+'.
+		'      this.#collectLine.dataset.kind = ''result'';
       this.#collectLine.dataset.compacting = String(Boolean(compacting));
       await this.refresh();
       return reply;
@@ -11894,8 +11897,7 @@ class MtSystem extends HTMLElement {
       return null;
     } finally {
       this.#busy = false;
-'.
-		'      this.#collectButton.disabled = false;
+      this.#collectButton.disabled = false;
       this.#applyCompactState();
     }
   }
@@ -12080,7 +12082,8 @@ class MtSystem extends HTMLElement {
         [''millis'', nanos === null ? ''—'' : formatMillis(nanos / 1e6)],
       ]) {
         const td = document.createElement(''td'');
-        td.className = `mt-table-cell mt-system-step-${cls}`;
+'.
+		'        td.className = `mt-table-cell mt-system-step-${cls}`;
         td.textContent = text;
         tr.append(td);
       }
@@ -12093,8 +12096,7 @@ class MtSystem extends HTMLElement {
   #renderTunables(tunables) {
     const names = tunables.map((t) => `${t && t.name}:${t && t.kind}`).join('','');
     if (this.#tunableRows.dataset.shape !== names) {
-'.
-		'      this.#tunableRows.replaceChildren(...tunables.map((t) => this.#tunableRow(t)));
+      this.#tunableRows.replaceChildren(...tunables.map((t) => this.#tunableRow(t)));
       this.#tunableRows.dataset.shape = names;
     }
     for (const tunable of tunables) {
@@ -12295,7 +12297,8 @@ class MtSystem extends HTMLElement {
       ''Ask the image for diag.system now: the options in effect, the heap, the count-up, the counts and the tunables'',
       () => this.refresh());
     const [autoLabel, autoBox] = this.#checkbox(''Auto-refresh every'',
-      ''Ask again at the interval while this view is shown (kept for this tab)'',
+'.
+		'      ''Ask again at the interval while this view is shown (kept for this tab)'',
       () => this.#changeSettings((s) => {
         s.auto = autoBox.checked;
       }));
@@ -12303,8 +12306,7 @@ class MtSystem extends HTMLElement {
     const intervalSelect = document.createElement(''select'');
     intervalSelect.className = ''mt-system-interval'';
     intervalSelect.setAttribute(''aria-label'', ''Auto-refresh interval'');
-'.
-		'    intervalSelect.title = ''The auto-refresh interval (kept for this tab)'';
+    intervalSelect.title = ''The auto-refresh interval (kept for this tab)'';
     for (const seconds of INTERVALS) {
       const option = document.createElement(''option'');
       option.value = String(seconds);
@@ -12347,7 +12349,7 @@ class MtSystem extends HTMLElement {
     body.className = ''mt-processes-body mt-system-body'';
 
     const options = this.#section(''options'', ''Options in effect'',
-      ''diag.system (RuntimeDiagnostics workers, seed, levelZeroMode, speculationWindow, ledgerCounts, actorCounts, heap, copyThreads, compactions; Actor defaultMailboxCapacity)'',
+      ''diag.system (RuntimeDiagnostics workers, seed, levelZeroMode, speculationWindow, ledgerCounts, actorCounts, heap, copyThreads, compactions, methodCache; Actor defaultMailboxCapacity)'',
       ''Diagnostics (§31): what the session runs with — its runtime options as docs/cli.md lists them, read back from inside the image. The copy threads and the compaction setting are the ones in force now: --gc-threads\'' and --gc-compact\''s, or what Tunables set at run time.'');
     options.append(this.#list(''options''));
 
@@ -12419,12 +12421,12 @@ class MtSystem extends HTMLElement {
     copy.append(this.#list(''copyThreads''), stepsHeading, stepsTable);
 
     const transactions = this.#section(''transactions'', ''Transactions over the session'',
-      ''diag.system (RuntimeDiagnostics transactions)'',
+'.
+		'      ''diag.system (RuntimeDiagnostics transactions)'',
       ''Diagnostics (ADR-019 N, §31: attempts and retries, conflict metadata): the session\''s transactions committed, retried — a conflict, or a wait for a grant or a pending state — and aborted by cause, counted where an attempt ends; the Processes view lists the live attempts. Counts only.'');
     transactions.append(this.#list(''transactions''));
 
-'.
-		'    const jit = this.#section(''jit'', ''The JIT'',
+    const jit = this.#section(''jit'', ''The JIT'',
       ''diag.system (RuntimeDiagnostics jit)'',
       ''Diagnostics (ADR-036, §31): the JIT\''s setting, the code table\''s entries and those compiled, the code\''s bytes against the region\''s size and its limit, the flushes and growths, and the exits from compiled code to the interpreter by cause — counted on each worker, shown only while MANYTALK_JIT_STATS merges them. Counts only, never a method or an address.'');
     const jitParts = document.createElement(''div'');

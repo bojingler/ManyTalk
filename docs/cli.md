@@ -243,6 +243,7 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--gc-local-budget SIZE` | a multiple of `32K` from `32K` to `1024M`, with K or M | `1M` | `MANYTALK_GC_LOCAL_BUDGET` | all four and `mcp` | use | The words a process allocates locally between two of its local collections, under `--low-latency` alone ([the process-local young space](#the-process-local-young-space)) | [ADR-037 A.2](adr/ADR-037-process-local-young-space.md); D193 (1) |
 | `--jit on\|off` | `on` or `off` | `on` under the parallel executor (since slice WS-J5a, the candidate of J5's go/no-go; D164 (2)); the reference executor, every command's default, never compiles | `MANYTALK_JIT` | all four and `mcp`, `on` under the parallel executor alone | use | Whether the session runs bytecodes as compiled code between sends, arm64 on macOS and x86-64 on Windows, inside a transaction's attempt too ([the JIT](#the-jit)); `off` the opt-out; beside `--level0` (either form) accepted, and nothing compiled | [ADR-036](adr/ADR-036-jit.md); D164, D167 |
 | `--jit-code-limit <size>` | a size with `K`, `M` or `G` (powers of 1024), from `16K` to `1024G` (on Windows `4095M`) | `1G` | `MANYTALK_JIT_CODE_LIMIT` | all four and `mcp`, with the JIT on | use | The size the JIT's code region grows up to from its first 64 MiB, below `1G` lowering the default and above it raising it; at the limit a full region waits for its payback alone ([the JIT](#the-jit)); beside `MANYTALK_JIT_CODE_BUDGET` the region keeps the budget's fixed size | [ADR-036](adr/ADR-036-jit.md) A.4; D185 |
+| `--method-cache-sets N` | a power of two, 64 to 65 536 | a set per 8 of the image's methods, 1 024 to 16 384, resized as code loads | `MANYTALK_METHOD_CACHE_SETS` | all four and `mcp` | tune | The method cache's sets a worker, two ways of 32 bytes each, fixed for the session: 1 MiB a worker at 16 384, 4 MiB at 65 536 ([the method cache](#the-method-cache)) | [ADR-039 C.2, I](adr/ADR-039-method-cache-and-hashed-method-dictionaries.md); D201 (5) |
 | `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once; the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling, and the frozen code region's words, about 16 MiB, above it | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
 
 ### Executors, seeds and the clock
@@ -815,6 +816,29 @@ which a line is appended at each decision of the full region and before each flu
 grows=… flushes=…`, the event the decision (`flush`, `grow`, `wait`) or `payback` — the code bytes
 of compiled methods that still live and of those the collector let go, what the decision weighed
 and what a compacting flush would keep and drop (ADR-036's notes of the slice).
+
+### The method cache
+
+Each worker thread remembers the methods its sends found, by the receiver's class and the selector,
+in a cache of its own of sets of two entries, 64 bytes a set
+([ADR-039 C.2](adr/ADR-039-method-cache-and-hashed-method-dictionaries.md)). By default its size
+follows the image: a set per 8 of its methods at the session's start, rounded up to a power of two,
+from 1 024 sets (64 KiB a worker) to 16 384 (1 MiB, from 65 537 methods on). When code loaded into the
+session has doubled the methods, the next collection has every worker size its cache again. The
+count is of the methods the image holds: those of a class since redefined or removed stay in it and
+stay counted, and only the removal of a method lowers it.
+
+**`--method-cache-sets N`** (the administrator's decision D201 (5)) fixes N sets for the whole
+session instead, a power of two from 64 to 65 536. Set it higher for a session whose sends go to
+more classes and selectors than the default holds — two entries a set; past them a send looks its
+method up through the class chain —, and lower on a machine of many workers short of memory, or to
+make a test's sends miss. Its memory is 64 bytes a set for each worker (4 MiB at 65 536) and, where
+`--level0` considers a send, 10 bytes a set more (640 KiB): at 65 536 sets and 127 workers 508 MiB,
+with `--level0` 587 MiB. A collection empties the cache in the same time at every size.
+`MANYTALK_METHOD_CACHE_SETS` stands for the option, which wins; another value of either is a
+usage error, of the variable reported on standard error and ignored. `build`, which has no such
+option, takes the variable for its boot. The System view of the web tools
+shows the sets in force (`RuntimeDiagnostics methodCache`).
 
 ## 3. Each command's own options
 
@@ -1559,6 +1583,7 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_JIT_STRESS=exit` | — | all four sessions and `mcp` with the JIT on | Any other value is reported and ignored | ADR-036 B.1 |
 | `MANYTALK_JIT_CODE_BUDGET` | — | all four sessions and `mcp` with the JIT on | Reported and ignored (the region then starts at `64M` and grows, slice WS-K80) | ADR-036 A.4 |
 | `MANYTALK_JIT_CODE_LIMIT` | `--jit-code-limit` | all four sessions and `mcp` with the JIT on | Reported and ignored (the default, `1G`) | ADR-036 A.4; D185 |
+| `MANYTALK_METHOD_CACHE_SETS` | `--method-cache-sets` | all four sessions, `mcp` and `build`'s boot | Reported and ignored (the default) | ADR-039 I; D201 (5) |
 | `MANYTALK_JIT_CENSUS` | — | all four sessions and `mcp` with the JIT on | A file it cannot append to: nothing written; unset, no census | ADR-036's notes of slice WS-K80 |
 | `MANYTALK_JIT_STATS` | — | every command | A file it cannot append to is reported on standard error; unset, nothing is collected | ADR-036 E.5 |
 | `MANYTALK_GC_STRESS=N` | — | every session, `build`'s boot included | Reported on standard error and ignored unless a whole number (since slice WS-J1c; before it, ignored unseen) | [development.md](development.md#debugging-and-fault-injection) |
@@ -1707,6 +1732,9 @@ What a session runs with, read from inside it (`corpus/System/RuntimeDiagnostics
   and the pools (`#secondary` under `--secondary-pool`);
 - `RuntimeDiagnostics actorCounts` — the actor table's capacity (`--ledger-actors`);
 - `RuntimeDiagnostics speculationWindow` — `--speculation-window`;
+- `RuntimeDiagnostics methodCache` (slice WS-M2) — the sets in force of the method cache of the
+  worker that asks, whether `--method-cache-sets` fixed them, and the methods the image holds
+  ([the method cache](#the-method-cache));
 - `RuntimeDiagnostics levelZeroMode` — `#disabled`, `#restricted` or `#broad`, and
   `StagedConformance current levelZero` with it; `RuntimeDiagnostics levelZero` the attempts'
   counts;

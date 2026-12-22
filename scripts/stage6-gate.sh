@@ -58,11 +58,13 @@
 # fault-injection soak, whose results step 4 reads as the rows' parallel mode — run the parallel
 # executor, the JIT on by default there, so they run compiled code where the JIT compiles, as the
 # release ships; the release gate runs their selections with --jit off beside them. The gate unsets the JIT's
-# settings at its start, as the release gate does, so that no setting of the caller's shell
+# settings and the method cache's (MANYTALK_METHOD_CACHE_SETS, ADR-039 I) at its start, as the
+# release gate does, so that no setting of the caller's shell
 # decides a run, whether it runs alone or inside the stage-7 or the release gate.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_STATS
+unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_CODE_LIMIT MANYTALK_JIT_STATS \
+    MANYTALK_JIT_CENSUS MANYTALK_METHOD_CACHE_SETS
 
 seeds=1000
 out=build/stage6-gate

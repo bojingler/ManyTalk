@@ -14,6 +14,7 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use mt_boot::{
     BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
@@ -33,6 +34,9 @@ use mt_values::Values;
 static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
 /// The tests share the process-wide counts ([`mt_interp::jit::take_totals`]): one at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
+/// The longest a doit under collections forced may run, where it takes a second or two: a stale
+/// cache can send a program round for ever, and the test then fails instead of hanging.
+const STRESSED_LIMIT: Duration = Duration::from_secs(60);
 
 fn registry() -> PrimitiveRegistry {
     // The transactions' primitives (`Transaction atomic:`) for the doits inside attempts.
@@ -183,6 +187,11 @@ fn open_pool(workers: u32, setting: u8, registry: PrimitiveRegistry) -> (Session
         (mt_jit::REGION_BYTES, mt_jit::REGION_BYTES),
         registry,
     );
+    pool_over(session, workers)
+}
+
+/// `session` with `workers` workers ([`open_pool`]).
+fn pool_over(session: Session, workers: u32) -> (Session, WorkerPool) {
     let shared = Arc::clone(session.heap.shared());
     shared.ensure_workers(workers);
     // Every handle is attached before the first worker runs: `attach` waits for a round in progress,
@@ -290,8 +299,10 @@ impl Session {
         let pid = executor.admit(process).expect("admitted");
         self.heap.set_gc_stress_every(every);
         let mut executor = Executor::new(&mut self.interp, &mut self.heap);
-        let run = executor.run_until(pid, Some(500_000_000), None);
+        let deadline = Instant::now() + STRESSED_LIMIT;
+        let run = executor.run_until(pid, Some(500_000_000), Some(deadline));
         self.heap.set_gc_stress_every(0);
+        assert!(!matches!(run, Run::Timeout), "{STRESSED_LIMIT:?} passed");
         self.answer(&run)
     }
 
@@ -1743,6 +1754,112 @@ fn probed_registry(probe: PrimFn) -> PrimitiveRegistry {
         mt_facilities::PRIMITIVES,
         tx,
     ])
+}
+
+/// The sets of each worker's method cache at the size probe's first and last call there.
+static CACHE_SETS_SEEN: Mutex<[Option<(usize, usize)>; 4]> = Mutex::new([None; 4]);
+
+/// `Transaction class >> isActive` that notes its worker's sets ([`CACHE_SETS_SEEN`]), which never
+/// go back.
+fn sets_probe(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    let sets = interp.method_cache().sets();
+    let mut seen = CACHE_SETS_SEEN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let of_worker = &mut seen[heap.worker().0 as usize];
+    let (first, last) = of_worker.unwrap_or((sets, sets));
+    assert!(sets >= last, "{last} sets, then {sets}");
+    *of_worker = Some((first, sets));
+    Ok(PrimResult::Return(interp.boolean(process.txn.is_some())))
+}
+
+/// ADR-039 C.2, F's resize and stamp rows under the executors: every worker's cache sized as for
+/// an image of 1 000 methods, its count of clears two before the full one, so that the first
+/// collections, one every 97 allocations, empty the arrays and resize them, each worker its own,
+/// while four workers' futures send, allocate and run compiled code. The answers are those of a
+/// cache of 64 sets and of one of the image's size, under the reference executor, one worker and
+/// four, the JIT off and on; a pool worker's cache took the image's size too.
+#[test]
+fn a_cache_resized_by_a_collection_answers_under_every_executor() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let doit = "| fs | fs := (1 to: 8) collect: [ :j | [ | var acc | acc := 0. 1 to: 100 do: [ :i | \
+                Transaction isActive ifFalse: [ acc := acc + i printString size + (i * j \\\\ 7) ]. \
+                acc := acc + (OrderedCollection new addLast: i; yourself) size ]. acc ] future ]. \
+                fs inject: 0 into: [ :a :f | a * 3 + f value ]";
+    let mut answers = Vec::new();
+    for (mode, setting) in [
+        (Mode::Reference { seed: 7 }, JIT_OFF),
+        (Mode::Parallel { workers: 1 }, JIT_OFF),
+        (Mode::Parallel { workers: 4 }, JIT_OFF),
+        (Mode::Parallel { workers: 1 }, JIT_ON),
+        (Mode::Parallel { workers: 4 }, JIT_ON),
+    ] {
+        if setting != JIT_OFF && !region_available() {
+            continue;
+        }
+        for size in [Some(1000), None, Some(64)] {
+            let region = (mt_jit::REGION_BYTES, mt_jit::REGION_BYTES);
+            let registry = probed_registry(sets_probe);
+            let mut session = open_with_registry(mode, setting, region, registry);
+            let own = session.interp.method_cache().sets();
+            match size {
+                Some(64) => session.interp.set_method_cache_sets(64),
+                Some(methods) => session.interp.size_method_cache_for(methods),
+                None => {}
+            }
+            let (first, last) = match size {
+                Some(64) => (64, 64),
+                Some(_) => (1024, own),
+                None => (own, own),
+            };
+            assert_eq!(session.interp.method_cache().sets(), first);
+            session.interp.method_cache_mut().clear_until_full(2);
+            *CACHE_SETS_SEEN
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = [None; 4];
+            let workers = match mode {
+                Mode::Parallel { workers } => workers,
+                _ => 1,
+            };
+            let (mut session, pool) = pool_over(session, workers);
+            answers.push(session.eval_stressed(doit, 97));
+            drop(pool);
+            let what = format!("{mode:?}, JIT {setting}, {size:?}: {first} to {last} sets");
+            let seen = *CACHE_SETS_SEEN
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let sizes: Vec<_> = seen.iter().flatten().collect();
+            assert!(!sizes.is_empty(), "{what}");
+            for (at_first, at_last) in sizes {
+                assert!(
+                    [first, last].contains(at_first) && [first, last].contains(at_last),
+                    "{what}: {seen:?}"
+                );
+            }
+            if setting == JIT_OFF {
+                // An interpreted send fills the cache after every collection.
+                let resized = |worker: &Option<(usize, usize)>| worker.is_some_and(|w| w.1 == last);
+                assert!(seen.iter().any(resized), "{what}: {seen:?}");
+                assert!(
+                    workers == 1 || seen[1..].iter().any(resized),
+                    "{what}: {seen:?}"
+                );
+            }
+        }
+    }
+    assert!(
+        answers[0].parse::<u64>().is_ok_and(|n| n > 1_000_000),
+        "{}",
+        answers[0]
+    );
+    for answer in &answers {
+        assert_eq!(answer, &answers[0]);
+    }
 }
 
 /// Slice WS-J6b (ADR-020 E.3 and its note): a family member whose transaction is doomed while it

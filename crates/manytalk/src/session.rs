@@ -737,6 +737,42 @@ fn env_jit_code_limit() -> Option<usize> {
     })
 }
 
+/// `--method-cache-sets`' value and `MANYTALK_METHOD_CACHE_SETS`' (slice WS-M2, the
+/// administrator's decision D201 (5); ADR-039 I): the sets of every worker's method cache for the
+/// whole session, a power of two from [`mt_interp::METHOD_CACHE_SETS_MIN`] to
+/// [`mt_interp::METHOD_CACHE_SETS_MAX`].
+pub fn parse_method_cache_sets(text: &str) -> Result<usize, String> {
+    crate::cli::parse_u64(text)
+        .ok()
+        .and_then(|sets| usize::try_from(sets).ok())
+        .filter(|&sets| mt_interp::method_cache_sets_allowed(sets))
+        .ok_or_else(|| {
+            format!(
+                "`{text}` is not a power of two between {} and {} (the method cache's sets, \
+                 ADR-039 I)",
+                mt_interp::METHOD_CACHE_SETS_MIN,
+                mt_interp::METHOD_CACHE_SETS_MAX
+            )
+        })
+}
+
+/// The environment's sets, `MANYTALK_METHOD_CACHE_SETS` ([`parse_method_cache_sets`]; the option
+/// first); a value out of the range is reported on standard error and ignored. Read once a
+/// process.
+fn env_method_cache_sets() -> Option<usize> {
+    static READ: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *READ.get_or_init(|| {
+        let text = std::env::var("MANYTALK_METHOD_CACHE_SETS").ok()?;
+        match parse_method_cache_sets(&text) {
+            Ok(sets) => Some(sets),
+            Err(e) => {
+                errln!("manytalk: MANYTALK_METHOD_CACHE_SETS ignored: {e}");
+                None
+            }
+        }
+    })
+}
+
 /// The environment's code budget, `MANYTALK_JIT_CODE_BUDGET` ([`parse_jit_code_budget`]): a fixed
 /// size, or `None` when unset; a value that is no budget is reported on standard error and
 /// ignored. Read once a process.
@@ -901,6 +937,11 @@ pub struct RuntimeOptions {
     /// code region grows up to. Without it `MANYTALK_JIT_CODE_LIMIT`, then
     /// [`mt_interp::JIT_DEFAULT_LIMIT`] ([`RuntimeOptions::jit_code_size`]).
     pub jit_code_limit: Option<usize>,
+    /// `--method-cache-sets N` (slice WS-M2, D201 (5); ADR-039 I; `None` by default): the sets of
+    /// every worker's method cache, fixed for the session. Without it
+    /// `MANYTALK_METHOD_CACHE_SETS`, then a size that follows the image's methods
+    /// ([`mt_interp::method_cache_sets_for`]).
+    pub method_cache_sets: Option<usize>,
     /// `--gc-idle off|on|SETTING` (ADR-032 E.10; slice WS-K92, round GC0's M1; `None` when not
     /// given): the idle trigger — a collection of the global heap once the image has been quiet
     /// for T, worthwhile and fitting, once a gap, and the memory backstop —, `Some(None)` off.
@@ -947,6 +988,7 @@ impl Default for RuntimeOptions {
             gc_frozen_code: None,
             jit: None,
             jit_code_limit: None,
+            method_cache_sets: None,
             gc_idle: None,
             idle_default: false,
             clock: Clock::Virtual,
@@ -1744,6 +1786,11 @@ impl Session {
         // `RuntimeDiagnostics levelZeroMode`; the workers' siblings share the world. Since slice
         // M9.0 the session's form (ADR-028 A.2: off, restricted or broad).
         interp.world.set_level0_form(options.level0);
+        // ADR-039 I (slice WS-M2): the method cache's sets where the session fixes them, before the
+        // workers' siblings take this one's size.
+        if let Some(sets) = options.method_cache_sets.or_else(env_method_cache_sets) {
+            interp.set_method_cache_sets(sets);
+        }
         interp.set_scheduler(Arc::clone(&sched));
         interp.set_ledger(Arc::clone(&ledger));
         // ADR-036 B.1, C.1 (slice WS-J1a): the session's JIT, its region made before anything

@@ -549,3 +549,81 @@ fn a_build_whose_boot_phase_leaves_a_shared_region_writes_no_image() {
     assert!(!image.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Slice WS-M2 (ADR-039 I, D201 (5)): `--method-cache-sets N` fixes the sets of the session's
+/// method caches, `MANYTALK_METHOD_CACHE_SETS` stands for it, the option winning; an unusable
+/// variable is reported on standard error and ignored, an unusable option a usage error. Without
+/// either the size follows the image's methods. `RuntimeDiagnostics methodCache` tells.
+#[test]
+fn the_method_caches_sets_are_the_options_then_the_variables_then_the_images() {
+    let corpus = corpus_dir();
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let dir = temp_dir("method-cache");
+    let image = dir.join("kernel.mtimage");
+    let image_text = image.to_str().unwrap();
+    if !common::kernel_from_check(&image) {
+        let built = manytalk(&["build", corpus.to_str().unwrap(), "-o", image_text]);
+        assert!(built.status.success(), "{}", stderr(&built));
+    }
+    let run = |options: &[&str], variable: Option<&str>| {
+        let mut command = common::manytalk_command();
+        command.env_remove("MANYTALK_METHOD_CACHE_SETS");
+        if let Some(value) = variable {
+            command.env("MANYTALK_METHOD_CACHE_SETS", value);
+        }
+        // The answer of the process that asks and of a future's, a second worker's under
+        // `--parallel`; the sum keeps both sending.
+        let doit = "| there here | there := [ (1 to: 20000) inject: 0 into: [ :a :b | a + b ]. \
+                    RuntimeDiagnostics methodCache ] future. here := RuntimeDiagnostics \
+                    methodCache. { here. there value } printString";
+        command
+            .args(["run", "--image", image_text, "--eval", doit])
+            .args(options)
+            .output()
+            .expect("the manytalk binary runs")
+    };
+    let own = run(&[], None);
+    assert!(own.status.success(), "{}", stderr(&own));
+    let answer = stdout(&own);
+    let methods = answer
+        .trim()
+        .trim_matches(|c: char| !c.is_ascii_digit())
+        .rsplit(' ')
+        .next()
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or_else(|| panic!("the methods in {answer}"));
+    let expected = |sets: usize, fixed: bool| {
+        let one = format!("#({sets} {fixed} {methods})");
+        format!("{one} {one}")
+    };
+    let of_image = methods.div_ceil(8).next_power_of_two().clamp(1024, 16_384);
+    assert!(answer.contains(&expected(of_image, false)), "{answer}");
+    for parallel in [&[][..], &["--workers", "3"]] {
+        let with = |sets: &'static str| [&["--method-cache-sets", sets], parallel].concat();
+        for (options, variable, sets) in [
+            (with("64"), None, 64),
+            (with("65536"), Some("128"), 65_536),
+            (parallel.to_vec(), Some("128"), 128),
+        ] {
+            let output = run(&options, variable);
+            let answer = stdout(&output);
+            assert!(output.status.success(), "{}", stderr(&output));
+            assert!(answer.contains(&expected(sets, true)), "{sets}: {answer}");
+        }
+    }
+    let ignored = run(&[], Some("100"));
+    assert!(stdout(&ignored).contains(&expected(of_image, false)));
+    let error = stderr(&ignored);
+    assert!(
+        error
+            .contains("MANYTALK_METHOD_CACHE_SETS ignored: `100` is not a power of two between 64"),
+        "{error}"
+    );
+    let refused = run(&["--method-cache-sets", "100"], None);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(stderr(&refused).contains("between 64 and 65536"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

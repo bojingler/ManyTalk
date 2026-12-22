@@ -4358,14 +4358,14 @@ ToolSessionTest >> testAnswersTheLocalSpaceInTheSystemDiagnostics [
 
 { #category : #'tests - system' }
 ToolSessionTest >> testAnswersTheSystemDiagnosticsInOneReply [
-	"diag.system (slice WS-E10.2, the System reporter; section 31, 29.1): one reply with every section — the options the session runs with (the executor and workers as diag.workers counts them, the seed, Level 0's mode, the speculation window, the ledger's capacities, the mailbox capacity, the ceiling or the fixed heap, the copy threads in force, the knee, the placement, the compaction setting in force), the heap now with the pauses' share of the session's wall time, the collections', compactions' and copy threads' records under their names (the count-up's steps as records), the ledger's fifteen counts, the actors' and the weak references' counts, Level 0's record under a Level 0 form and null otherwise, and the two tunables."
+	"diag.system (slice WS-E10.2, the System reporter; section 31, 29.1): one reply with every section — the options the session runs with (the executor and workers as diag.workers counts them, the seed, Level 0's mode, the speculation window, the ledger's capacities, the mailbox capacity, the ceiling or the fixed heap, the copy threads in force, the knee, the placement, the compaction setting in force, the method cache), the heap now with the pauses' share of the session's wall time, the collections', compactions' and copy threads' records under their names (the count-up's steps as records), the ledger's fifteen counts, the actors' and the weak references' counts, Level 0's record under a Level 0 form and null otherwise, and the two tunables."
 	| result options heap tunables workers |
 	RuntimeDiagnostics collectGarbage.
 	result := (self replyTo: '{"id": 1, "op": "diag.system", "args": {}}') at: 'result'.
 	self assert: #('actors' 'collections' 'compactions' 'copyThreads' 'heap' 'idleTrigger' 'jit' 'ledger' 'levelZero' 'localSpace' 'options' 'pauses' 'transactions' 'triggers' 'tunables' 'weakReferences' 'wordBytes') equals: (self keysOf: result).
 	self assert: 8 equals: (result at: 'wordBytes').
 	options := result at: 'options'.
-	self assert: #('breakEvenWords' 'ceilingWords' 'compaction' 'copyThreads' 'countedUp' 'executor' 'fixedWords' 'knee' 'ledgerCapacities' 'levelZero' 'mailboxCapacity' 'placement' 'pools' 'secondaryPool' 'seed' 'speculationWindow' 'workers') equals: (self keysOf: options).
+	self assert: #('breakEvenWords' 'ceilingWords' 'compaction' 'copyThreads' 'countedUp' 'executor' 'fixedWords' 'knee' 'ledgerCapacities' 'levelZero' 'mailboxCapacity' 'methodCache' 'placement' 'pools' 'secondaryPool' 'seed' 'speculationWindow' 'workers') equals: (self keysOf: options).
 	workers := RuntimeDiagnostics workers.
 	self assert: (workers at: 1) asString equals: (options at: 'executor').
 	self assert: (workers at: 2) equals: (options at: 'workers').
@@ -4380,6 +4380,8 @@ ToolSessionTest >> testAnswersTheSystemDiagnosticsInOneReply [
 	self assert: (RuntimeDiagnostics copyThreads at: 1) equals: (options at: 'knee').
 	self assert: (#('compact' 'spread' 'none') includes: (options at: 'placement')).
 	self assert: (RuntimeDiagnostics compactions at: 8) asString equals: (options at: 'compaction').
+	self assert: #('fixed' 'methods' 'sets') equals: (self keysOf: (options at: 'methodCache')).
+	self assert: (RuntimeDiagnostics methodCache at: 3) equals: ((options at: 'methodCache') at: 'methods').
 	heap := result at: 'heap'.
 	self assert: #('carvedWords' 'collections' 'compactionLastMillis' 'compactionMaxMillis' 'compactions' 'elapsedMillis' 'lastMillis' 'liveWords' 'lowSpace' 'lowSpaceCriticals' 'lowSpaceEpisodes' 'lowestRoomWords' 'maxMillis' 'pauseShare' 'sideTableWords' 'switched' 'switches' 'thresholdWords' 'totalMillis' 'touchedWords') equals: (self keysOf: heap).
 	self assert: (RuntimeDiagnostics lowSpace at: 1) asString equals: (heap at: 'lowSpace').

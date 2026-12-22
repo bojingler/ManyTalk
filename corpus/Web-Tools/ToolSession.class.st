@@ -170,6 +170,12 @@ ToolSession class >> jitFieldNames [
 ]
 
 { #category : #constants }
+ToolSession class >> methodCacheFieldNames [
+	"The names diag.system gives the elements of RuntimeDiagnostics methodCache (ADR-039 I; slice WS-M2): the sets in force, whether the session fixed them (--method-cache-sets), and the image's methods, from which their number follows otherwise."
+	^ #('sets' 'fixed' 'methods')
+]
+
+{ #category : #constants }
 ToolSession class >> stackLimit [
 	"How many frames of an evaluation's logical stack evaluationFailed answers at most (ADR-021 D.5): the innermost, from the signal outward."
 	^ 64
@@ -3142,7 +3148,7 @@ ToolSession >> collectionsDiagnostics [
 
 { #category : #'operations - system' }
 ToolSession >> systemDiagnostics [
-	"diag.system (slice WS-E10.2, the System reporter; section 31, 29.1, 21.6): one answer with every section the view shows, built from RuntimeDiagnostics — { wordBytes, options, heap, collections, compactions, copyThreads, ledger, actors, weakReferences, levelZero, localSpace, triggers, pauses, idleTrigger, transactions, jit, tunables }. options is what the session runs with (docs/cli.md): the executor, its worker threads and pools, the secondary pool's workers (null without one), the seed (a label under the parallel executor), Level 0's mode, the speculation window, the ledger's capacities, the mailbox capacity, the ceiling or the fixed heap in words, the copy threads and V0 in force, the start's knee and whether it counted up, the placement and the compaction setting in force. heap is the heap now (heapNow:collections:compactions:). collections, compactions, copyThreads (its steps as records), ledger, actors and weakReferences are those records under their names, read generically (describeRecord:named:, so an element a later runtime appends appears as field<n>); levelZero is diag.levelZero's record under a Level 0 form and null otherwise; localSpace the young space's groups (localSpaceDiagnostics); since slice WS-E11 the pressure counters: triggers and pauses, the collections by what asked for them and by their pause (triggersOver:, pausesOver:), idleTrigger, RuntimeDiagnostics idleTrigger's counts, transactions, the session's transaction totals, and jit, the JIT's reading (jitDiagnostics), each read generically; tunables are the settings system.set changes (tunablesOver:compactions:). Counts, names and settings only: implementation observations outside the logical lifecycle APIs and the refinement guarantee, which the page labels diagnostics."
+	"diag.system (slice WS-E10.2, the System reporter; section 31, 29.1, 21.6): one answer with every section the view shows, built from RuntimeDiagnostics — { wordBytes, options, heap, collections, compactions, copyThreads, ledger, actors, weakReferences, levelZero, localSpace, triggers, pauses, idleTrigger, transactions, jit, tunables }. options is what the session runs with (docs/cli.md): the executor, its worker threads and pools, the secondary pool's workers (null without one), the seed (a label under the parallel executor), Level 0's mode, the speculation window, the ledger's capacities, the mailbox capacity, the ceiling or the fixed heap in words, the copy threads and V0 in force, the start's knee and whether it counted up, the placement and the compaction setting in force, and since slice WS-M2 the method cache (RuntimeDiagnostics methodCache: { sets, fixed, methods }). heap is the heap now (heapNow:collections:compactions:). collections, compactions, copyThreads (its steps as records), ledger, actors and weakReferences are those records under their names, read generically (describeRecord:named:, so an element a later runtime appends appears as field<n>); levelZero is diag.levelZero's record under a Level 0 form and null otherwise; localSpace the young space's groups (localSpaceDiagnostics); since slice WS-E11 the pressure counters: triggers and pauses, the collections by what asked for them and by their pause (triggersOver:, pausesOver:), idleTrigger, RuntimeDiagnostics idleTrigger's counts, transactions, the session's transaction totals, and jit, the JIT's reading (jitDiagnostics), each read generically; tunables are the settings system.set changes (tunablesOver:compactions:). Counts, names and settings only: implementation observations outside the logical lifecycle APIs and the refinement guarantee, which the page labels diagnostics."
 	| workers heap collections compactions copyThreads ledger actors pools secondary mode options |
 	workers := self workersDiagnostics.
 	heap := self describeRecord: RuntimeDiagnostics heap named: self class heapFieldNames.
@@ -3182,7 +3188,8 @@ ToolSession >> systemDiagnostics [
 		at: 'knee' put: (copyThreads at: 'knee' ifAbsent: [ nil ]);
 		at: 'countedUp' put: (copyThreads at: 'countUpMicros' ifAbsent: [ nil ]) notNil;
 		at: 'placement' put: (copyThreads at: 'placement' ifAbsent: [ nil ]);
-		at: 'compaction' put: (compactions at: 'setting' ifAbsent: [ nil ]).
+		at: 'compaction' put: (compactions at: 'setting' ifAbsent: [ nil ]);
+		at: 'methodCache' put: (self describeRecord: RuntimeDiagnostics methodCache named: self class methodCacheFieldNames).
 	^ Dictionary new
 		at: 'wordBytes' put: 8;
 		at: 'options' put: options;

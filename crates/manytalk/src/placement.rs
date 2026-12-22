@@ -34,7 +34,7 @@
 //! as the command returns, any other value names a file it is appended to. The line,
 //! `placement: key=value … -- <command line>`, holds the options as read, the image's virtual base,
 //! the collections, the two semispaces' real addresses, two hot functions' addresses, the page size,
-//! and per worker (`w0.…`, `w1.…`): the method cache's hits, misses, evictions and clears
+//! and per worker (`w0.…`, `w1.…`): the method cache's hits, misses, evictions, clears and sets
 //! (`mt_interp::send::placement`), the executor's entries, and at the first entry the stack pointer
 //! (`sp`), where the run loop was entered (`run`), the pad's depth reached and its frames and frame
 //! size, the `Interpreter`'s address and the cache's entries'. Every address is hexadecimal; within
@@ -411,8 +411,8 @@ pub fn report_line(label: &str) -> String {
     for (worker, w) in &record.workers {
         let c = &w.counts;
         fields.push(format!(
-            "w{worker}.hits={} w{worker}.misses={} w{worker}.evictions={} w{worker}.clears={} w{worker}.entries={} w{worker}.cache={:#x}",
-            c.hits, c.misses, c.evictions, c.clears, w.entries, c.entries
+            "w{worker}.hits={} w{worker}.misses={} w{worker}.evictions={} w{worker}.clears={} w{worker}.sets={} w{worker}.entries={} w{worker}.cache={:#x}",
+            c.hits, c.misses, c.evictions, c.clears, c.sets, w.entries, c.entries
         ));
         if let Some(sims) = &w.sims {
             fields.push(format!(

@@ -1369,6 +1369,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         system::transaction_stats,
     ),
     entry("jitStats", E::Diagnostics, system::jit_stats),
+    entry(
+        "methodCacheStats",
+        E::Diagnostics,
+        system::method_cache_stats,
+    ),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
     entry("clockMonotonicMillis", E::External, system::host_operation).safe(),
     entry("clockSleepMillis", E::Suspension, system::clock_sleep).safe(),
@@ -2484,7 +2489,8 @@ mod tests {
         // collection on request and its counters (ADR-037 D, E.3; D193 (3)); slice WS-E11's
         // `transactionStats` and `jitStats`, the session's transaction totals and the JIT's
         // reading (ADR-019 N, ADR-036 as amended); slice WS-LS1's `lowSpaceStats`, the heap's
-        // low-space levels (ADR-032 E.11).
+        // low-space levels (ADR-032 E.11); slice WS-M2's `methodCacheStats`, the method cache's
+        // sets in force (ADR-039 I).
         assert_eq!(
             PRIMITIVES.len(),
             137 + 20
@@ -2510,6 +2516,7 @@ mod tests {
                 + 1
                 + 2
                 + 2
+                + 1
                 + 1
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());

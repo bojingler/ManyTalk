@@ -655,7 +655,10 @@ assumptions.").
   miss. Inline caches hold no oop, so a collection need not empty them. Not emptying the
   interpreter's method cache for entries in the frozen region (ADR-033 H.7: "J0's to weigh") is not
   taken in J1: it changes the flag-off path, and a re-form moves the region's objects. A bounded
-  look after J1's readings, if the misses after each collection show.
+  look after J1's readings, if the misses after each collection show. *Note (slice WS-M2,
+  2026-12-22)*: the method cache's size now follows the image and its clear is an increment of its
+  entries' stamp (ADR-039 C.2). The inline caches stay as they are: their entries carry the bare
+  epoch, hold no oop and outlive a collection; a miss reaches the larger cache.
 - *Inside an attempt* the epoch compared at sends, backward jumps and class-side reads (ADR-019
   B.10) is the `InAttempt` mode's and comes with it (J3); a speculative attempt's drop on a moved
   epoch with J4.

@@ -14,6 +14,7 @@ use mt_core::layout::{
     special_objects, well_known_classes,
 };
 use mt_core::{Branch, Format, Oop, Pid, Tag};
+use mt_heap::method_dictionary::MethodDictionary;
 use mt_heap::{AllocRequest, Heap, Roots, Visit, WorldStop};
 use mt_process::{FaultCompletion, Marker, Process, WaitReason};
 
@@ -23,7 +24,7 @@ use crate::runtime::{
     declares_var, globals_search, rt_binding_value, rt_int, rt_set_slot, rt_slot, small, special,
     symbol_is,
 };
-use crate::send::activate_method;
+use crate::send::{activate_method, malformed_dictionary};
 use crate::traits::{
     BindingForm, ClassDefinitionSpec, ClassSideBinding, CompileRequest, DefinedKind, DefinedShape,
     EscapeSchemaSpec, ExportProjectionSpec, NullHost, SchemaDefault,
@@ -1997,6 +1998,14 @@ fn publish_class_table_entries(
         }
         stop.set_slot(table, class_index, class);
         stop.set_slot(table, meta_index, metaclass);
+        // ADR-039 C.2: the generated `initializeDeclaredBindings` comes with the metaclass, not by
+        // an installation.
+        for behavior in [class, metaclass] {
+            let own = MethodDictionary::of_class(&stop, behavior).map_err(malformed_dictionary)?;
+            interp
+                .world
+                .methods_added(own.map_or(0, |dictionary| dictionary.size()));
+        }
         interp.bump_code_epoch();
         drop(stop);
         interp.scratch.truncate(mark);
@@ -3422,6 +3431,29 @@ pub fn jit_stats(
         count(u64::from(grows)),
         interp.boolean(full),
         exits,
+    ];
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
+/// `RuntimeDiagnostics class >> methodCache` (ADR-039 C.2, I; §31; slice WS-M2): the method cache
+/// of the worker that asks, a read-only record `{ sets. fixed. methods }` — its sets of two entries
+/// in force, whether `--method-cache-sets` or its variable fixed them for the session, and the
+/// image's methods as the session counts them, from which the default size follows
+/// (`crate::method_cache_sets_for`), a worker resizing its own cache at its first miss after a
+/// collection that found them doubled. Counts only. Diagnostics: runs inside a transaction
+/// unrolled back.
+pub fn method_cache_stats(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let count = |n: usize| small(i64::try_from(n).unwrap_or(i64::MAX));
+    let values = [
+        count(interp.method_cache().sets()),
+        interp.boolean(interp.method_cache().is_fixed()),
+        count(interp.world.image_methods()),
     ];
     let record = super::ownership::read_only_record(interp, heap, process, &values)?;
     Ok(PrimResult::Return(record))

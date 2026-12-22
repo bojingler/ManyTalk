@@ -5,7 +5,8 @@
 //                      options: { executor, workers, pools, secondaryPool, seed, levelZero,
 //                                 speculationWindow, ledgerCapacities, mailboxCapacity,
 //                                 ceilingWords, fixedWords, copyThreads, breakEvenWords, knee,
-//                                 countedUp, placement, compaction },
+//                                 countedUp, placement, compaction,
+//                                 methodCache: { sets, fixed, methods } (slice WS-M2) },
 //                      heap: { liveWords, thresholdWords, carvedWords, touchedWords,
 //                              sideTableWords, switched, collections, lastMillis, maxMillis,
 //                              totalMillis, elapsedMillis, pauseShare, compactions,
@@ -51,8 +52,8 @@
 // Ten sections, each under the diagnostics badge: Options in effect (the session's runtime options,
 // docs/cli.md: the executor and its workers, the secondary pool, the seed, Level 0's mode, the
 // speculation window, the ledger's capacities, the mailbox capacity, the heap's ceiling or fixed
-// size, the copy threads in force with the start's knee, V₀, the placement and --gc-compact's
-// setting in force), The heap now (live words, threshold, carved and touched words, the side
+// size, the copy threads in force with the start's knee, V₀, the placement, --gc-compact's
+// setting in force and the method cache's sets), The heap now (live words, threshold, carved and touched words, the side
 // tables, the collections with their last, longest and total pause and the share of the session's
 // wall time in pauses, the compactions and auto's switches), Collections by trigger and pause
 // (slice WS-E11, the counters' plan's group C: the collections by what asked for them — the heap
@@ -267,6 +268,7 @@ const OPTION_ROWS = [
   ['breakEvenWords', 'Break-even volume V₀ in force', (v, r, w) => (v === 0 ? '0: every collection at the count in force' : formatWords(v, w))],
   ['placement', 'Placement (--gc-placement)', (v) => formatGeneric(v)],
   ['compaction', 'Compaction (--gc-compact)', (v) => formatGeneric(v)],
+  ['methodCache', 'Method cache (--method-cache-sets)', (v) => (v && typeof v === 'object' ? `${formatGeneric(v.sets)} sets a worker (${v.fixed ? 'fixed for the session' : `by the image's ${formatGeneric(v.methods)} methods`})` : formatGeneric(v))],
 ];
 
 const HEAP_ROWS = [
@@ -1077,7 +1079,7 @@ class MtSystem extends HTMLElement {
     body.className = 'mt-processes-body mt-system-body';
 
     const options = this.#section('options', 'Options in effect',
-      'diag.system (RuntimeDiagnostics workers, seed, levelZeroMode, speculationWindow, ledgerCounts, actorCounts, heap, copyThreads, compactions; Actor defaultMailboxCapacity)',
+      'diag.system (RuntimeDiagnostics workers, seed, levelZeroMode, speculationWindow, ledgerCounts, actorCounts, heap, copyThreads, compactions, methodCache; Actor defaultMailboxCapacity)',
       'Diagnostics (§31): what the session runs with — its runtime options as docs/cli.md lists them, read back from inside the image. The copy threads and the compaction setting are the ones in force now: --gc-threads\' and --gc-compact\'s, or what Tunables set at run time.');
     options.append(this.#list('options'));
 

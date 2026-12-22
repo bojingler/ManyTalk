@@ -994,6 +994,73 @@ fn collections_with_attempts_live_trace_the_table_and_the_shells() {
 }
 
 #[test]
+fn a_method_cache_resized_while_attempts_are_live_teaches_no_other_methods_entry() {
+    // ADR-039 D, F's Level 0 and resize rows, under both forms: a cache sized as for an image of
+    // 1 000 methods, two clears before the clears' full one, is resized to the image's size at the
+    // first collection, and collected every 60 allocations while the loop's attempts are issued,
+    // done and observed — a lesson that comes after the collection names a set of the cache
+    // before it. The answer is the inline one, every attempt is accepted or dropped once, a seed
+    // repeats, and the counts are those of a cache that had the size all along, as the byte an
+    // entry loses at a clear is read again from the predictor's record.
+    let source = "| oc var sum | oc := OrderedCollection new. sum := 0. 1 to: 40 do: [ :i | \
+                  oc addLast: (i + 20) factorial printString size. \
+                  sum := sum + (i * 1071 gcd: 462) + (i + 20) factorial ]. { sum. oc asArray }";
+    for form in [Level0Form::Restricted, Level0Form::Broad] {
+        for seed in 1..=2 {
+            let inline = Session::open(seed, false).eval(source);
+            let run = |size: Option<usize>| {
+                let mut s = Session::in_form(seed, form);
+                let own = s.interp.method_cache().sets();
+                if let Some(methods) = size {
+                    s.interp.size_method_cache_for(methods);
+                    assert_eq!(s.interp.method_cache().sets(), 1024);
+                }
+                s.interp.method_cache_mut().clear_until_full(2);
+                s.heap.set_gc_stress_every(60);
+                let answer = s.eval(source);
+                s.heap.set_gc_stress_every(0);
+                assert_eq!(answer, inline, "{form:?}, seed {seed}, {size:?}");
+                assert_eq!(s.interp.method_cache().sets(), own, "resized");
+                let counts = s.counts();
+                assert!(counts.attempts > 40, "{form:?}, seed {seed}: {counts:?}");
+                assert_eq!(counts.live, 0);
+                counts
+            };
+            let resized = run(Some(1000));
+            assert_eq!(resized, run(Some(1000)), "{form:?}: seed {seed} repeats");
+            assert_eq!(resized, run(None), "{form:?}, seed {seed}");
+        }
+    }
+}
+
+#[test]
+fn the_counts_are_the_same_at_every_size_of_the_method_cache() {
+    // ADR-039 D, F: the set an issue carries is the whole index at every size `--method-cache-sets`
+    // takes, so a lesson finds the method's entry, and suppresses it, in a large cache as in a
+    // small one: attempts, acceptances, drops and suppressions are the same (the review of slice
+    // WS-M2: an issue that kept 8 bits of the set failed no test).
+    let source = "| oc var sum | oc := OrderedCollection new. sum := 0. 1 to: 200 do: [ :i | \
+                  oc addLast: (i + 20) factorial printString size. \
+                  sum := sum + (i * 1071 gcd: 462) + (i + 20) factorial ]. { sum. oc asArray }";
+    for form in [Level0Form::Restricted, Level0Form::Broad] {
+        for seed in 1..=3 {
+            let run = |sets: usize| {
+                let mut s = Session::in_form(seed, form);
+                s.interp.set_method_cache_sets(sets);
+                let answer = s.eval(source);
+                assert_eq!(s.interp.method_cache().sets(), sets);
+                (answer, s.counts())
+            };
+            let small = run(64);
+            assert!(small.1.attempts > 40, "{form:?}, seed {seed}: {small:?}");
+            for sets in [2048, 1 << 16] {
+                assert_eq!(run(sets), small, "{form:?}, seed {seed}, {sets} sets");
+            }
+        }
+    }
+}
+
+#[test]
 fn an_owner_cancelled_with_live_attempts_gives_each_back_to_the_live_gauge_once() {
     // ADR-022 C.8, N.3 (slice WS-L1.4, WS-P2.2's question): a structured child with private
     // allocation issues an attempt it never observes and loops; a sibling's failure cancels it

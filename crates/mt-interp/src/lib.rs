@@ -36,8 +36,9 @@
 //! - **Method cache.** Keyed by `(ClassIndex, selector oop)`, each entry records the
 //!   code-modification epoch it was filled under; `behaviorInstallMethod` and
 //!   `behaviorRemoveSelector` bump the epoch, which invalidates every entry (§28.3). Since 0.7.0
-//!   1 024 sets of two ways, least recently used, the set chosen by the selector's identity hash,
-//!   not its address (ADR-026 B.5 as amended, the administrator's decision D153; [`MethodCache`]).
+//!   sets of two ways, least recently used, the set chosen by the selector's identity hash, not
+//!   its address (ADR-026 B.5 as amended, the administrator's decision D153), and since slice
+//!   WS-M2 as many as the image's methods ask for (ADR-039 C.2; [`MethodCache`]).
 //! - **Primitive failure falls through** to the method body; a marker primitive
 //!   (`unwindMarker`, `handlerMarker`) always fails and stamps the activation with its marker.
 //! - **The allocation path follows the selection for the program only** (ADR-018 C.2–C.3;
@@ -224,7 +225,10 @@ pub use primitives::{
     primitive_table,
 };
 pub use runtime::{AllocFault, KnownSelectors};
-pub use send::MethodCache;
+pub use send::{
+    METHOD_CACHE_SETS_MAX, METHOD_CACHE_SETS_MIN, MethodCache, method_cache_sets_allowed,
+    method_cache_sets_for,
+};
 pub use traits::{
     AllocContext, BigIntegerOps, BindingForm, ClassDefinitionSpec, ClassSideBinding, CompareOp,
     CompileRequest, CompletionFailure, DeclaredBindingsUpdate, DefinedKind, DefinedShape,
@@ -493,6 +497,11 @@ pub struct World {
     /// The code-modification epoch (§28.3); bumped by method installation and removal, read at
     /// every method-cache probe.
     code_epoch: AtomicU64,
+    /// The image's methods, which size every worker's method cache (ADR-039 C.2; slice WS-M2):
+    /// counted at the session's start, then by each installation of a new selector and each
+    /// removal, inside their world stops. The methods of a class nothing reaches any more stay
+    /// counted.
+    methods: AtomicUsize,
     /// Whether an application build's load step runs (ADR-035 B.7, K.2; slice WS-MV1, the
     /// review's M1): the one extent in which the code-modification primitives change code for
     /// any caller without the change record their announcing methods make
@@ -771,18 +780,20 @@ impl WeakTable {
 }
 
 impl World {
-    /// A fresh world, with Level 0's predictor tables at their floor
+    /// A fresh world over an image without a method: Level 0's predictor tables at their floor
     /// ([`level0_predictor::Level0Sizes::FLOOR`]).
     pub fn new() -> World {
-        World::with_level0_sizes(level0_predictor::Level0Sizes::FLOOR)
+        World::for_methods(0)
     }
 
-    /// A fresh world whose Level 0 predictor tables have `sizes` (slice WS-K82):
-    /// `Interpreter::new` gives the sizes of the image's methods
-    /// ([`level0_predictor::Level0Sizes::for_methods`]), the only sizes a world is given.
-    pub(crate) fn with_level0_sizes(sizes: level0_predictor::Level0Sizes) -> World {
+    /// A fresh world over an image of `methods` methods, which `Interpreter::new` counts: Level
+    /// 0's predictor tables have their sizes ([`level0_predictor::Level0Sizes::for_methods`];
+    /// slice WS-K82), and the count goes on ([`image_methods`](Self::image_methods)).
+    pub(crate) fn for_methods(methods: usize) -> World {
+        let sizes = level0_predictor::Level0Sizes::for_methods(methods);
         let world = World {
             code_epoch: AtomicU64::new(0),
+            methods: AtomicUsize::new(methods),
             load_step: AtomicBool::new(false),
             code_modifying_indices: OnceLock::new(),
             outcomes: Mutex::new(HashMap::new()),
@@ -922,6 +933,25 @@ impl World {
     /// levelZero`): per worker, summed by [`level0::SessionCounters::snapshot`].
     pub fn level0_counters(&self) -> &level0::SessionCounters {
         &self.level0_counters
+    }
+
+    /// The image's methods now, as the class definitions, installations and removals count them
+    /// (ADR-039 C.2; slice WS-M2): what [`level0_predictor::image_methods`] reads of the class
+    /// table, which keeps the classes redefined or removed since.
+    pub fn image_methods(&self) -> usize {
+        self.methods.load(Ordering::Relaxed)
+    }
+
+    /// `added` methods were installed under selectors their class did not have, or came with a
+    /// class's definition, the world stopped.
+    pub(crate) fn methods_added(&self, added: usize) {
+        self.methods.fetch_add(added, Ordering::Relaxed);
+    }
+
+    /// A method was removed, the world stopped.
+    pub(crate) fn method_removed(&self) {
+        let left = self.image_methods().saturating_sub(1);
+        self.methods.store(left, Ordering::Relaxed);
     }
 
     /// The session's transaction totals (slice WS-E11; `RuntimeDiagnostics transactions`): per
@@ -1240,7 +1270,8 @@ pub struct Interpreter {
 impl Interpreter {
     /// An interpreter over the image rooted at `heap.image_root()` (the special-objects array,
     /// `mt_core::layout::special_objects`), with the stub semantics and a [`NullHost`]. Its world
-    /// sizes Level 0's predictor tables from the image's methods (slice WS-K82).
+    /// sizes Level 0's predictor tables from the image's methods (slice WS-K82), and its method
+    /// cache likewise (slice WS-M2).
     pub fn new(heap: &Heap) -> Interpreter {
         Interpreter::with_services(
             heap,
@@ -1252,24 +1283,26 @@ impl Interpreter {
 
     /// An interpreter with explicit value semantics, big-integer arithmetic and host. Its world
     /// sizes Level 0's predictor tables from the image's methods at this point — the session's
-    /// start — (slice WS-K82; the size audit's F3 to F5): the same image, the same sizes.
+    /// start — (slice WS-K82; the size audit's F3 to F5), and so is its method cache, until
+    /// [`set_method_cache_sets`](Self::set_method_cache_sets) (ADR-039 C.2, I): the same image, the
+    /// same sizes.
     pub fn with_services(
         heap: &Heap,
         values: Box<dyn ValueSemantics + Send>,
         bigints: Box<dyn BigIntegerOps + Send>,
         host: Box<dyn Host + Send>,
     ) -> Interpreter {
-        let sizes =
-            level0_predictor::Level0Sizes::for_methods(level0_predictor::image_methods(heap));
+        let methods = level0_predictor::image_methods(heap);
         let mut interp = Interpreter::over(
             heap,
             Arc::new(SharedTables::new()),
             Arc::new(Scheduler::new(Mode::Reference { seed: 1 })),
             Arc::new(Ledger::new(Capacities::default())),
-            Arc::new(World::with_level0_sizes(sizes)),
+            Arc::new(World::for_methods(methods)),
             PrimitiveRegistry::default(),
             None,
             None,
+            send::Cache::for_methods(methods),
             values,
             bigints,
             host,
@@ -1293,8 +1326,8 @@ impl Interpreter {
 
     /// The interpreter of another worker over the same world as `self` (ADR-011 A.2): the same
     /// authority tables, scheduler, ledger, shared state, primitive registry and failure
-    /// encoder; its own method cache, scratch holder, pinned roots and cached special oops,
-    /// re-read from `heap` (the other worker's handle over the same shared heap). `values`,
+    /// encoder; its own method cache of `self`'s size, scratch holder, pinned roots and cached
+    /// special oops, re-read from `heap` (the other worker's handle over the same shared heap). `values`,
     /// `bigints` and `host` are the other worker's own instances over the session's shared
     /// services.
     pub fn sibling(
@@ -1313,6 +1346,7 @@ impl Interpreter {
             self.registry.clone(),
             self.failure_encoder,
             self.tx_hooks,
+            self.cache.sibling(),
             values,
             bigints,
             host,
@@ -1331,6 +1365,7 @@ impl Interpreter {
         registry: PrimitiveRegistry,
         failure_encoder: Option<executor::FailureEncoder>,
         tx_hooks: Option<transactions::TxHooks>,
+        cache: send::Cache,
         values: Box<dyn ValueSemantics + Send>,
         bigints: Box<dyn BigIntegerOps + Send>,
         host: Box<dyn Host + Send>,
@@ -1366,7 +1401,7 @@ impl Interpreter {
             pinned: Vec::new(),
             parked: Vec::new(),
             known: None,
-            cache: send::Cache::new(),
+            cache,
             code_places: fetch::CodePlaces::new(),
             jit: None,
             jit_made: false,
@@ -2341,6 +2376,46 @@ impl Interpreter {
         self.shared_heap.set_logical_len(oop, len, self.nil);
     }
 
+    /// Fixes the size of this worker's method cache, emptied, at `sets` sets for the whole session
+    /// (`--method-cache-sets`, ADR-039 I; slice WS-M2): one [`method_cache_sets_allowed`] allows.
+    /// Siblings created afterwards have the same.
+    pub fn set_method_cache_sets(&mut self, sets: usize) {
+        self.cache = send::Cache::fixed(sets);
+    }
+
+    /// This worker's method cache: its sets in force and its hits and misses.
+    pub fn method_cache(&self) -> &MethodCache {
+        &self.cache
+    }
+
+    /// This worker's method cache, for a test that brings its count of clears near the end
+    /// ([`MethodCache::clear_until_full`]).
+    #[doc(hidden)]
+    pub fn method_cache_mut(&mut self) -> &mut MethodCache {
+        &mut self.cache
+    }
+
+    /// Makes this worker's method cache, and those of the siblings created afterwards, one of the
+    /// default size for an image of `methods` methods: a test's way to a resize at the session's
+    /// next collection, whose image has more.
+    #[doc(hidden)]
+    pub fn size_method_cache_for(&mut self, methods: usize) {
+        self.cache = send::Cache::for_methods(methods);
+    }
+
+    /// The method a send of `selector` to an instance of `class` runs, through the method cache as
+    /// a send asks it: a test compares it with [`lookup_method`](Self::lookup_method).
+    #[doc(hidden)]
+    pub fn lookup_through_cache(
+        &mut self,
+        heap: &Heap,
+        class: Oop,
+        selector: Oop,
+    ) -> Result<Option<Oop>, VmError> {
+        let found = self.lookup_cached(heap, class, selector)?;
+        Ok(found.map(|(method, _)| method))
+    }
+
     /// `(hits, misses)` of the method cache since creation.
     pub fn cache_stats(&self) -> (u64, u64) {
         (self.cache.hits, self.cache.misses)
@@ -2561,8 +2636,10 @@ impl Roots for Interpreter {
         // Entries are keyed by selector oops and hold method oops: cheaper to drop than to
         // relocate; the next sends refill them. The operation views and entry selectors of the
         // per-invocation path likewise (ADR-018 G.4), and the positions in Strings, keyed by
-        // oops a collection may move or drop (slice WS-K54).
-        self.cache.clear();
+        // oops a collection may move or drop (slice WS-K54). The leader of the stop runs this for
+        // every worker, so the method cache's clear is an increment whatever its size, and a new
+        // size only asked for (ADR-039 C.2; slice WS-M2).
+        self.cache.clear_at_collection(self.world.image_methods());
         self.operations.clear();
         self.char_positions.clear();
     }
