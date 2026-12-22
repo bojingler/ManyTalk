@@ -208,7 +208,10 @@ H's.
   bytes**, each Symbol reachable from its home slot without an empty slot between, `SIZE` and
   `TOMBSTONES` equal to the counts, the load factor; a violation refuses the image. The hash check
   reads every Symbol's bytes once, a few milliseconds at application size beside the open's
-  0.19 s.
+  0.19 s. *Amended 2026-12-22 (RV-S1's findings 2 and 3):* every completed Symbol is checked, in the
+  table or not, for its name's hash and UTF-8; an image has a table; and the table, its array and
+  the image root are the runtime's own mutable objects, never values (the notes of slice WS-S1,
+  departure 4).
 - **Adversarial names.** The hash is 32 bits of a 64-bit mix seeded by the image's salt, which an
   image carries in its header (the shipped kernel's is public). A program that interns names an
   attacker chooses — `asSymbol` of request text — can be fed names that share a home slot, and
@@ -480,8 +483,22 @@ ADR-039's dictionaries, slice WS-M1's, share the two version numbers (image form
    next insertion that needs it.
 3. *An insertion at the threshold rehashes even where a tombstone lies on its way*, as section B
    says; reusing the tombstone there would save one rehash and add a case to the rule.
-4. *The loader refuses two things more*: an entry that is no completed byte value of the class
-   Symbol, and one spelling twice.
+4. *The loader refuses more*: an entry that is no completed byte value of the class Symbol, and one
+   spelling twice. Since the review RV-S1 (findings 2 and 3) also: a table, a `SYMBOLS` array or an
+   image root that is a value — the frozen region takes every completed value (ADR-033 G.1), so such
+   a table would be weak no longer and its entries left dangling —; an image root that is no
+   special-objects array of its length, and a slot 5 that holds no table, both of which had skipped
+   the validation (a heap saved without an image root, a test's, has none to validate); and any
+   completed Symbol, in the table or not, whose name is not UTF-8 or whose stored hash is not its
+   name's. No session saves such a Symbol: `mt-values` completes every one, with that hash, and
+   refuses other bytes.
+
+   *What it accepts*: a completed Symbol outside the table, whether the table holds its spelling or
+   not. A program makes one with `Symbol basicNew:`, `basicAt:put:` and `complete`, so an image a
+   running session saves may hold it (today `build` alone saves). It is harmless, in the image as in
+   the session: Symbols are `==` by their bytes (§1.1), a probe reads the table's entries alone, and
+   interning the spelling, or binding a global by the copy (slice WS-K76), answers or takes the
+   table's Symbol.
 5. *The weak pass takes one branch for an empty slot and a region Symbol together*. Written with a
    branch each it took twice the time at application size, the two alternating as the hashes fall.
 6. *"Every size from 1 to 2^16"* (section E, churn) is run as 50 000 rounds at every live set of 2^k

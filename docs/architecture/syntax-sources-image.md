@@ -229,7 +229,9 @@ Symbols in their names' byte order by their hashes, a function of the image's sa
 two builds of one corpus are byte-identical. The loader refuses an image of any other format, naming
 the remedy — rebuild it: until 1.0 no older format is read —, and it validates the symbol table
 before anything is relocated (`mt_heap::symbols`): every entry a completed Symbol whose stored hash
-is its name's, reachable from its home slot, once, the counts exact. `run`, `test`, `serve` and
+is its name's, reachable from its home slot, once, the counts exact, the table and its array no
+values; and every completed Symbol outside it, a program's own copy, holds its name's hash and UTF-8
+too. An image without a table or with another root is refused. `run`, `test`, `serve` and
 `mcp` refuse a default image of another format in the working directory with its path and the image
 next to the executable it was taken over; none rebuilds it.
 

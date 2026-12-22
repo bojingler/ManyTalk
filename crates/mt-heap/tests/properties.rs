@@ -3007,9 +3007,18 @@ fn class_table_oops_are_roots_and_immediates_resolve() {
         );
         assert_eq!(heap.alloc_stats().count, [2, 1, 0, 0]);
         heap.collect(&mut [&mut roots]);
+        assert_eq!(heap.slot(heap.image_root(), 1), heap.nil());
+        // An image's root is its special-objects array (ADR-038 B), which `p` is not: it travels as
+        // a root beside it.
+        let p = heap.image_root();
+        roots.push(p);
+        heap.set_image_root(heap.nil());
         let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
         let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
-        for h in [&heap, &loaded.heap] {
+        for (h, p) in [
+            (&heap, *roots.oops.last().unwrap()),
+            (&loaded.heap, *loaded.roots.last().unwrap()),
+        ] {
             let rec = h.classes().get(point).unwrap();
             assert_eq!(
                 (
@@ -3021,10 +3030,7 @@ fn class_table_oops_are_roots_and_immediates_resolve() {
                 (&b"Point"[..], Some(symbol_class), Branch::Value, 2)
             );
             assert_eq!(h.classes().immediates().small_integer, Some(symbol_class));
-            assert_eq!(
-                (h.slot(h.image_root(), 1), h.class_index(h.nil())),
-                (h.nil(), class(0))
-            );
+            assert_eq!((h.slot(p, 1), h.class_index(h.nil())), (h.nil(), class(0)));
         }
     });
 }

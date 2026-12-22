@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use mt_core::layout::{special_objects, symbol_table, well_known_classes};
-use mt_core::{Branch, ClassIndex, Format, Oop};
+use mt_core::{Branch, ClassIndex, Format, Header0, Oop};
 
 use crate::copy_tests::config;
 use crate::symbols::{
@@ -192,6 +192,13 @@ impl Image {
             .set_slot(table, symbol_table::SIZE, count_oop(n.symbols - 1));
         self.heap
             .set_slot(table, symbol_table::TOMBSTONES, count_oop(n.tombstones + 1));
+    }
+
+    /// A pointer object of `len` `nil`s.
+    fn array(&mut self, len: usize, branch: Branch) -> Oop {
+        let request = AllocRequest::pointers(self.pointers, len).in_branch(branch);
+        let w = self.heap.worker();
+        self.heap.alloc(w, &mut self.roots, request).unwrap()
     }
 
     fn collect(&mut self) {
@@ -754,9 +761,68 @@ fn table_words(saved: &[u8], n: SymbolCounts) -> (usize, usize, u64) {
     (size, first, nil)
 }
 
+/// *Images.* A completed Symbol outside the table — what `Symbol basicNew:` and `complete` leave — is
+/// loaded, whether the table holds its spelling or not (RV-S1's finding 3): the table's Symbol of
+/// the spelling stays the one a lookup and an interning answer, and the copy equals it by its bytes
+/// and hash. One with another hash than its name's, or a name that is not UTF-8, is refused outside
+/// the table too, since no completion leaves it.
+#[test]
+fn an_images_symbols_outside_the_table_are_loaded_when_a_completion_could_leave_them() {
+    let saved_with = |stray: &[u8], flip: u32| {
+        let mut image = Image::new(config(1));
+        for i in 0..20 {
+            image.hold(&name(i));
+        }
+        let hash = image.heap.symbol_hash(stray) ^ flip;
+        let symbol = image.symbol_of(stray, hash);
+        image.roots.push(symbol);
+        let saved = image
+            .heap
+            .save(&mut [&mut image.roots], &ImageMeta::default())
+            .unwrap();
+        (saved, [image.pointers, image.symbol])
+    };
+    for (stray, interned) in [(name(3), true), (b"stray".to_vec(), false)] {
+        let (saved, classes) = saved_with(&stray, 0);
+        for frozen in [false, true] {
+            let config = HeapConfig {
+                frozen,
+                ..config(1)
+            };
+            let mut image = Image::load(&saved, config, classes);
+            for _ in 0..2 {
+                let copy = *image.roots.last().unwrap();
+                assert_eq!(image.check().symbols, 20);
+                assert_eq!(
+                    image.find(&stray),
+                    interned.then(|| image.roots[HELD + 3]),
+                    "never the copy"
+                );
+                assert_eq!(image.heap.bytes(copy), &stray[..]);
+                assert_eq!(image.heap.ident_hash(copy), image.heap.symbol_hash(&stray));
+                image.collect();
+            }
+            let copy = image.roots.len() - 1;
+            let symbol = image.intern(&stray);
+            assert_ne!(symbol, image.roots[copy], "the copy is not interned");
+        }
+    }
+    for (stray, flip, what) in [
+        (&b"stray"[..], 1, "a Symbol's stored hash is not its name's"),
+        (&[0xFF, 0xFE][..], 0, "a Symbol's name is not UTF-8"),
+    ] {
+        let (saved, _) = saved_with(stray, flip);
+        assert_eq!(
+            Heap::load_configured(&saved, config(1)).map(|_| ()).err(),
+            Some(ImageError::Corrupt(what))
+        );
+    }
+}
+
 /// *Images.* The loader refuses a table no probe can trust: an entry beyond an empty slot of its
-/// probe sequence, a stored hash that is not its name's, a spelling twice, an entry that is no
-/// Symbol, wrong counts, a length that is no 2^k, a table past half full.
+/// probe sequence, a stored hash that is not its name's, a name that is not UTF-8, a spelling
+/// twice, an entry that is no Symbol, wrong counts, a length that is no 2^k, a table past half full;
+/// an image without a table; and a table, its array or an image root that is a value.
 #[test]
 fn an_image_with_a_table_no_probe_can_trust_is_refused() {
     const NAMES: usize = 37;
@@ -808,6 +874,20 @@ fn an_image_with_a_table_no_probe_can_trust_is_refused() {
         .find(|&i| Oop::from_raw(word(i)).is_reference() && word(i) != nil)
         .unwrap();
     refused(&patched(entry, TOMBSTONE), wrong_counts);
+    // An entry whose header says it is completed and yet an identity object, which no completion
+    // writes: the word index of its header by its distance from the array's.
+    let array = word(size - symbol_table::SIZE + symbol_table::SYMBOLS);
+    let header = first - 2 + (word(entry).wrapping_sub(array) as i64 / 8) as usize;
+    let h0 = Header0::from_raw(word(header));
+    assert!(h0.completed() && h0.branch() == Branch::Value, "a Symbol's");
+    let identity = h0
+        .with_flag(Header0::BRANCH, false)
+        .with_reference_free(false)
+        .with_ascii(false);
+    refused(
+        &patched(header, Oop::from_raw(identity.raw())),
+        "a completed Symbol that is no byte value",
+    );
 
     // In the heap: an entry moved past an empty slot.
     let mut image = build();
@@ -853,7 +933,7 @@ fn an_image_with_a_table_no_probe_can_trust_is_refused() {
     put(&mut image, symbol);
     refused(
         &save(&mut image),
-        "symbol table: a Symbol's stored hash is not its name's",
+        "a Symbol's stored hash is not its name's",
     );
 
     // A spelling twice.
@@ -883,6 +963,100 @@ fn an_image_with_a_table_no_probe_can_trust_is_refused() {
     image.heap.set_bytes(raw, b"other");
     put(&mut image, raw);
     refused(&save(&mut image), no_symbol);
+
+    // A name that is not UTF-8.
+    let mut image = build();
+    let not_text = [0xFF, 0xFE];
+    let hash = image.heap.symbol_hash(&not_text);
+    let symbol = image.symbol_of(&not_text, hash);
+    put(&mut image, symbol);
+    refused(&save(&mut image), "a Symbol's name is not UTF-8");
+
+    // A table past half full by its tombstones alone, and by both.
+    for (names, tombstones) in [(0, 9), (4, 5), (8, 1)] {
+        let mut image = Image::new(config(1));
+        let array = image.array(16, Branch::Identity);
+        let (table, _) = image.table();
+        image.heap.set_slot(table, symbol_table::SYMBOLS, array);
+        for i in 0..names {
+            image.hold(&name(i));
+        }
+        let nil = image.heap.nil();
+        for _ in 0..tombstones {
+            let at = (0..16).find(|&k| image.heap.slot(array, k) == nil).unwrap();
+            image.heap.set_slot(array, at, TOMBSTONE);
+        }
+        let left = count_oop(tombstones);
+        image.heap.set_slot(table, symbol_table::TOMBSTONES, left);
+        refused(
+            &save(&mut image),
+            "symbol table: more than half its slots in use",
+        );
+    }
+
+    // No table: slot 5 `nil`, an immediate, format 1's two slots; an image root of another length,
+    // whatever its table is.
+    let shape = "symbol table: its shape";
+    for table in [None, Some(TOMBSTONE)] {
+        let mut image = build();
+        let root = image.heap.image_root();
+        let word = table.unwrap_or(image.heap.nil());
+        image
+            .heap
+            .set_slot(root, special_objects::SYMBOL_TABLE, word);
+        refused(&save(&mut image), shape);
+    }
+    let mut image = build();
+    let old = image.array(2, Branch::Identity);
+    let (_, slots) = image.table();
+    image.heap.set_slot(old, symbol_table::SYMBOLS, slots);
+    image
+        .heap
+        .set_slot(old, symbol_table::SIZE, count_oop(NAMES));
+    let root = image.heap.image_root();
+    image
+        .heap
+        .set_slot(root, special_objects::SYMBOL_TABLE, old);
+    refused(&save(&mut image), shape);
+    let no_root = "the image root is no special-objects array";
+    for len in [special_objects::COUNT - 1, special_objects::COUNT + 1] {
+        let mut image = build();
+        let root = image.array(len, Branch::Identity);
+        for k in 0..len.min(special_objects::COUNT) {
+            let value = image.heap.slot(image.heap.image_root(), k);
+            image.heap.set_slot(root, k, value);
+        }
+        image.heap.set_image_root(root);
+        refused(&save(&mut image), no_root);
+    }
+
+    // The array, the table or the root a value, completed or not: it would be frozen with the code,
+    // its entries no longer weak.
+    let no_slots = "symbol table: its slots are no Array of 2^k, k at least 3";
+    for completed in [false, true] {
+        for (of, what) in [(0, no_slots), (1, shape), (2, no_root)] {
+            let mut image = build();
+            let (table, slots) = image.table();
+            let root = image.heap.image_root();
+            let old = [slots, table, root][of];
+            let len = image.heap.len(old);
+            let value = image.array(len, Branch::Value);
+            for k in 0..len {
+                image.heap.set_slot(value, k, image.heap.slot(old, k));
+            }
+            if completed {
+                image.heap.complete_value(value, 7).unwrap();
+            }
+            match of {
+                0 => image.heap.set_slot(table, symbol_table::SYMBOLS, value),
+                1 => image
+                    .heap
+                    .set_slot(root, special_objects::SYMBOL_TABLE, value),
+                _ => image.heap.set_image_root(value),
+            }
+            refused(&save(&mut image), what);
+        }
+    }
 
     // A length that is no 2^k, and a table past half full, the entries of each placed by their
     // hashes.
