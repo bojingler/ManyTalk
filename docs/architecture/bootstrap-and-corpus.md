@@ -101,6 +101,26 @@ index moves.
 `Random` (xoshiro128**, SmallInteger arithmetic only) binds `entropyBytes` itself;
 `schedulerSeed` answers a LargeInteger past the SmallIntegers.
 
+## The hashed collections' one walk
+
+`Set`, `Dictionary`, their identity variants, `Bag` (which counts in a `Dictionary`) and the weak
+collections probe linearly from `hash \\ capacity`, so a table's slots lie in the order of the
+hashes' remainders, which place an entry in every other table too. Taken into another table in that
+order the entries fill it from its start, in one run that every probe walks (WS-K100; the size
+audit's F25). The cure is the walk, not the probe: `HashedCollection class >> slotsOf:do:` visits up
+to 64 slots ascending and a larger table in seven lanes, slots 1, 8, 15 and so on, then 2, 9, 16.
+
+- **One place knows it.** The hashed collections' `do:` and `associationsDo:`, the weak collections'
+  and `SharedDictionary`'s over its snapshot of the buckets call it; no other method reads a table
+  in its own order. Lookups, insertions and removals are as they were. `growTo:` rehashes ascending:
+  the new table is twice the old one.
+- **Positions.** The parallel and transactional operations take theirs from `do:` (`asArray`) before
+  the first callback (§11.2, §20.2), so the reference executor and the parallel one agree.
+- **The failure exporter** reads the slots itself, sending nothing (§19.11.5):
+  `projection.rs`'s `table_walk` is the same order, which `HashedWalkTest` compares.
+- **The lists a person or a diff reads are sorted** where they are made (class definitions, Tonel,
+  the browser's and MCP's); a collection's own `printString` and inspector follow `do:`.
+
 ## The primitive table and the versions
 
 - **Versions.** `manytalk version` prints the image format, bytecode and runtime layout versions

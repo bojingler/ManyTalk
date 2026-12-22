@@ -3,7 +3,25 @@ probed linearly from hashOf: anObject \\ capacity; the capacity doubles when the
 than three quarters full. Subclasses say what a slot holds (an element or an Association) and
 the identity variants redefine hashOf: and keysMatch:with: to use identityHash and ==. Hashing
 values uses their protected semantic hash (spec §1.7.5), which is definitive and stable, so a
-value never has to be rehashed after insertion."
+value never has to be rehashed after insertion.
+
+One walk. Every enumeration of mine, my subclasses', the weak collections' and SharedDictionary's
+takes its order from my class side's slotsOf:do: and none reads a table on its own: the slots
+ascending up to 64 of them, in seven lanes above (1, 8, 15 …, then 2, 9, 16 …), so that a
+collection filled from another, by addAll: or by a program's own loop, takes the entries spread
+over its own table instead of in one run (docs/size-sensitivity-audit.md, F25). The order follows
+from the entries' hashes, the number of slots and the collection's history, never from an address
+or the time; no program may rely on it: §11.2, 'For unordered collections, the chosen enumeration
+order need not be reproducible.' The parallel and transactional operations establish their input
+positions from it before the first callback (§11.2), and their children use that established order
+(§20.2): a mapping's results stand where do: supplied their elements, under every executor.
+
+A block that changes the collection it is walked on: at:put: under a present key moves nothing;
+what add: or at:put: adds may make the table grow, and the walk goes on over the one it began on,
+supplying each entry that stayed there once. A removal moves entries after it in their run, as it
+always has, so that the walk may miss some or supply some again — again up to one in a hundred in
+a large table, whose runs the lanes pass several times. Every walk ends. To remove while
+enumerating, enumerate a copy or use reject:."
 Class {
 	#name : #HashedCollection,
 	#superclass : #Collection,
@@ -19,6 +37,26 @@ HashedCollection class >> new [
 { #category : #'instance creation' }
 HashedCollection class >> new: capacity [
 	^ self basicNew setCapacity: (capacity max: 4) * 2
+]
+
+{ #category : #enumerating }
+HashedCollection class >> slotsOf: anArray do: aBlock [
+	"The one walk over the slots of a hash table — my subclasses' (slotsDo:), the weak collections'
+	and SharedDictionary's buckets —: aBlock with what each slot of anArray holds, nil included,
+	every slot once. Up to 64 slots in ascending order; a larger table in seven lanes, slots 1, 8,
+	15 and so on, then 2, 9, 16 and so on, up to 7, 14, 21. The slots' order is the order of the
+	hashes' remainders, which place an entry in every other table too: a table that took the
+	entries in ascending order would fill from its start, in one run that every probe walks
+	(docs/size-sensitivity-audit.md, F25, which also says why seven). The number of slots is read
+	once and each lane ends at it, so the walk ends whatever aBlock does to the table."
+	| size var index |
+	size := anArray size.
+	size <= 64 ifTrue: [ ^ anArray do: aBlock ].
+	1 to: 7 do: [ :lane |
+		index := lane.
+		[ index <= size ] whileTrue: [
+			aBlock value: (anArray at: index).
+			index := index + 7 ] ]
 ]
 
 { #category : #initialization }
@@ -46,6 +84,13 @@ HashedCollection >> keysMatch: anObject with: anotherObject [
 HashedCollection >> keyOfSlot: slotContents [
 	"The key that identifies a stored slot."
 	self subclassResponsibility
+]
+
+{ #category : #private }
+HashedCollection >> slotsDo: aBlock [
+	"aBlock with what each occupied slot holds, in the order of the one walk (class side,
+	slotsOf:do:), from which every enumeration of mine takes its order."
+	HashedCollection slotsOf: array do: [ :slot | slot ifNotNil: [ aBlock value: slot ] ]
 ]
 
 { #category : #private }

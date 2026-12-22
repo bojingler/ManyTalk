@@ -230,7 +230,7 @@ Dictionary >> valuesDo: aBlock [
 
 { #category : #enumerating }
 Dictionary >> associationsDo: aBlock [
-	array do: [ :each | each ifNotNil: [ aBlock value: each ] ]
+	self slotsDo: aBlock
 ]
 
 { #category : #enumerating }

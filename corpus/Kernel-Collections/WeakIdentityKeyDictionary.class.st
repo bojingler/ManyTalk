@@ -249,9 +249,10 @@ WeakIdentityKeyDictionary >> isEmpty [
 
 { #category : #enumerating }
 WeakIdentityKeyDictionary >> keysAndValuesDo: aBlock [
-	"Evaluate aBlock with each live key and its value, once each, in slot order; the arguments hold
-	them for that evaluation (ADR-023 A.4 item 3). A managed read; ADR-010's weak tier."
-	slots do: [ :slot |
+	"Evaluate aBlock with each live key and its value, once each, in the order of the hash tables'
+	one walk (HashedCollection class >> slotsOf:do:); the arguments hold them for that evaluation
+	(ADR-023 A.4 item 3). A managed read; ADR-010's weak tier."
+	HashedCollection slotsOf: slots do: [ :slot |
 		| entryKey |
 		entryKey := self keyOfSlot: slot.
 		entryKey isNil ifFalse: [ aBlock value: entryKey value: slot value ] ]

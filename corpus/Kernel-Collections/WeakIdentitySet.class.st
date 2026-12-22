@@ -146,9 +146,11 @@ WeakIdentitySet >> isEmpty [
 
 { #category : #enumerating }
 WeakIdentitySet >> do: aBlock [
-	"Evaluate aBlock with each live element once, in slot order, the argument holding the element
-	for that evaluation (ADR-023 A.4 item 3). A managed read; ADR-010's weak tier."
-	slots do: [ :each | (each notNil and: [ each ~~ Empty ]) ifTrue: [ aBlock value: each ] ]
+	"Evaluate aBlock with each live element once, in the order of the hash tables' one walk
+	(HashedCollection class >> slotsOf:do:), the argument holding the element for that evaluation
+	(ADR-023 A.4 item 3). A managed read; ADR-010's weak tier."
+	HashedCollection slotsOf: slots do: [ :each |
+		(each notNil and: [ each ~~ Empty ]) ifTrue: [ aBlock value: each ] ]
 ]
 
 { #category : #converting }

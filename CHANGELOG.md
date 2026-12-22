@@ -52,6 +52,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   worker's TLAB is bounded too, a domain whose chunk is larger than the room left takes the room's
   whole granules, and the global stop space 3 asks is led only while the domain is still refused:
   four domains refused at once led four stops, now one.
+- **A Set or Dictionary filled from another no longer costs the square of its size** (the size
+  audit's F25; slice WS-K100). An enumeration supplied the entries in slot order, the order of the
+  hashes' remainders, so a collection that grew while it took them — `addAll:`, `select:`, `Bag`, a
+  program's own loop — filled from its start in one run that every probe walked: 4 146 interpreter
+  steps an element for a Set of 10 000, 10 262 for 90 000, and thousands into a table of the same
+  capacity. A table of more than 64 slots is now walked in seven lanes (`HashedCollection class >>
+  slotsOf:do:`, the one walk of every hashed collection, the weak ones and `SharedDictionary`
+  included): 330 to 530 steps whatever the source's load, as from a list; lookups cost what they
+  did, a walk 21 to 132 steps more. **The enumeration order of collections of more than 64 slots
+  changes** (§11.2 leaves it open): `printString`, `asArray`, `keys`, JSON members and exported
+  descriptions follow it.
 - **`check.sh`'s interrupt tests on Windows** (0.8.2's known limit; D202):
   `tools/tests/test_check_interrupt.py` hands its bash program to bash as a file instead of one
   `-c` argument, which Git Bash's runtime cut at 8 186 characters; both Windows tests pass again.

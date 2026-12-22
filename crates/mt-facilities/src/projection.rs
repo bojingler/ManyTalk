@@ -196,6 +196,16 @@ macro_rules! attempt {
     };
 }
 
+/// The slots of a hash table of `slots` slots in the order of the corpus's one walk
+/// (`HashedCollection class >> slotsOf:do:`, slice WS-K100): ascending up to 64 slots, else in
+/// seven lanes — so that a description lists the elements in the order the collection's own `do:`
+/// supplies them (`HashedWalkTest` compares the two), and a table filled from the description
+/// does not cluster (the size audit's F25).
+fn table_walk(slots: usize) -> impl Iterator<Item = usize> {
+    let lanes = if slots <= 64 { 1 } else { 7 };
+    (0..lanes).flat_map(move |lane| (lane..slots).step_by(lanes))
+}
+
 /// Whether the failing execution may read `object` (§19.11.5): the producer's authority. No read
 /// of a location, so nothing joins an attempt's read set here: authority is not snapshot data
 /// (§16.7.2), and an object a grant coordinates or suspends for the producer reads as unreadable
@@ -661,10 +671,11 @@ impl Encoder<'_> {
         self.frozen_array(interp, heap, process, pins, &encoded)
     }
 
-    /// The indices of the slots of `array` — a hashed collection's table — that hold anything
-    /// but nil, each slot read as [`Encoder::field`] reads it (ADR-019 C.11, J.3, L.3: through the
-    /// mode for a region-0 or shared region's table, in the attempt's view inside one, so the
-    /// occupancy the description lists is the attempt's); `None` when one cannot be read.
+    /// The indices of the slots of `array` — a hashed collection's table — that hold anything but
+    /// nil, in the order the collection's own `do:` supplies them (`table_walk`), each slot read as
+    /// [`Encoder::field`] reads it (ADR-019 C.11, J.3, L.3: through the mode for a region-0 or
+    /// shared region's table, in the attempt's view inside one, so the occupancy the description
+    /// lists is the attempt's); `None` when one cannot be read.
     fn occupied(
         &mut self,
         interp: &Interpreter,
@@ -673,7 +684,7 @@ impl Encoder<'_> {
         array: Oop,
     ) -> Result<Option<Vec<usize>>, VmError> {
         let mut indices = Vec::new();
-        for i in 0..interp.logical_len(heap, array) {
+        for i in table_walk(interp.logical_len(heap, array)) {
             match self.field(interp, heap, process, array, i)? {
                 Some(slot) if !is_nil(interp, slot) => indices.push(i),
                 Some(_) => {}

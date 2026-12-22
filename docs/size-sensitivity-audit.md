@@ -59,19 +59,23 @@ size-sensitive legs run on each, every outcome compared.
 
 ## 2. The findings
 
-Twenty-four findings above "no issue". Four of correctness: F1 a defect, F10 the tests' fixed
+Twenty-five findings above "no issue". Four of correctness: F1 a defect, F10 the tests' fixed
 budgets, F16 the tools' inexact answers, F19 the test runner's leftovers. None of liveness after
 WS-K69; two of determinism (F11, F12); four of advice (F2 to F5; F3 also a cliff at application
-size); eight performance cliffs (F6 to F9, F18, F20, F22, F23; F22 failed an application's build
-at 4 000 classes) and six costs without a cliff (F13 to F15, F17, F21, F24).
+size); nine performance cliffs (F6 to F9, F18, F20, F22, F23, F25; F22 failed an application's
+build at 4 000 classes) and six costs without a cliff (F13 to F15, F17, F21, F24).
 
 The first report to the integrator listed F1 to F17; F18 came from the sweep's selector-heavy point,
 F19 and F20 from the review, F21 from the review of slice WS-K76, F22 and F23 from the design round
 WS-S0 (ADR-038's findings beside its question), both fixed by slice WS-K94, F24 from the review of
-WS-K94. Headroom is given against today's image (656 classes, 9 884 methods, 13 293 symbols, 659
+WS-K94, F25 from slice WS-M1, whose hashed method dictionaries met it. The audit missed F25: it read
+the runtime's fixed tables and the walks whose length the image's size sets, and took a table that
+grows for safe (section 8 says so of two); it did not ask in which order a growing table of the
+corpus is filled, nor count a collection filled from another, which no test does above a few hundred
+elements. Headroom is given against today's image (656 classes, 9 884 methods, 13 293 symbols, 659
 globals), a Pharo-sized one (10 000 classes, 150 000 methods) and a large application (30 000
-classes, 300 000 methods). "Size" in the fix column is the expected change: S a function or two, M
-a module's mechanism, L a design change with an ADR.
+classes, 300 000 methods). "Size" in the fix column is the expected change: S a function or two, M a
+module's mechanism, L a design change with an ADR.
 
 | # | Place | Mechanism | Class | Headroom | Forcing | Proposed fix (size) |
 |---|---|---|---|---|---|---|
@@ -99,6 +103,7 @@ a module's mechanism, L a design change with an ADR.
 | F22 | `System/SystemDictionary.class.st:249-256` (`kernelClassesUnder:except:into:`, ADR-035 B.7's `bootstrapExcept:`); `manytalk/src/build.rs:121` (`application_classes`) (main at 86601f54) | `build --project`'s boot finds the kernel's classes by a walk of the hierarchy that stops at the application's, in the privileged boot process under the step budget (2·10^8). It tested each class it visited with `applicationClasses anySatisfy: [ :each \| each == aClass ]`, a scan of every application class: O((K + A) × A) steps for K kernel and A application classes. On the host the application's classes were gathered by a pass over the plan's classes for each application package, O(P × C). | performance cliff (quadratic); the build fails | An application of 1 000, 2 000 and 3 000 classes (4 methods each) booted in 0.55, 1.71 and 3.45 s, and one of 4 000 failed the build, "Smalltalk bootstrapExcept: exhausted the step budget" (WS-S0, a second build machine). Counted (WS-K94): 6.0, 13.6 and 34.3 million steps at 250, 500 and 1 000 classes, 30 484 and then 41 359 a class added | Since WS-K94 `manytalk/tests/project.rs`: `an_application_of_4000_classes_builds` (failed before, at the step budget) and `the_boots_steps_grow_linearly_with_the_applications_classes` (A, 2A, 4A classes: the steps a class adds under 1 000 and within a quarter of each other; 30 484 and 41 359 before) | An `IdentitySet`, or the classes marked (S). **Fixed by slice WS-K94**: the application's classes kept in an `IdentityDictionary` by the name they were defined under (`Behavior nameOf:`, which sends a class nothing; an `IdentitySet` would send each `identityHash`, which a class side may define), one lookup a visited class, the identity compared as before; the host groups the plan's classes by package in one pass; `build` reports the boot's steps. After: 305 and 318 steps a class added; 4 000, 10 000 and 30 000 classes boot in 1.5, 3.3 and 9.3 million steps, 0.04, 0.09 and 0.26 s (untimed, section 6) |
 | F23 | `mt-boot/src/inspect.rs:288` (`ImageView::find_symbol`), `:601` (`method_at`); `mt-boot/src/live.rs:836` (`code_classes`) via `inspect.rs:823` (`scaled_decimal_class`) and `mt-values/src/lib.rs:169` (`with_scaled_decimal_of`); `manytalk/src/build.rs:306` (`load_application`) (main at 86601f54) | `build --project`'s load step asks `ImageView::method_at` for each method of the application (B.7's check that it is absent) and for each class (its `initialize`, its generated `initializeDeclaredBindings`). `find_symbol` copied the whole symbol table and compared each entry's bytes, O(S) a lookup; `method_at` copied the class's selectors too. Each method's assembly asked `code_classes` for the live compiler's classes, whose `ScaledDecimal` no name finds (D175): a walk of the class table, O(C) a method, as for each compilation, doit and class definition at run time. The load step was O(M × (S + C)). | performance cliff (quadratic) | The load step took 0.71, 1.94 and 3.11 s for 4 000, 8 000 and 12 000 methods (WS-S0); 0.60, 1.45 and 2.23 s for 2 000, 4 000 and 6 000 (WS-K94, main's build). With `find_symbol` alone fixed, 1.98 and 11.5 s for 20 000 and 60 000, a third of the latter in the class-table walk (a sample) | Since WS-K94 `mt-boot` `inspect::tests::a_sorted_tables_lookup_reads_logarithmically_many_keys` (the keys read for S and 2S keys); `image_round_trip`'s `builds_and_reloads_a_small_kernel` (every Symbol found) and `scaled_decimals_are_found_by_class_and_their_scale_is_bounded` (the class from the session's values, no walk) | A binary search of the sorted table (S). **Fixed by slice WS-K94**: `find_symbol` a binary search of the table in place for the first entry of the text, the search `global_binding` makes (one function for both), at most ⌈log₂(S + 1)⌉ + 1 entries read; `method_at` and `lookup` scan a class's selectors in place, the Symbol found once; `code_classes` takes `ScaledDecimal` from the session's values, found by class when the image opened. After: 0.09, 0.19 and 0.30 s for 2 000, 4 000 and 6 000 methods; 0.43, 1.40 and 7.0 s for 8 000, 20 000 and 60 000 (4 000, 10 000 and 30 000 classes), nine tenths of the last in interning each new selector, F8's sorted insertion. Since slice WS-S1 the symbol table is hashed and `find_symbol` probes it; the globals table's search is the binary one |
 | F24 | `mt-boot/src/live.rs:1180` (`doit_warnings_in_image`), `:1135` (`boundary_table`); `manytalk/src/host.rs:920` (`compile_warnings`), `session.rs:2206` (`Session::doit_warnings`) (main at 86601f54) | A doit's boundary-capture warnings are checked against the image's boundary operations, the methods whose pragmas include `<boundaryBlock:kind:>`, and `boundary_table` finds them by a walk of every class and metaclass and of every method's pragmas, for each doit: `run --eval`, `Session::doit_warnings`, and the hosts' `compile_warnings`, which the MCP server's and the tools' evaluations reach. | cost (linear per doit in the classes and methods) | Not measured; at application size a walk of some 61 000 behaviors and 300 000 methods for each evaluation | — | The table kept per code-modification epoch, as `allClasses`' list is (F17), or the boundary operations recorded as their methods are installed (S). Found by the review of slice WS-K94; not fixed |
+| F25 | `Kernel-Collections/HashedCollection.class.st:52` (`scanFor:`) under `Set.class.st:43` (`do:`), `Dictionary.class.st:232` (`associationsDo:`), `WeakIdentitySet.class.st:148`, `WeakIdentityKeyDictionary.class.st:251`; `Kernel-Shared/SharedDictionary.class.st:284` (at 97e37851) | The corpus's hash tables probe linearly from `hash \\ capacity`, and their enumerations supplied the entries in slot order, which is the order of those remainders. A collection that grows while it takes another's entries in that order fills from its start: once the source has been read past a multiple of the growing table's slots, a part of the table holds twice the source's load, in one run that every probe walks. `addAll:`, `withAll:` of a Set, `select:`, `collect:` into a Set, `Bag` and a program's own loop alike; a merge into a table of the same capacity is worse. | performance cliff (quadratic) | From about a thousand elements, whatever the image: 4 146 steps an element for a Set of 10 000 from a Set, 10 262 for 90 000 (from a list 349 and 341); the source's load decides, so 98 304 cost 375 and 100 000 cost 509 | `mt-interp` `tests/image.rs`' `…_in_linear_steps` tests; `HashedWalkTest` | **Fixed by slice WS-K100**: one walk, `HashedCollection class >> slotsOf:do:`, in seven lanes above 64 slots (section 6, with why seven); lookups unchanged |
 
 ## 3. Limits and headroom at Pharo size and at application size
 
@@ -381,6 +386,64 @@ interning of each method's new selector, F8's sorted insertion (nine tenths of t
 selectors land near its end and shift few): ADR-038's S1. Before the slice's third fix the
 class-table walk of `code_classes` took a third of that load step (11.5 s, F23's row).
 
+**A hashed collection filled from another (F25; slice WS-K100).** Interpreter steps an element,
+counted (`Interpreter::step`), the growing included; no time was measured. "Slot order" is the tree
+at 97e37851. A Set takes a Set by a program's own loop; `addAll:` is the same walk, and the identity
+variants count the same.
+
+| Elements (the source's load) | From a list | From a Set, slot order | From a Set, seven lanes | Dictionary, slot order → lanes | Bag, slot order → lanes |
+|---|---|---|---|---|---|
+| 1 000 (49 %) | 367 | 513 | 386 | 557 → 420 | 1 139 → 756 |
+| 10 000 (61 %) | 349 | 4 146 | 357 | 4 452 → 391 | 12 872 → 753 |
+| 90 000 (69 %) | 341 | 10 262 | 338 | 11 004 → 372 | over 11 000 → 735 |
+| 98 304 (75 %) | 344 | 375 | 334 | 412 → 368 | 770 → 751 |
+| 100 000 (38 %) | 449 | 509 | 482 | 550 → 521 | 1 001 → 928 |
+
+`select:` from a Set costs, for all its elements, half and one of them, 368, 216 and 57 steps an
+element at 10 000 (slot order: 4 158, 271, 57) and 349, 205 and 52 at 90 000 (10 273, 892, 52). A
+Set taken into another of the same capacity, 38 % full:
+
+| Taken into | Slot order | Two lanes | Three | Five | Seven | Thirteen |
+|---|---|---|---|---|---|---|
+| 6 000 into 3 200 | 9 157 | 326 | 355 | 335 | 334 | 343 |
+| 24 000 into 12 400 | 34 770 | 372 | 361 | 339 | 337 | 340 |
+| 90 000 into 49 300 | over 10 000 | 2 942 | 355 | 342 | 341 | 347 |
+| 98 304 into 49 300 | over 10 000 | 321 | 351 | 331 | 328 | 334 |
+
+*Why the walk and not the probe.* A probe start that depends on the capacity (`hash // capacity +
+hash \\ capacity`) cures the growing table but not the merge at equal capacity (8 104 and 33 203
+steps, the first two rows), and costs every lookup 4 to 7 steps of 110 to 150, at 12 elements 23 to
+25. The walk leaves `at:`, `includes:`, `add:` and `at:put:` as they were, step for step, at every
+size.
+
+*Why seven.* Let a source of C slots at load d be read into a table of T slots, both powers of two.
+A slot s has its home at s modulo T, so while T is at most C one lane of k passes over the table C /
+T times, in sweeps T / k entries long. Seven is odd and 2^b modulo 7 is 1, 2 or 4, never 0:
+successive sweeps of a lane fall on different remainders, and after the seven lanes every slot has
+had its share. At any moment only the sweep under way is uneven, so that a part of the table holds
+at most d / k more than the table's average, and T above C only spreads the entries further. An
+average is at most 3/4, where a table grows, and so is d: the fullest part is at most 3/4 × (1 +
+1/k) full — 1.5 with one lane and 1.13 with two, more entries than slots; 1.0 with three, where
+probes have no bound; 0.90 with five; 0.86 with seven, about 25 probes at the worst spot; 0.82 with
+eleven. The count over every pair of a source of 2^7 to 2^17 slots and a table of 2^6 up to as many,
+in windows of 64 slots, agrees: 1.50, 1.13, 1.01, 0.92, 0.88 for one, two, three, five and seven
+lanes. An even number shares a factor with every capacity, and many lanes gather entries at the
+small scale again (127 lanes: 19 to 25 probes an entry in the simulation, seven 4 to 8, as a random
+order has). The bound counts what the table already holds as part of its average, so a merge is
+covered; capacities that `new:` makes other than powers of two repeat over their common divisor with
+C, and stayed within the same probes in the simulation.
+
+*The price where nothing is filled*: 21 steps a walk up to 64 slots and 132 above, none a slot —
+`do:` over 1 000 slots 25 400 → 25 532 steps sparse and 29 528 → 29 660 full, over 100 000 slots
+2 537 528 → 2 537 660 and 2 950 028 → 2 950 160, and the same differences for `keysAndValuesDo:`,
+`detect:ifNone:` and `Dictionary includes:`; `size`, `isEmpty` and `includes:` are unchanged.
+
+*Open, for a timed run*: seven slots are 56 bytes, less than a cache line, so each lane reads nearly
+every line of the table, and a table far larger than the caches is streamed from memory seven times
+instead of once, in constant strides. The elements and associations a walk then reads lie scattered
+either way. Does `do:` over a Set of SmallIntegers with 16 million slots or more, which reads
+nothing but the table, lose time to it, and how much?
+
 ## 7. The size sweep
 
 `tools/size_sweep.py` builds an image per point from the corpus plus a generated package,
@@ -658,7 +721,8 @@ Each of these was read for size sensitivity and found safe; the reason is given.
   linear (F8); since slice WS-S1 both probe a hashed table (`mt-heap/src/symbols.rs`). A Symbol's
   hash is its spelling's and the salt's, not an allocation's, so it does not move with the corpus.
 - **The object-ID table** (`mt-heap/src/ids.rs:155`) is a growing hash map keyed by object; the
-  JIT's `HashIndex` (`mt-jit/src/lib.rs:312`) grows too. Neither has a fixed capacity.
+  JIT's `HashIndex` (`mt-jit/src/lib.rs:312`) grows too. Neither has a fixed capacity. (That a
+  table grows does not make its filling linear: the corpus's own collections, F25.)
 - **The process slots** are sharded by pid (`mt-sched/src/scheduler.rs:114`, `:884`), 64 shards:
   pids, not classes or methods, decide the spread.
 - **Seeds.** A test's default `Random` is seeded from the run's seed at its first use (`Random class >> newDefault`);
@@ -772,5 +836,9 @@ the other cliffs, and advice last. Sizes as in section 2.
 13. **The doit's boundary table (F24; cost per evaluation; S).** `boundary_table` kept per
     code-modification epoch, as `allClasses`' list is, or the boundary operations recorded as their
     methods are installed. Found by the review of WS-K94; not measured.
+
+14. **The hashed collections' walk (F25; quadratic from a thousand elements; S).** *Done by slice
+    WS-K100*: one walk in seven lanes for every hashed collection of the corpus, the exporter's
+    order with it.
 
 F13 to F15 need no slice of their own.
