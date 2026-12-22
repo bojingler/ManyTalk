@@ -180,9 +180,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   of the time, a program over 4 000 or 16 000 objects of as many classes takes 0.73 to 0.86, and a
   collection's pause is 8 % shorter (p99 4.40 to 4.05 ms). In today's image a class loads in 0.84, a
   Symbol's lookup by name takes 0.79, a new Symbol 0.5 µs for 65; the median pause is 7.5 % longer
-  (+0.024 ms, p99 +0.019), and two of the interpreter's rows cost 1 to 2 % more. The parallel suite
-  takes 0.98 of its time. The pauses decide against a second symbol table. The scaling rows at 15
-  workers are still to be read.
+  (+0.024 ms, p99 +0.019; pooled over all runs p99 0.66 to 0.78 ms, since a collection there can
+  plan more threads, slice WS-S3c), and two of the interpreter's rows cost 1 to 2 % more. The
+  parallel suite takes 0.98 of its time. The pauses decide against a second symbol table. The
+  scaling rows at 15 workers are still to be read.
 - **The job slot's compiler defect reported upstream** (ADR-032 A.3's note):
   [llvm/llvm-project#253694](https://github.com/llvm/llvm-project/issues/253694), the AArch64
   load/store pair optimizer moving a store below a store-release; it reproduces with LLVM main.

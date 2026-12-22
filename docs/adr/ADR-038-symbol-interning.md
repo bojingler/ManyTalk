@@ -371,7 +371,10 @@ helps." What a full collection is in this heap, and where the restriction helps:
   p99 is longer by more than 5 % at either size.
 - *Read 2026-12-22 (slice WS-M3):* C's p99 is 1.032 of what it was in today's image and 0.920 at
   30 000 classes, so **no second table is built**. The median pause of today's image did grow, by
-  7.5 % or 0.024 ms; at 30 000 classes it shrank by 8 % (the notes of slice WS-M3).
+  7.5 % or 0.024 ms; at 30 000 classes it shrank by 8 %. Pooled over all its runs, today's image's
+  p99 is 1.18: its cause is the number of threads planned, which counts the table's array among the
+  live words, and not the pass, so no second table is needed to cure it (the notes of slice WS-M3;
+  slice WS-S3c).
 
 ## Consequences
 
@@ -822,9 +825,8 @@ arm here, the region on (S3's rounds, on a less busy machine, 4.5 to 5.8 %). It 
 now, since it does what the leader's copy did before it: the cold read of the old array and the cold
 store of the new one. So with the array's cost counted, which S3's table left out, the share at
 application size is between a quarter and a third of what it was, and by these counts **still above
-5 %** in the default configuration. The pauses decided, as section H (d) says: no second table (the
-notes of slice WS-M3, whose hold reads the share at 13 to 15 % in today's image and 7.4 % at
-`c30000m10`).
+5 %** in the default configuration. The pauses decided what follows, as section H (d) says (the
+notes of slice WS-M3).
 
 **The forcing tests.** S3's sixteen defects, and six of them again without the guard, were each
 caught on this form. New ones, in `symbol_tests.rs`:
@@ -885,8 +887,16 @@ workers, the JIT on, 14 runs an arm; each run's own quantile, then the median ov
   of the array, give 25 µs back, while the scan takes 16 more (medians of the `gc-log` builds, for
   scale). The table there has 65 536 slots for the some 13 000 entries of the sorted array. One
   pause of 14 000 took 3.9 ms, where the longest before was 0.76.
-- *The medians hide a slower mode.* In 3 of 14 runs on today's image p99 was 0.84 to 0.86 ms, as the
-  `gc-log` runs show it where the start's count-up settles on 12 or 13 copy threads: there the
-  helpers' end alone takes 38 µs. Before 0.9.0 it settled on 11 at most in the runs read. Over all
-  pauses pooled p99 is 1.18 of what it was. Why the count-up goes further, and whether it should
-  where the live heap is this small, is open.
+- *The medians hide a slower mode.* Over all pauses of today's image pooled, p99 is 1.18 of what it
+  was. A collection plans min(knee, L ÷ V₀) threads (ADR-032 D.4). The start's count-up is unchanged
+  and finds a knee of 8 or of 15 about as often as before; L, the last copy's live words, went from
+  114 700 to 181 000, because the copy counts the array's 65 536 slots, which no thread copies any
+  more. At a knee of 8 both trees plan 8 threads, and p99 is 0.618 and 0.634 ms, the pass's own
+  price. At a knee of 15 the old tree planned 12 and this one plans 15: p99 is 0.682 and **0.845
+  ms**, with 12 or 13 threads the scan taking 177 to 188 µs for 138 and the wait for the helpers'
+  end 38 to 40 for 12. An image of 30 000 classes plans the knee either way. Slice WS-S3c takes the
+  array out of L; the hold's repeat reads it.
+- *The share of a stop, corrected.* The hold reads the array's place, the pass and the helpers' end
+  together at 13.2 and 14.8 % in today's image (L0 and L1), where the notes of slice WS-S3b have 9.9
+  to 13.4 % from a machine other work shared, and at 7.4 and 7.5 % at `c30000m10`, within their 6.5
+  to 8.5 %.

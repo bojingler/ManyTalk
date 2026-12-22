@@ -56622,16 +56622,29 @@ runs):
 
 **Today's image pauses longer: the median pause by 7.5 %, +0.024 ms**, at both layouts (1.083 and
 1.070). The rule reads p99 and does not flag it. One of C's 14 000 pauses there took 3.9 ms (the
-next 1.5 ms), where B's longest of 14 000 was 0.76 ms; one pause names no cause. And the medians
-over the runs hide a second mode: in 3 of C's 14 runs (one at L0, two at L1) p50 was 0.44 ms and p99
-0.84 to 0.86, the 3.9 ms in one of them; in 4 of B's p50 was 0.34 to 0.35 and p99 0.68 to 0.69.
-Pooled over all 14 000 pauses C/B is 1.11 at p50 (0.332 to 0.367 ms) and 1.18 at p99 (0.656 to 0.776
-ms). The `gc-log` runs of the same doit (the discarded ones too) point to the number of copy threads
-a run's count-up settles on: at 7 or 8 threads p50 is 0.33 ms in B and 0.35 to 0.36 in C, p99 0.62
-to 0.63 and 0.63 to 0.64; at 10 or 11, which 3 of B's 7 runs took and none of C's, 0.35 and 0.68 to
-0.70; at 12 or 13, which 3 of C's 8 took and none of B's, 0.43 to 0.44 and 0.84 to 0.87. Why C's
-count-up goes that far was not looked into. At 30 000 classes C is shorter in every column; pauses
-above 8 ms there: B 32 of 14 000, C 11.
+next 1.5 ms), where B's longest of 14 000 was 0.76 ms; one pause names no cause. At 30 000 classes C
+is shorter in every column; pauses above 8 ms there: B 32 of 14 000, C 11.
+
+**The medians over the runs hide a slower mode.** Pooled over all 14 000 pauses of today's image C/B
+is 1.11 at p50 (0.332 to 0.367 ms) and **1.18 at p99** (0.656 to 0.776 ms). The mode is the number
+of threads a collection plans, min(knee, L ÷ V₀) (ADR-032 D.4). The knee, which the start's count-up
+finds, is 8 or 15 in both arms alike (4 in one `gc-log` run of B); L, the last copy's live words, is
+114 700 in B and 181 000 in C, since the hashed table's array has 65 536 slots and the copy counts
+them. So at a knee of 15 B plans 12 threads and C 15 (the `gc-log` runs of the same doit; V₀ 9 198
+words):
+
+| knee | arm | runs of 14 | planned; joined, mostly | p50, ms | p99, ms: the runs' median (range) |
+|---:|---|---:|---|---:|---:|
+| 8 | B | 10 | 8; 7 or 8 | 0.325 | 0.618 (0.611–0.620) |
+| 8 | C | 11 | 8; 7 or 8 | 0.350 | 0.634 (0.630–0.645) |
+| 15 | B | 4 | 12; 10 or 11 | 0.345 | 0.682 (0.680–0.686) |
+| 15 | C | 3 | 15; 12 or 13 | 0.443 | 0.845 (0.840–0.858) |
+
+The shipped runs did not record their knee, so their mode is told by their pauses, which fall into
+two groups without overlap in each arm. `RuntimeDiagnostics copyThreads` answers it: asked in 20
+starts an arm, untimed and with the machine in use, the knee was 15 in one of each, and V₀ 9 198
+words or 18 367; at the larger V₀ and a knee of 8 B plans 6 threads and C 8. The 3.9 ms pause fell
+in a run at the knee of 15. Slice WS-S3c takes the array out of L; the hold's repeat reads it.
 
 **The parts of a stop** (the `gc-log` builds, 3 000 requested collections an arm; medians):
 
@@ -56685,8 +56698,9 @@ with its lid closed and on battery, but for short wakes, until 08:51. The driver
 as waiting for quiet, took MEASURING at 08:37:57 in D150's form and gave it back at 08:52:24 with
 the row deferred: no run of it was taken and no number of H3 exists. The driver now begins its wait
 afresh after a sleep, on battery and with the lid closed, and voids a hold in which one of them
-falls. Still to be taken: scal15-off, A, B and C at both layouts, the speed-ups of G.5 (10 µs
-outside a transaction), Q.2 (100 µs inside, window 16) and D38's row (10 µs inside, window 16).
+falls. Still to be taken, once slice WS-S3c is in main: scal15-off with A, B and main at both
+layouts, the speed-ups of G.5 (10 µs outside a transaction), Q.2 (100 µs inside, window 16) and
+D38's row (10 µs inside, window 16), and the pauses of B, C and main again.
 
 ## Commands
 
