@@ -678,7 +678,7 @@ build `--gc-compact always` with collections forced and `--low-latency` in paral
 
 M3 is read on the release Mac: main at ccb0cbfb against 1e559c2d, the tree before 0.9.0 (1 024 sets,
 sorted dictionaries), at L0 and L1 under D55's floor. The rule, the builds, every row and its ranges
-are in [RESULTS.md](../../crates/mt-conformance/benches/RESULTS.md), section "WS-M3: 0.9.0's holds".
+are in `crates/mt-conformance/benches/RESULTS.md`, section "WS-M3: 0.9.0's holds".
 
 **The hit path's price** (one worker, the JIT off, today's image, 2 048 sets; after over before, L0
 and L1; a row is flagged above 1.01 at both):

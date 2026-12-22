@@ -853,7 +853,7 @@ the heap meanwhile, which they did not have while the leader copied the table's 
 
 S2 is read: main at ccb0cbfb (format 2) against 1e559c2d, the tree before 0.9.0, at L0 and L1 on the
 release Mac under D55's floor. The rule, the builds, every row and its ranges are in
-[RESULTS.md](../../crates/mt-conformance/benches/RESULTS.md), section "WS-M3: 0.9.0's holds".
+`crates/mt-conformance/benches/RESULTS.md`, section "WS-M3: 0.9.0's holds".
 
 **What interning and loading cost** (medians, L0 and L1; ratios are format 2's over format 1's):
 
