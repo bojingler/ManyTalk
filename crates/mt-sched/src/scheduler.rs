@@ -229,7 +229,8 @@ pub struct ProcessSlot {
     /// A process, or a driver of a structured operation.
     kind: SlotKind,
     state: AtomicU8,
-    /// A wake that arrived while the process was `Running`, consumed by the next `park`.
+    /// A wake that arrived while the process was `Running`, taken by the next `park`, which clears
+    /// it only once its own transition ended that park ([`ProcessSlot::take_remembered_wake`]).
     wake_pending: AtomicBool,
     /// The process's events (slice WS-K89): how many signals it was sent
     /// ([`Scheduler::signal_event`]) — a watched cell's publication, a host's input —, which
@@ -360,8 +361,40 @@ impl ProcessSlot {
 
     fn transition(&self, from: SlotState, to: SlotState) -> bool {
         self.state
-            .compare_exchange(from as u8, to as u8, Ordering::AcqRel, Ordering::Acquire)
+            .compare_exchange(from as u8, to as u8, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
+    }
+
+    /// A park's publication: the slot is `Waiting`, its process in place, and any wake may take
+    /// it from here on. Sequentially consistent, as the look at the flag that follows it
+    /// ([`take_remembered_wake`](Self::take_remembered_wake)) and a wake's pair, the flag stored
+    /// and then the transition tried, are: either the wake finds `Waiting`, or the look finds the
+    /// flag.
+    fn publish_waiting(&self) {
+        self.state.store(SlotState::Waiting as u8, Ordering::SeqCst);
+    }
+
+    /// A park's look, after its publication, at a wake remembered while the process ran: `true`
+    /// when this call ended the park — the slot is `Runnable`, the flag taken — and the caller
+    /// queues it.
+    ///
+    /// The flag is cleared only after the transition succeeded, never before it is tried (slice
+    /// WS-MW; ADR-011 B.2, fix notes "WS-MW"). Once `Waiting` is published, another wake may end
+    /// this park, another worker run the process, and a second wake find it `Running` and leave
+    /// the flag for its *next* park, all before this look. A look that took the flag first — a
+    /// swap, as it was — then failed its transition had taken that second wake with it: the next
+    /// park found nothing remembered, and the process waited for ever on a wait that was over.
+    /// Whoever makes the slot `Runnable` clears the flag while nobody else can pick it, and so
+    /// does a pick, so the process runs after every clear and its re-executed primitive sees what
+    /// the wake announced.
+    fn take_remembered_wake(&self) -> bool {
+        if self.wake_pending.load(Ordering::SeqCst)
+            && self.transition(SlotState::Waiting, SlotState::Runnable)
+        {
+            self.wake_pending.swap(false, Ordering::AcqRel);
+            return true;
+        }
+        false
     }
 }
 
@@ -403,7 +436,8 @@ enum WokenBy {
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pause {
-    /// In `park`, after the slot is published `Waiting` and before the remembered wake is taken.
+    /// In `park` and in a hold's park (`park_level0_hold`), after the slot is published `Waiting`
+    /// and before the remembered wake is looked at.
     ParkPublished,
     /// In a wake, after its transition from `Waiting` failed and before a moot wake's clear.
     WakeMissed,
@@ -2110,7 +2144,9 @@ impl Scheduler {
 
     /// Parks `process` on `reason` (B.2): records the wait edge, flushes the authority caches
     /// (quiescence needs nothing from a parked process), registers a `Sleep` deadline, and
-    /// answers `WokenMeanwhile` when a wake arrived while the process ran.
+    /// answers `WokenMeanwhile` when a wake arrived while the process ran. From the publication of
+    /// `Waiting` on, the process may be another worker's, already in a later wait: what follows
+    /// touches the slot only through `ProcessSlot::take_remembered_wake`.
     ///
     /// On Windows a deadline on the monotonic clock goes to the timer thread too (ADR-026 B.4):
     /// the first starts it, and one before every deadline pending until then signals it — after
@@ -2141,12 +2177,10 @@ impl Scheduler {
         };
         self.count_escaped(&slot);
         *lock(&slot.process) = Some(process);
-        slot.set_state(SlotState::Waiting);
+        slot.publish_waiting();
         #[cfg(test)]
         pause(Pause::ParkPublished);
-        if slot.wake_pending.swap(false, Ordering::AcqRel)
-            && slot.transition(SlotState::Waiting, SlotState::Runnable)
-        {
+        if slot.take_remembered_wake() {
             if let Some(p) = lock(&slot.process).as_mut() {
                 p.last_wait = p.wait_edge.take();
             }
@@ -2191,7 +2225,7 @@ impl Scheduler {
         if event {
             slot.events.fetch_add(1, Ordering::SeqCst);
         }
-        slot.wake_pending.store(true, Ordering::Release);
+        slot.wake_pending.store(true, Ordering::SeqCst);
         if slot.transition(SlotState::Waiting, SlotState::Runnable) {
             slot.wake_pending.store(false, Ordering::Release);
             if let Some(p) = lock(&slot.process).as_mut() {
@@ -2634,10 +2668,10 @@ impl Scheduler {
             "only a hold's entry parks in the hold list"
         );
         self.held_helpers.fetch_add(1, Ordering::AcqRel);
-        slot.set_state(SlotState::Waiting);
-        if slot.wake_pending.swap(false, Ordering::AcqRel)
-            && slot.transition(SlotState::Waiting, SlotState::Runnable)
-        {
+        slot.publish_waiting();
+        #[cfg(test)]
+        pause(Pause::ParkPublished);
+        if slot.take_remembered_wake() {
             self.held_helpers.fetch_sub(1, Ordering::AcqRel);
             self.push_slot(id, &slot, true);
             return Parked::WokenMeanwhile;
@@ -5377,6 +5411,128 @@ mod tests {
             Some(Some(WaitReason::Service(id))),
             "and its re-executed primitive takes the completion"
         );
+    }
+
+    #[test]
+    fn a_late_look_of_a_park_leaves_the_wake_remembered_for_the_next_park() {
+        // WS-MW (ADR-011 B.2): worker 0 publishes a park on a first future and is held before it
+        // looks at the flag, as a descheduled thread is. The first future's settlement ends that
+        // park, worker 1 picks the process, and it registers at a second future, which settles
+        // while the process still runs: the wake is remembered for the park to come. Worker 0
+        // goes on. Before the fix its look took the flag, then found the slot `Running`: the
+        // second park found no wake remembered, and the process waited for ever on a settled
+        // future — the deadlock report named it, `process 1 waiting on a future`. No wake here is
+        // a moot one.
+        let sched = Arc::new(parallel(2));
+        let pid = sched.spawn(process(1), 1, PoolId::DEFAULT);
+        let limit = Duration::from_secs(60);
+        let (published, park_published) = std::sync::mpsc::channel::<()>();
+        let (go, may_look) = std::sync::mpsc::channel::<()>();
+        let first = {
+            let sched = Arc::clone(&sched);
+            std::thread::spawn(move || {
+                sched.enter_worker(WorkerId(0));
+                assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+                let p = sched.take(pid).unwrap();
+                let _held = Paused::at(move |at| {
+                    if at == Pause::ParkPublished {
+                        published.send(()).unwrap();
+                        may_look.recv_timeout(limit).expect("worker 0 goes on");
+                    }
+                });
+                sched.park(pid, p, WaitReason::Future(ChildIdx::new(1, 1)))
+            })
+        };
+        park_published
+            .recv_timeout(limit)
+            .expect("worker 0 published `Waiting`");
+        sched.enter_worker(WorkerId(1));
+        assert!(
+            sched.wake(pid),
+            "the first future's settlement ends the park"
+        );
+        assert_eq!(sched.pick(WorkerId(1)), Some(pid), "worker 1 runs it");
+        let p = sched.take(pid).unwrap();
+        assert!(!sched.wake(pid), "the second future's meets it running");
+        go.send(()).unwrap();
+        assert_eq!(
+            first.join().unwrap(),
+            Parked::Waiting,
+            "the late look moves nothing"
+        );
+        assert_eq!(
+            sched.park(pid, p, WaitReason::Future(ChildIdx::new(2, 1))),
+            Parked::WokenMeanwhile,
+            "the second future's wake was lost: {:?}",
+            sched.deadlock_report()
+        );
+        assert_eq!(sched.pick(WorkerId(1)), Some(pid), "the process runs again");
+        assert!(
+            !sched
+                .slot(pid)
+                .unwrap()
+                .wake_pending
+                .load(Ordering::Acquire),
+            "the wake is spent"
+        );
+        assert_eq!(sched.pick(WorkerId(1)), None, "and queued it once");
+    }
+
+    #[test]
+    fn a_late_look_may_end_the_next_park_itself_and_queues_the_process_once() {
+        // WS-MW: the same interleaving with worker 0 held until the second park is published,
+        // before worker 1's own look. Either look may take the remembered wake; here worker 0's
+        // does, and worker 1's finds the flag gone and the slot `Runnable`.
+        let sched = Arc::new(parallel(2));
+        let pid = sched.spawn(process(1), 1, PoolId::DEFAULT);
+        let limit = Duration::from_secs(60);
+        let (published, park_published) = std::sync::mpsc::channel::<()>();
+        let (go, may_look) = std::sync::mpsc::channel::<()>();
+        let (looked, late_look) = std::sync::mpsc::channel::<Parked>();
+        let first = {
+            let sched = Arc::clone(&sched);
+            std::thread::spawn(move || {
+                sched.enter_worker(WorkerId(0));
+                assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+                let p = sched.take(pid).unwrap();
+                let _held = Paused::at(move |at| {
+                    if at == Pause::ParkPublished {
+                        published.send(()).unwrap();
+                        may_look.recv_timeout(limit).expect("worker 0 goes on");
+                    }
+                });
+                let parked = sched.park(pid, p, WaitReason::Future(ChildIdx::new(1, 1)));
+                looked.send(parked).unwrap();
+            })
+        };
+        park_published
+            .recv_timeout(limit)
+            .expect("worker 0 published `Waiting`");
+        sched.enter_worker(WorkerId(1));
+        assert!(
+            sched.wake(pid),
+            "the first future's settlement ends the park"
+        );
+        assert_eq!(sched.pick(WorkerId(1)), Some(pid), "worker 1 runs it");
+        let p = sched.take(pid).unwrap();
+        assert!(!sched.wake(pid), "the second future's meets it running");
+        let second = {
+            let _held = Paused::at(move |at| {
+                if at == Pause::ParkPublished {
+                    go.send(()).unwrap();
+                    assert_eq!(
+                        late_look.recv_timeout(limit),
+                        Ok(Parked::WokenMeanwhile),
+                        "worker 0's look ends the second park"
+                    );
+                }
+            });
+            sched.park(pid, p, WaitReason::Future(ChildIdx::new(2, 1)))
+        };
+        first.join().unwrap();
+        assert_eq!(second, Parked::Waiting, "worker 1's look moves nothing");
+        assert_eq!(sched.pick(WorkerId(1)), Some(pid), "the process runs again");
+        assert_eq!(sched.pick(WorkerId(1)), None, "queued once");
     }
 
     #[test]

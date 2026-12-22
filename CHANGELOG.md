@@ -102,6 +102,15 @@ SHA-256 beside it.
   element it is given misses a quarter to a third of those that stay, as before, and now meets up
   to one in a hundred again. A test class's tests, the methods `remove_class` asks about and a
   refusal's latest writers are now sorted by name.
+- **A process could wait for ever on a wait that was over** (ADR-011, "Fix notes (WS-MW)"; slice
+  WS-MW), very rarely, under the parallel executor of every release since it came with M2. A worker
+  that parks a process publishes it as waiting, then looks for a wake that came while it ran. If the
+  operating system took the worker off its core between the two, the process could be woken, run on
+  another worker and be told that its next wait had ended, and the late look then threw that second
+  wake away: the process hung, and a program with nothing else to run ended with a deadlock report.
+  A park now clears a remembered wake only once it has made the process runnable with it. No release
+  was seen to hang: a scratch build that delays the workers at random and wakes processes for
+  nothing found the defect, and a test now holds a worker at that point.
 - **`check.sh`'s interrupt tests on Windows** (0.8.2's known limit; D202):
   `tools/tests/test_check_interrupt.py` hands its bash program to bash as a file instead of one
   `-c` argument, which Git Bash's runtime cut at 8 186 characters; both Windows tests pass again.
