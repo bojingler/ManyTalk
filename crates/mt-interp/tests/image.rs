@@ -2158,7 +2158,7 @@ fn a_send_finds_what_the_lookup_finds_at_every_size_of_the_method_cache() {
         }
         let methods = methods_of_the_image(&mut s);
         let mut x = 0x2545_F491_4F6C_DD1Du64;
-        let (mut found, mut collections) = (0, 0);
+        let (mut found, mut collections, mut protocol_sends) = (0, 0, 0);
         for step in 0..200_000 {
             x ^= x << 13;
             x ^= x >> 7;
@@ -2171,7 +2171,19 @@ fn a_send_finds_what_the_lookup_finds_at_every_size_of_the_method_cache() {
             };
             let roots = s.interp.pinned_roots();
             let (class, selector) = (roots[class], roots[selector]);
-            let expected = s.interp.lookup_method(&s.heap, class, selector).unwrap();
+            // ADR-T01 D.2 (branch TESSERA): the stand-ins' protocol inherits nothing, so what is
+            // cached under `RemoteStandIn`'s class index is its own method or none, where the
+            // uncached lookup walks to `Object`.
+            let protocol = s
+                .interp
+                .well_known_class(mt_core::layout::well_known_classes::REMOTE_STAND_IN)
+                .and_then(|index| s.interp.class_object(&s.heap, index).ok());
+            let expected = if Some(class) == protocol {
+                protocol_sends += 1;
+                s.interp.own_method(&s.heap, class, selector).unwrap()
+            } else {
+                s.interp.lookup_method(&s.heap, class, selector).unwrap()
+            };
             let answered = s
                 .interp
                 .lookup_through_cache(&s.heap, class, selector)
@@ -2192,6 +2204,7 @@ fn a_send_finds_what_the_lookup_finds_at_every_size_of_the_method_cache() {
             }
         }
         assert!(collections == 10 && found > 150_000, "{found} found");
+        assert!(protocol_sends > 0, "no lookup in the stand-ins' protocol");
         let (hits, misses) = s.interp.cache_stats();
         assert!(
             hits > 10_000 && misses > 10_000,
