@@ -11,6 +11,7 @@ use mt_core::layout::{special_objects, symbol_table, well_known_classes};
 use mt_core::{Branch, ClassIndex, Format, Header0, Oop};
 
 use crate::copy_tests::{Rng, config};
+use crate::gc::{SYMBOL_PIECE, last_symbol_pass, share_symbols_here};
 use crate::symbols::{
     Counts, Insertion, MIN_SLOTS, SymbolCounts, TOMBSTONE, count_oop, counted, has_room, slots_for,
 };
@@ -205,6 +206,26 @@ impl Image {
     fn collect(&mut self) {
         self.heap.collect(&mut [&mut self.roots]);
     }
+
+    /// Every slot of the table, an entry by its spelling: what two heaps' tables have in common.
+    fn slots(&self) -> Vec<Slot> {
+        let (_, slots) = self.table();
+        (0..self.heap.len(slots))
+            .map(|at| match self.heap.slot(slots, at) {
+                entry if entry == self.heap.nil() => Slot::Empty,
+                TOMBSTONE => Slot::Tombstone,
+                entry => Slot::Symbol(self.heap.bytes(entry).to_vec()),
+            })
+            .collect()
+    }
+}
+
+/// A slot of the table as a test compares it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Slot {
+    Empty,
+    Tombstone,
+    Symbol(Vec<u8>),
 }
 
 fn name(i: usize) -> Vec<u8> {
@@ -1365,5 +1386,233 @@ fn an_image_with_a_table_no_probe_can_trust_is_refused() {
             .heap
             .set_slot(table, symbol_table::SIZE, count_oop(names));
         refused(&save(&mut image), what);
+    }
+}
+
+/// What the collections of a run left: every slot, the numbers and the Symbols dropped, after each.
+type Settled = Vec<(Vec<Slot>, SymbolCounts, u64)>;
+
+/// A table of every kind of slot, settled by two collections as `config` says: `saved` loaded, its
+/// `names` Symbols in the frozen region or, without one, every third of them held; as many run-time
+/// names again, a third of them held by a root and a third only by what a held object's slot
+/// reaches, the others dropped, tombstones for the second collection, before which as many are
+/// interned once more, all held.
+fn settled(saved: &[u8], names: usize, config: HeapConfig, classes: [ClassIndex; 2]) -> Settled {
+    let mut image = Image::load(saved, config, classes);
+    let mut at = 0;
+    image.roots.retain(|_| {
+        at += 1;
+        at <= HELD || (at - 1 - HELD).is_multiple_of(3)
+    });
+    let w = image.heap.worker();
+    for i in names..2 * names {
+        let symbol = image.intern(&name(i));
+        match i % 3 {
+            0 => image.roots.push(symbol),
+            1 => {
+                image.roots.push(symbol);
+                let request = AllocRequest::pointers(image.pointers, 1);
+                let holder = image.heap.alloc(w, &mut image.roots, request).unwrap();
+                let symbol = image.roots.pop().unwrap();
+                image.heap.set_slot(holder, 0, symbol);
+                image.roots.push(holder);
+            }
+            _ => {}
+        }
+    }
+    let mut settled = Settled::new();
+    let mut collect = |image: &mut Image| {
+        let dropped = image.heap.stats().symbols_dropped;
+        image.collect();
+        let counts = image.check();
+        let dropped = image.heap.stats().symbols_dropped - dropped;
+        settled.push((image.slots(), counts, dropped));
+    };
+    collect(&mut image);
+    for i in 2 * names..3 * names {
+        image.hold(&name(i));
+    }
+    collect(&mut image);
+    settled
+}
+
+/// Undoes [`share_symbols_here`] when a test ends.
+struct Sharing;
+
+impl Drop for Sharing {
+    fn drop(&mut self) {
+        share_symbols_here(SYMBOL_PIECE, SYMBOL_PIECE);
+    }
+}
+
+/// *The shared pass* (ADR-038 H (d); slice WS-S3). The threads' pass leaves what the serial copy's
+/// leaves — every slot, `SIZE`, `TOMBSTONES`, the Symbols dropped — whatever the threads and the
+/// pieces: more threads than slots, a piece of one slot, pieces that do not divide the table, one
+/// longer than it; in a copy and in a compaction, the frozen region holding Symbols or none.
+#[test]
+fn the_shared_pass_settles_every_table_as_the_serial_copy_does() {
+    let _sharing = Sharing;
+    for names in [0, 1, 3, 40, 1500] {
+        let (saved, classes) = saved_image(names);
+        for frozen in [false, true] {
+            let config = |threads, compaction| HeapConfig {
+                frozen,
+                compaction,
+                ..config(threads)
+            };
+            let serial = settled(&saved, names, config(0, Compaction::Never), classes);
+            assert_eq!(last_symbol_pass(), None, "the serial copy shares nothing");
+            let slots = serial[0].0.len();
+            for threads in [2, 3, 8, 16] {
+                for piece in [1, 5, 64, SYMBOL_PIECE] {
+                    if slots / piece > 2000 {
+                        continue;
+                    }
+                    for compaction in [Compaction::Never, Compaction::Always] {
+                        share_symbols_here(0, piece);
+                        let shared = settled(&saved, names, config(threads, compaction), classes);
+                        let what = format!(
+                            "{names} names, {slots} slots, region {frozen}: {compaction:?} at \
+                             {threads} threads by {piece}"
+                        );
+                        assert!(last_symbol_pass().is_some(), "{what}: shared");
+                        for (k, (shared, serial)) in shared.iter().zip(&serial).enumerate() {
+                            assert_eq!(shared.1, serial.1, "{what}: collection {k}");
+                            assert_eq!(shared.2, serial.2, "{what}: collection {k}, dropped");
+                            assert!(shared.0 == serial.0, "{what}: collection {k}, a slot");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// *The shared pass* at the shipped piece: a table is shared where each thread of the collection has
+/// a piece of it, and stays on the leader at one slot size less and at one thread; the tables are
+/// the serial copy's either way.
+#[test]
+fn a_table_is_shared_where_each_thread_has_a_piece_of_it() {
+    // The tables hold 4 to 8 slots a name after a rehash; the run triples the names.
+    for names in [SYMBOL_PIECE / 16, SYMBOL_PIECE, 4 * SYMBOL_PIECE] {
+        let (saved, classes) = saved_image(names);
+        let serial = settled(&saved, names, config(0), classes);
+        let slots = serial[1].0.len();
+        for threads in [1, 2, 4, 8, 16] {
+            for compaction in [Compaction::Never, Compaction::Always] {
+                let config = HeapConfig {
+                    compaction,
+                    ..config(threads)
+                };
+                last_symbol_pass();
+                let what = format!("{slots} slots, {compaction:?} at {threads} threads");
+                assert!(settled(&saved, names, config, classes) == serial, "{what}");
+                assert_eq!(
+                    last_symbol_pass().is_some(),
+                    threads > 1 && slots >= threads as usize * SYMBOL_PIECE,
+                    "{what}: shared"
+                );
+            }
+        }
+    }
+}
+
+/// *The shared pass* begins after the last copy: a chain of ephemerons, each one's key and Symbol
+/// held by the value side of the one before it alone, so that the last Symbol is reached at the
+/// end of the fixpoint. Every one is kept, and the Symbol of an ephemeron whose key nothing holds
+/// is dropped, as the serial copy does it.
+#[test]
+fn the_shared_pass_sees_what_the_ephemerons_fixpoint_reached_last() {
+    const CHAIN: usize = 300;
+    let _sharing = Sharing;
+    for (what, config) in collectors() {
+        share_symbols_here(0, 16);
+        let mut image = Image::new(config);
+        let ephemeron = image
+            .heap
+            .classes_mut()
+            .define(record(Format::Ephemeron, Branch::Identity, Oop::NULL))
+            .unwrap();
+        let w = image.heap.worker();
+        let key = |image: &mut Image| {
+            let request = AllocRequest::pointers(image.pointers, 1);
+            image.heap.alloc(w, &mut image.roots, request).unwrap()
+        };
+        // Roots: the first key, the ephemerons last to first, then while the chain is laid out
+        // the current key.
+        let first = key(&mut image);
+        image.roots.push(first);
+        image.roots.push(first);
+        for i in 0..CHAIN {
+            let current = image.roots.len() - 1;
+            let next = key(&mut image);
+            image.roots.push(next);
+            let symbol = image.intern(&name(i));
+            image.roots.push(symbol);
+            let request = AllocRequest::new(ephemeron, Format::Ephemeron, 3);
+            let link = image.heap.alloc(w, &mut image.roots, request).unwrap();
+            for (slot, root) in [current, current + 1, current + 2].into_iter().enumerate() {
+                image.heap.set_slot(link, slot, image.roots[root]);
+            }
+            let next = image.roots[current + 1];
+            image.roots.truncate(current);
+            image.roots.push(link);
+            image.roots.push(next);
+        }
+        // One more ephemeron whose key nothing else holds, its Symbol dropped with it.
+        let lost = key(&mut image);
+        image.roots.push(lost);
+        let symbol = image.intern(b"lost");
+        image.roots.push(symbol);
+        let request = AllocRequest::new(ephemeron, Format::Ephemeron, 3);
+        let link = image.heap.alloc(w, &mut image.roots, request).unwrap();
+        let symbol = image.roots.pop().unwrap();
+        let lost = image.roots.pop().unwrap();
+        image.heap.set_slot(link, 0, lost);
+        image.heap.set_slot(link, 1, image.heap.nil());
+        image.heap.set_slot(link, 2, symbol);
+        *image.roots.last_mut().unwrap() = link;
+        for _ in 0..3 {
+            image.collect();
+            let counts = image.check();
+            assert_eq!((counts.symbols, counts.tombstones), (CHAIN, 1), "{what}");
+            for i in 0..CHAIN {
+                assert!(image.find(&name(i)).is_some(), "{what}: link {i}");
+            }
+            assert_eq!(image.find(b"lost"), None, "{what}");
+        }
+        assert_eq!(
+            last_symbol_pass().is_some(),
+            what.contains("parallel"),
+            "{what}: shared"
+        );
+    }
+}
+
+/// *The shared pass* is the helpers' too: over a table of many pieces a helper settles some, in a
+/// copy and in a compaction.
+#[test]
+fn the_helpers_take_pieces_of_the_shared_pass() {
+    let _sharing = Sharing;
+    share_symbols_here(0, 64);
+    for compaction in [Compaction::Never, Compaction::Always] {
+        let mut image = Image::new(HeapConfig {
+            compaction,
+            ..config(4)
+        });
+        for i in 0..20_000 {
+            image.hold(&name(i));
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut helped = 0;
+        while helped == 0 {
+            image.collect();
+            helped = last_symbol_pass().expect("the pass was shared");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{compaction:?}: no helper settled a piece in a minute"
+            );
+        }
+        assert_eq!(image.check().symbols, 20_000);
     }
 }

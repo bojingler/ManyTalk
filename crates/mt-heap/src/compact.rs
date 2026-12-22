@@ -26,7 +26,9 @@
 //!    walks the chunks' objects by their headers and scans every claimed, unscanned one, until none
 //!    overflows. Then the ephemeron roots, the weak policy, the ephemerons' fixpoint by the bitmap
 //!    (A.2: a key's state its bit, the leftovers the keys whose bit is clear), the symbol table
-//!    settled in place and the weak pass in place, as the copy runs them (A.6).
+//!    settled in place — a large one in a phase of its own, its slots shared by the threads
+//!    (`gc::SymbolPass`; ADR-038 H (d), slice WS-S3) — and the weak pass in place, as the
+//!    copy runs them (A.6).
 //! 2. **Summary** (A.3). Per region of [`REGION_WORDS`] its live words (popcounts) and per block of
 //!    [`BLOCK_WORDS`] the live words before it in its region, by stripes of regions in parallel;
 //!    each region's destination D(r) by an exclusive prefix sum (the stripes' totals scanned on the
@@ -107,7 +109,8 @@ use crate::SharedHeap;
 use crate::census::{FIRST_CENSUSED_TAG, TagCensus};
 use crate::ephemeron::{self, EphemeronIndex, EphemeronRootTable, Waiter};
 use crate::gc::{
-    Cause, KeyState, Readings, Roots, SettledSlots, SymbolTable, Visit, WeakPolicySource,
+    Cause, KeyState, Readings, Roots, SettledSlots, SymbolPass, SymbolTable, Visit,
+    WeakPolicySource,
 };
 use crate::gc_par::Helpable;
 use crate::handshake::{Backoff, WorkerSlot};
@@ -1395,6 +1398,9 @@ enum Work {
     Slots(usize, usize),
     /// The chunks `from..to` of the collection's table, walked for claimed, unscanned objects.
     Rescan(usize, usize),
+    /// The slots `start..end` of the symbol table's array, to settle ([`SymbolPass`]; ADR-038 H
+    /// (d), slice WS-S3): the work of a phase of its own, after the marking's last.
+    Symbols(usize, usize),
     /// Stripe `k` of the summary's count: live words, block offsets, first objects.
     Count(usize),
     /// Stripe `k` of the summary's fill: the regions' destinations.
@@ -1678,8 +1684,10 @@ pub(crate) struct Job<'a> {
     side: Side<'a>,
     /// The chunk table when the collection started, for the rescan's walk.
     chunks: &'a [Chunk],
-    /// The symbol table as the compaction found it.
+    /// The symbol table as the compaction found it, and its pass where the threads share it
+    /// (ADR-038 H (d); slice WS-S3).
     symbols: Option<SymbolTable>,
+    pass: SymbolPass,
     /// The `nil` before the compaction: slots cleared while marking hold it until the slide
     /// rewrites them.
     nil: Oop,
@@ -1935,7 +1943,10 @@ impl<'a> Job<'a> {
     fn settle_slots(&self, slots: std::ops::Range<usize>) -> SettledSlots {
         let table = self.symbols.as_ref().expect("its slots are settled");
         let empty = table.nil.raw();
-        let mut settled = SettledSlots::default();
+        let mut settled = SettledSlots {
+            slots: slots.len(),
+            ..SettledSlots::default()
+        };
         for s in slots {
             let w = self.space.load(s);
             // ADR-033 stage C: a Symbol in the frozen region is always kept, told by its address
@@ -2643,6 +2654,13 @@ impl<'a> Job<'a> {
             Work::Local(j) => self.scan_local(lane, j),
             Work::Slots(b, e) => self.slots(lane, b, e),
             Work::Rescan(from, to) => self.rescan(lane, from, to),
+            Work::Symbols(b, e) => {
+                let end = self.pass.piece(b, e);
+                if end < e {
+                    lane.work.push(Work::Symbols(end, e));
+                }
+                self.pass.add(lane.me, self.settle_slots(b..end));
+            }
             Work::Count(k) => self.count(k),
             Work::Fill(k) => self.fill(k),
             Work::Slide(j) => self.slide(lane, j),
@@ -2659,6 +2677,10 @@ impl<'a> Job<'a> {
             Work::Slots(b, e) if e - b >= SPLIT_MIN => {
                 let mid = b + (e - b) / 2;
                 Some((Work::Slots(b, mid), Work::Slots(mid, e)))
+            }
+            Work::Symbols(b, e) if e - b >= SPLIT_MIN => {
+                let mid = b + (e - b) / 2;
+                Some((Work::Symbols(b, mid), Work::Symbols(mid, e)))
             }
             Work::Rewrite(b, e) if e - b >= SPLIT_MIN => {
                 let mid = b + (e - b) / 2;
@@ -3325,10 +3347,24 @@ impl Leader<'_, '_> {
     /// The symbol table settled in place (A.6; ADR-023 D.3; ADR-038 B, slice WS-S1): an unmarked
     /// Symbol's slot becomes the tombstone, `SIZE` and `TOMBSTONES` the counts; every other slot
     /// keeps its word — a Symbol's old address and the old `nil` of an empty slot —, which the
-    /// slide rewrites as any pointer object's. No entry moves.
+    /// slide rewrites as any pointer object's. No entry moves. The job's threads share the pass
+    /// over a large table, in a phase of their own ([`SymbolPass`]; ADR-038 H (d), slice WS-S3).
     fn settle_symbols(&mut self, table: &SymbolTable) {
         let job = self.job;
-        let settled = job.settle_slots(table.body..table.body + table.slots);
+        let slots = table.body..table.body + table.slots;
+        let settled = match job.pass.ranges(slots.clone(), job.deques.len()) {
+            Some(ranges) => {
+                debug_assert!(
+                    !self.lane.has_work(),
+                    "nothing is left to mark before the symbol table's pass"
+                );
+                let ranges = ranges.rev().map(|(b, e)| Work::Symbols(b, e));
+                self.lane.work.extend(ranges);
+                job.lead_phase(&mut self.lane, &mut self.weak);
+                job.pass.total(table.slots)
+            }
+            None => job.settle_slots(slots),
+        };
         self.symbols_dropped += settled.dropped as u64;
         let t = job.space.index(table.table);
         if job.side.marked(t) {
@@ -4283,6 +4319,7 @@ impl SharedHeap {
             side,
             chunks: &from_chunks,
             symbols,
+            pass: SymbolPass::new(),
             nil: self.nil(),
             census_span: census.span(),
             bound,

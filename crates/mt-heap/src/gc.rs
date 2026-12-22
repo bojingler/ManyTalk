@@ -17,7 +17,8 @@
 //! ephemerons' fixpoint, before the weak pass — a Symbol nothing else reached is dropped, its slot
 //! a tombstone since the table is hashed (ADR-038 B; slice WS-S1: until then the sorted array was
 //! compacted), `SIZE` and `TOMBSTONES` counted in the same round; no entry moves and no hash is
-//! computed. The array keeps its pointer format: the weakness is the collector's treatment of
+//! computed. Since slice WS-S3 the collection's threads share a large table's slots
+//! ([`SymbolPass`]). The array keeps its pointer format: the weakness is the collector's treatment of
 //! one well-known object, found from the image root as `mt-boot` lays it out ([`SymbolTable`]).
 //!
 //! **One collector, its copy parallel** (ADR-032 A, B, C; slice WS-R1P.1; the owner's decision
@@ -646,10 +647,164 @@ pub(crate) struct SymbolsSettled {
 /// Slots of the symbol table's array settled, and what became of them ([`settle_slots`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SettledSlots {
+    /// How many: empty ones and tombstones too.
+    pub(crate) slots: usize,
     /// The Symbols kept.
     pub(crate) kept: usize,
     /// The Symbols dropped, each slot a tombstone since.
     pub(crate) dropped: usize,
+}
+
+/// The slots a thread settles at a stretch in the shared pass ([`SymbolPass`]), 64 KiB of words:
+/// between two pieces it looks whether another thread is idle and gives it half of what is left.
+/// The pass is shared only where every thread of the collection has at least a piece to settle —
+/// 65 536 slots, today's image, at 8 threads —, a count, so that a seed repeats: a phase costs some
+/// 4 µs a thread to open and to leave, about what a thread's pass over 5 000 slots takes (ADR-038's
+/// notes of slice WS-S3).
+pub(crate) const SYMBOL_PIECE: usize = 8192;
+
+/// **The symbol table's pass, shared by a collection's threads** (ADR-038 H (d); slice WS-S3): the
+/// copy's ([`settle_slots`]) and the compaction's, in the job's own phases (ADR-032 A.3) — no
+/// thread and no wait of its own. The leader cuts the array's slots into a range for each thread
+/// ([`SymbolPass::ranges`]) and opens one more phase with them as its work; the threads take them
+/// through the donation deques as they take any other, settle a piece of [`SYMBOL_PIECE`] slots at a
+/// time ([`SymbolPass::piece`]), a range split for an idle thread between two, and add what they
+/// settled here; the leader sums it and stores `SIZE` and `TOMBSTONES`. A slot's decision depends
+/// on no other slot's, so the table is the serial pass's at every thread count and in every order.
+///
+/// **It stays on the leader** in a collection at one thread, for a table of fewer slots than a piece
+/// a thread, and in a re-form's copy, whose rebuild places each Symbol by those placed before it.
+///
+/// **Why every thread sees every survivor.** A slot's Symbol lives when its header holds a
+/// forwarding address (the copy) or its bit is set in the bitmap (the compaction). Each was stored
+/// by the thread that reached the Symbol: by the leader between two phases, or by a thread the
+/// phase word counted busy in an earlier phase. That thread then lowered the busy count, a
+/// read-modify-write that releases; the leader read the count at zero, which acquires, and
+/// published the pass's phase by a store of the same word that releases; a helper registers in the
+/// phase by a compare-and-swap of that word that acquires. So every such store happens before every
+/// read of the pass, though the reads themselves are relaxed.
+/// `mt-conformance`'s `copy_model.rs` checks it over every interleaving (its property V).
+///
+/// **Why it cannot begin before the last copy.** Until the strong edges are closed and the
+/// ephemerons' fixpoint is done, a Symbol nothing has reached yet looks like a dead one, and one
+/// another thread is copying holds no address. The leader opens the pass's phase after the
+/// fixpoint's last phase has ended — no thread busy, every helper that joined it left —, and the
+/// pass itself reaches nothing: it stores in the array's own slots alone, which nothing traces.
+///
+/// **Why it cannot end after the release.** The leader leaves the phase once no thread is busy and
+/// every helper that joined has left; a thread settles its pieces and adds their counts while it is
+/// busy, so the sums are whole then. The array, the headers and the bitmap are given up later
+/// still: the job is retracted from the heap's slot, which waits until no helper is inside it.
+pub(crate) struct SymbolPass {
+    /// The least slots a thread the pass is shared for, and a piece's: both [`SYMBOL_PIECE`], or
+    /// the tests' ([`share_symbols_here`]).
+    least: usize,
+    piece: usize,
+    slots: AtomicUsize,
+    kept: AtomicUsize,
+    dropped: AtomicUsize,
+    /// The pieces the helpers settled (the tests, [`last_symbol_pass`]).
+    #[cfg(test)]
+    helped: AtomicUsize,
+}
+
+impl SymbolPass {
+    /// The pass of a collection this thread leads.
+    pub(crate) fn new() -> SymbolPass {
+        #[cfg(not(test))]
+        let (least, piece) = (SYMBOL_PIECE, SYMBOL_PIECE);
+        #[cfg(test)]
+        let (least, piece) = SHARING.with(std::cell::Cell::get);
+        SymbolPass {
+            least,
+            piece,
+            slots: AtomicUsize::new(0),
+            kept: AtomicUsize::new(0),
+            dropped: AtomicUsize::new(0),
+            #[cfg(test)]
+            helped: AtomicUsize::new(0),
+        }
+    }
+
+    /// The ranges `threads` threads start on the slots `slots` with, ascending, each slot in
+    /// exactly one: one a thread, fewer where a table has fewer slots. `None` when the pass stays
+    /// on the leader.
+    pub(crate) fn ranges(
+        &self,
+        slots: std::ops::Range<usize>,
+        threads: usize,
+    ) -> Option<impl DoubleEndedIterator<Item = (usize, usize)>> {
+        (threads > 1 && slots.len() >= threads * self.least).then(|| {
+            let (start, end) = (slots.start, slots.end);
+            let each = slots.len().div_ceil(threads).max(1);
+            (0..slots.len().div_ceil(each)).map(move |k| {
+                let b = start + k * each;
+                (b, (b + each).min(end))
+            })
+        })
+    }
+
+    /// The end of the piece a thread settles next of the range `b..e`: the rest stays its work.
+    #[inline]
+    pub(crate) fn piece(&self, b: usize, e: usize) -> usize {
+        (b + self.piece).min(e)
+    }
+
+    /// Adds a piece the thread at seat `me` settled, while it is counted busy.
+    pub(crate) fn add(&self, me: usize, settled: SettledSlots) {
+        self.slots.fetch_add(settled.slots, Ordering::Relaxed);
+        self.kept.fetch_add(settled.kept, Ordering::Relaxed);
+        self.dropped.fetch_add(settled.dropped, Ordering::Relaxed);
+        #[cfg(test)]
+        self.helped
+            .fetch_add(usize::from(me != 0), Ordering::Relaxed);
+        #[cfg(not(test))]
+        let _ = me;
+    }
+
+    /// The pieces' sums, on the leader after their phase.
+    ///
+    /// # Panics
+    ///
+    /// Panics, in every build, when the pieces settled are not the array's `slots` slots: a table
+    /// with a slot left out holds a from-space word.
+    pub(crate) fn total(&self, slots: usize) -> SettledSlots {
+        let settled = SettledSlots {
+            slots: self.slots.load(Ordering::Relaxed),
+            kept: self.kept.load(Ordering::Relaxed),
+            dropped: self.dropped.load(Ordering::Relaxed),
+        };
+        assert_eq!(
+            settled.slots, slots,
+            "ADR-038 H (d): the pass settles each slot of the symbol table once"
+        );
+        #[cfg(test)]
+        LAST_PASS.with(|l| l.set(Some(self.helped.load(Ordering::Relaxed))));
+        settled
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// [`SymbolPass::least`] and [`SymbolPass::piece`] of the collections this thread leads.
+    static SHARING: std::cell::Cell<(usize, usize)> =
+        const { std::cell::Cell::new((SYMBOL_PIECE, SYMBOL_PIECE)) };
+    /// The pieces the helpers settled in the last pass this thread's collections shared.
+    static LAST_PASS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Has the collections this thread leads share the pass over a table of `least` slots a thread, 0
+/// for every table, in pieces of `piece` (the tests: a small corpus's table is shared too).
+#[cfg(test)]
+pub(crate) fn share_symbols_here(least: usize, piece: usize) {
+    SHARING.with(|s| s.set((least, piece)));
+}
+
+/// The pieces the helpers settled in the last pass the threads shared in a collection this thread
+/// led since the last call, or `None` when it led none.
+#[cfg(test)]
+pub(crate) fn last_symbol_pass() -> Option<usize> {
+    LAST_PASS.with(std::cell::Cell::take)
 }
 
 /// Where the fixpoint stands with an ephemeron's key ([`key_state`]; ADR-023 D.1).
@@ -811,8 +966,8 @@ pub(crate) fn settle_symbols(
 /// ([`settle_symbols`] outside a re-form): what each becomes and what they add to the counts. A
 /// slot is decided from its own word and, for a Symbol of the semispace, the header the copy left
 /// at that word's object: from nothing another slot's decision reads or writes. So the ranges of a
-/// partition may be settled in any order, each slot once: a slot settled twice would take its new
-/// word for a from-space one.
+/// partition may be settled in any order and on any threads ([`SymbolPass`]), each slot once: a
+/// slot settled twice would take its new word for a from-space one.
 pub(crate) fn settle_slots(
     from: View<'_>,
     to: View<'_>,
@@ -823,6 +978,7 @@ pub(crate) fn settle_slots(
     let tombstone = crate::symbols::TOMBSTONE.raw();
     let in_region = |w: u64| crate::space::in_region_range(from.base, w);
     let empty = table.nil.raw();
+    let count = slots.len();
     let (mut kept, mut dropped) = (0usize, 0usize);
     for s in slots {
         let w = to.load(s);
@@ -866,7 +1022,11 @@ pub(crate) fn settle_slots(
             }
         }
     }
-    SettledSlots { kept, dropped }
+    SettledSlots {
+        slots: count,
+        kept,
+        dropped,
+    }
 }
 
 /// Stores the table's `SIZE` and `TOMBSTONES` in its copy, when something reached the table: on the
