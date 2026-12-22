@@ -525,5 +525,7 @@ two entries on average over a dictionary's growth. The Consequences expected abo
 completes its selectors with hashes it chooses, so that clusters, equal hashes and sequences that
 wrap around the arrays' end arise at any size; `mt-interp`'s `tests/image.rs` drives the runtime's
 primitives and lookup over the kernel image (20 000 and 70 000 methods in one class, hierarchies 40
-and 200 deep, colliding Symbols found at test time). Each was seen failing under a seeded defect,
-the linear scan's cost among them (every home slot 0).
+and 200 deep, colliding Symbols found at test time, a removal in a heap that refuses the smaller
+arrays), and `ClassDefinitionTest` a class update at every size of the class side from 0 to 12
+methods. Each was seen failing under a seeded defect, the linear scan's cost among them (every home
+slot 0).

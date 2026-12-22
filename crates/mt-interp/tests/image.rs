@@ -6,7 +6,9 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::{Arc, Mutex};
 
-use mt_boot::{BootOptions, ValuesCompleter, build_image_bytes, open_image_bytes, plan_corpus};
+use mt_boot::{
+    BootOptions, ValuesCompleter, build_image_bytes, open_image_bytes_with, plan_corpus,
+};
 use mt_core::{Oop, WorkerId};
 use mt_heap::method_dictionary::MethodDictionary;
 use mt_heap::{Heap, HeapConfig, Roots};
@@ -159,8 +161,11 @@ struct Session {
 
 impl Session {
     fn open() -> Session {
-        let opened =
-            open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
+        Session::open_with(HeapConfig::default())
+    }
+
+    fn open_with(config: HeapConfig) -> Session {
+        let opened = open_image_bytes_with(image_bytes(), config).expect("the image opens");
         let known = *opened.values.known();
         let heap = opened.heap;
         let mut interp = Interpreter::new(&heap);
@@ -829,7 +834,11 @@ fn pin(s: &mut Session, oop: Oop) -> usize {
 /// A session in the load step, with the class `ClassSideStateFixture` and `Object >> yourself`
 /// pinned.
 fn dictionary_session() -> (Session, usize, usize) {
-    let mut s = Session::open();
+    dictionary_session_with(HeapConfig::default())
+}
+
+fn dictionary_session_with(config: HeapConfig) -> (Session, usize, usize) {
+    let mut s = Session::open_with(config);
     s.interp.set_load_step(true);
     let class = s.global("ClassSideStateFixture");
     let class = pin(&mut s, class);
@@ -1142,4 +1151,64 @@ fn a_dictionarys_snapshot_holds_every_entry_wherever_it_lies() {
             assert_eq!(answered, s.interp.pinned_roots()[method]);
         }
     }
+}
+
+#[test]
+fn a_removal_keeps_its_arrays_where_the_heap_refuses_smaller_ones() {
+    // Slice WS-M1: a removal that leaves fewer than a quarter of the slots taken allocates smaller
+    // arrays before its stop; a heap filled up to less than one of them refuses it, and the removal
+    // is made all the same, in the arrays the dictionary has. With room again, the next one shrinks
+    // them.
+    let (mut s, class, method) = dictionary_session_with(HeapConfig {
+        max_words: 6 << 20,
+        ..HeapConfig::default()
+    });
+    let mut selectors: Vec<usize> = Vec::new();
+    while dictionary_at(&s, class).capacity() < 1 << 14 {
+        let selector = fresh_symbol(&mut s, &format!("wsM1Tight{}", selectors.len()));
+        install_pinned(&mut s, class, selector, method);
+        selectors.push(selector);
+    }
+    while dictionary_at(&s, class).size() > 1 << 12 {
+        let selector = selectors.pop().unwrap();
+        remove_pinned(&mut s, class, selector);
+    }
+    let full = dictionary_at(&s, class);
+    assert_eq!((full.size(), full.capacity()), (1 << 12, 1 << 14));
+    // The heap filled, from large arrays to small ones, until 2^10 slots — an eighth of one of the
+    // two arrays the shrinking asks for — are refused.
+    let array_class = s
+        .interp
+        .well_known_class(mt_core::layout::well_known_classes::ARRAY)
+        .unwrap();
+    let filled = s.interp.pinned_roots().len();
+    for slots in [1 << 17, 1 << 13, 1 << 10] {
+        while let Ok(filler) = s.heap.alloc(
+            WorkerId(0),
+            &mut s.interp,
+            mt_heap::AllocRequest::pointers(array_class, slots),
+        ) {
+            s.interp.pinned().push(filler);
+        }
+    }
+    let check = |s: &Session, gone: usize, selectors: &[usize]| {
+        assert_eq!(looked_up(s, class, gone), None);
+        let expected = Some(s.interp.pinned_roots()[method]);
+        assert!(
+            selectors
+                .iter()
+                .all(|i| looked_up(s, class, *i) == expected)
+        );
+    };
+    let gone = selectors.pop().unwrap();
+    remove_pinned(&mut s, class, gone);
+    let kept = dictionary_at(&s, class);
+    assert_eq!((kept.size(), kept.capacity()), ((1 << 12) - 1, 1 << 14));
+    check(&s, gone, &selectors);
+    s.interp.pinned().truncate(filled);
+    let gone = selectors.pop().unwrap();
+    remove_pinned(&mut s, class, gone);
+    let shrunk = dictionary_at(&s, class);
+    assert_eq!((shrunk.size(), shrunk.capacity()), ((1 << 12) - 2, 1 << 13));
+    check(&s, gone, &selectors);
 }
