@@ -106,7 +106,9 @@ use mt_core::{Branch, Format, Header0, Oop};
 use crate::SharedHeap;
 use crate::census::{FIRST_CENSUSED_TAG, TagCensus};
 use crate::ephemeron::{self, EphemeronIndex, EphemeronRootTable, Waiter};
-use crate::gc::{Cause, KeyState, Readings, Roots, SymbolTable, Visit, WeakPolicySource};
+use crate::gc::{
+    Cause, KeyState, Readings, Roots, SettledSlots, SymbolTable, Visit, WeakPolicySource,
+};
 use crate::gc_par::Helpable;
 use crate::handshake::{Backoff, WorkerSlot};
 use crate::roots::{RootRecord, TEST_BUILD};
@@ -1676,6 +1678,8 @@ pub(crate) struct Job<'a> {
     side: Side<'a>,
     /// The chunk table when the collection started, for the rescan's walk.
     chunks: &'a [Chunk],
+    /// The symbol table as the compaction found it.
+    symbols: Option<SymbolTable>,
     /// The `nil` before the compaction: slots cleared while marking hold it until the slide
     /// rewrites them.
     nil: Oop,
@@ -1924,6 +1928,38 @@ impl<'a> Job<'a> {
                 lane.discarded_cleared += 1;
             }
         }
+    }
+
+    /// The symbol table's pass over the slots `slots` of its array, by the bitmap
+    /// ([`Leader::settle_symbols`]): each slot once, by one thread, no other slot read.
+    fn settle_slots(&self, slots: std::ops::Range<usize>) -> SettledSlots {
+        let table = self.symbols.as_ref().expect("its slots are settled");
+        let empty = table.nil.raw();
+        let mut settled = SettledSlots::default();
+        for s in slots {
+            let w = self.space.load(s);
+            // ADR-033 stage C: a Symbol in the frozen region is always kept, told by its address
+            // before any load (ADR-038 H (c)); an empty slot shares its branch, as in the copy's
+            // pass (`gc::settle_slots`).
+            let (hole, frozen) = (
+                w == empty,
+                crate::space::in_region_range(self.space.base, w),
+            );
+            if hole | frozen {
+                settled.kept += usize::from(frozen & !hole);
+                continue;
+            }
+            let Some(w) = table.symbol(w) else {
+                continue;
+            };
+            if self.side.marked(self.space.index(w)) {
+                settled.kept += 1;
+            } else {
+                self.space.store(s, crate::symbols::TOMBSTONE.raw());
+                settled.dropped += 1;
+            }
+        }
+        settled
     }
 
     /// A released waiter (ADR-023 D.1, D.4): an ephemeron's slots visited, or an ephemeron root's
@@ -3290,25 +3326,10 @@ impl Leader<'_, '_> {
     /// Symbol's slot becomes the tombstone, `SIZE` and `TOMBSTONES` the counts; every other slot
     /// keeps its word — a Symbol's old address and the old `nil` of an empty slot —, which the
     /// slide rewrites as any pointer object's. No entry moves.
-    fn settle_symbols(&mut self, table: SymbolTable) {
+    fn settle_symbols(&mut self, table: &SymbolTable) {
         let job = self.job;
-        let (mut kept, mut dropped) = (0, 0);
-        for s in table.body..table.body + table.slots {
-            let Some(w) = table.symbol(job.space.load(s)) else {
-                continue;
-            };
-            // ADR-033 stage C: a Symbol in the frozen region is always kept, told by its address
-            // before any load (ADR-038 H (c)).
-            if crate::space::in_region_range(job.space.base, w.raw())
-                || job.side.marked(job.space.index(w))
-            {
-                kept += 1;
-            } else {
-                job.space.store(s, crate::symbols::TOMBSTONE.raw());
-                dropped += 1;
-            }
-        }
-        self.symbols_dropped += dropped as u64;
+        let settled = job.settle_slots(table.body..table.body + table.slots);
+        self.symbols_dropped += settled.dropped as u64;
         let t = job.space.index(table.table);
         if job.side.marked(t) {
             let t_shape = job
@@ -3318,8 +3339,8 @@ impl Leader<'_, '_> {
             crate::gc::store_counts(
                 job.space,
                 t + t_shape.body_offset,
-                kept,
-                table.tombstones + dropped,
+                settled.kept,
+                table.tombstones + settled.dropped,
             );
         }
     }
@@ -4261,6 +4282,7 @@ impl SharedHeap {
             local,
             side,
             chunks: &from_chunks,
+            symbols,
             nil: self.nil(),
             census_span: census.span(),
             bound,
@@ -4391,7 +4413,7 @@ impl SharedHeap {
             leader.finish_ephemerons();
             #[cfg(feature = "gc-log")]
             let symbols_start = Instant::now();
-            if let Some(table) = symbols {
+            if let Some(table) = &symbols {
                 leader.settle_symbols(table);
             }
             #[cfg(feature = "gc-log")]

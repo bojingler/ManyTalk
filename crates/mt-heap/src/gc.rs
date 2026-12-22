@@ -643,6 +643,15 @@ pub(crate) struct SymbolsSettled {
     pub(crate) slots: u64,
 }
 
+/// Slots of the symbol table's array settled, and what became of them ([`settle_slots`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SettledSlots {
+    /// The Symbols kept.
+    pub(crate) kept: usize,
+    /// The Symbols dropped, each slot a tombstone since.
+    pub(crate) dropped: usize,
+}
+
 /// Where the fixpoint stands with an ephemeron's key ([`key_state`]; ADR-023 D.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KeyState {
@@ -747,7 +756,6 @@ pub(crate) fn settle_symbols(
 ) -> SymbolsSettled {
     let shape = to.shape_at(at).expect("copied objects have valid headers");
     let body = at + shape.body_offset;
-    let tombstone = crate::symbols::TOMBSTONE.raw();
     let in_region = |w: u64| crate::space::in_region_range(from.base, w);
     let (mut kept, mut dropped) = (0usize, 0usize);
     let tombstones = if let Some((map, region)) = reform {
@@ -788,60 +796,93 @@ pub(crate) fn settle_symbols(
         }
         0
     } else {
-        let empty = table.nil.raw();
-        for s in body..body + shape.len {
-            let w = to.load(s);
-            // The test build's seeded defect drops a region Symbol (ADR-033 G.8).
-            #[cfg(feature = "frozen-verify")]
-            if in_region(w)
-                && crate::frozen::region::defect() == Some(crate::frozen::region::Defect::Symbols)
-            {
-                to.store(s, tombstone);
-                dropped += 1;
-                continue;
-            }
-            // An empty slot and a region Symbol take one branch between them: they are nearly
-            // every slot (ADR-038 H) and alternate as the hashes fall, so that a branch each would
-            // be mispredicted at every fourth slot or so.
-            let (hole, frozen) = (w == empty, in_region(w));
-            if hole | frozen {
-                to.store(s, if hole { nil.raw() } else { w });
-                kept += usize::from(frozen & !hole);
-                continue;
-            }
-            if w == tombstone {
-                continue;
-            }
-            if !Oop::from_raw(w).is_reference() {
-                to.store(s, nil.raw());
-                continue;
-            }
-            // A Symbol something else reached is forwarded; one in a discarded chunk (forwarding
-            // address 0) cannot be — the table's Symbols are allocated outside every attempt
-            // (ADR-019 C.6) — and goes with the dead ones.
-            let h0 = Header0::from_raw(from.load(from.index(Oop::from_raw(w))));
-            match h0.forwarding_address() {
-                Some(addr) if addr != 0 => {
-                    to.store(s, addr);
-                    kept += 1;
-                }
-                _ => {
-                    to.store(s, tombstone);
-                    dropped += 1;
-                }
-            }
-        }
+        let settled = settle_slots(from, to, nil, table, body..body + shape.len);
+        (kept, dropped) = (settled.kept, settled.dropped);
         table.tombstones + dropped
     };
+    store_table_counts(from, to, table, kept, tombstones);
+    SymbolsSettled {
+        dropped: dropped as u64,
+        slots: table.slots as u64,
+    }
+}
+
+/// **The pass over a range of the array's slots**, `slots` their indices in `to`
+/// ([`settle_symbols`] outside a re-form): what each becomes and what they add to the counts. A
+/// slot is decided from its own word and, for a Symbol of the semispace, the header the copy left
+/// at that word's object: from nothing another slot's decision reads or writes. So the ranges of a
+/// partition may be settled in any order, each slot once: a slot settled twice would take its new
+/// word for a from-space one.
+pub(crate) fn settle_slots(
+    from: View<'_>,
+    to: View<'_>,
+    nil: Oop,
+    table: &SymbolTable,
+    slots: std::ops::Range<usize>,
+) -> SettledSlots {
+    let tombstone = crate::symbols::TOMBSTONE.raw();
+    let in_region = |w: u64| crate::space::in_region_range(from.base, w);
+    let empty = table.nil.raw();
+    let (mut kept, mut dropped) = (0usize, 0usize);
+    for s in slots {
+        let w = to.load(s);
+        // The test build's seeded defect drops a region Symbol (ADR-033 G.8).
+        #[cfg(feature = "frozen-verify")]
+        if in_region(w)
+            && crate::frozen::region::defect() == Some(crate::frozen::region::Defect::Symbols)
+        {
+            to.store(s, tombstone);
+            dropped += 1;
+            continue;
+        }
+        // An empty slot and a region Symbol take one branch between them: they are nearly
+        // every slot (ADR-038 H) and alternate as the hashes fall, so that a branch each would
+        // be mispredicted at every fourth slot or so.
+        let (hole, frozen) = (w == empty, in_region(w));
+        if hole | frozen {
+            to.store(s, if hole { nil.raw() } else { w });
+            kept += usize::from(frozen & !hole);
+            continue;
+        }
+        if w == tombstone {
+            continue;
+        }
+        if !Oop::from_raw(w).is_reference() {
+            to.store(s, nil.raw());
+            continue;
+        }
+        // A Symbol something else reached is forwarded; one in a discarded chunk (forwarding
+        // address 0) cannot be — the table's Symbols are allocated outside every attempt
+        // (ADR-019 C.6) — and goes with the dead ones.
+        let h0 = Header0::from_raw(from.load(from.index(Oop::from_raw(w))));
+        match h0.forwarding_address() {
+            Some(addr) if addr != 0 => {
+                to.store(s, addr);
+                kept += 1;
+            }
+            _ => {
+                to.store(s, tombstone);
+                dropped += 1;
+            }
+        }
+    }
+    SettledSlots { kept, dropped }
+}
+
+/// Stores the table's `SIZE` and `TOMBSTONES` in its copy, when something reached the table: on the
+/// leader, once every slot is settled.
+pub(crate) fn store_table_counts(
+    from: View<'_>,
+    to: View<'_>,
+    table: &SymbolTable,
+    kept: usize,
+    tombstones: usize,
+) {
     let h0 = Header0::from_raw(from.load(from.index(table.table)));
     if let Some(addr) = h0.forwarding_address().filter(|&addr| addr != 0) {
         let t = to.index(Oop::from_raw(addr));
         let t_shape = to.shape_at(t).expect("copied objects have valid headers");
         store_counts(to, t + t_shape.body_offset, kept, tombstones);
-    }
-    SymbolsSettled {
-        dropped: dropped as u64,
-        slots: table.slots as u64,
     }
 }
 
