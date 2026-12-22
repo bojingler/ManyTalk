@@ -386,9 +386,9 @@ of round GC0 that D189 took, and the process-local young space behind `--low-lat
   1.1 to 1.4 slots for 13 to 18 — and the hashed method dictionaries
   ([ADR-039](adr/ADR-039-method-cache-and-hashed-method-dictionaries.md)) — a method cache's miss
   reads 4.5 slots in the reference suite for 43, an installation costs the same in a class of any
-  size. The loader checks both and refuses what a lookup could not trust. Counted, not yet timed.
+  size. The loader checks both and refuses what a lookup could not trust.
 - **0.9.0's second batch** (WS-S3, WS-S3b, WS-M2, WS-K100, reviewed by RV-S3, RV-M2 and RV-K100;
-  counted, not yet timed): a collection's threads share the symbol table's weak pass and no thread
+  timed by WS-M3, below): a collection's threads share the symbol table's weak pass and no thread
   copies its array any more (28 to 7 % of a global stop at 30 000 classes, 18 to 12 % in today's
   image; ADR-038's notes); the method cache is sized from the image's methods, cleared by an
   increment, or fixed by `--method-cache-sets` (at 30 000 classes 29 % fewer misses in the
@@ -406,12 +406,16 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 image format 2, no older format loaded before 1.0):
 1. S1 and M1, the hashed symbol table and method dictionaries: done (above);
 2. S3 and M2, the shared weak pass and the sized method cache, and WS-K100's walk: done (above);
-3. the holds for S2 and M3, main before 0.9.0 against main now: the price of the method cache's hit
-   path, the gain at 30 000 classes and **the collections' pauses, which decide on a second symbol
-   table** (ADR-038 H): none unless they are longer than before 0.9.0. They also read what earlier
-   rounds left: WS-LS's flagged row (`storeOld`, 1.02 at both layouts, `RESULTS.md`), WS-PF7's two
-   rows not read on the release machine, and the price of the seven lanes over a table larger than
-   the caches (F25);
+3. the holds for S2 and M3 (WS-M3, 2026-12-22; `RESULTS.md`), main against main before 0.9.0: read
+   but for one row. The method cache's hit path reads 1.005 in `Plain` and 1.01 to 1.02 in
+   `ifNotNil`, which the cache's size does not cause; at 30 000 classes the working sets take 0.73
+   to 0.86 of their time and a class loads in 0.25. **The collections' pauses decide against a
+   second symbol table** (ADR-038 H): p99 1.032 in today's image and 0.920 at 30 000 classes, though
+   today's median pause is 7.5 % longer (+0.024 ms). Of what earlier rounds left, `storeOld` reads
+   0.93 and 0.94 of 0.8.2's time and the parallel suite 0.88, and the seven lanes cost nothing more
+   over a table larger than the caches (F25). **Open: scal15-off** (G.5, Q.2 and D38's row at 15
+   workers, the JIT off), whose hold was void, and ADR-039 H's rows on the administrator's Windows
+   machine;
 4. the §34.4 baseline measured again and the checks' arm decided (D172).
 
 Then round PF's last item, C4: an index for `sendersOf:` (about 155 ms a query at 10 000 methods,
@@ -626,6 +630,12 @@ Each is recorded in the documents for the stream that next works there:
   RV-M2 and WS-M2, on the tree before 0.9.0 as well; every outcome the same): both runs that were
   followed part first in the turns `BehaviorSnapshotTest>>testMethodDictionarySnapshotsStayConsistentUnderInstallsAndRemovals`
   leaves over (269 to 290). What moves that count is not known; a bounded look (D75).
+- **`do:` over a hashed collection with the JIT off** (WS-K100's walk; WS-M3's hold): 1.011 to 1.016
+  of the slot order's time at 2¹⁴ and at 2²⁴ slots alike, so the walk's own code and not the memory;
+  with the JIT on 1.002 to 1.009. An open look (D75).
+- **The copy threads' count-up on today's image** (WS-M3's hold): it settles on 12 or 13 threads in
+  some runs, where a pause's p99 is 0.84 to 0.87 ms for 0.63 to 0.64 at 7 or 8; before 0.9.0 it went
+  to 11 at most in the runs read (ADR-038's notes of slice WS-M3). A bounded look (D75).
 - **The settings a measurement drops are listed in several places** (`check.sh`, the gates,
   `baseline_check.py`, `level0_diff.py`; WS-M2 found three gates behind): one list in `tools/` that
   the scripts read.

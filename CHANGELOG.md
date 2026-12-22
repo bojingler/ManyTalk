@@ -112,7 +112,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   image). The copy reserves the array's place and the pass reads its slots where they lay (S3b): the
   array and the pass together fell from 27 to 31 % of a stop to 7 to 11 % at application size, from
   17 to 19 % to 10 to 13 % in today's image, and without the code region from 18 to 24 % to 12 to
-  16 % at application size. Counted on a shared machine, no timed reading. `gc-log` reads the pass of
+  16 % at application size. `gc-log` reads the pass of
   a compaction too, the helpers' end apart from it, and the array's part (`symbol_array_ns`).
 - **The job slot's refused claims are counted** (ADR-032 A.3, slice WS-K99's claim of the entry
   word; RV-K99's nit; slice WS-LS2): `RuntimeDiagnostics copyThreads` appends `refusedClaims`, the
@@ -174,7 +174,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   as every collection does for every worker, is an increment where it wrote the whole cache. The
   reference suite misses 1.62 million times where it missed 1.77 million; at 30 000 classes a
   program that sends 4 000 methods to as many classes misses 0.5 of the 3 lookups a send brings
-  where it missed all 3, and one of 16 000 still 2.5. No timing was taken yet.
+  where it missed all 3, and one of 16 000 still 2.5.
+- **0.9.0's first two batches timed** (slice WS-M3; `RESULTS.md`, ADR-038's and ADR-039's notes),
+  main against the tree before 0.9.0 on the release machine. At 30 000 classes a class loads in 0.25
+  of the time, a program over 4 000 or 16 000 objects of as many classes takes 0.73 to 0.86, and a
+  collection's pause is 8 % shorter (p99 4.40 to 4.05 ms). In today's image a class loads in 0.84, a
+  Symbol's lookup by name takes 0.79, a new Symbol 0.5 µs for 65; the median pause is 7.5 % longer
+  (+0.024 ms, p99 +0.019), and two of the interpreter's rows cost 1 to 2 % more. The parallel suite
+  takes 0.98 of its time. The pauses decide against a second symbol table. The scaling rows at 15
+  workers are still to be read.
 - **The job slot's compiler defect reported upstream** (ADR-032 A.3's note):
   [llvm/llvm-project#253694](https://github.com/llvm/llvm-project/issues/253694), the AArch64
   load/store pair optimizer moving a store below a store-release; it reproduces with LLVM main.

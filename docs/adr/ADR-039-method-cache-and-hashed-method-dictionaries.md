@@ -8,7 +8,7 @@ record of its own and bound to no release (C.3, C.4). Written by slice WS-S0, 0.
 review RV-S0 (`level0_follow` under the stamp, the epoch's share at today's geometry, the clear as
 a pause, resizing, option g for later, the migration's list) and after D201 (slice WS-S0b: the
 decisions, the switch, the format policy). Built by M1 and M2 (their notes at the end); the hold,
-M3, is to come (sections E, H).
+M3, is read on the release Mac (the notes of slice WS-M3), its rows on Windows (section H) are not.
 Date: 2026-12-17
 Spec: §2.2, §28.3 ("Bindings, method dictionaries, layouts, and dispatch assumptions are validated
 resources. Code and layout modification establish synchronization boundaries and invalidate
@@ -151,7 +151,7 @@ equal for every subclass.
 | Option | Memory a worker | The suite's misses (1×) | Application-size working sets | What it adds |
 |---|---|---|---|---|
 | a. 1 024 × 2, fixed (today) | 64 KiB | 1.72 million | every key of 12 000 misses | — |
-| b. Sized from the image's methods at the session's start, a set per 8 methods, 1 024 to 16 384 sets (recommended) | 128 KiB today (2 048 sets), 1 MiB at Pharo and application size | between 1.51 and 1.72 million (2 048 sets were not simulated) | 12 000 keys: 17 % miss; 48 000: 83 % | the mask a field instead of a constant (one load on the hit path, in the hold) |
+| b. Sized from the image's methods at the session's start, a set per 8 methods, 1 024 to 16 384 sets (recommended) | 128 KiB today (2 048 sets), 1 MiB at Pharo and application size | between 1.51 and 1.72 million (2 048 sets were not simulated) | 12 000 keys: 17 % miss; 48 000: 83 % | the mask a field instead of a constant (one load on the hit path; its price in the notes of slice WS-M3) |
 | c. As b up to 65 536 sets | 4 MiB at size | as b | 48 000 keys: 16 %; 192 000: 35 to 39 % | 127 workers × 4 MiB = 508 MiB on the 128-thread machine; `cache_index` still a `u16` (65 536 sets are indices 0 to 65 535) |
 | d. A shared second level behind each worker's first | one shared table | as a | as its size | publication across workers of entries that hold oops, cleared at every collection: a design of its own |
 
@@ -244,7 +244,8 @@ inline caches as they are.
    and `level0_follow`'s comparison, the switch `--method-cache-sets` with its variable, its
    validation, its tests and `docs/cli.md`'s rows (section I), the simulations; ADR-026 B.5's
    amendment.
-3. **M3, the hold** (S; documents): section H, for M1 and M2 together, against main.
+3. **M3, the hold** (S; documents): section H, for M1 and M2 together, against main. Read on the
+   release Mac on 2026-12-22 (the notes of slice WS-M3).
 
 ### F. Forcing tests
 
@@ -342,6 +343,8 @@ leaves to that release, together with M10's saved images.
   fresh one, which becomes a format test).
 
 ### H. Holds I would take
+
+*Read on the release Mac on 2026-12-22 (the notes of slice WS-M3); the Windows rows are open.*
 
 Nothing here hangs on a timed number for its direction; the prices are read in M3's hold, on the
 release Mac against main at L0 and L1 under D55's floor (about 45 minutes): the `interp` rows of
@@ -649,7 +652,7 @@ misses:
 | 64 000 (192 000) | 2.97 to 3.00 | 2.54 to 2.89 | 1.06 to 1.16 |
 | 256 000 (768 000) | 2.96 to 3.00 | 2.33 to 2.98 | — |
 
-They are section A's simulated values. No timed number was taken: the prices are M3's hold.
+They are section A's simulated values. What they cost in time is in the notes of slice WS-M3.
 
 **Forcing tests** (F's cache rows; each at any size of the corpus, each seen failing under a seeded
 defect):
@@ -670,3 +673,48 @@ off and on, and in the build of the three verifiers (`barrier-verify`, `heap-ver
 `frozen-verify`) a collection forced every 10 000 allocations under the reference executor and
 under `--parallel --jit on`; at 64 sets also `--level0=broad --parallel`, and in the verifiers'
 build `--gc-compact always` with collections forced and `--low-latency` in parallel.
+
+## Notes of slice WS-M3 (2026-12-22): the hold
+
+M3 is read on the release Mac: main at ccb0cbfb against 1e559c2d, the tree before 0.9.0 (1 024 sets,
+sorted dictionaries), at L0 and L1 under D55's floor. The rule, the builds, every row and its ranges
+are in [RESULTS.md](../../crates/mt-conformance/benches/RESULTS.md), section "WS-M3: 0.9.0's holds".
+
+**The hit path's price** (one worker, the JIT off, today's image, 2 048 sets; after over before, L0
+and L1; a row is flagged above 1.01 at both):
+
+| Row | Ratio | Row | Ratio |
+|---|---|---|---|
+| Plain | 1.005, 1.005 | ifNotNil | **1.011, 1.023** |
+| Plain, `--reference` | 0.997, 0.997 | storeRef | 0.994, 1.005 |
+| loop | 0.988, 0.996 | object | 1.009, 1.013 |
+| send | 1.004, 1.004 | storeOld | 0.998, 1.014 |
+| SmallInteger | 1.0096, 1.016 | Array | 0.992, 1.003 |
+| Float | 0.994, 0.992 | garbage | **1.013, 1.013** |
+
+Plain, whose every send makes the one load more of the notes of slice WS-M2, item 5, reads 1.005.
+**The size is not the cause of `ifNotNil`'s 1 to 2 %**: read once more with the switch, it is 1.014
+and 1.006 at 1 024 sets, the old size, and 1.005 and 1.011 at 2 048. The flag did not repeat, and
+what is left, about 1 %, is the code's or its placement's. `garbage` is a row of collections, not of
+sends; a bounded look (RESULTS.md) found the symbol table's pass too small to be its cause.
+
+**The working sets** (`c30000m10`, 16 384 sets by the default; the misses are the notes of slice
+WS-M2's):
+
+| W elements (keys) | Order | Time, after over before (L0, L1) | Misses an element and pass |
+|---|---|---|---|
+| 4 000 (12 000) | round robin | 0.729, 0.736 | 3.00 → 0.51 |
+| 4 000 (12 000) | random | 0.754, 0.758 | the same |
+| 16 000 (48 000) | round robin | 0.806, 0.815 | 3.00 → 2.49 |
+| 16 000 (48 000) | random | 0.850, 0.855 | the same |
+
+At W = 16 000 five in six of the misses remain and a fifth to a seventh of the time is gone, so
+there most of the gain should be the hashed dictionaries' (section B's option 2), the misses made
+cheap, and not the size's; the hold has no arm that separates the two.
+
+**The rest of section H.** The suites' walls over the tests both trees have: 0.990 and 1.001 under
+`--reference`, 0.981 and 0.979 under `--parallel --jit on` at 15 workers. `level0_costs --only
+idle`: no row flagged, 0.973 to 1.020 at a layout. ADR-038's three rows and the collections' pauses
+are in [its notes](ADR-038-symbol-interning.md#notes-of-slice-ws-m3-2026-12-22-the-hold). **Not
+read**: the administrator's Windows machine, the `interp` rows and the suite at 127 workers, for the
+cache's size against its 48 KiB L1d and the clears at 127 workers.
