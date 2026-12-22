@@ -1472,6 +1472,10 @@ impl SharedHeap {
 
     /// Attaches the calling thread to worker `worker`'s slot and answers its handle.
     ///
+    /// It waits for a round in progress to end. A thread that holds a running handle already
+    /// attaches the others' before any of their workers may lead a round: such a round waits for
+    /// the held handle, which polls nothing meanwhile, and neither would end.
+    ///
     /// # Panics
     ///
     /// Panics when the slot does not exist (see [`SharedHeap::ensure_workers`]) or is attached.

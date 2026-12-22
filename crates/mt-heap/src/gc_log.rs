@@ -203,6 +203,10 @@ pub struct CompactLog {
     pub clear_ns: u64,
     /// The installation.
     pub install_ns: u64,
+    /// The symbol table's pass, part of [`mark_ns`](Self::mark_ns) (ADR-038 H (d); slice WS-S3).
+    pub symbols_ns: u64,
+    /// The slots it read, 2^k of them.
+    pub symbol_slots: u64,
     /// Slice WS-RC5's what-ifs of a dense prefix that leaves dead words in place (ADR-034 B.6,
     /// still its choice by readings after D132): the plan's chain under that choice, computed from
     /// this compaction's plan alone (`compact::what_if`; nothing slides differently), under
@@ -240,10 +244,11 @@ pub const WHAT_IF_NAMES: [&str; WHAT_IF_FIELDS] = [
 /// marked, the symbol table found, the job set up), `roots` (the symbol array, `nil`, the image
 /// root, the class table, the leader's and the lent roots, traced by the leader), `scan` (every
 /// parallel scan phase), `weak` (the weak policy's decisions), `eph` (the ephemeron roots taken and
-/// the fixpoint's end), `symbols` (the symbol table's settlement), `weakpass` (the weak pass),
-/// `join` (the helpers' end and the chunks merged), `ids` (the `IdTable` rebuilt), `census` (the
-/// tags noted), `install` (the chunk table, the `IdTable` and the space installed, the ephemeron
-/// roots settled, the census's hooks, the threshold and the statistics).
+/// the fixpoint's end), `symbols` (the symbol table's settlement, on the leader or in a phase of
+/// the threads'), `weakpass` (the weak pass), `join` (the helpers' end and the chunks merged; until
+/// slice WS-S3 the helpers' end was counted in `symbols`), `ids` (the `IdTable` rebuilt), `census`
+/// (the tags noted), `install` (the chunk table, the `IdTable` and the space installed, the
+/// ephemeron roots settled, the census's hooks, the threshold and the statistics).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ParLog {
     /// The copying threads that took part, the leader included.
@@ -262,6 +267,9 @@ pub struct ParLog {
     pub symbols_ns: u64,
     /// The slots it read, 2^k of them (ADR-038 H (d); slice WS-S1).
     pub symbol_slots: u64,
+    /// The array of the symbol table given its place, the copy's first object: a part of
+    /// [`roots_ns`](Self::roots_ns) (ADR-038 H (d); slice WS-S3b).
+    pub symbol_array_ns: u64,
     /// The weak pass.
     pub weakpass_ns: u64,
     /// The helpers' end and the chunks' merge.
@@ -556,7 +564,8 @@ pub fn line(n: usize, r: &GcRecord) -> String {
         line.push_str(&format!(
             " threads={} moved_words={} dense_prefix_words={} chain={} chain_run={} shadows={} \
              shadow_words={} shadows_buffered={} shadows_in_place={} shadow_buffers={} \
-             rescans={} mark_ns={} summary_ns={} slide_ns={} clear_ns={} install_ns={}",
+             rescans={} mark_ns={} summary_ns={} slide_ns={} clear_ns={} install_ns={} \
+             symbols_ns={} symbol_slots={}",
             c.threads,
             c.moved_words,
             c.dense_prefix_words,
@@ -572,7 +581,9 @@ pub fn line(n: usize, r: &GcRecord) -> String {
             c.summary_ns,
             c.slide_ns,
             c.clear_ns,
-            c.install_ns
+            c.install_ns,
+            c.symbols_ns,
+            c.symbol_slots
         ));
         if let Some(uncut) = c.chain_uncut {
             line.push_str(&format!(" chain_uncut={uncut}"));
@@ -585,7 +596,7 @@ pub fn line(n: usize, r: &GcRecord) -> String {
         line.push_str(&format!(
             " threads={} prep_ns={} roots_ns={} scan_ns={} weak_ns={} eph_ns={} symbols_ns={} \
              weakpass_ns={} join_ns={} ids_ns={} census_ns={} install_ns={} lane_words_min={} \
-             lane_words_max={} symbol_slots={}",
+             lane_words_max={} symbol_slots={} symbol_array_ns={}",
             p.threads,
             p.prep_ns,
             p.roots_ns,
@@ -600,7 +611,8 @@ pub fn line(n: usize, r: &GcRecord) -> String {
             p.install_ns,
             p.lane_words_min,
             p.lane_words_max,
-            p.symbol_slots
+            p.symbol_slots,
+            p.symbol_array_ns
         ));
     }
     line
@@ -893,9 +905,12 @@ mod tests {
                 " slide_ns=",
                 " clear_ns=",
                 " install_ns=",
+                " symbols_ns=",
+                " symbol_slots=0",
             ] {
                 assert!(text.contains(field), "{field}: {text}");
             }
+            assert!(c.symbols_ns <= c.mark_ns, "a part of the mark: {c:?}");
         }
         assert!(
             mine[0].compact.is_some_and(|c| c.moved_words > 0),

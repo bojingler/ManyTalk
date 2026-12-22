@@ -232,6 +232,15 @@ the weak pass over the marked weak objects in place, the ephemerons' fixpoint by
 the old one, the stripes' totals scanned and the regions' two sweeps of waits (A.4); its marking,
 summary, slides and the clearing of its bitmap are phases of the job.
 
+*Amended 2026-12-22 (ADR-038 H (d); slice WS-S3):* the symbol table's row above is no serial step
+any more where the table is large. Since the table is hashed (ADR-038 B) no entry moves and a slot
+depends on no other, so its pass is one more phase of the job, in the copy after the fixpoint's last
+scan and before the helpers are let go, in the compaction after the marking's last phase; the leader
+stores the two counts. A small table, a collection at one thread and a re-form's rebuild stay on the
+leader (ADR-038's notes of slice WS-S3). Since slice WS-S3b the copy's first step moves no array
+either: the leader reserves the array's place, and the pass reads its slots in from-space (ADR-038's
+notes of slice WS-S3b).
+
 **A.6 Where the prototype and the earlier records disagree.**
 
 - ADR-030's sketch of P8.5 parallelised "only `scan_all`'s copy ... over the parked workers". The

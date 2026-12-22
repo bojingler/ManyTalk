@@ -616,6 +616,11 @@ Each is recorded in the documents for the stream that next works there:
   mt-heap's `shadow_tests` fail at times on a heavily loaded machine and pass alone:
   `a_near_whole_slide_runs_its_chain_within_n_over_t_and_the_cap_with_a_buffer_a_thread` and
   `copy_threads_raised_at_run_time_find_their_buffers` (WS-S3's look).
+- **A re-form's rebuild of the symbol table** (ADR-038's notes of slice WS-S3) is one thread's: 2.9 %
+  of the re-form's stop in today's image, 13.6 % at 10 000 classes and 18.6 % at 30 000 (0.3, 4.5
+  and 11.9 ms of 10, 32 and 65 ms, counted, for scale only). It places each Symbol by those before
+  it, so it is another algorithm than the shared weak pass; only `RuntimeDiagnostics
+  collectCodeGarbage` leads a re-form.
 - **Level 0's tables at run time** (WS-K82): sized when the session opens, so an application
   loaded into the image later keeps the start-time sizes; growing them on evictions is the option
   left.

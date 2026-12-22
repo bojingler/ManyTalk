@@ -83,9 +83,16 @@
 //! **The serial steps** stay serial (A.5) and are timed per collection in the measuring build
 //! `gc-log` (`gc_log::ParLog`): the roots (traced on the leader, where the weak policy's
 //! reports and the ephemeron roots' naming are thread-local), the weak policy's decisions, the
-//! ephemerons' fixpoint, the symbol table's settlement, the weak pass, the chunks' merge, the
-//! `IdTable`'s rebuild from the pairs the threads collected and the tag census from the tags they
-//! noted.
+//! ephemerons' fixpoint, the weak pass, the chunks' merge, the `IdTable`'s rebuild from the pairs
+//! the threads collected and the tag census from the tags they noted.
+//!
+//! **The symbol table's pass** (ADR-038 H (d); slice WS-S3) follows the fixpoint's last scan as one
+//! more phase of the job, over a table large enough to be worth it: the threads share the array's
+//! slots and copy no object. Why each of them then sees every survivor's forwarding, and why the
+//! phase can begin no earlier and end no later, is written at [`crate::gc::SymbolPass`]. A small
+//! table's pass, one thread's and a re-form's rebuild run on the leader once the helpers are gone.
+//! Whoever settles them, the slots are read in from-space, and nothing copies them: the leader's
+//! first step reserves the array's place and stores its headers (`Job::reserve`; slice WS-S3b).
 //!
 //! **Views** (ADR-032 F item 4, ADR-027 B.1 (ii) as amended; slice WS-R1P.2). On Windows'
 //! reservation arm an operation reads a semispace through a `View`, the words below its bump
@@ -804,8 +811,8 @@ mod imp {
     use crate::census::{FIRST_CENSUSED_TAG, TagCensus};
     use crate::ephemeron::{self, EphemeronIndex, EphemeronRootTable, Waiter};
     use crate::gc::{
-        Collected, KeyState, Roots, SymbolTable, Visit, WeakPolicySource, key_state, process_weak,
-        settle_symbols,
+        Collected, KeyState, Roots, SymbolPass, SymbolTable, Visit, WeakPolicySource, key_state,
+        process_weak, settle_slots, settle_symbols, store_table_counts,
     };
     use crate::handshake::{Backoff, WorkerSlot};
     use crate::ids::IdTable;
@@ -836,6 +843,9 @@ mod imp {
         Objects(usize, usize),
         /// Oop slots `start..end` of one object's body.
         Slots(usize, usize),
+        /// The slots `start..end` of the symbol table's array, to settle ([`SymbolPass`]; ADR-038
+        /// H (d), slice WS-S3): the work of a phase of its own, after the fixpoint's last.
+        Symbols(usize, usize),
     }
 
     impl Work {
@@ -844,7 +854,7 @@ mod imp {
         #[inline(always)]
         fn end(self) -> usize {
             match self {
-                Work::Objects(_, end) | Work::Slots(_, end) => end,
+                Work::Objects(_, end) | Work::Slots(_, end) | Work::Symbols(_, end) => end,
             }
         }
     }
@@ -1123,6 +1133,10 @@ mod imp {
         /// every other copy: a reference into the region is mapped through it, else left as it
         /// is (the address test).
         region_map: Option<&'a crate::reform::RegionMap>,
+        /// The heap's symbol table as the copy found it, and its pass where the threads share it
+        /// (ADR-038 H (d); slice WS-S3).
+        symbols: Option<SymbolTable>,
+        pass: SymbolPass,
         nil: AtomicU64,
         census_span: u32,
         deferred: Mutex<EphemeronIndex>,
@@ -1433,9 +1447,11 @@ mod imp {
             let cell = &src.words[i];
             // Acquire (the review's finding m4): a forwarding header read here is the winner's
             // release store, so the copy it names is written before this thread can use the
-            // address. Today no thread reads a copy through an address it loaded during a phase
-            // (each object is scanned by the thread that copied it or got its range through a
-            // deque's mutex), so a relaxed load would do; acquire keeps that true if it changes.
+            // address — but for the symbol table's array, whose slots are not written before the
+            // pass (`Job::reserve`) and which nothing reads. Today no thread reads a copy through
+            // an address it loaded during a phase (each object is scanned by the thread that copied
+            // it or got its range through a deque's mutex), so a relaxed load would do; acquire
+            // keeps that true if it changes.
             let mut raw = cell.load(Ordering::Acquire);
             let mut backoff = Backoff::new();
             loop {
@@ -1569,6 +1585,17 @@ mod imp {
                         self.forward_item(lane, b, e);
                     }
                 }
+                Work::Symbols(b, e) => {
+                    let end = self.pass.piece(b, e);
+                    if end < e {
+                        lane.work.push(Work::Symbols(end, e));
+                    }
+                    let table = self.symbols.as_ref().expect("its slots are the work");
+                    let to = self.view(lane);
+                    let body = self.pass.first();
+                    let settled = settle_slots(self.from, to, self.nil(), table, body, b..end);
+                    self.pass.add(lane.me, settled);
+                }
             }
             if self.batched {
                 self.flush(lane);
@@ -1659,7 +1686,7 @@ mod imp {
             };
             if label == u32::MAX {
                 let dst = self.lane_target(lane, n);
-                let f = self.place(lane, w, src, i, &shape, dst);
+                let f = self.place::<true>(lane, w, src, i, &shape, dst);
                 self.view(lane).store(s, f.raw());
                 return;
             }
@@ -1697,7 +1724,7 @@ mod imp {
                 let (start, k) = self.label_block(li, &sizes[j..]);
                 let mut dst = start;
                 for p in &batch[j..j + k] {
-                    let f = self.place(lane, p.w, self.from, p.i, &p.shape, dst);
+                    let f = self.place::<true>(lane, p.w, self.from, p.i, &p.shape, dst);
                     self.view(lane).store(p.slot, f.raw());
                     dst += p.shape.total_words();
                 }
@@ -1726,9 +1753,10 @@ mod imp {
         /// its words, the ephemerons waiting on it released, its forwarding header stored
         /// (release), and what the serial steps collect noted. Answers its to-space reference.
         /// `fwd` keeps its own text of these steps, so that the copy without labels compiles as
-        /// it did.
+        /// it did. Without `BODY` the words past the headers and the length are left as `dst` holds
+        /// them ([`Job::reserve`]).
         #[inline]
-        fn place(
+        fn place<const BODY: bool>(
             &self,
             lane: &mut Lane<'a>,
             w: Oop,
@@ -1749,14 +1777,15 @@ mod imp {
             };
             self.view(lane).store(dst + 1, h1);
             lane.note((h1 >> 32) as u32, self.census_span);
+            let end = if BODY { n } else { shape.body_offset };
             #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
-            for k in 2..n {
+            for k in 2..end {
                 self.view(lane).store(dst + k, src.load(i + k));
             }
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-            for (t, f) in self.view(lane).words[dst + 2..dst + n]
+            for (t, f) in self.view(lane).words[dst + 2..dst + end]
                 .iter()
-                .zip(&src.words[i + 2..i + n])
+                .zip(&src.words[i + 2..i + end])
             {
                 t.store(f.load(Ordering::Relaxed), Ordering::Relaxed);
             }
@@ -1775,6 +1804,36 @@ mod imp {
                 lane.weak.push(dst);
             }
             nref
+        }
+
+        /// **The symbol table's array `w` given its place, its slots not copied** (ADR-038 H (d);
+        /// slice WS-S3b): its headers and its length stored in to-space, its forwarding header in
+        /// from-space, what the serial steps collect noted, as for a copied object. Its slots are
+        /// the pass's to write, all of them ([`settle_slots`]), from the words they hold in
+        /// from-space; until then nothing reads them ([`SymbolPass`]). Answers its to-space index.
+        /// For the leader, before anything else is copied: no thread has work yet, so none can
+        /// reach the array beside it, and it takes no claim.
+        fn reserve(&self, lane: &mut Lane<'a>, w: Oop) -> usize {
+            let i = self.from.index(w);
+            let shape = shape_of(self.from, i, Header0::from_raw(self.from.load(i)));
+            let n = shape.total_words();
+            let label = if self.chunk_labels.is_empty() {
+                u32::MAX
+            } else {
+                self.chunk_labels
+                    [chunk_of(self.from_chunks, i).expect("every object lies in a chunk")]
+            };
+            let dst = if label == u32::MAX {
+                self.lane_target(lane, n)
+            } else {
+                self.label_target(label as usize, n)
+            };
+            self.place::<false>(lane, w, self.from, i, &shape, dst);
+            #[cfg(any(test, feature = "heap-verify"))]
+            for k in shape.body_offset..n {
+                self.view(lane).store(dst + k, crate::gc::UNSETTLED);
+            }
+            dst
         }
 
         /// A deferred ephemeron or ephemeron root whose key this thread copied (ADR-023 D.1, D.4).
@@ -1826,6 +1885,10 @@ mod imp {
                 Work::Slots(b, e) if e - b >= SPLIT_MIN => {
                     let mid = b + (e - b) / 2;
                     Some((Work::Slots(b, mid), Work::Slots(mid, e)))
+                }
+                Work::Symbols(b, e) if e - b >= SPLIT_MIN => {
+                    let mid = b + (e - b) / 2;
+                    Some((Work::Symbols(b, mid), Work::Symbols(mid, e)))
                 }
                 Work::Objects(b, e) if e - b >= SPLIT_MIN => {
                     let half = b + (e - b) / 2;
@@ -2282,11 +2345,12 @@ mod imp {
             }
         }
 
-        /// `Copier::copy_unscanned`: the symbol table's array, the copy's first object, its slots
-        /// never taken as work.
-        fn copy_unscanned(&mut self, w: Oop) -> usize {
-            let copied = self.fwd(w);
-            let at = self.to().index(copied);
+        /// The symbol table's array, the copy's first object: its place reserved
+        /// ([`Job::reserve`]), its slots never taken as work, whoever settles them — this thread
+        /// alone and a re-form's rebuild read them in from-space as the shared pass does, so there
+        /// is one form for all three. `Copier::copy_unscanned` copies the whole array.
+        fn reserve_symbols(&mut self, w: Oop) -> usize {
+            let at = self.job.reserve(&mut self.lane, w);
             let end = at
                 + self
                     .to()
@@ -2300,6 +2364,40 @@ mod imp {
             }
             self.lane.work.retain(|w| *w != Work::Objects(at, end));
             at
+        }
+
+        /// The symbol table's pass shared by the job's threads ([`SymbolPass`]; ADR-038 H (d),
+        /// slice WS-S3), its array's place at `at`: a phase of the job after the fixpoint's last,
+        /// then the counts. `None` when the pass stays the leader's, for [`settle_symbols`] once
+        /// the helpers are gone.
+        fn share_symbols(&mut self, at: usize) -> Option<crate::gc::SymbolsSettled> {
+            let job = self.job;
+            let table = job.symbols.as_ref()?;
+            if job.region_map.is_some() {
+                return None;
+            }
+            let to = self.to();
+            let body = at
+                + to.shape_at(at)
+                    .expect("copied objects have valid headers")
+                    .body_offset;
+            let slots = body..body + table.slots;
+            let ranges = job.pass.ranges(slots, job.deques.len())?;
+            debug_assert!(
+                !self.lane.has_work(),
+                "nothing is left to copy before the symbol table's pass"
+            );
+            let ranges = ranges.rev().map(|(b, e)| Work::Symbols(b, e));
+            self.lane.work.extend(ranges);
+            // Not `Leader::scan`: nothing is carved in this phase, and its time is the pass's.
+            job.scan(&mut self.lane, &mut self.weak);
+            let settled = job.pass.total(table.slots);
+            let tombstones = table.tombstones + settled.dropped;
+            store_table_counts(job.from, to, table, settled.kept, tombstones);
+            Some(crate::gc::SymbolsSettled {
+                dropped: settled.dropped as u64,
+                slots: settled.slots as u64,
+            })
         }
     }
 
@@ -2462,6 +2560,8 @@ mod imp {
             let local = self.low_latency().then(|| self.local_space().view());
             let job = Job {
                 region_map: region_map.as_ref(),
+                symbols,
+                pass: SymbolPass::new(),
                 from,
                 local,
                 to,
@@ -2508,12 +2608,21 @@ mod imp {
             };
             let mut visited: u64 = 0;
             let mut symbol_array = None;
+            let mut shared = None;
             let mut body = |leader: &mut Leader<'_, '_>| {
                 lap!(leader.laps, prep_ns);
-                // ADR-023 D.3: the symbol table's array first, its slots never traced.
-                symbol_array = symbols
+                // ADR-023 D.3: the symbol table's array first, its slots never traced — nor
+                // copied (slice WS-S3b).
+                #[cfg(feature = "gc-log")]
+                let array_start = std::time::Instant::now();
+                symbol_array = job
+                    .symbols
                     .as_ref()
-                    .map(|table| leader.copy_unscanned(table.array));
+                    .map(|table| leader.reserve_symbols(table.array));
+                #[cfg(feature = "gc-log")]
+                {
+                    leader.laps.log.symbol_array_ns = array_start.elapsed().as_nanos() as u64;
+                }
                 // ADR-023 C.3, D.4: the processes traced from here on report themselves, and the
                 // holders of ephemeron roots name their pairs, on this thread.
                 weak::begin_reports();
@@ -2570,6 +2679,10 @@ mod imp {
                 lap!(leader.laps, weak_ns);
                 leader.finish_ephemerons();
                 lap!(leader.laps, eph_ns);
+                // ADR-023 D.3: the strong edges are closed and the fixpoint done — nothing copies
+                // a Symbol from here on (ADR-038 H (d)).
+                shared = symbol_array.and_then(|at| leader.share_symbols(at));
+                lap!(leader.laps, symbols_ns);
             };
             if threads > 1 {
                 let slot = self.copiers.slot();
@@ -2595,16 +2708,17 @@ mod imp {
                 };
                 body(&mut leader);
             }
-            // ADR-023 D.3: the strong edges are closed and the fixpoint done — nothing copies a
-            // Symbol from here on —, the helpers gone (on the reservation's arm the to-space viewed
-            // once more: the job's retraction waited for every helper, after their carves).
+            lap!(leader.laps, join_ns);
+            // The helpers are gone: on the reservation's arm the to-space viewed once more (the
+            // job's retraction waited for every helper, after their carves).
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
             let to = to.view();
             #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
             let region = self.region_space();
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
             let region = self.region_space().view();
-            let settled = match (&symbols, symbol_array) {
+            // The symbol table's pass where the threads did not share it.
+            let settled = shared.unwrap_or_else(|| match (&symbols, symbol_array) {
                 (Some(table), Some(at)) => settle_symbols(
                     from,
                     to,
@@ -2614,7 +2728,7 @@ mod imp {
                     job.region_map.map(|map| (map, region)),
                 ),
                 _ => crate::gc::SymbolsSettled::default(),
-            };
+            });
             lap!(leader.laps, symbols_ns);
             let weak_cleared = process_weak(
                 from,

@@ -5,8 +5,9 @@ Symbols weak, with selectors and class names collected at a full collection wher
 (section H), no stopgap in the 0.8 series. Written by slice WS-S0, 0.9.0's design round (documents
 and untimed counts only, no runtime code changed), amended the same day after the review RV-S0 (the
 rehash rule, one hash function, the readers it had missed, the numbers restated, the block move
-weighed) and after D201 (slice WS-S0b: the decisions, section H). S1 is built (the implementation
-notes at the end); S2, the hold, follows (section D).
+weighed) and after D201 (slice WS-S0b: the decisions, section H). S1 is built, and
+S3, the weak pass split over the collection's threads (the implementation notes at the end); S2, the
+hold, follows (section D).
 Date: 2026-12-17
 Spec: §1.1, §1.7.5, §2.2, §28.3, §33 (decision D2: the image is a build artefact of the sources).
 ADR-005 (the image format's section 4, "the weak symbol table"), ADR-019 C.6, ADR-021 C.3, ADR-023
@@ -357,6 +358,13 @@ helps." What a full collection is in this heap, and where the restriction helps:
   pass's share of a global stop at application size (its slots and its time in the collection's
   phase log, `gc-log`): above 5 % of the stop, the second table becomes a follow-up of its own; no
   header bit for the semispace's selectors and class names.
+- *Amended 2026-12-22 (slice WS-S3; the integrator's ruling on S1's counts):* the share was above
+  5 % at every size, and the follow-up is another one than (d) named: **the pass is split over the
+  collection's threads**, which the hashed table allows and which serves the semispace's Symbols
+  too (the notes of slice WS-S3); since slice WS-S3b no thread copies the array beside it. The 5 %
+  met at application size in the default configuration is enough for now; the timed reading on a
+  quiet machine tells whether it is, and a second table is off unless that reading says otherwise
+  (what was counted so far: the notes of slice WS-S3b).
 
 ## Consequences
 
@@ -367,7 +375,8 @@ helps." What a full collection is in this heap, and where the restriction helps:
   the least between rehashes: about
   12 MiB more than today at application size.
 - The collector's weak pass reads and writes every slot (2^k) instead of the live entries, writes
-  tombstones instead of compacting and computes no hash.
+  tombstones instead of compacting and computes no hash; over a large table the collection's threads
+  share it (slice WS-S3).
 - One hash function for Symbols in every completer, the stand-ins included.
 - The image format moves to 2 (with ADR-039's dictionaries); format-1 images are refused and
   rebuilt (ADR-039 G).
@@ -558,7 +567,7 @@ from the code, not profiled). The array's own copy grows as well, 16 MiB for 4. 
 section H proposes, spares the pass the region's Symbols only. **The slice proposes another form
 first**: a slot of the hashed table depends on no other, so the pass can be split over the
 collection's threads, which the sorted table's compaction in order did not allow, and that serves
-both settings.
+both settings (built since: the notes of slice WS-S3 below).
 
 **The forcing tests** (`crates/mt-heap/src/symbol_tests.rs` unless named). Those of the table's
 module cannot be built on the base, which has no shared functions; each was seen failing under a
@@ -584,3 +593,247 @@ seeded defect instead.
 On the base itself fail the tests that name the format (`cli.rs`, `lookup.rs`,
 `image_round_trip.rs`, `mcp.rs`): it reads format 1. `executor.rs`'s first test is the base's, on
 the hashed table.
+
+## Implementation notes (slice WS-S3, 2026-12-22)
+
+Slice WS-S3 split the symbol table's pass over the collection's threads, in the copy and in the
+compaction (section H (d) as amended).
+
+**What it is.** One more phase of the collection's job (ADR-032 A.3), after the last one that copies
+or marks: the leader cuts the array's slots into a range for each thread and opens the phase with
+them; the threads take the ranges through the donation deques, settle 8 192 slots at a time, and
+give half of a range away while another thread is idle; the leader adds up what they kept and dropped and
+stores `SIZE` and `TOMBSTONES`. No thread and no wait is new. `mt_heap::gc::SymbolPass` holds what
+the two collectors share.
+
+**The order.** Three things have to hold, and the phases give them:
+
+1. *Every thread sees every survivor.* A Symbol lives when its header holds a forwarding address, or
+   when its bit is set. The thread that stored either did so while it was counted busy in an earlier
+   phase, and lowered the busy count after it (a release); the leader read that count at zero (an
+   acquire). Or the leader stored it itself between two phases, for a root or a value the weak
+   policy kept. Then it published the pass's phase in the same word (a release), and a helper joins
+   the phase by a compare-and-swap of that word (an acquire). The pass's own loads are relaxed.
+2. *The pass cannot begin before the last copy.* Until the ephemerons' fixpoint is done a Symbol not
+   yet reached looks like a dead one. The leader opens the pass's phase once the fixpoint's last
+   phase has ended — no thread busy, every helper out of it —, and the pass reaches no object, so no
+   copy follows it.
+3. *The pass cannot end after the release.* The leader leaves the phase once no thread is busy and
+   every helper that joined has left, and a thread settles and counts while it is busy; the arrays
+   and headers are given up later still, when the job is retracted, which waits until no helper is
+   inside it.
+
+`copy_model.rs` checks them: its model of consecutive phases now carries what each thread has seen,
+handed on by the releases and acquires alone (its properties V and T), with four seeded defects —
+the pass opened beside the last copies, the phase published without a release, joined without an
+acquire, the counts summed before the phase's end. (The leader's own stores between the phases, and
+what slice WS-S3b's pass reads and leaves, are in it since that slice.) In RV-S3's review no run
+failed with these orderings relaxed: the model alone guards them.
+
+**When it is shared.** A table is shared where every thread of the collection has at least a piece
+of it, 8 192 slots: today's 65 536 at up to 8 threads, 131 072 at up to 16. It is a count of slots
+and threads, so a seed repeats. It was chosen by reading the pass both ways in one process, on
+tables of 8 192 to 524 288 slots at 4, 8 and 15 threads, in both collectors (untimed `gc-log`
+medians of 60 collections, for scale only): a phase costs about 4 µs a thread to open and to leave,
+what one thread takes for some 5 000 slots of the region's Symbols.
+
+| Slots | Threads | The leader alone | Shared | The rule |
+|---|---|---|---|---|
+| 8 192 | 4 | 6 µs | 11 µs | alone |
+| 32 768 | 4 | 23 µs | 14 to 16 µs | shared |
+| 32 768 | 8 | 23 µs | 29 to 32 µs | alone |
+| 131 072 | 8 | 91 µs | 46 to 54 µs | shared |
+| 131 072 | 15 | 91 µs | 82 to 86 µs | shared |
+| 524 288 | 15 | about 450 µs | 140 µs | shared |
+
+(The copy with the region on.) The piece's size matters little: 2 048, 4 096 and 8 192 slots read
+alike. Letting only some of the threads join a small table's phase gained at 15 threads and 131 072
+slots (85 to 68 µs) and nothing in today's image, and was left out: it is one more condition in the
+job's protocol.
+
+**The share of a global stop.** Counted as S1 counted it, with the `gc-log` build: 40 requested
+collections a run, the parallel executor, the shipped choice of threads (mostly 8), three rounds on
+a machine other work shared; ratios of one stop, no timed reading. The base is the slice's own with
+S1's fixes and ADR-039's dictionaries, its images the same. The medians' range:
+
+| Point | Slots | the region on: before | after | `--gc-frozen-code off`: before | after |
+|---|---|---|---|---|---|
+| `c0` | 65 536 | 11.2 to 11.4 % | 8.2 to 8.8 % | 11.5 to 12.0 % | 5.7 to 5.9 % |
+| `c10000m14` | 1 048 576 | 24.7 to 24.9 % | 5.7 to 5.8 % | 37.1 to 38.3 % | 8.6 to 9.1 % |
+| `c30000m10` | 2 097 152 | 23.2 to 23.6 % | 4.5 to 4.8 % | 46.4 to 46.9 % | 10.2 to 10.3 % |
+
+*The cut moved.* S1's table above counted the helpers' end, the wait until every helper has left the
+job, in the pass; `gc-log`'s field `join` was documented to hold it and holds it now, in both arms
+here. With `join` (and the chunks' merge in it) added the shares are, before and after: 14.7 to 15.1
+and 11.2 to 12.8 % at `c0`, 25.4 to 25.6 and 6.6 to 6.8 % at `c10000m14`, 23.5 to 24.0 and 4.9 to
+5.3 % at `c30000m10`, the region on. That wait is every parallel collection's, whatever the pass
+does.
+
+*A table grown at run time* (today's image with names interned and held, 8 threads, two rounds; its
+length by the amended rule of section B, half the old one's at the first and the last):
+
+| Names more | Slots | the region on: before | after | off: before | after |
+|---|---|---|---|---|---|
+| 20 000 | 131 072 | 30 to 32 % | 12 to 13 % | 22 % | 7 % |
+| 60 000 | 262 144 | 41 to 42 % | 13 % | 34 to 35 % | 10 % |
+| 120 000 | 524 288 | 44 to 45 % | 13 % | 35 % | 9 to 10 % |
+
+*The compaction* (`--gc-compact always`, 8 threads, two rounds): 10 to 12 % to 3.4 % at `c0`, 21 to
+22 % to 2 % at `c10000m14`, 20 to 22 % to 1.5 % at `c30000m10`; with the region off 5 to 6 % to 3 %,
+11 to 12 % to 2.4 % and 7 % to 1.2 %.
+
+**What is left, and why.** The region on, the copy's pass is within section H (d)'s 5 % at
+`c30000m10`, a little above it at `c10000m14` and above it at `c0` and for grown tables; the region
+off it is above it at every size; the compaction's is within it everywhere. Three causes, read from
+the counts beside the shares:
+
+1. *Today's image.* The pass takes some 35 µs of a stop of 0.4 ms. Eight threads have 8 192 slots
+   each, and opening and leaving the phase costs about as much as settling them.
+2. *The large tables.* Eight threads take a sixth of the one thread's time at `c30000m10` and an
+   eighth with the region off: they read and write 16 MiB of slots, more than a core's cache holds.
+   The memory's bandwidth is the likely limit; it was not profiled.
+3. *Symbols outside the region*, all of them with the region off and the grown tables' new ones. The
+   pass loads each one's header, anywhere in from-space, where a region Symbol is told by its
+   address.
+
+The threads must also get a processor: in a round beside a burst of other load the shares after were
+9 to 17 %. A second table (section H) would take the region's Symbols out of the pass, nearly all of
+them in a built image, and leave the rows with the region off and the names interned at run time as
+they are; it is not built (section H (d) as amended).
+
+**The re-form stays serial.** A frozen region's re-form rebuilds the table, and its rebuild places
+each Symbol by those placed before it: another algorithm, not this pass on more threads. Its share
+of the re-form's stop is 2.9 % at `c0`, 13.6 % at `c10000m14` and 18.6 % at `c30000m10` (0.3, 4.5
+and 11.9 ms of 10, 32 and 65 ms, for scale only; counted before S1's fixes and ADR-039's
+dictionaries), above 5 % at application size. Only `RuntimeDiagnostics collectCodeGarbage` leads
+one, by hand. **An open item** (docs/roadmap.md): a rebuild on the collection's threads.
+
+**Beside the question: the array's own copy.** Every copy moved the table's array first, on the
+leader alone, before the threads had work: 36 µs at `c0`, 570 µs at `c10000m14` and 1 165 µs at
+`c30000m10` (for scale only, counted with the re-form's), about a quarter of the stop at the last
+and several times the shared pass. The shares above leave it out. Slice WS-S3b took it away (the
+notes below).
+
+**The forcing tests** (`crates/mt-heap/src/symbol_tests.rs`; the model in `mt-conformance`). Every
+table is shared in them through a seam of the test build (`share_symbols_here`), whatever its size.
+Each was seen failing under the defects beside it, in the copy and in the compaction where both hold
+the step; those marked † ended the process, at the run-time check that the pieces add up to the
+table's slots or at a word that is no object's address, and were caught again with that check taken
+out.
+
+| Test | What it forces | Seeded defects it caught |
+|---|---|---|
+| `the_shared_pass_settles_every_table_as_the_serial_copy_does` | every slot, `SIZE`, `TOMBSTONES` and the Symbols dropped, against the serial copy's: 8 to 16 384 slots, 2 to 16 threads, pieces of 1 to 8 192 slots, the region on and off, two collections | a piece skipped †; a thread's range skipped †; a slot settled twice † (in the copy a wrong count alone since slice WS-S3b); a range's halves overlapping †; `SIZE` or `TOMBSTONES` the last piece's; `SIZE` the leader's alone; a table shorter than the threads cut into ranges of no slot †; the counts not stored |
+| `a_table_is_shared_where_each_thread_has_a_piece_of_it` | the threshold, one slot size to each side, and one thread | no threshold; one thread sharing |
+| `the_shared_pass_sees_what_the_ephemerons_fixpoint_reached_last` | a chain of ephemerons whose last value alone holds a Symbol | the pass before the fixpoint |
+| `the_helpers_take_pieces_of_the_shared_pass` | the helpers settle pieces of a large table | their work never handed out |
+| `a_re_form_drops_the_regions_symbols_and_rebuilds_the_table` | the re-form's rebuild | a re-form sharing the pass |
+| `copy_model.rs` | the order above, every interleaving | the four named there |
+
+The image suite ran with the pass shared, a stress collection every 10 000 allocations and the
+three verifiers in one binary: both executors, the region on and off, compaction at every
+collection, the JIT on and off, and `--low-latency`.
+
+## Implementation notes (slice WS-S3b, 2026-12-22)
+
+**No thread copies the table's array.** The parallel copy's first step reserves the array's place in
+to-space and stores its two headers, its length word where it has one, and its forwarding header in
+from-space; hash, tag, ID, label and the counts of objects and words are a copied object's. The
+pass reads each slot in from-space and stores the settled word in to-space: the table is read once
+instead of twice, by all the threads where they share the pass. The compaction moves its objects in
+place and had no such copy; it is unchanged.
+
+**One form, not two.** The leader's own pass (one thread, a small table) goes the same way, over
+the whole range, through the same function, `settle_slots`: so there is one rule for what the
+reserved slots hold and who may read them, and the leader reads the table once too. A re-form's
+rebuild already read its entries in from-space and stored every slot of the new array, so it did not
+change. The serial copy (`Copier`, the tests' oracle) still copies the whole array, and the pass
+overwrites every slot of it: the oracle checks the reservation by not having one.
+
+**Nothing reads the reserved slots before the pass has stored them:**
+
+| Reader | Why it does not |
+|---|---|
+| the scans, donated ranges among them | the array's range is taken from the leader's work before any thread has work, as before; in a chunk with other objects the scan begins behind it, and a labelled chunk's objects are work one by one |
+| whoever meets a reference to the array: the table, a grower's root, a weak slot, an ephemeron's key | it takes the address from the forwarding header, stored with the reservation |
+| a walk over a chunk (the shape walk) | it reads headers and length words, which the reservation stores |
+| the weak policy's settlement and the ephemerons' fixpoint | they read weak objects and ephemerons; a key's state is its header's |
+| the tag census, `gc-census`, `frozen-census` | the tag comes from the second header as it is stored; the measuring builds read from-space headers after the copy |
+| `heap-verify`, `barrier-verify`, `frozen-verify` | they check the old space before the copy and the new one after the collection, when every slot is settled; none runs inside it |
+| `--low-latency` | a global stop's copy is this one, with the local spaces as further from-spaces; a local collection copies no shared object |
+| Windows' view of to-space | the reservation covers the whole array in the leader's view; a thread that takes a range covers its end before it stores |
+| a mutator, the image's writer | the space is the heap's, and a save's words are written, only once the copy has returned |
+
+**The order.** The pass reads two things more by relaxed loads than S3's did: the array's slots in
+from-space, which the mutators stored before the stop and the leader holds from the stop on, and
+where the array's slots begin in to-space, which the leader stores before it publishes the phase.
+Both reach a helper as the survivors' headers do. The slots it stores are the leader's once it has
+left the phase, and the mutators' once the leader ends the stop. `copy_model.rs` has each of these
+stores now, the leader's own copies between the phases too (RV-S3's finding), a mutator that reads
+the slots after the stop (its property M), and four more seeded defects: the leader's store after
+the publish, a thread leaving without a release, a piece settled after its thread left, the stop
+ended without a release.
+
+**What the slots hold until then:** what the semispace held there before, an older collection's
+words or zero. In the test builds and under `heap-verify` the reservation fills them with a word
+that no space covers (`UNSETTLED`), so that an early reader, or a slot never settled, fails at once
+and not by chance. **If a collection fails in between,** nobody sees them: a panic in a copy with
+helpers ends the process, as it did; at one thread it unwinds with the to-space not installed, and
+from-space, half forwarded, is as unusable as it was before this slice; a refused commit on Windows
+ends the process.
+
+**What the run-time guard sees now.** It is a count: the slots settled must be as many as the table
+has, in every build (`SymbolPass::total`). A slot settled twice used to become a wrong reference; in
+the copy it takes the same word twice now, and only the counts are wrong, which the sum shows. A
+slot never settled holds an old word, and the sum shows it too. One slot left out and another
+settled twice pass it, in the copy and in the compaction, S3's form as this one. What rules that out
+is the partition: the ranges are cut end to end, a piece is taken from a range's front and a
+donation from its back, so each slot lies in one range at any time. The test builds would find it by
+the fill word and by the comparison with the serial copy, slot for slot; the shipped build does not
+look for it.
+
+**The share of a global stop, the array's place and the pass together.** `gc-log` reads the first as
+`symbol_array_ns`, a part of `roots_ns`. 40 requested collections a run, the parallel executor, the
+shipped choice of threads (mostly 8), five rounds on a machine other work shared (load 11 to 13);
+ratios, no timed reading. The base is S3's form, the images the same. The medians' range, the
+median of the five in brackets:
+
+| Point | Slots | the region on: before | after | `--gc-frozen-code off`: before | after |
+|---|---|---|---|---|---|
+| `c0` | 65 536 | 17.1 to 18.9 % (18.0) | 9.9 to 13.4 % (12.0) | 9.1 to 9.7 % (9.2) | 3.6 to 6.8 % (6.5) |
+| `c10000m14` | 1 048 576 | 29.6 to 31.2 % (30.1) | 8.3 to 10.9 % (8.7) | 17.8 to 21.9 % (21.7) | 11.6 to 12.8 % (11.9) |
+| `c30000m10` | 2 097 152 | 27.0 to 28.8 % (28.2) | 6.5 to 8.5 % (7.0) | 23.6 to 23.9 % (23.7) | 13.7 to 15.8 % (14.1) |
+
+Five rounds at `--gc-threads 8` read alike (18.2 to 11.1, 30.5 to 10.0 and 28.5 to 8.2 %, the region
+on). At one thread, one round, the sum fell too: 18.0 to 11.8, 22.1 to 15.2 and 19.8 to 13.4 % with
+the region on, by a point or less with it off. The place costs under a microsecond at every size,
+where the copy cost 36, 590 and 1 200 µs.
+
+*Beside the 5 % of section H (d).* The pass alone read 4.7 to 7.5 % at application size in the base
+arm here, the region on (S3's rounds, on a less busy machine, 4.5 to 5.8 %). It reads 6.5 to 10.9 %
+now, since it does what the leader's copy did before it: the cold read of the old array and the cold
+store of the new one. So with the array's cost counted, which S3's table left out, the share at
+application size is between a quarter and a third of what it was, and by these counts **still above
+5 %** in the default configuration. The timed reading on a quiet machine decides what follows, as
+section H (d) says.
+
+**The forcing tests.** S3's sixteen defects, and six of them again without the guard, were each
+caught on this form. New ones, in `symbol_tests.rs`:
+
+| Seeded defect | What caught it |
+|---|---|
+| a range left out and another settled twice, which the guard does not see; the same without the fill word; a range left out with neither guard nor fill word | the comparison with the serial copy and the table's own check |
+| the first header not stored; the length word not stored; the forwarding header not stored | the table's check, the array's walk; for the length word an array of 2^24 slots |
+| the second header (hash, tag) not stored | `a_labelled_array_and_one_of_overflow_length_are_settled_from_their_reservation`, by its assertion on hash, tag, ID and label, added because the test passed without it |
+| the array's shape read in from-space after its header had become a forwarding one | the same test: a short array's shape comes out right by chance, the long one's does not |
+| the slots read from the headers on, or one word early; read in to-space, as before this slice | the table's check in nearly every test |
+| a tombstone not stored; the array's first slot not handed to the helpers | the same |
+| the array's range left as scan work, in the open chunk or in a chunk of its own | the fill word, at the first slot scanned |
+
+The image suite ran as for slice WS-S3, twelve runs with the three verifiers in one binary, the pass
+shared at 4, 8 and 15 threads. An image built by this form is byte for byte the one S3's form built.
+
+**Beside the question: other large objects.** The copy moves every object whole on the one thread
+that claimed it, and only its scan is shared, so any other array of a million slots costs its thread
+what the table's did, about 0.6 ms for 8 MiB. It holds up nobody else: the threads have the rest of
+the heap meanwhile, which they did not have while the leader copied the table's array first.

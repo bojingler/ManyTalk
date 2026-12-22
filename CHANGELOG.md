@@ -75,6 +75,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **`check.sh`'s interrupt tests on Windows** (0.8.2's known limit; D202):
   `tools/tests/test_check_interrupt.py` hands its bash program to bash as a file instead of one
   `-c` argument, which Git Bash's runtime cut at 8 186 characters; both Windows tests pass again.
+- **A heap test that hung on a loaded machine** (WS-K66, WS-K99; slice WS-S3), in two places: a
+  collection waited for the handle of a worker that had finished, or for the main thread's while
+  that attached the next worker, which waits for the collection. The test's defects alone.
 
 ### Changed
 
@@ -96,6 +99,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   a Symbol after a rehash, 384 KiB more in today's image, and doubles as it grows. The loader
   refuses an image without a symbol table, with one a lookup could not trust, or with a completed
   Symbol whose name is not UTF-8 or whose stored hash is not its name's.
+- **The symbol table's weak pass runs on the collection's threads** (ADR-038 H (d); slices WS-S3 and
+  WS-S3b). One thread read the table's every slot while the copy ran on up to sixteen, 23 % of a
+  global stop at 30 000 classes, and before that it copied the table's array while the others had no
+  work. The slots are shared now where each thread has 8 192 of them, in the parallel copy and in the
+  compaction (S3: the pass alone about 5 % at 30 000 classes, 6 % at 10 000, 8 to 9 % in today's
+  image). The copy reserves the array's place and the pass reads its slots where they lay (S3b): the
+  array and the pass together fell from 27 to 31 % of a stop to 7 to 11 % at application size, from
+  17 to 19 % to 10 to 13 % in today's image, and without the code region from 18 to 24 % to 12 to
+  16 % at application size. Counted on a shared machine, no timed reading. `gc-log` reads the pass of
+  a compaction too, the helpers' end apart from it, and the array's part (`symbol_array_ns`).
 - **The job slot's refused claims are counted** (ADR-032 A.3, slice WS-K99's claim of the entry
   word; RV-K99's nit; slice WS-LS2): `RuntimeDiagnostics copyThreads` appends `refusedClaims`, the
   jobs that found the copy threads' slot holding another heap's and ran without helpers; the
