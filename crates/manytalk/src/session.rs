@@ -1430,7 +1430,8 @@ impl From<Run> for Outcome {
 /// checkout's that [`find_corpus`] finds for a project (slice WS-CC3, its review's m1): a
 /// checkout's binary, which has no `kernel.mtimage` beside it, would then write
 /// `build/kernel.mtimage` into any directory it runs in, where a release binary takes the image
-/// beside it and writes nothing; it fails here instead, naming the places it looked.
+/// beside it and writes nothing; it fails here instead, naming the places it looked. A default
+/// image of another image format is refused with the remedy ([`default_image_readable`]).
 pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, String> {
     if let Some(path) = image {
         return if path.is_file() {
@@ -1452,7 +1453,7 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
     }
     let path = PathBuf::from(DEFAULT_IMAGE);
     if path.is_file() {
-        return Ok(path);
+        return default_image_readable(&path).map(|()| path);
     }
     if let Some(bundled) = executable_dir().map(|dir| dir.join(BUNDLED_IMAGE))
         && bundled.is_file()
@@ -1498,6 +1499,36 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
         corpus.display()
     );
     Ok(path)
+}
+
+/// Whether the working directory's default image at `path` is of the image format this binary
+/// reads (ADR-039 G; slice WS-S1): an older one is refused by every loader (the administrator's
+/// decision D201 (1)), and here with the reason it was chosen — it takes precedence over the image
+/// next to the executable, so that a release unpacked into an old checkout meets the checkout's.
+/// It is never rebuilt behind the user's back. Any other fault of the file is the load's to
+/// report.
+fn default_image_readable(path: &Path) -> Result<(), String> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    let read = std::fs::File::open(path).and_then(|file| file.take(16).read_to_end(&mut head));
+    if read.is_err() || head.len() < 16 || head[..8] != mt_heap::MAGIC {
+        return Ok(());
+    }
+    let version = u64::from_le_bytes(head[8..].try_into().expect("eight bytes"));
+    if version == mt_heap::FORMAT_VERSION {
+        return Ok(());
+    }
+    let error = mt_heap::ImageError::UnsupportedVersion(version);
+    let bundled = executable_dir()
+        .map(|dir| dir.join(BUNDLED_IMAGE))
+        .filter(|bundled| bundled.is_file())
+        .map_or(String::new(), |bundled| {
+            format!(" over {}", bundled.display())
+        });
+    Err(format!(
+        "{}: {error}; the working directory's image takes precedence{bundled}: rebuild or remove it",
+        path.display()
+    ))
 }
 
 /// The default ceiling in words this process's system granted after refusing a larger one, 0 until

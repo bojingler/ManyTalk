@@ -87,12 +87,14 @@ fn build_inspect_verify_the_corpus() {
     // version 8 (ADR-021 F.1, slice M7.0): the declarations record's `{ name. form }` pairs;
     // version 9 (ADR-021 E.4 b, slice WS-A11.3): the ASCII kind, which most byte values carry;
     // version 10 (ADR-023 B.2, D.2, slice WS-W2.1): the weak format under the weak policy;
-    // version 11 (D205, slice WS-PF6): H0 bit 6, RESIZED.
+    // version 11 (D205, slice WS-PF6): H0 bit 7, RESIZED;
+    // version 12 (ADR-038 B, slice WS-S1): the symbol table hashed, its tombstones counted.
     assert!(
         out.contains("well-known classes: 76 of 76 present"),
         "{out}"
     );
-    assert!(out.contains("layout version:   11"), "{out}");
+    assert!(out.contains("layout version:   12"), "{out}");
+    assert!(out.contains("format version:   2"), "{out}");
     assert!(out.contains("of the ASCII kind (ADR-021 E.4 b)"), "{out}");
     assert!(out.contains("segment 2 (heap)"), "{out}");
     assert!(out.contains("descriptors:      "), "{out}");
@@ -135,22 +137,55 @@ fn build_inspect_verify_the_corpus() {
     assert!(verified.status.success(), "{}", stdout(&verified));
     assert!(stdout(&verified).contains("ok:"), "{}", stdout(&verified));
 
-    // ADR-023 D.2, G.8 (slice WS-W2.1): an image of the runtime layout before this build's — 10
-    // since slice WS-PF6 (D205), the same image with the flags' low sixteen bits saying 10 — is
-    // refused by `verify` with the mismatch, which names both versions, while `inspect` still
-    // reads it and notes the version this build expects.
-    let old = dir.join("layout10.mtimage");
+    // ADR-039 G, D201 (1) (slice WS-S1): an image of another image format is refused by every
+    // command that reads one, the message naming the image and the remedy.
+    let format1 = dir.join("format1.mtimage");
+    let mut bytes = std::fs::read(&image).unwrap();
+    assert_eq!(
+        bytes[8..16],
+        2u64.to_le_bytes(),
+        "the image records format 2"
+    );
+    bytes[8..16].copy_from_slice(&1u64.to_le_bytes());
+    std::fs::write(&format1, &bytes).unwrap();
+    let format1_text = format1.to_str().unwrap();
+    for args in [
+        &["verify", corpus_text, format1_text][..],
+        &["inspect", format1_text],
+        &["run", "--image", format1_text, "--eval", "3 + 4"],
+        &["test", "--image", format1_text, "--filter", "RuntimeTables"],
+        &["serve", "--image", format1_text, "--port", "0"],
+    ] {
+        let refused = manytalk(args);
+        assert!(!refused.status.success(), "{args:?}");
+        let err = stderr(&refused);
+        assert!(
+            err.contains(&format!(
+                "{format1_text}: unsupported image format version 1: this ManyTalk reads format 2; \
+                 rebuild it with `manytalk build` (or `build --project`)"
+            )),
+            "{args:?}: {err}"
+        );
+        assert!(!err.contains("panicked"), "{err}");
+    }
+    std::fs::remove_file(&format1).unwrap();
+
+    // ADR-023 D.2, G.8 (slice WS-W2.1): an image of another runtime layout than this build's — 11,
+    // the same image with the flags' low sixteen bits saying 11 — is refused by `verify` with the
+    // mismatch, which names both versions, while `inspect` still reads it and notes the version
+    // this build expects.
+    let old = dir.join("layout11.mtimage");
     let mut bytes = std::fs::read(&image).unwrap();
     let flags_at = 8 + 8 + 8 + 8 + 32;
     let flags = u64::from_le_bytes(bytes[flags_at..flags_at + 8].try_into().unwrap());
-    assert_eq!(flags & 0xFFFF, 11, "the image records runtime layout 11");
-    bytes[flags_at..flags_at + 8].copy_from_slice(&((flags & !0xFFFF) | 10).to_le_bytes());
+    assert_eq!(flags & 0xFFFF, 12, "the image records runtime layout 12");
+    bytes[flags_at..flags_at + 8].copy_from_slice(&((flags & !0xFFFF) | 11).to_le_bytes());
     std::fs::write(&old, &bytes).unwrap();
     let verified = manytalk(&["verify", corpus_text, old.to_str().unwrap()]);
     assert_eq!(verified.status.code(), Some(1));
     let out = stdout(&verified);
     assert!(
-        out.contains("layout version:   image 10, this build 11"),
+        out.contains("layout version:   image 11, this build 12"),
         "{out}"
     );
     assert!(out.contains("mismatch: runtime layout version"), "{out}");
@@ -158,9 +193,9 @@ fn build_inspect_verify_the_corpus() {
     let inspected = manytalk(&["inspect", old.to_str().unwrap()]);
     assert!(inspected.status.success(), "{}", stderr(&inspected));
     let out = stdout(&inspected);
-    assert!(out.contains("layout version:   10"), "{out}");
+    assert!(out.contains("layout version:   11"), "{out}");
     assert!(
-        out.contains("note: this build expects bytecode version 2 and layout version 11"),
+        out.contains("note: this build expects bytecode version 2 and layout version 12"),
         "{out}"
     );
     std::fs::remove_file(&old).unwrap();
@@ -263,7 +298,7 @@ fn usage_and_unimplemented_commands() {
     assert!(version.status.success());
     assert_eq!(
         stdout(&version),
-        "manytalk 0.8.2 (image format 1, bytecode 2, runtime layout 11)\n"
+        "manytalk 0.8.2 (image format 2, bytecode 2, runtime layout 12)\n"
     );
     let flag = manytalk(&["--version"]);
     assert!(flag.status.success());
