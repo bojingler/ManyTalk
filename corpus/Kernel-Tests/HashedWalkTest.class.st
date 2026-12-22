@@ -177,6 +177,24 @@ HashedWalkTest >> testAnExportedDescriptionKeepsTheWalksOrder [
 ]
 
 { #category : #tests }
+HashedWalkTest >> testAnExportedDescriptionKeepsTheOrderAboutTheWalksChange [
+	"The encoder's own walk against do: at the sizes where the lanes begin, every remainder of
+	seven among them, each table three quarters full: no slot left out, the last one included."
+	#(64 65 66 67 68 69 70 71 128) do: [ :slots | | set dictionary var described |
+		set := Set basicNew setCapacity: slots; yourself.
+		dictionary := Dictionary basicNew setCapacity: slots; yourself.
+		1 to: slots * 3 // 4 do: [ :each | set add: each * 3. dictionary at: each * 5 put: each ].
+		self assert: (set instVarAt: 1) size equals: slots.
+		self assert: (dictionary instVarAt: 1) size equals: slots.
+		described := (FailureDescription of: (ProjectionFailureFixture report: set)) fieldAt: #report ifAbsent: [ nil ].
+		self assert: (described fieldAt: #elements) asArray equals: set asArray.
+		described := (FailureDescription of: (ProjectionFailureFixture report: dictionary)) fieldAt: #report ifAbsent: [ nil ].
+		self
+			assert: ((described fieldAt: #associations) asArray collect: [ :each | each key ])
+			equals: dictionary keys asArray ]
+]
+
+{ #category : #tests }
 HashedWalkTest >> testAWalkGoesOnOverTheTableItBeganOn [
 	"What a block adds makes the table grow, a fresh one: the walk supplies every element that was
 	there when it began once, and none that was added since the growth."
@@ -226,16 +244,21 @@ HashedWalkTest >> testRemovingDuringAWalkEndsAndLeavesAConsistentTable [
 { #category : #tests }
 HashedWalkTest >> testAWeakTableMovesNothingDuringAWalk [
 	"An entry removed or cleared leaves a tombstone where it was (ADR-023 A.7), so each element is
-	supplied at most once, and every one that stays exactly once, in lanes as ascending."
-	| held set visits |
+	supplied at most once, never after its removal, and every one that stays exactly once, in
+	lanes as ascending."
+	| held set visits removed |
 	held := HashedFillFixture objects: 300.
 	set := HashedFillFixture add: held to: WeakIdentitySet new.
 	visits := IdentityDictionary new.
+	removed := IdentitySet new.
 	set do: [ :each |
+		self deny: (removed includes: each) description: 'supplied after its removal'.
 		visits at: each put: (visits at: each ifAbsent: [ 0 ]) + 1.
 		each number even ifTrue: [
-			set remove: each.
-			each number < 300 ifTrue: [ set remove: (held at: each number + 1) ifAbsent: [ nil ] ] ] ].
+			removed add: (set remove: each).
+			each number < 300 ifTrue: [
+				removed add: (held at: each number + 1).
+				set remove: (held at: each number + 1) ifAbsent: [ nil ] ] ] ].
 	self assert: (visits values allSatisfy: [ :each | each = 1 ]).
 	self assert: ((self suppliedBy: set) allSatisfy: [ :each | visits includesKey: each ]).
 	self assert: ((1 to: 300) allSatisfy: [ :each | each even not or: [ visits includesKey: (held at: each) ] ])
