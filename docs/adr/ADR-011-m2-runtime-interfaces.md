@@ -4570,14 +4570,19 @@ the slots with the world stopped), otherwise one process that hangs. No moot wak
 ordinary settlements suffice. The code is slice 1's, exact with one worker, and slice 2 kept it.
 
 **The rule.** A park clears the flag only after its own transition succeeded
-(`ProcessSlot::take_remembered_wake`, the one look of `park` and `park_level0_hold`). Then every
-clear is made by whoever has just made the slot `Runnable`, before anybody can pick it, or by the
-pick, so the process always runs after it and re-executes its primitive. A look that comes late and
+(`ProcessSlot::take_remembered_wake`, the one look of `park` and `park_level0_hold`). Then a park and
+a wake clear it only where they have just made the slot `Runnable`, before anybody can pick it, and
+the pick clears it before the process runs, so the process always runs after such a clear and
+re-executes its primitive. The other clears meet no park: a requeue's, a settlement's and an
+install's, made by the slot's one holder, and the reference worker's own moot wake (B.2). Where the
+clear stands matters: after the push it would lose wakes again (RV-MW's model). A look that comes
+late and
 meets the next park already published may end that park itself: the flag was meant for it, and one
 of the two transitions wins. The look is a load now, so the two pairs — `Waiting` stored, the flag
-loaded; the flag stored, the transition tried — are sequentially consistent. On AArch64 the stores
-stay what they were; on x86-64 a park's locked instruction moves from the swap to the store, and a
-wake gains one.
+loaded; the flag stored, the transition tried — are sequentially consistent. By the assembly, not
+timed: on Apple's AArch64 the stores stay what they were and a park has one atomic fewer; on Windows'
+AArch64 a park and a wake each gain a barrier (`dmb ish`); on x86-64 a park's locked instruction
+moves from the swap to the store, and a wake gains one, as does a park that finds a wake.
 
 **Evidence.** `a_late_look_of_a_park_leaves_the_wake_remembered_for_the_next_park` holds a worker at
 the publication and fails on the old look; its neighbour holds it until the next park is published
@@ -4585,4 +4590,6 @@ and checks that the process is queued once. The defect was found by a scratch bu
 workers at random and wakes parked processes for nothing: 14 deadlock reports in 136 000 seeds of
 three tests, none with the rule, and in each of the 11 traces kept the late look met the slot
 `Running`. The unmodified runtime was never seen to lose a wake, not once in 4.6 × 10⁸ parks of a
-stress of the scheduler alone.
+stress of the scheduler alone. The independent review (RV-MW) enumerated the atomic steps of 2 to 4
+workers and 2 or 3 wakes, with x86-64's store buffers too: the old look loses the wake in each of the
+12 configurations, the new one in none, and none queues or runs a process twice.

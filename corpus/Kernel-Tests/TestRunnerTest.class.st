@@ -234,7 +234,7 @@ TestRunnerTest >> testTheHygieneUninstallsAScriptATestLeftAndKeepsAnEarlierOne [
 { #category : #'tests - tools' }
 TestRunnerTest >> testACancelledRunLeavesNoProcessBehind [
 	"A run cancelled while its test parks (ADR-035 E.3, E.4): the runner's cleanup cancels the test and the watchdog and awaits them, so the parked process is gone once the run's task has ended, and its hygiene has uninstalled the script the test installed."
-	| task var tries outcome |
+	| task var tries var parked outcome |
 	found isNil ifFalse: [ ^ self skip: 'a schedule script is installed: this test installs its own' ].
 	TestRunnerLimitFixture arm.
 	task := Task execute: [
@@ -242,10 +242,10 @@ TestRunnerTest >> testACancelledRunLeavesNoProcessBehind [
 			runCases: (TestRunner casesOf: (Array with: TestRunnerLimitFixture) selector: #testParksWithAScriptWhenArmed).
 		true ].
 	tries := 0.
-	[ TestRunnerLimitFixture isParked or: [ tries > 10000 ] ] whileFalse: [
+	[ (parked := TestRunnerLimitFixture isParked) or: [ tries > 10000 ] ] whileFalse: [
 		tries := tries + 1.
 		SystemClock sleepMillis: 1 ].
-	self assert: TestRunnerLimitFixture isParked.
+	self assert: parked.
 	self assert: ScheduleScript isInstalled.
 	task cancel.
 	outcome := task awaitOutcome.
@@ -287,7 +287,7 @@ TestRunnerTest >> testTheHygieneRestoresTheJournalsRecorder [
 { #category : #'tests - tools' }
 TestRunnerTest >> testTheHygieneKeepsAScriptAnotherProcessInstalledMeanwhile [
 	"m1 of the review: a script installed while a test runs, by a process the test did not create, is not the test's — the hygiene knows the test's by the token its install ran under — and stays."
-	| task var tries var outcome script |
+	| task var tries var parked var outcome script |
 	found isNil ifFalse: [ ^ self skip: 'a schedule script is installed: this test installs its own' ].
 	TestRunnerLimitFixture arm.
 	task := Task execute: [
@@ -295,10 +295,10 @@ TestRunnerTest >> testTheHygieneKeepsAScriptAnotherProcessInstalledMeanwhile [
 			runCases: (TestRunner casesOf: (Array with: TestRunnerLimitFixture) selector: #testWaitsForAScriptWhenArmed).
 		true ].
 	tries := 0.
-	[ TestRunnerLimitFixture isParked or: [ tries > 10000 ] ] whileFalse: [
+	[ (parked := TestRunnerLimitFixture isParked) or: [ tries > 10000 ] ] whileFalse: [
 		tries := tries + 1.
 		SystemClock sleepMillis: 1 ].
-	self assert: TestRunnerLimitFixture isParked.
+	self assert: parked.
 	script := (ScheduleScript named: #testRunnerAnotherProcess) checkpoint: #testRunnerAnotherProcessPoint; install; yourself.
 	[ outcome := task awaitOutcome.
 	  self assert: outcome isSucceeded.

@@ -612,8 +612,6 @@ Each is recorded in the documents for the stream that next works there:
   a transactional operation's member out of memory in a retried transaction is not forced by a
   test.
 - **Tests under load:**
-  `TestRunnerTest>>testTheHygieneKeepsAScriptAnotherProcessInstalledMeanwhile`
-  failed once in 31 suite runs at 127 workers on the Linux machine (WS-PF4L),
   `McpEndpointTest>>testTheSeamHasNoSecondPath` timed out once under a profiler (WS-K87), and
   `SharedCopyTest>>testDeepCopiesOfSharedCollectionsUnderCommitsKeepTheirInvariants` and
   `CorpusParseTest>>testParsesClassGroup15` reached their 10 s in the check's verifying forms at
@@ -622,14 +620,17 @@ Each is recorded in the documents for the stream that next works there:
   (`unwind.rs`) under heavy load, about once in 1 400 runs on either, and
   `McpEndpointTest>>testTheLoopHandsACancelWhenTheEvaluationsPidIsRecorded`, which timed out at
   10 s once in a check's verifying leg and not again in 5 900 runs beside six suites. On a second
-  build machine under a load of 88 to 355 (2026-12-17): the hygiene test above once more in the
-  verifying workers' leg, and `ConcurrencyFacilitiesTest>>testUnitsLeftSealedAndDiscardsRetireWithTheirOwners`
+  build machine under a load of 88 to 355 (2026-12-17, and at about 290 on 2026-12-22):
+  `ConcurrencyFacilitiesTest>>testUnitsLeftSealedAndDiscardsRetireWithTheirOwners`
   timed out at 10 s in the JIT's parallel leg at 31 workers, the oracle passing it. Two of
   mt-heap's `shadow_tests` fail at times on a heavily loaded machine and pass alone:
   `a_near_whole_slide_runs_its_chain_within_n_over_t_and_the_cap_with_a_buffer_a_thread` and
   `copy_threads_raised_at_run_time_find_their_buffers` (WS-S3's look). And mt-heap's library tests
   built with `gc-census` and the verifiers together, no form of the check's, fail at times with an
   index out of bounds: that measuring build keeps its remembered sets per process, not per heap.
+- **An interrupted release gate leaves its side-by-side parts running**: `scripts/release-gate.sh`
+  ended on SIGINT, its stage gates and soaks went on until they were stopped by hand (seen in a
+  rehearsal of 0.9.0's gate); `check.sh` stops its own.
 - **Three tests pass with their first seed only**, under the parallel executor:
   `McpEndpointTest>>testAPrimitivesChangeIsAnInstalledEntry`, `testEveryChangeGoesThroughTheJournalsOneSeam`
   and `ToolSessionTest>>testListsTheStreamNewestFirstWithTheVersionsOfAChange` leave changes behind

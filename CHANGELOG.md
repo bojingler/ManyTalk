@@ -126,6 +126,9 @@ SHA-256 beside it.
   `--level0` by a second rehearsal): a parked process may be woken for nothing and run for a moment,
   and a snapshot of the attempts taken then lists it as `#running` or without its wait. The class's
   snapshots are now taken again until the processes they name are parked. The test's defect alone.
+- **Two tests of the test runner that looked twice** (`TestRunnerTest`, the hygiene's and the
+  cancelled run's; the first failed about once in 1 000 seeds, seen since 0.8): they waited until a
+  process was listed and then asked again, and the second look can miss one that runs for a moment.
 
 ### Changed
 
