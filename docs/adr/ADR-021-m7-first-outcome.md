@@ -1188,7 +1188,11 @@ decisions of E.4 with their numbers, the two regression numbers, the budget's ho
 the machine (the 16-core Apple Silicon M4 Max of ADR-011's Evidence, macOS, the Rust toolchain),
 so that a reader knows what the numbers are of. `tools/baseline_check.py` (J.1) parses the section
 and fails the gate when a category row is empty or the section's commit is not the release
-candidate.
+candidate. *Note (slice WS-R090, 2026-12-22):* a release may keep an earlier baseline by the
+administrator's decision, step 5's commit item then the gate's expected failure and its rerun of the
+three checks on the candidate binding: the 0.8 series' patches (D182, D198) and 0.9.0 (D207) keep
+0.8.0's; the next full baseline is measured with 0.10.0. The three checks of 0.9.0 bind with the JIT
+on (D206), D38's at 2.5× (D208; E.3's amendments).
 
 ### F. The corpus work (D19, ADR-014's amendment; ADR-009's table; §33.6; §33.2)
 

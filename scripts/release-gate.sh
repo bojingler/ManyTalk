@@ -162,9 +162,10 @@
 #      release (and none of the caller's MANYTALK_JIT*, MANYTALK_GC_STRESS, MANYTALK_GC_FROZEN_CODE
 #      or MANYTALK_METHOD_CACHE_SETS), which baseline_check.py sets for the bench; the summary's
 #      lines say which arm the recorded section and which the rerun was read in.
-#      The 0.8 series' patches keep 0.8.0's baseline (the administrator's decisions D182 and D198):
-#      the commit item says "re-measure" and fails, and the step passes when that is its only
-#      failure and the rerun on the candidate holds every check in the arm that binds;
+#      The 0.8 series' patches keep 0.8.0's baseline (the administrator's decisions D182 and D198),
+#      and so does 0.9.0 (D207; the next full baseline is measured with 0.10.0): the commit item
+#      says "re-measure" and fails, the step's expected failure, and the release accepts it when it
+#      is the only one and the rerun on the candidate holds every check in the arm that binds;
 #   6. the clean-machine quickstart (G.5 as amended): scripts/quickstart-check.sh — README.md's
 #      Quickstart block in a fresh clone at HEAD, the developer's CARGO_HOME read-only and
 #      offline, a fresh target/, 600 s for the build, 300 s for each of the two test lines (since

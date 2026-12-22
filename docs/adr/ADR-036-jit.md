@@ -4752,7 +4752,7 @@ The templates and the compile driver are untouched: the off emission's digests a
 region twice to its limit, the exits `nil` until collecting is on, the JIT off counting nothing),
 `InspectorPrimitivesTest >> testTheJitReadingCountsTheCodeRegion` under every executor.
 
-## Implementation notes (slice WS-R090: the checks from 0.9 on, D206 and D208, 2026-12-22)
+## Implementation notes (slice WS-R090: the checks from 0.9 on, D206 to D208, 2026-12-22)
 
 D172 bound the §34.4 checks with the JIT off since 0.8.0 read G.5 at 7.20× with it on, against 8×:
 a compiled body passed through the scheduler 13 times as often as an interpreted one. WS-J6 and
@@ -4761,8 +4761,8 @@ JIT on hold since, L0 (L1): WS-P15 at 3c1bf8b0 9.15× (10.11×) for G.5, 8.60× 
 3.43× (3.49×) for D38's row; WS-K91's hold 10.60× (10.63×), 9.17× (9.19×) and 3.81× (3.81×)
 (RESULTS.md). By the administrator's decision D206 the checks bind, from 0.9 on, the arm that ships.
 
-- *Two arms are read at once.* A release may keep an earlier baseline (D182), so the arm is no longer
-  one fact of the section. `tools/baseline_check.py` (contract item 7) reads the recorded section in
+- *Two arms are read at once.* A release may keep an earlier baseline (D182), as 0.9.0 keeps 0.8.0's
+  (D207; the next full one is measured with 0.10.0), so the arm is no longer one fact of the section. `tools/baseline_check.py` (contract item 7) reads the recorded section in
   the arm of the version its heading opens with — 0.8.0's stays the JIT off —, and the rerun in the
   arm of the tree's release, `Cargo.toml`'s workspace version; the criteria follow the same two
   versions. The report names each arm and where it was read, and the release gate's summary repeats
