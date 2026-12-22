@@ -17,6 +17,7 @@ use mt_core::layout::{
     special_objects, symbol_table, well_known_classes,
 };
 use mt_core::{ClassIndex, Format, Oop, Tag};
+use mt_heap::method_dictionary::{MethodDictionary, lookup};
 use mt_heap::{Heap, HeapConfig, ImageError, ImageMeta, LoadedImage, MAGIC};
 use mt_syntax::TemporariesPolicy;
 use mt_values::{KnownClasses, StateError, Values, ValuesState};
@@ -574,68 +575,50 @@ impl<'h> ImageView<'h> {
             .collect()
     }
 
-    /// The selectors of a class's own method dictionary, in installation order.
-    pub fn selectors(&self, class: Oop) -> Vec<String> {
-        let Some(dictionary) = self.slot(class, class_object::METHOD_DICTIONARY) else {
-            return Vec::new();
-        };
-        self.table_entries(
-            dictionary,
-            method_dictionary::SELECTORS,
-            method_dictionary::SIZE,
-        )
-        .into_iter()
-        .filter_map(|s| self.text(s))
-        .collect()
+    /// The class's own method dictionary, its shape checked (`mt_heap::method_dictionary`, the
+    /// module every reader goes through; ADR-039 C.1, slice WS-M1).
+    fn dictionary(&self, class: Oop) -> Option<MethodDictionary> {
+        MethodDictionary::of_class(self.heap, class).ok().flatten()
     }
 
-    /// The class's own methods as `(selector Symbol, CompiledMethod)` pairs, in dictionary
-    /// order.
+    /// The selectors of a class's own method dictionary, in slot order: the order of their hashes'
+    /// low bits, the same in every image built from one plan with one salt.
+    pub fn selectors(&self, class: Oop) -> Vec<String> {
+        self.methods(class)
+            .into_iter()
+            .filter_map(|(selector, _)| self.text(selector))
+            .collect()
+    }
+
+    /// The class's own methods as `(selector Symbol, CompiledMethod)` pairs, in slot order.
     pub fn methods(&self, class: Oop) -> Vec<(Oop, Oop)> {
-        let Some(dictionary) = self.slot(class, class_object::METHOD_DICTIONARY) else {
-            return Vec::new();
-        };
-        let selectors = self.table_entries(
-            dictionary,
-            method_dictionary::SELECTORS,
-            method_dictionary::SIZE,
-        );
-        let methods = self
-            .slot(dictionary, method_dictionary::METHODS)
-            .map(|m| self.slots(m))
-            .unwrap_or_default();
-        selectors.into_iter().zip(methods).collect()
+        self.dictionary(class)
+            .map(|dictionary| dictionary.entries(self.heap).collect())
+            .unwrap_or_default()
     }
 
     /// The class's own method for `selector`, by Symbol identity: the Symbol found by
-    /// [`find_symbol`](Self::find_symbol)'s binary search, then the class's own selectors
-    /// scanned in place ([`own_method`](Self::own_method)).
+    /// [`find_symbol`](Self::find_symbol), then its entry in the class's method dictionary
+    /// ([`own_method`](Self::own_method)).
     pub fn method_at(&self, class: Oop, selector: &str) -> Option<Oop> {
         self.own_method(class, self.find_symbol(selector)?)
     }
 
-    /// The class's own method for the Symbol `symbol`, by identity: its method dictionary's first
-    /// SIZE selectors scanned in place, in installation order, without copying them (slice
-    /// WS-K94, where each lookup copied them first). The dictionary is not sorted, so the scan is
-    /// the interpreter's own (`Interpreter::own_method`; the size audit's F6 and F20).
+    /// The class's own method for the Symbol `symbol`, by identity: a probe of its method
+    /// dictionary from the Symbol's home slot, the interpreter's own (`Interpreter::own_method`;
+    /// ADR-039 C.1, slice WS-M1, which closed the size audit's F20).
     pub fn own_method(&self, class: Oop, symbol: Oop) -> Option<Oop> {
-        let dictionary = self.slot(class, class_object::METHOD_DICTIONARY)?;
-        let selectors = self.slot(dictionary, method_dictionary::SELECTORS)?;
-        if !self.has_slots(selectors) {
+        if !symbol.is_reference() {
             return None;
         }
-        let size = self
-            .slot(dictionary, method_dictionary::SIZE)
-            .and_then(|s| s.small_integer_value())
-            .unwrap_or(0)
-            .clamp(0, self.heap.len(selectors) as i64) as usize;
-        let position = (0..size).find(|&i| self.heap.slot(selectors, i) == symbol)?;
-        let methods = self.slot(dictionary, method_dictionary::METHODS)?;
-        self.slot(methods, position)
+        let dictionary = self.slot(class, class_object::METHOD_DICTIONARY)?;
+        lookup(self.heap, dictionary, symbol, self.heap.ident_hash(symbol))
+            .ok()
+            .flatten()
     }
 
     /// The method dispatch finds for `selector` starting at `class`, walking superclasses: the
-    /// Symbol found once, each class's own methods scanned for it.
+    /// Symbol found once, each class's own dictionary probed for it.
     pub fn lookup(&self, class: Oop, selector: &str) -> Option<Oop> {
         let symbol = self.find_symbol(selector)?;
         let mut current = class;

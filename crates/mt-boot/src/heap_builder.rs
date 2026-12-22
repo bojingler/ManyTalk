@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use mt_core::layout::{class_object, special_objects};
 use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag, WorkerId};
+use mt_heap::method_dictionary::{Inserted, MethodDictionary};
 use mt_heap::{
     AllocError, AllocRequest, ClassRecord, ClassTableError, Heap, HeapConfig, ImageError,
     ImageMeta, ImmediateClasses, RootSet, Roots, Visit,
@@ -464,6 +465,17 @@ impl ImageBuilder for HeapImageBuilder {
         Ok(self.push(value))
     }
 
+    fn add_method(
+        &mut self,
+        dictionary: Handle,
+        selector: Handle,
+        method: Handle,
+    ) -> Result<(), HeapBuildError> {
+        let dictionary = self.object(dictionary)?;
+        let (selector, method) = (self.object(selector)?, self.object(method)?);
+        add_method_to(&self.heap, dictionary, selector, method)
+    }
+
     fn mark(&self) -> usize {
         self.roots.handles.len()
     }
@@ -485,6 +497,25 @@ impl ImageBuilder for HeapImageBuilder {
             message: e.to_string(),
         })?;
         Ok(bytes.len())
+    }
+}
+
+/// Adds `method` under `selector` to a method dictionary made with room for it, which has no
+/// `selector` yet: both builders' [`ImageBuilder::add_method`] (ADR-039 D; slice WS-M1).
+pub(crate) fn add_method_to(
+    heap: &Heap,
+    dictionary: Oop,
+    selector: Oop,
+    method: Oop,
+) -> Result<(), HeapBuildError> {
+    let layout = |_| HeapBuildError::Layout("method dictionary");
+    let mut dictionary = MethodDictionary::read(heap, dictionary).map_err(layout)?;
+    match dictionary.insert(heap, selector, method).map_err(layout)? {
+        Inserted::Added => Ok(()),
+        Inserted::Replaced(_) => Err(HeapBuildError::Layout(
+            "a method dictionary with one entry a selector",
+        )),
+        Inserted::Full => Err(HeapBuildError::Layout("a method dictionary with room")),
     }
 }
 

@@ -3,6 +3,7 @@
 **Modules:** `crates/mt-syntax` · `crates/mt-compiler` · `crates/mt-bytecode` ·
 `crates/mt-interp/src/capture.rs` · `crates/mt-interp/src/compiled_code.rs` ·
 `crates/mt-boot/src/image.rs` · `crates/mt-boot/src/declared.rs` · `crates/mt-heap/src/image.rs` ·
+`crates/mt-heap/src/method_dictionary.rs` ·
 `crates/manytalk/src/packages.rs` · `crates/manytalk/src/convert.rs` ·
 `crates/manytalk/src/lint.rs` · `crates/manytalk/src/fixpoint.rs` ·
 `crates/manytalk/src/project.rs` · `corpus/Kernel-Compiler` · `corpus/Kernel-Shared` ·
@@ -148,9 +149,9 @@ class variables is a new version.
   visits up by name (`Behavior nameOf:`) in a dictionary of the application's classes, then
   compares by identity; it scanned them all at each visit. `mt_boot::ImageView::find_symbol` is a
   binary search of the sorted symbol table in place, the globals table's search; `method_at`
-  scans a class's selectors in place. The live compiler's `code_classes` takes `ScaledDecimal`
-  from the session's values, found when the image opened, where it walked the class table for
-  each method. A new Symbol's insertion still shifts the later entries (F8).
+  probes a class's method dictionary (WS-M1). The live compiler's `code_classes` takes
+  `ScaledDecimal` from the session's values, found when the image opened, where it walked the class
+  table for each method. A new Symbol's insertion still shifts the later entries (F8).
 
 **Mutable system state** lives behind services, which are actors from M3, reached through sealed
 class variables: `Transcript` and `SystemChangeNotifier` (WS-E4), `PackageManager` (WS-C8.1).
@@ -222,6 +223,26 @@ The image format carries:
   state, value descriptors, equality domains, escape-schema descriptors, code-modification epoch;
 - the heap;
 - the symbol table.
+
+**Method dictionaries** (ADR-039 B, option 2; WS-M1; image format 2). A class's and a metaclass's
+dictionary is `{ SELECTORS. METHODS. SIZE }`, two parallel Arrays of `2^k` slots, `k` at least 2,
+hashed by the selectors:
+
+- **Where an entry lies.** At the first slot that was free for it from its home slot on, the low
+  bits of the selector's identity hash; a free slot is `nil` in both Arrays. A Symbol's hash is its
+  spelling's and the image's salt's, final from its completion, so no collection, compaction,
+  re-form or load ever rehashes a dictionary, and two builds of one plan are byte-identical. Only a
+  completed Symbol is installed.
+- **One module.** `mt_heap::method_dictionary` finds, installs, removes, moves and walks the
+  entries for the interpreter, the boot's builder, the live compiler, `ImageView` and the tests'
+  image builder.
+- **The sizes.** At most two thirds of the slots are taken; a removal shifts the later entries of
+  its cluster back, leaving no tombstone, and one that leaves fewer than a quarter taken moves them
+  into smaller arrays. So a dictionary has at most four slots an entry past the smallest, and an
+  installation or a removal costs O(1) amortised.
+- **Under the world stop** (§28.3, ADR-015 H7) an installation, a removal and a class update's
+  regenerated method store what they allocated before it; one that finds the dictionary changed
+  meanwhile prepares again, and a removal whose smaller arrays the heap refuses keeps the old ones.
 
 ## The one writer
 

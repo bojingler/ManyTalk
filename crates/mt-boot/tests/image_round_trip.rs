@@ -483,12 +483,14 @@ fn builds_and_reloads_a_small_kernel() {
         view.lookup(undefined, "isNil"),
         view.lookup(object, "isNil")
     );
-    assert_eq!(
-        view.selectors(object),
-        ["yourself", "isNil"],
-        "installation order is source order"
-    );
-    assert_eq!(view.selectors(object_meta), ["describe"]);
+    // The dictionaries are hashed (ADR-039 B): their slots follow no order of the sources.
+    let sorted = |class| {
+        let mut selectors = view.selectors(class);
+        selectors.sort();
+        selectors
+    };
+    assert_eq!(sorted(object), ["isNil", "yourself"]);
+    assert_eq!(sorted(object_meta), ["describe"]);
 
     // Symbols: interned once, completed, sorted.
     let symbols = view.symbols();
@@ -654,7 +656,9 @@ fn builds_and_reloads_a_small_kernel() {
         literals[method::LITERALS_START..].contains(&default_binding),
         "the class-variable literal is the binding object"
     );
-    assert_eq!(view.selectors(counter_meta), ["default", "noteInstance"]);
+    let mut of_meta = view.selectors(counter_meta);
+    of_meta.sort();
+    assert_eq!(of_meta, ["default", "noteInstance"]);
     let meta_names: Vec<String> = view
         .slots(
             view.slot(counter_meta, class_object::INSTANCE_VARIABLE_NAMES)

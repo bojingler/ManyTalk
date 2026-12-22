@@ -6,7 +6,7 @@
 
 use mt_bytecode::layout::method;
 use mt_core::Oop;
-use mt_core::layout::{class_object, method_dictionary, well_known_classes};
+use mt_core::layout::{class_object, well_known_classes};
 use mt_heap::Heap;
 use mt_process::{
     FaultCompletion, Frame, FrameKind, Marker, NativeKind, Process, RetryWait, WaitReason,
@@ -29,6 +29,23 @@ pub(crate) struct SendTarget {
     pub(crate) class: Oop,
     /// Whether the receiver needed nothing before the lookup.
     pub(crate) cacheable: bool,
+}
+
+/// The hash a method dictionary finds `selector` by (ADR-039 B, option 2): its identity hash,
+/// [`selector_key`]'s; 0 for a selector that is no heap reference, which no dictionary holds.
+#[inline]
+fn selector_hash(heap: &Heap, selector: Oop) -> u32 {
+    if selector.is_reference() {
+        heap.ident_hash(selector)
+    } else {
+        0
+    }
+}
+
+/// A method dictionary that is none (`mt_heap::method_dictionary`): a layout error, as a wrong
+/// slot read is.
+pub(crate) fn malformed_dictionary(_: mt_heap::method_dictionary::Malformed) -> VmError {
+    VmError::Layout("method dictionary")
 }
 
 /// What a method's `PRIMITIVE` header resolved to.
@@ -447,16 +464,19 @@ const TASK_SCOPE_PRIMITIVES: [&str; 7] = [
 
 impl Interpreter {
     /// Looks `selector` up in `class` and its superclasses (`class_object::SUPERCLASS`,
-    /// `METHOD_DICTIONARY`), uncached.
+    /// `METHOD_DICTIONARY`), uncached: one probe sequence a class it passes, from the home slot of
+    /// the selector's identity hash, read once for the chain (ADR-039 C.1; slice WS-M1) — its cost
+    /// follows the classes' number, never their sizes.
     pub fn lookup_method(
         &self,
         heap: &Heap,
         class: Oop,
         selector: Oop,
     ) -> Result<Option<Oop>, VmError> {
+        let hash = selector_hash(heap, selector);
         let mut c = class;
         while !c.is_null() && c != self.nil {
-            if let Some(m) = self.own_method(heap, c, selector)? {
+            if let Some(m) = self.own_method_hashed(heap, c, selector, hash)? {
                 return Ok(Some(m));
             }
             c = rt_slot(heap, c, class_object::SUPERCLASS)?;
@@ -471,19 +491,24 @@ impl Interpreter {
         class: Oop,
         selector: Oop,
     ) -> Result<Option<Oop>, VmError> {
+        self.own_method_hashed(heap, class, selector, selector_hash(heap, selector))
+    }
+
+    /// [`own_method`](Self::own_method) with the selector's identity hash in hand.
+    #[inline]
+    fn own_method_hashed(
+        &self,
+        heap: &Heap,
+        class: Oop,
+        selector: Oop,
+        hash: u32,
+    ) -> Result<Option<Oop>, VmError> {
         let dictionary = rt_slot(heap, class, class_object::METHOD_DICTIONARY)?;
         if dictionary.is_null() || dictionary == self.nil {
             return Ok(None);
         }
-        let selectors = rt_slot(heap, dictionary, method_dictionary::SELECTORS)?;
-        let size = rt_int(heap, dictionary, method_dictionary::SIZE)? as usize;
-        for i in 0..size {
-            if rt_slot(heap, selectors, i)? == selector {
-                let methods = rt_slot(heap, dictionary, method_dictionary::METHODS)?;
-                return Ok(Some(rt_slot(heap, methods, i)?));
-            }
-        }
-        Ok(None)
+        mt_heap::method_dictionary::lookup(heap, dictionary, selector, hash)
+            .map_err(malformed_dictionary)
     }
 
     /// [`lookup_cached`](Self::lookup_cached) for the `Level0` mode (ADR-022 B.1, C.1): also the

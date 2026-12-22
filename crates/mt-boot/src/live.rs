@@ -38,8 +38,7 @@ use mt_compiler::{
     ClassContext, ClassVariable, CompileOptions, GlobalScope, compile_doit, compile_method_with,
 };
 use mt_core::layout::{
-    IMAGE_SHARED_TAG, class_object, global_binding, method_dictionary, special_objects,
-    symbol_table,
+    IMAGE_SHARED_TAG, class_object, global_binding, special_objects, symbol_table,
 };
 use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag};
 use mt_heap::{AllocRequest, ClassRecord, Heap, ImageMeta, Roots, Visit};
@@ -48,15 +47,14 @@ use mt_syntax::{ClassSideForm, DeclaredRule, TemporariesPolicy};
 use mt_values::{Declaration, DeclarationError, DeclaredDomain, Values};
 
 use crate::declared::{
-    FacilityBinding, FacilityLayouts, FacilityTarget, RuntimeDeclaration, generate,
-    generated_rules, install_in_fresh_dictionary,
+    FacilityBinding, FacilityLayouts, FacilityTarget, RuntimeDeclaration, generate, generated_rules,
 };
-use crate::heap_builder::{Handle, HeapBuildError};
+use crate::heap_builder::{Handle, HeapBuildError, add_method_to};
 use crate::image::{ClassSpec, CoreClasses, ImageBuilder, WellKnownObjects};
 use crate::inspect::{ImageView, class_index_of};
 use crate::lower::{
     Bindings, CapturePlanSlots, CodeClasses, CodeLowerer, EscapeSchemaSlots, LowerError,
-    ManifestSlots, PlanLayoutError,
+    ManifestSlots, PlanLayoutError, method_dictionary_for,
 };
 use crate::plan::CLASS_OBJECT_SLOT_NAMES;
 use crate::values::{CompleterError, ValueClassDecl};
@@ -181,21 +179,10 @@ impl<'h> LiveHeap<'h> {
         Ok(())
     }
 
-    /// An empty method dictionary (`mt_core::layout::method_dictionary`).
+    /// The method dictionary of a class under definition: empty, of the smallest size.
     fn empty_method_dictionary(&mut self) -> Result<Handle, HeapBuildError> {
-        let dictionary = self.allocate(
-            self.array_class,
-            Format::Pointers,
-            method_dictionary::SLOT_COUNT,
-            Tag::RUNTIME,
-        )?;
-        let selectors = self.allocate(self.array_class, Format::Pointers, 1, Tag::RUNTIME)?;
-        let methods = self.allocate(self.array_class, Format::Pointers, 1, Tag::RUNTIME)?;
-        let zero = self.small_integer(0)?;
-        self.set_slot(dictionary, method_dictionary::SELECTORS, selectors)?;
-        self.set_slot(dictionary, method_dictionary::METHODS, methods)?;
-        self.set_slot(dictionary, method_dictionary::SIZE, zero)?;
-        Ok(dictionary)
+        let array = self.array_class;
+        method_dictionary_for(self, array, 0)
     }
 
     /// Declares the value class `index` through `mt-values`; the Symbols are read from their
@@ -544,6 +531,17 @@ impl ImageBuilder for LiveHeap<'_> {
         let value = self.oop(value)?;
         self.heap.set_slot(target, index, value);
         Ok(())
+    }
+
+    fn add_method(
+        &mut self,
+        dictionary: Handle,
+        selector: Handle,
+        method: Handle,
+    ) -> Result<(), HeapBuildError> {
+        let dictionary = self.object(dictionary)?;
+        let (selector, method) = (self.object(selector)?, self.object(method)?);
+        add_method_to(self.heap, dictionary, selector, method)
     }
 
     fn slot(&mut self, object: Handle, index: usize) -> Result<Handle, HeapBuildError> {
@@ -2164,7 +2162,8 @@ pub fn define_class(
         let selector = live
             .intern_symbol(mt_compiler::DECLARED_BINDINGS_SELECTOR)
             .map_err(lower)?;
-        install_in_fresh_dictionary(&mut live, meta_dictionary, selector, method)?;
+        live.add_method(meta_dictionary, selector, method)
+            .map_err(lower)?;
         for (binding, facility) in generated.bindings().iter().zip(built) {
             let Some(facility) = facility else {
                 continue;

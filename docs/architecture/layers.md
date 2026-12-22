@@ -32,7 +32,8 @@ mt-values         descriptors, equality domains, completion, semantic =/hash,
                   == as representation identity, the numeric domain's total order
                   (integers, fractions, scaled decimals, floats; §1.8.4)
 mt-heap           shared heap, worker handles + TLABs, chunks, moving GC, safepoint handshake,
-                  IdTable, image I/O; the parallel copy and its copy threads, the heap rule,
+                  IdTable, image I/O; the hashed method dictionaries (`method_dictionary`,
+                  ADR-039); the parallel copy and its copy threads, the heap rule,
                   the count-up (ADR-032); the tag census; the weak policy, the ephemeron
                   fixpoint and the ephemeron roots' interface, the weak symbol table
                   (ADR-022 J row 5, ADR-023)
@@ -113,6 +114,13 @@ the invariants of ADR-036 B:
 - every reference store through the store site's helper;
 - the interpreter's polls and step counts;
 - `locate`'s checks.
+
+**A method cache's miss** (ADR-039 B, C.1; WS-M1) walks the superclass chain and makes one probe
+sequence in each class's method dictionary: from the selector's home slot, the low bits of its
+identity hash, to the selector or the first free slot. The hash is read once for the chain, so a
+miss costs what the number of classes it passes costs, whatever their sizes. The dictionaries'
+layout and every change of one are `mt_heap::method_dictionary`'s
+([part 7](syntax-sources-image.md#packages-declarations-and-the-image-format)).
 
 **Sends and returns** are compiled (WS-J1b):
 

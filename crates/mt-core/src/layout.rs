@@ -514,13 +514,20 @@ pub mod class_object {
     }
 }
 
-/// The method dictionary of a class: two parallel arrays with spare capacity.
+/// The method dictionary of a class or metaclass, hashed by the selectors since image format 2 and
+/// layout version 12 (ADR-039 B, option 2; slice WS-M1): two parallel Arrays of `2^k` slots,
+/// `k ≥ 2`. A selector lies at the first slot that was free for it from its home slot
+/// `h & (2^k − 1)` on, cyclically, `h` its identity hash (a Symbol's semantic hash, in its `H1`);
+/// a free slot is `nil` in both. No slot index follows the order of installation.
+/// `mt_heap::method_dictionary` is the one module that finds, adds, removes and validates entries,
+/// and has the load factor. Until layout version 11 the entries were the arrays' first `SIZE`
+/// slots, in installation order.
 pub mod method_dictionary {
-    /// Array of selector Symbols; entries beyond [`SIZE`] are `nil`.
+    /// Array of selector Symbols, each at its hashed slot; every other slot is `nil`.
     pub const SELECTORS: usize = 0;
-    /// Array of `CompiledMethod` objects parallel to [`SELECTORS`].
+    /// Array of `CompiledMethod` objects parallel to [`SELECTORS`]; `nil` where it is.
     pub const METHODS: usize = 1;
-    /// SmallInteger: number of entries in use.
+    /// SmallInteger: number of entries, wherever they lie.
     pub const SIZE: usize = 2;
     /// Number of slots.
     pub const SLOT_COUNT: usize = 3;
