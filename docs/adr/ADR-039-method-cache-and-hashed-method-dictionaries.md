@@ -376,7 +376,7 @@ another CLI parameter for an override." M2 builds it:
   value outside the range is reported on standard error and ignored, the default kept.
 - **Its memory**, said in `docs/cli.md`: 64 bytes a set a worker for the entries (1 MiB at 16 384,
   4 MiB at 65 536), 10 bytes a set more for restricted Level 0's arrays where `--level0` considers
-  a send; at 65 536 sets and 127 workers, 508 MiB.
+  a send; at 65 536 sets and 127 workers, 508 MiB, with Level 0's 587 MiB.
 - **`docs/cli.md`'s rows**, in the runtime options' table and the variables' table:
 
   | Option | Value | Default | Environment | Commands | Meant for | What it does | Reference |

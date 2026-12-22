@@ -833,10 +833,11 @@ session instead, a power of two from 64 to 65 536. Set it higher for a session w
 more classes and selectors than the default holds — two entries a set; past them a send looks its
 method up through the class chain —, and lower on a machine of many workers short of memory, or to
 make a test's sends miss. Its memory is 64 bytes a set for each worker (4 MiB at 65 536) and, where
-`--level0` considers a send, 10 bytes a set more: at 65 536 sets and 127 workers 508 MiB. A
-collection empties the cache in the same time at every size.
+`--level0` considers a send, 10 bytes a set more (640 KiB): at 65 536 sets and 127 workers 508 MiB,
+with `--level0` 587 MiB. A collection empties the cache in the same time at every size.
 `MANYTALK_METHOD_CACHE_SETS` stands for the option, which wins; another value of either is a
-usage error, of the variable reported on standard error and ignored. The System view of the web tools
+usage error, of the variable reported on standard error and ignored. `build`, which has no such
+option, takes the variable for its boot. The System view of the web tools
 shows the sets in force (`RuntimeDiagnostics methodCache`).
 
 ## 3. Each command's own options
@@ -1582,7 +1583,7 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_JIT_STRESS=exit` | — | all four sessions and `mcp` with the JIT on | Any other value is reported and ignored | ADR-036 B.1 |
 | `MANYTALK_JIT_CODE_BUDGET` | — | all four sessions and `mcp` with the JIT on | Reported and ignored (the region then starts at `64M` and grows, slice WS-K80) | ADR-036 A.4 |
 | `MANYTALK_JIT_CODE_LIMIT` | `--jit-code-limit` | all four sessions and `mcp` with the JIT on | Reported and ignored (the default, `1G`) | ADR-036 A.4; D185 |
-| `MANYTALK_METHOD_CACHE_SETS` | `--method-cache-sets` | all four sessions and `mcp` | Reported and ignored (the default) | ADR-039 I; D201 (5) |
+| `MANYTALK_METHOD_CACHE_SETS` | `--method-cache-sets` | all four sessions, `mcp` and `build`'s boot | Reported and ignored (the default) | ADR-039 I; D201 (5) |
 | `MANYTALK_JIT_CENSUS` | — | all four sessions and `mcp` with the JIT on | A file it cannot append to: nothing written; unset, no census | ADR-036's notes of slice WS-K80 |
 | `MANYTALK_JIT_STATS` | — | every command | A file it cannot append to is reported on standard error; unset, nothing is collected | ADR-036 E.5 |
 | `MANYTALK_GC_STRESS=N` | — | every session, `build`'s boot included | Reported on standard error and ignored unless a whole number (since slice WS-J1c; before it, ignored unseen) | [development.md](development.md#debugging-and-fault-injection) |
