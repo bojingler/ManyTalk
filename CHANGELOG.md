@@ -7,6 +7,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### TESSERA (branch)
+
+- TESSERA's changes — the extension's and those under ManyTalk's hood — are recorded by milestone in
+  [tessera/CHANGELOG.md](tessera/CHANGELOG.md); at the merge with `main` the hood's entries come
+  here.
+
 ## [0.9.0] - 2026-12-23
 
 ManyTalk 0.9.0 opens the 0.9 series (the administrator's decisions D198 and D204): main since 0.8.2,
@@ -1679,12 +1685,6 @@ only at a re-form; what 0.8 leaves out is the staged-conformance statement's
 image's layout were lifted in 0.8.1.
 
 The release's full entry is in its tag: `git show v0.8.0:CHANGELOG.md`.
-
-### TESSERA (branch)
-
-- TESSERA's changes — the extension's and those under ManyTalk's hood — are recorded by milestone in
-  [tessera/CHANGELOG.md](tessera/CHANGELOG.md); at the merge with `main` the hood's entries come
-  here.
 
 ## [0.7.0] - 2026-11-29
 
