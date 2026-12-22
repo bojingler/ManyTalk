@@ -97,6 +97,12 @@
 //! back, stores `released`, wakes each worker again, and waits until the parked one left. Each step
 //! is atomic and the accesses sequentially consistent, as the code's fences make them.
 //!
+//! What it cannot see: a missing fence (the model has no store buffers, so a raise or a release
+//! store left in a buffer past the other side's look is outside it — RV-PF7 checked the code's
+//! orderings with a model of its own that has them), more than one round (a held worker taken
+//! again by the next one, the `woke` marks), and a claim that is not one atomic step (the code's
+//! look, swap and unpark are three).
+//!
 //! - **(L)** no stopped worker sleeps through its release: every terminal state has the leader
 //!   done and both workers out;
 //! - **(O)** a seat offer wakes the workers that sleep: once the offer's wakes are done, no worker

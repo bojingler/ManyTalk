@@ -36,12 +36,16 @@
 //! between the sleeper's look and its park leaves the thread's token, and the park returns at
 //! once. The other ends of a stop need no wake: a retracted job only narrows the condition (the
 //! woken worker finds no seat and sleeps again), and a panic inside the stop aborts the process
-//! ([`or_abort_in_stop`]). The park's timeout, [`Backoff::BACKSTOP`], is a backstop only: the
-//! release marks each slot it passed (`woke`), so a sleeper that wakes with its flag still
-//! raised after that mark was passed over — a lost wake — and counts it
-//! ([`WorkerSlot::sleep_counts`]; 0 in a healthy run). The sleeper parks only on the thread it
-//! registered as the slot's (it registers itself when the handle moved), since that is the thread
-//! the wakers unpark.
+//! ([`or_abort_in_stop`]). The park's timeout, [`Backoff::BACKSTOP`], is a backstop only. The
+//! sleeper parks only on the thread it registered as the slot's (it registers itself when the
+//! handle moved), since that is the thread the wakers unpark. Two lost wakes of the release are
+//! counted ([`WorkerSlot::sleep_counts`]' `timeout_wakes`; 0 in a healthy run): the release marks
+//! each slot it passed (`woke`), so a sleeper that wakes with its flag still raised after that
+//! mark was passed over and counts it; and a waker that claims a flag compares the thread it
+//! unparks with the one the sleeper recorded (`sleeper`), counting a wake sent elsewhere — that
+//! sleeper sleeps out its backstop. A seat offer's lost wake is not counted: the release ends that
+//! sleep anyway and the copy never waits for a seat; `copy_tests`' offer test and the model's (O)
+//! cover it.
 //!
 //! # The copy's seats (ADR-032 B; slice WS-R1P.1)
 //!
@@ -122,9 +126,10 @@ impl Backoff {
         }
     }
 
-    /// Yields of a stopped worker's wait after its spins, before it sleeps (slice WS-PF7): tens of
-    /// microseconds on a quiet machine, so that a round's microsecond and a short stop never
-    /// sleep (WS-PF3's prototype's count).
+    /// Yields of a stopped worker's wait after its spins, before it sleeps (slice WS-PF7; WS-PF3's
+    /// prototype's count): 8 to 16 µs on macOS (RV-PF7), so a round's microsecond never sleeps,
+    /// but a short stop does at times — 0.5 to 0.65 sleeps per quiescence round in the ordinary
+    /// suite.
     pub(crate) const YIELDS: u32 = 64;
 
     /// The longest sleep of a stopped worker between two looks (slice WS-PF7): a backstop only,
@@ -162,8 +167,11 @@ pub struct StopSleeps {
     /// The sleeps of stopped workers so far, one per park: a worker that waited past its spins
     /// and yields for the release or a seat.
     pub sleeps: u64,
-    /// The sleeps that the backstop's timeout ended although the round's release had passed the
-    /// slot already: a wake the release lost, 0 in a healthy run.
+    /// The release's lost wakes, 0 in a healthy run, of two kinds: a sleep whose flag was still
+    /// raised when it woke after the round's release had passed its slot (the release's look
+    /// missed it), and a wake the release or a seat offer claimed but sent to a thread other than
+    /// the sleeper's (the sleeper sleeps out the backstop). A seat offer that wakes no one is not
+    /// counted (the release ends that sleep): 0 proves the release's wakes, not the offers'.
     pub timeout_wakes: u64,
 }
 
@@ -277,8 +285,16 @@ pub struct WorkerSlot {
     woke: AtomicU64,
     /// The slot's sleeps so far ([`WorkerSlot::sleep_counts`]), written by its thread alone.
     sleeps: AtomicU64,
-    /// The slot's sleeps that the release passed over, which the backstop's timeout ended.
+    /// The slot's lost wakes ([`StopSleeps::timeout_wakes`]): counted by its thread for a flag
+    /// still raised after the release passed, by a waker for a wake sent to another thread.
     timeout_wakes: AtomicU64,
+    /// The thread that raised `sleeping` last, recorded before it raises it: a waker that claims
+    /// the flag checks that the registered thread it unparks is this one.
+    sleeper: Mutex<Option<std::thread::ThreadId>>,
+    /// The tests' backstop in milliseconds, 0 for [`Backoff::BACKSTOP`] (slice WS-PF7: the offer
+    /// test leaves its sleeper no timeout to fall back on).
+    #[cfg(test)]
+    pub(crate) backstop_ms: AtomicU64,
     /// The bypass test's log of this worker (ADR-033 B.4, B.8; the test build `barrier-verify`,
     /// never shipped): allocated at attach, appended by the slot's registered thread alone.
     #[cfg(feature = "barrier-verify")]
@@ -309,6 +325,9 @@ impl WorkerSlot {
             woke: AtomicU64::new(0),
             sleeps: AtomicU64::new(0),
             timeout_wakes: AtomicU64::new(0),
+            sleeper: Mutex::new(None),
+            #[cfg(test)]
+            backstop_ms: AtomicU64::new(0),
             #[cfg(feature = "barrier-verify")]
             verify: std::sync::OnceLock::new(),
         };
@@ -316,6 +335,7 @@ impl WorkerSlot {
         // settlement (which allocates nothing) or a world stop.
         drop(lock(&slot.lent));
         drop(lock(&slot.idle_thread));
+        drop(lock(&slot.sleeper));
         slot
     }
 
@@ -445,8 +465,8 @@ impl WorkerSlot {
     /// `sleeping`, fences, and parks for at most [`Backoff::BACKSTOP`] when `wait` — the wait's
     /// condition looked at again — still answers the round it waits for; takes the flag down
     /// after. A wake that leaves the flag raised once the round's release passed the slot is
-    /// counted as a timeout's (a lost wake). Inside a settlement zone, or on no registered thread
-    /// it could claim, it yields instead.
+    /// counted as a timeout's (a lost wake); the sleeping thread is recorded first, so that a
+    /// waker can count a wake it sends elsewhere. Inside a settlement zone it yields instead.
     pub(crate) fn sleep(&self, wait: impl Fn() -> Option<u64>) {
         // `thread::current` may allocate on a thread's first call, which a settlement refuses.
         if mt_core::no_alloc::is_active() {
@@ -458,15 +478,23 @@ impl WorkerSlot {
             // registers here, once per move.
             let me = std::thread::current();
             let mut registered = lock(&self.idle_thread);
+            *lock(&self.sleeper) = Some(me.id());
             if registered.as_ref().map(std::thread::Thread::id) != Some(me.id()) {
                 *registered = Some(me);
             }
         }
+        #[cfg(test)]
+        let backstop = match self.backstop_ms.load(Ordering::Relaxed) {
+            0 => Backoff::BACKSTOP,
+            ms => std::time::Duration::from_millis(ms),
+        };
+        #[cfg(not(test))]
+        let backstop = Backoff::BACKSTOP;
         self.sleeping.store(true, Ordering::SeqCst);
         std::sync::atomic::fence(Ordering::SeqCst);
         if let Some(epoch) = wait() {
             self.sleeps.fetch_add(1, Ordering::Relaxed);
-            std::thread::park_timeout(Backoff::BACKSTOP);
+            std::thread::park_timeout(backstop);
             // The release marks `woke` after its look at `sleeping`: the mark read, a flag still
             // raised means the look found it down, which the fences above rule out — a lost wake.
             if self.woke.load(Ordering::Acquire) >= epoch && self.sleeping.load(Ordering::SeqCst) {
@@ -477,18 +505,24 @@ impl WorkerSlot {
     }
 
     /// A waker's look at the slot, after it stored what the sleeper waits for and fenced: takes a
-    /// raised `sleeping` down and unparks the slot's registered thread (slice WS-PF7).
+    /// raised `sleeping` down and unparks the slot's registered thread (slice WS-PF7), counting a
+    /// lost wake when that is not the thread that raised the flag (its record came before the
+    /// raise, which the claim's swap read).
     fn wake_if_sleeping(&self) {
-        if self.sleeping.load(Ordering::SeqCst)
-            && self.sleeping.swap(false, Ordering::SeqCst)
-            && let Some(thread) = lock(&self.idle_thread).as_ref()
-        {
-            thread.unpark();
+        if self.sleeping.load(Ordering::SeqCst) && self.sleeping.swap(false, Ordering::SeqCst) {
+            let sleeper = *lock(&self.sleeper);
+            let registered = lock(&self.idle_thread);
+            if registered.as_ref().map(std::thread::Thread::id) != sleeper || sleeper.is_none() {
+                self.timeout_wakes.fetch_add(1, Ordering::Relaxed);
+            }
+            if let Some(thread) = registered.as_ref() {
+                thread.unpark();
+            }
         }
     }
 
-    /// The slot's sleeps so far and those the backstop's timeout ended after the release passed
-    /// them over (slice WS-PF7): `(sleeps, timeout_wakes)`.
+    /// The slot's sleeps so far and its lost wakes ([`StopSleeps::timeout_wakes`]; slice WS-PF7):
+    /// `(sleeps, timeout_wakes)`.
     pub(crate) fn sleep_counts(&self) -> (u64, u64) {
         (
             self.sleeps.load(Ordering::Relaxed),

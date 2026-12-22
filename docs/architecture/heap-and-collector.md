@@ -220,7 +220,8 @@ An allocation that finds the space above the threshold leads a round of the safe
   fence, look at each slot's flag and unpark the sleepers one after another, taking the flag down;
   so no wake is lost, which `copy_model.rs`' sleepers' model checks with three seeded lost wakes.
   The park's 50 ms timeout is a backstop only: the release marks each slot it passed, a sleeper
-  that wakes with its flag still raised after the mark counts a lost wake
+  that wakes with its flag still raised after the mark counts a lost wake, as does a waker that
+  sends its unpark to a thread other than the sleeper's (a seat offer's lost wake is a test's)
   (`SharedHeap::stop_sleeps`' `timeout_wakes`, 0 in a healthy run), and `gc-log` records each
   collection's whole stop, the wakes included (`stop_ns`), beside its pause.
 - **Other rounds.** Authority quiescence is the same round without a copy. A code modification
