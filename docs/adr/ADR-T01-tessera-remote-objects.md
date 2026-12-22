@@ -355,8 +355,10 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    constant, holding its `SharedReference` (ADR-014's pattern; spike (b): it is bound by the
    class-side `initialize` in the project's load step, and an actor spawned there survives the
    build).
-7. **Bit H0.7 stays reserved.** A later use, only on evidence: marking residents, so that the
-   boundary engine itself substitutes a resident by its stand-in on the way out of its home. A
+7. **Bit H0.7 was left reserved** for a later use on evidence — marking residents, so that the
+   boundary engine itself substitutes a resident by its stand-in on the way out of its home — and
+   is main's `RESIZED` since the merge of its 0.9.0 (D205): no bit of H0 is left, so such a mark
+   would need another place (H1's tag, or the class record the engine reads anyway). A
    hidden twin class per remote class, in place of the bit, was weighed: free per send, but a
    second class for every class, with `class`, reflection and the tools mapping twins to classes.
 8. **Until H1 is built** the value reference of spike (b) (`SpikeReference`: OID and timeline,
@@ -569,8 +571,9 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 | H13 | A clock that keeps counting while the machine sleeps, for a lease holder's timer (TESSERA's Appendix A L3326: "on a timer that keeps counting while its machine is suspended"; §6.4.3; the branch's decisions T43 and T46): `SystemClock class >> continuousMicros` in Web-Server over the row `clockContinuousMicros` (an external effect, as `clockMonotonicMillis` is), microseconds since the machine's boot, never decreasing, the same clock for every process of the machine; `mt_platform::continuous_micros` — `clock_gettime` with `CLOCK_MONOTONIC` on macOS and with `CLOCK_BOOTTIME` on 64-bit Linux, `QueryInterruptTime` on Windows (ADR-007 amended) —, `mt-net` depending on `mt-platform` on every platform; where there is none the primitive fails and no lease is granted; built by slice tessera-hood-clock | TM4 (slice 4f: fencing mechanism 3's lease) | S |
 | H14 | The read set of an attempt, for a turn's dependency set (TESSERA v1.6 §1.3 L572: "each published object of the turn's own home that it read, tested, or stored into, counted once"; the administrator's decision of 2026-12-05, the v1.6 port impact's item 2: a read set of the own home's objects only): `Transaction class >> recordReads` and `readObjects` in Kernel-Transactions over the rows `transactionRecordReads` and `transactionReadObjects` (process state, transactional). From `recordReads` until the attempt ends the attempt records the distinct objects whose contents its code reads as owned storage — slots, bytes and words, by bytecode and by primitives, told to the mode by the barrier (`AccessMode::read_owned`, empty for `Plain`) —, never its own allocations, completed values and read-only objects (tag 1), runtime-protected objects (tag 0), shared storage or an object's header; `readObjects` answers them once each, in the order of their first read. A retry or an abort drops the record, an `atomicNested:` layer's end keeps its reads; a recording attempt runs interpreted, and `parallelCollect:` and its kin are refused while it records, as is `recordReads` inside a member (ADR-019 B.3 and C.12 as amended); built by slice tessera-hood-readset; the home maps the answer to its published objects as it maps `writtenObjects` (H2) | TM5 (v1.6 L572) | M |
 
-Optional, only on evidence: a strict gate refusing diagnostics in a turn's transaction; bit H0.7
-marking residents, so that the boundary engine substitutes their stand-ins (D.7). (The callable
+Optional, only on evidence: a strict gate refusing diagnostics in a turn's transaction; a mark
+on residents, so that the boundary engine substitutes their stand-ins (D.7; H0.7, once meant for
+it, is main's `RESIZED`). (The callable
 built from compiled code and captured values that this list named first became H10 by the
 administrator's decision T18, 2026-11-25: "Hood item now, in TM1".)
 
@@ -806,12 +809,13 @@ smallest subnormal, both infinities, the canonical NaN built from five NaN patte
 ## Implementation notes of slice tessera-hood-standin (H1, part A: the mechanism; 2026-11-24 22:50 to 23:31)
 
 Built on the slice's branch from `TESSERA` 664f1543; ADR-001's amendment and ADR-005's notes of
-runtime layout version 11 record the header and the layout.
+the stand-in's runtime layout version record the header and the layout.
 
-- **The header** (`mt_core::Header0`): bit 6 is `REMOTE`, bit 7 the one reserved bit left
-  (`RESERVED_MASK`, `reserved_bits()` in `0..2`). `mt_core::layout::stand_in` is the body: the
+- **The header** (`mt_core::Header0`): bit 6 is `REMOTE`; bit 7, the one reserved bit left
+  then, is `RESIZED` since main's 0.9.0 (D205). `mt_core::layout::stand_in` is the body: the
   OID (bytes 0–15), the timeline (16–23, big-endian), `oid_hash` the identity hash (TESSERA
-  edition 16 R5.4: the OID's last four bytes, big-endian, modulo 2^30). Runtime layout version 11;
+  edition 16 R5.4: the OID's last four bytes, big-endian, modulo 2^30). Runtime layout version 13
+  (the branch's own 11 until it merged main's 0.9.0, whose layouts 11 and 12 are others);
   the well-known classes 76–77 are `RemoteObject` and `RemoteStandIn`.
 - **How the VM finds the protocol**: as `MessageNotUnderstood` is, by its position among the
   well-known classes (77), filled by name when the image is built; `RemoteObject` is 76.
@@ -875,7 +879,7 @@ runtime layout version 11 record the header and the layout.
   `className`, `selector`) in Kernel-Exceptions; `RemoteStandInTest` with the fixtures
   `RemoteStandInFixture` (whose class side keeps a stand-in the boot made, so that the image
   carries one) and `RemoteStandInUnroutedFixture` in Kernel-Tests.
-- **Tests**: `mt-core` (the bit, the reserved bit, layout 11), `mt-heap`'s `stand_in_tests` (a
+- **Tests**: `mt-core` (the bit, the layout), `mt-heap`'s `stand_in_tests` (a
   stand-in through copies, compactions, the verifier and an image; the loader's and the verifier's
   refusals), `mt-authority` (the admission), `mt-interp`'s `tests/stand_in.rs` over the booted
   kernel image (the header and body, the hits and the forwards in ordinary execution, inside

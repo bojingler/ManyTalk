@@ -116,6 +116,26 @@ Evidence).
   process's authority before its first effect. The trusted accessors serve runtime-protected
   objects and completed values, and storage that is fresh or already authorized. The host has no
   authority context, so a host primitive authorizes what the host will read (ADR-002, WS-K1).
+- **Trusted reads in one locate** (WS-PF6; round PF's C1). `read_slot_trusted`,
+  `read_shared_slot_trusted`, `read_byte_trusted`, `read_word_trusted` and `bytes_trusted` check
+  the format and the bounds and load over one locate of the object (`SharedHeap::slot_checked` and
+  its kin; [part 5](heap-and-collector.md#semispaces-handles-and-the-store-site)); they are trusted
+  because their callers read the runtime's own structures — methods, classes, dictionaries,
+  contexts — or what the barrier already admitted, so the checks guard against a forged shape and
+  never against authority. The barrier's reads (`read_slot` and its kin) keep their separate checks
+  and tag dispatch. The JIT's templates that mirror the trusted reads — a method's literals, the
+  outer contexts' walk and a materialised frame's temporaries (`checked_object`, arm64 and x86-64)
+  — test the same predicate inline, the physical length included, and miss to the interpreter on an
+  object with an overflow length, which the interpreter's read admits.
+- **`basicResize:`** (§4.13.4; D205) shrinks by marking the object (H0's RESIZED, its logical length
+  in its dropped tail, [part 2](object-header.md#the-two-header-words)), the dropped slots `nil` or
+  zero; a growth back within the physical size is performed in place, a growth beyond it fails into
+  the body. It is the owner's alone (the review RV-PF6): region 0's objects and a shared region's,
+  which every process may write, lent and sealed storage, tag 0 and a closure (slice WS-K40's rule)
+  refuse it before any effect, and it is forbidden in an attempt. Every indexed-size read of a
+  program's object goes through `Interpreter::logical_len` — the arguments `valueWithArguments:`
+  and `perform:withArguments:` spread, the barrier's bulk byte read and the host's byte arguments
+  among them —; the slot checks above and the JIT's bound the physical length, as before.
 - **Positive identity.** What a trusted primitive reads or writes *through* — a class's method
   dictionary, a control's registrations, a closure's block and outer context, a handle's record
   index — it takes by positive identity, never by class, shape or length. Any method may name any

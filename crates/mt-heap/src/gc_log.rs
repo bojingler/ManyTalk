@@ -76,6 +76,9 @@ pub struct GcRecord {
     /// nanoseconds and whether a process waited for it (became runnable, or its sleep's deadline
     /// passed, during the stop); `None` for every other collection.
     pub idle: Option<(u64, bool)>,
+    /// The low-space level this collection entered or left (ADR-032 E.11.4 part 1; slice
+    /// WS-LS1): `enter`, `leave` or `critical`; `None` for a collection that changed none.
+    pub low_space: Option<&'static str>,
     /// The probe's reading when this collection was one (the owner's decision D108; slice
     /// WS-R1P.9; with the measuring build `count-up-knobs` and `MANYTALK_GC_PROBE=1`,
     /// `count_up::GcProbe`).
@@ -110,6 +113,15 @@ pub struct GcRecord {
     /// A re-form of the frozen code region in the copy's stop (ADR-033 G.7, H.9; slice WS-FC3):
     /// its phases and words; `None` for every other collection.
     pub reform: Option<ReformLog>,
+    /// The collection's whole stop in nanoseconds (slice WS-PF7): from its round's open to the end
+    /// of its close — the time to the safepoints, the pause, the release and the wakes of the
+    /// stopped workers that slept, until none is parked —, which [`pause`](Self::pause) leaves
+    /// out; 0 when no round's close amended it.
+    pub stop_ns: u64,
+    /// The stopped workers' sleeps the backstop's timeout ended after a release had passed them
+    /// over, the heap's total at this collection's close (slice WS-PF7; `StopSleeps`): 0 in a
+    /// healthy run.
+    pub timeout_wakes: u64,
 }
 
 /// What a re-form of the frozen code region did (ADR-033 H.9's phases; slice WS-FC3), for its
@@ -191,6 +203,10 @@ pub struct CompactLog {
     pub clear_ns: u64,
     /// The installation.
     pub install_ns: u64,
+    /// The symbol table's pass, part of [`mark_ns`](Self::mark_ns) (ADR-038 H (d); slice WS-S3).
+    pub symbols_ns: u64,
+    /// The slots it read, 2^k of them.
+    pub symbol_slots: u64,
     /// Slice WS-RC5's what-ifs of a dense prefix that leaves dead words in place (ADR-034 B.6,
     /// still its choice by readings after D132): the plan's chain under that choice, computed from
     /// this compaction's plan alone (`compact::what_if`; nothing slides differently), under
@@ -228,10 +244,11 @@ pub const WHAT_IF_NAMES: [&str; WHAT_IF_FIELDS] = [
 /// marked, the symbol table found, the job set up), `roots` (the symbol array, `nil`, the image
 /// root, the class table, the leader's and the lent roots, traced by the leader), `scan` (every
 /// parallel scan phase), `weak` (the weak policy's decisions), `eph` (the ephemeron roots taken and
-/// the fixpoint's end), `symbols` (the symbol table's compaction), `weakpass` (the weak pass),
-/// `join` (the helpers' end and the chunks merged), `ids` (the `IdTable` rebuilt), `census` (the
-/// tags noted), `install` (the chunk table, the `IdTable` and the space installed, the ephemeron
-/// roots settled, the census's hooks, the threshold and the statistics).
+/// the fixpoint's end), `symbols` (the symbol table's settlement, on the leader or in a phase of
+/// the threads'), `weakpass` (the weak pass), `join` (the helpers' end and the chunks merged; until
+/// slice WS-S3 the helpers' end was counted in `symbols`), `ids` (the `IdTable` rebuilt), `census`
+/// (the tags noted), `install` (the chunk table, the `IdTable` and the space installed, the
+/// ephemeron roots settled, the census's hooks, the threshold and the statistics).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ParLog {
     /// The copying threads that took part, the leader included.
@@ -246,8 +263,13 @@ pub struct ParLog {
     pub weak_ns: u64,
     /// The ephemerons' fixpoint outside the scans.
     pub eph_ns: u64,
-    /// The symbol table's compaction.
+    /// The symbol table's settlement.
     pub symbols_ns: u64,
+    /// The slots it read, 2^k of them (ADR-038 H (d); slice WS-S1).
+    pub symbol_slots: u64,
+    /// The array of the symbol table given its place, the copy's first object: a part of
+    /// [`roots_ns`](Self::roots_ns) (ADR-038 H (d); slice WS-S3b).
+    pub symbol_array_ns: u64,
     /// The weak pass.
     pub weakpass_ns: u64,
     /// The helpers' end and the chunks' merge.
@@ -376,6 +398,44 @@ pub(crate) fn amend_idle(predicted_ns: u64, waited: bool) {
     }
 }
 
+/// Amends the record this thread appended last — inside the collection's round — with the
+/// low-space level it entered or left (ADR-032 E.11.4 part 1; slice WS-LS1).
+pub(crate) fn amend_low_space(mark: &'static str) {
+    let Some(at) = LAST.with(Cell::get) else {
+        return;
+    };
+    if let Some(record) = RECORDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_mut(at)
+    {
+        record.low_space = Some(mark);
+    }
+}
+
+/// The place of the record this thread appended last (slice WS-PF7): a round's leader reads it
+/// before its open, so that [`amend_stop`] amends only a record its round appended.
+pub(crate) fn last() -> Option<usize> {
+    LAST.with(Cell::get)
+}
+
+/// Amends the record this thread appended last, when its round appended it (`before` is
+/// [`last`] at the round's open), with the round's whole stop and the timeout wakes so far (slice
+/// WS-PF7); the idle trigger's amendment, after it, still finds it.
+pub(crate) fn amend_stop(before: Option<usize>, stop: Duration, timeout_wakes: u64) {
+    let Some(at) = LAST.with(Cell::get).filter(|&at| Some(at) != before) else {
+        return;
+    };
+    if let Some(record) = RECORDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_mut(at)
+    {
+        record.stop_ns = u64::try_from(stop.as_nanos()).unwrap_or(u64::MAX);
+        record.timeout_wakes = timeout_wakes;
+    }
+}
+
 /// The records so far, a copy (for tests).
 pub fn records() -> Vec<GcRecord> {
     RECORDS.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -383,12 +443,14 @@ pub fn records() -> Vec<GcRecord> {
 
 /// One record as one line: `gc-log: n=<k> cause=<c> pause_ns=<p> used_words=<u> copied_words=<w>
 /// to_top_words=<t> threshold_after_words=<a> workers=<n> weak_cleared=<x> ephemerons_cleared=<y>
-/// symbols_dropped=<z> planned=<k> method=<copy|compact>` (`method` since slice WS-RC2), for a
+/// symbols_dropped=<z> planned=<k> method=<copy|compact> stop_ns=<s> timeout_wakes=<w>` (`method`
+/// since slice WS-RC2, `stop_ns` and `timeout_wakes` since slice WS-PF7), for a
 /// collection whose pause switched or returned `switched=1` or `returned=1` and with pages given
 /// back in it `given_back_words=<w> give_back_ns=<n>` (ADR-034 B.2, C.5), with the nursery knob
 /// set (slice WS-Z1; ADR-033 D.2) `nursery_words=<b> labelled_words=<u>`, for a collection the
 /// count-up's observer compared `slowdown_permille=<s> mismatch=<0|1>` (ADR-032 D.5; slice
-/// WS-R1P.4), for a probe of the
+/// WS-R1P.4), for one that entered or left a low-space level `low_space=<enter|leave|critical>`
+/// (ADR-032 E.11.4 part 1; slice WS-LS1), for a probe of the
 /// measuring build `count-up-knobs` `probe=<threads> probe_joined=<j> base_n=<n>
 /// base_threads=<k> base_live_words=<w> base_pause_ns=<p> gain_permille=<g>
 /// outcome=<kept|back|void>` and for an observed collection it passed over for an open attempt's
@@ -415,6 +477,11 @@ pub fn line(n: usize, r: &GcRecord) -> String {
     line.push_str(&format!(
         " planned={} method={}",
         r.planned_threads, r.method
+    ));
+    // Slice WS-PF7: the whole stop, the stopped workers' wakes included, and the lost wakes.
+    line.push_str(&format!(
+        " stop_ns={} timeout_wakes={}",
+        r.stop_ns, r.timeout_wakes
     ));
     // Slice WS-RC2 (ADR-034 B.2, C.5): the switch, the return and the pages given back.
     if r.switched {
@@ -470,6 +537,10 @@ pub fn line(n: usize, r: &GcRecord) -> String {
             u8::from(waited)
         ));
     }
+    // ADR-032 E.11.4 part 1 (slice WS-LS1): the low-space level entered or left.
+    if let Some(mark) = r.low_space {
+        line.push_str(&format!(" low_space={mark}"));
+    }
     #[cfg(feature = "count-up-knobs")]
     if let Some(p) = &r.probe {
         line.push_str(&format!(
@@ -493,7 +564,8 @@ pub fn line(n: usize, r: &GcRecord) -> String {
         line.push_str(&format!(
             " threads={} moved_words={} dense_prefix_words={} chain={} chain_run={} shadows={} \
              shadow_words={} shadows_buffered={} shadows_in_place={} shadow_buffers={} \
-             rescans={} mark_ns={} summary_ns={} slide_ns={} clear_ns={} install_ns={}",
+             rescans={} mark_ns={} summary_ns={} slide_ns={} clear_ns={} install_ns={} \
+             symbols_ns={} symbol_slots={}",
             c.threads,
             c.moved_words,
             c.dense_prefix_words,
@@ -509,7 +581,9 @@ pub fn line(n: usize, r: &GcRecord) -> String {
             c.summary_ns,
             c.slide_ns,
             c.clear_ns,
-            c.install_ns
+            c.install_ns,
+            c.symbols_ns,
+            c.symbol_slots
         ));
         if let Some(uncut) = c.chain_uncut {
             line.push_str(&format!(" chain_uncut={uncut}"));
@@ -522,7 +596,7 @@ pub fn line(n: usize, r: &GcRecord) -> String {
         line.push_str(&format!(
             " threads={} prep_ns={} roots_ns={} scan_ns={} weak_ns={} eph_ns={} symbols_ns={} \
              weakpass_ns={} join_ns={} ids_ns={} census_ns={} install_ns={} lane_words_min={} \
-             lane_words_max={}",
+             lane_words_max={} symbol_slots={} symbol_array_ns={}",
             p.threads,
             p.prep_ns,
             p.roots_ns,
@@ -536,7 +610,9 @@ pub fn line(n: usize, r: &GcRecord) -> String {
             p.census_ns,
             p.install_ns,
             p.lane_words_min,
-            p.lane_words_max
+            p.lane_words_max,
+            p.symbol_slots,
+            p.symbol_array_ns
         ));
     }
     line
@@ -829,9 +905,12 @@ mod tests {
                 " slide_ns=",
                 " clear_ns=",
                 " install_ns=",
+                " symbols_ns=",
+                " symbol_slots=0",
             ] {
                 assert!(text.contains(field), "{field}: {text}");
             }
+            assert!(c.symbols_ns <= c.mark_ns, "a part of the mark: {c:?}");
         }
         assert!(
             mine[0].compact.is_some_and(|c| c.moved_words > 0),

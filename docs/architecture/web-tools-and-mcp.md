@@ -91,7 +91,12 @@ handles (§28.1, §31):
   the idle trigger's counts; `transactions`, the session's transaction totals beside the live
   attempts ([part 6](transactions.md#the-provisional-attempts-view)); and `jit`, the JIT's reading,
   its exits by cause where `MANYTALK_JIT_STATS` merges them (`jitDiagnostics`,
-  [part 1](layers.md#the-code-region-and-the-code-table)).
+  [part 1](layers.md#the-code-region-and-the-code-table)). Since WS-LS2 its `heap` carries the
+  low-space level, episodes and least room (`heapNow:collections:compactions:` over
+  `RuntimeDiagnostics lowSpace`; ADR-032 E.11), which "The heap now" shows, and the System view's
+  lists wrap a long value within their section (`.mt-system-list`). Since WS-M2 its runtime options
+  show the method cache's sets in force (`methodCache`, `RuntimeDiagnostics methodCache`, whose
+  count of methods includes those of classes since redefined or removed; [part 1](layers.md)).
 - Later subsections add `test.run`, the `changes.*` operations and `approvals.answer`.
 
 ## Browsing code
@@ -546,6 +551,17 @@ See: ADR-035 K.4; D140; WS-MV3.
 - **Watching.** The watch task, an `McpTask` too, completes when the workspace has a notice, its
   result delivering nothing; `notices` counts a client's workspaces' notices for the plugin's
   prompt hook.
+- **Low space** (ADR-032 E.11.10; D200; WS-LS4). The endpoint registers its process with the heap's
+  low-space level changes (`RuntimeDiagnostics watchLowSpace`, in `serveInbox:`); each round
+  compares their count (`lowSpaceChanges`, allocation-free, which `probe:` reads too) with the one
+  it handled last and tells every open workspace the present state: its undelivered `lowSpace`
+  notice gives way to one of the present state, none where the state is the one it was last
+  delivered (`McpWorkspace >> lowSpaceTold`, set by `deliver:`); it is kept beyond the
+  workspace's notice limit, one at most. Such a notice never holds a call (`hasGatingNotices`), completes a watch task and is counted; a workspace opened in low space is
+  told with its first reply; `image_info` carries `lowSpace`. A browser tab's pump pushes
+  `system.lowSpace` at each change and `session.attached` carries a state that is not normal
+  (`ToolSession >> pushLowSpaceIfChanged`, `lowSpaceAtAttach`); the page shows a banner
+  (`#low-space-notice`). Both read the heap through a seam the tests stub (`stubLowSpace:`).
 
 **Other writers' code.** A workspace's evaluation cannot install or remove another writer's method:
 the install point refuses it (`CodeChangeConflict`, from the notifier's record of each method's

@@ -8,6 +8,9 @@ processes install and remove methods, or define and bind subclasses, is internal
 selector's method answers that selector and belongs to the class, the size is the count of the
 entries, no entry is nil, and a subclass list holds classes of the receiver only and never shrinks;
 writers appending to one superclass at once link every class once, each writer's in its own order.
+Since slice WS-M1 (ADR-039) writers of one hashed method dictionary at once, beside readers that send
+its methods, lose no method and find every one, and a class update beside them installs its generated
+method with them.
 Under the parallel executor (manytalk test --parallel, the soak of docs/conformance.md) the writer
 and the readers run on several workers at once; under the reference executor they interleave by the
 seed. Every run defines fresh classes (an identity hash in their names), so a soak exercises new
@@ -85,6 +88,45 @@ BehaviorSnapshotTest class >> inconsistenciesOf: count methodsOf: aClass over: s
 ]
 
 { #category : #patterns }
+BehaviorSnapshotTest class >> write: count methodsOf: aClass as: aPrefix times: rounds [
+	"One of several writers of aClass: rounds times, installs count methods of its own, whose
+	selectors begin with aPrefix, sends each, and removes them, those of the last round kept. The
+	methods are compiled once (churn:methodsOf:times:). Answers the sends whose answer was wrong."
+	| var bad selectors methods |
+	bad := 0.
+	selectors := (1 to: count) collect: [ :i | (aPrefix , i printString) asSymbol ].
+	methods := (1 to: count) collect: [ :i |
+		Compiler compile: aPrefix , i printString , ' ^ ' , i printString in: aClass classified: #snapshot ].
+	1 to: rounds do: [ :round |
+		1 to: count do: [ :i | aClass addSelector: (selectors at: i) withMethod: (methods at: i) ].
+		1 to: count do: [ :i | (aClass new perform: (selectors at: i)) = i ifFalse: [ bad := bad + 1 ] ].
+		round < rounds ifTrue: [ selectors do: [ :each | aClass removeSelector: each ] ] ].
+	^ bad
+]
+
+{ #category : #patterns }
+BehaviorSnapshotTest class >> missesOf: count methodsOf: aClass over: rounds [
+	"A reader beside the writers: sends the methods m1 to m<count>, which no writer touches, rounds
+	times, and answers how many answered anything else or were not in the dictionary."
+	| var bad selectors |
+	bad := 0.
+	selectors := (1 to: count) collect: [ :i | ('m' , i printString) asSymbol ].
+	1 to: rounds do: [ :round |
+		1 to: count do: [ :i |
+			((aClass new perform: (selectors at: i)) = i and: [ aClass includesSelector: (selectors at: i) ])
+				ifFalse: [ bad := bad + 1 ] ] ].
+	^ bad
+]
+
+{ #category : #patterns }
+BehaviorSnapshotTest class >> copy: selectors from: aClass to: anotherClass [
+	"A writer: installs aClass's methods of selectors in anotherClass, a class below it. Answers
+	their number."
+	selectors do: [ :each | anotherClass addSelector: each withMethod: (aClass compiledMethodAt: each) ].
+	^ selectors size
+]
+
+{ #category : #patterns }
 BehaviorSnapshotTest class >> define: count subclassesOf: aClass named: aPrefix [
 	"The writer: defines, seals and binds count subclasses of aClass one after the other, each
 	an append to aClass's SUBCLASSES under the world stop (ADR-021 C.3) — into its spare room, or
@@ -126,6 +168,21 @@ BehaviorSnapshotTest class >> inconsistentSubclassListsOf: aClass over: snapshot
 	^ bad
 ]
 
+{ #category : #support }
+BehaviorSnapshotTest >> update: aClass whileWriting: selectors from: aParent [
+	"One round of testAClassUpdateBesideWritersOfItsClassSideKeepsEveryMethod: a writer for each
+	Array of selectors copies aParent's class-side methods to aClass's class side while an update
+	adds a dynamic class variable."
+	| writers updater |
+	writers := selectors collect: [ :each | [ BehaviorSnapshotTest copy: each from: aParent class to: aClass class ] future ].
+	updater := [ aClass primUpdate: { #classVars -> #('dynamic Mode := #off') }. true ] future.
+	writers do: [ :each | self assert: 7 equals: each value ].
+	self assert: updater value.
+	self assert: (aClass class includesSelector: #initializeDeclaredBindings).
+	self assert: 22 equals: aClass class selectors size.
+	selectors do: [ :each | each do: [ :selector | self assert: (aClass class includesSelector: selector) ] ]
+]
+
 { #category : #tests }
 BehaviorSnapshotTest >> testMethodDictionarySnapshotsStayConsistentUnderInstallsAndRemovals [
 	"L.12: one writer churns the methods of a fresh class while three readers snapshot its method
@@ -141,6 +198,44 @@ BehaviorSnapshotTest >> testMethodDictionarySnapshotsStayConsistentUnderInstalls
 	self assert: 6 equals: dictionary size.
 	self deny: (dictionary includesKey: #extra).
 	1 to: 6 do: [ :i | self assert: i equals: (class new perform: ('m' , i printString) asSymbol) ]
+]
+
+{ #category : #tests }
+BehaviorSnapshotTest >> testMethodsWrittenByWritersAtOnceAreEachKeptAndFound [
+	"ADR-039 (slice WS-M1): four writers install, send and remove twelve methods each of one fresh
+	class, whose dictionary grows and shrinks under them, while two readers send four methods no
+	writer touches. Every installation is prepared outside the world stop and again when another
+	writer changed the dictionary meanwhile, so each method is there and answers, and the dictionary
+	holds what the last rounds installed."
+	| class writers readers dictionary |
+	class := self class freshClassNamed: 'SnapshotWritten'.
+	self class install: 4 methodsIn: class.
+	writers := (1 to: 4) collect: [ :k |
+		[ BehaviorSnapshotTest write: 12 methodsOf: class as: 'w' , k printString , 'x' times: 6 ] future ].
+	readers := (1 to: 2) collect: [ :k | [ BehaviorSnapshotTest missesOf: 4 methodsOf: class over: 250 ] future ].
+	writers do: [ :each | self assert: 0 equals: each value ].
+	readers do: [ :each | self assert: 0 equals: each value ].
+	dictionary := class methodDictionary.
+	self assert: 52 equals: dictionary size.
+	1 to: 4 do: [ :k |
+		1 to: 12 do: [ :i | self assert: (dictionary includesKey: ('w' , k printString , 'x' , i printString) asSymbol) ] ]
+]
+
+{ #category : #tests }
+BehaviorSnapshotTest >> testAClassUpdateBesideWritersOfItsClassSideKeepsEveryMethod [
+	"ADR-021 C.8 and ADR-039 (slice WS-M1): a class update that adds a dynamic class variable
+	installs the regenerated initializeDeclaredBindings into the metaclass's dictionary, which three
+	writers fill at the same time: in every round the generated method and all of theirs are there."
+	| parent selectors |
+	parent := self class freshClassNamed: 'SnapshotUpdated'.
+	selectors := (1 to: 3) collect: [ :k | ((1 to: 7) collect: [ :i | ('u' , k printString , 'x' , i printString) asSymbol ]) asArray asReadOnlyCopy ].
+	selectors do: [ :each | each do: [ :selector |
+		parent class addSelector: selector withMethod: (Compiler compile: selector , ' ^ #' , selector in: parent class classified: #snapshot) ] ].
+	1 to: 16 do: [ :round |
+		self
+			update: (Behavior primDefine: { #name -> (parent name , 'R' , round printString) asSymbol. #superclass -> parent })
+			whileWriting: selectors
+			from: parent ]
 ]
 
 { #category : #tests }

@@ -46,8 +46,9 @@ with the application's class names. Its walk of the hierarchy looks each class i
 name it was defined under (`Behavior nameOf:`) in a dictionary of the application's classes and
 compares by identity, so the privileged process sends an application class nothing and the walk
 is linear in the classes (WS-K94; the size audit's F22). The load step after it installs each
-method from the host: `ImageView`'s lookups search the sorted symbol and globals tables in place,
-and the live compiler's classes take `ScaledDecimal` from the session's values (F23).
+method from the host: `ImageView`'s lookups probe the hashed symbol table (ADR-038 B) and a class's
+hashed method dictionary (ADR-039; WS-M1) and search the sorted globals table in place, and the
+live compiler's classes take `ScaledDecimal` from the session's values (F23).
 
 **Phase 3's limits.** `manytalk build` keeps the Rust lowering of phase 1 to build the image (the
 administrator's decision D37, question 14: the fixpoint only, a self-hosted build deferred,
@@ -116,6 +117,28 @@ TESSERA's route copies in a deeply immutable remote object and refuses a mutable
 `DeepCopyRefused`, which `deepCopyIfRefused:` answers with its block. `level1Copy` keeps the
 stand-ins (`RemoteLevel1Copies`). A graph without stand-ins is copied as before.
 
+## The hashed collections' one walk
+
+`Set`, `Dictionary`, their identity variants, `Bag` (which counts in a `Dictionary`) and the weak
+collections probe linearly from `hash \\ capacity`, so a table's slots lie in the order of the
+hashes' remainders, which place an entry in every other table too. Taken into another table in that
+order the entries fill it from its start, in one run that every probe walks (WS-K100; the size
+audit's F25). The cure is the walk, not the probe: `HashedCollection class >> slotsOf:do:` visits up
+to 64 slots ascending and a larger table in seven lanes, slots 1, 8, 15 and so on, then 2, 9, 16.
+
+- **One place knows it.** The hashed collections' `do:` and `associationsDo:`, the weak collections'
+  and `SharedDictionary`'s over its snapshot of the buckets call it; no other method of the corpus
+  reads a table in an order of its own. The host reads two ascending (`host.rs`'s
+  `hashed_collection_array`): the Dictionaries of a run-time value class's constraints and
+  projection. Lookups, insertions and removals are as they were. `growTo:` rehashes ascending:
+  the new table is twice the old one.
+- **Positions.** The parallel and transactional operations take theirs from `do:` (`asArray`) before
+  the first callback (§11.2, §20.2), so the reference executor and the parallel one agree.
+- **The failure exporter** reads the slots itself, sending nothing (§19.11.5):
+  `projection.rs`'s `table_walk` is the same order, which `HashedWalkTest` compares.
+- **The lists a person or a diff reads are sorted** where they are made (class definitions, Tonel,
+  the browser's and MCP's); a collection's own `printString` and inspector follow `do:`.
+
 ## The primitive table and the versions
 
 - **Versions.** `manytalk version` prints the image format, bytecode and runtime layout versions
@@ -176,6 +199,12 @@ stand-ins (`RemoteLevel1Copies`). A graph without stand-ins is copied as before.
   started from it.
 - **The declarations record's pairs** (F.1) are read by `mt-core`'s constant and shape,
   `mt-boot`'s lowering, and `mt-interp`'s class-side store and `bindingsSeal` paths.
+- **`basicResize`** (§4.13.4; D205; slice WS-PF6 and its review RV-PF6) shrinks an owned object
+  by marking it (H0's RESIZED, [part 2](object-header.md#the-two-header-words)) and grows it back
+  within its physical size; it refuses with `OwnershipError` a region-0 object, a shared region's,
+  a closure and tag 0, and `Object >> basicResize:`'s comment names them. The primitives that spread
+  or walk a program's Array — `valueWithArguments:`, `perform:withArguments:`, `fromFields:`, the
+  footprint and borrow requests — read its logical size (`Interpreter::logical_len`).
 - **Notifications and tool operations.** `SystemChange` has the six kinds of C.7, and
   `ToolSession` the eighteen operation names of D.1, D.3, D.5 and D.7 (`diag.workers` and
   `lifecycle.actors` cut, D37).
@@ -210,7 +239,7 @@ stand-in's and the clean blocks' rows are guards there. The host rows `netConnec
 `clockContinuousMicros` and the data directory's seven join `Web-Server`'s
 ([part 4](processes-and-scheduler.md#system-services-and-the-web-listener-as-actors)).
 `CleanBlockError`, `DeepCopyRefused` and `RemoteRouteMissing` have typed escape schemas, so each
-crosses a transaction's boundary as itself. Runtime layout version 11 is the stand-in's; the image
+crosses a transaction's boundary as itself. Runtime layout version 13 is the stand-in's; the image
 format and bytecode versions stay 1 and 2.
 
 ## Defining classes at run time
@@ -240,7 +269,9 @@ D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A1
 | `ownerOf` | answers an object's domain |
 | `tagBudget` | counts the tag space |
 
-- `classUpdate` regenerates the method for an added `local`, `dynamic` or `once` class variable.
+- `classUpdate` regenerates the method for an added `local`, `dynamic` or `once` class variable and
+  installs it as `behaviorInstallMethod` installs a method, through the same two steps: what the
+  method dictionary needs allocated before the world stop, the entry stored within it (WS-M1).
 - `Heap::collect` keeps the longest pause, the live words and the roots of the last collection
   for `collections`, and a lease record names its region in `RuntimeDiagnostics leases`. Since
   WS-E11 `collectionStats` appends the collections by trigger and by pause bucket after its first
@@ -250,12 +281,23 @@ D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A1
   retries and the aborts their parts' sums, so that a reading's sums hold), and `jitStats`
   (`RuntimeDiagnostics jit`) the code region's counts as they stand with the exits by cause where
   `MANYTALK_JIT_STATS` merges them, `nil` otherwise; both read-only records, counts only.
+- `methodCacheStats` (`RuntimeDiagnostics methodCache`; ADR-039 I, WS-M2) answers the asking
+  worker's method cache: the sets in force, whether the switch fixed them, and the count of the
+  image's methods, which `classDefine`, `behaviorInstallMethod`, `classUpdate` and
+  `behaviorRemoveSelector` keep inside their world stops.
 - `localSpaceStats` (`RuntimeDiagnostics localSpace`; ADR-037, WS-Y3) answers the local space's
   counters in `mt_heap::LocalCounters::pairs`' order; WS-Y4 appended the System view's group B —
   the bounds in force, the words the route left global by reason, the slow collections, the
   frames the collections' roots read, the frozen and pooled words, the stops' words — and last
   `topRows`, the `Freeze` rows that froze the most as read-only `{ row. freezes }` records (the
   row's name a Symbol), the earlier elements in their places.
+- `lowSpaceStats` (`RuntimeDiagnostics lowSpace`; ADR-032 E.11.4 part 1, WS-LS1) answers the heap's
+  low-space levels (`mt_heap::SharedHeap::low_space`) as a read-only record, its state a Symbol
+  (`#normal`, `#low`, `#critical`), the rest counts; a diagnostic. Since WS-LS2 `copyThreadStats`
+  appends the job slot's refused claims (`refusedClaims`; ADR-032 A.3), the measuring build's
+  probe record after it, and the low-space watchers' rows are `mt_facilities`' (`lowSpaceAwait`,
+  `lowSpaceWatch`, `lowSpaceUnwatch`, `lowSpaceChanges`;
+  [part 4](processes-and-scheduler.md#the-scheduler)).
 - `AuthorityTables` keeps a sorted index of each region's valid range registrations, so that
   §4.13.4's disjointness test costs O(log n).
 

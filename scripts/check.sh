@@ -57,7 +57,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_CODE_LIMIT MANYTALK_JIT_STATS \
-    MANYTALK_JIT_CENSUS MT_TEST_KERNEL_IMAGE
+    MANYTALK_JIT_CENSUS MANYTALK_METHOD_CACHE_SETS MT_TEST_KERNEL_IMAGE
 
 step_name=
 step_started=$SECONDS
@@ -632,11 +632,28 @@ features_cargo test -p mt-heap --lib --features mt-heap/barrier-verify -- barrie
 step "cargo test --features heap-verify (the heap's property tests, the verifier after every collection; ADR-034 E.4)"
 features_cargo test -p mt-heap --test properties --features mt-heap/heap-verify
 
+# ADR-032 E.11.8 (slice WS-LS1): a guard on E.11.2's margin. The image suite enters no low-space
+# episode — the reporter writes no line on standard error — at the default ceiling and at
+# `--heap-limit 48M` (E.11.6: x at most 0.157 there, low space at 3/4). Runs its arguments with
+# their standard error copied into the file $1 and fails on a reporter's line.
+without_low_space() {
+    local log=$1 status=0
+    shift
+    { "$@" 2>&1 1>&3 3>&- | tee "$log" >&2; } 3>&1 || status=$?
+    if grep -Eq '^manytalk: (low space|critical): ' "$log"; then
+        printf 'error: the suite entered low space (ADR-032 E.11.2): %s\n' \
+            "$(grep -Em1 '^manytalk: (low space|critical): ' "$log")" >&2
+        return 1
+    fi
+    return "$status"
+}
+
 # b. The whole image suite under the reference executor, alone: its three tests that time
 # themselves and two classes that serve in real time. Since slice WS-J1c with its results file, the
-# oracle of the JIT's differential below.
+# oracle of the JIT's differential below. Since slice WS-LS1 under the low-space guard.
 step "the whole image suite, the reference executor, on the release binary (WS-K14; the suite's per-test limits need it)"
-./target/release/manytalk test --image "$image" --coverage -o "$check_dir/reference.json"
+without_low_space "$check_dir/reference.stderr" \
+    ./target/release/manytalk test --image "$image" --coverage -o "$check_dir/reference.json"
 
 # c. Side by side (slice WS-K85), each run as it ran alone, into a log of its own printed whole as
 # it ends; every run goes whatever another answered.
@@ -656,9 +673,11 @@ tail_legs() {
 
 tail_parallel() {
     # Since slice WS-J5a the interpreter's run, `--jit off` stated (the JIT's differential below
-    # runs the same suite with the JIT on).
-    step "the whole image suite, the parallel executor, the interpreter (--jit off), on the release binary (WS-K14; slice WS-J5a)"
-    ./target/release/manytalk test --image "$image" --parallel --jit off
+    # runs the same suite with the JIT on). Since slice WS-LS1 under a ceiling of 48 MiB and the
+    # low-space guard (ADR-032 E.11.8: no episode; E.11.6 counted the suite passing there).
+    step "the whole image suite, the parallel executor, the interpreter (--jit off), --heap-limit 48M, on the release binary (WS-K14; slices WS-J5a, WS-LS1)"
+    without_low_space "$check_dir/parallel.stderr" \
+        ./target/release/manytalk test --image "$image" --parallel --jit off --heap-limit 48M
     step "done"
 }
 
@@ -830,7 +849,8 @@ rm -rf "$jit_dir"
 mkdir -p "$jit_dir"
 # The settings no run of the JIT's gates inherits: each run sets its own alone.
 jit_clean=(env -u MANYTALK_JIT -u MANYTALK_JIT_STRESS -u MANYTALK_JIT_CODE_BUDGET -u MANYTALK_JIT_STATS
-    -u MANYTALK_JIT_CODE_LIMIT -u MANYTALK_JIT_CENSUS -u MANYTALK_GC_STRESS -u MANYTALK_GC_FROZEN_CODE)
+    -u MANYTALK_JIT_CODE_LIMIT -u MANYTALK_JIT_CENSUS -u MANYTALK_GC_STRESS -u MANYTALK_GC_FROZEN_CODE
+    -u MANYTALK_METHOD_CACHE_SETS)
 # Where the JIT runs is the system's, not the binary's word (the review of ee8c30a9, finding 2): on
 # macOS on arm64 and, since slice WS-J2a, on Windows on x86-64 the gates never skip, and C.1's
 # notice there fails the step; elsewhere they skip. Since slice WS-J2b (the review of b404578b,

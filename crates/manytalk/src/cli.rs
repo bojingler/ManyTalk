@@ -198,6 +198,11 @@ Runtime options (before or after the command; ADR-011 A): for run, test, serve a
                             the working set does not fit, else is flushed once its code paid for
                             itself; K, M or G from 16K to 1024G (on Windows 4095M); default
                             MANYTALK_JIT_CODE_LIMIT, else 1G
+  --method-cache-sets <n>   the sets of each worker's method cache, 64 bytes each, fixed for the
+                            session (ADR-039 I; the same commands and `mcp`): a power of two
+                            between 64 and 65536; default MANYTALK_METHOD_CACHE_SETS, else a set
+                            per 8 of the image's methods, from 1024 to 16384, resized as code
+                            loads
 "
 );
 
@@ -320,6 +325,9 @@ Options:
                              runs none (--jit on an error there); default MANYTALK_JIT
   --jit-code-limit <size>    the size the code region grows up to, from 64M (ADR-036 A.4): K, M
                              or G; default MANYTALK_JIT_CODE_LIMIT, else 1G
+  --method-cache-sets <n>    the sets of each worker's method cache, a power of two between 64
+                             and 65536 (ADR-039 I); default MANYTALK_METHOD_CACHE_SETS, else
+                             by the image's methods, 1024 to 16384
 ";
 
 /// Help of `manytalk run`.
@@ -382,6 +390,9 @@ Options:
                              runs none (--jit on an error there); default MANYTALK_JIT
   --jit-code-limit <size>    the size the code region grows up to, from 64M (ADR-036 A.4): K, M
                              or G; default MANYTALK_JIT_CODE_LIMIT, else 1G
+  --method-cache-sets <n>    the sets of each worker's method cache, a power of two between 64
+                             and 65536 (ADR-039 I); default MANYTALK_METHOD_CACHE_SETS, else
+                             by the image's methods, 1024 to 16384
 ";
 
 /// Help of `manytalk test`.
@@ -455,6 +466,9 @@ Options:
                              runs none (--jit on an error there); default MANYTALK_JIT
   --jit-code-limit <size>    the size the code region grows up to, from 64M (ADR-036 A.4): K, M
                              or G; default MANYTALK_JIT_CODE_LIMIT, else 1G
+  --method-cache-sets <n>    the sets of each worker's method cache, a power of two between 64
+                             and 65536 (ADR-039 I); default MANYTALK_METHOD_CACHE_SETS, else
+                             by the image's methods, 1024 to 16384
 ";
 
 /// The text of [`SERVE_USAGE`] with the platform's words (ADR-024 B.15): what standard input is
@@ -579,6 +593,9 @@ Options:
                              runs none (--jit on an error there); default MANYTALK_JIT
   --jit-code-limit <size>    the size the code region grows up to, from 64M (ADR-036 A.4): K, M
                              or G; default MANYTALK_JIT_CODE_LIMIT, else 1G
+  --method-cache-sets <n>    the sets of each worker's method cache, a power of two between 64
+                             and 65536 (ADR-039 I); default MANYTALK_METHOD_CACHE_SETS, else
+                             by the image's methods, 1024 to 16384
 "
         )
     };
@@ -1066,6 +1083,15 @@ fn parse_runtime_flag(
                 args,
                 i,
                 "--jit-code-limit",
+            )?)?);
+        }
+        // Slice WS-M2 (D201 (5)): every worker's method cache fixed at N sets;
+        // `MANYTALK_METHOD_CACHE_SETS` when it is absent.
+        "--method-cache-sets" => {
+            runtime.method_cache_sets = Some(crate::session::parse_method_cache_sets(&value(
+                args,
+                i,
+                "--method-cache-sets",
             )?)?);
         }
         flag if flag.starts_with("--level0=") => {
@@ -3392,6 +3418,62 @@ mod tests {
         assert!(USAGE.contains("--orec-stripes"));
     }
 
+    /// Slice WS-M2 (D201 (5); ADR-039 I): `--method-cache-sets N` for every session command and
+    /// `mcp`, before the command and after it, a power of two from 64 to 65 536; every other value
+    /// and a missing one are usage errors, the first naming the range; `build` opens no session.
+    #[test]
+    fn the_method_caches_sets_are_a_power_of_two_for_every_session() {
+        assert_eq!(RuntimeOptions::default().method_cache_sets, None);
+        let commands: [&[&str]; 5] = [
+            &["run", "--eval", "3"],
+            &["test"],
+            &["serve"],
+            &["verify", "--fixpoint", "corpus", "k.mtimage"],
+            &["mcp"],
+        ];
+        for command in commands {
+            for words in [
+                [command, &["--method-cache-sets", "64"]].concat(),
+                [&["--method-cache-sets", "64"], command].concat(),
+            ] {
+                let runtime = match parse(&args(&words)).unwrap() {
+                    Command::Run(r) => r.runtime,
+                    Command::Test(t) => t.runtime,
+                    Command::Serve(s) => s.runtime,
+                    Command::Verify { fixpoint, .. } => fixpoint.unwrap().runtime,
+                    Command::Mcp(m) => m.runtime,
+                    other => panic!("{other:?}"),
+                };
+                assert_eq!(runtime.method_cache_sets, Some(64), "{words:?}");
+            }
+        }
+        for sets in (6..=16).map(|bit| 1usize << bit) {
+            let text = sets.to_string();
+            let parsed = parse(&args(&["test", "--method-cache-sets", &text])).unwrap();
+            assert!(
+                matches!(parsed, Command::Test(t) if t.runtime.method_cache_sets == Some(sets))
+            );
+        }
+        for bad in [
+            "0", "1", "32", "96", "1000", "65535", "131072", "-64", "x", "",
+        ] {
+            assert_eq!(
+                parse(&args(&["test", "--method-cache-sets", bad])).unwrap_err(),
+                format!(
+                    "`{bad}` is not a power of two between 64 and 65536 (the method cache's sets, \
+                     ADR-039 I)"
+                )
+            );
+        }
+        assert_eq!(
+            parse(&args(&["test", "--method-cache-sets"])).unwrap_err(),
+            "--method-cache-sets needs a value"
+        );
+        for usage in [USAGE, RUN_USAGE, TEST_USAGE, SERVE_USAGE] {
+            assert!(usage.contains("--method-cache-sets <n>"));
+        }
+    }
+
     #[test]
     fn the_speculation_window_is_parsed_for_run_test_and_serve() {
         // ADR-020 J.2, A.6 (slices M6.0, WS-F4.2): parsed, default 16 (D35, stream default 11).
@@ -4546,6 +4628,7 @@ mod tests {
             &["--orec-stripes", "1024"],
             &["--speculation-window", "0"],
             &["--jit-code-limit", "2G"],
+            &["--method-cache-sets", "64"],
         ];
         if cfg!(windows) {
             options.push(&["--zeroed-semispaces"]);

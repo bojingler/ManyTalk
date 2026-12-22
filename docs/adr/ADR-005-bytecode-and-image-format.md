@@ -167,7 +167,8 @@ module documentation is the authoritative table. Essentials:
   manifests (with their arrays) `Tag::VALUE` as read-only identity objects; global and
   class-variable bindings, the globals table and the `#globals` instances `IMAGE_SHARED_TAG`.
 - Method dictionaries: parallel SELECTORS/METHODS arrays, capacity `(size + 1).next_power_of_two()`,
-  entries in plan order, linear scan comparing Symbol identity.
+  entries in plan order, linear scan comparing Symbol identity. Since image format 2 the arrays are
+  hashed by the selectors (ADR-039 B and G; the note of slice WS-M1 below).
 - Compiled code: PRIMITIVE = `nil` or a 4-slot Array `[name Symbol, module Symbol|nil, effect
   Symbol, error-variable temp index|nil]`; BYTECODES = a completed ByteArray; TEMPS = Array of
   `[name Symbol, #argument|#temporary|#binding]` pairs; PRAGMAS = `nil` or Array of `[selector
@@ -199,12 +200,12 @@ module documentation is the authoritative table. Essentials:
   identity class) and `extra_globals` entry, sorted by name; `Smalltalk` is both the special
   object and the global's value.
 - Special objects per `mt_core::layout::special_objects` (CLASS_TABLE holds class objects at
-  `0..n` and metaclass objects at `n..2n`; SYMBOL_TABLE sorted by UTF-8 bytes; WELL_KNOWN_CLASSES
-  by name, all 32 present — *amended 2026-10-17 (ADR-011): 50 from layout version 2, see the
-  notes below*). Image flags: `RUNTIME_LAYOUT_VERSION` in bits 0–15, `HAS_SOURCES`
-  in bit 16, `BOOTED` in bit 17 (set once the in-image boot phase has run, ADR-009). Exactly one
-  persisted root: the value-domain state bytes (`ValuesState`, 16 bytes) as
-  a completed ByteArray; `mt_boot::open_image` restores `mt_values::Values` from it. Boot order:
+  `0..n` and metaclass objects at `n..2n`; SYMBOL_TABLE sorted by UTF-8 bytes, *hashed since
+  image format 2 (the notes of slice WS-S1 below)*; WELL_KNOWN_CLASSES by name, all 32 present —
+  *amended 2026-10-17 (ADR-011): 50 from layout version 2, see the notes below*). Image flags:
+  `RUNTIME_LAYOUT_VERSION` in bits 0–15, `HAS_SOURCES` in bit 16, `BOOTED` in bit 17 (set
+  once the in-image boot phase has run, ADR-009). Exactly one persisted root: the value-domain
+  state bytes (`ValuesState`, 16 bytes) as a completed ByteArray; `mt_boot::open_image` restores `mt_values::Values` from it. Boot order:
   class records → completer installed and nil/true/false allocated uncompleted → symbols → class
   objects → value-class declarations (interned field, key and constraint Symbols) → nil/true/false
   completed → dictionaries, bindings, methods, globals, special objects.
@@ -687,7 +688,42 @@ the build interned (`lower`'s count, `BuildReport::stats`, is the upper bound); 
 through the same copy and, its roots reaching what the save's reached, drops nothing more. No
 version moves: a binary of layout 10 without the treatment (WS-W2.1's) reads such an image and
 keeps every Symbol, and an image of WS-W2.1 is compacted by its first collection under WS-W2.3.
-Two builds stay byte-identical, the boot and its collections being deterministic.
+Two builds stay byte-identical, the boot and its collections being deterministic. *Superseded by
+image format 2, below.*
+
+## Implementation notes (image format 2: the hashed symbol table, slice WS-S1, 2026-12-22)
+
+ADR-038 B and F and ADR-039 G (the administrator's decision D201). `mt_heap::FORMAT_VERSION` is
+**2** and `mt_core::layout::RUNTIME_LAYOUT_VERSION` **12**; the bytecode version stays 2. The two
+numbers cover both of the format's changes: this slice's symbol table and the hashed method
+dictionaries of ADR-039 B, slice WS-M1's.
+
+- **Section 4, the symbol table.** Special object 5 is `{ SYMBOLS. SIZE. TOMBSTONES }`
+  (`mt_core::layout::symbol_table`, `SLOT_COUNT` 3). `SYMBOLS` is a pointer array of 2^k slots, at
+  least 8, each `nil` (empty), the SmallInteger 0 (a tombstone, a dropped Symbol's slot) or a
+  Symbol, placed by linear probing from `hash & (2^k − 1)`, the hash the one its H1 holds: the
+  semantic hash of the image's salt and its bytes (`mt_heap::symbol_hash`). `SIZE` counts the
+  Symbols, `TOMBSTONES` the tombstones, the two together at most half the slots. The order is the
+  hashes' and no longer the spellings'.
+- **The builder** fills the table in the order of the spellings at the capacity the rehash rule
+  gives (the least 2^k of at least four times one more than the Symbols), so two builds of one
+  corpus stay byte-identical; the save's collection may leave tombstones, which an image may carry.
+- **The loader** validates the table before it relocates anything, and refuses the image at the
+  first of: another shape than the one above; more than half the slots in use; an entry that is no
+  completed byte value of the class Symbol; a stored hash that is not the hash of the salt and the
+  bytes; a Symbol behind an empty slot of its probe sequence, which no search would find; one
+  spelling twice; counts that are not the table's. A search ends at an empty slot and a comparison
+  trusts the stored hash, so an image that broke one of these would answer a second Symbol for one
+  spelling (§1.1).
+- **No older format is read before 1.0** (D201 (1)): the loader compares the format first and
+  answers "unsupported image format version 1: this ManyTalk reads format 2; rebuild it with
+  `manytalk build` (or `build --project`)", the image's path before it; `inspect` says the same. A
+  default image of another format in the working directory is refused, naming the image next to the
+  executable it was taken over, and is not rebuilt in the user's place (`session::ensure_image`). A
+  binary of format 1 refuses an image of format 2 by the same field.
+- **`manytalk version`** prints `(image format 2, bytecode 2, runtime layout 12)`
+  (`crates/manytalk/tests/cli.rs`, `crates/mt-boot/tests/image_round_trip.rs`,
+  `tools/tests/test_package.py`).
 
 ## Consequences
 
@@ -742,24 +778,26 @@ ancestor of its class. The boot's and the load step's lowering give every method
 `CLASS`, so an image holds no other. **Bytecode version 2, image format 1 and runtime layout version
 10 are unchanged**; ADR-021 C.2's install records the refusal beside `ProtectedSemanticsError`.
 
-## Implementation notes (runtime layout version 11: the stand-in, branch TESSERA, slice tessera-hood-standin, 2026-11-24)
+## Implementation notes (runtime layout version 13: the stand-in, branch TESSERA, slice tessera-hood-standin, 2026-11-24)
 
 On the branch `TESSERA`, ADR-T01's item H1 (B.1, D.1–D.4; the administrator's decision T10):
-`mt_core::layout::RUNTIME_LAYOUT_VERSION` is **11**; the bytecode version stays 2 and the image
-format version 1.
+`mt_core::layout::RUNTIME_LAYOUT_VERSION` is **13** since the merge of main's 0.9.0 (2026-12-22),
+and was the branch's own 11 before it; main gave 11 to the resized objects (D205) and 12 to the
+hashed symbol table and method dictionaries. The bytecode version stays 2 and the image format is
+main's 2.
 
 - **Why the version moves.** H0 bit 6 is `REMOTE` (ADR-001's amendment of the slice): a stand-in
   of a remote object, an identity object of a `RemoteObject` subclass's class whose body is not its
   class's shape but `mt_core::layout::stand_in`'s — `Bytes`, 24: the OID (16) and the timeline (8,
-  big-endian) — and whose tag is 1. A binary of layout 10 would load such an image — the loader
+  big-endian) — and whose tag is 1. A binary of layout 12 would load such an image — the loader
   compares the image format only — and treat the object as an ordinary instance of its class, a
   send to it running the class's methods over a byte body. And the well-known classes gain
   positions 76 and 77, `RemoteObject` and `RemoteStandIn` (`manytalk inspect`: "78 of 78
-  present"), appended, so no other position moves. An image of layout 10 holds no stand-in and is
+  present"), appended, so no other position moves. An image of layout 12 holds no stand-in and is
   read correctly; `manytalk verify` refuses it (layout mismatch) and `manytalk build` rebuilds
   it, as at every layout change.
 - **The loader** (`mt_heap`'s image validation) refuses `REMOTE` on any other shape — an object
-  not of the identity branch, completed, not `Bytes` of 24, or not of tag 1 —
+  not of the identity branch, completed, resized (D205), not `Bytes` of 24, or not of tag 1 —
   (`ImageError::Corrupt("REMOTE on an object that is not a stand-in")`), as it refuses a
   reference-free mark or the ASCII kind its object does not support; the heap verifier
   (`heap-verify`, the tests) checks the same after every collection. Nothing else in the image's
@@ -805,7 +843,7 @@ another actor; three kernel rows do it (`blockCleanRefusal`, `blockCleanParts`,
   its block and its contexts are the runtime's. A nested block created in its activation closes
   over that activation's own context as always.
 
-**Bytecode version 2, image format 1 and runtime layout version 11 are unchanged**: no slot, no
+**The bytecode, image format and runtime layout versions are unchanged**: no slot, no
 well-known class (the refusals are signalled by name, `CleanBlockError`, from the methods'
 bodies), no instruction.
 
@@ -858,3 +896,23 @@ writes the heap (`mt_boot::trim_subclasses`, over the class table). Before this 
 was exact already, so an image saved by this slice and one saved before it are read alike. The
 lowering writes exact Arrays as before. A session over the image grows an Array at the first append
 into it, as it does a build-time class's.
+
+## Note (hashed method dictionaries in image format 2; slice WS-M1, 2026-12-22)
+
+ADR-039 B, option 2, and G. A method dictionary keeps its three slots, `{ SELECTORS. METHODS.
+SIZE }`, and its class; what the slots of its two arrays mean changes. Both have `2^k` slots,
+`k ≥ 2`. A selector lies at the first slot that was free for it from its home slot
+`h & (2^k − 1)` on, cyclically, `h` the identity hash in its `H1` — a completed Symbol's semantic
+hash, a function of its spelling and the header's salt —, its method at the same slot of METHODS;
+every other slot is `nil` in both. SIZE is the count of the entries, wherever they lie, at most two
+thirds of the slots. The builder adds the entries in plan order to arrays made for their number, so
+two builds stay byte-identical.
+
+The loader validates every dictionary of the class table before it relocates anything (ADR-039
+E.1): the three slots; two pointer arrays of one power of two from 4 on; SIZE a count within the
+load factor and equal to the slots taken; both arrays free in the same slots and the dictionary's
+own, neither one array nor shared with another dictionary; every method a CompiledMethod; every
+selector a completed Symbol, found by the probe from its home slot at its own slot, so reachable and
+in one slot only. A class object's dictionary is checked wherever a lookup would read one, whatever
+the object's length. Anything else is `corrupt image`, with the defect's name. The bytecode version (2) is
+unchanged; the runtime layout version is 12 (ADR-039's notes of the slice).

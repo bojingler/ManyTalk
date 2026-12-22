@@ -181,7 +181,9 @@ the documentation; `docs/programming-model/` holds the narrative form.
 - `run` (required object): free-form metadata. Recommended keys: `tool`, `manytalk` (version),
   `image`, `mode` (`parallel` or `reference`; required by `--require-mode`, the stage-2 gate),
   `seed` (a single-seed run) or `seeds` (`"A..B"`, a soak), `schedules` (whether installed
-  scripts were honoured), `started` (ISO 8601 UTC), `duration_ms`.
+  scripts were honoured), `started` (ISO 8601 UTC), `duration_ms`. Since slice WS-LS1
+  `manytalk test` also writes `low_space`, `{"episodes": n, "criticals": m}`: the low-space
+  episodes and entries into critical of the run's session (ADR-032 E.11.4 part 1).
 - `results` (required array), one object per executed test method:
   - `test` (required): the selector in the matrix form `Package.Class>>selector`. Emit every
     test that ran; the tool ignores tests no row lists, so the runner needs no knowledge of the

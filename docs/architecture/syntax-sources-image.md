@@ -3,6 +3,7 @@
 **Modules:** `crates/mt-syntax` · `crates/mt-compiler` · `crates/mt-bytecode` ·
 `crates/mt-interp/src/capture.rs` · `crates/mt-interp/src/compiled_code.rs` ·
 `crates/mt-boot/src/image.rs` · `crates/mt-boot/src/declared.rs` · `crates/mt-heap/src/image.rs` ·
+`crates/mt-heap/src/method_dictionary.rs` ·
 `crates/manytalk/src/packages.rs` · `crates/manytalk/src/convert.rs` ·
 `crates/manytalk/src/lint.rs` · `crates/manytalk/src/fixpoint.rs` ·
 `crates/manytalk/src/project.rs` · `corpus/Kernel-Compiler` · `corpus/Kernel-Shared` ·
@@ -153,10 +154,10 @@ class variables is a new version.
 - **An application's build** (WS-K94; F22, F23). `bootstrapExcept:` looks each class its walk
   visits up by name (`Behavior nameOf:`) in a dictionary of the application's classes, then
   compares by identity; it scanned them all at each visit. `mt_boot::ImageView::find_symbol` is a
-  binary search of the sorted symbol table in place, the globals table's search; `method_at`
-  scans a class's selectors in place. The live compiler's `code_classes` takes `ScaledDecimal`
-  from the session's values, found when the image opened, where it walked the class table for
-  each method. A new Symbol's insertion still shifts the later entries (F8).
+  probe of the hashed symbol table (ADR-038 B; WS-S1), as the runtime's and the live compiler's
+  lookups are; `method_at` probes a class's method dictionary (WS-M1). The live compiler's
+  `code_classes` takes `ScaledDecimal` from the session's values, found when the image opened, where
+  it walked the class table for each method. Interning a new Symbol moves no other entry (F8).
 
 **Mutable system state** lives behind services, which are actors from M3, reached through sealed
 class variables: `Transcript` and `SystemChangeNotifier` (WS-E4), `PackageManager` (WS-C8.1).
@@ -227,12 +228,51 @@ The image format carries:
 - a header: format version, hash salt, corpus content hash;
 - a protected-metadata segment: class table, region/subdivision tables, `IdTable` and generator
   state, value descriptors, equality domains, escape-schema descriptors, code-modification epoch;
-- the heap;
-- the symbol table.
+- the heap, the symbol table among its objects: special object 5, `{ SYMBOLS. SIZE. TOMBSTONES }`,
+  hashed ([part 4](processes-and-scheduler.md#hand-overs-shared-state-and-code-modification)).
 
-On the branch TESSERA (runtime layout version 11; ADR-005's notes, ADR-T01 D.1) the loader also
+**Image format 2** (ADR-038, ADR-039 G; the administrator's decision D201; WS-S1) is the hashed
+symbol table and the hashed method dictionaries, with runtime layout 12. The builder places the
+Symbols in their names' byte order by their hashes, a function of the image's salt and the names, so
+two builds of one corpus are byte-identical. The loader refuses an image of any other format, naming
+the remedy — rebuild it: until 1.0 no older format is read —, and it validates the symbol table
+before anything is relocated (`mt_heap::symbols`): every entry a completed Symbol whose stored hash
+is its name's, reachable from its home slot, once, the counts exact, the table and its array no
+values; and every completed Symbol outside it, a program's own copy, holds its name's hash and UTF-8
+too. An image without a table or with another root is refused. `run`, `test`, `serve` and
+`mcp` refuse a default image of another format in the working directory with its path and the image
+next to the executable it was taken over; none rebuilds it.
+
+**Method dictionaries** (ADR-039 B, option 2; WS-M1; image format 2). A class's and a metaclass's
+dictionary is `{ SELECTORS. METHODS. SIZE }`, two parallel Arrays of `2^k` slots, `k` at least 2,
+hashed by the selectors:
+
+- **Where an entry lies.** At the first slot that was free for it from its home slot on, the low
+  bits of the selector's identity hash; a free slot is `nil` in both Arrays. A Symbol's hash is its
+  spelling's and the image's salt's, final from its completion, so no collection, compaction,
+  re-form or load ever rehashes a dictionary, and two builds of one plan are byte-identical. Only a
+  completed Symbol is installed.
+- **One module.** `mt_heap::method_dictionary` finds, installs, removes, moves and walks the
+  entries for the interpreter, the boot's builder, the live compiler, `ImageView` and the tests'
+  image builder.
+- **The sizes.** At most two thirds of the slots are taken; a removal shifts the later entries of
+  its cluster back, leaving no tombstone, and one that leaves fewer than a quarter taken moves them
+  into smaller arrays. So a dictionary has at most four slots an entry past the smallest, and an
+  installation or a removal costs O(1) amortised.
+- **Under the world stop** (§28.3, ADR-015 H7) an installation, a removal and a class update's
+  regenerated method store what they allocated before it; one that finds the dictionary changed
+  meanwhile prepares again, and a removal whose smaller arrays the heap refuses keeps the old ones.
+- **A walk is in slot order**, which is the order of the hashes' low bits: a hashed table filled from
+  it is made at its full size, as `Behavior >> methodDictionary`'s `IdentityDictionary` is, since one
+  that grows meanwhile clusters and costs the square of the entries. The corpus's own hashed
+  collections are walked in lanes instead ([part 9](bootstrap-and-corpus.md#the-hashed-collections-one-walk)).
+- **The loader checks each one** (E.1): the shape, two Arrays of its own, free in the same slots,
+  every method a CompiledMethod, every selector a completed Symbol reachable from its home, `SIZE`
+  the count. An image that fails is refused as corrupt.
+
+On the branch TESSERA (runtime layout version 13; ADR-005's notes, ADR-T01 D.1) the loader also
 refuses H0's `REMOTE` on any object that is not a stand-in — an identity byte object of 24 bytes,
-not completed, of tag 1 —, as it refuses a mark its object does not support
+neither completed nor resized, of tag 1 —, as it refuses a mark its object does not support
 ([part 2](object-header.md#formats)). Under `manytalk run --project … --build-dir <dir>` a
 project's image is built into `<dir>/<name>.mtimage` (`ResolvedProject::image_in`; ADR-T01 F row
 H12, the branch's decision T28) instead of the project's `build/`, so that processes started

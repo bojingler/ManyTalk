@@ -1254,7 +1254,9 @@ looped.
   - the heap's ceiling (`--heap-limit`, by default a quarter of the memory) or its fixed size
     (`--heap-fixed`);
   - the copy threads in force with the start's knee — the count-up's, or `--gc-threads`' count — and
-    V₀ in force, the placement and the compaction setting in force.
+    V₀ in force, the placement and the compaction setting in force;
+  - the method cache's sets a worker, fixed (`--method-cache-sets`) or by the image's methods (since
+    slice WS-M2; the picture is older).
 
   ![Options in effect: the executor, its workers and pools, the seed, Level 0, the ledger's
   capacities, the heap's ceiling, the copy threads, V₀, the placement and the
@@ -1268,10 +1270,17 @@ looped.
   - the collections with their last, longest and total pause and the share of the session's wall
     time spent in pauses;
   - the compactions with their last and longest pause, `auto`'s switches and whether the heap is
-    switched (ADR-032 E, ADR-034 B).
+    switched (ADR-032 E, ADR-034 B);
+  - since slice WS-LS2 low space (ADR-032 E.11): the level — normal, low (3/4 or more of the
+    heap's bound live after a collection) or critical (collections free almost nothing) —, the
+    episodes with the entries into critical, and the least room of the last episode.
+
+  Since slice WS-LS2 a long value — the young space's "Global by reason" — wraps within its
+  section in a narrow window instead of running past its right edge.
 
   ![The heap now: the live words, the threshold, the carved and touched words, the collections and
-  compactions with their pauses](images/web-tools/system-heap.png)
+  compactions with their pauses, and the low-space level with its episodes and least
+  room](images/web-tools/system-heap.png)
 
 - **Collections by trigger and pause** (since slice WS-E11; ADR-032 E, E.10; `RuntimeDiagnostics
   collections` read by `ToolSession >> triggersOver:` and `pausesOver:`), every global collection
@@ -3164,7 +3173,8 @@ runtime.*
                  "mailboxCapacity": 1024, "ceilingWords": 4294967296, "fixedWords": null,
                  "copyThreads": 8,
                  "breakEvenWords": 9216, "knee": 8, "countedUp": true, "placement": "compact",
-                 "compaction": "auto" },
+                 "compaction": "auto",
+                 "methodCache": { "sets": 2048, "fixed": false, "methods": 10230 } },
     "heap": { "liveWords": 1376256, "thresholdWords": 4194304, "carvedWords": 1903104,
               "touchedWords": 5242880,
               "sideTableWords": 0, "switched": false, "collections": 3, "lastMillis": 1.94,
@@ -3209,8 +3219,8 @@ runtime.*
 `diag.system` answers one reply with every section of the System view, built by the session's front
 process from `RuntimeDiagnostics` — `workers`, `seed`, `levelZeroMode`, `speculationWindow`,
 `ledgerCounts`, `actorCounts`, `heap`, `collections`, `compactions`, `copyThreads`,
-`weakReferences`, `levelZero`, `localSpace` and, since slice WS-E11, `idleTrigger`, `transactions`
-and `jit` — and `Actor defaultMailboxCapacity`.
+`weakReferences`, `levelZero`, `localSpace`, since slice WS-E11 `idleTrigger`, `transactions`
+and `jit`, and since slice WS-M2 `methodCache` — and `Actor defaultMailboxCapacity`.
 
 `options` holds what the session runs with:
 
@@ -3223,7 +3233,10 @@ and `jit` — and `Actor defaultMailboxCapacity`.
 - `ceilingWords` (`null` under `--heap-fixed`) and `fixedWords` (`null` without it);
 - `copyThreads` and `breakEvenWords` in force (V₀ 0 once the copy threads were set at run time:
   every collection at the count), `knee` and `countedUp` as the start chose them, `placement` and
-  `compaction` in force.
+  `compaction` in force;
+- since slice WS-M2 `methodCache` (`RuntimeDiagnostics methodCache`; ADR-039 I): the `sets` in
+  force of the method cache of the worker that answers, whether `--method-cache-sets` `fixed` them,
+  and the image's `methods`, from which their number follows otherwise.
 
 `heap` holds the heap now:
 
@@ -3233,7 +3246,9 @@ and `jit` — and `Actor defaultMailboxCapacity`.
 - `switched` (`auto`'s switch, ADR-034 B.2);
 - `collections` with `lastMillis`, `maxMillis` and `totalMillis`, `elapsedMillis` (the session's
   wall time) and `pauseShare` (the total over the wall time, `null` before any time passed);
-- and `compactions`, `compactionLastMillis`, `compactionMaxMillis` and `switches`.
+- `compactions`, `compactionLastMillis`, `compactionMaxMillis` and `switches`;
+- and since slice WS-LS2 `lowSpace` (`normal`, `low` or `critical`), `lowSpaceEpisodes`,
+  `lowSpaceCriticals` and `lowestRoomWords` (`RuntimeDiagnostics lowSpace`; ADR-032 E.11).
 
 `collections`, `compactions`, `copyThreads` (its `steps` as `{ threads, words, nanos }` records),
 `ledger` (the fifteen counts of `ledgerCounts` under their names), `actors` (`{ existing, reclaimed,
@@ -3995,6 +4010,17 @@ Each connected tab's session reads the sources writer's floor after its poll and
 the process that writes now (another reader took it first) —; the page's banner then says that this
 server writes, naming the writer before, the bar of Load from disk… is read again, and saves are
 written. Under `--mcp` the server's change journal opens first, and the saves wait for it.
+
+**Low space** (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4). Each connected
+tab's pump compares the heap's count of low-space level changes (`RuntimeDiagnostics
+lowSpaceChanges`, a load, nothing allocated while it is unchanged) with the one it pushed last and
+pushes `system.lowSpace { state, episodes, criticals, liveWords, boundWords, lowestRoomWords }` at
+each change; `session.attached` carries `lowSpace`, the present state, when it is not `normal`, so
+that a tab that reattaches learns it. While the state is `low` or `critical` the page shows a banner
+over the tools (`#low-space-notice`, red while critical) — the share of the heap's bound live, and
+on critical that a larger `--heap-limit` at the next start or less held in the image would help —,
+gone when the state is back to `normal`. An MCP workspace's own session pushes nothing: the
+endpoint tells its client (docs/claude-code.md).
 
 ### Adding a tool
 

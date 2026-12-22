@@ -633,32 +633,39 @@ impl Marker<'_> {
         }
     }
 
-    /// The symbol table settled in place (A.6; ADR-023 D.3): the marked Symbols move down in their
-    /// order, the slots after them `nil`, `SIZE` their count; the old addresses kept for the slide.
+    /// The symbol table settled in place (A.6; ADR-023 D.3; ADR-038 B): an unmarked Symbol's slot
+    /// becomes the tombstone, every other slot keeps its word — the old addresses, for the slide —,
+    /// `SIZE` and `TOMBSTONES` the counts of the array's slots.
     fn settle_symbols(&mut self, table: SymbolTable) {
         let at = self.space.index(table.array);
         let shape = self.shape(at);
-        let body = at + shape.body_offset;
-        let mut kept = 0;
-        for i in 0..table.size {
-            let w = Oop::from_raw(self.space.load(body + i));
-            // ADR-033 stage C (G.3): a Symbol in the frozen region is always kept.
-            if !w.is_reference() || self.frozen(w) || self.bits.get(self.space.index(w)) {
-                self.space.store(body + kept, w.raw());
-                kept += 1;
-            } else {
-                self.symbols_dropped += 1;
+        let tombstone = Oop::small_integer(symbol_table::TOMBSTONE).expect("an immediate");
+        let (mut kept, mut tombstones) = (0i64, 0i64);
+        for s in at + shape.body_offset..at + shape.total_words() {
+            let w = Oop::from_raw(self.space.load(s));
+            if w == tombstone {
+                tombstones += 1;
+            } else if w.is_reference() && w != self.nil {
+                // ADR-033 stage C (G.3): a Symbol in the frozen region is always kept.
+                if self.frozen(w) || self.bits.get(self.space.index(w)) {
+                    kept += 1;
+                } else {
+                    self.space.store(s, tombstone.raw());
+                    tombstones += 1;
+                    self.symbols_dropped += 1;
+                }
             }
-        }
-        for i in kept..shape.len {
-            self.space.store(body + i, self.nil.raw());
         }
         let t = self.space.index(table.table);
         if self.bits.get(t) {
-            let t_shape = self.shape(t);
-            let size = Oop::small_integer(kept as i64).expect("a table size fits a SmallInteger");
-            self.space
-                .store(t + t_shape.body_offset + symbol_table::SIZE, size.raw());
+            let body = t + self.shape(t).body_offset;
+            for (slot, n) in [
+                (symbol_table::SIZE, kept),
+                (symbol_table::TOMBSTONES, tombstones),
+            ] {
+                let n = Oop::small_integer(n).expect("a table's count fits a SmallInteger");
+                self.space.store(body + slot, n.raw());
+            }
         }
     }
 
@@ -774,7 +781,7 @@ impl SharedHeap {
                 i += n;
             }
         }
-        let symbols = SymbolTable::find(space, self.image_root());
+        let symbols = SymbolTable::find(space, self.image_root(), self.nil());
         let mut marker = Marker {
             space,
             bits: Bitmap::new(top),
@@ -1024,6 +1031,8 @@ impl SharedHeap {
         });
         let target = placed.capacity;
         self.place_threshold(target, 0, placed.bound);
+        // As a compaction's and a copy's (slice WS-LS1; RV-LS's note 5).
+        self.note_low_space_bound(placed.bound);
         self.live.store(live, Ordering::Release);
         // ADR-034 C.5, B.4 (the review's n6): the compactor's side tables given back where the
         // rule step says so, as after a compaction's.

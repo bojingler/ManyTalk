@@ -861,6 +861,22 @@ McpEndpointTest >> testIdentityIsNeitherDefinedNorSubclassedOverMcp [
 ]
 
 { #category : #'tests - code' }
+McpEndpointTest >> testTheMethodsARemovalAsksAboutAreInTheOrderOfTheirNames [
+	"The approval of remove_class lists the methods other writers changed last: the instance side
+	first, each side by selector, as the browser's lists are and as SystemChangeNotifier's
+	lastWritersOfName:methods: is, not in the order of the record's hash table (slice WS-K100)."
+	| selectors listed |
+	selectors := #(#alpha #beta #delta #epsilon #eta #gamma #iota #kappa #lambda #theta #zeta).
+	selectors reverse do: [ :each |
+		#(#class #instance) do: [ :side |
+			endpoint noteWriterOf: (SystemChange kind: #methodAdded className: #McpEndpointTestOrder side: side selector: each epoch: 1) ] ].
+	listed := (endpoint methodTargetsWrittenIn: 'McpEndpointTestOrder') collect: [ :each | (each at: 'side') asString, ' ', (each at: 'selector') asString ].
+	self
+		assert: listed
+		equals: (selectors collect: [ :each | 'instance ', each asString ]), (selectors collect: [ :each | 'class ', each asString ])
+]
+
+{ #category : #'tests - code' }
 McpEndpointTest >> testClassReferencesShowsTheMethodsOfARemovedClassWithTheirFix [
 	"Slice WS-K43 (ADR-021 C.6; section 28.6.2, 28.6.6; TESSERA's observation of 2026-11-25): over MCP remove_class says how many methods still refer to the removed class, define_class of its name again — on the base describe_class answers for the removed class — warns with their count and the fix, and class_references shows them apart, under retired, with the short text that saving them again with their source rebinds them; save_method of one with its source moves it to the bound references."
 	| handle package name |
@@ -4120,4 +4136,107 @@ McpEndpointTest >> testAWorkspacesSessionsBackstopLooksAtEveryQueueItsSliceTakes
 	(session views at: 'k89view') queue nextPut: #k89.
 	self assert: session probe ]
 		ensure: [ session finish ]
+]
+
+{ #category : #'support - low space' }
+McpEndpointTest >> stubLowSpace: aState changes: anInteger [
+	"The endpoint's low-space reading stubbed (slice WS-LS4; ADR-032 E.11.10): the count of level changes anInteger and the level aState, 820 of 1 000 words live."
+	endpoint stubLowSpace: (Dictionary new
+		at: 'changes' put: anInteger;
+		at: 'reading' put: (Dictionary new
+			at: 'state' put: aState;
+			at: 'episodes' put: 1;
+			at: 'criticals' put: (aState = 'critical' ifTrue: [ 1 ] ifFalse: [ 0 ]);
+			at: 'liveWords' put: (aState = 'normal' ifTrue: [ 410 ] ifFalse: [ 820 ]);
+			at: 'boundWords' put: 1000;
+			at: 'lowestRoomWords' put: 180;
+			yourself);
+		yourself).
+	endpoint serveLowSpace
+]
+
+{ #category : #'support - low space' }
+McpEndpointTest >> lowSpaceNoticesOf: aResult [
+	"The low-space notices heading aResult."
+	^ ((self structured: aResult) at: 'notices' ifAbsent: [ #() ]) select: [ :each | (each at: 'kind') = 'lowSpace' ]
+]
+
+{ #category : #'tests - low space' }
+McpEndpointTest >> testALowSpaceChangeHeadsEveryOpenWorkspacesNextReplyOnce [
+	"ADR-032 E.11.10 (slice WS-LS4; the administrator's decision D200), from a stubbed reading: a change heads the next reply of every open workspace with exactly one low-space notice, with its line of text; a workspace whose state is back where it was delivered gets none; two changes between calls head one, of the present state; an exit is told; image_info shows the present state."
+	| a b |
+	a := self open: 'one'.
+	b := self open: 'two'.
+	[ | var first |
+	self stubLowSpace: 'normal' changes: 0.
+	self stubLowSpace: 'low' changes: 1.
+	first := self lowSpaceNoticesOf: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: a; yourself)).
+	self assert: 1 equals: first size.
+	self assert: 'low' equals: (first first at: 'state').
+	self assert: ((first first at: 'text') beginsWith: 'low space: 82 % of the heap''s bound live after a collection').
+	self assert: 1 equals: (self lowSpaceNoticesOf: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: b; yourself))) size.
+	self assert: 0 equals: (self lowSpaceNoticesOf: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: a; yourself))) size.
+	self stubLowSpace: 'critical' changes: 2.
+	self stubLowSpace: 'low' changes: 3.
+	self assert: 0 equals: (self lowSpaceNoticesOf: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: a; yourself))) size.
+	self stubLowSpace: 'normal' changes: 4.
+	self stubLowSpace: 'low' changes: 5.
+	self stubLowSpace: 'critical' changes: 6.
+	first := self lowSpaceNoticesOf: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: a; yourself)).
+	self assert: #('critical') equals: (first collect: [ :each | each at: 'state' ]) asArray.
+	self stubLowSpace: 'normal' changes: 7.
+	first := self lowSpaceNoticesOf: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: a; yourself)).
+	self assert: #('normal') equals: (first collect: [ :each | each at: 'state' ]) asArray.
+	self assert: ((first first at: 'text') beginsWith: 'low space ended: 41 %').
+	self assert: 'normal' equals: (((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'lowSpace') at: 'state') ]
+		ensure: [ endpoint stubLowSpace: nil ]
+]
+
+{ #category : #'tests - low space' }
+McpEndpointTest >> testALowSpaceNoticeHoldsNoCallAndReachesANewWorkspaceTheHookAndAWatchTask [
+	"ADR-032 E.11.10 (slice WS-LS4): a workspace whose only pending notice is a low-space one is not gated — its evaluation goes on, its reply heading the notice —; a workspace opened in low space is told with its first reply; the hook's notices tool counts the notice; a watch task completes with it, a statement to report, not to act on."
+	| a |
+	a := self open: 'gate'.
+	[ | late hooked task var done |
+	self stubLowSpace: 'normal' changes: 0.
+	self stubLowSpace: 'low' changes: 1.
+	done := self evaluate: '3 + 4' in: a.
+	self assert: false equals: ((self structured: done) at: 'isError' ifAbsent: [ false ]).
+	self assert: 1 equals: (self lowSpaceNoticesOf: done) size.
+	self assert: (self text: done) notEmpty.
+	late := self open: 'late'.
+	self assert: 1 equals: (self lowSpaceNoticesOf: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: late; yourself))) size.
+	hooked := (self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: 'hooked'; at: 'client' put: '5e1d3c7f-0123-4f7e-b2a0-8d6e3a529c41'; yourself))) at: 'workspace'.
+	self assert: '{}' ~= (self text: (self call: 'notices' arguments: (Dictionary new at: 'client' put: '5e1d3c7f-0123-4f7e-b2a0-8d6e3a529c41'; yourself))).
+	self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: hooked; yourself).
+	capabilities := self askingWithTasks.
+	endpoint watch: true.
+	task := self taskOf: 'watch_changes' arguments: (Dictionary new at: 'workspace' put: a; yourself).
+	self assert: 'working' equals: (task at: 'status').
+	self stubLowSpace: 'critical' changes: 2.
+	self serveUntil: [ ((self taskDetail: (task at: 'taskId')) at: 'status') = 'completed' ].
+	done := (self taskDetail: (task at: 'taskId')) at: 'result'.
+	self assert: #('critical') equals: (((done at: 'structuredContent') at: 'notices') collect: [ :each | each at: 'state' ]) asArray.
+	self assert: (((done at: 'content') first at: 'text') includesSubstring: 'do not act on it unasked') ]
+		ensure: [
+			capabilities := nil.
+			endpoint watch: false.
+			endpoint stubLowSpace: nil ]
+]
+
+{ #category : #'tests - low space' }
+McpEndpointTest >> testALowSpaceNoticeReachesAWorkspaceHoldingItsLimitOfNotices [
+	"ADR-032 E.11.10 (slice WS-LS4; RV-LS's note 1): a workspace that already holds CodeDependent noticeLimit notices still keeps the low-space notice — never counted among the changes beyond the limit (noticesMore), which would say other writers changed code and leave the state untold —, one at most, of the present state."
+	| handle workspace |
+	handle := self open: 'full'.
+	workspace := endpoint workspaces detect: [ :each | each handle = handle ].
+	[ CodeDependent noticeLimit timesRepeat: [
+		workspace addNotice: (Dictionary new at: 'kind' put: 'gap'; at: 'count' put: 1; at: 'text' put: 'a change'; yourself) ].
+	self stubLowSpace: 'normal' changes: 0.
+	self stubLowSpace: 'low' changes: 1.
+	self stubLowSpace: 'critical' changes: 2.
+	self assert: 0 equals: workspace noticesMore.
+	self assert: #('critical') equals: ((workspace pendingNotices select: [ :each | (each at: 'kind') = 'lowSpace' ]) collect: [ :each | each at: 'state' ]) asArray.
+	self assert: CodeDependent noticeLimit + 1 equals: workspace pendingNotices size ]
+		ensure: [ endpoint stubLowSpace: nil ]
 ]

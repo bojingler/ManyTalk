@@ -6157,19 +6157,19 @@ fn assert_knob(binary: &Path, knob: &str) {
 /// it ended (its index in `#(#knee #cores #budget #noBreakEven #oneCore #refused #memory)`, 0
 /// without one), the last collection's threads and offered threads, the observed collections,
 /// the last slowdown in per mille (−1 before one) and the mismatch (1 or 0). Since slice
-/// WS-R1P.9 (D108), the probe's twelfth field after them — the count in use, the step armed (0
-/// none), whether it ended (1 or 0), the probes and those kept, the observed collections passed
+/// WS-R1P.9 (D108), the probe's field after them (the thirteenth since slice WS-LS2) — the count
+/// in use, the step armed (0 none), whether it ended (1 or 0), the probes and those kept, the observed collections passed
 /// over for an open attempt's chunk, and the first three probes each
 /// as its collection, threads, live words, pause in ns, the comparison's collection, threads,
 /// live words and pause, the gain in per mille and the outcome's index in `#(#kept #back
-/// #void)` —, every one −1 where the record has no twelfth field (the probe off, the shipped
+/// #void)` —, every one −1 where the record has no probe field (the probe off, the shipped
 /// build) or the probe is missing.
 const G1_COPY_THREADS: &str = "([ :ct | { ct at: 1. ct at: 2. (ct at: 4) ifNil: [ -1 ]. \
      #(#knee #cores #budget #noBreakEven #oneCore #refused #memory) indexOf: (ct at: 5). \
      ct at: 7. ct at: 8. ct at: 9. (ct at: 10) ifNil: [ -1 ]. (ct at: 11) ifTrue: [ 1 ] ifFalse: [ 0 ]. \
-     ([ :rec | ct size < 12 \
+     ([ :rec | ct size < 13 \
          ifTrue: [ { -1. -1. -1. -1. -1. -1. rec value: nil. rec value: nil. rec value: nil } ] \
-         ifFalse: [ | p ps | p := ct at: 12. ps := p at: 4. \
+         ifFalse: [ | p ps | p := ct at: 13. ps := p at: 4. \
              { p at: 1. p at: 2. (p at: 3) ifTrue: [ 1 ] ifFalse: [ 0 ]. ps size. \
                (ps select: [ :r | (r at: 11) = #kept ]) size. p at: 5. \
                rec value: (ps size >= 1 ifTrue: [ ps at: 1 ] ifFalse: [ nil ]). \

@@ -2041,9 +2041,17 @@ fn results_json(
     options: &RuntimeOptions,
     limits: &Limits,
     results: &[TestResult],
+    low_space: Option<(u64, u64)>,
 ) -> String {
     let mut out = String::new();
     out.push_str("{\n  \"version\": 1,\n  \"run\": {\n");
+    // ADR-032 E.11.4 part 1 (slice WS-LS1): the run's low-space episodes and entries into
+    // critical, when the caller read them.
+    if let Some((episodes, criticals)) = low_space {
+        out.push_str(&format!(
+            "    \"low_space\": {{\"episodes\": {episodes}, \"criticals\": {criticals}}},\n"
+        ));
+    }
     out.push_str("    \"tool\": \"manytalk test --coverage\",\n");
     out.push_str(&format!(
         "    \"manytalk\": {},\n",
@@ -2553,6 +2561,9 @@ pub fn run(args: &TestArgs) -> ExitCode {
     if let Some(output) = &args.output
         && args.coverage
     {
+        // ADR-032 E.11.4 part 1 (slice WS-LS1): the run's low-space episodes and entries into
+        // critical, the session's heap's (a `--jobs` run's shards report theirs on standard error).
+        let low = session.heap.low_space();
         let json = results_json(
             &image.display().to_string(),
             &iso8601(started_at),
@@ -2560,6 +2571,7 @@ pub fn run(args: &TestArgs) -> ExitCode {
             &args.runtime,
             &runner.limits,
             &results,
+            Some((low.episodes, low.criticals)),
         );
         if let Some(parent) = output.parent()
             && !parent.as_os_str().is_empty()
@@ -2701,6 +2713,7 @@ mod tests {
             &RuntimeOptions::default(),
             &unscaled(),
             &[result("P.C>>testA", Status::Passed, ""), failing],
+            None,
         );
         assert!(doc.contains("\"version\": 1"));
         assert!(doc.contains("\"mode\": \"reference\""));
@@ -2741,7 +2754,7 @@ mod tests {
             seeds: Some((3, 5)),
             ..RuntimeOptions::default()
         };
-        let doc = results_json("k", "t", 1, &options, &unscaled(), &[aggregated]);
+        let doc = results_json("k", "t", 1, &options, &unscaled(), &[aggregated], None);
         assert!(doc.contains("\"seeds\": \"3..5\""), "{doc}");
         assert!(
             doc.contains("\"seeds_run\": 3, \"failed_seeds\": [4, 5]"),
@@ -2770,6 +2783,7 @@ mod tests {
             &RuntimeOptions::default(),
             &unscaled(),
             &[single],
+            None,
         );
         assert!(
             doc.contains("\"status\": \"passed\", \"seed\": 1, \"orders\": [\"aThenB\"], \"checkpoints\": [\"a\", \"level0Issued\", \"b\"]"),
@@ -2860,6 +2874,7 @@ mod tests {
             &RuntimeOptions::default(),
             &unscaled(),
             &[skipped],
+            None,
         );
         assert!(
             doc.contains(
@@ -2909,6 +2924,7 @@ mod tests {
             &RuntimeOptions::default(),
             &unscaled(),
             &[slow],
+            None,
         );
         assert!(doc.contains("\"duration_ms\": 207400}"), "{doc}");
     }
@@ -2952,8 +2968,16 @@ mod tests {
             seeds: Some((1, 100)),
             ..RuntimeOptions::default()
         };
-        let doc = results_json("k", "t", 1, &options, &unscaled(), &[stopped]);
+        let doc = results_json("k", "t", 1, &options, &unscaled(), &[stopped.clone()], None);
         assert!(doc.contains("\"status\": \"error\""), "{doc}");
+        // Slice WS-LS1 (RV-LS's note 3): the run's low-space counts, in the run's object, when
+        // the caller read them.
+        assert!(!doc.contains("low_space"), "{doc}");
+        let low = results_json("k", "t", 1, &options, &unscaled(), &[stopped], Some((2, 1)));
+        assert!(
+            low.contains("\"run\": {\n    \"low_space\": {\"episodes\": 2, \"criticals\": 1},\n"),
+            "{low}"
+        );
         assert!(
             doc.contains("\"seeds_run\": 7, \"failed_seeds\": []"),
             "{doc}"
@@ -3084,14 +3108,14 @@ mod tests {
             ]
         );
         assert!(slow_report(&unscaled(), &all).is_empty());
-        let doc = results_json("k", "t", 1, &parallel, &app, &all);
+        let doc = results_json("k", "t", 1, &parallel, &app, &all, None);
         assert!(doc.contains("\"limits_scale\": 30.7,\n"), "{doc}");
         assert!(
             doc.contains("\"duration_ms\": 0, \"slow_at_size\": true, \"steps\": 1234}"),
             "{doc}"
         );
         assert_eq!(doc.matches("slow_at_size").count(), 2, "{doc}");
-        let plain = results_json("k", "t", 1, &parallel, &unscaled(), &all);
+        let plain = results_json("k", "t", 1, &parallel, &unscaled(), &all, None);
         assert!(!plain.contains("limits_scale") && !plain.contains("slow_at_size"));
     }
 
@@ -3160,6 +3184,7 @@ mod tests {
             &RuntimeOptions::default(),
             &unscaled(),
             &results,
+            None,
         );
         assert!(doc.contains("\"leftovers\": 1}"), "{doc}");
         assert!(
@@ -3303,6 +3328,7 @@ mod tests {
             &RuntimeOptions::default(),
             &unscaled(),
             std::slice::from_ref(&aggregated),
+            None,
         );
         assert!(
             doc.contains("\"duration_ms\": 0, \"leftover_turns\": 3}"),

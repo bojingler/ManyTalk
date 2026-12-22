@@ -1558,9 +1558,9 @@ pub(crate) struct ProbeInput {
 ///   comparison of another size, D.5's confound) keeps its count for every collection after it:
 ///   that is the reading's question, not a cost the rule bounds.
 /// - **Reported**: [`GcStats`]' `probes`, `probes_kept`, `probe_in_use`, `last_probe` and
-///   `probes_passed`, `gc-log`'s probe fields and `RuntimeDiagnostics copyThreads`' twelfth
-///   field (whose eleven-field pin in `InspectorPrimitivesTest` then fails, the one known failure
-///   of the suite under the variable); nothing persists past the session.
+///   `probes_passed`, `gc-log`'s probe fields and `RuntimeDiagnostics copyThreads`' thirteenth
+///   field since slice WS-LS2 (whose twelve-field pin in `InspectorPrimitivesTest` then fails, the
+///   one known failure of the suite under the variable); nothing persists past the session.
 ///
 /// **The release machine's readings** (slice WS-R1P.9, 2026-11-14; `benches/RESULTS.md`, "More
 /// threads tried on real collections on the release machine"): rung 10's 1 GiB churn passes D92's

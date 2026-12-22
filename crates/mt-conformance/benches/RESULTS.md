@@ -56228,6 +56228,255 @@ frame open objects of 1 023 and 1 024 slots went local where the route sends the
 the branch after these records (ADR-037's notes of WS-Y7, item 2). The arms are bb9ac76c's, before
 the fix; no row here allocates more than 1 000 slots, so none meets the cut.
 
+## WS-PF6: trusted reads in one locate, resized objects marked (ws-pf6 a7b5a870 against main c52e00f6, 2026-12-18)
+
+Round PF's C1 and C2 (WS-PF3's findings 2 and 5; the administrator's decision D205: H0's RESIZED,
+bit 6 as measured, bit 7 since the merge): the trusted reads check and load over one locate of the
+object, and an object `basicResize:` shrank carries its logical length in its dropped tail, so the
+world's table of resized objects — a strong root behind a lock and a SipHash probe — is gone
+(ADR-001's amendment of slice WS-PF6).
+
+**Fixed before any number** (the slice's rule, sent to the integrator at 11:45 and accepted; amended
+at 11:49, before any lock, for the head's move fcaf6e28 → a7b5a870, a Windows lint fix):
+- *The arms.* BASE main c52e00f6, PF6 ws-pf6 a7b5a870, each a release build of a `git archive` in a
+  tree of its own at L0 and L1 (L1: `-C metadata=placement-1`, ADR-026 C.1), each with the image
+  its tree builds; every `MANYTALK_*` variable cleared. BASE: the builds made for WS-PF7 of the same
+  commit, copied, `manytalk` 77e95c72… (L0) and c393b292… (L1), the image 30082069…; PF6 (built on
+  a second build machine): 37b5b761… (L0) and b3f8463e… (L1), the image 9fc1754f…; the scaling
+  rows' driver BASE's `family_costs`, 53973dcc….
+- *The rows, in order.* (1) suite-ref: `manytalk test --reference`, the summary's seconds (C1's
+  claim). (2) The interpreter's Plain rows under `--workers 1 --jit off` (WS-Y6's interp form):
+  WS-Y0's eleven at their sizes (garbage ×4) and C2's own two — `resize`, 200 000 fresh 32-slot
+  Arrays each shrunk to 16, and `sizeRead`, after them 4 M of `x := x + a size. a at: … put: i` on
+  an Array never resized —, each row a block answering its own milliseconds, the rows in six group
+  doits within `run`'s step budget. (3) scal15-off: `family_costs --only scaling --brackets off
+  --workers 15 --bodies 10,100` under `MANYTALK_JIT=off` — G.5 (10 µs outside), Q.2 (100 µs
+  inside, window 16) and D38's row (10 µs inside, window 16) —; (4) scal15-on, the same under
+  `MANYTALK_JIT=on`.
+- *The form.* WS-PF7's driver (WS-J3b1's as WS-K89 adapted it; D164 (8): D55's floor first, D150's
+  form after 30 minutes of waiting; MEASURING and HOLD with O_EXCL; a floor of ten readings; a
+  settle guard before each run, a reading after; a run read at 5 % or more marked and run once
+  more, the second used). The suite and the interp groups a warm-up of every arm and **three
+  rounds**, the scaling rows **two rounds** without a separate warm-up (each run calibrates L
+  first, D171) — fewer than five, by the integrator's word, so that the rows fit one hold of at most
+  60 minutes; the four arms rotated each round and reversed every other.
+- *The decision.* PF6/BASE of the medians per row and layout (for a speed-up BASE/PF6, so that above
+  1 is slower for PF6); any row slower than 1.01 at both layouts flagged.
+
+**H1** (2026-12-18, MEASURING 13:42:39–14:17:40, 2 125 s; D55's rule, after 135 s of waiting, the
+floor's median 3.48 %; the load over the hold a median of 8.0 % — the runs' own `manytalk` —; 23
+runs read at 5 % or more marked and repeated; every row whole, none deferred). Medians with their
+ranges in brackets:
+
+| row | measure | base L0 | pf6x L0 | pf6x/base L0 | base L1 | pf6x L1 | pf6x/base L1 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| suite-ref | s | 53.47 (52.91–53.62) | 47.55 (47.28–47.75) | 0.889 | 53.34 (53.29–53.47) | 47.52 (47.25–47.63) | 0.891 |
+| Plain | ms | 2040 (2030–2055) | 1851 (1846–1857) | 0.907 | 2050 (2048–2092) | 1882 (1863–1889) | 0.918 |
+| loop | ms | 263 (262–266) | 260 (258–263) | 0.989 | 259 (259–275) | 258 (257–258) | 0.996 |
+| send | ms | 481 (476–483) | 445 (443–446) | 0.925 | 477 (477–479) | 444 (443–447) | 0.931 |
+| SmallInteger | ms | 318 (314–320) | 313 (311–315) | 0.984 | 311 (307–313) | 314 (311–315) | 1.010 |
+| Float | ms | 499 (498–513) | 477 (476–480) | 0.956 | 504 (499–507) | 485 (478–487) | 0.962 |
+| ifNotNil | ms | 1097 (1096–1101) | 1025 (995–1032) | 0.934 | 1083 (1083–1095) | 1007 (995–1028) | 0.930 |
+| storeRef | ms | 875 (872–878) | 805 (804–810) | 0.920 | 866 (862–868) | 811 (804–973) | 0.936 |
+| object | ms | 252 (252–253) | 228 (227–236) | 0.905 | 249 (249–257) | 230 (228–234) | 0.924 |
+| storeOld | ms | 875 (868–876) | 806 (804–810) | 0.921 | 868 (866–874) | 813 (806–815) | 0.937 |
+| Array | ms | 410 (406–414) | 371 (370–373) | 0.905 | 409 (407–419) | 371 (370–371) | 0.907 |
+| garbage | ms | 243 (242–244) | 235 (234–236) | 0.967 | 243 (241–244) | 234 (234–234) | 0.963 |
+| resize | ms | 75 (75–76) | 61 (61–61) | 0.813 | 75 (75–80) | 61 (61–61) | 0.813 |
+| sizeRead | ms | 1418 (1415–1431) | 1255 (1249–1256) | 0.885 | 1429 (1422–1440) | 1255 (1254–1259) | 0.878 |
+| scal15-off 10 µs inside, window 0 | speed-up (base/pf6x) | 0.675 (0.67–0.68) | 0.68 (0.68–0.68) | 0.993 | 0.62 (0.59–0.65) | 0.675 (0.67–0.68) | 0.919 |
+| scal15-off 10 µs inside, window 0 | elapsed ÷ L | 14.66 (14.66–14.67) | 13.99 (13.91–14.07) | 0.954 | 15.85 (15.12–16.58) | 14.3 (14.15–14.44) | 0.902 |
+| scal15-off 10 µs inside, window 16 | speed-up (base/pf6x) | 3.3 (3.3–3.3) | 3.25 (3.22–3.28) | 1.015 | 3.265 (3.26–3.27) | 3.325 (3.31–3.34) | 0.982 |
+| scal15-off 10 µs inside, window 16 | elapsed ÷ L | 3.01 (3–3.02) | 2.966 (2.961–2.971) | 0.985 | 3.01 (3.01–3.01) | 2.899 (2.893–2.904) | 0.963 |
+| scal15-off 10 µs outside a transaction (M4) | speed-up (base/pf6x) | 10.27 (10.21–10.32) | 10.16 (10.11–10.21) | 1.010 | 10.22 (10.12–10.33) | 10.21 (10.2–10.21) | 1.002 |
+| scal15-off 10 µs outside a transaction (M4) | elapsed ÷ L | 0.96 (0.96–0.96) | 0.9369 (0.932–0.9417) | 0.976 | 0.9503 (0.9406–0.96) | 0.942 (0.9417–0.9423) | 0.991 |
+| scal15-off 100 µs inside, window 0 | speed-up (base/pf6x) | 0.945 (0.94–0.95) | 0.945 (0.94–0.95) | 1.000 | 0.94 (0.94–0.94) | 0.96 (0.96–0.96) | 0.979 |
+| scal15-off 100 µs inside, window 0 | elapsed ÷ L | 1.027 (1.026–1.028) | 0.9967 (0.9962–0.9972) | 0.970 | 1.019 (1.015–1.022) | 0.9914 (0.9894–0.9933) | 0.973 |
+| scal15-off 100 µs inside, window 16 | speed-up (base/pf6x) | 8.975 (8.81–9.14) | 8.975 (8.95–9) | 1.000 | 8.835 (8.79–8.88) | 8.995 (8.95–9.04) | 0.982 |
+| scal15-off 100 µs inside, window 16 | elapsed ÷ L | 0.1086 (0.1071–0.11) | 0.1055 (0.1055–0.1056) | 0.972 | 0.1082 (0.108–0.1084) | 0.106 (0.1056–0.1065) | 0.980 |
+| scal15-off 100 µs outside a transaction (M4) | speed-up (base/pf6x) | 11.59 (11.59–11.6) | 11.54 (11.48–11.59) | 1.005 | 11.59 (11.53–11.66) | 11.58 (11.52–11.64) | 1.001 |
+| scal15-off 100 µs outside a transaction (M4) | elapsed ÷ L | 0.08374 (0.08374–0.08374) | 0.0814 (0.08123–0.08157) | 0.972 | 0.08293 (0.08253–0.08333) | 0.08157 (0.08157–0.08157) | 0.984 |
+| scal15-on 10 µs inside, window 0 | speed-up (base/pf6x) | 0.655 (0.65–0.66) | 0.66 (0.66–0.66) | 0.992 | 0.655 (0.65–0.66) | 0.66 (0.66–0.66) | 0.992 |
+| scal15-on 10 µs inside, window 0 | elapsed ÷ L | 1.54 (1.531–1.549) | 1.515 (1.507–1.522) | 0.984 | 1.53 (1.516–1.543) | 1.512 (1.508–1.516) | 0.989 |
+| scal15-on 10 µs inside, window 16 | speed-up (base/pf6x) | 3.835 (3.75–3.92) | 3.835 (3.78–3.89) | 1.000 | 3.84 (3.73–3.95) | 3.88 (3.84–3.92) | 0.990 |
+| scal15-on 10 µs inside, window 16 | elapsed ÷ L | 0.2633 (0.2563–0.2702) | 0.2611 (0.2582–0.2639) | 0.992 | 0.2607 (0.2544–0.2671) | 0.2575 (0.257–0.2581) | 0.988 |
+| scal15-on 10 µs outside a transaction (M4) | speed-up (base/pf6x) | 10.46 (10.45–10.48) | 10.66 (10.59–10.72) | 0.982 | 10.44 (10.32–10.55) | 10.68 (10.62–10.73) | 0.978 |
+| scal15-on 10 µs outside a transaction (M4) | elapsed ÷ L | 0.0969 (0.09649–0.09731) | 0.09597 (0.09533–0.09661) | 0.990 | 0.09641 (0.09552–0.09731) | 0.09522 (0.09482–0.09562) | 0.988 |
+| scal15-on 100 µs inside, window 0 | speed-up (base/pf6x) | 0.865 (0.86–0.87) | 0.88 (0.88–0.88) | 0.983 | 0.87 (0.87–0.87) | 0.865 (0.86–0.87) | 1.006 |
+| scal15-on 100 µs inside, window 0 | elapsed ÷ L | 0.1156 (0.115–0.1162) | 0.1139 (0.1134–0.1144) | 0.985 | 0.1152 (0.1149–0.1155) | 0.1143 (0.1142–0.1144) | 0.992 |
+| scal15-on 100 µs inside, window 16 | speed-up (base/pf6x) | 8.88 (8.86–8.9) | 9.105 (9.09–9.12) | 0.975 | 8.985 (8.92–9.05) | 9.035 (8.95–9.12) | 0.994 |
+| scal15-on 100 µs inside, window 16 | elapsed ÷ L | 0.01123 (0.01119–0.01126) | 0.0111 (0.01109–0.01111) | 0.989 | 0.01114 (0.01109–0.01119) | 0.01099 (0.01091–0.01106) | 0.986 |
+| scal15-on 100 µs outside a transaction (M4) | speed-up (base/pf6x) | 11.81 (11.67–11.95) | 12.04 (12.02–12.07) | 0.980 | 11.88 (11.86–11.89) | 12.03 (11.98–12.07) | 0.988 |
+| scal15-on 100 µs outside a transaction (M4) | elapsed ÷ L | 0.008533 (0.008499–0.008568) | 0.008449 (0.008432–0.008467) | 0.990 | 0.008467 (0.008467–0.008467) | 0.008414 (0.008396–0.008432) | 0.994 |
+
+**Nothing is flagged.** C1's claim holds: the reference suite reads 0.889 and 0.891 of main's time
+(53.47 → 47.55 s at L0, 53.34 → 47.52 s at L1; WS-PF3's prototype 0.91), and every interpreter row
+is faster or level — the rows that read slots of methods, classes and arrays most by 5 to 10 %
+(Plain 0.907 and 0.918, send 0.925 and 0.931, object and Array about 0.91). C2's rows read 0.813
+(`resize`, both layouts: no table insert, the tail cleared) and 0.885 and 0.878 (`sizeRead` after the
+resizes: the header bit where main took the table's lock and a SipHash probe). Two cells pass 1.01 at
+one layout only — SmallInteger 1.010 at L1 (0.984 at L0) and scal15-off's 10 µs bodies inside,
+window 16, as a speed-up 1.015 at L0 (0.982 at L1), its elapsed ÷ L 0.985 and 0.963 — layout swings
+(D75), reported, not looked into. The release gate's checks at 15 workers stay where they were: G.5
+10.16× and 10.21× with the JIT off (main 10.27× and 10.22×), Q.2 8.975× and 8.995× (8.975× and
+8.835×), D38's row 3.25× and 3.325× (3.30× and 3.265×).
+
+## WS-LS: the low-space signal (ws-ls edaab17b against main c52e00f6, 2026-12-22)
+
+What the low-space slices (ADR-032 E.11; D200) cost where nothing is low: the scheduler's poll at
+each decision, a refill's bound by the room, the space-full test's loop.
+
+**Fixed before any number** (the slice's rule, sent to the integrator on 2026-12-18; the hold was
+cancelled that day and run by the integrator on 2026-12-22):
+- *The arms.* BASE main c52e00f6 and LS ws-ls edaab17b, release builds of `git archive`s at L0 and L1
+  (L1: `-C metadata=placement-1`), each with its own tree's image, every `MANYTALK_*` variable
+  cleared: BASE 77e95c72… (L0) and c393b292… (L1), the image 30082069…; LS 4936d7c5… and 8d3b6c47…,
+  the image bebb7cb8…. The branch's last commit, 6eb0a207 (the review's fixes: a notice's bound, a
+  poll in the deadlock's confirmation), came after the builds and is not in the arms.
+- *The rows.* WS-Y0's eleven interpreter rows (`--workers 1 --jit off`); `actor`, 1 000 000 request
+  round trips; `alloc15`, 15 Tasks each allocating 400 000 Arrays of 1 100 slots at 15 workers, and
+  `alloc15-ll`, the same under `--low-latency`; `scal15-off`, `family_costs --only scaling` at 15
+  workers with the JIT off. Five rounds a row after a warm-up, scal15 two; arms rotated each round,
+  reversed every other.
+- *The decision.* LS/BASE of the medians per row and layout (BASE/LS for a speed-up); a row slower
+  than 1.01 at both layouts is flagged.
+
+**H1** (2026-12-22, MEASURING 01:19:52–01:53:16, 2 026 s). The release machine did not reach D55's
+floor in 30 minutes of waiting, so the hold ran under D150's form: the floor's median 6.59 % (4.5 to
+10.9), its owner's desktop programs the load; a run was marked at 5 % and run once more, and 103 of
+the 200 runs kept were still marked. Medians with their ranges in brackets:
+
+| row | measure | base L0 | lsx L0 | lsx/base L0 | base L1 | lsx L1 | lsx/base L1 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Plain | ms | 2042 (2038–2066) | 2055 (2046–2059) | 1.006 | 2057 (2042–2077) | 2070 (2033–2095) | 1.006 |
+| loop | ms | 264 (263–267) | 269 (267–276) | 1.019 | 261 (257–264) | 262 (261–265) | 1.004 |
+| send | ms | 482 (476–491) | 474 (470–485) | 0.983 | 475 (472–485) | 477 (474–487) | 1.004 |
+| SmallInteger | ms | 320 (315–321) | 316 (312–324) | 0.988 | 315 (311–328) | 313 (309–316) | 0.994 |
+| Float | ms | 497 (494–516) | 496 (493–497) | 0.998 | 505 (497–512) | 493 (493–506) | 0.976 |
+| ifNotNil | ms | 1112 (1089–1119) | 1113 (1095–1116) | 1.001 | 1099 (1092–1108) | 1109 (1095–1115) | 1.009 |
+| storeRef | ms | 871 (866–885) | 870 (863–874) | 0.999 | 868 (857–873) | 870 (867–876) | 1.002 |
+| object | ms | 253 (248–266) | 248 (247–253) | 0.980 | 248 (247–251) | 249 (248–251) | 1.004 |
+| storeOld | ms | 877 (867–884) | 895 (879–904) | **1.021** | 866 (863–886) | 888 (880–895) | **1.025** |
+| Array | ms | 413 (408–426) | 410 (406–417) | 0.993 | 408 (406–415) | 410 (407–423) | 1.005 |
+| garbage | ms | 244 (242–247) | 243 (241–249) | 0.996 | 248 (244–256) | 246 (241–255) | 0.992 |
+| actor | ms | 2774 (2769–2800) | 2696 (2683–2725) | 0.972 | 2843 (2727–2876) | 2741 (2735–2763) | 0.964 |
+| alloc15 | ms | 2413 (2389–2454) | 2430 (2402–2466) | 1.007 | 2448 (2409–2752) | 2477 (2395–2586) | 1.012 |
+| alloc15 collections | count | 84 (81–91) | 81 (78–84) | 0.964 | 82 (60–86) | 84 (81–104) | 1.024 |
+| alloc15-ll | ms | 2389 (2377–2462) | 2434 (2367–2458) | 1.019 | 2435 (2382–2460) | 2450 (2359–2460) | 1.006 |
+| alloc15-ll collections | count | 87 (80–95) | 82 (80–90) | 0.943 | 84 (80–87) | 82 (77–86) | 0.976 |
+| scal15-off 10 µs inside, window 0 | speed-up (base/lsx) | 0.665 (0.66–0.67) | 0.62 (0.61–0.63) | 1.073 | 0.635 (0.6–0.67) | 0.665 (0.66–0.67) | 0.955 |
+| scal15-off 10 µs inside, window 0 | elapsed ÷ L | 15.07 (14.88–15.26) | 15.79 (15.64–15.93) | 1.048 | 15.62 (14.74–16.5) | 14.54 (14.53–14.55) | 0.931 |
+| scal15-off 10 µs inside, window 16 | speed-up (base/lsx) | 3.285 (3.25–3.32) | 3.255 (3.24–3.27) | 1.009 | 3.395 (3.35–3.44) | 3.285 (3.27–3.3) | 1.033 |
+| scal15-off 10 µs inside, window 16 | elapsed ÷ L | 3.01 (2.97–3.05) | 3.02 (3.01–3.03) | 1.003 | 2.891 (2.88–2.903) | 2.995 (2.99–3) | 1.036 |
+| scal15-off 10 µs outside a transaction (M4) | speed-up (base/lsx) | 10.02 (9.74–10.29) | 10.04 (9.99–10.09) | 0.998 | 10.36 (10.36–10.37) | 10.06 (10.04–10.08) | 1.030 |
+| scal15-off 10 µs outside a transaction (M4) | elapsed ÷ L | 0.99 (0.96–1.02) | 0.9701 (0.9604–0.9798) | 0.980 | 0.9507 (0.95–0.9515) | 0.9649 (0.9596–0.9703) | 1.015 |
+| scal15-off 100 µs inside, window 0 | speed-up (base/lsx) | 0.945 (0.94–0.95) | 0.935 (0.93–0.94) | 1.011 | 0.935 (0.93–0.94) | 0.93 (0.93–0.93) | 1.005 |
+| scal15-off 100 µs inside, window 0 | elapsed ÷ L | 1.038 (1.029–1.047) | 1.024 (1.02–1.028) | 0.987 | 1.026 (1.025–1.027) | 1.033 (1.033–1.034) | 1.007 |
+| scal15-off 100 µs inside, window 16 | speed-up (base/lsx) | 8.905 (8.87–8.94) | 8.965 (8.84–9.09) | 0.993 | 8.865 (8.77–8.96) | 8.825 (8.76–8.89) | 1.005 |
+| scal15-off 100 µs inside, window 16 | elapsed ÷ L | 0.1105 (0.11–0.111) | 0.108 (0.107–0.1089) | 0.977 | 0.1092 (0.108–0.1104) | 0.1092 (0.108–0.1104) | 1.000 |
+| scal15-off 100 µs outside a transaction (M4) | speed-up (base/lsx) | 11.67 (11.57–11.77) | 11.62 (11.62–11.63) | 1.004 | 11.6 (11.45–11.75) | 11.62 (11.55–11.69) | 0.998 |
+| scal15-off 100 µs outside a transaction (M4) | elapsed ÷ L | 0.08374 (0.08374–0.08374) | 0.08239 (0.08239–0.08239) | 0.984 | 0.08245 (0.08157–0.08333) | 0.08293 (0.08253–0.08333) | 1.006 |
+
+**One row is flagged: `storeOld`**, a store into an old Array in a loop, 1.021 at L0 and 1.025 at L1;
+the runs hardly overlap (LS 879–904 ms, BASE 863–886), so it is no noise of the hold. The slice
+changes no line of a store's path and the loop's own allocation is none, `storeRef` beside it reads
+0.999 and 1.002, so the binary's code placement is the likely cause; the hold does not prove it. No
+look of its own was taken (D75): 0.9.0's hold reads the row again on the merged tree. Nothing else is
+flagged; `alloc15` and `alloc15-ll` read 1.006 to 1.019, each within its runs' spread, the actor row
+0.972 and 0.964.
+
+## WS-PF7: the stopped workers sleep through a long stop (ws-pf7 cd08dacd against main c52e00f6, 2026-12-18)
+
+Round PF's C3 (WS-PF3's item 3; ADR-011's and ADR-032's amendments of slice WS-PF7): a stopped
+worker's wait spins, yields 64 times more, then parks until the release or a seat offer wakes it,
+a 50 ms timeout its backstop. The question: does it lengthen any row, and what does it take from
+the system time?
+
+**Fixed before any number** (the rule, sent to the integrator at 11:34 and accepted):
+- *The arms.* BASE main c52e00f6, PF7 ws-pf7's code commit cd08dacd, each a release build of a
+  `git archive` in a tree of its own at L0 and L1 (L1: `-C metadata=placement-1`, ADR-026 C.1),
+  with the verifying build (`barrier-verify`, `heap-verify`, `frozen-verify`) for the vc rows; every
+  tree builds the same image (`30082069…`); every `MANYTALK_*` variable cleared. The Mac's arms were
+  built on a second build machine (the same toolchain, rustc 1.100.1), the Windows arms on the
+  administrator's Windows machine (RUSTFLAGS the repository's x86-64 flags and the layout's).
+- *The rows.* vc15: `MANYTALK_GC_STRESS=10000 <verifying> test --workers 15 --gc-compact always
+  --gc-frozen-code on --jit off` (check.sh's compact-region form; Windows also vc127 at 127
+  workers); par: `test --parallel --jit on` (15 workers on the Mac, so also par15 there; 63 on
+  Windows); par15 (Windows): `test --workers 15 --jit on`; scal15: `family_costs --only scaling
+  --brackets off --workers 15 --bodies 10,100`, `MANYTALK_JIT=off` (D172), base's bench binary
+  driving each arm — G.5's 10 µs bodies outside and inside a transaction and Q.2's 100 µs inside.
+  Wall, user and system time per run (the Mac: the children's rusage; Windows: the Job Object's).
+- *The form.* The Mac: WS-J3b1's driver as WS-K89 adapted it (D164 (8): D55's floor first, D150's
+  form after 30 minutes of waiting; MEASURING with O_EXCL; a settle guard before each command, a
+  reading after, a run read at 5 % or more marked and run once more, the second used); a warm-up of
+  every arm, then each row whole, **three rounds** (the 60-minute cap: four arms × three rows), the
+  arms rotated each round and reversed every other. Windows: WS-AVW's driver (D55's floor below
+  1 %, ProBalance off, no cargo, rustc or manytalk of anyone's, WIN-MEASURING through the hold,
+  at most 57 minutes each, a run read at 1 % or more run once more), five rounds, the two arms of a
+  row alternating and reversed every other round.
+- *Flagged:* a row whose median wall PF7/BASE is above 1.01 at both layouts.
+
+**The holds.**
+- *Mac M1* (12:30 slot): the floor did not come in 30 minutes (WindowServer, Spotlight and Little
+  Snitch at 5–7 %); the lock taken 13:01:55 under **D150's form** (floor median 4.07 %, 3.4–5.5;
+  the load through the hold a median of 16 % by `iostat`, the runs' own process among it), released
+  13:22:38 by the slot's deadline: vc15 only, par and scal15 deferred to M2.
+- *Mac M2*, booked at 15:50 for par and scal15 by the integrator's word, was cancelled before it
+  started (the administrator, 14:04: the session's budget). **The Mac's par and scal15 rows stay
+  unread.**
+- *Windows H1* 12:16:01–12:59:36 (floor 0.40 %, after 24 minutes of waiting for the administrator's
+  machine to be left idle): vc15 and par; *H2* 13:05:01–13:50:36 (floor 0.40 %): vc127 and par15;
+  *H3* 13:56:03–14:22:28 (floor below 1 % after 20 s): scal15.
+
+**The readings** (medians; PF7/BASE; user and system time are the process's and its children's):
+
+| machine | row | layout | wall, s (BASE → PF7) | wall | user | system, s (BASE → PF7) | system |
+|---|---|---|---|---|---|---|---|
+| Mac | vc15 | L0 | 67.5 → 67.3 | 0.997 | 0.943 | 90.7 → 12.2 | 0.134 |
+| Mac | vc15 | L1 | 67.6 → 67.3 | 0.995 | 0.925 | 91.0 → 12.1 | 0.133 |
+| Windows | vc15 | L0 | 84.7 → 84.4 | 0.997 | 0.624 | 60.0 → 5.0 | 0.083 |
+| Windows | vc15 | L1 | 84.8 → 84.6 | 0.998 | 0.641 | 61.6 → 5.5 | 0.089 |
+| Windows | vc127 | L0 | 92.5 → 90.2 | **0.975** | 0.140 | 801.3 → 30.1 | 0.038 |
+| Windows | vc127 | L1 | 92.5 → 90.2 | **0.975** | 0.140 | 820.3 → 33.4 | 0.041 |
+| Windows | par (63 w) | L0 | 41.2 → 41.2 | 1.000 | 0.920 | 6.4 → 4.1 | 0.645 |
+| Windows | par (63 w) | L1 | 41.1 → 41.3 | 1.004 | 0.888 | 7.5 → 4.1 | 0.549 |
+| Windows | par15 | L0 | 40.4 → 40.5 | 1.001 | 1.017 | 1.6 → 1.5 | 0.912 |
+| Windows | par15 | L1 | 40.5 → 40.9 | 1.009 | 1.000 | 1.9 → 1.5 | 0.793 |
+| Windows | scal15 | L0 | 47.0 → 46.9 | 0.998 | 1.019 | 22.0 → 22.2 | 1.012 |
+| Windows | scal15 | L1 | 48.0 → 47.7 | 0.995 | 1.007 | 25.9 → 28.0 | 1.081 |
+
+scal15's own checks on Windows (`family_costs`' speed-up over the inline loop, medians of five,
+BASE → PF7): G.5's 10 µs bodies outside a transaction 11.40× → 11.00× (L0), 11.18× → 10.67× (L1);
+**10 µs bodies inside, window 16, 4.19× → 3.56× (L0), 3.91× → 3.25× (L1)**; Q.2's 100 µs inside,
+window 16, 10.55× → 10.82× (L0), 10.54× → 10.26× (L1); 100 µs outside 12.70× → 12.38×, 12.52× →
+12.20×. Every check still passes its criterion (8×, 2.5×, 7×); L1's runs were marked seven times.
+The inside row's elapsed times fall in two modes in both arms, about 226–257 ms and 275–318 ms:
+the slow mode took 5 of BASE's 13 tries and 9 of PF7's 14 (the marked tries counted; Fisher's
+exact test p = 0.26), and the medians fall on either side of the gap.
+
+The base walls' relative standard deviation was 0.2–0.3 % in every row but scal15's (0.9 and 1.4
+%). **No row is flagged by the rule** (no wall above 1.01 at both layouts; par15 at L1 1.009, the
+nearest). Not flagged by the rule but reported: the medians of the 10 µs bodies inside a
+transaction read 15 % and 17 % less speed-up at both layouts, and G.5's outside bodies 3.5 % and
+4.6 % less. **The mechanism is not their cause**: the review (RV-PF7) counted both rows on the
+second build machine (the JIT off, scratch counters, 60 runs an arm) and found no stop of another
+worker and no sleep in either, so no sleeper's wake is on their path. The inside row's medians
+land in one mode or the other of the two above, whose cause is unknown; WS-PF4 read 3.55× and
+2.95× for two layouts of one source on this machine and row (above). The outside row's 3.5 % is
+unexplained and has no stops either. The
+gains: vc127's wall 0.975 at both layouts, its user + system time 1 765 → 165 s; the verifying
+forms' system time −87 % (Mac) to −96 % (Windows, 127 workers).
+
+**Untimed** (the second build machine, the `gc-log` builds at L0, one run each, then three more of
+par alternating): the compact form under stress without verifiers, 2 096 and 2 098 collections,
+pause p50 2.11 → 2.08 ms, p99 4.15 → 4.06, max 9.85 → 11.60; PF7's whole stop (`stop_ns`, the
+release's wakes included) p50 2.13, p99 4.15 ms; par at 15 workers, the first run pause p50
+0.73 → 0.80 ms, p99 2.40 → 2.55, max 3.06 → 18.65, three more each, alternating, p50 0.743 →
+0.715, p90 1.20 → 1.34, p99 13.0 → 8.5, max 29.7 → 13.9 (the tails move with the machine, not the
+arm), PF7's stop p50 0.77, p99 10.0 ms; `timeout_wakes` 0 in every PF7 run. The ordinary forms' system time was small to begin with
+(the compact form without verifiers 49.5 → 46.5 s, par 5 s): what the stopped workers spent
+yielding sat in the long stops, the verifiers' and the 127 workers'.
+
 ## Commands
 
 ```

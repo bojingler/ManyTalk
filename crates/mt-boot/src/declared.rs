@@ -46,7 +46,7 @@ use mt_compiler::{
     ClassContext, ClassVariable, CompileOptions, DECLARED_BINDINGS_SELECTOR, GlobalScope,
     compile_method_with,
 };
-use mt_core::layout::{IMAGE_SHARED_TAG, class_object, global_binding, method_dictionary};
+use mt_core::layout::{IMAGE_SHARED_TAG, class_object, global_binding};
 use mt_core::layout::{safe_callable, shared_reference, shared_storage_object, special_objects};
 use mt_core::{ClassIndex, Format, Oop, Tag};
 use mt_heap::{Heap, Roots};
@@ -700,28 +700,6 @@ fn unbound_marker(live: &mut LiveHeap<'_>) -> Result<Handle, LiveError> {
                 .into(),
         )),
     }
-}
-
-/// Installs `method` under `selector` into the fresh, empty method dictionary `dictionary` of a
-/// class under definition (`LiveHeap::empty_method_dictionary`: one free entry).
-pub(crate) fn install_in_fresh_dictionary(
-    live: &mut LiveHeap<'_>,
-    dictionary: Handle,
-    selector: Handle,
-    method: Handle,
-) -> Result<(), LiveError> {
-    let lower = |e: HeapBuildError| LiveError::Lower(e.into());
-    let selectors = live
-        .slot(dictionary, method_dictionary::SELECTORS)
-        .map_err(lower)?;
-    let methods = live
-        .slot(dictionary, method_dictionary::METHODS)
-        .map_err(lower)?;
-    live.set_slot(selectors, 0, selector).map_err(lower)?;
-    live.set_slot(methods, 0, method).map_err(lower)?;
-    let one = live.small_integer(1).map_err(lower)?;
-    live.set_slot(dictionary, method_dictionary::SIZE, one)
-        .map_err(lower)
 }
 
 /// Class-variable bindings an update creates but has not installed yet, found before the

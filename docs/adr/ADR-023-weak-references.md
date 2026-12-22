@@ -446,7 +446,10 @@ question 11.
   `KnownSelectors`. The array is compacted in the same round after the weak pass, the entries'
   order kept and `SIZE` lowered, so that no reader — `find_symbol`, `intern`, the live compiler,
   `inspect`, `verify`, a saved image — ever meets a hole. The array keeps its pointer format in
-  the image: the weakness is the runtime's treatment of one well-known object.
+  the image: the weakness is the runtime's treatment of one well-known object. *Amended by ADR-038
+  (slice WS-S1; image format 2)*: the table is hashed, so a dropped Symbol leaves a tombstone in its
+  slot instead of being compacted away, no entry moves, and every reader skips the tombstones; the
+  weakness, the lock and the grower's rule below stand.
 - **The grower changes with it.** `Interpreter::intern`'s copy outside the lock is sound only while
   a full table never changes in place; once a collection compacts it, other workers insert in
   place and `SIZE` can return to the grower's value, so a stale copy would be installed, losing
@@ -2114,3 +2117,12 @@ existing class's superclass. `classDefine` also refuses the three names, so no n
 the three classes is made (the slice's review; ADR-004's amendment). `Boolean` stays open. A unit test in `system.rs` holds the run-time
 twin to the Tonel reader's names and texts. ADR-004's amendment of the slice lists the tests of
 every path.
+
+## Note (slice WS-PF6 and its review RV-PF6, 2026-12-22: `basicResize:` on a weak object; D205)
+
+"`basicResize:` fills with `nil`" (C.4's notes above) holds for every dropped slot but one: the last
+physical slot of a shrunk weak object holds its logical length as a SmallInteger (H0's RESIZED;
+ADR-001's amendment of slice WS-PF6). The slot lies beyond the logical size, which every reader
+bounds, and the weak pass skips an immediate as it skips `nil`, so the policy table (B.2) is
+unchanged; a growth back over it writes `nil` again. The runtime's own weak tables are tag 0, which
+`basicResize:` refuses.

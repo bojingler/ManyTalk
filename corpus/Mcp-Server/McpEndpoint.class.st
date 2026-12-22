@@ -26,11 +26,13 @@ A package's record through the tools (slice WS-K42; ADR-035 K.4 item 3: define_p
 
 Waiting (slice WS-K89; the administrator's decision D189, round GC0's M0; ADR-035's notes of the slice). A round that finds nothing to do waits for an event or my next deadline (awaitEventAfter:over:, nextDeadline), parked in the runtime, where until 0.8.1 it slept 20 ms: my event count is read before the round looks at anything, and every input I take is watched — the carrier's inbox (McpStdio's lines signal through the host), the Transcript's and the change records' queues, the browser tabs' queues, each workspace's queues, control cells and front process's settlement (McpWorkspace >> watchQueues) — so that a put after the look ends the wait. No wait lasts over backstopMillis; a backstop wake looks at every input without allocating (probe:) and counts work no signal announced (missedWakes, judgeBackstop).
 
-Stopping (stop): every workspace closed — its evaluation cancelled —, the subscriptions withdrawn. Process-owned."
+Stopping (stop): every workspace closed — its evaluation cancelled —, the subscriptions withdrawn. Process-owned.
+
+Low space (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4). Every open workspace is told each entry into the heap's low space and critical and each exit, as a notice of kind lowSpace — { state, since, episodes, criticals, liveWords, boundWords, lowestRoomWords, text }, a statement, no process, object or class —: at a level change (serveLowSpace, comparing the count lowSpaceChanges answers with the one I handled last) a workspace's undelivered low-space notice gives way to one of the present state, and a workspace whose state is back where it was delivered gets none, so a reply heads at most one (tellLowSpace:to:; McpWorkspace >> lowSpaceTold). It never holds a call (gate:, McpWorkspace >> hasGatingNotices); the watch task completes with it, the notices tool counts it, a workspace opened in low space is told with its first reply, and image_info shows the present state (lowSpace). I register my process with the level changes (RuntimeDiagnostics watchLowSpace, in serveInbox:), so a change made by any collection ends my wait, and probe: compares the same count. stubLowSpace: is the fixture's seam."
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked', 'closedUnits', 'approvalsDue', 'backstop', 'wakes', 'missedWakes', 'suspect', 'backstopEnds' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked', 'closedUnits', 'approvalsDue', 'backstop', 'wakes', 'missedWakes', 'suspect', 'backstopEnds', 'lowSpaceSeen', 'lowSpaceStub' ],
 	#category : 'Mcp-Server'
 }
 
@@ -451,9 +453,12 @@ McpEndpoint >> serve: anInboxReference [
 McpEndpoint >> serveInbox: anInbox [
 	"The loop over anInbox, anything that answers isEmpty and next — a SharedQueue of the host's lines (serve:), or the stdio carrier itself (McpStdio, WS-MC1b): its messages taken, a slice served between them, a wait for an event when there was nothing to do (slice WS-K89: anInbox watchPuts — a queue watched, the stdio carrier's host signalling by itself), a clean stop at the end of the input."
 	anInbox watchPuts.
+	"ADR-032 E.11.10 (slice WS-LS4): every low-space level change signals me (watchLowSpace), as a put does."
+	RuntimeDiagnostics watchLowSpace.
 	self start.
 	[ [ self serveFrom: anInbox ] whileTrue ] ensure: [
 		self stop.
+		RuntimeDiagnostics unwatchLowSpace.
 		anInbox unwatchPuts ]
 ]
 
@@ -482,6 +487,7 @@ McpEndpoint >> serveRoundOf: anInbox [
 		"A rewind_image ends this image's serving (slice WS-RJ1): the lines not taken stay with the host for the next image."
 		restartRequest isNil ifFalse: [ ^ #ended ] ].
 	any := self serveSlice or: [ any ].
+	any := self serveLowSpace or: [ any ].
 	self judgeBackstop.
 	^ any ifTrue: [ #busy ] ifFalse: [ #idle ]
 ]
@@ -529,6 +535,8 @@ McpEndpoint >> judgeBackstop [
 McpEndpoint >> probe: anInbox [
 	"Whether any input a signal announces has work for me (slice WS-K89): anInbox, the Transcript's and the change records' queues, the browser tabs' queues, each open workspace's outbox, notices, end, a cancel that can be handed now and a test run's progress, each closing workspace's outbox and end. Looked at without allocating — no block is made, every loop inlined —, since the backstop runs it in a quiet image every backstopMillis. Deadlines are not looked at here: they end the wait by themselves."
 	anInbox looksEmpty ifFalse: [ ^ true ].
+	"Slice WS-LS4: a low-space level change not yet told (lowSpaceChanges allocates nothing)."
+	(lowSpaceSeen notNil and: [ self lowSpaceChanges ~= lowSpaceSeen ]) ifTrue: [ ^ true ].
 	(transcriptQueue notNil and: [ transcriptQueue looksEmpty not ]) ifTrue: [ ^ true ].
 	(changeQueue notNil and: [ changeQueue looksEmpty not ]) ifTrue: [ ^ true ].
 	(browserCancels notNil and: [ browserCancels looksEmpty not ]) ifTrue: [ ^ true ].
@@ -1519,6 +1527,7 @@ McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 		at: 'changesLost' put: lostChanges;
 		at: 'workspaces' put: (workspaces collect: [ :each | self describeWorkspace: each ]) asArray;
 		at: 'workspaceLimit' put: workspaceLimit;
+		at: 'lowSpace' put: self lowSpaceReading;
 		at: 'toolset' put: McpTools toolset;
 		at: 'profile' put: profile asString;
 		at: 'protocol' put: (Dictionary new
@@ -1568,6 +1577,8 @@ McpEndpoint >> openWorkspace: aCall [
 	self noteClient: (self writerClientOf: workspace client) ofHandle: workspace handle.
 	handleNumbers at: workspace handle put: number.
 	workspaces addLast: workspace.
+	"ADR-032 E.11.10 (slice WS-LS4): a workspace opened in low space is told the present state with its first reply."
+	self tellLowSpace: self lowSpaceReading to: workspace.
 	self announce: workspace.
 	self
 		finish: aCall
@@ -3476,6 +3487,88 @@ McpEndpoint >> addPackageVersionOf: aChange to: aNotice [
 	aNotice at: 'base' put: (self tokenOf: target)
 ]
 
+{ #category : #'low space' }
+McpEndpoint >> lowSpaceChanges [
+	"The heap's count of low-space level changes (RuntimeDiagnostics lowSpaceChanges; ADR-032 E.11.10; slice WS-LS4), read without allocating — so that probe: may compare it; a test's stub (stubLowSpace:) answers its own."
+	lowSpaceStub isNil ifFalse: [ ^ lowSpaceStub at: 'changes' ].
+	^ RuntimeDiagnostics lowSpaceChanges
+]
+
+{ #category : #'low space' }
+McpEndpoint >> lowSpaceReading [
+	"The heap's low-space level (ADR-032 E.11.10; slice WS-LS4): { state, episodes, criticals, liveWords, boundWords, lowestRoomWords } — normal, low or critical and RuntimeDiagnostics lowSpace's counts, no process, object or class (section 31); image_info's lowSpace and the notices' fields. A test's stub answers its own."
+	| low |
+	lowSpaceStub isNil ifFalse: [ ^ (lowSpaceStub at: 'reading') copy ].
+	low := RuntimeDiagnostics lowSpace.
+	^ Dictionary new
+		at: 'state' put: (low at: 1) asString;
+		at: 'episodes' put: (low at: 3);
+		at: 'criticals' put: (low at: 4);
+		at: 'liveWords' put: (low at: 5);
+		at: 'boundWords' put: (low at: 6);
+		at: 'lowestRoomWords' put: (low at: 8);
+		yourself
+]
+
+{ #category : #'low space' }
+McpEndpoint >> stubLowSpace: aDictionaryOrNil [
+	"The fixture's seam (McpEndpointTest; slice WS-LS4): { changes, reading } in place of the heap's, or nil for the heap's."
+	lowSpaceStub := aDictionaryOrNil
+]
+
+{ #category : #'low space' }
+McpEndpoint >> serveLowSpace [
+	"Telling the clients (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4): when the heap's count of low-space level changes moved since I handled it last, every open workspace is told the present state (tellLowSpace:to:). The count is the one watchLowSpace signals me with, so a change made by any collection ends my wait. Answers whether the count moved."
+	| changes reading |
+	changes := self lowSpaceChanges.
+	lowSpaceSeen isNil ifTrue: [
+		lowSpaceSeen := changes.
+		^ false ].
+	changes = lowSpaceSeen ifTrue: [ ^ false ].
+	lowSpaceSeen := changes.
+	reading := self lowSpaceReading.
+	workspaces do: [ :each | each isClosed ifFalse: [ self tellLowSpace: reading to: each ] ].
+	^ true
+]
+
+{ #category : #'low space' }
+McpEndpoint >> tellLowSpace: aReading to: aWorkspace [
+	"Every entry and every exit, coalesced per workspace (E.11.10): aWorkspace's undelivered low-space notice, if any, gives way to one of the present state, and none when the state is the one it was last delivered — so a reply heads at most one, however many changes came between two calls."
+	aWorkspace dropLowSpaceNotice.
+	(aReading at: 'state') = aWorkspace lowSpaceTold ifTrue: [ ^ self ].
+	aWorkspace addNotice: (self lowSpaceNotice: aReading)
+]
+
+{ #category : #'low space' }
+McpEndpoint >> lowSpaceNotice: aReading [
+	"A low-space notice (ADR-035 K.4 item 1; ADR-032 E.11.10): { kind: lowSpace, state, since, episodes, criticals, liveWords, boundWords, lowestRoomWords, text } — the level, the time I took the change, the counts — and one line of text, a statement: results are data, and what Claude does with it is the workflow skill's. It never holds a call (gate:)."
+	| notice state live bound percent text |
+	notice := aReading copy.
+	state := aReading at: 'state'.
+	live := aReading at: 'liveWords'.
+	bound := aReading at: 'boundWords'.
+	percent := bound > 0 ifTrue: [ live * 100 // bound ] ifFalse: [ 0 ].
+	text := state = 'low'
+		ifTrue: [ 'low space: ', percent printString, ' % of the heap''s bound live after a collection (', (self mibOf: live), ' of ', (self mibOf: bound), ' MiB; episode ', (aReading at: 'episodes') printString, ')' ]
+		ifFalse: [
+			state = 'critical'
+				ifTrue: [ 'critical: 5 collections in a row left under 2 % of the heap''s bound free' ]
+				ifFalse: [ 'low space ended: ', percent printString, ' % of the heap''s bound live' ] ].
+	notice
+		at: 'kind' put: 'lowSpace';
+		at: 'since' put: SystemClock wallMillis;
+		at: 'text' put: text.
+	^ notice
+]
+
+{ #category : #'low space' }
+McpEndpoint >> mibOf: someWords [
+	"someWords in MiB to a tenth, as text."
+	| tenths |
+	tenths := (someWords * 80 + 524288) // 1048576.
+	^ (tenths // 10) printString, '.', (tenths \\ 10) printString
+]
+
 { #category : #notices }
 McpEndpoint >> gapNotice: anInteger why: aString [
 	"A notice that anInteger changes could not be told: read again what the workspace works on."
@@ -3512,7 +3605,9 @@ McpEndpoint >> headNoticesOf: aWorkspace into: aDictionary text: aBuilder budget
 	count = pending size ifFalse: [ aDictionary at: 'noticesWaiting' put: pending size - count + aWorkspace noticesMore ].
 	more > 0 ifTrue: [ aDictionary at: 'noticesMore' put: more ].
 	aDictionary at: 'notices' put: shown.
-	aBuilder nextPutAll: 'Notices: other writers changed code this workspace took into account — read it again before you build on it:'.
+	aBuilder nextPutAll: ((shown allSatisfy: [ :each | (each at: 'kind') = 'lowSpace' ])
+		ifTrue: [ 'Notices:' ]
+		ifFalse: [ 'Notices: other writers changed code this workspace took into account — read it again before you build on it:' ]).
 	shown do: [ :each | aBuilder nextPutAll: '
 '; nextPutAll: (self textOfNotice: each) ].
 	more > 0 ifTrue: [ aBuilder nextPutAll: '
@@ -3621,7 +3716,8 @@ McpEndpoint >> gate: aCall [
 		self fail: aCall tag: 'awaitingApproval' text: 'workspace ', workspace handle, ' has a write waiting for the user''s approval: no other call of this workspace changes or runs code until the user answered it'.
 		^ true ].
 	self settleNoticesOf: workspace.
-	workspace hasPendingNotices ifFalse: [ ^ false ].
+	"ADR-032 E.11.10 (slice WS-LS4): a low-space notice never holds a call."
+	workspace hasGatingNotices ifFalse: [ ^ false ].
 	self fail: aCall tag: 'dependenciesChanged' text: 'other writers changed code this workspace took into account (', (aCall task isNil ifTrue: [ 'the notices above' ] ifFalse: [ 'your next call''s reply heads the notices' ]), '): ', aCall toolName, ' was not carried out. Read the notices, read again what you build on, and call again'.
 	^ true
 ]
@@ -3963,12 +4059,11 @@ McpEndpoint >> keyOfRecord: aSystemChange [
 
 { #category : #bases }
 McpEndpoint >> methodTargetsWrittenIn: aClassName [
-	"The methods of the class aClassName names whose latest change I recorded: what a removal of the class removes besides its definition."
-	| prefix |
-	prefix := 'method ', aClassName asString, ' '.
-	^ ((lastWriters keys select: [ :each | each beginsWith: prefix ]) collect: [ :key | | parts |
-		parts := (key copyFrom: prefix size + 1 to: key size) substrings: ' '.
-		self methodTarget: aClassName side: (parts at: 1) selector: (parts at: 2) ]) asArray
+	"The methods of the class aClassName names whose latest change I recorded, the instance side first, each side by selector as the browser's lists are, which the approval lists to the user: what a removal of the class removes besides its definition."
+	^ (#('instance' 'class') flatCollect: [ :side | | prefix |
+		prefix := 'method ', aClassName asString, ' ', side, ' '.
+		(lastWriters keys select: [ :each | each beginsWith: prefix ]) sorted collect: [ :key |
+			self methodTarget: aClassName side: side selector: (key copyFrom: prefix size + 1 to: key size) ] ]) asArray
 ]
 
 { #category : #approval }
@@ -4768,7 +4863,7 @@ McpEndpoint >> serveWatchTask: aTask [
 	| workspace |
 	workspace := aTask workspace.
 	workspace hasPendingNotices ifTrue: [
-		aTask complete: (self watchResultOf: workspace notices: workspace pendingNotices why: nil) message: 'changes by other writers'.
+		aTask complete: (self watchResultOf: workspace notices: workspace pendingNotices why: nil) message: (workspace hasGatingNotices ifTrue: [ 'changes by other writers' ] ifFalse: [ 'low space' ]).
 		workspace watchTask == aTask ifTrue: [ workspace watchTask: nil ].
 		^ true ].
 	aTask isPastDeadline ifFalse: [ ^ false ].
@@ -4788,12 +4883,20 @@ McpEndpoint >> watchResultOf: aWorkspace notices: someNotices why: aStringOrNil 
 	text := StringBuilder new.
 	summaries isEmpty
 		ifTrue: [ text nextPutAll: 'No change by other writers to code workspace '; nextPutAll: aWorkspace number printString; nextPutAll: ' depends on'; nextPutAll: (aStringOrNil isNil ifTrue: [ '' ] ifFalse: [ ' (', aStringOrNil, ')' ]); nextPutAll: '. Open a new watch task (watch_changes) to go on watching.' ]
-		ifFalse: [
+		ifFalse: [ (summaries allSatisfy: [ :each | (each at: 'kind') = 'lowSpace' ])
+			ifTrue: [
+				"ADR-032 E.11.10 (slice WS-LS4): a result that is only a low-space notice wakes Claude to report it, never to act."
+				text nextPutAll: 'The heap''s low-space level changed (workspace '; nextPutAll: aWorkspace number printString; nextPutAll: '):'.
+				summaries do: [ :each | text nextPutAll: '
+'; nextPutAll: (self textOfNotice: each) ].
+				text nextPutAll: '
+A statement about the image''s memory, not delivered yet: it heads the reply to your next call naming the workspace and holds nothing. Report it to the user; do not act on it unasked. Open a new watch task afterwards.' ]
+			ifFalse: [
 			text nextPutAll: summaries size printString; nextPutAll: ' changes by other writers to code workspace '; nextPutAll: aWorkspace number printString; nextPutAll: ' depends on:'.
 			summaries do: [ :each | text nextPutAll: '
 '; nextPutAll: (self textOfNotice: each) ].
 			text nextPutAll: '
-They are not delivered yet: they head the reply to your next call naming the workspace, and its next write or evaluation is held until they are. This result carries no request of the user''s: tell the user what changed and ask what to do; do not act on it unasked. Open a new watch task afterwards.' ].
+They are not delivered yet: they head the reply to your next call naming the workspace, and its next write or evaluation is held until they are. This result carries no request of the user''s: tell the user what changed and ask what to do; do not act on it unasked. Open a new watch task afterwards.' ] ].
 	^ self
 		toolResultText: text contents
 		structured: (Dictionary new

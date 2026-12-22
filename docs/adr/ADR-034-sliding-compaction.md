@@ -169,7 +169,10 @@ observer (ADR-032 D.5) compares copies alone with the count-up.
   settled after the fixpoint (`settle_symbols`: a Symbol survives when its bit is set; the
   survivors move down the array in byte order, `SIZE` lowered, old addresses kept for the slide to
   rewrite). The weak pass clears unmarked referents to `nil` in place. The census takes each
-  scanned object's H1 tag, settled at its claim.
+  scanned object's H1 tag, settled at its claim. *Amended 2026-12-22 (ADR-038 B, H (d); slices
+  WS-S1 and WS-S3):* the hashed table's survivors stay where they are, a dropped Symbol leaving a
+  tombstone, and over a large table the pass is a phase of the job after the marking's last one,
+  the threads sharing the array's slots (`gc::SymbolPass`).
 - *So when marking ends*, every reference slot of every marked object refers to a marked object
   (the heap verifier checks it before the slide in test builds, E.4).
 
@@ -411,7 +414,7 @@ about 10 to 15 copying threads) is E.3's reading.
 |---|---|---|
 | Roots | once, on the leader | twice, on the leader (A.5) |
 | Discarded chunks (§28.4) | their objects' headers set to a forwarding address of 0 before the copy; references to them cleared | the same; their words become free space |
-| Symbol table (ADR-023 D.3) | its array copied with its slots untraced, settled after the fixpoint | marked with its slots untraced, settled in place, its slots rewritten by the slide |
+| Symbol table (ADR-023 D.3) | its array copied with its slots untraced, settled after the fixpoint | marked with its slots untraced, settled in place, its slots rewritten by the slide; a large table by the job's threads in either (slice WS-S3) |
 | Weak policy and weak pass (B.2) | decided after the roots; dead referents cleared in the to-space | the same over the marked weak objects, in place |
 | Ephemerons (D.1, D.4) | the indexed fixpoint by from-space word | the same by bits; the roots' pairs settled with rewritten oops |
 | `IdTable` (ADR-001) | rebuilt from the pairs the lanes collected | rekeyed from the old table on the leader after the summary: new(k) for every marked key, the others dropped (IDs are never reissued, §2.1) |
@@ -3992,3 +3995,11 @@ young_space_stops.rs`: `--gc-compact always` and a 64 MiB ceiling over 40 MB liv
 under the switch before the slice) in the three executors. The image suite with `--low-latency
 --gc-compact always` under the three executors (untimed): every outcome the oracle's, no
 violation.
+
+## Note (slice WS-PF6, 2026-12-18: the world keys nothing by oops; D205)
+
+`World`'s `resized` — the holder A.5's contract and the notes of slice WS-RC0 name, rebuilt by value
+in the rewrite visit, and its E.4 seeded defect — is gone: a resized object carries its logical
+length (H0's RESIZED, ADR-001's amendment of slice WS-PF6), which the compaction slides with the
+object. The world's visits hand the same locations in every visit and rebuild nothing; `mt-heap`'s
+`slide_tests.rs` keeps the contract's test with its own keyed holder (`Keyed`) and defect.

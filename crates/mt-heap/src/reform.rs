@@ -28,7 +28,8 @@
 //! 5. **The copy** (`SharedHeap::copy`): the semispace's copy as every collection's, its roots the
 //!    new region's slots that refer out of it (the outward list's place) and its `fwd` mapping a
 //!    reference into the region through the slide (`Region::map`) and following a folded object's
-//!    forwarding header; then the region's `IdTable` entries carried to their new keys, the outward
+//!    forwarding header, the symbol table rebuilt without tombstones (ADR-038 H (b); slice
+//!    WS-S1); then the region's `IdTable` entries carried to their new keys, the outward
 //!    list remade from the new region, its objects' first words, the heap rule's floor, the
 //!    reservation's pages above the new top given back, and in the test build the region
 //!    verifier's snapshot taken again.
@@ -94,6 +95,9 @@ pub(crate) struct RegionMap {
     /// the objects whose old words lie at or above this word are left unmapped; `usize::MAX`
     /// otherwise.
     unmapped_from: usize,
+    /// The slots the stop's copy rebuilds the symbol table with (ADR-038 H (b); slice WS-S1):
+    /// `None` for an image without one, and before the fold.
+    pub(crate) symbol_slots: Option<usize>,
 }
 
 impl RegionMap {
@@ -179,6 +183,7 @@ impl RegionMap {
             live,
             prefix,
             unmapped_from: usize::MAX,
+            symbol_slots: None,
         }
     }
 
@@ -504,7 +509,7 @@ impl SharedHeap {
             let _retract = published.then(|| Retract(slot));
             if published {
                 for slot in lent {
-                    slot.unpark_if_held();
+                    slot.wake_for_seats();
                 }
             }
             // The tests: a leader late to its own job, its helpers in first (m1's case).
@@ -537,7 +542,8 @@ impl SharedHeap {
         let from = self.active_space();
         let region = self.region_space();
         let discarded = ranges(&lock(&self.chunks).chunks, |c| c.discarded);
-        let symbol_array = SymbolTable::find(from.view(), self.image_root()).map(|t| t.array);
+        let symbol_array =
+            SymbolTable::find(from.view(), self.image_root(), self.nil()).map(|t| t.array);
         // The roots, handed on the leader alone: a holder need not be shareable.
         let mut handed: Vec<Oop> = vec![self.nil(), self.image_root()];
         self.classes.trace(&mut |o| handed.push(*o));
@@ -799,30 +805,43 @@ impl SharedHeap {
             candidates.remove(p);
         }
         *lock(&state.outward) = candidates.into_boxed_slice();
+        let symbols = SymbolTable::find(from.view(), self.image_root(), self.nil());
+        // ADR-038 H (b) (slice WS-S1): the copy rebuilds the symbol table without tombstones at
+        // the rehash rule's length for the Symbols the mark found live — all the copy can keep,
+        // the mark being a superset of what it reaches. At most the length it has: a stop takes no
+        // more words than the heap it was given, and the table as it is holds its live entries
+        // in half its slots; where the rule asks for more, the next insertion's rehash allocates
+        // it.
+        map.symbol_slots = symbols.as_ref().map(|table| {
+            let live = (table.body..table.body + table.slots)
+                .filter_map(|s| table.symbol(from.load(s)))
+                .filter(|&o| {
+                    if region.covers(o.raw()) {
+                        map.get(o).is_some()
+                    } else {
+                        marked.semi.get(from.index(o))
+                    }
+                })
+                .count();
+            crate::symbols::slots_for(live).min(table.slots)
+        });
         // The region verifier's expected count (H.9): the symbol table's region entries the mark
         // left live and its semispace entries folded.
         #[cfg(feature = "frozen-verify")]
-        let table_symbols = match SymbolTable::find(from.view(), self.image_root()) {
-            Some(table) => {
-                let array = from.index(table.array);
-                let shape = from.shape_at(array).expect("the symbol array has a header");
-                (0..table.size)
-                    .filter(|&k| {
-                        let o = Oop::from_raw(from.load(array + shape.body_offset + k));
-                        if !o.is_reference() {
-                            false
-                        } else if region.covers(o.raw()) {
-                            map.get(o).is_some()
-                        } else {
-                            Header0::from_raw(from.load(from.index(o)))
-                                .forwarding_address()
-                                .is_some_and(|a| region.covers(a))
-                        }
-                    })
-                    .count() as u64
-            }
-            None => 0,
-        };
+        let table_symbols = symbols.map_or(0, |table| {
+            (table.body..table.body + table.slots)
+                .filter_map(|s| table.symbol(from.load(s)))
+                .filter(|&o| {
+                    if region.covers(o.raw()) {
+                        map.get(o).is_some()
+                    } else {
+                        Header0::from_raw(from.load(from.index(o)))
+                            .forwarding_address()
+                            .is_some_and(|a| region.covers(a))
+                    }
+                })
+                .count() as u64
+        });
         // The test build's seeded defect `reform-map` (the reclaim's half): the copy's references
         // to the objects the slide moved left at their old addresses.
         if crate::frozen::region::seeded("reform-map") {

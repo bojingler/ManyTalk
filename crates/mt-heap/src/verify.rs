@@ -267,7 +267,7 @@ impl SharedHeap {
             // (ADR-032 B.1; `compact.rs`), so that they join from the start.
             if published {
                 for worker in self.slots() {
-                    worker.unpark_if_held();
+                    worker.wake_for_seats();
                 }
             }
             job.participate();
@@ -399,9 +399,11 @@ impl SharedHeap {
                     return Err(fault("ends past its chunk's top"));
                 }
                 // ADR-T01 D.1 (slice tessera-hood-standin): a stand-in's mark on its shape only,
-                // an identity byte object of the stand-in's size and tag 1, as the loader checks.
+                // an identity byte object of the stand-in's size and tag 1, never RESIZED (D205),
+                // as the loader checks.
                 if header.remote()
                     && !(header.branch() == mt_core::Branch::Identity
+                        && !header.resized()
                         && shape.format == mt_core::Format::Bytes
                         && shape.len == mt_core::layout::stand_in::SIZE
                         && mt_core::Header1::from_raw(space.load(at + 1)).tag()
@@ -977,15 +979,13 @@ impl SharedHeap {
     /// The region's Symbols the symbol table holds.
     pub(crate) fn region_table_symbols(&self) -> u64 {
         let space = self.active_space();
-        let Some(table) = crate::gc::SymbolTable::find(space.view(), self.image_root()) else {
+        let root = self.image_root();
+        let Some(table) = crate::gc::SymbolTable::find(space.view(), root, self.nil()) else {
             return 0;
         };
-        let array = ((table.array.raw() - space.base) >> 3) as usize;
-        let shape = space
-            .shape_at(array)
-            .expect("the symbol array has a header");
-        (0..table.size)
-            .filter(|&k| self.in_region(Oop::from_raw(space.load(array + shape.body_offset + k))))
+        (table.body..table.body + table.slots)
+            .filter_map(|s| table.symbol(space.load(s)))
+            .filter(|&symbol| self.in_region(symbol))
             .count() as u64
     }
 
@@ -1194,7 +1194,8 @@ impl SharedHeap {
             return;
         }
         let symbol_array =
-            crate::gc::SymbolTable::find(space.view(), self.image_root()).map(|t| t.array);
+            crate::gc::SymbolTable::find(space.view(), self.image_root(), self.nil())
+                .map(|t| t.array);
         let mut active = Starts::new(space.top());
         let mut frozen = Starts::new(region.top());
         let mut work: Vec<Oop> = Vec::new();

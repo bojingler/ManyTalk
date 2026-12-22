@@ -11,9 +11,10 @@
 use mt_authority::{AccessFault, Denied, read_bytes};
 use mt_core::layout::{
     IMAGE_SHARED_TAG, association_object, class_object, global_binding, globals_table,
-    method_dictionary, special_objects, well_known_classes,
+    special_objects, well_known_classes,
 };
 use mt_core::{Branch, Format, Oop, Pid, Tag};
+use mt_heap::method_dictionary::MethodDictionary;
 use mt_heap::{AllocRequest, Heap, Roots, Visit, WorldStop};
 use mt_process::{FaultCompletion, Marker, Process, WaitReason};
 
@@ -23,7 +24,7 @@ use crate::runtime::{
     declares_var, globals_search, rt_binding_value, rt_int, rt_set_slot, rt_slot, small, special,
     symbol_is,
 };
-use crate::send::activate_method;
+use crate::send::{activate_method, malformed_dictionary};
 use crate::traits::{
     BindingForm, ClassDefinitionSpec, ClassSideBinding, CompileRequest, DefinedKind, DefinedShape,
     EscapeSchemaSpec, ExportProjectionSpec, NullHost, SchemaDefault,
@@ -2000,6 +2001,14 @@ fn publish_class_table_entries(
         }
         stop.set_slot(table, class_index, class);
         stop.set_slot(table, meta_index, metaclass);
+        // ADR-039 C.2: the generated `initializeDeclaredBindings` comes with the metaclass, not by
+        // an installation.
+        for behavior in [class, metaclass] {
+            let own = MethodDictionary::of_class(&stop, behavior).map_err(malformed_dictionary)?;
+            interp
+                .world
+                .methods_added(own.map_or(0, |dictionary| dictionary.size()));
+        }
         interp.bump_code_epoch();
         drop(stop);
         interp.scratch.truncate(mark);
@@ -2710,45 +2719,23 @@ pub fn class_update(
             interp.scratch.push(pair);
         }
         loop {
-            // The regenerated method's installation: copy-on-write arrays for the metaclass's
-            // method dictionary (and the dictionary itself when it has none), one entry larger
-            // than the dictionary was when they were prepared.
+            // The regenerated method's installation: a dictionary for a metaclass without one,
+            // larger arrays for a full one (ADR-039 D; slice WS-M1: through the module the
+            // installation primitive uses).
             let dictionary_at = interp.scratch.len();
             let prepared = match generated {
                 None => None,
-                Some(_) => {
+                Some(at) => {
                     let metaclass = interp.class_of(heap, interp.scratch[base])?;
-                    let dictionary = rt_slot(heap, metaclass, class_object::METHOD_DICTIONARY)?;
-                    let present = dictionary.is_reference() && dictionary != interp.nil;
-                    let size = if present {
-                        rt_int(heap, dictionary, method_dictionary::SIZE)? as usize
-                    } else {
-                        0
-                    };
-                    let fresh = if present {
-                        Oop::NULL
-                    } else {
-                        interp.alloc(
-                            heap,
-                            process,
-                            AllocRequest::pointers(array_class, method_dictionary::SLOT_COUNT)
-                                .with_tag(Tag::RUNTIME),
-                        )?
-                    };
-                    interp.scratch.push(fresh);
-                    for _ in 0..2 {
-                        let array = interp.alloc(
-                            heap,
-                            process,
-                            AllocRequest::pointers(array_class, size + 1).with_tag(Tag::RUNTIME),
-                        )?;
-                        interp.scratch.push(array);
-                    }
-                    Some((present, size))
+                    let selector = interp.scratch[symbols + 2];
+                    let prepared = super::objects::prepare_installation(
+                        interp, heap, process, metaclass, selector,
+                    )?;
+                    Some((at, prepared))
                 }
             };
             // The change, with the world stopped and nothing allocated.
-            let stop = interp.stop_world(heap, process);
+            let stop = super::objects::code_stop(interp, heap, process);
             let class = interp.scratch[base];
             let metaclass = interp.class_of(&stop, class)?;
             let current_bindings = stop.slot(class, class_object::CLASS_VARIABLES);
@@ -2768,55 +2755,16 @@ pub fn class_update(
                 drop(stop);
                 return Ok(Some(PrimResult::Fail));
             }
-            if let (Some((present, size)), Some(at)) = (prepared, generated) {
-                let dictionary = stop.slot(metaclass, class_object::METHOD_DICTIONARY);
-                let now_present = dictionary.is_reference() && dictionary != interp.nil;
-                let now_size = if now_present {
-                    rt_int(&stop, dictionary, method_dictionary::SIZE)? as usize
-                } else {
-                    0
-                };
-                if now_present != present || now_size != size {
+            if let Some((at, prepared)) = prepared {
+                let (method, selector) = (interp.scratch[at], interp.scratch[symbols + 2]);
+                if !super::objects::install_prepared(
+                    interp, &stop, metaclass, selector, method, &prepared,
+                )? {
                     // A method was installed meanwhile: prepare again.
                     drop(stop);
                     interp.scratch.truncate(dictionary_at);
                     continue;
                 }
-                let (selectors, methods) = (
-                    interp.scratch[dictionary_at + 1],
-                    interp.scratch[dictionary_at + 2],
-                );
-                let (method, selector) = (interp.scratch[at], interp.scratch[symbols + 2]);
-                let dictionary = if present {
-                    let old_selectors = stop.slot(dictionary, method_dictionary::SELECTORS);
-                    let old_methods = stop.slot(dictionary, method_dictionary::METHODS);
-                    for i in 0..size {
-                        let s = stop.slot(old_selectors, i);
-                        let m = stop.slot(old_methods, i);
-                        stop.set_slot(selectors, i, s);
-                        stop.set_slot(methods, i, m);
-                    }
-                    dictionary
-                } else {
-                    let fresh = interp.scratch[dictionary_at];
-                    stop.set_slot(metaclass, class_object::METHOD_DICTIONARY, fresh);
-                    fresh
-                };
-                let index = (0..size).find(|&i| stop.slot(selectors, i) == selector);
-                let new_size = match index {
-                    Some(i) => {
-                        stop.set_slot(methods, i, method);
-                        size
-                    }
-                    None => {
-                        stop.set_slot(selectors, size, selector);
-                        stop.set_slot(methods, size, method);
-                        size + 1
-                    }
-                };
-                stop.set_slot(dictionary, method_dictionary::SELECTORS, selectors);
-                stop.set_slot(dictionary, method_dictionary::METHODS, methods);
-                stop.set_slot(dictionary, method_dictionary::SIZE, small(new_size as i64));
             }
             let new_bindings = interp.scratch[new_bindings_at];
             for i in 0..old_len {
@@ -3303,6 +3251,48 @@ pub fn idle_trigger_stats(
     Ok(PrimResult::Return(record))
 }
 
+/// `RuntimeDiagnostics class >> lowSpace` (ADR-032 E.11.4 part 1; §29.1, §31; slice WS-LS1): the
+/// heap's low-space levels, a read-only record `{ state. signals. episodes. criticals. liveWords.
+/// boundWords. roomWords. lowestRoomWords. inRow. sinceMillis. waiting. changes. enteredAt.
+/// criticalAt }` — `#normal`, `#low` or `#critical`; the signals (entries into either level), the
+/// episodes and the entries into critical so far; the last global collection's live words, the
+/// bound it read and the room between them; the least room since the episode began; the critical
+/// row's length; the episode's age in wall-clock milliseconds (0 when normal; a diagnostic that
+/// differs between runs of a seed); the processes waiting in `awaitLowSpaceAfter:`; the level
+/// changes, entries and exits; and, appended by the slice, the heap's collection count at the last
+/// entry into low space and into critical (0 for none). A heap without a ceiling or a fixed size
+/// has no bound: every element 0, `#normal`. Counts only. Diagnostics: runs inside a transaction
+/// unrolled back.
+pub fn low_space_stats(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let r = heap.low_space();
+    let state = interp.intern(heap, process, r.state.name().as_bytes())?;
+    let count = |n: u64| small(i64::try_from(n).unwrap_or(i64::MAX));
+    let words = |n: usize| small(i64::try_from(n).unwrap_or(i64::MAX));
+    let values = [
+        state,
+        count(r.signals),
+        count(r.episodes),
+        count(r.criticals),
+        words(r.live_words),
+        words(r.bound_words),
+        words(r.room_words),
+        words(r.lowest_room_words),
+        count(u64::from(r.in_row)),
+        count(r.since_millis),
+        count(interp.sched.low_space_waiting()),
+        count(r.changes),
+        count(r.entered_at),
+        count(r.critical_at),
+    ];
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
 /// `RuntimeDiagnostics class >> localSpace` (ADR-037; §29.1, §31; slice WS-Y3, the brief's item
 /// 11): the process-local young space's counters, a read-only record `{ on. budgetWords. objects.
 /// words. collections. collectionNanos. longestNanos. markedWords. walks. escapedObjects.
@@ -3444,6 +3434,29 @@ pub fn jit_stats(
         count(u64::from(grows)),
         interp.boolean(full),
         exits,
+    ];
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
+/// `RuntimeDiagnostics class >> methodCache` (ADR-039 C.2, I; §31; slice WS-M2): the method cache
+/// of the worker that asks, a read-only record `{ sets. fixed. methods }` — its sets of two entries
+/// in force, whether `--method-cache-sets` or its variable fixed them for the session, and the
+/// image's methods as the session counts them, from which the default size follows
+/// (`crate::method_cache_sets_for`), a worker resizing its own cache at its first miss after a
+/// collection that found them doubled. Counts only. Diagnostics: runs inside a transaction
+/// unrolled back.
+pub fn method_cache_stats(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let count = |n: usize| small(i64::try_from(n).unwrap_or(i64::MAX));
+    let values = [
+        count(interp.method_cache().sets()),
+        interp.boolean(interp.method_cache().is_fixed()),
+        count(interp.world.image_methods()),
     ];
     let record = super::ownership::read_only_record(interp, heap, process, &values)?;
     Ok(PrimResult::Return(record))
@@ -3663,19 +3676,23 @@ pub fn compaction_set(
 /// that copied the last collection and those it was offered, and the observer's (D.5): the full
 /// collections over 64 MiB live it compared, the last one's slowdown against the count-up in per
 /// mille (`nil` before one) and whether it reports a mismatch (at least 4 of the last 8 observed
-/// collections past `mt_heap::count_up::OBSERVER_FACTOR`, 2 500 per mille since slice WS-P9.1).
-/// Counts only, never an address or a worker. Diagnostics.
+/// collections past `mt_heap::count_up::OBSERVER_FACTOR`, 2 500 per mille since slice WS-P9.1),
+/// and since slice WS-LS2 (RV-K99's nit; ADR-032 A.3) a twelfth, `refusedClaims`, the jobs that
+/// found the copy threads' job slot holding another job's — a second heap sharing the threads —
+/// and ran without helpers (`mt_heap::SharedHeap::job_slot_refusals`). Counts only, never an
+/// address or a worker. Diagnostics.
 ///
 /// **The probe** (the owner's decision D108; slice WS-R1P.9): in the measuring build
-/// `count-up-knobs` under `MANYTALK_GC_PROBE=1` the record has a twelfth field, a read-only `{
+/// `count-up-knobs` under `MANYTALK_GC_PROBE=1` the record has a thirteenth field (the twelfth
+/// before slice WS-LS2), a read-only `{
 /// inUse. armed. ended. probes. passed }` — the count in use (the knee until a probe was kept),
 /// the step the next eligible full collection probes (0 when none is armed), whether the probe
 /// has ended for the session, an Array of read-only `{ collection. threads. joined. liveWords.
 /// nanos. baseCollection. baseThreads. baseLiveWords. baseNanos. gainPermille. outcome }`, one a
 /// probe, the outcome `#kept`, `#back` or `#void`, and the observed collections passed over,
 /// neither probe nor comparison, for an open attempt's chunk (`mt_heap::count_up::GcProbe`).
-/// Without the variable, and in the shipped build, eleven fields as above; with it the corpus's
-/// eleven-field pin (`InspectorPrimitivesTest`) fails, as documented.
+/// Without the variable, and in the shipped build, twelve fields as above; with it the corpus's
+/// twelve-field pin (`InspectorPrimitivesTest`) fails, as documented.
 pub fn copy_thread_stats(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -3751,8 +3768,10 @@ pub fn copy_thread_stats(
             nil
         },
         interp.boolean(stats.copy_mismatch),
+        // RV-K99's nit (slice WS-LS2): the job slot's refused claims.
+        count(heap.job_slot_refusals()),
     ];
-    // D108 (measuring build): the probe's twelfth field, built before the values were read.
+    // D108 (measuring build): the probe's thirteenth field, built before the values were read.
     #[cfg(feature = "count-up-knobs")]
     let values = {
         let mut values = values.to_vec();
@@ -3766,7 +3785,7 @@ pub fn copy_thread_stats(
     Ok(PrimResult::Return(record))
 }
 
-/// `copyThreads`' twelfth field in the measuring build `count-up-knobs` (D108; slice WS-R1P.9;
+/// `copyThreads`' thirteenth field in the measuring build `count-up-knobs` (D108; slice WS-R1P.9;
 /// [`copy_thread_stats`]): `{ inUse. armed. ended. probes. passed }`, the probes an Array of
 /// read-only records, every part held on the interpreter's scratch stack while the next is
 /// allocated.

@@ -766,11 +766,14 @@ impl Interpreter {
         PrimResult::Pushed
     }
 
-    /// `behaviorMethodDictionary` continuation: `IdentityDictionary new`, then one `at:put:` per
-    /// entry of the receiver's method dictionary, then the dictionary.
-    /// One step of `behaviorMethodDictionary`'s continuation (ADR-021 L.12, slice A11.1): the
-    /// entries come from `snapshot`, the consistent copy the primitive took before its first
-    /// send, never from the class's dictionary, which an installer may change between two steps.
+    /// One step of `behaviorMethodDictionary`'s continuation: `IdentityDictionary new: count`, then
+    /// one `at:put:` per entry of the receiver's method dictionary, then the dictionary (ADR-021
+    /// L.12, slice A11.1): the entries come from `snapshot`, the consistent copy the primitive took
+    /// before its first send, never from the class's dictionary, which an installer may change
+    /// between two steps. The dictionary has room for all of them from the start (ADR-039 D; slice
+    /// WS-M1): the copy follows the slots of a hashed dictionary, the order of the hashes' low bits,
+    /// and a table that grows while it is filled in that order takes its entries in one run beside
+    /// one another, each probe as long as the run.
     #[allow(clippy::too_many_arguments)]
     fn step_build_dictionary<M: Mode>(
         &mut self,
@@ -790,12 +793,13 @@ impl Interpreter {
                     else {
                         return self.native_fail_into_body(heap, process, index);
                     };
-                    let new = match require(self.selectors.new, "new") {
+                    let new_sized = match require(self.selectors.new_sized, "new:") {
                         Ok(s) => s,
                         Err(e) => return Step::Error(e),
                     };
                     process.stack.push(dict_class);
-                    return self.send_in::<M>(heap, process, new, 0, None);
+                    process.stack.push(small(count as i64));
+                    return self.send_in::<M>(heap, process, new_sized, 1, None);
                 }
                 Some(d) => dictionary = d,
             }

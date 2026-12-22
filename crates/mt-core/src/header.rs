@@ -55,8 +55,8 @@ pub enum Format {
     /// region 0, a shared region, lent storage and for an owner inside a transaction attempt) and
     /// runs the indexed fixpoint over the others (`mt_heap`'s copier: deferred by its key,
     /// released when the key is copied). Never a value's — completion refuses it — and never
-    /// reference-free; no header bit marks it (ADR-006 hook 2's bits: bit 6 became `REMOTE` with
-    /// ADR-T01 D.1, bit 7 stays reserved).
+    /// reference-free; no header bit marks it (ADR-006 hook 2's bits: bit 6 became `REMOTE`
+    /// with ADR-T01 D.1, bit 7 `RESIZED` with D205; none is left reserved).
     Ephemeron = 5,
 }
 
@@ -208,7 +208,7 @@ impl Tag {
 /// | 4 | COMPLETED |
 /// | 5 | HAS_ID |
 /// | 6 | REMOTE — a stand-in of a remote object (ADR-T01 D.1; T10) |
-/// | 7 | reserved (ADR-006 hook 2) |
+/// | 7 | RESIZED — `basicResize:` shrank the object; its logical length lives in its dropped tail |
 /// | 8–15 | FORMAT (8–13 the kind, read as a [`Format`]; 14 REFERENCE_FREE; 15 OVERFLOW_LENGTH) |
 /// | 16–39 | CLASS_INDEX |
 /// | 40–63 | SIZE (element count; zero with OVERFLOW_LENGTH) |
@@ -221,6 +221,18 @@ impl Tag {
 /// it with the header. A clear bit means "not known to be reference-free", so the bit is a
 /// conservative cache read by the boundary engine and the failure encoder only.
 ///
+/// **RESIZED** (the administrator's decision D205; slice WS-PF6, round PF's C2; the ADR-001
+/// amendment) marks an object `basicResize:` shrank below its physical element count, which SIZE
+/// (or the length word) keeps: the heap cannot shrink an object in place. Its logical length is
+/// written into the dropped tail — an oop object's last physical slot as a SmallInteger, a word
+/// object's last word, a byte object's last byte as the count dropped (or 255 and the length in
+/// the eight bytes before it) —, every other dropped element `nil` or zero
+/// (`mt_heap::SharedHeap::set_logical_len`). The collector, the local space and the image copy
+/// the bit and the tail with the object, so the length follows the object without a table; an
+/// object grown back to its physical count clears the bit. Bit 7 was one of ADR-006 hook 2's
+/// two reserved barrier bits; bit 6, the other, is the stand-ins' (REMOTE, below), so none is
+/// left (ADR-006's note of slice WS-PF6).
+///
 /// **The ASCII kind** (`variableByteAscii`, [`Format::BYTES_ASCII_KIND`], 33; ADR-021 E.4 b, the
 /// ADR-001 amendment of slice WS-A11.3) is the format kind of a completed byte value whose bytes
 /// are all ASCII (below 0x80), so that each byte is one character: completion writes it with
@@ -232,7 +244,7 @@ impl Tag {
 /// by `String >> at:` and `size` only.
 ///
 /// **REMOTE** (bit 6; ADR-T01 B.1, D.1, the decision T10, the ADR-001 amendment of slice
-/// tessera-hood-standin; runtime layout version 11) marks a **stand-in**: the form a remote
+/// tessera-hood-standin; runtime layout version 13) marks a **stand-in**: the form a remote
 /// object has outside its home. Its CLASS_INDEX names the remote object's own class (a subclass
 /// of `RemoteObject`), its branch is identity, its format `Bytes` and its body its own 24 bytes,
 /// the OID (16) and the timeline (8, big-endian; `crate::layout::stand_in`); its H1 holds the
@@ -265,9 +277,10 @@ impl Header0 {
     pub const HAS_ID: u64 = 1 << 5;
     /// Bit 6: a stand-in of a remote object (ADR-T01 D.1; T10).
     pub const REMOTE: u64 = 1 << 6;
-    /// Bit 7, the one reserved bit left of ADR-006 hook 2's two (bit 6 is [`Header0::REMOTE`]
-    /// since ADR-T01; a later use only on evidence, D.7).
-    pub const RESERVED_MASK: u64 = 1 << 7;
+    /// Bit 7: `basicResize:` shrank the object; its logical length lives in its dropped tail
+    /// (D205; slice WS-PF6). With [`Header0::REMOTE`] it took ADR-006 hook 2's two reserved
+    /// barrier bits; no bit of H0 is left reserved.
+    pub const RESIZED: u64 = 1 << 7;
     /// Bit 14: a completed value without identity references at any depth (ADR-016 §2).
     pub const REFERENCE_FREE: u64 = 1 << 14;
     /// Bit 15: the element count lives in a length word after the header.
@@ -392,15 +405,15 @@ impl Header0 {
         self.0 & Self::HAS_ID != 0
     }
 
-    /// The reserved bit (7) as a value in `0..2`.
-    pub const fn reserved_bits(self) -> u8 {
-        ((self.0 & Self::RESERVED_MASK) >> 7) as u8
-    }
-
     /// REMOTE bit (ADR-T01 D.1): the object is a stand-in of a remote object.
     #[inline]
     pub const fn remote(self) -> bool {
         self.0 & Self::REMOTE != 0
+    }
+
+    /// RESIZED bit (D205): `basicResize:` shrank the object below SIZE.
+    pub const fn resized(self) -> bool {
+        self.0 & Self::RESIZED != 0
     }
 
     /// REFERENCE_FREE bit (ADR-016 §2): a completed value without identity references.
@@ -520,20 +533,19 @@ impl Header0 {
         Header0((self.0 & !Self::FORMAT_MASK) | ((kind as u64) << Self::FORMAT_SHIFT))
     }
 
-    /// Copy with the reserved bit set to `bits` (`0..2`).
-    ///
-    /// # Panics
-    ///
-    /// Panics when `bits > 1`.
-    pub const fn with_reserved_bits(self, bits: u8) -> Header0 {
-        assert!(bits < 2, "one reserved bit");
-        Header0((self.0 & !Self::RESERVED_MASK) | ((bits as u64) << 7))
-    }
-
     /// Copy with REMOTE set or cleared (ADR-T01 D.1: only `standInNew` sets it, through
     /// `mt_heap::SharedHeap::seal_stand_in`).
     pub const fn with_remote(self, on: bool) -> Header0 {
         self.with_flag(Self::REMOTE, on)
+    }
+
+    /// Copy with RESIZED set or cleared (D205).
+    pub const fn with_resized(self, on: bool) -> Header0 {
+        if on {
+            Header0(self.0 | Self::RESIZED)
+        } else {
+            Header0(self.0 & !Self::RESIZED)
+        }
     }
 
     /// Copy with OVERFLOW_LENGTH set and SIZE cleared: the element count is in the length word.
@@ -569,7 +581,7 @@ impl std::fmt::Debug for Header0 {
         }
         write!(
             f,
-            "Header0(class {}, {:?}, {:?}, size {}{}{}{}{}{}{}{}{}, reserved {})",
+            "Header0(class {}, {:?}, {:?}, size {}{}{}{}{}{}{}{}{}{})",
             self.class_index().get(),
             self.format(),
             self.branch(),
@@ -590,7 +602,7 @@ impl std::fmt::Debug for Header0 {
             if self.pinned() { ", pinned" } else { "" },
             if self.gc_mark() { ", marked" } else { "" },
             if self.remote() { ", remote" } else { "" },
-            self.reserved_bits()
+            if self.resized() { ", resized" } else { "" },
         )
     }
 }
@@ -674,7 +686,7 @@ mod tests {
                 assert!(
                     !h.gc_mark() && !h.forwarded() && !h.pinned() && !h.completed() && !h.has_id()
                 );
-                assert!(!h.overflow_length() && !h.remote() && h.reserved_bits() == 0);
+                assert!(!h.overflow_length() && !h.remote() && !h.resized());
             }
         }
         // Each field alone touches only its own bits.
@@ -705,15 +717,16 @@ mod tests {
             .with_completed(true)
             .with_has_id(true)
             .with_remote(true)
-            .with_reserved_bits(1)
+            .with_resized(true)
             .with_overflow_length();
         assert_eq!(flags.raw(), 0b1111_0101 | (1 << 15));
         assert!(flags.gc_mark() && flags.pinned() && flags.completed() && flags.has_id());
         assert!(flags.remote());
         assert_eq!(
-            (flags.reserved_bits(), flags.overflow_length(), flags.size()),
-            (1, true, 0)
+            (flags.resized(), flags.overflow_length(), flags.size()),
+            (true, true, 0)
         );
+        assert_eq!(flags.with_resized(false).raw(), flags.raw() & !(1 << 7));
         assert_eq!(
             flags
                 .with_gc_mark(false)
@@ -721,7 +734,7 @@ mod tests {
                 .with_completed(false)
                 .with_has_id(false)
                 .with_remote(false)
-                .with_reserved_bits(0)
+                .with_resized(false)
                 .raw(),
             1 << 15
         );
@@ -755,19 +768,18 @@ mod tests {
     }
 
     #[test]
-    fn bit_6_is_remote_and_bit_7_stays_reserved() {
+    fn bit_6_is_remote_and_bit_7_is_resized() {
         // ADR-T01 D.1 (T10; the ADR-001 amendment of slice tessera-hood-standin): bit 6 marks a
-        // stand-in, bit 7 is the one reserved bit left; neither touches another field, and the
-        // collector's copy (`without_gc_bits`) keeps both.
-        assert_eq!(Header0::REMOTE, 1 << 6);
-        assert_eq!(Header0::RESERVED_MASK, 1 << 7);
-        assert_eq!(Header0::REMOTE & Header0::GC_BITS, 0);
+        // stand-in; D205 (slice WS-PF6): bit 7 a resized object. Neither touches the other or
+        // another field, and the collector's copy (`without_gc_bits`) keeps both.
+        assert_eq!((Header0::REMOTE, Header0::RESIZED), (1 << 6, 1 << 7));
+        assert_eq!((Header0::REMOTE | Header0::RESIZED) & Header0::GC_BITS, 0);
         let class = ClassIndex::new(0xAB_CDEF).unwrap();
         let plain = Header0::new(class, Format::Bytes, Branch::Identity, 24);
         assert!(!plain.remote(), "a fresh header is never a stand-in's");
         let stand_in = plain.with_remote(true);
         assert_eq!(stand_in.raw(), plain.raw() | (1 << 6));
-        assert!(stand_in.remote() && stand_in.reserved_bits() == 0);
+        assert!(stand_in.remote() && !stand_in.resized());
         assert_eq!(
             (
                 stand_in.class_index(),
@@ -779,18 +791,13 @@ mod tests {
         );
         assert_eq!(stand_in.with_gc_mark(true).without_gc_bits(), stand_in);
         assert_eq!(stand_in.with_remote(false), plain);
-        let reserved = stand_in.with_reserved_bits(1);
-        assert_eq!(reserved.raw(), stand_in.raw() | (1 << 7));
-        assert!(reserved.remote() && reserved.reserved_bits() == 1);
-        assert_eq!(reserved.with_reserved_bits(0), stand_in);
+        let resized = plain.with_resized(true);
+        assert_eq!(resized.raw(), plain.raw() | (1 << 7));
+        assert!(resized.resized() && !resized.remote());
+        assert_eq!(resized.with_gc_mark(true).without_gc_bits(), resized);
         assert!(format!("{stand_in:?}").contains(", remote"));
+        assert!(!format!("{resized:?}").contains("remote"));
         assert!(!format!("{plain:?}").contains("remote"));
-    }
-
-    #[test]
-    #[should_panic(expected = "one reserved bit")]
-    fn the_reserved_bits_take_one_bit() {
-        let _ = Header0::from_raw(0).with_reserved_bits(2);
     }
 
     #[test]

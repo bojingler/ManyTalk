@@ -399,6 +399,22 @@ fn a_clean_closure_is_described_and_rebuilt_in_every_mode() {
             ),
             "#noSuchBlock",
         ),
+        // A resized Array is read at its logical size (D205), its dropped tail no value.
+        (
+            "| k p values | k := 5. p := [ :x | x + k ] cleanParts. \
+             values := Array new: 3. values at: 1 put: 37. values basicResize: 1. \
+             ((p at: 1) cleanBlockAt: (p at: 2) copying: values) value: 5"
+                .to_string(),
+            "42",
+        ),
+        (
+            "| k p values | k := 5. p := [ :x | x + k ] cleanParts. \
+             values := Array new: 1. values at: 1 put: 37. values basicResize: 0. \
+             [ (p at: 1) cleanBlockAt: (p at: 2) copying: values ] \
+             on: CleanBlockError do: [ :e | e return: e reason ]"
+                .to_string(),
+            "#valueCount",
+        ),
         // Repeated, so that Level 0 considers the loops' sends: their attempts meet the rows'
         // guards and re-execute them inline, with the same answers.
         (

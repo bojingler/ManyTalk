@@ -182,7 +182,7 @@ pub enum NativeKind {
     /// the published dictionary is read once, never again between the sends, during which an
     /// installer may change it).
     BuildDictionary {
-        /// The dictionary under construction (`Oop::NULL` until `new` answered).
+        /// The dictionary under construction (`Oop::NULL` until `new:` answered).
         dictionary: Oop,
         /// The runtime Array of `2 × count` slots holding the selectors and methods pairwise
         /// (`snapshot[2i]` the selector, `snapshot[2i + 1]` its method).

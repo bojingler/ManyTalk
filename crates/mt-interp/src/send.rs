@@ -20,7 +20,7 @@
 
 use mt_bytecode::layout::method;
 use mt_core::Oop;
-use mt_core::layout::{class_object, method_dictionary, well_known_classes};
+use mt_core::layout::{class_object, well_known_classes};
 use mt_heap::Heap;
 use mt_process::{
     FaultCompletion, Frame, FrameKind, Marker, NativeKind, Process, RetryWait, WaitReason,
@@ -49,6 +49,23 @@ pub(crate) struct SendTarget {
     pub(crate) remote: bool,
 }
 
+/// The hash a method dictionary finds `selector` by (ADR-039 B, option 2): its identity hash,
+/// [`selector_key`]'s; 0 for a selector that is no heap reference, which no dictionary holds.
+#[inline]
+fn selector_hash(heap: &Heap, selector: Oop) -> u32 {
+    if selector.is_reference() {
+        heap.ident_hash(selector)
+    } else {
+        0
+    }
+}
+
+/// A method dictionary that is none (`mt_heap::method_dictionary`): a layout error, as a wrong
+/// slot read is.
+pub(crate) fn malformed_dictionary(_: mt_heap::method_dictionary::Malformed) -> VmError {
+    VmError::Layout("method dictionary")
+}
+
 /// What a method's `PRIMITIVE` header resolved to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resolved {
@@ -62,33 +79,128 @@ pub enum Resolved {
     Unknown,
 }
 
+/// One way of a set, 32 bytes. An entry answers a lookup only while its [`stamp`](Self::stamp) is
+/// the cache's own; a stamp of 0 is no cache's, so [`EMPTY`](Self::EMPTY) needs no tag of its own.
 #[derive(Clone, Copy, Debug)]
-struct CacheEntry {
+pub(crate) struct CacheEntry {
+    /// The class index, and in the set's first way [`LRU_BIT`], the set's.
     class: u32,
+    resolved: Resolved,
     selector: Oop,
     method: Oop,
-    resolved: Resolved,
-    epoch: u64,
+    /// The code-modification epoch and the cache's clears at the fill ([`MethodCache::stamp`]).
+    stamp: u64,
 }
 
-/// The method cache's sets (ADR-026 B.5 as amended for 0.7.0, D153; slice WS-SC1).
-pub(crate) const CACHE_SETS: usize = 1024;
+impl CacheEntry {
+    /// A way never filled.
+    const EMPTY: CacheEntry = CacheEntry {
+        class: 0,
+        resolved: Resolved::Body,
+        selector: Oop::NULL,
+        method: Oop::NULL,
+        stamp: 0,
+    };
+
+    /// Whether the way holds the entry of `(class, selector)` under `stamp`: three loads and one
+    /// branch.
+    #[inline]
+    fn answers(&self, class: u32, selector: Oop, stamp: u64) -> bool {
+        (self.class & !LRU_BIT == class) & (self.selector == selector) & (self.stamp == stamp)
+    }
+}
+
 /// The ways of a set: two entries, one 64-byte line ([`CacheSet`]).
 pub(crate) const CACHE_WAYS: usize = 2;
-/// The cache's slots, sets × ways: set `s` holds slots `2s` and `2s + 1`, and restricted Level 0's
-/// summary byte and record index live per slot beside its entry.
-pub(crate) const CACHE_SLOTS: usize = CACHE_SETS * CACHE_WAYS;
 
-// One LRU bit names one of two ways, and a set is one line; the sets' mask needs a power of two.
-const _: () =
-    assert!(CACHE_WAYS == 2 && CACHE_SETS.is_power_of_two() && CACHE_SETS.is_multiple_of(64));
-const _: () = assert!(std::mem::size_of::<CacheSet>() == 64);
+/// The fewest sets `--method-cache-sets` takes (ADR-039 I): a cache every program thrashes.
+pub const METHOD_CACHE_SETS_MIN: usize = 64;
+/// The most sets `--method-cache-sets` takes (ADR-039 I): the largest whose indices, 0 to 65 535,
+/// an issue record carries (`mt_process::Level0Issue::cache_index`, a `u16`).
+pub const METHOD_CACHE_SETS_MAX: usize = 1 << 16;
 
-/// One set of the method cache: its two ways, 32 bytes each (`size_of::<Option<CacheEntry>>()`,
-/// the `Option` taking a niche of [`Resolved`]), aligned so that a lookup reads one line.
-#[derive(Clone, Copy, Debug, Default)]
+/// The image's methods a set of the default size stands for (ADR-039 C.2).
+const METHODS_A_SET: usize = 8;
+/// The default size's fewest sets, every image's until slice WS-M2: 64 KiB a worker.
+const SIZED_SETS_MIN: usize = 1 << 10;
+/// The default size's most sets: 1 MiB a worker, from 65 537 methods on.
+const SIZED_SETS_MAX: usize = 1 << 14;
+
+/// The low bits of a stamp, which count the cache's clears since its last full one.
+const CLEAR_BITS: u32 = 24;
+/// The last clear a stamp counts: the next one empties the arrays and counts from 1 again.
+const CLEARS_MAX: u64 = (1 << CLEAR_BITS) - 1;
+
+/// The bit of the first way's class word that names the set's least recently used way. A class
+/// index has 24 bits.
+const LRU_BIT: u32 = 1 << 31;
+
+const _: () = assert!(mt_core::ClassIndex::MAX < LRU_BIT);
+const _: () = assert!(METHOD_CACHE_SETS_MAX - 1 <= u16::MAX as usize);
+// A set is one line, and one bit names one of its two ways.
+const _: () = assert!(CACHE_WAYS == 2 && std::mem::size_of::<CacheSet>() == 64);
+
+/// The sets of a worker's method cache for an image of `methods` methods (ADR-039 C.2): one per
+/// 8 methods, rounded up to a power of two, from 1 024 to 16 384.
+pub fn method_cache_sets_for(methods: usize) -> usize {
+    methods
+        .div_ceil(METHODS_A_SET)
+        .next_power_of_two()
+        .clamp(SIZED_SETS_MIN, SIZED_SETS_MAX)
+}
+
+/// Whether `--method-cache-sets` takes `sets` (ADR-039 I): a power of two from
+/// [`METHOD_CACHE_SETS_MIN`] to [`METHOD_CACHE_SETS_MAX`].
+pub fn method_cache_sets_allowed(sets: usize) -> bool {
+    sets.is_power_of_two() && (METHOD_CACHE_SETS_MIN..=METHOD_CACHE_SETS_MAX).contains(&sets)
+}
+
+/// One set of the method cache: its two ways, aligned so that a lookup reads one line.
+#[derive(Clone, Copy, Debug)]
 #[repr(C, align(64))]
-struct CacheSet([Option<CacheEntry>; CACHE_WAYS]);
+struct CacheSet([CacheEntry; CACHE_WAYS]);
+
+impl CacheSet {
+    /// A set never filled.
+    const EMPTY: CacheSet = CacheSet([CacheEntry::EMPTY; CACHE_WAYS]);
+
+    /// The least recently used way.
+    #[inline]
+    fn lru_way(&self) -> usize {
+        usize::from(self.0[0].class & LRU_BIT != 0)
+    }
+
+    /// Way `way` was hit or filled: the bit names the other way, written only when it named this
+    /// one.
+    #[inline]
+    fn touch(&mut self, way: usize) {
+        if self.lru_way() == way {
+            self.0[0].class ^= LRU_BIT;
+        }
+    }
+
+    /// The way a fill under `stamp` takes: the first empty one — never filled, or of another
+    /// stamp —, else the least recently used.
+    #[inline]
+    fn victim(&self, stamp: u64) -> usize {
+        self.0
+            .iter()
+            .position(|e| e.stamp != stamp)
+            .unwrap_or_else(|| self.lru_way())
+    }
+}
+
+/// `len` copies of `value`, or `None` where the memory for them is refused.
+fn try_filled<T: Clone>(len: usize, value: T) -> Option<Vec<T>> {
+    #[cfg(test)]
+    if tests::refused() {
+        return None;
+    }
+    let mut filled = Vec::new();
+    filled.try_reserve_exact(len).ok()?;
+    filled.resize(len, value);
+    Some(filled)
+}
 
 /// The selector's key `k` in the method cache's index (ADR-026 B.5; slice WS-SC1): its identity
 /// hash — for a Symbol its semantic hash, held in `H1` from its completion (ADR-001; ADR-026
@@ -110,25 +222,40 @@ pub(crate) fn selector_key(heap: &Heap, selector: Oop) -> u64 {
     }
 }
 
-/// The global method cache (ADR-026 B.5 as amended for 0.7.0, the administrator's decision D153;
-/// slice WS-SC1): **1 024 sets of two ways**, 2 048 entries of 32 bytes, 64 KiB a worker, every
-/// entry stamped with the code-modification epoch it was filled under (ADR-006 hook 8, §28.3),
-/// emptied on every collection because selectors and methods are oops.
+/// The global method cache (ADR-026 B.5 as amended for 0.7.0, the administrator's decision D153,
+/// and by ADR-039 C.2; slices WS-SC1 and WS-M2): a worker's sets of two ways, 64 bytes a set,
+/// every entry stamped with the code-modification epoch it was filled under (ADR-006 hook 8,
+/// §28.3) and the cache's clears until then, emptied on every collection because selectors and
+/// methods are oops.
 ///
-/// - **The index**: the set of `(ClassIndex, selector)` is `(h >> 40) mod 1 024` of the wrapping
+/// - **The size**: [`method_cache_sets_for`] the image's methods at the session's start, a set per
+///   8 — 2 048 sets for today's image, 16 384 (1 MiB) from 65 537 methods on —, or the sets
+///   `--method-cache-sets` fixes (ADR-039 I). Where the methods have doubled since the size was
+///   taken, a collection's clear asks for the new size (`clear_at_collection`) and the first fill
+///   after it makes the arrays: the cache is empty until that fill, and a collection's leader,
+///   which clears every worker's cache inside its stop, allocates nothing. Where the memory is
+///   refused the old arrays stay, and the next collection asks again. The size follows counts
+///   alone, so a seed repeats.
+/// - **The index**: the set of `(ClassIndex, selector)` is `(h >> 40) mod sets` of the wrapping
 ///   `h = (class × 0x9E37_79B9_7F4A_7C15 + k) × 0xD6E8_FEB8_6659_FD93`, `k` the selector's
 ///   identity hash (`selector_key`): one dependent load of the selector's `H1`, where the
 ///   address index of 0.6.0 and before (`k = selector.raw() >> 3`) loaded nothing. A Symbol's hash
 ///   is its content's, so which keys share a set no longer follows where the image, the collector
 ///   or the frozen code region (ADR-033 stage C) places the selectors: 0.6.0's `Plain` loop lost
 ///   about 13 % at `--gc-frozen-code on` to two of its keys sharing one slot there (D152, WS-PL1).
-/// - **The replacement**: a lookup compares the set's first way's tags (class, selector, epoch),
-///   then the second's; a fill takes the first empty way — never filled since the last clear, or
-///   holding another epoch's entry, which can never hit again — else the least recently used,
-///   which one bit per set names, written on a hit only when it changes: a loop whose keys keep
-///   to one way of each set writes nothing, while two keys of one set used in turn — the `Plain`
-///   loop's `removeFirst` and `isEmpty` where they share a set — write it at every hit. Two keys
-///   of one set therefore never evict each other; a third evicts the one used longest ago.
+/// - **The stamp and the clear**: an entry answers only under its own stamp, the epoch above
+///   `CLEAR_BITS` bits of the clears since the last full one. So a clear is an increment, whatever
+///   the size, and makes every entry an empty way; a full clear writes the arrays once in 2²⁴ − 1
+///   clears, before a count would come round again.
+/// - **The replacement**: a lookup compares the set's first way's tags (class, selector, stamp),
+///   then the second's; a fill takes the first empty way — never filled, or of another stamp,
+///   which can never hit again — else the least recently used, which one bit per set names,
+///   written on a hit only when it changes: a loop whose keys keep to one way of each set writes
+///   nothing, while two keys of one set used in turn — the `Plain` loop's `removeFirst` and
+///   `isEmpty` where they share a set — write it at every hit. Two keys of one set therefore never
+///   evict each other; a third evicts the one used longest ago. The bit lies in the set's own
+///   line since slice WS-M2 (`LRU_BIT`), so that a hit reads no second array, whose address a
+///   size of the session's would make one load more.
 /// - **Why** (ADR-026 B.5's counts, WS-P4.1 in 0.2.1 and WS-SC1 on 0.6.0's image): the reference
 ///   suite's misses fall about fivefold against the 1 024 direct-mapped entries, the identity index
 ///   within 10 % of the address index's at this geometry, the least recently filled way more than
@@ -138,27 +265,28 @@ pub(crate) fn selector_key(heap: &Heap, selector: Oop) -> u64 {
 /// **Restricted Level 0's summary byte** (ADR-022 B.1, C.1; slice WS-L1.1): B.1's parallel array
 /// of a byte a slot beside the entries rather than a field of `CacheEntry`, whose 32 bytes stay as
 /// they are — allocated at the worker's first `Level0` consideration, empty otherwise, reset to
-/// `SUMMARY_UNKNOWN` when its entry is filled and emptied with the cache, so that
-/// a flag-off session's fill pays one test of an empty vector on the miss path and nothing else.
+/// `SUMMARY_UNKNOWN` when its entry is filled, so that a flag-off session's fill pays one test of
+/// an empty vector on the miss path and nothing else. A byte is its entry's: a clear leaves the
+/// bytes (since slice WS-M2), since no lookup answers a slot before its next fill.
 /// The `Level0` mode reads the byte after its lookup: the common send — a method that may never
 /// speculate — costs one bit test (D.6, G.1's `idle` row). Since slice WS-L1.2 a second parallel
 /// array names each classified entry's record in the worker's predictor, so that a send of a
 /// method the predictor suppresses counts its back-off down on that record without the
 /// predictor's lookup, and a method suppressed for ever (until it changes, since slice WS-L2.3) is
-/// no candidate at all. Both arrays — and `level0-bound`'s third — are per slot since slice WS-SC1
-/// (2 048 bytes and, since slice WS-K82, 8 192 — a `u32` a slot, as the predictor's records may
-/// pass 65 536 from 262 145 of the image's methods on; 10 KiB a worker beside the entries' 64 KiB,
-/// allocated only when the flag considers a send): a slot's byte belongs to the entry the slot
-/// holds, `lookup_cached_at` answers the slot of the hit or the fill, and a lesson learnt on
-/// another worker than the issue's finds the method's way of the issue's set by its entry
-/// (`level0_follow`, ADR-026 B.5).
+/// no candidate at all. Both arrays are per slot since slice WS-SC1 — a byte and, since slice
+/// WS-K82, a `u32`, as the predictor's records may pass 65 536 from 262 145 of the image's methods
+/// on: 10 bytes a set, allocated only when the flag considers a send — and move with the sets at a
+/// resize: a slot's byte belongs to the entry the slot holds, `lookup_cached_at` answers the slot of
+/// the hit or the fill, and a lesson learnt on another worker than the issue's, or after a clear or
+/// a resize, finds the method's way of the issue's set by its entry, or none (`level0_follow`,
+/// ADR-026 B.5).
 ///
 /// **The byte's packing** (B.1, H.2; slices WS-L1.1 and WS-L1.2; the constants are
 /// `mt_interp::level0`'s, crate-private):
 ///
 /// | Bit | Name | Meaning |
 /// |---|---|---|
-/// | — | `SUMMARY_UNKNOWN` (0) | not classified yet: set at every fill and when the cache is emptied |
+/// | — | `SUMMARY_UNKNOWN` (0) | not classified yet: set at every fill and at the predictor's reset |
 /// | 7 | `SUMMARY_KNOWN` | the entry was classified |
 /// | 0 | `SUMMARY_CANDIDATE` | worth trying: the summary says `MAY_SPECULATE`, the cost hint holds, and the predictor neither suppresses the method nor has lost its record |
 /// | 1 | `SUMMARY_NO_RECEIVER_READ` | B.3's bit: an ordinary receiver is admitted (C.1) |
@@ -171,15 +299,14 @@ pub(crate) fn selector_key(heap: &Heap, selector: Oop) -> u64 {
 /// candidacy looks the site up behind its method's record, after the byte said `CANDIDATE`. The
 /// predictor's reset forgets every byte (`MethodCache::level0_forget`).
 pub struct MethodCache {
-    /// The sets, [`CACHE_SETS`] of [`CACHE_WAYS`] entries: set `s`'s way `w` is slot
-    /// `s × CACHE_WAYS + w`.
-    sets: Box<[CacheSet; CACHE_SETS]>,
-    /// One bit per set, set `s` at bit `s % 64` of word `s / 64`: the way a fill of the set takes
-    /// when both hold entries of the current epoch — its least recently used. Every fill and
-    /// every hit leaves it naming the other way, a hit writing it only when that changes it; a
-    /// clear leaves it, since it matters only once both ways have been filled again, and every
-    /// fill writes it.
-    lru: [u64; CACHE_SETS / 64],
+    /// The sets, a power of two of them: set `s`'s way `w` is slot `s × CACHE_WAYS + w`.
+    sets: Box<[CacheSet]>,
+    /// The clears since the last full one, from 1 to [`CLEARS_MAX`]: a stamp's low bits.
+    clears: u64,
+    /// The image's methods the size was taken from; `None` for a size `--method-cache-sets` fixed.
+    sized_from: Option<usize>,
+    /// The image's methods a collection's clear found to have doubled: the next fill resizes.
+    resize_for: Option<usize>,
     /// Hits and misses since creation (diagnostics).
     pub hits: u64,
     /// Misses since creation.
@@ -192,19 +319,30 @@ pub struct MethodCache {
     level0_record: Vec<u32>,
 }
 
-impl Default for MethodCache {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl MethodCache {
-    /// An empty cache.
-    pub fn new() -> MethodCache {
-        let sets: Box<[CacheSet]> = vec![CacheSet::default(); CACHE_SETS].into_boxed_slice();
+    /// An empty cache of the default size for an image of `methods` methods.
+    pub fn for_methods(methods: usize) -> MethodCache {
+        MethodCache::with_sets(method_cache_sets_for(methods), Some(methods))
+    }
+
+    /// An empty cache of `sets` sets whatever the image, as `--method-cache-sets` asks; `sets` is
+    /// [allowed](method_cache_sets_allowed).
+    pub fn fixed(sets: usize) -> MethodCache {
+        MethodCache::with_sets(sets, None)
+    }
+
+    /// An empty cache of this one's size and rule: another worker's of the session.
+    pub(crate) fn sibling(&self) -> MethodCache {
+        MethodCache::with_sets(self.sets.len(), self.sized_from)
+    }
+
+    fn with_sets(sets: usize, sized_from: Option<usize>) -> MethodCache {
+        assert!(method_cache_sets_allowed(sets), "{sets} sets");
         MethodCache {
-            sets: sets.try_into().expect("CACHE_SETS sets"),
-            lru: [0; CACHE_SETS / 64],
+            sets: vec![CacheSet::EMPTY; sets].into_boxed_slice(),
+            clears: 1,
+            sized_from,
+            resize_for: None,
             hits: 0,
             misses: 0,
             level0: Vec::new(),
@@ -212,15 +350,26 @@ impl MethodCache {
         }
     }
 
-    /// The set of `(class, selector)`, `key` the selector's key ([`selector_key`]): bits 40 to 49
-    /// of the mix in [`MethodCache`]'s documentation (ADR-026 B.5).
+    /// The sets in force.
+    pub fn sets(&self) -> usize {
+        self.sets.len()
+    }
+
+    /// Whether `--method-cache-sets` fixed the size.
+    pub fn is_fixed(&self) -> bool {
+        self.sized_from.is_none()
+    }
+
+    /// The set of `(class, selector)` among `sets`, a power of two, `key` the selector's key
+    /// ([`selector_key`]): the bits from 40 on of the mix in [`MethodCache`]'s documentation
+    /// (ADR-026 B.5).
     #[inline]
-    pub(crate) fn set_of(class: u32, key: u64) -> usize {
+    pub(crate) fn set_among(sets: usize, class: u32, key: u64) -> usize {
         let h = u64::from(class)
             .wrapping_mul(0x9E37_79B9_7F4A_7C15)
             .wrapping_add(key)
             .wrapping_mul(0xD6E8_FEB8_6659_FD93);
-        (h >> 40) as usize & (CACHE_SETS - 1)
+        (h >> 40) as usize & sets.wrapping_sub(1)
     }
 
     /// The set of slot `slot`.
@@ -229,24 +378,16 @@ impl MethodCache {
         slot / CACHE_WAYS
     }
 
-    /// The way of `set` its LRU bit names.
+    /// The stamp of an entry filled now under `epoch`, and of every entry that answers now: the
+    /// epoch, of which 40 bits remain, above the clears.
     #[inline]
-    fn lru_way(&self, set: usize) -> usize {
-        ((self.lru[set / 64] >> (set % 64)) & 1) as usize
+    fn stamp(&self, epoch: u64) -> u64 {
+        epoch << CLEAR_BITS | self.clears
     }
 
-    /// Way `way` of `set` was hit or filled: the bit names the other way, written only when it
-    /// named this one.
-    #[inline]
-    fn touch(&mut self, set: usize, way: usize) {
-        if self.lru_way(set) == way {
-            self.lru[set / 64] ^= 1 << (set % 64);
-        }
-    }
-
-    /// The method and the resolved primitive of `(class, selector)` under `epoch`, with the slot
-    /// that holds them; `key` the selector's key ([`selector_key`]). The first way's tags are
-    /// compared first.
+    /// The entry of `(class, selector)` under `epoch`, with the slot that holds it; `key` the
+    /// selector's key ([`selector_key`]). The first way's tags are compared first. A hit loads the
+    /// sets' address and count, the clears and words of the set's own line.
     #[inline]
     pub(crate) fn get(
         &mut self,
@@ -254,36 +395,24 @@ impl MethodCache {
         selector: Oop,
         key: u64,
         epoch: u64,
-    ) -> Option<(Oop, Resolved, usize)> {
-        let set = Self::set_of(class, key);
+    ) -> Option<(&CacheEntry, usize)> {
+        let stamp = self.stamp(epoch);
+        let set = Self::set_among(self.sets.len(), class, key);
+        let ways = self.sets.get_mut(set)?;
         for way in 0..CACHE_WAYS {
-            if let Some(e) = self.sets[set].0[way]
-                && e.class == class
-                && e.selector == selector
-                && e.epoch == epoch
-            {
+            if ways.0[way].answers(class, selector, stamp) {
+                ways.touch(way);
                 self.hits += 1;
-                self.touch(set, way);
-                return Some((e.method, e.resolved, set * CACHE_WAYS + way));
+                return Some((&ways.0[way], set * CACHE_WAYS + way));
             }
         }
         None
     }
 
-    /// The way a fill of `set` under `epoch` takes: the first empty one — never filled since the
-    /// last clear, or holding another epoch's entry —, else the least recently used.
-    #[inline]
-    fn victim(&self, set: usize, epoch: u64) -> usize {
-        self.sets[set]
-            .0
-            .iter()
-            .position(|e| e.is_none_or(|e| e.epoch != epoch))
-            .unwrap_or_else(|| self.lru_way(set))
-    }
-
     /// Fills `(class, selector)` with its method under `epoch` after a miss (ADR-026 B.5's
     /// replacement), `key` the selector's key ([`selector_key`]), and answers the slot; the slot's
-    /// summary byte is unknown again.
+    /// summary byte is unknown again. The first fill after a collection's clear that asked for
+    /// another size makes the cache of it first.
     pub(crate) fn put(
         &mut self,
         class: u32,
@@ -294,27 +423,82 @@ impl MethodCache {
         epoch: u64,
     ) -> usize {
         self.misses += 1;
-        let set = Self::set_of(class, key);
-        let way = self.victim(set, epoch);
-        self.sets[set].0[way] = Some(CacheEntry {
+        if let Some(methods) = self.resize_for.take()
+            && self.resize(method_cache_sets_for(methods))
+        {
+            self.sized_from = Some(methods);
+        }
+        let stamp = self.stamp(epoch);
+        let set = Self::set_among(self.sets.len(), class, key);
+        let ways = &mut self.sets[set];
+        let way = ways.victim(stamp);
+        ways.0[way] = CacheEntry {
             class,
+            resolved,
             selector,
             method,
-            resolved,
-            epoch,
-        });
-        self.touch(set, way);
+            stamp,
+        };
+        ways.touch(way);
         let slot = set * CACHE_WAYS + way;
-        if !self.level0.is_empty() {
-            self.level0[slot] = crate::level0::SUMMARY_UNKNOWN;
+        if let Some(byte) = self.level0.get_mut(slot) {
+            *byte = crate::level0::SUMMARY_UNKNOWN;
         }
         slot
     }
 
-    /// Empties the cache.
+    /// Makes the empty cache one of `sets` sets, Level 0's arrays with it where they are in use:
+    /// all of them or, where the memory for one is refused, none. Answers whether it has `sets`
+    /// sets now.
+    fn resize(&mut self, sets: usize) -> bool {
+        if sets == self.sets.len() {
+            return true;
+        }
+        let slots = if self.level0.is_empty() {
+            0
+        } else {
+            sets.saturating_mul(CACHE_WAYS)
+        };
+        let (Some(resized), Some(level0), Some(records)) = (
+            try_filled(sets, CacheSet::EMPTY),
+            try_filled(slots, crate::level0::SUMMARY_UNKNOWN),
+            try_filled(slots, 0),
+        ) else {
+            return false;
+        };
+        self.sets = resized.into_boxed_slice();
+        self.level0 = level0;
+        self.level0_record = records;
+        true
+    }
+
+    /// Empties the cache: an increment, and once in 2²⁴ − 1 clears the arrays written.
     pub fn clear(&mut self) {
-        self.sets.fill(CacheSet::default());
-        self.level0.fill(crate::level0::SUMMARY_UNKNOWN);
+        if self.clears == CLEARS_MAX {
+            self.sets.fill(CacheSet::EMPTY);
+            self.clears = 1;
+        } else {
+            self.clears += 1;
+        }
+    }
+
+    /// [`clear`](Self::clear) at a visit of the roots, in a session whose image has `methods`
+    /// methods now: twice as many as the size was taken from ask for the size of today's at the
+    /// next fill (ADR-039 C.2), unless `--method-cache-sets` fixed it.
+    pub(crate) fn clear_at_collection(&mut self, methods: usize) {
+        self.clear();
+        if self
+            .sized_from
+            .is_some_and(|from| methods >= from.max(1).saturating_mul(2))
+        {
+            self.resize_for = Some(methods);
+        }
+    }
+
+    /// As many clears as leave `left` before the next full one: a test's way to it.
+    #[doc(hidden)]
+    pub fn clear_until_full(&mut self, left: u64) {
+        self.clears = self.clears.max(CLEARS_MAX - left);
     }
 
     /// Forgets every slot's Level 0 summary byte (ADR-028 R.1, the predictor's reset; slice
@@ -328,8 +512,9 @@ impl MethodCache {
     #[inline]
     pub(crate) fn level0_byte(&mut self, index: usize) -> u8 {
         if self.level0.is_empty() {
-            self.level0 = vec![crate::level0::SUMMARY_UNKNOWN; CACHE_SLOTS];
-            self.level0_record = vec![0; CACHE_SLOTS];
+            let slots = self.sets.len() * CACHE_WAYS;
+            self.level0 = vec![crate::level0::SUMMARY_UNKNOWN; slots];
+            self.level0_record = vec![0; slots];
         }
         self.level0[index]
     }
@@ -353,13 +538,14 @@ impl MethodCache {
 
     /// A lesson of the predictor about `method`, sent to an instance of class index `class`,
     /// under `epoch` (ADR-022 H.2; slice WS-L1.2), on the worker that learnt it: when a way of
-    /// `set` holds the method's entry for that class under that epoch (ADR-026 B.5: the issue
-    /// record names the set, and the observing worker's cache may hold the entry in another way
-    /// than the issuing worker's) and it is classified a candidate, its byte follows the record at
-    /// `record` — suppressed for a count of candidacies ([`crate::level0::SUMMARY_SUPPRESSED`],
-    /// `CANDIDATE` clear), until the method changes (`forever`: neither bit), or a candidate
-    /// again. Anything else — no way holding the method's entry, an entry refilled or never
-    /// classified — is left alone: its next classification reads the record.
+    /// `set` holds the method's entry for that class, filled under that epoch since the cache's
+    /// last clear (ADR-026 B.5: the issue record names the set, and the observing worker's cache
+    /// may hold the entry in another way than the issuing worker's) and it is classified a
+    /// candidate, its byte follows the record at `record` — suppressed for a count of candidacies
+    /// ([`crate::level0::SUMMARY_SUPPRESSED`], `CANDIDATE` clear), until the method changes
+    /// (`forever`: neither bit), or a candidate again. Anything else — no way holding the method's
+    /// entry, an entry refilled or never classified, a set a clear emptied or that another size of
+    /// the cache named (ADR-039 D) — is left alone: its next classification reads the record.
     pub(crate) fn level0_follow(
         &mut self,
         set: usize,
@@ -370,12 +556,15 @@ impl MethodCache {
         suppressed: Option<bool>,
     ) {
         use crate::level0::{SUMMARY_CANDIDATE, SUMMARY_KNOWN, SUMMARY_SUPPRESSED};
+        let stamp = self.stamp(epoch);
         let Some(ways) = self.sets.get(set) else {
             return;
         };
-        let Some(way) = ways.0.iter().position(|e| {
-            e.is_some_and(|e| e.class == class && e.method == method && e.epoch == epoch)
-        }) else {
+        let Some(way) = ways
+            .0
+            .iter()
+            .position(|e| e.class & !LRU_BIT == class && e.method == method && e.stamp == stamp)
+        else {
             return;
         };
         let index = set * CACHE_WAYS + way;
@@ -465,16 +654,19 @@ const TASK_SCOPE_PRIMITIVES: [&str; 7] = [
 
 impl Interpreter {
     /// Looks `selector` up in `class` and its superclasses (`class_object::SUPERCLASS`,
-    /// `METHOD_DICTIONARY`), uncached.
+    /// `METHOD_DICTIONARY`), uncached: one probe sequence a class it passes, from the home slot of
+    /// the selector's identity hash, read once for the chain (ADR-039 C.1; slice WS-M1) — its cost
+    /// follows the classes' number, never their sizes.
     pub fn lookup_method(
         &self,
         heap: &Heap,
         class: Oop,
         selector: Oop,
     ) -> Result<Option<Oop>, VmError> {
+        let hash = selector_hash(heap, selector);
         let mut c = class;
         while !c.is_null() && c != self.nil {
-            if let Some(m) = self.own_method(heap, c, selector)? {
+            if let Some(m) = self.own_method_hashed(heap, c, selector, hash)? {
                 return Ok(Some(m));
             }
             c = rt_slot(heap, c, class_object::SUPERCLASS)?;
@@ -489,19 +681,24 @@ impl Interpreter {
         class: Oop,
         selector: Oop,
     ) -> Result<Option<Oop>, VmError> {
+        self.own_method_hashed(heap, class, selector, selector_hash(heap, selector))
+    }
+
+    /// [`own_method`](Self::own_method) with the selector's identity hash in hand.
+    #[inline]
+    fn own_method_hashed(
+        &self,
+        heap: &Heap,
+        class: Oop,
+        selector: Oop,
+        hash: u32,
+    ) -> Result<Option<Oop>, VmError> {
         let dictionary = rt_slot(heap, class, class_object::METHOD_DICTIONARY)?;
         if dictionary.is_null() || dictionary == self.nil {
             return Ok(None);
         }
-        let selectors = rt_slot(heap, dictionary, method_dictionary::SELECTORS)?;
-        let size = rt_int(heap, dictionary, method_dictionary::SIZE)? as usize;
-        for i in 0..size {
-            if rt_slot(heap, selectors, i)? == selector {
-                let methods = rt_slot(heap, dictionary, method_dictionary::METHODS)?;
-                return Ok(Some(rt_slot(heap, methods, i)?));
-            }
-        }
-        Ok(None)
+        mt_heap::method_dictionary::lookup(heap, dictionary, selector, hash)
+            .map_err(malformed_dictionary)
     }
 
     /// [`lookup_cached`](Self::lookup_cached) for the `Level0` mode (ADR-022 B.1, C.1): also the
@@ -516,10 +713,10 @@ impl Interpreter {
         let key = self.class_index_of_class(heap, class)?.get();
         let k = selector_key(heap, selector);
         let epoch = self.code_epoch();
-        if let Some((method, resolved, slot)) = self.cache.get(key, selector, k, epoch) {
+        if let Some((entry, slot)) = self.cache.get(key, selector, k, epoch) {
             #[cfg(feature = "interp-stats")]
             crate::interp_stats::count(crate::interp_stats::Counter::CacheHits);
-            return Ok(Some((method, resolved, key, slot)));
+            return Ok(Some((entry.method, entry.resolved, key, slot)));
         }
         Ok(self
             .lookup_fill(heap, class, selector, key, k, epoch)?
@@ -584,10 +781,10 @@ impl Interpreter {
         let key = self.class_index_of_class(heap, class)?.get();
         let k = selector_key(heap, selector);
         let epoch = self.code_epoch();
-        if let Some((method, resolved, _)) = self.cache.get(key, selector, k, epoch) {
+        if let Some((entry, _)) = self.cache.get(key, selector, k, epoch) {
             #[cfg(feature = "interp-stats")]
             crate::interp_stats::count(crate::interp_stats::Counter::CacheHits);
-            return Ok(Some((method, resolved)));
+            return Ok(Some((entry.method, entry.resolved)));
         }
         Ok(self
             .lookup_fill(heap, class, selector, key, k, epoch)?
@@ -1479,15 +1676,38 @@ mod tests {
     use mt_core::{Branch, ClassIndex, WorkerId};
     use mt_heap::{AllocRequest, HeapConfig, RootSet};
 
+    std::thread_local! {
+        /// How many allocations of [`try_filled`] succeed before one is refused.
+        static UNTIL_REFUSED: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// Whether [`try_filled`]'s allocation is the one a test refuses.
+    pub(super) fn refused() -> bool {
+        let left = UNTIL_REFUSED.get();
+        UNTIL_REFUSED.set(left.and_then(|n| n.checked_sub(1)));
+        left == Some(0)
+    }
+
     fn int(v: i64) -> Oop {
         Oop::small_integer(v).unwrap()
     }
 
+    /// The sets of these tests' caches, unless a test says otherwise.
+    const SETS: usize = 1024;
+
+    fn empty() -> MethodCache {
+        MethodCache::fixed(SETS)
+    }
+
+    fn set_of(class: u32, key: u64) -> usize {
+        MethodCache::set_among(SETS, class, key)
+    }
+
     /// `n` selector keys that share one set with `class`, the first `first`.
     fn one_set(class: u32, first: u64, n: usize) -> Vec<u64> {
-        let set = MethodCache::set_of(class, first);
+        let set = set_of(class, first);
         (first..)
-            .filter(|&h| MethodCache::set_of(class, h) == set)
+            .filter(|&h| set_of(class, h) == set)
             .take(n)
             .collect()
     }
@@ -1508,8 +1728,8 @@ mod tests {
     ) -> (bool, usize) {
         let selector = sel(key);
         match cache.get(class, selector, key, epoch) {
-            Some((m, _, slot)) => {
-                assert_eq!(m, int(method));
+            Some((entry, slot)) => {
+                assert_eq!(entry.method, int(method));
                 (true, slot)
             }
             None => (
@@ -1520,11 +1740,11 @@ mod tests {
     }
 
     #[test]
-    fn a_set_is_one_line_and_the_cache_64_kib_a_worker() {
-        // ADR-026 B.5, A.2's price, Found 5: an entry is 32 bytes (the `Option` takes a niche of
-        // `Resolved`), a set of two ways one aligned 64-byte line, the entries 64 KiB; restricted
-        // Level 0's arrays add a byte and two bytes a slot, 6 KiB, when the flag allocates them.
-        assert_eq!(std::mem::size_of::<Option<CacheEntry>>(), 32);
+    fn a_set_is_one_line_and_level_0s_arrays_ten_bytes() {
+        // ADR-026 B.5, A.2's price, Found 5: an entry is 32 bytes, a set of two ways one aligned
+        // 64-byte line — 1 024 of them 64 KiB —; restricted Level 0's arrays add a byte and a
+        // `u32` a slot when the flag allocates them.
+        assert_eq!(std::mem::size_of::<CacheEntry>(), 32);
         assert_eq!(
             (
                 std::mem::size_of::<CacheSet>(),
@@ -1532,12 +1752,44 @@ mod tests {
             ),
             (64, 64)
         );
-        assert_eq!(std::mem::size_of::<[CacheSet; CACHE_SETS]>(), 64 << 10);
-        let mut cache = MethodCache::new();
-        assert_eq!(cache.sets.as_ptr() as usize % 64, 0, "each set one line");
-        assert!(cache.level0.is_empty(), "nothing for Level 0 until it asks");
-        cache.level0_byte(0);
-        assert_eq!(cache.level0.len() + 4 * cache.level0_record.len(), 10 << 10);
+        for sets in [METHOD_CACHE_SETS_MIN, SETS, METHOD_CACHE_SETS_MAX] {
+            let mut cache = MethodCache::fixed(sets);
+            assert_eq!(cache.sets(), sets);
+            assert_eq!(cache.sets.as_ptr() as usize % 64, 0, "each set one line");
+            assert!(cache.level0.is_empty(), "nothing for Level 0 until it asks");
+            cache.level0_byte(0);
+            assert_eq!(
+                cache.level0.len() + 4 * cache.level0_record.len(),
+                10 * sets
+            );
+        }
+    }
+
+    #[test]
+    fn the_size_follows_the_images_methods_and_the_switch_takes_powers_of_two() {
+        // ADR-039 C.2: a set per 8 methods, a power of two, from 1 024 to 16 384; I: the switch's
+        // range.
+        for (methods, sets) in [
+            (0, 1024),
+            (1, 1024),
+            (8 * 1024, 1024),
+            (8 * 1024 + 1, 2048),
+            (16 * 1024, 2048),
+            (16 * 1024 + 1, 4096),
+            (32 * 1024 + 1, 8192),
+            (64 * 1024, 8192),
+            (64 * 1024 + 1, 16_384),
+            (300_000, 16_384),
+            (usize::MAX, 16_384),
+        ] {
+            assert_eq!(method_cache_sets_for(methods), sets, "{methods} methods");
+            assert!(method_cache_sets_allowed(sets));
+        }
+        let allowed: Vec<usize> = (0..=1 << 18)
+            .filter(|&sets| method_cache_sets_allowed(sets))
+            .collect();
+        let powers: Vec<usize> = (6..=16).map(|bit| 1 << bit).collect();
+        assert_eq!(allowed, powers);
     }
 
     #[test]
@@ -1573,8 +1825,8 @@ mod tests {
         assert_eq!(selector_key(&a, at_a), u64::from(hash));
         assert_eq!(selector_key(&b, at_b), u64::from(hash));
         assert_eq!(
-            MethodCache::set_of(7, selector_key(&a, at_a)),
-            MethodCache::set_of(7, selector_key(&b, at_b))
+            set_of(7, selector_key(&a, at_a)),
+            set_of(7, selector_key(&b, at_b))
         );
         assert_eq!(selector_key(&a, int(5)), int(5).raw() >> 3);
         // The mix, bit for bit (WS-P4.1's simulation; 0.6.0's index over the address for 1 024
@@ -1583,10 +1835,7 @@ mod tests {
             .wrapping_mul(0x9E37_79B9_7F4A_7C15)
             .wrapping_add(u64::from(hash))
             .wrapping_mul(0xD6E8_FEB8_6659_FD93);
-        assert_eq!(
-            MethodCache::set_of(7, u64::from(hash)),
-            (h >> 40) as usize & 1023
-        );
+        assert_eq!(set_of(7, u64::from(hash)), (h >> 40) as usize & 1023);
     }
 
     #[test]
@@ -1596,9 +1845,9 @@ mod tests {
         let class = 7;
         let keys = one_set(class, 1, 2);
         let (a, b) = (keys[0], keys[1]);
-        let set = MethodCache::set_of(class, a);
-        assert_eq!(MethodCache::set_of(class, b), set);
-        let mut cache = MethodCache::new();
+        let set = set_of(class, a);
+        assert_eq!(set_of(class, b), set);
+        let mut cache = empty();
         assert_eq!(lookup(&mut cache, class, a, 1, 1), (false, 2 * set));
         assert_eq!(lookup(&mut cache, class, b, 2, 1), (false, 2 * set + 1));
         for _ in 0..10 {
@@ -1617,8 +1866,8 @@ mod tests {
         let class = 3;
         let keys = one_set(class, 100, 3);
         let (a, b, c) = (keys[0], keys[1], keys[2]);
-        let set = MethodCache::set_of(class, a);
-        let mut cache = MethodCache::new();
+        let set = set_of(class, a);
+        let mut cache = empty();
         let (_, at_a) = lookup(&mut cache, class, a, 1, 1);
         let (_, at_b) = lookup(&mut cache, class, b, 2, 1);
         assert_eq!(
@@ -1627,13 +1876,14 @@ mod tests {
             "the empty ways in order"
         );
         // `a` hit: `b` is the least recently used, and the third key takes its way.
-        let before = cache.lru;
+        let before = cache.sets[set].lru_way();
         assert_eq!(lookup(&mut cache, class, a, 1, 1), (true, at_a));
-        assert_ne!(cache.lru, before, "the hit on the LRU way wrote the bit");
-        let after = cache.lru;
+        let after = cache.sets[set].lru_way();
+        assert_ne!(after, before, "the hit on the LRU way wrote the bit");
         assert_eq!(lookup(&mut cache, class, a, 1, 1), (true, at_a));
         assert_eq!(
-            cache.lru, after,
+            cache.sets[set].lru_way(),
+            after,
             "a hit on the most recent way writes nothing"
         );
         assert_eq!(
@@ -1648,7 +1898,7 @@ mod tests {
         assert!(lookup(&mut cache, class, a, 1, 1).0);
         assert_eq!(cache.misses, 4);
         // Three keys taking turns: the third always hits, the other two share a way.
-        let mut cache = MethodCache::new();
+        let mut cache = empty();
         lookup(&mut cache, class, a, 1, 1);
         lookup(&mut cache, class, b, 2, 1);
         assert!(!lookup(&mut cache, class, c, 3, 1).0, "a third key");
@@ -1686,8 +1936,8 @@ mod tests {
             .find(|keys| {
                 let mut sets: Vec<usize> = keys
                     .iter()
-                    .map(|&(c, k)| MethodCache::set_of(c, k))
-                    .chain([MethodCache::set_of(oc, remove_first)])
+                    .map(|&(c, k)| set_of(c, k))
+                    .chain([set_of(oc, remove_first)])
                     .collect();
                 sets.sort_unstable();
                 sets.dedup();
@@ -1695,7 +1945,7 @@ mod tests {
             })
             .expect("keys of their own sets")
             .to_vec();
-        let mut cache = MethodCache::new();
+        let mut cache = empty();
         for _ in 0..1_000_000 {
             for (n, &(class, key)) in others.iter().enumerate() {
                 lookup(&mut cache, class, key, n as i64, 1);
@@ -1711,11 +1961,11 @@ mod tests {
     fn another_epochs_entry_is_an_empty_way_and_the_clear_empties_all() {
         // ADR-026 B.5: the epoch's stamp and the clear stay — an entry filled under another epoch
         // never hits and is an empty way to a fill, taken before a way the LRU bit names; a clear
-        // empties every way and every slot's summary byte.
+        // empties every way, whose fill forgets the slot's summary byte.
         let class = 11;
         let keys = one_set(class, 7, 4);
-        let set = MethodCache::set_of(class, keys[0]);
-        let mut cache = MethodCache::new();
+        let set = set_of(class, keys[0]);
+        let mut cache = empty();
         lookup(&mut cache, class, keys[0], 1, 1);
         lookup(&mut cache, class, keys[1], 2, 1);
         assert!(
@@ -1735,11 +1985,31 @@ mod tests {
         cache.set_level0_byte(2 * set, SUMMARY_KNOWN, 3);
         cache.set_level0_byte(2 * set + 1, SUMMARY_KNOWN | SUMMARY_CANDIDATE, 4);
         cache.clear();
-        assert_eq!(cache.level0_byte(2 * set), SUMMARY_UNKNOWN);
-        assert_eq!(cache.level0_byte(2 * set + 1), SUMMARY_UNKNOWN);
         assert!(cache.get(class, sel(keys[0]), keys[0], 2).is_none());
         assert!(cache.get(class, sel(keys[2]), keys[2], 2).is_none());
         assert_eq!(lookup(&mut cache, class, keys[3], 4, 2), (false, 2 * set));
+        assert_eq!(cache.level0_byte(2 * set), SUMMARY_UNKNOWN);
+        assert_eq!(
+            lookup(&mut cache, class, keys[2], 3, 2),
+            (false, 2 * set + 1)
+        );
+        assert_eq!(cache.level0_byte(2 * set + 1), SUMMARY_UNKNOWN);
+    }
+
+    #[test]
+    fn an_entry_answers_under_no_other_epoch_however_far_apart() {
+        // ADR-039 C.2: the stamp holds 40 bits of the epoch above the clears, the lowest and the
+        // highest of them told apart (the review of slice WS-M2: a stamp that kept 16 bits of the
+        // epoch failed no test). No collection and no clear come between.
+        let (class, key) = (11, 7);
+        for bit in 0..40 {
+            for (filled, asked) in [(0, 1 << bit), (1 << bit, 0)] {
+                let mut cache = empty();
+                assert!(!lookup(&mut cache, class, key, 1, filled).0);
+                assert!(cache.get(class, sel(key), key, asked).is_none(), "{bit}");
+                assert!(cache.get(class, sel(key), key, filled).is_some(), "{bit}");
+            }
+        }
     }
 
     #[test]
@@ -1749,7 +2019,7 @@ mod tests {
         // predictor's reset forgets every byte.
         let class = 9;
         let keys = one_set(class, 50, 3);
-        let mut cache = MethodCache::new();
+        let mut cache = empty();
         let (_, at_a) = lookup(&mut cache, class, keys[0], 1, 1);
         let (_, at_b) = lookup(&mut cache, class, keys[1], 2, 1);
         assert_eq!(cache.level0_byte(at_a), SUMMARY_UNKNOWN);
@@ -1779,12 +2049,12 @@ mod tests {
         // moves (neither) —, the countdown's end restores `CANDIDATE`, and an entry of another
         // method, of another class, of another epoch or never a candidate is left alone; a fill
         // resets the byte.
-        let mut cache = MethodCache::new();
+        let mut cache = empty();
         let (class, key, method) = (7, 11, int(13));
         let selector = sel(key);
         let index = cache.put(class, selector, key, method, Resolved::Body, 1);
         let set = MethodCache::set_of_slot(index);
-        assert_eq!(set, MethodCache::set_of(class, key));
+        assert_eq!(set, set_of(class, key));
         assert_eq!(cache.level0_byte(index), SUMMARY_UNKNOWN);
         let candidate = SUMMARY_KNOWN | SUMMARY_CANDIDATE | SUMMARY_NO_RECEIVER_READ;
         cache.set_level0_byte(index, candidate, 5);
@@ -1811,7 +2081,8 @@ mod tests {
         cache.set_level0_byte(index, SUMMARY_KNOWN, 5);
         cache.level0_follow(set, class, method, 1, 9, Some(false));
         assert_eq!(cache.level0_byte(index), SUMMARY_KNOWN);
-        // A fill resets the byte; emptying the cache too.
+        // A fill resets the byte. After a clear the byte is no entry's: a lesson about the method
+        // leaves it alone until a fill, which resets it.
         cache.set_level0_byte(index, suppressed, 9);
         assert_eq!(
             cache.put(class, selector, key, method, Resolved::Body, 2),
@@ -1819,8 +2090,12 @@ mod tests {
             "another epoch's entry is the first empty way"
         );
         assert_eq!(cache.level0_byte(index), SUMMARY_UNKNOWN);
-        cache.set_level0_byte(index, suppressed, 9);
+        cache.set_level0_byte(index, candidate, 9);
         cache.clear();
+        cache.level0_follow(set, class, method, 2, 7, Some(true));
+        assert_eq!(cache.level0_byte(index), candidate);
+        assert_eq!(cache.level0_record(index), 9);
+        cache.put(class, selector, key, method, Resolved::Body, 2);
         assert_eq!(cache.level0_byte(index), SUMMARY_UNKNOWN);
     }
 
@@ -1833,9 +2108,9 @@ mod tests {
         let keys = one_set(class, 40, 3);
         let (x, y, z) = (keys[0], keys[1], keys[2]);
         let candidate = SUMMARY_KNOWN | SUMMARY_CANDIDATE;
-        let mut issuing = MethodCache::new();
+        let mut issuing = empty();
         let (_, at_issue) = lookup(&mut issuing, class, x, 100, 1);
-        let mut observing = MethodCache::new();
+        let mut observing = empty();
         let (_, y_slot) = lookup(&mut observing, class, y, 200, 1);
         let (_, x_slot) = lookup(&mut observing, class, x, 100, 1);
         assert_ne!(at_issue, x_slot, "another way on the observer");
@@ -1859,5 +2134,278 @@ mod tests {
         assert_eq!(observing.level0_byte(x_slot), candidate);
         assert_eq!(observing.level0_byte(y_slot), candidate);
         assert_eq!(observing.level0_record(x_slot), 3);
+    }
+
+    /// A least-recently-used cache of two ways a set as a list of keys, the most recent first:
+    /// what the method cache is to count.
+    struct Model {
+        sets: Vec<Vec<(u32, u64)>>,
+        misses: u64,
+    }
+
+    impl Model {
+        fn new(sets: usize) -> Model {
+            Model {
+                sets: vec![Vec::new(); sets],
+                misses: 0,
+            }
+        }
+
+        fn lookup(&mut self, class: u32, key: u64) -> bool {
+            let set = MethodCache::set_among(self.sets.len(), class, key);
+            let ways = &mut self.sets[set];
+            let at = ways.iter().position(|&k| k == (class, key));
+            match at {
+                Some(at) => drop(ways.remove(at)),
+                None => {
+                    self.misses += 1;
+                    ways.truncate(CACHE_WAYS - 1);
+                }
+            }
+            ways.insert(0, (class, key));
+            at.is_some()
+        }
+
+        fn empty(&mut self) {
+            self.sets.iter_mut().for_each(Vec::clear);
+        }
+    }
+
+    /// A seeded generator (xorshift).
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 16) as usize % n
+        }
+    }
+
+    #[test]
+    fn a_working_set_past_the_cache_misses_as_the_least_recently_used_does() {
+        // ADR-039 F, thrash: four times as many keys as the cache has entries, in order over and
+        // over and at random, with clears and epochs between, at the switch's smallest size, the
+        // default's smallest and a larger one. Every lookup answers its own key's method
+        // (`lookup` asserts it) and hits exactly where two ways, least recently used, would.
+        for sets in [METHOD_CACHE_SETS_MIN, SETS, 4 * SETS] {
+            let keys: Vec<(u32, u64)> = (0..4 * sets * CACHE_WAYS)
+                .map(|i| (1 + (i % 97) as u32, 1000 + (i / 3) as u64))
+                .collect();
+            let mut cache = MethodCache::fixed(sets);
+            let mut model = Model::new(sets);
+            let mut random = Random(0x9E37_79B9 + sets as u64);
+            let mut epoch = 1;
+            let use_key = |cache: &mut MethodCache, model: &mut Model, i: usize, epoch| {
+                let (class, key) = keys[i];
+                let (hit, slot) = lookup(cache, class, key, i as i64, epoch);
+                assert_eq!(hit, model.lookup(class, key), "{sets} sets, key {i}");
+                assert!(slot < sets * CACHE_WAYS);
+            };
+            for _ in 0..3 {
+                for i in 0..keys.len() {
+                    use_key(&mut cache, &mut model, i, epoch);
+                }
+            }
+            assert!(cache.misses > 2 * keys.len() as u64, "it thrashes");
+            for _ in 0..20 * keys.len() {
+                // A skewed choice: half of the lookups among an eighth of the keys.
+                let among = keys.len() >> (3 * random.below(2));
+                use_key(&mut cache, &mut model, random.below(among), epoch);
+                match random.below(4 * sets) {
+                    0 => {
+                        cache.clear();
+                        model.empty();
+                    }
+                    1 => {
+                        epoch += 1;
+                        model.empty();
+                    }
+                    _ => {}
+                }
+            }
+            assert!(epoch > 1 && cache.clears > 1);
+            assert_eq!(cache.misses, model.misses);
+            assert!(cache.hits > cache.misses / 4, "and hits: {}", cache.hits);
+        }
+    }
+
+    #[test]
+    fn a_clear_is_an_increment_and_the_last_count_empties_the_arrays() {
+        // ADR-039 C.2: a clear writes no entry — it is there still, under a stamp no lookup asks
+        // for —, and before the count comes round to a stamp the arrays hold, they are emptied.
+        let (class, key) = (7, 11);
+        let mut cache = empty();
+        let (_, at) = lookup(&mut cache, class, key, 1, 1);
+        let old = cache.sets[at / 2].0[at % 2].stamp;
+        assert_eq!(old, 1 << CLEAR_BITS | 1, "epoch 1, the first count");
+        cache.clear();
+        assert_eq!(cache.sets[at / 2].0[at % 2].stamp, old, "not written");
+        assert!(cache.get(class, sel(key), key, 1).is_none());
+        cache.clear_until_full(1);
+        for left in [1, 0] {
+            assert_eq!(cache.clears, CLEARS_MAX - left);
+            assert!(!lookup(&mut cache, class, key + 1, 2, 1).0);
+            assert!(lookup(&mut cache, class, key + 1, 2, 1).0);
+            cache.clear();
+            assert!(cache.get(class, sel(key + 1), key + 1, 1).is_none());
+        }
+        // The count is the first entry's again: the entry must not be.
+        assert_eq!(cache.stamp(1), old);
+        assert!(cache.get(class, sel(key), key, 1).is_none());
+        assert!(cache.sets.iter().flat_map(|s| &s.0).all(|e| e.stamp == 0));
+        // An epoch's stamps are its own whatever the clears: the last count of one epoch is not
+        // the first of the next.
+        cache.clear_until_full(0);
+        assert!(cache.stamp(1) < cache.stamp(2) && cache.stamp(2) - cache.stamp(1) > CLEARS_MAX);
+    }
+
+    #[test]
+    fn a_cache_grows_at_the_first_fill_after_the_methods_doubled() {
+        // ADR-039 C.2, D: a collection's clear asks for the new size once the methods have
+        // doubled, the first fill after it makes the arrays, Level 0's with them; a size the
+        // switch fixed stays, and fewer methods never shrink the cache.
+        let mut cache = MethodCache::for_methods(5000);
+        let class = 4;
+        let keys: Vec<u64> = (0..3000).collect();
+        let fill = |cache: &mut MethodCache, epoch| {
+            for &key in &keys {
+                lookup(cache, class, key, key as i64, epoch);
+            }
+            let sets = cache.sets();
+            let mut hits = 0;
+            for &key in &keys {
+                let (hit, slot) = lookup(cache, class, key, key as i64, epoch);
+                assert_eq!(slot / 2, MethodCache::set_among(sets, class, key));
+                hits += usize::from(hit);
+            }
+            hits
+        };
+        let before = fill(&mut cache, 1);
+        cache.level0_byte(0);
+        cache.clear_at_collection(9999);
+        assert_eq!((cache.resize_for, cache.sets()), (None, 1024));
+        cache.clear_at_collection(10_000);
+        cache.clear_at_collection(10_000);
+        assert_eq!(cache.sets(), 1024, "the clear itself allocates nothing");
+        assert!(cache.get(class, sel(1), 1, 1).is_none());
+        assert_eq!(cache.sets(), 1024, "nor does a lookup");
+        let after = fill(&mut cache, 1);
+        assert_eq!((cache.sets(), cache.sized_from), (2048, Some(10_000)));
+        assert_eq!(
+            (cache.level0.len(), cache.level0_record.len()),
+            (4096, 4096)
+        );
+        assert!(after > before, "{after} of 3000 keys kept, {before} before");
+        // Counted from the size's methods, not from the session's first; never smaller.
+        cache.clear_at_collection(19_999);
+        assert_eq!(cache.resize_for, None);
+        cache.clear_at_collection(20_000);
+        lookup(&mut cache, class, 1, 1, 1);
+        assert_eq!((cache.sets(), cache.sized_from), (4096, Some(20_000)));
+        cache.clear_at_collection(10);
+        assert_eq!(
+            (cache.resize_for, cache.sets()),
+            (None, 4096),
+            "no shrinking"
+        );
+        let mut small = MethodCache::for_methods(10);
+        let arrays = small.sets.as_ptr();
+        small.clear_at_collection(20);
+        lookup(&mut small, class, 1, 1, 1);
+        assert_eq!((small.sets(), small.sized_from), (1024, Some(20)));
+        assert_eq!(small.sets.as_ptr(), arrays, "one size, the same arrays");
+        // The most sets, and a fixed size.
+        small.clear_at_collection(1_000_000);
+        lookup(&mut small, class, 1, 1, 1);
+        assert_eq!(small.sets(), 16_384);
+        let mut fixed = MethodCache::fixed(64);
+        assert!(fixed.is_fixed() && fixed.sibling().is_fixed() && !small.sibling().is_fixed());
+        fixed.clear_at_collection(1_000_000);
+        lookup(&mut fixed, class, 1, 1, 1);
+        assert_eq!((fixed.sets(), fixed.sibling().sets()), (64, 64));
+        assert_eq!(small.sibling().sets(), 16_384);
+    }
+
+    #[test]
+    fn a_refused_allocation_keeps_the_old_cache_and_the_next_collection_asks_again() {
+        // ADR-039 C.2: the memory for any one of the three arrays refused, the cache goes on in
+        // the ones it has, whole.
+        for granted in 0..3 {
+            let mut cache = MethodCache::for_methods(5000);
+            cache.level0_byte(0);
+            cache.clear_at_collection(20_000);
+            UNTIL_REFUSED.set(Some(granted));
+            assert!(!lookup(&mut cache, 4, 9, 1, 1).0);
+            assert_eq!(UNTIL_REFUSED.get(), None, "one was refused");
+            assert_eq!((cache.sets(), cache.sized_from), (1024, Some(5000)));
+            let slots = (cache.level0.len(), cache.level0_record.len());
+            assert_eq!(slots, (2048, 2048), "{granted} granted");
+            assert!(lookup(&mut cache, 4, 9, 1, 1).0, "it is a cache still");
+            assert!(!lookup(&mut cache, 4, 10, 2, 1).0);
+            assert_eq!(cache.sets(), 1024, "asked for once a collection");
+            cache.clear_at_collection(20_000);
+            assert!(!lookup(&mut cache, 4, 9, 1, 1).0);
+            assert_eq!((cache.sets(), cache.sized_from), (4096, Some(20_000)));
+            assert_eq!(cache.level0.len(), 8192);
+        }
+        // A size no allocator grants, without the test's hand in it.
+        assert!(!empty().resize(1 << 60));
+    }
+
+    #[test]
+    fn an_issues_set_never_names_another_methods_entry_after_a_resize() {
+        // ADR-039 D: an issue keeps the set its send looked up, under the size of then. After a
+        // resize, or on a worker of another size, that set holds other entries, or is past the
+        // end: the lesson finds the method's own entry or none.
+        let class = 5;
+        let candidate = SUMMARY_KNOWN | SUMMARY_CANDIDATE;
+        // `x`'s set moves by 1 024 with the size, and `y` has `x`'s old one after it.
+        let moves = |k: &u64| MethodCache::set_among(2048, class, *k) == set_of(class, *k) + SETS;
+        let x = (1..).find(moves).unwrap();
+        let old = set_of(class, x);
+        let y = (1..)
+            .find(|&k| MethodCache::set_among(2048, class, k) == old)
+            .unwrap();
+        let mut cache = MethodCache::for_methods(5000);
+        let (_, at) = lookup(&mut cache, class, x, 100, 1);
+        cache.level0_byte(at);
+        cache.set_level0_byte(at, candidate, 1);
+        let issue = MethodCache::set_of_slot(at);
+        assert_eq!(issue, old);
+        // Asked for and not yet made: the entry is the clear's already.
+        cache.clear_at_collection(10_000);
+        cache.level0_follow(issue, class, int(100), 1, 7, Some(true));
+        assert_eq!(
+            (cache.level0_byte(at), cache.level0_record(at)),
+            (candidate, 1)
+        );
+        let (_, y_at) = lookup(&mut cache, class, y, 200, 1);
+        let (_, x_at) = lookup(&mut cache, class, x, 100, 1);
+        assert_eq!(cache.sets(), 2048);
+        assert_eq!(MethodCache::set_of_slot(y_at), issue);
+        assert_ne!(MethodCache::set_of_slot(x_at), issue);
+        cache.set_level0_byte(y_at, candidate, 2);
+        cache.set_level0_byte(x_at, candidate, 3);
+        cache.level0_follow(issue, class, int(100), 1, 7, Some(true));
+        for (slot, record) in [(y_at, 2), (x_at, 3)] {
+            assert_eq!(cache.level0_byte(slot), candidate);
+            assert_eq!(cache.level0_record(slot), record);
+        }
+        // The largest size's last set is an issue's `u16`, and past a smaller cache's end.
+        let last = METHOD_CACHE_SETS_MAX - 1;
+        assert_eq!(usize::from(last as u16), last);
+        cache.level0_follow(last, class, int(100), 1, 7, Some(true));
+        let mut large = MethodCache::fixed(METHOD_CACHE_SETS_MAX);
+        let z = (1..)
+            .find(|&k| MethodCache::set_among(METHOD_CACHE_SETS_MAX, class, k) == last)
+            .unwrap();
+        let (_, z_at) = lookup(&mut large, class, z, 300, 1);
+        large.level0_byte(z_at);
+        large.set_level0_byte(z_at, candidate, 1);
+        large.level0_follow(last, class, int(300), 1, 7, Some(false));
+        assert_eq!(large.level0_byte(z_at), SUMMARY_KNOWN | SUMMARY_SUPPRESSED);
+        assert_eq!(large.level0_record(z_at), 7);
     }
 }

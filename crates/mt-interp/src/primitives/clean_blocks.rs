@@ -397,7 +397,8 @@ pub fn method_clean_block_at_copying(
         return Ok(PrimResult::Fail);
     }
     let slots = binding_slots(interp, heap, cb)?;
-    if heap.len(array) != slots.len() {
+    // The Array's logical size, as every program's Array is read (D205; RV-PF6's finding 3).
+    if interp.logical_len(heap, array) != slots.len() {
         return Ok(PrimResult::Fail);
     }
     let values = match read_arguments(interp, heap, process, array, slots.len()) {

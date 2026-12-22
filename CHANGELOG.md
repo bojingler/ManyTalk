@@ -7,14 +7,174 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Added
+
+- **Low space, the almost-out-of-memory signal** (ADR-032 E.11; the administrator's decision
+  D200; slice WS-LS1). Under a ceiling or `--heap-fixed` the heap reads at every global
+  collection its live words against its bound: **low** at 3/4 or more (left at 0.6), and while
+  low **critical** after 5 allocation-driven collections in a row under 2 % free (left at 5 %),
+  the young space's needed stops counted as allocation-driven (E.11.7's F1). `run`, `test`,
+  `serve` and `mcp` write one line on standard error at each entry, at most one a minute per
+  level; `RuntimeDiagnostics lowSpace` answers the levels' record; `gc-log` marks the collection
+  (`low_space=enter|leave|critical`); `test`'s results file names the run's episodes. A signal,
+  never an error: the out of memory of a request that does not fit is unchanged. `check.sh`'s
+  suite legs guard E.11.2's margin — no episode at the default ceiling, nor at `--heap-limit 48M`,
+  which the parallel interpreter's leg now runs under.
+- **Watching for low space** (ADR-032 E.11.4 part 2 and E.11.10; slice WS-LS2).
+  `RuntimeDiagnostics awaitLowSpaceAfter: aCount` answers the heap's signal count at once when it
+  moved past `aCount` and otherwise waits (wait kind `#lowSpace`) until the executor wakes it after
+  the signal's collection — at the same step of every run of a seed under the reference
+  executor; with every process parked the wait is a deadlock. `watchLowSpace` registers a
+  process's events with every level change, entries and exits, as `watchAt:` registers a cell's
+  (`unwatchLowSpace` and `Processor unwatchAll` withdraw it), and `lowSpaceChanges` counts the
+  changes without allocating. The System view's "The heap now" shows the level, the episodes and
+  the least room, and its lists wrap a long value — the young space's "Global by reason" — within
+  the section in a narrow window.
+- **Claude and the browser tabs are told of low space** (ADR-032 E.11.10; D200; slice WS-LS4).
+  Every workspace open on the MCP endpoint is told each entry into low space or critical and each
+  exit by a notice of kind `lowSpace` heading its next reply — at most one, of the present state,
+  however many changes came between two calls —, which holds no call, completes a watch task and
+  is counted by the prompt hook; a workspace opened in low space is told with its first reply, and
+  `image_info` shows the present state (`lowSpace`; additions, the toolset stays 2). The endpoint
+  registers itself with the level changes, so a change ends its wait at once. A browser tab is
+  pushed `system.lowSpace` at each change and `session.attached` carries a state that is not
+  normal; the page shows a banner while the heap is low or critical. The workflow skill reports
+  low space once and, on critical, what would help, acting on neither unasked.
+- **`--method-cache-sets N`** (ADR-039 I; D201 (5); slice WS-M2) fixes the sets of every worker's
+  method cache for a session of `run`, `test`, `serve`, `verify --fixpoint` or `mcp`: a power of
+  two from 64 to 65 536, 64 bytes a set for each worker. `MANYTALK_METHOD_CACHE_SETS` stands for it.
+  `RuntimeDiagnostics methodCache` answers the sets in force, whether they are fixed and the count
+  of the image's methods; the System view's runtime options show them.
+
 ### Fixed
 
+- **Tight heaps lose less of their room to chunk tails** (ADR-032 E.11.7's F2 and F3; slice
+  WS-LS0). A TLAB's chunk is at most a quarter of the room the last collection left, divided among
+  the workers, a request above half of it in a chunk of its own: under a fixed heap or a ceiling
+  near the live words a few workers' first refills took the room while the others' chunks were
+  dropped nearly empty (four workers at a tight fixed heap allocated 0.24 of the room between two
+  collections, now 0.97; the default heap's sizes are unchanged). Under `--low-latency` one
+  worker's TLAB is bounded too, a domain whose chunk is larger than the room left takes the room's
+  whole granules, and the global stop space 3 asks is led only while the domain is still refused:
+  four domains refused at once led four stops, now one.
+- **A Set or Dictionary filled from another no longer costs the square of its size** (the size
+  audit's F25; slice WS-K100). An enumeration supplied the entries in slot order, the order of the
+  hashes' remainders, so a collection that grew while it took them — `addAll:`, `select:`, `Bag`, a
+  program's own loop — filled from its start in one run that every probe walked: 4 146 interpreter
+  steps an element for a Set of 10 000, 10 262 for 90 000, and thousands into a table of the same
+  capacity. A table of more than 64 slots is now walked in seven lanes (`HashedCollection class >>
+  slotsOf:do:`, the one walk of every hashed collection, the weak ones and `SharedDictionary`
+  included). An element costs a Set, a Dictionary and their identity variants 330 to 530 steps
+  whatever the source's load, as from a list, a Bag 735 to 928, the weak collections 545 to 918; a
+  Dictionary filled from a `SharedDictionary` 413 to 462 up to five entries a bucket, and more from
+  more crowded buckets. Lookups cost what they did, a walk 21 to 132 steps more. **The enumeration
+  order of collections of more than 64 slots changes** (§11.2 leaves it open): `printString`,
+  `asArray`, `keys`, JSON members and exported descriptions follow it. **A block that removes
+  other elements from the collection it is walked on** now misses two to three in a hundred of the
+  elements of a table three quarters full though they stay, and meets as many again (of 24 000 in
+  32 768 slots 801 and 787 when half are removed half way), where one or two were disturbed
+  before; enumerate a copy, or collect first and remove after. One that removes every second
+  element it is given misses a quarter to a third of those that stay, as before, and now meets up
+  to one in a hundred again. A test class's tests, the methods `remove_class` asks about and a
+  refusal's latest writers are now sorted by name.
 - **`check.sh`'s interrupt tests on Windows** (0.8.2's known limit; D202):
   `tools/tests/test_check_interrupt.py` hands its bash program to bash as a file instead of one
   `-c` argument, which Git Bash's runtime cut at 8 186 characters; both Windows tests pass again.
+- **A heap test that hung on a loaded machine** (WS-K66, WS-K99; slice WS-S3), in two places: a
+  collection waited for the handle of a worker that had finished, or for the main thread's while
+  that attached the next worker, which waits for the collection. The test's defects alone.
 
 ### Changed
 
+- **Image format 2: rebuild your images** (ADR-038, ADR-039 G; the administrator's decision D201;
+  slice WS-S1). The symbol table and the method dictionaries of an image are hashed. An image of
+  format 1 is refused, not converted, by every command that reads one, with the remedy in the
+  message: `manytalk build`, or `build --project` for an application's. A `build/kernel.mtimage` an
+  older checkout left in the working directory is refused too, naming the image next to the
+  executable it was taken over. `manytalk version` prints `(image format 2, bytecode 2, runtime
+  layout 12)`.
+- **Interning a Symbol costs the same at every size** (F8; ADR-038; slice WS-S1). The symbol table
+  is hashed by the Symbols' semantic hash and probed linearly, by one module (`mt_heap::symbols`)
+  for the interpreter, the live compiler, the image reader and the collectors; a new Symbol moves no
+  other entry, where it shifted every later one of a sorted array under the symbol lock: loading a
+  class with 23 new names through `PackageManager` moved 7.1 million entries in an image of 30 000
+  classes and moves none now, and a lookup reads 1.0 to 1.4 slots at every size where it read 13 to
+  18. A collection still drops the Symbols nothing else holds, leaving tombstones the next rehash
+  clears; a re-form of the code region rebuilds the table without them. The table takes 4 to 8 slots
+  a Symbol after a rehash, 384 KiB more in today's image, and doubles as it grows. The loader
+  refuses an image without a symbol table, with one a lookup could not trust, or with a completed
+  Symbol whose name is not UTF-8 or whose stored hash is not its name's.
+- **The symbol table's weak pass runs on the collection's threads** (ADR-038 H (d); slices WS-S3 and
+  WS-S3b). One thread read the table's every slot while the copy ran on up to sixteen, 23 % of a
+  global stop at 30 000 classes, and before that it copied the table's array while the others had no
+  work. The slots are shared now where each thread has 8 192 of them, in the parallel copy and in the
+  compaction (S3: the pass alone about 5 % at 30 000 classes, 6 % at 10 000, 8 to 9 % in today's
+  image). The copy reserves the array's place and the pass reads its slots where they lay (S3b): the
+  array and the pass together fell from 27 to 31 % of a stop to 7 to 11 % at application size, from
+  17 to 19 % to 10 to 13 % in today's image, and without the code region from 18 to 24 % to 12 to
+  16 % at application size. Counted on a shared machine, no timed reading. `gc-log` reads the pass of
+  a compaction too, the helpers' end apart from it, and the array's part (`symbol_array_ns`).
+- **The job slot's refused claims are counted** (ADR-032 A.3, slice WS-K99's claim of the entry
+  word; RV-K99's nit; slice WS-LS2): `RuntimeDiagnostics copyThreads` appends `refusedClaims`, the
+  jobs that found the copy threads' slot holding another heap's and ran without helpers; the
+  measuring build's probe record moves to the thirteenth field. The System view shows no claim
+  counter and leaves it out.
+- **Trusted slot reads in one locate** (round PF's C1; slice WS-PF6): the runtime's trusted reads
+  (`read_slot_trusted`, `read_shared_slot_trusted`, the byte, word and bytes reads) check the format
+  and the bounds and load over one locate of the object (`SharedHeap::slot_checked` and its kin),
+  where they located it three times — about a fifth of the reference suite's CPU in WS-PF3's
+  profiles. The barrier's reads keep their checks; the JIT's templates already tested the same
+  predicate inline. Timed against main at both layouts: the reference suite in 0.89 of its time,
+  the interpreter's rows 0.90 to 1.0, the scaling checks unchanged (RESULTS.md, WS-PF6).
+- **Resized objects carry their logical size** (round PF's C2; the administrator's decision D205;
+  slice WS-PF6): `basicResize:` sets H0's bit 7, RESIZED — one of ADR-006 hook 2's two reserved
+  bits —, and writes the logical length into the object's dropped tail, the other dropped slots
+  `nil` or zero. The interpreter's world table of resized objects is gone: it was a strong root, so
+  every resized object stayed alive for the session, and after a few resizes every indexed-size read
+  took its lock and a SipHash probe (3 to 10 % of the suite's CPU). The length now survives an image
+  save, which dropped the table, and a growth back within the physical size is performed in place,
+  its slots `nil` or zero, where every growth failed into the body. `basicResize:` now refuses with
+  `OwnershipError` a region-0 object, which every process may write (a store or a transaction's
+  commit landed on the length), and a block closure, whose slots only the runtime writes (the
+  shrink cleared its outer context); `valueWithArguments:`, `perform:withArguments:` and the other
+  readers of a program's Array use its logical size; the image loader refuses a RESIZED object
+  without a valid length (the review RV-PF6). Runtime layout version 11: rebuild an image with
+  `manytalk build`; the image format (1) and bytecode (2) are unchanged (ADR-001's amendment of
+  slice WS-PF6, ADR-006's note).
+- **The stopped workers sleep through a long stop** (round PF's C3; ADR-011 A.2 and ADR-032 B.1 as
+  amended; WS-PF7): a worker parked at a safepoint or held in its managed wait spins, yields, and
+  then parks until the release or a seat offer wakes it, instead of yielding through the whole stop
+  — the system time a collection's idle workers spent in the kernel. No wake is lost (a model with
+  three seeded lost wakes); the park's 50 ms timeout is a backstop whose wakes are counted
+  (`SharedHeap::stop_sleeps`, 0 in a healthy run), and `gc-log` records each collection's whole
+  stop with the wakes (`stop_ns`). Timed (RESULTS.md, WS-PF7): the verifying compact form's system
+  time 91 → 12 s on the Mac and 61 → 5 s on Windows at 15 workers, its wall unchanged; at 127
+  workers on Windows wall 0.975, system time 801 → 30 s; the ordinary parallel runs and scal15's
+  walls within 1 %; G.5's 10 µs bodies inside a transaction read 15–17 % less speed-up on Windows
+  (still above 2.5×), the medians of a row bimodal in both arms (its cause unknown) whose runs
+  have no stop and no sleep (RV-PF7's counts), so not the mechanism's. The Mac's par and scal15
+  rows stay unread.
+- **Hashed method dictionaries** (ADR-039 B and C.1; the administrator's decision D201; slice
+  WS-M1; the size audit's F20 and F6's scan). A class's method dictionary is hashed by its
+  selectors' identity hashes, so a method cache's miss makes one short probe sequence in each class
+  it passes, whatever the classes' sizes — 4.5 slots read a miss in the reference suite, where it
+  compared 43 selectors —, and an installation or a removal costs the same in a class of 70 000
+  methods as in a small one (a load of 2 000 methods into one class compared 1 000 selectors a
+  method, now 2.7). A dictionary shrinks when removals leave fewer than a quarter of its slots
+  taken. `Behavior >> methodDictionary` takes about a third of the steps it took (130 a method,
+  whatever the class's size). The image loader checks every dictionary and refuses an image in which
+  a selector could not be found, an entry is no Symbol with a CompiledMethod, or two dictionaries
+  share an Array. A Symbol made by `Symbol basicNew:` and not completed can no longer be installed as a
+  selector. Image format 2 and runtime layout version 12: rebuild an image with `manytalk build`
+  (the kernel image is 0.7 % larger); the bytecode version (2) is unchanged.
+- **A method cache of the image's size** (ADR-039 C.2; the administrator's decision D201; slice
+  WS-M2; the size audit's F6). Each worker's method cache has a set of two entries per 8 of the
+  image's methods, from 1 024 sets (64 KiB, the fixed size before) to 16 384 (1 MiB), 2 048 for
+  today's image, and grows at a collection when loaded code has doubled the methods. Emptying it,
+  as every collection does for every worker, is an increment where it wrote the whole cache. The
+  reference suite misses 1.62 million times where it missed 1.77 million; at 30 000 classes a
+  program that sends 4 000 methods to as many classes misses 0.5 of the 3 lookups a send brings
+  where it missed all 3, and one of 16 000 still 2.5. No timing was taken yet.
 - **The job slot's compiler defect reported upstream** (ADR-032 A.3's note):
   [llvm/llvm-project#253694](https://github.com/llvm/llvm-project/issues/253694), the AArch64
   load/store pair optimizer moving a store below a store-release; it reproduces with LLVM main.

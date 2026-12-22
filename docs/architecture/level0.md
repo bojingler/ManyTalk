@@ -67,8 +67,10 @@ Soundness rests on guards, never on an analysis (ADR-022 B, C.1; WS-L1.1).
   own `^ self` excepted, WS-L1.6). A loop and its send count are cost hints.
 - **Its cost.** The summary is computed once per worker and method, its decision packed into a
   byte beside the method-cache entry, so that a method that may never speculate costs one bit test.
-  The byte is in a slot of the cache's 1 024 sets × 2 ways (since 0.7.0) and follows the entry the
-  slot holds (ADR-022 B.1 as amended).
+  The byte is in a slot of the cache's sets of two ways (since 0.7.0), as many as the cache has
+  (WS-M2, [part 1](layers.md)), and follows the entry the slot holds (ADR-022 B.1 as amended). An
+  issue remembers its set; after a clear or a resize its lesson finds the method's own entry there
+  or none (ADR-039 D).
 
 In the `Level0` mode a `Send` or `SuperSend` to a compiled method is a candidate send when:
 

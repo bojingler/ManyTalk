@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Output, Stdio};
 
@@ -87,13 +87,16 @@ fn build_inspect_verify_the_corpus() {
     // version 8 (ADR-021 F.1, slice M7.0): the declarations record's `{ name. form }` pairs;
     // version 9 (ADR-021 E.4 b, slice WS-A11.3): the ASCII kind, which most byte values carry;
     // version 10 (ADR-023 B.2, D.2, slice WS-W2.1): the weak format under the weak policy;
-    // version 11 (branch TESSERA, ADR-T01 D.1, slice tessera-hood-standin): H0.6 marks a
+    // version 11 (D205, slice WS-PF6): H0 bit 7, RESIZED;
+    // version 12 (ADR-038 B, slice WS-S1): the symbol table hashed, its tombstones counted;
+    // version 13 (branch TESSERA, ADR-T01 D.1, slice tessera-hood-standin): H0.6 marks a
     // stand-in, and the well-known classes 76-77 are RemoteObject and RemoteStandIn.
     assert!(
         out.contains("well-known classes: 78 of 78 present"),
         "{out}"
     );
-    assert!(out.contains("layout version:   11"), "{out}");
+    assert!(out.contains("layout version:   13"), "{out}");
+    assert!(out.contains("format version:   2"), "{out}");
     assert!(out.contains("of the ASCII kind (ADR-021 E.4 b)"), "{out}");
     assert!(out.contains("segment 2 (heap)"), "{out}");
     assert!(out.contains("descriptors:      "), "{out}");
@@ -136,22 +139,83 @@ fn build_inspect_verify_the_corpus() {
     assert!(verified.status.success(), "{}", stdout(&verified));
     assert!(stdout(&verified).contains("ok:"), "{}", stdout(&verified));
 
-    // ADR-023 D.2, G.8 (slice WS-W2.1): an image of runtime layout 9 — the same image with the
-    // flags' low sixteen bits saying 9 — is refused by `verify` with the mismatch, which names
-    // both versions, while `inspect` still reads it and notes the version this build expects
-    // (layout 11 since slice tessera-hood-standin, ADR-T01 D.1, on the branch TESSERA).
-    let old = dir.join("layout9.mtimage");
+    // ADR-039 G, D201 (1) (slice WS-S1): an image of another image format is refused by every
+    // command that reads one, the message naming the image and the remedy.
+    let format1 = dir.join("format1.mtimage");
+    let mut bytes = std::fs::read(&image).unwrap();
+    assert_eq!(
+        bytes[8..16],
+        2u64.to_le_bytes(),
+        "the image records format 2"
+    );
+    bytes[8..16].copy_from_slice(&1u64.to_le_bytes());
+    std::fs::write(&format1, &bytes).unwrap();
+    let format1_text = format1.to_str().unwrap();
+    for args in [
+        &["verify", corpus_text, format1_text][..],
+        &["inspect", format1_text],
+        &["run", "--image", format1_text, "--eval", "3 + 4"],
+        &["test", "--image", format1_text, "--filter", "RuntimeTables"],
+        &["serve", "--image", format1_text, "--port", "0"],
+        &["mcp", "--image", format1_text, "--list-tools"],
+    ] {
+        let refused = manytalk(args);
+        assert!(!refused.status.success(), "{args:?}");
+        let err = stderr(&refused);
+        assert!(
+            err.contains(&format!(
+                "{format1_text}: unsupported image format version 1: this ManyTalk reads format 2; \
+                 rebuild it with `manytalk build` (or `build --project`)"
+            )),
+            "{args:?}: {err}"
+        );
+        assert!(!err.contains("panicked"), "{err}");
+    }
+    // `mcp` as a client starts it, its input held open: the request is answered that the image did
+    // not start, and standard error says why.
+    let mut server = common::manytalk_command()
+        .args(["mcp", "--image", format1_text])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = server.stdin.take().unwrap();
+    let request = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#;
+    writeln!(input, "{request}").unwrap();
+    let mut answer = String::new();
+    BufReader::new(server.stdout.take().unwrap())
+        .read_line(&mut answer)
+        .unwrap();
+    drop(input);
+    let refused = server.wait_with_output().unwrap();
+    assert!(answer.contains("The image did not start"), "{answer}");
+    assert!(!refused.status.success());
+    let err = stderr(&refused);
+    assert!(
+        err.contains(&format!(
+            "{format1_text}: unsupported image format version 1"
+        )),
+        "{err}"
+    );
+    std::fs::remove_file(&format1).unwrap();
+
+    // ADR-023 D.2, G.8 (slice WS-W2.1): an image of another runtime layout than this build's — 12,
+    // the same image with the flags' low sixteen bits saying 12 — is refused by `verify` with the
+    // mismatch, which names both versions, while `inspect` still reads it and notes the version
+    // this build expects.
+    let old = dir.join("layout12.mtimage");
     let mut bytes = std::fs::read(&image).unwrap();
     let flags_at = 8 + 8 + 8 + 8 + 32;
     let flags = u64::from_le_bytes(bytes[flags_at..flags_at + 8].try_into().unwrap());
-    assert_eq!(flags & 0xFFFF, 11, "the image records runtime layout 11");
-    bytes[flags_at..flags_at + 8].copy_from_slice(&((flags & !0xFFFF) | 9).to_le_bytes());
+    assert_eq!(flags & 0xFFFF, 13, "the image records runtime layout 13");
+    bytes[flags_at..flags_at + 8].copy_from_slice(&((flags & !0xFFFF) | 12).to_le_bytes());
     std::fs::write(&old, &bytes).unwrap();
     let verified = manytalk(&["verify", corpus_text, old.to_str().unwrap()]);
     assert_eq!(verified.status.code(), Some(1));
     let out = stdout(&verified);
     assert!(
-        out.contains("layout version:   image 9, this build 11"),
+        out.contains("layout version:   image 12, this build 13"),
         "{out}"
     );
     assert!(out.contains("mismatch: runtime layout version"), "{out}");
@@ -159,9 +223,9 @@ fn build_inspect_verify_the_corpus() {
     let inspected = manytalk(&["inspect", old.to_str().unwrap()]);
     assert!(inspected.status.success(), "{}", stderr(&inspected));
     let out = stdout(&inspected);
-    assert!(out.contains("layout version:   9"), "{out}");
+    assert!(out.contains("layout version:   12"), "{out}");
     assert!(
-        out.contains("note: this build expects bytecode version 2 and layout version 11"),
+        out.contains("note: this build expects bytecode version 2 and layout version 13"),
         "{out}"
     );
     std::fs::remove_file(&old).unwrap();
@@ -259,13 +323,13 @@ fn usage_and_unimplemented_commands() {
         );
     }
     // ADR-021 G.2 (slice M7.0): the release version with the image format, bytecode and runtime
-    // layout versions beside it, from `version` and from `--version` alike (runtime layout 11
+    // layout versions beside it, from `version` and from `--version` alike (runtime layout 13
     // since slice tessera-hood-standin, ADR-T01 D.1, on the branch TESSERA).
     let version = manytalk(&["version"]);
     assert!(version.status.success());
     assert_eq!(
         stdout(&version),
-        "manytalk 0.8.2 (image format 1, bytecode 2, runtime layout 11)\n"
+        "manytalk 0.8.2 (image format 2, bytecode 2, runtime layout 13)\n"
     );
     let flag = manytalk(&["--version"]);
     assert!(flag.status.success());
@@ -486,5 +550,83 @@ fn a_build_whose_boot_phase_leaves_a_shared_region_writes_no_image() {
         "{err}"
     );
     assert!(!image.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Slice WS-M2 (ADR-039 I, D201 (5)): `--method-cache-sets N` fixes the sets of the session's
+/// method caches, `MANYTALK_METHOD_CACHE_SETS` stands for it, the option winning; an unusable
+/// variable is reported on standard error and ignored, an unusable option a usage error. Without
+/// either the size follows the image's methods. `RuntimeDiagnostics methodCache` tells.
+#[test]
+fn the_method_caches_sets_are_the_options_then_the_variables_then_the_images() {
+    let corpus = corpus_dir();
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let dir = temp_dir("method-cache");
+    let image = dir.join("kernel.mtimage");
+    let image_text = image.to_str().unwrap();
+    if !common::kernel_from_check(&image) {
+        let built = manytalk(&["build", corpus.to_str().unwrap(), "-o", image_text]);
+        assert!(built.status.success(), "{}", stderr(&built));
+    }
+    let run = |options: &[&str], variable: Option<&str>| {
+        let mut command = common::manytalk_command();
+        command.env_remove("MANYTALK_METHOD_CACHE_SETS");
+        if let Some(value) = variable {
+            command.env("MANYTALK_METHOD_CACHE_SETS", value);
+        }
+        // The answer of the process that asks and of a future's, a second worker's under
+        // `--parallel`; the sum keeps both sending.
+        let doit = "| there here | there := [ (1 to: 20000) inject: 0 into: [ :a :b | a + b ]. \
+                    RuntimeDiagnostics methodCache ] future. here := RuntimeDiagnostics \
+                    methodCache. { here. there value } printString";
+        command
+            .args(["run", "--image", image_text, "--eval", doit])
+            .args(options)
+            .output()
+            .expect("the manytalk binary runs")
+    };
+    let own = run(&[], None);
+    assert!(own.status.success(), "{}", stderr(&own));
+    let answer = stdout(&own);
+    let methods = answer
+        .trim()
+        .trim_matches(|c: char| !c.is_ascii_digit())
+        .rsplit(' ')
+        .next()
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or_else(|| panic!("the methods in {answer}"));
+    let expected = |sets: usize, fixed: bool| {
+        let one = format!("#({sets} {fixed} {methods})");
+        format!("{one} {one}")
+    };
+    let of_image = methods.div_ceil(8).next_power_of_two().clamp(1024, 16_384);
+    assert!(answer.contains(&expected(of_image, false)), "{answer}");
+    for parallel in [&[][..], &["--workers", "3"]] {
+        let with = |sets: &'static str| [&["--method-cache-sets", sets], parallel].concat();
+        for (options, variable, sets) in [
+            (with("64"), None, 64),
+            (with("65536"), Some("128"), 65_536),
+            (parallel.to_vec(), Some("128"), 128),
+        ] {
+            let output = run(&options, variable);
+            let answer = stdout(&output);
+            assert!(output.status.success(), "{}", stderr(&output));
+            assert!(answer.contains(&expected(sets, true)), "{sets}: {answer}");
+        }
+    }
+    let ignored = run(&[], Some("100"));
+    assert!(stdout(&ignored).contains(&expected(of_image, false)));
+    let error = stderr(&ignored);
+    assert!(
+        error
+            .contains("MANYTALK_METHOD_CACHE_SETS ignored: `100` is not a power of two between 64"),
+        "{error}"
+    );
+    let refused = run(&["--method-cache-sets", "100"], None);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(stderr(&refused).contains("between 64 and 65536"));
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -14,9 +14,10 @@ use mt_bytecode::{
 };
 use mt_core::layout::{
     actor_table_entry, class_object, global_binding, globals_table, method_dictionary,
-    special_objects, symbol_table, well_known_classes,
+    special_objects, well_known_classes,
 };
 use mt_core::{ClassIndex, Format, Oop, Tag};
+use mt_heap::method_dictionary::{MethodDictionary, lookup};
 use mt_heap::{Heap, HeapConfig, ImageError, ImageMeta, LoadedImage, MAGIC};
 use mt_syntax::TemporariesPolicy;
 use mt_values::{KnownClasses, StateError, Values, ValuesState};
@@ -275,40 +276,25 @@ impl<'h> ImageView<'h> {
         self.slots(array).into_iter().take(size).collect()
     }
 
-    /// Every interned Symbol, in table order (byte order of the names).
+    /// Every interned Symbol, in table order: the hash's (ADR-038 B), not the names'.
     pub fn symbols(&self) -> Vec<Oop> {
-        self.table_entries(
-            self.special(special_objects::SYMBOL_TABLE),
-            symbol_table::SYMBOLS,
-            symbol_table::SIZE,
-        )
+        self.heap.symbols()
     }
 
-    /// The interned Symbol with this text, if any: a binary search of the symbol table, whose
-    /// first SIZE entries are sorted by their bytes (`mt_core::layout::symbol_table`; the lowering
-    /// writes them so, and the runtime's and the live compiler's insertions keep them so), for the
-    /// first entry of the text — the one a scan in table order finds —, without copying the
-    /// table (`sorted_position`; slice WS-K94, the size audit's F23: each lookup copied every
-    /// entry and compared them in turn, and `build --project`'s load step asks [`method_at`]
-    /// for every method of the application, O(M × S)). An entry that is no byte object, which no
-    /// image holds, leaves the search to that scan.
-    ///
-    /// [`method_at`]: Self::method_at
+    /// The interned Symbol with this text, if any: a probe of the hashed symbol table, the one the
+    /// runtime's and the live compiler's lookups make (`mt_heap::symbols`; ADR-038 B, slice
+    /// WS-S1). `None` for a table that is not laid out as one, which no loaded image holds.
     pub fn find_symbol(&self, text: &str) -> Option<Oop> {
-        let table = self.special(special_objects::SYMBOL_TABLE);
-        let symbols = self.slot(table, symbol_table::SYMBOLS)?;
-        let position = self.position_in_sorted(
-            symbols,
-            self.slot(table, symbol_table::SIZE)?,
-            text.as_bytes(),
-        )?;
-        self.slot(symbols, position)
+        let name = text.as_bytes();
+        self.heap
+            .find_symbol(self.heap.symbol_hash(name), name)
+            .ok()?
     }
 
     /// The position of the first of the first `size` slots of the pointer object `array`, sorted
-    /// by their bytes, whose bytes are `name` ([`sorted_position`]): the symbol table's and the
-    /// globals table's search. `size` is clamped to the array; a slot that is no byte object
-    /// leaves the search to a scan in table order, nothing copied.
+    /// by their bytes, whose bytes are `name` ([`sorted_position`]): the globals table's search.
+    /// `size` is clamped to the array; a slot that is no byte object leaves the search to a scan in
+    /// table order, nothing copied.
     fn position_in_sorted(&self, array: Oop, size: Oop, name: &[u8]) -> Option<usize> {
         if !self.has_slots(array) {
             return None;
@@ -574,68 +560,50 @@ impl<'h> ImageView<'h> {
             .collect()
     }
 
-    /// The selectors of a class's own method dictionary, in installation order.
-    pub fn selectors(&self, class: Oop) -> Vec<String> {
-        let Some(dictionary) = self.slot(class, class_object::METHOD_DICTIONARY) else {
-            return Vec::new();
-        };
-        self.table_entries(
-            dictionary,
-            method_dictionary::SELECTORS,
-            method_dictionary::SIZE,
-        )
-        .into_iter()
-        .filter_map(|s| self.text(s))
-        .collect()
+    /// The class's own method dictionary, its shape checked (`mt_heap::method_dictionary`, the
+    /// module every reader goes through; ADR-039 C.1, slice WS-M1).
+    fn dictionary(&self, class: Oop) -> Option<MethodDictionary> {
+        MethodDictionary::of_class(self.heap, class).ok().flatten()
     }
 
-    /// The class's own methods as `(selector Symbol, CompiledMethod)` pairs, in dictionary
-    /// order.
+    /// The selectors of a class's own method dictionary, in slot order: the order of their hashes'
+    /// low bits, the same in every image built from one plan with one salt.
+    pub fn selectors(&self, class: Oop) -> Vec<String> {
+        self.methods(class)
+            .into_iter()
+            .filter_map(|(selector, _)| self.text(selector))
+            .collect()
+    }
+
+    /// The class's own methods as `(selector Symbol, CompiledMethod)` pairs, in slot order.
     pub fn methods(&self, class: Oop) -> Vec<(Oop, Oop)> {
-        let Some(dictionary) = self.slot(class, class_object::METHOD_DICTIONARY) else {
-            return Vec::new();
-        };
-        let selectors = self.table_entries(
-            dictionary,
-            method_dictionary::SELECTORS,
-            method_dictionary::SIZE,
-        );
-        let methods = self
-            .slot(dictionary, method_dictionary::METHODS)
-            .map(|m| self.slots(m))
-            .unwrap_or_default();
-        selectors.into_iter().zip(methods).collect()
+        self.dictionary(class)
+            .map(|dictionary| dictionary.entries(self.heap).collect())
+            .unwrap_or_default()
     }
 
     /// The class's own method for `selector`, by Symbol identity: the Symbol found by
-    /// [`find_symbol`](Self::find_symbol)'s binary search, then the class's own selectors
-    /// scanned in place ([`own_method`](Self::own_method)).
+    /// [`find_symbol`](Self::find_symbol)'s probe, then its entry in the class's method dictionary
+    /// ([`own_method`](Self::own_method)).
     pub fn method_at(&self, class: Oop, selector: &str) -> Option<Oop> {
         self.own_method(class, self.find_symbol(selector)?)
     }
 
-    /// The class's own method for the Symbol `symbol`, by identity: its method dictionary's first
-    /// SIZE selectors scanned in place, in installation order, without copying them (slice
-    /// WS-K94, where each lookup copied them first). The dictionary is not sorted, so the scan is
-    /// the interpreter's own (`Interpreter::own_method`; the size audit's F6 and F20).
+    /// The class's own method for the Symbol `symbol`, by identity: a probe of its method
+    /// dictionary from the Symbol's home slot, the interpreter's own (`Interpreter::own_method`;
+    /// ADR-039 C.1, slice WS-M1, which closed the size audit's F20).
     pub fn own_method(&self, class: Oop, symbol: Oop) -> Option<Oop> {
-        let dictionary = self.slot(class, class_object::METHOD_DICTIONARY)?;
-        let selectors = self.slot(dictionary, method_dictionary::SELECTORS)?;
-        if !self.has_slots(selectors) {
+        if !symbol.is_reference() {
             return None;
         }
-        let size = self
-            .slot(dictionary, method_dictionary::SIZE)
-            .and_then(|s| s.small_integer_value())
-            .unwrap_or(0)
-            .clamp(0, self.heap.len(selectors) as i64) as usize;
-        let position = (0..size).find(|&i| self.heap.slot(selectors, i) == symbol)?;
-        let methods = self.slot(dictionary, method_dictionary::METHODS)?;
-        self.slot(methods, position)
+        let dictionary = self.slot(class, class_object::METHOD_DICTIONARY)?;
+        lookup(self.heap, dictionary, symbol, self.heap.ident_hash(symbol))
+            .ok()
+            .flatten()
     }
 
     /// The method dispatch finds for `selector` starting at `class`, walking superclasses: the
-    /// Symbol found once, each class's own methods scanned for it.
+    /// Symbol found once, each class's own dictionary probed for it.
     pub fn lookup(&self, class: Oop, selector: &str) -> Option<Oop> {
         let symbol = self.find_symbol(selector)?;
         let mut current = class;
@@ -810,10 +778,10 @@ impl<'h> ImageView<'h> {
 
 /// The position of the first of `size` keys, sorted in byte order, that is `name`: a binary
 /// search for the first key not below `name` (a lower bound), which reads at most ⌈log₂(size +
-/// 1)⌉ keys, and one read more to compare that key with `name` — the symbol table's and the globals
-/// table's lookups ([`ImageView::find_symbol`], [`ImageView::global_binding`]; slice WS-K94, the
-/// size audit's F23). `key_at(i)` answers the bytes of key `i`, `None` for a key that is no byte
-/// object: then the search answers `None` and its caller scans. `Some(None)` when no key is
+/// 1)⌉ keys, and one read more to compare that key with `name` — the globals table's lookup
+/// ([`ImageView::global_binding`]; slice WS-K94, the size audit's F23; the symbol table is hashed
+/// since slice WS-S1, ADR-038 B). `key_at(i)` answers the bytes of key `i`, `None`
+/// for a key that is no byte object: then the search answers `None` and its caller scans. `Some(None)` when no key is
 /// `name`.
 pub(crate) fn sorted_position<'k>(
     size: usize,
@@ -1314,7 +1282,7 @@ pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
 mod tests {
     use super::*;
 
-    /// The size audit's F23 (slice WS-K94): the symbol table's and the globals table's lookup
+    /// The size audit's F23 (slice WS-K94): the globals table's lookup
     /// reads at most ⌈log₂(S + 1)⌉ + 1 keys of a table of S, for every key, for a name between
     /// two keys and for one before or after them all — so a table twice as large costs one read
     /// more, where the scan it replaced read twice as many (S for an absent name). Two tables of

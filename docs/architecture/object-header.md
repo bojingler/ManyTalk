@@ -8,8 +8,8 @@ Every heap object starts with two 64-bit header words, which travel with it thro
 and image save. They hold the object's branch (identity or value), its completion state, format,
 class and size, its identity hash and its ownership tag; immediates are tagged words instead.
 [ADR-001](../adr/ADR-001-object-header-ids-hashes.md) governs the layout, amended by ADR-016 §2
-(reference-free values), ADR-021 E.4 b (the ASCII kind) and ADR-023 D.1–D.2 (ephemerons, the weak
-format).
+(reference-free values), ADR-021 E.4 b (the ASCII kind), ADR-023 D.1–D.2 (ephemerons, the weak
+format) and the administrator's decision D205 (the resized mark; slice WS-PF6).
 
 ## The two header words
 
@@ -21,8 +21,8 @@ format).
 | H0 3 | BRANCH | 0 identity, 1 value (§1) |
 | H0 4 | COMPLETED | construction storage vs completed value (§1.3) |
 | H0 5 | HAS_ID | a 64-bit object ID exists in the side table |
-| H0 6 | REMOTE | a stand-in of a remote object (branch TESSERA; ADR-T01 D.1, the decision T10; runtime layout version 11): the remote object's class in CLASS_INDEX, identity branch, `Bytes` of 24 — the OID and the timeline —, tag 1; set by `standInNew` alone, refused by the loader on any other shape |
-| H0 7 | reserved | for transaction and Level 0 barriers; unused (see below) |
+| H0 6 | REMOTE | a stand-in of a remote object (branch TESSERA; ADR-T01 D.1, the decision T10; runtime layout version 13): the remote object's class in CLASS_INDEX, identity branch, `Bytes` of 24 — the OID and the timeline —, tag 1; set by `standInNew` alone, refused by the loader on any other shape |
+| H0 7 | RESIZED | `basicResize:` shrank the object; its logical length is in its dropped tail (see below) |
 | H0 8–13 | FORMAT: the kind | see [Formats](#formats) |
 | H0 14 | FORMAT: reference-free | a completed value with no identity reference at any depth |
 | H0 15 | FORMAT: overflow length | a length word follows the header |
@@ -34,9 +34,21 @@ format).
 - **The GC mark** (bit 0) is set during a copy on a from-space key that deferred ephemerons wait
   on; that key's H1 then threads their list (ADR-023 D.1; WS-W2.2). An image's loader refuses a
   header carrying it.
-- **Bit 7** stays unused: an attempt's allocations, a transaction's or a speculative attempt's,
-  are told apart by its chunk ranges instead (ADR-022 M.2). Bit 6, reserved for the same barriers
-  on `main`, marks a stand-in on the branch TESSERA (`REMOTE`, below).
+- **RESIZED** (bit 7; D205; WS-PF6, round PF's C2; runtime layout version 11). The heap cannot
+  shrink an object in place, so `basicResize:` (§4.13.4) keeps SIZE, sets the bit and writes the
+  logical length into the dropped tail: an oop object's last physical slot as a SmallInteger, a word
+  object's last word, a byte object's last byte as the count dropped (below 255), or 255 and the
+  length in the eight bytes before it; every other dropped element is `nil` or zero, so the tail
+  keeps nothing alive (`SharedHeap::set_logical_len`, `logical_len`). The bit and the tail travel
+  with the object through every collection and the image, so no table keyed by address exists:
+  until WS-PF6 the interpreter's world held the lengths in a table that was a strong root behind a
+  lock, and an image save lost them. A growth back to the physical size clears the bit. The image
+  loader refuses a RESIZED value, a RESIZED region-0 object (no shared object is ever resized, so
+  a shared read reads every byte) or a tail without a valid length, as it refuses the other marks.
+- **No reserved bit is left.** ADR-006 hook 2 kept bits 6 and 7 for transaction and Level 0
+  barriers, which never needed them: an attempt's allocations, a transaction's or a
+  speculative attempt's, are told apart by its chunk ranges instead (ADR-022 M.2). Bit 6 marks
+  a stand-in (`REMOTE`, below), bit 7 a resized object; a later barrier needs another place.
 - **The reference-free bit** (bit 14) is set at completion and marks a value that holds no
   identity reference at any depth (ADR-016 §2).
 - **The ownership tag** in H1 is 0 for runtime-protected storage, 1 for a completed value, and
@@ -85,7 +97,7 @@ format:
   (`Header0::live_format`), the formats' own code. The loader validates every kind exactly
   (`Header0::format`).
 
-**Stand-ins** (branch TESSERA; ADR-T01 B.1, D.1–D.4; runtime layout version 11). `Object` has a
+**Stand-ins** (branch TESSERA; ADR-T01 B.1, D.1–D.4; runtime layout version 13). `Object` has a
 third root, `RemoteObject` (well-known class 76), whose residents are identity objects of their
 home's region; outside its home a remote object is a stand-in, an object with H0's `REMOTE` whose
 body is its own 24 bytes, the OID and the big-endian timeline (`mt_core::layout::stand_in`), whose

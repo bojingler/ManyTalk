@@ -292,19 +292,24 @@ impl Interpreter {
                 }
                 match heap.alloc_local(request) {
                     Ok(oop) => return Ok(oop),
-                    Err(LocalRefused::Full) => {
-                        {
-                            // Counted as the local space's stop, not a request (slice WS-E11).
+                    Err(LocalRefused::Full) => loop {
+                        // Counted as the local space's stop, not a request (slice WS-E11); led
+                        // only while still refused after a stop this worker parked through
+                        // (ADR-032 E.11.7's F3 (a); slice WS-LS0).
+                        let led = {
                             let mut roots: [&mut dyn Roots; 2] = [process, self];
-                            heap.collect_for_local_space(&mut roots);
-                        }
-                        if self.local_route(heap, process, &request).is_ok()
-                            && let Ok(oop) = heap.alloc_local(request)
-                        {
-                            return Ok(oop);
+                            heap.collect_for_local_space(&mut roots)
+                        };
+                        if self.local_route(heap, process, &request).is_ok() {
+                            match heap.alloc_local(request) {
+                                Ok(oop) => return Ok(oop),
+                                Err(LocalRefused::Full) if !led => continue,
+                                Err(_) => {}
+                            }
                         }
                         heap.local_note_global(8, &request);
-                    }
+                        break;
+                    },
                     Err(LocalRefused::Global) => heap.local_note_global(7, &request),
                 }
             }

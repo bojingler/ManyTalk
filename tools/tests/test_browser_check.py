@@ -1339,7 +1339,8 @@ def system_reading() -> dict:
                     ("executor", "reference (1 worker)"), ("seed", "1"), ("levelZero", "disabled"),
                     ("speculationWindow", "16 positions"), ("ledgerCapacities", "children 65,536"),
                     ("mailboxCapacity", "1,024 messages"), ("ceilingWords", "4 words (32.00 MiB)"),
-                    ("copyThreads", "1,500"), ("placement", "spread"), ("compaction", "auto")]],
+                    ("copyThreads", "1,500"), ("placement", "spread"), ("compaction", "auto"),
+                    ("methodCache", "2,048 sets a worker (by the image's 10,230 methods)")]],
                 "heap": [{"key": key, "text": text} for key, text in [
                     ("liveWords", "1,376,256 words (10.50 MiB)"), ("thresholdWords", "4,194,304 words (32.00 MiB)"),
                     ("touchedWords", "5 words (0.00 MiB)"), ("pauseShare", "0.42 %"), ("lastMillis", "1.234 ms")]],

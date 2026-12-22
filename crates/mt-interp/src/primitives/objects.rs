@@ -7,12 +7,16 @@ use mt_core::layout::{
     class_object, global_binding, method_dictionary, special_objects, well_known_classes,
 };
 use mt_core::{Branch, Format, Oop, Tag};
+use mt_heap::method_dictionary::{
+    Inserted, MIN_CAPACITY, MethodDictionary, capacity_for, has_room, shrunk_capacity,
+};
 use mt_heap::{AllocRequest, Heap};
 use mt_process::{FaultCompletion, Marker, NativeKind, Process};
 
 use super::{PrimCall, PrimResult, fault, int_arg, read_arguments};
 use crate::placeholders::global_names;
 use crate::runtime::{rt_int, rt_set_slot, rt_slot, small, symbol_is};
+use crate::send::malformed_dictionary;
 use crate::transactions::{InAttempt, Mode};
 use crate::{Interpreter, VmError};
 
@@ -191,7 +195,8 @@ pub fn perform_with_arguments(
         return Ok(PrimResult::Fail);
     }
     let arity = interp.selector_arity(heap, selector)?;
-    if heap.len(array) != arity {
+    // The Array's logical size (RV-PF6's finding 3; `Interpreter::logical_len`).
+    if interp.logical_len(heap, array) != arity {
         return Ok(PrimResult::Fail);
     }
     // Through the barrier with the caller's authority, before anything is sent.
@@ -1002,10 +1007,11 @@ pub fn behavior_subclasses(
 }
 
 /// `Behavior >> methodDictionary`: a fresh `IdentityDictionary` snapshot, built by a native
-/// continuation frame (`IdentityDictionary new`, then one `at:put:` per entry) over a
+/// continuation frame (`IdentityDictionary new:` the count, then one `at:put:` per entry) over a
 /// **consistent copy** of the method dictionary (ADR-021 L.12, slice A11.1). The method
-/// dictionary is changed in place by its installers (a method replaced or appended, the last
-/// entry moved into a removed one's slot), under the world stop, which waits for this worker's
+/// dictionary is changed in place by its installers (a method replaced or a new entry placed by its
+/// selector's hash, the entries after a removed one shifted back; ADR-039 B, slice WS-M1), under
+/// the world stop, which waits for this worker's
 /// next safepoint; so the primitive copies the published selectors and methods pairwise into one
 /// runtime Array before its first send, in one stretch of Rust without a safepoint, re-reading
 /// the dictionary after the Array's allocation — a GC point, where a stop may have run — until
@@ -1038,52 +1044,45 @@ pub fn behavior_method_dictionary(
 }
 
 /// The consistent copy [`behavior_method_dictionary`] builds its snapshot from: a runtime Array
-/// of `2 × count` slots, `selector, method` pairwise, and `count`. The receiver is re-read from
-/// the stack after every allocation (the collector may have moved it).
+/// of `2 × count` slots, `selector, method` pairwise in the dictionary's slot order, and `count`.
+/// The receiver is re-read from the stack after every allocation (the collector may have moved it).
 fn snapshot_method_dictionary(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Result<(Oop, u32), VmError> {
-    let nil = interp.nil;
-    let read = |heap: &Heap, class: Oop| -> Result<(Oop, Oop, Oop, usize), VmError> {
-        let md = rt_slot(heap, class, class_object::METHOD_DICTIONARY)?;
-        if md.is_null() || md == nil {
-            return Ok((md, Oop::NULL, Oop::NULL, 0));
-        }
-        Ok((
-            md,
-            rt_slot(heap, md, method_dictionary::SELECTORS)?,
-            rt_slot(heap, md, method_dictionary::METHODS)?,
-            rt_int(heap, md, method_dictionary::SIZE)? as usize,
-        ))
+    // The dictionary's oops and count; `NULL`s and 0 for a behavior without one.
+    let read = |heap: &Heap, process: &Process| {
+        MethodDictionary::of_class(heap, call.receiver(process)).map_err(malformed_dictionary)
+    };
+    let version = |dictionary: &Option<MethodDictionary>| {
+        dictionary.map_or(([Oop::NULL; 3], 0), |d| (d.oops(), d.size()))
     };
     for _ in 0..64 {
-        let (md, selectors, methods, size) = read(heap, call.receiver(process))?;
+        let (oops, size) = version(&read(heap, process)?);
         let mark = interp.scratch.len();
-        interp.scratch.extend([md, selectors, methods]);
+        interp.scratch.extend(oops);
         let snapshot = interp.new_runtime_array(heap, process, 2 * size);
-        let (md0, selectors0, methods0) = (
-            interp.scratch[mark],
-            interp.scratch[mark + 1],
-            interp.scratch[mark + 2],
-        );
+        let kept: [Oop; 3] = std::array::from_fn(|i| interp.scratch[mark + i]);
         interp.scratch.truncate(mark);
         let snapshot = snapshot?;
         // Re-read: the allocation was a GC point, where an installer's world stop may have run.
-        let (md1, selectors1, methods1, size1) = read(heap, call.receiver(process))?;
-        if md1 != md0 || selectors1 != selectors0 || methods1 != methods0 || size1 != size {
+        let current = read(heap, process)?;
+        if version(&current) != (kept, size) {
             continue;
         }
         // No safepoint from here to the end of the copy: no publication can complete meanwhile.
-        for i in 0..size {
-            let selector = rt_slot(heap, selectors1, i)?;
-            let method = rt_slot(heap, methods1, i)?;
-            rt_set_slot(heap, snapshot, 2 * i, selector)?;
-            rt_set_slot(heap, snapshot, 2 * i + 1, method)?;
+        let mut copied = 0;
+        if let Some(dictionary) = current {
+            for (selector, method) in dictionary.entries(heap) {
+                heap.set_slot(snapshot, 2 * copied, selector);
+                heap.set_slot(snapshot, 2 * copied + 1, method);
+                copied += 1;
+            }
         }
-        return Ok((snapshot, size as u32));
+        debug_assert_eq!(copied, size, "SIZE counts the dictionary's entries");
+        return Ok((snapshot, copied as u32));
     }
     Err(VmError::Layout(
         "method dictionary snapshot: the dictionary kept changing",
@@ -1182,7 +1181,11 @@ pub fn behavior_install_method(
     // Slice WS-K34 (m2): the method one the runtime made — the compilers' and the boot's lowering
     // allocates it runtime-protected after the verifier accepted it —, never a `CompiledMethod
     // basicNew:` filled through the barrier, whose bytecodes nothing verified (§28.3).
+    // Slice WS-M1 (ADR-039 B): the selector a completed Symbol, whose hash — where the dictionary
+    // keeps it — is final; one still under construction (`Symbol basicNew:`) would change its hash,
+    // and its bytes, once installed.
     if !interp.is_instance_of_well_known(heap, selector, well_known_classes::SYMBOL)
+        || !heap.is_completed(selector)
         || !interp.is_instance_of_well_known(heap, new_method, well_known_classes::COMPILED_METHOD)
         || !interp.is_runtime_code(heap, new_method)
         || !interp.is_recorded_behavior(heap, class)
@@ -1267,105 +1270,161 @@ pub fn behavior_install_method(
     // first (a dictionary for a class without one, larger arrays for a full one), then the
     // dictionary is re-read and rewritten with the world stopped, so no worker looks it up half
     // changed and every worker sees the new method once the round is released. A worker that
-    // changed the dictionary meanwhile makes the preparation stale: then it is done again.
+    // changed the dictionary meanwhile can make the preparation stale: then it is done again.
     loop {
         let mark = interp.scratch.len();
-        let current = rt_slot(
+        let prepared = prepare_installation(
+            interp,
             heap,
+            process,
             call.receiver(process),
-            class_object::METHOD_DICTIONARY,
+            call.arg(process, 0),
         )?;
-        let fresh = if current.is_null() || current == interp.nil {
-            Some(build_method_dictionary(interp, heap, process)?)
-        } else {
-            let size = rt_int(heap, current, method_dictionary::SIZE)? as usize;
-            let selectors = rt_slot(heap, current, method_dictionary::SELECTORS)?;
-            if size >= heap.len(selectors) {
-                alloc_runtime_arrays(interp, heap, process, (size * 2).max(4))?;
-            }
-            None
-        };
-        let mut stop = interp.stop_world(heap, process);
+        let stop = code_stop(interp, heap, process);
         let (class, selector, new_method) = (
             call.receiver(process),
             call.arg(process, 0),
             call.arg(process, 1),
         );
-        let mut dictionary = rt_slot(&stop, class, class_object::METHOD_DICTIONARY)?;
-        if dictionary.is_null() || dictionary == interp.nil {
-            let Some(at) = fresh else {
-                drop(stop);
-                interp.scratch.truncate(mark);
-                continue;
-            };
-            dictionary = interp.scratch[at];
-            rt_set_slot(
-                &mut stop,
-                class,
-                class_object::METHOD_DICTIONARY,
-                dictionary,
-            )?;
+        let installed = install_prepared(interp, &stop, class, selector, new_method, &prepared)?;
+        if installed {
+            interp.bump_code_epoch();
         }
-        let mut selectors = rt_slot(&stop, dictionary, method_dictionary::SELECTORS)?;
-        let mut methods = rt_slot(&stop, dictionary, method_dictionary::METHODS)?;
-        let size = rt_int(&stop, dictionary, method_dictionary::SIZE)? as usize;
-        let mut found = None;
-        for i in 0..size {
-            if rt_slot(&stop, selectors, i)? == selector {
-                found = Some(i);
-                break;
-            }
-        }
-        if let Some(i) = found {
-            // ADR-033 H.9 (the batch review's m4): the replaced method, if frozen, is the region's
-            // garbage the ceiling's trigger estimates.
-            let replaced = rt_slot(&stop, methods, i)?;
-            stop.note_code_replaced(replaced);
-            rt_set_slot(&mut stop, methods, i, new_method)?;
-        } else {
-            if size >= stop.len(selectors) {
-                // Full: move the entries into the prepared arrays, if they are large enough.
-                let prepared = (fresh.is_none() && interp.scratch.len() >= mark + 2)
-                    .then(|| (interp.scratch[mark], interp.scratch[mark + 1]))
-                    .filter(|(s, _)| stop.len(*s) > size);
-                let Some((larger_selectors, larger_methods)) = prepared else {
-                    drop(stop);
-                    interp.scratch.truncate(mark);
-                    continue;
-                };
-                for i in 0..size {
-                    let (s, m) = (rt_slot(&stop, selectors, i)?, rt_slot(&stop, methods, i)?);
-                    rt_set_slot(&mut stop, larger_selectors, i, s)?;
-                    rt_set_slot(&mut stop, larger_methods, i, m)?;
-                }
-                rt_set_slot(
-                    &mut stop,
-                    dictionary,
-                    method_dictionary::SELECTORS,
-                    larger_selectors,
-                )?;
-                rt_set_slot(
-                    &mut stop,
-                    dictionary,
-                    method_dictionary::METHODS,
-                    larger_methods,
-                )?;
-                (selectors, methods) = (larger_selectors, larger_methods);
-            }
-            rt_set_slot(&mut stop, selectors, size, selector)?;
-            rt_set_slot(&mut stop, methods, size, new_method)?;
-            rt_set_slot(
-                &mut stop,
-                dictionary,
-                method_dictionary::SIZE,
-                small(size as i64 + 1),
-            )?;
-        }
-        interp.bump_code_epoch();
         drop(stop);
         interp.scratch.truncate(mark);
-        return ret(call.receiver(process));
+        if installed {
+            return ret(call.receiver(process));
+        }
     }
+}
+
+/// The world stop of a change of a method dictionary ([`Interpreter::stop_world`]), entered with
+/// what the change needs prepared. The wait for it is where another worker's change makes the
+/// preparation stale; a debug build runs there what a test set ([`before_code_stops`]).
+pub(super) fn code_stop<'h>(
+    interp: &mut Interpreter,
+    heap: &'h mut Heap,
+    process: &mut Process,
+) -> mt_heap::WorldStop<'h> {
+    #[cfg(debug_assertions)]
+    if let Some(mut change) = BEFORE_CODE_STOPS.take() {
+        change(interp, heap, process);
+        BEFORE_CODE_STOPS.set(Some(change));
+    }
+    interp.stop_world(heap, process)
+}
+
+/// What a test runs between a dictionary change's preparation and its world stop.
+#[cfg(debug_assertions)]
+pub type BeforeCodeStop = Box<dyn FnMut(&mut Interpreter, &mut Heap, &mut Process)>;
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static BEFORE_CODE_STOPS: std::cell::Cell<Option<BeforeCodeStop>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Debug builds, for the tests: has this thread run `change` — in place of another worker's —
+/// after the preparation of an installation, a removal or a class update and before its world stop
+/// ([`code_stop`]), at every one until it is set anew; `None` for nothing. A GC point, as the wait
+/// for the stop is.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn before_code_stops(change: Option<BeforeCodeStop>) {
+    BEFORE_CODE_STOPS.set(change);
+}
+
+/// What the installation of one entry into a class's method dictionary needs of the heap,
+/// allocated before the world stops ([`prepare_installation`]) and used inside the stop
+/// ([`install_prepared`]): scratch indices, since the wait for the stop is a GC point.
+pub(super) struct PreparedInstallation {
+    /// A fresh dictionary, for a class that had none.
+    dictionary: Option<usize>,
+    /// The first of two larger arrays, `SELECTORS`' then `METHODS`', for a dictionary without room.
+    arrays: Option<usize>,
+}
+
+/// Allocates what installing `selector` into the class or metaclass object `class` will need
+/// (ADR-039 D; slice WS-M1): a dictionary where it has none, larger arrays where the selector is
+/// new and the dictionary has no room for it, nothing otherwise. Pushed onto the interpreter's
+/// scratch, which the caller truncates. A GC point.
+pub(super) fn prepare_installation(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    class: Oop,
+    selector: Oop,
+) -> Result<PreparedInstallation, VmError> {
+    let mut prepared = PreparedInstallation {
+        dictionary: None,
+        arrays: None,
+    };
+    match MethodDictionary::of_class(heap, class).map_err(malformed_dictionary)? {
+        None => prepared.dictionary = Some(build_method_dictionary(interp, heap, process)?),
+        Some(current) => {
+            let found = current
+                .probe(heap, selector)
+                .map_err(malformed_dictionary)?
+                .found;
+            let size = current.size() + 1;
+            if !found && !has_room(size, current.capacity()) {
+                prepared.arrays = Some(interp.scratch.len());
+                alloc_runtime_arrays(interp, heap, process, capacity_for(size))?;
+            }
+        }
+    }
+    Ok(prepared)
+}
+
+/// Installs `method` under `selector` in the class or metaclass object `class`, with the world
+/// stopped (`heap` the stop's) and nothing allocated: `prepared`'s dictionary where the class has
+/// none, its larger arrays where the dictionary has no room for a new entry. Answers whether it
+/// did; `false`, with nothing written, where the preparation is stale — another worker changed the
+/// dictionary before the stop — and the caller prepares again.
+pub(super) fn install_prepared(
+    interp: &Interpreter,
+    heap: &Heap,
+    class: Oop,
+    selector: Oop,
+    method: Oop,
+    prepared: &PreparedInstallation,
+) -> Result<bool, VmError> {
+    let current = MethodDictionary::of_class(heap, class).map_err(malformed_dictionary)?;
+    let mut dictionary = match (current, prepared.dictionary) {
+        (Some(dictionary), _) => dictionary,
+        (None, Some(at)) => {
+            let fresh = interp.scratch[at];
+            heap.set_slot(class, class_object::METHOD_DICTIONARY, fresh);
+            MethodDictionary::read(heap, fresh).map_err(malformed_dictionary)?
+        }
+        (None, None) => return Ok(false),
+    };
+    let mut inserted = dictionary
+        .insert(heap, selector, method)
+        .map_err(malformed_dictionary)?;
+    if inserted == Inserted::Full {
+        // The entries into the prepared arrays, if they are large enough by now.
+        let larger = prepared
+            .arrays
+            .map(|at| (interp.scratch[at], interp.scratch[at + 1]))
+            .filter(|(selectors, _)| has_room(dictionary.size() + 1, heap.len(*selectors)));
+        let Some((selectors, methods)) = larger else {
+            return Ok(false);
+        };
+        inserted = dictionary
+            .move_into(heap, selectors, methods)
+            .and_then(|()| dictionary.insert(heap, selector, method))
+            .map_err(malformed_dictionary)?;
+    }
+    match inserted {
+        // ADR-039 C.2: the methods the method cache's size follows.
+        Inserted::Added => interp.world.methods_added(1),
+        // ADR-033 H.9 (the batch review's m4): the replaced method, if frozen, is the region's
+        // garbage the ceiling's trigger estimates.
+        Inserted::Replaced(replaced) => heap.note_code_replaced(replaced),
+        Inserted::Full => return Ok(false),
+    }
+    Ok(true)
 }
 
 /// A fresh, empty method dictionary (runtime-protected; its class is `Array` because the corpus
@@ -1388,7 +1447,7 @@ fn build_method_dictionary(
         let array = interp.alloc(
             heap,
             process,
-            AllocRequest::pointers(array_class, 4).with_tag(Tag::RUNTIME),
+            AllocRequest::pointers(array_class, MIN_CAPACITY).with_tag(Tag::RUNTIME),
         )?;
         rt_set_slot(heap, interp.scratch[at], slot, array)?;
     }
@@ -1397,7 +1456,7 @@ fn build_method_dictionary(
 }
 
 /// Two empty runtime-protected `Array`s of `capacity` slots pushed onto the interpreter's
-/// scratch (the larger selector and method arrays of a full dictionary).
+/// scratch (the selector and method arrays a dictionary grows into, or shrinks into).
 fn alloc_runtime_arrays(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1417,7 +1476,11 @@ fn alloc_runtime_arrays(
 }
 
 /// `Behavior >> removeSelector:` with the epoch bump, at the code-modification boundary (the
-/// dictionary is read and rewritten with the world stopped, ADR-015 H7).
+/// dictionary is read and rewritten with the world stopped, ADR-015 H7): the entries after the
+/// removed one shift back (ADR-039 B; slice WS-M1). A removal that leaves fewer than a quarter of
+/// the slots taken moves the entries into smaller arrays, allocated before the stop; where the
+/// heap refuses them, or another worker changed the dictionary meanwhile, it keeps the arrays it
+/// has — a removal never fails for memory.
 pub fn behavior_remove_selector(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1434,43 +1497,83 @@ pub fn behavior_remove_selector(
     if !interp.is_recorded_behavior(heap, class) {
         return Ok(PrimResult::Fail);
     }
-    let mut stop = interp.stop_world(heap, process);
+    let mark = interp.scratch.len();
+    let smaller = prepare_shrinking(interp, heap, process, class)?;
+    let stop = code_stop(interp, heap, process);
     let (class, selector) = (call.receiver(process), call.arg(process, 0));
-    let dictionary = rt_slot(&stop, class, class_object::METHOD_DICTIONARY)?;
-    if dictionary.is_null() || dictionary == interp.nil {
-        return Ok(PrimResult::Fail);
+    let removed = remove_prepared(interp, &stop, class, selector, smaller)?;
+    if removed {
+        interp.bump_code_epoch();
     }
-    let selectors = rt_slot(&stop, dictionary, method_dictionary::SELECTORS)?;
-    let methods = rt_slot(&stop, dictionary, method_dictionary::METHODS)?;
-    let size = rt_int(&stop, dictionary, method_dictionary::SIZE)? as usize;
-    for i in 0..size {
-        if rt_slot(&stop, selectors, i)? == selector {
-            // ADR-033 H.9 (the batch review's m4): the removed method, if frozen, is the region's
-            // garbage the ceiling's trigger estimates.
-            let removed = rt_slot(&stop, methods, i)?;
-            stop.note_code_replaced(removed);
-            let last = size - 1;
-            let (s, m) = (
-                rt_slot(&stop, selectors, last)?,
-                rt_slot(&stop, methods, last)?,
-            );
-            let nil = interp.nil;
-            rt_set_slot(&mut stop, selectors, i, s)?;
-            rt_set_slot(&mut stop, methods, i, m)?;
-            rt_set_slot(&mut stop, selectors, last, nil)?;
-            rt_set_slot(&mut stop, methods, last, nil)?;
-            rt_set_slot(
-                &mut stop,
-                dictionary,
-                method_dictionary::SIZE,
-                small(last as i64),
-            )?;
-            interp.bump_code_epoch();
-            drop(stop);
-            return ret(call.receiver(process));
+    drop(stop);
+    interp.scratch.truncate(mark);
+    if removed {
+        ret(call.receiver(process))
+    } else {
+        Ok(PrimResult::Fail)
+    }
+}
+
+/// Allocates the smaller arrays the removal of one entry from `class`'s dictionary will move the
+/// others into, where it leaves fewer than a quarter of the slots taken (`shrunk_capacity`):
+/// the scratch index of the first, `None` where the arrays stay. A GC point.
+fn prepare_shrinking(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    class: Oop,
+) -> Result<Option<usize>, VmError> {
+    let current = MethodDictionary::of_class(heap, class).map_err(malformed_dictionary)?;
+    let Some(capacity) =
+        current.and_then(|d| shrunk_capacity(d.size().saturating_sub(1), d.capacity()))
+    else {
+        return Ok(None);
+    };
+    let at = interp.scratch.len();
+    match alloc_runtime_arrays(interp, heap, process, capacity) {
+        Ok(()) => Ok(Some(at)),
+        Err(VmError::Allocation(_) | VmError::AllocFault(_)) => {
+            interp.scratch.truncate(at);
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Removes `selector` from the dictionary of the class or metaclass object `class`, with the world
+/// stopped (`heap` the stop's) and nothing allocated, and moves the entries left into the arrays
+/// [`prepare_shrinking`] prepared at `smaller` where they are what the dictionary now shrinks to.
+/// Answers whether `class` had the selector.
+fn remove_prepared(
+    interp: &Interpreter,
+    heap: &Heap,
+    class: Oop,
+    selector: Oop,
+    smaller: Option<usize>,
+) -> Result<bool, VmError> {
+    let current = MethodDictionary::of_class(heap, class).map_err(malformed_dictionary)?;
+    let Some(mut dictionary) = current else {
+        return Ok(false);
+    };
+    let Some(removed) = dictionary
+        .remove(heap, selector)
+        .map_err(malformed_dictionary)?
+    else {
+        return Ok(false);
+    };
+    // ADR-033 H.9 (the batch review's m4): the removed method, if frozen, is the region's garbage
+    // the ceiling's trigger estimates.
+    heap.note_code_replaced(removed);
+    interp.world.method_removed();
+    if let Some(at) = smaller {
+        let (selectors, methods) = (interp.scratch[at], interp.scratch[at + 1]);
+        if shrunk_capacity(dictionary.size(), dictionary.capacity()) == Some(heap.len(selectors)) {
+            dictionary
+                .move_into(heap, selectors, methods)
+                .map_err(malformed_dictionary)?;
         }
     }
-    Ok(PrimResult::Fail)
+    Ok(true)
 }
 
 /// `Behavior >> isAbstract`: `Object`, the branch roots, `#kind : #abstract` classes (a recorded
@@ -1922,7 +2025,7 @@ pub fn value_from_fields(
         .numeric_values(heap)
         .and_then(|v| v.describe_class(heap, index))
         .map_or(record.instance_size as usize, |d| d.field_names.len());
-    if record.format != Format::Pointers || heap.len(fields) != expected {
+    if record.format != Format::Pointers || interp.logical_len(heap, fields) != expected {
         return Ok(PrimResult::Fail);
     }
     // The fields are read through the barrier with the caller's authority before anything is
@@ -2228,16 +2331,13 @@ pub fn methods_holding_bindings_named(
             {
                 continue;
             }
-            let md = rt_slot(heap, behavior, class_object::METHOD_DICTIONARY)?;
-            if md.is_null() || md == interp.nil {
+            let Some(dictionary) =
+                MethodDictionary::of_class(heap, behavior).map_err(malformed_dictionary)?
+            else {
                 continue;
-            }
-            let selectors = rt_slot(heap, md, method_dictionary::SELECTORS)?;
-            let methods = rt_slot(heap, md, method_dictionary::METHODS)?;
-            let size = rt_int(heap, md, method_dictionary::SIZE)? as usize;
+            };
             let mut linked = None;
-            for j in 0..size {
-                let method = rt_slot(heap, methods, j)?;
+            for (selector, method) in dictionary.entries(heap) {
                 if let Some(binding) = binding_named_in(interp, heap, method, key, 0)? {
                     // Asked once a method matched: a behavior no path of the image reaches is
                     // never answered (the re-check of slice WS-K43, n5).
@@ -2248,7 +2348,6 @@ pub fn methods_holding_bindings_named(
                     if !reached {
                         break;
                     }
-                    let selector = rt_slot(heap, selectors, j)?;
                     interp.scratch.extend([behavior, selector, binding]);
                 }
             }

@@ -42,6 +42,7 @@ use crate::ids::{IdExhausted, IdGenerator, mix64};
 use crate::space::{
     ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, ChunkTable, HEADER_WORDS, LEVEL0_CHUNK_WORDS,
     MEMBER_CHUNK_WORDS, NESTED_CHUNK_WORDS, body_words, chunk_words_for, header_words,
+    room_chunk_words,
 };
 use crate::{Heap, Roots};
 
@@ -474,12 +475,25 @@ impl Heap {
     /// Ordinary chunk size for the active space (see [`chunk_words_for`]): since slice WS-R1P.1
     /// from the logical threshold, the live words and the budget above them, not the index the
     /// copy's chunk tails move (ADR-032 C.3), so a TLAB's size is the same at any copy thread count.
-    fn chunk_words(&self) -> usize {
-        chunk_words_for(
-            self.shared.capacity_words(),
-            self.shared.config.max_words,
-            self.shared.worker_count() as usize,
-        )
+    ///
+    /// Since slice WS-LS0 (ADR-032 E.11.7's F2 and F3 (c)) bounded by the room as well
+    /// ([`room_chunk_words`]): a quarter of the budget the last collection left between the
+    /// workers, so that under a fixed heap or a ceiling near the live words the first refills of a
+    /// few workers no longer take the whole room while the others' chunks are dropped nearly empty
+    /// at the next collection. One worker's chunk is bounded only under `--low-latency`, where it
+    /// would starve the domains' carves of space 3; alone it takes the room's last words as before
+    /// (`reserve`'s `min(room)`). Answers the size and whether the bound took it below today's
+    /// size, where a request above half of it gets a chunk of its own ([`Heap::reserve`]).
+    fn chunk_words(&self) -> (usize, bool) {
+        let workers = self.shared.worker_count() as usize;
+        let capacity = self.shared.capacity_words();
+        let today = chunk_words_for(capacity, self.shared.config.max_words, workers);
+        if workers <= 1 && !self.shared.low_latency() {
+            return (today, false);
+        }
+        let budget = capacity.saturating_sub(self.shared.live.load(Ordering::Acquire));
+        let bounded = room_chunk_words(today, budget, workers);
+        (bounded, bounded < today)
     }
 
     /// Writes the private top of every open chunk of this worker into the shared chunk table,
@@ -594,9 +608,13 @@ impl Heap {
             return Some(start);
         }
         // The slow path: a new chunk (no shared state is read on the fast path above).
-        let chunk_words = self.chunk_words();
+        let (chunk_words, bounded) = self.chunk_words();
         let frame = &self.state.frames[fi];
-        if total > chunk_words {
+        // A request above today's size gets a chunk of its own size; where the room bounds the
+        // size (F2), one above half of it too, so that a chunk near the object's size does not
+        // leave most of itself as a tail (ADR-032 E.11.7: at 24M and four workers a 274-word chunk
+        // held one 202-word Array).
+        if total > chunk_words || (bounded && total > chunk_words / 2) {
             return self.open_chunk(total, limit, true, fi);
         }
         // A chunk never asks for more than the room left below `limit` (a smaller last chunk
@@ -1377,7 +1395,7 @@ mod tests {
         }
         assert_eq!(h.collections(), 0, "no collection came unasked");
         let sizes: Vec<usize> = seen.iter().map(|&(s, e)| e - s).collect();
-        let cap = h.chunk_words();
+        let cap = h.chunk_words().0;
         assert!(
             sizes.windows(2).all(|w| w[1] == (w[0] * 2).min(cap)),
             "doubling across the runs: {sizes:?}"
@@ -1788,7 +1806,7 @@ mod tests {
                     .expect("the newest object's chunk");
                 assert_eq!(c.attempt, Some(label));
                 if !seen.iter().any(|&(s, e, _)| (s, e) == (c.start, c.end)) {
-                    seen.push((c.start, c.end, h.chunk_words()));
+                    seen.push((c.start, c.end, h.chunk_words().0));
                 }
             }
             h.end_attempt(W0, label).unwrap();
@@ -1865,5 +1883,131 @@ mod tests {
         drop(h1);
         assert!(h0.discard_attempt(AttemptId(44)).unwrap() >= 1);
         check(&h0, &[AttemptId(44)], "after the discard");
+    }
+
+    /// Words allocated per collection over the room (ADR-032 E.11.7's F2; slice WS-LS0): a fixed
+    /// heap whose room holds fewer than four of today's chunks, four workers' allocators taking
+    /// turns, each allocating one object of 202 words a turn, none kept. Answers the words the
+    /// turns allocated over the collections they led, divided by the room.
+    fn words_per_collection_over_room(turns: usize) -> f64 {
+        use std::sync::{Arc, atomic::AtomicUsize};
+        const WORKERS: usize = 4;
+        let fixed = 1 << 16;
+        let mut h0 = Heap::new(HeapConfig {
+            workers: WORKERS as u32,
+            ..HeapConfig::fixed(fixed)
+        });
+        let class = ClassIndex::new(2).unwrap();
+        let today = chunk_words_for(h0.shared.capacity_words(), h0.shared.config.max_words, 4);
+        // The live set: Arrays of 200 slots kept until the room after a collection is 2 to 2.5
+        // of today's chunks, so that two workers' first refills and a third's last words take
+        // it before the fourth's refill leads the next collection.
+        let mut keep = RootSet::new();
+        let room = |h: &Heap| h.shared.capacity_words() - h.shared.live.load(Ordering::Acquire);
+        h0.collect(&mut [&mut keep]);
+        while room(&h0) > 2 * today + today / 2 {
+            let o = h0
+                .alloc(W0, &mut keep, AllocRequest::pointers(class, 200))
+                .unwrap();
+            keep.push(o);
+            h0.collect(&mut [&mut keep]);
+        }
+        let room = room(&h0);
+        assert!(
+            room < 4 * today,
+            "the room ({room}) holds fewer than four chunks of {today}"
+        );
+        let shared = Arc::clone(&h0.shared);
+        let turn = Arc::new(AtomicUsize::new(0));
+        let before = shared.collections();
+        let mut handles = vec![(h0, keep)];
+        for k in 1..WORKERS {
+            handles.push((
+                Arc::clone(&shared).attach(WorkerId(k as u32)),
+                RootSet::new(),
+            ));
+        }
+        let threads: Vec<_> = handles
+            .into_iter()
+            .enumerate()
+            .map(|(k, (mut h, mut roots))| {
+                let turn = Arc::clone(&turn);
+                std::thread::spawn(move || {
+                    h.register_idle_thread();
+                    for i in 0..turns {
+                        let mine = i * WORKERS + k;
+                        // The others' turns pass while this worker waits, lent and held by any
+                        // collection they lead.
+                        h.idle(&mut [&mut roots], || {
+                            while turn.load(Ordering::Acquire) != mine {
+                                std::hint::spin_loop();
+                            }
+                        });
+                        let w = h.worker;
+                        h.alloc(w, &mut roots, AllocRequest::pointers(class, 200))
+                            .unwrap();
+                        turn.store(mine + 1, Ordering::Release);
+                    }
+                    h.idle(&mut [&mut roots], || {
+                        while turn.load(Ordering::Acquire) != turns * WORKERS {
+                            std::hint::spin_loop();
+                        }
+                    });
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        let collections = (shared.collections() - before).max(1) as f64;
+        let words = (turns * WORKERS * (header_words(200) + 200)) as f64;
+        words / collections / room as f64
+    }
+
+    /// ADR-032 E.11.7's F2 (slice WS-LS0; the forcing test of E.11.8): with the TLAB bounded by
+    /// the room, a request above half of it in a chunk of its own, the four workers allocate at
+    /// least 0.8 of the room between two collections; on main 86601f54 to c52e00f6 about 0.26
+    /// (two workers' 1 024-word chunks and a third's last words took the room, the fourth's
+    /// refill led the collection, and their tails were dropped).
+    #[test]
+    fn four_workers_fill_a_tight_fixed_heaps_room_before_it_collects() {
+        let share = words_per_collection_over_room(100);
+        assert!(
+            share >= 0.8,
+            "words per collection over the room: {share:.2}"
+        );
+    }
+
+    /// The bound of F2 leaves the default heap's chunk sizes as they were (slice WS-LS0): with
+    /// neither a ceiling nor a fixed heap the rule's budget stays above a third of the live words,
+    /// where the cap lies over today's size — at one worker and at four, before and after
+    /// collections with a live set.
+    #[test]
+    fn the_default_heaps_chunk_sizes_are_unchanged() {
+        for workers in [1, 4] {
+            let mut h = Heap::new(HeapConfig {
+                workers,
+                ..HeapConfig::default()
+            });
+            let mut roots = RootSet::new();
+            for round in 0..4 {
+                for _ in 0..2_000 {
+                    alloc(&mut h, &mut roots, 30);
+                }
+                if round % 2 == 1 {
+                    h.collect(&mut [&mut roots]);
+                }
+                let today = chunk_words_for(
+                    h.shared.capacity_words(),
+                    h.shared.config.max_words,
+                    workers as usize,
+                );
+                assert_eq!(
+                    h.chunk_words(),
+                    (today, false),
+                    "{workers} workers, round {round}"
+                );
+            }
+        }
     }
 }

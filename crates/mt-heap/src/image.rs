@@ -10,7 +10,7 @@
 use std::sync::atomic::Ordering;
 
 use mt_core::layout::{special_objects, well_known_classes};
-use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Oop, OopKind, WorkerId};
+use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Header1, Oop, OopKind, WorkerId};
 
 use crate::alloc::WorkerState;
 use crate::classes::{ClassRecord, ClassTable, ImmediateClasses};
@@ -22,8 +22,11 @@ use crate::{Heap, HeapConfig, RootSet, Roots, SharedHeap, lock};
 
 /// The first eight bytes of every image.
 pub const MAGIC: [u8; 8] = *b"MTIMAGE\0";
-/// Format version written by this crate.
-pub const FORMAT_VERSION: u64 = 1;
+/// The format version this crate writes, and the one it reads: until 1.0 no image of another
+/// format is loaded (ADR-039 G; the administrator's decision D201 (1)), since an image is a build
+/// artefact its sources rebuild (§33, decision D2). 2 since 0.9.0's first batch: the symbol table
+/// hashed (ADR-038 B; slice WS-S1) and every method dictionary (ADR-039 B; slice WS-M1).
+pub const FORMAT_VERSION: u64 = 2;
 const SEGMENT_METADATA: u64 = 1;
 const SEGMENT_HEAP: u64 = 2;
 const SEGMENT_SYMBOLS: u64 = 3;
@@ -84,7 +87,11 @@ impl std::fmt::Display for ImageError {
         match self {
             ImageError::Truncated => f.write_str("truncated image"),
             ImageError::BadMagic => f.write_str("not a ManyTalk image"),
-            ImageError::UnsupportedVersion(v) => write!(f, "unsupported image format version {v}"),
+            ImageError::UnsupportedVersion(v) => write!(
+                f,
+                "unsupported image format version {v}: this ManyTalk reads format \
+                 {FORMAT_VERSION}; rebuild it with `manytalk build` (or `build --project`)"
+            ),
             ImageError::Corrupt(what) => write!(f, "corrupt image: {what}"),
             ImageError::AttemptOpen(a) => write!(f, "cannot save: attempt {} is open", a.0),
             ImageError::BelowHeapLimit {
@@ -560,7 +567,7 @@ impl Heap {
             .chain(class_oops)
             .chain(persisted.iter().copied());
         validate(
-            words, &chunks, saved_base, nil, image_root, &classes, roots, &ids,
+            words, &chunks, saved_base, nil, image_root, &classes, roots, &ids, hash_salt,
         )?;
 
         let config = HeapConfig {
@@ -877,7 +884,11 @@ fn all_ascii(body: &[u64], len: usize) -> bool {
 /// in the identity branch, since it is never a value's; and no header carries the collector's
 /// bits, the forwarding bit or the GC mark, which a copy writes in its from-space only. Since slice
 /// WS-K93 (the administrator's decision D190 (2)) no object of the well-known classes of nil, true
-/// and false is any but nil, true or false.
+/// and false is any but nil, true or false. Since slice WS-S1 the image's symbol table is what
+/// every probe relies on ([`crate::symbols::validate`]; ADR-038 B), and every completed Symbol, in
+/// the table or not, has a UTF-8 name and that name's hash ([`crate::symbols::validate_symbol`]).
+/// Since slice WS-M1 every method dictionary is what every lookup relies on
+/// ([`crate::method_dictionary::validate_loaded`]; ADR-039 E.1).
 #[allow(clippy::too_many_arguments)]
 fn validate(
     words: &[u64],
@@ -888,6 +899,7 @@ fn validate(
     classes: &ClassTable,
     roots: impl Iterator<Item = Oop>,
     ids: &IdTable,
+    hash_salt: u64,
 ) -> Result<(), ImageError> {
     let mut starts = vec![false; words.len()];
     let mut objects_with_id = 0usize;
@@ -997,6 +1009,8 @@ fn validate(
             OopKind::Null | OopKind::Deferred => false,
         }
     };
+    let symbol_class = well_known(well_known_classes::SYMBOL);
+    let mut name = Vec::new();
     for c in chunks {
         let mut i = c.start;
         while i < c.top {
@@ -1018,18 +1032,36 @@ fn validate(
                     ));
                 }
             }
+            // D205 (slice WS-PF6; RV-PF6's finding 4): RESIZED marks an identity object
+            // `basicResize:` shrank — never a value, which the primitive refuses, and never
+            // region 0's (tag 2, the one shared tag an image carries: the save carries no shared
+            // region), which it refuses too, so that a shared read reads every byte —, whose
+            // dropped tail holds a valid logical length (`resized_len`, the heap's own rule).
+            if h0.resized() {
+                let body = &words[i + shape.body_offset..i + shape.total_words()];
+                if h0.branch() != Branch::Identity
+                    || h0.completed()
+                    || Header1::from_raw(words[i + 1]).tag().0 == mt_core::layout::IMAGE_SHARED_TAG
+                    || crate::resized_len(|k| body[k], shape.format, shape.len).is_none()
+                {
+                    return Err(ImageError::Corrupt(
+                        "RESIZED on an object without a valid logical length",
+                    ));
+                }
+            }
             // ADR-023 D.1 (slice WS-W2.2): an ephemeron is an identity object the collector
             // writes, never a value's — completion refuses it, and so does the loader.
             if shape.format == Format::Ephemeron && h0.branch() == Branch::Value {
                 return Err(ImageError::Corrupt("an ephemeron in the value branch"));
             }
             // ADR-T01 D.1 (the decision T10; slice tessera-hood-standin): REMOTE only on a
-            // stand-in's shape — an identity byte object of the stand-in's size, not completed, of
-            // tag 1 —, so that a hand-made image cannot route another object's sends to the
+            // stand-in's shape — an identity byte object of the stand-in's size, not completed, not
+            // RESIZED (its body is whole: `basicResize:` refuses tag 1), of tag 1 —, so that a hand-made image cannot route another object's sends to the
             // stand-ins' protocol or make `identityEqual` compare its words as an OID.
             if h0.remote()
                 && !(h0.branch() == Branch::Identity
                     && !h0.completed()
+                    && !h0.resized()
                     && shape.format == Format::Bytes
                     && shape.len == mt_core::layout::stand_in::SIZE
                     && mt_core::Header1::from_raw(words[i + 1]).tag() == mt_core::Tag::VALUE)
@@ -1050,12 +1082,27 @@ fn validate(
                     "ASCII kind on an object that is not an all-ASCII byte value",
                 ));
             }
+            // ADR-038 B (RV-S1's finding 3): every completed Symbol, interned or a program's copy.
+            if symbol_class == Some(h0.class_index()) && h0.completed() {
+                crate::symbols::validate_symbol(words, i, &shape, hash_salt, &mut name)?;
+            }
             i += shape.total_words();
         }
     }
     for o in roots {
         check(o, "dangling root")?;
     }
+    crate::symbols::validate(words, index_of, nil, image_root, symbol_class, hash_salt)?;
+    // ADR-039 E.1 (slice WS-M1): every method dictionary of the class table.
+    crate::method_dictionary::validate_loaded(
+        words,
+        base,
+        nil,
+        classes,
+        symbol_class,
+        well_known(well_known_classes::COMPILED_METHOD),
+    )
+    .map_err(ImageError::Corrupt)?;
     if ids.len() != objects_with_id {
         return Err(ImageError::Corrupt("IdTable size disagrees with HAS_ID"));
     }

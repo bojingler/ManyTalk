@@ -33,10 +33,11 @@ mt-values         descriptors, equality domains, completion, semantic =/hash,
                   (integers, fractions, scaled decimals, floats; §1.8.4); on the branch
                   TESSERA a Float's eight IEEE 754 bytes (ADR-T01 E.2, F row H9)
 mt-heap           shared heap, worker handles + TLABs, chunks, moving GC, safepoint handshake,
-                  IdTable, image I/O; the parallel copy and its copy threads, the heap rule,
+                  IdTable, image I/O; the hashed method dictionaries (`method_dictionary`,
+                  ADR-039); the parallel copy and its copy threads, the heap rule,
                   the count-up (ADR-032); the tag census; the weak policy, the ephemeron
-                  fixpoint and the ephemeron roots' interface, the weak symbol table
-                  (ADR-022 J row 5, ADR-023)
+                  fixpoint and the ephemeron roots' interface, the hashed, weak symbol table
+                  and the Symbols' hash (`symbols`, `hash`; ADR-022 J row 5, ADR-023, ADR-038)
 mt-core           Oop tagging, header layout, IDs, error categories; the stacks' type
 mt-syntax → mt-compiler → mt-bytecode      (compiler side; mt-bytecode is shared with the runtime)
 mt-net            external effects: sockets, files, clock, entropy
@@ -48,18 +49,32 @@ Dependencies point downward. Two traits break the cycles the runtime would other
 - `Quiescer`: authority asks the scheduler for a safepoint handshake.
 - `Roots`: the heap asks every holder of references to enumerate them for GC, told which visit of
   the collection's stop it is — once in a copy, twice in a sliding compaction's (to mark, then to
-  rewrite) — and given the same oops in the same order each time (ADR-034 A.5; WS-RC0).
+  rewrite) — and given the same oops in the same order each time (ADR-034 A.5; WS-RC0). The
+  interpreter's world keys nothing by oops since WS-PF6, which took its table of resized objects
+  away: a resized object carries its logical length (D205; [part 2](object-header.md)), so none
+  of its visits rebuilds anything.
 
 The interpreter reaches the tool that hosts it through a third trait, `Host` (`mt_interp::traits`:
 the transcript, the compilers' entries, the `Web-*` operations), which roots nothing: a host keeps
 no oop past a call, so that every collection, a global stop or a domain's local collection
 (ADR-037), finds every live object among the roots it reads; the young space's audit counts three
 host rows safe on that contract (slice WS-Y1;
-[part 9](bootstrap-and-corpus.md#the-primitive-table-and-the-versions)).
+[part 9](bootstrap-and-corpus.md#the-primitive-table-and-the-versions)). A byte object a host
+service takes (a file's or a socket's bytes) is read up to its logical size, which `basicResize:`
+may have made smaller than the physical one (slice WS-PF6's review RV-PF6; D205).
 
 How the interpreter and authority treat a store or a conflict inside a transaction is decided by
 mode-specialised dispatch ([part 3](ownership-and-authority.md#attempt-modes)), not by a trait: the
 `TxPolicy` trait an earlier layer map named was never built (ADR-019).
+
+The `manytalk` crate's session (`session.rs`) opens a command's heap from its options
+(`--heap-limit`, `--heap-fixed`, else the default ceiling) and, for every session opened from an
+image (`run`, `test`, `serve`, `mcp`), turns the heap's low-space reporter on with the setting its
+line names (`RuntimeOptions::heap_setting_text`; ADR-032 E.11.4 part 1, WS-LS1;
+[part 5](heap-and-collector.md#the-heap-rule-and-the-ceiling)); `test`'s results file carries the
+session's episodes (`low_space`). `RuntimeDiagnostics lowSpace` is a diagnostics primitive of
+`mt_interp` (`lowSpaceStats`); the feature `count-up-knobs` of `mt_interp` puts the probe's record
+in `copyThreads`' thirteenth field since WS-LS2.
 
 Above the crates, the image carries the kernel written in ManyTalk, built from `corpus/`
 ([part 9](bootstrap-and-corpus.md)). Among it are the in-image compiler
@@ -114,6 +129,28 @@ the invariants of ADR-036 B:
 - every reference store through the store site's helper;
 - the interpreter's polls and step counts;
 - `locate`'s checks.
+
+**The method cache** (ADR-026 B.5, ADR-039 C.2; WS-SC1, WS-M2) is each worker's own: sets of two
+ways, 64 bytes a set, the set chosen by the receiver's class index and the selector's identity
+hash.
+
+- *Its size* follows the image's methods, counted at the session's start and by every class
+  definition, installation and removal (those of a class since redefined or removed stay in the
+  class table and stay counted): a set per 8 methods, a power of two from 1 024 to 16 384 sets (64 KiB to 1 MiB a
+  worker), or what `--method-cache-sets` fixes. When the methods have doubled, a collection's
+  clear asks for the new size and the worker's first miss after it allocates the arrays. Nothing is
+  allocated inside the stop, and a refused allocation keeps the old arrays until the next
+  collection.
+- *An entry answers under its stamp*: the code epoch and the count of the cache's clears. So a
+  code modification empties every worker's cache at once, and the clear of a collection, which the
+  stop's leader makes for every worker, is one increment whatever the size.
+
+**A method cache's miss** (ADR-039 B, C.1; WS-M1) walks the superclass chain and makes one probe
+sequence in each class's method dictionary: from the selector's home slot, the low bits of its
+identity hash, to the selector or the first free slot. The hash is read once for the chain, so a
+miss costs what the number of classes it passes costs, whatever their sizes. The dictionaries'
+layout and every change of one are `mt_heap::method_dictionary`'s
+([part 7](syntax-sources-image.md#packages-declarations-and-the-image-format)).
 
 **Sends and returns** are compiled (WS-J1b):
 
@@ -227,7 +264,9 @@ executor, and costs nothing where it is off
   `local_route` but the slot's) and the worker's fast frame
   ([part 5](heap-and-collector.md#the-process-local-young-space)), a bump; anything else takes the
   route with its reasons, the due collection and the refill out of line
-  (`alloc_low_latency_slow`), which open the frame again. Debug builds assert that every object
+  (`alloc_low_latency_slow`), which open the frame again; a refill refused for a carved-out space 3
+  asks the global stop and carves again, asking again only after a stop it parked through rather
+  led (WS-LS0; ADR-032 E.11.7's F3 (a)). Debug builds assert that every object
   the fast path places passes `local_route` and B.1's size cut, headers counted (review RV-Y7's
   finding: the fast path's cut once missed them). Compiled code allocates through the helpers and
   so through the same path (ADR-037 B.1).

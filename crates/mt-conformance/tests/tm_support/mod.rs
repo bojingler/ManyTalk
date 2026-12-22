@@ -549,7 +549,9 @@ impl ExecSession {
             Executors::Parallel(workers) => {
                 let shared = Arc::clone(heap.shared());
                 shared.ensure_workers(workers);
-                let threads = (1..workers)
+                // Every handle is attached before the first worker runs: `attach` waits for a round in
+                // progress, and a round a running worker leads waits for this thread's own handle.
+                let others: Vec<_> = (1..workers)
                     .map(|i| {
                         let worker_heap = shared.attach(WorkerId(i));
                         let worker_interp = interp.sibling(
@@ -558,6 +560,12 @@ impl ExecSession {
                             Box::new(mt_interp::StubBigIntegers),
                             Box::new(mt_interp::NullHost::default()),
                         );
+                        (worker_interp, worker_heap)
+                    })
+                    .collect();
+                let threads = others
+                    .into_iter()
+                    .map(|(worker_interp, worker_heap)| {
                         thread::spawn(move || {
                             let (mut interp, mut heap) = (worker_interp, worker_heap);
                             Executor::pool_worker(&mut interp, &mut heap).run_worker();

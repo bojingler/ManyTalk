@@ -44,12 +44,14 @@ Files changed on disk, and a second process (ADR-035 K.7, K.8; the administrator
 
 The standing grants (the administrator's decision D145; slice WS-MV7). An overwrite's approval asked for a Claude Code session carries a third choice — replace, and don't ask again for this session —, which approvals.answer takes as #grant; approvals.list and approvals.subscribe answer the grants in force beside the approvals (standingGrants, describeGrant:), the approval events add granted and grantEnded, and approvals.revoke { grant } hands the listener the user's Revoke with my session's id (revokeGrant:id:, HttpServer >> revokeGrant:presenting:), taken from a live tab alone.
 
-Waiting for events (slice WS-K89; the administrator's decision D189, round GC0's M0; ADR-035's notes of the slice). A durable session made over a connection that signals its input — an MCP workspace's McpChannel (signalsInput) — waits for events rather than polling its connection every pollTimeoutMillis (waitsForEvents, decided at serveAs:token:queue:control:): a slice reads my process's event count first, and with no message waiting waits for an event or my next deadline (awaitEvent, nextDeadline) — the channel's requests, the listener's, the shared actors, my evaluator's answers (each forwarded request's future watched), every queue my pump takes (watched:); detached, the grace's end too. No wait lasts over backstopMillis; a backstop wake looks without allocating (probe) and counts work no signal announced (missedWakes). A browser tab's session polls its socket as before."
+Waiting for events (slice WS-K89; the administrator's decision D189, round GC0's M0; ADR-035's notes of the slice). A durable session made over a connection that signals its input — an MCP workspace's McpChannel (signalsInput) — waits for events rather than polling its connection every pollTimeoutMillis (waitsForEvents, decided at serveAs:token:queue:control:): a slice reads my process's event count first, and with no message waiting waits for an event or my next deadline (awaitEvent, nextDeadline) — the channel's requests, the listener's, the shared actors, my evaluator's answers (each forwarded request's future watched), every queue my pump takes (watched:); detached, the grace's end too. No wait lasts over backstopMillis; a backstop wake looks without allocating (probe) and counts work no signal announced (missedWakes). A browser tab's session polls its socket as before.
+
+Low space (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4). A browser tab's pump compares the heap's count of low-space level changes (lowSpaceChanges, RuntimeDiagnostics lowSpaceChanges, a load) with the one it pushed last and pushes system.lowSpace { state, episodes, criticals, liveWords, boundWords, lowestRoomWords } at each change (pushLowSpaceIfChanged); session.attached carries lowSpace, the present state, when it is not normal (lowSpaceAtAttach), so that a tab that reattaches learns it; the page shows a banner while the state is low or critical. An MCP workspace's session (role mcp) pushes nothing: the endpoint tells its client. diag.system's heap carries the level, the episodes and the least room. stubLowSpace: is the tests' seam."
 
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord', 'epoch', 'eventWaits', 'missedWakes', 'suspect', 'backstopEnds', 'watchedQueues' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord', 'epoch', 'eventWaits', 'missedWakes', 'suspect', 'backstopEnds', 'watchedQueues', 'lowSpacePushed', 'lowSpaceStub' ],
 	#category : 'Web-Tools'
 }
 
@@ -165,6 +167,12 @@ ToolSession class >> transactionFieldNames [
 ToolSession class >> jitFieldNames [
 	"The names diag.system gives the elements of RuntimeDiagnostics jit (ADR-036 as amended; slice WS-E11, the System view's group D): the setting, the table's entries and those with code, their bytes, the region's bytes used, its size and its limit, its flushes and growths, whether it is full, and the exits by cause (each { cause, count }; null unless MANYTALK_JIT_STATS merges them)."
 	^ #('setting' 'entries' 'compiled' 'compiledBytes' 'usedBytes' 'budgetBytes' 'limitBytes' 'flushes' 'grows' 'full' 'exits')
+]
+
+{ #category : #constants }
+ToolSession class >> methodCacheFieldNames [
+	"The names diag.system gives the elements of RuntimeDiagnostics methodCache (ADR-039 I; slice WS-M2): the sets in force, whether the session fixed them (--method-cache-sets), and the image's methods, from which their number follows otherwise."
+	^ #('sets' 'fixed' 'methods')
 ]
 
 { #category : #constants }
@@ -370,7 +378,7 @@ ToolSession class >> compactionFieldNames [
 { #category : #constants }
 ToolSession class >> copyThreadFieldNames [
 	"The names diag.system gives the elements of RuntimeDiagnostics copyThreads (ADR-032 D.3 to D.5; slice WS-E10.2); each step's are copyThreadStepNames."
-	^ #('knee' 'breakEvenWords' 'placement' 'countUpMicros' 'ended' 'steps' 'lastThreads' 'lastPlanned' 'observed' 'lastSlowdownPermille' 'mismatch')
+	^ #('knee' 'breakEvenWords' 'placement' 'countUpMicros' 'ended' 'steps' 'lastThreads' 'lastPlanned' 'observed' 'lastSlowdownPermille' 'mismatch' 'refusedClaims')
 ]
 
 { #category : #constants }
@@ -564,7 +572,59 @@ ToolSession >> pump [
 	approvalQueue isNil ifFalse: [
 		[ approvalQueue isEmpty or: [ connection isNil ] ] whileFalse: [
 			(self approvalOutput: approvalQueue next) ifFalse: [ ^ false ] ] ].
+	(self pushLowSpaceIfChanged) ifFalse: [ ^ false ].
 	^ true
+]
+
+{ #category : #'low space' }
+ToolSession >> lowSpaceChanges [
+	"The heap's count of low-space level changes (RuntimeDiagnostics lowSpaceChanges; ADR-032 E.11.10; slice WS-LS4), read without allocating; a test's stub (stubLowSpace:) answers its own."
+	lowSpaceStub isNil ifFalse: [ ^ lowSpaceStub at: 'changes' ].
+	^ RuntimeDiagnostics lowSpaceChanges
+]
+
+{ #category : #'low space' }
+ToolSession >> lowSpaceReading [
+	"The heap's low-space level as system.lowSpace carries it (ADR-032 E.11.10; slice WS-LS4): { state, episodes, criticals, liveWords, boundWords, lowestRoomWords } — normal, low or critical, and RuntimeDiagnostics lowSpace's counts; a test's stub answers its own."
+	| low |
+	lowSpaceStub isNil ifFalse: [ ^ lowSpaceStub at: 'reading' ].
+	low := RuntimeDiagnostics lowSpace.
+	^ Dictionary new
+		at: 'state' put: (low at: 1) asString;
+		at: 'episodes' put: (low at: 3);
+		at: 'criticals' put: (low at: 4);
+		at: 'liveWords' put: (low at: 5);
+		at: 'boundWords' put: (low at: 6);
+		at: 'lowestRoomWords' put: (low at: 8);
+		yourself
+]
+
+{ #category : #'low space' }
+ToolSession >> lowSpaceAtAttach [
+	"session.attached's lowSpace (slice WS-LS4): the present low-space reading when the heap is not normal — so that a tab that reattaches learns it —, else nil; the pump pushes changes from here on."
+	| reading |
+	lowSpacePushed := self lowSpaceChanges.
+	reading := self lowSpaceReading.
+	^ (reading at: 'state') = 'normal' ifTrue: [ nil ] ifFalse: [ reading ]
+]
+
+{ #category : #'low space' }
+ToolSession >> stubLowSpace: aDictionaryOrNil [
+	"The tests' seam (slice WS-LS4): { changes, reading } in place of the heap's, or nil for the heap's."
+	lowSpaceStub := aDictionaryOrNil
+]
+
+{ #category : #'low space' }
+ToolSession >> pushLowSpaceIfChanged [
+	"A browser tab's pump (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4): when the heap's count of low-space level changes moved since the tab was told last — a load, nothing allocated while it is unchanged —, the push system.lowSpace { state, episodes, criticals, liveWords, boundWords, lowestRoomWords } of the present state. An MCP workspace's session needs none: the endpoint tells its client. Answers false once the connection is gone."
+	| changes |
+	(role == #mcp or: [ connection isNil ]) ifTrue: [ ^ true ].
+	changes := self lowSpaceChanges.
+	lowSpacePushed isNil ifTrue: [ lowSpacePushed := changes ].
+	changes = lowSpacePushed ifTrue: [ ^ true ].
+	lowSpacePushed := changes.
+	self pushEvent: 'system.lowSpace' data: self lowSpaceReading.
+	^ connection notNil
 ]
 
 { #category : #running }
@@ -894,6 +954,7 @@ ToolSession >> announce: resumed [
 		at: 'graceMillis' put: graceMillis;
 		at: 'role' put: self role asString;
 		at: 'readOnly' put: (floorWord := self readOnlyWord);
+		at: 'lowSpace' put: self lowSpaceAtAttach;
 		yourself)
 ]
 
@@ -3087,7 +3148,7 @@ ToolSession >> collectionsDiagnostics [
 
 { #category : #'operations - system' }
 ToolSession >> systemDiagnostics [
-	"diag.system (slice WS-E10.2, the System reporter; section 31, 29.1, 21.6): one answer with every section the view shows, built from RuntimeDiagnostics — { wordBytes, options, heap, collections, compactions, copyThreads, ledger, actors, weakReferences, levelZero, localSpace, triggers, pauses, idleTrigger, transactions, jit, tunables }. options is what the session runs with (docs/cli.md): the executor, its worker threads and pools, the secondary pool's workers (null without one), the seed (a label under the parallel executor), Level 0's mode, the speculation window, the ledger's capacities, the mailbox capacity, the ceiling or the fixed heap in words, the copy threads and V0 in force, the start's knee and whether it counted up, the placement and the compaction setting in force. heap is the heap now (heapNow:collections:compactions:). collections, compactions, copyThreads (its steps as records), ledger, actors and weakReferences are those records under their names, read generically (describeRecord:named:, so an element a later runtime appends appears as field<n>); levelZero is diag.levelZero's record under a Level 0 form and null otherwise; localSpace the young space's groups (localSpaceDiagnostics); since slice WS-E11 the pressure counters: triggers and pauses, the collections by what asked for them and by their pause (triggersOver:, pausesOver:), idleTrigger, RuntimeDiagnostics idleTrigger's counts, transactions, the session's transaction totals, and jit, the JIT's reading (jitDiagnostics), each read generically; tunables are the settings system.set changes (tunablesOver:compactions:). Counts, names and settings only: implementation observations outside the logical lifecycle APIs and the refinement guarantee, which the page labels diagnostics."
+	"diag.system (slice WS-E10.2, the System reporter; section 31, 29.1, 21.6): one answer with every section the view shows, built from RuntimeDiagnostics — { wordBytes, options, heap, collections, compactions, copyThreads, ledger, actors, weakReferences, levelZero, localSpace, triggers, pauses, idleTrigger, transactions, jit, tunables }. options is what the session runs with (docs/cli.md): the executor, its worker threads and pools, the secondary pool's workers (null without one), the seed (a label under the parallel executor), Level 0's mode, the speculation window, the ledger's capacities, the mailbox capacity, the ceiling or the fixed heap in words, the copy threads and V0 in force, the start's knee and whether it counted up, the placement and the compaction setting in force, and since slice WS-M2 the method cache (RuntimeDiagnostics methodCache: { sets, fixed, methods }). heap is the heap now (heapNow:collections:compactions:). collections, compactions, copyThreads (its steps as records), ledger, actors and weakReferences are those records under their names, read generically (describeRecord:named:, so an element a later runtime appends appears as field<n>); levelZero is diag.levelZero's record under a Level 0 form and null otherwise; localSpace the young space's groups (localSpaceDiagnostics); since slice WS-E11 the pressure counters: triggers and pauses, the collections by what asked for them and by their pause (triggersOver:, pausesOver:), idleTrigger, RuntimeDiagnostics idleTrigger's counts, transactions, the session's transaction totals, and jit, the JIT's reading (jitDiagnostics), each read generically; tunables are the settings system.set changes (tunablesOver:compactions:). Counts, names and settings only: implementation observations outside the logical lifecycle APIs and the refinement guarantee, which the page labels diagnostics."
 	| workers heap collections compactions copyThreads ledger actors pools secondary mode options |
 	workers := self workersDiagnostics.
 	heap := self describeRecord: RuntimeDiagnostics heap named: self class heapFieldNames.
@@ -3127,7 +3188,8 @@ ToolSession >> systemDiagnostics [
 		at: 'knee' put: (copyThreads at: 'knee' ifAbsent: [ nil ]);
 		at: 'countedUp' put: (copyThreads at: 'countUpMicros' ifAbsent: [ nil ]) notNil;
 		at: 'placement' put: (copyThreads at: 'placement' ifAbsent: [ nil ]);
-		at: 'compaction' put: (compactions at: 'setting' ifAbsent: [ nil ]).
+		at: 'compaction' put: (compactions at: 'setting' ifAbsent: [ nil ]);
+		at: 'methodCache' put: (self describeRecord: RuntimeDiagnostics methodCache named: self class methodCacheFieldNames).
 	^ Dictionary new
 		at: 'wordBytes' put: 8;
 		at: 'options' put: options;
@@ -3265,8 +3327,9 @@ ToolSession >> localSpaceDiagnostics [
 
 { #category : #'operations - system' }
 ToolSession >> heapNow: heap collections: collections compactions: compactions [
-	"diag.system's heap (slice WS-E10.2; section 29.1, 31): { liveWords, thresholdWords, carvedWords, touchedWords, sideTableWords, switched, collections, lastMillis, maxMillis, totalMillis, elapsedMillis, pauseShare, compactions, compactionLastMillis, compactionMaxMillis, switches } — the words the last collection left live, the threshold, the carved and the touched words, the side tables' words, auto's switch, the collections with their last, longest and total pause in milliseconds, the session's wall time and the share of it in pauses (totalMillis over elapsedMillis, null before any time passed), the compactions with their last and longest pause and auto's switches."
-	| total elapsed |
+	"diag.system's heap (slice WS-E10.2; section 29.1, 31): { liveWords, thresholdWords, carvedWords, touchedWords, sideTableWords, switched, collections, lastMillis, maxMillis, totalMillis, elapsedMillis, pauseShare, compactions, compactionLastMillis, compactionMaxMillis, switches, lowSpace, lowSpaceEpisodes, lowSpaceCriticals, lowestRoomWords } — the words the last collection left live, the threshold, the carved and the touched words, the side tables' words, auto's switch, the collections with their last, longest and total pause in milliseconds, the session's wall time and the share of it in pauses (totalMillis over elapsedMillis, null before any time passed), the compactions with their last and longest pause and auto's switches, and since slice WS-LS2 the low-space level (normal, low or critical), its episodes, its entries into critical and the least room of the last episode (RuntimeDiagnostics lowSpace; ADR-032 E.11)."
+	| total elapsed low |
+	low := RuntimeDiagnostics lowSpace.
 	total := collections at: 'totalMillis' ifAbsent: [ nil ].
 	elapsed := heap at: 'elapsedMillis' ifAbsent: [ nil ].
 	^ Dictionary new
@@ -3288,6 +3351,10 @@ ToolSession >> heapNow: heap collections: collections compactions: compactions [
 		at: 'compactionLastMillis' put: (compactions at: 'lastMillis' ifAbsent: [ nil ]);
 		at: 'compactionMaxMillis' put: (compactions at: 'maxMillis' ifAbsent: [ nil ]);
 		at: 'switches' put: (compactions at: 'switches' ifAbsent: [ nil ]);
+		at: 'lowSpace' put: (low at: 1) asString;
+		at: 'lowSpaceEpisodes' put: (low at: 3);
+		at: 'lowSpaceCriticals' put: (low at: 4);
+		at: 'lowestRoomWords' put: (low at: 8);
 		yourself
 ]
 

@@ -6,18 +6,19 @@ use std::path::{Path, PathBuf};
 
 use mt_boot::inspect::INSPECT_BASE;
 use mt_boot::{
-    BootOptions, BootPlan, CompleterError, HeapBuildError, HeapImageBuilder, ImageView, LowerError,
-    ValuesCompleter, build_image_bytes, class_index_of, image_flags, image_meta, inspect_image,
-    known_classes, lower_plan, open_image_bytes, persisted_values_state, plan_corpus,
-    restore_values,
+    BootOptions, BootPlan, CompleterError, HeapBuildError, HeapImageBuilder, ImageView, LiveHeap,
+    LowerError, ValuesCompleter, build_image_bytes, class_index_of, image_flags, image_meta,
+    inspect_image, known_classes, lower_plan, open_image_bytes, persisted_values_state,
+    plan_corpus, restore_values,
 };
 use mt_bytecode::layout::{block, method};
 use mt_bytecode::{Instruction, SpecialSelector};
 use mt_core::layout::{
-    IMAGE_SHARED_TAG, RUNTIME_LAYOUT_VERSION, class_object, global_binding, special_objects,
-    symbol_table, well_known_classes,
+    IMAGE_SHARED_TAG, RUNTIME_LAYOUT_VERSION, class_object, global_binding, method_dictionary,
+    special_objects, symbol_table, well_known_classes,
 };
 use mt_core::{Branch, Format, Oop, Tag};
+use mt_heap::method_dictionary::MethodDictionary;
 use mt_heap::{Heap, HeapConfig};
 use mt_syntax::tonel::{ClassKind, InstanceShape};
 use mt_values::{Constraint, DeclarationError, DomainId, ValuesState};
@@ -450,11 +451,10 @@ fn builds_and_reloads_a_small_kernel() {
     assert_eq!(view.lookup(literals_class, "yourself"), Some(yourself));
     assert_eq!(view.method_at(literals_class, "yourself"), None);
     assert_eq!(view.lookup(object, "zork"), None);
-    // The lookups by name search the sorted symbol table, they do not scan it (slice WS-K94, the
-    // size audit's F23): a probe, since no image holds an unsorted table. With `yourself`'s
-    // Symbol swapped with the first entry, a binary search for it ends past its old place and
-    // finds nothing — `find_symbol`, and with it `method_at` and `lookup` — where a scan of the
-    // table, F23's O(S) a lookup, would find it at the front.
+    // The lookups by name probe the hashed symbol table (ADR-038 B), they do not scan it (slice
+    // WS-K94, the size audit's F23): with `yourself`'s Symbol moved past an empty slot of its probe
+    // sequence, which the loader refuses in an image, `find_symbol` finds nothing, and with it
+    // `method_at` and `lookup`, where a scan of the table, F23's O(S) a lookup, would find it.
     let symbols = view
         .slot(
             view.special(special_objects::SYMBOL_TABLE),
@@ -462,19 +462,20 @@ fn builds_and_reloads_a_small_kernel() {
         )
         .unwrap();
     let symbol = view.find_symbol("yourself").unwrap();
-    let at = view
-        .slots(symbols)
-        .iter()
-        .position(|s| *s == symbol)
-        .unwrap();
-    assert!(at > 1, "yourself sorts after the table's first two entries");
-    let first = view.slot(symbols, 0).unwrap();
-    heap.set_slot(symbols, 0, symbol);
-    heap.set_slot(symbols, at, first);
+    let slots = view.slots(symbols);
+    let mask = slots.len() - 1;
+    let at = slots.iter().position(|s| *s == symbol).unwrap();
+    // From its slot on, itself taken out: the first empty slot is its own or a later one, which a
+    // probe ends at; the next empty slot after that is where the Symbol is put.
+    let mut empty = (at + 1..at + 1 + mask).filter(|i| slots[i & mask] == nil);
+    let beyond = empty.nth(1).unwrap() & mask;
+    heap.set_slot(symbols, at, nil);
+    heap.set_slot(symbols, beyond, symbol);
+    assert_eq!(view.symbols().len(), report.stats.symbols, "still held");
     assert_eq!(view.find_symbol("yourself"), None);
     assert_eq!(view.method_at(object, "yourself"), None);
     assert_eq!(view.lookup(literals_class, "yourself"), None);
-    heap.set_slot(symbols, 0, first);
+    heap.set_slot(symbols, beyond, nil);
     heap.set_slot(symbols, at, symbol);
     assert_eq!(view.find_symbol("yourself"), Some(symbol));
     assert_eq!(view.lookup(literals_class, "yourself"), Some(yourself));
@@ -483,14 +484,22 @@ fn builds_and_reloads_a_small_kernel() {
         view.lookup(undefined, "isNil"),
         view.lookup(object, "isNil")
     );
-    assert_eq!(
-        view.selectors(object),
-        ["yourself", "isNil"],
-        "installation order is source order"
-    );
-    assert_eq!(view.selectors(object_meta), ["describe"]);
+    // The dictionaries are hashed (ADR-039 B): their slots follow no order of the sources.
+    let sorted = |class| {
+        let mut selectors = view.selectors(class);
+        selectors.sort();
+        selectors
+    };
+    assert_eq!(sorted(object), ["isNil", "yourself"]);
+    assert_eq!(sorted(object_meta), ["describe"]);
 
-    // Symbols: interned once, completed, sorted.
+    // Symbols: interned once, completed, hashed into a table a quarter full at most (ADR-038 B).
+    let counts = heap.check_symbols().unwrap();
+    assert_eq!(
+        (counts.symbols, counts.tombstones),
+        (report.stats.symbols, 0)
+    );
+    assert_eq!(counts.slots, mt_heap::symbols::slots_for(counts.symbols));
     let symbols = view.symbols();
     assert_eq!(symbols.len(), report.stats.symbols);
     let mut texts: Vec<Vec<u8>> = Vec::new();
@@ -503,15 +512,13 @@ fn builds_and_reloads_a_small_kernel() {
         );
         texts.push(view.bytes(*symbol).unwrap().to_vec());
     }
-    let mut sorted = texts.clone();
-    sorted.sort();
-    sorted.dedup();
-    assert_eq!(texts, sorted, "symbol table is sorted and duplicate-free");
+    texts.sort();
+    texts.dedup();
+    assert_eq!(texts.len(), symbols.len(), "each spelling once");
     assert!(view.find_symbol("Point class").is_some());
     assert!(view.find_symbol("argument").is_some());
     assert!(view.find_symbol("zork").is_none());
-    // The binary search (slice WS-K94, the size audit's F23) finds every Symbol of the table, the
-    // first and the last among them, and none for a name before, between or after them.
+    // The probe (ADR-038 B) finds every Symbol of the table, and none for a name not in it.
     for symbol in view.symbols() {
         let text = std::str::from_utf8(view.bytes(symbol).unwrap()).unwrap();
         assert_eq!(view.find_symbol(text), Some(symbol), "{text}");
@@ -654,7 +661,9 @@ fn builds_and_reloads_a_small_kernel() {
         literals[method::LITERALS_START..].contains(&default_binding),
         "the class-variable literal is the binding object"
     );
-    assert_eq!(view.selectors(counter_meta), ["default", "noteInstance"]);
+    let mut of_meta = view.selectors(counter_meta);
+    of_meta.sort();
+    assert_eq!(of_meta, ["default", "noteInstance"]);
     let meta_names: Vec<String> = view
         .slots(
             view.slot(counter_meta, class_object::INSTANCE_VARIABLE_NAMES)
@@ -1008,6 +1017,119 @@ fn an_image_carrying_a_second_nil_true_or_false_is_refused() {
     }
 }
 
+/// The live compiler's interning (`LiveHeap::intern_symbol`; ADR-038 B) through two rehashes of the
+/// table it shares with the interpreter: it allocates the array the rule asks for, every name is one
+/// Symbol, and the image's own stay found.
+#[test]
+fn the_live_compiler_interns_through_a_rehash() {
+    use mt_boot::ImageBuilder;
+    let plan = plan_kernel("live-rehash", TEST_CLASSES, GLOBALS);
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let options = BootOptions::default();
+    let (bytes, _) = build_image_bytes(&plan, &options, Box::new(ValuesCompleter::new())).unwrap();
+    let loaded = Heap::load(&bytes, 0x4000_0000).unwrap();
+    let mut heap = loaded.heap;
+    let values = restore_values(&heap, &loaded.roots).unwrap();
+    let mut roots = mt_heap::RootSet { oops: loaded.roots };
+    let yourself = ImageView::new(&heap).unwrap().find_symbol("yourself");
+    let before = heap.check_symbols().unwrap();
+    let mut live = LiveHeap::new(&mut heap, &mut roots, &values).unwrap();
+    let mut names = Vec::new();
+    while live.heap().check_symbols().unwrap().slots < 4 * before.slots {
+        let name = format!("live{}", names.len());
+        let symbol = live.intern_symbol(&name).unwrap();
+        let again = live.intern_symbol(&name).unwrap();
+        assert_eq!(
+            live.oop(symbol).unwrap(),
+            live.oop(again).unwrap(),
+            "{name}"
+        );
+        names.push((name, symbol));
+    }
+    for (name, symbol) in &names {
+        let hash = live.heap().symbol_hash(name.as_bytes());
+        let found = live.heap().find_symbol(hash, name.as_bytes()).unwrap();
+        assert_eq!(found, Some(live.oop(*symbol).unwrap()), "{name}");
+    }
+    let after = heap.check_symbols().unwrap();
+    assert_eq!(after.symbols, before.symbols + names.len());
+    let view = ImageView::new(&heap).unwrap();
+    assert_eq!(view.find_symbol("yourself"), yourself);
+}
+
+#[test]
+fn an_image_whose_method_dictionary_holds_no_selector_or_no_method_is_refused() {
+    // ADR-039 E.1, the review of slice WS-M1: in a kernel image a selector is an instance of the
+    // image's own Symbol, not any completed byte value, and a method one of its CompiledMethod, not
+    // any compiled code — a block's, whose slots a send would read as a method's. The image as
+    // built, and saved again, loads.
+    let plan = plan_kernel("dictionaries", TEST_CLASSES, GLOBALS);
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let (bytes, _) = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(ValuesCompleter::new()),
+    )
+    .unwrap();
+    for refusal in [
+        None,
+        Some("a method dictionary's selector is no Symbol"),
+        Some("a method dictionary's method is no CompiledMethod"),
+    ] {
+        let loaded = Heap::load(&bytes, 0x4000_0000).unwrap();
+        let mut heap = loaded.heap;
+        let mut roots = mt_heap::RootSet {
+            oops: loaded.roots.clone(),
+        };
+        if let Some(refusal) = refusal {
+            let selector = refusal.contains("selector");
+            let view = ImageView::new(&heap).unwrap();
+            let object = view.well_known(well_known_classes::OBJECT);
+            let (index, request) = if selector {
+                let class = known_classes(&view).unwrap().string;
+                (
+                    method_dictionary::SELECTORS,
+                    mt_heap::AllocRequest::bytes(class, 3).in_branch(Branch::Value),
+                )
+            } else {
+                let class = view.well_known(well_known_classes::COMPILED_BLOCK);
+                (
+                    method_dictionary::METHODS,
+                    mt_heap::AllocRequest::new(
+                        class_index_of(&view, class).unwrap(),
+                        Format::CompiledCode,
+                        block::LITERALS_START,
+                    )
+                    .with_tag(Tag::RUNTIME),
+                )
+            };
+            let worker = heap.worker();
+            roots.push(object);
+            let other = heap.alloc(worker, &mut roots, request).unwrap();
+            let object = roots.pop().unwrap();
+            let dictionary = MethodDictionary::of_class(&heap, object).unwrap().unwrap();
+            let [_, selectors, _] = dictionary.oops();
+            let (held, _) = dictionary.entries(&heap).next().unwrap();
+            let slot = (0..dictionary.capacity())
+                .find(|k| heap.slot(selectors, *k) == held)
+                .unwrap();
+            if selector {
+                // The hash of the Symbol it replaces: the entry stays reachable.
+                heap.complete_value(other, heap.ident_hash(held)).unwrap();
+            }
+            let array = heap.slot(dictionary.oops()[0], index);
+            heap.set_slot(array, slot, other);
+        }
+        let saved = heap
+            .save(&mut [&mut roots], &image_meta(&plan, true))
+            .unwrap();
+        assert_eq!(
+            Heap::load(&saved, 0x5000_0000).err(),
+            refusal.map(mt_heap::ImageError::Corrupt)
+        );
+    }
+}
+
 #[test]
 fn builds_are_deterministic_and_sources_are_optional() {
     let plan = plan_kernel("determinism", TEST_CLASSES, GLOBALS);
@@ -1133,7 +1255,7 @@ fn lowering_errors_name_the_cause() {
 
     // ADR-023 A.6, D.2 (slice WS-W2.1, runtime layout version 10): a `#weak` class plans and
     // lowers to the heap's weak format, its class record and FORMAT slot naming it, and the image
-    // of layout 10 travels with it.
+    // of the binary's layout (10 then, 11 since slice WS-PF6) travels with it.
     let plan = plan_kernel(
         "weak",
         &[(
@@ -1150,8 +1272,7 @@ fn lowering_errors_name_the_cause() {
     )
     .unwrap();
     let loaded = Heap::load(&bytes, 0x4000_0000).unwrap();
-    // Layout 11 since slice tessera-hood-standin (ADR-T01 D.1): the weak format unchanged.
-    assert_eq!(RUNTIME_LAYOUT_VERSION, 11);
+    const { assert!(RUNTIME_LAYOUT_VERSION >= 10) };
     assert_eq!(
         image_flags::layout_version(loaded.meta.flags),
         RUNTIME_LAYOUT_VERSION

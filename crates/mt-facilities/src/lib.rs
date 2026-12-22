@@ -183,6 +183,27 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         events::await_event,
     )
     .safe(),
+    // Low space (ADR-032 E.11.4 part 2, E.11.10; slice WS-LS2): the watcher's wait for a signal,
+    // the registration of a process's events with the level changes, and their count.
+    entry_tx(
+        "lowSpaceAwait",
+        E::Suspension,
+        TxClass::Forbidden,
+        events::await_low_space,
+    ),
+    entry_tx(
+        "lowSpaceWatch",
+        E::ProcessState,
+        TxClass::Forbidden,
+        events::watch_low_space,
+    ),
+    entry_tx(
+        "lowSpaceUnwatch",
+        E::ProcessState,
+        TxClass::Forbidden,
+        events::unwatch_low_space,
+    ),
+    entry("lowSpaceChanges", E::Diagnostics, events::low_space_changes),
     // Transfer units (§4.17)
     entry("transferUnitDefine", E::Authority, transfer::unit_define),
     entry("transferUnitUnseal", E::Authority, transfer::unit_unseal),
@@ -513,8 +534,10 @@ mod tests {
         // (ADR-019 O), since slice WS-MV6 `actorMessageSelector`, the turn's selector, and since
         // slice WS-K89 the six rows of a process's events (ADR-011's amendment): `futureWatch`,
         // `sharedWatchCell`, `sharedUnwatchCell`, `processUnwatchAll`, `processEventCount`,
-        // `processAwaitEvent`.
-        assert_eq!(PRIMITIVES.len(), 73);
+        // `processAwaitEvent`, and since slice WS-LS2 the four rows of low space (ADR-032 E.11.4
+        // part 2, E.11.10): `lowSpaceAwait`, `lowSpaceWatch`, `lowSpaceUnwatch`,
+        // `lowSpaceChanges`.
+        assert_eq!(PRIMITIVES.len(), 77);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());

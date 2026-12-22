@@ -102,17 +102,35 @@ use crate::Format;
 /// as at every layout change in a milestone): `Ephemeron` is the corpus's first class of the
 /// shape, which a binary of layout 10 without the kind would read as a corrupt header.
 ///
-/// 11 since slice tessera-hood-standin on the branch `TESSERA`, the stand-in of a remote object
-/// (ADR-T01 B.1, D.1–D.4, F row H1; the decision T10; ADR-001's and ADR-005's notes "runtime
-/// layout version 11"): H0 bit 6 is `REMOTE` (`crate::Header0::REMOTE`) — an object of a
-/// `RemoteObject` subclass's class, identity branch, `Bytes` of the [`stand_in`] layout, tag 1 —,
-/// which a binary of layout 10 would read as a reserved bit set and send to as an ordinary
-/// object of that class, reading a byte body as the class's slots; and the well-known classes
-/// 76–77 are `RemoteObject` and `RemoteStandIn` (appended, so no other moves). An image of layout
-/// 10 holds no stand-in and is read correctly, but `manytalk verify` refuses it (layout mismatch)
-/// and `manytalk build` rebuilds it, as for every layout change. No slot index or object size
-/// changed; the image format (1) and bytecode (2) versions are unchanged.
-pub const RUNTIME_LAYOUT_VERSION: u16 = 11;
+/// 11 since slice WS-PF6, the resized objects (the administrator's decision D205; round PF's C2;
+/// ADR-001's and ADR-006's notes of slice WS-PF6): H0 bit 7, one of ADR-006 hook 2's two
+/// reserved barrier bits until then, is RESIZED — `basicResize:` shrank the object, whose logical
+/// length lives in its dropped tail (`crate::Header0::RESIZED`) —, which an image built by this
+/// layout carries on the resized objects it holds and which a binary of layout 10 ignores,
+/// reading such an object at its physical size (its world table was never saved). An image of
+/// layout 10 is still read correctly — no object of it carries the bit —, but `manytalk verify`
+/// refuses it (layout mismatch) and `manytalk build` rebuilds it. No slot index, object size or
+/// well-known class changed; the image format (1) and bytecode (2) versions are unchanged.
+///
+/// 12 since 0.9.0's first batch, with **image format 2** (ADR-038 B, ADR-039 G; the
+/// administrator's decision D201): the symbol table is hashed ([`symbol_table`], three slots;
+/// slice WS-S1) and every method dictionary is ([`method_dictionary`], the same three slots with
+/// another meaning; slice WS-M1). The loader compares the format, so that an image of format 1 —
+/// every image of a layout below 12 — is refused with the remedy and none is misread; it is
+/// rebuilt from its sources. The bytecode version stays 2.
+///
+/// 13 since main's 0.9.0 was merged into the branch `TESSERA`: the stand-in of a remote object
+/// (slice tessera-hood-standin; ADR-T01 B.1, D.1–D.4, F row H1; the decision T10; ADR-001's and
+/// ADR-005's notes "runtime layout version 13"; the branch's own version 11 until that merge, a
+/// number main then gave the resized objects): H0 bit 6 is `REMOTE` (`crate::Header0::REMOTE`) —
+/// an object of a `RemoteObject` subclass's class, identity branch, `Bytes` of the [`stand_in`]
+/// layout, tag 1 —, which a binary of layout 12 would read as a reserved bit set and send to as
+/// an ordinary object of that class, reading a byte body as the class's slots; and the well-known
+/// classes 76–77 are `RemoteObject` and `RemoteStandIn` (appended, so no other moves). An image
+/// of layout 12 holds no stand-in and is read correctly, but `manytalk verify` refuses it (layout
+/// mismatch) and `manytalk build` rebuilds it, as for every layout change. No slot index or
+/// object size changed; the image format (2) and bytecode (2) versions are unchanged.
+pub const RUNTIME_LAYOUT_VERSION: u16 = 13;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -321,7 +339,7 @@ pub mod well_known_classes {
     /// shared region of ordinary objects ([`super::shared_region`]).
     pub const SHARED_REGION: usize = 75;
     /// `RemoteObject` (ADR-T01 B.1, the decision T10; positions 76–77 are the branch TESSERA's,
-    /// layout version 11): the third root under `Object`, abstract — `basicNew` refuses it — and
+    /// layout version 13): the third root under `Object`, abstract — `basicNew` refuses it — and
     /// the class a stand-in's class must inherit from (`standInNew`).
     pub const REMOTE_OBJECT: usize = 76;
     /// `RemoteStandIn` (ADR-T01 D.2–D.3): the stand-ins' protocol, whose own method dictionary a
@@ -525,13 +543,20 @@ pub mod class_object {
     }
 }
 
-/// The method dictionary of a class: two parallel arrays with spare capacity.
+/// The method dictionary of a class or metaclass, hashed by the selectors since image format 2 and
+/// layout version 12 (ADR-039 B, option 2; slice WS-M1): two parallel Arrays of `2^k` slots,
+/// `k ≥ 2`. A selector lies at the first slot that was free for it from its home slot
+/// `h & (2^k − 1)` on, cyclically, `h` its identity hash (a Symbol's semantic hash, in its `H1`);
+/// a free slot is `nil` in both. No slot index follows the order of installation.
+/// `mt_heap::method_dictionary` is the one module that finds, adds, removes and validates entries,
+/// and has the load factor. Until layout version 11 the entries were the arrays' first `SIZE`
+/// slots, in installation order.
 pub mod method_dictionary {
-    /// Array of selector Symbols; entries beyond [`SIZE`] are `nil`.
+    /// Array of selector Symbols, each at its hashed slot; every other slot is `nil`.
     pub const SELECTORS: usize = 0;
-    /// Array of `CompiledMethod` objects parallel to [`SELECTORS`].
+    /// Array of `CompiledMethod` objects parallel to [`SELECTORS`]; `nil` where it is.
     pub const METHODS: usize = 1;
-    /// SmallInteger: number of entries in use.
+    /// SmallInteger: number of entries, wherever they lie.
     pub const SIZE: usize = 2;
     /// Number of slots.
     pub const SLOT_COUNT: usize = 3;
@@ -584,14 +609,25 @@ pub mod globals_table {
 }
 
 /// The symbol table: every interned Symbol exactly once, so that symbol identity is a word
-/// comparison.
+/// comparison. Hashed since image format 2 (ADR-038 B; the administrator's decision D201; slice
+/// WS-S1): `SYMBOLS` is an open-addressed table of 2^k slots, probed linearly from the Symbol's
+/// semantic hash (§1.7.5) — its H1, which no collection, compaction, re-form or load changes —,
+/// each slot `nil` (empty), [`TOMBSTONE`](symbol_table::TOMBSTONE) or a Symbol. Read and changed
+/// through `mt_heap::symbols` alone, under the heap's symbol lock; weak on allocations (ADR-023
+/// D.3): the collector leaves a tombstone for a Symbol nothing else reached.
 pub mod symbol_table {
-    /// Array of Symbol values; entries beyond [`SIZE`] are `nil`.
+    /// Array of 2^k slots, k ≥ 3: `nil`, [`TOMBSTONE`] or a Symbol.
     pub const SYMBOLS: usize = 0;
-    /// SmallInteger: number of entries in use.
+    /// SmallInteger: the number of Symbols in the table.
     pub const SIZE: usize = 1;
+    /// SmallInteger: the number of tombstones in the table. With [`SIZE`] at most half the slots.
+    pub const TOMBSTONES: usize = 2;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 2;
+    pub const SLOT_COUNT: usize = 3;
+    /// The value (a SmallInteger) of a slot whose Symbol a collection dropped: an immediate, so
+    /// that no collection moves it and every reader tells it from a Symbol without a heap access.
+    /// A lookup passes over it; an insertion may take its slot.
+    pub const TOMBSTONE: i64 = 0;
 }
 
 /// The application-visible `Process` object (§5.2, §8.11.7): an identity object whose runtime
@@ -812,7 +848,7 @@ pub mod projected_description {
     pub const MARK_INHERITED: i64 = 16;
 }
 
-/// The body of a **stand-in** (ADR-T01 D.1; the decision T10; runtime layout version 11): an
+/// The body of a **stand-in** (ADR-T01 D.1; the decision T10; runtime layout version 13): an
 /// object whose H0 has `REMOTE` (`crate::Header0::REMOTE`), its CLASS_INDEX the remote object's
 /// own class, identity branch, format `Bytes` of [`stand_in::SIZE`] bytes and tag 1 (immutable
 /// contents).
@@ -2106,7 +2142,7 @@ mod tests {
     fn layout_version_8_pairs_the_declarations_record() {
         // ADR-021 F.1 (slice M7.0): the metaclass's declarations record holds `{ name. form }`
         // pairs in the slot the `var` Symbols occupied; nothing else moved — the class object
-        // keeps its sixteen slots and the well-known classes their 76 positions (78 since layout 11).
+        // keeps its sixteen slots and the well-known classes their 76 positions (78 since layout 13).
         const { assert!(RUNTIME_LAYOUT_VERSION >= 8) };
         assert_eq!(
             class_object::CLASS_SIDE_DECLARATIONS,
@@ -2139,10 +2175,10 @@ mod tests {
     }
 
     #[test]
-    fn layout_version_11_adds_the_stand_in_and_the_third_root() {
+    fn layout_version_13_adds_the_stand_in_and_the_third_root() {
         // ADR-T01 D.1 (T10; slice tessera-hood-standin): H0 bit 6 marks a stand-in, whose body is
         // the OID then the big-endian timeline; the well-known classes 76-77 are appended.
-        assert_eq!(RUNTIME_LAYOUT_VERSION, 11);
+        assert_eq!(RUNTIME_LAYOUT_VERSION, 13);
         assert_eq!(crate::Header0::REMOTE, 1 << 6);
         assert_eq!(
             (stand_in::OID, stand_in::TIMELINE, stand_in::SIZE),
@@ -2175,6 +2211,37 @@ mod tests {
         assert_eq!(stand_in::oid_hash(&oid), 0x0102_0304);
         oid[12..].copy_from_slice(&[0xFF; 4]);
         assert_eq!(stand_in::oid_hash(&oid), (1 << 30) - 1);
+    }
+
+    #[test]
+    fn layout_version_11_takes_bit_7_for_resized_objects_and_moves_nothing() {
+        // D205 (slice WS-PF6): H0 bit 7 is RESIZED; no slot index, object size, format kind or
+        // well-known class moved.
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 11) };
+        assert_eq!(crate::Header0::RESIZED, 1 << 7);
+        assert_eq!(class_object::SLOT_COUNT, 16);
+        assert_eq!(well_known_classes::SHARED_REGION + 1, 76);
+    }
+
+    #[test]
+    fn layout_version_12_hashes_the_symbol_table_and_counts_its_tombstones() {
+        // ADR-038 B (slice WS-S1): special object 5 gains TOMBSTONES after its two slots, whose
+        // places stay; its SYMBOLS array is hashed, a tombstone the SmallInteger 0. No header bit,
+        // class object slot or well-known class moved.
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 12) };
+        assert_eq!(
+            [
+                symbol_table::SYMBOLS,
+                symbol_table::SIZE,
+                symbol_table::TOMBSTONES,
+                symbol_table::SLOT_COUNT,
+                special_objects::SYMBOL_TABLE,
+            ],
+            [0, 1, 2, 3, 5]
+        );
+        assert_eq!(symbol_table::TOMBSTONE, 0);
+        assert_eq!(class_object::SLOT_COUNT, 16);
+        assert_eq!(well_known_classes::SHARED_REGION + 1, 76);
     }
 
     #[test]

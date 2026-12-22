@@ -264,6 +264,10 @@ pub trait ImageBuilder {
     /// Handles to every symbol interned so far, sorted by name (UTF-8 byte order).
     fn interned_symbols(&mut self) -> Result<Vec<Self::Handle>, Self::Error>;
 
+    /// The semantic hashes the headers of these completed Symbols hold: what places them in the
+    /// image's symbol table (`mt_heap::symbols`; ADR-038 B).
+    fn symbol_hashes(&self, symbols: &[Self::Handle]) -> Result<Vec<u32>, Self::Error>;
+
     /// A completed byte value of `class` holding `bytes` (String, ByteArray, LargeInteger).
     fn value_bytes(&mut self, class: ClassIndex, bytes: &[u8])
     -> Result<Self::Handle, Self::Error>;
@@ -324,6 +328,16 @@ pub trait ImageBuilder {
 
     /// Reads slot `index` of `object` into a fresh handle.
     fn slot(&mut self, object: Self::Handle, index: usize) -> Result<Self::Handle, Self::Error>;
+
+    /// Adds `method` under the interned Symbol `selector` to the method dictionary `dictionary`,
+    /// made for as many entries as it gets (`method_dictionary_for`), through the
+    /// one module that knows where an entry lies (`mt_heap::method_dictionary`; ADR-039 C.1).
+    fn add_method(
+        &mut self,
+        dictionary: Self::Handle,
+        selector: Self::Handle,
+        method: Self::Handle,
+    ) -> Result<(), Self::Error>;
 
     /// The current depth of the handle stack.
     fn mark(&self) -> usize;

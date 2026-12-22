@@ -169,6 +169,17 @@ TestRunnerTest >> testTheSelectionNamesPackagesClassesAndSelectors [
 ]
 
 { #category : #'tests - tools' }
+TestRunnerTest >> testASuiteRunsItsTestsInTheOrderOfTheirSelectors [
+	"A person reads the suite's report: its order is the selectors' own, not the order of the Set
+	they are gathered in (slice WS-K100)."
+	| selectors |
+	selectors := HashedWalkTest testSelectors.
+	self assert: selectors size > 10.
+	self assert: selectors equals: selectors sorted.
+	self assert: (HashedWalkTest buildSuite collect: [ :each | each selector ]) asArray equals: selectors
+]
+
+{ #category : #'tests - tools' }
 TestRunnerTest >> testALimitEndsAParkedTestAndTheRunGoesOn [
 	"The limit (ADR-035 E.3): a test parked far past 500 ms is cancelled by the watchdog and recorded as an error naming the limit; its process is gone and the next test runs and passes, and no watchdog outlives the run — the one that fired and the one the passing test's end cancelled. The limit leaves room for a debug build's slower steps, since under the parallel executor it is real time."
 	| runner result |

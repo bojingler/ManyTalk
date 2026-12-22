@@ -9,11 +9,11 @@
 //! read-only literal arrays and manifests, binding literals that are the image's own binding
 //! objects. What differs from the boot:
 //!
-//! - **Symbols** are interned into the image's symbol table, which stays **sorted by UTF-8
-//!   bytes**: the builder writes it sorted, the interpreter inserts in order
-//!   (`Interpreter::intern`), and so does [`LiveHeap`]; a lookup may therefore binary-search.
-//!   The SYMBOLS array grows by doubling (a fresh runtime-protected `Array`, the old one is
-//!   garbage).
+//! - **Symbols** are interned into the image's symbol table, which is **hashed** by the Symbols'
+//!   semantic hash (ADR-038 B; slice WS-S1): the builder lays it out so, and the interpreter
+//!   (`Interpreter::intern`) and [`LiveHeap`] look names up in it and insert them by the same
+//!   functions, `mt_heap::symbols`. A rehash takes a fresh runtime-protected `Array`; the old one
+//!   is garbage.
 //! - **Bindings** are looked up in the image: a `Global` literal resolves to the globals
 //!   table's binding, a `ClassVariable` literal to the declaring class's `CLASS_VARIABLES`
 //!   entry. An unknown name is a compile error ("undeclared"); no binding is ever created.
@@ -37,26 +37,23 @@ use mt_compiler::boundaries::{
 use mt_compiler::{
     ClassContext, ClassVariable, CompileOptions, GlobalScope, compile_doit, compile_method_with,
 };
-use mt_core::layout::{
-    IMAGE_SHARED_TAG, class_object, global_binding, method_dictionary, special_objects,
-    symbol_table,
-};
+use mt_core::layout::{IMAGE_SHARED_TAG, class_object, global_binding, special_objects};
 use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag};
+use mt_heap::symbols::{Insertion, SymbolTableFault};
 use mt_heap::{AllocRequest, ClassRecord, Heap, ImageMeta, Roots, Visit};
 use mt_syntax::tonel::{ClassKind, EscapeSchema, ExportProjectionDecl, InstanceShape, StonValue};
 use mt_syntax::{ClassSideForm, DeclaredRule, TemporariesPolicy};
 use mt_values::{Declaration, DeclarationError, DeclaredDomain, Values};
 
 use crate::declared::{
-    FacilityBinding, FacilityLayouts, FacilityTarget, RuntimeDeclaration, generate,
-    generated_rules, install_in_fresh_dictionary,
+    FacilityBinding, FacilityLayouts, FacilityTarget, RuntimeDeclaration, generate, generated_rules,
 };
-use crate::heap_builder::{Handle, HeapBuildError};
+use crate::heap_builder::{Handle, HeapBuildError, add_method_to};
 use crate::image::{ClassSpec, CoreClasses, ImageBuilder, WellKnownObjects};
 use crate::inspect::{ImageView, class_index_of};
 use crate::lower::{
     Bindings, CapturePlanSlots, CodeClasses, CodeLowerer, EscapeSchemaSlots, LowerError,
-    ManifestSlots, PlanLayoutError,
+    ManifestSlots, PlanLayoutError, method_dictionary_for,
 };
 use crate::plan::CLASS_OBJECT_SLOT_NAMES;
 use crate::values::{CompleterError, ValueClassDecl};
@@ -181,21 +178,10 @@ impl<'h> LiveHeap<'h> {
         Ok(())
     }
 
-    /// An empty method dictionary (`mt_core::layout::method_dictionary`).
+    /// The method dictionary of a class under definition: empty, of the smallest size.
     fn empty_method_dictionary(&mut self) -> Result<Handle, HeapBuildError> {
-        let dictionary = self.allocate(
-            self.array_class,
-            Format::Pointers,
-            method_dictionary::SLOT_COUNT,
-            Tag::RUNTIME,
-        )?;
-        let selectors = self.allocate(self.array_class, Format::Pointers, 1, Tag::RUNTIME)?;
-        let methods = self.allocate(self.array_class, Format::Pointers, 1, Tag::RUNTIME)?;
-        let zero = self.small_integer(0)?;
-        self.set_slot(dictionary, method_dictionary::SELECTORS, selectors)?;
-        self.set_slot(dictionary, method_dictionary::METHODS, methods)?;
-        self.set_slot(dictionary, method_dictionary::SIZE, zero)?;
-        Ok(dictionary)
+        let array = self.array_class;
+        method_dictionary_for(self, array, 0)
     }
 
     /// Declares the value class `index` through `mt-values`; the Symbols are read from their
@@ -240,49 +226,6 @@ impl<'h> LiveHeap<'h> {
             )?
         };
         Ok(self.handle(descriptor))
-    }
-
-    fn special(&self, index: usize) -> Oop {
-        self.heap.slot(self.heap.image_root(), index)
-    }
-
-    /// The symbol table, its array and its size, read afresh (the table may have moved).
-    fn symbol_table(&self) -> Result<(Oop, Oop, usize), HeapBuildError> {
-        let table = self.special(special_objects::SYMBOL_TABLE);
-        if !table.is_reference() {
-            return Err(HeapBuildError::Layout("symbol table"));
-        }
-        let symbols = self.heap.slot(table, symbol_table::SYMBOLS);
-        let size = self
-            .heap
-            .slot(table, symbol_table::SIZE)
-            .small_integer_value()
-            .and_then(|n| usize::try_from(n).ok())
-            .ok_or(HeapBuildError::Layout("symbol table size"))?;
-        if !symbols.is_reference() || size > self.heap.len(symbols) {
-            return Err(HeapBuildError::Layout("symbol table array"));
-        }
-        Ok((table, symbols, size))
-    }
-
-    /// Binary search over the sorted symbol table: `Ok(position)` of the symbol spelled
-    /// `name`, or `Err(insertion point)`.
-    fn search_symbol(&self, name: &[u8]) -> Result<Result<usize, usize>, HeapBuildError> {
-        let (_, symbols, size) = self.symbol_table()?;
-        let (mut low, mut high) = (0usize, size);
-        while low < high {
-            let mid = (low + high) / 2;
-            let entry = self.heap.slot(symbols, mid);
-            if !entry.is_reference() || self.heap.format(entry) != Format::Bytes {
-                return Err(HeapBuildError::Layout("symbol table entry"));
-            }
-            match self.heap.bytes(entry).cmp(name) {
-                std::cmp::Ordering::Less => low = mid + 1,
-                std::cmp::Ordering::Greater => high = mid,
-                std::cmp::Ordering::Equal => return Ok(Ok(mid)),
-            }
-        }
-        Ok(Err(low))
     }
 
     /// The binding of the global `name`, if the image has one.
@@ -395,83 +338,50 @@ impl ImageBuilder for LiveHeap<'_> {
     }
 
     fn intern_symbol(&mut self, name: &str) -> Result<Handle, HeapBuildError> {
-        // The symbol table is shared with every worker's interpreter (`Interpreter::intern`):
-        // lookups and insertions run under the heap's symbol lock, which is never held across
-        // an allocation (ADR-011 A.2, ADR-015: an allocation is a GC point). The Symbol and a
-        // larger table are allocated first; under the lock the table is searched again — a
-        // Symbol another worker interned meanwhile wins — and changed in place.
+        // The symbol table is shared with every worker's interpreter (`Interpreter::intern`) and
+        // read and changed by the same functions (`mt_heap::symbols`; ADR-038 B, slice WS-S1),
+        // which hold the heap's symbol lock for their reads and stores, never across an allocation
+        // (ADR-011 A.2, ADR-015: an allocation is a GC point). The Symbol and a larger table are
+        // allocated here first; the insertion then searches the table again — a Symbol another
+        // worker interned meanwhile wins.
+        let fault = |f: SymbolTableFault| HeapBuildError::Layout(f.0);
         let bytes = name.as_bytes();
-        let shared = std::sync::Arc::clone(self.heap.shared());
-        {
-            let _symbols = shared.symbols_lock();
-            if let Ok(position) = self.search_symbol(bytes)? {
-                let (_, symbols, _) = self.symbol_table()?;
-                let existing = self.heap.slot(symbols, position);
-                drop(_symbols);
-                return Ok(self.handle(existing));
-            }
+        let hash = self.heap.symbol_hash(bytes);
+        if let Some(existing) = self.heap.find_symbol(hash, bytes).map_err(fault)? {
+            return Ok(self.handle(existing));
         }
-        // A fresh Symbol, rooted before anything else is allocated.
+        // A fresh Symbol, completed with the hash its probe took (ADR-038 A) and rooted before
+        // anything else is allocated.
         let symbol = self
             .alloc(AllocRequest::bytes(self.symbol_class, bytes.len()).in_branch(Branch::Value))?;
         self.heap.set_bytes(symbol, bytes);
-        self.complete_bytes(symbol)?;
+        self.heap
+            .complete_value(symbol, hash)
+            .map_err(|e| HeapBuildError::Completer(CompleterError::Completion(e)))?;
         let handle = self.handle(symbol);
         let mut larger: Option<Handle> = None;
         loop {
-            let full = {
-                let _symbols = shared.symbols_lock();
-                let at = match self.search_symbol(bytes)? {
-                    Ok(position) => {
-                        let (_, symbols, _) = self.symbol_table()?;
-                        let existing = self.heap.slot(symbols, position);
-                        drop(_symbols);
-                        return Ok(self.handle(existing));
-                    }
-                    Err(at) => at,
-                };
-                let (table, mut symbols, size) = self.symbol_table()?;
-                if size == self.heap.len(symbols) {
-                    // Full: move the entries into the prepared larger array, if it fits.
-                    let prepared = larger
-                        .map(|h| self.object(h))
-                        .transpose()?
-                        .filter(|grown| self.heap.len(*grown) > size);
-                    if let Some(grown) = prepared {
-                        for i in 0..size {
-                            let entry = self.heap.slot(symbols, i);
-                            self.heap.set_slot(grown, i, entry);
-                        }
-                        self.heap.set_slot(table, symbol_table::SYMBOLS, grown);
-                        symbols = grown;
-                    }
-                }
-                if self.heap.len(symbols) > size {
-                    for i in (at..size).rev() {
-                        let entry = self.heap.slot(symbols, i);
-                        self.heap.set_slot(symbols, i + 1, entry);
-                    }
-                    let symbol = self.oop(handle)?;
-                    self.heap.set_slot(symbols, at, symbol);
-                    let new_size = Oop::small_integer(size as i64 + 1).expect("a table size");
-                    self.heap.set_slot(table, symbol_table::SIZE, new_size);
+            let prepared = larger.map(|h| self.object(h)).transpose()?;
+            let slots = match self.heap.insert_symbol(self.oop(handle)?, prepared) {
+                Ok(Insertion::Interned(interned)) if interned == self.oop(handle)? => {
                     return Ok(handle);
                 }
-                size
+                Ok(Insertion::Interned(existing)) => return Ok(self.handle(existing)),
+                Ok(Insertion::Rehash { slots }) => slots,
+                Err(f) => return Err(fault(f)),
             };
-            // Outside the lock: a larger array for the next round.
-            let grown = self.allocate(
-                self.array_class,
-                Format::Pointers,
-                (full * 2).max(8),
-                Tag::RUNTIME,
-            )?;
-            larger = Some(grown);
+            // Outside the lock: a table of the rehash rule's length for the next round.
+            larger =
+                Some(self.allocate(self.array_class, Format::Pointers, slots, Tag::RUNTIME)?);
         }
     }
 
     fn interned_symbols(&mut self) -> Result<Vec<Handle>, HeapBuildError> {
         Self::not_at_run_time("interned_symbols")
+    }
+
+    fn symbol_hashes(&self, _symbols: &[Handle]) -> Result<Vec<u32>, HeapBuildError> {
+        Self::not_at_run_time("symbol_hashes")
     }
 
     fn value_bytes(&mut self, class: ClassIndex, bytes: &[u8]) -> Result<Handle, HeapBuildError> {
@@ -544,6 +454,17 @@ impl ImageBuilder for LiveHeap<'_> {
         let value = self.oop(value)?;
         self.heap.set_slot(target, index, value);
         Ok(())
+    }
+
+    fn add_method(
+        &mut self,
+        dictionary: Handle,
+        selector: Handle,
+        method: Handle,
+    ) -> Result<(), HeapBuildError> {
+        let dictionary = self.object(dictionary)?;
+        let (selector, method) = (self.object(selector)?, self.object(method)?);
+        add_method_to(self.heap, dictionary, selector, method)
     }
 
     fn slot(&mut self, object: Handle, index: usize) -> Result<Handle, HeapBuildError> {
@@ -2164,7 +2085,8 @@ pub fn define_class(
         let selector = live
             .intern_symbol(mt_compiler::DECLARED_BINDINGS_SELECTOR)
             .map_err(lower)?;
-        install_in_fresh_dictionary(&mut live, meta_dictionary, selector, method)?;
+        live.add_method(meta_dictionary, selector, method)
+            .map_err(lower)?;
         for (binding, facility) in generated.bindings().iter().zip(built) {
             let Some(facility) = facility else {
                 continue;

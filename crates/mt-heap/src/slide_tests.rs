@@ -23,6 +23,7 @@ use crate::copy_tests::{
 use crate::slide_oracle::{
     BLOCK_WORDS, Bitmap, Defect, REGION_WORDS, Summary, compact_here, seed_defect,
 };
+use crate::symbols::SymbolCounts;
 use crate::{AllocRequest, ClassRecord, GcStats, Heap, HeapConfig, RootSet, Roots, Visit};
 
 #[test]
@@ -111,7 +112,7 @@ pub(crate) fn fixture_with(config: HeapConfig) -> (Heap, RootSet, Vec<(usize, Ob
         "alpha", "beta", "delta", "epsilon", "gamma", "kappa", "omega",
     ];
     let mut symbols = Vec::new();
-    for (i, name) in names.iter().enumerate() {
+    for name in names {
         let symbol = heap
             .alloc(
                 w,
@@ -120,7 +121,8 @@ pub(crate) fn fixture_with(config: HeapConfig) -> (Heap, RootSet, Vec<(usize, Ob
             )
             .unwrap();
         heap.set_bytes(symbol, name.as_bytes());
-        heap.complete_value(symbol, 100 + i as u32).unwrap();
+        heap.complete_value(symbol, heap.symbol_hash(name.as_bytes()))
+            .unwrap();
         roots.push(symbol);
         symbols.push(symbol);
     }
@@ -170,15 +172,18 @@ pub(crate) fn fixture_with(config: HeapConfig) -> (Heap, RootSet, Vec<(usize, Ob
         .iter()
         .map(|&s| roots.oops[roots.iter().position(|&o| o == s).unwrap()])
         .collect();
-    for (i, &symbol) in symbols.iter().enumerate() {
-        heap.set_slot(array, i, symbol);
-    }
+    // Hashed, as the builder lays the table out (ADR-038 B), every free slot the current nil.
     let nil = heap.nil();
-    for i in names.len()..16 {
+    for i in 0..16 {
         heap.set_slot(array, i, nil);
+    }
+    let hashes = names.map(|name| heap.symbol_hash(name.as_bytes()));
+    for (&symbol, at) in symbols.iter().zip(crate::symbols::places(hashes, 16)) {
+        heap.set_slot(array, at, symbol);
     }
     heap.set_slot(table, symbol_table::SYMBOLS, array);
     heap.set_slot(table, symbol_table::SIZE, small(names.len() as i64));
+    heap.set_slot(table, symbol_table::TOMBSTONES, small(0));
     heap.set_slot(special, special_objects::SYMBOL_TABLE, table);
     heap.set_slot(special, special_objects::SPECIAL_SELECTORS, literals);
     heap.set_slot(literals, 0, symbols[2]);
@@ -188,21 +193,18 @@ pub(crate) fn fixture_with(config: HeapConfig) -> (Heap, RootSet, Vec<(usize, Ob
     (heap, roots, ids)
 }
 
-/// The spellings of the image's symbol table, in table order, and its `SIZE`.
-pub(crate) fn symbols_of(heap: &Heap) -> (Vec<String>, i64) {
-    let table = heap.slot(heap.image_root(), special_objects::SYMBOL_TABLE);
-    let array = heap.slot(table, symbol_table::SYMBOLS);
-    let size = heap
-        .slot(table, symbol_table::SIZE)
-        .small_integer_value()
-        .unwrap();
-    let spellings = (0..size as usize)
-        .map(|i| String::from_utf8(heap.bytes(heap.slot(array, i)).to_vec()).unwrap())
+/// The spellings of the image's symbol table, in slot order, and its numbers, its invariants
+/// checked (`SharedHeap::check_symbols`).
+pub(crate) fn symbols_of(heap: &Heap) -> (Vec<String>, SymbolCounts) {
+    let counts = heap
+        .check_symbols()
+        .unwrap_or_else(|fault| panic!("{fault}"));
+    let spellings = heap
+        .symbols()
+        .into_iter()
+        .map(|symbol| String::from_utf8(heap.bytes(symbol).to_vec()).unwrap())
         .collect();
-    for i in size as usize..heap.len(array) {
-        assert_eq!(heap.slot(array, i), heap.nil(), "slot {i} past SIZE is nil");
-    }
-    (spellings, size)
+    (spellings, counts)
 }
 
 /// The kept label's ranges, and whether every object of the label the root array holds lies in
@@ -278,9 +280,17 @@ fn the_layout_oracle_keeps_what_the_copy_keeps_and_lays_it_out_in_address_order(
             symbols_of(&copied),
             "{what}: the Symbols"
         );
+        let (mut spellings, counts) = symbols_of(&slid);
+        spellings.sort();
+        assert_eq!(spellings, ["beta", "delta", "omega"], "{what}");
         assert_eq!(
-            symbols_of(&slid),
-            (vec!["beta".to_string(), "delta".into(), "omega".into()], 3)
+            counts,
+            SymbolCounts {
+                slots: 16,
+                symbols: 3,
+                tombstones: 4
+            },
+            "{what}: each dropped Symbol's slot a tombstone"
         );
         assert_eq!(slid.stats().symbols_dropped, 4, "{what}");
         for &(i, id) in &sids {
@@ -740,8 +750,9 @@ impl Roots for Faulty {
     }
 }
 
-/// A holder of a table keyed by oops — the sizes of `World`'s resized objects, say — handed in an
-/// order it keeps across its rebuild: the keys and, beside them, a length per key.
+/// A holder of a table keyed by oops — the sizes of `World`'s resized objects before slice
+/// WS-PF6, say — handed in an order it keeps across its rebuild: the keys and, beside them, a
+/// length per key.
 pub(crate) struct Keyed {
     pub(crate) order: Vec<u64>,
     pub(crate) lens: HashMap<u64, u32>,

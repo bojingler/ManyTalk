@@ -232,6 +232,15 @@ the weak pass over the marked weak objects in place, the ephemerons' fixpoint by
 the old one, the stripes' totals scanned and the regions' two sweeps of waits (A.4); its marking,
 summary, slides and the clearing of its bitmap are phases of the job.
 
+*Amended 2026-12-22 (ADR-038 H (d); slice WS-S3):* the symbol table's row above is no serial step
+any more where the table is large. Since the table is hashed (ADR-038 B) no entry moves and a slot
+depends on no other, so its pass is one more phase of the job, in the copy after the fixpoint's last
+scan and before the helpers are let go, in the compaction after the marking's last phase; the leader
+stores the two counts. A small table, a collection at one thread and a re-form's rebuild stay on the
+leader (ADR-038's notes of slice WS-S3). Since slice WS-S3b the copy's first step moves no array
+either: the leader reserves the array's place, and the pass reads its slots in from-space (ADR-038's
+notes of slice WS-S3b).
+
 **A.6 Where the prototype and the earlier records disagree.**
 
 - ADR-030's sketch of P8.5 parallelised "only `scan_all`'s copy ... over the parked workers". The
@@ -254,7 +263,8 @@ summary, slides and the clearing of its bitmap are phases of the job.
 
 **B.1 The stopped workers.** As in the prototype: a parked worker takes a seat from its safepoint's
 spin, a held idle worker from its managed wait. They are on a core already, which is why the
-prototype measured well with them.
+prototype measured well with them. (Slice WS-PF7: a stopped worker whose stop lasts sleeps, and
+every seat offer wakes it; the amendment at the end.)
 
 **B.2 Copy threads beside them.** Under the reference executor there is no other worker, and under
 `--workers 2` there is one: neither gains from the stopped workers alone. So the runtime keeps a
@@ -1064,7 +1074,8 @@ global heap when the image has been quiet for a while:
 **E.11 Low space: the almost-out-of-memory signal** *(proposed 2026-12-17 by slice WS-K97, a design
 round after WS-K95's bounded look; **accepted by the administrator's decision D200 (2026-12-17)**,
 its questions as recommended and every registered MCP client and browser tab told, E.11.9 and
-E.11.10; nothing built yet; spec §27.6, §29.1, §31; ADR-011 A.1, ADR-018 C.6, ADR-034 B.2, ADR-037
+E.11.10; built by slices WS-LS0, WS-LS1, WS-LS2 and WS-LS4 on 2026-12-18, WS-LS3 not built, their
+notes at E.11.11; spec §27.6, §29.1, §31; ADR-011 A.1, ADR-018 C.6, ADR-034 B.2, ADR-037
 A.3 and E.3; this section's number is not the slice WS-E11, whose amendment of the same day, at the
 end of this record, counts E's collections by trigger and which E.11 reads)*. The heap has one
 memory signal today, the out of memory of a request that does not fit after a collection (E.8):
@@ -1480,6 +1491,48 @@ entry and exit, and so is every browser tab.
   collectGarbage` evaluated, the next reply heads `normal`; the endpoint's `missedWakes` stays 0. In
   `Web-Tools`, `ToolSessionTest`: the pump pushes `system.lowSpace` once per change from a stubbed
   reading, and `session.attached` carries a state that is not `normal`.
+
+**E.11.11 Build notes (slices WS-LS0 to WS-LS4, 2026-12-18; where the build departs).**
+
+- *WS-LS0.* F2's bound is `space::room_chunk_words`, a quarter of B divided among the workers; the
+  dedicated chunk for a request above half the bounded size applies only where the bound took the
+  size below today's, so the default heap is unchanged (its forcing test asserts the size equal).
+  The quarter against the half: in the forcing test's scenario (a fixed heap whose room holds 2.5
+  of today's 1 024-word chunks, four workers taking turns with 202-word objects) both read 0.97 of
+  the room per collection, main's sizing 0.24; the quarter is kept for its bound on the tails (a
+  quarter of the room, against a half). F3 (a): `Heap::collect_for_local_space` answers whether it
+  led; the route carves again after a stop it parked through. F3 (b): the carve takes the room's
+  whole granules; a pooled chunk is still looked up at the full size. The slow path of the TLAB's
+  refill reads one more atomic, the live words; the bump is unchanged.
+- *WS-LS1.* The step runs in `Heap::lead_as` after the collection, the trigger at hand; the young
+  space's stop counts as allocation-driven where its leader finds, at the round's start, less than
+  a granule of room for space 3 and no pooled chunk (`SharedHeap::local_carved_out`). The record
+  appends two elements to E.11.4's twelve, `enteredAt` and `criticalAt`, the heap's collection
+  count at the last entry into each level, which the forcing tests' replay reads. The reproducer
+  (its main process watching `lowSpace` and cancelling the tasks at critical) under `--reference
+  --heap-fixed 24M` at seed 1 is low at the 1st collection and critical at the 5th on this build
+  (the replay of E.11.6 read the 5th and the 24th), under `--low-latency` critical at the 61st
+  stop, back to low at the 63rd (the forcing tests read the entries, not the state at the end); at
+  28M and the default never (since slice WS-K100 the test reads 30M: with a grown kernel image 28M
+  read 0.748, and the next test classes passed 3/4). The low line names the default ceiling as "the default
+  ceiling of N, a quarter of memory". `test`'s results file carries `low_space` of the run's
+  session (a `--jobs` run's shards report on standard error). The suite's guard runs in
+  `check.sh`'s reference leg and in the parallel interpreter's leg, which now runs under
+  `--heap-limit 48M`, rather than in a leg of its own.
+- *WS-LS2.* The executor's poll is at every scheduling decision (`Executor::run_one`, after the
+  timers), two relaxed loads; the waiters and watchers are the scheduler's lists, a settled process
+  leaving them. The forcing tests are Rust tests over the kernel image
+  (`crates/mt-facilities/tests/low_space.rs`) rather than SUnit; "a signal from an idle worker's
+  collection wakes a watcher" has no test of its own: the poll reads the heap's counts whatever
+  worker led the collection, which the waiting Task's test shows with the main process leading.
+  The new rows keep the young space's default escape class (`Freeze`). The same slice counts the
+  job slot's refused claims (RV-K99's nit; A.3): `RuntimeDiagnostics copyThreads`' twelfth field,
+  the measuring build's probe record moved to the thirteenth.
+- *WS-LS4.* The notice's fields are E.11.10's; the toolset stays 2 (a new notice kind and a new
+  `image_info` field are additions under ADR-035 E.10). A watch task's result that is only a
+  low-space notice says so and asks Claude to report, not act; a reply headed only by such a
+  notice begins `Notices:` alone. The tests' seams are `stubLowSpace:` on `McpEndpoint` and
+  `ToolSession`.
 
 ### F. What else the build carries or leaves (item 6; the administrator's to decide, question 10)
 
@@ -4804,3 +4857,30 @@ address, the order the compiler made of the reference's two words) and `EntryCle
 (the retract clears the entry with the address). Seventeen seeded defects in all. The model takes
 the job as built before the publish's first step and has one leader, whose claim always succeeds;
 the moved store is outside its steps, and the call boundary is what keeps it out of the code.
+
+## Amendment (B.1, slice WS-PF7: a seat offer wakes the stopped workers that sleep, 2026-12-18)
+
+A stopped worker's wait sleeps once its spins and yields are spent (ADR-011's amendment of slice
+WS-PF7): parked or held, it raises its slot's `sleeping` flag, fences, looks at the release and at
+the job slot again (`JobSlot::offered`: an address and a seat left, sequentially consistent) and
+parks when neither holds. Every seat offer — the copy's, the compaction's, the re-form's mark, the
+region verifier's parts — wakes it after the publish: `WorkerSlot::wake_for_seats` (before it
+`unpark_if_held`, which unparked a held worker's thread alone) fences, then unparks a slot whose flag
+is raised, taking it down, and otherwise a held slot's thread as before, so that a held worker
+asleep in its managed wait's park still joins from the start. The publish stores sequentially
+consistent, so the offer and the sleeper's second look are the same Dekker pair as the release's
+(no offer is slept through: `copy_model.rs`' property (O), with the seeded defect
+`OfferWakesHeldOnly`). The copy still never waits for a seat (B.3): a sleeper woken late, or a
+sleeper of another heap that shares the copy threads, which its own heap's offer alone wakes, simply
+does not join. A retract wakes nobody.
+
+**The readings** (RESULTS.md, WS-PF7; ws-pf7 cd08dacd against main c52e00f6, L0 and L1): the
+verifying compact form at 15 workers kept its wall (0.995–0.998) with system time 0.13 of base's on
+the Mac and 0.08–0.09 on Windows; at 127 workers on Windows wall 0.975 and system time 0.04; the
+ordinary parallel run (63 workers), par15 and scal15 within 1 % of wall. Not flagged by the rule,
+but reported: the medians of G.5's 10 µs bodies inside a transaction read 15–17 % less speed-up on
+Windows at both layouts, and outside 3.5–4.6 % less. Neither is the mechanism's: the review
+(RV-PF7) counted no stop of another worker and no sleep in either row; the inside row's times are
+bimodal in both arms (226–257 and 275–318 ms; the slow mode 5 of 13 tries for base, 9 of 14 for
+this slice, p = 0.26), its cause unknown, and the outside row's 3.5 % is unexplained. The Mac's
+par and scal15 rows were not read (the second hold cancelled).

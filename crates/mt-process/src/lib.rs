@@ -238,12 +238,18 @@ pub enum WaitReason {
     /// outcome (`wake_level0`). `waitChains` shows it as a known edge to the owner's own attempt,
     /// never a cycle. Declared by slice M8.0; parked on since WS-L1.1.
     Level0(u8),
+    /// `RuntimeDiagnostics awaitLowSpaceAfter:` (ADR-032 E.11.4 part 2; slice WS-LS2): waiting for
+    /// the heap's low-space signal count to move, registered among the scheduler's low-space
+    /// waiters, whom the executor wakes at its scheduling points once the count moved. A
+    /// cancellation point, kind `#lowSpace`; it waits for allocation alone, so with every process
+    /// parked it is a deadlock as any wait but a service's or a sleep's.
+    LowSpace,
 }
 
 impl WaitReason {
     /// The logical kind of the wait, as `diag.processes` reports it ("waiting on a future"):
     /// `future`, `claim`, `lease`, `scope`, `mailbox`, `checkpoint`, `service`, `sleep`,
-    /// `access`, `turn` or `level0`.
+    /// `access`, `turn`, `level0` or `lowSpace`.
     pub const fn kind(self) -> &'static str {
         match self {
             WaitReason::Future(_) => "future",
@@ -257,6 +263,7 @@ impl WaitReason {
             WaitReason::Access(_) => "access",
             WaitReason::Turn(_) => "turn",
             WaitReason::Level0(_) => "level0",
+            WaitReason::LowSpace => "lowSpace",
         }
     }
 }
@@ -1646,6 +1653,7 @@ mod tests {
             WaitReason::Sleep(Deadline(0)),
             WaitReason::Access(AccessWaitIdx::new(0, 0)),
             WaitReason::Turn(ScopeIdx::new(0, 0)),
+            WaitReason::LowSpace,
         ]
         .iter()
         .map(|r| r.kind())
@@ -1662,7 +1670,8 @@ mod tests {
                 "service",
                 "sleep",
                 "access",
-                "turn"
+                "turn",
+                "lowSpace"
             ]
         );
         let mut waiters = WaitList::new();

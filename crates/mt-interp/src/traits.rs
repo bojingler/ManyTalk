@@ -42,7 +42,10 @@ fn fnv(class: u32, bytes: impl Iterator<Item = u8>) -> u32 {
 }
 
 /// The stand-in value semantics for tests: identity for pointer values, byte-wise equality for
-/// byte and word objects of the same class, FNV hashing, completion without validation.
+/// byte and word objects of the same class, completion without validation. A byte value's hash is
+/// the Symbol of its bytes' ([`SharedHeap::symbol_hash`](mt_heap::SharedHeap::symbol_hash)),
+/// whatever its class — the stand-in knows no classes, and a completed Symbol holds that hash in every heap,
+/// since the image's symbol table finds it by it (ADR-038 A) —, a word value's FNV.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StubValues;
 
@@ -50,7 +53,7 @@ impl StubValues {
     fn raw_hash(heap: &Heap, oop: Oop) -> Option<u32> {
         let class = heap.class_index(oop).get();
         match heap.format(oop) {
-            mt_core::Format::Bytes => Some(fnv(class, heap.bytes(oop).iter().copied())),
+            mt_core::Format::Bytes => Some(heap.symbol_hash(heap.bytes(oop))),
             mt_core::Format::Words => Some(fnv(
                 class,
                 (0..heap.len(oop)).flat_map(|i| heap.word(oop, i).to_le_bytes()),

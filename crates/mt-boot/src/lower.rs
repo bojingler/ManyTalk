@@ -91,9 +91,11 @@
 //! # Method dictionaries (`mt_core::layout::method_dictionary`)
 //!
 //! One per class and per metaclass, even when empty. SELECTORS and METHODS are parallel
-//! Arrays of capacity `(SIZE + 1).next_power_of_two()`; entries `0..SIZE` are filled in plan
-//! order (package, file, source order), the rest is `nil`. Lookup is a linear scan over the
-//! first SIZE entries comparing Symbol identity.
+//! Arrays of `mt_heap::method_dictionary::capacity_for(SIZE)` slots, a power of two; an entry lies
+//! at the first free slot from its selector's home slot on, the low bits of the Symbol's hash
+//! (ADR-039 B, option 2; image format 2), every other slot is `nil`. The entries are added in plan
+//! order (package, file, source order), so two builds of one plan are byte-identical. Lookup is a
+//! probe from the home slot comparing Symbol identity.
 //!
 //! # Compiled code (`mt_bytecode::layout`)
 //!
@@ -218,9 +220,9 @@
 //!
 //! NIL/TRUE/FALSE; SMALLTALK the instance bound to the global `Smalltalk` (or `nil`);
 //! CLASS_TABLE an Array of the class objects by class index (class objects at `0..n`,
-//! metaclass objects at `n..2n`); SYMBOL_TABLE a 2-slot object with SYMBOLS (every interned
-//! Symbol sorted by byte order, capacity `(SIZE + 1).next_power_of_two()`) and SIZE;
-//! ENTRY_POINT `nil`; GLOBALS the globals table; SPECIAL_SELECTORS the 14 Symbols in
+//! metaclass objects at `n..2n`); SYMBOL_TABLE a 3-slot object with SYMBOLS (every interned
+//! Symbol, hashed by its semantic hash, 2^k ≥ 4 × SIZE slots; ADR-038 B), SIZE and
+//! TOMBSTONES 0; ENTRY_POINT `nil`; GLOBALS the globals table; SPECIAL_SELECTORS the 14 Symbols in
 //! `SpecialSelector` index order; WELL_KNOWN_CLASSES the class objects by
 //! `well_known_classes::NAMES`, `nil` where the corpus lacks the class.
 //!
@@ -399,6 +401,27 @@ impl EscapeSchemaSlots {
 /// `nil`.
 pub fn table_capacity(size: usize) -> usize {
     (size + 1).next_power_of_two()
+}
+
+/// An empty, runtime-protected method dictionary with room for `count` entries
+/// (`mt_core::layout::method_dictionary`; ADR-039 B, option 2), its three objects of the class
+/// `array`: the lowering's, one a class and one a metaclass, and the live compiler's for a class
+/// under definition. Its entries come through [`ImageBuilder::add_method`].
+pub(crate) fn method_dictionary_for<B: ImageBuilder>(
+    b: &mut B,
+    array: ClassIndex,
+    count: usize,
+) -> Result<B::Handle, B::Error> {
+    let slots = |b: &mut B, len: usize| b.allocate(array, Format::Pointers, len, Tag::RUNTIME);
+    let dictionary = slots(b, method_dictionary::SLOT_COUNT)?;
+    let capacity = mt_heap::method_dictionary::capacity_for(count);
+    let selectors = slots(b, capacity)?;
+    let methods = slots(b, capacity)?;
+    let size = b.small_integer(0)?;
+    b.set_slot(dictionary, method_dictionary::SELECTORS, selectors)?;
+    b.set_slot(dictionary, method_dictionary::METHODS, methods)?;
+    b.set_slot(dictionary, method_dictionary::SIZE, size)?;
+    Ok(dictionary)
 }
 
 /// Why a plan could not be lowered. `E` is the builder's error.
@@ -1048,12 +1071,6 @@ impl<B: ImageBuilder> Bindings<B> for MapBindings<'_, B::Handle> {
     }
 }
 
-struct Dictionary<H> {
-    selectors: H,
-    methods: H,
-    next: usize,
-}
-
 struct Lowering<'a, B: ImageBuilder> {
     plan: &'a BootPlan,
     options: &'a BootOptions,
@@ -1065,7 +1082,7 @@ struct Lowering<'a, B: ImageBuilder> {
     subclasses: BTreeMap<String, Vec<String>>,
     global_bindings: BTreeMap<String, B::Handle>,
     class_variable_bindings: BTreeMap<String, BTreeMap<String, B::Handle>>,
-    dictionaries: BTreeMap<(String, bool), Dictionary<B::Handle>>,
+    dictionaries: BTreeMap<(String, bool), B::Handle>,
     smalltalk: Option<B::Handle>,
     stats: LowerStats,
 }
@@ -1548,23 +1565,11 @@ impl<B: ImageBuilder> Lowering<'_, B> {
                     .get(&(class.name.as_str(), class_side))
                     .copied()
                     .unwrap_or(0);
-                let dictionary = self.array(method_dictionary::SLOT_COUNT, Tag::RUNTIME)?;
-                let selectors = self.array(table_capacity(size), Tag::RUNTIME)?;
-                let methods = self.array(table_capacity(size), Tag::RUNTIME)?;
-                self.set(dictionary, method_dictionary::SELECTORS, selectors)?;
-                self.set(dictionary, method_dictionary::METHODS, methods)?;
-                let value = self.int(size as i64)?;
-                self.set(dictionary, method_dictionary::SIZE, value)?;
+                let dictionary = method_dictionary_for(&mut *self.b, self.core.array, size)?;
                 let owner = if class_side { h.metaclass } else { h.class };
                 self.set(owner, class_object::METHOD_DICTIONARY, dictionary)?;
-                self.dictionaries.insert(
-                    (class.name.clone(), class_side),
-                    Dictionary {
-                        selectors,
-                        methods,
-                        next: 0,
-                    },
-                );
+                self.dictionaries
+                    .insert((class.name.clone(), class_side), dictionary);
             }
         }
         Ok(())
@@ -1714,15 +1719,11 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             };
             self.stats.add_code(&code_stats);
             let selector = self.sym(&planned.selector)?;
-            let dictionary = self
+            let dictionary = *self
                 .dictionaries
-                .get_mut(&(planned.class_name.clone(), planned.class_side))
+                .get(&(planned.class_name.clone(), planned.class_side))
                 .expect("every planned method belongs to a planned class");
-            let (selectors, methods, i) =
-                (dictionary.selectors, dictionary.methods, dictionary.next);
-            dictionary.next += 1;
-            self.set(selectors, i, selector)?;
-            self.set(methods, i, method)?;
+            self.b.add_method(dictionary, selector, method)?;
             self.b.release_to(mark);
             self.stats.methods += 1;
         }
@@ -1789,13 +1790,20 @@ impl<B: ImageBuilder> Lowering<'_, B> {
         let symbols = self.b.interned_symbols()?;
         self.stats.symbols = symbols.len();
         let table = self.array(symbol_table::SLOT_COUNT, Tag::RUNTIME)?;
-        let array = self.array(table_capacity(symbols.len()), Tag::RUNTIME)?;
-        for (i, symbol) in symbols.iter().enumerate() {
-            self.set(array, i, *symbol)?;
+        // Hashed (ADR-038 B; slice WS-S1): each Symbol placed by its own hash, inserted in the
+        // names' byte order into a table of the rehash rule's length, so that two builds of one
+        // corpus place them alike.
+        let slots = mt_heap::symbols::slots_for(symbols.len());
+        let array = self.array(slots, Tag::RUNTIME)?;
+        let hashes = self.b.symbol_hashes(&symbols)?;
+        for (symbol, at) in symbols.iter().zip(mt_heap::symbols::places(hashes, slots)) {
+            self.set(array, at, *symbol)?;
         }
         self.set(table, symbol_table::SYMBOLS, array)?;
         let size = self.int(symbols.len() as i64)?;
         self.set(table, symbol_table::SIZE, size)?;
+        let none = self.int(0)?;
+        self.set(table, symbol_table::TOMBSTONES, none)?;
         self.set(special, special_objects::SYMBOL_TABLE, table)?;
         Ok(special)
     }

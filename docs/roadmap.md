@@ -17,7 +17,8 @@ administrator accepted it (D203). It brings the process-local young space behind
 miscompile (reported upstream). 0.8.1 (2026-12-09) and 0.8.0 (2026-12-07, the JIT's release, D173)
 came before it. The 0.8 series is the one supported series (D45).
 - **Platforms and formats:** macOS on Apple Silicon and Windows 11 on x86_64; image format 1,
-  bytecode 2, runtime layout 10.
+  bytecode 2, runtime layout 10. Main writes and reads image format 2, runtime layout 12, and
+  refuses format 1 (D201): rebuild an image with `manytalk build`.
 - **The JIT** ([ADR-036](adr/ADR-036-jit.md)): on by default wherever the parallel executor runs
   (`--parallel`, `--workers N`), `--jit off` the opt-out; every command's default executor, the
   reference executor, stays the interpreter. The §34.4 scaling checks bind with the JIT off (D172).
@@ -228,7 +229,7 @@ came before it. The 0.8 series is the one supported series (D45).
   times and rates, 32 read above 1.05 of 0.8.0's at both layouts, reported; main's JIT-off arm was
   not read.
 
-**On main since 0.8.1** (the CHANGELOG's `[Unreleased]` has each): the size audit's slices that
+**Released in 0.8.2** (the CHANGELOG's `[0.8.2]` has each): the size audit's slices that
 D179 ordered after 0.8.1, two test fixes from 0.8.1's release gate, and the first round after the
 profiling round PF (D187: the check and the runner faster, no coverage traded), and the measures
 of round GC0 that D189 took, and the process-local young space behind `--low-latency` (D195).
@@ -364,35 +365,57 @@ of round GC0 that D189 took, and the process-local young space behind `--low-lat
   updates its part nor says `Architecture: unchanged (reason)`; a bug fix changes the CHANGELOG
   alone.
 
+**On main since 0.8.2** (D204; the CHANGELOG's `[Unreleased]` has each):
+- **Low space, the almost-out-of-memory signal** (WS-LS0 to WS-LS2 and WS-LS4, reviewed by RV-LS;
+  D200; [ADR-032 E.11](adr/ADR-032-parallel-copying.md)): low when a collection leaves three
+  quarters of the heap's bound live, critical when five allocation-driven ones in a row leave under
+  2 % free; a line on standard error, `RuntimeDiagnostics lowSpace`, a watcher's
+  `awaitLowSpaceAfter:`, a notice to every MCP client and browser tab; never an error. A tight heap
+  loses less of its room to chunk tails.
+- **Trusted slot reads in one locate** (WS-PF6, reviewed by RV-PF6; round PF's C1): the reference
+  suite in 0.89 of its time on the release machine, the interpreter's rows 0.90 to 1.01.
+- **Resized objects carry their logical size** (WS-PF6; round PF's C2; D205): the world's table, a
+  strong root behind a lock, is gone; the size survives an image save.
+- **The stopped workers sleep through a long stop** (WS-PF7, reviewed by RV-PF7; round PF's C3;
+  ADR-011 A.2, ADR-032 B.1 amended): the system time of the verifying form at 15 workers down to
+  0.13 of its amount on the release machine and 0.08 on the administrator's Windows machine, the
+  walls level; at 127 workers there 0.04, the wall 0.975.
+- **0.9.0's first batch, image format 2** (D201; WS-S1 and WS-M1, reviewed by RV-S1 and RV-M1):
+  the hashed symbol table ([ADR-038](adr/ADR-038-symbol-interning.md)) — a new Symbol moves no other
+  entry, where loading one class at application size moved 7 million, and a lookup by name reads
+  1.1 to 1.4 slots for 13 to 18 — and the hashed method dictionaries
+  ([ADR-039](adr/ADR-039-method-cache-and-hashed-method-dictionaries.md)) — a method cache's miss
+  reads 4.5 slots in the reference suite for 43, an installation costs the same in a class of any
+  size. The loader checks both and refuses what a lookup could not trust. Counted, not yet timed.
+- **0.9.0's second batch** (WS-S3, WS-S3b, WS-M2, WS-K100, reviewed by RV-S3, RV-M2 and RV-K100;
+  counted, not yet timed): a collection's threads share the symbol table's weak pass and no thread
+  copies its array any more (28 to 7 % of a global stop at 30 000 classes, 18 to 12 % in today's
+  image; ADR-038's notes); the method cache is sized from the image's methods, cleared by an
+  increment, or fixed by `--method-cache-sets` (at 30 000 classes 29 % fewer misses in the
+  reference suite; ADR-039's notes); a Set or Dictionary filled from another no longer clusters,
+  since a table of more than 64 slots is walked in seven lanes, which changes its enumeration order
+  ([size-sensitivity-audit.md](size-sensitivity-audit.md), F25).
+
 The [README](../README.md) gives the status in short, a line per release.
 
 ## What comes next
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
-**0.9.0 next** (D198; 0.8.2 released 2026-12-18, D203): ADR-038's and ADR-039's slices (both
-Accepted by D201: image format 2, no older format loaded before 1.0) — S1 and M1 in one batch (the
-hashed symbol table and method dictionaries, the format's one move), M2 (the cache sized from the
-image, its clears in O(1), `--method-cache-sets`), then one hold for S2 and M3 —, the §34.4 baseline
-measured again and the checks' arm decided (D172). Before the table's items resume, round PF's
-second round (D187 (4)): the runtime's findings of the profiling round, every program's — - trusted
-slot reads in one locate, with the resized objects' table made weak or a header bit (one slice; the
-reference suite 0.91 of its time in WS-PF3's prototype on the Mac, 0.86 on the Linux machine at both
-layouts; the table a strong root that keeps resized objects alive); - adaptive parking, the stop's
-"sense of stress" (ADR-011 A.2, ADR-032 B.1 amended; the system time of long stops down by 92 to 96
-% in the prototype on the Mac, the pauses unchanged; on the x86 machines at 127 workers the
-verifying form's wall 0.85 (Windows) and 0.91 (Linux) of the yielding base, its pauses shorter, no
-row slower at either layout; the waiters woken one after another by the release and the seat offers,
-a timed park a safety net only, since Windows rounds every short timeout to about 16 ms; a count of
-the wakes by timeout, and the stop timed to its close, wake-ups included); - an index for
-`sendersOf:` (about 155 ms a query at 10 000 methods, linear in their number).
+**0.9.0, begun 2026-12-22** (D198, D204): ADR-038's and ADR-039's slices (both Accepted by D201:
+image format 2, no older format loaded before 1.0):
+1. S1 and M1, the hashed symbol table and method dictionaries: done (above);
+2. S3 and M2, the shared weak pass and the sized method cache, and WS-K100's walk: done (above);
+3. the holds for S2 and M3, main before 0.9.0 against main now: the price of the method cache's hit
+   path, the gain at 30 000 classes and **the collections' pauses, which decide on a second symbol
+   table** (ADR-038 H): none unless they are longer than before 0.9.0. They also read what earlier
+   rounds left: WS-LS's flagged row (`storeOld`, 1.02 at both layouts, `RESULTS.md`), WS-PF7's two
+   rows not read on the release machine, and the price of the seven lanes over a table larger than
+   the caches (F25);
+4. the §34.4 baseline measured again and the checks' arm decided (D172).
 
-Smaller items from 0.8.2's release: the System view's young-space section keeps its "Global by
-reason" line on one line, which runs past the section's right edge in a narrow window (wrap it, as
-the Processes table now scrolls); the low-space slices LS0 to LS4 of ADR-032 E.11 (D200); WS-K99's
-review nit, a count of the job slot's refused claims in the diagnostics.
-
-
+Then round PF's last item, C4: an index for `sendersOf:` (about 155 ms a query at 10 000 methods,
+linear in their number), kept from the change notifications, over M1's dictionaries.
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
@@ -513,40 +536,23 @@ Each is recorded in the documents for the stream that next works there:
   (`new_object`, `new_array`, `copy_array`, `build_environment`, `copy_shared`); Float and
   LargeInteger boxes allocated global under the switch; the compaction's evacuation of space 3,
   serial on the leader; the decommit of a worker's local pages on Windows (N5).
-- **Low space, the almost-out-of-memory signal** (WS-K97 after WS-K95, reviewed by RV-K97; the
-  administrator's words of 2026-12-17; [ADR-032 E.11](adr/ADR-032-parallel-copying.md), accepted
-  by D200, every default as recommended; not in 0.8.2): low space when a collection leaves three
-  quarters of the heap's bound live, critical when five allocation-driven ones in a row leave under
-  2 % free, read in words so that a seed repeats them; a line on standard error, `RuntimeDiagnostics
-  lowSpace` and a watcher's `awaitLowSpaceAfter:` (Squeak's low-space watcher in WS-K89's
-  `awaitEventAfter:` form), never an error, the out of memory and D199's exhaustion unchanged; by
-  D200 each level's entry and exit told to every MCP client with a workspace open, as a notice
-  heading its next reply (no gate; the watch task and the prompt hook's count carry it), through
-  the endpoint's event wait, and to every browser tab (`system.lowSpace`, a banner). Slices WS-LS0
-  (S–M: a TLAB bounded by the room, WS-K95's chunk suspicion confirmed — at a fixed heap near its
-  live words 4 to 16 workers used 11 to 38 % of the words carved, one worker 96 % —, and space 3's
-  three like faults), WS-LS1 (M, after WS-E11, whose `LocalSpaceFull` trigger it reads as
-  allocation-driven: F1), WS-LS2 (S–M) and WS-LS4 (S–M, the clients), after 0.8.2.
+- **The check's leg at `--heap-limit 48M`** (WS-LS1; ADR-032 E.11.6): the image suite under the
+  parallel interpreter runs there so that a false low-space signal fails it. Its margin shrinks as
+  the corpus, and with it the frozen region, grows; raise the limit before it is a cause of noise.
+- **G.5's 10 µs bodies inside a transaction on x86-64** (WS-PF7, RV-PF7): the row's times fall in
+  two modes, about 226 to 257 ms and 275 to 318 ms, in every build read, so a median of a few runs
+  moves by 15 % by chance; no stop and no sleep is in the row. The cause is unknown; until then
+  read the row's modes, not its median.
+- **No reserved bit is left in the object header once the TESSERA branch merges** (ADR-006's note of
+  slice WS-PF6): main took bit 7 (D205), that branch bit 6; a later barrier needs another place.
 - **The size audit's slices** ([size-sensitivity-audit.md](size-sensitivity-audit.md), section
   9; the administrator, 2026-12-08: test runs are not to be trusted to find size edge cases, and
   applications will add many classes and methods), in D179's order after 0.8.1:
-  - loading methods at run time (F20's rest): a method's installation still scans its class's
-    selectors, which goes with the hashed method dictionaries below; the classes' half and the live
-    compiler's global lookups (F21) were WS-K81's, after which Symbol interning is most of what a
-    class's load costs at application size;
   - the selector index kept from the change notifications (F16's second half; M), so that no
     walk ends inexact after `walkAttempts`;
-  - at the 0.9 boundary, each with its ADR: Symbol interning (F8; L, image format; three quarters
-    of a class's load at application size since WS-K81) and the method cache with hashed method
-    dictionaries (F6; L, object layout and image format). Designed by WS-S0, reviewed by RV-S0,
-    both **Accepted** by D201: [ADR-038](adr/ADR-038-symbol-interning.md) (a hashed symbol table,
-    Symbols weak, the frozen region's selectors and class names collected only at a re-form; a
-    class's load through `PackageManager` at application size 78 ms, about 60 % of it the sorted
-    table's shifts at average places) and
-    [ADR-039](adr/ADR-039-method-cache-and-hashed-method-dictionaries.md) (hashed method
-    dictionaries, the cache sized from the image with clears in O(1) and `--method-cache-sets` to
-    override it), one image format 2, no older format loaded before 1.0; slices S1 (L) and M1 (M
-    to L) in one batch, then M2 (S-M), then one hold (S2, M3); no stopgap in the 0.8 series;
+  - at the 0.9 boundary (D201): Symbol interning (F8) and the hashed method dictionaries (F20's
+    rest and F6's scan) are done, WS-S1's and WS-M1's, and the method cache sized from the image
+    (F6), WS-M2's;
   - selective invalidation of the method cache and the inline caches (D201 (4): only the entries a
     method change affects; 68 % of the suite's misses and nearly all of a load's follow the global
     epoch today): a record of its own, the installation of a selector no class implements without
@@ -610,11 +616,24 @@ Each is recorded in the documents for the stream that next works there:
   10 s once in a check's verifying leg and not again in 5 900 runs beside six suites. On a second
   build machine under a load of 88 to 355 (2026-12-17): the hygiene test above once more in the
   verifying workers' leg, and `ConcurrencyFacilitiesTest>>testUnitsLeftSealedAndDiscardsRetireWithTheirOwners`
-  timed out at 10 s in the JIT's parallel leg at 31 workers, the oracle passing it. Not in the
-  check: mt-heap's `auto_tests::a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_workers`
-  hangs in about 3 of 10 runs of the unfiltered barrier-verify library suite, on main as well
-  (WS-K99's finding: the test's loop that attaches and spawns its workers against a worker already
-  leading a collection).
+  timed out at 10 s in the JIT's parallel leg at 31 workers, the oracle passing it. Two of
+  mt-heap's `shadow_tests` fail at times on a heavily loaded machine and pass alone:
+  `a_near_whole_slide_runs_its_chain_within_n_over_t_and_the_cap_with_a_buffer_a_thread` and
+  `copy_threads_raised_at_run_time_find_their_buffers` (WS-S3's look). And mt-heap's library tests
+  built with `gc-census` and the verifiers together, no form of the check's, fail at times with an
+  index out of bounds: that measuring build keeps its remembered sets per process, not per heap.
+- **Two runs of the whole suite under `--level0` differ in a few tests' checkpoint counts** (found by
+  RV-M2 and WS-M2, on the tree before 0.9.0 as well; every outcome the same): both runs that were
+  followed part first in the turns `BehaviorSnapshotTest>>testMethodDictionarySnapshotsStayConsistentUnderInstallsAndRemovals`
+  leaves over (269 to 290). What moves that count is not known; a bounded look (D75).
+- **The settings a measurement drops are listed in several places** (`check.sh`, the gates,
+  `baseline_check.py`, `level0_diff.py`; WS-M2 found three gates behind): one list in `tools/` that
+  the scripts read.
+- **A re-form's rebuild of the symbol table** (ADR-038's notes of slice WS-S3) is one thread's: 2.9 %
+  of the re-form's stop in today's image, 13.6 % at 10 000 classes and 18.6 % at 30 000 (0.3, 4.5
+  and 11.9 ms of 10, 32 and 65 ms, counted, for scale only). It places each Symbol by those before
+  it, so it is another algorithm than the shared weak pass; only `RuntimeDiagnostics
+  collectCodeGarbage` leads a re-form.
 - **Level 0's tables at run time** (WS-K82): sized when the session opens, so an application
   loaded into the image later keeps the start-time sizes; growing them on evictions is the option
   left.
@@ -656,11 +675,6 @@ Each is recorded in the documents for the stream that next works there:
   - where heaps compact, the side tables' about 46 MiB at its first compaction.
 
   Mappings for these tables would widen the gap (ADR-032's notes of WS-K30 and WS-K37).
-- **WS-K66:** an `mt-heap` test, `auto_tests`'
-  `a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_workers`, hung
-  once under the machine's load (2026-12-05, WS-J3a's checks under GC stress): its thread joined
-  its workers inside `Heap::idle` while one of them, leading a collection, waited for the others
-  to park. The rerun passed. A race of the test, it seems; a bounded look (D75).
 - **The attempt gate's floor:** `scripts/check.sh` asks each JIT lane for at least one entry into
   compiled attempt code (WS-J3b3), which catches attempts run interpreted, not a loss of one kind
   of attempt (family members, `atomicNested:` layers) among tens of thousands of entries; a floor
@@ -702,8 +716,6 @@ Each is recorded in the documents for the stream that next works there:
   three checks met on main with the JIT on at both layouts (G.5 9.15×, Q.2 8.60×, D38 3.43×);
   whether the §34.4 checks bind the shipped arm again, as D172 foresaw, is the administrator's
   decision; until then 0.8.1's gates bind with the JIT off (D172, D181).
-- **0.8.2's acceptance** (D198): the release is tagged once both release gates pass and the
-  administrator accepts it.
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.
 - **The decision queue:** no question in it is open. Its thirteen items are decided

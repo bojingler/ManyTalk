@@ -24,7 +24,8 @@ under byRequest; RuntimeDiagnostics transactions answers eight counts, the abort
 three causes and the retries of the conflicts and the waits, a commit and a crossing exception
 counted (TransactionTest and AwaitAccessTest force the retries); and RuntimeDiagnostics jit eleven
 fields, the setting one of three Symbols, its counts consistent, code compiled wherever the session
-runs the JIT."
+runs the JIT. Since slice WS-M2 RuntimeDiagnostics methodCache answers three: the method cache's
+sets, whether the session fixed them, and the image's methods, one more after an installation."
 Class {
 	#name : #InspectorPrimitivesTest,
 	#superclass : #TestCase,
@@ -92,17 +93,18 @@ InspectorPrimitivesTest >> testOwnerOfNamesTheDomainNeverATagAnAddressOrAWorker 
 
 { #category : #tests }
 InspectorPrimitivesTest >> testCopyThreadsReportTheCountThePlacementAndTheObserver [
-	"ADR-032 D.3 to D.5 (slice WS-R1P.4): copyThreads' eleven fields — the knee at least one, V0 a
+	"ADR-032 D.3 to D.5 (slice WS-R1P.4): copyThreads' twelve fields — the knee at least one, V0 a
 	count, the placement one of three, the count-up's time and its reason both present or both
 	nil, its steps { threads. words. nanos } from two threads up (D95: V0 first), the last
 	collection copied by no more threads than it was offered and offered no more than the knee,
-	and no mismatch while the observer has no factor. Under the reference executor with a Level 0 form every copy is at one
+	and no mismatch while the observer has no factor; since slice WS-LS2 the job slot's refused
+	claims, a count (RV-K99's nit). Under the reference executor with a Level 0 form every copy is at one
 	thread and no count-up runs, but under --gc-compact always, where compactions take the
 	session's count (ADR-034 A.8, question 7; slice WS-E10.2's review, n10)."
 	| record steps |
 	RuntimeDiagnostics collectGarbage.
 	record := RuntimeDiagnostics copyThreads.
-	self assert: 11 equals: record size.
+	self assert: 12 equals: record size.
 	self assert: (record at: 1) isInteger.
 	self assert: (record at: 1) >= 1.
 	self assert: (record at: 2) isInteger.
@@ -123,6 +125,7 @@ InspectorPrimitivesTest >> testCopyThreadsReportTheCountThePlacementAndTheObserv
 	self assert: (record at: 9) >= 0.
 	self assert: ((record at: 10) isNil or: [ (record at: 10) isInteger ]).
 	self assert: false equals: (record at: 11).
+	self assert: (record at: 12) >= 0.
 	((RuntimeDiagnostics workers at: 1) = #reference
 		and: [ RuntimeDiagnostics levelZeroMode ~= #disabled
 		and: [ (RuntimeDiagnostics compactions at: 8) ~= #always ] ]) ifTrue: [
@@ -214,6 +217,38 @@ InspectorPrimitivesTest >> testTransactionsCountTheSessionsCommitsAndAborts [
 	self assert: (after at: 6) >= ((before at: 6) + 1).
 	self assert: (after at: 5) equals: (after at: 6) + (after at: 7) + (after at: 8).
 	self assert: (after at: 2) equals: (after at: 3) + (after at: 4)
+]
+
+{ #category : #tests }
+InspectorPrimitivesTest >> testTheMethodCacheReadingFollowsTheImagesMethods [
+	"Slice WS-M2 (ADR-039 C.2, I): RuntimeDiagnostics methodCache answers three fields — the sets in
+	force, a power of two within the switch's range, whether the session fixed them, and the image's
+	methods —, read-only. An installation under a new selector counts one method more, a
+	replacement none, a removal one fewer. Without the switch the sets are those of a count between
+	half of today's methods and today's, 1024 to 16384."
+	| cache class sets sized count |
+	cache := RuntimeDiagnostics methodCache.
+	self assert: 3 equals: cache size.
+	self assert: cache isReadOnly.
+	sets := cache at: 1.
+	self assert: (sets between: 64 and: 65536).
+	self assert: 0 equals: (sets bitAnd: sets - 1).
+	self assert: ((cache at: 2) == true or: [ (cache at: 2) == false ]).
+	sized := [ :methods | | var n |
+		n := 1024.
+		[ n < 16384 and: [ n * 8 < methods ] ] whileTrue: [ n := n * 2 ].
+		n ].
+	(cache at: 2) ifFalse: [
+		self assert: sets <= (sized value: (cache at: 3)).
+		self assert: sets >= (sized value: (cache at: 3) // 2) ].
+	class := InspectorPrimitivesTest.
+	count := [ (RuntimeDiagnostics methodCache at: 3) - (cache at: 3) ].
+	[ class addSelector: #wsM2Counted withMethod: (Compiler compile: 'wsM2Counted ^ 1' in: class classified: #fixtures).
+	self assert: 1 equals: count value.
+	class addSelector: #wsM2Counted withMethod: (Compiler compile: 'wsM2Counted ^ 2' in: class classified: #fixtures).
+	self assert: 1 equals: count value ]
+		ensure: [ class removeSelector: #wsM2Counted ].
+	self assert: 0 equals: count value
 ]
 
 { #category : #tests }

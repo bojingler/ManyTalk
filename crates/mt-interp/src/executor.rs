@@ -425,6 +425,11 @@ impl<'vm> Executor<'vm> {
         let ledger = Arc::clone(&self.interp.ledger);
         let tables = Arc::clone(&self.interp.authority);
         let full = |heap: &Heap| {
+            // ADR-032 E.11.4 part 2 (slice WS-LS2; RV-LS's note 2): a low-space signal whose
+            // poll is still due — a collection's leader held by this confirmation between the end
+            // of its run and its next scheduling decision — wakes its waiters first, so that a
+            // waiter whose wake is pending is never reported parked for good.
+            sched.low_space_poll(heap.low_space_signals(), heap.low_space_changes());
             let mut report = sched.deadlock_report()?;
             if let Some(actors) =
                 crate::actor_diagnostics::describe_actor_waits(&ledger, &sched, &tables, heap)
@@ -848,6 +853,11 @@ impl<'vm> Executor<'vm> {
         );
         self.ran = None;
         self.sched.fire_timers();
+        // ADR-032 E.11.4 part 2, E.11.10 (slice WS-LS2): a low-space signal or level change since
+        // the last look wakes the waiters and signals the watchers — two relaxed loads of the
+        // heap's counts and two compares while nothing moved.
+        self.sched
+            .low_space_poll(self.heap.low_space_signals(), self.heap.low_space_changes());
         // Region retirement (ADR-018 G.3): a batch when enough forgotten processes or reclaimed
         // actors are pending; a few relaxed loads otherwise.
         self.interp.retire_settled(false);

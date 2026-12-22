@@ -141,6 +141,37 @@ fn the_image_is_found_by_flag_then_environment_then_working_directory_then_next_
         stderr(&output)
     );
 
+    //    A stale image there — of image format 1, an older checkout's — is refused with the
+    //    remedy, the message naming it and the executable's image it was taken over; nothing is
+    //    rebuilt (ADR-039 G; slice WS-S1).
+    let stale = root.join("stale");
+    std::fs::create_dir_all(stale.join("build")).unwrap();
+    let mut bytes = std::fs::read(&image).unwrap();
+    bytes[8..16].copy_from_slice(&1u64.to_le_bytes());
+    std::fs::write(stale.join("build/kernel.mtimage"), &bytes).unwrap();
+    for args in [
+        &["run", "--eval", "3 + 4"][..],
+        &["test", "--filter", "Example07ValueVersions"],
+        &["serve", "--port", "0"],
+    ] {
+        let output = run_in(&exe, &stale, None, args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        let err = stderr(&output);
+        for part in [
+            "build/kernel.mtimage: unsupported image format version 1",
+            "rebuild it with `manytalk build` (or `build --project`)",
+            "the working directory's image takes precedence over ",
+            "kernel.mtimage: rebuild or remove it",
+        ] {
+            assert!(err.contains(part), "{args:?}: {part}: {err}");
+        }
+    }
+    assert_eq!(
+        std::fs::read(stale.join("build/kernel.mtimage")).unwrap(),
+        bytes,
+        "never rebuilt behind the user's back"
+    );
+
     // 2. `$MANYTALK_IMAGE` comes before the working directory: a binary alone in its directory,
     //    the working directory's `build/kernel.mtimage` garbage, the variable naming the real
     //    image.

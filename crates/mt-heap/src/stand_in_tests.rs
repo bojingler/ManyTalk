@@ -143,6 +143,13 @@ fn a_stand_in_keeps_its_bit_hash_tag_and_body_through_copies_compactions_and_ima
         let mut forged = image.clone();
         forged[held] |= Header0::REMOTE as u8;
         assert_eq!(Heap::load_with(&forged, BASE, 1 << 22).err(), refused);
+        // A stand-in marked RESIZED too (D205; both bits since the merge of main's 0.9.0), its
+        // last body byte a valid count of dropped bytes, so that the resized object's own rule
+        // passes it: a stand-in's body is whole.
+        let mut forged = image.clone();
+        forged[first] |= Header0::RESIZED as u8;
+        forged[first + 16 + stand_in::SIZE - 1] = 1;
+        assert_eq!(Heap::load_with(&forged, BASE, 1 << 22).err(), refused);
     }
 }
 
@@ -170,6 +177,21 @@ fn the_verifier_refuses_remote_on_another_shape() {
     );
     shared.active_space().store(i, h0);
     shared.verify_heap().expect("whole again");
+    // A stand-in carrying RESIZED (D205) is no stand-in either.
+    let _ = stand_in(&mut heap, &mut roots, 1, 7);
+    heap.collect(&mut [&mut roots]);
+    shared.verify_heap().expect("whole with a stand-in");
+    let i = shared.index(roots.oops[1]);
+    let h0 = shared.active_space().load(i);
+    shared.active_space().store(i, h0 | Header0::RESIZED);
+    let fault = shared.verify_heap().unwrap_err();
+    assert!(
+        fault
+            .to_string()
+            .contains("REMOTE on an object that is not a stand-in"),
+        "{fault}"
+    );
+    shared.active_space().store(i, h0);
 }
 
 /// The byte offset in `image` of the H0 word of the one object whose H1 is `h1` (the segments

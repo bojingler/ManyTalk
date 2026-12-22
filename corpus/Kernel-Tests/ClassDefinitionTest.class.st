@@ -16,7 +16,7 @@ that stores a fresh identity object is refused with BoundaryViolation (ADR-011 E
 abandoned definition leaves no listed class; every primitive is refused inside a transaction
 before effect; primRemoveKey: leaves compiled code's binding intact (§28.6.6); primUpdate:
 changes the comment, the category and the package and adds class variables in place, a local one
-with the generated method regenerated (C.4); a new version rebinds the name (C.5); concurrent
+with the generated method regenerated (C.4), whatever the class side's size (slice WS-M1); a new version rebinds the name (C.5); concurrent
 binds of one class link it once. Every run defines fresh names (an identity hash in them), so a
 soak defines new classes at every seed.
 
@@ -476,6 +476,27 @@ ClassDefinitionTest >> testClassUpdateChangesTheHeaderInPlaceAndAddsClassVariabl
 	self assert: (plain class includesSelector: #initializeDeclaredBindings).
 	self assert: ((plain class >> #initializeDeclaredBindings) sourceCode endsWith: 'Mode := DynamicBinding default: #off').
 	self assert: #off equals: (plain classVarNamed: 'Mode')
+]
+
+{ #category : #tests }
+ClassDefinitionTest >> testTheRegeneratedMethodFindsRoomAtEverySizeOfTheClassSide [
+	"C.4, section 28.3 (slice WS-M1; ADR-039): the generated method an update adds goes into the
+	class side's method dictionary as an installed method does, into larger arrays where the
+	dictionary has no room — at each size from no class-side method to twelve, past every load that
+	fills 4, 8 and 16 slots —, and every method the class side had is still found and answers."
+	0 to: 12 do: [ :count | | class |
+		class := Behavior primDefine: {
+			#name -> (self freshName: ('M1Update' , count printString) asSymbol).
+			#superclass -> #IdentityObject. #classVars -> #(#Limit) }.
+		1 to: count do: [ :i |
+			class class
+				addSelector: ('own' , i printString) asSymbol
+				withMethod: (self compile: 'own' , i printString , ' ^ ' , i printString in: class class) ].
+		class primUpdate: { #classVars -> #('dynamic Mode := #off') }.
+		self assert: count + 1 equals: class class selectors size.
+		self assert: (class class includesSelector: #initializeDeclaredBindings).
+		1 to: count do: [ :i |
+			self assert: i equals: (class perform: ('own' , i printString) asSymbol) ] ]
 ]
 
 { #category : #tests }

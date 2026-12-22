@@ -45,7 +45,29 @@ with its domains, local allocation, escapes and local collections (WS-Y3;
   versioned protocol over their orecs, every access of it SeqCst (§3.3; ADR-019 D.2; WS-T2.2 for
   region 0; [part 6](transactions.md#shared-locations)).
 - **Worker handles.** Each worker holds a `Heap` handle with its own TLAB, attempt chunks,
-  identity-hash stream and ID block.
+  identity-hash stream and ID block. A TLAB's chunk is a sixteenth of the threshold per worker
+  and a sixty-fourth of the bound (`space::chunk_words_for`), and since WS-LS0 at most a quarter
+  of the room the last collection left, divided among the workers (`room_chunk_words`; ADR-032
+  E.11.7's F2): under a fixed heap or a ceiling near the live words a few workers' first refills
+  no longer take the whole room while the others' chunks are dropped nearly empty. Where that
+  bound binds, a request above half the chunk gets a chunk of its own; one worker's chunk is
+  bounded only under `--low-latency` (F3 (c)), and the default heap's sizes are unchanged.
+- **Checked reads in one locate** (WS-PF6; round PF's C1). `slot_checked`, `slot_checked_unless`
+  (the ownership tag handed to a predicate before the load: a shared location is read through its
+  mode instead), `byte_checked`, `word_checked` and `bytes_checked` answer an element, or `None`,
+  with the format and bounds checks over one locate and one header read — the authority's trusted
+  reads, which located the object three times (about a fifth of the reference suite's CPU).
+- **Logical lengths** (WS-PF6; D205; round PF's C2). `logical_len` tests H0's RESIZED
+  ([part 2](object-header.md#the-two-header-words)) in the header it reads for the length and,
+  where set, reads the length a resized object's dropped tail holds; `set_logical_len`
+  (`basicResize:`) writes it, the dropped elements `nil` or zero, its oop stores through the store
+  site; `resized_len` decodes a tail only when it is valid, so a corrupt one is never read as a
+  wrapped length (a debug build panics), and the image loader refuses an image whose RESIZED object
+  is a value or holds no valid length (the review RV-PF6). The copy, the compaction, the local space
+  and the image move the bit and the tail with the object, so nothing keys a resized object by its
+  address: the world's table of them is gone, and the object no longer escapes for it (its row stays
+  `Freeze`, ADR-037 B.2). H0 bits written outside a stop — HAS_ID, RESIZED — are set and cleared by
+  atomic read-modify-writes, so that neither loses the other.
 
 **The store site** (ADR-033 B; D101; WS-Z0). Every store of an oop slot passes one function,
 `SharedHeap::store_site`, which the three physical stores call — `set_slot`, `set_slot_seqcst` and
@@ -97,7 +119,10 @@ attaches it (`Heap::local_attach`: the record into the thread's slot, its bump f
 the running domain set) and detaches it at the quantum's end, so a migration moves the record.
 `Heap::alloc_local` bumps through the current hole, the next hole that fits, a pooled chunk or a
 fresh one (the first a granule, doubling to the budget, `--gc-local-budget`, 1 MiB by default); an
-object above 8 KiB goes global. A domain that finds space 3 carved out asks a global stop. **The
+object above 8 KiB goes global. A domain that finds space 3 carved out asks a global stop, and
+leads it only while still refused after any stop it parked through (`Heap::collect_for_local_space`
+answers whether it led; ADR-032 E.11.7's F3 (a), WS-LS0); a chunk larger than the room left takes
+the room's whole granules first (`local_chunk`; F3 (b)). **The
 ceiling** (A.3; WS-Y3b, RV-Y3's F1): space 3's carved words and the active space's top stay within
 the allocation bound together — both carves under the chunk table's lock, `local_chunk` refusing
 past it (the allocation then takes the global route, its collection or its orderly out-of-memory
@@ -219,12 +244,24 @@ An allocation that finds the space above the threshold leads a round of the safe
   (`mt_heap::CollectionHooks`: every survivor's tag noted where the copy reads its header, the
   authority tables reading the bitmap before the release; ADR-022 J row 5; WS-A12.3;
   [part 3](ownership-and-authority.md#the-authority-tables-and-the-tag-budget)).
-- **Waiting.** Every wait of a round spins 256 looks and then yields its thread between looks,
-  never sleeping, so a worker the system has descheduled gets a core back (ADR-011 amendment at
-  M4's close).
+- **Waiting.** Every wait of a round spins 256 looks and then yields its thread between looks, so
+  a worker the system has descheduled gets a core back (ADR-011 amendment at M4's close).
+- **Sleeping through a long stop** (WS-PF7; ADR-011 A.2 and ADR-032 B.1 as amended). A stopped
+  worker's wait for the release — a parked one's at its safepoint, a held one's in its managed wait
+  — sleeps after 64 yields more (`WorkerSlot::sleep`): it raises its slot's `sleeping` flag,
+  fences, looks at the release and the job slot's offer again and parks when neither holds. The
+  release (`Handshake::close`) and every seat offer (`WorkerSlot::wake_for_seats`) store first,
+  fence, look at each slot's flag and unpark the sleepers one after another, taking the flag down;
+  so no wake is lost, which `copy_model.rs`' sleepers' model checks with three seeded lost wakes.
+  The park's 50 ms timeout is a backstop only: the release marks each slot it passed, a sleeper
+  that wakes with its flag still raised after the mark counts a lost wake, as does a waker that
+  sends its unpark to a thread other than the sleeper's (a seat offer's lost wake is a test's)
+  (`SharedHeap::stop_sleeps`' `timeout_wakes`, 0 in a healthy run), and `gc-log` records each
+  collection's whole stop, the wakes included (`stop_ns`), beside its pause.
 - **Other rounds.** Authority quiescence is the same round without a copy. A code modification
   (§28.3) rewrites its method dictionary or the globals table inside such a round, a *world stop*
-  (ADR-015 H7).
+  (ADR-015 H7). No collection or compaction rehashes a method dictionary: a Symbol's hash never
+  changes ([part 7](syntax-sources-image.md#packages-declarations-and-the-image-format)).
 - **What asked for it, and its pause** (ADR-032 E as amended; WS-E11, the System view's group C). At
   a collection's end, inside its round, the leader counts it once under its trigger
   (`mt_heap::Trigger`) and once in its pause's bucket (`PAUSE_BOUNDS`: below 1 ms, 1 to 10, 10 to
@@ -244,8 +281,9 @@ The copy is `mt_heap`'s `gc_par` (ADR-032 A to C; D94; WS-R1P.1). The leader off
 seats — k − 1 for k copying threads, chosen per collection by the count-up
 ([below](#the-count-up); WS-R1P.4) — through the heap's job slot:
 
-- **Seats.** The stopped workers take them first, a parked one from its safepoint's spin and a held
-  idle one from its managed wait, whose thread the leader unparks. Then come the heap's **copy
+- **Seats.** The stopped workers take them first, a parked one from its safepoint's wait and a held
+  idle one from its managed wait, whose thread the leader unparks, as it unparks a stopped worker
+  that sleeps (WS-PF7). Then come the heap's **copy
   threads**, parked between collections and woken by the leader before it waits for the workers to
   park. The count-up makes them at the session's start, or `--gc-threads` after the round of the
   first collection past 32 MiB live.
@@ -259,7 +297,8 @@ seats — k − 1 for k copying threads, chosen per collection by the count-up
   retract clears the address, waits until `users` is zero, and clears the seats and the entry. The
   copy, the compaction, the re-form's mark and the verifiers' scans publish through it, one job at
   a time — a job that finds the slot claimed (a second heap sharing the copy threads) runs without
-  helpers. A helper reads nothing of the leader's frame but the job itself (WS-K98, WS-K99: the
+  helpers, counted (`JobSlot::refused`, `RuntimeDiagnostics copyThreads`' `refusedClaims`; RV-K99's
+  nit, WS-LS2). A helper reads nothing of the leader's frame but the job itself (WS-K98, WS-K99: the
   slot held the address of a fat reference on that frame, one of whose words AArch64's store-pair
   optimizer moved past the publish's release store in the heap verifier's build).
 - **Work.** Threads claim objects by a compare-and-swap of their header, scan from private stacks,
@@ -281,7 +320,8 @@ change of the copy threads is refused there (`SettingRefused::SerialCopies`), wh
 takes the collection's threads, its layout being its one-thread layout at any count (ADR-034 A.8,
 question 7). The method cache, which Level 0's candidacy reads, chooses a set by the selector's
 identity hash, two ways a set, so which entries it holds does not depend on where objects lie
-(ADR-026 B.5 as amended, D153).
+(ADR-026 B.5 as amended, D153), nor does its size, which follows the count of the image's methods
+(ADR-039 C.2).
 
 **Oracles and verifiers:**
 
@@ -390,7 +430,9 @@ D133, D135, D136; WS-FC1; `mt_heap::frozen`):
 
 - **Selection.** The load runs G.1's rule over the saved words: every compiled method and block,
   their inner objects and read-only literals that are no binding, every Symbol, `nil`, `true`,
-  `false` and every completed value — about 13 MiB of the kernel image's 13.9, 94.8 %.
+  `false` and every completed value — about 13 MiB of the kernel image's 13.9, 94.8 %. The loader
+  refuses an image whose symbol table is a value (ADR-038 B): in the region it would be weak no
+  longer.
 - **Placement.** It lays the selection out at `base + 2·SPACE_STRIDE`, a mapping of exactly its
   words (`mt_platform::Mapping`) filled once, each selected object's from-space header forwarding
   there, so that the load's copy answers it at its region address.
@@ -445,7 +487,8 @@ removed at an install since — covers the copy's shortfall in B.2's test (G.7, 
 4. **the selection copied** above the slid top, its semispace headers forwarding there;
 5. **the copy**, its `fwd`, batched claims, weak pass and symbol table mapping every reference into
    the region through the slide (`Region::map`, held for that copy alone), its roots the new
-   region's slots that refer out of it;
+   region's slots that refer out of it; the symbol table rebuilt by its entries' hashes, without
+   tombstones and as short as the Symbols the mark found live allow (ADR-038 H; WS-S1);
 6. **after it**: the `IdTable`'s region entries at their new keys, the outward list remade, the
    floor and the bounds on the region's new words, the pages above its new top given back.
 
@@ -534,6 +577,24 @@ nothing counted on the allocation path (ADR-032 E, F item 3; D92, D94; WS-R1P.3;
   pays the first touch of its share alone (WS-RC2c). That holds on macOS and Linux, and on Windows'
   reservation arm, whose tables are reservations of their own committed ahead of the mark and
   decommitted (WS-RC3); elsewhere they are freed.
+
+**Low space** (ADR-032 E.11; D200; WS-LS1; `mt_heap::low_space`). At the end of every global
+collection, inside its leader's round (`Heap::lead_as`, after the trigger's count), the heap steps
+two levels from words alone — never on the allocation path: L, the live words the collection left,
+against the **bound** the rule step placed (`Placed::bound`, noted beside the threshold:
+`SharedHeap::note_low_space_bound`), the copying bound or C′ under a ceiling, the fixed heap less
+the region under `--heap-fixed`; a heap with neither has no bound and no signal. **Low** is entered
+at x = L ÷ bound ≥ 3/4 and left at ≤ 0.6; while low, **critical** follows 5 allocation-driven
+collections in a row each under 2 % of the bound free and is left at 5 % (the constants `LOW_ENTER`,
+`LOW_LEAVE`, `CRITICAL_ROW`, `CRITICAL_FREE`, `CRITICAL_LEAVE`). Allocation-driven are a full space
+(`Trigger::Threshold`) and the young space's stop where its leader finds space 3 carved out at the
+round's start (`SharedHeap::local_carved_out`; E.11.7's F1); every request neither counts nor breaks
+the row. The state lives in the rule's box (`RuleCell::low`), so `SharedHeap`'s fields keep their
+offsets; two counts — signals (entries) and changes (entries and exits) — are atomics for one
+relaxed load at the executor's scheduling points. `SharedHeap::low_space` answers the reading
+(`RuntimeDiagnostics lowSpace`), `gc-log` marks the collection (`low_space=enter|leave|critical`),
+and the leader writes the reporter's lines after the round's release, at most one a minute per
+level, when the session turned the reporter on (`set_low_space_reporter`).
 
 ## The count-up
 
@@ -634,7 +695,16 @@ The weak pass then clears the weak slots whose referents did not survive.
 **The runtime's own weak structures** (WS-W2.3):
 
 - the symbol table
-  ([part 4](processes-and-scheduler.md#hand-overs-shared-state-and-code-modification); D.3);
+  ([part 4](processes-and-scheduler.md#hand-overs-shared-state-and-code-modification); D.3), its
+  array untraced and settled after the fixpoint: a Symbol nothing else reached
+  leaves a tombstone in its slot, one in the frozen region is kept by its address before any load,
+  every empty slot takes the new `nil`, and no entry moves, since its hash places it (ADR-038 B, H;
+  WS-S1; `gc-log`'s `symbols_ns` and `symbol_slots` count the pass). No slot depends on another, so
+  a large table's pass is a phase of the collection's job, the copy's and the compaction's, its
+  threads sharing the slots (`gc::SymbolPass`; WS-S3); a small table's, a collection's at one thread
+  and a re-form's rebuild run on the leader. The copy reserves the array's place as its first step
+  and copies no slot (`gc_par`'s `Job::reserve`; WS-S3b): the pass reads each slot in from-space and
+  stores the settled word in to-space, and until then nothing reads the slots there;
 - the actor table, whose idle, unheld records the ledger names to the copy as **ephemeron roots**:
   each record's reference the key, its behaviour, name, reporter and environment the value part
   (`mt_heap::EphemeronRoots`, settled after the fixpoint). The collection that finds an idle actor

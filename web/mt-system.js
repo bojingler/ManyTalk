@@ -5,7 +5,8 @@
 //                      options: { executor, workers, pools, secondaryPool, seed, levelZero,
 //                                 speculationWindow, ledgerCapacities, mailboxCapacity,
 //                                 ceilingWords, fixedWords, copyThreads, breakEvenWords, knee,
-//                                 countedUp, placement, compaction },
+//                                 countedUp, placement, compaction,
+//                                 methodCache: { sets, fixed, methods } (slice WS-M2) },
 //                      heap: { liveWords, thresholdWords, carvedWords, touchedWords,
 //                              sideTableWords, switched, collections, lastMillis, maxMillis,
 //                              totalMillis, elapsedMillis, pauseShare, compactions,
@@ -51,8 +52,8 @@
 // Ten sections, each under the diagnostics badge: Options in effect (the session's runtime options,
 // docs/cli.md: the executor and its workers, the secondary pool, the seed, Level 0's mode, the
 // speculation window, the ledger's capacities, the mailbox capacity, the heap's ceiling or fixed
-// size, the copy threads in force with the start's knee, V₀, the placement and --gc-compact's
-// setting in force), The heap now (live words, threshold, carved and touched words, the side
+// size, the copy threads in force with the start's knee, V₀, the placement, --gc-compact's
+// setting in force and the method cache's sets), The heap now (live words, threshold, carved and touched words, the side
 // tables, the collections with their last, longest and total pause and the share of the session's
 // wall time in pauses, the compactions and auto's switches), Collections by trigger and pause
 // (slice WS-E11, the counters' plan's group C: the collections by what asked for them — the heap
@@ -267,6 +268,7 @@ const OPTION_ROWS = [
   ['breakEvenWords', 'Break-even volume V₀ in force', (v, r, w) => (v === 0 ? '0: every collection at the count in force' : formatWords(v, w))],
   ['placement', 'Placement (--gc-placement)', (v) => formatGeneric(v)],
   ['compaction', 'Compaction (--gc-compact)', (v) => formatGeneric(v)],
+  ['methodCache', 'Method cache (--method-cache-sets)', (v) => (v && typeof v === 'object' ? `${formatGeneric(v.sets)} sets a worker (${v.fixed ? 'fixed for the session' : `by the image's ${formatGeneric(v.methods)} methods`})` : formatGeneric(v))],
 ];
 
 const HEAP_ROWS = [
@@ -286,7 +288,18 @@ const HEAP_ROWS = [
   ['compactionLastMillis', 'Last compaction\'s pause', (v) => formatMillis(v)],
   ['compactionMaxMillis', 'Longest compaction\'s pause', (v) => formatMillis(v)],
   ['switches', 'Auto\'s switches', (v) => formatGeneric(v)],
+  // ADR-032 E.11.4 part 1 (slice WS-LS2): the low-space level, its episodes and the least room.
+  ['lowSpace', 'Low space (ADR-032 E.11)', (v) => (LOW_SPACE_STATES[v] || formatGeneric(v))],
+  ['lowSpaceEpisodes', 'Low-space episodes (entries into critical)', (v, r) => `${formatGeneric(v)} (${formatGeneric(r.lowSpaceCriticals)})`],
+  ['lowestRoomWords', 'Least room of the last episode', (v, r, w) => (r.lowSpaceEpisodes ? formatWords(v, w) : '—')],
 ];
+
+/** The low-space levels as the page names them (ADR-032 E.11.2, E.11.3). */
+const LOW_SPACE_STATES = {
+  normal: 'normal',
+  low: 'low: 3/4 or more of the heap\'s bound live after a collection',
+  critical: 'critical: collections free almost nothing',
+};
 
 const COPY_ROWS = [
   ['knee', 'Knee (the most threads a collection copies with at the start)', (v) => formatGeneric(v)],
@@ -721,7 +734,8 @@ class MtSystem extends HTMLElement {
     const data = this.#data;
     const wordBytes = this.#wordBytes();
     this.#fill('options', rowsOf(data.options, OPTION_ROWS, wordBytes));
-    this.#fill('heap', rowsOf(data.heap, HEAP_ROWS, wordBytes));
+    // The entries into critical stand beside the episodes' row (slice WS-LS2).
+    this.#fill('heap', rowsOf(data.heap, HEAP_ROWS, wordBytes, ['lowSpaceCriticals']));
     this.#fill('triggers', rowsOf(data.triggers, TRIGGER_ROWS, wordBytes));
     this.#fill('pauses', rowsOf(data.pauses, PAUSE_ROWS, wordBytes));
     this.#fill('idleTrigger', rowsOf(data.idleTrigger, IDLE_ROWS, wordBytes));
@@ -729,7 +743,9 @@ class MtSystem extends HTMLElement {
     this.#fill('jit', rowsOf(data.jit, JIT_ROWS, wordBytes, ['exits']));
     this.#fill('jitExits', data.jit && typeof data.jit === 'object' ? exitsOf(data.jit.exits) : []);
     this.#renderLocalSpace(data.localSpace, wordBytes);
-    this.#fill('copyThreads', rowsOf(data.copyThreads, COPY_ROWS, wordBytes, ['steps']));
+    // RV-K99's nit (slice WS-LS2): the job slot's refused claims are a diagnostic's count alone; the
+    // section shows no claim's counter, so the page leaves it out.
+    this.#fill('copyThreads', rowsOf(data.copyThreads, COPY_ROWS, wordBytes, ['steps', 'refusedClaims']));
     this.#renderSteps(data.copyThreads && Array.isArray(data.copyThreads.steps) ? data.copyThreads.steps : [], wordBytes);
     this.#fill('ledger', rowsOf(data.ledger, LEDGER_ROWS, wordBytes));
     this.#fill('actors', rowsOf(data.actors, ACTOR_ROWS, wordBytes));
@@ -1063,13 +1079,13 @@ class MtSystem extends HTMLElement {
     body.className = 'mt-processes-body mt-system-body';
 
     const options = this.#section('options', 'Options in effect',
-      'diag.system (RuntimeDiagnostics workers, seed, levelZeroMode, speculationWindow, ledgerCounts, actorCounts, heap, copyThreads, compactions; Actor defaultMailboxCapacity)',
+      'diag.system (RuntimeDiagnostics workers, seed, levelZeroMode, speculationWindow, ledgerCounts, actorCounts, heap, copyThreads, compactions, methodCache; Actor defaultMailboxCapacity)',
       'Diagnostics (§31): what the session runs with — its runtime options as docs/cli.md lists them, read back from inside the image. The copy threads and the compaction setting are the ones in force now: --gc-threads\' and --gc-compact\'s, or what Tunables set at run time.');
     options.append(this.#list('options'));
 
     const heap = this.#section('heap', 'The heap now',
       'diag.system (RuntimeDiagnostics heap, collections, compactions)',
-      'Diagnostics (§29.1, §31): the live words the last collection left, the threshold (the live words and the budget the heap rule placed above them), the words carved and the pages touched or planned as the heap\'s marks hold them, the collections with their pauses and the share of the session\'s wall time spent in them, the compactions and auto\'s switches (ADR-032 E, ADR-034 B). Counts only, never an address.');
+      'Diagnostics (§29.1, §31): the live words the last collection left, the threshold (the live words and the budget the heap rule placed above them), the words carved and the pages touched or planned as the heap\'s marks hold them, the collections with their pauses and the share of the session\'s wall time spent in them, the compactions and auto\'s switches (ADR-032 E, ADR-034 B), and the heap\'s low-space level with its episodes and least room (ADR-032 E.11). Counts only, never an address.');
     heap.append(this.#list('heap'));
 
     const collector = this.#section('collector', 'Collections by trigger and pause',

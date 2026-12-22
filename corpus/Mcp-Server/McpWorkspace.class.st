@@ -10,7 +10,7 @@ The writer (the administrator's decision D144; slice WS-MV7): my client — the 
 Class {
 	#name : #McpWorkspace,
 	#superclass : #IdentityObject,
-	#instVars : [ 'handle', 'name', 'number', 'inbox', 'outbox', 'requests', 'control', 'observation', 'cancellation', 'lastUsed', 'queue', 'current', 'closed', 'opened', 'client', 'dependent', 'noticeQueue', 'notices', 'noticesMore', 'watchTask', 'approvalTask' ],
+	#instVars : [ 'handle', 'name', 'number', 'inbox', 'outbox', 'requests', 'control', 'observation', 'cancellation', 'lastUsed', 'queue', 'current', 'closed', 'opened', 'client', 'dependent', 'noticeQueue', 'notices', 'noticesMore', 'watchTask', 'approvalTask', 'lowSpaceTold' ],
 	#category : 'Mcp-Server'
 }
 
@@ -302,8 +302,8 @@ McpWorkspace >> takeNotices: aBlock [
 
 { #category : #notices }
 McpWorkspace >> addNotice: aNotice [
-	"Keep aNotice for my next reply; beyond CodeDependent noticeLimit counted instead."
-	notices size >= CodeDependent noticeLimit
+	"Keep aNotice for my next reply; beyond CodeDependent noticeLimit counted instead — but a low-space notice, of which I hold one at most (McpEndpoint >> tellLowSpace:to: replaces it), which is kept whatever I hold, so that its state is told and it is never counted as a change of code (slice WS-LS4; RV-LS's note 1)."
+	((aNotice at: 'kind' ifAbsent: [ nil ]) ~= 'lowSpace' and: [ notices size >= CodeDependent noticeLimit ])
 		ifTrue: [ noticesMore := noticesMore + 1 ]
 		ifFalse: [ notices addLast: aNotice ]
 ]
@@ -327,9 +327,30 @@ McpWorkspace >> hasPendingNotices [
 
 { #category : #notices }
 McpWorkspace >> deliver: anInteger [
-	"The first anInteger pending notices were delivered: forgotten; once every kept one is, the count of the others too (their notice was among them)."
-	anInteger timesRepeat: [ notices removeFirst ].
+	"The first anInteger pending notices were delivered: forgotten; once every kept one is, the count of the others too (their notice was among them). A low-space notice delivered is the state I was told last (slice WS-LS4)."
+	anInteger timesRepeat: [ | notice |
+		notice := notices removeFirst.
+		(notice at: 'kind' ifAbsent: [ nil ]) = 'lowSpace' ifTrue: [ lowSpaceTold := notice at: 'state' ] ].
 	notices isEmpty ifTrue: [ noticesMore := 0 ]
+]
+
+{ #category : #notices }
+McpWorkspace >> hasGatingNotices [
+	"Whether a notice the gate holds a call for is pending: any but a low-space one (ADR-032 E.11.10; slice WS-LS4), which never holds a call."
+	noticesMore > 0 ifTrue: [ ^ true ].
+	^ notices anySatisfy: [ :each | (each at: 'kind' ifAbsent: [ nil ]) ~= 'lowSpace' ]
+]
+
+{ #category : #notices }
+McpWorkspace >> lowSpaceTold [
+	"The low-space state I was last delivered (ADR-032 E.11.10; slice WS-LS4): normal until a notice of another reached me."
+	^ lowSpaceTold ifNil: [ 'normal' ]
+]
+
+{ #category : #notices }
+McpWorkspace >> dropLowSpaceNotice [
+	"Forget my undelivered low-space notice, if any: a newer state replaces it (McpEndpoint >> tellLowSpace:to:)."
+	notices := notices reject: [ :each | (each at: 'kind' ifAbsent: [ nil ]) = 'lowSpace' ]
 ]
 
 { #category : #tasks }

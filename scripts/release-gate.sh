@@ -201,13 +201,14 @@
 # --jit off (1 stage6-soak-jit-off, 1 stage6-soak-fi-jit-off — since the slice's review, so that
 # fault injection still runs under the parallel interpreter somewhere: check.sh builds no
 # fault-injection binary —, 2 fixpoint-jit-off, 3 statement-parallel-jit-off), and 3 jit-default
-# checks that the default ran. The gate unsets the JIT's settings at its start, so
-# that no setting of the caller's shell decides a run, the stage gates' included. Step 5's rerun is
-# the exception: the §34.4 checks bind with the JIT off (D172), and baseline_check.py runs the
-# bench with MANYTALK_JIT=off.
+# checks that the default ran. The gate unsets the JIT's settings at its start, and the method
+# cache's (MANYTALK_METHOD_CACHE_SETS, ADR-039 I), so that no setting of the caller's shell
+# decides a run, the stage gates' included. Step 5's rerun is the exception: the §34.4 checks bind
+# with the JIT off (D172), and baseline_check.py runs the bench with MANYTALK_JIT=off.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_STATS
+unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_CODE_LIMIT MANYTALK_JIT_STATS \
+    MANYTALK_JIT_CENSUS MANYTALK_METHOD_CACHE_SETS
 
 seeds=1000
 out=build/release-gate

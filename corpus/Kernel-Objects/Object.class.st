@@ -435,7 +435,10 @@ Object >> basicResize: anInteger [
 	(one reaching beyond the new size) is invalidated atomically, every other registration of
 	the receiver is preserved or invalidated atomically, and the operation is rejected while a
 	borrow covers the receiver. Read-only receivers (literal arrays, values) signal
-	ImmutableError, protected receivers OwnershipError; forbidden inside a transaction."
+	ImmutableError, protected receivers OwnershipError — among them an object of region 0, which
+	every process may write, a shared region's object and a block closure, whose slots only the
+	runtime writes —; forbidden inside a transaction. A growth back within the size the receiver
+	was created with is performed in place; beyond it the receiver cannot grow."
 	<primitive: #basicResize>
 	anInteger isInteger ifFalse: [ ^ self error: 'the new size must be an Integer' ].
 	anInteger < 0 ifTrue: [ ^ self error: 'the new size must not be negative' ].

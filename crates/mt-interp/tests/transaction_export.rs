@@ -311,20 +311,29 @@ fn open_parallel(workers: u32, boot: bool) -> (Session, WorkerPool) {
     }
     let shared = Arc::clone(heap.shared());
     shared.ensure_workers(workers);
-    let mut threads = Vec::new();
-    for i in 1..workers {
-        let worker_heap = shared.attach(WorkerId(i));
-        let worker_interp = interp.sibling(
-            &worker_heap,
-            Box::new(Semantics(Arc::clone(&values))),
-            Box::new(mt_interp::StubBigIntegers),
-            Box::new(mt_interp::NullHost::default()),
-        );
-        threads.push(std::thread::spawn(move || {
-            let (mut interp, mut heap) = (worker_interp, worker_heap);
-            Executor::pool_worker(&mut interp, &mut heap).run_worker();
-        }));
-    }
+    // Every handle is attached before the first worker runs: `attach` waits for a round in progress,
+    // and a round a running worker leads waits for this thread's own handle.
+    let others: Vec<_> = (1..workers)
+        .map(|i| {
+            let worker_heap = shared.attach(WorkerId(i));
+            let worker_interp = interp.sibling(
+                &worker_heap,
+                Box::new(Semantics(Arc::clone(&values))),
+                Box::new(mt_interp::StubBigIntegers),
+                Box::new(mt_interp::NullHost::default()),
+            );
+            (worker_interp, worker_heap)
+        })
+        .collect();
+    let threads = others
+        .into_iter()
+        .map(|(worker_interp, worker_heap)| {
+            std::thread::spawn(move || {
+                let (mut interp, mut heap) = (worker_interp, worker_heap);
+                Executor::pool_worker(&mut interp, &mut heap).run_worker();
+            })
+        })
+        .collect();
     let pool = WorkerPool {
         heap: shared,
         sched: Arc::clone(&sched),

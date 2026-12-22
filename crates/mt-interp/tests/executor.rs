@@ -14,7 +14,9 @@ use mt_boot::{
     BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
     plan_corpus,
 };
+use mt_core::layout::{special_objects, symbol_table, well_known_classes};
 use mt_core::{Oop, Pid, ServiceId};
+use mt_heap::symbols::SymbolCounts;
 use mt_heap::{Heap, HeapConfig, Roots};
 use mt_interp::{
     CompileRequest, CompletionFailure, Executor, Host, HostError, Interpreter, PrimitiveRegistry,
@@ -237,6 +239,12 @@ impl Session {
             .persist_actors(&mut self.heap)
             .expect("every actor is idle")
             .expect("the session has actors");
+        self.save_roots(&roots)
+    }
+
+    /// Saves the heap as [`save`](Self::save) does with `roots` persisted after the values'
+    /// state (`OpenedImage::roots` from 1 on).
+    fn save_roots(&mut self, roots: &[Oop]) -> Vec<u8> {
         let meta = mt_boot::read_header(image_bytes()).unwrap().meta;
         let byte_array = self
             .interp
@@ -254,7 +262,7 @@ impl Session {
                     .map_err(mt_boot::CompleterError::Values)
             },
             &meta,
-            &roots,
+            roots,
         )
         .expect("the heap saves")
     }
@@ -1448,6 +1456,49 @@ fn an_actor_request_cycle_is_reported_in_actor_terms() {
     assert!(cycle.edges.iter().all(|e| e.known));
 }
 
+/// D205 (slice WS-PF6; round PF's C2): a resized object's logical length travels in the image —
+/// H0's RESIZED and the length in its dropped tail, copied with the object —, where the world's
+/// table of resized objects, never saved, left a reloaded object at its physical size. An Array
+/// and a ByteBuffer, each shrunk, persisted as roots, saved (a collection: the objects move) and
+/// read by a fresh interpreter over the loaded image.
+#[test]
+fn a_resized_object_keeps_its_logical_length_in_the_image() {
+    let mut s = Session::open(1, None);
+    let resized = |s: &mut Session, doit: &str| match s.eval(doit) {
+        (Run::Done(v), _) => v,
+        (other, _) => panic!("{doit}: {other:?}"),
+    };
+    let array = resized(
+        &mut s,
+        "| a | a := Array new: 10. a at: 3 put: 3; at: 4 put: 4. a basicResize: 3. a",
+    );
+    assert_eq!(s.interp.logical_len(&s.heap, array), 3);
+    // The array is a root of the save only: no allocation between the run and the save.
+    let bytes = s.save_roots(&[array]);
+    let opened = open_image_bytes(&bytes, HeapConfig::default().base).expect("the image opens");
+    let heap = opened.heap;
+    let array = opened.roots[1];
+    let interp = Interpreter::new(&heap);
+    assert_eq!(heap.len(array), 10, "the physical size travels");
+    assert_eq!(
+        interp.logical_len(&heap, array),
+        3,
+        "the logical size travels with the object"
+    );
+    assert_eq!(heap.slot(array, 2).small_integer_value(), Some(3));
+
+    let mut s = Session::open(1, None);
+    let bytes = resized(
+        &mut s,
+        "| b | b := ByteBuffer new: 1000. b at: 2 put: 2. b basicResize: 2. b",
+    );
+    assert_eq!(s.interp.logical_len(&s.heap, bytes), 2);
+    let saved = s.save_roots(&[bytes]);
+    let opened = open_image_bytes(&saved, HeapConfig::default().base).expect("the image opens");
+    let interp = Interpreter::new(&opened.heap);
+    assert_eq!(interp.logical_len(&opened.heap, opened.roots[1]), 2);
+}
+
 /// ADR-017 H (slice A4.6, amended in M4 slice 0): idle actors travel in the image. A session's
 /// idle actor becomes persisted roots 1 and 2 with the actor table's slots; an actor closed
 /// before the save was reclaimed and does not travel, but the idle actor's behaviour keeps its
@@ -2600,20 +2651,29 @@ fn open_parallel(workers: u32) -> (Session, WorkerPool) {
         .expect("the image's actors restore");
     let shared = Arc::clone(heap.shared());
     shared.ensure_workers(workers);
-    let mut threads = Vec::new();
-    for i in 1..workers {
-        let worker_heap = shared.attach(mt_core::WorkerId(i));
-        let worker_interp = interp.sibling(
-            &worker_heap,
-            Box::new(Semantics(Arc::clone(&values))),
-            Box::new(mt_interp::StubBigIntegers),
-            Box::new(mt_interp::NullHost::default()),
-        );
-        threads.push(std::thread::spawn(move || {
-            let (mut interp, mut heap) = (worker_interp, worker_heap);
-            Executor::pool_worker(&mut interp, &mut heap).run_worker();
-        }));
-    }
+    // Every handle is attached before the first worker runs: `attach` waits for a round in progress,
+    // and a round a running worker leads waits for this thread's own handle.
+    let others: Vec<_> = (1..workers)
+        .map(|i| {
+            let worker_heap = shared.attach(mt_core::WorkerId(i));
+            let worker_interp = interp.sibling(
+                &worker_heap,
+                Box::new(Semantics(Arc::clone(&values))),
+                Box::new(mt_interp::StubBigIntegers),
+                Box::new(mt_interp::NullHost::default()),
+            );
+            (worker_interp, worker_heap)
+        })
+        .collect();
+    let threads = others
+        .into_iter()
+        .map(|(worker_interp, worker_heap)| {
+            std::thread::spawn(move || {
+                let (mut interp, mut heap) = (worker_interp, worker_heap);
+                Executor::pool_worker(&mut interp, &mut heap).run_worker();
+            })
+        })
+        .collect();
     let pool = WorkerPool {
         heap: shared,
         sched: Arc::clone(&sched),
@@ -2960,85 +3020,57 @@ fn invocations_run_on_their_drivers_worker_under_collector_stress() {
     run_invocations_in_parallel(3, Some(3), 200);
 }
 
-/// The symbol table's spellings checked strictly ascending — each spelling once, no hole, every
-/// entry a byte object — and every slot past `SIZE` nil (ADR-023 D.3): its `SIZE` and its
-/// capacity.
-fn symbol_table_shape(s: &Session) -> (usize, usize) {
-    use mt_core::layout::{special_objects, symbol_table};
-    let table = slot_of(s, s.heap.image_root(), special_objects::SYMBOL_TABLE);
-    let array = slot_of(s, table, symbol_table::SYMBOLS);
-    let size = slot_of(s, table, symbol_table::SIZE)
-        .small_integer_value()
-        .unwrap() as usize;
-    let mut previous: Option<Vec<u8>> = None;
-    for i in 0..size {
-        let entry = slot_of(s, array, i);
-        assert!(
-            entry.is_reference() && s.heap.format(entry) == mt_core::Format::Bytes,
-            "entry {i} is a Symbol"
-        );
-        let bytes = s.heap.bytes(entry).to_vec();
-        if let Some(previous) = &previous {
-            assert!(
-                *previous < bytes,
-                "sorted, each spelling once: {:?} before {:?}",
-                String::from_utf8_lossy(previous),
-                String::from_utf8_lossy(&bytes)
-            );
-        }
-        previous = Some(bytes);
-    }
-    let nil = s.interp.nil();
-    for i in size..s.heap.len(array) {
-        assert_eq!(slot_of(s, array, i), nil, "slot {i} past SIZE is nil");
-    }
-    (size, s.heap.len(array))
+/// The symbol table's numbers, its invariants checked (ADR-038 B): each spelling once and found
+/// from its home slot, no other word in a slot, every empty slot the current nil.
+fn symbol_table_shape(s: &Session) -> SymbolCounts {
+    s.heap
+        .check_symbols()
+        .unwrap_or_else(|fault| panic!("{fault}"))
 }
 
-/// Trims the symbol table's array to its `SIZE`, so that the next interning finds the table full
-/// (ADR-023 D.3's grower): an array as long as the entries, allocated first, then filled and
-/// installed under the symbol lock — again should a collection have compacted the table during
-/// the allocation. Answers the capacity it left.
-fn fill_symbol_table(s: &mut Session) -> usize {
-    use mt_core::layout::{special_objects, symbol_table};
-    let size_of = |s: &Session| {
-        let table = slot_of(s, s.heap.image_root(), special_objects::SYMBOL_TABLE);
-        let array = slot_of(s, table, symbol_table::SYMBOLS);
-        let size = slot_of(s, table, symbol_table::SIZE)
-            .small_integer_value()
-            .unwrap() as usize;
-        (table, array, size)
+/// Interns Symbols of its own until the table takes no more without a rehash (ADR-038 B's rule:
+/// Symbols and tombstones half the slots) and answers the table as it then is, so that the next
+/// insertion rehashes whatever the corpus holds. `held` roots them; else the next collection drops
+/// them, and the rehash finds tombstones and garbage.
+fn fill_symbol_table(s: &mut Session, held: bool) -> SymbolCounts {
+    use mt_heap::symbols::Insertion;
+    let class = {
+        let symbol = s.interp.symbol_named(&s.heap, "value").unwrap();
+        s.heap.class_index(symbol)
     };
-    loop {
-        let (_, array, size) = size_of(s);
-        let request = mt_heap::AllocRequest::pointers(s.heap.class_index(array), size)
-            .with_tag(s.heap.tag(array));
-        let worker = s.heap.worker();
-        let full = s.heap.alloc(worker, &mut s.interp, request).unwrap();
-        let shared = Arc::clone(s.heap.shared());
-        let _symbols = shared.symbols_lock();
-        let (table, array, now) = size_of(s);
-        if now != size {
-            continue;
+    let worker = s.heap.worker();
+    for i in 0.. {
+        let name = format!("filler{i}");
+        let request = mt_heap::AllocRequest::bytes(class, name.len())
+            .in_branch(mt_core::Branch::Value)
+            .with_tag(mt_core::Tag::RUNTIME);
+        let symbol = s.heap.alloc(worker, &mut s.interp, request).unwrap();
+        s.heap.set_bytes(symbol, name.as_bytes());
+        let hash = s.heap.symbol_hash(name.as_bytes());
+        s.heap.complete_value(symbol, hash).unwrap();
+        match s.heap.insert_symbol(symbol, None).unwrap() {
+            Insertion::Interned(interned) => assert_eq!(interned, symbol),
+            Insertion::Rehash { .. } => break,
         }
-        for i in 0..size {
-            s.heap.set_slot(full, i, s.heap.slot(array, i));
+        if held {
+            s.interp.pinned().push(symbol);
         }
-        s.heap.set_slot(table, symbol_table::SYMBOLS, full);
-        return size;
     }
+    let full = symbol_table_shape(s);
+    assert_eq!(full.symbols + full.tombstones, full.slots / 2);
+    full
 }
 
-/// ADR-023 D.3 (slice WS-W2.3): the symbol table's grower under concurrent interning. A
-/// collection compacts the table in place, so a full table's copy is made and installed under the
-/// symbol lock in one critical section, the larger array alone allocated outside it. Here the
-/// table is compacted and then made full, and four workers intern at once — names their process
-/// keeps in shared storage and names nothing holds — with a collection at every third allocation
-/// of each worker, so that compactions fall between the growth and the insertions around it.
-/// The full table grew, every name has exactly one Symbol whichever worker interned it, and the
-/// table holds each spelling once, sorted, without a hole.
-#[test]
-fn the_symbol_table_grows_under_concurrent_interning_and_collector_stress() {
+/// ADR-023 D.3 (slice WS-W2.3), ADR-038 E (slice WS-S1): the symbol table's rehash under concurrent
+/// interning. A collection drops entries in place, so the entries are moved and the new array
+/// installed under the symbol lock in one critical section, the array alone allocated outside
+/// it. The table is filled to the point where the next insertion rehashes — whatever the corpus
+/// holds —, and four workers intern at once — names their process keeps in shared storage and names
+/// nothing holds — with a collection at every third allocation of each worker, so that
+/// collections fall between the rehash and the insertions around it. The table was rehashed,
+/// every name has exactly one Symbol whichever worker interned it, and the table's invariants
+/// hold.
+fn the_symbol_table_rehashes_under_concurrent_interning(held: bool) {
     const NAMES: i64 = 24;
     let (mut s, pool) = open_parallel(4);
     let deadline = Some(std::time::Instant::now() + Duration::from_secs(300));
@@ -3055,12 +3087,11 @@ fn the_symbol_table_grows_under_concurrent_interning_and_collector_stress() {
              sum + ((1 to: 4) inject: 0 into: [ :n :k | \
                  (cells at: k - 1 * {NAMES} + i) == expected ifTrue: [ n + 1 ] ifFalse: [ n ] ]) ]"
     ));
+    let at = s.interp.pinned().len();
     s.interp.pinned().push(method);
-    // Compacted first, so that no Symbol only the table holds is left to make room.
-    s.heap.collect(&mut [&mut s.interp]);
-    let capacity = fill_symbol_table(&mut s);
+    let full = fill_symbol_table(&mut s, held);
     s.heap.set_gc_stress_every(3);
-    let method = s.interp.pinned().pop().unwrap();
+    let method = s.interp.pinned()[at];
     let nil = s.interp.nil();
     let process = s.interp.spawn(&mut s.heap, nil, method, &[]).unwrap();
     let mut executor = Executor::new(&mut s.interp, &mut s.heap);
@@ -3075,17 +3106,43 @@ fn the_symbol_table_grows_under_concurrent_interning_and_collector_stress() {
         4 * NAMES,
         "one Symbol per name, whichever worker interned it"
     );
-    let (size, grown) = symbol_table_shape(&s);
-    assert!(
-        grown > capacity,
-        "the full table grew: {capacity} slots, now {grown}"
+    let now = symbol_table_shape(&s);
+    // The array a rehash installed, whichever worker allocated it: an Array of the runtime's tag,
+    // as the builder's.
+    let table = s
+        .heap
+        .slot(s.heap.image_root(), special_objects::SYMBOL_TABLE);
+    let array = s.heap.slot(table, symbol_table::SYMBOLS);
+    let class = s.interp.require_class(well_known_classes::ARRAY).unwrap();
+    assert_eq!(
+        (s.heap.class_index(array), s.heap.tag(array)),
+        (class, mt_core::Tag::RUNTIME)
     );
-    assert!(size > NAMES as usize);
+    if held {
+        assert!(now.slots > full.slots, "{full:?} grew: {now:?}");
+    } else {
+        // Nothing but a rehash gives tombstones back.
+        assert!(
+            now.symbols + now.tombstones < now.slots / 2,
+            "{full:?} was rehashed: {now:?}"
+        );
+    }
+    assert!(now.symbols > NAMES as usize);
     assert!(
         s.heap.stats().symbols_dropped > 0,
         "the transient names were dropped meanwhile"
     );
     drop(pool);
+}
+
+#[test]
+fn the_symbol_table_grows_under_concurrent_interning_and_collector_stress() {
+    the_symbol_table_rehashes_under_concurrent_interning(true);
+}
+
+#[test]
+fn the_symbol_tables_tombstones_go_under_concurrent_interning_and_collector_stress() {
+    the_symbol_table_rehashes_under_concurrent_interning(false);
 }
 
 /// ADR-023 D.4 (slice WS-W2.3), end to end over the bridge to the heap's ephemeron roots: with room

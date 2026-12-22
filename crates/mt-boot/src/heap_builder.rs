@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use mt_core::layout::{class_object, special_objects};
 use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag, WorkerId};
+use mt_heap::method_dictionary::{Inserted, MethodDictionary};
 use mt_heap::{
     AllocError, AllocRequest, ClassRecord, ClassTableError, Heap, HeapConfig, ImageError,
     ImageMeta, ImmediateClasses, RootSet, Roots, Visit,
@@ -348,6 +349,13 @@ impl ImageBuilder for HeapImageBuilder {
         Ok(oops.into_iter().map(|o| self.push(o)).collect())
     }
 
+    fn symbol_hashes(&self, symbols: &[Handle]) -> Result<Vec<u32>, HeapBuildError> {
+        symbols
+            .iter()
+            .map(|symbol| Ok(self.heap.ident_hash(self.oop(*symbol)?)))
+            .collect()
+    }
+
     fn value_bytes(&mut self, class: ClassIndex, bytes: &[u8]) -> Result<Handle, HeapBuildError> {
         let oop = self.alloc(AllocRequest::bytes(class, bytes.len()).in_branch(Branch::Value))?;
         self.heap.set_bytes(oop, bytes);
@@ -464,6 +472,17 @@ impl ImageBuilder for HeapImageBuilder {
         Ok(self.push(value))
     }
 
+    fn add_method(
+        &mut self,
+        dictionary: Handle,
+        selector: Handle,
+        method: Handle,
+    ) -> Result<(), HeapBuildError> {
+        let dictionary = self.object(dictionary)?;
+        let (selector, method) = (self.object(selector)?, self.object(method)?);
+        add_method_to(&self.heap, dictionary, selector, method)
+    }
+
     fn mark(&self) -> usize {
         self.roots.handles.len()
     }
@@ -485,6 +504,25 @@ impl ImageBuilder for HeapImageBuilder {
             message: e.to_string(),
         })?;
         Ok(bytes.len())
+    }
+}
+
+/// Adds `method` under `selector` to a method dictionary made with room for it, which has no
+/// `selector` yet: both builders' [`ImageBuilder::add_method`] (ADR-039 D; slice WS-M1).
+pub(crate) fn add_method_to(
+    heap: &Heap,
+    dictionary: Oop,
+    selector: Oop,
+    method: Oop,
+) -> Result<(), HeapBuildError> {
+    let layout = |_| HeapBuildError::Layout("method dictionary");
+    let mut dictionary = MethodDictionary::read(heap, dictionary).map_err(layout)?;
+    match dictionary.insert(heap, selector, method).map_err(layout)? {
+        Inserted::Added => Ok(()),
+        Inserted::Replaced(_) => Err(HeapBuildError::Layout(
+            "a method dictionary with one entry a selector",
+        )),
+        Inserted::Full => Err(HeapBuildError::Layout("a method dictionary with room")),
     }
 }
 
@@ -769,6 +807,11 @@ mod tests {
         assert_eq!(b.heap().tag(b.oop(beta).unwrap()), Tag::VALUE);
         let all = b.interned_symbols().unwrap();
         assert_eq!(all.len(), 2);
+        // ADR-038 A: every completer's Symbols hold the one hash of the name.
+        assert_eq!(
+            b.symbol_hashes(&all).unwrap(),
+            [&b"alpha"[..], b"beta"].map(|name| b.heap().symbol_hash(name))
+        );
         assert_eq!(b.heap().bytes(b.oop(all[0]).unwrap()), b"alpha");
 
         // Values and immediates.
@@ -848,11 +891,26 @@ mod tests {
             )))
         );
 
-        // Saving: the root set is dropped, the state root persisted.
-        let root = b
-            .allocate(array, Format::Pointers, 10, Tag::RUNTIME)
-            .unwrap();
-        b.set_slot(root, 0, known.nil).unwrap();
+        // Saving: the root set is dropped, the state root persisted. The image root is laid out as
+        // the lowering lays it out as far as the loader looks: its symbol table, empty.
+        use mt_core::layout::{special_objects, symbol_table};
+        let mut runtime = |len| {
+            b.allocate(array, Format::Pointers, len, Tag::RUNTIME)
+                .unwrap()
+        };
+        let root = runtime(special_objects::COUNT);
+        let table = runtime(symbol_table::SLOT_COUNT);
+        let slots = runtime(mt_heap::symbols::MIN_SLOTS);
+        let none = b.small_integer(0).unwrap();
+        for (object, index, value) in [
+            (table, symbol_table::SYMBOLS, slots),
+            (table, symbol_table::SIZE, none),
+            (table, symbol_table::TOMBSTONES, none),
+            (root, special_objects::SYMBOL_TABLE, table),
+            (root, 0, known.nil),
+        ] {
+            b.set_slot(object, index, value).unwrap();
+        }
         b.set_image_root(root).unwrap();
         let meta = ImageMeta {
             bytecode_version: 1,
@@ -867,7 +925,10 @@ mod tests {
         assert_eq!(loaded.heap.len(loaded.roots[0]), 0);
         assert_eq!(loaded.heap.class_index(loaded.roots[0]), bytes);
         assert!(loaded.heap.is_completed(loaded.roots[0]));
-        assert_eq!(loaded.heap.len(loaded.heap.image_root()), 10);
+        assert_eq!(
+            loaded.heap.len(loaded.heap.image_root()),
+            special_objects::COUNT
+        );
     }
 
     #[test]

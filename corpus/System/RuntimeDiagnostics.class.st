@@ -228,7 +228,26 @@ where an outer attempt ends (ADR-019 N as amended), and jit the JIT's reading { 
 compiled. compiledBytes. usedBytes. budgetBytes. limitBytes. flushes. grows. full. exits }, the
 code region's counts as they stand and the exits from compiled code by cause only where
 MANYTALK_JIT_STATS merges them already (ADR-036 as amended). Like everything here, counts only,
-counted on slow paths, never per store, allocation, send or exit."
+counted on slow paths, never per store, allocation, send or exit.
+
+Low space, the almost-out-of-memory signal (ADR-032 E.11; the administrator's decision D200; slice
+WS-LS1): under a ceiling (--heap-limit, or the default of a quarter of memory) or --heap-fixed the
+heap reads, at the end of every global collection, its live words against its bound. It enters
+low space at a collection that leaves 3/4 of the bound or more live and leaves it at one that
+leaves 0.6 or less; while low it becomes critical after 5 allocation-driven collections in a row
+each leaving under 2 % of the bound free, and returns to low at one that leaves 5 % or more.
+lowSpace answers the read-only { state. signals. episodes. criticals. liveWords. boundWords.
+roomWords. lowestRoomWords. inRow. sinceMillis. waiting. changes. enteredAt. criticalAt }: #normal,
+#low or #critical, the entries into either level, the episodes, the entries into critical, the
+last collection's words, the least room of the episode, the critical row's length, the episode's
+age in milliseconds, the processes waiting for a signal, the level changes, and the collection
+count at the last entry into each level. manytalk run, test, serve and mcp write one line on
+standard error at each entry, at most one a minute per level. A signal, never an error: the out of
+memory of a request that does not fit stays as it was (ADR-032 E.8, D199). A process watches for
+it (slice WS-LS2): awaitLowSpaceAfter: answers the signal count at once when it moved past the
+count given, and otherwise waits (#lowSpace) until the executor wakes it after the signal's
+collection; watchLowSpace registers the process's events with every level change, entries and
+exits, which lowSpaceChanges counts; unwatchLowSpace (and Processor unwatchAll) withdraws it."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -646,7 +665,7 @@ RuntimeDiagnostics class >> tagBudget [
 RuntimeDiagnostics class >> copyThreads [
 	"The copy threads as the session's start chose them and the collections used them, a
 	read-only record { knee. breakEvenWords. placement. countUpMicros. ended. steps. lastThreads.
-	lastPlanned. observed. lastSlowdownPermille. mismatch } (ADR-032 B, D.3 to D.6; §31; slice
+	lastPlanned. observed. lastSlowdownPermille. mismatch. refusedClaims } (ADR-032 B, D.3 to D.6; §31; slice
 	WS-R1P.4): the most threads a collection copies with, the leader included — the count-up's
 	knee, the count --gc-threads gives, or one under the reference executor with a Level 0 form —;
 	the break-even volume V0 in words, below which one thread copies alone and above which a
@@ -659,8 +678,10 @@ RuntimeDiagnostics class >> copyThreads [
 	the threads that copied the last collection and those it was offered; and the observer's (D.5):
 	the full collections over 64 MiB live it compared with the count-up, the last one's time per
 	live word over the count-up's in per mille (nil before one) and whether it reports a mismatch,
-	at least 4 of the last 8 past its factor of 2.5 times (the release machine's reading, WS-P9.1).
-	Counts only; nothing changes during a run on any of it."
+	at least 4 of the last 8 past its factor of 2.5 times (the release machine's reading, WS-P9.1);
+	since slice WS-LS2 the jobs that found the copy threads' job slot holding another job's — a
+	second heap sharing the threads — and ran without helpers (ADR-032 A.3; RV-K99's nit).
+	Counts only."
 	<primitive: #copyThreadStats>
 	self primitiveFailed
 ]
@@ -723,6 +744,70 @@ RuntimeDiagnostics class >> idleTrigger [
 	self primitiveFailed
 ]
 
+{ #category : #memory }
+RuntimeDiagnostics class >> lowSpace [
+	"The heap's low-space levels, a read-only record { state. signals. episodes. criticals.
+	liveWords. boundWords. roomWords. lowestRoomWords. inRow. sinceMillis. waiting. changes.
+	enteredAt. criticalAt } (ADR-032 E.11.4; §29.1, §31; slice WS-LS1): #normal, #low (the last
+	global collection left 3/4 of the bound or more live, until one leaves 0.6 or less) or
+	#critical (while low, 5 allocation-driven collections in a row left under 2 % free, until one
+	leaves 5 %); the signals, entries into either level, so far; the episodes and the entries into
+	critical; the last collection's live words, the bound it read and the room between them; the
+	least room since the episode began; the critical row's length; the episode's age in wall-clock
+	milliseconds (0 when normal; it differs between runs of a seed); the processes waiting for a
+	signal; the level changes, entries and exits; the collection count at the last entry into low
+	space and into critical (0 for none). Without a ceiling or a fixed heap there is no bound:
+	#normal and zeros. Counts only, a diagnostic: when an episode begins depends on the
+	implementation's collection points (§31)."
+	<primitive: #lowSpaceStats>
+	self primitiveFailed
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> awaitLowSpaceAfter: aCount [
+	"The heap's low-space signal count, a SmallInteger — its entries into low space and into
+	critical so far — at once when it is not aCount; otherwise the active process waits (wait kind
+	#lowSpace) until it moves (ADR-032 E.11.4 part 2; slice WS-LS2). The watcher's loop: answer
+	:= RuntimeDiagnostics awaitLowSpaceAfter: answer, then read lowSpace and act — free what it
+	owns or ask its owner to, stop accepting work, request a compacting collection, save. A
+	signal between one answer and the next send is never lost, since the send passes the count it
+	last saw; the executor wakes the waiters after the collection's stop, under the reference
+	executor at the same step of every run of a seed. A cancellation point; a process waiting for
+	low space waits for allocation alone, so with every process parked it is a deadlock. Forbidden
+	inside a transaction; fails outside the scheduler."
+	<primitive: #lowSpaceAwait>
+	self primitiveFailed
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> watchLowSpace [
+	"Registers the active process as a low-space watcher (ADR-032 E.11.10; slice WS-LS2), as
+	SharedReference >> watchAt: registers a cell's: every later level change — an entry into low
+	space or critical, or an exit — raises its event count and ends its Processor
+	awaitEventAfter:forMillis:. lowSpaceChanges counts the changes. unwatchLowSpace and Processor
+	unwatchAll withdraw it, as the process's end does. Forbidden inside a transaction; fails
+	outside the scheduler. Answers the receiver."
+	<primitive: #lowSpaceWatch>
+	self primitiveFailed
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> unwatchLowSpace [
+	"Withdraws the active process's low-space registration (watchLowSpace), if any (ADR-032
+	E.11.10; slice WS-LS2). Answers the receiver."
+	<primitive: #lowSpaceUnwatch>
+	self primitiveFailed
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> lowSpaceChanges [
+	"The heap's count of low-space level changes, entries and exits, a SmallInteger read without
+	allocating (ADR-032 E.11.10; slice WS-LS2): a watcher compares it with the count it handled
+	last and, when it moved, reads lowSpace."
+	<primitive: #lowSpaceChanges>
+	self primitiveFailed
+]
+
 { #category : #transactions }
 RuntimeDiagnostics class >> transactions [
 	"The session's transaction totals, a read-only record { commits. retries. conflicts. waits.
@@ -754,6 +839,19 @@ RuntimeDiagnostics class >> jit [
 	path. Without a code region (--jit off, the reference executor, a Level 0 form) every count 0.
 	Counts only, never an address or a method."
 	<primitive: #jitStats>
+	self primitiveFailed
+]
+
+{ #category : #compiler }
+RuntimeDiagnostics class >> methodCache [
+	"The method cache of the worker that asks, a read-only record { sets. fixed. methods } (ADR-039
+	C.2, I; §31; slice WS-M2): its sets of two entries in force; whether the session fixed them
+	(manytalk --method-cache-sets, or MANYTALK_METHOD_CACHE_SETS); and the image's methods as the
+	session counts them, from which the size follows otherwise — a set per 8 methods, a power of two
+	from 1024 to 16384, taken again after a collection once the methods have doubled. The methods of
+	a class since redefined or removed stay in the image and stay counted; only the removal of a
+	method lowers the count. Counts only."
+	<primitive: #methodCacheStats>
 	self primitiveFailed
 ]
 

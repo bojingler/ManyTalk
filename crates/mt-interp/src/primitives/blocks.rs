@@ -90,7 +90,9 @@ pub fn block_value_with_arguments(
     {
         return Ok(PrimResult::Fail);
     }
-    let n = heap.len(array);
+    // The Array's size as Smalltalk sees it (RV-PF6's finding 3: `basicResize:` may have shrunk
+    // it; `Interpreter::logical_len`).
+    let n = interp.logical_len(heap, array);
     if interp.block_arity(heap, closure) != Some(n) {
         return Ok(PrimResult::Fail);
     }
@@ -383,7 +385,9 @@ pub fn safe_callable_value_with_arguments(
     {
         return Ok(PrimResult::Fail);
     }
-    let n = heap.len(array);
+    // The Array's size as Smalltalk sees it (RV-PF6's finding 3: `basicResize:` may have shrunk
+    // it; `Interpreter::logical_len`).
+    let n = interp.logical_len(heap, array);
     if rt_int(heap, callable, safe_callable::ARITY)? != n as i64 {
         return Ok(PrimResult::Fail);
     }

@@ -738,6 +738,42 @@ fn env_jit_code_limit() -> Option<usize> {
     })
 }
 
+/// `--method-cache-sets`' value and `MANYTALK_METHOD_CACHE_SETS`' (slice WS-M2, the
+/// administrator's decision D201 (5); ADR-039 I): the sets of every worker's method cache for the
+/// whole session, a power of two from [`mt_interp::METHOD_CACHE_SETS_MIN`] to
+/// [`mt_interp::METHOD_CACHE_SETS_MAX`].
+pub fn parse_method_cache_sets(text: &str) -> Result<usize, String> {
+    crate::cli::parse_u64(text)
+        .ok()
+        .and_then(|sets| usize::try_from(sets).ok())
+        .filter(|&sets| mt_interp::method_cache_sets_allowed(sets))
+        .ok_or_else(|| {
+            format!(
+                "`{text}` is not a power of two between {} and {} (the method cache's sets, \
+                 ADR-039 I)",
+                mt_interp::METHOD_CACHE_SETS_MIN,
+                mt_interp::METHOD_CACHE_SETS_MAX
+            )
+        })
+}
+
+/// The environment's sets, `MANYTALK_METHOD_CACHE_SETS` ([`parse_method_cache_sets`]; the option
+/// first); a value out of the range is reported on standard error and ignored. Read once a
+/// process.
+fn env_method_cache_sets() -> Option<usize> {
+    static READ: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *READ.get_or_init(|| {
+        let text = std::env::var("MANYTALK_METHOD_CACHE_SETS").ok()?;
+        match parse_method_cache_sets(&text) {
+            Ok(sets) => Some(sets),
+            Err(e) => {
+                errln!("manytalk: MANYTALK_METHOD_CACHE_SETS ignored: {e}");
+                None
+            }
+        }
+    })
+}
+
 /// The environment's code budget, `MANYTALK_JIT_CODE_BUDGET` ([`parse_jit_code_budget`]): a fixed
 /// size, or `None` when unset; a value that is no budget is reported on standard error and
 /// ignored. Read once a process.
@@ -902,6 +938,11 @@ pub struct RuntimeOptions {
     /// code region grows up to. Without it `MANYTALK_JIT_CODE_LIMIT`, then
     /// [`mt_interp::JIT_DEFAULT_LIMIT`] ([`RuntimeOptions::jit_code_size`]).
     pub jit_code_limit: Option<usize>,
+    /// `--method-cache-sets N` (slice WS-M2, D201 (5); ADR-039 I; `None` by default): the sets of
+    /// every worker's method cache, fixed for the session. Without it
+    /// `MANYTALK_METHOD_CACHE_SETS`, then a size that follows the image's methods
+    /// ([`mt_interp::method_cache_sets_for`]).
+    pub method_cache_sets: Option<usize>,
     /// `--gc-idle off|on|SETTING` (ADR-032 E.10; slice WS-K92, round GC0's M1; `None` when not
     /// given): the idle trigger — a collection of the global heap once the image has been quiet
     /// for T, worthwhile and fitting, once a gap, and the memory backstop —, `Some(None)` off.
@@ -948,6 +989,7 @@ impl Default for RuntimeOptions {
             gc_frozen_code: None,
             jit: None,
             jit_code_limit: None,
+            method_cache_sets: None,
             gc_idle: None,
             idle_default: false,
             clock: Clock::Virtual,
@@ -1191,6 +1233,28 @@ impl RuntimeOptions {
             })
     }
 
+    /// The heap's bound as the low-space reporter's line names it (ADR-032 E.11.4 part 1; slice
+    /// WS-LS1): `--heap-fixed 24M`, `--heap-limit 64M`, or the default ceiling with its size.
+    pub fn heap_setting_text(&self) -> String {
+        let size = |words: usize| {
+            let bytes = (words as u64).saturating_mul(8);
+            match bytes {
+                b if b % (1 << 30) == 0 => format!("{}G", b >> 30),
+                b if b % (1 << 20) == 0 => format!("{}M", b >> 20),
+                b if b % (1 << 10) == 0 => format!("{}K", b >> 10),
+                b => format!("{b}"),
+            }
+        };
+        match (self.heap_fixed_words, self.heap_limit_words) {
+            (Some(fixed), _) => format!("--heap-fixed {}", size(fixed)),
+            (None, Some(limit)) => format!("--heap-limit {}", size(limit)),
+            (None, None) => format!(
+                "the default ceiling of {}, a quarter of memory",
+                size(default_ceiling_words())
+            ),
+        }
+    }
+
     /// The session's own heap ceiling in bytes, its memory over both semispaces (ADR-032 E.8):
     /// `--heap-limit`, twice `--heap-fixed` (its two semispaces each held at the size), else the
     /// default ([`default_ceiling_words`]: a quarter of the memory, a cgroup's or a Job Object's
@@ -1409,7 +1473,8 @@ impl From<Run> for Outcome {
 /// checkout's that [`find_corpus`] finds for a project (slice WS-CC3, its review's m1): a
 /// checkout's binary, which has no `kernel.mtimage` beside it, would then write
 /// `build/kernel.mtimage` into any directory it runs in, where a release binary takes the image
-/// beside it and writes nothing; it fails here instead, naming the places it looked.
+/// beside it and writes nothing; it fails here instead, naming the places it looked. A default
+/// image of another image format is refused with the remedy ([`default_image_readable`]).
 pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, String> {
     if let Some(path) = image {
         return if path.is_file() {
@@ -1431,7 +1496,7 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
     }
     let path = PathBuf::from(DEFAULT_IMAGE);
     if path.is_file() {
-        return Ok(path);
+        return default_image_readable(&path).map(|()| path);
     }
     if let Some(bundled) = executable_dir().map(|dir| dir.join(BUNDLED_IMAGE))
         && bundled.is_file()
@@ -1477,6 +1542,36 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
         corpus.display()
     );
     Ok(path)
+}
+
+/// Whether the working directory's default image at `path` is of the image format this binary
+/// reads (ADR-039 G; slice WS-S1): an older one is refused by every loader (the administrator's
+/// decision D201 (1)), and here with the reason it was chosen — it takes precedence over the image
+/// next to the executable, so that a release unpacked into an old checkout meets the checkout's.
+/// It is never rebuilt behind the user's back. Any other fault of the file is the load's to
+/// report.
+fn default_image_readable(path: &Path) -> Result<(), String> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    let read = std::fs::File::open(path).and_then(|file| file.take(16).read_to_end(&mut head));
+    if read.is_err() || head.len() < 16 || head[..8] != mt_heap::MAGIC {
+        return Ok(());
+    }
+    let version = u64::from_le_bytes(head[8..].try_into().expect("eight bytes"));
+    if version == mt_heap::FORMAT_VERSION {
+        return Ok(());
+    }
+    let error = mt_heap::ImageError::UnsupportedVersion(version);
+    let bundled = executable_dir()
+        .map(|dir| dir.join(BUNDLED_IMAGE))
+        .filter(|bundled| bundled.is_file())
+        .map_or(String::new(), |bundled| {
+            format!(" over {}", bundled.display())
+        });
+    Err(format!(
+        "{}: {error}; the working directory's image takes precedence{bundled}: rebuild or remove it",
+        path.display()
+    ))
 }
 
 /// The default ceiling in words this process's system granted after refusing a larger one, 0 until
@@ -1692,6 +1787,11 @@ impl Session {
         // `RuntimeDiagnostics levelZeroMode`; the workers' siblings share the world. Since slice
         // M9.0 the session's form (ADR-028 A.2: off, restricted or broad).
         interp.world.set_level0_form(options.level0);
+        // ADR-039 I (slice WS-M2): the method cache's sets where the session fixes them, before the
+        // workers' siblings take this one's size.
+        if let Some(sets) = options.method_cache_sets.or_else(env_method_cache_sets) {
+            interp.set_method_cache_sets(sets);
+        }
         interp.set_scheduler(Arc::clone(&sched));
         interp.set_ledger(Arc::clone(&ledger));
         // ADR-036 B.1, C.1 (slice WS-J1a): the session's JIT, its region made before anything
@@ -1735,14 +1835,22 @@ impl Session {
                 workers.max(1) as usize,
                 worker_group_spread(),
             );
-            for i in 1..workers.max(1) {
-                let worker_heap = shared.attach(WorkerId(i));
-                let worker_interp = interp.sibling(
-                    &worker_heap,
-                    Box::new(ValuesAdapter(values.clone())),
-                    Box::new(BigIntegerAdapter(values.clone())),
-                    Box::new(host(&values)),
-                );
+            // Every handle is attached before the first worker runs: `attach` waits for a round in
+            // progress, and a round a running worker leads waits for this thread's own handle. No
+            // process is ready here today, so none leads one; a saved image's would be.
+            let others: Vec<_> = (1..workers.max(1))
+                .map(|i| {
+                    let worker_heap = shared.attach(WorkerId(i));
+                    let worker_interp = interp.sibling(
+                        &worker_heap,
+                        Box::new(ValuesAdapter(values.clone())),
+                        Box::new(BigIntegerAdapter(values.clone())),
+                        Box::new(host(&values)),
+                    );
+                    (i, worker_interp, worker_heap)
+                })
+                .collect();
+            for (i, worker_interp, worker_heap) in others {
                 let thread = std::thread::Builder::new()
                     .name(format!("mt-worker-{i}"))
                     .spawn(move || {
@@ -1850,6 +1958,12 @@ impl Session {
         } = opened;
         let mut session =
             Session::over_with(heap, values, echo, image_flags::booted(meta.flags), options);
+        // ADR-032 E.11.4 part 1 (slice WS-LS1): the low-space reporter's lines on standard error
+        // for every session a command opens from an image (`run`, `test`, `serve`, `mcp`).
+        session
+            .heap
+            .shared()
+            .set_low_space_reporter(Some(options.heap_setting_text()));
         // The image's idle actors (ADR-017 H), before anything allocates: nothing has run yet,
         // so the persisted roots are where the load put them.
         session

@@ -44,6 +44,9 @@ mod speculative;
 mod system;
 mod text;
 
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub use objects::{BeforeCodeStop, before_code_stops};
 pub(crate) use text::CharPositions;
 #[doc(hidden)]
 pub use text::char_positions_stale;
@@ -1423,6 +1426,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     ),
     // ADR-037 (slice WS-Y3; the brief's item 11): the local space's counters, read-only.
     entry("localSpaceStats", E::Diagnostics, system::local_space_stats),
+    // ADR-032 E.11.4 part 1 (slice WS-LS1): the low-space levels, read-only.
+    entry("lowSpaceStats", E::Diagnostics, system::low_space_stats),
     // Slice WS-E11 (the System view's group D): the session's transaction totals (ADR-019 N as
     // amended) and the JIT's reading (ADR-036 as amended), read-only.
     entry(
@@ -1431,6 +1436,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         system::transaction_stats,
     ),
     entry("jitStats", E::Diagnostics, system::jit_stats),
+    entry(
+        "methodCacheStats",
+        E::Diagnostics,
+        system::method_cache_stats,
+    ),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
     // ADR-T01 F row H13 (slice tessera-hood-clock, branch TESSERA; T43, T46): microseconds since
     // the machine's boot on a clock that counts through sleep; an external effect, as the
@@ -2566,7 +2576,9 @@ mod tests {
         // `collectLocalGarbage` and `localSpaceStats`, the process-local young space's local
         // collection on request and its counters (ADR-037 D, E.3; D193 (3)); slice WS-E11's
         // `transactionStats` and `jitStats`, the session's transaction totals and the JIT's
-        // reading (ADR-019 N, ADR-036 as amended).
+        // reading (ADR-019 N, ADR-036 as amended); slice WS-LS1's `lowSpaceStats`, the heap's
+        // low-space levels (ADR-032 E.11); slice WS-M2's `methodCacheStats`, the method cache's
+        // sets in force (ADR-039 I).
         // On the branch TESSERA: slice tessera-hood-tx-float's two of a Float's IEEE bytes
         // (ADR-T01 F row H9), `floatIeeeBytes` and `floatFromIeeeBytes`; slice
         // tessera-hood-standin's three of the stand-in (ADR-T01 D.1-D.3), `standInNew`,
@@ -2603,7 +2615,9 @@ mod tests {
             + 3
             + 1
             + 2
-            + 2;
+            + 2
+            + 1
+            + 1;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         const CLEAN_BLOCK_ROWS: usize = 3;

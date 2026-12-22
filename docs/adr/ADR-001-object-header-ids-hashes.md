@@ -21,7 +21,7 @@ Two 64-bit header words precede every heap object.
 
 | Word, bits | Field | Notes |
 |---|---|---|
-| H0 0–2, 6–7 | GC mark, FORWARDED, PINNED, reserved | the forwarding pointer overlays H0 during a copy; a sliding compaction forwards from side tables (ADR-034 A.3); reserved bits are for transaction and Level 0 barriers (ADR-006) |
+| H0 0–2, 6, 7 | GC mark, FORWARDED, PINNED, reserved, RESIZED | the forwarding pointer overlays H0 during a copy; a sliding compaction forwards from side tables (ADR-034 A.3); RESIZED (bit 7, since slice WS-PF6 and D205, the amendment below) marks an object `basicResize:` shrank; the reserved bit 6 is for transaction and Level 0 barriers (ADR-006) |
 | H0 3 | BRANCH | 0 identity, 1 value |
 | H0 4 | COMPLETED | construction storage vs completed value (§1.3) |
 | H0 5 | HAS_ID | an object ID exists in the side table |
@@ -476,21 +476,26 @@ decision T10: "Root + stand-in bit") takes the first of ADR-006 hook 2's two res
   TESSERA edition 16 R5.4 gives the OID — its last four bytes as a big-endian unsigned Integer,
   modulo 2^30 (`stand_in::oid_hash`), the resident's too (ADR-T01 B.4) — and tag 1, immutable
   contents, so that every process reads it and none writes it.
-- **Bit 7 stays reserved** (`RESERVED_MASK` is bit 7 alone; `reserved_bits()` answers 0 or 1 and
-  `with_reserved_bits` takes 0 or 1): a later use only on evidence (ADR-T01 D.7).
+- **Bit 7** was left reserved by the slice (ADR-T01 D.7) and is `RESIZED` since the merge of main's
+  0.9.0 (D205; the amendment of slice WS-PF6 below), so **no bit of H0 is left reserved**:
+  `RESERVED_MASK`, `reserved_bits()` and `with_reserved_bits` are gone. A stand-in never carries
+  `RESIZED` — `basicResize:` refuses tag 1 —, and the loader and the verifier refuse the two bits
+  together.
 - **Written once.** The `standInNew` primitive alone sets the bit, through
   `mt_heap::SharedHeap::seal_stand_in` — the bit, the hash and tag 1 together, on a fresh identity
   byte object of the stand-in's size —; nothing clears it. The collector copies H0 with the object
   clearing only `GC_BITS`, a sliding compaction moves the words as they are, and the image saves
   and restores them, so the bit, the hash and the tag survive every collection and every image;
-  the loader refuses the bit on any other shape (ADR-005's notes of runtime layout version 11).
+  the loader refuses the bit on any other shape (ADR-005's notes of runtime layout version 13).
 - **Read by** the send path (`mt_interp`'s `send_at`, on the word it reads the receiver's class
   from: a stand-in's selector is looked up in `RemoteStandIn`'s own method dictionary, a miss sent
   to the class as `remoteForward:arguments:to:`), `identityEqual` (two stand-ins are identical when
   their bodies are equal, whatever their words; `mt_values::stand_ins_identical`, inside
   `representation_identical` and `semantic_equal`'s identity components), the boundary engine (a
   stand-in passes and stops the walk, as an `ActorReference` does) and the stand-in's primitives.
-- **Runtime layout version 11** (ADR-005's notes): an image of layout 10 holds no stand-in. The
+- **Runtime layout version 13** (ADR-005's notes; the branch's own 11 until it merged main's 0.9.0,
+  whose layouts 11 and 12 are the resized objects' and the hashed tables'): an image of layout 12
+  holds no stand-in. The
   object ID (§2.1) is untouched: a remote object's identity is its OID, which no side table holds.
 
 ## Note (ADR-026 B.5, slice WS-SC1: the method cache keys by the identity hash, 2026-11-27)
@@ -536,3 +541,74 @@ global before the image was written would have demoted every instance at reload 
 false). The class is now found by its descriptor in the class table, as above, and the scale is
 bounded. *Amended 2026-12-08 12:51:* the loader's walk over the heap for a scale beyond the bound
 gave way to the check in `Values::number_of`.
+
+## Amendment (slice WS-PF6: RESIZED, H0 bit 7; the administrator's decision D205, 2026-12-18)
+
+Round PF's C2 (WS-PF3's finding 5): the logical sizes of the objects `basicResize:` shrank (§4.13.4)
+lived in the interpreter's world, a hash table keyed by the raw oop behind an `RwLock`. It was a
+strong root that never emptied — every resized object stayed alive for the session — and, once any
+object had been resized, every indexed-size read took the lock and a SipHash probe (3 to 10 % of the
+image suite's CPU); an image save dropped it, so a reloaded object answered its physical size. The
+administrator chose a header bit over weak entries (D205, 2026-12-18 11:21): an object never resized
+then pays no lock or hash at all, where weak entries could only filter it approximately.
+
+- **The bit.** H0 bit 7 is RESIZED (`Header0::RESIZED`): `basicResize:` shrank the object below its
+  physical element count, which SIZE (or the length word) keeps. Bit 6 stays reserved for the
+  transaction and Level 0 barriers (ADR-006 hook 2; `Header0::RESERVED_MASK`, `reserved_bits` now
+  `0..2`). The slice was built and measured with the two the other way round; the integrator
+  exchanged them at the merge (2026-12-22), since the TESSERA branch's stand-ins have carried bit 6
+  (`REMOTE`) since November and are read by its compiled code.
+- **The length in the tail.** The logical length is written into the dropped tail, which is at least
+  one element: an oop object's last physical slot as a SmallInteger (the collector reads an
+  immediate), a word object's last word, a byte object's last byte as the count dropped when it is
+  below 255, otherwise 255 with the length in the eight bytes before it (at least 246 more are
+  dropped). Every other dropped element is `nil` or zero, so the tail keeps nothing alive; the oop
+  stores pass the store site (`SharedHeap::set_logical_len`). A growth back within the physical size
+  clears the old encoding — the slots it brings back read `nil` or zero, as §4.13.4 asks of new
+  slots — and a growth to the physical size clears the bit; `basicResize:` refused every growth
+  before, and still refuses one beyond the physical size into its body.
+- **What reads it.** `SharedHeap::logical_len` reads H0 once for the length, as `len` does, and tests
+  the bit (`Interpreter::logical_len` is that call). The collector, the sliding compaction, the
+  process-local space's global stops and the image copy the header and the tail with the object, so
+  the length follows it without any table: the world's `Resized` table, its lock, its count and its
+  ordered rebuild in the rewrite visit (ADR-034 A.5, slice WS-RC0) are gone, with the world's test of
+  that rebuild and its E.4 seeded defect (the heap's own `Keyed` holder in `slide_tests.rs` keeps the
+  contract's test). The object no longer escapes for the table (ADR-037's row "`basicResize`'s
+  object"); its primitive row stays `Freeze` (B.2).
+- **Concurrent header writes.** HAS_ID (`Heap::object_id`, under the ID table's lock) and RESIZED (the
+  owner's structural change, under no common lock) are now set and cleared by atomic
+  read-modify-writes of H0 (`or_bits`, `clear_bits`), so neither can lose the other.
+- **The owner's alone** (the review RV-PF6, 2026-12-22, findings 1 and 2). The length is the
+  owner's structural change because `basicResize:` refuses every object another process may write:
+  region 0's (`IMAGE_SHARED_TAG`, `OwnershipError` before any effect, as a shared region's — §4.13.4's
+  "owned, writable", which main had not enforced: a transaction's buffered store landed on the
+  length at its commit, a concurrent `at:put:` passed the logical bound and stored later), lent and
+  sealed storage, tag 0 and values; and it refuses a closure (`OwnershipError`, as `basicAt:put:`
+  does: slice WS-K40's rule, the closure's slots the runtime's alone, which the shrink cleared). It
+  is forbidden in an attempt (TxClass Forbidden) and a barrier for Level 0, and failure export
+  copies completed values only, so no two processes meet on a stored length (the primitive's
+  comment argues each route). `logical_len` decodes through `resized_len`, which answers no length
+  for an invalid tail — a debug build panics, a release build reads the physical length, never a
+  wrapped one —, and the image loader refuses an image whose RESIZED object is a value or holds no
+  valid length (`corrupt image: RESIZED on an object without a valid logical length`).
+- **The readers** (finding 3). `valueWithArguments:` (a closure's and a safe callable's),
+  `perform:withArguments:`, `fromFields:`, the footprint, registration and borrow primitives that
+  walk a program's Array, the barrier's bulk byte read (`read_bytes`) and the host's byte
+  arguments read the logical size; the runtime's own structures and the shape checks against a
+  layout's slot count read the physical one, which a resize never makes smaller than a named
+  part.
+- **Versions.** Runtime layout version 11 (`RUNTIME_LAYOUT_VERSION`; the administrator's word with
+  D205): an image of layout 11 may carry the bit, which a binary of layout 10 ignores, reading such an
+  object at its physical size (as it did after any reload). An image of layout 10 holds no resized
+  object's bit and reads correctly, but `manytalk verify` refuses it and `manytalk build` rebuilds it.
+  The image format (1) and bytecode (2) versions are unchanged: no field, slot index or size moved.
+- **The JIT.** No template reads a logical length: its slot checks (`checked_object`, arm64 and
+  x86-64) bound the physical length, as the interpreter's slot checks do, for a method's literals,
+  outer contexts and a materialised frame's temporaries — named slots, which every logical length
+  covers — and every indexed-size read runs in a primitive. The bit changes no template.
+- **Tests.** `manytalk`'s `resized_objects.rs`: a resized Array and ByteBuffer nothing reaches are
+  collected under the reference and the parallel executor, each with and without `--low-latency`
+  (on main the world's table kept them); the lengths survive a copy, a compaction and local
+  collections, with each encoding, and the growths. `mt-interp`'s `executor.rs`:
+  `a_resized_object_keeps_its_logical_length_in_the_image` (on main the reloaded Array answered 10,
+  not 3). `mt-core`'s header test covers the bit's field.

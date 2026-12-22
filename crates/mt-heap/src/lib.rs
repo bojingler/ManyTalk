@@ -169,6 +169,9 @@ pub mod gc_log;
 mod gc_par;
 pub mod guard;
 mod handshake;
+// ADR-038 B (the administrator's decision D201; slice WS-S1): the semantic hashes' mixer, and the
+// hash of a Symbol's name, which the symbol table is keyed by.
+mod hash;
 // ADR-032 E.10 (slice WS-K92, round GC0's M1): the idle trigger's reading of the heap and its
 // collection.
 mod idle;
@@ -179,6 +182,9 @@ mod image;
 #[cfg(feature = "interp-stats")]
 pub mod interp_stats;
 mod local;
+mod low_space;
+// ADR-039 C.1 (slice WS-M1): the hashed method dictionaries, one module for every reader and writer.
+pub mod method_dictionary;
 #[cfg(any(feature = "gc-log", feature = "gc-census"))]
 pub mod nursery;
 pub mod roots;
@@ -203,6 +209,12 @@ mod space;
 // ADR-033 B (the owner's decision D101; slice WS-Z0): the store site, a no-op in every shipped
 // build.
 mod store_site;
+// ADR-038 (the administrator's decision D201; slice WS-S1): the image's symbol table, hashed — the
+// probe, the insertion and the rehash every interning path shares, and the loader's validation.
+pub mod symbols;
+// ADR-038 E (slice WS-S1): the symbol table's forcing tests, each at the size it forces itself.
+#[cfg(test)]
+mod symbol_tests;
 // ADR-034 E.4, ADR-033 D.4 (slice WS-RC0): the heap verifier, for the tests and the never-shipped
 // feature `heap-verify` alone.
 #[cfg(any(test, feature = "heap-verify"))]
@@ -228,7 +240,8 @@ pub use gc::{
     Visit,
 };
 pub use gc_par::{CopyPool, MAX_COPY_THREADS};
-pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, WorkerSlot};
+pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, StopSleeps, WorkerSlot};
+pub use hash::{SYMBOL_DOMAIN, SemanticMixer, symbol_hash};
 pub use idle::{IdleCollected, IdleReading};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
 pub use image::{FORMAT_VERSION, ImageError, ImageMeta, LoadedImage, MAGIC};
@@ -239,6 +252,10 @@ pub use local::{
     MAX_LOCAL_WORDS, MIN_BUDGET_WORDS, OWNER_DOMAIN, OWNER_FROZEN, OWNER_LX, POISON,
     SLOW_COLLECTION_NS, StackMark, StoreForm, TOP_ROWS, Unengaged, local_slow_paths,
     note_native as local_note_native, report_from_env as local_report_from_env, with_local_config,
+};
+pub use low_space::{
+    CRITICAL_FREE, CRITICAL_LEAVE, CRITICAL_ROW, LOW_ENTER, LOW_LEAVE, LowSpaceMark,
+    LowSpaceReading, LowSpaceState,
 };
 pub use roots::{
     RecordDifference, RootRecord, TEST_BUILD, VisitRecords, VisitsDiffer, check_visits,
@@ -1036,6 +1053,55 @@ impl BytesAt {
     }
 }
 
+/// The logical length the dropped tail of a resized object holds (H0's RESIZED; the
+/// administrator's decision D205, slice WS-PF6), `word(k)` its body's word `k`, `format` its
+/// format and `len` its physical element count; `None` when the tail holds no valid encoding —
+/// a length below `len` as [`SharedHeap::set_logical_len`] writes it: an oop object's last slot a
+/// SmallInteger from 0 below `len`, a word object's last word below `len`, a byte object's last
+/// byte the count dropped from 1 to 254, or 255 with the length in the eight bytes before it and
+/// at least 255 bytes dropped. The heap's reads ([`SharedHeap::logical_len`]) and the image
+/// loader (RV-PF6's finding 4) decide by it alike.
+pub(crate) fn resized_len(
+    word: impl Fn(usize) -> u64,
+    format: Format,
+    len: usize,
+) -> Option<usize> {
+    let last = len.checked_sub(1)?;
+    let byte = |k: usize| (word(k / 8) >> (8 * (k % 8))) as u8;
+    match format {
+        Format::Bytes => match byte(last) {
+            0 => None,
+            255 => {
+                let start = len.checked_sub(9)?;
+                let mut le = [0; 8];
+                for (j, b) in le.iter_mut().enumerate() {
+                    *b = byte(start + j);
+                }
+                let logical = usize::try_from(u64::from_le_bytes(le)).ok()?;
+                (logical.checked_add(255)? <= len).then_some(logical)
+            }
+            dropped => len.checked_sub(usize::from(dropped)),
+        },
+        Format::Words => usize::try_from(word(last)).ok().filter(|&l| l < len),
+        f if f.holds_oops() => Oop::from_raw(word(last))
+            .small_integer_value()
+            .and_then(|v| usize::try_from(v).ok())
+            .filter(|&l| l < len),
+        _ => None,
+    }
+}
+
+/// What [`SharedHeap::slot_checked_unless`] found (slice WS-PF6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrustedSlot {
+    /// Not a reference to an object of an oop format with that slot.
+    NoSuchSlot,
+    /// The predicate called the object's tag shared: nothing was loaded.
+    Shared,
+    /// The slot's plain load.
+    Loaded(Oop),
+}
+
 /// A pointer object's oop slots and identity hash in one lookup ([`SharedHeap::pointer_body`]).
 #[derive(Clone, Copy, Debug)]
 pub struct PointerBody<'h> {
@@ -1307,6 +1373,14 @@ impl SharedHeap {
         }
     }
 
+    /// The job slot's refused claims (ADR-032 A.3, slice WS-K99's claim of the entry word; RV-K99's
+    /// nit, slice WS-LS2): the jobs that found the slot holding another job's — a second heap
+    /// sharing the copy threads — and ran without helpers. `RuntimeDiagnostics copyThreads`'
+    /// `refusedClaims`, beside the threads the last collection was offered and copied with.
+    pub fn job_slot_refusals(&self) -> u64 {
+        self.copiers.slot().refused()
+    }
+
     /// The count-up's result for this heap's copy threads (ADR-032 D.4; slice WS-R1P.4), when the
     /// session ran one: what `RuntimeDiagnostics copyThreads` reports and the observer compares
     /// with (D.5).
@@ -1336,6 +1410,26 @@ impl SharedHeap {
     #[inline]
     pub(crate) fn help_copy(&self) -> bool {
         self.copiers.slot().help()
+    }
+
+    /// Whether a collection's copy offers a seat now (slice WS-PF7): a stopped worker's look
+    /// before it sleeps, after which a seat offer wakes it (`WorkerSlot::wake_for_seats`).
+    pub(crate) fn copy_offered(&self) -> bool {
+        self.copiers.slot().offered()
+    }
+
+    /// The stopped workers' sleeps so far, summed over every slot (slice WS-PF7; ADR-011 A.2 as
+    /// amended): how often a worker slept through a stop, and how often a sleep ended by the
+    /// backstop's timeout after the round's release had passed it over — a lost wake, 0 in a
+    /// healthy run.
+    pub fn stop_sleeps(&self) -> StopSleeps {
+        self.slots().iter().map(|s| s.sleep_counts()).fold(
+            StopSleeps::default(),
+            |acc, (sleeps, timeout_wakes)| StopSleeps {
+                sleeps: acc.sleeps + sleeps,
+                timeout_wakes: acc.timeout_wakes + timeout_wakes,
+            },
+        )
     }
 
     /// The index in the active semispace allocation may reach after a collection (ADR-032 C.3,
@@ -1379,6 +1473,10 @@ impl SharedHeap {
     }
 
     /// Attaches the calling thread to worker `worker`'s slot and answers its handle.
+    ///
+    /// It waits for a round in progress to end. A thread that holds a running handle already
+    /// attaches the others' before any of their workers may lead a round: such a round waits for
+    /// the held handle, which polls nothing meanwhile, and neither would end.
     ///
     /// # Panics
     ///
@@ -1451,9 +1549,10 @@ impl SharedHeap {
     /// The lock of the image's symbol table (`special_objects::SYMBOL_TABLE`), the one table
     /// every interning path shares: the interpreter's `Interpreter::intern` and the live
     /// compiler's `LiveHeap::intern_symbol` (`mt-boot`) both look a name up and insert it
-    /// under it, so two workers never insert the same Symbol twice or lose an insertion, and a
-    /// lookup never sees the entries half shifted (ADR-015: the table is runtime-protected
-    /// metadata, changed under its own lock). It lives here, below both crates. The discipline:
+    /// under it ([`SharedHeap::find_symbol`], [`SharedHeap::insert_symbol`], which take it), so
+    /// two workers never insert the same Symbol twice or lose an insertion, and a lookup never sees
+    /// a table half rehashed (ADR-015: the table is runtime-protected metadata, changed under its
+    /// own lock). It lives here, below both crates. The discipline:
     /// it is held only around reads and in-place writes of the table and **never across an
     /// allocation** — an allocation is a GC point, and a worker that holds the lock while it
     /// waits for a collection round would block every other worker that wants the lock before
@@ -1549,6 +1648,33 @@ impl SharedHeap {
     /// collection's end counts both inside its round).
     pub fn collection_counts(&self) -> CollectionCounts {
         self.rule.counts.snapshot()
+    }
+
+    /// The low-space levels' reading (ADR-032 E.11.4 part 1; slice WS-LS1):
+    /// `RuntimeDiagnostics lowSpace`'s record but its `waiting`, which the scheduler counts.
+    pub fn low_space(&self) -> LowSpaceReading {
+        self.rule.low.reading()
+    }
+
+    /// The low-space signal count, entries into either level: one relaxed load, for the
+    /// executor's scheduling points and `RuntimeDiagnostics awaitLowSpaceAfter:` (E.11.4 part 2).
+    #[inline]
+    pub fn low_space_signals(&self) -> u64 {
+        self.rule.low.signals()
+    }
+
+    /// The low-space change count, entries and exits: one relaxed load, for the registered
+    /// watchers and `RuntimeDiagnostics lowSpaceChanges` (E.11.10).
+    #[inline]
+    pub fn low_space_changes(&self) -> u64 {
+        self.rule.low.changes()
+    }
+
+    /// Turns the low-space reporter on with the setting its low line names (`--heap-limit 64M`),
+    /// or off with `None` (ADR-032 E.11.4 part 1): the session's `run`, `test`, `serve` and `mcp`
+    /// turn it on; a library's heap writes nothing.
+    pub fn set_low_space_reporter(&self, setting: Option<String>) {
+        self.rule.low.set_reporter(setting);
     }
 
     /// Whether every allocation first collects.
@@ -1733,6 +1859,13 @@ impl SharedHeap {
         }
     }
 
+    /// The estimate [`note_code_replaced`](Self::note_code_replaced) adds to, in words, for the
+    /// tests of its callers.
+    #[doc(hidden)]
+    pub fn code_replaced_words(&self) -> u64 {
+        self.frozen.replaced_words.load(Ordering::Relaxed)
+    }
+
     /// The frozen region's space (ADR-033 stage C).
     pub(crate) fn region_space(&self) -> &Space {
         &self.spaces[REGION]
@@ -1891,6 +2024,114 @@ impl SharedHeap {
     #[inline]
     pub fn len(&self, oop: Oop) -> usize {
         self.object(oop).2.len
+    }
+
+    /// The element count of `oop` as Smalltalk sees it, in the unit of the format:
+    /// [`len`](Self::len), or for an object `basicResize:` shrank (H0's RESIZED; the administrator's
+    /// decision D205, slice WS-PF6) the logical length its dropped tail holds
+    /// ([`set_logical_len`](Self::set_logical_len)). One locate and one header read: an object
+    /// never resized pays one test of the header it reads anyway, and no table, lock or hash
+    /// exists (round PF's C2: the world's table of resized objects, a strong root behind a lock and
+    /// a SipHash probe, kept every resized object alive).
+    #[inline]
+    pub fn logical_len(&self, oop: Oop) -> usize {
+        let (space, i, shape) = self.object(oop);
+        if shape.header.resized() {
+            Self::stored_len(space, i + shape.body_offset, shape.format, shape.len)
+        } else {
+            shape.len
+        }
+    }
+
+    /// The logical length a resized object's dropped tail holds: the body at word `body`, of
+    /// `format` and physical length `len` (D205; [`SharedHeap::set_logical_len`]). A tail without
+    /// a valid encoding is an invariant broken — only `set_logical_len` writes one, and the image
+    /// loader refuses an image carrying another ([`resized_len`]) —: a debug build panics, a
+    /// release build answers the physical length, never a wrapped one (RV-PF6's finding 2).
+    #[cold]
+    fn stored_len(space: View<'_>, body: usize, format: Format, len: usize) -> usize {
+        resized_len(|k| space.load(body + k), format, len).unwrap_or_else(|| {
+            debug_assert!(
+                false,
+                "a RESIZED object of {len} elements without a valid length"
+            );
+            len
+        })
+    }
+
+    /// Makes `len` the logical element count of `oop` (`basicResize:`, §4.13.4; the
+    /// administrator's decision D205, slice WS-PF6): H0's RESIZED set and the length written into
+    /// the dropped tail below the physical count, or the bit cleared at it. Every element from
+    /// `len` up is `nil` (`nil`, oop formats) or zero, so the tail keeps nothing alive, but the
+    /// length's own encoding — an oop object's last physical slot as a SmallInteger, a word
+    /// object's last word, a byte object's last byte as the count dropped below 255, else 255 and
+    /// the length in the eight bytes before it —, and elements a growth brings back read `nil` or
+    /// zero. The oop stores go through the store site ([`set_slot`](Self::set_slot)). The owner's
+    /// structural change (ADR-018 C.8): the caller holds the authority, and nothing else writes
+    /// the object meanwhile — true because `basicResize:` refuses every object another process may
+    /// write (region 0's, a shared region's, lent storage) and runs outside every attempt
+    /// (`mt_interp`'s `basic_resize` argues each route; the review RV-PF6).
+    ///
+    /// # Panics
+    ///
+    /// Panics when `len` exceeds the physical count or the object's format has no elements.
+    pub fn set_logical_len(&self, oop: Oop, len: usize, nil: Oop) {
+        let (space, i, shape) = self.object(oop);
+        // No shared object is ever resized (`basicResize:` refuses region 0 and the shared
+        // regions; the image loader refuses a RESIZED region-0 object): a shared read of its
+        // bytes or units reads them all (`mt_authority::read_bytes`).
+        debug_assert_ne!(
+            Header1::from_raw(space.load(i + 1)).tag().0,
+            mt_core::layout::IMAGE_SHARED_TAG,
+            "{oop:?}: a region-0 object resized"
+        );
+        let physical = shape.len;
+        assert!(
+            len <= physical,
+            "a logical length beyond {oop:?}'s {physical} elements"
+        );
+        let was = if shape.header.resized() {
+            Self::stored_len(space, i + shape.body_offset, shape.format, physical)
+        } else {
+            physical
+        };
+        let format = shape.format;
+        // The elements to clear: those dropped now (none for a growth), and the old encoding at
+        // the tail's end; the rest of the old tail is `nil` or zero already, so a run of shrinks
+        // clears each element once.
+        let old_encoding = if was == physical {
+            physical..physical
+        } else if format == Format::Bytes && physical - was >= 255 {
+            physical - 9..physical
+        } else {
+            physical - 1..physical
+        };
+        let clear = (len..was).chain(old_encoding);
+        match format {
+            Format::Bytes => clear.for_each(|k| self.set_byte(oop, k, 0)),
+            Format::Words => clear.for_each(|k| self.set_word(oop, k, 0)),
+            f if f.holds_oops() => clear.for_each(|k| self.set_slot(oop, k, nil)),
+            f => panic!("{oop:?} of format {f:?} has no elements to resize"),
+        }
+        if len == physical {
+            space.clear_bits(i, Header0::RESIZED);
+            return;
+        }
+        match format {
+            Format::Bytes if physical - len >= 255 => {
+                for (j, b) in (len as u64).to_le_bytes().into_iter().enumerate() {
+                    self.set_byte(oop, physical - 9 + j, b);
+                }
+                self.set_byte(oop, physical - 1, 255);
+            }
+            Format::Bytes => self.set_byte(oop, physical - 1, (physical - len) as u8),
+            Format::Words => self.set_word(oop, physical - 1, len as u64),
+            _ => {
+                let length = Oop::small_integer(len as i64).expect("a length is a SmallInteger");
+                self.set_slot(oop, physical - 1, length);
+            }
+        }
+        space.or_bits(i, Header0::RESIZED);
     }
 
     /// Total words the object occupies, headers included.
@@ -2127,6 +2368,103 @@ impl SharedHeap {
         #[cfg(feature = "gc-census")]
         gc_census::load(self, oop, value, gc_census::Path::Plain);
         value
+    }
+
+    /// Oop slot `index` of `oop` when `oop` is a reference to an object of an oop format with
+    /// more than `index` slots, else `None`: the checks of [`SharedHeap::format`] and
+    /// [`SharedHeap::len`] and the load of [`SharedHeap::slot`] over one locate and one header
+    /// read — the trusted reads' (`mt_authority::read_slot_trusted`), which located the object
+    /// three times (slice WS-PF6; round PF's C1). The predicate is the JIT's `checked_object`'s
+    /// (ADR-036 B.7), whose miss the interpreter answers with this one: an object with the
+    /// overflow length is admitted here and missed there.
+    #[inline]
+    pub fn slot_checked(&self, oop: Oop, index: usize) -> Option<Oop> {
+        if !oop.is_reference() {
+            return None;
+        }
+        let (space, i, shape) = self.object(oop);
+        if !shape.format.holds_oops() || index >= shape.len {
+            return None;
+        }
+        let value = Oop::from_raw(space.load(i + shape.body_offset + index));
+        // ADR-031 I.2 (measuring build `gc-census`): a load a barrier would see.
+        #[cfg(feature = "gc-census")]
+        gc_census::load(self, oop, value, gc_census::Path::Plain);
+        Some(value)
+    }
+
+    /// [`slot_checked`](Self::slot_checked) for a slot that may be a shared location: one
+    /// locate, the checks, then the object's ownership tag handed to `shared`; where it answers
+    /// `true` nothing is loaded ([`TrustedSlot::Shared`]: the caller reads the slot through its
+    /// access mode, ADR-019 C.11), otherwise the slot's plain load (slice WS-PF6).
+    #[inline]
+    pub fn slot_checked_unless(
+        &self,
+        oop: Oop,
+        index: usize,
+        shared: impl FnOnce(Tag) -> bool,
+    ) -> TrustedSlot {
+        if !oop.is_reference() {
+            return TrustedSlot::NoSuchSlot;
+        }
+        let (space, i, shape) = self.object(oop);
+        if !shape.format.holds_oops() || index >= shape.len {
+            return TrustedSlot::NoSuchSlot;
+        }
+        if shared(Header1::from_raw(space.load(i + 1)).tag()) {
+            return TrustedSlot::Shared;
+        }
+        let value = Oop::from_raw(space.load(i + shape.body_offset + index));
+        // ADR-031 I.2 (measuring build `gc-census`): a load a barrier would see.
+        #[cfg(feature = "gc-census")]
+        gc_census::load(self, oop, value, gc_census::Path::Plain);
+        TrustedSlot::Loaded(value)
+    }
+
+    /// Byte `index` of `oop` when `oop` is a reference to a byte object with more than `index`
+    /// bytes, else `None`: [`SharedHeap::byte`] with its checks in one locate (slice WS-PF6).
+    #[inline]
+    pub fn byte_checked(&self, oop: Oop, index: usize) -> Option<u8> {
+        if !oop.is_reference() {
+            return None;
+        }
+        let (space, i, shape) = self.object(oop);
+        if shape.format != Format::Bytes || index >= shape.len {
+            return None;
+        }
+        // ADR-031 I.2 (measuring build `gc-census`): a byte access, apart.
+        #[cfg(feature = "gc-census")]
+        gc_census::unit(self, oop, false);
+        Some((space.load(i + shape.body_offset + index / 8) >> (8 * (index % 8))) as u8)
+    }
+
+    /// Raw word `index` of `oop` when `oop` is a reference to a word object with more than
+    /// `index` words, else `None`: [`SharedHeap::word`] with its checks in one locate (slice
+    /// WS-PF6).
+    #[inline]
+    pub fn word_checked(&self, oop: Oop, index: usize) -> Option<u64> {
+        if !oop.is_reference() {
+            return None;
+        }
+        let (space, i, shape) = self.object(oop);
+        if shape.format != Format::Words || index >= shape.len {
+            return None;
+        }
+        // ADR-031 I.2 (measuring build `gc-census`): a word access, apart.
+        #[cfg(feature = "gc-census")]
+        gc_census::unit(self, oop, false);
+        Some(space.load(i + shape.body_offset + index))
+    }
+
+    /// The bytes of `oop` when it is a reference to a byte object, else `None`:
+    /// [`SharedHeap::bytes`] with its check in one locate (slice WS-PF6).
+    #[inline]
+    pub fn bytes_checked(&self, oop: Oop) -> Option<&[u8]> {
+        if !oop.is_reference() {
+            return None;
+        }
+        let (space, i, shape) = self.object(oop);
+        (shape.format == Format::Bytes).then(|| Self::byte_view(space, i, &shape))
     }
 
     /// Writes oop slot `index` (a relaxed store: process-owned storage has one writer by
@@ -2442,6 +2780,26 @@ impl SharedHeap {
         let (space, i, shape) = self.object(oop);
         assert_eq!(shape.format, Format::Bytes, "{oop:?} is not a byte object");
         Self::byte_view(space, i, &shape)
+    }
+
+    /// The bytes of a byte object as Smalltalk sees them: [`bytes`](Self::bytes) up to its
+    /// logical length, a `basicResize:`d object's (H0's RESIZED, D205) — one locate and one
+    /// header read, the readers' hot path's (`String >> at:` and `size` through
+    /// `mt_authority::read_bytes`; the review RV-PF6's re-check).
+    ///
+    /// # Panics
+    ///
+    /// Panics when `oop` is not a byte object.
+    pub fn logical_bytes(&self, oop: Oop) -> &[u8] {
+        let (space, i, shape) = self.object(oop);
+        assert_eq!(shape.format, Format::Bytes, "{oop:?} is not a byte object");
+        let body = i + shape.body_offset;
+        let len = if shape.header.resized() {
+            Self::stored_len(space, body, shape.format, shape.len)
+        } else {
+            shape.len
+        };
+        Self::body_bytes(&space.words[body..i + shape.total_words()], len)
     }
 
     /// The bytes of the byte object whose header is at word `i` of `space`, of shape `shape`.
@@ -2795,7 +3153,8 @@ impl Heap {
             let counter = self.state.next_counter(&mut idgen)?;
             idgen.id_of_counter(counter)
         };
-        space.store(i, h0.with_has_id(true).raw());
+        // One atomic read-modify-write: RESIZED is written outside the ID table's lock.
+        space.or_bits(i, Header0::HAS_ID);
         assert!(
             ids.insert(oop, id),
             "a fresh ID for an object without HAS_ID"
@@ -2830,7 +3189,14 @@ impl Heap {
                 backoff.reset();
                 continue;
             }
-            backoff.snooze();
+            // Slice WS-PF7: a stop that lasts, the worker sleeps until the release or a seat
+            // offer wakes it.
+            if backoff.snooze_or_sleep() {
+                let shared = &self.shared;
+                self.slot.sleep(|| {
+                    (!shared.handshake.released(epoch) && !shared.copy_offered()).then_some(epoch)
+                });
+            }
         }
         self.slot.unpark();
         self.refresh();
@@ -2892,6 +3258,9 @@ impl Heap {
             self.shared.copiers.background().cancel_and_join();
         }
         let slots = self.shared.slots();
+        // Slice WS-PF7 (`gc-log`): the round's whole stop, from its open to its close's end.
+        #[cfg(feature = "gc-log")]
+        let (opened, last) = (std::time::Instant::now(), crate::gc_log::last());
         let (epoch, others) = self.shared.handshake.open(me, kind, &slots);
         let stopped = others.len();
         // Slice WS-K88: from the open to the close the other workers wait for this leader, so a
@@ -2909,6 +3278,13 @@ impl Heap {
             };
             self.shared.handshake.wait_parked(&others);
             self.publish_tlab();
+            // ADR-032 E.11.7's F1 (slice WS-LS1): the young space's stop is allocation-driven
+            // where it was needed — its leader finds space 3 carved out at the round's start.
+            let driven = match trigger {
+                Trigger::Threshold => true,
+                Trigger::LocalSpaceFull => self.shared.local_carved_out(),
+                _ => false,
+            };
             if kind == RoundKind::Collect {
                 // At most the leader, the stopped workers and the woken copy threads (the
                 // review's finding m2): a leader that copies alone lays the heap out at one
@@ -2920,8 +3296,29 @@ impl Heap {
                 self.shared
                     .collect_world(roots, &others, cause, threads, request);
                 // Slice WS-E11: the collection's trigger and its pause's bucket, at its end.
-                let pause = lock(&self.shared.stats).last_pause;
+                let (pause, collections) = {
+                    let stats = lock(&self.shared.stats);
+                    (stats.last_pause, stats.collections)
+                };
                 self.shared.rule.counts.note(trigger, pause);
+                // ADR-032 E.11 (slice WS-LS1): the low-space levels' step, inside the round.
+                if !matches!(cause, Cause::CountUp(_)) {
+                    let _mark = self.shared.rule.low.step(
+                        self.shared.live.load(Ordering::Acquire),
+                        self.shared.rule.low.bound(),
+                        driven,
+                        collections,
+                        {
+                            let now = std::time::Instant::now();
+                            now.checked_sub(pause).unwrap_or(now)
+                        },
+                        pause,
+                    );
+                    #[cfg(feature = "gc-log")]
+                    if let Some(mark) = _mark {
+                        gc_log::amend_low_space(mark.name());
+                    }
+                }
             }
             // The copy threads woken for the round park again (also on a panic's unwinding).
             drop(round);
@@ -2933,6 +3330,21 @@ impl Heap {
             kind == RoundKind::Collect && self.shared.post_pages()
         });
         self.shared.handshake.close(epoch, &others);
+        #[cfg(feature = "gc-log")]
+        if kind == RoundKind::Collect {
+            crate::gc_log::amend_stop(
+                last,
+                opened.elapsed(),
+                self.shared.stop_sleeps().timeout_wakes,
+            );
+        }
+        // ADR-032 E.11.4 part 1 (slice WS-LS1): the reporter's lines, after the release, never
+        // inside the stop.
+        if kind == RoundKind::Collect {
+            for line in self.shared.rule.low.take_lines() {
+                eprintln!("{line}");
+            }
+        }
         // ADR-032 B.4: once a collection's live words pass the mark, the copy threads are created,
         // after the round, never inside one.
         if kind == RoundKind::Collect
@@ -2999,15 +3411,29 @@ impl Heap {
     /// 1): the global stop a refill asks when space 3 is carved out, a requested collection to the
     /// heap rule as before, counted under [`Trigger::LocalSpaceFull`] (slice WS-E11) so that the
     /// System view tells the young space's stops from the program's requests.
-    pub fn collect_for_local_space(&mut self, roots: &mut [&mut dyn Roots]) {
-        while !self.lead_as(
-            roots,
-            RoundKind::Collect,
-            Cause::Requested,
-            Trigger::LocalSpaceFull,
-            0,
-            |_, _| (),
-        ) {}
+    ///
+    /// Answers whether this call led the stop. `false` when the worker parked through another
+    /// worker's collection instead, which emptied space 3 as well: the caller carves again and
+    /// asks again only if still refused, as `reserve_after_collecting` does for the global carve
+    /// (ADR-032 E.11.7's F3 (a); slice WS-LS0 — before it the call led a stop of its own anyway, so
+    /// that N domains refused at once gave N stops, the later ones freeing nothing).
+    pub fn collect_for_local_space(&mut self, roots: &mut [&mut dyn Roots]) -> bool {
+        let seen = self.shared.collections();
+        loop {
+            if self.lead_as(
+                roots,
+                RoundKind::Collect,
+                Cause::Requested,
+                Trigger::LocalSpaceFull,
+                0,
+                |_, _| (),
+            ) {
+                return true;
+            }
+            if self.shared.collections() != seen {
+                return false;
+            }
+        }
     }
 
     /// A requested collection that compacts the heap in place and gives memory back
@@ -3097,7 +3523,11 @@ impl Heap {
         // ADR-032 B.1: while a leader holds this worker, it takes a seat of the round's copy when
         // one is offered.
         let shared = &self.shared;
-        self.slot.wake_helping(|| shared.help_copy());
+        self.slot.wake_helping(
+            &shared.handshake,
+            || shared.help_copy(),
+            || shared.copy_offered(),
+        );
         self.refresh();
         result
     }
