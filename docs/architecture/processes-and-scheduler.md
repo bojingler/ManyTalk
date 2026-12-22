@@ -141,11 +141,16 @@ See: ADR-011, "Implementation notes (M2 exit)".
   outcomes, fault scope) and in `SharedTables` (`RwLock<AuthorityTables>`). Facility handles are
   published with release/acquire ordering: settlement writes `STATE` last, and observers read it
   first.
-- **The symbol table** is read and changed under the heap's symbol lock
-  (`SharedHeap::symbols_lock`), which the interpreter's interning and the live compiler's share; a
-  full table grows by a copy made and installed in one critical section. It is weak: every copy, a
-  collection's and an image load's, drops a Symbol nothing else reaches and compacts the table in
-  its order (ADR-023 D.3; WS-W2.3).
+- **The symbol table** is hashed by the Symbols' semantic hash (ADR-038 B; WS-S1): 2^k slots, probed
+  linearly from the hash a Symbol's header holds, which no collection, compaction, re-form or load
+  changes. It is read and changed under the heap's symbol lock (`SharedHeap::symbols_lock`) by one
+  module, `mt_heap::symbols`, for the interpreter's interning, the live compiler's and the host's
+  lookups: a lookup and an insertion read a few slots at every size; Symbols and tombstones fill at
+  most half the slots, and the insertion that would pass that rehashes the live entries into an
+  array of at least four times their number, allocated outside the lock, moved into and installed in
+  one critical section. It is weak: a collection drops a Symbol nothing else reaches, its slot a
+  tombstone, and moves no entry (ADR-023 D.3; WS-W2.3); a re-form of the code region rebuilds the
+  table without tombstones (ADR-038 H).
 - **Code modification.** The code-modification world stop (ADR-015 H7) covers method installation
   and removal, `Smalltalk at:put:`, the publication of a value class declared at run time (its
   superclass's `SUBCLASSES` and the class table) and the sealing of bindings.

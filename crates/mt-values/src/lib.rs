@@ -87,6 +87,9 @@ pub use numeric::{
 };
 
 use mt_core::{ClassIndex, Format, Oop, OopKind};
+/// The one hash of a Symbol's name (ADR-038 A), at home below this crate, where the symbol table's
+/// loader needs it too.
+pub use mt_heap::symbol_hash;
 use mt_heap::{Heap, Roots, Visit};
 
 /// The class indices the privileged domains and the descriptor objects are made of. The image

@@ -111,7 +111,14 @@ use crate::Format;
 /// layout 10 is still read correctly — no object of it carries the bit —, but `manytalk verify`
 /// refuses it (layout mismatch) and `manytalk build` rebuilds it. No slot index, object size or
 /// well-known class changed; the image format (1) and bytecode (2) versions are unchanged.
-pub const RUNTIME_LAYOUT_VERSION: u16 = 11;
+///
+/// 12 since 0.9.0's first batch, with **image format 2** (ADR-038 B, ADR-039 G; the
+/// administrator's decision D201): the symbol table is hashed ([`symbol_table`], three slots;
+/// slice WS-S1) and every method dictionary is ([`method_dictionary`], the same three slots with
+/// another meaning; slice WS-M1). The loader compares the format, so that an image of format 1 —
+/// every image of a layout below 12 — is refused with the remedy and none is misread; it is
+/// rebuilt from its sources. The bytecode version stays 2.
+pub const RUNTIME_LAYOUT_VERSION: u16 = 12;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -573,14 +580,25 @@ pub mod globals_table {
 }
 
 /// The symbol table: every interned Symbol exactly once, so that symbol identity is a word
-/// comparison.
+/// comparison. Hashed since image format 2 (ADR-038 B; the administrator's decision D201; slice
+/// WS-S1): `SYMBOLS` is an open-addressed table of 2^k slots, probed linearly from the Symbol's
+/// semantic hash (§1.7.5) — its H1, which no collection, compaction, re-form or load changes —,
+/// each slot `nil` (empty), [`TOMBSTONE`](symbol_table::TOMBSTONE) or a Symbol. Read and changed
+/// through `mt_heap::symbols` alone, under the heap's symbol lock; weak on allocations (ADR-023
+/// D.3): the collector leaves a tombstone for a Symbol nothing else reached.
 pub mod symbol_table {
-    /// Array of Symbol values; entries beyond [`SIZE`] are `nil`.
+    /// Array of 2^k slots, k ≥ 3: `nil`, [`TOMBSTONE`] or a Symbol.
     pub const SYMBOLS: usize = 0;
-    /// SmallInteger: number of entries in use.
+    /// SmallInteger: the number of Symbols in the table.
     pub const SIZE: usize = 1;
+    /// SmallInteger: the number of tombstones in the table. With [`SIZE`] at most half the slots.
+    pub const TOMBSTONES: usize = 2;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 2;
+    pub const SLOT_COUNT: usize = 3;
+    /// The value (a SmallInteger) of a slot whose Symbol a collection dropped: an immediate, so
+    /// that no collection moves it and every reader tells it from a Symbol without a heap access.
+    /// A lookup passes over it; an insertion may take its slot.
+    pub const TOMBSTONE: i64 = 0;
 }
 
 /// The application-visible `Process` object (§5.2, §8.11.7): an identity object whose runtime
@@ -2097,9 +2115,30 @@ mod tests {
     fn layout_version_11_takes_bit_6_for_resized_objects_and_moves_nothing() {
         // D205 (slice WS-PF6): H0 bit 6 is RESIZED, bit 7 alone stays reserved; no slot index,
         // object size, format kind or well-known class moved.
-        assert_eq!(RUNTIME_LAYOUT_VERSION, 11);
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 11) };
         assert_eq!(crate::Header0::RESIZED, 1 << 6);
         assert_eq!(crate::Header0::RESERVED_MASK, 1 << 7);
+        assert_eq!(class_object::SLOT_COUNT, 16);
+        assert_eq!(well_known_classes::COUNT, 76);
+    }
+
+    #[test]
+    fn layout_version_12_hashes_the_symbol_table_and_counts_its_tombstones() {
+        // ADR-038 B (slice WS-S1): special object 5 gains TOMBSTONES after its two slots, whose
+        // places stay; its SYMBOLS array is hashed, a tombstone the SmallInteger 0. No header bit,
+        // class object slot or well-known class moved.
+        assert_eq!(RUNTIME_LAYOUT_VERSION, 12);
+        assert_eq!(
+            [
+                symbol_table::SYMBOLS,
+                symbol_table::SIZE,
+                symbol_table::TOMBSTONES,
+                symbol_table::SLOT_COUNT,
+                special_objects::SYMBOL_TABLE,
+            ],
+            [0, 1, 2, 3, 5]
+        );
+        assert_eq!(symbol_table::TOMBSTONE, 0);
         assert_eq!(class_object::SLOT_COUNT, 16);
         assert_eq!(well_known_classes::COUNT, 76);
     }

@@ -5,43 +5,41 @@
 //! of §2.2), so the result is too. Equal keys in the same domain absorb equal words and hash
 //! equal; the baseline promises no particular algorithm and no equality across independently
 //! created images.
+//!
+//! The mixing itself is `mt_heap::SemanticMixer`'s since ADR-038 (slice WS-S1): the image loader
+//! and every probe of the symbol table hash a name as a Symbol's completion here does
+//! ([`mt_heap::symbol_hash`]).
 
-use mt_heap::mix64;
+use mt_heap::SemanticMixer;
 
 use crate::domain::DomainId;
 
+// ADR-038 B, one hash function: a Symbol's completion and `mt_heap::symbol_hash` seed alike.
+const _: () = assert!(DomainId::SYMBOL.raw() == mt_heap::SYMBOL_DOMAIN);
+
 /// Sequential 64-bit mixing state folded to the 32-bit header hash at the end.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Mixer(u64);
-
-const DOMAIN_TWEAK: u64 = 0x9E37_79B9_7F4A_7C15;
-const STEP_MULTIPLIER: u64 = 0x0000_0100_0000_01B3;
+pub(crate) struct Mixer(SemanticMixer);
 
 impl Mixer {
     /// A mixer seeded with the salt and the domain.
     pub(crate) fn new(salt: u64, domain: DomainId) -> Mixer {
-        Mixer(mix64(salt ^ mix64(domain.raw().wrapping_add(DOMAIN_TWEAK))))
+        Mixer(SemanticMixer::new(salt, domain.raw()))
     }
 
     /// Absorbs one contribution; order matters.
     pub(crate) fn word(&mut self, w: u64) {
-        self.0 = mix64(self.0.wrapping_mul(STEP_MULTIPLIER) ^ w);
+        self.0.word(w);
     }
 
     /// Absorbs a byte string, length included, so that `[1, 0]` and `[1]` differ.
     pub(crate) fn bytes(&mut self, bytes: &[u8]) {
-        for chunk in bytes.chunks(8) {
-            let mut w = [0u8; 8];
-            w[..chunk.len()].copy_from_slice(chunk);
-            self.word(u64::from_le_bytes(w));
-        }
-        self.word(bytes.len() as u64);
+        self.0.bytes(bytes);
     }
 
     /// The 32-bit hash.
     pub(crate) fn finish(self) -> u32 {
-        let x = mix64(self.0);
-        (x ^ (x >> 32)) as u32
+        self.0.finish()
     }
 }
 

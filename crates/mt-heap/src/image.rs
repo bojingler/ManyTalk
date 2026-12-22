@@ -22,8 +22,11 @@ use crate::{Heap, HeapConfig, RootSet, Roots, SharedHeap, lock};
 
 /// The first eight bytes of every image.
 pub const MAGIC: [u8; 8] = *b"MTIMAGE\0";
-/// Format version written by this crate.
-pub const FORMAT_VERSION: u64 = 1;
+/// The format version this crate writes, and the one it reads: until 1.0 no image of another
+/// format is loaded (ADR-039 G; the administrator's decision D201 (1)), since an image is a build
+/// artefact its sources rebuild (§33, decision D2). 2 since 0.9.0's first batch: the symbol table
+/// hashed (ADR-038 B; slice WS-S1) and every method dictionary (ADR-039 B; slice WS-M1).
+pub const FORMAT_VERSION: u64 = 2;
 const SEGMENT_METADATA: u64 = 1;
 const SEGMENT_HEAP: u64 = 2;
 const SEGMENT_SYMBOLS: u64 = 3;
@@ -84,7 +87,11 @@ impl std::fmt::Display for ImageError {
         match self {
             ImageError::Truncated => f.write_str("truncated image"),
             ImageError::BadMagic => f.write_str("not a ManyTalk image"),
-            ImageError::UnsupportedVersion(v) => write!(f, "unsupported image format version {v}"),
+            ImageError::UnsupportedVersion(v) => write!(
+                f,
+                "unsupported image format version {v}: this ManyTalk reads format \
+                 {FORMAT_VERSION}; rebuild it with `manytalk build` (or `build --project`)"
+            ),
             ImageError::Corrupt(what) => write!(f, "corrupt image: {what}"),
             ImageError::AttemptOpen(a) => write!(f, "cannot save: attempt {} is open", a.0),
             ImageError::BelowHeapLimit {
@@ -560,7 +567,7 @@ impl Heap {
             .chain(class_oops)
             .chain(persisted.iter().copied());
         validate(
-            words, &chunks, saved_base, nil, image_root, &classes, roots, &ids,
+            words, &chunks, saved_base, nil, image_root, &classes, roots, &ids, hash_salt,
         )?;
 
         let config = HeapConfig {
@@ -877,7 +884,8 @@ fn all_ascii(body: &[u64], len: usize) -> bool {
 /// in the identity branch, since it is never a value's; and no header carries the collector's
 /// bits, the forwarding bit or the GC mark, which a copy writes in its from-space only. Since slice
 /// WS-K93 (the administrator's decision D190 (2)) no object of the well-known classes of nil, true
-/// and false is any but nil, true or false.
+/// and false is any but nil, true or false. Since slice WS-S1 the image's symbol table is what
+/// every probe relies on ([`crate::symbols::validate`]; ADR-038 B).
 #[allow(clippy::too_many_arguments)]
 fn validate(
     words: &[u64],
@@ -888,6 +896,7 @@ fn validate(
     classes: &ClassTable,
     roots: impl Iterator<Item = Oop>,
     ids: &IdTable,
+    hash_salt: u64,
 ) -> Result<(), ImageError> {
     let mut starts = vec![false; words.len()];
     let mut objects_with_id = 0usize;
@@ -1058,6 +1067,14 @@ fn validate(
     for o in roots {
         check(o, "dangling root")?;
     }
+    crate::symbols::validate(
+        words,
+        index_of,
+        nil,
+        image_root,
+        well_known(well_known_classes::SYMBOL),
+        hash_salt,
+    )?;
     if ids.len() != objects_with_id {
         return Err(ImageError::Corrupt("IdTable size disagrees with HAS_ID"));
     }
