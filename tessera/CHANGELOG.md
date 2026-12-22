@@ -104,6 +104,16 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   sweep 362 combinations). The oracle takes a call after an unknown outcome for the attempt's
   late packet, and rejects another attempt allowed after an order at a recipient without
   idempotency (331 tests). Three findings against the text go to the administrator (ADR-T01).
+- **Main's 0.9.0 merged** (image format 2; ADR-038, ADR-039, D205): every image is rebuilt, the
+  loader refusing format 1. The stand-in's runtime layout is **13** (the branch's own 11 until now;
+  main's 11 and 12 are the resized objects' and the hashed tables'), and with `RESIZED` on H0's bit
+  7 beside `REMOTE` on bit 6 the object header has no reserved bit left. The loader and the heap
+  verifier refuse a stand-in marked resized, which neither rule alone did, and
+  `CompiledMethod >> cleanBlockAt:copying:` reads its Array at the logical size, as main now reads
+  every program's Array (`stand_in_tests`, `clean_blocks`). Nothing in the project reads the hashed
+  tables. Main changed the enumeration order of hashed collections above 64 slots: the codec sorts
+  such a collection's elements by their encoded bytes, and no code of the project removes elements
+  from a collection it is walking.
 
 ## TM6 — Phase 0c, reclamation at scale and the outbox (2026-12-17)
 

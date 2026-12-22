@@ -21,7 +21,7 @@ Two 64-bit header words precede every heap object.
 
 | Word, bits | Field | Notes |
 |---|---|---|
-| H0 0–2, 6, 7 | GC mark, FORWARDED, PINNED, reserved, RESIZED | the forwarding pointer overlays H0 during a copy; a sliding compaction forwards from side tables (ADR-034 A.3); RESIZED (bit 7, since slice WS-PF6 and D205, the amendment below) marks an object `basicResize:` shrank; the reserved bit 6 is for transaction and Level 0 barriers (ADR-006) |
+| H0 0–2, 6, 7 | GC mark, FORWARDED, PINNED, REMOTE, RESIZED | the forwarding pointer overlays H0 during a copy; a sliding compaction forwards from side tables (ADR-034 A.3); RESIZED (bit 7, since slice WS-PF6 and D205, the amendment below) marks an object `basicResize:` shrank; REMOTE (bit 6, branch TESSERA, the amendment of slice tessera-hood-standin below) marks a remote object's stand-in; no bit is left reserved for ADR-006's barriers |
 | H0 3 | BRANCH | 0 identity, 1 value |
 | H0 4 | COMPLETED | construction storage vs completed value (§1.3) |
 | H0 5 | HAS_ID | an object ID exists in the side table |
@@ -553,9 +553,8 @@ administrator chose a header bit over weak entries (D205, 2026-12-18 11:21): an 
 then pays no lock or hash at all, where weak entries could only filter it approximately.
 
 - **The bit.** H0 bit 7 is RESIZED (`Header0::RESIZED`): `basicResize:` shrank the object below its
-  physical element count, which SIZE (or the length word) keeps. Bit 6 stays reserved for the
-  transaction and Level 0 barriers (ADR-006 hook 2; `Header0::RESERVED_MASK`, `reserved_bits` now
-  `0..2`). The slice was built and measured with the two the other way round; the integrator
+  physical element count, which SIZE (or the length word) keeps. On main bit 6 stayed reserved for
+  the transaction and Level 0 barriers (ADR-006 hook 2); with the TESSERA branch it is `REMOTE`. The slice was built and measured with the two the other way round; the integrator
   exchanged them at the merge (2026-12-22), since the TESSERA branch's stand-ins have carried bit 6
   (`REMOTE`) since November and are read by its compiled code.
 - **The length in the tail.** The logical length is written into the dropped tail, which is at least
