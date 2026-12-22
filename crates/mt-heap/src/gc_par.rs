@@ -88,10 +88,11 @@
 //!
 //! **The symbol table's pass** (ADR-038 H (d); slice WS-S3) follows the fixpoint's last scan as one
 //! more phase of the job, over a table large enough to be worth it: the threads share the array's
-//! slots and copy no object. Before it the leader has only reserved the array's place, whatever the
-//! table's size ([`Job::reserve`]; slice WS-S3b): the pass reads its slots in from-space. Why each of them then sees every survivor's forwarding, and why the
+//! slots and copy no object. Why each of them then sees every survivor's forwarding, and why the
 //! phase can begin no earlier and end no later, is written at [`crate::gc::SymbolPass`]. A small
 //! table's pass, one thread's and a re-form's rebuild run on the leader once the helpers are gone.
+//! Whoever settles them, the slots are read in from-space, and nothing copies them: the leader's
+//! first step reserves the array's place and stores its headers (`Job::reserve`; slice WS-S3b).
 //!
 //! **Views** (ADR-032 F item 4, ADR-027 B.1 (ii) as amended; slice WS-R1P.2). On Windows'
 //! reservation arm an operation reads a semispace through a `View`, the words below its bump

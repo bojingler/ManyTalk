@@ -682,7 +682,10 @@ pub(crate) const SYMBOL_PIECE: usize = 8192;
 /// read-modify-write that releases; the leader read the count at zero, which acquires, and
 /// published the pass's phase by a store of the same word that releases; a helper registers in the
 /// phase by a compare-and-swap of that word that acquires. So every such store happens before every
-/// read of the pass, though the reads themselves are relaxed.
+/// read of the pass, though the reads themselves are relaxed. The copy's pass reads two things more:
+/// the slots in from-space, which the mutators stored before the stop and the leader holds since,
+/// and [`SymbolPass::first`], which the leader stores before it publishes the phase; the same store
+/// and compare-and-swap hand them on.
 /// `mt-conformance`'s `copy_model.rs` checks it over every interleaving (its property V).
 ///
 /// **Why it cannot begin before the last copy.** Until the strong edges are closed and the
@@ -692,17 +695,28 @@ pub(crate) const SYMBOL_PIECE: usize = 8192;
 /// pass itself reaches nothing: it stores in the array's own slots alone, which nothing traces.
 ///
 /// **What the array holds until then** (the copy; slice WS-S3b). The leader reserves the array's
-/// place as the copy's first object and stores its headers and its forwarding, no slot: the pass
-/// reads each slot where it lay, in from-space — whose objects keep every word but their first —
-/// and stores the settled word in to-space, so that the table is read once, by all the threads. In
-/// between the slots hold what the semispace held there before, two collections old or zero (in the
-/// test builds [`UNSETTLED`]), and nothing reads them: they are no thread's scan work, a walk over
-/// a chunk reads headers and lengths alone, and what meets a reference to the array takes its
-/// address. A slot settled twice takes the same word twice; one never settled keeps the old one.
+/// place as the copy's first object and stores its headers, its length and its forwarding, no slot:
+/// the pass reads each slot where it lay, in from-space — whose objects keep every word but their
+/// first header — and stores the settled word in to-space, so that the table is read once, by all
+/// the threads. In between the slots in to-space hold what the semispace held there before, an
+/// older collection's words or zero (in the test builds `UNSETTLED`), and nothing reads them:
+///
+/// - the scans: the array's range is no thread's work, so none is donated either; whoever meets a
+///   reference to the array takes its new address from the forwarding header; and the one range
+///   that walks a chunk object by object holds the objects after it;
+/// - the settling steps before the pass — the weak policy, the ephemerons' fixpoint — read weak
+///   objects and ephemerons, and a key's state from its header;
+/// - the verifiers, the censuses and the mutators come after the pass: the to-space becomes the
+///   heap's once the copy has returned, and a copy that panics before ends the process or, at one
+///   thread, unwinds with the to-space still nobody's.
+///
+/// A slot settled twice takes the same word twice, though its count goes wrong; one never settled
+/// keeps the old word.
 ///
 /// **Why it cannot end after the release.** The leader leaves the phase once no thread is busy and
 /// every helper that joined has left; a thread settles its pieces and adds their counts while it is
-/// busy, so the sums are whole then. The array, the headers and the bitmap are given up later
+/// busy, so the sums are whole then, and the slots it stored are the leader's to read, and the
+/// mutators' once the leader ends the stop. The array, the headers and the bitmap are given up later
 /// still: the job is retracted from the heap's slot, which waits until no helper is inside it.
 pub(crate) struct SymbolPass {
     /// The least slots a thread the pass is shared for, and a piece's: both [`SYMBOL_PIECE`], or
@@ -786,11 +800,14 @@ impl SymbolPass {
     ///
     /// # Panics
     ///
-    /// Panics, in every build, when the pieces settled are not the array's `slots` slots in number:
-    /// a slot left out holds a from-space word in the compaction and, in the copy, whatever the
-    /// semispace held there before; one settled twice is counted twice. It is a count: a slot left
-    /// out and another settled twice pass it, and the test builds' poison
-    /// ([`UNSETTLED`]) finds the first.
+    /// Panics, in every build, when the slots settled are not as many as the array's, `slots`. A
+    /// slot left out keeps its old word — in the compaction the reference before the slide, in the
+    /// copy whatever the semispace held there — and makes the sum too small; one settled twice makes
+    /// it too large, and `SIZE` or `TOMBSTONES` with it. It is a count, no more: a slot left out and
+    /// another settled twice pass it. What rules both out is the partition: the ranges are cut end
+    /// to end ([`SymbolPass::ranges`]), a piece is a range's front and leaves the rest as work, and
+    /// a range split for an idle thread gives its back half away, so that at any time each slot not
+    /// yet settled lies in one range. The forcing tests compare every slot with the serial copy's.
     pub(crate) fn total(&self, slots: usize) -> SettledSlots {
         let settled = SettledSlots {
             slots: self.slots.load(Ordering::Relaxed),
@@ -799,7 +816,7 @@ impl SymbolPass {
         };
         assert_eq!(
             settled.slots, slots,
-            "ADR-038 H (d): the pass settles each slot of the symbol table once"
+            "ADR-038 H (d): the pass settles as many slots as the symbol table has"
         );
         #[cfg(test)]
         LAST_PASS.with(|l| l.set(Some(self.helped.load(Ordering::Relaxed))));
@@ -911,15 +928,16 @@ pub(crate) fn source_of_key<'a>(
 
 /// The symbol table's treatment (ADR-023 D.3; ADR-038 B, slice WS-S1), once the strong edges are
 /// closed — after the weak policy's settlement and, with ephemerons, their fixpoint — and before
-/// the weak pass, on the leader by either copy: each Symbol of the array, whose copy is at `at` in
-/// `to`, is kept, its slot its new reference, when something else copied it — a method's literal or
-/// selector, a binding's key, a class's name, a field of any object, a traced root such as the
-/// interpreter's `KnownSelectors` — and dropped otherwise, its slot the tombstone. No entry moves
-/// and no hash is computed: the hash that places a Symbol is its own (its H1), so every probe
-/// sequence stays whole. Every empty slot takes the new `nil`. The slots are read in from-space and
-/// stored in `to`, every one of them: the parallel copy reserves the array's place and copies none
-/// (slice WS-S3b). Then the table's `SIZE` and `TOMBSTONES` are stored. A Symbol
-/// is a value with no lifetime of its own: interned again later, it is `==` to every Symbol of its
+/// the weak pass: the whole array on the leader, by the serial copy always and by the parallel one
+/// where its threads do not share the pass ([`SymbolPass`]). Each Symbol of the array, whose place
+/// in `to` is at `at`, is kept, its slot its new reference, when something else copied it — a
+/// method's literal or selector, a binding's key, a class's name, a field of any object, a traced
+/// root such as the interpreter's `KnownSelectors` — and dropped otherwise, its slot the tombstone.
+/// No entry moves and no hash is computed: the hash that places a Symbol is its own (its H1), so
+/// every probe sequence stays whole. Every empty slot takes the new `nil`. The slots are read in
+/// from-space and stored in `to`, every one of them: the parallel copy reserves the array's place
+/// and copies none (slice WS-S3b). Then the table's `SIZE` and `TOMBSTONES` are stored. A Symbol is
+/// a value with no lifetime of its own: interned again later, it is `==` to every Symbol of its
 /// spelling (§1.1) and hashes alike.
 ///
 /// A Symbol in the frozen region (ADR-033 stage C, G.3) is always kept, where it lies: the address
@@ -1612,8 +1630,8 @@ impl SharedHeap {
     /// join it (D.4), and the answer carries them for their holders, whom the caller settles once
     /// the new space is installed ([`EphemeronRootTable::settle`]). The image's symbol table, when
     /// the image root has one ([`SymbolTable::find`]), is weak on allocations under every source —
-    /// a collection's and the load's alike (D.3, D.6) —: its array is copied first with its slots
-    /// untraced, and settled after the fixpoint and before the weak pass ([`settle_symbols`]).
+    /// a collection's and the load's alike (D.3, D.6) —: its array gets its place first, its slots
+    /// untraced, and is settled after the fixpoint and before the weak pass ([`settle_symbols`]).
     ///
     /// **Which copy** (ADR-032 A.2, F item 4): the parallel copy on every platform, Windows'
     /// reservation arm included since slice WS-R1P.2, its one-thread setting when `threads` is 1;
