@@ -141,7 +141,8 @@ admission is `AdmissionExhausted`, reported through the facility's pre-acceptanc
 - Handler blocks run above the signal context under a `HandlerRun` continuation (so `ensure:`
   cleanups run when the `on:do:` frame unwinds, after the handler); active handler frames are
   skipped by searches; `Unwind` frames are marked done when armed or when the protected block
-  returns normally, so a cleanup never runs twice; runtime-raised exceptions (`CannotReturn`,
+  returns normally (`MaskedCleanup` since slice WS-EN's amendment below), so a cleanup never runs
+  twice; runtime-raised exceptions (`CannotReturn`,
   `OwnershipError`, `ImmutableError`, `SubscriptOutOfBounds`, `ProtectedSemanticsError`,
   `TransactionEffectError`, `mustBeBoolean`) are signalled mid-bytecode through an `AfterFault`
   frame whose resumption value completes the bytecode.
@@ -498,6 +499,45 @@ its sends stamp the frames they push with its mode's bit, its returns go on in a
 only where the caller's field carries the same stamp, bit included, and `run_jit`'s look of the
 other mode finds the field stale and looks the frame's code up again. The interpreter still never
 reads or writes it.
+
+## Amendment (the cleanup after a normal end is masked too; slice WS-EN, 2026-12-22)
+
+The rule above, "masked while a cleanup runs", held on the unwinder's path alone: `arm_cleanup`
+raises the mask and its `UnwindContinue` frame releases it. When a protected block returned
+normally, `return_from_top` marked the `ensure:` activation done, and its body then sent `value` to
+the cleanup unmasked. A cancellation accepted at that send, or in the cleanup, found the frame done:
+the cleanup never ran, or was cut off, although §8.3 says "Required `ensure:` cleanup executes" and
+§8.5 lets a terminal outcome be established "only after required cleanup and settlement". It needed
+no unusual timing: a request made by the protected block's last send always hit it. The defect is as
+old as the interpreter (0.1.0).
+
+A cleanup may not run twice, so the request has to wait:
+
+- `Marker` has one more case, **`MaskedCleanup`**, after the others, so that no tag byte moves. The
+  payload of `Unwind` keeps its meaning, `done` now set by the unwinder alone.
+- `return_from_top` calls `Process::protected_block_returned` on the frame it returns into: an
+  `Unwind { done: false }` frame becomes `MaskedCleanup` and `mask_depth` goes up by one, in the
+  same step as the return, so that no safepoint lies between.
+- `Process::run_drop_hook` lowers `mask_depth` when a `MaskedCleanup` frame leaves the stack. Every
+  way off passes it: the return, a non-local return out of the cleanup, an exception's return or
+  retry, an attempt's or a Level 0 segment's discarded frames, the process's end. A request recorded
+  meanwhile is delivered at the next safepoint after that, or finds none and the process completes
+  (§8.5's first rule).
+- The unwinder's path is unchanged and holds one mask, its continuation frame's:
+  `next_cleanup_above` passes over a `MaskedCleanup` frame as over a done one.
+- `ifCurtailed:` shares the marker. It sends nothing after its receiver returned, so its mask covers
+  its own return alone, and what it does is unchanged.
+- Compiled code needs no change: it exits for a marker method's send and for a return from or into a
+  frame with a marker (ADR-036), and its polls read `mask_depth` ahead of the request.
+- Level 0 issues no attempt from a masked process (ADR-022 C.1 item 3), so none from a cleanup. A
+  chain's recovery compares the mask with its checkpoint's after the segment's frames are dropped,
+  no longer before (ADR-028 I.1).
+
+**What it means for a program.** A wait in a cleanup is no cancellation point, however the receiver
+ended; a cleanup that never ends cannot be cancelled. Both held already for every cleanup the
+unwinder runs. The cost is one test of the marker byte for each method or block activation the
+interpreter pops, three instructions on AArch64, and an addition and a subtraction for each
+`ensure:` whose receiver completes; a return compiled code links does not reach the test.
 
 ## Evidence
 

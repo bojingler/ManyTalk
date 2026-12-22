@@ -592,6 +592,66 @@ fn a_compiled_loop_without_sends_is_cancelled_unless_masked() {
     mt_interp::jit::collect_stats(false);
 }
 
+/// Slice WS-EN (§8.3, §8.5; ADR-003's notes): an `ensure:` whose protected block ended normally
+/// holds the cancellation mask while its body runs the cleanup, and compiled code honours it. A
+/// loop is stopped at many places: the mask is as deep as the stack holds such activations, and a
+/// request made there ends the process only after a whole cleanup for every protected block that
+/// completed.
+#[test]
+fn a_cleanup_after_a_normal_end_is_whole_in_compiled_code() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    const LOOP: &str = "[ true ] whileTrue: [ \
+         [ EnLog at: 1 put: (EnLog at: 1) + 1 ] ensure: [ \
+           1 to: 9 do: [ :k | EnLog at: 3 put: k ]. EnLog at: 2 put: (EnLog at: 2) + 1 ] ]";
+    for setting in [JIT_OFF, JIT_ON, JIT_STRESS] {
+        let mut session = open(Mode::Parallel { workers: 1 }, setting);
+        session.eval("Smalltalk at: #EnLog put: (SharedStorage size: 3 initial: 0). 0");
+        let (mut masked, mut unmasked) = (0, 0);
+        for place in 0..120 {
+            session.eval("EnLog at: 1 put: 0. EnLog at: 2 put: 0. 0");
+            let mut process = session.process(LOOP);
+            let mut request = |session: &mut Session, quantum: u32| {
+                let step = session
+                    .interp
+                    .run_for(&mut session.heap, &mut process, quantum);
+                let holders = process
+                    .frames
+                    .iter()
+                    .filter(|frame| frame.marker == mt_process::Marker::MaskedCleanup)
+                    .count();
+                assert_eq!(process.cancel.mask_depth as usize, holders, "place {place}");
+                (step, holders, process.cancel.handle())
+            };
+            assert_eq!(request(&mut session, 3_000).0, Step::Yield);
+            let (step, holders, word) = request(&mut session, 1 + place);
+            assert_eq!(step, Step::Yield);
+            if holders == 0 {
+                unmasked += 1;
+            } else {
+                masked += 1;
+            }
+            word.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(
+                request(&mut session, 3_000).0,
+                Step::Terminated(Termination::Cancelled),
+                "setting {setting}, place {place}"
+            );
+            assert_eq!(
+                session.eval("(EnLog at: 1) <= (EnLog at: 2)"),
+                "true",
+                "setting {setting}, place {place}: a cleanup was skipped or cut off"
+            );
+        }
+        assert!(
+            masked > 10 && unmasked > 10,
+            "{masked} places in a cleanup, {unmasked} outside"
+        );
+    }
+}
+
 /// Closures created by compiled code (its helper call, a point at which a collection may run)
 /// while every few allocations collect, the frozen code region off so that the methods move too:
 /// the answers are the interpreter's (the re-check of 19c368c3: a check of the frame's method in

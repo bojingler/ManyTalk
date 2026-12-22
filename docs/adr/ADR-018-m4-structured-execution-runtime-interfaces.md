@@ -4739,6 +4739,15 @@ the executor's quantum (the interpreter's steps), the time to a safepoint and AD
 budget, and `run_quanta` parks mid-quantum), the run-on bound in steps, and the claim's rule
 (§27.4: no claimed position waits behind an invocation that waits or spins).
 
+## Amendment (E.5 in a cleanup after a normal end; slice WS-EN, 2026-12-22)
+
+E.5's owner "already masked — a join inside an `ensure:` cleanup" was masked only when the
+unwinder ran the cleanup. Since ADR-003's amendment of slice WS-EN the cleanup is masked as well
+when the `ensure:` activation runs it after its receiver completed. A join, a scope's exit or a
+structured operation there therefore begins with `accepts` false on both paths: the request stays
+pending, is not counted as C and cancels no child of the scope, and the owner's first cancellation
+point after the cleanup delivers it. E.5 and E.6 are unchanged.
+
 ## Implementation notes of slice WS-K73 (what an execution holds as its own, 2026-12-08)
 
 Superseded by ADR-019's WS-K75 amendment (D180, 2026-12-09): `deepCopy` copies what the caller may

@@ -17,7 +17,8 @@ BlockClosure >> ensure: aBlock [
 	"Evaluate the receiver, then aBlock; aBlock also runs when the activation is unwound
 	before completing (non-local return, exception return or retry, cancellation, process
 	termination): the unwinder evaluates the first argument of a marked ensure: frame once and
-	marks it done, so it never runs twice (§8.3). The marker primitive never succeeds."
+	marks it done, so it never runs twice (§8.3). A cancellation requested once the receiver
+	completed waits until I have answered: aBlock runs whole. The marker primitive never succeeds."
 	<primitive: #unwindMarker>
 	| result |
 	result := self value.

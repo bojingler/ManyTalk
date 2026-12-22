@@ -51,8 +51,9 @@ pub enum FrameKind {
 pub enum Marker {
     /// No marker.
     None,
-    /// An `ensure:` / `ifCurtailed:` activation; `done` once its cleanup has started (by the
-    /// unwinder) or its protected block has completed (normal path), so it never runs twice.
+    /// An `ensure:` / `ifCurtailed:` activation; `done` once the unwinder has started its cleanup,
+    /// so it never runs twice. An activation whose protected block completed is
+    /// [`Marker::MaskedCleanup`] instead.
     Unwind {
         /// Whether the cleanup block must no longer be run by the unwinder.
         done: bool,
@@ -77,6 +78,12 @@ pub enum Marker {
     /// may allocate — and hands it the pending transfer; handler search for an `Error` does not
     /// continue below it. Once the exit begins the frame is marked `RuntimeCleanup`.
     ScopeBoundary,
+    /// An `ensure:` / `ifCurtailed:` activation whose protected block completed normally: its own
+    /// body runs the cleanup from here on, so the unwinder must not, and the frame holds the
+    /// cancellation mask until it leaves the stack (§8.3, §8.5; slice WS-EN). Set by
+    /// [`Process::protected_block_returned`](crate::Process::protected_block_returned), the mask
+    /// released by [`Process::run_drop_hook`](crate::Process::run_drop_hook).
+    MaskedCleanup,
 }
 
 /// What a runtime-raised fault completion does with the value a resumed exception answers.

@@ -961,10 +961,12 @@ until a session shows it; typing `@` lists the resources beside the files, searc
 from the menu. In `claude -p` a mention stays plain text.
 
 **Limits** (E.4, E.6). `evaluate` stops at its `timeoutSeconds`, 60 by default and at most 1 500
-over stdio, 240 attached; `run_tests` limits each test to 10 s by default. An evaluation's print
-string is cut at 10 000 characters; lists come a hundred at a time. `export_tonel` declares a
-result of up to 200 000 characters, above Claude Code's 50 000 at which it saves a result to a
-file.
+over stdio, 240 attached; `run_tests` limits each test to 10 s by default. Both limits cancel, and
+a cancellation waits for the cleanup of an `ensure:` that has begun: while one never ends, the call
+and its workspace do not answer. `close_workspace` and a new workspace go on; the process itself
+ends with the image. An evaluation's print string is cut at 10 000 characters; lists come a hundred
+at a time. `export_tonel` declares a result of up to 200 000 characters, above Claude Code's 50 000
+at which it saves a result to a file.
 
 ## 8. Security and permissions
 

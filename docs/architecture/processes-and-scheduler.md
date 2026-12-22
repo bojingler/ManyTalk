@@ -45,7 +45,11 @@ continuation with that process's authority.
 
 **Cancellation** requests are set by capability holders and delivered only at `park()`, explicit
 checks and safepoint polls when `mask_depth == 0`. Only the runtime masks, during continuation
-establishment, publication, authority return and settlement.
+establishment, publication, authority return, settlement and cleanups. A cleanup of `ensure:` is
+masked from its protected block's end until it leaves, on both paths: the unwinder holds the mask
+in its `UnwindContinue` frame, and an `ensure:` activation whose receiver completed holds it itself
+(`Marker::MaskedCleanup`, released by `Process::run_drop_hook`). So a cleanup that began runs whole,
+and one that never ends cannot be cancelled (ADR-003's amendment of slice WS-EN).
 
 ## The scheduler
 

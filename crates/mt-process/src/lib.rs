@@ -34,9 +34,12 @@
 //!   cancellation mask, pushes an `UnwindContinue` frame carrying the pending transfer and hands
 //!   back the location of the cleanup block for the interpreter to invoke. Dropping frames runs
 //!   the `RuntimeCleanup` hooks of native frames (allocation-domain restore, mask release) in
-//!   stack order and prunes handler activations whose frames are gone.
+//!   stack order and prunes handler activations whose frames are gone. An `Unwind` frame whose
+//!   protected block returns normally becomes [`Marker::MaskedCleanup`]
+//!   ([`Process::protected_block_returned`]): its own body runs the cleanup, under the mask too.
 //! - **Cancellation** (§8): `requested` is set by anyone, delivered only when `mask_depth == 0`
-//!   at a safepoint; the runtime raises the mask while a cleanup runs.
+//!   at a safepoint; the runtime raises the mask while a cleanup runs, whether the unwinder or the
+//!   `ensure:` activation itself runs it.
 //! - **Wait edges** (ADR-011 B.1, §31.1): a parked process carries the [`WaitReason`] it waits
 //!   for in [`Process::wait_edge`]; the scheduler sets it at park and clears it at wake, moving it
 //!   to [`Process::last_wait`], which the re-executed primitive consumes
@@ -823,11 +826,13 @@ impl Process {
         Some(frame)
     }
 
-    /// The bounded, non-allocating hook of a native frame that is leaving the stack: releases
-    /// the cancellation mask held for a running cleanup, a structured join or a scope's exit
-    /// (ADR-018 E.5–E.6), restores the allocation domain of a native `allocateDuring:` (§4.12.2
-    /// mandatory cleanup), passes a queued waiting access's turn on (ADR-019 I.2: its ticket
-    /// leaves the queue through [`access_exit`](Self::access_exit), the next head woken), and
+    /// The bounded, non-allocating hook of a frame that is leaving the stack. An `ensure:`
+    /// activation whose protected block had completed ([`Marker::MaskedCleanup`]) releases the
+    /// cancellation mask it held for its cleanup. A native frame releases the mask held for a
+    /// cleanup the unwinder runs, a structured join or a scope's exit (ADR-018 E.5–E.6),
+    /// restores the allocation domain of a native `allocateDuring:` (§4.12.2 mandatory
+    /// cleanup), passes a queued waiting access's turn on (ADR-019 I.2: its ticket leaves the
+    /// queue through [`access_exit`](Self::access_exit), the next head woken), and
     /// leaves the registration of a transaction's boundary frame that waits at its retry point
     /// for the grants over a storage (I.3, [`AccessExit::leave_retry`]), a grant's return (F.3)
     /// or a pending count (ADR-020 I.5, [`AccessExit::leave_count`]). A transaction's boundary
@@ -906,6 +911,8 @@ impl Process {
                 }
                 _ => {}
             }
+        } else if frame.marker == Marker::MaskedCleanup {
+            self.cancel.mask_depth = self.cancel.mask_depth.saturating_sub(1);
         }
     }
 
@@ -1004,6 +1011,24 @@ impl Process {
         (floor..self.frames.len())
             .rev()
             .find(|&i| matches!(self.frames[i].marker, Marker::Unwind { done: false }))
+    }
+
+    /// The protected block of the frame `index` returned normally into it: an `Unwind` frame whose
+    /// cleanup has not run is marked [`Marker::MaskedCleanup`] and raises the cancellation mask,
+    /// before any safepoint can lie between the block's end and the cleanup's first send, so that
+    /// the cleanup runs, once and whole (§8.3, §8.5). The mask falls when the frame leaves the
+    /// stack, however it leaves ([`run_drop_hook`](Self::run_drop_hook)); a request recorded
+    /// meanwhile is delivered at the next safepoint after that. `ifCurtailed:` has no send left,
+    /// so its mask covers its own return alone. Any other frame is left as it is.
+    #[inline(always)]
+    pub fn protected_block_returned(&mut self, index: usize) {
+        let marker = &mut self.frames[index].marker;
+        if let Marker::Unwind { done: false } = marker {
+            *marker = Marker::MaskedCleanup;
+            self.cancel.mask_depth += 1;
+            // `run_drop_hook` looks for the marker on the frames of methods and blocks alone.
+            debug_assert!(!self.frames[index].is_native());
+        }
     }
 
     /// Arms the cleanup of the `Unwind` frame `index` for the pending transfer: drops the frames
@@ -1521,6 +1546,61 @@ mod tests {
         let f = p.pop_frame().unwrap();
         assert!(f.is_native());
         assert_eq!(p.cancel.mask_depth, 0);
+    }
+
+    #[test]
+    fn a_completed_protected_block_masks_until_its_frame_leaves() {
+        // Slice WS-EN (§8.3, §8.5; ADR-003's notes): the `ensure:` activation holds the mask for
+        // the cleanup its own body runs, and every way off the stack releases it, once.
+        let ensure = |p: &mut Process| {
+            p.stack.extend([int(0), int(42)]);
+            method_frame(p, 1, 1);
+            let index = p.frames.len() - 1;
+            p.frames[index].marker = Marker::Unwind { done: false };
+            index
+        };
+        let mut p = process();
+        p.stack.push(int(0));
+        method_frame(&mut p, 0, 0);
+        p.protected_block_returned(0);
+        assert_eq!(
+            (p.frames[0].marker, p.cancel.mask_depth),
+            (Marker::None, 0),
+            "a frame without the marker is left alone"
+        );
+        let outer = ensure(&mut p);
+        let inner = ensure(&mut p);
+        p.protected_block_returned(inner);
+        p.cancel.request();
+        assert_eq!(p.frames[inner].marker, Marker::MaskedCleanup);
+        assert!(!p.accept_cancellation(), "masked while the body cleans up");
+        p.protected_block_returned(inner);
+        assert_eq!(p.cancel.mask_depth, 1, "raised once");
+        assert_eq!(
+            p.next_cleanup_above(0),
+            Some(outer),
+            "the unwinder runs the outer cleanup alone"
+        );
+        // The return: the inner frame leaves, the mask with it, and the outer block completes.
+        p.return_value(int(1));
+        assert_eq!(p.cancel.mask_depth, 0);
+        p.protected_block_returned(outer);
+        assert_eq!((p.cancel.mask_depth, p.next_cleanup_above(0)), (1, None));
+        // A transfer that drops the frames above the base, a cleanup inside a cleanup among them.
+        let nested = ensure(&mut p);
+        p.protected_block_returned(nested);
+        assert_eq!(p.cancel.mask_depth, 2);
+        p.drop_frames_above(0);
+        assert_eq!(p.cancel.mask_depth, 0);
+        // The unwinder's own cleanup has one mask, its continuation frame's.
+        let armed = ensure(&mut p);
+        let pending = Pending::Terminate(Termination::Cancelled);
+        p.arm_cleanup(armed, pending, Oop::NULL, 10);
+        p.protected_block_returned(armed);
+        assert_eq!(p.cancel.mask_depth, 1);
+        p.drop_all_frames();
+        assert_eq!(p.cancel.mask_depth, 0);
+        assert!(p.accept_cancellation(), "deferred, not lost");
     }
 
     #[test]

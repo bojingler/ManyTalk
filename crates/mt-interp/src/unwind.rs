@@ -62,9 +62,10 @@ impl Interpreter {
     }
 
     /// Local return of `value` from the top frame: writes the pc back into a materialised
-    /// context, marks an `Unwind` frame below as `done` when its protected block completed
-    /// normally (the `ensure:` body runs the cleanup itself from here on), and delivers the
-    /// value into the receiver slot.
+    /// context, delivers the value into the receiver slot and, when the frame below is an
+    /// `ensure:` activation whose protected block this return completes, marks it and raises the
+    /// cancellation mask for the cleanup its body runs itself from here on
+    /// ([`Process::protected_block_returned`]).
     pub(crate) fn return_from_top(
         &mut self,
         heap: &mut Heap,
@@ -97,11 +98,7 @@ impl Interpreter {
         match process.top_index() {
             None => self.finish(process, value),
             Some(below) => {
-                if let Marker::Unwind { done: false } = process.frames[below].marker
-                    && !process.frames[below].is_native()
-                {
-                    process.frames[below].marker = Marker::Unwind { done: true };
-                }
+                process.protected_block_returned(below);
                 Step::Continue
             }
         }

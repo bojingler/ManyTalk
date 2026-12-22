@@ -8,6 +8,8 @@ One test per leg:
   undo log and undone by the segment's recovery, so that the re-executed store leaves the
   reference execution's value, never the store made twice; a shared read and write recorded and
   released; a store into the segment's own allocation taking no undo entry;
+- the mask of a cleanup (ADR-003's amendment of slice WS-EN; B.2): a recovery inside the cleanup of
+  an ensure: whose protected block completed in the segment leaves no mask behind;
 - G.1's safety list (§24.4; K.5's §35 item 19): a segment performs no irrevocable effect (the
   Transcript's output only after the release), publishes no exception (a ZeroDivide signalled after
   the release, its handler seeing the released state), exposes no context (thisContext a barrier),
@@ -65,6 +67,18 @@ Level0SegmentTest class >> cellBlocks [
 ]
 
 { #category : #fixtures }
+Level0SegmentTest class >> cleanupBlocksNoting: aSymbol [
+	"A protected block and its cleanup, which increment one outer temporary, and a reader. The cleanup
+	then notes aSymbol, a barrier. Made here so that the frame that runs them creates no block."
+	| var count |
+	count := 0.
+	^ Array
+		with: [ count := count + 1 ]
+		with: [ count := count + 1. Level0Case note: aSymbol ]
+		with: [ count ]
+]
+
+{ #category : #fixtures }
 Level0SegmentTest class >> marker [
 	"A Transcript marker fresh at every run, so that an earlier run's output cannot satisfy a reading:
 	an object ID is never reused (§2.1), where an identity hash may repeat."
@@ -85,6 +99,28 @@ Level0SegmentTest class >> ownedStoreAs: aRole [
 	total := f + 0.
 	self end: ending.
 	^ total = 125251 ifTrue: [ fixture datum ] ifFalse: [ total ]
+]
+
+{ #category : #bodies }
+Level0SegmentTest class >> cleanupIn: aLog as: aRole [
+	"In segment 1, whose callee a guard drops, a protected block completes and its cleanup meets a
+	barrier: the recovery drops the ensure: activation while it masks the cancellation, and the send
+	and the ensure: run again. aLog's second and third elements receive the total and the count, the
+	fourth is set only if the request the process then makes through the first is not delivered."
+	| blocks guard ending f total |
+	blocks := self cleanupBlocksNoting: #inTheCleanup18.
+	guard := Level0Fixture datum: 1.
+	ending := self begin: aRole.
+	f := Level0Kernels sumTo: 500 thenDatumOf: guard.
+	(blocks at: 1) ensure: (blocks at: 2).
+	total := f + 0.
+	self end: ending.
+	aLog at: 2 put: total.
+	aLog at: 3 put: (blocks at: 3) value.
+	[ (aLog at: 1) isNil ] whileTrue: [ Processor yield ].
+	(aLog at: 1) cancel.
+	Processor yield.
+	aLog at: 4 put: #late
 ]
 
 { #category : #bodies }
@@ -406,6 +442,29 @@ Level0SegmentTest >> testAnOuterTemporaryStoreIsUndoneByARecovery [
 	(StoreOuterTemporary, rt_set_owned_slot), is restored by the recovery: 1, never 2."
 	self requireBroadLevelZero.
 	self assertRecoveredByDrop: (self deltasOf: #outerTemporaryAs: as: 'seg02' answering: 1) in: 'seg02'
+]
+
+{ #category : #tests }
+Level0SegmentTest >> testARecoveryInACleanupLeavesNoMask [
+	"B.2, §8.4: an ensure: whose protected block completed in the segment masks the cancellation
+	until its activation leaves. The recovery that drops the activation inside its cleanup releases
+	the mask with it, and the re-executed one releases its own: the count is 2, never 4, and a
+	request made afterwards is delivered at the next send."
+	| log before task outcome after |
+	self requireBroadLevelZero.
+	self forgetPredictions.
+	log := SharedStorage size: 4 initial: nil.
+	before := RuntimeDiagnostics levelZero.
+	task := Task execute: [ Level0SegmentTest cleanupIn: log as: 'seg18' ].
+	log at: 1 put: task cancellation.
+	outcome := task observation awaitOutcome.
+	after := RuntimeDiagnostics levelZero.
+	self assert: outcome isCancelled.
+	self assert: 125251 equals: (log at: 2).
+	self assert: 2 equals: (log at: 3).
+	self assert: (log at: 4) isNil.
+	self assertRecoveredByDrop: (Array with: before with: after) in: 'seg18'.
+	self assert: 1 equals: ((self passesOf: 'seg18') occurrencesOf: #inTheCleanup18)
 ]
 
 { #category : #tests }
