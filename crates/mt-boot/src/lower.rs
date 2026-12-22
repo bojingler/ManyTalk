@@ -219,7 +219,7 @@
 //! NIL/TRUE/FALSE; SMALLTALK the instance bound to the global `Smalltalk` (or `nil`);
 //! CLASS_TABLE an Array of the class objects by class index (class objects at `0..n`,
 //! metaclass objects at `n..2n`); SYMBOL_TABLE a 3-slot object with SYMBOLS (every interned
-//! Symbol, hashed by its semantic hash, 2^k ≥ 4 × (SIZE + 1) slots; ADR-038 B), SIZE and
+//! Symbol, hashed by its semantic hash, 2^k ≥ 4 × SIZE slots; ADR-038 B), SIZE and
 //! TOMBSTONES 0; ENTRY_POINT `nil`; GLOBALS the globals table; SPECIAL_SELECTORS the 14 Symbols in
 //! `SpecialSelector` index order; WELL_KNOWN_CLASSES the class objects by
 //! `well_known_classes::NAMES`, `nil` where the corpus lacks the class.

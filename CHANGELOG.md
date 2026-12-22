@@ -73,7 +73,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   classes and moves none now, and a lookup reads 1.0 to 1.4 slots at every size where it read 13 to
   18. A collection still drops the Symbols nothing else holds, leaving tombstones the next rehash
   clears; a re-form of the code region rebuilds the table without them. The table takes 4 to 8 slots
-  a Symbol after a rehash, 384 KiB more in today's image.
+  a Symbol after a rehash, 384 KiB more in today's image, and doubles as it grows. The loader
+  refuses an image without a symbol table, with one a lookup could not trust, or with a completed
+  Symbol whose name is not UTF-8 or whose stored hash is not its name's.
 - **The job slot's refused claims are counted** (ADR-032 A.3, slice WS-K99's claim of the entry
   word; RV-K99's nit; slice WS-LS2): `RuntimeDiagnostics copyThreads` appends `refusedClaims`, the
   jobs that found the copy threads' slot holding another heap's and ran without helpers; the

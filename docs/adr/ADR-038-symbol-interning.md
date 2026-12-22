@@ -109,7 +109,7 @@ from `h & (2^k − 1)`, `h` the Symbol's semantic hash (§1.7.5: the image's sal
 table is valid after every collection, compaction, re-form and load without rehashing. A probe
 compares the slot's `H1` with `h` and, on a match, the bytes. The live entries and the tombstones
 together stay at most half the slots; an insertion that would pass that rehashes first into a
-table of 2^k ≥ 4 × (`SIZE` + 1) slots (section B: the rule, and why not "twice").
+table of 2^k ≥ 4 × `SIZE` slots (section B: the rule, and why not "twice").
 
 | Operation | 1× | Pharo size | Application size |
 |---|---|---|---|
@@ -171,7 +171,8 @@ H's.
   TOMBSTONES + 1` would pass half the capacity, a table for the rehash) outside the lock, then
   under it search again and insert, or rehash into the prepared table and insert — the copy and the
   install in one critical section, as ADR-023 D.3's growth makes them today.
-- **The rehash rule**: into 2^k ≥ 4 × (`SIZE` + 1) slots, at the build and at every rehash, which
+- **The rehash rule**: into 2^k ≥ 4 × `SIZE` slots, `SIZE` the Symbols the new table takes over
+  (*amended 2026-12-22, below*), at the build and at every rehash, which
   may shrink the table after many drops. After a rehash the live entries fill at most a quarter of
   the slots, so at least a quarter of the slots' worth of insertions or drops (tombstones) comes
   before the next: amortised O(1) rehashed entries an insertion, and between 4 and 8 slots a live
@@ -181,6 +182,16 @@ H's.
   "twice the live entries' need" (2^k ≥ 2 × (`SIZE` + 1)) rehashed at the threshold at every
   insertion for a live set of 4 095 (24 993 rehashes of 2 046 entries each). The rule above took 7
   to 13 rehashes in the same runs.
+  *Amended 2026-12-22 (RV-S1's finding 5):* the rule counted the Symbol being inserted, 4 ×
+  (`SIZE` + 1). A table that only grows rehashes with exactly half its slots in use, 2^(k−1)
+  Symbols, so four times one more rounded up to 2^(k+2): every rehash quadrupled the table and left
+  it just under 8 slots a Symbol, and the collector's pass read twice the slots it had to. Four
+  times `SIZE` alone is 2^(k+1), a doubling. The bounds hold as before at every live set: a rehash
+  leaves its entries at most a quarter of the slots, hence at least as many insertions as it moved
+  entries before the next one, and 2 to 8 slots a live Symbol once its insertion is in. Counted on
+  today's image with names interned and held at run time: 20 000 of them make a table of 131 072
+  slots where the old rule made 262 144, 120 000 one of 524 288 for 1 048 576, 60 000 the same
+  262 144; the images `build` writes at `c0`, `c10000m14` and `c30000m10` keep their lengths.
 - **The collector's weak pass** (`gc.rs`, `compact.rs`, `slide_oracle.rs`, the re-form's
   `reform.rs`): reads every slot; a forwarded or frozen survivor's slot takes its new reference, a
   dead one the tombstone, and **every empty slot the new `nil`** — the array is copied untraced
@@ -352,7 +363,8 @@ helps." What a full collection is in this heap, and where the restriction helps:
 - Interning and lookup by name are O(1) expected at every size; a class's load at application size
   falls from about 78 to about 23 ms in this build, and the lock is held for a few probes but for a
   rare rehash (10 to 30 ms at application size).
-- The table needs 4 to 8 slots a live Symbol at a rehash, 2 at the least between rehashes: about
+- The table needs 4 to 8 slots a live Symbol at a rehash (4 when it grew by insertions alone), 2 at
+  the least between rehashes: about
   12 MiB more than today at application size.
 - The collector's weak pass reads and writes every slot (2^k) instead of the live entries, writes
   tombstones instead of compacting and computes no hash.
@@ -554,7 +566,7 @@ seeded defect instead.
 
 | Test | What it forces | Seen failing under |
 |---|---|---|
-| `a_million_names_are_interned_by_probes_that_stay_short` | 2^20 insertions: every name found, the counts exact, at most half in use, each rehash into four times the need, under 3 slots an insertion | twice the need, doubling, three quarters full, bytes compared always |
+| `a_million_names_are_interned_by_probes_that_stay_short` | 2^20 insertions: every name found, the counts exact, at most half in use, each rehash into four slots for each entry it moved, under 3 slots an insertion | twice the need, doubling, one Symbol more counted, three quarters full, bytes compared always |
 | `every_collector_drops_what_nothing_holds_and_moves_no_entry` | 100 000 Symbols, half held, by the copy and the compaction: tombstones and the new `nil` in place, a dropped name interned anew | a dropped slot left `nil` (in each collector), an empty slot keeping the old `nil`, a probe that ends at a tombstone |
 | `a_re_form_drops_the_regions_symbols_and_rebuilds_the_table`, `a_re_form_brings_an_emptied_table_down_to_the_least_one` | a re-form's rebuild, without tombstones | the table not shortened, made too short, a region Symbol not counted |
 | `tombstones_fill_the_table_to_the_rehash_that_clears_them`, `churn_at_every_rehash_point_…`, `the_rehash_rule_is_amortised_at_every_live_set`, `churn_under_collections_…` | the threshold, under 2 entries rehashed an insertion, 2 to 8 slots a live entry | twice the need, doubling, tombstones not counted |

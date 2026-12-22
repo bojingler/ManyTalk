@@ -42,10 +42,12 @@ pub(crate) const TOMBSTONE: Oop = match Oop::small_integer(symbol_table::TOMBSTO
     None => unreachable!(),
 };
 
-/// The slots of a table rehashed or built for `symbols` live Symbols: the least 2^k ≥ 4 ×
-/// (`symbols` + 1), k ≥ 3 (ADR-038 B, the rehash rule).
+/// The slots of a table rehashed or built for the `symbols` live Symbols it is to take over: the
+/// least 2^k ≥ 4 × `symbols`, k ≥ 3 (ADR-038 B, the rehash rule). The Symbol whose insertion asked
+/// for the rehash is not among them: a table grown by insertions alone is rehashed with exactly
+/// half its slots in use, and counting one more would round four times that half up twice.
 pub const fn slots_for(symbols: usize) -> usize {
-    let slots = (4 * (symbols + 1)).next_power_of_two();
+    let slots = (4 * symbols).next_power_of_two();
     if slots < MIN_SLOTS { MIN_SLOTS } else { slots }
 }
 

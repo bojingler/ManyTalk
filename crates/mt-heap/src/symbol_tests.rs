@@ -228,7 +228,7 @@ fn collectors() -> [(&'static str, HeapConfig); 4] {
 
 /// *Sizes.* 2^20 fresh names interned one after another: a probe sequence reads fewer than three
 /// slots in the mean at every size of the table, the table is never past half full and every rehash
-/// leaves at least four slots a live entry; afterwards every name is found and `SIZE` is exact.
+/// leaves four slots for each entry it moved; afterwards every name is found and `SIZE` is exact.
 #[test]
 fn a_million_names_are_interned_by_probes_that_stay_short() {
     const NAMES: usize = 1 << 20;
@@ -246,7 +246,9 @@ fn a_million_names_are_interned_by_probes_that_stay_short() {
         assert!(2 * n.symbols <= n.slots, "{n:?}: more than half in use");
         if did.rehashes > 0 {
             assert_eq!((did.rehashes, did.rehashed), (1, i as u64));
-            assert!(n.slots >= 4 * n.symbols, "{n:?} after a rehash");
+            // Half the slots in use, every one by a Symbol: the table doubles, no more (RV-S1's
+            // finding 5).
+            assert_eq!(n.slots, 4 * i, "{n:?} after a rehash");
         }
         if (i + 1).is_power_of_two() && i >= 63 {
             assert!(
@@ -354,6 +356,7 @@ fn every_collector_drops_what_nothing_holds_and_moves_no_entry() {
 #[test]
 fn a_re_form_drops_the_regions_symbols_and_rebuilds_the_table() {
     const NAMES: usize = 100_000;
+    const KEPT: usize = NAMES / 4;
     let mut built = Image::new(config(1));
     for i in 0..NAMES {
         built.hold(&name(i));
@@ -374,8 +377,8 @@ fn a_re_form_drops_the_regions_symbols_and_rebuilds_the_table() {
         let before = image.check();
         assert_eq!((before.symbols, before.tombstones), (NAMES, 0));
         assert!(image.heap.shared.in_region(image.roots[HELD]));
-        // Run-time names: the first half held until the re-form folds them, the others dropped.
-        image.roots.truncate(HELD + NAMES / 2);
+        // Run-time names: the first 1 000 held until the re-form folds them, the others dropped.
+        image.roots.truncate(HELD + KEPT);
         for i in NAMES..NAMES + 2000 {
             image.hold(&name(i));
         }
@@ -393,7 +396,7 @@ fn a_re_form_drops_the_regions_symbols_and_rebuilds_the_table() {
         );
         image.heap.collect_code_garbage(&mut [&mut image.roots]);
         assert_eq!(image.heap.frozen_code().reforms.count, 1, "{threads}");
-        let live = NAMES / 2 + 1000;
+        let live = KEPT + 1000;
         assert!(slots_for(live) < before.slots, "the rebuild shortens it");
         assert_eq!(
             image.check(),
@@ -406,9 +409,9 @@ fn a_re_form_drops_the_regions_symbols_and_rebuilds_the_table() {
         );
         for i in 0..NAMES + 2000 {
             let held = match i {
-                i if i < NAMES / 2 => Some(image.roots[HELD + i]),
+                i if i < KEPT => Some(image.roots[HELD + i]),
                 i if (NAMES..NAMES + 1000).contains(&i) => {
-                    Some(image.roots[HELD + NAMES / 2 + i - NAMES])
+                    Some(image.roots[HELD + KEPT + i - NAMES])
                 }
                 _ => None,
             };
@@ -823,15 +826,15 @@ fn churn_at_every_rehash_point_rehashes_less_than_two_entries_an_insertion() {
 
 /// The rule itself at every live set from 1 to 2^16, by arithmetic: a rehash with `live - 1`
 /// entries, its insertion the first of those that fill the table's half with no tombstone taken
-/// again — the worst case —, moves fewer than two entries for each, and leaves two to eight slots a
-/// live entry.
+/// again — the worst case —, moves at most one entry for each, and leaves two to eight slots a live
+/// entry.
 #[test]
 fn the_rehash_rule_is_amortised_at_every_live_set() {
     for live in 1..=1usize << 16 {
         let slots = slots_for(live - 1);
         assert!(has_room(live - 1, 0, slots));
         let insertions = slots / 2 - (live - 1);
-        assert!(live - 1 < 2 * insertions, "{live} live in {slots} slots");
+        assert!(live - 1 <= insertions, "{live} live in {slots} slots");
         assert!((2 * live..=8 * live).contains(&slots), "{live}: {slots}");
     }
 }
