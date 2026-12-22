@@ -21,8 +21,8 @@ format) and the administrator's decision D205 (the resized mark; slice WS-PF6).
 | H0 3 | BRANCH | 0 identity, 1 value (§1) |
 | H0 4 | COMPLETED | construction storage vs completed value (§1.3) |
 | H0 5 | HAS_ID | a 64-bit object ID exists in the side table |
-| H0 6 | RESIZED | `basicResize:` shrank the object; its logical length is in its dropped tail (see below) |
-| H0 7 | reserved | for transaction and Level 0 barriers; unused (see below) |
+| H0 6 | reserved | for transaction and Level 0 barriers; unused (see below) |
+| H0 7 | RESIZED | `basicResize:` shrank the object; its logical length is in its dropped tail (see below) |
 | H0 8–13 | FORMAT: the kind | see [Formats](#formats) |
 | H0 14 | FORMAT: reference-free | a completed value with no identity reference at any depth |
 | H0 15 | FORMAT: overflow length | a length word follows the header |
@@ -34,7 +34,7 @@ format) and the administrator's decision D205 (the resized mark; slice WS-PF6).
 - **The GC mark** (bit 0) is set during a copy on a from-space key that deferred ephemerons wait
   on; that key's H1 then threads their list (ADR-023 D.1; WS-W2.2). An image's loader refuses a
   header carrying it.
-- **RESIZED** (bit 6; D205; WS-PF6, round PF's C2; runtime layout version 11). The heap cannot
+- **RESIZED** (bit 7; D205; WS-PF6, round PF's C2; runtime layout version 11). The heap cannot
   shrink an object in place, so `basicResize:` (§4.13.4) keeps SIZE, sets the bit and writes the
   logical length into the dropped tail: an oop object's last physical slot as a SmallInteger, a word
   object's last word, a byte object's last byte as the count dropped (below 255), or 255 and the

@@ -71,7 +71,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   predicate inline. Timed against main at both layouts: the reference suite in 0.89 of its time,
   the interpreter's rows 0.90 to 1.0, the scaling checks unchanged (RESULTS.md, WS-PF6).
 - **Resized objects carry their logical size** (round PF's C2; the administrator's decision D205;
-  slice WS-PF6): `basicResize:` sets H0's bit 6, RESIZED — one of ADR-006 hook 2's two reserved
+  slice WS-PF6): `basicResize:` sets H0's bit 7, RESIZED — one of ADR-006 hook 2's two reserved
   bits —, and writes the logical length into the object's dropped tail, the other dropped slots
   `nil` or zero. The interpreter's world table of resized objects is gone: it was a strong root, so
   every resized object stayed alive for the session, and after a few resizes every indexed-size read

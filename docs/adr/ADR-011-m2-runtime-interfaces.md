@@ -4484,7 +4484,7 @@ prints its own line once and no other, exit status 1.
 
 The world's table of resized objects that the "Long runs" item above and the list of the world's
 state name — `resized`, which "still holds its objects" — is gone: an object `basicResize:` shrank
-carries its logical length itself, H0's bit 6 RESIZED and the length in its dropped tail (ADR-001's
+carries its logical length itself, H0's bit 7 RESIZED and the length in its dropped tail (ADR-001's
 amendment of slice WS-PF6, the administrator's decision D205), so nothing roots it and no
 indexed-size read takes a lock. The resize is the owner's alone: region 0's objects, a shared
 region's, a closure, lent and sealed storage refuse it, and it is forbidden in an attempt.

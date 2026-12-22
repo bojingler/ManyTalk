@@ -87,7 +87,7 @@ fn build_inspect_verify_the_corpus() {
     // version 8 (ADR-021 F.1, slice M7.0): the declarations record's `{ name. form }` pairs;
     // version 9 (ADR-021 E.4 b, slice WS-A11.3): the ASCII kind, which most byte values carry;
     // version 10 (ADR-023 B.2, D.2, slice WS-W2.1): the weak format under the weak policy;
-    // version 11 (D205, slice WS-PF6): H0 bit 6, RESIZED.
+    // version 11 (D205, slice WS-PF6): H0 bit 7, RESIZED.
     assert!(
         out.contains("well-known classes: 76 of 76 present"),
         "{out}"

@@ -56230,8 +56230,8 @@ the fix; no row here allocates more than 1 000 slots, so none meets the cut.
 
 ## WS-PF6: trusted reads in one locate, resized objects marked (ws-pf6 a7b5a870 against main c52e00f6, 2026-12-18)
 
-Round PF's C1 and C2 (WS-PF3's findings 2 and 5; the administrator's decision D205: H0 bit 6,
-RESIZED): the trusted reads check and load over one locate of the object, and an object
+Round PF's C1 and C2 (WS-PF3's findings 2 and 5; the administrator's decision D205: H0 bit 6
+as measured, bit 7 since the merge, RESIZED): the trusted reads check and load over one locate of the object, and an object
 `basicResize:` shrank carries its logical length in its dropped tail, so the world's table of
 resized objects — a strong root behind a lock and a SipHash probe — is gone (ADR-001's amendment of
 slice WS-PF6).

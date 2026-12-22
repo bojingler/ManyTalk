@@ -499,10 +499,12 @@ then.*
   thread-local clocks, or one clock per `SharedStorage` region. Decide with M5b measurements. *Decided
   2026-10-21: one clock ticked by writing commits (see the amendment above; ADR-019 D.8).*
 
-## Note (slice WS-PF6, 2026-12-18: hook 2's bit 6 taken; the administrator's decision D205)
+## Note (slice WS-PF6, 2026-12-18: hook 2's bit 7 taken; the administrator's decision D205)
 
-Of hook 2's two reserved barrier bits in H0, bit 6 is now RESIZED: an object `basicResize:` shrank,
+Of hook 2's two reserved barrier bits in H0, bit 7 is now RESIZED: an object `basicResize:` shrank,
 whose logical length lives in its dropped tail (ADR-001's amendment of slice WS-PF6; round PF's C2;
 runtime layout version 11). Neither the transactions (stages 5 and 6) nor Level 0 (stages 7 and 8)
-used the bits — an attempt's allocations are told apart by its chunk ranges (ADR-022 M.2) — so bit 7
-alone stays reserved for a later barrier.
+used the bits — an attempt's allocations are told apart by its chunk ranges (ADR-022 M.2) — so bit 6
+alone stays reserved for a later barrier. On the TESSERA branch bit 6 marks a remote object's
+stand-in (`REMOTE`), so once that branch merges no reserved bit is left in H0, and a later barrier
+needs another place.

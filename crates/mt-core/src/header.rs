@@ -55,7 +55,7 @@ pub enum Format {
     /// region 0, a shared region, lent storage and for an owner inside a transaction attempt) and
     /// runs the indexed fixpoint over the others (`mt_heap`'s copier: deferred by its key,
     /// released when the key is copied). Never a value's — completion refuses it — and never
-    /// reference-free; no header bit marks it (bit 7 stays reserved, ADR-006 hook 2).
+    /// reference-free; no header bit marks it (bit 6 stays reserved, ADR-006 hook 2).
     Ephemeron = 5,
 }
 
@@ -206,8 +206,8 @@ impl Tag {
 /// | 3 | BRANCH (0 identity, 1 value) |
 /// | 4 | COMPLETED |
 /// | 5 | HAS_ID |
-/// | 6 | RESIZED — `basicResize:` shrank the object; its logical length lives in its dropped tail |
-/// | 7 | reserved for transaction and Level 0 barriers (ADR-006 hook 2) |
+/// | 6 | reserved for transaction and Level 0 barriers (ADR-006 hook 2) |
+/// | 7 | RESIZED — `basicResize:` shrank the object; its logical length lives in its dropped tail |
 /// | 8–15 | FORMAT (8–13 the kind, read as a [`Format`]; 14 REFERENCE_FREE; 15 OVERFLOW_LENGTH) |
 /// | 16–39 | CLASS_INDEX |
 /// | 40–63 | SIZE (element count; zero with OVERFLOW_LENGTH) |
@@ -228,8 +228,9 @@ impl Tag {
 /// the eight bytes before it) —, every other dropped element `nil` or zero
 /// (`mt_heap::SharedHeap::set_logical_len`). The collector, the local space and the image copy
 /// the bit and the tail with the object, so the length follows the object without a table; an
-/// object grown back to its physical count clears the bit. Bit 6 was one of ADR-006 hook 2's
-/// two reserved barrier bits; bit 7 stays reserved.
+/// object grown back to its physical count clears the bit. Bit 7 was one of ADR-006 hook 2's
+/// two reserved barrier bits; bit 6 stays reserved (the TESSERA branch's stand-ins take it,
+/// ADR-006's note of slice WS-PF6).
 ///
 /// **The ASCII kind** (`variableByteAscii`, [`Format::BYTES_ASCII_KIND`], 33; ADR-021 E.4 b, the
 /// ADR-001 amendment of slice WS-A11.3) is the format kind of a completed byte value whose bytes
@@ -261,12 +262,12 @@ impl Header0 {
     pub const COMPLETED: u64 = 1 << 4;
     /// Bit 5.
     pub const HAS_ID: u64 = 1 << 5;
-    /// Bit 6: `basicResize:` shrank the object; its logical length lives in its dropped tail
+    /// Bit 7: `basicResize:` shrank the object; its logical length lives in its dropped tail
     /// (D205; slice WS-PF6).
-    pub const RESIZED: u64 = 1 << 6;
-    /// Bit 7 (the reserved barrier bit left of ADR-006 hook 2's two; bit 6 is RESIZED since slice
+    pub const RESIZED: u64 = 1 << 7;
+    /// Bit 6 (the reserved barrier bit left of ADR-006 hook 2's two; bit 7 is RESIZED since slice
     /// WS-PF6, D205).
-    pub const RESERVED_MASK: u64 = 1 << 7;
+    pub const RESERVED_MASK: u64 = 1 << 6;
     /// Bit 14: a completed value without identity references at any depth (ADR-016 §2).
     pub const REFERENCE_FREE: u64 = 1 << 14;
     /// Bit 15: the element count lives in a length word after the header.
@@ -392,7 +393,7 @@ impl Header0 {
 
     /// The reserved barrier bit (7) as a value in `0..2`.
     pub const fn reserved_bits(self) -> u8 {
-        ((self.0 & Self::RESERVED_MASK) >> 7) as u8
+        ((self.0 & Self::RESERVED_MASK) >> 6) as u8
     }
 
     /// RESIZED bit (D205): `basicResize:` shrank the object below SIZE.
@@ -524,7 +525,7 @@ impl Header0 {
     /// Panics when `bits > 1`.
     pub const fn with_reserved_bits(self, bits: u8) -> Header0 {
         assert!(bits < 2, "one reserved bit");
-        Header0((self.0 & !Self::RESERVED_MASK) | ((bits as u64) << 7))
+        Header0((self.0 & !Self::RESERVED_MASK) | ((bits as u64) << 6))
     }
 
     /// Copy with RESIZED set or cleared (D205).
@@ -718,7 +719,7 @@ mod tests {
             ),
             (true, 1, true, 0)
         );
-        assert_eq!(flags.with_resized(false).raw(), flags.raw() & !(1 << 6));
+        assert_eq!(flags.with_resized(false).raw(), flags.raw() & !(1 << 7));
         assert_eq!(
             flags
                 .with_gc_mark(false)

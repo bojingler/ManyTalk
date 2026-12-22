@@ -103,7 +103,7 @@ use crate::Format;
 /// shape, which a binary of layout 10 without the kind would read as a corrupt header.
 ///
 /// 11 since slice WS-PF6, the resized objects (the administrator's decision D205; round PF's C2;
-/// ADR-001's and ADR-006's notes of slice WS-PF6): H0 bit 6, one of ADR-006 hook 2's two
+/// ADR-001's and ADR-006's notes of slice WS-PF6): H0 bit 7, one of ADR-006 hook 2's two
 /// reserved barrier bits until then, is RESIZED — `basicResize:` shrank the object, whose logical
 /// length lives in its dropped tail (`crate::Header0::RESIZED`) —, which an image built by this
 /// layout carries on the resized objects it holds and which a binary of layout 10 ignores,
@@ -2094,12 +2094,12 @@ mod tests {
     }
 
     #[test]
-    fn layout_version_11_takes_bit_6_for_resized_objects_and_moves_nothing() {
-        // D205 (slice WS-PF6): H0 bit 6 is RESIZED, bit 7 alone stays reserved; no slot index,
+    fn layout_version_11_takes_bit_7_for_resized_objects_and_moves_nothing() {
+        // D205 (slice WS-PF6): H0 bit 7 is RESIZED, bit 6 alone stays reserved; no slot index,
         // object size, format kind or well-known class moved.
         assert_eq!(RUNTIME_LAYOUT_VERSION, 11);
-        assert_eq!(crate::Header0::RESIZED, 1 << 6);
-        assert_eq!(crate::Header0::RESERVED_MASK, 1 << 7);
+        assert_eq!(crate::Header0::RESIZED, 1 << 7);
+        assert_eq!(crate::Header0::RESERVED_MASK, 1 << 6);
         assert_eq!(class_object::SLOT_COUNT, 16);
         assert_eq!(well_known_classes::COUNT, 76);
     }

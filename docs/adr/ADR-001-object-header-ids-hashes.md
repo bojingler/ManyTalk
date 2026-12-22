@@ -21,7 +21,7 @@ Two 64-bit header words precede every heap object.
 
 | Word, bits | Field | Notes |
 |---|---|---|
-| H0 0–2, 6, 7 | GC mark, FORWARDED, PINNED, RESIZED, reserved | the forwarding pointer overlays H0 during a copy; a sliding compaction forwards from side tables (ADR-034 A.3); RESIZED (bit 6, since slice WS-PF6 and D205, the amendment below) marks an object `basicResize:` shrank; the reserved bit 7 is for transaction and Level 0 barriers (ADR-006) |
+| H0 0–2, 6, 7 | GC mark, FORWARDED, PINNED, reserved, RESIZED | the forwarding pointer overlays H0 during a copy; a sliding compaction forwards from side tables (ADR-034 A.3); RESIZED (bit 7, since slice WS-PF6 and D205, the amendment below) marks an object `basicResize:` shrank; the reserved bit 6 is for transaction and Level 0 barriers (ADR-006) |
 | H0 3 | BRANCH | 0 identity, 1 value |
 | H0 4 | COMPLETED | construction storage vs completed value (§1.3) |
 | H0 5 | HAS_ID | an object ID exists in the side table |
@@ -507,7 +507,7 @@ false). The class is now found by its descriptor in the class table, as above, a
 bounded. *Amended 2026-12-08 12:51:* the loader's walk over the heap for a scale beyond the bound
 gave way to the check in `Values::number_of`.
 
-## Amendment (slice WS-PF6: RESIZED, H0 bit 6; the administrator's decision D205, 2026-12-18)
+## Amendment (slice WS-PF6: RESIZED, H0 bit 7; the administrator's decision D205, 2026-12-18)
 
 Round PF's C2 (WS-PF3's finding 5): the logical sizes of the objects `basicResize:` shrank (§4.13.4)
 lived in the interpreter's world, a hash table keyed by the raw oop behind an `RwLock`. It was a
@@ -517,10 +517,12 @@ image suite's CPU); an image save dropped it, so a reloaded object answered its 
 administrator chose a header bit over weak entries (D205, 2026-12-18 11:21): an object never resized
 then pays no lock or hash at all, where weak entries could only filter it approximately.
 
-- **The bit.** H0 bit 6 is RESIZED (`Header0::RESIZED`): `basicResize:` shrank the object below its
-  physical element count, which SIZE (or the length word) keeps. Bit 7 stays reserved for the
+- **The bit.** H0 bit 7 is RESIZED (`Header0::RESIZED`): `basicResize:` shrank the object below its
+  physical element count, which SIZE (or the length word) keeps. Bit 6 stays reserved for the
   transaction and Level 0 barriers (ADR-006 hook 2; `Header0::RESERVED_MASK`, `reserved_bits` now
-  `0..2`).
+  `0..2`). The slice was built and measured with the two the other way round; the integrator
+  exchanged them at the merge (2026-12-22), since the TESSERA branch's stand-ins have carried bit 6
+  (`REMOTE`) since November and are read by its compiled code.
 - **The length in the tail.** The logical length is written into the dropped tail, which is at least
   one element: an oop object's last physical slot as a SmallInteger (the collector reads an
   immediate), a word object's last word, a byte object's last byte as the count dropped when it is
