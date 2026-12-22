@@ -1183,9 +1183,10 @@ fn a_removal_keeps_its_arrays_where_the_heap_refuses_smaller_ones() {
         .unwrap();
     let filled = s.interp.pinned_roots().len();
     for slots in [1 << 17, 1 << 13, 1 << 10] {
-        while let Ok(filler) = s.heap.alloc(
-            WorkerId(0),
-            &mut s.interp,
+        // Both roots: a collection without the process's leaves its object and frames stale.
+        while let Ok(filler) = s.interp.alloc(
+            &mut s.heap,
+            &mut s.process,
             mt_heap::AllocRequest::pointers(array_class, slots),
         ) {
             s.interp.pinned().push(filler);
