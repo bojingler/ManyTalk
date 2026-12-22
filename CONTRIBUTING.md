@@ -100,7 +100,9 @@ D164 and D167 took it, with the JIT on by default under the parallel executor; t
 took it, with round L's first library slices and the size audit's fixes; the twelfth, the series'
 second patch release, ManyTalk 0.8.2, version `0.8.2`, as the administrator's decision D198 took
 it, with the process-local young space behind `--low-latency`, the idle trigger and the size
-audit's next fixes):
+audit's next fixes; the thirteenth, ManyTalk 0.9.0, version `0.9.0`, as the administrator's
+decisions D198 (2), D201 and D204 took it, with image format 2, the hashed symbol table and method
+dictionaries of ADR-038 and ADR-039, and the low-space signal):
 
 1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8, WS-D9, WS-H6.2, WS-RC1,
    WS-FC4; ADR-021 J.1, ADR-022 K.4, ADR-028 N.4, ADR-032 G.4, ADR-034 E.4, ADR-033 G.8) passes on the release candidate
@@ -173,7 +175,8 @@ audit's next fixes):
    ADR-022 for 0.2, ADR-026 for 0.2.1, ADR-027 for 0.2.2, ADR-028 for 0.3.0, ADR-032 for 0.4.0,
    ADR-034 for 0.5.0, ADR-033 and ADR-035 for 0.7.0 at the administrator's acceptance, D157;
    ADR-036 for 0.8.0 at J0's go, before its build, D167; none of its own for 0.8.1, D181; for 0.8.2
-   ADR-037, the young space's, accepted before its build, D193), and
+   ADR-037, the young space's, accepted before its build, D193; for 0.9.0 ADR-038 and ADR-039,
+   accepted before their build, D201), and
    the toolchain of the release build (`rustc --version`) is recorded in the CHANGELOG section and
    the baseline (G.3). Should that toolchain not be the one `tools/third_party_notices.toml` names —
    `scripts/check.sh` warns, the release gate's step 0 fails, `scripts/package.sh` refuses —, the
