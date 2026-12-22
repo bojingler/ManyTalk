@@ -17,7 +17,8 @@ administrator accepted it (D203). It brings the process-local young space behind
 miscompile (reported upstream). 0.8.1 (2026-12-09) and 0.8.0 (2026-12-07, the JIT's release, D173)
 came before it. The 0.8 series is the one supported series (D45).
 - **Platforms and formats:** macOS on Apple Silicon and Windows 11 on x86_64; image format 1,
-  bytecode 2, runtime layout 10 (11 on main since D205: rebuild an image with `manytalk build`).
+  bytecode 2, runtime layout 10. Main writes and reads image format 2, runtime layout 12, and
+  refuses format 1 (D201): rebuild an image with `manytalk build`.
 - **The JIT** ([ADR-036](adr/ADR-036-jit.md)): on by default wherever the parallel executor runs
   (`--parallel`, `--workers N`), `--jit off` the opt-out; every command's default executor, the
   reference executor, stays the interpreter. The §34.4 scaling checks bind with the JIT off (D172).
@@ -379,6 +380,13 @@ of round GC0 that D189 took, and the process-local young space behind `--low-lat
   ADR-011 A.2, ADR-032 B.1 amended): the system time of the verifying form at 15 workers down to
   0.13 of its amount on the release machine and 0.08 on the administrator's Windows machine, the
   walls level; at 127 workers there 0.04, the wall 0.975.
+- **0.9.0's first batch, image format 2** (D201; WS-S1 and WS-M1, reviewed by RV-S1 and RV-M1):
+  the hashed symbol table ([ADR-038](adr/ADR-038-symbol-interning.md)) — a new Symbol moves no other
+  entry, where loading one class at application size moved 7 million, and a lookup by name reads
+  1.1 to 1.4 slots for 13 to 18 — and the hashed method dictionaries
+  ([ADR-039](adr/ADR-039-method-cache-and-hashed-method-dictionaries.md)) — a method cache's miss
+  reads 4.5 slots in the reference suite for 43, an installation costs the same in a class of any
+  size. The loader checks both and refuses what a lookup could not trust. Counted, not yet timed.
 
 The [README](../README.md) gives the status in short, a line per release.
 
@@ -388,13 +396,16 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 **0.9.0, begun 2026-12-22** (D198, D204): ADR-038's and ADR-039's slices (both Accepted by D201:
 image format 2, no older format loaded before 1.0):
-1. S1 and M1 in one batch: the hashed symbol table and the hashed method dictionaries, the format's
-   one move (runtime layout 12);
-2. M2: the method cache sized from the image, its clears in O(1), `--method-cache-sets`;
-3. one hold for S2 and M3, which also reads what this push left open: WS-LS's flagged row
+1. S1 and M1, the hashed symbol table and method dictionaries: done (above);
+2. S3, the symbol table's weak pass split over the collection's threads (ADR-038 H (d)): on the
+   hashed table one thread's pass takes 20 to 22 % of a global stop at application size (7 to 8 %
+   before; without the frozen region 63 % for 38 to 41 %), counted; the goal is 5 %, a second table
+   only if the split does not reach it;
+3. M2: the method cache sized from the image, its clears in O(1), `--method-cache-sets`;
+4. one hold for S2 and M3, which also reads what the push before left open: WS-LS's flagged row
    (`storeOld`, 1.02 at both layouts, `RESULTS.md`) and WS-PF7's two rows not read on the release
    machine;
-4. the §34.4 baseline measured again and the checks' arm decided (D172).
+5. the §34.4 baseline measured again and the checks' arm decided (D172).
 
 Then round PF's last item, C4: an index for `sendersOf:` (about 155 ms a query at 10 000 methods,
 linear in their number), kept from the change notifications, over M1's dictionaries.
@@ -530,23 +541,14 @@ Each is recorded in the documents for the stream that next works there:
 - **The size audit's slices** ([size-sensitivity-audit.md](size-sensitivity-audit.md), section
   9; the administrator, 2026-12-08: test runs are not to be trusted to find size edge cases, and
   applications will add many classes and methods), in D179's order after 0.8.1:
-  - loading methods at run time (F20's rest): a method's installation still scans its class's
-    selectors, which goes with the hashed method dictionaries below; the classes' half and the live
-    compiler's global lookups (F21) were WS-K81's, after which Symbol interning is most of what a
-    class's load costs at application size;
   - the selector index kept from the change notifications (F16's second half; M), so that no
     walk ends inexact after `walkAttempts`;
-  - at the 0.9 boundary, each with its ADR: Symbol interning (F8; L, image format; three quarters
-    of a class's load at application size since WS-K81) and the method cache with hashed method
-    dictionaries (F6; L, object layout and image format). Designed by WS-S0, reviewed by RV-S0,
-    both **Accepted** by D201: [ADR-038](adr/ADR-038-symbol-interning.md) (a hashed symbol table,
-    Symbols weak, the frozen region's selectors and class names collected only at a re-form; a
-    class's load through `PackageManager` at application size 78 ms, about 60 % of it the sorted
-    table's shifts at average places) and
-    [ADR-039](adr/ADR-039-method-cache-and-hashed-method-dictionaries.md) (hashed method
-    dictionaries, the cache sized from the image with clears in O(1) and `--method-cache-sets` to
-    override it), one image format 2, no older format loaded before 1.0; slices S1 (L) and M1 (M
-    to L) in one batch, then M2 (S-M), then one hold (S2, M3); no stopgap in the 0.8 series;
+  - at the 0.9 boundary (D201): Symbol interning (F8) and the hashed method dictionaries (F20's
+    rest and F6's scan) are done, WS-S1's and WS-M1's; the method cache sized from the image (F6)
+    is M2, above;
+  - a Set or Dictionary that grows while it is filled from another large hashed collection
+    clusters (found by WS-M1, 2026-12-22; steps an element from a Set of 90 000: 8 521, from a list
+    342): `asSet`, `addAll:`, `select:` and a program's own loop; slice WS-K100;
   - selective invalidation of the method cache and the inline caches (D201 (4): only the entries a
     method change affects; 68 % of the suite's misses and nearly all of a load's follow the global
     epoch today): a record of its own, the installation of a selector no class implements without
@@ -610,11 +612,10 @@ Each is recorded in the documents for the stream that next works there:
   10 s once in a check's verifying leg and not again in 5 900 runs beside six suites. On a second
   build machine under a load of 88 to 355 (2026-12-17): the hygiene test above once more in the
   verifying workers' leg, and `ConcurrencyFacilitiesTest>>testUnitsLeftSealedAndDiscardsRetireWithTheirOwners`
-  timed out at 10 s in the JIT's parallel leg at 31 workers, the oracle passing it. Not in the
-  check: mt-heap's `auto_tests::a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_workers`
-  hangs in about 3 of 10 runs of the unfiltered barrier-verify library suite, on main as well
-  (WS-K99's finding: the test's loop that attaches and spawns its workers against a worker already
-  leading a collection).
+  timed out at 10 s in the JIT's parallel leg at 31 workers, the oracle passing it. Two of
+  mt-heap's `shadow_tests` fail at times on a heavily loaded machine and pass alone:
+  `a_near_whole_slide_runs_its_chain_within_n_over_t_and_the_cap_with_a_buffer_a_thread` and
+  `copy_threads_raised_at_run_time_find_their_buffers` (WS-S3's look).
 - **Level 0's tables at run time** (WS-K82): sized when the session opens, so an application
   loaded into the image later keeps the start-time sizes; growing them on evictions is the option
   left.
@@ -656,11 +657,6 @@ Each is recorded in the documents for the stream that next works there:
   - where heaps compact, the side tables' about 46 MiB at its first compaction.
 
   Mappings for these tables would widen the gap (ADR-032's notes of WS-K30 and WS-K37).
-- **WS-K66:** an `mt-heap` test, `auto_tests`'
-  `a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_workers`, hung
-  once under the machine's load (2026-12-05, WS-J3a's checks under GC stress): its thread joined
-  its workers inside `Heap::idle` while one of them, leading a collection, waited for the others
-  to park. The rerun passed. A race of the test, it seems; a bounded look (D75).
 - **The attempt gate's floor:** `scripts/check.sh` asks each JIT lane for at least one entry into
   compiled attempt code (WS-J3b3), which catches attempts run interpreted, not a loss of one kind
   of attempt (family members, `atomicNested:` layers) among tens of thousands of entries; a floor
