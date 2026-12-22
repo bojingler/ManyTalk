@@ -1300,6 +1300,101 @@ fn a_send_finds_what_the_lookup_finds_at_every_size_of_the_method_cache() {
 }
 
 #[test]
+fn no_method_cache_answers_from_before_a_collection_or_another_workers_change() {
+    // ADR-039 F, stamp and epoch, where the answer would be wrong: a class of 2 000 methods, one
+    // of two under every selector, their selectors of one length, half of the methods new each
+    // round. Every one is in two workers' caches when the one worker exchanges the methods of a
+    // third, which empties its own cache alone: the other's entries are the last epoch's. Then
+    // collections exchange the selectors' addresses, no code changed: a stale entry's address is
+    // another selector's, half of them with the other method.
+    let (mut s, class, one) = dictionary_session();
+    let selector = s.symbol("isNil");
+    let own = s.interp.pinned_roots()[class];
+    let other = s.interp.lookup_method(&s.heap, own, selector).unwrap();
+    let other = pin(&mut s, other.expect("Object >> isNil"));
+    for sets in [64, 2048, 1 << 16] {
+        s.interp.set_method_cache_sets(sets);
+        let mut methods: Vec<(usize, usize)> = Vec::new();
+        for round in 0..6 {
+            let mut gone = Vec::new();
+            for i in (0..methods.len()).rev().step_by(2) {
+                gone.push(methods.swap_remove(i).0);
+            }
+            for &selector in &gone {
+                remove_pinned(&mut s, class, selector);
+            }
+            while methods.len() < 2000 {
+                let n = 10_000_000 + sets * 16 + round * 10_000 + methods.len();
+                let selector = fresh_symbol(&mut s, &format!("wsM2At{n}"));
+                let method = if methods.len().is_multiple_of(2) {
+                    one
+                } else {
+                    other
+                };
+                install_pinned(&mut s, class, selector, method);
+                methods.push((selector, method));
+            }
+            s.heap.collect(&mut [&mut s.interp, &mut s.process]);
+            let known = s.known;
+            let mut worker = s.interp.sibling(
+                &s.heap,
+                Box::new(Semantics(Values::new(&s.heap, known))),
+                Box::new(BigInts(Values::new(&s.heap, known))),
+                Box::new(ReportHost(s.transcript.clone())),
+            );
+            let oop = |s: &Session, at: usize| s.interp.pinned_roots()[at];
+            let find = |s: &mut Session, worker: Option<&mut Interpreter>, methods: &[_]| {
+                let mut interps = vec![&mut s.interp];
+                interps.extend(worker);
+                for &(selector, method) in methods.iter().chain(methods) {
+                    let roots = interps[0].pinned_roots();
+                    let (class, selector, method) = (roots[class], roots[selector], roots[method]);
+                    for interp in &mut interps {
+                        let found = interp.lookup_through_cache(&s.heap, class, selector);
+                        assert_eq!(found.unwrap(), Some(method), "{sets} sets, round {round}");
+                    }
+                }
+            };
+            let collections = s.heap.collections();
+            find(&mut s, Some(&mut worker), &methods);
+            for (selector, method) in methods.iter_mut().step_by(3) {
+                *method = if *method == one { other } else { one };
+                install_pinned(&mut s, class, *selector, *method);
+            }
+            find(&mut s, Some(&mut worker), &methods);
+            assert_eq!(s.heap.collections(), collections, "none without the worker");
+            // The selectors' places among the roots exchanged two by two, and with them, two
+            // collections on in the semispace of before, their addresses, no code changed since the
+            // lookups. The set is the hash's, so a stale entry answers for the selector at its
+            // address now where the two share a set: the last ones looked up before, and first the
+            // ones in their places after.
+            let half = methods.len() / 2;
+            for _ in 0..8 {
+                find(&mut s, None, &methods[half..]);
+                let before: Vec<u64> = methods[..half].iter().map(|m| oop(&s, m.0).raw()).collect();
+                for at in 0..half {
+                    let (a, b) = (methods[at].0, methods[at + half].0);
+                    s.interp.pinned().swap(a, b);
+                    (methods[at].0, methods[at + half].0) = (b, a);
+                }
+                for _ in 0..2 {
+                    s.heap.collect(&mut [&mut s.interp, &mut s.process]);
+                }
+                let exchanged = (0..half)
+                    .filter(|&at| oop(&s, methods[at + half].0).raw() == before[at])
+                    .count();
+                assert!(exchanged > half / 2, "{exchanged} addresses exchanged");
+                let last: Vec<_> = methods[..half].iter().rev().copied().collect();
+                find(&mut s, None, &last);
+            }
+        }
+        for (selector, _) in methods {
+            remove_pinned(&mut s, class, selector);
+        }
+    }
+}
+
+#[test]
 fn the_method_cache_follows_the_images_methods_at_a_collection() {
     // ADR-039 C.2 through the runtime's own primitives, whatever the corpus's size: the session
     // counts the image's methods at its start and at every installation and removal; the cache is
