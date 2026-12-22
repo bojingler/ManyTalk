@@ -159,6 +159,17 @@ struct Session {
     process: Process,
 }
 
+/// The interpreter's roots and the process's, as `Interpreter::alloc` hands them, for the
+/// allocations of `mt-values`.
+struct BothRoots<'a>(&'a mut Interpreter, &'a mut Process);
+
+impl Roots for BothRoots<'_> {
+    fn trace(&mut self, visit: mt_heap::Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.0.trace(visit, visitor);
+        self.1.trace(visit, visitor);
+    }
+}
+
 impl Session {
     fn open() -> Session {
         Session::open_with(HeapConfig::default())
@@ -233,7 +244,12 @@ impl Session {
     fn float(&mut self, value: f64) -> Oop {
         let values = Values::new(&self.heap, self.known);
         let f = values
-            .alloc_float(&mut self.heap, WorkerId(0), &mut self.interp, value)
+            .alloc_float(
+                &mut self.heap,
+                WorkerId(0),
+                &mut BothRoots(&mut self.interp, &mut self.process),
+                value,
+            )
             .unwrap();
         self.interp.pinned().push(f);
         f
@@ -782,9 +798,11 @@ fn fresh_symbol(s: &mut Session, name: &str) -> usize {
         .well_known_class(mt_core::layout::well_known_classes::SYMBOL)
         .unwrap();
     let request = mt_heap::AllocRequest::bytes(class, name.len()).in_branch(mt_core::Branch::Value);
+    // Both roots, here and wherever a session allocates: a collection that does not trace the
+    // process leaves its object and its frames stale.
     let symbol = s
-        .heap
-        .alloc(WorkerId(0), &mut s.interp, request)
+        .interp
+        .alloc(&mut s.heap, &mut s.process, request)
         .expect("a Symbol");
     s.heap.set_bytes(symbol, name.as_bytes());
     let values = Values::new(&s.heap, s.known);
@@ -925,7 +943,10 @@ fn a_lookup_through_a_deep_hierarchy_costs_probes_by_the_classes_not_by_their_si
             .unwrap();
         let slots = |s: &mut Session, n: usize| {
             let request = AllocRequest::pointers(array_class, n).with_tag(mt_core::Tag::RUNTIME);
-            let oop = s.heap.alloc(WorkerId(0), &mut s.interp, request).unwrap();
+            let oop = s
+                .interp
+                .alloc(&mut s.heap, &mut s.process, request)
+                .unwrap();
             pin(s, oop)
         };
         let mut leaf = pin(&mut s, object);

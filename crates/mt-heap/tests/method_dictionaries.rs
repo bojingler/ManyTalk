@@ -2,7 +2,7 @@
 //! slice WS-M1): every test completes its selectors with hashes it chooses, so that clusters,
 //! equal hashes and sequences that wrap around the arrays' end arise at any size and in any
 //! corpus. The runtime's own installs, removals and lookups over a kernel image are
-//! `mt-interp`'s `tests/method_dictionaries.rs`.
+//! `mt-interp`'s `tests/image.rs`.
 
 use std::collections::HashMap;
 
