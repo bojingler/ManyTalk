@@ -129,6 +129,13 @@ SHA-256 beside it.
 - **Two tests of the test runner that looked twice** (`TestRunnerTest`, the hygiene's and the
   cancelled run's; the first failed about once in 1 000 seeds, seen since 0.8): they waited until a
   process was listed and then asked again, and the second look can miss one that runs for a moment.
+- **A test that waited to see a task that never pauses**
+  (`TransactionTest>>testRuntimeDiagnosticsCountsTheSessionsRetriesCommitsAndAborts`; found by the
+  first run of 0.9.0's Windows gate, under a collection every 2 000 allocations and 256 copy
+  threads): `RuntimeDiagnostics attempts` leaves out a process that a worker runs at that moment, so
+  the test met its task only between two turns, seconds later on 63 workers and once not within its
+  10 s. The task now says at a checkpoint that its attempt runs. The test's defect alone, in 0.8.2
+  too.
 
 ### Changed
 

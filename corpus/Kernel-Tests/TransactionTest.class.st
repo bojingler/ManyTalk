@@ -1529,10 +1529,13 @@ TransactionTest >> testRuntimeDiagnosticsCountsTheSessionsRetriesCommitsAndAbort
 	RuntimeDiagnostics transactions counts the session's ends of transactions where the boundary
 	decides them. A conflict forced as testAConflictRetriesTheTransaction forces it — the commit
 	fails its validation — is one retry and one conflict, the transaction retried one commit; a
-	cancellation delivered inside the attempt, the process seen inside it first, one abort by a
+	cancellation delivered inside the attempt, which arrives at a checkpoint first, one abort by a
 	cancellation. Other processes may end transactions meanwhile: the counts grow at least so,
-	and their sums hold."
-	| before counter script var answer var holder spin task after |
+	and their sums hold. The checkpoint tells that the attempt runs, and not RuntimeDiagnostics
+	attempts, which leaves out a process a worker runs at that moment: a task that only yields is
+	hardly ever listed. Its name is fresh per run, since an arrival is kept for the session
+	(ADR-011 A.1)."
+	| before counter script var answer var holder spinning task after |
 	before := RuntimeDiagnostics transactions.
 	counter := SharedStorage size: 1 initial: 0.
 	script := ScheduleScript named: #countedConflictRetries.
@@ -1548,11 +1551,12 @@ TransactionTest >> testRuntimeDiagnosticsCountsTheSessionsRetriesCommitsAndAbort
 		Checkpoint reach: #countedConflictWritten.
 		answer := holder value ].
 	self assert: 11 equals: answer.
-	spin := SharedStorage size: 1 initial: true.
+	spinning := ('countedSpinning' , (Array new: 1) objectId printString) asSymbol.
 	task := Task execute: [
-		Processor activeProcess name: 'countedCancelled'.
-		Transaction atomic: [ [ spin at: 1 ] whileTrue: [ Processor yield ] ] ].
-	[ (self attemptRowOf: 'countedCancelled') notNil ] whileFalse: [ Processor yield ].
+		Transaction atomic: [
+			Checkpoint reach: spinning.
+			[ true ] whileTrue: [ Processor yield ] ] ].
+	Checkpoint await: spinning.
 	task cancel.
 	self assert: task awaitOutcome isCancelled.
 	after := RuntimeDiagnostics transactions.
