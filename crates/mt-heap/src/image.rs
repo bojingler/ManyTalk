@@ -23,7 +23,7 @@ use crate::{Heap, HeapConfig, RootSet, Roots, SharedHeap, lock};
 /// The first eight bytes of every image.
 pub const MAGIC: [u8; 8] = *b"MTIMAGE\0";
 /// Format version written by this crate.
-pub const FORMAT_VERSION: u64 = 1;
+pub const FORMAT_VERSION: u64 = 2;
 const SEGMENT_METADATA: u64 = 1;
 const SEGMENT_HEAP: u64 = 2;
 const SEGMENT_SYMBOLS: u64 = 3;

@@ -111,7 +111,7 @@ use crate::Format;
 /// layout 10 is still read correctly — no object of it carries the bit —, but `manytalk verify`
 /// refuses it (layout mismatch) and `manytalk build` rebuilds it. No slot index, object size or
 /// well-known class changed; the image format (1) and bytecode (2) versions are unchanged.
-pub const RUNTIME_LAYOUT_VERSION: u16 = 11;
+pub const RUNTIME_LAYOUT_VERSION: u16 = 12;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
