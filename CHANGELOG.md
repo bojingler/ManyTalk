@@ -113,6 +113,10 @@ SHA-256 beside it.
   endpoint fails before the producer's own outcome is published, and a claimer that arrives in
   between reads the producer as `#pending` for a moment. The tests now await its outcome
   (ADR-011's note on the publication order says so). The tests' defects alone, older than 0.9.0.
+- **`FamilyDiagnosticsTest` allows for a needless wake** (ADR-011 B.2; found once in 1 000 seeds under
+  `--level0` by a second rehearsal): a parked process may be woken for nothing and run for a moment,
+  and a snapshot of the attempts taken then lists it as `#running` or without its wait. The class's
+  snapshots are now taken again until the processes they name are parked. The test's defect alone.
 
 ### Changed
 

@@ -123,21 +123,45 @@ FamilyDiagnosticsTest >> rowNamed: aString in: rows [
 ]
 
 { #category : #support }
+FamilyDiagnosticsTest >> retake: aBlock until: aCondition [
+	"aBlock's answer, a snapshot, taken again, yielding in between, until aCondition holds of it, at
+	most 100 000 times, then answered as it is. A parked process may be woken for nothing and run for
+	a moment (ADR-011 B.2): an operation's last member settles after its owner's last establishment
+	and wakes the owner at the zero of its unsettled count, though the owner waits at a checkpoint by
+	then; and a wake that met a running process is spent at its next park. A snapshot taken in that
+	moment misses the process, or lists it as #running or with no wait."
+	| var answer |
+	1 to: 100000 do: [ :i |
+		answer := aBlock value.
+		(aCondition value: answer) ifTrue: [ ^ answer ].
+		Processor yield ].
+	^ answer
+]
+
+{ #category : #support }
 FamilyDiagnosticsTest >> snapshot: aBlock listing: names [
 	"aBlock's answer, a snapshot of RuntimeDiagnostics attempts, once every process named in names
-	is listed in it. A process another worker runs at the moment of a snapshot is not listed (spec
-	section 31; ADR-020 N.1), and a parked process may be woken for nothing and run for a moment:
-	an operation's last member settles after its owner's last establishment and wakes the owner at
-	the zero of its unsettled count, though the owner waits at a checkpoint by then. So the snapshot
-	is taken again, yielding in between, until each named process is listed, at most 100 000 times,
-	then answered as it is (M6's round 3: testCountsAnEstablishmentAFailureAndAReexecution failed
-	so at one of the stage-6 gate's 1000 soak seeds)."
-	| var rows |
-	1 to: 100000 do: [ :i |
-		rows := aBlock value.
-		(names allSatisfy: [ :name | (self rowNamed: name in: rows) notNil ]) ifTrue: [ ^ rows ].
-		Processor yield ].
-	^ rows
+	is listed in it as parked on a wait (retake:until:). A process another worker runs at the moment
+	of a snapshot is not listed (spec section 31; ADR-020 N.1), and one that is woken or parks again
+	between the snapshot's look at its state and the look into its slot is listed half: #running, or
+	#parked with a nil wait. testCountsAnEstablishmentAFailureAndAReexecution failed so at one of a
+	gate's 1000 soak seeds twice: in M6's round 3 on a missing row, in a rehearsal of 0.9.0's on a
+	#running one."
+	^ self retake: aBlock until: [ :rows |
+		names allSatisfy: [ :name |
+			| row |
+			row := self rowNamed: name in: rows.
+			row notNil and: [ (row at: 4) == #parked and: [ (row at: 5) notNil ] ] ] ]
+]
+
+{ #category : #support }
+FamilyDiagnosticsTest >> namesInTransactionWith: names [
+	"The names of the processes RuntimeDiagnostics processes marks as inside a transaction, once
+	names are among them (retake:until:): a process another worker runs at that moment is not
+	marked."
+	^ self
+		retake: [ (RuntimeDiagnostics processes select: [ :each | (each at: 8) == true ]) collect: [ :each | each at: 2 ] ]
+		until: [ :marks | names allSatisfy: [ :name | marks includes: name ] ]
 ]
 
 { #category : #support }
@@ -188,7 +212,7 @@ FamilyDiagnosticsTest >> testListsAHeldMemberUnderItsParentsFamily [
 			snapshot: [ RuntimeDiagnostics attempts ]
 			listing: #('ownerFD1' 'FD1 C0') , ((1 to: ahead) collect: [ :k | 'FD1 C' , k printString ]).
 		limited := self snapshot: [ RuntimeDiagnostics attempts: 1 ] listing: #('ownerFD1').
-		marks := (RuntimeDiagnostics processes select: [ :each | (each at: 8) == true ]) collect: [ :each | each at: 2 ].
+		marks := self namesInTransactionWith: #('ownerFD1' 'FD1 C0').
 		Checkpoint reach: #lookedFD1.
 		self assert: task observation value ].
 	owner := self rowNamed: 'ownerFD1' in: rows.
@@ -322,7 +346,9 @@ FamilyDiagnosticsTest >> testAFailedMemberWaitsForItsTurnProvisionally [
 			snapshot: [ RuntimeDiagnostics attempts ]
 			listing: (window > 0 ifTrue: [ #('ownerFD3' 'FD3 C1' 'FD3 C2') ] ifFalse: [ #('ownerFD3' 'FD3 C1') ]).
 		leases := RuntimeDiagnostics leases.
-		processRows := RuntimeDiagnostics processes.
+		processRows := self
+			retake: [ RuntimeDiagnostics processes ]
+			until: [ :all | all anySatisfy: [ :each | (each at: 2) = 'FD3 C1' ] ].
 		Checkpoint reach: #lookedFD3.
 		self assert: #failed equals: task observation value ].
 	RuntimeDiagnostics collectGarbage.
