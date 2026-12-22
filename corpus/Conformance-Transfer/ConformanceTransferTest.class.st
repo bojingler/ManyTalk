@@ -417,6 +417,9 @@ ConformanceTransferTest >> testMutationAfterUnitDefinitionFailsPublication [
 				result ] transferTo: endpoint) observation.
 			log at: 1 put: ([ endpoint claim. #claimed ] on: Error do: [ :e | e return: e class name ]).
 			log at: 2 put: endpoint state.
+			"The endpoint fails before the producer's own outcome is published: a claimer that arrives
+			in between finds the producer pending (ADR-011, implementation notes), so await it."
+			producer awaitOutcome.
 			log at: 3 put: producer state.
 			control := TransferReceiver new.
 			[ | var root result |
@@ -987,6 +990,9 @@ ConformanceTransferTest >> testOutgoingReferenceMutationBetweenAssessmentAndAcce
 				result ] transferTo: endpoint) observation.
 			log at: 2 put: ([ endpoint claim. #claimed ] on: Error do: [ :e | e return: e class name ]).
 			log at: 3 put: endpoint state.
+			"The endpoint fails before the producer's own outcome is published: a claimer that arrives
+			in between finds the producer pending (ADR-011, implementation notes), so await it."
+			producer awaitOutcome.
 			log at: 4 put: producer state.
 			#done ].
 	self assert: recipient observation value == #done.
@@ -1128,6 +1134,9 @@ ConformanceTransferTest >> testDissolvedUnitFailsPublicationAfterPositiveAssessm
 				result ] transferTo: endpoint) observation.
 			log at: 2 put: ([ endpoint claim. #claimed ] on: Error do: [ :e | e return: e class name ]).
 			log at: 3 put: endpoint state.
+			"The endpoint fails before the producer's own outcome is published: a claimer that arrives
+			in between finds the producer pending (ADR-011, implementation notes), so await it."
+			producer awaitOutcome.
 			log at: 4 put: producer state.
 			#done ].
 	self assert: recipient observation value == #done.

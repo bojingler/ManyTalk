@@ -2252,6 +2252,10 @@ it. Filtering by affected principal is not done.
   2. Claimers parked on the endpoint are woken, once it is `Ready`, only after the producer's
      own outcome is published (`Executor::deferred_wake`), so a claimer that then observes the
      producer finds it settled.
+     A claimer that was not parked — one that arrives after the endpoint's step and before that
+     outcome — is not ordered: it finds the endpoint `Ready` or `Failed` and may still read the
+     producer as `#pending` for a moment. Code that needs the producer settled awaits its outcome
+     (`Future >> awaitOutcome`).
   3. A terminating recipient's endpoints are abandoned before its outcome is published.
 
   In both modes, a late publication that finds the endpoint no longer `Pending` routes the unit

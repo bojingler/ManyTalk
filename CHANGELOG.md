@@ -108,6 +108,11 @@ SHA-256 beside it.
 - **A heap test that hung on a loaded machine** (WS-K66, WS-K99; slice WS-S3), in two places: a
   collection waited for the handle of a worker that had finished, or for the main thread's while
   that attached the next worker, which waits for the collection. The test's defects alone.
+- **Three transfer tests that could fail by chance** (C-6-016 and its two neighbours in
+  `ConformanceTransferTest`; found once in 1 000 seeds by a rehearsal of 0.9.0's gate): a producer's
+  endpoint fails before the producer's own outcome is published, and a claimer that arrives in
+  between reads the producer as `#pending` for a moment. The tests now await its outcome
+  (ADR-011's note on the publication order says so). The tests' defects alone, older than 0.9.0.
 
 ### Changed
 

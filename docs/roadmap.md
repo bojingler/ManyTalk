@@ -630,6 +630,10 @@ Each is recorded in the documents for the stream that next works there:
   `copy_threads_raised_at_run_time_find_their_buffers` (WS-S3's look). And mt-heap's library tests
   built with `gc-census` and the verifiers together, no form of the check's, fail at times with an
   index out of bounds: that measuring build keeps its remembered sets per process, not per heap.
+- **Three tests pass with their first seed only**, under the parallel executor:
+  `McpEndpointTest>>testAPrimitivesChangeIsAnInstalledEntry`, `testEveryChangeGoesThroughTheJournalsOneSeam`
+  and `ToolSessionTest>>testListsTheStreamNewestFirstWithTheVersionsOfAChange` leave changes behind
+  that their second seed meets. The checks and gates run them with one seed.
 - **Two runs of the whole suite under `--level0` differ in a few tests' checkpoint counts** (found by
   RV-M2 and WS-M2, on the tree before 0.9.0 as well; every outcome the same): both runs that were
   followed part first in the turns `BehaviorSnapshotTest>>testMethodDictionarySnapshotsStayConsistentUnderInstallsAndRemovals`
