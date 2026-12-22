@@ -982,7 +982,8 @@ impl RoundsModel {
             let copying = s.leader == RoundLeader::Busy && s.phase == COPIES
                 || s.helpers.contains(&RoundHelper::Busy(COPIES))
                 || s.done & BETWEEN == 0;
-            let read = s.done & (stored(PASS, 0) - 1 | LAID | BETWEEN);
+            let copies = stored(PASS, 0) - 1;
+            let read = s.done & (copies | LAID | BETWEEN);
             if copying || s.seen[t] & read != read {
                 s.broke |= BROKE_V;
             }

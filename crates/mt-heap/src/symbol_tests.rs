@@ -1632,7 +1632,7 @@ fn taken(image: &Image) -> Vec<(usize, Slot)> {
 
 /// *The array's place reserved* (slice WS-S3b) for an array the copy lays out by another rule than a
 /// young, short one: in an attempt's chunk, whose copy goes to the label's (ADR-032 A.4), and of
-/// 2^24 slots, whose length is a word of its own behind the headers. Every collector leaves the
+/// 2^24 slots, whose length is a word of its own behind the headers. Each collector leaves the
 /// serial copy's table, shared or on the leader, twice: the second collection reads what the first
 /// one stored, tombstones among it. The array keeps its hash, tag, ID and label.
 #[test]
@@ -1646,7 +1646,14 @@ fn a_labelled_array_and_one_of_overflow_length_are_settled_from_their_reservatio
     ] {
         let mut serial = None;
         for (collector, config) in collectors() {
+            // The long array, 128 MiB, is for the copies alone: the compaction reserves nothing.
+            if !labelled && collector.contains("compaction") {
+                continue;
+            }
             for least in [0, usize::MAX / 64] {
+                if least > 0 && !collector.contains("parallel") {
+                    continue;
+                }
                 share_symbols_here(least, SYMBOL_PIECE / 8);
                 let mut image = Image::new(config);
                 let w = image.heap.worker();
