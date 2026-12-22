@@ -67,7 +67,9 @@ G.1, slice WS-H1.1):
 1. `--image <path>` (or `run`'s positional `<image>`): a path that names no file is an error;
 2. `$MANYTALK_IMAGE`: an empty value counts as unset; a value that names no file is an error,
    never skipped;
-3. `build/kernel.mtimage` in the working directory;
+3. `build/kernel.mtimage` in the working directory; one of another image format is refused, with its
+   path and that of the image next to the executable it was taken over, and never rebuilt: rebuild
+   it with `manytalk build` or remove it (ADR-039 G; slice WS-S1);
 4. `kernel.mtimage` **next to the executable** — the directory of `std::env::current_exe`,
    canonicalised, so that a symlink into `PATH` resolves —: the release archive's layout, so that
    `./manytalk run --eval '3 + 4'` works from the unpacked archive with no `--image` and no
@@ -864,7 +866,10 @@ kernel's.
 
 `manytalk verify <corpus-dir> <image>` recompiles the corpus and compares its content hash, the
 bytecode version and the runtime layout version with the image's header: exit 1 on any mismatch
-(`mismatch: runtime layout version`). `manytalk verify <corpus-dir> <root>… <image>` and `manytalk
+(`mismatch: runtime layout version`). An image of another image format is refused before that, by
+every command that reads one, with the remedy — `unsupported image format version 1: this ManyTalk
+reads format 2; rebuild it with …` —; before 1.0 no older format is read
+(ADR-039 G). `manytalk verify <corpus-dir> <root>… <image>` and `manytalk
 verify --project <dir> [<image>]` compare an application's image with the hash over both roots
 ([application projects](#application-projects)), the project's image by default.
 

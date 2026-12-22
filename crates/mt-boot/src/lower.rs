@@ -218,9 +218,9 @@
 //!
 //! NIL/TRUE/FALSE; SMALLTALK the instance bound to the global `Smalltalk` (or `nil`);
 //! CLASS_TABLE an Array of the class objects by class index (class objects at `0..n`,
-//! metaclass objects at `n..2n`); SYMBOL_TABLE a 2-slot object with SYMBOLS (every interned
-//! Symbol sorted by byte order, capacity `(SIZE + 1).next_power_of_two()`) and SIZE;
-//! ENTRY_POINT `nil`; GLOBALS the globals table; SPECIAL_SELECTORS the 14 Symbols in
+//! metaclass objects at `n..2n`); SYMBOL_TABLE a 3-slot object with SYMBOLS (every interned
+//! Symbol, hashed by its semantic hash, 2^k ≥ 4 × (SIZE + 1) slots; ADR-038 B), SIZE and
+//! TOMBSTONES 0; ENTRY_POINT `nil`; GLOBALS the globals table; SPECIAL_SELECTORS the 14 Symbols in
 //! `SpecialSelector` index order; WELL_KNOWN_CLASSES the class objects by
 //! `well_known_classes::NAMES`, `nil` where the corpus lacks the class.
 //!
@@ -1789,13 +1789,20 @@ impl<B: ImageBuilder> Lowering<'_, B> {
         let symbols = self.b.interned_symbols()?;
         self.stats.symbols = symbols.len();
         let table = self.array(symbol_table::SLOT_COUNT, Tag::RUNTIME)?;
-        let array = self.array(table_capacity(symbols.len()), Tag::RUNTIME)?;
-        for (i, symbol) in symbols.iter().enumerate() {
-            self.set(array, i, *symbol)?;
+        // Hashed (ADR-038 B; slice WS-S1): each Symbol placed by its own hash, inserted in the
+        // names' byte order into a table of the rehash rule's length, so that two builds of one
+        // corpus place them alike.
+        let slots = mt_heap::symbols::slots_for(symbols.len());
+        let array = self.array(slots, Tag::RUNTIME)?;
+        let hashes = self.b.symbol_hashes(&symbols)?;
+        for (symbol, at) in symbols.iter().zip(mt_heap::symbols::places(hashes, slots)) {
+            self.set(array, at, *symbol)?;
         }
         self.set(table, symbol_table::SYMBOLS, array)?;
         let size = self.int(symbols.len() as i64)?;
         self.set(table, symbol_table::SIZE, size)?;
+        let none = self.int(0)?;
+        self.set(table, symbol_table::TOMBSTONES, none)?;
         self.set(special, special_objects::SYMBOL_TABLE, table)?;
         Ok(special)
     }

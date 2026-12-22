@@ -531,19 +531,14 @@ impl Copier<'_> {
         at
     }
 
-    /// The symbol table's treatment (ADR-023 D.3), once the strong edges are closed — after the
-    /// weak policy's settlement and, with ephemerons, their fixpoint — and before the weak pass:
-    /// each of the first `table.size` entries of the array copied at `at` is kept when something
-    /// else copied its Symbol — a method's literal or selector, a binding's key, a class's name, a
-    /// field of any object, a traced root such as the interpreter's `KnownSelectors` — and dropped
-    /// otherwise; the survivors move down in their order (byte order, so the binary searches stay
-    /// valid), every slot after them becomes `nil` and the table's `SIZE` their count. So no
-    /// reader — `find_symbol`, `intern`, the live compiler, `inspect`, `verify`, a saved image —
-    /// meets a hole. Copies nothing. A Symbol is a value with no lifetime of its own: interned
-    /// again later, it is `==` to every Symbol of its spelling (§1.1) and hashes alike.
-    fn settle_symbols(&mut self, table: SymbolTable, at: usize) {
+    /// The symbol table's treatment (ADR-023 D.3; ADR-038 B), once the strong edges are closed —
+    /// after the weak policy's settlement and, with ephemerons, their fixpoint — and before the
+    /// weak pass: the free function [`settle_symbols`], `region` the frozen region for a
+    /// re-form's copy.
+    fn settle_symbols(&mut self, table: &SymbolTable, at: usize, region: View<'_>) {
+        let reform = self.region_map.map(|map| (map, region));
         self.symbols_dropped +=
-            settle_symbols(self.from, self.to, self.nil, table, at, self.region_map);
+            settle_symbols(self.from, self.to, self.nil, table, at, reform).dropped;
     }
 
     /// The weak pass (ADR-023 B.2) over the allocation-weak and application-weak objects: a
@@ -620,7 +615,7 @@ impl SharedHeap {
         // marked above, fail the check). The world is stopped and every interning path holds the
         // symbol lock only around reads and in-place writes, never across a safepoint, so the
         // lock is free and the table consistent here.
-        let symbols = SymbolTable::find(from, self.image_root());
+        let symbols = SymbolTable::find(from, self.image_root(), self.nil());
         debug_assert!(
             symbols.is_none()
                 || !matches!(
@@ -634,6 +629,10 @@ impl SharedHeap {
         new_ids.clear_for(old_ids.len());
         // ADR-033 G.7 (the batch review's M1): a re-form's map, held for this copy alone.
         let region_map = crate::lock(&self.region_state().map);
+        // ADR-038 H (b) (slice WS-S1): a re-form's table laid out at the rehash rule's length.
+        if let (Some(table), Some(map)) = (&symbols, region_map.as_ref()) {
+            table.shorten(from, map.symbol_slots.unwrap_or(table.slots));
+        }
         let mut cp = Copier {
             from,
             to,
@@ -674,7 +673,7 @@ impl SharedHeap {
         };
         // ADR-023 D.3: the symbol table's array first, its slots never traced — whatever else
         // reaches the array —, so that only what reaches a Symbol from elsewhere keeps it.
-        let symbol_array = symbols.map(|table| cp.copy_unscanned(table.array));
+        let symbol_array = symbols.as_ref().map(|table| cp.copy_unscanned(table.array));
         // ADR-023 C.3: every process traced from here on that is inside a transaction attempt
         // reports itself, on this thread, where every root set — the leader's and the lent ones —
         // is traced; and every holder of ephemeron roots names its pairs there (D.4).
@@ -740,8 +739,12 @@ impl SharedHeap {
         cp.finish_ephemerons();
         // ADR-023 D.3: the strong edges are closed and the fixpoint done — nothing copies a Symbol
         // from here on —, so the symbol table keeps exactly the Symbols something else reached.
-        if let (Some(table), Some(at)) = (symbols, symbol_array) {
-            cp.settle_symbols(table, at);
+        if let (Some(table), Some(at)) = (&symbols, symbol_array) {
+            #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+            let region = self.region_space();
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            let region = self.region_space().view();
+            cp.settle_symbols(table, at, region);
         }
         cp.process_weak();
         Collected {

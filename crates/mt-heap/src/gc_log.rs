@@ -240,7 +240,7 @@ pub const WHAT_IF_NAMES: [&str; WHAT_IF_FIELDS] = [
 /// marked, the symbol table found, the job set up), `roots` (the symbol array, `nil`, the image
 /// root, the class table, the leader's and the lent roots, traced by the leader), `scan` (every
 /// parallel scan phase), `weak` (the weak policy's decisions), `eph` (the ephemeron roots taken and
-/// the fixpoint's end), `symbols` (the symbol table's compaction), `weakpass` (the weak pass),
+/// the fixpoint's end), `symbols` (the symbol table's settlement), `weakpass` (the weak pass),
 /// `join` (the helpers' end and the chunks merged), `ids` (the `IdTable` rebuilt), `census` (the
 /// tags noted), `install` (the chunk table, the `IdTable` and the space installed, the ephemeron
 /// roots settled, the census's hooks, the threshold and the statistics).
@@ -258,8 +258,10 @@ pub struct ParLog {
     pub weak_ns: u64,
     /// The ephemerons' fixpoint outside the scans.
     pub eph_ns: u64,
-    /// The symbol table's compaction.
+    /// The symbol table's settlement.
     pub symbols_ns: u64,
+    /// The slots it read, 2^k of them (ADR-038 H (d); slice WS-S1).
+    pub symbol_slots: u64,
     /// The weak pass.
     pub weakpass_ns: u64,
     /// The helpers' end and the chunks' merge.
@@ -583,7 +585,7 @@ pub fn line(n: usize, r: &GcRecord) -> String {
         line.push_str(&format!(
             " threads={} prep_ns={} roots_ns={} scan_ns={} weak_ns={} eph_ns={} symbols_ns={} \
              weakpass_ns={} join_ns={} ids_ns={} census_ns={} install_ns={} lane_words_min={} \
-             lane_words_max={}",
+             lane_words_max={} symbol_slots={}",
             p.threads,
             p.prep_ns,
             p.roots_ns,
@@ -597,7 +599,8 @@ pub fn line(n: usize, r: &GcRecord) -> String {
             p.census_ns,
             p.install_ns,
             p.lane_words_min,
-            p.lane_words_max
+            p.lane_words_max,
+            p.symbol_slots
         ));
     }
     line

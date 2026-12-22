@@ -34,8 +34,8 @@ mt-values         descriptors, equality domains, completion, semantic =/hash,
 mt-heap           shared heap, worker handles + TLABs, chunks, moving GC, safepoint handshake,
                   IdTable, image I/O; the parallel copy and its copy threads, the heap rule,
                   the count-up (ADR-032); the tag census; the weak policy, the ephemeron
-                  fixpoint and the ephemeron roots' interface, the weak symbol table
-                  (ADR-022 J row 5, ADR-023)
+                  fixpoint and the ephemeron roots' interface, the hashed, weak symbol table
+                  and the Symbols' hash (`symbols`, `hash`; ADR-022 J row 5, ADR-023, ADR-038)
 mt-core           Oop tagging, header layout, IDs, error categories; the stacks' type
 mt-syntax → mt-compiler → mt-bytecode      (compiler side; mt-bytecode is shared with the runtime)
 mt-net            external effects: sockets, files, clock, entropy

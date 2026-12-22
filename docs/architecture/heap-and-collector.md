@@ -474,7 +474,8 @@ removed at an install since — covers the copy's shortfall in B.2's test (G.7, 
 4. **the selection copied** above the slid top, its semispace headers forwarding there;
 5. **the copy**, its `fwd`, batched claims, weak pass and symbol table mapping every reference into
    the region through the slide (`Region::map`, held for that copy alone), its roots the new
-   region's slots that refer out of it;
+   region's slots that refer out of it; the symbol table rebuilt by its entries' hashes, without
+   tombstones and as short as the Symbols the mark found live allow (ADR-038 H; WS-S1);
 6. **after it**: the `IdTable`'s region entries at their new keys, the outward list remade, the
    floor and the bounds on the region's new words, the pages above its new top given back.
 
@@ -681,7 +682,11 @@ The weak pass then clears the weak slots whose referents did not survive.
 **The runtime's own weak structures** (WS-W2.3):
 
 - the symbol table
-  ([part 4](processes-and-scheduler.md#hand-overs-shared-state-and-code-modification); D.3);
+  ([part 4](processes-and-scheduler.md#hand-overs-shared-state-and-code-modification); D.3), its
+  array copied or marked untraced and settled after the fixpoint: a Symbol nothing else reached
+  leaves a tombstone in its slot, one in the frozen region is kept by its address before any load,
+  every empty slot takes the new `nil`, and no entry moves, since its hash places it (ADR-038 B, H;
+  WS-S1; `gc-log`'s `symbols_ns` and `symbol_slots` count the pass);
 - the actor table, whose idle, unheld records the ledger names to the copy as **ephemeron roots**:
   each record's reference the key, its behaviour, name, reporter and environment the value part
   (`mt_heap::EphemeronRoots`, settled after the fixpoint). The collection that finds an idle actor

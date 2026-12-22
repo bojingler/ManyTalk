@@ -101,7 +101,6 @@ use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicUsize
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use mt_core::layout::symbol_table;
 use mt_core::{Branch, Format, Header0, Oop};
 
 use crate::SharedHeap;
@@ -3287,41 +3286,41 @@ impl Leader<'_, '_> {
         }
     }
 
-    /// The symbol table settled in place (A.6; ADR-023 D.3): the marked Symbols move down in their
-    /// order, the slots after them `nil`, `SIZE` their count; the old addresses kept for the
-    /// slide.
+    /// The symbol table settled in place (A.6; ADR-023 D.3; ADR-038 B, slice WS-S1): an unmarked
+    /// Symbol's slot becomes the tombstone, `SIZE` and `TOMBSTONES` the counts; every other slot
+    /// keeps its word — a Symbol's old address and the old `nil` of an empty slot —, which the
+    /// slide rewrites as any pointer object's. No entry moves.
     fn settle_symbols(&mut self, table: SymbolTable) {
         let job = self.job;
-        let at = job.space.index(table.array);
-        let shape = job
-            .space
-            .shape_at(at)
-            .expect("marked objects have valid headers");
-        let body = at + shape.body_offset;
-        let mut kept = 0;
-        for i in 0..table.size {
-            let w = Oop::from_raw(job.space.load(body + i));
-            // ADR-033 stage C: a Symbol in the frozen region is always kept.
-            let frozen = w.is_reference() && crate::space::in_region_range(job.space.base, w.raw());
-            if frozen || !w.is_reference() || job.side.marked(job.space.index(w)) {
-                job.space.store(body + kept, w.raw());
+        let (mut kept, mut dropped) = (0, 0);
+        for s in table.body..table.body + table.slots {
+            let Some(w) = table.symbol(job.space.load(s)) else {
+                continue;
+            };
+            // ADR-033 stage C: a Symbol in the frozen region is always kept, told by its address
+            // before any load (ADR-038 H (c)).
+            if crate::space::in_region_range(job.space.base, w.raw())
+                || job.side.marked(job.space.index(w))
+            {
                 kept += 1;
             } else {
-                self.symbols_dropped += 1;
+                job.space.store(s, crate::symbols::TOMBSTONE.raw());
+                dropped += 1;
             }
         }
-        for i in kept..shape.len {
-            job.space.store(body + i, job.nil.raw());
-        }
+        self.symbols_dropped += dropped as u64;
         let t = job.space.index(table.table);
         if job.side.marked(t) {
             let t_shape = job
                 .space
                 .shape_at(t)
                 .expect("marked objects have valid headers");
-            let size = Oop::small_integer(kept as i64).expect("a table size fits a SmallInteger");
-            job.space
-                .store(t + t_shape.body_offset + symbol_table::SIZE, size.raw());
+            crate::gc::store_counts(
+                job.space,
+                t + t_shape.body_offset,
+                kept,
+                table.tombstones + dropped,
+            );
         }
     }
 
@@ -4216,7 +4215,7 @@ impl SharedHeap {
                 }
             }
         }
-        let symbols = SymbolTable::find(space, self.image_root());
+        let symbols = SymbolTable::find(space, self.image_root(), self.nil());
         let regions = top / REGION_WORDS + 1;
         let stripes = regions.div_ceil(STRIPE_REGIONS);
         #[cfg(test)]

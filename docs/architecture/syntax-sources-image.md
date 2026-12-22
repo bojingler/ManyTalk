@@ -147,10 +147,10 @@ class variables is a new version.
 - **An application's build** (WS-K94; F22, F23). `bootstrapExcept:` looks each class its walk
   visits up by name (`Behavior nameOf:`) in a dictionary of the application's classes, then
   compares by identity; it scanned them all at each visit. `mt_boot::ImageView::find_symbol` is a
-  binary search of the sorted symbol table in place, the globals table's search; `method_at`
-  scans a class's selectors in place. The live compiler's `code_classes` takes `ScaledDecimal`
-  from the session's values, found when the image opened, where it walked the class table for
-  each method. A new Symbol's insertion still shifts the later entries (F8).
+  probe of the hashed symbol table (ADR-038 B; WS-S1), as the runtime's and the live compiler's
+  lookups are; `method_at` scans a class's selectors in place. The live compiler's `code_classes`
+  takes `ScaledDecimal` from the session's values, found when the image opened, where it walked the
+  class table for each method. Interning a new Symbol moves no other entry (F8).
 
 **Mutable system state** lives behind services, which are actors from M3, reached through sealed
 class variables: `Transcript` and `SystemChangeNotifier` (WS-E4), `PackageManager` (WS-C8.1).
@@ -220,8 +220,18 @@ The image format carries:
 - a header: format version, hash salt, corpus content hash;
 - a protected-metadata segment: class table, region/subdivision tables, `IdTable` and generator
   state, value descriptors, equality domains, escape-schema descriptors, code-modification epoch;
-- the heap;
-- the symbol table.
+- the heap, the symbol table among its objects: special object 5, `{ SYMBOLS. SIZE. TOMBSTONES }`,
+  hashed ([part 4](processes-and-scheduler.md#hand-overs-shared-state-and-code-modification)).
+
+**Image format 2** (ADR-038, ADR-039 G; the administrator's decision D201; WS-S1) is the hashed
+symbol table and the hashed method dictionaries, with runtime layout 12. The builder places the
+Symbols in their names' byte order by their hashes, a function of the image's salt and the names, so
+two builds of one corpus are byte-identical. The loader refuses an image of any other format, naming
+the remedy — rebuild it: until 1.0 no older format is read —, and it validates the symbol table
+before anything is relocated (`mt_heap::symbols`): every entry a completed Symbol whose stored hash
+is its name's, reachable from its home slot, once, the counts exact. `run`, `test`, `serve` and
+`mcp` refuse a default image of another format in the working directory with its path and the image
+next to the executable it was taken over; none rebuilds it.
 
 ## The one writer
 

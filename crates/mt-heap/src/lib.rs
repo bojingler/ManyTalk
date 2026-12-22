@@ -169,6 +169,9 @@ pub mod gc_log;
 mod gc_par;
 pub mod guard;
 mod handshake;
+// ADR-038 B (the administrator's decision D201; slice WS-S1): the semantic hashes' mixer, and the
+// hash of a Symbol's name, which the symbol table is keyed by.
+mod hash;
 // ADR-032 E.10 (slice WS-K92, round GC0's M1): the idle trigger's reading of the heap and its
 // collection.
 mod idle;
@@ -202,6 +205,12 @@ mod space;
 // ADR-033 B (the owner's decision D101; slice WS-Z0): the store site, a no-op in every shipped
 // build.
 mod store_site;
+// ADR-038 (the administrator's decision D201; slice WS-S1): the image's symbol table, hashed — the
+// probe, the insertion and the rehash every interning path shares, and the loader's validation.
+pub mod symbols;
+// ADR-038 E (slice WS-S1): the symbol table's forcing tests, each at the size it forces itself.
+#[cfg(test)]
+mod symbol_tests;
 // ADR-034 E.4, ADR-033 D.4 (slice WS-RC0): the heap verifier, for the tests and the never-shipped
 // feature `heap-verify` alone.
 #[cfg(any(test, feature = "heap-verify"))]
@@ -228,6 +237,7 @@ pub use gc::{
 };
 pub use gc_par::{CopyPool, MAX_COPY_THREADS};
 pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, StopSleeps, WorkerSlot};
+pub use hash::{SYMBOL_DOMAIN, SemanticMixer, symbol_hash};
 pub use idle::{IdleCollected, IdleReading};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
 pub use image::{FORMAT_VERSION, ImageError, ImageMeta, LoadedImage, MAGIC};
@@ -1531,9 +1541,10 @@ impl SharedHeap {
     /// The lock of the image's symbol table (`special_objects::SYMBOL_TABLE`), the one table
     /// every interning path shares: the interpreter's `Interpreter::intern` and the live
     /// compiler's `LiveHeap::intern_symbol` (`mt-boot`) both look a name up and insert it
-    /// under it, so two workers never insert the same Symbol twice or lose an insertion, and a
-    /// lookup never sees the entries half shifted (ADR-015: the table is runtime-protected
-    /// metadata, changed under its own lock). It lives here, below both crates. The discipline:
+    /// under it ([`SharedHeap::find_symbol`], [`SharedHeap::insert_symbol`], which take it), so
+    /// two workers never insert the same Symbol twice or lose an insertion, and a lookup never sees
+    /// a table half rehashed (ADR-015: the table is runtime-protected metadata, changed under its
+    /// own lock). It lives here, below both crates. The discipline:
     /// it is held only around reads and in-place writes of the table and **never across an
     /// allocation** — an allocation is a GC point, and a worker that holds the lock while it
     /// waits for a collection round would block every other worker that wants the lock before

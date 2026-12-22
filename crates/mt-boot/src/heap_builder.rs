@@ -348,6 +348,13 @@ impl ImageBuilder for HeapImageBuilder {
         Ok(oops.into_iter().map(|o| self.push(o)).collect())
     }
 
+    fn symbol_hashes(&self, symbols: &[Handle]) -> Result<Vec<u32>, HeapBuildError> {
+        symbols
+            .iter()
+            .map(|symbol| Ok(self.heap.ident_hash(self.oop(*symbol)?)))
+            .collect()
+    }
+
     fn value_bytes(&mut self, class: ClassIndex, bytes: &[u8]) -> Result<Handle, HeapBuildError> {
         let oop = self.alloc(AllocRequest::bytes(class, bytes.len()).in_branch(Branch::Value))?;
         self.heap.set_bytes(oop, bytes);
@@ -769,6 +776,11 @@ mod tests {
         assert_eq!(b.heap().tag(b.oop(beta).unwrap()), Tag::VALUE);
         let all = b.interned_symbols().unwrap();
         assert_eq!(all.len(), 2);
+        // ADR-038 A: every completer's Symbols hold the one hash of the name.
+        assert_eq!(
+            b.symbol_hashes(&all).unwrap(),
+            [&b"alpha"[..], b"beta"].map(|name| b.heap().symbol_hash(name))
+        );
         assert_eq!(b.heap().bytes(b.oop(all[0]).unwrap()), b"alpha");
 
         // Values and immediates.

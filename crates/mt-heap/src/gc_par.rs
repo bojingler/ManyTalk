@@ -83,7 +83,7 @@
 //! **The serial steps** stay serial (A.5) and are timed per collection in the measuring build
 //! `gc-log` (`gc_log::ParLog`): the roots (traced on the leader, where the weak policy's
 //! reports and the ephemeron roots' naming are thread-local), the weak policy's decisions, the
-//! ephemerons' fixpoint, the symbol table's compaction, the weak pass, the chunks' merge, the
+//! ephemerons' fixpoint, the symbol table's settlement, the weak pass, the chunks' merge, the
 //! `IdTable`'s rebuild from the pairs the threads collected and the tag census from the tags they
 //! noted.
 //!
@@ -2385,7 +2385,7 @@ mod imp {
                     i += n;
                 }
             }
-            let symbols = SymbolTable::find(from, self.image_root());
+            let symbols = SymbolTable::find(from, self.image_root(), self.nil());
             debug_assert!(
                 symbols.is_none()
                     || !matches!(
@@ -2454,6 +2454,10 @@ mod imp {
             );
             // ADR-033 G.7 (slice WS-FC3): a re-form's map, held for this copy alone.
             let region_map = lock(&self.region_state().map);
+            // ADR-038 H (b) (slice WS-S1): a re-form's table laid out at the rehash rule's length.
+            if let (Some(table), Some(map)) = (&symbols, region_map.as_ref()) {
+                table.shorten(from, map.symbol_slots.unwrap_or(table.slots));
+            }
             // ADR-037 E.3 (a) (slice WS-Y3): space 3, viewed once, under `--low-latency` alone.
             let local = self.low_latency().then(|| self.local_space().view());
             let job = Job {
@@ -2507,7 +2511,9 @@ mod imp {
             let mut body = |leader: &mut Leader<'_, '_>| {
                 lap!(leader.laps, prep_ns);
                 // ADR-023 D.3: the symbol table's array first, its slots never traced.
-                symbol_array = symbols.map(|table| leader.copy_unscanned(table.array));
+                symbol_array = symbols
+                    .as_ref()
+                    .map(|table| leader.copy_unscanned(table.array));
                 // ADR-023 C.3, D.4: the processes traced from here on report themselves, and the
                 // holders of ephemeron roots name their pairs, on this thread.
                 weak::begin_reports();
@@ -2594,11 +2600,20 @@ mod imp {
             // once more: the job's retraction waited for every helper, after their carves).
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
             let to = to.view();
-            let symbols_dropped = match (symbols, symbol_array) {
-                (Some(table), Some(at)) => {
-                    settle_symbols(from, to, job.nil(), table, at, job.region_map)
-                }
-                _ => 0,
+            #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+            let region = self.region_space();
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            let region = self.region_space().view();
+            let settled = match (&symbols, symbol_array) {
+                (Some(table), Some(at)) => settle_symbols(
+                    from,
+                    to,
+                    job.nil(),
+                    table,
+                    at,
+                    job.region_map.map(|map| (map, region)),
+                ),
+                _ => crate::gc::SymbolsSettled::default(),
             };
             lap!(leader.laps, symbols_ns);
             let weak_cleared = process_weak(
@@ -2691,13 +2706,14 @@ mod imp {
                 ephemerons_cleared,
                 ephemerons_deferred,
                 discarded_cleared,
-                symbols_dropped,
+                symbols_dropped: settled.dropped,
                 roots: visited,
                 ephemeron_roots,
                 #[cfg(feature = "gc-log")]
                 par: Some({
                     let mut log = laps.log;
                     log.threads = copied_threads as u32;
+                    log.symbol_slots = settled.slots;
                     log.lane_words_min = if lanes.len() < threads { 0 } else { lane_min };
                     log.lane_words_max = lane_max;
                     log.last = Some(laps.last);

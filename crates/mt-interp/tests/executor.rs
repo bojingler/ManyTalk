@@ -15,6 +15,7 @@ use mt_boot::{
     plan_corpus,
 };
 use mt_core::{Oop, Pid, ServiceId};
+use mt_heap::symbols::SymbolCounts;
 use mt_heap::{Heap, HeapConfig, Roots};
 use mt_interp::{
     CompileRequest, CompletionFailure, Executor, Host, HostError, Interpreter, PrimitiveRegistry,
@@ -2991,85 +2992,57 @@ fn invocations_run_on_their_drivers_worker_under_collector_stress() {
     run_invocations_in_parallel(3, Some(3), 200);
 }
 
-/// The symbol table's spellings checked strictly ascending — each spelling once, no hole, every
-/// entry a byte object — and every slot past `SIZE` nil (ADR-023 D.3): its `SIZE` and its
-/// capacity.
-fn symbol_table_shape(s: &Session) -> (usize, usize) {
-    use mt_core::layout::{special_objects, symbol_table};
-    let table = slot_of(s, s.heap.image_root(), special_objects::SYMBOL_TABLE);
-    let array = slot_of(s, table, symbol_table::SYMBOLS);
-    let size = slot_of(s, table, symbol_table::SIZE)
-        .small_integer_value()
-        .unwrap() as usize;
-    let mut previous: Option<Vec<u8>> = None;
-    for i in 0..size {
-        let entry = slot_of(s, array, i);
-        assert!(
-            entry.is_reference() && s.heap.format(entry) == mt_core::Format::Bytes,
-            "entry {i} is a Symbol"
-        );
-        let bytes = s.heap.bytes(entry).to_vec();
-        if let Some(previous) = &previous {
-            assert!(
-                *previous < bytes,
-                "sorted, each spelling once: {:?} before {:?}",
-                String::from_utf8_lossy(previous),
-                String::from_utf8_lossy(&bytes)
-            );
-        }
-        previous = Some(bytes);
-    }
-    let nil = s.interp.nil();
-    for i in size..s.heap.len(array) {
-        assert_eq!(slot_of(s, array, i), nil, "slot {i} past SIZE is nil");
-    }
-    (size, s.heap.len(array))
+/// The symbol table's numbers, its invariants checked (ADR-038 B): each spelling once and found
+/// from its home slot, no other word in a slot, every empty slot the current nil.
+fn symbol_table_shape(s: &Session) -> SymbolCounts {
+    s.heap
+        .check_symbols()
+        .unwrap_or_else(|fault| panic!("{fault}"))
 }
 
-/// Trims the symbol table's array to its `SIZE`, so that the next interning finds the table full
-/// (ADR-023 D.3's grower): an array as long as the entries, allocated first, then filled and
-/// installed under the symbol lock — again should a collection have compacted the table during
-/// the allocation. Answers the capacity it left.
-fn fill_symbol_table(s: &mut Session) -> usize {
-    use mt_core::layout::{special_objects, symbol_table};
-    let size_of = |s: &Session| {
-        let table = slot_of(s, s.heap.image_root(), special_objects::SYMBOL_TABLE);
-        let array = slot_of(s, table, symbol_table::SYMBOLS);
-        let size = slot_of(s, table, symbol_table::SIZE)
-            .small_integer_value()
-            .unwrap() as usize;
-        (table, array, size)
+/// Interns Symbols of its own until the table takes no more without a rehash (ADR-038 B's rule:
+/// Symbols and tombstones half the slots) and answers the table as it then is, so that the next
+/// insertion rehashes whatever the corpus holds. `held` roots them; else the next collection drops
+/// them, and the rehash finds tombstones and garbage.
+fn fill_symbol_table(s: &mut Session, held: bool) -> SymbolCounts {
+    use mt_heap::symbols::Insertion;
+    let class = {
+        let symbol = s.interp.symbol_named(&s.heap, "value").unwrap();
+        s.heap.class_index(symbol)
     };
-    loop {
-        let (_, array, size) = size_of(s);
-        let request = mt_heap::AllocRequest::pointers(s.heap.class_index(array), size)
-            .with_tag(s.heap.tag(array));
-        let worker = s.heap.worker();
-        let full = s.heap.alloc(worker, &mut s.interp, request).unwrap();
-        let shared = Arc::clone(s.heap.shared());
-        let _symbols = shared.symbols_lock();
-        let (table, array, now) = size_of(s);
-        if now != size {
-            continue;
+    let worker = s.heap.worker();
+    for i in 0.. {
+        let name = format!("filler{i}");
+        let request = mt_heap::AllocRequest::bytes(class, name.len())
+            .in_branch(mt_core::Branch::Value)
+            .with_tag(mt_core::Tag::RUNTIME);
+        let symbol = s.heap.alloc(worker, &mut s.interp, request).unwrap();
+        s.heap.set_bytes(symbol, name.as_bytes());
+        let hash = s.heap.symbol_hash(name.as_bytes());
+        s.heap.complete_value(symbol, hash).unwrap();
+        match s.heap.insert_symbol(symbol, None).unwrap() {
+            Insertion::Interned(interned) => assert_eq!(interned, symbol),
+            Insertion::Rehash { .. } => break,
         }
-        for i in 0..size {
-            s.heap.set_slot(full, i, s.heap.slot(array, i));
+        if held {
+            s.interp.pinned().push(symbol);
         }
-        s.heap.set_slot(table, symbol_table::SYMBOLS, full);
-        return size;
     }
+    let full = symbol_table_shape(s);
+    assert_eq!(full.symbols + full.tombstones, full.slots / 2);
+    full
 }
 
-/// ADR-023 D.3 (slice WS-W2.3): the symbol table's grower under concurrent interning. A
-/// collection compacts the table in place, so a full table's copy is made and installed under the
-/// symbol lock in one critical section, the larger array alone allocated outside it. Here the
-/// table is compacted and then made full, and four workers intern at once — names their process
-/// keeps in shared storage and names nothing holds — with a collection at every third allocation
-/// of each worker, so that compactions fall between the growth and the insertions around it.
-/// The full table grew, every name has exactly one Symbol whichever worker interned it, and the
-/// table holds each spelling once, sorted, without a hole.
-#[test]
-fn the_symbol_table_grows_under_concurrent_interning_and_collector_stress() {
+/// ADR-023 D.3 (slice WS-W2.3), ADR-038 E (slice WS-S1): the symbol table's rehash under concurrent
+/// interning. A collection drops entries in place, so the entries are moved and the new array
+/// installed under the symbol lock in one critical section, the array alone allocated outside
+/// it. The table is filled to the point where the next insertion rehashes — whatever the corpus
+/// holds —, and four workers intern at once — names their process keeps in shared storage and names
+/// nothing holds — with a collection at every third allocation of each worker, so that
+/// collections fall between the rehash and the insertions around it. The table was rehashed,
+/// every name has exactly one Symbol whichever worker interned it, and the table's invariants
+/// hold.
+fn the_symbol_table_rehashes_under_concurrent_interning(held: bool) {
     const NAMES: i64 = 24;
     let (mut s, pool) = open_parallel(4);
     let deadline = Some(std::time::Instant::now() + Duration::from_secs(300));
@@ -3086,12 +3059,11 @@ fn the_symbol_table_grows_under_concurrent_interning_and_collector_stress() {
              sum + ((1 to: 4) inject: 0 into: [ :n :k | \
                  (cells at: k - 1 * {NAMES} + i) == expected ifTrue: [ n + 1 ] ifFalse: [ n ] ]) ]"
     ));
+    let at = s.interp.pinned().len();
     s.interp.pinned().push(method);
-    // Compacted first, so that no Symbol only the table holds is left to make room.
-    s.heap.collect(&mut [&mut s.interp]);
-    let capacity = fill_symbol_table(&mut s);
+    let full = fill_symbol_table(&mut s, held);
     s.heap.set_gc_stress_every(3);
-    let method = s.interp.pinned().pop().unwrap();
+    let method = s.interp.pinned()[at];
     let nil = s.interp.nil();
     let process = s.interp.spawn(&mut s.heap, nil, method, &[]).unwrap();
     let mut executor = Executor::new(&mut s.interp, &mut s.heap);
@@ -3106,17 +3078,32 @@ fn the_symbol_table_grows_under_concurrent_interning_and_collector_stress() {
         4 * NAMES,
         "one Symbol per name, whichever worker interned it"
     );
-    let (size, grown) = symbol_table_shape(&s);
-    assert!(
-        grown > capacity,
-        "the full table grew: {capacity} slots, now {grown}"
-    );
-    assert!(size > NAMES as usize);
+    let now = symbol_table_shape(&s);
+    if held {
+        assert!(now.slots > full.slots, "{full:?} grew: {now:?}");
+    } else {
+        // Nothing but a rehash gives tombstones back.
+        assert!(
+            now.symbols + now.tombstones < now.slots / 2,
+            "{full:?} was rehashed: {now:?}"
+        );
+    }
+    assert!(now.symbols > NAMES as usize);
     assert!(
         s.heap.stats().symbols_dropped > 0,
         "the transient names were dropped meanwhile"
     );
     drop(pool);
+}
+
+#[test]
+fn the_symbol_table_grows_under_concurrent_interning_and_collector_stress() {
+    the_symbol_table_rehashes_under_concurrent_interning(true);
+}
+
+#[test]
+fn the_symbol_tables_tombstones_go_under_concurrent_interning_and_collector_stress() {
+    the_symbol_table_rehashes_under_concurrent_interning(false);
 }
 
 /// ADR-023 D.4 (slice WS-W2.3), end to end over the bridge to the heap's ephemeron roots: with room

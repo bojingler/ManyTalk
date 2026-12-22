@@ -14,9 +14,10 @@
 //! Since slice WS-W2.3 (ADR-023 D.3) the **symbol table** is weak on allocations: the array of
 //! special object 5 (`mt_core::layout::symbol_table::SYMBOLS`) is copied without its slots being
 //! traced, and once the strong edges are closed — after the weak policy's settlement and the
-//! ephemerons' fixpoint, before the weak pass — a Symbol nothing else reached is dropped and the
-//! array compacted in the same round, the order kept and `SIZE` lowered, so that no reader ever
-//! meets a hole. The array keeps its pointer format: the weakness is the collector's treatment of
+//! ephemerons' fixpoint, before the weak pass — a Symbol nothing else reached is dropped, its slot
+//! a tombstone since the table is hashed (ADR-038 B; slice WS-S1: until then the sorted array was
+//! compacted), `SIZE` and `TOMBSTONES` counted in the same round; no entry moves and no hash is
+//! computed. The array keeps its pointer format: the weakness is the collector's treatment of
 //! one well-known object, found from the image root as `mt-boot` lays it out ([`SymbolTable`]).
 //!
 //! **One collector, its copy parallel** (ADR-032 A, B, C; slice WS-R1P.1; the owner's decision
@@ -35,7 +36,7 @@ use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use mt_core::layout::{special_objects, symbol_table};
-use mt_core::{Branch, Format, Header0, Oop};
+use mt_core::{Branch, Format, Header0, Header1, Oop};
 
 use crate::background::{Chore, GIVE_BACK_SHARE, MIN_GIVE_BACK_WORDS, MIN_TOUCH_WORDS, Step, Task};
 use crate::census::{CollectionHooks, TagCensus};
@@ -533,27 +534,35 @@ impl GcStats {
 }
 
 /// The image's symbol table as a copy finds it before anything moves (ADR-023 D.3): special
-/// object 5 of the image root, `{ SYMBOLS. SIZE }` (`mt_core::layout::symbol_table`), whose
-/// `SYMBOLS` array the collection treats as weak on allocations. Found by the layout `mt-boot`
-/// gives an image — a special-objects array of exactly `special_objects::COUNT` slots whose slot
-/// 5 is a pointer object of `symbol_table::SLOT_COUNT` slots holding a pointer array and a
-/// `SIZE` within it —, so a heap without an image (a test's, the builder's before it installs the
-/// root) has none and its collections treat nothing so.
+/// object 5 of the image root, `{ SYMBOLS. SIZE. TOMBSTONES }` (`mt_core::layout::symbol_table`;
+/// ADR-038 B, slice WS-S1), whose `SYMBOLS` array the collection treats as weak on allocations.
+/// Found by the layout `mt-boot` gives an image — a special-objects array of exactly
+/// `special_objects::COUNT` slots whose slot 5 is a pointer object of `symbol_table::SLOT_COUNT`
+/// slots holding a pointer array and two counts within it —, so a heap without an image (a
+/// test's, the builder's before it installs the root) has none and its collections treat nothing
+/// so.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SymbolTable {
-    /// The table object `{ SYMBOLS. SIZE }`, in from-space.
+    /// The table object `{ SYMBOLS. SIZE. TOMBSTONES }`, in from-space.
     pub(crate) table: Oop,
     /// Its `SYMBOLS` array, in from-space.
     pub(crate) array: Oop,
-    /// Its `SIZE`: the entries in use, sorted by their bytes; the slots past it are `nil`.
-    pub(crate) size: usize,
+    /// The array's first slot, its word index in from-space.
+    pub(crate) body: usize,
+    /// The array's slots, 2^k of them: each `nil`, the tombstone or a Symbol.
+    pub(crate) slots: usize,
+    /// Its `TOMBSTONES`.
+    pub(crate) tombstones: usize,
+    /// The heap's `nil` before anything moved, the word of an empty slot.
+    pub(crate) nil: Oop,
 }
 
 impl SymbolTable {
     /// The symbol table under `root`, the image root, in `space` (from-space before the copy:
     /// no header is a forwarding one yet but a discarded chunk's, which fails the check), or
-    /// `None` when `root` is no special-objects array as `mt-boot` lays it out.
-    pub(crate) fn find(space: View<'_>, root: Oop) -> Option<SymbolTable> {
+    /// `None` when `root` is no special-objects array as `mt-boot` lays it out. `nil` is the
+    /// heap's, before anything moves.
+    pub(crate) fn find(space: View<'_>, root: Oop, nil: Oop) -> Option<SymbolTable> {
         /// The index and shape of a pointer object of `space` referenced by `oop`.
         fn pointers(space: View<'_>, oop: Oop) -> Option<(usize, crate::space::Shape)> {
             if !oop.is_reference() || !space.covers(oop.raw()) {
@@ -583,13 +592,55 @@ impl SymbolTable {
             return None;
         }
         let array = slot(t, table_shape, symbol_table::SYMBOLS);
-        let (_, array_shape) = pointers(space, array)?;
-        let size = slot(t, table_shape, symbol_table::SIZE)
-            .small_integer_value()
-            .and_then(|n| usize::try_from(n).ok())
-            .filter(|&n| n <= array_shape.len)?;
-        Some(SymbolTable { table, array, size })
+        let (a, array_shape) = pointers(space, array)?;
+        let count = |k: usize| {
+            slot(t, table_shape, k)
+                .small_integer_value()
+                .and_then(|n| usize::try_from(n).ok())
+                .filter(|&n| n <= array_shape.len)
+        };
+        count(symbol_table::SIZE)?;
+        Some(SymbolTable {
+            table,
+            array,
+            body: a + array_shape.body_offset,
+            slots: array_shape.len,
+            tombstones: count(symbol_table::TOMBSTONES)?,
+            nil,
+        })
     }
+
+    /// The Symbol the word `w` of a slot is, or `None` for an empty slot and a tombstone.
+    #[inline]
+    pub(crate) fn symbol(&self, w: u64) -> Option<Oop> {
+        let o = Oop::from_raw(w);
+        (o != self.nil && o.is_reference()).then_some(o)
+    }
+
+    /// **A re-form's table** (ADR-038 H (b)): makes the array in from-space `slots` slots long, at
+    /// most its own, so that the copy lays the smaller one out for [`settle_symbols`] to fill. The
+    /// entries stay where they are ([`SymbolTable::body`], [`SymbolTable::slots`]); from-space is
+    /// read by its references from here on, never object by object.
+    pub(crate) fn shorten(&self, from: View<'_>, slots: usize) {
+        debug_assert!(slots <= self.slots);
+        let at = from.index(self.array);
+        let h0 = Header0::from_raw(from.load(at));
+        if h0.overflow_length() {
+            from.store(self.body - 1, slots as u64);
+        } else {
+            let size = u32::try_from(slots).expect("no longer than the array was");
+            from.store(at, h0.with_size(size).raw());
+        }
+    }
+}
+
+/// What [`settle_symbols`] did, for the statistics and the measuring build `gc-log`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SymbolsSettled {
+    /// The Symbols dropped: nothing but the table reached them.
+    pub(crate) dropped: u64,
+    /// The slots read (ADR-038 H (d)).
+    pub(crate) slots: u64,
 }
 
 /// Where the fixpoint stands with an ephemeron's key ([`key_state`]; ADR-023 D.1).
@@ -664,88 +715,141 @@ pub(crate) fn source_of_key<'a>(
     }
 }
 
-/// The symbol table's treatment (ADR-023 D.3), once the strong edges are closed — after the weak
-/// policy's settlement and, with ephemerons, their fixpoint — and before the weak pass, on the
-/// leader by either copy: each of the first `table.size` entries of the array copied to `at` in
-/// `to` is kept when something else copied its Symbol — a method's literal or selector, a
-/// binding's key, a class's name, a field of any object, a traced root such as the interpreter's
-/// `KnownSelectors` — and dropped otherwise; the survivors move down in their order (byte order, so
-/// the binary searches stay valid), every slot after them becomes `nil` and the table's `SIZE`
-/// their count. So no reader — `find_symbol`, `intern`, the live compiler, `inspect`, `verify`, a
-/// saved image — meets a hole. Copies nothing; answers the Symbols dropped. A Symbol is a value
-/// with no lifetime of its own: interned again later, it is `==` to every Symbol of its spelling
-/// (§1.1) and hashes alike.
+/// The symbol table's treatment (ADR-023 D.3; ADR-038 B, slice WS-S1), once the strong edges are
+/// closed — after the weak policy's settlement and, with ephemerons, their fixpoint — and before
+/// the weak pass, on the leader by either copy: each Symbol of the array copied to `at` in `to` is
+/// kept, its slot its new reference, when something else copied it — a method's literal or
+/// selector, a binding's key, a class's name, a field of any object, a traced root such as the
+/// interpreter's `KnownSelectors` — and dropped otherwise, its slot the tombstone. No entry moves
+/// and no hash is computed: the hash that places a Symbol is its own (its H1), so every probe
+/// sequence stays whole. Every empty slot takes the new `nil`: the array was copied untraced, so
+/// its slots hold from-space words. Then the table's `SIZE` and `TOMBSTONES` are stored. A Symbol
+/// is a value with no lifetime of its own: interned again later, it is `==` to every Symbol of its
+/// spelling (§1.1) and hashes alike.
 ///
-/// **In a re-form's copy** (ADR-033 G.7, H.9; slice WS-FC3) `map` is the region's slide: a region
-/// Symbol is kept at its new address where the re-form's mark found it live and dropped where only
-/// the table held it, as a semispace Symbol is; a folded Symbol, forwarded into the region, is kept
-/// there (the test build's seeded defect `fold-symbols` drops the first).
+/// A Symbol in the frozen region (ADR-033 stage C, G.3) is always kept, where it lies: the address
+/// tells it, before any load of its header (ADR-038 H (a), (c)).
+///
+/// **In a re-form's copy** (ADR-033 G.7, H.9; slice WS-FC3) `reform` is the region's slide and the
+/// region after it: a region Symbol is kept at its new address where the re-form's mark found it
+/// live and dropped where only the table held it, as a semispace Symbol is; a folded Symbol,
+/// forwarded into the region, is kept there (the test build's seeded defect `fold-symbols` drops
+/// the first). Such a copy **rebuilds** the table (ADR-038 H (b)): the kept Symbols are placed
+/// anew, in slot order, in the array of [`SymbolTable::shorten`]'s length, so that no tombstone is
+/// left.
 pub(crate) fn settle_symbols(
     from: View<'_>,
     to: View<'_>,
     nil: Oop,
-    table: SymbolTable,
+    table: &SymbolTable,
     at: usize,
-    map: Option<&crate::reform::RegionMap>,
-) -> u64 {
+    reform: Option<(&crate::reform::RegionMap, View<'_>)>,
+) -> SymbolsSettled {
     let shape = to.shape_at(at).expect("copied objects have valid headers");
     let body = at + shape.body_offset;
-    let mut kept = 0;
-    let mut dropped = 0;
-    let mut drop_folded = map.is_some() && crate::frozen::region::seeded("fold-symbols");
-    for i in 0..table.size {
-        let w = Oop::from_raw(to.load(body + i));
-        // ADR-033 stage C (G.3): a Symbol in the frozen region is always kept, where it lies (the
-        // test build's seeded defect drops it, G.8).
-        let frozen = w.is_reference() && crate::space::in_region_range(from.base, w.raw());
-        #[cfg(feature = "frozen-verify")]
-        if frozen && crate::frozen::region::defect() == Some(crate::frozen::region::Defect::Symbols)
-        {
-            dropped += 1;
-            continue;
+    let tombstone = crate::symbols::TOMBSTONE.raw();
+    let in_region = |w: u64| crate::space::in_region_range(from.base, w);
+    let (mut kept, mut dropped) = (0usize, 0usize);
+    let tombstones = if let Some((map, region)) = reform {
+        let mask = shape.len - 1;
+        debug_assert!(shape.len.is_power_of_two() && shape.len <= table.slots);
+        for i in 0..shape.len {
+            to.store(body + i, nil.raw());
         }
-        let frozen_survivor = || match map {
-            Some(m) => m.get(w).map(Oop::raw),
-            None => Some(w.raw()),
-        };
-        let survivor = if frozen {
-            frozen_survivor()
-        } else if w.is_reference() {
+        let mut drop_folded = crate::frozen::region::seeded("fold-symbols");
+        for i in 0..table.slots {
+            let Some(w) = table.symbol(from.load(table.body + i)) else {
+                continue;
+            };
+            let survivor = if in_region(w.raw()) {
+                map.get(w).map(Oop::raw)
+            } else {
+                match Header0::from_raw(from.load(from.index(w))).forwarding_address() {
+                    Some(addr) if drop_folded && in_region(addr) => {
+                        drop_folded = false;
+                        None
+                    }
+                    Some(addr) if addr != 0 => Some(addr),
+                    _ => None,
+                }
+            };
+            let Some(word) = survivor else {
+                dropped += 1;
+                continue;
+            };
+            let space = if in_region(word) { region } else { to };
+            let h1 = Header1::from_raw(space.load(space.index(Oop::from_raw(word)) + 1));
+            let mut slot = h1.ident_hash() as usize & mask;
+            while to.load(body + slot) != nil.raw() {
+                slot = (slot + 1) & mask;
+            }
+            to.store(body + slot, word);
+            kept += 1;
+        }
+        0
+    } else {
+        let empty = table.nil.raw();
+        for s in body..body + shape.len {
+            let w = to.load(s);
+            // The test build's seeded defect drops a region Symbol (ADR-033 G.8).
+            #[cfg(feature = "frozen-verify")]
+            if in_region(w)
+                && crate::frozen::region::defect() == Some(crate::frozen::region::Defect::Symbols)
+            {
+                to.store(s, tombstone);
+                dropped += 1;
+                continue;
+            }
+            // An empty slot and a region Symbol take one branch between them: they are nearly
+            // every slot (ADR-038 H) and alternate as the hashes fall, so that a branch each would
+            // be mispredicted at every fourth slot or so.
+            let (hole, frozen) = (w == empty, in_region(w));
+            if hole | frozen {
+                to.store(s, if hole { nil.raw() } else { w });
+                kept += usize::from(frozen & !hole);
+                continue;
+            }
+            if w == tombstone {
+                continue;
+            }
+            if !Oop::from_raw(w).is_reference() {
+                to.store(s, nil.raw());
+                continue;
+            }
             // A Symbol something else reached is forwarded; one in a discarded chunk (forwarding
             // address 0) cannot be — the table's Symbols are allocated outside every attempt
             // (ADR-019 C.6) — and goes with the dead ones.
-            match Header0::from_raw(from.load(from.index(w))).forwarding_address() {
-                Some(addr) if drop_folded && crate::space::in_region_range(from.base, addr) => {
-                    drop_folded = false;
-                    None
+            let h0 = Header0::from_raw(from.load(from.index(Oop::from_raw(w))));
+            match h0.forwarding_address() {
+                Some(addr) if addr != 0 => {
+                    to.store(s, addr);
+                    kept += 1;
                 }
-                Some(addr) if addr != 0 => Some(addr),
-                _ => None,
+                _ => {
+                    to.store(s, tombstone);
+                    dropped += 1;
+                }
             }
-        } else {
-            Some(w.raw())
-        };
-        match survivor {
-            Some(word) => {
-                to.store(body + kept, word);
-                kept += 1;
-            }
-            None => dropped += 1,
         }
-    }
-    // The slots past the survivors — the dropped entries' and those past the old `SIZE`, which
-    // still hold from-space words — become the new `nil`.
-    for i in kept..shape.len {
-        to.store(body + i, nil.raw());
-    }
+        table.tombstones + dropped
+    };
     let h0 = Header0::from_raw(from.load(from.index(table.table)));
     if let Some(addr) = h0.forwarding_address().filter(|&addr| addr != 0) {
         let t = to.index(Oop::from_raw(addr));
         let t_shape = to.shape_at(t).expect("copied objects have valid headers");
-        let size = Oop::small_integer(kept as i64).expect("a table size fits a SmallInteger");
-        to.store(t + t_shape.body_offset + symbol_table::SIZE, size.raw());
+        store_counts(to, t + t_shape.body_offset, kept, tombstones);
     }
-    dropped
+    SymbolsSettled {
+        dropped: dropped as u64,
+        slots: table.slots as u64,
+    }
+}
+
+/// Stores `SIZE` and `TOMBSTONES` of the symbol table whose first slot is at `body` in `space`.
+pub(crate) fn store_counts(space: View<'_>, body: usize, size: usize, tombstones: usize) {
+    use crate::symbols::count_oop;
+    space.store(body + symbol_table::SIZE, count_oop(size).raw());
+    space.store(body + symbol_table::TOMBSTONES, count_oop(tombstones).raw());
 }
 
 /// The weak pass (ADR-023 B.2) over the allocation-weak and application-weak objects copied to
@@ -1272,7 +1376,7 @@ impl SharedHeap {
     /// the new space is installed ([`EphemeronRootTable::settle`]). The image's symbol table, when
     /// the image root has one ([`SymbolTable::find`]), is weak on allocations under every source —
     /// a collection's and the load's alike (D.3, D.6) —: its array is copied first with its slots
-    /// untraced, and compacted after the fixpoint and before the weak pass ([`settle_symbols`]).
+    /// untraced, and settled after the fixpoint and before the weak pass ([`settle_symbols`]).
     ///
     /// **Which copy** (ADR-032 A.2, F item 4): the parallel copy on every platform, Windows'
     /// reservation arm included since slice WS-R1P.2, its one-thread setting when `threads` is 1;

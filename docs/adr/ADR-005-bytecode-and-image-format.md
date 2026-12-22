@@ -199,12 +199,12 @@ module documentation is the authoritative table. Essentials:
   identity class) and `extra_globals` entry, sorted by name; `Smalltalk` is both the special
   object and the global's value.
 - Special objects per `mt_core::layout::special_objects` (CLASS_TABLE holds class objects at
-  `0..n` and metaclass objects at `n..2n`; SYMBOL_TABLE sorted by UTF-8 bytes; WELL_KNOWN_CLASSES
-  by name, all 32 present — *amended 2026-10-17 (ADR-011): 50 from layout version 2, see the
-  notes below*). Image flags: `RUNTIME_LAYOUT_VERSION` in bits 0–15, `HAS_SOURCES`
-  in bit 16, `BOOTED` in bit 17 (set once the in-image boot phase has run, ADR-009). Exactly one
-  persisted root: the value-domain state bytes (`ValuesState`, 16 bytes) as
-  a completed ByteArray; `mt_boot::open_image` restores `mt_values::Values` from it. Boot order:
+  `0..n` and metaclass objects at `n..2n`; SYMBOL_TABLE sorted by UTF-8 bytes, *hashed since
+  image format 2 (the notes of slice WS-S1 below)*; WELL_KNOWN_CLASSES by name, all 32 present —
+  *amended 2026-10-17 (ADR-011): 50 from layout version 2, see the notes below*). Image flags:
+  `RUNTIME_LAYOUT_VERSION` in bits 0–15, `HAS_SOURCES` in bit 16, `BOOTED` in bit 17 (set
+  once the in-image boot phase has run, ADR-009). Exactly one persisted root: the value-domain
+  state bytes (`ValuesState`, 16 bytes) as a completed ByteArray; `mt_boot::open_image` restores `mt_values::Values` from it. Boot order:
   class records → completer installed and nil/true/false allocated uncompleted → symbols → class
   objects → value-class declarations (interned field, key and constraint Symbols) → nil/true/false
   completed → dictionaries, bindings, methods, globals, special objects.
@@ -687,7 +687,42 @@ the build interned (`lower`'s count, `BuildReport::stats`, is the upper bound); 
 through the same copy and, its roots reaching what the save's reached, drops nothing more. No
 version moves: a binary of layout 10 without the treatment (WS-W2.1's) reads such an image and
 keeps every Symbol, and an image of WS-W2.1 is compacted by its first collection under WS-W2.3.
-Two builds stay byte-identical, the boot and its collections being deterministic.
+Two builds stay byte-identical, the boot and its collections being deterministic. *Superseded by
+image format 2, below.*
+
+## Implementation notes (image format 2: the hashed symbol table, slice WS-S1, 2026-12-22)
+
+ADR-038 B and F and ADR-039 G (the administrator's decision D201). `mt_heap::FORMAT_VERSION` is
+**2** and `mt_core::layout::RUNTIME_LAYOUT_VERSION` **12**; the bytecode version stays 2. The two
+numbers cover both of the format's changes: this slice's symbol table and the hashed method
+dictionaries of ADR-039 B, slice WS-M1's.
+
+- **Section 4, the symbol table.** Special object 5 is `{ SYMBOLS. SIZE. TOMBSTONES }`
+  (`mt_core::layout::symbol_table`, `SLOT_COUNT` 3). `SYMBOLS` is a pointer array of 2^k slots, at
+  least 8, each `nil` (empty), the SmallInteger 0 (a tombstone, a dropped Symbol's slot) or a
+  Symbol, placed by linear probing from `hash & (2^k − 1)`, the hash the one its H1 holds: the
+  semantic hash of the image's salt and its bytes (`mt_heap::symbol_hash`). `SIZE` counts the
+  Symbols, `TOMBSTONES` the tombstones, the two together at most half the slots. The order is the
+  hashes' and no longer the spellings'.
+- **The builder** fills the table in the order of the spellings at the capacity the rehash rule
+  gives (the least 2^k of at least four times one more than the Symbols), so two builds of one
+  corpus stay byte-identical; the save's collection may leave tombstones, which an image may carry.
+- **The loader** validates the table before it relocates anything, and refuses the image at the
+  first of: another shape than the one above; more than half the slots in use; an entry that is no
+  completed byte value of the class Symbol; a stored hash that is not the hash of the salt and the
+  bytes; a Symbol behind an empty slot of its probe sequence, which no search would find; one
+  spelling twice; counts that are not the table's. A search ends at an empty slot and a comparison
+  trusts the stored hash, so an image that broke one of these would answer a second Symbol for one
+  spelling (§1.1).
+- **No older format is read before 1.0** (D201 (1)): the loader compares the format first and
+  answers "unsupported image format version 1: this ManyTalk reads format 2; rebuild it with
+  `manytalk build` (or `build --project`)", the image's path before it; `inspect` says the same. A
+  default image of another format in the working directory is refused, naming the image next to the
+  executable it was taken over, and is not rebuilt in the user's place (`session::ensure_image`). A
+  binary of format 1 refuses an image of format 2 by the same field.
+- **`manytalk version`** prints `(image format 2, bytecode 2, runtime layout 12)`
+  (`crates/manytalk/tests/cli.rs`, `crates/mt-boot/tests/image_round_trip.rs`,
+  `tools/tests/test_package.py`).
 
 ## Consequences
 

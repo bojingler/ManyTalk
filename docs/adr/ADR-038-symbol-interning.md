@@ -5,8 +5,8 @@ Symbols weak, with selectors and class names collected at a full collection wher
 (section H), no stopgap in the 0.8 series. Written by slice WS-S0, 0.9.0's design round (documents
 and untimed counts only, no runtime code changed), amended the same day after the review RV-S0 (the
 rehash rule, one hash function, the readers it had missed, the numbers restated, the block move
-weighed) and after D201 (slice WS-S0b: the decisions, section H). To be built by S1 and S2
-(section D).
+weighed) and after D201 (slice WS-S0b: the decisions, section H). S1 is built (the implementation
+notes at the end); S2, the hold, follows (section D).
 Date: 2026-12-17
 Spec: §1.1, §1.7.5, §2.2, §28.3, §33 (decision D2: the image is a build artefact of the sources).
 ADR-005 (the image format's section 4, "the weak symbol table"), ADR-019 C.6, ADR-021 C.3, ADR-023
@@ -445,3 +445,108 @@ The administrator's words, at about 13:56, answering this record's questions and
 3. **F22 and F23** (question 3): fixed by slice WS-K94 before 0.9, outside D201.
 4. **Option 1b** (question 4): no — "No need for any interim speed-up in the 0.8 that 0.9 will fix
    anyway."
+
+## Implementation notes (slice WS-S1, 2026-12-22)
+
+Slice WS-S1 built sections B, C, E, F and H and ADR-039 G's move of the format on main 2b46449a;
+ADR-039's dictionaries, slice WS-M1's, share the two version numbers (image format 2, runtime layout
+12).
+
+**The parts.**
+
+- **`mt_heap::symbols`** is the one module that knows the layout: `slots_for` (the rehash rule),
+  `has_room` (the load factor), `places` (the builder's placing), and on the shared heap
+  `symbol_hash`, `find_symbol`, `insert_symbol`, `symbols` and the loader's `validate`. The
+  interpreter's `intern` and `find_symbol`, the live compiler, the builder and `ImageView` call it;
+  none probes on its own. `insert_symbol` answers what the caller must do next: the Symbol interned
+  (its own or the one another worker interned meanwhile), or the slots of the array to allocate —
+  outside the lock — before it asks again.
+- **One hash**: `mt_heap::symbol_hash(salt, bytes)`, with the mixer in `mt-heap` and re-exported by
+  `mt-values`, since the loader and the probes stand below `mt-values`. `intern` computes it once
+  and completes the Symbol with it. The builder of `mt-boot`, `TestCompleter` and the tests' images
+  use it for Symbols; `StubValues`, which knows no classes, for every byte value.
+- **The collectors.** The copy, the serial oracle and the compaction write a tombstone for a dropped
+  Symbol and the new `nil` in every empty slot, and move no entry. A re-form's copy rebuilds the
+  table.
+- **The refusal** of an image of format 1 names the path and the remedy (ADR-039 G, ADR-005's
+  notes), at `run`, `test`, `serve`, `mcp`, `verify` and `inspect`.
+
+**Where the slice departs from the text above, or says more.**
+
+1. *The layout is 12*, not 11, which slice WS-PF6 took for the RESIZED bit (D205).
+2. *A re-form never lengthens the table.* It rebuilds it in the rule's slots for the Symbols the
+   mark found live, at most the current ones: the array is copied into the semispace whose room the
+   re-form has already tested. A table that stays shorter than the rule asks for is rehashed by the
+   next insertion that needs it.
+3. *An insertion at the threshold rehashes even where a tombstone lies on its way*, as section B
+   says; reusing the tombstone there would save one rehash and add a case to the rule.
+4. *The loader refuses two things more*: an entry that is no completed byte value of the class
+   Symbol, and one spelling twice.
+5. *The weak pass takes one branch for an empty slot and a region Symbol together*. Written with a
+   branch each it took twice the time at application size, the two alternating as the hashes fall.
+6. *"Every size from 1 to 2^16"* (section E, churn) is run as 50 000 rounds at every live set of 2^k
+   and one below and above it for k from 0 to 16, on the shared functions with the drops made by
+   hand; as arithmetic over the rule at every live set between; and with real collections at small
+   live sets. The cluster of 10 000 names is made of names whose home slots fall in one window of 64
+   slots, since 10 000 names of one home slot take a search of hundreds of millions.
+7. *`gc-log`* gains `symbol_slots` beside `symbols_ns`.
+
+**The counts, before and after.** The evidence's doits and points, the evidence's counting patch on
+2b46449a and its counterpart on the slice (neither merged), untimed. "Before" and "after" are
+entries moved an operation; the slots read are the mean over the doit's searches, hits and misses
+together.
+
+| Point | a class (`lc`) | a method (`lm`) | a class through `PackageManager` (`lp`) | a new name (`intern`) | read a search: before | after |
+|---|---|---|---|---|---|---|
+| `c0` | 25 011 → 0 | 4 917 → 0 | 125 852 → 0 | 7 325 → 0 | 13.4 | 1.2 to 1.4 |
+| `c1000m4` | 37 013 → 0 | 8 923 → 0 | 221 904 → 0 | 10 326 → 0 | 13.9 | 1.1 to 1.2 |
+| `c10000m14` | 345 013 → 0 | 145 077 → 0 | 3 387 354 → 0 | 87 326 → 0 | 17.0 | 1.1 to 1.2 |
+| `c30000m10` | 745 013 → 0 | 305 277 → 0 | 7 149 154 → 0 | 187 326 → 0 | 18.1 | 1.1 to 1.2 |
+
+- **1 000 classes through `PackageManager`** at `c30000m10` (section E's load): 23 003 Symbols
+  interned, 0 entries moved, 0 rehashes, 312 926 slots read by 275 098 searches; before, 7 171
+  million entries moved. No other step of the load is counted here; S2 times it.
+- **The reference suite** (today's image): 500 896 searches read 562 760 slots and compared 497 444
+  entries' bytes, where 500 898 searches made 6.5 million comparisons. **The bootstrap fixpoint**:
+  360 021 searches, 402 276 slots, 2.8 million bytes compared against 14.4 million.
+
+**The weak pass's share of a global stop** (section H (d)). Counted with the `gc-log` build, eight
+requested collections a run, the parallel executor, on a machine other work shared, two rounds:
+ratios of one stop, no timed reading. The medians' range:
+
+| Point | Slots | the region on: before | after | `--gc-frozen-code off`: before | after |
+|---|---|---|---|---|---|
+| `c0` | 65 536 | 6 to 11 % | 10 to 21 % | 12 to 13 % | 18 to 46 % |
+| `c10000m14` | 1 048 576 | 9 to 10 % | 21 to 22 % | 31 to 32 % | 52 to 59 % |
+| `c30000m10` | 2 097 152 | 7 to 8 % | 20 to 22 % | 38 to 41 % | 63 % |
+
+It is **above 5 % at every size**, so section H (d)'s follow-up is due. It was above 5 % before the
+slice too: the pass is one thread's while the copy is up to sixteen's. The slice's pass reads 2^k
+slots where the old one read `SIZE` entries (about 1.8 ms against 0.6 at application size, for scale
+only), and without the region it loads the Symbols' headers in the order of the hashes, where the
+order of the names was nearly the builder's allocation order (about 16 ms against 5; the cause read
+from the code, not profiled). The array's own copy grows as well, 16 MiB for 4. A second table, as
+section H proposes, spares the pass the region's Symbols only. **The slice proposes another form
+first**: a slot of the hashed table depends on no other, so the pass can be split over the
+collection's threads, which the sorted table's compaction in order did not allow, and that serves
+both settings.
+
+**The forcing tests** (`crates/mt-heap/src/symbol_tests.rs` unless named). Those of the table's
+module cannot be built on the base, which has no shared functions; each was seen failing under a
+seeded defect instead.
+
+| Test | What it forces | Seen failing under |
+|---|---|---|
+| `a_million_names_are_interned_by_probes_that_stay_short` | 2^20 insertions: every name found, the counts exact, at most half in use, each rehash into four times the need, under 3 slots an insertion | twice the need, doubling, three quarters full, bytes compared always |
+| `every_collector_drops_what_nothing_holds_and_moves_no_entry` | 100 000 Symbols, half held, by the copy and the compaction: tombstones and the new `nil` in place, a dropped name interned anew | a dropped slot left `nil` (in each collector), an empty slot keeping the old `nil`, a probe that ends at a tombstone |
+| `a_re_form_drops_the_regions_symbols_and_rebuilds_the_table`, `a_re_form_brings_an_emptied_table_down_to_the_least_one` | a re-form's rebuild, without tombstones | the table not shortened, made too short, a region Symbol not counted |
+| `tombstones_fill_the_table_to_the_rehash_that_clears_them`, `churn_at_every_rehash_point_…`, `the_rehash_rule_is_amortised_at_every_live_set`, `churn_under_collections_…` | the threshold, under 2 entries rehashed an insertion, 2 to 8 slots a live entry | twice the need, doubling, tombstones not counted |
+| `names_of_one_hash_are_distinct_symbols`, `a_cluster_of_ten_thousand_names_costs_probes_linear_in_it`, `near_identical_long_names_are_compared_once_a_lookup` | equal hashes, a cluster, names of 1 000 bytes and of 1 MiB; the comparisons counted | a hash match taken for the name (it never ends), bytes compared always |
+| `an_image_with_a_table_no_probe_can_trust_is_refused`, `a_saved_table_is_loaded_as_it_was` | each fault of the loader's list crafted into an image | eight of its checks removed in turn, and the call |
+| `mt-interp` `executor.rs`: the table's growth and its tombstones under concurrent interning and collector stress | one Symbol a spelling, none lost, at four workers | an insertion without the second look under the lock |
+| `mt-interp` `interp.rs`, `mt-boot`'s `heap_builder` tests and `image_round_trip.rs` | one hash in every completer; the builder's placing; two builds byte-identical | FNV in `StubValues`, in `TestCompleter`; the names' order kept |
+| `manytalk` `cli.rs`, `lookup.rs` | an image of format 1 refused by each command; a stale default image | the version not compared; the default image not looked at |
+
+On the base itself fail the tests that name the format (`cli.rs`, `lookup.rs`,
+`image_round_trip.rs`, `mcp.rs`): it reads format 1. `executor.rs`'s first test is the base's, on
+the hashed table.
