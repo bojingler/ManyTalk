@@ -24,7 +24,7 @@ command's default, stays interpreted. Implicit speculation (Level 0) is an exper
 `--low-latency`, in which each process collects its short-lived objects without stopping the
 others ([ADR-037](docs/adr/ADR-037-process-local-young-space.md)). What it leaves out is refused
 before any effect, with a test: see the
-[staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-08).
+[staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-09).
 
 | Release | Date | What it brought |
 |---|---|---|
