@@ -1787,14 +1787,22 @@ impl Session {
                 workers.max(1) as usize,
                 worker_group_spread(),
             );
-            for i in 1..workers.max(1) {
-                let worker_heap = shared.attach(WorkerId(i));
-                let worker_interp = interp.sibling(
-                    &worker_heap,
-                    Box::new(ValuesAdapter(values.clone())),
-                    Box::new(BigIntegerAdapter(values.clone())),
-                    Box::new(host(&values)),
-                );
+            // Every handle is attached before the first worker runs: `attach` waits for a round in
+            // progress, and a round a running worker leads waits for this thread's own handle. No
+            // process is ready here today, so none leads one; a saved image's would be.
+            let others: Vec<_> = (1..workers.max(1))
+                .map(|i| {
+                    let worker_heap = shared.attach(WorkerId(i));
+                    let worker_interp = interp.sibling(
+                        &worker_heap,
+                        Box::new(ValuesAdapter(values.clone())),
+                        Box::new(BigIntegerAdapter(values.clone())),
+                        Box::new(host(&values)),
+                    );
+                    (i, worker_interp, worker_heap)
+                })
+                .collect();
+            for (i, worker_interp, worker_heap) in others {
                 let thread = std::thread::Builder::new()
                     .name(format!("mt-worker-{i}"))
                     .spawn(move || {
