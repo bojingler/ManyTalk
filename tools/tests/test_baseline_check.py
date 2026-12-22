@@ -780,7 +780,7 @@ class BenchOutputTests(unittest.TestCase):
 
         caller = {"MANYTALK_JIT": "on", "MANYTALK_JIT_STATS": "stats.txt", "MANYTALK_JIT_STRESS": "exit",
                   "MANYTALK_JIT_CODE_BUDGET": "1M", "MANYTALK_GC_STRESS": "10000", "MANYTALK_GC_FROZEN_CODE": "off",
-                  "MT_MEASURING_LOCK_TEST_MARK": "kept"}
+                  "MANYTALK_METHOD_CACHE_SETS": "64", "MT_MEASURING_LOCK_TEST_MARK": "kept"}
         report = baseline_check.Report()
         with mock.patch.dict(os.environ, caller), mock.patch.object(baseline_check, "cpu_usage", return_value=1.0), \
                 mock.patch.object(baseline_check.subprocess, "run", side_effect=fake_run):
@@ -789,14 +789,16 @@ class BenchOutputTests(unittest.TestCase):
         environment = calls[1][1]["env"]
         self.assertEqual(environment["MANYTALK_JIT"], "off")
         self.assertEqual(sorted(key for key in environment if key.upper().startswith("MANYTALK_JIT")), ["MANYTALK_JIT"])
-        # The collector's settings go too (as tools/level0_diff.py's runs drop them): the shipped ones run.
+        # The collector's settings and the method cache's go too (as tools/level0_diff.py's runs drop
+        # them): the shipped ones run.
         self.assertNotIn("MANYTALK_GC_STRESS", environment)
         self.assertNotIn("MANYTALK_GC_FROZEN_CODE", environment)
+        self.assertNotIn("MANYTALK_METHOD_CACHE_SETS", environment)
         self.assertEqual(environment["MT_MEASURING_LOCK_TEST_MARK"], "kept")
         self.assertEqual(environment.get("PATH"), os.environ.get("PATH"))
         self.assertIn("bench: the binding arm, the JIT off (D172): MANYTALK_JIT=off cargo bench -p mt-conformance "
                       "--bench family_costs -- --runs 3 --only scaling --brackets off (no other MANYTALK_JIT* "
-                      "setting, nor MANYTALK_GC_STRESS or MANYTALK_GC_FROZEN_CODE, inherited)", report.lines)
+                      "setting, nor MANYTALK_GC_STRESS, MANYTALK_GC_FROZEN_CODE, MANYTALK_METHOD_CACHE_SETS, inherited)", report.lines)
         self.assertEqual(report.failures, [], report.lines)
         # The environment alone: any spelling of a MANYTALK_JIT* key is dropped (Windows' keys ignore
         # case), MANYTALK_JIT=off set where nothing was.

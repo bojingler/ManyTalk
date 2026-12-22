@@ -107,8 +107,9 @@ section's quiet readings before and after it marking a disturbed run as before; 
 binding arm, the JIT off, item 7: ``MANYTALK_JIT=off`` in its environment and no other
 ``MANYTALK_JIT*`` setting of the caller's inherited, since the release gate unsets the JIT's
 settings at its start and the rerun would otherwise read the shipped JIT-on arm against criteria
-that bind the JIT off; nor ``MANYTALK_GC_STRESS`` or ``MANYTALK_GC_FROZEN_CODE``, so that the rerun
-reads the shipped collector's settings), on a quiet machine — total CPU usage (user + sys of the
+that bind the JIT off; nor ``MANYTALK_GC_STRESS``, ``MANYTALK_GC_FROZEN_CODE`` or
+``MANYTALK_METHOD_CACHE_SETS``, so that the rerun reads the shipped settings of the collector and of
+the method cache), on a quiet machine — total CPU usage (user + sys of the
 second sample of ``top -l 2 -n 0 -s 2``; elsewhere as ``tools/machine.py cpu`` reads it, on Windows
 every processor group's) below 5 %, the owner's rule, waited for up to ``--quiet-wait`` seconds —
 and under the measuring lock: the tool waits while the lock file exists (polling every 2 s), creates
@@ -184,9 +185,10 @@ FROM_0_8 = (0, 8)
 # JIT line (`support::jit_setting`, every spawning bench since 0.8: ``- JIT: `MANYTALK_JIT=off` for
 # every doit that states no `--jit` (ADR-036 F)``) says which arm ran.
 BENCH_JIT = {"MANYTALK_JIT": "off"}
-# The settings the rerun drops besides every ``MANYTALK_JIT*``: the collector's, which would change
-# what it reads (as ``tools/level0_diff.py``'s runs drop them), so that the shipped settings run.
-BENCH_DROPPED = ("MANYTALK_GC_STRESS", "MANYTALK_GC_FROZEN_CODE")
+# The settings the rerun drops besides every ``MANYTALK_JIT*``: the collector's and the method
+# cache's (ADR-039 I), which would change what it reads (as ``tools/level0_diff.py``'s runs drop
+# them), so that the shipped settings run.
+BENCH_DROPPED = ("MANYTALK_GC_STRESS", "MANYTALK_GC_FROZEN_CODE", "MANYTALK_METHOD_CACHE_SETS")
 BENCH_JIT_LINE = re.compile(r"^-\s*(JIT:.*\S)")
 BENCH_JIT_OFF = re.compile(r"`MANYTALK_JIT=off`")
 # The version a section's heading opens with (``## ManyTalk 0.8: …``, ``## ManyTalk 0.8.1: …``),
@@ -867,10 +869,10 @@ def release_lock(lock: Path) -> None:
 
 def bench_environment(base: Mapping[str, str] | None = None) -> dict[str, str]:
     """The bench's environment (contract item 7; D172): ``base`` (the process's own by default)
-    less every ``MANYTALK_JIT*`` setting and the collector's ``BENCH_DROPPED``, with
+    less every ``MANYTALK_JIT*`` setting and those of ``BENCH_DROPPED``, with
     ``MANYTALK_JIT=off`` — the binding arm, whatever the caller's shell holds or the release gate,
     which unsets the JIT's settings at its start, leaves: the shipped default, the JIT on, is not
-    the arm the checks bind, and the collector runs its shipped settings."""
+    the arm the checks bind, and the collector and the method cache run their shipped settings."""
     source = os.environ if base is None else base
     environment = {key: value for key, value in source.items()
                    if not key.upper().startswith("MANYTALK_JIT") and key.upper() not in BENCH_DROPPED}
@@ -908,8 +910,7 @@ def run_bench(repo: Path, lock: Path | None, quiet_wait: float, report: Report) 
             report.fail(f"bench: {' '.join(BUILD)} failed: {shorten(build.stderr.strip(), 300)}")
             return None
         report.ok("bench: the binding arm, the JIT off (D172): MANYTALK_JIT=off " + " ".join(BENCH)
-                  + " (no other MANYTALK_JIT* setting, nor MANYTALK_GC_STRESS or MANYTALK_GC_FROZEN_CODE, "
-                  "inherited)")
+                  + " (no other MANYTALK_JIT* setting, nor " + ", ".join(BENCH_DROPPED) + ", inherited)")
         bench = subprocess.run(BENCH, cwd=repo, capture_output=True, text=True, env=bench_environment())
         sys.stdout.write(bench.stdout)
         if bench.returncode != 0:
@@ -962,7 +963,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--with-benches", action="store_true",
                         help="rerun family_costs --only scaling --runs 3 --brackets off on a quiet machine under the "
                              "measuring lock, in the binding arm: MANYTALK_JIT=off, no other MANYTALK_JIT* "
-                             "setting, MANYTALK_GC_STRESS or MANYTALK_GC_FROZEN_CODE inherited (D172)")
+                             "setting inherited, nor " + ", ".join(BENCH_DROPPED) + " (D172)")
     parser.add_argument("--bench-output", metavar="FILE", help="read a saved bench output instead of running the bench")
     parser.add_argument("--lock", metavar="FILE", default=os.environ.get("MT_MEASURING_LOCK"),
                         help="the measuring lock file (default $MT_MEASURING_LOCK; none when unset)")
