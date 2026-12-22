@@ -55,8 +55,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **`check.sh`'s interrupt tests on Windows** (0.8.2's known limit; D202):
   `tools/tests/test_check_interrupt.py` hands its bash program to bash as a file instead of one
   `-c` argument, which Git Bash's runtime cut at 8 186 characters; both Windows tests pass again.
-- **A heap test that hung on a loaded machine** (WS-K66, WS-K99; slice WS-S3): a finished worker's
-  handle stayed attached, and the last collection waited for it for ever. The test's defect alone.
+- **A heap test that hung on a loaded machine** (WS-K66, WS-K99; slice WS-S3), in two places: a
+  collection waited for the handle of a worker that had finished, or for the main thread's while
+  that attached the next worker, which waits for the collection. The test's defects alone.
 
 ### Changed
 
