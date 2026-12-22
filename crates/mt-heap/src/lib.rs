@@ -600,8 +600,9 @@ pub struct HeapConfig {
     /// threads did faster than one in the session's count-up. With it each collection copies with
     /// one thread while the last copy's live words L lie below it and with min(`copy_threads`,
     /// ⌊L ÷ V₀⌋) threads above it, so that every thread has at least a break-even's worth of
-    /// copying; L is an exact count (C.3), so the count follows the program, not the layout. 0 (the
-    /// default, and `--gc-threads`) copies every collection with `copy_threads`.
+    /// copying; L is an exact count (C.3), so the count follows the program, not the layout, and
+    /// leaves out the symbol table's array, which no thread copies (slice WS-S3c). 0 (the default,
+    /// and `--gc-threads`) copies every collection with `copy_threads`.
     pub copy_break_even_words: usize,
     /// Which full collections compact the active semispace in place instead of copying it
     /// (ADR-034 B.1; slices WS-RC1, WS-RC2, WS-RC2d; `manytalk --gc-compact WHEN`,
@@ -886,6 +887,8 @@ pub struct SharedHeap {
     /// The live words of the last copy, a collection's or the load's, exactly (ADR-032 C.3): the
     /// threads' copy chunks grow with it (A.4).
     live: AtomicUsize,
+    /// The words of `live` that choose the next collection's threads ([`SharedHeap::note_live`]).
+    counted: AtomicUsize,
     /// The chunk table with its chunk list per label (ADR-020 A.5).
     chunks: Mutex<ChunkTable>,
     /// Every attempt label open on a worker, with that worker: one worker at a time (ADR-020
@@ -1266,6 +1269,7 @@ impl SharedHeap {
             threshold: AtomicUsize::new(initial),
             capacity: AtomicUsize::new(initial),
             live: AtomicUsize::new(0),
+            counted: AtomicUsize::new(0),
             chunks: Mutex::new(ChunkTable::default()),
             open_attempts: Mutex::new(HashMap::new()),
             nil: AtomicU64::new(0),

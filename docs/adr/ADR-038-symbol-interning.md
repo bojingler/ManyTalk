@@ -7,7 +7,7 @@ and untimed counts only, no runtime code changed), amended the same day after th
 rehash rule, one hash function, the readers it had missed, the numbers restated, the block move
 weighed) and after D201 (slice WS-S0b: the decisions, section H). S1 is built, and
 S3, the weak pass split over the collection's threads (the implementation notes at the end); S2, the
-hold, follows (section D).
+hold, is read (the notes of slice WS-M3, 2026-12-22): no second table.
 Date: 2026-12-17
 Spec: §1.1, §1.7.5, §2.2, §28.3, §33 (decision D2: the image is a build artefact of the sources).
 ADR-005 (the image format's section 4, "the weak symbol table"), ADR-019 C.6, ADR-021 C.3, ADR-023
@@ -258,6 +258,7 @@ H's.
    tests): the forcing tests below; `scripts/check.sh`; the counts of this record taken again on the
    slice's build (the evidence's table, before and after), untimed.
 2. **S2, the hold** (S; documents): the timed rows of section G against main, on the release Mac.
+   Read on 2026-12-22 (the notes of slice WS-M3).
 3. Before either, as fixes of their own that need no format change: F22 and F23 below, which slice
    WS-K94 fixed. No stopgap in the 0.8 series (D201 (3)): option 1b is closed.
 
@@ -314,7 +315,8 @@ nothing grows — a hash in place of a binary search on every lookup by name —
 against main at L0 and L1 on the release Mac: the `interp` rows of `platform_costs` (no row moves:
 none interns), the reference suite's wall, and three rows written for it (`asSymbol` of an existing
 name, of a new name, and a class through `PackageManager`) at today's size and at `c30000m10`,
-under D55's floor, about 30 minutes.
+under D55's floor, about 30 minutes. *Read on 2026-12-22*: every one of them level or faster but
+two interpreter rows at 1 to 2 % (the notes of slice WS-M3).
 
 ### H. Selectors and class names at a full collection (D201 (2))
 
@@ -364,8 +366,15 @@ helps." What a full collection is in this heap, and where the restriction helps:
   too (the notes of slice WS-S3); since slice WS-S3b no thread copies the array beside it. **The
   measure is a collection's pause, not the share** (the integrator, 2026-12-22): with the array's
   cost counted the share stays above 5 % (the notes of slice WS-S3b), and it says nothing about
-  whether a program waits longer than it did. The hold compares the pauses with main's before
-  0.9.0, in today's image and at 30 000 classes; a second table is off unless they are longer.
+  whether a program waits longer than it did. The hold compared the pauses with main's before 0.9.0,
+  in today's image and at 30 000 classes, by a rule fixed before it: a second table is off unless
+  p99 is longer by more than 5 % at either size.
+- *Read 2026-12-22 (slice WS-M3):* C's p99 is 1.032 of what it was in today's image and 0.920 at
+  30 000 classes, so **no second table is built**. The median pause of today's image did grow, by
+  7.5 % or 0.024 ms; at 30 000 classes it shrank by 8 %. Pooled over all its runs, today's image's
+  p99 is 1.18: its cause is the number of threads planned, which counts the table's array among the
+  live words, and not the pass, so no second table is needed to cure it (the notes of slice WS-M3;
+  slice WS-S3c).
 
 ## Consequences
 
@@ -779,8 +788,8 @@ ended without a release.
 words or zero. In the test builds and under `heap-verify` the reservation fills them with a word
 that no space covers (`UNSETTLED`), so that an early reader, or a slot never settled, fails at once
 and not by chance. **If a collection fails in between,** nobody sees them: a panic ends the
-process, or, where the leader is alone in the stop and has no helper (one thread, or a small table's
-own pass once the helpers are gone), it unwinds with the to-space not installed, and
+process, or, where the leader is alone in the stop and has no helper (one thread; until slice
+WS-S3c a small table's own pass too), it unwinds with the to-space not installed, and
 from-space, half forwarded, is as unusable as it was before this slice; a refused commit on Windows
 ends the process.
 
@@ -816,8 +825,8 @@ arm here, the region on (S3's rounds, on a less busy machine, 4.5 to 5.8 %). It 
 now, since it does what the leader's copy did before it: the cold read of the old array and the cold
 store of the new one. So with the array's cost counted, which S3's table left out, the share at
 application size is between a quarter and a third of what it was, and by these counts **still above
-5 %** in the default configuration. What follows is decided by the timed pauses against main before
-0.9.0, as section H (d) says.
+5 %** in the default configuration. The pauses decided what follows, as section H (d) says (the
+notes of slice WS-M3).
 
 **The forcing tests.** S3's sixteen defects, and six of them again without the guard, were each
 caught on this form. New ones, in `symbol_tests.rs`:
@@ -839,3 +848,141 @@ shared at 4, 8 and 15 threads. An image built by this form is byte for byte the 
 that claimed it, and only its scan is shared, so any other array of a million slots costs its thread
 what the table's did, about 0.6 ms for 8 MiB. It holds up nobody else: the threads have the rest of
 the heap meanwhile, which they did not have while the leader copied the table's array first.
+
+## Notes of slice WS-M3 (2026-12-22): the hold
+
+S2 is read: main at ccb0cbfb (format 2) against 1e559c2d, the tree before 0.9.0, at L0 and L1 on the
+release Mac under D55's floor. The rule, the builds, every row and its ranges are in
+`crates/mt-conformance/benches/RESULTS.md`, section "WS-M3: 0.9.0's holds".
+
+**What interning and loading cost** (medians, L0 and L1; ratios are format 2's over format 1's):
+
+| Row | Today's image: before → after | Ratio | `c30000m10`: before → after | Ratio |
+|---|---|---|---|---|
+| `asSymbol` of an existing name | 361, 362 → 284, 289 ns | 0.787, 0.797 | 397, 396 → 291, 291 ns | 0.733, 0.735 |
+| `asSymbol` of a new name | 65 → 0.48 µs | 0.007 | 1 413, 1 421 → 0.58, 0.57 µs | 0.0004 |
+| A class of 12 methods by `PackageManager` | 17.0 → 14.2 ms | 0.836, 0.835 | 58.6, 58.7 → 14.5 ms | 0.247 |
+
+So the hash in place of the binary search, the price section G asked about, is none: a lookup by
+name is faster at both sizes. A new name costs nearly the same at every size, and so does a class.
+The new names here fall all over the names' order, so format 1's times are those of an average
+place; the context's counts are of names that moved 83 % of the table, on an older tree. The
+reference suite's wall is level (0.990 and 1.001 over the tests both trees have). None of
+`platform_costs`' `interp` rows interns, and all but two are within 1 % at one layout or both; the
+two, `ifNotNil` and `garbage`, are in ADR-039's notes of this slice and in RESULTS.md.
+
+**The pauses, which decide H (d)** (1 000 requested collections a run beside 14 allocating Tasks, 15
+workers, the JIT on, 14 runs an arm; each run's own quantile, then the median over the runs):
+
+| Image | p50, ms | p99, ms | The longest of a run, ms |
+|---|---|---|---|
+| Today's | 0.327 → 0.351 (+0.024; **1.075**) | 0.619 → 0.638 (+0.019; 1.032) | 0.656 → 0.665 (+0.009; 1.014) |
+| `c30000m10` | 3.924 → 3.592 (-0.332; 0.916) | 4.404 → 4.051 (-0.353; 0.920) | 5.003 → 4.807 (-0.196; 0.961) |
+
+- *No second table.* The limit was p99 longer by more than 5 % at either size. Where a table of the
+  region's Symbols apart would save the most, at 30 000 classes, the pause is already shorter than
+  before 0.9.0.
+- *Today's image pauses longer*, by 7.5 % in the median: with 7 or 8 copy threads the pass and the
+  helpers' end take about 46 µs where the old pass took 24, and the roots, without the leader's copy
+  of the array, give 25 µs back, while the scan takes 16 more (medians of the `gc-log` builds, for
+  scale). The table there has 65 536 slots for the some 13 000 entries of the sorted array. One
+  pause of 14 000 took 3.9 ms, where the longest before was 0.76.
+- *The medians hide a slower mode.* Over all pauses of today's image pooled, p99 is 1.18 of what it
+  was. A collection plans min(knee, L ÷ V₀) threads (ADR-032 D.4). The start's count-up is unchanged
+  and finds a knee of 8 or of 15 about as often as before; L, the last copy's live words, went from
+  114 700 to 181 000, because the copy counts the array's 65 536 slots, which no thread copies any
+  more. At a knee of 8 both trees plan 8 threads, and p99 is 0.618 and 0.634 ms, the pass's own
+  price. At a knee of 15 the old tree planned 12 and this one plans 15: p99 is 0.682 and **0.845
+  ms**, with 12 or 13 threads the scan taking 177 to 188 µs for 138 and the wait for the helpers'
+  end 38 to 40 for 12. An image of 30 000 classes plans the knee either way. Slice WS-S3c takes the
+  array out of L; the hold's repeat reads it.
+- *The share of a stop, corrected.* The hold reads the array's place, the pass and the helpers' end
+  together at 13.2 and 14.8 % in today's image (L0 and L1), where the notes of slice WS-S3b have 9.9
+  to 13.4 % from a machine other work shared, and at 7.4 and 7.5 % at `c30000m10`, within their 6.5
+  to 8.5 %.
+
+## Implementation notes (slice WS-S3c, 2026-12-22)
+
+**The array asks for no threads.** A collection counts its threads from the last live words L
+(ADR-032 D.4): one for each break-even volume V₀ of copying, at most the knee. The hashed table's
+array is a live object like any other, 65 538 words in today's image, so L rose from about 114 000
+to about 180 000 words with it and the count from 12 threads to 15 or 16 — for words that no thread
+copies since slice WS-S3b. L for the count leaves the array out now, its headers with it
+(`SharedHeap::note_live`). The pass over its slots has a rule of its own for its threads,
+`SymbolPass::ranges`.
+
+- *Every collector and the load* note L at one place, so the first collection, whose L is the
+  image's, a compaction and a re-form, whose table is shorter afterwards, count alike.
+- *Everything else reads the live words with the array*: the statistics and `gc-log`, the heap
+  rule's threshold, the mark past which the copy threads are made, and the size of a thread's copy
+  chunk. So at a given thread count the to-space is laid out as before.
+- *A heap of an application's size* keeps its count: at 30 000 classes 3.6 million words are left of
+  5.7 million, enough for some 200 threads at the larger V₀ below.
+
+The threads planned for today's image, with V₀ fixed at the two values its sweep finds most (a test
+knob), the knee the start's own; 20 starts an arm and V₀, each with 20 requested collections beside
+14 allocating Tasks. Counts, no timed reading:
+
+| Knee | V₀, words | before 0.9.0 | the array counted | without it |
+|---|---|---|---|---|
+| 16 | 9 198 | 12 (11 to 13) | 16 | 12 (11 to 13) |
+| 16 | 18 367 | 6 (5 at times) | 9 (10 at times) | 6 (5 at times) |
+| 8 | 9 198 | 8 | 8 | 8 |
+
+At 30 000 classes a start plans its knee, 8 or 16, before and after. `--gc-threads N` switches V₀'s
+rule off and plans N, as before.
+
+**The forcing test**, `a_collections_threads_are_counted_without_the_tables_array`
+(`symbol_tests.rs`): two images that differ in the table's length alone, one 32 times the other's,
+plan the same threads after the load, a copy, a compaction and a re-form, and an application-sized
+heap the knee. Seeded, each caught: the count taken from all live words, after the load alone,
+after a copy alone, after a compaction alone; and an array measured an eighth short.
+
+**The leader's pass overlaps the helpers' end.** Today's table is shared at up to 8 threads; at 12
+or 15 the leader settles it alone. It did so after the job's end, the wait until every helper has
+left (`gc-log`'s `join`), so the two added up. No phase follows the pass, so the leader finishes the
+job first now, settles while the helpers leave, and waits for them after it
+(`Leader::settle_alone`). The same holds for a re-form's rebuild. The compaction's pass is followed
+by more phases and is unchanged, as is a shared pass.
+
+- *What the pass reads is there without that wait.* A helper stores every forwarding header and
+  every word of to-space inside a phase, before it counts itself out of it (`left`, a release); the
+  leader has left the phase, the last scan's too, only once every helper registered in it was
+  counted (an acquire), and none registers in a phase that ended. `copy_model.rs` checks this form
+  too: one phase, the finish, the pass, the retract, with its property V and four seeded defects,
+  each found.
+- *What a helper still touches as it leaves:* the phase word and the `finished` flag, by loads; its
+  own lane, with its counters, open chunk and records, which it hands over under a mutex; the job
+  slot's words. The pass reads and stores none of these, and the leader merges the lanes after the
+  wait, as before.
+- *A panic in this pass* ends the process now where the copy had helpers, as one anywhere else in
+  the leader's part does (ADR-032 A.3).
+
+Medians of 600 requested collections, `gc-log`, a machine other work shared; for scale only, no
+timed reading:
+
+| Today's image | Threads | pass + wait: before | after | the wait left |
+|---|---|---|---|---|
+| the region on | 12 | 91 µs | 64 µs | 2 µs |
+| | 15 | 100 µs | 65 µs | 3 µs |
+| `--gc-frozen-code off` | 12 | 279 µs | 235 µs | 10 µs |
+| | 15 | 301 µs | 246 µs | 11 µs |
+
+At 8 threads, and at 30 000 classes at 8 and 15, where the threads share the pass, nothing moved. In
+a probe build every helper had left before the leader's pass ended in 1 197 of 1 200 collections at
+12 and 15 threads.
+
+*Not taken: the pass shared among eight of the threads*, the others kept out of its phase. Read in
+the same probe, with the region on it left more than the overlap (81 and 102 µs at 12 and 15
+threads, against 67), since the wait still came after it, and it is the condition in the job's
+protocol that slice WS-S3 left out. With the region off it left less (138 and 169 µs, against 221
+and 231): there each Symbol's header is loaded and the work is worth more threads. The region is on
+by default.
+
+**The forcing tests of the overlap** (`symbol_tests.rs`):
+`the_leader_settles_while_the_helpers_leave` holds every helper that took a seat at its exit, its
+lane still in its hands, until the leader has settled the table, at 12 to 15 threads, with the
+region and without it, and for a re-form; the table, its counts and the Symbols dropped are the
+serial copy's. The ephemerons' chain of slice WS-S3 runs with the leader's pass too. Seeded, each
+caught: the wait before the pass, the job not finished before it, the pass before the weak policy
+and the fixpoint, the pass left out, a re-form's pass without the region's map.

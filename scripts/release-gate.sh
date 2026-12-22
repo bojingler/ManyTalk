@@ -8,9 +8,10 @@
 # (ADR-034 E.4, F.3; slices WS-RC1 and WS-RCH), of stage C's release, 0.6.0 (ADR-033 G.8, H.3;
 # the administrator's decisions D136 and D148; slices WS-FC4 and WS-FCH), of MCP's own release,
 # 0.7.0 (ADR-035 I; the administrator's decisions D136, question 4, and D153; slice WS-MCH), of
-# the JIT's release, 0.8.0 (ADR-036 F; the administrator's decision D164 (2); slice WS-J5a), and
-# of the 0.8 series' patch releases, 0.8.1 (the administrator's decision D181; slice WS-R081) and
-# 0.8.2 (the administrator's decision D198; slice WS-R082) —,
+# the JIT's release, 0.8.0 (ADR-036 F; the administrator's decision D164 (2); slice WS-J5a), of the
+# 0.8 series' patch releases, 0.8.1 (the administrator's decision D181; slice WS-R081) and 0.8.2
+# (the administrator's decision D198; slice WS-R082), and of the release of image format 2, 0.9.0
+# (D198 (2), D201 and D204; slice WS-R090) —,
 # derived from scripts/stage6-gate.sh:
 #
 #   scripts/release-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--no-browser] [--with-benches]
@@ -153,15 +154,19 @@
 #   5. the baseline (E.6): python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md
 #      — the §34.4 baseline section with every category of E.1 filled, measured on an ancestor of
 #      HEAD with no change since to *.rs, Cargo.*, corpus/ or web/ (else "re-measure"), the two
-#      ratified numbers and the owner's target row (at least 5×, D38; 2.5× for 0.8, D172) as
-#      checks, binding with the JIT off from 0.8 on (D172) —; --with-benches reruns the
-#      regression rows (family_costs --only scaling --runs 3 --brackets off: the brackets nearly
-#      doubled the step, ADR-027's kit finding 7, ADR-028 M row 4d) on a quiet machine under the
-#      measuring lock, with MANYTALK_JIT=off (and none of the caller's MANYTALK_JIT*,
-#      MANYTALK_GC_STRESS or MANYTALK_GC_FROZEN_CODE), which baseline_check.py sets for the bench.
-#      The 0.8 series' patches keep 0.8.0's baseline (the administrator's decisions D182 and D198):
-#      the commit item says "re-measure" and fails, and the step passes when that is its only
-#      failure and the rerun on the candidate holds every check in the arm that binds;
+#      ratified numbers and the owner's target row (at least 5×, D38; 2.5× for 0.8, D172, and for
+#      0.9, D208, 5× an open target) as checks, binding with the JIT on from 0.9 on (D206; off in
+#      the 0.8 series, D172) —;
+#      --with-benches reruns the regression rows (family_costs --only scaling --runs 3 --brackets
+#      off: the brackets nearly doubled the step, ADR-027's kit finding 7, ADR-028 M row 4d) on a
+#      quiet machine under the measuring lock, with MANYTALK_JIT=on, the arm that binds the tree's
+#      release (and none of the caller's MANYTALK_JIT*, MANYTALK_GC_STRESS, MANYTALK_GC_FROZEN_CODE
+#      or MANYTALK_METHOD_CACHE_SETS), which baseline_check.py sets for the bench; the summary's
+#      lines say which arm the recorded section and which the rerun was read in.
+#      The 0.8 series' patches keep 0.8.0's baseline (the administrator's decisions D182 and D198),
+#      and so does 0.9.0 (D207; the next full baseline is measured with 0.10.0): the commit item
+#      says "re-measure" and fails, the step's expected failure, and the release accepts it when it
+#      is the only one and the rerun on the candidate holds every check in the arm that binds;
 #   6. the clean-machine quickstart (G.5 as amended): scripts/quickstart-check.sh — README.md's
 #      Quickstart block in a fresh clone at HEAD, the developer's CARGO_HOME read-only and
 #      offline, a fresh target/, 600 s for the build, 300 s for each of the two test lines (since
@@ -170,12 +175,13 @@
 #   7. scripts/check.sh (fmt, build, test, clippy, doc, lint, the matrix with the statement's
 #      check, docs_check.py, cli_doc_check.py, architecture_check.py, web/embed.py --check, the
 #      tools' tests);
-#   8. the version: the release's version, 0.8.2 — the 0.8 series' second patch release (the
-#      administrator's decision D198; 0.8.1 before it, the first, D181, 0.8.0, the JIT's release,
-#      ADR-036 F and D164 (2), 0.7.0, ADR-035 I, 0.6.0, ADR-033 H.3, and 0.5.0, ADR-034 F.3) —, is
-#      the workspace version of Cargo.toml, manytalk --version prints it with the three format
-#      versions, and CHANGELOG.md has its "## [0.8.2]" heading — failing until the round sets the
-#      version and cuts the section (ADR-021 G.6; ADR-036 F; D198), as J.1 intends;
+#   8. the version: the release's version, 0.9.0 — the release of image format 2 (the
+#      administrator's decisions D198 (2), D201 and D204; 0.8.2 before it, the 0.8 series' second
+#      patch release, D198, 0.8.1, the first, D181, 0.8.0, the JIT's release, ADR-036 F and D164 (2),
+#      0.7.0, ADR-035 I, 0.6.0, ADR-033 H.3, and 0.5.0, ADR-034 F.3) —, is the workspace version of
+#      Cargo.toml, manytalk --version prints it with the three format versions, and CHANGELOG.md has
+#      its "## [0.9.0]" heading — failing until the round sets the version and cuts the section
+#      (ADR-021 G.6; D198), as J.1 intends;
 #   9. the archive (G.1): scripts/package.sh --out DIR/package --no-build — the archive of step 0's
 #      binary, its SHA-256 beside it, and its smoke test inside the script (unpacked, ./manytalk
 #      --version, ./manytalk run --eval '3 + 4' with the image found next to the executable,
@@ -203,8 +209,10 @@
 # fault-injection binary —, 2 fixpoint-jit-off, 3 statement-parallel-jit-off), and 3 jit-default
 # checks that the default ran. The gate unsets the JIT's settings at its start, and the method
 # cache's (MANYTALK_METHOD_CACHE_SETS, ADR-039 I), so that no setting of the caller's shell
-# decides a run, the stage gates' included. Step 5's rerun is the exception: the §34.4 checks bind
-# with the JIT off (D172), and baseline_check.py runs the bench with MANYTALK_JIT=off.
+# decides a run, the stage gates' included. Step 5's rerun reads the shipped arm too since 0.9: the
+# §34.4 checks bind with the JIT on (D206), and baseline_check.py runs the bench with
+# MANYTALK_JIT=on stated, so that its header names the arm (in the 0.8 series they bound with the
+# JIT off, D172).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_CODE_LIMIT MANYTALK_JIT_STATS \
@@ -323,10 +331,10 @@ fi_release=./target/fi/release/manytalk
 oracle_release=./target/oracle/release/manytalk
 # The verifying binary (slice WS-FC4): scripts/check.sh's, in its target directory.
 verify_release=./target/barrier-verify/release/manytalk
-# The release this gate admits: the 0.8 series' second patch release, 0.8.2 (ADR-036 F; ADR-026
-# Found 7; the administrator's decision D198); step 8 expects it of Cargo.toml, the binary and the
+# The release this gate admits: image format 2's, 0.9.0 (ADR-038, ADR-039; ADR-026 Found 7; the
+# administrator's decisions D198 (2), D201 and D204); step 8 expects it of Cargo.toml, the binary and the
 # CHANGELOG.
-release_version=0.8.2
+release_version=0.9.0
 
 # Step 1d's selections (ADR-032 G.4). The determinism test's: the stage gates' interleaving rows,
 # scripts/stage6-gate.sh's interleaving_filters verbatim (C.3's test of slices WS-R1P.1, WS-R1P.3
@@ -568,9 +576,9 @@ version_sh='
 release=$1; expected=$2
 workspace=$(awk -F"\"" "/^version = /{ print \$2; exit }" Cargo.toml)
 if [[ $workspace == "$expected" ]]; then
-    echo "workspace version $workspace in Cargo.toml is the release version (ADR-036 F, D198)"
+    echo "workspace version $workspace in Cargo.toml is the release version (ADR-021 G.2, D198)"
 else
-    echo "release-gate: the workspace version in Cargo.toml is $workspace, not the release version $expected (the round sets it, ADR-036 F, D198)" >&2
+    echo "release-gate: the workspace version in Cargo.toml is $workspace, not the release version $expected (the round sets it, ADR-021 G.2, D198)" >&2
     exit 1
 fi
 line=$("$release" --version) || exit 1
@@ -585,7 +593,7 @@ fi
 if grep -q "^## \[$expected\]" CHANGELOG.md; then
     echo "CHANGELOG.md has ## [$expected]"
 else
-    echo "release-gate: CHANGELOG.md has no ## [$expected] heading (the round cuts the section, ADR-021 G.6; ADR-036 F, D198)" >&2
+    echo "release-gate: CHANGELOG.md has no ## [$expected] heading (the round cuts the section, ADR-021 G.6; D198)" >&2
     exit 1
 fi
 '
@@ -750,8 +758,8 @@ if [[ -n $build ]]; then
 fi
 run_step 0 image 600 "$release" build corpus -o "$image"
 
-# 8. The release's version: Cargo.toml's, the version line's, the CHANGELOG heading's (ADR-036 F,
-#    D198).
+# 8. The release's version: Cargo.toml's, the version line's, the CHANGELOG heading's (ADR-021 G.2,
+#    G.6; D198).
 run_step 8 version 60 bash -c "$version_sh" release-gate-version "$release" "$release_version"
 
 # 3. The statement under both executors, each without the flag and with either form (ADR-022 A.3,

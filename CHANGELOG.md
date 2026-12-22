@@ -7,6 +7,31 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-XX
+
+ManyTalk 0.9.0 opens the 0.9 series (the administrator's decisions D198 and D204): main since 0.8.2,
+below. Its theme is size: loading a class, making a Symbol and finding a method no longer cost more
+because the image is large. **Images of 0.8 have to be rebuilt**: the image format is 2, and every
+command refuses an image of format 1 and names the remedy, `manytalk build`, or `build --project`
+for an application's (D201). The symbol table and the method dictionaries are hashed (ADR-038,
+ADR-039), the method cache follows the number of the image's methods (`--method-cache-sets` fixes
+it), and a Set or Dictionary filled from another no longer costs the square of its size. In an image
+of 30 000 classes, against main before these changes on the release machine, a class loads in a
+quarter of the time (14.5 ms for 58.6), a new Symbol takes 0.6 µs where it took 1.4 ms, programs that
+send to 4 000 and to 16 000 objects of as many classes take 0.73 to 0.86 of their time, and a
+collection's pause is 8 % shorter (p99 4.05 ms for 4.40); a Set of 90 000 elements fills from another
+in 0.41 s for 9.8. In today's kernel image a class loads in 0.84 of the time, and the test suite
+takes 0.88 of 0.8.2's time under the parallel executor and 0.89 under the reference executor, where
+the runtime's trusted reads now locate an object once. A heap that runs low says so before it is full
+(D200): a line on standard error, `RuntimeDiagnostics lowSpace`, a notice to Claude and a banner in
+every browser tab. The §34.4 scaling checks count in the configuration that ships, the JIT on (D206).
+For macOS on Apple Silicon and Windows 11 on x86_64, with image format 2, bytecode 2 and runtime
+layout 12. Built with rustc 1.100.1 (20ddd0171 2026-11-25) on both platforms; the archives
+`manytalk-0.9.0-macos-arm64.tar.gz` and `manytalk-0.9.0-windows-x86_64.zip`, which replace 0.8.2's as
+the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`,
+`corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents, each with its
+SHA-256 beside it.
+
 ### Added
 
 - **Low space, the almost-out-of-memory signal** (ADR-032 E.11; the administrator's decision
@@ -112,8 +137,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   image). The copy reserves the array's place and the pass reads its slots where they lay (S3b): the
   array and the pass together fell from 27 to 31 % of a stop to 7 to 11 % at application size, from
   17 to 19 % to 10 to 13 % in today's image, and without the code region from 18 to 24 % to 12 to
-  16 % at application size. Counted on a shared machine, no timed reading. `gc-log` reads the pass of
+  16 % at application size. `gc-log` reads the pass of
   a compaction too, the helpers' end apart from it, and the array's part (`symbol_array_ns`).
+- **A collection's threads are counted without the symbol table's array** (ADR-032 D.4 as amended;
+  slice WS-S3c). The hashed table's array, 64 Ki slots in today's image, counted as words to copy
+  though no thread copies it, so a small heap's collections asked for 15 or 16 threads where 12 have
+  work. They ask for 12 again; at 30 000 classes nothing changes, nor do the live words reported and
+  the heap rule. `--gc-threads N` still fixes the count.
+- **A small symbol table's pass no longer waits for the copy's helpers** (ADR-038 H (d); slice
+  WS-S3c). Above 8 threads today's table is settled by the leader alone, which began only when every
+  helper had left the job; it settles while they leave now. `gc-log`'s `join_ns` holds what is left
+  of the wait after the pass.
 - **The job slot's refused claims are counted** (ADR-032 A.3, slice WS-K99's claim of the entry
   word; RV-K99's nit; slice WS-LS2): `RuntimeDiagnostics copyThreads` appends `refusedClaims`, the
   jobs that found the copy threads' slot holding another heap's and ran without helpers; the
@@ -174,11 +208,56 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   as every collection does for every worker, is an increment where it wrote the whole cache. The
   reference suite misses 1.62 million times where it missed 1.77 million; at 30 000 classes a
   program that sends 4 000 methods to as many classes misses 0.5 of the 3 lookups a send brings
-  where it missed all 3, and one of 16 000 still 2.5. No timing was taken yet.
+  where it missed all 3, and one of 16 000 still 2.5.
+- **0.9.0's first two batches timed** (slice WS-M3; `RESULTS.md`, ADR-038's and ADR-039's notes),
+  main against the tree before 0.9.0 on the release machine. At 30 000 classes a class loads in 0.25
+  of the time, a program over 4 000 or 16 000 objects of as many classes takes 0.73 to 0.86, and a
+  collection's pause is 8 % shorter (p99 4.40 to 4.05 ms). In today's image a class loads in 0.84, a
+  Symbol's lookup by name takes 0.79, a new Symbol 0.5 µs for 65; the median pause is 7.5 % longer
+  (+0.024 ms, p99 +0.019; pooled over all runs p99 0.66 to 0.78 ms, since a collection there can
+  plan more threads, slice WS-S3c), and two of the interpreter's rows cost 1 to 2 % more. The
+  parallel suite takes 0.98 of its time. The pauses decide against a second symbol table. The
+  scaling rows at 15 workers are still to be read.
 - **The job slot's compiler defect reported upstream** (ADR-032 A.3's note):
   [llvm/llvm-project#253694](https://github.com/llvm/llvm-project/issues/253694), the AArch64
   load/store pair optimizer moving a store below a store-release; it reproduces with LLVM main.
 - **0.8.2 accepted** (D203) and released; the roadmap moves to 0.9.0.
+
+### Known limits
+
+- **Images of 0.8 and older are not read** (D201): rebuild them with `manytalk build`. A project's
+  image is built afresh at every start and needs nothing. Before 1.0 no older image format is read.
+- **Short pieces of work inside one transaction scale less than we want** (D208). Bodies of about
+  10 µs, run in parallel inside one transaction, reach about 3.4 to 3.9 times the speed of one worker
+  on 15 workers. 0.9 is held to at least 2.5 times; 5 times stays an open target for a later release,
+  bound to none.
+- **The scaling checks count in the default configuration, the JIT on** (D206). In the 0.8 series they
+  counted with the JIT off, so the two series' numbers are not to be compared.
+- **The full performance baseline was not measured again** (D207): 0.8.0's stands, the three scaling
+  checks are run again on each release, and the next full baseline comes with 0.10.0.
+- **Two interpreter loops read 1 to 2 % slower** than before the format change (`RESULTS.md`, WS-M3):
+  `ifNotNil:` in a loop (1.011 and 1.023 at two code layouts, not above 1.01 at both when read again)
+  and a loop that allocates large Arrays (1.013 at both). `do:` over a Set takes 1.1 to 1.6 % more
+  without the JIT, under 1 % with it.
+- **A collection's pause in today's small image** read 7.5 % longer in the median (+0.024 ms, 0.33 to
+  0.35 ms) before the change of its thread count above.
+- **Large hashed collections enumerate in another order** (more than 64 slots; §11.2 leaves it open).
+  A block that removes *other* elements from the collection it is walking now misses some that stay
+  and meets others twice: of 24 000 elements, half of them removed half way, about 800 of the 12 000
+  that stay were missed and as many met twice, where it was one or two. Enumerate a copy, or collect
+  first and remove after.
+- **Low space is a signal, never an error** (D200): a request that does not fit still ends as before.
+- **On Windows** the speed-up of the 10 µs pieces inside one transaction varies from run to run, about
+  3.3 to 4.2 times one worker's speed, in builds before and after this release's changes alike: the
+  runs fall in a faster and a slower mode, whose cause is not known (WS-PF7).
+- 0.8.2's limits that still hold, as they were: the young space behind `--low-latency` is an
+  experiment with its costs, refused beside Level 0; a one-way actor turn that fills the heap gives
+  its reporter no `ResourceExhausted`; the idle trigger has no effect on an image that polls; a grown
+  JIT region keeps its pages; Level 0's tables are sized when the session opens; `test --jobs N
+  --parallel` gives each session the default workers; the selector index is not kept from change
+  notifications (F16), and a doit's boundary warnings walk every class (F24); and 0.8.1's that 0.8.2
+  kept. Lifted: the interrupt tests of `check.sh` on Windows, the missing low-space signal, Symbol
+  interning (F8), the method cache (F6) and a method's installation in a large class (F20's rest).
 
 ## [0.8.2] - 2026-12-18
 

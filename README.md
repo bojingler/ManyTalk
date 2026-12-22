@@ -15,8 +15,11 @@ coverage in a conformance matrix.
 
 ## Status
 
-**ManyTalk 0.8.2** (2026-12-18) is the current release, for macOS on Apple Silicon and Windows 11
-on x86_64. It implements the reference language, stages 1 to 6 of the specification, under both
+**ManyTalk 0.9.0** (2026-12-XX) is the current release, for macOS on Apple Silicon and Windows 11
+on x86_64. Coming from 0.8, rebuild your images with `manytalk build`: the image format is 2, and an
+older image is refused, not converted ([below](#the-release-archive)).
+
+ManyTalk implements the reference language, stages 1 to 6 of the specification, under both
 executors, and compiles to machine code under the parallel executor (`--parallel`, `--workers N`),
 where a baseline JIT is on by default (`--jit off` the opt-out); the reference executor, every
 command's default, stays interpreted. Implicit speculation (Level 0) is an experiment behind
@@ -24,7 +27,7 @@ command's default, stays interpreted. Implicit speculation (Level 0) is an exper
 `--low-latency`, in which each process collects its short-lived objects without stopping the
 others ([ADR-037](docs/adr/ADR-037-process-local-young-space.md)). What it leaves out is refused
 before any effect, with a test: see the
-[staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-08).
+[staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-09).
 
 | Release | Date | What it brought |
 |---|---|---|
@@ -39,6 +42,7 @@ before any effect, with a test: see the
 | 0.8 | 2026-12-07 | A baseline JIT under the parallel executor ([ADR-036](docs/adr/ADR-036-jit.md)) |
 | 0.8.1 | 2026-12-09 | The kernel library's first round (`ScaledDecimal`, `Bag`, `SortedCollection`, `Random`, `Point`); the size audit's fixes |
 | 0.8.2 | 2026-12-18 | A process-local young space behind `--low-latency`; the idle trigger; builds and loads at application size |
+| 0.9 | 2026-12-XX | Large images: the symbol table and the method dictionaries hashed (image format 2, [ADR-038](docs/adr/ADR-038-symbol-interning.md), [ADR-039](docs/adr/ADR-039-method-cache-and-hashed-method-dictionaries.md)); a low-space signal |
 
 Each release's changes and known limits are in the [CHANGELOG](CHANGELOG.md), what comes next is in
 the [roadmap](docs/roadmap.md), the administrator's decisions are in
@@ -84,7 +88,7 @@ the [roadmap](docs/roadmap.md), the administrator's decisions are in
   image's code lies in a region no collection copies or traces (since 0.6; ADR-033's stage C);
   under the seeded reference executor a collection falls at the same point of a run at any thread
   count, so a seed repeats. A served image collects once when it has been quiet for a while, so
-  that the next request does not meet the stop (ADR-032 E.10, unreleased).
+  that the next request does not meet the stop (since 0.8.2; ADR-032 E.10).
 - **Headless by default.** The image serves its own browser-based tools and, since 0.7 (a preview
   in 0.6), an MCP server through which Claude Code works in the live image beside you (ADR-035).
 
@@ -133,22 +137,25 @@ line](docs/cli.md) lists every command, option and environment variable.
 
 ## The release archive
 
-ManyTalk 0.8 for macOS on Apple Silicon also comes as `manytalk-0.8.2-macos-arm64.tar.gz`, built by
-`scripts/package.sh` with its SHA-256 beside it and attached to the repository's release `v0.8.2`
+ManyTalk 0.9 for macOS on Apple Silicon also comes as `manytalk-0.9.0-macos-arm64.tar.gz`, built by
+`scripts/package.sh` with its SHA-256 beside it and attached to the repository's release `v0.9.0`
 (ADR-021 G.1): the `manytalk` binary, a `kernel.mtimage` built from the `corpus/` it also carries,
-this documentation and, since 0.7, the third-party notice — no installer, nothing to build. Its
-runtime layout is 10 (ADR-023 D.2; unchanged in 0.3 to 0.8, ADR-028 P.2, ADR-032 E.9, ADR-034's
-and ADR-033 H.8's consequences, ADR-035 I, ADR-003's amendment for the JIT, ADR-037 H for the
-young space): `verify` refuses an image of 0.1, and `run`, `test` and `serve` do not compare the
-layout, so rebuild such an image — a checkout's `build/kernel.mtimage` among them — with `manytalk
-build` before a 0.8 binary runs it.
+this documentation and, since 0.7, the third-party notice — no installer, nothing to build.
+
+**Coming from 0.8, rebuild your images.** 0.9 reads image format 2 (runtime layout 12; ADR-038,
+ADR-039), where 0.1 to 0.8 wrote format 1. Every command refuses an older image and names the
+remedy; none converts it, since the sources can always rebuild it (the administrator's decision
+D201). Rebuild an image you keep with `manytalk build`, or `manytalk build --project <dir>` for an
+application's. A checkout's `build/kernel.mtimage` counts too: in that directory it takes precedence
+over the archive's image, so rebuild it or remove it. The commands with `--project` build the
+project's image afresh at every start and need nothing.
 
 ```sh
-shasum -a 256 -c manytalk-0.8.2-macos-arm64.tar.gz.sha256   # "manytalk-0.8.2-macos-arm64.tar.gz: OK"
-tar xzf manytalk-0.8.2-macos-arm64.tar.gz                   # unpacks into manytalk-0.8.2-macos-arm64/
-cd manytalk-0.8.2-macos-arm64
+shasum -a 256 -c manytalk-0.9.0-macos-arm64.tar.gz.sha256   # "manytalk-0.9.0-macos-arm64.tar.gz: OK"
+tar xzf manytalk-0.9.0-macos-arm64.tar.gz                   # unpacks into manytalk-0.9.0-macos-arm64/
+cd manytalk-0.9.0-macos-arm64
 xattr -dr com.apple.quarantine .                            # only if a browser downloaded the archive: see the Gatekeeper note
-./manytalk --version                                        # manytalk 0.8.2 (image format 1, bytecode 2, runtime layout 10)
+./manytalk --version                                        # manytalk 0.9.0 (image format 2, bytecode 2, runtime layout 12)
 ./manytalk run --eval '3 + 4'                               # 7 — the image is found next to the executable, no --image needed
 ./manytalk verify corpus kernel.mtimage                     # "ok: kernel.mtimage matches corpus": the image was built from these sources
 ./manytalk serve                                            # the browser tools, as above
@@ -158,21 +165,21 @@ xattr -dr com.apple.quarantine .                            # only if a browser 
 question 15). A copy that a browser downloaded carries macOS's quarantine attribute, and Gatekeeper
 then refuses to run `manytalk` ("cannot be opened because the developer cannot be verified" or
 "Apple could not verify …"). Either remove the attribute from the unpacked directory after checking
-the digest — `xattr -dr com.apple.quarantine manytalk-0.8.2-macos-arm64`, the line above — or, after
+the digest — `xattr -dr com.apple.quarantine manytalk-0.9.0-macos-arm64`, the line above — or, after
 the first refusal, allow it under System Settings › Privacy & Security ("Open Anyway") and run the
 command again. A copy fetched with `curl` or `git`, or built from source as above, carries no
 quarantine attribute.
 
-For Windows 11 on x86_64 it comes as `manytalk-0.8.2-windows-x86_64.zip`, built by the same
+For Windows 11 on x86_64 it comes as `manytalk-0.9.0-windows-x86_64.zip`, built by the same
 script on Windows with the same contents (`manytalk.exe` in place of `manytalk`) and its SHA-256
 beside it (ADR-024 E.1). The executable needs no Visual C++ Redistributable. In PowerShell:
 
 ```powershell
-(Get-FileHash .\manytalk-0.8.2-windows-x86_64.zip -Algorithm SHA256).Hash -eq (Get-Content .\manytalk-0.8.2-windows-x86_64.zip.sha256).Split(' ')[0]   # True
-Unblock-File .\manytalk-0.8.2-windows-x86_64.zip                           # only if a browser downloaded the archive: see the SmartScreen note
-Expand-Archive .\manytalk-0.8.2-windows-x86_64.zip -DestinationPath .      # unpacks into manytalk-0.8.2-windows-x86_64\
-cd manytalk-0.8.2-windows-x86_64
-.\manytalk.exe --version                                                   # manytalk 0.8.2 (image format 1, bytecode 2, runtime layout 10)
+(Get-FileHash .\manytalk-0.9.0-windows-x86_64.zip -Algorithm SHA256).Hash -eq (Get-Content .\manytalk-0.9.0-windows-x86_64.zip.sha256).Split(' ')[0]   # True
+Unblock-File .\manytalk-0.9.0-windows-x86_64.zip                           # only if a browser downloaded the archive: see the SmartScreen note
+Expand-Archive .\manytalk-0.9.0-windows-x86_64.zip -DestinationPath .      # unpacks into manytalk-0.9.0-windows-x86_64\
+cd manytalk-0.9.0-windows-x86_64
+.\manytalk.exe --version                                                   # manytalk 0.9.0 (image format 2, bytecode 2, runtime layout 12)
 .\manytalk.exe run --eval '3 + 4'                                          # 7
 .\manytalk.exe verify corpus kernel.mtimage                                # "ok: kernel.mtimage matches corpus"
 .\manytalk.exe serve                                                       # the browser tools, as above; type stop to stop
@@ -224,7 +231,7 @@ not trust.
   done
 - [Decisions](docs/decisions.md) — the administrator's decisions, which the records cite by number
 - [Conformance](docs/conformance.md) — how the specification is turned into tests; the
-  staged-conformance statement of ManyTalk 0.8, the stage-7 and stage-8 gates and the release
+  staged-conformance statement of ManyTalk 0.9, the stage-7 and stage-8 gates and the release
   gate with the collector's checks
 - [Programming-model examples](docs/programming-model/README.md) — the §33.6 examples, each an
   executable class with its narrative

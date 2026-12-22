@@ -21,7 +21,8 @@ came before it. The 0.8 series is the one supported series (D45).
   refuses format 1 (D201): rebuild an image with `manytalk build`.
 - **The JIT** ([ADR-036](adr/ADR-036-jit.md)): on by default wherever the parallel executor runs
   (`--parallel`, `--workers N`), `--jit off` the opt-out; every command's default executor, the
-  reference executor, stays the interpreter. The §34.4 scaling checks bind with the JIT off (D172).
+  reference executor, stays the interpreter. The §34.4 scaling checks bind with the JIT on from
+  0.9.0 (D206), in the 0.8 series with it off (D172).
 - **The language:** the reference language, stages 1 to 6 under both executors. Restricted Level 0
   (stage 7) is behind `--level0` and broader Level 0 (stage 8) behind `--level0=broad`, each off by
   default. What it leaves out, stage 9 among it, is refused before effect with a test
@@ -386,9 +387,9 @@ of round GC0 that D189 took, and the process-local young space behind `--low-lat
   1.1 to 1.4 slots for 13 to 18 — and the hashed method dictionaries
   ([ADR-039](adr/ADR-039-method-cache-and-hashed-method-dictionaries.md)) — a method cache's miss
   reads 4.5 slots in the reference suite for 43, an installation costs the same in a class of any
-  size. The loader checks both and refuses what a lookup could not trust. Counted, not yet timed.
+  size. The loader checks both and refuses what a lookup could not trust.
 - **0.9.0's second batch** (WS-S3, WS-S3b, WS-M2, WS-K100, reviewed by RV-S3, RV-M2 and RV-K100;
-  counted, not yet timed): a collection's threads share the symbol table's weak pass and no thread
+  timed by WS-M3, below): a collection's threads share the symbol table's weak pass and no thread
   copies its array any more (28 to 7 % of a global stop at 30 000 classes, 18 to 12 % in today's
   image; ADR-038's notes); the method cache is sized from the image's methods, cleared by an
   increment, or fixed by `--method-cache-sets` (at 30 000 classes 29 % fewer misses in the
@@ -406,23 +407,30 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 image format 2, no older format loaded before 1.0):
 1. S1 and M1, the hashed symbol table and method dictionaries: done (above);
 2. S3 and M2, the shared weak pass and the sized method cache, and WS-K100's walk: done (above);
-3. the holds for S2 and M3, main before 0.9.0 against main now: the price of the method cache's hit
-   path, the gain at 30 000 classes and **the collections' pauses, which decide on a second symbol
-   table** (ADR-038 H): none unless they are longer than before 0.9.0. They also read what earlier
-   rounds left: WS-LS's flagged row (`storeOld`, 1.02 at both layouts, `RESULTS.md`), WS-PF7's two
-   rows not read on the release machine, and the price of the seven lanes over a table larger than
-   the caches (F25);
-4. the §34.4 baseline measured again and the checks' arm decided (D172).
+3. the holds for S2 and M3 (WS-M3, 2026-12-22; `RESULTS.md`), main against main before 0.9.0: read
+   but for the last hold. The method cache's hit path reads 1.005 in `Plain` and 1.01 to 1.02 in
+   `ifNotNil`, which the cache's size does not cause; at 30 000 classes the working sets take 0.73
+   to 0.86 of their time and a class loads in 0.25. **The collections' pauses decide against a
+   second symbol table** (ADR-038 H): p99 1.032 in today's image and 0.920 at 30 000 classes, though
+   today's median pause is 7.5 % longer (+0.024 ms) and its p99 pooled over all runs 1.18, the
+   collections planning more threads there: slice WS-S3c. Of what earlier rounds left, `storeOld`
+   reads 0.93 and 0.94 of 0.8.2's time and the parallel suite 0.88, and the seven lanes cost nothing
+   more over a table larger than the caches (F25). **Open, with slice WS-S3c in main**: scal15-on
+   (G.5, Q.2 and D38's row at 15 workers, the JIT on, as the checks bind from 0.9.0, D206), whose
+   hold with the JIT off was void, and today's image's pauses again; and ADR-039 H's rows on the
+   administrator's Windows machine;
+4. the checks' arm and the baseline, decided: the §34.4 checks bind with the JIT on (D206), D38's at
+   2.5× (D208), and 0.8.0's baseline stands for 0.9.0, the next full one measured with 0.10.0 (D207).
 
 Then round PF's last item, C4: an index for `sendersOf:` (about 155 ms a query at 10 000 methods,
 linear in their number), kept from the change notifications, over M1's dictionaries.
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | The JIT's next slices: the cost per entry into compiled code and per callback | ADR-036 B.3 and its notes of WS-J6 and WS-J6b | J6 and J6b done; on main the JIT-on arm meets the three §34.4 checks (WS-P15) | whether the §34.4 checks bind the JIT on again (D172), the administrator's decision |
+| 1 | The JIT's next slices: the cost per entry into compiled code and per callback | ADR-036 B.3 and its notes of WS-J6 and WS-J6b | J6 and J6b done; on main the JIT-on arm meets the three §34.4 checks (WS-P15) | the checks bind with the JIT on from 0.9.0 (D206); the slice by its readings |
 | 2 | Round L, the everyday library: L1a (objects, reflection, exceptions, numbers, printing, `assert`, `Random`, `ScaledDecimal`, `Point`), then L1c (`Bag`, `SortedCollection`, `Stack`, collections, strings, streams), L1b (`allInstances` within what the caller may see), L3 (date and time), L6 (encodings, Markdown); files and a network client after the TESSERA branch's merge | [library-audit.md](library-audit.md); an ADR for `allInstances`, one for files | L0, L1a (with `ScaledDecimal`) and L1c done; L1b next, an ADR first | the TESSERA branch's merge for files, the network and moving `SystemClock` |
 | 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
-| 4 | The tuning after the collector and the JIT, D38's 5× again among it (an iteration inside a transaction costs what it did at 0.7.0, D172) | the engine plan, section 4 | after J5 | readings after both (D82) |
+| 4 | The tuning after the collector and the JIT, D38's 5× among it, an open target bound to no release (D208; an iteration inside a transaction costs what it did at 0.7.0, D172) | the engine plan, section 4 | after J5 | readings after both (D82) |
 | 5 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
 | 6 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
 | 7 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |
@@ -433,7 +441,7 @@ linear in their number), kept from the change notifications, over M1's dictionar
   - The reference executor stays the interpreter and the oracle (`--reference` with `--jit on`
     is a usage error).
   - The JIT is on by default under the parallel executor (D164 (2), J5's go D172); the §34.4
-    checks bind with it off.
+    checks bind with it on from 0.9.0 (D206).
   - `Plain` comes first, transactions (J3) before the default is switched on, and Level 0 stays
     interpreted (D164 (3)).
 - **Its sizes:** the next slice S to M (J1 to J5 are done, released in 0.8.0).
@@ -626,6 +634,14 @@ Each is recorded in the documents for the stream that next works there:
   RV-M2 and WS-M2, on the tree before 0.9.0 as well; every outcome the same): both runs that were
   followed part first in the turns `BehaviorSnapshotTest>>testMethodDictionarySnapshotsStayConsistentUnderInstallsAndRemovals`
   leaves over (269 to 290). What moves that count is not known; a bounded look (D75).
+- **`do:` over a hashed collection with the JIT off** (WS-K100's walk; WS-M3's hold): 1.011 to 1.016
+  of the slot order's time at 2¹⁴ and at 2²⁴ slots alike, so the walk's own code and not the memory;
+  with the JIT on 1.002 to 1.009. An open look (D75).
+- **The threads a collection plans on today's image** (WS-M3's hold; ADR-038's notes of the slice):
+  min(knee, L ÷ V₀) with the symbol table's array counted in L, so that at a knee of 15 a collection
+  plans 15 threads where it planned 12 before 0.9.0, and a pause's p99 is 0.85 ms for 0.68; at a
+  knee of 8 it is 0.63 for 0.62. Slice WS-S3c takes the array out of L, and WS-M3's last hold reads
+  it.
 - **The settings a measurement drops are listed in several places** (`check.sh`, the gates,
   `baseline_check.py`, `level0_diff.py`; WS-M2 found three gates behind): one list in `tools/` that
   the scripts read.
@@ -712,10 +728,6 @@ Each is recorded in the documents for the stream that next works there:
 
 ## Open questions for the administrator
 
-- **The checks' arm:** with WS-J6, G.5 reads at least 8× with the JIT on, and WS-P15 read all
-  three checks met on main with the JIT on at both layouts (G.5 9.15×, Q.2 8.60×, D38 3.43×);
-  whether the §34.4 checks bind the shipped arm again, as D172 foresaw, is the administrator's
-  decision; until then 0.8.1's gates bind with the JIT off (D172, D181).
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.
 - **The decision queue:** no question in it is open. Its thirteen items are decided

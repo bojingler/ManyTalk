@@ -429,7 +429,8 @@ most 256 MiB: a copy over either bound is not made, the sweep runs alone, and th
 count (`#memory`; the integrator's ruling of 2026-11-13), as it is for one core, a refused scratch
 heap and a budget spent before the knee's first step. The count-up counts to min(the cores, the
 processors the process may use) less one. Each collection then copies with one thread below V₀ of
-the last live words L and with min(knee, ⌊L ÷ V₀⌋) above it (`HeapConfig::copy_break_even_words`).
+the last live words L and with min(knee, ⌊L ÷ V₀⌋) above it (`HeapConfig::copy_break_even_words`),
+the symbol table's array, which no thread copies, not counted in L.
 Nothing is kept between starts, and `RuntimeDiagnostics copyThreads` reports it. Where the
 count-up cannot run (its scratch heap refused), D.6's fallback: the processors the process may use
 less one, within 1 and 16. The count-up counts the machine as it finds it and nothing counts again:
@@ -1804,7 +1805,7 @@ change nothing, named as given with where it applies ([section 2](#2-the-runtime
 $ manytalk run --workers 0 --eval '3 + 4'
 manytalk: `0` is not a worker count between 1 and 4096
 
-manytalk — a parallel Smalltalk (ManyTalk 0.8: …
+manytalk — a parallel Smalltalk (ManyTalk 0.9: …
 ```
 
 Usage errors found when the image is opened (a heap size below what the image needs, or more than

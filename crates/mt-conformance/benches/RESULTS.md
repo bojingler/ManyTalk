@@ -56477,6 +56477,233 @@ arm), PF7's stop p50 0.77, p99 10.0 ms; `timeout_wakes` 0 in every PF7 run. The 
 (the compact form without verifiers 49.5 → 46.5 s, par 5 s): what the stopped workers spent
 yielding sat in the long stops, the verifiers' and the 127 workers'.
 
+## WS-M3: 0.9.0's holds (main ccb0cbfb against 1e559c2d, and c52e00f6, 2026-12-22)
+
+What 0.9.0's format change costs and gives (ADR-038 D and G, S2; ADR-039 E and H, M3): the hashed
+symbol table and its shared weak pass, the hashed method dictionaries, the method cache sized from
+the image, and the hashed collections' walk in seven lanes (WS-K100). **H1 and H2 are read; H3 was
+void** (the machine slept), and G.5, Q.2 and D38's row at 15 workers are still to be taken, with the
+JIT on, as the checks bind from 0.9.0 (D206).
+
+**Fixed before any number** (the rule, sent to the integrator at 05:42 and approved at 05:43 with
+four additions, which are in it here; the first lock was taken at 06:07:58):
+
+- *The arms.* Release builds of `git archive`s at L0 and L1 (L1: `-C metadata=placement-1`, ADR-026
+  C.1), built by rustc 1.100.1 on a second build machine in trees whose paths have one length, each
+  with its own tree's image and the same corpus with `tools/size_sweep.py`'s `c30000m10` padding;
+  every `MANYTALK_*` variable cleared; every file compared with its SHA-256 before the wait. **B
+  against C decides**; A is read only in the rows of the second table.
+
+| arm | commit | `manytalk` L0, L1 | its `gc-log` build L0, L1 | today's image (`c0`) | `c30000m10` |
+|---|---|---|---|---|---|
+| A, after 0.8.2 | c52e00f6 | 77e95c72…, c393b292… (WS-PF7's) | not read | 30082069… | not read |
+| B, before 0.9.0 (format 1) | 1e559c2d | 70da7f94…, 6c6e640d… | 1c2c387b…, 0207cb6b… | dbf886fd… | d69942c4… |
+| C, main (format 2) | ccb0cbfb | 64360701…, 6222caf8… | cbfeb344…, 016f3df3… | dce20bf4… | 36ec8aeb… |
+
+Both layouts of a tree build byte-equal images. C's method cache has 2 048 sets on today's image and
+16 384 at `c30000m10`, by its default; B's has 1 024. The idle rows' driver is B's `level0_costs`
+(9d877678…).
+
+- *H1, one worker.* The interpreter's eleven rows and Plain as `tx_costs` runs it (`--workers 1
+  --jit off`; `--reference`), 7 rounds; `asSymbol` of an existing name (3 M), of a new one (B 20 000
+  at `c0` and 1 000 at `c30000m10`, since each shifts its sorted table; C 100 000, its rehashes
+  included; the names from a to z in turn) and a class of 12 methods through `PackageManager` (80
+  and 40), 7 rounds; ADR-039 A's working sets at `c30000m10`, 500 and 125 passes after one unread, 7
+  rounds; a Set of 90 000 filled from a Set by a program's loop, 5; `do:` over a Set of 2²⁴ slots,
+  one in 16 taken, and as its control as many slots read in a Set of 2¹⁴, 5; `level0_costs --only
+  idle --pads 0`, 4.
+- *H2, 15 workers.* 1 000 requested collections a run beside 14 allocating Tasks (`--workers 15
+  --jit on`), 7 rounds: the pauses from the shipped build, by `RuntimeDiagnostics heap`'s last pause
+  after each; the same doit on the `gc-log` builds for the parts of a stop, 3; the image suite under
+  `--reference` and under `--parallel --jit on`, 3.
+- *H3.* `family_costs --only scaling --brackets off --workers 15 --bodies 10,100`,
+  `MANYTALK_JIT=off`, 3 rounds.
+- *The form.* D164 (8): D55's floor first, D150's form after 30 minutes of waiting; MEASURING and
+  HOLD with O_EXCL; a floor of ten readings; a settle guard before each run and a reading after it;
+  a run read at 5 % or more marked and run once more, the second used, unless the repeat would cost
+  its row the rest; an unread start of every binary and image; the arms rotated each round and
+  reversed every other; a row whole inside one hold; at most 60 minutes a hold, ten between.
+- *The decision.* C/B of the medians per row and layout; **flagged: slower than 1.01 at both
+  layouts**. For the pauses the median of the runs' p99 over both layouts: flagged above 5 % at
+  either size; beside it p50 and the longest, a longest pause more than 5 % above at both layouts
+  reported. The suites: the run's wall less the tests that not every arm has. *Filling, walking and
+  idle do not decide 0.9.0*: a flag there opens a look. A flagged row of the method cache's hit path
+  is read once more at H2's end with C at `--method-cache-sets 1024` (B's size) and `2048` (its
+  default, stated).
+
+**H1**: MEASURING 06:07:58–07:01:01, 3 184 s, D55's rule after 178 s of waiting, the floor's median
+3.24 %; every row whole; 72 runs marked and repeated, 35 of the 370 commands kept still marked (g2,
+SmallInteger with send, 3 of 28; g3, Float with ifNotNil, 3 of 28; g5, storeOld with Array and
+garbage, 5 of 42; `--reference` 3 of 28; the names 2 of 56; the working sets 9 of 56; the filled Set
+2 of 20; the walks 8 of 40). **H2**: MEASURING 07:14:45–07:55:21, 2 436 s, D55's rule after 165 s,
+the floor's median 3.53 %; every row whole; 45 marked and repeated, 17 of the 166 kept still marked
+(a pause row 1 of 28, the parallel suite 4 of 18, the hit path's repeat 11 of 42, an unread start).
+The load over the holds a median of 8 and 10 %, the runs' own `manytalk` in it. The machine's power
+log has no sleep in either. Medians with their ranges in brackets; bold: a ruled row above 1.01 at
+both layouts (a row over another row, a suite's whole wall and its processor time are reported):
+
+| row | measure | B L0 | C L0 | C/B L0 | B L1 | C L1 | C/B L1 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Plain | ms | 1853 (1822–1942) | 1863 (1825–1987) | 1.005 | 1839 (1826–1866) | 1849 (1836–1869) | 1.005 |
+| loop | ms | 260 (250–265) | 257 (251–266) | 0.988 | 259 (252–267) | 258 (255–264) | 0.996 |
+| send | ms | 448 (446–462) | 450 (448–465) | 1.004 | 445 (443–448) | 447 (445–460) | 1.004 |
+| SmallInteger | ms | 314 (305–336) | 317 (312–321) | 1.010 | 313 (310–323) | 318 (305–330) | 1.016 |
+| Float | ms | 473 (468–511) | 470 (465–485) | 0.994 | 475 (468–495) | 471 (469–482) | 0.992 |
+| ifNotNil | ms | 1003 (999–1024) | 1014 (994–1030) | **1.011** | 993 (986–1016) | 1016 (1007–1026) | **1.023** |
+| storeRef | ms | 822 (815–826) | 817 (810–825) | 0.994 | 814 (809–919) | 818 (807–822) | 1.005 |
+| object | ms | 229 (227–238) | 231 (226–235) | 1.009 | 229 (227–231) | 232 (228–237) | 1.013 |
+| storeOld | ms | 814 (804–831) | 812 (809–822) | 0.998 | 809 (805–818) | 820 (811–838) | 1.014 |
+| Array | ms | 372 (366–377) | 369 (368–380) | 0.992 | 368 (368–382) | 369 (367–373) | 1.003 |
+| garbage | ms | 233 (232–236) | 236 (234–244) | **1.013** | 233 (231–235) | 236 (233–239) | **1.013** |
+| Plain, `--reference` | ms | 1875 (1862–1897) | 1870 (1851–1920) | 0.997 | 1886 (1855–1916) | 1880 (1868–1901) | 0.997 |
+| `asSymbol`, an existing name, c0 | ns | 361.3 (357.3–369.7) | 284.3 (279–290) | 0.787 | 362.3 (358.3–367.3) | 288.7 (279.3–291.3) | 0.797 |
+| `asSymbol`, a new name, c0 | µs | 65.1 (64.9–66.2) | 0.48 (0.47–0.53) | 0.007 | 65 (64.8–66.9) | 0.48 (0.47–0.48) | 0.007 |
+| a class by `PackageManager`, c0 | ms | 16.95 (16.79–17.11) | 14.18 (14.05–14.28) | 0.836 | 17 (16.86–17.07) | 14.19 (14–14.39) | 0.835 |
+| `asSymbol`, an existing name, c30000m10 | ns | 397 (393.7–400.3) | 291 (288.7–293.3) | 0.733 | 396 (393.7–407) | 291 (289.3–293.3) | 0.735 |
+| `asSymbol`, a new name, c30000m10 | µs | 1413 (1373–1456) | 0.58 (0.57–0.61) | 0.0004 | 1421 (1382–1471) | 0.57 (0.57–0.58) | 0.0004 |
+| a class by `PackageManager`, c30000m10 | ms | 58.6 (58.3–58.88) | 14.47 (14.3–14.57) | 0.247 | 58.67 (58.55–59.02) | 14.5 (14.38–15.47) | 0.247 |
+| working set, W = 4 000, round robin, c30000m10 | ms | 1909 (1857–1940) | 1391 (1368–1411) | 0.729 | 1887 (1845–1919) | 1389 (1377–1515) | 0.736 |
+| working set, W = 4 000, random, c30000m10 | ms | 1908 (1893–1934) | 1439 (1432–1470) | 0.754 | 1914 (1889–1947) | 1450 (1435–1566) | 0.758 |
+| working set, W = 16 000, round robin, c30000m10 | ms | 1910 (1874–1950) | 1539 (1521–1559) | 0.806 | 1900 (1882–1957) | 1549 (1535–1592) | 0.815 |
+| working set, W = 16 000, random, c30000m10 | ms | 2082 (2051–2131) | 1769 (1757–1782) | 0.850 | 2079 (2061–2094) | 1777 (1757–1814) | 0.855 |
+| a Set of 90 000 from a Set | ms | 9773 (9761–9904) | 409 (407–412) | 0.042 | 9775 (9737–9803) | 409 (407–418) | 0.042 |
+| `do:` over 2²⁴ slots, JIT off | ms | 4430 (4405–4445) | 4480 (4460–4511) | **1.011** | 4421 (4396–4454) | 4479 (4426–4539) | **1.013** |
+| `do:` over 2¹⁴ slots × 1 024, JIT off | ms | 4409 (4384–4420) | 4462 (4441–4494) | **1.012** | 4408 (4395–4447) | 4478 (4443–4523) | **1.016** |
+| large over small, JIT off | ratio | 1.006 (0.9995–1.01) | 1.004 (1–1.005) | 0.998 | 1.002 (0.9973–1.006) | 1 (0.9959–1.004) | 0.999 |
+| `do:` over 2²⁴ slots, JIT on | ms | 2335 (2321–2367) | 2342 (2315–2344) | 1.003 | 2324 (2311–2348) | 2345 (2318–2359) | 1.009 |
+| `do:` over 2¹⁴ slots × 1 024, JIT on | ms | 2323 (2312–2358) | 2327 (2306–2348) | 1.002 | 2329 (2317–2402) | 2340 (2323–2364) | 1.005 |
+| large over small, JIT on | ratio | 1.004 (0.9957–1.006) | 1.002 (0.9974–1.007) | 0.998 | 1.003 (0.9621–1.008) | 1 (0.992–1.008) | 0.997 |
+| suite, `--reference`, the 2 471 tests of every arm | s | 48.81 (48.65–48.92) | 48.33 (48.32–48.44) | 0.990 | 48.76 (48.56–48.92) | 48.84 (48.24–48.84) | 1.001 |
+| suite, `--reference`, whole | s | 48.81 (48.66–48.92) | 48.69 (48.69–48.81) | 0.997 | 48.76 (48.56–48.92) | 49.2 (48.61–49.21) | 1.009 |
+| suite, `--reference`, user + system | s | 49.71 (49.54–50.14) | 49.65 (49.63–50.71) | 0.999 | 50.08 (49.99–50.46) | 50.17 (49.55–51.14) | 1.002 |
+| suite, `--parallel --jit on`, the 2 467 tests of every arm | s | 28.08 (28.03–28.1) | 27.56 (27.54–27.57) | 0.981 | 28.1 (27.99–28.14) | 27.53 (27.52–27.72) | 0.979 |
+| suite, `--parallel --jit on`, whole | s | 28.61 (28.55–28.63) | 28.27 (28.25–28.28) | 0.988 | 28.64 (28.52–28.66) | 28.23 (28.23–28.42) | 0.986 |
+| suite, `--parallel --jit on`, user + system | s | 27.36 (27.23–27.87) | 27.86 (27.11–27.97) | 1.019 | 27.85 (27.82–27.88) | 27.32 (27.15–27.91) | 0.981 |
+| idle, Plain, flag off | ms | 1870 (1838–1878) | 1880 (1843–1900) | 1.006 | 1871 (1860–1880) | 1868 (1838–1902) | 0.998 |
+| idle, Plain, restricted | ms | 1948 (1926–1951) | 1961 (1954–1972) | 1.007 | 1944 (1930–1969) | 1948 (1928–1953) | 1.002 |
+| idle, `rejected: i`, flag off | ms | 1934 (1926–1939) | 1960 (1943–1966) | 1.014 | 1978 (1937–1998) | 1936 (1925–1947) | 0.979 |
+| idle, `rejected: i`, restricted | ms | 2090 (2063–2118) | 2033 (2019–2063) | 0.973 | 2061 (2043–2078) | 2048 (2035–2065) | 0.994 |
+| idle, `pure: i`, flag off | ms | 1930 (1912–1946) | 1906 (1894–1922) | 0.988 | 1928 (1915–1986) | 1908 (1896–1919) | 0.989 |
+| idle, `pure: i`, restricted | ms | 2052 (2047–2077) | 2016 (1997–2035) | 0.982 | 2046 (2008–2056) | 1996 (1988–2025) | 0.976 |
+| idle, `loopedVia: i`, flag off | ms | 2197 (2197–2214) | 2190 (2171–2195) | 0.997 | 2188 (2179–2213) | 2200 (2181–2201) | 1.005 |
+| idle, `loopedVia: i`, restricted | ms | 2272 (2265–2315) | 2294 (2272–2320) | 1.010 | 2262 (2258–2285) | 2308 (2235–2318) | 1.020 |
+| idle, `looped: i`, flag off | ms | 2068 (2057–2089) | 2074 (2068–2114) | 1.003 | 2070 (2041–2121) | 2088 (2071–2110) | 1.009 |
+| idle, `looped: i`, restricted | ms | 2190 (2168–2223) | 2168 (2161–2192) | 0.990 | 2179 (2144–2184) | 2183 (2160–2233) | 1.002 |
+| idle, Plain, restricted over off | ratio | 1.042 (1.039–1.048) | 1.042 (1.031–1.07) | 1.000 | 1.043 (1.027–1.051) | 1.044 (1.014–1.061) | 1.001 |
+| idle, `rejected: i`, restricted over off | ratio | 1.081 (1.071–1.092) | 1.04 (1.027–1.056) | 0.962 | 1.042 (1.023–1.073) | 1.058 (1.048–1.069) | 1.016 |
+| idle, `pure: i`, restricted over off | ratio | 1.065 (1.052–1.081) | 1.058 (1.039–1.073) | 0.994 | 1.064 (1.011–1.069) | 1.05 (1.041–1.055) | 0.987 |
+| idle, `loopedVia: i`, restricted over off | ratio | 1.032 (1.027–1.054) | 1.046 (1.038–1.069) | 1.013 | 1.034 (1.02–1.049) | 1.05 (1.015–1.062) | 1.015 |
+| idle, `looped: i`, restricted over off | ratio | 1.061 (1.042–1.072) | 1.044 (1.037–1.048) | 0.984 | 1.054 (1.011–1.067) | 1.038 (1.037–1.078) | 0.985 |
+
+Against A, what earlier holds left:
+
+| row | measure | A L0 | A L1 | B/A L0 / L1 | C/A L0 / L1 |
+|---|---|---:|---:|---:|---:|
+| storeOld | ms | 873 (869–879) | 869 (862–874) | 0.932 / 0.931 | 0.930 / 0.944 |
+| Array | ms | 413 (407–421) | 412 (407–418) | 0.901 / 0.893 | 0.893 / 0.896 |
+| garbage | ms | 241 (239–247) | 240 (240–246) | 0.967 / 0.971 | 0.979 / 0.983 |
+| suite, `--parallel --jit on`, the 2 467 tests of every arm | s | 31.48 (31.3–31.57) | 31.39 (31.36–31.39) | 0.892 / 0.895 | 0.876 / 0.877 |
+| suite, `--parallel --jit on`, whole | s | 31.48 (31.3–31.57) | 31.39 (31.36–31.39) | 0.909 / 0.912 | 0.898 / 0.899 |
+| suite, `--parallel --jit on`, user + system | s | 36.84 (36.52–38.48) | 36.58 (35.9–36.68) | 0.742 / 0.761 | 0.756 / 0.747 |
+
+**The pauses** (ms; 1 000 a run, 7 runs a layout; each run's own quantile, then the median over the
+runs):
+
+| image | arm | p50 | p99 | the longest of a run | the longest of all |
+|---|---|---:|---:|---:|---:|
+| today's | B L0, L1 | 0.325, 0.328 | 0.619, 0.618 | 0.658, 0.647 | 0.728, 0.763 |
+| today's | C L0, L1 | 0.352, 0.351 | 0.641, 0.634 | 0.672, 0.659 | 0.883, 3.928 |
+| today's | B, C, both layouts | 0.327, 0.351 | 0.619, 0.638 | 0.656, 0.665 | 0.763, 3.928 |
+| today's | **C - B; C/B** | +0.024; **1.075** | +0.019; 1.032 | +0.009; 1.014 | |
+| `c30000m10` | B L0, L1 | 3.900, 3.938 | 4.461, 4.348 | 5.099, 4.833 | 10.976, 11.735 |
+| `c30000m10` | C L0, L1 | 3.596, 3.575 | 4.021, 4.206 | 4.794, 4.820 | 5.603, 11.624 |
+| `c30000m10` | B, C, both layouts | 3.924, 3.592 | 4.404, 4.051 | 5.003, 4.807 | 11.735, 11.624 |
+| `c30000m10` | **C - B; C/B** | -0.332; 0.916 | -0.353; 0.920 | -0.196; 0.961 | |
+
+**Today's image pauses longer: the median pause by 7.5 %, +0.024 ms**, at both layouts (1.083 and
+1.070). The rule reads p99 and does not flag it. One of C's 14 000 pauses there took 3.9 ms (the
+next 1.5 ms), where B's longest of 14 000 was 0.76 ms; one pause names no cause. At 30 000 classes C
+is shorter in every column; pauses above 8 ms there: B 32 of 14 000, C 11.
+
+**The medians over the runs hide a slower mode.** Pooled over all 14 000 pauses of today's image C/B
+is 1.11 at p50 (0.332 to 0.367 ms) and **1.18 at p99** (0.656 to 0.776 ms). The mode is the number
+of threads a collection plans, min(knee, L ÷ V₀) (ADR-032 D.4). The knee, which the start's count-up
+finds, is 8 or 15 in both arms alike (4 in one `gc-log` run of B); L, the last copy's live words, is
+114 700 in B and 181 000 in C, since the hashed table's array has 65 536 slots and the copy counts
+them. So at a knee of 15 B plans 12 threads and C 15 (the `gc-log` runs of the same doit; V₀ 9 198
+words):
+
+| knee | arm | runs of 14 | planned; joined, mostly | p50, ms | p99, ms: the runs' median (range) |
+|---:|---|---:|---|---:|---:|
+| 8 | B | 10 | 8; 7 or 8 | 0.325 | 0.618 (0.611–0.620) |
+| 8 | C | 11 | 8; 7 or 8 | 0.350 | 0.634 (0.630–0.645) |
+| 15 | B | 4 | 12; 10 or 11 | 0.345 | 0.682 (0.680–0.686) |
+| 15 | C | 3 | 15; 12 or 13 | 0.443 | 0.845 (0.840–0.858) |
+
+The shipped runs did not record their knee, so their mode is told by their pauses, which fall into
+two groups without overlap in each arm. `RuntimeDiagnostics copyThreads` answers it: asked in 20
+starts an arm, untimed and with the machine in use, the knee was 15 in one of each, and V₀ 9 198
+words or 18 367; at the larger V₀ and a knee of 8 B plans 6 threads and C 8. The 3.9 ms pause fell
+in a run at the knee of 15. Slice WS-S3c takes the array out of L; the hold's repeat reads it.
+
+**The parts of a stop** (the `gc-log` builds, 3 000 requested collections an arm; medians):
+
+| image | arm | roots, % of the pause | the symbol table's array, its pass and the helpers' end, % of the pause | slots |
+|---|---|---:|---:|---:|
+| today's | B L0, L1 | 48, 49 | 8.7, 7.1 (the array not in it) | – |
+| today's | C L0, L1 | 41, 39 | 13.2, 14.8 | 65 536 |
+| `c30000m10` | B L0, L1 | 61, 60 | 8.4, 8.5 (the array not in it) | – |
+| `c30000m10` | C L0, L1 | 57, 57 | 7.4, 7.5 | 2 097 152 |
+
+They are shares of their own pause, never times, and have two limits. B's record has no part for the
+copy of the table's array: it lies in `roots`, so B's share is too small by it, and `roots` stands
+beside it. And B counts the helpers' end in the pass (`symbols_ns`) where C counts it apart
+(`join_ns`), so the two are added in both arms.
+
+**Flagged: `ifNotNil` (1.011, 1.023) and `garbage` (1.013, 1.013).** Without the marked runs they
+read 1.011 and 1.021, 1.026 and 1.013.
+
+- *`ifNotNil`, of the hit path's rows*, was read again at H2's end, C/B at L0 and L1: at 1 024 sets
+  1.014 and 1.006, at 2 048 sets 1.005 and 1.011 (`Float` beside it 0.985 and 0.992, 0.992 and
+  0.998). It did not repeat above 1.01 at both layouts, and the smaller cache reads no better than
+  the larger: **the cache's size is not the cause**. About 1 % is left, from the code or its
+  placement; SmallInteger (1.0096, 1.016) and object (1.009, 1.013) lie near the limit too, Plain at
+  1.005, send at 1.004, `--reference` at 0.997.
+- *`garbage`*, 400 000 Arrays of 1 000 slots, about 3 ms a run. A bounded look (D75; untimed counts,
+  the `gc-log` builds, five runs an arm): **the symbol table's pass is not the cause.** A run has 13
+  to 18 collections, by 4 to 14 copy threads even at one worker; the array, the pass and the
+  helpers' end take C 0.7 ms a run more than B's pass, and the whole stops, B's copy of the array
+  being in its roots, only 0.1 to 0.3 ms more. What fits the rest: the pacing rule (ADR-032 E) reads
+  the longer pause and gives C a larger budget, so C collects less often and touches about 4 200
+  pages more for the first time (medians of 12 runs, 37 700 page faults against 33 400 at L0, 37 100
+  against 33 000 at L1), at the 0.5 µs a first touch takes here about 2 ms; under `--heap-fixed
+  256M`, where the rule is inert, the arms' faults are level (38 200 and 38 100). That is an account
+  by counts, not a proof: no timed run with a fixed heap was taken.
+
+**Opens a look, decides nothing: `do:` with the JIT off**, 1.011 and 1.013 over 2²⁴ slots, 1.012 and
+1.016 over the control's 2¹⁴. Both sizes move alike and large over small is the same in both arms,
+so seven passes over a table larger than the caches cost nothing to be seen; the walk's own code
+costs 1 to 1.6 %. With the JIT on it reads 1.002 to 1.009. Nothing else is flagged.
+
+**What 0.9.0 gives.** An existing name's Symbol in 0.79 of the time today and 0.73 at 30 000
+classes; a new one in 0.48 µs for 65 and 0.58 µs for 1 400; a class through `PackageManager` in 0.84
+and 0.25; the working sets of 4 000 and 16 000 elements in 0.73 to 0.76 and 0.81 to 0.86; the filled
+Set in 0.41 s for 9.8. The suites are level under `--reference` and 0.98 under `--parallel --jit
+on`. **What earlier holds left**: `storeOld`, flagged at 1.02 by WS-LS's hold, reads 0.93 and 0.94
+of 0.8.2's time on the merged tree (WS-PF6's gain in it), and the parallel suite, which WS-PF7 left
+unread on this machine, 0.88.
+
+**H3 was void.** The release machine was put to sleep at 08:06, before the hold's lock, and slept
+with its lid closed and on battery, but for short wakes, until 08:51. The driver counted the sleep
+as waiting for quiet, took MEASURING at 08:37:57 in D150's form and gave it back at 08:52:24 with
+the row deferred: no run of it was taken and no number of H3 exists. The driver now begins its wait
+afresh after a sleep, on battery and with the lid closed, and voids a hold in which one of them
+falls. Still to be taken, once slice WS-S3c is in main: scal15-on, the same command under
+`MANYTALK_JIT=on`, with A, B and main at both layouts, the speed-ups of G.5 (10 µs outside a
+transaction), Q.2 (100 µs inside, window 16) and D38's row (10 µs inside, window 16), and the pauses
+of B, C and main again. The row with the JIT off waits for the next full baseline, since the checks
+bind with the JIT on from 0.9.0 (D206).
+
 ## Commands
 
 ```

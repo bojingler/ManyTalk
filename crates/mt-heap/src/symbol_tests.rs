@@ -6,12 +6,14 @@
 //! matters the table's invariants are checked entry by entry (`SharedHeap::check_symbols`).
 
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 
 use mt_core::layout::{special_objects, symbol_table, well_known_classes};
 use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Oop, Tag};
 
 use crate::copy_tests::{Rng, config};
-use crate::gc::{SYMBOL_PIECE, last_symbol_pass, share_symbols_here};
+use crate::gc::{Cause, SYMBOL_PIECE, hold_helpers_here, last_symbol_pass, share_symbols_here};
+use crate::space::HEADER_WORDS;
 use crate::symbols::{
     Counts, Insertion, MIN_SLOTS, SymbolCounts, TOMBSTONE, count_oop, counted, has_room, slots_for,
 };
@@ -1520,13 +1522,14 @@ fn a_table_is_shared_where_each_thread_has_a_piece_of_it() {
 /// *The shared pass* begins after the last copy: a chain of ephemerons, each one's key and Symbol
 /// held by the value side of the one before it alone, so that the last Symbol is reached at the
 /// end of the fixpoint. Every one is kept, and the Symbol of an ephemeron whose key nothing holds
-/// is dropped, as the serial copy does it.
+/// is dropped, as the serial copy does it; the leader's own pass over a table not shared alike.
 #[test]
 fn the_shared_pass_sees_what_the_ephemerons_fixpoint_reached_last() {
     const CHAIN: usize = 300;
     let _sharing = Sharing;
-    for (what, config) in collectors() {
-        share_symbols_here(0, 16);
+    let forms = [0, usize::MAX / 64].map(|least| collectors().map(|(w, c)| (least, w, c)));
+    for (least, what, config) in forms.into_iter().flatten() {
+        share_symbols_here(least, 16);
         let mut image = Image::new(config);
         let ephemeron = image
             .heap
@@ -1583,7 +1586,7 @@ fn the_shared_pass_sees_what_the_ephemerons_fixpoint_reached_last() {
         }
         assert_eq!(
             last_symbol_pass().is_some(),
-            what.contains("parallel"),
+            least == 0 && what.contains("parallel"),
             "{what}: shared"
         );
     }
@@ -1703,6 +1706,137 @@ fn a_labelled_array_and_one_of_overflow_length_are_settled_from_their_reservatio
                 let serial = serial.get_or_insert_with(|| left.clone());
                 assert!(left == *serial, "{what}, {collector}: a slot");
             }
+        }
+    }
+}
+
+/// *The leader's pass* begins before the helpers have left the copy's job (slice WS-S3c): at 12 to
+/// 15 threads, where a small table is not shared, every helper that took a seat is held at its exit,
+/// its lane still in its hands, until the leader has settled the table. The table, the counts and
+/// the Symbols dropped are the serial copy's, a re-form's rebuild among them; a leader that waited
+/// for the helpers first would wait for ever.
+#[test]
+fn the_leader_settles_while_the_helpers_leave() {
+    /// Undoes [`hold_helpers_here`] when the test ends.
+    struct Holding;
+    impl Drop for Holding {
+        fn drop(&mut self) {
+            hold_helpers_here(false);
+        }
+    }
+    const NAMES: usize = 3000;
+    let (saved, classes) = saved_image(NAMES);
+    let run = |threads: u32, frozen: bool| {
+        let config = HeapConfig {
+            frozen,
+            ..config(threads)
+        };
+        let settled = settled(&saved, NAMES, config, classes);
+        // And a re-form, whose copy rebuilds the table, after a collection that made the threads.
+        let mut image = Image::load(
+            &saved,
+            HeapConfig {
+                frozen: true,
+                ..config
+            },
+            classes,
+        );
+        image.collect();
+        image.roots.truncate(HELD + NAMES / 2);
+        image.heap.collect_code_garbage(&mut [&mut image.roots]);
+        (settled, image.check(), image.slots())
+    };
+    for frozen in [false, true] {
+        let serial = run(0, frozen);
+        let slots = serial.0[1].0.len();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        for threads in 12..=15 {
+            assert!(slots < threads as usize * SYMBOL_PIECE, "not shared");
+            let _holding = Holding;
+            let mut held = Some(0);
+            while held == Some(0) {
+                hold_helpers_here(true);
+                let what = format!("region {frozen}, {threads} threads");
+                assert!(run(threads, frozen) == serial, "{what}");
+                assert_eq!(last_symbol_pass(), None, "{what}: not shared");
+                held = hold_helpers_here(false);
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{what}: no helper took a seat in a minute"
+                );
+            }
+        }
+    }
+}
+
+/// *A collection's threads* (ADR-032 D.4; slice WS-S3c) are counted without the table's array,
+/// which no thread copies: a table 32 times as long plans what the short one plans, at the first
+/// collection after the load, whose L is the image's, after a copy, after a compaction and after a
+/// re-form, which shortens the table; the live words reported hold the array. A heap of an
+/// application's size plans the knee with either.
+#[test]
+fn a_collections_threads_are_counted_without_the_tables_array() {
+    const NAMES: usize = 1000;
+    const V0: usize = 1 << 12;
+    const KNEE: u32 = 15;
+    let short = slots_for(NAMES);
+    for (ballast, knee) in [(6 * V0, false), (40 * V0, true)] {
+        for (compaction, frozen) in [
+            (Compaction::Never, false),
+            (Compaction::Always, false),
+            (Compaction::Never, true),
+        ] {
+            let plans = [short, 32 * short].map(|slots| {
+                let mut built = Image::new(config(1));
+                let array = built.array(slots, Branch::Identity);
+                let (table, _) = built.table();
+                built.heap.set_slot(table, symbol_table::SYMBOLS, array);
+                for i in 0..NAMES {
+                    built.hold(&name(i));
+                }
+                let held = built.array(ballast, Branch::Identity);
+                built.roots.push(held);
+                let saved = built
+                    .heap
+                    .save(&mut [&mut built.roots], &ImageMeta::default())
+                    .unwrap();
+                let config = HeapConfig {
+                    copy_break_even_words: V0,
+                    compaction,
+                    frozen,
+                    ..config(KNEE)
+                };
+                let mut image = Image::load(&saved, config, [built.pointers, built.symbol]);
+                assert_eq!(image.numbers().slots, slots, "the table's length kept");
+                let mut plans = Vec::new();
+                for round in 0..4 {
+                    let array = image.numbers().slots + HEADER_WORDS;
+                    let live = image.heap.shared.live.load(Ordering::Relaxed);
+                    let copied = live - array;
+                    let planned = image.heap.shared.collection_threads(Cause::Requested);
+                    let what = format!("{compaction:?}, region {frozen}, {slots} slots: {round}");
+                    assert_eq!(planned, (copied / V0).min(KNEE as usize), "{what}");
+                    assert_eq!(knee, planned == KNEE as usize, "{what}: {planned}");
+                    assert!(planned > 4, "{what}: {planned}");
+                    if round > 0 {
+                        let reported = image.heap.stats().last_live_words;
+                        assert_eq!(reported, live as u64, "{what}: the array is live");
+                    }
+                    plans.push((planned, copied));
+                    // The heap grows between the collections, so that a count that stayed the load's
+                    // or an earlier collection's fails (the review's finding 1).
+                    let more = image.array(V0, Branch::Identity);
+                    image.roots.push(more);
+                    if frozen && round == 1 {
+                        image.heap.collect_code_garbage(&mut [&mut image.roots]);
+                        assert_eq!(image.numbers().slots, short, "the re-form shortens it");
+                    } else {
+                        image.collect();
+                    }
+                }
+                plans
+            });
+            assert_eq!(plans[0], plans[1], "{compaction:?}, region {frozen}");
         }
     }
 }

@@ -260,7 +260,7 @@ task and reads them in its own process.
 ## Where a debugger would be
 
 ManyTalk has no debugger and no debug authority (ADR-021 D.5; WS-E8.4; D37, question 2); the
-staged-conformance statement lists the debugger among what 0.8 leaves out (row `R-21.1-08`). In its
+staged-conformance statement lists the debugger among what 0.9 leaves out (row `R-21.1-08`). In its
 place:
 
 - a failed evaluation answers its logical stack — one `{ className, selector, isBlock }` per

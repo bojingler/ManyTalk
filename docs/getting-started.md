@@ -2,13 +2,13 @@
 
 This walkthrough takes you from a checkout — or from the release archive — to evaluating ManyTalk
 code in a freshly built image, in the browser, and to changing the image's classes and methods from
-the browser. It describes ManyTalk 0.8 (version `0.8.2`, the series' second patch release after
-0.8.0, the JIT's release: a baseline JIT under the parallel executor, section 3; its collector,
-0.6's, copies in parallel, compacts the heap in place where the copy would not fit and leaves the
-image's code in a region no collection copies; section 13), with restricted Level 0 behind
+the browser. It describes ManyTalk 0.9 (version `0.9.0`, the release of image format 2: an image of
+0.8 is rebuilt, section 2; with a baseline JIT under the parallel executor, section 3; its collector
+copies in parallel, compacts the heap in place where the copy would not fit and leaves the image's
+code in a region no collection copies; section 13), with restricted Level 0 behind
 `--level0` (section 11), broader Level 0 behind `--level0=broad` (section 12) and, since 0.8.2, a
 process-local young space behind `--low-latency` ([the command
-line](cli.md#the-process-local-young-space)); what 0.8 leaves out is listed at the end.
+line](cli.md#the-process-local-young-space)); what 0.9 leaves out is listed at the end.
 
 ## 1. Prerequisites
 
@@ -52,12 +52,12 @@ generation (2013), AMD's Excavator (2015) and, in Intel's Atom line, Gracemont (
 Ryzen has them; some Intel processors sold since still lack AVX. No gate builds or runs one:
 `scripts/package.sh` refuses to build with `RUSTFLAGS` set on Windows.
 
-The release archive is the other way in: `manytalk-0.8.2-macos-arm64.tar.gz` holds the `manytalk`
+The release archive is the other way in: `manytalk-0.9.0-macos-arm64.tar.gz` holds the `manytalk`
 binary, a `kernel.mtimage` built from the `corpus/` it also holds, these documents and the
 specification — nothing to build. Check its digest and unpack it as the README's section [The
 release archive](../README.md#the-release-archive) shows (with its Gatekeeper note), then read
 `target/release/manytalk` below as `./manytalk` in the unpacked directory, which finds the image
-next to itself (section 3). On Windows the archive is `manytalk-0.8.2-windows-x86_64.zip`, with its
+next to itself (section 3). On Windows the archive is `manytalk-0.9.0-windows-x86_64.zip`, with its
 own lines and its SmartScreen note in the same README section.
 
 ## 2. Build the kernel image
@@ -73,11 +73,15 @@ into a heap, runs the in-image boot phase (`Smalltalk bootstrap` in the privileg
 process, ADR-009: it initialises `Processor`, `Transcript` and the class-side state, then seals
 class-side state and global bindings, ADR-014), runs the work the boot left — the first turns
 of the actors it spawned — to quiescence, and writes the image with its idle actors (ADR-017 H)
-to `build/kernel.mtimage` (about 13 MB with the method sources, in about a quarter of a second).
-Two builds of the same sources are byte-identical. An image is read by the binary of its runtime
-layout, 10 since 0.2 (ADR-023 D.2; unchanged in 0.3 to 0.8, ADR-028 P.2, ADR-032 E.9), so an image
-an older binary built is rebuilt, not reused — `verify` refuses it, and `run`, `test` and `serve`
-do not check.
+to `build/kernel.mtimage` (about 20 MB with the method sources, in under a second).
+Two builds of the same sources are byte-identical.
+
+**An image of an older ManyTalk is rebuilt, not reused.** 0.9 reads image format 2 (ADR-038,
+ADR-039), 0.1 to 0.8 wrote format 1: every command that reads an image refuses the older one and
+names the remedy, `manytalk build` (or `build --project` for an application's), and none converts it
+(the administrator's decision D201). Within a format an image also has a runtime layout, 12 in 0.9.0,
+which `verify` compares and `run`, `test` and `serve` do not, so rebuild your images with every new
+binary.
 
 ```sh
 target/release/manytalk inspect build/kernel.mtimage      # header, segments, classes, symbols, primitives
@@ -413,7 +417,7 @@ selection or the current line with **Do it** (Ctrl/Cmd-D) and shows the result; 
 (Ctrl/Cmd-P) inserts it after the selection, and **Inspect it** (Ctrl/Cmd-I) opens it in the
 Inspector. A failed evaluation lists its logical stack under the status line — the class and
 selector of each activation of your evaluation, `[] in` for a block —, which is where a debugger
-would be: 0.8 has none (section 14). The transcript shows what the image writes to `Transcript`:
+would be: 0.9 has none (section 14). The transcript shows what the image writes to `Transcript`:
 evaluate `Transcript show: 'hi'; cr. 3 + 4` and `hi` appears in the transcript pane while `7`
 appears in the workspace; under `serve` it also shows the report of an error a callback did not
 handle. The **Transcript** item shows the same transcript full width. The selected item is
@@ -534,7 +538,7 @@ target/release/manytalk serve --image build/kernel.mtimage --sources-dir corpus/
   (§28.6.1): the pane names the properties and offers **Create new version**, a new class under
   the name with the methods recompiled from their sources; the old class stays listed, marked
   `v1 retired` and read-only, and its instances keep working with it (§28.6.2, §28.6.6). A class
-  with subclasses gets no new version in 0.1 to 0.8 (D37, question 12), and the pane names them. A
+  with subclasses gets no new version in 0.1 to 0.9 (D37, question 12), and the pane names them. A
   rename, `Object` as the superclass and anything beyond the comment and the category of a kernel
   class are refused.
 - **Remove class… / Remove package…:** removes the selected class or package after a confirmation;
@@ -565,7 +569,7 @@ target/release/manytalk verify corpus build/kernel.mtimage
 ```
 
 Only the browser's operations are written: a method installed by evaluating code in the workspace
-changes the image alone. Where a debugger would be, 0.8 has the error-report viewer of section 6 —
+changes the image alone. Where a debugger would be, 0.9 has the error-report viewer of section 6 —
 a failed evaluation's logical stack, a callback's unhandled errors in the Transcript, **Cancel…**
 for an evaluation — and no debugger (D37, question 2). [web-tools.md](web-tools.md) has the
 details, and [SECURITY.md](../SECURITY.md) what `--sources-dir` grants.
@@ -1096,7 +1100,7 @@ every evaluation of the workspace so, the Processes view's Level 0 line opening 
 
 ## 13. The collector
 
-ManyTalk 0.8's collector is the stop-the-world copying collector of the earlier releases, its copy
+ManyTalk 0.9's collector is the stop-the-world copying collector of the earlier releases, its copy
 made by several threads at once since 0.4 (ADR-032; the administrator's decisions D93 and D94),
 since 0.5 compacting the heap in place where its copy would not fit under the ceiling (ADR-034;
 the heap rule below), and since 0.6 leaving the image's code in a region of its own (ADR-033's
@@ -1226,13 +1230,13 @@ D109); two cases call for the option, each an advice from the readings below, no
   on the release machine", "… on the administrator's Windows machine" and "… on the administrator's
   Linux machine".
 
-## 14. What 0.8 leaves out
+## 14. What 0.9 leaves out
 
-ManyTalk 0.8 is the reference language — stages 1 to 6 of the specification's sequence under both
+ManyTalk 0.9 is the reference language — stages 1 to 6 of the specification's sequence under both
 executors, Level 0 disabled (§21.1) — in every execution without `--level0`, restricted Level 0
 (stage 7) with `--level0` (section 11) and broader Level 0 (stage 8) with `--level0=broad` (section
 12). The staged-conformance statement in
-[conformance.md](conformance.md#the-staged-conformance-statement-of-manytalk-08) lists what it
+[conformance.md](conformance.md#the-staged-conformance-statement-of-manytalk-09) lists what it
 leaves out, each refused before it has any effect and each refusal tested: replay, public
 `become:`, unrestricted native integration, describers, persisted non-quiescent images, parcels
 (`manytalk pack` answers "not implemented yet"), a debugger, platforms other than macOS on Apple
@@ -1248,8 +1252,17 @@ $ target/release/manytalk run --level0=broad --eval 'StagedConformance current l
 #broad
 ```
 
-Beside the statement, the known limits of 0.8:
+Beside the statement, the known limits of 0.9:
 
+- An image of 0.8 or older is refused and has to be rebuilt (section 2); before 1.0 no older image
+  format is read (D201).
+- Many short pieces of work inside one transaction scale less than outside one: bodies of about 10 µs
+  read about 3.4 to 3.9 times the speed of one worker on 15 workers with the JIT on. 0.9 is held to
+  at least 2.5 times; 5 times stays an open target, bound to no release (D208).
+- A Set, Dictionary or Bag of more than 64 slots enumerates its elements in another order than in 0.8,
+  which no program may rely on (§11.2). A block that removes *other* elements from the collection it
+  is walking may miss some of those that stay and meet some twice: enumerate a copy, or collect
+  first and remove after.
 - The JIT (section 3) compiles only under the parallel executor, and only on macOS on Apple Silicon
   and Windows on x86_64: the reference executor, every command's default, and a Level 0 session run
   interpreted, and so does a build for any other platform. `thisContext`, non-local returns and the

@@ -793,7 +793,7 @@ impl Heap {
                 capacity > copying || top >= copying
             };
         shared.place_threshold(capacity, top.saturating_sub(live), bound);
-        shared.live.store(live, Ordering::Release);
+        shared.note_live(live);
         shared.rule.loaded(
             &shared.config,
             capacity,

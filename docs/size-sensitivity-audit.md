@@ -387,9 +387,10 @@ selectors land near its end and shift few): ADR-038's S1. Before the slice's thi
 class-table walk of `code_classes` took a third of that load step (11.5 s, F23's row).
 
 **A hashed collection filled from another (F25; slice WS-K100).** Interpreter steps an element,
-counted (`Interpreter::step`), the growing included; no time was measured. "Slot order" is the tree
-at 97e37851. A Set takes a Set by a program's own loop; `addAll:` is the same walk, and the identity
-variants count the same.
+counted (`Interpreter::step`), the growing included. "Slot order" is the tree at 97e37851. A Set
+takes a Set by a program's own loop; `addAll:` is the same walk, and the identity variants count the
+same. One of these rows was timed (slice WS-M3's hold; one worker, the JIT off): a Set of 90 000
+filled from a Set takes 0.41 s, where slot order took 9.8 s.
 
 | Elements (the source's load) | From a list | From a Set, slot order | From a Set, seven lanes | Dictionary, slot order → lanes | Bag, slot order → lanes |
 |---|---|---|---|---|---|
