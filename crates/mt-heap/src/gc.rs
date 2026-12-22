@@ -696,8 +696,8 @@ pub(crate) const SYMBOL_PIECE: usize = 8192;
 ///
 /// **What the array holds until then** (the copy; slice WS-S3b). The leader reserves the array's
 /// place as the copy's first object and stores its headers, its length and its forwarding, no slot:
-/// the pass reads each slot where it lay, in from-space — whose objects keep every word but their
-/// first header — and stores the settled word in to-space, so that the table is read once, by all
+/// the pass reads each slot where it lay, in from-space — where a copy overwrites headers alone,
+/// never a slot — and stores the settled word in to-space, so that the table is read once, by all
 /// the threads. In between the slots in to-space hold what the semispace held there before, an
 /// older collection's words or zero (in the test builds `UNSETTLED`), and nothing reads them:
 ///
@@ -707,8 +707,8 @@ pub(crate) const SYMBOL_PIECE: usize = 8192;
 /// - the settling steps before the pass — the weak policy, the ephemerons' fixpoint — read weak
 ///   objects and ephemerons, and a key's state from its header;
 /// - the verifiers, the censuses and the mutators come after the pass: the to-space becomes the
-///   heap's once the copy has returned, and a copy that panics before ends the process or, at one
-///   thread, unwinds with the to-space still nobody's.
+///   heap's once the copy has returned, and a copy that panics before ends the process or, where
+///   its leader is alone in the stop and has no helper, unwinds with the to-space still nobody's.
 ///
 /// A slot settled twice takes the same word twice, though its count goes wrong; one never settled
 /// keeps the old word.

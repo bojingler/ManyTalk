@@ -387,6 +387,14 @@ of round GC0 that D189 took, and the process-local young space behind `--low-lat
   ([ADR-039](adr/ADR-039-method-cache-and-hashed-method-dictionaries.md)) — a method cache's miss
   reads 4.5 slots in the reference suite for 43, an installation costs the same in a class of any
   size. The loader checks both and refuses what a lookup could not trust. Counted, not yet timed.
+- **0.9.0's second batch** (WS-S3, WS-S3b, WS-M2, WS-K100, reviewed by RV-S3, RV-M2 and RV-K100;
+  counted, not yet timed): a collection's threads share the symbol table's weak pass and no thread
+  copies its array any more (28 to 7 % of a global stop at 30 000 classes, 18 to 12 % in today's
+  image; ADR-038's notes); the method cache is sized from the image's methods, cleared by an
+  increment, or fixed by `--method-cache-sets` (at 30 000 classes 29 % fewer misses in the
+  reference suite; ADR-039's notes); a Set or Dictionary filled from another no longer clusters,
+  since a table of more than 64 slots is walked in seven lanes, which changes its enumeration order
+  ([size-sensitivity-audit.md](size-sensitivity-audit.md), F25).
 
 The [README](../README.md) gives the status in short, a line per release.
 
@@ -397,15 +405,14 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 **0.9.0, begun 2026-12-22** (D198, D204): ADR-038's and ADR-039's slices (both Accepted by D201:
 image format 2, no older format loaded before 1.0):
 1. S1 and M1, the hashed symbol table and method dictionaries: done (above);
-2. S3, the symbol table's weak pass split over the collection's threads (ADR-038 H (d)): on the
-   hashed table one thread's pass takes 20 to 22 % of a global stop at application size (7 to 8 %
-   before; without the frozen region 63 % for 38 to 41 %), counted; the goal is 5 %, a second table
-   only if the split does not reach it;
-3. M2: the method cache sized from the image, its clears in O(1), `--method-cache-sets`;
-4. one hold for S2 and M3, which also reads what the push before left open: WS-LS's flagged row
-   (`storeOld`, 1.02 at both layouts, `RESULTS.md`) and WS-PF7's two rows not read on the release
-   machine;
-5. the §34.4 baseline measured again and the checks' arm decided (D172).
+2. S3 and M2, the shared weak pass and the sized method cache, and WS-K100's walk: done (above);
+3. the holds for S2 and M3, main before 0.9.0 against main now: the price of the method cache's hit
+   path, the gain at 30 000 classes and **the collections' pauses, which decide on a second symbol
+   table** (ADR-038 H): none unless they are longer than before 0.9.0. They also read what earlier
+   rounds left: WS-LS's flagged row (`storeOld`, 1.02 at both layouts, `RESULTS.md`), WS-PF7's two
+   rows not read on the release machine, and the price of the seven lanes over a table larger than
+   the caches (F25);
+4. the §34.4 baseline measured again and the checks' arm decided (D172).
 
 Then round PF's last item, C4: an index for `sendersOf:` (about 155 ms a query at 10 000 methods,
 linear in their number), kept from the change notifications, over M1's dictionaries.
@@ -544,11 +551,8 @@ Each is recorded in the documents for the stream that next works there:
   - the selector index kept from the change notifications (F16's second half; M), so that no
     walk ends inexact after `walkAttempts`;
   - at the 0.9 boundary (D201): Symbol interning (F8) and the hashed method dictionaries (F20's
-    rest and F6's scan) are done, WS-S1's and WS-M1's; the method cache sized from the image (F6)
-    is M2, above;
-  - a Set or Dictionary that grows while it is filled from another large hashed collection
-    clusters (found by WS-M1, 2026-12-22; steps an element from a Set of 90 000: 8 521, from a list
-    342): `asSet`, `addAll:`, `select:` and a program's own loop; slice WS-K100;
+    rest and F6's scan) are done, WS-S1's and WS-M1's, and the method cache sized from the image
+    (F6), WS-M2's;
   - selective invalidation of the method cache and the inline caches (D201 (4): only the entries a
     method change affects; 68 % of the suite's misses and nearly all of a load's follow the global
     epoch today): a record of its own, the installation of a selector no class implements without
@@ -615,7 +619,9 @@ Each is recorded in the documents for the stream that next works there:
   timed out at 10 s in the JIT's parallel leg at 31 workers, the oracle passing it. Two of
   mt-heap's `shadow_tests` fail at times on a heavily loaded machine and pass alone:
   `a_near_whole_slide_runs_its_chain_within_n_over_t_and_the_cap_with_a_buffer_a_thread` and
-  `copy_threads_raised_at_run_time_find_their_buffers` (WS-S3's look).
+  `copy_threads_raised_at_run_time_find_their_buffers` (WS-S3's look). And mt-heap's library tests
+  built with `gc-census` and the verifiers together, no form of the check's, fail at times with an
+  index out of bounds: that measuring build keeps its remembered sets per process, not per heap.
 - **A re-form's rebuild of the symbol table** (ADR-038's notes of slice WS-S3) is one thread's: 2.9 %
   of the re-form's stop in today's image, 13.6 % at 10 000 classes and 18.6 % at 30 000 (0.3, 4.5
   and 11.9 ms of 10, 32 and 65 ms, counted, for scale only). It places each Symbol by those before

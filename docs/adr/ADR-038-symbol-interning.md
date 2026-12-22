@@ -361,10 +361,11 @@ helps." What a full collection is in this heap, and where the restriction helps:
 - *Amended 2026-12-22 (slice WS-S3; the integrator's ruling on S1's counts):* the share was above
   5 % at every size, and the follow-up is another one than (d) named: **the pass is split over the
   collection's threads**, which the hashed table allows and which serves the semispace's Symbols
-  too (the notes of slice WS-S3); since slice WS-S3b no thread copies the array beside it. The 5 %
-  met at application size in the default configuration is enough for now; the timed reading on a
-  quiet machine tells whether it is, and a second table is off unless that reading says otherwise
-  (what was counted so far: the notes of slice WS-S3b).
+  too (the notes of slice WS-S3); since slice WS-S3b no thread copies the array beside it. **The
+  measure is a collection's pause, not the share** (the integrator, 2026-12-22): with the array's
+  cost counted the share stays above 5 % (the notes of slice WS-S3b), and it says nothing about
+  whether a program waits longer than it did. The hold compares the pauses with main's before
+  0.9.0, in today's image and at 30 000 classes; a second table is off unless they are longer.
 
 ## Consequences
 
@@ -777,8 +778,9 @@ ended without a release.
 **What the slots hold until then:** what the semispace held there before, an older collection's
 words or zero. In the test builds and under `heap-verify` the reservation fills them with a word
 that no space covers (`UNSETTLED`), so that an early reader, or a slot never settled, fails at once
-and not by chance. **If a collection fails in between,** nobody sees them: a panic in a copy with
-helpers ends the process, as it did; at one thread it unwinds with the to-space not installed, and
+and not by chance. **If a collection fails in between,** nobody sees them: a panic ends the
+process, or, where the leader is alone in the stop and has no helper (one thread, or a small table's
+own pass once the helpers are gone), it unwinds with the to-space not installed, and
 from-space, half forwarded, is as unusable as it was before this slice; a refused commit on Windows
 ends the process.
 
@@ -814,8 +816,8 @@ arm here, the region on (S3's rounds, on a less busy machine, 4.5 to 5.8 %). It 
 now, since it does what the leader's copy did before it: the cold read of the old array and the cold
 store of the new one. So with the array's cost counted, which S3's table left out, the share at
 application size is between a quarter and a third of what it was, and by these counts **still above
-5 %** in the default configuration. The timed reading on a quiet machine decides what follows, as
-section H (d) says.
+5 %** in the default configuration. What follows is decided by the timed pauses against main before
+0.9.0, as section H (d) says.
 
 **The forcing tests.** S3's sixteen defects, and six of them again without the guard, were each
 caught on this form. New ones, in `symbol_tests.rs`:
