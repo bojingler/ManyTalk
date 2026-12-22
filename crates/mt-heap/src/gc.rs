@@ -611,6 +611,11 @@ impl SymbolTable {
         })
     }
 
+    /// The words of the array, its headers among them, in `space`, where it was found.
+    pub(crate) fn words(&self, space: View<'_>) -> usize {
+        self.body + self.slots - space.index(self.array)
+    }
+
     /// The Symbol the word `w` of a slot is, or `None` for an empty slot and a tombstone.
     #[inline]
     pub(crate) fn symbol(&self, w: u64) -> Option<Oop> {
@@ -2900,7 +2905,7 @@ impl SharedHeap {
     /// V₀ in force ([`copy_break_even_words`](Self::copy_break_even_words); slice WS-R1P.4) one
     /// thread while the last copy's live words L lie below V₀ and min(k, ⌊L ÷ V₀⌋) above it — L the
     /// image's at the first collection, an exact count (C.3), so the count follows the program and
-    /// not the layout.
+    /// not the layout; without the symbol table's array ([`note_live`](Self::note_live)).
     pub(crate) fn collection_threads(&self, cause: Cause) -> usize {
         match cause {
             Cause::Save => 1,
@@ -2931,7 +2936,7 @@ impl SharedHeap {
                             cause,
                             k,
                             self.copy_break_even_words(),
-                            self.live.load(Ordering::Acquire),
+                            self.counted.load(Ordering::Acquire),
                             labelled,
                         )
                         .clamp(1, MAX_COPY_THREADS as usize)
@@ -2939,10 +2944,26 @@ impl SharedHeap {
                 crate::count_up::per_collection_threads(
                     k,
                     self.copy_break_even_words(),
-                    self.live.load(Ordering::Acquire),
+                    self.counted.load(Ordering::Acquire),
                 )
             }
         }
+    }
+
+    /// The live words a collection or the load read, noted inside the stop once its space is the
+    /// heap's: `live`, which the heap rule, the copy chunks and the statistics read, and the words
+    /// the next collection's threads are counted from (ADR-032 D.4 as amended by slice WS-S3c),
+    /// `live` without the symbol table's array. V₀ is the least copy two threads did faster than
+    /// one, and no thread copies that array (ADR-038 H (d)): the pass settles its slots, shared by
+    /// a rule of its own ([`SymbolPass::ranges`]). At four to eight slots a Symbol it would ask for
+    /// threads that find nothing to copy.
+    pub(crate) fn note_live(&self, live: usize) {
+        let space = self.active_space().view();
+        let array = SymbolTable::find(space, self.image_root(), self.nil())
+            .map_or(0, |table| table.words(space));
+        self.counted
+            .store(live.saturating_sub(array), Ordering::Release);
+        self.live.store(live, Ordering::Release);
     }
 
     /// The probe after a collection (the owner's decision D108; slice WS-R1P.9; the measuring
@@ -2984,7 +3005,7 @@ impl SharedHeap {
         let wanted = lock(&self.probe).wanted(
             knee,
             self.copy_break_even_words(),
-            self.live.load(Ordering::Acquire),
+            self.counted.load(Ordering::Acquire),
         );
         if let Some(threads) = wanted {
             self.copiers
@@ -3148,9 +3169,9 @@ impl SharedHeap {
         #[cfg(feature = "gc-census")]
         crate::gc_census::collection_begins();
         let started = Instant::now();
-        // D108 (measuring build): L, the last copy's live words, from which the probe chose.
+        // D108 (measuring build): L as this collection's count was chosen from it, the probe's too.
         #[cfg(feature = "count-up-knobs")]
-        let prev_live = self.live.load(Ordering::Acquire);
+        let prev_live = self.counted.load(Ordering::Acquire);
         let from_i = self.active.load(Ordering::Acquire);
         let (from, to) = (&self.spaces[from_i], &self.spaces[1 - from_i]);
         // ADR-034 C.6 (the administrator's decisions D124 and D125; slice WS-RC4): on Windows'
@@ -3337,7 +3358,7 @@ impl SharedHeap {
         let target = placed.capacity;
         self.place_threshold(target, top.saturating_sub(live), placed.bound);
         self.note_low_space_bound(placed.bound);
-        self.live.store(live, Ordering::Release);
+        self.note_live(live);
         // C.5: on the return the side tables' pages are given back, in the pause's note (slice
         // WS-RC2c: on macOS and Linux the tables kept; slice WS-RC3: on Windows' reservation arm
         // decommitted, the reservations kept; elsewhere freed).

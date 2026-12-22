@@ -839,3 +839,40 @@ shared at 4, 8 and 15 threads. An image built by this form is byte for byte the 
 that claimed it, and only its scan is shared, so any other array of a million slots costs its thread
 what the table's did, about 0.6 ms for 8 MiB. It holds up nobody else: the threads have the rest of
 the heap meanwhile, which they did not have while the leader copied the table's array first.
+
+## Implementation notes (slice WS-S3c, 2026-12-22)
+
+**The array asks for no threads.** A collection counts its threads from the last live words L
+(ADR-032 D.4): one for each break-even volume V₀ of copying, at most the knee. The hashed table's
+array is a live object like any other, 65 538 words in today's image, so L rose from about 114 000
+to about 180 000 words with it and the count from 12 threads to 15 or 16 — for words that no thread
+copies since slice WS-S3b. L for the count leaves the array out now, its headers with it
+(`SharedHeap::note_live`). The pass over its slots has a rule of its own for its threads,
+`SymbolPass::ranges`.
+
+- *Every collector and the load* note L at one place, so the first collection, whose L is the
+  image's, a compaction and a re-form, whose table is shorter afterwards, count alike.
+- *Everything else reads the live words with the array*: the statistics and `gc-log`, the heap
+  rule's threshold, the mark past which the copy threads are made, and the size of a thread's copy
+  chunk. So at a given thread count the to-space is laid out as before.
+- *A heap of an application's size* keeps its count: at 30 000 classes 3.6 million words are left of
+  5.7 million, enough for some 200 threads at the larger V₀ below.
+
+The threads planned for today's image, with V₀ fixed at the two values its sweep finds most (a test
+knob), the knee the start's own; 20 starts an arm and V₀, each with 20 requested collections beside
+14 allocating Tasks. Counts, no timed reading:
+
+| Knee | V₀, words | before 0.9.0 | the array counted | without it |
+|---|---|---|---|---|
+| 16 | 9 198 | 12 (11 to 13) | 16 | 12 (11 to 13) |
+| 16 | 18 367 | 6 (5 at times) | 9 (10 at times) | 6 (5 at times) |
+| 8 | 9 198 | 8 | 8 | 8 |
+
+At 30 000 classes a start plans its knee, 8 or 16, before and after. `--gc-threads N` switches V₀'s
+rule off and plans N, as before.
+
+**The forcing test**, `a_collections_threads_are_counted_without_the_tables_array`
+(`symbol_tests.rs`): two images that differ in the table's length alone, one 32 times the other's,
+plan the same threads after the load, a copy, a compaction and a re-form, and an application-sized
+heap the knee. Seeded, each caught: the count taken from all live words, after the load alone,
+after a copy alone, after a compaction alone; and an array measured an eighth short.

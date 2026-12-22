@@ -613,7 +613,8 @@ shipped copy (ADR-032 D.3 to D.6; D95; WS-R1P.4):
   takes. Those of the knee stay and are lent to the session's heap (`CopyPool`).
 - **Per collection.** Each collection copies with one thread below V₀ of the last live words L and
   with min(knee, ⌊L ÷ V₀⌋) above it. L is an exact count, so the count follows the program and
-  moves no collection point.
+  moves no collection point. It leaves out the symbol table's array, which no thread copies
+  (`SharedHeap::note_live`; WS-S3c): the live words reported and the heap rule's hold it.
 - **No memory.** Nothing is kept between starts. `--gc-threads` replaces the count-up, and the
   reference executor with a Level 0 form copies at one thread without one. Windows' reservation arm
   counts up and places alike (WS-R1P.2).

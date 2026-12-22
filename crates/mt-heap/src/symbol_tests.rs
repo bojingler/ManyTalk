@@ -6,12 +6,14 @@
 //! matters the table's invariants are checked entry by entry (`SharedHeap::check_symbols`).
 
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 
 use mt_core::layout::{special_objects, symbol_table, well_known_classes};
 use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Oop, Tag};
 
 use crate::copy_tests::{Rng, config};
-use crate::gc::{SYMBOL_PIECE, last_symbol_pass, share_symbols_here};
+use crate::gc::{Cause, SYMBOL_PIECE, last_symbol_pass, share_symbols_here};
+use crate::space::HEADER_WORDS;
 use crate::symbols::{
     Counts, Insertion, MIN_SLOTS, SymbolCounts, TOMBSTONE, count_oop, counted, has_room, slots_for,
 };
@@ -1703,6 +1705,74 @@ fn a_labelled_array_and_one_of_overflow_length_are_settled_from_their_reservatio
                 let serial = serial.get_or_insert_with(|| left.clone());
                 assert!(left == *serial, "{what}, {collector}: a slot");
             }
+        }
+    }
+}
+
+/// *A collection's threads* (ADR-032 D.4; slice WS-S3c) are counted without the table's array,
+/// which no thread copies: a table 32 times as long plans what the short one plans, at the first
+/// collection after the load, whose L is the image's, after a copy, after a compaction and after a
+/// re-form, which shortens the table; the live words reported hold the array. A heap of an
+/// application's size plans the knee with either.
+#[test]
+fn a_collections_threads_are_counted_without_the_tables_array() {
+    const NAMES: usize = 1000;
+    const V0: usize = 1 << 12;
+    const KNEE: u32 = 15;
+    let short = slots_for(NAMES);
+    for (ballast, knee) in [(6 * V0, false), (40 * V0, true)] {
+        for (compaction, frozen) in [
+            (Compaction::Never, false),
+            (Compaction::Always, false),
+            (Compaction::Never, true),
+        ] {
+            let plans = [short, 32 * short].map(|slots| {
+                let mut built = Image::new(config(1));
+                let array = built.array(slots, Branch::Identity);
+                let (table, _) = built.table();
+                built.heap.set_slot(table, symbol_table::SYMBOLS, array);
+                for i in 0..NAMES {
+                    built.hold(&name(i));
+                }
+                let held = built.array(ballast, Branch::Identity);
+                built.roots.push(held);
+                let saved = built
+                    .heap
+                    .save(&mut [&mut built.roots], &ImageMeta::default())
+                    .unwrap();
+                let config = HeapConfig {
+                    copy_break_even_words: V0,
+                    compaction,
+                    frozen,
+                    ..config(KNEE)
+                };
+                let mut image = Image::load(&saved, config, [built.pointers, built.symbol]);
+                assert_eq!(image.numbers().slots, slots, "the table's length kept");
+                let mut plans = Vec::new();
+                for round in 0..4 {
+                    let array = image.numbers().slots + HEADER_WORDS;
+                    let live = image.heap.shared.live.load(Ordering::Relaxed);
+                    let copied = live - array;
+                    let planned = image.heap.shared.collection_threads(Cause::Requested);
+                    let what = format!("{compaction:?}, region {frozen}, {slots} slots: {round}");
+                    assert_eq!(planned, (copied / V0).min(KNEE as usize), "{what}");
+                    assert_eq!(knee, planned == KNEE as usize, "{what}: {planned}");
+                    assert!(planned > 4, "{what}: {planned}");
+                    if round > 0 {
+                        let reported = image.heap.stats().last_live_words;
+                        assert_eq!(reported, live as u64, "{what}: the array is live");
+                    }
+                    plans.push((planned, copied));
+                    if frozen && round == 1 {
+                        image.heap.collect_code_garbage(&mut [&mut image.roots]);
+                        assert_eq!(image.numbers().slots, short, "the re-form shortens it");
+                    } else {
+                        image.collect();
+                    }
+                }
+                plans
+            });
+            assert_eq!(plans[0], plans[1], "{compaction:?}, region {frozen}");
         }
     }
 }
