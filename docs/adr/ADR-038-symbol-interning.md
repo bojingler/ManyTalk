@@ -779,8 +779,8 @@ ended without a release.
 words or zero. In the test builds and under `heap-verify` the reservation fills them with a word
 that no space covers (`UNSETTLED`), so that an early reader, or a slot never settled, fails at once
 and not by chance. **If a collection fails in between,** nobody sees them: a panic ends the
-process, or, where the leader is alone in the stop and has no helper (one thread, or a small table's
-own pass once the helpers are gone), it unwinds with the to-space not installed, and
+process, or, where the leader is alone in the stop and has no helper (one thread; until slice
+WS-S3c a small table's own pass too), it unwinds with the to-space not installed, and
 from-space, half forwarded, is as unusable as it was before this slice; a refused commit on Windows
 ends the process.
 
@@ -876,3 +876,52 @@ rule off and plans N, as before.
 plan the same threads after the load, a copy, a compaction and a re-form, and an application-sized
 heap the knee. Seeded, each caught: the count taken from all live words, after the load alone,
 after a copy alone, after a compaction alone; and an array measured an eighth short.
+
+**The leader's pass overlaps the helpers' end.** Today's table is shared at up to 8 threads; at 12
+or 15 the leader settles it alone. It did so after the job's end, the wait until every helper has
+left (`gc-log`'s `join`), so the two added up. No phase follows the pass, so the leader finishes the
+job first now, settles while the helpers leave, and waits for them after it
+(`Leader::settle_alone`). The same holds for a re-form's rebuild. The compaction's pass is followed
+by more phases and is unchanged, as is a shared pass.
+
+- *What the pass reads is there without that wait.* A helper stores every forwarding header and
+  every word of to-space inside a phase, before it counts itself out of it (`left`, a release); the
+  leader has left the phase, the last scan's too, only once every helper registered in it was
+  counted (an acquire), and none registers in a phase that ended. `copy_model.rs` checks this form
+  too: one phase, the finish, the pass, the retract, with its property V and four seeded defects,
+  each found.
+- *What a helper still touches as it leaves:* the phase word and the `finished` flag, by loads; its
+  own lane, with its counters, open chunk and records, which it hands over under a mutex; the job
+  slot's words. The pass reads and stores none of these, and the leader merges the lanes after the
+  wait, as before.
+- *A panic in this pass* ends the process now where the copy had helpers, as one anywhere else in
+  the leader's part does (ADR-032 A.3).
+
+Medians of 600 requested collections, `gc-log`, a machine other work shared; for scale only, no
+timed reading:
+
+| Today's image | Threads | pass + wait: before | after | the wait left |
+|---|---|---|---|---|
+| the region on | 12 | 91 µs | 64 µs | 2 µs |
+| | 15 | 100 µs | 65 µs | 3 µs |
+| `--gc-frozen-code off` | 12 | 279 µs | 235 µs | 10 µs |
+| | 15 | 301 µs | 246 µs | 11 µs |
+
+At 8 threads, and at 30 000 classes at 8 and 15, where the threads share the pass, nothing moved. In
+a probe build every helper had left before the leader's pass ended in 1 197 of 1 200 collections at
+12 and 15 threads.
+
+*Not taken: the pass shared among eight of the threads*, the others kept out of its phase. Read in
+the same probe, with the region on it left more than the overlap (81 and 102 µs at 12 and 15
+threads, against 67), since the wait still came after it, and it is the condition in the job's
+protocol that slice WS-S3 left out. With the region off it left less (138 and 169 µs, against 221
+and 231): there each Symbol's header is loaded and the work is worth more threads. The region is on
+by default.
+
+**The forcing tests of the overlap** (`symbol_tests.rs`):
+`the_leader_settles_while_the_helpers_leave` holds every helper that took a seat at its exit, its
+lane still in its hands, until the leader has settled the table, at 12 to 15 threads, with the
+region and without it, and for a re-form; the table, its counts and the Symbols dropped are the
+serial copy's. The ephemerons' chain of slice WS-S3 runs with the leader's pass too. Seeded, each
+caught: the wait before the pass, the job not finished before it, the pass before the weak policy
+and the fixpoint, the pass left out, a re-form's pass without the region's map.

@@ -678,7 +678,8 @@ pub(crate) const SYMBOL_PIECE: usize = 8192;
 /// on no other slot's, so the table is the serial pass's at every thread count and in every order.
 ///
 /// **It stays on the leader** in a collection at one thread, for a table of fewer slots than a piece
-/// a thread, and in a re-form's copy, whose rebuild places each Symbol by those placed before it.
+/// a thread, and in a re-form's copy, whose rebuild places each Symbol by those placed before it. In
+/// the copy the helpers leave the job meanwhile (`gc_par`'s `Leader::settle_alone`; slice WS-S3c).
 ///
 /// **Why every thread sees every survivor.** A slot's Symbol lives when its header holds a
 /// forwarding address (the copy) or its bit is set in the bitmap (the compaction). Each was stored
@@ -736,6 +737,14 @@ pub(crate) struct SymbolPass {
     /// The pieces the helpers settled (the tests, [`last_symbol_pass`]).
     #[cfg(test)]
     helped: AtomicUsize,
+    /// Whether the helpers are held at their exit while the leader settles, those held, and
+    /// whether they may go (the tests, [`hold_helpers_here`]).
+    #[cfg(test)]
+    holds: bool,
+    #[cfg(test)]
+    held: AtomicUsize,
+    #[cfg(test)]
+    over: std::sync::atomic::AtomicBool,
 }
 
 impl SymbolPass {
@@ -754,7 +763,43 @@ impl SymbolPass {
             dropped: AtomicUsize::new(0),
             #[cfg(test)]
             helped: AtomicUsize::new(0),
+            #[cfg(test)]
+            holds: HELD.with(std::cell::Cell::get).is_some(),
+            #[cfg(test)]
+            held: AtomicUsize::new(0),
+            #[cfg(test)]
+            over: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// A helper at its exit from the job, its lane still its own: held until the leader has
+    /// settled the table, where the test asks it ([`hold_helpers_here`]). A leader that waited for
+    /// the helpers' end first would wait for ever: the minute ends the test.
+    #[cfg(test)]
+    pub(crate) fn hold(&self) {
+        if self.holds {
+            self.held.fetch_add(1, Ordering::Relaxed);
+            hold_until("a held helper", || self.over.load(Ordering::Relaxed));
+        }
+    }
+
+    /// The leader before its pass, where the test holds helpers: until the `helpers` that took a
+    /// seat are held.
+    #[cfg(test)]
+    pub(crate) fn await_held(&self, helpers: usize) {
+        if self.holds {
+            hold_until("the leader", || {
+                self.held.load(Ordering::Relaxed) >= helpers
+            });
+            HELD.with(|h| h.set(h.get().max(Some(helpers))));
+        }
+    }
+
+    /// The leader after its pass: the held helpers go. Relaxed, so that the test hands on nothing
+    /// the code does not.
+    #[cfg(test)]
+    pub(crate) fn let_go(&self) {
+        self.over.store(true, Ordering::Relaxed);
     }
 
     /// The ranges `threads` threads start on the slots `slots` with, ascending, each slot in
@@ -843,6 +888,26 @@ thread_local! {
         const { std::cell::Cell::new((SYMBOL_PIECE, SYMBOL_PIECE)) };
     /// The pieces the helpers settled in the last pass this thread's collections shared.
     static LAST_PASS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// The most helpers held through one pass of this thread's collections, `None` while none is
+    /// to be ([`hold_helpers_here`]).
+    static HELD: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Has the copies this thread leads hold each helper at its exit until the leader has settled the
+/// symbol table alone (`hold`), or no longer; answers the most held through one pass since.
+#[cfg(test)]
+pub(crate) fn hold_helpers_here(hold: bool) -> Option<usize> {
+    HELD.with(|h| h.replace(hold.then_some(0)))
+}
+
+/// Yields until `ready`, a minute at most.
+#[cfg(test)]
+fn hold_until(who: &str, ready: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !ready() {
+        assert!(Instant::now() < deadline, "{who} waited a minute");
+        std::thread::yield_now();
+    }
 }
 
 /// Has the collections this thread leads share the pass over a table of `least` slots a thread, 0

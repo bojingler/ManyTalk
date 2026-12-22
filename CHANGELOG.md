@@ -119,6 +119,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   though no thread copies it, so a small heap's collections asked for 15 or 16 threads where 12 have
   work. They ask for 12 again; at 30 000 classes nothing changes, nor do the live words reported and
   the heap rule. `--gc-threads N` still fixes the count.
+- **A small symbol table's pass no longer waits for the copy's helpers** (ADR-038 H (d); slice
+  WS-S3c). Above 8 threads today's table is settled by the leader alone, which began only when every
+  helper had left the job; it settles while they leave now, about 30 µs less of a stop at 12 threads
+  (counted on a shared machine, no timed reading). `gc-log`'s `join_ns` holds what is left of the
+  wait after the pass.
 - **The job slot's refused claims are counted** (ADR-032 A.3, slice WS-K99's claim of the entry
   word; RV-K99's nit; slice WS-LS2): `RuntimeDiagnostics copyThreads` appends `refusedClaims`, the
   jobs that found the copy threads' slot holding another heap's and ran without helpers; the
