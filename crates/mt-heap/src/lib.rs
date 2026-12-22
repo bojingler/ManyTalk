@@ -180,6 +180,8 @@ mod image;
 pub mod interp_stats;
 mod local;
 mod low_space;
+// ADR-039 C.1 (slice WS-M1): the hashed method dictionaries, one module for every reader and writer.
+pub mod method_dictionary;
 #[cfg(any(feature = "gc-log", feature = "gc-census"))]
 pub mod nursery;
 pub mod roots;
