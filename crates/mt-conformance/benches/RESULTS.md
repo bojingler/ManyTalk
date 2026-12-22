@@ -56293,13 +56293,20 @@ BASE → PF7): G.5's 10 µs bodies outside a transaction 11.40× → 11.00× (L0
 **10 µs bodies inside, window 16, 4.19× → 3.56× (L0), 3.91× → 3.25× (L1)**; Q.2's 100 µs inside,
 window 16, 10.55× → 10.82× (L0), 10.54× → 10.26× (L1); 100 µs outside 12.70× → 12.38×, 12.52× →
 12.20×. Every check still passes its criterion (8×, 2.5×, 7×); L1's runs were marked seven times.
+The inside row's elapsed times fall in two modes in both arms, about 226–257 ms and 275–318 ms:
+the slow mode took 5 of BASE's 13 tries and 9 of PF7's 14 (the marked tries counted; Fisher's
+exact test p = 0.26), and the medians fall on either side of the gap.
 
 The base walls' relative standard deviation was 0.2–0.3 % in every row but scal15's (0.9 and 1.4
 %). **No row is flagged by the rule** (no wall above 1.01 at both layouts; par15 at L1 1.009, the
-nearest). Not flagged by the rule but reported: the 10 µs bodies inside a transaction lost 15 % and
-17 % of their speed-up at both layouts, and G.5's outside bodies 3.5 % and 4.6 % — the shortest
-operations, whose stops are short too, where a sleeper's wake (its unpark and its run) may come
-later than a yielding waiter's look; one bounded look is the follow-up (D75), not done here. The
+nearest). Not flagged by the rule but reported: the medians of the 10 µs bodies inside a
+transaction read 15 % and 17 % less speed-up at both layouts, and G.5's outside bodies 3.5 % and
+4.6 % less. **The mechanism is not their cause**: the review (RV-PF7) counted both rows on the
+second build machine (the JIT off, scratch counters, 60 runs an arm) and found no stop of another
+worker and no sleep in either, so no sleeper's wake is on their path. The inside row's medians
+land in one mode or the other of the two above, whose cause is unknown; WS-PF4 read 3.55× and
+2.95× for two layouts of one source on this machine and row (above). The outside row's 3.5 % is
+unexplained and has no stops either. The
 gains: vc127's wall 0.975 at both layouts, its user + system time 1 765 → 165 s; the verifying
 forms' system time −87 % (Mac) to −96 % (Windows, 127 workers).
 

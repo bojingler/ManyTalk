@@ -25,7 +25,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   time 91 → 12 s on the Mac and 61 → 5 s on Windows at 15 workers, its wall unchanged; at 127
   workers on Windows wall 0.975, system time 801 → 30 s; the ordinary parallel runs and scal15's
   walls within 1 %; G.5's 10 µs bodies inside a transaction read 15–17 % less speed-up on Windows
-  (still above 2.5×). The Mac's par and scal15 rows stay unread.
+  (still above 2.5×), the medians of a row bimodal in both arms (its cause unknown) whose runs
+  have no stop and no sleep (RV-PF7's counts), so not the mechanism's. The Mac's par and scal15
+  rows stay unread.
 - **The job slot's compiler defect reported upstream** (ADR-032 A.3's note):
   [llvm/llvm-project#253694](https://github.com/llvm/llvm-project/issues/253694), the AArch64
   load/store pair optimizer moving a store below a store-release; it reproduces with LLVM main.

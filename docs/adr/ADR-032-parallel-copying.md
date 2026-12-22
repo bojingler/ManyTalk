@@ -4826,5 +4826,9 @@ does not join. A retract wakes nobody.
 verifying compact form at 15 workers kept its wall (0.995–0.998) with system time 0.13 of base's on
 the Mac and 0.08–0.09 on Windows; at 127 workers on Windows wall 0.975 and system time 0.04; the
 ordinary parallel run (63 workers), par15 and scal15 within 1 % of wall. Not flagged by the rule,
-but reported: G.5's 10 µs bodies inside a transaction lost 15–17 % of their speed-up on Windows at
-both layouts. The Mac's par and scal15 rows were not read (the second hold cancelled).
+but reported: the medians of G.5's 10 µs bodies inside a transaction read 15–17 % less speed-up on
+Windows at both layouts, and outside 3.5–4.6 % less. Neither is the mechanism's: the review
+(RV-PF7) counted no stop of another worker and no sleep in either row; the inside row's times are
+bimodal in both arms (226–257 and 275–318 ms; the slow mode 5 of 13 tries for base, 9 of 14 for
+this slice, p = 0.26), its cause unknown, and the outside row's 3.5 % is unexplained. The Mac's
+par and scal15 rows were not read (the second hold cancelled).

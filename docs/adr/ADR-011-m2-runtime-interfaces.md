@@ -4487,7 +4487,7 @@ A.2's handshake spun and then yielded in every wait, never sleeping, since a rou
 about a microsecond and parking costs 30–100× with a millisecond tail (Evidence). That holds for
 the round; it does not hold for the stop it opens. A collection's stop lasts milliseconds, and
 every stopped worker yielded through it: in WS-PF3's profile 286 s of 303 s of system time sat in
-idle workers held through each stop (`plans`' round PF, item 3).
+idle workers held through each stop (WS-PF3's profile, round PF's item C3).
 
 **The rule.** The round's own waits are as before: the leader's wait for the workers to park, its
 close's wait for them to leave `PARKED`, a requester's wait to lead. A *stopped worker's* wait — a
@@ -4522,7 +4522,10 @@ rounds any shorter timeout to its 15.6 ms tick; no `timeBeginPeriod`). The relea
 it passed (`woke`); a sleeper that wakes with its flag still raised after its round's mark was
 passed over, which the pairs above rule out, counts a lost wake (`SharedHeap::stop_sleeps`'
 `timeout_wakes`, beside the sleeps; 0 in a healthy run, which `copy_tests` asserts over stops whose
-workers sleep and finds positive when the release's wakes are left out). The measuring build
+workers sleep and finds positive when the release's wakes are left out); so does a waker that
+claims a flag and finds the thread it unparks is not the one that raised it (RV-PF7: a handle
+moved to another thread). A seat offer that wakes no one is not counted — the release ends that
+sleep — and `copy_tests`' offer test, whose sleeper has no backstop, catches it. The measuring build
 `gc-log` records each collection's whole stop, from the round's open to its close's end, the wakes
 included (`stop_ns`), and the timeout wakes so far, beside the pause, which leaves the close out.
 WS-PF3's adaptive skip (park at once after long waits) is left out: on both x86 machines it read
@@ -4532,5 +4535,9 @@ within noise of the plain form (WS-AVW, WS-AVL).
 verifying compact form at 15 workers kept its wall (0.995–0.998) with system time 0.13 of base's on
 the Mac and 0.08–0.09 on Windows; at 127 workers on Windows wall 0.975 and system time 0.04; the
 ordinary parallel run (63 workers), par15 and scal15 within 1 % of wall. Not flagged by the rule,
-but reported: G.5's 10 µs bodies inside a transaction lost 15–17 % of their speed-up on Windows at
-both layouts. The Mac's par and scal15 rows were not read (the second hold cancelled).
+but reported: the medians of G.5's 10 µs bodies inside a transaction read 15–17 % less speed-up on
+Windows at both layouts, and outside 3.5–4.6 % less. Neither is the mechanism's: the review
+(RV-PF7) counted no stop of another worker and no sleep in either row; the inside row's times are
+bimodal in both arms (226–257 and 275–318 ms; the slow mode 5 of 13 tries for base, 9 of 14 for
+this slice, p = 0.26), its cause unknown, and the outside row's 3.5 % is unexplained. The Mac's
+par and scal15 rows were not read (the second hold cancelled).
