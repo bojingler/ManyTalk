@@ -691,6 +691,15 @@ pub(crate) const SYMBOL_PIECE: usize = 8192;
 /// fixpoint's last phase has ended — no thread busy, every helper that joined it left —, and the
 /// pass itself reaches nothing: it stores in the array's own slots alone, which nothing traces.
 ///
+/// **What the array holds until then** (the copy; slice WS-S3b). The leader reserves the array's
+/// place as the copy's first object and stores its headers and its forwarding, no slot: the pass
+/// reads each slot where it lay, in from-space — whose objects keep every word but their first —
+/// and stores the settled word in to-space, so that the table is read once, by all the threads. In
+/// between the slots hold what the semispace held there before, two collections old or zero (in the
+/// test builds [`UNSETTLED`]), and nothing reads them: they are no thread's scan work, a walk over
+/// a chunk reads headers and lengths alone, and what meets a reference to the array takes its
+/// address. A slot settled twice takes the same word twice; one never settled keeps the old one.
+///
 /// **Why it cannot end after the release.** The leader leaves the phase once no thread is busy and
 /// every helper that joined has left; a thread settles its pieces and adds their counts while it is
 /// busy, so the sums are whole then. The array, the headers and the bitmap are given up later
@@ -700,6 +709,8 @@ pub(crate) struct SymbolPass {
     /// the tests' ([`share_symbols_here`]).
     least: usize,
     piece: usize,
+    /// The index of the array's first slot where the pass stores ([`SymbolPass::first`]).
+    first: AtomicUsize,
     slots: AtomicUsize,
     kept: AtomicUsize,
     dropped: AtomicUsize,
@@ -718,6 +729,7 @@ impl SymbolPass {
         SymbolPass {
             least,
             piece,
+            first: AtomicUsize::new(0),
             slots: AtomicUsize::new(0),
             kept: AtomicUsize::new(0),
             dropped: AtomicUsize::new(0),
@@ -736,12 +748,20 @@ impl SymbolPass {
     ) -> Option<impl DoubleEndedIterator<Item = (usize, usize)>> {
         (threads > 1 && slots.len() >= threads * self.least).then(|| {
             let (start, end) = (slots.start, slots.end);
+            self.first.store(start, Ordering::Relaxed);
             let each = slots.len().div_ceil(threads).max(1);
             (0..slots.len().div_ceil(each)).map(move |k| {
                 let b = start + k * each;
                 (b, (b + each).min(end))
             })
         })
+    }
+
+    /// The first slot of the array whose ranges [`SymbolPass::ranges`] answered, for a thread of
+    /// the pass: stored by the leader before it published the phase.
+    #[inline]
+    pub(crate) fn first(&self) -> usize {
+        self.first.load(Ordering::Relaxed)
     }
 
     /// The end of the piece a thread settles next of the range `b..e`: the rest stays its work.
@@ -766,8 +786,11 @@ impl SymbolPass {
     ///
     /// # Panics
     ///
-    /// Panics, in every build, when the pieces settled are not the array's `slots` slots: a table
-    /// with a slot left out holds a from-space word.
+    /// Panics, in every build, when the pieces settled are not the array's `slots` slots in number:
+    /// a slot left out holds a from-space word in the compaction and, in the copy, whatever the
+    /// semispace held there before; one settled twice is counted twice. It is a count: a slot left
+    /// out and another settled twice pass it, and the test builds' poison
+    /// ([`UNSETTLED`]) finds the first.
     pub(crate) fn total(&self, slots: usize) -> SettledSlots {
         let settled = SettledSlots {
             slots: self.slots.load(Ordering::Relaxed),
@@ -783,6 +806,13 @@ impl SymbolPass {
         settled
     }
 }
+
+/// The test builds' word of a slot of the symbol table's array between its reservation and the pass
+/// (slice WS-S3b): a reference no space covers, so that a reader before the pass, and a slot the
+/// pass left out, fail at once, where the words the semispace held before could be the right ones
+/// by chance.
+#[cfg(any(test, feature = "heap-verify"))]
+pub(crate) const UNSETTLED: u64 = 0x7E7E_7E7E_7E7E_7E78;
 
 #[cfg(test)]
 thread_local! {
@@ -881,13 +911,14 @@ pub(crate) fn source_of_key<'a>(
 
 /// The symbol table's treatment (ADR-023 D.3; ADR-038 B, slice WS-S1), once the strong edges are
 /// closed — after the weak policy's settlement and, with ephemerons, their fixpoint — and before
-/// the weak pass, on the leader by either copy: each Symbol of the array copied to `at` in `to` is
-/// kept, its slot its new reference, when something else copied it — a method's literal or
+/// the weak pass, on the leader by either copy: each Symbol of the array, whose copy is at `at` in
+/// `to`, is kept, its slot its new reference, when something else copied it — a method's literal or
 /// selector, a binding's key, a class's name, a field of any object, a traced root such as the
 /// interpreter's `KnownSelectors` — and dropped otherwise, its slot the tombstone. No entry moves
 /// and no hash is computed: the hash that places a Symbol is its own (its H1), so every probe
-/// sequence stays whole. Every empty slot takes the new `nil`: the array was copied untraced, so
-/// its slots hold from-space words. Then the table's `SIZE` and `TOMBSTONES` are stored. A Symbol
+/// sequence stays whole. Every empty slot takes the new `nil`. The slots are read in from-space and
+/// stored in `to`, every one of them: the parallel copy reserves the array's place and copies none
+/// (slice WS-S3b). Then the table's `SIZE` and `TOMBSTONES` are stored. A Symbol
 /// is a value with no lifetime of its own: interned again later, it is `==` to every Symbol of its
 /// spelling (§1.1) and hashes alike.
 ///
@@ -951,7 +982,8 @@ pub(crate) fn settle_symbols(
         }
         0
     } else {
-        let settled = settle_slots(from, to, nil, table, body..body + shape.len);
+        debug_assert_eq!(shape.len, table.slots, "a re-form alone shortens the array");
+        let settled = settle_slots(from, to, nil, table, body, body..body + shape.len);
         (kept, dropped) = (settled.kept, settled.dropped);
         table.tombstones + dropped
     };
@@ -962,17 +994,20 @@ pub(crate) fn settle_symbols(
     }
 }
 
-/// **The pass over a range of the array's slots**, `slots` their indices in `to`
-/// ([`settle_symbols`] outside a re-form): what each becomes and what they add to the counts. A
-/// slot is decided from its own word and, for a Symbol of the semispace, the header the copy left
-/// at that word's object: from nothing another slot's decision reads or writes. So the ranges of a
-/// partition may be settled in any order and on any threads ([`SymbolPass`]), each slot once: a
-/// slot settled twice would take its new word for a from-space one.
+/// **The pass over a range of the array's slots**, `slots` their indices in `to`, where the array's
+/// first is at `body` ([`settle_symbols`] outside a re-form): what each becomes and what they add
+/// to the counts. A slot is decided from its own word in from-space and, for a Symbol of the
+/// semispace, the header the copy left at that word's object: from nothing another slot's decision
+/// reads or writes. So the ranges of a partition may be settled in any order and on any threads
+/// ([`SymbolPass`]). Every slot is stored, a tombstone's too: `to` holds nothing of the array's
+/// slots before (slice WS-S3b). The array in from-space is found by [`SymbolTable::body`], read
+/// before its header became a forwarding one.
 pub(crate) fn settle_slots(
     from: View<'_>,
     to: View<'_>,
     nil: Oop,
     table: &SymbolTable,
+    body: usize,
     slots: std::ops::Range<usize>,
 ) -> SettledSlots {
     let tombstone = crate::symbols::TOMBSTONE.raw();
@@ -981,7 +1016,7 @@ pub(crate) fn settle_slots(
     let count = slots.len();
     let (mut kept, mut dropped) = (0usize, 0usize);
     for s in slots {
-        let w = to.load(s);
+        let w = from.load(table.body + (s - body));
         // The test build's seeded defect drops a region Symbol (ADR-033 G.8).
         #[cfg(feature = "frozen-verify")]
         if in_region(w)
@@ -1001,6 +1036,7 @@ pub(crate) fn settle_slots(
             continue;
         }
         if w == tombstone {
+            to.store(s, w);
             continue;
         }
         if !Oop::from_raw(w).is_reference() {

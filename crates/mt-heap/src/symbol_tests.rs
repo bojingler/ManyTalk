@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use mt_core::layout::{special_objects, symbol_table, well_known_classes};
-use mt_core::{Branch, ClassIndex, Format, Header0, Oop};
+use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Oop};
 
 use crate::copy_tests::{Rng, config};
 use crate::gc::{SYMBOL_PIECE, last_symbol_pass, share_symbols_here};
@@ -1614,5 +1614,78 @@ fn the_helpers_take_pieces_of_the_shared_pass() {
             );
         }
         assert_eq!(image.check().symbols, 20_000);
+    }
+}
+
+/// The table's entries and tombstones with their places, by spelling.
+fn taken(image: &Image) -> Vec<(usize, Slot)> {
+    let (_, slots) = image.table();
+    let nil = image.heap.nil();
+    (0..image.heap.len(slots))
+        .filter_map(|at| match image.heap.slot(slots, at) {
+            entry if entry == nil => None,
+            TOMBSTONE => Some((at, Slot::Tombstone)),
+            entry => Some((at, Slot::Symbol(image.heap.bytes(entry).to_vec()))),
+        })
+        .collect()
+}
+
+/// *The array's place reserved* (slice WS-S3b) for an array the copy lays out by another rule than a
+/// young, short one: in an attempt's chunk, whose copy goes to the label's (ADR-032 A.4), and of
+/// 2^24 slots, whose length is a word of its own behind the headers. Every collector leaves the
+/// serial copy's table, shared or on the leader, twice: the second collection reads what the first
+/// one stored, tombstones among it.
+#[test]
+fn a_labelled_array_and_one_of_overflow_length_are_settled_from_their_reservation() {
+    const NAMES: usize = 3000;
+    const LABEL: AttemptId = AttemptId(7);
+    let _sharing = Sharing;
+    for (what, slots, labelled) in [
+        ("labelled", slots_for(NAMES), true),
+        ("overflow length", 1 << 24, false),
+    ] {
+        let mut serial = None;
+        for (collector, config) in collectors() {
+            for least in [0, usize::MAX / 64] {
+                share_symbols_here(least, SYMBOL_PIECE / 8);
+                let mut image = Image::new(config);
+                let w = image.heap.worker();
+                if labelled {
+                    image.heap.begin_attempt(w, LABEL);
+                }
+                let request = AllocRequest::pointers(image.pointers, slots);
+                let array = image.heap.alloc(w, &mut image.roots, request).unwrap();
+                let (table, _) = image.table();
+                image.heap.set_slot(table, symbol_table::SYMBOLS, array);
+                if labelled {
+                    image.heap.end_attempt(w, LABEL).unwrap();
+                }
+                assert_eq!(image.heap.attempt_of(array), labelled.then_some(LABEL));
+                for i in 0..NAMES {
+                    image.hold(&name(i));
+                }
+                let mut left = Vec::new();
+                for held in [2 * NAMES / 3, NAMES / 3] {
+                    image.roots.truncate(HELD + held);
+                    image.collect();
+                    let counts = image.check();
+                    assert_eq!(
+                        (counts.slots, counts.symbols, counts.tombstones),
+                        (slots, held, NAMES - held),
+                        "{what}, {collector}"
+                    );
+                    left.push(taken(&image));
+                }
+                assert_eq!(
+                    last_symbol_pass().is_some(),
+                    least == 0 && collector.contains("parallel"),
+                    "{what}, {collector}: shared"
+                );
+                let array = image.table().1;
+                assert_eq!(image.heap.attempt_of(array), labelled.then_some(LABEL));
+                let serial = serial.get_or_insert_with(|| left.clone());
+                assert!(left == *serial, "{what}, {collector}: a slot");
+            }
+        }
     }
 }
