@@ -85,6 +85,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   without a valid length (the review RV-PF6). Runtime layout version 11: rebuild an image with
   `manytalk build`; the image format (1) and bytecode (2) are unchanged (ADR-001's amendment of
   slice WS-PF6, ADR-006's note).
+- **Hashed method dictionaries** (ADR-039 B and C.1; the administrator's decision D201; slice
+  WS-M1; the size audit's F20 and F6's scan). A class's method dictionary is hashed by its
+  selectors' identity hashes, so a method cache's miss makes one short probe sequence in each class
+  it passes, whatever the classes' sizes — 4.5 slots read a miss in the reference suite, where it
+  compared 43 selectors —, and an installation or a removal costs the same in a class of 70 000
+  methods as in a small one (a load of 2 000 methods into one class compared 1 000 selectors a
+  method, now 2.7). A dictionary shrinks when removals leave fewer than a quarter of its slots
+  taken. The image loader checks every dictionary and refuses an image in which a selector could not
+  be found. A Symbol made by `Symbol basicNew:` and not completed can no longer be installed as a
+  selector. Image format 2 and runtime layout version 12: rebuild an image with `manytalk build`
+  (the kernel image is 0.7 % larger); the bytecode version (2) is unchanged.
 - **The job slot's compiler defect reported upstream** (ADR-032 A.3's note):
   [llvm/llvm-project#253694](https://github.com/llvm/llvm-project/issues/253694), the AArch64
   load/store pair optimizer moving a store below a store-release; it reproduces with LLVM main.
