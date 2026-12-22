@@ -21,7 +21,8 @@ came before it. The 0.8 series is the one supported series (D45).
   refuses format 1 (D201): rebuild an image with `manytalk build`.
 - **The JIT** ([ADR-036](adr/ADR-036-jit.md)): on by default wherever the parallel executor runs
   (`--parallel`, `--workers N`), `--jit off` the opt-out; every command's default executor, the
-  reference executor, stays the interpreter. The §34.4 scaling checks bind with the JIT off (D172).
+  reference executor, stays the interpreter. The §34.4 scaling checks bind with the JIT on from
+  0.9.0 (D206), in the 0.8 series with it off (D172).
 - **The language:** the reference language, stages 1 to 6 under both executors. Restricted Level 0
   (stage 7) is behind `--level0` and broader Level 0 (stage 8) behind `--level0=broad`, each off by
   default. What it leaves out, stage 9 among it, is refused before effect with a test
@@ -418,17 +419,18 @@ image format 2, no older format loaded before 1.0):
    (G.5, Q.2 and D38's row at 15 workers, the JIT on, as the checks bind from 0.9.0, D206), whose
    hold with the JIT off was void, and today's image's pauses again; and ADR-039 H's rows on the
    administrator's Windows machine;
-4. the §34.4 baseline measured again and the checks' arm decided (D172).
+4. the checks' arm and the baseline, decided: the §34.4 checks bind with the JIT on (D206), D38's at
+   2.5× (D208), and 0.8.0's baseline stands for 0.9.0, the next full one measured with 0.10.0 (D207).
 
 Then round PF's last item, C4: an index for `sendersOf:` (about 155 ms a query at 10 000 methods,
 linear in their number), kept from the change notifications, over M1's dictionaries.
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | The JIT's next slices: the cost per entry into compiled code and per callback | ADR-036 B.3 and its notes of WS-J6 and WS-J6b | J6 and J6b done; on main the JIT-on arm meets the three §34.4 checks (WS-P15) | whether the §34.4 checks bind the JIT on again (D172), the administrator's decision |
+| 1 | The JIT's next slices: the cost per entry into compiled code and per callback | ADR-036 B.3 and its notes of WS-J6 and WS-J6b | J6 and J6b done; on main the JIT-on arm meets the three §34.4 checks (WS-P15) | the checks bind with the JIT on from 0.9.0 (D206); the slice by its readings |
 | 2 | Round L, the everyday library: L1a (objects, reflection, exceptions, numbers, printing, `assert`, `Random`, `ScaledDecimal`, `Point`), then L1c (`Bag`, `SortedCollection`, `Stack`, collections, strings, streams), L1b (`allInstances` within what the caller may see), L3 (date and time), L6 (encodings, Markdown); files and a network client after the TESSERA branch's merge | [library-audit.md](library-audit.md); an ADR for `allInstances`, one for files | L0, L1a (with `ScaledDecimal`) and L1c done; L1b next, an ADR first | the TESSERA branch's merge for files, the network and moving `SystemClock` |
 | 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
-| 4 | The tuning after the collector and the JIT, D38's 5× again among it (an iteration inside a transaction costs what it did at 0.7.0, D172) | the engine plan, section 4 | after J5 | readings after both (D82) |
+| 4 | The tuning after the collector and the JIT, D38's 5× among it, an open target bound to no release (D208; an iteration inside a transaction costs what it did at 0.7.0, D172) | the engine plan, section 4 | after J5 | readings after both (D82) |
 | 5 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
 | 6 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
 | 7 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |
@@ -439,7 +441,7 @@ linear in their number), kept from the change notifications, over M1's dictionar
   - The reference executor stays the interpreter and the oracle (`--reference` with `--jit on`
     is a usage error).
   - The JIT is on by default under the parallel executor (D164 (2), J5's go D172); the §34.4
-    checks bind with it off.
+    checks bind with it on from 0.9.0 (D206).
   - `Plain` comes first, transactions (J3) before the default is switched on, and Level 0 stays
     interpreted (D164 (3)).
 - **Its sizes:** the next slice S to M (J1 to J5 are done, released in 0.8.0).
@@ -726,10 +728,6 @@ Each is recorded in the documents for the stream that next works there:
 
 ## Open questions for the administrator
 
-- **The checks' arm:** with WS-J6, G.5 reads at least 8× with the JIT on, and WS-P15 read all
-  three checks met on main with the JIT on at both layouts (G.5 9.15×, Q.2 8.60×, D38 3.43×);
-  whether the §34.4 checks bind the shipped arm again, as D172 foresaw, is the administrator's
-  decision; until then 0.8.1's gates bind with the JIT off (D172, D181).
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.
 - **The decision queue:** no question in it is open. Its thirteen items are decided
