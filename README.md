@@ -15,7 +15,7 @@ coverage in a conformance matrix.
 
 ## Status
 
-**ManyTalk 0.9.0** (2026-12-XX) is the current release, for macOS on Apple Silicon and Windows 11
+**ManyTalk 0.9.0** (2026-12-23) is the current release, for macOS on Apple Silicon and Windows 11
 on x86_64. Coming from 0.8, rebuild your images with `manytalk build`: the image format is 2, and an
 older image is refused, not converted ([below](#the-release-archive)).
 
@@ -42,7 +42,7 @@ before any effect, with a test: see the
 | 0.8 | 2026-12-07 | A baseline JIT under the parallel executor ([ADR-036](docs/adr/ADR-036-jit.md)) |
 | 0.8.1 | 2026-12-09 | The kernel library's first round (`ScaledDecimal`, `Bag`, `SortedCollection`, `Random`, `Point`); the size audit's fixes |
 | 0.8.2 | 2026-12-18 | A process-local young space behind `--low-latency`; the idle trigger; builds and loads at application size |
-| 0.9 | 2026-12-XX | Large images: the symbol table and the method dictionaries hashed (image format 2, [ADR-038](docs/adr/ADR-038-symbol-interning.md), [ADR-039](docs/adr/ADR-039-method-cache-and-hashed-method-dictionaries.md)); a low-space signal |
+| 0.9 | 2026-12-23 | Large images: the symbol table and the method dictionaries hashed (image format 2, [ADR-038](docs/adr/ADR-038-symbol-interning.md), [ADR-039](docs/adr/ADR-039-method-cache-and-hashed-method-dictionaries.md)); a low-space signal |
 
 Each release's changes and known limits are in the [CHANGELOG](CHANGELOG.md), what comes next is in
 the [roadmap](docs/roadmap.md), the administrator's decisions are in

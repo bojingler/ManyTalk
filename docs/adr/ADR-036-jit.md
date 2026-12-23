@@ -4796,8 +4796,9 @@ WS-J6b scaled the parallel quantum, and the readings of the three on the release
 JIT on hold since, L0 (L1): WS-P15 at 3c1bf8b0 9.15× (10.11×) for G.5, 8.60× (8.63×) for Q.2 and
 3.43× (3.49×) for D38's row; WS-K91's hold 10.60× (10.63×), 9.17× (9.19×) and 3.81× (3.81×);
 WS-PF6's, the last before 0.9.0's image format, 10.66× (10.68×), 9.11× (9.04×) and 3.84× (3.88×)
-(RESULTS.md). On 0.9.0's own tree they are read by WS-M3's repeated hold and the release gate's
-rerun. By the administrator's decision D206 the checks bind, from 0.9 on, the arm that ships.
+(RESULTS.md). On 0.9.0's own code, 225bd8ab, WS-M3's third hold reads 9.38× (9.80×), 8.97× (8.86×)
+and 3.69× (3.74×), and the first run of the release gate, the same evening, 9.57×, 9.01× and 3.86×.
+By the administrator's decision D206 the checks bind, from 0.9 on, the arm that ships.
 
 - *Two arms are read at once.* A release may keep an earlier baseline (D182), as 0.9.0 keeps 0.8.0's
   (D207; the next full one is measured with 0.10.0), so the arm is no longer one fact of the section. `tools/baseline_check.py` (contract item 7) reads the recorded section in

@@ -91,13 +91,15 @@
 //!   slot with `wait_edge` set; `Terminal` once settled (a host's process stays in the slot
 //!   for the host that created it, see [`Scheduler::take_terminal`]; a child's slot is
 //!   forgotten, [`Scheduler::forget_settled`]).
-//! - A wake of a `Running` process is remembered in `wake_pending` and consumed by the next
-//!   `park` (`Parked::WokenMeanwhile`); a wake of a `Runnable` or `Terminal` process queues
-//!   nothing, and only the reference worker's own such wake clears the flag again — parallel
-//!   mode's wakes, and under either executor a completion's from the blocking-service pool
-//!   (§27.1, [`Scheduler::service_completed`]; ADR-011 notes "WS-K5") and on Windows the timer
-//!   thread's (ADR-026 B.4), leave it for the next park, at worst a spurious wake; waking never
-//!   removes entries from a wait list (spurious wakes are tolerated, ADR-011 B.2).
+//! - A wake of a `Running` process is remembered in `wake_pending` and taken by the next `park`
+//!   (`Parked::WokenMeanwhile`), which clears the flag only once its own transition has ended
+//!   that park: by then the process may run elsewhere, the flag its next park's (slice WS-MW). A
+//!   wake of a `Runnable` or `Terminal` process queues nothing, and only the reference worker's
+//!   own such wake clears the flag again — parallel mode's wakes, and under either executor a
+//!   completion's from the blocking-service pool (§27.1, [`Scheduler::service_completed`];
+//!   ADR-011 notes "WS-K5") and on Windows the timer thread's (ADR-026 B.4), leave it for the
+//!   next park, at worst a spurious wake; waking never removes entries from a wait list (spurious
+//!   wakes are tolerated, ADR-011 B.2).
 //! - Every process the scheduler holds is a GC root ([`Scheduler::trace_roots`]).
 //! - [`Scheduler::wake_all`] allocates nothing (settlement calls it, §27.6.8); the in-place
 //!   shuffle of simultaneous wakes needs no buffer.

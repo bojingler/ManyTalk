@@ -40,7 +40,9 @@ TestRunnerLimitFixture class >> leftScriptName [
 
 { #category : #testing }
 TestRunnerLimitFixture class >> isParked [
-	"Whether a process of a parked test lives."
+	"Whether a process of a parked test lives. One that runs for a moment — it wakes every
+	millisecond in testWaitsForAScriptWhenArmed — may be missed: keep the answer of the look that
+	found it rather than look again."
 	^ RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = self parkedName ]
 ]
 

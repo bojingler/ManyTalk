@@ -56481,9 +56481,10 @@ yielding sat in the long stops, the verifiers' and the 127 workers'.
 
 What 0.9.0's format change costs and gives (ADR-038 D and G, S2; ADR-039 E and H, M3): the hashed
 symbol table and its shared weak pass, the hashed method dictionaries, the method cache sized from
-the image, and the hashed collections' walk in seven lanes (WS-K100). **H1 and H2 are read; H3 was
-void** (the machine slept), and G.5, Q.2 and D38's row at 15 workers are still to be taken, with the
-JIT on, as the checks bind from 0.9.0 (D206).
+the image, and the hashed collections' walk in seven lanes (WS-K100). **H1 and H2 read main at
+ccb0cbfb.** H3 was void in the morning (the machine slept) and was taken in the evening with the
+candidate of the release, 225bd8ab: the three scaling checks, today's pauses again and what a park
+costs, at this section's end.
 
 **Fixed before any number** (the rule, sent to the integrator at 05:42 and approved at 05:43 with
 four additions, which are in it here; the first lock was taken at 06:07:58):
@@ -56644,7 +56645,8 @@ The shipped runs did not record their knee, so their mode is told by their pause
 two groups without overlap in each arm. `RuntimeDiagnostics copyThreads` answers it: asked in 20
 starts an arm, untimed and with the machine in use, the knee was 15 in one of each, and V₀ 9 198
 words or 18 367; at the larger V₀ and a knee of 8 B plans 6 threads and C 8. The 3.9 ms pause fell
-in a run at the knee of 15. Slice WS-S3c takes the array out of L; the hold's repeat reads it.
+in a run at the knee of 15. Slice WS-S3c takes the array out of L; the evening's hold, below, reads
+it.
 
 **The parts of a stop** (the `gc-log` builds, 3 000 requested collections an arm; medians):
 
@@ -56698,11 +56700,187 @@ with its lid closed and on battery, but for short wakes, until 08:51. The driver
 as waiting for quiet, took MEASURING at 08:37:57 in D150's form and gave it back at 08:52:24 with
 the row deferred: no run of it was taken and no number of H3 exists. The driver now begins its wait
 afresh after a sleep, on battery and with the lid closed, and voids a hold in which one of them
-falls. Still to be taken, once slice WS-S3c is in main: scal15-on, the same command under
-`MANYTALK_JIT=on`, with A, B and main at both layouts, the speed-ups of G.5 (10 µs outside a
-transaction), Q.2 (100 µs inside, window 16) and D38's row (10 µs inside, window 16), and the pauses
-of B, C and main again. The row with the JIT off waits for the next full baseline, since the checks
-bind with the JIT on from 0.9.0 (D206).
+falls. **The hold below, of the same evening, replaces it.** Its scaling row runs with the JIT on,
+as the checks bind from 0.9.0 (D206); the row with the JIT off waits for the next full baseline.
+
+### H3, taken in the evening (225bd8ab, the candidate of 0.9.0)
+
+**Fixed before any number** (the void hold's rule amended at 09:06, 09:18 and 15:04 on 2026-12-22,
+on the integrator's word; the lock was taken at 18:59:49):
+
+- *The arms.* A, B and C are the files of the first table, compared again with their SHA-256s. D is
+  the tree to be released: main with slices WS-S3c (a collection's threads counted without the
+  symbol table's array) and WS-MW (`Scheduler::park`, a lost wake mended), built as they were. It
+  moved twice before the hold, with the candidate: 837a06d9, c972390d (tests of the corpus alone,
+  the binaries the same byte for byte), 225bd8ab.
+
+| arm | commit | `manytalk` L0, L1 | its `gc-log` build L0, L1 (no row reads it) | today's image | `c30000m10` |
+|---|---|---|---|---|---|
+| D, the candidate (format 2) | 225bd8ab | 034b76ff…, be2035a2… | 95224bf8…, a907237e… | 38f9ce68… | 82c53bf5… |
+
+- *The pauses*, B, C and D: H2's doit, 1 000 requested collections a run (`--workers 15 --jit on`),
+  7 rounds on today's image and 4 at `c30000m10`, so 14 and 8 runs an arm. After its loop it now
+  answers the start's knee and V₀ and the threads planned and joined (`RuntimeDiagnostics
+  copyThreads`), so each run's mode is known. **Flagged: D's p99, pooled over all pauses of an arm,
+  above B's by more than 5 %**, on either image; beside it each run's own quantiles and the modes. B
+  against itself, H2's runs drawn again at random, passes that limit in 4 % of the draws on either
+  image. A condition before the lock, by counts: at the same knee and V₀ D plans on today's image
+  the threads B plans. It held (68 starts an arm; 8, 6 and 3 threads at a knee of 8, 12 and 6 at
+  15), and C fails it.
+- *The scaling checks*, A, B and D: `family_costs --only scaling --brackets off --workers 15
+  --bodies 10,100`, `MANYTALK_JIT=on`, 3 rounds. G.5 (10 µs outside a transaction) at 8× at least,
+  Q.2 (100 µs inside, window 16) at 7×, D38's row (10 µs inside, window 16) at 2.5× (D208).
+  **Flagged: D's median below B's by more than 5 % at both layouts**; every single reading below a
+  check's least is named.
+- *What parks and wakes*, B, C and D, for WS-MW's change: no row of H1 or H2 parks much, so two of
+  `sched_costs --only futures-loops`' round trips, their loops and the actor's set-up verbatim, one
+  at a time: `(ref request: #yourself) value` and `([ i ] future) value`; 400 000 and 600 000 of
+  them at one worker, 200 000 and 300 000 at 15, `--jit on`, 7 rounds. One worker holds the park's
+  own cost, 15 the wake of another thread too. **Flagged: D/C above 1.01 at both layouts**, in
+  either program at either number of workers.
+- *The form* is H1's and H2's. So the hold had **nine chances to flag**: two images, three checks,
+  four round trips.
+
+**H3**: MEASURING 18:59:49–19:32:58, 1 989 s, D55's rule after 288 s of waiting, the floor's median
+1.79 %; every row whole, no sleep, on mains power. 17 of the 168 runs read at 5 % or more and were
+repeated: today's pauses 2 of 42, `c30000m10`'s 2 of 24, the scaling row 3 of 18, the round trips 4
+of 42 at one worker and 6 of 42 at 15. Seven stayed marked after their repeat (5.3 to 8.4 % at one
+of their two readings), all of them round trips: B L1 twice and C L0 once at one worker, D L0 three
+times and C L0 once at 15. The load over the hold a median of 17.5 %, the runs' own `manytalk` in
+it; the busiest background program of the machine took a median of 6.7 % of one core. **One flag of
+the nine: today's image's pooled p99.**
+
+**The pauses, today's image** (ms; the last column the median of the runs' longest, then the longest
+of all):
+
+| arm | runs | p50, median of the runs | p99, median of the runs | p99, pooled | the longest, median; of all |
+|---|---:|---:|---:|---:|---:|
+| B, both layouts | 14 | 0.327 | 0.613 | 0.612 | 0.637; 1.180 |
+| C, both layouts | 14 | 0.359 | 0.651 | 0.779 | 0.713; 1.681 |
+| D, both layouts | 14 | 0.345 | 0.616 | 0.649 | 0.659; 1.466 |
+| B L0 | 7 | 0.326 | 0.601 | 0.607 | 0.631; 0.637 |
+| C L0 | 7 | 0.372 | 0.663 | 0.809 | 0.898; 0.985 |
+| D L0 | 7 | 0.344 | 0.614 | 0.642 | 0.643; 0.716 |
+| B L1 | 7 | 0.336 | 0.616 | 0.617 | 0.644; 1.180 |
+| C L1 | 7 | 0.349 | 0.638 | 0.645 | 0.698; 1.681 |
+| D L1 | 7 | 0.346 | 0.634 | 0.652 | 0.664; 1.466 |
+
+**The pauses, `c30000m10`** (ms):
+
+| arm | runs | p50, median of the runs | p99, median of the runs | p99, pooled | the longest, median; of all |
+|---|---:|---:|---:|---:|---:|
+| B, both layouts | 8 | 3.909 | 4.403 | 5.109 | 5.003; 11.900 |
+| C, both layouts | 8 | 3.559 | 3.980 | 4.691 | 5.077; 10.038 |
+| D, both layouts | 8 | 3.578 | 3.970 | 4.706 | 5.032; 9.060 |
+| B L0 | 4 | 3.909 | 4.290 | 5.054 | 5.003; 7.011 |
+| C L0 | 4 | 3.568 | 3.959 | 4.671 | 5.077; 7.496 |
+| D L0 | 4 | 3.585 | 3.965 | 3.971 | 4.724; 5.033 |
+| B L1 | 4 | 3.892 | 4.867 | 5.175 | 6.511; 11.900 |
+| C L1 | 4 | 3.545 | 4.090 | 4.705 | 6.370; 10.038 |
+| D L1 | 4 | 3.510 | 4.396 | 4.757 | 6.510; 9.060 |
+
+| image | ratio | p50 | p99, the runs' median | p99, pooled |
+|---|---|---:|---:|---:|
+| today's | D/B | 1.054 | 1.004 | **1.060** |
+| today's | D/C | 0.961 | 0.945 | 0.833 |
+| today's | C/B | 1.097 | 1.063 | 1.273 |
+| `c30000m10` | D/B | 0.915 | 0.902 | 0.921 |
+| `c30000m10` | D/C | 1.005 | 0.998 | 1.003 |
+| `c30000m10` | C/B | 0.910 | 0.904 | 0.918 |
+
+**By mode, today's image** (the threads planned and joined are the last collection's):
+
+| knee | V₀, words | arm | runs | planned (last) | joined (last) | p50 | p99 | p99, pooled |
+|---:|---:|---|---:|---|---|---:|---:|---:|
+| 8 | 9198 | B | 4 | [8] | [6, 7] | 0.324 | 0.621 | 0.621 |
+| 8 | 9198 | C | 1 | [8] | [6] | 0.352 | 0.635 | 0.635 |
+| 8 | 9198 | D | 2 | [8] | [7, 8] | 0.348 | 0.646 | 0.644 |
+| 8 | 18367 | B | 4 | [6] | [5, 6] | 0.331 | 0.606 | 0.609 |
+| 8 | 18367 | C | 6 | [8] | [6, 7, 8] | 0.349 | 0.635 | 0.634 |
+| 8 | 18367 | D | 6 | [6] | [5, 6] | 0.345 | 0.614 | 0.613 |
+| 15 | 9198 | C | 3 | [15] | [10, 12, 13] | 0.440 | 0.852 | 0.850 |
+| 15 | 9198 | D | 2 | [12] | [11, 12] | 0.361 | 0.700 | 0.698 |
+| 15 | 18367 | B | 6 | [6] | [5, 6] | 0.335 | 0.611 | 0.607 |
+| 15 | 18367 | C | 4 | [9, 10] | [8, 9, 10] | 0.368 | 0.663 | 0.663 |
+| 15 | 18367 | D | 4 | [6] | [5, 6] | 0.341 | 0.615 | 0.615 |
+
+**By mode, `c30000m10`**:
+
+| knee | V₀, words | arm | runs | planned (last) | joined (last) | p50 | p99 | p99, pooled |
+|---:|---:|---|---:|---|---|---:|---:|---:|
+| 8 | 9198 | B | 2 | [8] | [8] | 3.942 | 4.278 | 4.281 |
+| 8 | 9198 | C | 5 | [8] | [8] | 3.560 | 3.943 | 4.029 |
+| 8 | 9198 | D | 6 | [8] | [8] | 3.582 | 3.964 | 3.970 |
+| 8 | 18367 | B | 3 | [8] | [8] | 3.927 | 4.313 | 4.417 |
+| 8 | 18367 | C | 1 | [8] | [8] | 3.602 | 3.976 | 3.976 |
+| 15 | 9198 | B | 3 | [15] | [15] | 3.818 | 5.241 | 5.247 |
+| 15 | 9198 | C | 1 | [15] | [15] | 3.410 | 4.982 | 4.982 |
+| 15 | 9198 | D | 1 | [15] | [15] | 3.451 | 5.234 | 5.234 |
+| 15 | 18367 | C | 1 | [15] | [15] | 3.417 | 5.712 | 5.712 |
+| 15 | 18367 | D | 1 | [15] | [15] | 3.462 | 4.821 | 4.821 |
+
+**Flagged: today's image's pooled p99, D/B 1.060** (0.612 to 0.649 ms). It stands as a flag. What
+stands beside it:
+
+- *The threads are B's again.* Where both arms met a knee and V₀ they planned the same number, and
+  D/B of the pooled p99 is 1.037 (a knee of 8, V₀ 9 198), 1.007 (8, 18 367) and 1.013 (15, 18 367).
+  C planned 15 threads for 12 and 8 to 10 for 6, and its pooled p99 is 1.273 of B's; D's is 0.833 of
+  C's.
+- *Two of D's 14 runs* started at a knee of 15 and V₀ 9 198, which none of B's did in this hold.
+  They planned 12 threads, as B does there by the count, and read a p99 of 0.700 ms; in H2 the four
+  runs of B told by their pauses to be at a knee of 15 read 0.682. *Computed after the result was
+  seen, so it does not lift the flag*: without those two runs D/B is 1.015.
+- *The runs' median p99* is level (0.613 and 0.616 ms, 1.004), and the runs' longest pauses are
+  close (medians 0.637 and 0.659 ms): one of B's 14 000 above 1 ms, one of D's, two of C's.
+- *The median pause stays longer*, by 0.018 ms (1.054; C 1.097 here and 1.075 in H2), at every knee
+  and V₀ both arms met, so the number of threads is not its cause; H2's parts of a stop point at the
+  symbol table's pass and the scan.
+- *At 30 000 classes* D's pauses are shorter than B's by 8 to 10 % in every column of ratios.
+
+The integrator's ruling, 2026-12-22: the flag is recorded and does not hold the release, since p99
+and the longest pause are level and the pauses at 30 000 classes shorter.
+
+**The scaling checks, the JIT on** (medians of 3 with their ranges; for a speed-up a ratio below 1
+is slower, for elapsed ÷ L one above 1):
+
+| row | measure | A L0 | B L0 | D L0 | A L1 | B L1 | D L1 | D/B L0 / L1 | D/A L0 / L1 | B/A L0 / L1 |
+|---|---|---:|---:|---:|---:|---:|---:|---|---|---|
+| 10 µs inside, window 0 | elapsed ÷ L | 1.515 (1.511–1.538) | 1.515 (1.512–1.526) | 1.532 (1.523–1.536) | 1.538 (1.535–1.541) | 1.515 (1.504–1.53) | 1.52 (1.517–1.535) | 1.011 / 1.003 | 1.011 / 0.988 | 1.000 / 0.985 |
+| 10 µs inside, window 0 | speed-up | 0.66 (0.65–0.66) | 0.65 (0.65–0.65) | 0.65 (0.64–0.65) | 0.65 (0.64–0.65) | 0.65 (0.63–0.65) | 0.65 (0.64–0.66) | 1.000 / 1.000 | 0.985 / 1.000 | 0.985 / 1.000 |
+| 10 µs inside, window 16 | elapsed ÷ L | 0.262 (0.256–0.2702) | 0.2671 (0.2629–0.2723) | 0.2703 (0.2581–0.2733) | 0.2641 (0.2569–0.2692) | 0.2651 (0.2618–0.2712) | 0.2671 (0.2589–0.2671) | 1.012 / 1.008 | 1.032 / 1.011 | 1.020 / 1.004 |
+| 10 µs inside, window 16 (**D38**, at least 2.5×) | speed-up | 3.8 (3.7–3.88) | 3.71 (3.65–3.73) | 3.69 (3.65–3.81) | 3.74 (3.66–3.88) | 3.73 (3.64–3.76) | 3.74 (3.73–3.82) | 0.995 / 1.003 | 0.971 / 1.000 | 0.976 / 0.997 |
+| 10 µs outside a transaction (M4) | elapsed ÷ L | 0.1068 (0.09761–0.1085) | 0.09879 (0.09821–0.1035) | 0.1058 (0.1003–0.1071) | 0.1064 (0.09677–0.1081) | 0.09778 (0.09416–0.1054) | 0.1013 (0.1001–0.1064) | 1.071 / 1.036 | 0.991 / 0.952 | 0.925 / 0.919 |
+| 10 µs outside a transaction (M4) (**G.5**, at least 8×) | speed-up | 9.44 (9.21–10.34) | 10.02 (9.4–10.05) | 9.38 (9.29–9.92) | 9.3 (9.26–10.33) | 10.15 (9.3–10.56) | 9.8 (9.5–9.87) | 0.936 / 0.966 | 0.994 / 1.054 | 1.061 / 1.091 |
+| 100 µs inside, window 0 | elapsed ÷ L | 0.1138 (0.1137–0.1147) | 0.1124 (0.1109–0.1127) | 0.1142 (0.1128–0.1144) | 0.1141 (0.113–0.1141) | 0.1133 (0.1129–0.1134) | 0.115 (0.1142–0.1165) | 1.015 / 1.015 | 1.003 / 1.008 | 0.988 / 0.993 |
+| 100 µs inside, window 0 | speed-up | 0.87 (0.87–0.87) | 0.87 (0.87–0.88) | 0.87 (0.87–0.87) | 0.87 (0.86–0.87) | 0.87 (0.87–0.87) | 0.87 (0.85–0.87) | 1.000 / 1.000 | 1.000 / 1.000 | 1.000 / 1.000 |
+| 100 µs inside, window 16 | elapsed ÷ L | 0.01119 (0.01119–0.01129) | 0.01103 (0.01091–0.01113) | 0.01111 (0.01091–0.01129) | 0.01113 (0.01103–0.01129) | 0.01101 (0.01094–0.01111) | 0.01111 (0.01109–0.01111) | 1.007 / 1.009 | 0.993 / 0.999 | 0.986 / 0.990 |
+| 100 µs inside, window 16 (**Q.2**, at least 7×) | speed-up | 8.89 (8.86–9.02) | 8.85 (8.71–8.86) | 8.97 (8.74–9.06) | 8.93 (8.78–9.06) | 8.98 (8.73–9.04) | 8.86 (8.82–8.92) | 1.014 / 0.987 | 1.009 / 0.992 | 0.996 / 1.006 |
+| 100 µs outside a transaction (M4) | elapsed ÷ L | 0.008467 (0.008467–0.008568) | 0.008394 (0.008296–0.008432) | 0.008467 (0.008432–0.008531) | 0.008491 (0.008467–0.008686) | 0.008432 (0.008352–0.008432) | 0.008432 (0.008333–0.008568) | 1.009 / 1.000 | 1.000 / 0.993 | 0.991 / 0.993 |
+| 100 µs outside a transaction (M4) | speed-up | 11.84 (11.83–12.02) | 11.76 (11.71–11.87) | 11.83 (11.81–11.9) | 11.71 (11.39–11.8) | 11.81 (11.51–11.94) | 11.73 (11.66–12.04) | 1.006 / 0.993 | 0.999 / 1.002 | 0.993 / 1.009 |
+
+**All three hold in every single reading**, on the tree before 0.9.0, after 0.8.2 and on the
+candidate: the lowest are 9.21× for G.5, 8.71× for Q.2 and 3.64× for D38's row, D's own 9.29×, 8.74×
+and 3.65×. G.5 is more than 5 % below B at L0 alone (0.936; 0.966 at L1), so it is not flagged;
+against A it reads 0.994 and 1.054, and its row spreads by up to 14 % within an arm.
+
+**What a park costs, one worker** (µs a round trip, medians of 7 with their ranges; the last column:
+how often C against itself, its runs drawn again at random, passes the limit):
+
+| round trip | B L0 | C L0 | D L0 | B L1 | C L1 | D L1 | D/C L0 / L1 | D/B L0 / L1 | C against itself above 1.01 at both |
+|---|---:|---:|---:|---:|---:|---:|---|---|---:|
+| an actor request, `(ref request: #yourself) value` | 2.320 (2.272–2.350) | 2.303 (2.265–2.340) | 2.305 (2.235–2.333) | 2.225 (2.210–2.297) | 2.245 (2.223–2.355) | 2.248 (2.215–2.315) | 1.001 / 1.001 | 0.994 / 1.010 | 3 % |
+| a future, `([ i ] future) value` | 1.492 (1.463–1.513) | 1.473 (1.448–1.508) | 1.462 (1.432–1.498) | 1.433 (1.410–1.460) | 1.452 (1.430–1.508) | 1.452 (1.437–1.482) | 0.992 / 1.000 | 0.980 / 1.013 | 6 % |
+
+**The same at 15 workers**:
+
+| round trip | B L0 | C L0 | D L0 | B L1 | C L1 | D L1 | D/C L0 / L1 | D/B L0 / L1 | C against itself above 1.01 at both |
+|---|---:|---:|---:|---:|---:|---:|---|---|---:|
+| an actor request, `(ref request: #yourself) value` | 5.020 (4.975–5.100) | 5.065 (4.985–5.145) | 5.085 (5.025–5.145) | 4.985 (4.960–5.075) | 4.975 (4.925–5.065) | 5.020 (4.970–5.110) | 1.004 / 1.009 | 1.013 / 1.007 | 0 % |
+| a future, `([ i ] future) value` | 4.953 (4.700–5.020) | 4.857 (4.670–4.927) | 4.877 (4.720–4.937) | 4.967 (4.873–5.060) | 4.870 (4.810–4.980) | 4.810 (4.700–4.900) | 1.004 / 0.988 | 0.985 / 0.968 | 1 % |
+
+**Nothing flagged: WS-MW's change of the park costs nothing to be seen**, D/C 0.992 to 1.001 at one
+worker and 0.988 to 1.009 at 15. By the assembly a park has one atomic fewer on this machine; no
+gain is seen either.
 
 ## Commands
 

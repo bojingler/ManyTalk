@@ -374,7 +374,8 @@ helps." What a full collection is in this heap, and where the restriction helps:
   7.5 % or 0.024 ms; at 30 000 classes it shrank by 8 %. Pooled over all its runs, today's image's
   p99 is 1.18: its cause is the number of threads planned, which counts the table's array among the
   live words, and not the pass, so no second table is needed to cure it (the notes of slice WS-M3;
-  slice WS-S3c).
+  slice WS-S3c). Read again that evening with slice WS-S3c in the tree: the median 1.054, the runs'
+  p99 1.004 and the pooled p99 1.060, flagged against its limit of 1.05 (the same notes).
 
 ## Consequences
 
@@ -892,10 +893,18 @@ workers, the JIT on, 14 runs an arm; each run's own quantile, then the median ov
   and finds a knee of 8 or of 15 about as often as before; L, the last copy's live words, went from
   114 700 to 181 000, because the copy counts the array's 65 536 slots, which no thread copies any
   more. At a knee of 8 both trees plan 8 threads, and p99 is 0.618 and 0.634 ms, the pass's own
-  price. At a knee of 15 the old tree planned 12 and this one plans 15: p99 is 0.682 and **0.845
-  ms**, with 12 or 13 threads the scan taking 177 to 188 µs for 138 and the wait for the helpers'
-  end 38 to 40 for 12. An image of 30 000 classes plans the knee either way. Slice WS-S3c takes the
-  array out of L; the hold's repeat reads it.
+  price. At a knee of 15 the old tree planned 12 and this one plans 15: p99 is 0.682 and
+  **0.845 ms**, with 12 or 13 threads the scan taking 177 to 188 µs for 138 and the wait for the
+  helpers' end 38 to 40 for 12. An image of 30 000 classes plans the knee either way. Slice WS-S3c
+  takes the array out of L.
+- *Read again with slice WS-S3c*, the same evening: 225bd8ab, the candidate of 0.9.0, against
+  1e559c2d as above, by the same doit. At every knee and V₀ both trees met, the candidate plans the
+  threads planned before. Today's image: p50 0.327 → 0.345 ms (+0.018; 1.054), the runs' p99 0.613 →
+  0.616 (1.004), pooled over all pauses 0.612 → 0.649 (**1.060**, above the 1.05 set before the
+  hold, and so a flag; ccb0cbfb read 1.273 beside it). Two of the candidate's 14 runs started at a
+  knee of 15 and the smaller V₀, with 12 threads, where none of the older tree's did; without them
+  it is 1.015, computed after the result was seen. At `c30000m10` the three ratios are 0.915, 0.902
+  and 0.921. The decision against a second table stands: its measure, the runs' p99, is level.
 - *The share of a stop, corrected.* The hold reads the array's place, the pass and the helpers' end
   together at 13.2 and 14.8 % in today's image (L0 and L1), where the notes of slice WS-S3b have 9.9
   to 13.4 % from a machine other work shared, and at 7.4 and 7.5 % at `c30000m10`, within their 6.5

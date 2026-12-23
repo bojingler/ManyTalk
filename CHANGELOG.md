@@ -7,7 +7,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
-## [0.9.0] - 2026-12-XX
+## [0.9.0] - 2026-12-23
 
 ManyTalk 0.9.0 opens the 0.9 series (the administrator's decisions D198 and D204): main since 0.8.2,
 below. Its theme is size: loading a class, making a Symbol and finding a method no longer cost more
@@ -102,12 +102,40 @@ SHA-256 beside it.
   element it is given misses a quarter to a third of those that stay, as before, and now meets up
   to one in a hundred again. A test class's tests, the methods `remove_class` asks about and a
   refusal's latest writers are now sorted by name.
+- **A process could wait for ever on a wait that was over** (ADR-011, "Fix notes (WS-MW)"; slice
+  WS-MW), very rarely, under the parallel executor of every release since it came with M2. A worker
+  that parks a process publishes it as waiting, then looks for a wake that came while it ran. If the
+  operating system took the worker off its core between the two, the process could be woken, run on
+  another worker and be told that its next wait had ended, and the late look then threw that second
+  wake away: the process hung, and a program with nothing else to run ended with a deadlock report.
+  A park now clears a remembered wake only once it has made the process runnable with it. No release
+  was seen to hang: a scratch build that delays the workers at random and wakes processes for
+  nothing found the defect, and a test now holds a worker at that point.
 - **`check.sh`'s interrupt tests on Windows** (0.8.2's known limit; D202):
   `tools/tests/test_check_interrupt.py` hands its bash program to bash as a file instead of one
   `-c` argument, which Git Bash's runtime cut at 8 186 characters; both Windows tests pass again.
 - **A heap test that hung on a loaded machine** (WS-K66, WS-K99; slice WS-S3), in two places: a
   collection waited for the handle of a worker that had finished, or for the main thread's while
   that attached the next worker, which waits for the collection. The test's defects alone.
+- **Three transfer tests that could fail by chance** (C-6-016 and its two neighbours in
+  `ConformanceTransferTest`; found once in 1 000 seeds by a rehearsal of 0.9.0's gate): a producer's
+  endpoint fails before the producer's own outcome is published, and a claimer that arrives in
+  between reads the producer as `#pending` for a moment. The tests now await its outcome
+  (ADR-011's note on the publication order says so). The tests' defects alone, older than 0.9.0.
+- **`FamilyDiagnosticsTest` allows for a needless wake** (ADR-011 B.2; found once in 1 000 seeds under
+  `--level0` by a second rehearsal): a parked process may be woken for nothing and run for a moment,
+  and a snapshot of the attempts taken then lists it as `#running` or without its wait. The class's
+  snapshots are now taken again until the processes they name are parked. The test's defect alone.
+- **Two tests of the test runner that looked twice** (`TestRunnerTest`, the hygiene's and the
+  cancelled run's; the first failed about once in 1 000 seeds, seen since 0.8): they waited until a
+  process was listed and then asked again, and the second look can miss one that runs for a moment.
+- **A test that waited to see a task that never pauses**
+  (`TransactionTest>>testRuntimeDiagnosticsCountsTheSessionsRetriesCommitsAndAborts`; found by the
+  first run of 0.9.0's Windows gate, under a collection every 2 000 allocations and 256 copy
+  threads): `RuntimeDiagnostics attempts` leaves out a process that a worker runs at that moment, so
+  the test met its task only between two turns, seconds later on 63 workers and once not within its
+  10 s. The task now says at a checkpoint that its attempt runs. The test's defect alone, in 0.8.2
+  too.
 
 ### Changed
 
@@ -213,11 +241,15 @@ SHA-256 beside it.
   main against the tree before 0.9.0 on the release machine. At 30 000 classes a class loads in 0.25
   of the time, a program over 4 000 or 16 000 objects of as many classes takes 0.73 to 0.86, and a
   collection's pause is 8 % shorter (p99 4.40 to 4.05 ms). In today's image a class loads in 0.84, a
-  Symbol's lookup by name takes 0.79, a new Symbol 0.5 µs for 65; the median pause is 7.5 % longer
-  (+0.024 ms, p99 +0.019; pooled over all runs p99 0.66 to 0.78 ms, since a collection there can
-  plan more threads, slice WS-S3c), and two of the interpreter's rows cost 1 to 2 % more. The
-  parallel suite takes 0.98 of its time. The pauses decide against a second symbol table. The
-  scaling rows at 15 workers are still to be read.
+  Symbol's lookup by name takes 0.79, a new Symbol 0.5 µs for 65, and two of the interpreter's rows
+  cost 1 to 2 % more. The parallel suite takes 0.98 of its time. The pauses decide against a second
+  symbol table. Read again on the release's candidate, where a collection plans the threads it did
+  before 0.9.0 (slice WS-S3c): in today's image the median pause is 5 % longer (+0.018 ms), p99 is
+  level (0.613 and 0.616 ms) and p99 pooled over all runs 1.060 of what it was (0.61 to 0.65 ms;
+  1.27 without that slice), a flag against a limit of 1.05 that does not hold the release. The three
+  §34.4 scaling checks hold with the JIT on, at two code layouts: G.5 9.38 and 9.80 times (at least
+  8), Q.2 8.97 and 8.86 (7), D38's row 3.69 and 3.74 (2.5). The mended park (WS-MW, above) costs
+  nothing to be seen.
 - **The job slot's compiler defect reported upstream** (ADR-032 A.3's note):
   [llvm/llvm-project#253694](https://github.com/llvm/llvm-project/issues/253694), the AArch64
   load/store pair optimizer moving a store below a store-release; it reproduces with LLVM main.
@@ -227,20 +259,35 @@ SHA-256 beside it.
 
 - **Images of 0.8 and older are not read** (D201): rebuild them with `manytalk build`. A project's
   image is built afresh at every start and needs nothing. Before 1.0 no older image format is read.
+- **A cancellation can skip or cut off the cleanup of `ensure:`** (D209; §8.3): when a process is
+  cancelled just after the receiver of `ensure:` has ended normally, the cleanup may never begin, and
+  a cancellation that arrives while that cleanup runs cuts it off at its next send. Earlier releases
+  do the same; the fix comes with the next release. The cleanup runs whole without a cancellation,
+  and when the receiver is left by an error, by `^` or by the cancellation itself; `ifCurtailed:` is
+  not affected. Safe today: leave the protected block with `^`, in a method of its own,
+  `work  [ ^ self doIt ] ensure: [ self cleanUp ]`, which a block started as a task then calls. A
+  cleanup run that way cannot be cancelled, so it must end by itself. Library methods that use
+  `ensure:` inside, such as `DynamicBinding value:during:`, keep the limit.
 - **Short pieces of work inside one transaction scale less than we want** (D208). Bodies of about
-  10 µs, run in parallel inside one transaction, reach about 3.4 to 3.9 times the speed of one worker
-  on 15 workers. 0.9 is held to at least 2.5 times; 5 times stays an open target for a later release,
-  bound to none.
+  10 µs, run in parallel inside one transaction, reach about 3.7 times the speed of one worker on 15
+  workers (3.65 to 3.82 over six readings of the candidate on the release machine, a Mac with an M4
+  Max; 3.86 in its gate's first run). 0.9 is held to at least 2.5 times; 5 times stays an open target
+  for a later release, bound to none.
 - **The scaling checks count in the default configuration, the JIT on** (D206). In the 0.8 series they
   counted with the JIT off, so the two series' numbers are not to be compared.
 - **The full performance baseline was not measured again** (D207): 0.8.0's stands, the three scaling
-  checks are run again on each release, and the next full baseline comes with 0.10.0.
+  checks are run again on each release (in the first run of 0.9.0's gate 9.57 times for G.5, 9.01
+  for Q.2 and 3.86 for D38's row, all above their limits), and the next full baseline comes with
+  0.10.0.
 - **Two interpreter loops read 1 to 2 % slower** than before the format change (`RESULTS.md`, WS-M3):
   `ifNotNil:` in a loop (1.011 and 1.023 at two code layouts, not above 1.01 at both when read again)
   and a loop that allocates large Arrays (1.013 at both). `do:` over a Set takes 1.1 to 1.6 % more
   without the JIT, under 1 % with it.
-- **A collection's pause in today's small image** read 7.5 % longer in the median (+0.024 ms, 0.33 to
-  0.35 ms) before the change of its thread count above.
+- **A collection's median pause in today's small image** is about 5 % longer than before the format
+  change (+0.018 ms, 0.327 to 0.345 ms; `RESULTS.md`, WS-M3), the p99 of a run level. Pooled over
+  all runs p99 is 6 % longer (0.61 to 0.65 ms), above the 5 % set before the reading; without two of
+  the 14 runs, which started with more copy threads, it would be 1.5 % (computed afterwards). At
+  30 000 classes the pauses are 8 to 10 % shorter.
 - **Large hashed collections enumerate in another order** (more than 64 slots; §11.2 leaves it open).
   A block that removes *other* elements from the collection it is walking now misses some that stay
   and meets others twice: of 24 000 elements, half of them removed half way, about 800 of the 12 000

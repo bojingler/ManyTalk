@@ -2252,6 +2252,10 @@ it. Filtering by affected principal is not done.
   2. Claimers parked on the endpoint are woken, once it is `Ready`, only after the producer's
      own outcome is published (`Executor::deferred_wake`), so a claimer that then observes the
      producer finds it settled.
+     A claimer that was not parked — one that arrives after the endpoint's step and before that
+     outcome — is not ordered: it finds the endpoint `Ready` or `Failed` and may still read the
+     producer as `#pending` for a moment. Code that needs the producer settled awaits its outcome
+     (`Future >> awaitOutcome`).
   3. A terminating recipient's endpoints are abandoned before its outcome is published.
 
   In both modes, a late publication that finds the endpoint no longer `Pending` routes the unit
@@ -2330,8 +2334,10 @@ behaviour.
   the deque mutexes; the slot-state stores are `Release` and their loads `Acquire`.
   - *Park.* `park` moves the `Box<Process>` into its `ProcessSlot` under the slot mutex, then
     stores `Waiting`.
-  - *Wake.* `wake`/`wake_all` CAS `Waiting → Runnable` (AcqRel), or set the slot's
-    `wake_pending` (Release, consumed by a swap at `park`). The waker then pushes the pid onto
+  - *Wake.* `wake`/`wake_all` set the slot's `wake_pending`, then CAS `Waiting → Runnable`; a
+    failed CAS leaves the flag for the next `park`, which clears it only after its own CAS
+    succeeded (both pairs sequentially consistent since WS-MW, "Fix notes (WS-MW)"; before, a
+    swap at `park` took the flag first). The waker then pushes the pid onto
     its own deque or the injection queue under that queue's mutex, and notifies one idle worker
     under the injector mutex.
   - *Pick-up.* `pick` pops under a deque mutex (its own deque, the injector, or the back of a
@@ -4550,3 +4556,43 @@ Windows at both layouts, and outside 3.5–4.6 % less. Neither is the mechanism'
 bimodal in both arms (226–257 and 275–318 ms; the slow mode 5 of 13 tries for base, 9 of 14 for
 this slice, p = 0.26), its cause unknown, and the outside row's 3.5 % is unexplained. The Mac's
 par and scal15 rows were not read (the second hold cancelled).
+
+## Fix notes (WS-MW, before 0.9.0): a park's late look took the next park's wake (2026-12-22)
+
+**The window.** B.2's park publishes `Waiting`, then looks for a wake remembered while the process
+ran. The look was a swap of `wake_pending` followed by the transition `Waiting → Runnable`. Under
+several workers the process is anybody's from the publication on. When the parking worker is
+descheduled between the two, a first wake can end the park, a second worker run the process, and a
+second wake find it `Running` and leave the flag for the park to come; the late swap then took that
+flag, its transition failed, and the next park found nothing remembered. The process waited for ever
+on a wait that was over: a deadlock report when all else was parked (a true one: the detector reads
+the slots with the world stopped), otherwise one process that hangs. No moot wake is needed, two
+ordinary settlements suffice. The code is slice 1's, exact with one worker, and slice 2 kept it.
+
+**The rule.** A park clears the flag only after its own transition succeeded
+(`ProcessSlot::take_remembered_wake`, the one look of `park` and `park_level0_hold`). Then a park and
+a wake clear it only where they have just made the slot `Runnable`, before anybody can pick it, and
+the pick clears it before the process runs, so the process always runs after such a clear and
+re-executes its primitive. The other clears meet no park: a requeue's, a settlement's and an
+install's, made by the slot's one holder, and the reference worker's own moot wake (B.2). Where the
+clear stands matters: after the push it would lose wakes again (RV-MW's model). A look that comes
+late and
+meets the next park already published may end that park itself: the flag was meant for it, and one
+of the two transitions wins. The look is a load now, so the two pairs — `Waiting` stored, the flag
+loaded; the flag stored, the transition tried — are sequentially consistent. By the assembly, not
+timed: on Apple's AArch64 the stores stay what they were and a park has one atomic fewer; on Windows'
+AArch64 a park and a wake each gain a barrier (`dmb ish`); on x86-64 a park's locked instruction
+moves from the swap to the store, and a wake gains one, as does a park that finds a wake. Timed
+afterwards on the release Mac alone (slice WS-M3's third hold, 2026-12-22; `RESULTS.md`), against
+main at ccb0cbfb: an actor's request and a future, each awaited before the next, take 0.992 to 1.001
+of their time at one worker and 0.988 to 1.009 at 15, so neither a cost nor a gain is seen.
+
+**Evidence.** `a_late_look_of_a_park_leaves_the_wake_remembered_for_the_next_park` holds a worker at
+the publication and fails on the old look; its neighbour holds it until the next park is published
+and checks that the process is queued once. The defect was found by a scratch build that delays the
+workers at random and wakes parked processes for nothing: 14 deadlock reports in 136 000 seeds of
+three tests, none with the rule, and in each of the 11 traces kept the late look met the slot
+`Running`. The unmodified runtime was never seen to lose a wake, not once in 4.6 × 10⁸ parks of a
+stress of the scheduler alone. The independent review (RV-MW) enumerated the atomic steps of 2 to 4
+workers and 2 or 3 wakes, with x86-64's store buffers too: the old look loses the wake in each of the
+12 configurations, the new one in none, and none queues or runs a process twice.
