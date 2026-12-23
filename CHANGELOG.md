@@ -42,12 +42,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   workspaces, the endpoint and the image's stop go on. A healthy cleanup of more than 5 s is
   answered in the same way and ends later. The toolset stays 2.
 - **A task scope's exit could deliver an object that a collection had moved** (ADR-018 E.6). A scope
-  that ended without a join made two Symbols for its last states after it had made its failure, or
-  read the value of a `^` or a handler's return through it. If one of the two was new to the image
-  and making it started a collection, the failure or the value was a stale reference: a crash or
-  wrong memory. In every release since the scopes came, and rare: at most twice in the life of an
-  image's process, and only if a collection fell on that very place. No report of it is known. The
-  Symbols come first now.
+  that ended without a join looked up two Symbols for its last states after it had made its failure,
+  or read the value of a `^` or a handler's return through it. One of them, `#successful`, is new to
+  a fresh image: if making it started a collection, the failure or the value was a stale reference,
+  a crash or wrong memory. In every release since the scopes came, and rare: at most once in the
+  life of an image's process, and only if a collection fell on that very place. No report of it is
+  known. The Symbols come first now.
 - **About thirty tests that looked twice** (ADR-011 B.2; slice WS-MT): under the parallel executor a
   parked process may be woken for nothing and run for a moment, and a test that waited until it was
   parked and then read its row in a second look could miss it. The looks are repeated until they show
