@@ -6232,14 +6232,45 @@ def a_v11_late_packet(g: Group):
 
 
 @fixture3
+def a_v11_late_after_reconciliation(g: Group):
+    """§6.4.1 L1620 (v1.6's ninth draft: "One is not answered where reconciliation opened its item
+    to a further attempt on the recipient's idempotency alone, since it can still arrive"), §6.4.2
+    L1640: an idempotent recipient; two items, each with a packet on its way as the leader crashes.
+    The test allows the first another attempt, and attempt 1's packet arrives before attempt 2 is
+    authorized. The second's attempt 1 made the order, its reply lost, and attempt 2 is on its way
+    as the test resolves the item on that order; its packet arrives after and finds it."""
+    a, b = two_sales11(g)
+    dispatching9(g, a, 1)
+    dispatching9(g, b, 1)
+    deliver(g, b, "lost")
+    report(g, b, 1, "unknown", "retryable")
+    dispatching9(g, b, 2)
+    g.new_term(2)
+    report(g, a, 1, "unknown", "retryable")
+    obc(g, (a, "unresolvedDelivery", 1))
+    reconcile(g, a, "another", "retryable")
+    deliver(g, a, "created")
+    dispatching9(g, a, 2)
+    deliver(g, a, "exists")
+    resolved9(g, a, 2, "exists")
+    compacted9(g, a, 2)
+    report(g, b, 2, "unknown", "retryable")
+    obc(g, (b, "unresolvedDelivery", 2))
+    reconcile(g, b, "resolve", "resolved")
+    deliver(g, b, "exists")
+    obc(g, (b, "resolved", 2))
+    compacted9(g, b, 2)
+
+
+@fixture3
 def r_v11_packet_after_reconciliation(g: Group):
     """§6.4.2 L1638 (v1.6's fifth draft: a further attempt only where reconciliation establishes
     that no attempt can still be dispatched or arrive), §6.4.1 L1620 ("An attempt that an earlier
-    reconciliation answered stays answered"): a recipient without idempotency. Attempt 1's outcome
-    is reported unknown (unresolved), no call of it having reached the recipient, and the test
-    reconciles it with another attempt; then a call of the effect reaches the recipient before
-    attempt 2 is authorized. It cannot be attempt 1's late packet, which the reconciliation
-    answered."""
+    reconciliation's finding covered stays answered"): a recipient without idempotency. Attempt 1's
+    outcome is reported unknown (unresolved), no call of it having reached the recipient, and the
+    test reconciles it with another attempt; then a call of the effect reaches the recipient before
+    attempt 2 is authorized. It cannot be attempt 1's late packet, which the reconciliation's
+    finding covered."""
     stock11(g, "nonIdempotent")
     a = sell9(g, "o-1")
     registered9(g, a)
@@ -6482,6 +6513,46 @@ def a_v12_another_at_an_idempotent_recipient(g: Group):
         compacted9(g, it, 2)
 
 
+def let_stand12(g: Group, it: dict) -> int:
+    """Attempt 1's call sent and its leader deposed; the next one commits the item
+    unresolvedDelivery, and the test allows it another attempt on the recipient's idempotency alone.
+    Attempt 2 is dispatching. Returns the time of the sending."""
+    dispatching9(g, it, 1)
+    first = now(g)
+    g.new_term(2)
+    report(g, it, 1, "unknown", "retryable")
+    obc(g, (it, "unresolvedDelivery", 1))
+    reconcile(g, it, "another", "retryable")
+    dispatching9(g, it, 2)
+    return first
+
+
+def unresolved_again12(g: Group, it: dict):
+    """Attempt 2's call refused and reported unknown, and the item unresolvedDelivery under it."""
+    call(g, it, 2, "unavailable")
+    report(g, it, 2, "unknown", "retryable")
+    obc(g, (it, "unresolvedDelivery", 2))
+
+
+@fixture3
+def a_v12_let_stand_arrives_before_the_finding(g: Group):
+    """§6.4.1 L1620 ("One is not answered where reconciliation opened its item to a further attempt
+    on the recipient's idempotency alone, since it can still arrive, and a later finding covers
+    it"), §6.4.2 L1640: an idempotent recipient; two items, each allowed another attempt with
+    attempt 1's call in flight, and unresolved again under attempt 2. Attempt 1's packet arrives
+    before the test resolves the item: the first's makes the order, on which it is resolved; the
+    second's is refused (unavailable: it changed nothing), and nothing is left to arrive as the test
+    states that no order was made."""
+    a = sold12(g)
+    b = sell9(g, "o-2")
+    registered9(g, b)
+    for it, answer, finding in ((a, "created", "ordered"), (b, "unavailable", "notOrdered")):
+        first = let_stand12(g, it)
+        unresolved_again12(g, it)
+        call(g, it, 1, answer, first)
+        resolved_by_reconciliation(g, it, 2, finding)
+
+
 @fixture3
 def a_v12_repeated_while_unresolved(g: Group):
     """§6.4.2 L1636 ("Lost replies may be resolved by lookup or retry of the same ID"), L1640: an
@@ -6501,10 +6572,11 @@ def a_v12_repeated_while_unresolved(g: Group):
 
 @fixture3
 def a_v12_resolution_stands(g: Group):
-    """§6.4.1 L1620 ("a resolution that it made stands"), the format's `forget`: a recipient without
-    idempotency. The test resolves the unresolved item stating that no order was made, and the
-    journal forgets it. A further attempt is refused, an authorization is answered unknown, and the
-    home, which had learned of the resolution, records it. Nothing opens the item again."""
+    """§6.4.1 L1620 ("A resolution that an earlier reconciliation made stands"), the format's
+    `forget`: a recipient without idempotency. The test resolves the unresolved item stating that no
+    order was made, and the journal forgets it. A further attempt is refused, an authorization is
+    answered unknown, and the home, which had learned of the resolution, records it. Nothing opens
+    the item again."""
     a = sold12(g, "nonIdempotent")
     dispatching9(g, a, 1)
     unresolved12(g, a)
@@ -6948,6 +7020,20 @@ def r_v12_idempotent_no_order_after_one_made(g: Group):
 
 
 @fixture3
+def r_v12_let_stand_in_flight_at_no_order(g: Group):
+    """§6.4.1 L1620 ("since it can still arrive, and a later finding covers it"), §6.4.2 L1640, §7.8
+    L2865 ("a finding that leaves out an attempt let stand on the recipient's idempotency alone"),
+    without its losses: an idempotent recipient. The test allows another attempt with attempt 1's
+    call in flight; attempt 2's call is refused, and the test resolves the item stating that no
+    order was made. Attempt 1's packet then arrives and makes one. The resolution is rejected."""
+    a = sold12(g)
+    first = let_stand12(g, a)
+    unresolved_again12(g, a)
+    g.mark("reject", reconcile(g, a, "resolve", "resolved", "notOrdered"))
+    call(g, a, 1, "created", first)
+
+
+@fixture3
 def r_v12_another_after_a_resolution(g: Group):
     """§6.4.1 L1607, L1616 (reconciliation "either resolves the item or authorizes one further
     attempt"): a recipient without idempotency. The test resolves the item stating that no order was
@@ -6961,10 +7047,11 @@ def r_v12_another_after_a_resolution(g: Group):
 
 @fixture3
 def r_v12_another_after_a_lost_resolution(g: Group):
-    """§6.4.1 L1620 ("a resolution that it made stands"), §7.8 L2863 ("an item that an earlier
-    reconciliation resolved as not ordered, opened to a further attempt"): an idempotent recipient.
-    The test resolves the item stating that no order was made, the journal forgets it, a lookup
-    finds the loss, and the journal takes a reconciliation that allows another attempt."""
+    """§6.4.1 L1620 ("A resolution that an earlier reconciliation made stands"), §7.8 L2863 ("an
+    item that an earlier reconciliation resolved as not ordered, opened to a further attempt"): an
+    idempotent recipient. The test resolves the item stating that no order was made, the journal
+    forgets it, a lookup finds the loss, and the journal takes a reconciliation that allows another
+    attempt."""
     a = sold12(g)
     dispatching9(g, a, 1)
     report(g, a, 1, "unknown", "retryable")
@@ -7353,7 +7440,7 @@ def m_v12_resolve_without_finding(g: Group):
 @fixture3
 def m_v12_another_with_finding(g: Group):
     """The reader: a reconcile of version 12 with another, and a `finding`, which it does not carry
-    (the format: "it states what `notOrdered` does")."""
+    (the format: "One with `another` carries none")."""
     a = sold12(g, "nonIdempotent")
     dispatching9(g, a, 1)
     unresolved12(g, a)

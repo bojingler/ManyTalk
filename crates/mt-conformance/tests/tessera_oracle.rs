@@ -280,6 +280,9 @@ accept! {
     // its way when its leader crashes, its outcome reported unknown by the next, and the packet
     // arriving late, after the report, with the one order; reconciled resolved and compacted.
     v11_late_packet: "a-v11-late-packet.jsonl",
+    // The ninth draft, §6.4.1 L1620: at an idempotent recipient a packet arriving after another
+    // attempt was allowed, and one after the item was resolved on an order made.
+    v11_late_after_reconciliation: "a-v11-late-after-reconciliation.jsonl",
 
     // Version 12 (slice tessera-checker-v12; §6.4.1 L1602, L1620, §6.4.2 L1630 to L1640): a call to
     // the recipient by the attempt it was sent under and the time it was sent. An idempotent
@@ -297,6 +300,8 @@ accept! {
     v12_late_after_the_order_found: "a-v12-late-after-the-order-found.jsonl",
     v12_no_order_made: "a-v12-no-order-made.jsonl",
     v12_another_at_an_idempotent_recipient: "a-v12-another-at-an-idempotent-recipient.jsonl",
+    v12_let_stand_arrives_before_the_finding:
+        "a-v12-let-stand-arrives-before-the-finding.jsonl",
     v12_repeated_while_unresolved: "a-v12-repeated-while-unresolved.jsonl",
     v12_resolution_stands: "a-v12-resolution-stands.jsonl",
     v12_again_after_a_refusal: "a-v12-again-after-a-refusal.jsonl",
@@ -775,6 +780,9 @@ reject! {
         "r-v12-idempotent-held-unsent-at-no-order.jsonl" => Recipient at 21,
     v12_idempotent_no_order_after_one_made:
         "r-v12-idempotent-no-order-after-one-made.jsonl" => Journal at 16,
+    // An attempt let stand on idempotency alone is not answered (§6.4.1 L1620, §7.8 L2865).
+    v12_let_stand_in_flight_at_no_order:
+        "r-v12-let-stand-in-flight-at-no-order.jsonl" => Journal at 23,
     // A resolution stands (§6.4.1 L1607, L1620, §7.8 L2863): another attempt allowed after it,
     // before and after the journal lost it, and one authorized after.
     v12_another_after_a_resolution:
@@ -2378,7 +2386,7 @@ fn a_prompt_call_is_judged_as_before_version_12() {
         assert_eq!(found(&c), found(&c12), "{name}:\n{c}\n{c12}");
         n += 1;
     }
-    assert_eq!(n, 35 + 24 + 23, "the outbox's fixtures of versions 9 to 11");
+    assert_eq!(n, 35 + 24 + 24, "the outbox's fixtures of versions 9 to 11");
 }
 
 /// Version 12 (§6.4.1 L1602 to L1620, §6.4.2 L1638, L1640; the format's 'What version 12 changes'):
@@ -2410,7 +2418,7 @@ fn v12_each_rejection_of_a_call_is_its_own() {
         );
     }
     assert_eq!(
-        n, 31,
+        n, 32,
         "the rejected calls and reconciliations of version 12"
     );
 }
@@ -2435,6 +2443,7 @@ fn v12_what_the_history_does_not_show_is_noted() {
         "a-v12-resolved-on-the-order-found.jsonl",
         "a-v12-late-after-the-order-found.jsonl",
         "a-v12-no-order-made.jsonl",
+        "a-v12-let-stand-arrives-before-the-finding.jsonl",
         "a-v12-repeated-while-unresolved.jsonl",
         "a-v12-resolution-stands.jsonl",
         "a-v12-sixteen-effects.jsonl",
@@ -2627,7 +2636,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 381, "the fixtures generate.py writes");
+    assert_eq!(n, 384, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.
