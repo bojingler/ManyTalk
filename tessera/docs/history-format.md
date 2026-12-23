@@ -1,4 +1,4 @@
-# The history format of TESSERA's gate runs (version 11)
+# The history format of TESSERA's gate runs (version 12)
 
 The image's gate runs (milestone TM2 onward) write what happened in each run as a **history**, and
 a checker written apart from the implementation reads it (TESSERA §7.1: "a checker written
@@ -9,7 +9,7 @@ and this format, never from the Smalltalk.
 ## Versions
 
 The header's `version` names the version a history is written in. The checker reads versions 1
-to 10, and refuses in a history what its version does not know. A history keeps the meaning of its
+to 12, and refuses in a history what its version does not know. A history keeps the meaning of its
 version: nothing below changes a record, a response or a field of an earlier version.
 
 **What version 2 changes from version 1** (milestone TM4: retirement, session closure and
@@ -241,11 +241,27 @@ a journal that does not know an item, §6.4.1 L1620):
   never compacted without the acknowledgement no journal can give it.
 - `"version": 11`. Everything else is version 10's.
 
-Since TM6's slice 6m every history a simulated run writes is of version 11 (from slice 6j until
-then, version 10; from slice 6h, version 9; from slice 6d, version 8; from slice 6c, version 7;
-from slice tessera-checker-gaps, version 6). A node's caller across processes writes version 5,
-and its retirement and drain runs version 10 since slices 6k and 6k2 (below, 'How the histories
-are made').
+**What version 12 changes from version 11** (TM6's slice 6o, 2026-12: what two simulated cases
+did and version 11 could not say, and a count it had wrong):
+
+- **A `recipient` event names the attempt its call was sent under and the time it was sent**:
+  `attempt` and `sent` (below, the `recipient` event). A call may be handled long after its
+  leader sent it, by when the leader is deposed or gone, its attempt reported unknown and a later
+  attempt authorized and handled (§6.4.2 L1638: "A worker lease expiring does not prove its
+  earlier packet cannot arrive"). In versions 9 to 11 such an event says only when it was handled.
+- **`shop-2` gains three requests** (below): `enqueueMany: n`, a request with up to sixteen
+  effects; `keepItems: c`, which publishes new mutable objects that the shop keeps; and
+  `countOf: label`, until now a query alone.
+- **`publishPriceList: c of: s` publishes `c + 1` objects** (below), the list and its `c`
+  entries. Versions 1 to 11 state `c`; no history of the port in those versions holds one that
+  committed.
+- `"version": 12`. Everything else is version 11's.
+
+Since TM6's slice 6o every history a simulated run writes is of version 12 (from slice 6m until
+then, version 11; from slice 6j, version 10; from slice 6h, version 9; from slice 6d, version 8;
+from slice 6c, version 7; from slice tessera-checker-gaps, version 6). A node's caller across
+processes writes version 5, and its retirement and drain runs version 10 since slices 6k and 6k2
+(below, 'How the histories are made').
 
 **In every version** the header's `operations` names one of the operation specifications below,
 `stock-1`, `shop-1` or (from version 2) `shop-2`, and `initial` is that specification's starting
@@ -523,6 +539,22 @@ test's own reconciliation, with the answer the caller got.
 - `answer` `"created"`, `"exists"` (the same instruction under the effect ID found), `"rejected"`
   (other instruction data under the ID), or a fault as a journal call's, or `"crashed"` (the
   defect's recipient stopped between marking the ID seen and creating the order).
+- Version 12: `attempt` and `sent`, both always present, whatever the answer:
+
+  ```json
+  {"seq": 57, "time": 95000, "kind": "recipient", "home": 2, "op": "createIfAbsent",
+   "effectId": "<hex>", "order": [2, 17, 0], "answer": "exists", "attempt": 1, "sent": 92000}
+  ```
+
+  - `attempt` is the attempt the call was sent under: the `attempt` of the journal's `authorized`
+    answer that its leader held as it sent the call.
+  - `sent` is the time the leader sent the call, on the scale of every event's `time` and no later
+    than this event's own. The event's place and its `seq` stay those of the handling. An event
+    with an earlier `time` than `sent` came before the sending and one with a later `time` after
+    it; of an event at the same `time` as `sent`, the history does not say which came first.
+  - Calls are handled in any order, whatever the order they were sent in: a call of attempt 1 may
+    be handled after attempt 1 was reported, after attempt 2 was authorized and after attempt 2's
+    own call. A call still on its way when the run ends is no event.
 
 **`entry`**: an entry of the group's committed log, in log order, written once it is known to be
 committed. The log is evidence where §7.2 says the oracle decides from the committed prefix (an
@@ -703,7 +735,8 @@ ranges), in the implementing session's statement.
   transition, inside the reservations held when the transition commits, and the one OID the
   completion's `published` names.
 - **`publishPriceList: c of: s`** (request): publishes `c` new deeply immutable objects of about
-  `s` bytes each; the state does not change; the result is `c`.
+  `s` bytes each; the state does not change; the result is `c`. From version 12 it publishes
+  `c + 1`: a list, and its `c` entries of about `s` bytes each. The result is still `c`.
 - **`bytesOfSize: n`** (request): the state does not change; the result is `n` zero bytes,
   `{"hex": "00…"}` (at 65,527 bytes its `RES` is the result bound, §7.2's largest receipt).
 - **Query `countOf: label`**: the label's count; for an absent label the query fails (its answer
@@ -732,10 +765,11 @@ operation of `shop-1` is one of `shop-2`, with the same results.
   publishes beside its root, and which OID each takes, are left open. A reader knows the root
   from the result; it knows another object of the graph only from a later result that names it
   (`firstOf:`), whose value is then the one the publishing request gave it.
-- **Mutable and deeply immutable.** A home's root, and whatever its creation or `stock:count:`
-  publishes, is mutable; what a publication of `shop-1` or `shop-2` publishes is deeply immutable
-  (§1.1.3), and its value never changes. A declared object of another home is staged as one or
-  the other by that home's log (§1.2 rule 4), and nothing else of it matters to these operations.
+- **Mutable and deeply immutable.** A home's root, and whatever its creation, `stock:count:` or
+  `keepItems:` publishes, is mutable; what a publication of `shop-1` or `shop-2` publishes is
+  deeply immutable (§1.1.3), and its value never changes. A declared object of another home is
+  staged as one or the other by that home's log (§1.2 rule 4), and nothing else of it matters to
+  these operations.
 - **`publishCatalogue: c of: s`** (request): publishes the catalogue, a shelf labelled
   `"catalogue"` whose contents are a list of `c` entries, entry `i` (from 1) a shelf labelled `i`
   whose contents are the list `[s zero bytes, a shelf labelled i with no contents]`. The state
@@ -761,6 +795,19 @@ operation of `shop-1` is one of `shop-2`, with the same results.
 - **`publishLeaves: n`** (request, `n` ≥ 1; slice 5e5c): publishes a shelf labelled `"leaves"`
   whose contents are a list of `n` shelves labelled 1 to `n`, each with no contents. The result is
   a live reference to it.
+- **`countOf: label`** as a request (from version 12; as a query it is `shop-1`'s): the result is
+  the label's count, and nothing changes; for an absent label it is an application failure,
+  rejected with reason 1, its detail not fixed here. It allocates nothing.
+- **`enqueueMany: n`** (request, 0 ≤ `n` ≤ 16; from version 12): the instructions `1`, `2`, …,
+  `n`, each an Integer, go to the outbox in the same transition, in that order, ordinals 1 to
+  `n`; the rest of the state does not change; the result is `n`. With `n` = 0 it enqueues
+  nothing. Sixteen is the profile's bound on one request's effects (Appendix A), and the
+  histories ask for no more. It takes effect IDs and no OID.
+- **`keepItems: c`** (request, `c` ≥ 0; from version 12): the shop keeps a new list of `c` new
+  items, in place of the list an earlier `keepItems:` had it keep. It publishes `c + 1` objects,
+  the list and its items, all mutable, under fresh OIDs from the leader's block, and changes the
+  home's root, which holds the list. The list is neither in `items` nor in `kept`, and no
+  operation of this specification reads it. The result is `c`.
 - **`publishHolderOf: x`** (request; slice 5e5c): reads `x`'s contents, a list of shelves, as the
   reads below do, and publishes a shelf labelled `"holder"` whose contents are a new list of the
   same references, in the same order: the holder refers to `x`'s entries and not to `x`. Where `x`
@@ -839,14 +886,16 @@ again (§1.5). Once its session is closed, a key with no completion is never adm
 
 ## How the histories are made
 
-A simulated world's `historyLines` writes version 11 for every run (TM6's slice 6m): version 10's,
-with the test's `forget` of an effect at the journal where a case makes the journal fail its
-assumption, and the home's `unresolvedDelivery` change of an item it held `registered` or
-`dispatching` once a `lookup` of it answers `unknown`. From slice 6j it wrote version 10, version
-9's records with `stock-1`'s `sellOneFor:andOneFor:` among its requests. From slice 6h it wrote
-version 9 for every run: where the run
-has a test journal and recipient, the leaders' calls to them as `journal` and `recipient` events and
-the homes' `outboxControl` entries, and otherwise `"dispatch": "none"`. From slice 6d it wrote
+A simulated world's `historyLines` writes version 12 for every run (TM6's slice 6o): version 11's,
+with the attempt and the time of sending of each call to the recipient, which the world notes as a
+leader's call leaves it (`TesseraWorldDispatch`), and with `shop-2`'s three further requests. From
+slice 6m it wrote version 11: version 10's, with the test's `forget` of an effect at the journal
+where a case makes the journal fail its assumption, and the home's `unresolvedDelivery` change of
+an item it held `registered` or `dispatching` once a `lookup` of it answers `unknown`. From slice
+6j it wrote version 10, version 9's records with `stock-1`'s `sellOneFor:andOneFor:` among its
+requests. From slice 6h it wrote version 9 for every run: where the run has a test journal and
+recipient, the leaders' calls to them as `journal` and `recipient` events and the homes'
+`outboxControl` entries, and otherwise `"dispatch": "none"`. From slice 6d it wrote
 version 8, each compaction of a run as a `compactRange` entry. From slice 6c it wrote version 7,
 each range closure as a `closeRange` entry, whether a delivery's certification or the home's own
 request to the authority made it. From slice tessera-checker-gaps it wrote version 6: the world
@@ -858,7 +907,7 @@ group (the cases of `TesseraSeveralGroupsTest` and the others built on `TesseraS
 slice 5j), version 3 for a run of several homes in one group (the cases of
 `TesseraSeveralHomesTest`) and version 2 for a run of one. `historyLinesOfVersion:` writes the
 version it is told, version 3 and below of a world of several groups its first group alone. In
-versions 4 to 9 each group in which a home is open is written with its voters, its homes and its
+versions 4 to 12 each group in which a home is open is written with its voters, its homes and its
 whole committed log, the entries a compaction dropped among them. The shop of the simulated cases
 (`TesseraShopFixture`) is written as `shop-2` from version 2 and as `shop-1` in version 1. Across
 processes, a node's caller writes version 5 since slice 5q, for one home as for a deployment of
@@ -876,7 +925,8 @@ read the clock that counts through sleep, H13). A call that found the journal's 
 reached no journal and is no event, as a delivery that finds no node is none. Where a call's
 connection ended before its answer reached the leader, the leader got `lost`, and the history
 shows what the journal answered: the checker lets a change follow only an answer that allows it,
-so an answer the leader never got permits nothing it then commits.
+so an answer the leader never got permits nothing it then commits. The journal's process does not
+learn when a call was sent, so these histories stay in version 10.
 
 `python3 tessera/tools/export_histories.py`, from the repository's root, builds the project's
 image, runs its simulated scenarios (`TesseraGroupTest exportHistories`), and writes each history
@@ -885,13 +935,8 @@ to `tessera/build/histories/<scenario>.jsonl` (or the directory `--out` names), 
 --test tessera_oracle -- --nocapture` checks each one ([checker.md](checker.md)). With `--every` it
 writes the history of every simulated group case, except a case that runs a broken variant on
 purpose (`isCounterexample`, TM6's slice 6d2b): its history is a counterexample for the checker
-to reject, not one of the run's. So is a case whose run holds what the format cannot yet express
-(`outrunsTheHistoryFormat`, TM6's slice 6j): a recipient event is noted when the recipient
-handles the call, with no attempt and no time of sending, so a deposed leader's packet that
-arrives after its successor's attempt was reported (§6.4.2 L1638) reads as a dispatch outside the
-latest authorization; and `TesseraGeneralExhaustionTest`'s second case (TM6's slice 6i2) asks for
-sixteen effects in one request and keeps new objects without a publication, which no operation of
-`shop-2` does. The directory is not emptied first; empty it before a run.
+to reject, not one of the run's. No other case is left out since version 12. The directory is not
+emptied first; empty it before a run.
 
 TM3's gate across processes (`crates/manytalk/tests/tessera_nodes.rs`) writes its own: its caller,
 `TesseraNodeCaller` in a process of its own, records an `invoke` for each delivery once its
