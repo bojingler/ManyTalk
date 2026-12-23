@@ -780,6 +780,13 @@ evaluator, so that it is cancelled as an evaluation is.
   C.5. Claude Code shows it in the background task's entry it makes after two minutes.
 - *One evaluator per workspace*: a second `evaluate` in a workspace waits for the first; other
   workspaces evaluate meanwhile, and browsing and diagnostics answer at once.
+- *A turn that does not end* (added by slice WS-LIM, 2026-12-23): the cleanup of an `ensure:` that
+  has begun runs whole and cannot be cancelled (§8.3; ADR-003's amendment of slice WS-EN), so a
+  cancelled turn may end late or never. Every cancel above — the limit's, the client's, a Processes
+  view's — gives the turn a grace of 5 seconds; then the session answers without it: the turn was
+  asked to stop and still runs, as the process named. It refuses further evaluations until the turn
+  ends. A cancel is for the whole call: an inspection's later requests do not run, and one grace
+  counts for all four. Nothing is ended inside its cleanup. The notes of the slice hold the details.
 
 **E.5 The transcript.** The endpoint subscribes to the `Transcript` service at start and drains its
 queue into one buffer for every workspace (64 KiB, numbered pieces): the Transcript is the image's.
@@ -10124,3 +10131,119 @@ connection task's wait for a request head (`ConnectionTask >> awaitRequestHead`)
 10 ms at the stop; the host loop's 20 ms slices and the executors' idle slices (20 ms, 2 ms
 parallel), which run no Smalltalk; the floor's look every two seconds while this process serves
 read-only (K.8's design).
+
+## Implementation notes of slice WS-LIM (E.3, E.4; 2026-12-23)
+
+**The defect.** Since ADR-003's amendment of slice WS-EN a cancellation waits for the cleanup of an
+`ensure:` that has begun, however its receiver ended (§8.3). Every caller that cancels and then
+waits for the settlement therefore waited for ever beside a cleanup that never ends: `evaluate` and
+`inspect` past their limits, a client's cancel (its call stayed in flight, so that no quiet point
+came), `run_tests` past a test's limit and past the cap, and a browser tab's evaluation and test
+run. For a cleanup after an error, `^` or the cancellation itself this was so in every release. A
+cancelled turn may also go on outside a cleanup: where an error in its cleanup makes a task scope, a
+parallel collection or a transaction fail, that failure takes the cancellation's place (§8.7, §8.9),
+and the turn may handle it. (Until slice WS-CX, ADR-003's amendment, any handler outside the cleanup
+had this effect.) The session cannot tell the two apart, so its answers say that the turn was asked
+to stop and is still running as process *n*, perhaps in a cleanup, and claim no more.
+
+**One grace, in one place.** `ToolSession`, the front process of a workspace or a tab, holds the
+evaluator's requests, so it alone counts: `EvaluatorRequest` keeps when it was cancelled first
+(`cancelledMillis`), and a slice that finds the running one cancelled `cancelGraceMillis` ago, 5 s,
+gives it up (`giveUp:`): it answers the request itself, `evaluationCancelled` with `stillRunning: [{
+pid, process }]`, and keeps the turn as `lingering`. The end of the grace is among the session's
+deadlines (`nextDeadline`), the turn's end the signal it was (WS-K89). The endpoint words what the
+session said: `timeout`, naming the limit, for a call past it, with `stillRunning` passed on;
+nothing for a client's own cancel, whose call leaves the calls in flight then.
+
+**A call of several requests** is cancelled whole. `inspect` sends four, `release` one for each
+handle, and until the review of the slice the endpoint handed one cancel for a call, which met the
+request that ran: an object that prints for ever, and whose fields do, was stopped in the first and
+went on in the second, with no limit and beyond every further cancel. The endpoint has one call at a
+time in a workspace's session and numbers its requests upwards, so `SessionRequest
+cancelEvaluation:through:` carries the number of the last one sent, and the session cancels the
+running request, cancels those behind it before they run and refuses one it has not read yet
+(`ToolSession >> cancelRequestsThrough:in:`), all at one moment, from which the grace counts. The
+endpoint need not wait for the turn's pid any more. So a cancel may come before a turn has recorded
+its pid, or just after, and the evaluator writes the pid inside the block whose cleanup clears it
+(`ToolEvaluator >> recordingTurn:`); one left there would keep the workspace busy for good. A cancel
+may also come after its call's answer, when the next call is in the session already: requests with a
+higher number are left alone. The limit, the client's cancel, `cancel_evaluation`, a tab's cancel
+and `close_workspace` all go this way.
+
+**The next call** is refused at once, `evaluatorBusy` with `stillRunning`, as are the requests
+already queued behind the turn; this is the smaller change against a second evaluator, and one call
+at a time per workspace (E.4) stays as it is: the evaluator is still in the turn. What the front
+process answers by itself goes on. When the turn ends, the session forgets it — the answer is
+dropped, since the request has its reply — and evaluates again; the journal's entry is the turn's
+own (`#cancelled`, J.9), written once, at the turn's end. A turn found ended is answered as it
+ended, however long ago the grace passed, because the slice looks at the end first; so exactly one
+reply is sent whichever comes first. A cancel of a turn already given up is passed on to it again:
+it ends one that went on after a facility's failure, a new request under §8.9, and has no effect on
+one in a cleanup.
+
+**What a cancel's answer says.** `cancel_evaluation` of a turn its session has given up answers
+`cancelled: false` with `stillRunning`: it was asked again and still ran. `close_workspace` names
+the process it asked to stop and does not wait to see it end, which most do at once; its text says
+no more. For a browser tab's turn `cancel_evaluation` goes through the listener, which does not know
+whether the tab's session gave the turn up, and answers as before.
+
+**A slow but healthy cleanup** of more than 5 s, for which the caller waited until now, looks to the
+caller like one that never ends: `timeout` (or `evaluationCancelled`) with `stillRunning` after the
+grace, and `evaluatorBusy` for what is asked of the workspace before the cleanup ends. It is not
+harmed: it runs to its end, its effects are the evaluation's and are journaled, and the workspace is
+free by itself afterwards. Only the word that it ended reaches nobody; `diagnostics`, or the next
+evaluation, tells.
+
+**A cleanup that fails after the cancel.** The error reaches the session's own handler
+(`evaluate:id:`), which stands outside the cleanup, so the cancellation goes on after it (ADR-003's
+amendment of slice WS-CX). The handler used to write the journal's entry, `#failed`, while the
+caller was told of a cancel. It keeps the error now, and the entry is written once it is known how
+the evaluation ended: `#cancelled`, with the error's text as what it printed. A cancel that comes
+while a cleanup runs which had begun by itself waits for that cleanup's end; when the cleanup then
+failed, the cancel was accepted between the note that the entry was written and its writing, and the
+journal had none. The evaluation has an explicit cancellation point at its end now
+(`checkCancellation`), and the one entry is written in a cleanup, for a test run too. A workspace's
+evaluator leaves the text in the control cell's thirteenth cell as well, from which the front
+process adds `failure` to the error it answers; a tab's control cell has no room for it, and a turn
+already given up has its answer, so there the journal alone tells. A test run's handler only kept
+the failure already; its entry has counts and no text. An inspection has no entry.
+
+**Closing and stopping.** `close_workspace` answers at once, as before, now with `stillRunning` when
+a turn ran at the close. A session with a turn given up counts as evaluating nothing, so its front
+process retires and the endpoint forgets the workspace; the evaluator actor stays closing until its
+turn ends (ADR-017 E.2), visible in the Processes view. The endpoint's stop (`stop`, `awaitClosing`)
+waits for the front processes alone, each cancelled when its own grace has passed, and so does the
+server's: `manytalk mcp` and `serve --mcp` end beside such turns. A workspace that lingers is busy:
+it is not closed for being idle, and a ninth `open_workspace` names it among those to close.
+
+**A test's cleanup** (E.3). `TestRunner` waits for a test through a task it can cancel
+(`hasSettled:within:`), since its own wait may stand in a cleanup, where it is no cancellation point
+(§8.4). It cancels a test at its limit, or when the run itself is cancelled, and gives it 2 s
+(`graceMillis:`; a session forwards two fifths of its own grace, so that a cancelled run answers
+within that). A test that has not ended is an error naming the limit and the process, with the
+failure it had before if it had one; the run goes on beside it. It looks for the process until the
+diagnostics show it, for half a second at most: beside many computing processes a look takes long. A
+process on its way between a queue and a worker is shown for a moment without its name, and most
+tests give theirs none; the row's steps tell the two apart, none for the first. (Taking the second
+for the first cost every such test a thousand looks.) The tests left are noted in the control cell
+as each is left, so that the reply of a run that is itself given up names them too. `test.run` and
+the partial counts of a run its cap ended list `stillRunning: [{ test, pid, process }]`: a later
+test of the run may fail because of what a left one still does, and is to be told by that. No test
+is run again and no session started afresh; that stays `manytalk test`'s (WS-K77), whose grace and
+fresh session hold for a test that waits or computes in its cleanup for ever, looked at under both
+executors and left as they are.
+
+**Bounds.** 1 500 s and the grace stay under the plugin's `timeout` of 1 560 s and the 30 idle
+minutes of stdio; 240 s and the grace under HTTP's five minutes; and the grace under the
+supervisor's margin of 30 s (J.6), after which it asks for the endpoint's health, which answers. The
+toolset stays 2: a tag, a field and texts are added, none renamed.
+
+**Tests.** The grace is settable, `McpEndpoint >> cancelGraceMillis:` beside `millisPerSecond:`; the
+suites that cancel a turn that can end give it two minutes, so that a busy machine turns none into
+`stillRunning`. `LastingCleanupFixture` holds a cleanup, waiting or computing, until the test
+releases it. `McpEndpointTest`, `ToolSessionTest` and `TestRunnerTest` have the points above; one
+test releases the cleanup at about the moment the session gives the turn up, 24 times, and finds one
+reply, a free evaluator and one entry of the journal each time. `crates/manytalk/tests/mcp.rs` has
+`evaluate`, a client's cancel, `run_tests`, `close_workspace`, the return of the workspace and the
+end of the input over real pipes; `serve.rs` a tab's evaluation, a tab's test run, a call of `/mcp`
+and the stop of `serve --mcp`; each with both kinds of cleanup, under both executors.

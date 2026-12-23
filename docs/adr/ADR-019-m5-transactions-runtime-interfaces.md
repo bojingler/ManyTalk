@@ -626,6 +626,14 @@ frame is gone is dropped where the limit is read (`Process::step_limit`).
   `UnwindContinue` frame carrying it, or a layer's boundary carrying it outward, above the
   boundary), the attempt is rolled back as B.7 rolls a cancelled attempt back and the cancellation
   goes on below the boundary; no failure is delivered.
+  *Amended 2026-12-23 (TESSERA, with main's D211 and D212; ADR-003's notes of slices WS-EN and
+  WS-CX, ADR-020 E.5):* a failure that escaped one of the cancellation's cleanups and runs the next
+  counts as that cancellation (`Process::cancellation_cleanup_above`). Where a layer's failure took
+  the cancellation's place, the limit discards that failure with the attempt, and the rollback
+  re-arms the request, as at a retry (`Attempt::keep_replaced_request`): `atomic:` delivers the
+  limit's failure, and the next cancellation point after it the request. A request that waits for a
+  cleanup masking it — which may never end — is not accepted, so the limit's failure comes first and
+  the request after it too: the mask goes with the cleanup's frames.
 - **Family members.** While a limit is live, the rows that start family members refuse before
   effect with `TransactionEffectError`, as `scopeRun` and `scopeFork` refuse a task scope inside a
   transaction: `collectionRun` (`parallelCollect:`, `parallelDo:` and their `under:` forms; its

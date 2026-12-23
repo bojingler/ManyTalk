@@ -3596,7 +3596,8 @@ impl Interpreter {
     /// `#StepLimitExceeded` — a Symbol only, which names no class — and the origin `#error`, so
     /// its reason is `#stepLimit`. Handlers inside never see it. A cancellation already unwinding
     /// inside the attempt wins, as in [`retry_attempt_for`](Self::retry_attempt_for): the attempt
-    /// is rolled back and the cancellation goes on below the boundary. A call outside an outer
+    /// is rolled back and the cancellation goes on below the boundary; one whose place a failure
+    /// took is re-armed by the rollback and delivered at the next cancellation point. A call outside an outer
     /// attempt is a fatal layout error: a member never records a meter (the primitive refuses).
     pub(crate) fn abort_step_limit(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
         let Some(hooks) = self.tx_hooks else {
@@ -3614,6 +3615,11 @@ impl Interpreter {
                 "a step limit outside an outer attempt (ADR-019 B.12)",
             ));
         };
+        // As in a retry (§17.3; ADR-020 E.5; slice WS-CX): the failure that took a cancellation's
+        // place goes with the attempt, and the rollback re-arms the request it stood for.
+        if let Some(attempt) = process.attempt.as_deref_mut() {
+            attempt.keep_replaced_request(Oop::NULL);
+        }
         let cancelling = cancelling_above(process, index);
         process.drop_frames_above(index);
         let operand_base = process.frames[index].operand_base();
@@ -3981,7 +3987,7 @@ impl Interpreter {
     /// internal conflict recovery, never an application exception, a cancellation or a callback
     /// (§16.5, §4.16.6; F-34.3-090). One conflict does not retry: one met while a cancellation
     /// delivered inside the attempt unwinds its in-scope cleanups, which a retry would erase
-    /// (§17.3) — the attempt is rolled back and the cancellation goes on below the boundary, as
+    /// (§17.3), a failure of one of them included — the attempt is rolled back and the cancellation goes on below the boundary, as
     /// B.7 ends a cancelled attempt. A call outside an attempt is a fatal layout error.
     pub fn retry_attempt(
         &mut self,
@@ -4031,6 +4037,12 @@ impl Interpreter {
         {
             return self.member_conflict(heap, process, wait, conflict);
         }
+        // The attempt is discarded, and with it the failure that took a cancellation's place in it:
+        // the rollback re-arms the request, and the retry point — after an exhaustion the next
+        // cancellation point outside — delivers it (§17.3; ADR-020 E.5; slice WS-CX).
+        if let Some(attempt) = process.attempt.as_deref_mut() {
+            attempt.keep_replaced_request(Oop::NULL);
+        }
         if conflict == Some(tm::Conflict::Exhausted) {
             return self.abort_exhausted(heap, process);
         }
@@ -4052,6 +4064,8 @@ impl Interpreter {
         // cancellation"). The attempt is rolled back as B.7 rolls a cancelled attempt back and
         // the cancellation goes on below the boundary; the cleanups it has not run yet were
         // tentative and would run on a view no serialization explains (§16.3).
+        // The same where an exception escaped one of those cleanups and runs the next (slice
+        // WS-CX): the failure is the discarded attempt's, the cancellation is not.
         // An `atomicNested:` layer's boundary carrying the cancellation outward counts as well
         // (ADR-020 G.5): the layer is discarded, the cancellation still unwinding.
         if cancelling_above(process, index) {
@@ -4260,26 +4274,23 @@ impl Interpreter {
 // ---------------------------------------------------------------------------------------------
 
 /// Whether a cancellation delivered inside the attempt whose boundary frame lies at `index` is
-/// unwinding its in-scope cleanups (ADR-019 B.6, B.7; §17.3): an `UnwindContinue` frame carrying
-/// it above the boundary, or an `atomicNested:` layer's boundary carrying it outward (ADR-020
-/// G.5). A retry ([`Interpreter::retry_attempt_for`]) and a step limit's abort
+/// unwinding its in-scope cleanups (ADR-019 B.6, B.7; §17.3): the frame of a cleanup it runs above
+/// the boundary, a failure that escaped one and runs the next included (slice WS-CX), or an
+/// `atomicNested:` layer's boundary carrying it outward (ADR-020 G.5). A retry
+/// ([`Interpreter::retry_attempt_for`]) and a step limit's abort
 /// ([`Interpreter::abort_step_limit`]) then end the attempt as B.7 ends a cancelled one.
 fn cancelling_above(process: &Process, index: usize) -> bool {
-    process.frames[index + 1..].iter().any(|frame| {
-        matches!(
-            frame.kind,
-            FrameKind::Native(
-                NativeKind::UnwindContinue(Pending::Terminate(Termination::Cancelled))
-                    | NativeKind::NestedBoundary {
-                        phase: NestedPhase::Exit {
-                            transfer: ExitTransfer::Pending(Pending::Terminate(
-                                Termination::Cancelled
-                            )),
-                        },
-                    }
+    process.cancellation_cleanup_above(index + 1).is_some()
+        || process.frames[index + 1..].iter().any(|frame| {
+            matches!(
+                frame.kind,
+                FrameKind::Native(NativeKind::NestedBoundary {
+                    phase: NestedPhase::Exit {
+                        transfer: ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)),
+                    },
+                })
             )
-        )
-    })
+        })
 }
 
 /// Whether the innermost open layer of `process`'s attempt is the one whose `NestedBoundary` frame
@@ -4558,6 +4569,10 @@ impl Interpreter {
             {
                 let _ = heap.end_attempt(worker, label);
             }
+            let noted = process
+                .attempt
+                .as_deref()
+                .is_some_and(|attempt| attempt.replaced_by == exception);
             let (held, arming) = match (hooks.export)(self, heap, process, exception) {
                 Ok(Export::Description {
                     description,
@@ -4581,6 +4596,12 @@ impl Interpreter {
                 ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(held))),
             );
             keep_arming(process, index, arming);
+            // ADR-020 E.5: a cancellation this exception replaced is the export's from here on, as
+            // the discard takes the exception, and the reconstruction's below.
+            if noted && let Some(attempt) = process.attempt.as_deref_mut() {
+                attempt.replaced_by = held;
+                attempt.replaced_layers = attempt.layers.len().saturating_sub(1);
+            }
             self.discard_layer(heap, process, index);
         }
         // After the discard, which the layer's absence records (P).
@@ -4598,6 +4619,10 @@ impl Interpreter {
             }) => held,
             _ => return Step::Error(VmError::Layout("an aborting NestedBoundary frame")),
         };
+        let noted = process
+            .attempt
+            .as_deref()
+            .is_some_and(|attempt| attempt.replaced_by == held);
         let export = self.kept_export(process, index, held);
         pop_frame(process);
         // The layer's reservation, which its discard left as the spare of the label enclosing it
@@ -4616,6 +4641,9 @@ impl Interpreter {
             && *attempt.spare_slot() == failure
         {
             *attempt.spare_slot() = Oop::NULL;
+        }
+        if noted && let Some(attempt) = process.attempt.as_deref_mut() {
+            attempt.replaced_by = failure;
         }
         // At the send, in the enclosing attempt: no mode switch.
         self.signal_existing(heap, process, failure, FaultCompletion::PushValue)
@@ -4729,6 +4757,7 @@ impl Interpreter {
             }
         }
         attempt.deferred_returns.truncate(deferred);
+        attempt.discard_replaced_request();
         let Some(mut layer) = attempt.pop_layer() else {
             return;
         };

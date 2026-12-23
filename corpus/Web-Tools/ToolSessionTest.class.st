@@ -1,4 +1,4 @@
-"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one), server.cancelConnection (the pid asked of the listener's reference, the fixture's; refused for the session's own process, without a pid, without a listener, and for a pid no connection has; slice WS-E8.4), diag.collections (RuntimeDiagnostics collections under its names), the lease records' region (regionKind and regionId named), the logical stack of a failed evaluation (its frames' shape, the block frames marked, the session's own frames cut off), and the editing half of the browser for methods (ADR-021 D.1, D.2, C.2, C.7; slice WS-E8.1): code.save's reply and the installed method, a compile error with its line and column, a stale save refused and the deliberate overwrite, a protected selector of a value class refused (ToolSessionValueFixture), a save and a removal refused inside a transaction, code.removeMethod with notFound, code.subscribe with the code.changed events another session's save, replacement and removal publish, and code.export of a class, a package and a package's extension file — the generated initializeDeclaredBindings left out and #type rendered since slice WS-E8.4 —, and under a sources writer (manytalk serve --sources-dir, slice WS-E8.4) the files a save and a removal rewrite named under written and a file the host refuses reported as a warning, the image keeping the change — every change under a selector of its own on ToolSessionEditFixture, removed again —, and the inspector (ADR-021 D.3; slice WS-E8.3): eval.evaluate's object handle for a value with state only, inspect.object of a value with its descriptor and of an identity object with the navigation through its fields' handles, the four kinds, inspect.id on request only and refused for a value, inspect.release with notFound afterwards and badRequest, the table's bound with handles never reused, another principal's object — the retained alias of a unit a keeper actor of ToolSessionInspectFixture took — notReadable with OwnershipError and a lent object notReadable with AccessSuspended while its borrow lasts, a shared region's object readable, retired for the instances of a value class whose name was rebound to a new version, and diag.owner's record as a diagnostic; and the editing half of the browser for classes and packages (ADR-021 D.1, D.2, D.6, C.3–C.7; slice WS-E8.2): code.classify's dry run of every kind with its properties (no change, ordinary, descriptor-changing with a new version possible, a rename refused) and its compileFailed, notFound and badRequest; code.definePackage with the package listed at once without a class; code.defineClass of a value class with its methods, of a header change in place (classChanged, noChange, and refused with its classification), of a new version with the retired one listed by code.classes, reached by its identityHash, read-only, and its instances marked retired by inspect.object with their own descriptor; a new version and a removal of a class with subclasses refused naming them; every refusal before effect (a kernel package, an unknown package or superclass, methods that do not compile, a protected selector, an Extension header, a header that does not read, a new version of an unbound name, a kernel class's removal, the badRequests); code.removeClass leaving the class listed retired; code.removePackage refused while a class is bound, then the package listed no more; the sources writer's files after every class and package change; code.save's boundary-capture warnings; the generated initializeDeclaredBindings answered derived and refused to save and remove; and the class and package kinds of code.changed in order — each test under fresh names in a package of its own, defined at run time. Since slice WS-E9.0 (the administrator's decision D42) durable sessions: a session made durable as manytalk serve makes one (serveAs:token:queue:control:, durableSessionOn:) with its own evaluator actor, driven slice by slice (serveSlice) over RecordingConnections kept open, the test playing the listener — handing it connections and cancels through its request queue (hand:to:as:), answering connectionFor: — and holding evaluations at checkpoints: a request answered while the evaluation runs, the connection's first frame session.attached, the evaluation's pid recorded and listed by server.evaluations as the session's own; a reload — the connection ended, a newer one handed over — reattaching with the evaluation running, its outcome pushed as eval.completed with its purpose and the inspector's handle still answered; the grace period, extended while the evaluation runs and starting again after it, the session then retiring and refusing a connection handed over late; a takeover, the older connection told session.takenOver and closed; the session's own evaluation cancelled through server.cancelEvaluation, answering evaluationCancelled, while the session, the inspector's other objects and the evaluator go on; and another session's evaluation cancelled through the listener (the fixture standing in for it), the session the listener hands the cancel cancelling its own. Since slice WS-E9.1 (ADR-022 J row 7) the method menu's operations: code.implementors paged, with its rows' package and protocol, a class-side implementor and a selector nothing defines, its refusals; the answer exact after methods installed and removed through the manager, entered in place, and behind its back, found by the next query's walk; code.senders through a block's literals, a Symbol inside a literal Array left out; the special and the inlined selectors named, the inline forms checked against the in-image compiler, and both operations refused inside a transaction. Since slice WS-E9.2 (ADR-022 J row 9, the administrator's decision D43) the 0.1.x cuts and the Workers column: diag.workers answering counts only, which sum over the pools; diag.processes counting the workers of a future whose parallelCollect: has three spinning members — this test's process one worker of its own, the waiting collector each running member, each running member listed with its name and steps under the parallel executor, none counted under the reference executor —; lifecycle.actors listing the actors evaluations answered (an ActorControl, kept with its reference, and an ActorReference handed over) and lifecycle.closeActor closing the idle one, terminated at once, refusing the reference-only one, an unknown and a missing ref; a busy actor, its turn waiting on a held future, closed — closing or terminated, then terminated once the turn settled —, its init turn held at its end until that message is queued, the row naming the init turn meanwhile and the message's turn once nothing is queued (slice WS-K16); a durable session's lifecycle.actors answered by the front process while an evaluation runs, its evaluator with that evaluation's turn's pid, the listener, and an actor an earlier evaluation spawned listed and not closable (OwnershipError); and inspect.elements' pages over 300 elements, an element with state with a handle, a protocol object's none, the badRequests and notFound; and restricted Level 0 in the tools (ADR-022 N.1, N.3): diag.levelZero answering RuntimeDiagnostics levelZero under its fifteen names (twenty-nine since slice M9.0: the chain's counts, ADR-028 R.1), the mode as levelZeroMode answers it and counts only, and diag.attempts reading a speculative attempt's record — slice WS-L1.2's four elements past a transaction's seventeen — beside a transaction's, counted apart; and the browser's pane menus (slice WS-E10.1): code.findClass's matches — exact, prefix, capitals (OC, OrdCol and Coll find OrderedCollection), substring, in that order —, its limit, its empty pattern and a removed class not found; code.references over a fresh class named from a method's frame, a block and the class side and by another class, a Symbol of its name no reference, paged, exact after a removal, notFound once the class is removed and no method names it (while one does, since slice WS-K43, answered under retired); code.removeProtocol under --sources-dir, the file named once, and its refusals before any removal — stale, inside a transaction, the generated method's protocol, a retired version —; code.classes' superclassPackage. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned. Since slice WS-E10.2 the System reporter: diag.system's one reply with every section and the two tunables, system.collectGarbage's pause and heap before and after, plain and compacting, and system.set changing the copy threads (refused under the reference executor with a Level 0 form) and the compaction setting, each set back, with its badRequests. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned. Since slice WS-K43 (ADR-021 C.5, C.6) a class whose class side overrides name is defined, listed, described, exported, edited, written to its file and removed by its defined name, with the warning, and code.references answers apart the methods that hold a removed class's binding — after the removal, after a definition of the name again, whose reply warns, and after a new version, which rebinds in place —, code.removeClass counting them, a method saved again moving to the bound ones; since the slice's review a class whose class side overrides isClass, isMeta, class, instanceSide, package (without a project and under one), comment or category is edited by its own state the same way, with the warning. Since slice WS-E11 the System view's pressure counters: diag.system's triggers and pauses (the collections by what asked for them and by their pause, each summing to the count, a requested collection counted), idleTrigger, transactions (a commit counted) and jit (its exits as records where merged), and diag.collections' sixteen names."
+"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one), server.cancelConnection (the pid asked of the listener's reference, the fixture's; refused for the session's own process, without a pid, without a listener, and for a pid no connection has; slice WS-E8.4), diag.collections (RuntimeDiagnostics collections under its names), the lease records' region (regionKind and regionId named), the logical stack of a failed evaluation (its frames' shape, the block frames marked, the session's own frames cut off), and the editing half of the browser for methods (ADR-021 D.1, D.2, C.2, C.7; slice WS-E8.1): code.save's reply and the installed method, a compile error with its line and column, a stale save refused and the deliberate overwrite, a protected selector of a value class refused (ToolSessionValueFixture), a save and a removal refused inside a transaction, code.removeMethod with notFound, code.subscribe with the code.changed events another session's save, replacement and removal publish, and code.export of a class, a package and a package's extension file — the generated initializeDeclaredBindings left out and #type rendered since slice WS-E8.4 —, and under a sources writer (manytalk serve --sources-dir, slice WS-E8.4) the files a save and a removal rewrite named under written and a file the host refuses reported as a warning, the image keeping the change — every change under a selector of its own on ToolSessionEditFixture, removed again —, and the inspector (ADR-021 D.3; slice WS-E8.3): eval.evaluate's object handle for a value with state only, inspect.object of a value with its descriptor and of an identity object with the navigation through its fields' handles, the four kinds, inspect.id on request only and refused for a value, inspect.release with notFound afterwards and badRequest, the table's bound with handles never reused, another principal's object — the retained alias of a unit a keeper actor of ToolSessionInspectFixture took — notReadable with OwnershipError and a lent object notReadable with AccessSuspended while its borrow lasts, a shared region's object readable, retired for the instances of a value class whose name was rebound to a new version, and diag.owner's record as a diagnostic; and the editing half of the browser for classes and packages (ADR-021 D.1, D.2, D.6, C.3–C.7; slice WS-E8.2): code.classify's dry run of every kind with its properties (no change, ordinary, descriptor-changing with a new version possible, a rename refused) and its compileFailed, notFound and badRequest; code.definePackage with the package listed at once without a class; code.defineClass of a value class with its methods, of a header change in place (classChanged, noChange, and refused with its classification), of a new version with the retired one listed by code.classes, reached by its identityHash, read-only, and its instances marked retired by inspect.object with their own descriptor; a new version and a removal of a class with subclasses refused naming them; every refusal before effect (a kernel package, an unknown package or superclass, methods that do not compile, a protected selector, an Extension header, a header that does not read, a new version of an unbound name, a kernel class's removal, the badRequests); code.removeClass leaving the class listed retired; code.removePackage refused while a class is bound, then the package listed no more; the sources writer's files after every class and package change; code.save's boundary-capture warnings; the generated initializeDeclaredBindings answered derived and refused to save and remove; and the class and package kinds of code.changed in order — each test under fresh names in a package of its own, defined at run time. Since slice WS-E9.0 (the administrator's decision D42) durable sessions: a session made durable as manytalk serve makes one (serveAs:token:queue:control:, durableSessionOn:) with its own evaluator actor, driven slice by slice (serveSlice) over RecordingConnections kept open, the test playing the listener — handing it connections and cancels through its request queue (hand:to:as:), answering connectionFor: — and holding evaluations at checkpoints: a request answered while the evaluation runs, the connection's first frame session.attached, the evaluation's pid recorded and listed by server.evaluations as the session's own; a reload — the connection ended, a newer one handed over — reattaching with the evaluation running, its outcome pushed as eval.completed with its purpose and the inspector's handle still answered; the grace period, extended while the evaluation runs and starting again after it, the session then retiring and refusing a connection handed over late; a takeover, the older connection told session.takenOver and closed; the session's own evaluation cancelled through server.cancelEvaluation, answering evaluationCancelled, while the session, the inspector's other objects and the evaluator go on; and another session's evaluation cancelled through the listener (the fixture standing in for it), the session the listener hands the cancel cancelling its own. Since slice WS-E9.1 (ADR-022 J row 7) the method menu's operations: code.implementors paged, with its rows' package and protocol, a class-side implementor and a selector nothing defines, its refusals; the answer exact after methods installed and removed through the manager, entered in place, and behind its back, found by the next query's walk; code.senders through a block's literals, a Symbol inside a literal Array left out; the special and the inlined selectors named, the inline forms checked against the in-image compiler, and both operations refused inside a transaction. Since slice WS-E9.2 (ADR-022 J row 9, the administrator's decision D43) the 0.1.x cuts and the Workers column: diag.workers answering counts only, which sum over the pools; diag.processes counting the workers of a future whose parallelCollect: has three spinning members — this test's process one worker of its own, the waiting collector each running member, each running member listed with its name and steps under the parallel executor, none counted under the reference executor —; lifecycle.actors listing the actors evaluations answered (an ActorControl, kept with its reference, and an ActorReference handed over) and lifecycle.closeActor closing the idle one, terminated at once, refusing the reference-only one, an unknown and a missing ref; a busy actor, its turn waiting on a held future, closed — closing or terminated, then terminated once the turn settled —, its init turn held at its end until that message is queued, the row naming the init turn meanwhile and the message's turn once nothing is queued (slice WS-K16); a durable session's lifecycle.actors answered by the front process while an evaluation runs, its evaluator with that evaluation's turn's pid, the listener, and an actor an earlier evaluation spawned listed and not closable (OwnershipError); and inspect.elements' pages over 300 elements, an element with state with a handle, a protocol object's none, the badRequests and notFound; and restricted Level 0 in the tools (ADR-022 N.1, N.3): diag.levelZero answering RuntimeDiagnostics levelZero under its fifteen names (twenty-nine since slice M9.0: the chain's counts, ADR-028 R.1), the mode as levelZeroMode answers it and counts only, and diag.attempts reading a speculative attempt's record — slice WS-L1.2's four elements past a transaction's seventeen — beside a transaction's, counted apart; and the browser's pane menus (slice WS-E10.1): code.findClass's matches — exact, prefix, capitals (OC, OrdCol and Coll find OrderedCollection), substring, in that order —, its limit, its empty pattern and a removed class not found; code.references over a fresh class named from a method's frame, a block and the class side and by another class, a Symbol of its name no reference, paged, exact after a removal, notFound once the class is removed and no method names it (while one does, since slice WS-K43, answered under retired); code.removeProtocol under --sources-dir, the file named once, and its refusals before any removal — stale, inside a transaction, the generated method's protocol, a retired version —; code.classes' superclassPackage. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned. Since slice WS-E10.2 the System reporter: diag.system's one reply with every section and the two tunables, system.collectGarbage's pause and heap before and after, plain and compacting, and system.set changing the copy threads (refused under the reference executor with a Level 0 form) and the compaction setting, each set back, with its badRequests. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned. Since slice WS-K43 (ADR-021 C.5, C.6) a class whose class side overrides name is defined, listed, described, exported, edited, written to its file and removed by its defined name, with the warning, and code.references answers apart the methods that hold a removed class's binding — after the removal, after a definition of the name again, whose reply warns, and after a new version, which rebinds in place —, code.removeClass counting them, a method saved again moving to the bound ones; since the slice's review a class whose class side overrides isClass, isMeta, class, instanceSide, package (without a project and under one), comment or category is edited by its own state the same way, with the warning. Since slice WS-E11 the System view's pressure counters: diag.system's triggers and pauses (the collections by what asked for them and by their pause, each summing to the count, a requested collection counted), idleTrigger, transactions (a commit counted) and jit (its exits as records where merged), and diag.collections' sixteen names. Since slice WS-LIM a cancelled evaluation whose cleanup never ends, or ends at about the moment the session gives it up, and a tab's test run beside such tests (LastingCleanupFixture)."
 Class {
 	#name : #ToolSessionTest,
 	#superclass : #TestCase,
@@ -532,7 +532,8 @@ ToolSessionTest >> testShowsNoAttemptOfASharedRegion [
 				#held ] ] future.
 		self waitUntil: [ self isProcessNamed: 'toolSharedAttempt' waitingOn: #checkpoint ].
 		description := self regionsReplyKeeping: { shared }.
-		attempts := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {}}') at: 'result'.
+		attempts := self resultOf: 'diag.attempts' until: [ :result |
+			(self attemptNamed: 'toolSharedAttempt' in: result) notNil ].
 		Checkpoint reach: #toolSharedAttemptLooked.
 		self assert: #held equals: holder value ].
 	self assert: 1 equals: (description at: 'kept').
@@ -566,7 +567,8 @@ ToolSessionTest >> testListsAGrantOverASharedRegionAsDiagnostics [
 				under: (BorrowRequest readOnly: footprint).
 			self waitUntil: [ self isProcessNamed: 'toolSharedReader' waitingOn: #checkpoint ].
 			managerView := shared grants.
-			diagnostics := (self replyTo: '{"id": 1, "op": "diag.grants", "args": {}}') at: 'result'.
+			diagnostics := self resultOf: 'diag.grants' until: [ :result |
+				((result at: 'leases') at: 'records') anySatisfy: [ :each | (each at: 'holderName') = 'toolSharedReader' ] ].
 			Checkpoint reach: #toolSharedLeaseLooked.
 			scope join ] ].
 	self assert: 1 equals: managerView size.
@@ -687,8 +689,28 @@ ToolSessionTest >> isProcessNamed: aString waitingOn: aKind [
 
 { #category : #support }
 ToolSessionTest >> pidOf: aString [
-	"The pid of the live process named aString; a parked process's row names it (a running one's record is out of its slot under the parallel executor)."
-	^ (RuntimeDiagnostics processes detect: [ :row | (row at: 2) = aString ]) at: 1
+	"The pid of the live process named aString; a parked process's row names it (a running one's record is out of its slot under the parallel executor), so the look is repeated until it does: a parked process may be awake for nothing during one (ADR-011 B.2)."
+	| var row |
+	self waitUntil: [ (row := RuntimeDiagnostics processes detect: [ :each | (each at: 2) = aString ] ifNone: [ nil ]) notNil ].
+	^ row at: 1
+]
+
+{ #category : #support }
+ToolSessionTest >> resultOf: anOperation until: aBlock [
+	"The result of the diagnostics operation anOperation, without arguments, from the first answer of which aBlock answers true: a parked process may be awake for nothing during one look (ADR-011 B.2), and its row then carries neither its name nor its wait, or not that it runs a transaction."
+	| var result |
+	self waitUntil: [
+		result := (self replyTo: '{"id": 1, "op": "' , anOperation , '", "args": {}}') at: 'result'.
+		aBlock value: result ].
+	^ result
+]
+
+{ #category : #support }
+ToolSessionTest >> isAttemptNamed: aString waitingOn: aKind in: aResult [
+	"Whether the diag.attempts result aResult lists the process named aString waiting on aKind."
+	| record |
+	record := self attemptNamed: aString in: aResult.
+	^ record notNil and: [ (record at: 'waitKind') = aKind ]
 ]
 
 { #category : #support }
@@ -725,8 +747,10 @@ ToolSessionTest >> testListsProvisionalAttemptsAsDiagnostics [
 				Checkpoint reach: #toolHeldInside.
 				#held ] ] future.
 		self waitUntil: [ self isProcessNamed: 'toolHeld' waitingOn: #checkpoint ].
-		result := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {}}') at: 'result'.
-		rows := ((self replyTo: '{"id": 2, "op": "diag.processes", "args": {}}') at: 'result') at: 'processes'.
+		result := self resultOf: 'diag.attempts' until: [ :reply |
+			self isAttemptNamed: 'toolHeld' waitingOn: 'checkpoint' in: reply ].
+		rows := (self resultOf: 'diag.processes' until: [ :reply |
+			(reply at: 'processes') anySatisfy: [ :each | (each at: 'name') = 'toolHeld' and: [ each at: 'inTransaction' ] ] ]) at: 'processes'.
 		Checkpoint reach: #toolLooked.
 		self assert: #held equals: holder value ].
 	self assert: 1 equals: (result at: 'total').
@@ -771,7 +795,10 @@ ToolSessionTest >> testBoundsTheAttemptDiagnostics [
 			Processor activeProcess name: 'toolNewer'.
 			Transaction atomic: [ Checkpoint reach: #toolNewerHeld. #newer ] ] future.
 		self waitUntil: [ self isProcessNamed: 'toolNewer' waitingOn: #checkpoint ].
-		limited := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {"limit": 1}}') at: 'result'.
+		"Repeated until both show as parked: one may be awake for nothing during a look (ADR-011 B.2)."
+		self waitUntil: [
+			limited := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {"limit": 1}}') at: 'result'.
+			((limited at: 'byState') at: 'parked' ifAbsent: [ 0 ]) = 2 ].
 		Checkpoint reach: #toolBoundLooked.
 		self assert: #older equals: older value.
 		self assert: #newer equals: newer value ].
@@ -880,9 +907,16 @@ ToolSessionTest >> testListsAnAttemptWaitingForAccessAtItsRetryPoint [
 		self waitUntil: [ self isProcessNamed: 'toolRetryHolder' waitingOn: #future ].
 		waiterPid := self pidOf: 'toolRetryWaiter'.
 		holderPid := self pidOf: 'toolRetryHolder'.
-		attempts := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {}}') at: 'result'.
-		rows := ((self replyTo: '{"id": 2, "op": "diag.processes", "args": {}}') at: 'result') at: 'processes'.
-		chains := (self replyTo: '{"id": 3, "op": "diag.waitChains", "args": {}}') at: 'result'.
+		attempts := self resultOf: 'diag.attempts' until: [ :result |
+			self isAttemptNamed: 'toolRetryWaiter' waitingOn: 'access' in: result ].
+		rows := (self resultOf: 'diag.processes' until: [ :result |
+			#('toolRetryWaiter' 'toolRetryHolder') allSatisfy: [ :name |
+				(result at: 'processes') anySatisfy: [ :each |
+					(each at: 'name') = name and: [ (each at: 'waitKind') notNil
+						and: [ (each at: 'inTransaction') = (name = 'toolRetryWaiter') ] ] ] ] ]) at: 'processes'.
+		chains := self resultOf: 'diag.waitChains' until: [ :result |
+			(result at: 'chains') anySatisfy: [ :chain |
+				(chain at: 'cycle') and: [ (chain at: 'edges') anySatisfy: [ :edge | (edge at: 'pid') = waiterPid ] ] ] ].
 		w cancel.
 		w awaitOutcome.
 		scope join ].
@@ -1079,9 +1113,13 @@ ToolSessionTest >> testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics [
 			window > 0 ifTrue: [ self waitUntil: [ self isProcessNamed: 'toolC2' waitingOn: #turn ] ].
 			self waitUntil: [ self isProcessNamed: 'toolFamilyOwner' waitingOn: #checkpoint ].
 			description := self regionsReplyKeeping: { shared }.
-			attempts := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {}}') at: 'result'.
+			attempts := self resultOf: 'diag.attempts' until: [ :result |
+				(self isAttemptNamed: 'toolFamilyOwner' waitingOn: 'checkpoint' in: result)
+					and: [ (self isAttemptNamed: 'toolC1' waitingOn: 'turn' in: result)
+					and: [ window = 0 or: [ self isAttemptNamed: 'toolC2' waitingOn: 'turn' in: result ] ] ] ].
 			grants := ((self replyTo: '{"id": 2, "op": "diag.grants", "args": {}}') at: 'result') at: 'leases'.
-			rows := ((self replyTo: '{"id": 3, "op": "diag.processes", "args": {}}') at: 'result') at: 'processes'.
+			rows := (self resultOf: 'diag.processes' until: [ :result |
+				(result at: 'processes') anySatisfy: [ :each | (each at: 'name') = 'toolC1' and: [ each at: 'inTransaction' ] ] ]) at: 'processes'.
 			Checkpoint reach: #toolFamilyLooked.
 			scope join ] ].
 	owner := self attemptNamed: 'toolFamilyOwner' in: attempts.
@@ -3252,11 +3290,11 @@ ToolSessionTest >> testPushesClassAndPackageChangesAsEvents [
 
 { #category : #'support - durable sessions' }
 ToolSessionTest >> durableSessionOn: aConnection [
-	"A durable session over aConnection as manytalk serve makes one (ToolSession >> serveAs:token:queue:control:; slice WS-E9.0) but driven by this test: its own evaluator actor, a fresh request queue through which the test hands it connections and cancels as the listener would (hand:to:as:; the test answers connectionFor: for the handles it hands), the control cell's three cells and a grace period of 200 ms. The caller finishes it (finish closes the evaluator actor)."
+	"A durable session over aConnection as manytalk serve makes one (ToolSession >> serveAs:token:queue:control:; slice WS-E9.0) but driven by this test: its own evaluator actor, a fresh request queue through which the test hands it connections and cancels as the listener would (hand:to:as:; the test answers connectionFor: for the handles it hands), the control cell's three cells and a grace period of 200 ms; a cancelled turn has two minutes to end before the session answers itself (cancelGraceMillis:; slice WS-LIM), so that a busy machine changes no test's reply — a test of that answer sets its own. The caller finishes it (finish closes the evaluator actor)."
 	| session |
 	handles isNil ifTrue: [ handles := Dictionary new ].
 	session := ToolSession on: aConnection.
-	session graceMillis: 200; connections: self.
+	session graceMillis: 200; connections: self; cancelGraceMillis: 120000.
 	session
 		serveAs: 900000 + (self identityHash \\ 99991)
 		token: (SessionToken withText: 'toolSessionTestId')
@@ -3507,6 +3545,348 @@ ToolSessionTest >> testACancelOfTheEvaluationLeavesTheSessionAndItsObjects [
 	self assert: 'unavailable' equals: (((self reply: 6 on: connection) at: 'error') at: 'tag').
 	self assert: 'badRequest' equals: (((self reply: 7 on: connection) at: 'error') at: 'tag').
 	self assert: session evaluationPid isNil
+]
+
+{ #category : #'tests - cleanups' }
+ToolSessionTest >> testACancelledCleanupThatNeverEndsIsGivenUpAfterTheGrace [
+	"Slice WS-LIM (ADR-035 E.4; section 8.3): a tab's evaluation cancelled in a cleanup that never ends, waiting and computing alike. After the grace the session answers it, evaluationCancelled with stillRunning naming the turn's process; the request queued behind it and one sent later are refused evaluatorBusy, naming it too; what the front process answers goes on, and the process is among the diagnostics' and is the session's evaluation still. A second cancel of it answers true. Once the cleanup ends the session evaluates again, by itself, and nothing more is sent for the evaluation given up."
+	LastingCleanupFixture kinds do: [ :kind | self checkACleanupGivenUp: kind ]
+]
+
+{ #category : #'support - cleanups' }
+ToolSessionTest >> checkACleanupGivenUp: aKind [
+	| session var pid var refused var again reply still |
+	connection := RecordingConnection new keepOpen; yourself.
+	session := self durableSessionOn: connection.
+	session cancelGraceMillis: 30.
+	LastingCleanupFixture hold: aKind.
+	[ session announce: false.
+	connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "LastingCleanupFixture cleanUpAfter42"}}'.
+	self serve: session until: [ LastingCleanupFixture hasBegun ].
+	pid := session evaluationPid.
+	connection queue: '{"id": 2, "op": "inspect.object", "args": {"ref": 1}}'.
+	connection queue: '{"id": 3, "op": "server.cancelEvaluation", "args": {"pid": ', pid printString, '}}'.
+	self serve: session until: [ (self reply: 2 on: connection) notNil ].
+	self deny: session isEvaluating.
+	self assert: pid equals: session evaluationPid.
+	self assert: (RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 1) = pid ]).
+	connection queue: '{"id": 4, "op": "eval.evaluate", "args": {"source": "3 + 4"}}'.
+	connection queue: '{"id": 5, "op": "session.ping", "args": {}}'.
+	connection queue: '{"id": 6, "op": "server.cancelEvaluation", "args": {"pid": ', pid printString, '}}'.
+	self serve: session until: [ (self reply: 6 on: connection) notNil ].
+	LastingCleanupFixture release.
+	again := self evaluateOnceFree: session from: 10 ]
+		ensure: [
+			LastingCleanupFixture release.
+			session finish ].
+	reply := (self reply: 1 on: connection) at: 'error'.
+	self assert: 'evaluationCancelled' equals: (reply at: 'tag').
+	still := reply at: 'stillRunning'.
+	self assert: 1 equals: still size.
+	self assert: pid equals: (still first at: 'pid').
+	self assert: session evaluatorName equals: (still first at: 'process').
+	self assert: ((reply at: 'text') includesSubstring: 'process ', pid printString).
+	#(2 4) do: [ :id |
+		refused := (self reply: id on: connection) at: 'error'.
+		self assert: 'evaluatorBusy' equals: (refused at: 'tag').
+		self assert: pid equals: ((refused at: 'stillRunning') first at: 'pid') ].
+	self assert: 'pong' equals: ((self reply: 5 on: connection) at: 'result').
+	self assert: true equals: ((self reply: 6 on: connection) at: 'result').
+	self assert: '7' equals: again.
+	self assert: 1 equals: (self repliesTo: 1 on: connection)
+]
+
+{ #category : #'support - cleanups' }
+ToolSessionTest >> sleepServing: aSession until: aBlock [
+	"Serve aSession, a millisecond's sleep after each slice — in which the reference executor's virtual clock moves, on which a test run's limits stand —, until aBlock is true."
+	[ aBlock value ] whileFalse: [
+		aSession serveSlice.
+		SystemClock sleepMillis: 1 ]
+]
+
+{ #category : #'tests - cleanups' }
+ToolSessionTest >> testATabsTestRunGoesOnBesideTestsWhoseCleanupsNeverEnd [
+	"Slice WS-LIM (ADR-035 E.3): test.run asked by a browser tab's session, no workspace: two tests cancelled at their limits in cleanups that never end. The runner leaves both, runs the tests beside them and the run is answered, stillRunning naming each test and its process; the session evaluates at once. Run again with a longer limit as long as a busy machine let a limit pass before a held test was in its cleanup."
+	| session var limit var id var result var free still |
+	connection keepOpen.
+	session := self durableSessionOn: connection.
+	session cancelGraceMillis: 50.
+	limit := 500.
+	id := 1.
+	[ session announce: false.
+	[ LastingCleanupFixture hold: #waiting.
+	connection queue: '{"id": ', id printString, ', "op": "test.run", "args": {"class": "LastingCleanupFixture", "timeoutMillis": ', limit printString, '}}'.
+	self sleepServing: session until: [ (self reply: id on: connection) notNil ].
+	result := (self reply: id on: connection) at: 'result'.
+	limit < 100000 and: [ (result at: 'stillRunning' ifAbsent: [ #() ]) size < 2 ] ] whileTrue: [
+		LastingCleanupFixture release.
+		limit := limit * 10.
+		id := id + 1 ].
+	free := self evaluateOnceFree: session from: 100.
+	self assert: LastingCleanupFixture isRunning ]
+		ensure: [
+			LastingCleanupFixture release.
+			session finish ].
+	self assert: #(2 0 2 0) equals: { result at: 'passed'. result at: 'failed'. result at: 'errors'. result at: 'skipped' }.
+	still := result at: 'stillRunning'.
+	self assert: #('Web-Tools.LastingCleanupFixture>>testFailsAndCleansUpWhenHeld' 'Web-Tools.LastingCleanupFixture>>testParksAndCleansUpWhenHeld') equals: (still collect: [ :each | each at: 'test' ]) asArray.
+	still do: [ :each |
+		self assert: LastingCleanupFixture processName equals: (each at: 'process').
+		self assert: (each at: 'pid') isInteger ].
+	self assert: '7' equals: free.
+	[ LastingCleanupFixture isRunning ] whileTrue: [ SystemClock sleepMillis: 1 ]
+]
+
+{ #category : #'tests - cleanups' }
+ToolSessionTest >> testATabsCancelledTestRunIsAnsweredBesideACleanupThatNeverEnds [
+	"Slice WS-LIM (ADR-035 E.3): a tab's test run cancelled from a Processes view while its test parks, whose cleanup then never ends: the runner leaves the test after two fifths of the session's grace, the run is answered evaluationCancelled, once, and the session evaluates again while the test's process goes on."
+	| session var free |
+	connection keepOpen.
+	session := self durableSessionOn: connection.
+	session cancelGraceMillis: 5000.
+	LastingCleanupFixture hold: #waiting.
+	[ session announce: false.
+	connection queue: '{"id": 1, "op": "test.run", "args": {"class": "LastingCleanupFixture", "selector": "testParksAndCleansUpWhenHeld", "timeoutMillis": ', LastingCleanupFixture parkMillis printString, '}}'.
+	self serve: session until: [ LastingCleanupFixture bodyRuns ].
+	connection queue: '{"id": 2, "op": "server.cancelEvaluation", "args": {"pid": ', session evaluationPid printString, '}}'.
+	self sleepServing: session until: [ (self reply: 1 on: connection) notNil ].
+	free := self evaluateOnceFree: session from: 100.
+	self assert: LastingCleanupFixture isRunning ]
+		ensure: [
+			LastingCleanupFixture release.
+			session finish ].
+	self assert: 'evaluationCancelled' equals: (((self reply: 1 on: connection) at: 'error') at: 'tag').
+	self assert: 1 equals: (self repliesTo: 1 on: connection).
+	self assert: '7' equals: free.
+	[ LastingCleanupFixture isRunning ] whileTrue: [ SystemClock sleepMillis: 1 ]
+]
+
+{ #category : #'support - cleanups' }
+ToolSessionTest >> evaluateOnceFree: aSession from: anId [
+	"The printString of 3 + 4 once aSession evaluates again after a turn it gave up: asked again, under the next id, as long as it is refused evaluatorBusy — the turn ends some steps after its cleanup."
+	| var id |
+	id := anId.
+	[ connection queue: '{"id": ', id printString, ', "op": "eval.evaluate", "args": {"source": "3 + 4"}}'.
+	self serve: aSession until: [ (self reply: id on: connection) notNil ].
+	(self reply: id on: connection) includesKey: 'result' ] whileFalse: [
+		self assert: 'evaluatorBusy' equals: (((self reply: id on: connection) at: 'error') at: 'tag').
+		id := id + 1 ].
+	^ ((self reply: id on: connection) at: 'result') at: 'printString'
+]
+
+{ #category : #'support - cleanups' }
+ToolSessionTest >> repliesTo: anId on: aConnection [
+	"How many replies to the request anId aConnection received."
+	^ (aConnection sentObjects select: [ :each | (each at: 'id' ifAbsent: [ nil ]) = anId ]) size
+]
+
+{ #category : #'tests - cleanups' }
+ToolSessionTest >> testAWorkspacesCancelEndsEveryRequestOfItsCall [
+	"Slice WS-LIM (ADR-035 E.4): the cancel of an MCP workspace's call names the last request the endpoint sent. The running one is cancelled, one behind it never runs, one the session has not read yet is refused when it comes, each answered evaluationCancelled; a request sent after the cancel runs. A cancel with the pid of another process does nothing."
+	| session var pid var later |
+	connection keepOpen.
+	session := self durableSessionOn: connection.
+	session beWorkspace: 'wlastingcleanup' named: 'several'.
+	LastingCleanupFixture hold: #waiting.
+	[ session announce: false.
+	connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "LastingCleanupFixture cleanUp"}}'.
+	connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "LastingCleanupFixture cleanUp"}}'.
+	self serve: session until: [ LastingCleanupFixture hasBegun and: [ session pendingAnswers = 2 ] ].
+	pid := session evaluationPid.
+	self deny: (session take: (SessionRequest cancelEvaluation: pid + 1 through: 3)).
+	self assert: (session take: (SessionRequest cancelEvaluation: pid through: 3)).
+	connection queue: '{"id": 3, "op": "eval.evaluate", "args": {"source": "LastingCleanupFixture cleanUp"}}'.
+	connection queue: '{"id": 4, "op": "eval.evaluate", "args": {"source": "3 + 4"}}'.
+	self serve: session until: [ (self reply: 4 on: connection) notNil ].
+	later := LastingCleanupFixture begun ]
+		ensure: [
+			LastingCleanupFixture release.
+			session finish ].
+	#(1 2 3) do: [ :id |
+		self assert: 'evaluationCancelled' equals: (((self reply: id on: connection) at: 'error') at: 'tag').
+		self assert: 1 equals: (self repliesTo: id on: connection) ].
+	self assert: 1 equals: later.
+	self assert: '7' equals: (((self reply: 4 on: connection) at: 'result') at: 'printString')
+]
+
+{ #category : #'tests - cleanups' }
+ToolSessionTest >> testALateCancelLeavesTheNextCallAlone [
+	"Slice WS-LIM: the cancel of an MCP workspace's call may reach the session after the call's answer, when the endpoint has sent the next one already: it is for the requests up to its id, 3 here, and the running request 4 goes on and answers its value. Request 5, cancelled up to 5, ends evaluationCancelled."
+	| session |
+	connection keepOpen.
+	session := self durableSessionOn: connection.
+	session beWorkspace: 'wlastingcleanup' named: 'late'.
+	[ session announce: false.
+	#(4 5) do: [ :id |
+		LastingCleanupFixture hold: #waiting.
+		connection queue: '{"id": ', id printString, ', "op": "eval.evaluate", "args": {"source": "LastingCleanupFixture cleanUp. 3 + 4"}}'.
+		self serve: session until: [ LastingCleanupFixture hasBegun ].
+		session take: (SessionRequest cancelEvaluation: nil through: (id = 4 ifTrue: [ 3 ] ifFalse: [ 5 ])).
+		id = 4 ifTrue: [ LastingCleanupFixture release ].
+		self serve: session until: [ (self reply: id on: connection) notNil ] ] ]
+		ensure: [
+			LastingCleanupFixture release.
+			session finish ].
+	self assert: '7' equals: (((self reply: 4 on: connection) at: 'result' ifAbsent: [ Dictionary new ]) at: 'printString' ifAbsent: [ nil ]).
+	self assert: 'evaluationCancelled' equals: (((self reply: 5 on: connection) at: 'error') at: 'tag')
+]
+
+{ #category : #'tests - cleanups' }
+ToolSessionTest >> testATurnCancelledAsItRecordsItsPidLeavesNoPid [
+	"Slice WS-LIM: a cancel may find a turn that has just written its pid into the control cell and done nothing else: the cell is cleared all the same, or the workspace would be busy for good and no later turn recorded. A turn within a turn leaves the pid of the one around it, before and after its own end."
+	| cells var task seen |
+	cells := SharedStorage size: 4 initial: nil.
+	task := Task execute: [
+		Processor activeProcess name: 'ToolSessionTest recording'.
+		(ToolEvaluator newActorBehaviour: (ControlCellFixture on: cells)) recordingTurn: [ cells at: 4 put: #ran ] ].
+	[ (cells at: 3) notNil ] whileFalse: [ SystemClock sleepMillis: 1 ].
+	task cancel.
+	self assert: task observation awaitOutcome isCancelled.
+	self assert: (cells at: 3) isNil.
+	self assert: (cells at: 4) isNil.
+	task := Task execute: [ | evaluator |
+		Processor activeProcess name: 'ToolSessionTest recording'.
+		evaluator := ToolEvaluator newActorBehaviour: cells.
+		evaluator recordingTurn: [ | pid |
+			pid := cells at: 3.
+			evaluator recordingTurn: [ cells at: 1 put: (cells at: 3) = pid ].
+			cells at: 2 put: (cells at: 3) = pid.
+			pid ] ].
+	seen := task observation awaitOutcome result.
+	self assert: seen isInteger.
+	self assert: (cells at: 1).
+	self assert: (cells at: 2).
+	self assert: (cells at: 3) isNil
+]
+
+{ #category : #'tests - cleanups' }
+ToolSessionTest >> testTheListenerIsToldOfTheEndOfEveryEvaluationARefusalEnds [
+	"Slice WS-LIM (ADR-035 K.3): an evaluation and a test run queued behind a turn the session gives up are refused before they run; the listener, told of their start when they were queued, is told of their end, #evaluationCancelled, at once, and of the given-up one's once it ended. An inspection has neither."
+	| session log listener told |
+	connection keepOpen.
+	log := SharedStorage size: 5 initial: 0.
+	log at: 5 put: #().
+	listener := self fixtureOn: log named: 'listenerStandInForActivities'.
+	told := [ (listener request: #yourself) value.
+	log at: 5 ].
+	session := self durableSessionOn: connection.
+	session listener: listener.
+	session cancelGraceMillis: 5.
+	LastingCleanupFixture hold: #waiting.
+	[ session announce: false.
+	connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "LastingCleanupFixture cleanUpAfter42"}}'.
+	connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "2"}}'.
+	connection queue: '{"id": 3, "op": "test.run", "args": {"class": "LastingCleanupFixture"}}'.
+	connection queue: '{"id": 4, "op": "inspect.object", "args": {"ref": 1}}'.
+	self serve: session until: [ LastingCleanupFixture hasBegun and: [ session pendingAnswers = 4 ] ].
+	self assert: #(#evaluationStarted #evaluationStarted #evaluationStarted) equals: told value.
+	self assert: (session cancelEvaluationIn: session evaluationPid).
+	self serve: session until: [ (self reply: 4 on: connection) notNil ].
+	self assert: #(#evaluationStarted #evaluationStarted #evaluationStarted #evaluationCancelled #evaluationCancelled) equals: told value.
+	LastingCleanupFixture release.
+	self serve: session until: [ session isLingering not ].
+	self assert: 6 equals: told value size.
+	self assert: #evaluationCancelled equals: told value last ]
+		ensure: [
+			LastingCleanupFixture release.
+			session finish ]
+]
+
+{ #category : #'tests - cleanups' }
+ToolSessionTest >> testACleanupThatEndsWithinTheGraceIsAnsweredAsItEnded [
+	"Slice WS-LIM: a cancelled evaluation whose cleanup ends within the grace — the time was up before the session looked, too: the end is looked at first — is answered by its own end, evaluationCancelled without stillRunning, and the next evaluation runs at once."
+	| session reply |
+	connection keepOpen.
+	session := self durableSessionOn: connection.
+	LastingCleanupFixture hold: #waiting.
+	[ session announce: false.
+	connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "LastingCleanupFixture cleanUpAfter42"}}'.
+	self serve: session until: [ LastingCleanupFixture hasBegun ].
+	self assert: (session cancelEvaluationIn: session evaluationPid).
+	LastingCleanupFixture release.
+	"The session is not served meanwhile: it finds the turn ended and the grace passed at once. The evaluator answers this request after the turn's end."
+	(session evaluatorReference request: #yourself) awaitOutcome.
+	session cancelGraceMillis: 0.
+	self serve: session until: [ (self reply: 1 on: connection) notNil ].
+	connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "3 + 4"}}'.
+	self serve: session until: [ (self reply: 2 on: connection) notNil ] ]
+		ensure: [
+			LastingCleanupFixture release.
+			session finish ].
+	reply := (self reply: 1 on: connection) at: 'error'.
+	self assert: 'evaluationCancelled' equals: (reply at: 'tag').
+	self deny: (reply includesKey: 'stillRunning').
+	self assert: '7' equals: (((self reply: 2 on: connection) at: 'result') at: 'printString')
+]
+
+{ #category : #'tests - cleanups' }
+ToolSessionTest >> testTheSessionsAnswerAndTheTurnsEndAtOneMoment [
+	"Slice WS-LIM: a turn that ends at about the moment the session gives it up, the cleanup released by another process when the grace of 1 to 4 ms has passed, or 1 ms earlier, and 0 to 255 yields later, so that some rounds end one way and some the other. Whichever comes first, in every round: exactly one reply for the evaluation, evaluationCancelled; the evaluator free afterwards; and one entry of the change journal for it, #cancelled, which the turn itself writes. The two orders by themselves are the two tests before."
+	| journal session var entries |
+	connection keepOpen.
+	journal := SharedQueue new: 512 producers: #many consumers: #one.
+	session := self durableSessionOn: connection.
+	session beWorkspace: 'wlastingcleanup' named: 'race'.
+	ChangeJournal install: journal reference.
+	[ session announce: false.
+	1 to: 24 do: [ :round | | id releaser |
+		id := round * 100.
+		LastingCleanupFixture hold: #waiting.
+		session cancelGraceMillis: round \\ 4 + 1.
+		connection queue: '{"id": ', id printString, ', "op": "eval.evaluate", "args": {"source": "LastingCleanupFixture cleanUpAfter42. ', id printString, '"}}'.
+		self serve: session until: [ LastingCleanupFixture hasBegun ].
+		self assert: (session cancelEvaluationIn: session evaluationPid).
+		releaser := self releaserAt: SystemClock monotonicMillis + session cancelGraceMillis - (round \\ 2) after: (1 bitShift: round // 3) - 1.
+		"Answered, by the turn's end or without it."
+		self serve: session until: [ session isEvaluating not ].
+		releaser awaitOutcome.
+		self assert: '7' equals: (self evaluateOnceFree: session from: id + 1).
+		self assert: 'evaluationCancelled' equals: (((self reply: id on: connection) at: 'error') at: 'tag').
+		self assert: 1 equals: (self repliesTo: id on: connection) ] ]
+		ensure: [
+			LastingCleanupFixture release.
+			ChangeJournal install: recorder.
+			session finish ].
+	entries := OrderedCollection new.
+	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
+	entries := entries select: [ :each | each kind == #evaluation and: [ each outcome == #cancelled ] ].
+	self assert: 24 equals: entries size
+]
+
+{ #category : #'support - cleanups' }
+ToolSessionTest >> releaserAt: aMillis after: aCount [
+	"A Task that waits, yielding, until the monotonic clock is at aMillis, yields aCount times more and then releases the fixture's cleanup."
+	^ Task execute: [
+		[ SystemClock monotonicMillis >= aMillis ] whileFalse: [ Processor yield ].
+		aCount timesRepeat: [ Processor yield ].
+		LastingCleanupFixture release.
+		true ]
+]
+
+{ #category : #'tests - cleanups' }
+ToolSessionTest >> testADetachedSessionRetiresBesideACleanupItGaveUp [
+	"Slice WS-LIM: a session whose connection ended is not kept by an evaluation it gave up, as it is by one that runs: its grace period passes and it retires while the cleanup goes on, whose process is still among the diagnostics' and ends by itself once the cleanup does."
+	| session var pid var retired |
+	connection keepOpen.
+	session := self durableSessionOn: connection.
+	session cancelGraceMillis: 5; graceMillis: 5.
+	LastingCleanupFixture hold: #waiting.
+	[ session announce: false.
+	connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "LastingCleanupFixture cleanUpAfter42"}}'.
+	self serve: session until: [ LastingCleanupFixture hasBegun ].
+	pid := session evaluationPid.
+	connection queue: '{"id": 2, "op": "server.cancelEvaluation", "args": {"pid": ', pid printString, '}}'.
+	self serve: session until: [ (self reply: 1 on: connection) notNil ].
+	connection close.
+	retired := false.
+	1 to: 400000 do: [ :i | retired ifFalse: [ retired := session serveSlice not. Processor yield ] ].
+	self assert: retired.
+	session finish.
+	self assert: (RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 1) = pid ]) ]
+		ensure: [
+			LastingCleanupFixture release.
+			session finish ].
+	[ RuntimeDiagnostics processes noneSatisfy: [ :row | (row at: 1) = pid ] ] whileFalse: [ SystemClock sleepMillis: 1 ]
 ]
 
 { #category : #'tests - durable sessions' }
@@ -4942,7 +5322,7 @@ ToolSessionTest >> testGrantsAreListedGivenAndRevokedFromTheTab [
 	record := { 3. #write. 'w00000000000000ab'. 2. 'save_method'. 'Claude, in workspace 2, would replace code another writer changed last'. { 'replace'. 'keep'. 'replaces theirs'. 'theirs stays'. 'replace, and don''t ask again for this session'. 'and this session asks no more' } asReadOnlyCopy. 0. 600000. #pending. nil } asReadOnlyCopy.
 	listener reference send: #approvalAsked: with: record.
 	session := ToolSession on: connection.
-	session graceMillis: 200; connections: self.
+	session graceMillis: 200; connections: self; cancelGraceMillis: 120000.
 	session
 		serveAs: 900000 + (self identityHash \\ 99991)
 		token: (SessionToken withText: ToolSessionListenerFixture liveTabId)
@@ -4994,7 +5374,7 @@ ToolSessionTest >> testApprovalsAreListedAndAnsweredFromTheTab [
 	record := { 3. #write. 'w00000000000000ab'. 2. 'save_method'. 'Claude, in workspace 2, would replace code another writer changed last'. { 'replace'. 'keep'. 'replaces theirs'. 'theirs stays' } asReadOnlyCopy. 0. 600000. #pending. nil } asReadOnlyCopy.
 	listener reference send: #approvalAsked: with: record.
 	session := ToolSession on: connection.
-	session graceMillis: 200; connections: self.
+	session graceMillis: 200; connections: self; cancelGraceMillis: 120000.
 	session
 		serveAs: 900000 + (self identityHash \\ 99991)
 		token: (SessionToken withText: ToolSessionListenerFixture liveTabId)

@@ -45,7 +45,17 @@ continuation with that process's authority.
 
 **Cancellation** requests are set by capability holders and delivered only at `park()`, explicit
 checks and safepoint polls when `mask_depth == 0`. Only the runtime masks, during continuation
-establishment, publication, authority return and settlement.
+establishment, publication, authority return, settlement and cleanups. A cleanup of `ensure:` is
+masked from its protected block's end until it leaves, on both paths: the unwinder holds the mask
+in its `UnwindContinue` frame, and an `ensure:` activation whose receiver completed holds it itself
+(`Marker::MaskedCleanup`, released by `Process::run_drop_hook`). So a cleanup that began runs whole,
+and one that never ends cannot be cancelled (ADR-003's amendment of slice WS-EN).
+An accepted cancellation goes on past every handler outside its cleanups: the `UnwindContinue` frame
+of such a cleanup carries `Marker::CancellationCleanup`, and `Interpreter::unwind` lets no transfer
+but a termination leave it. A handler's return or retry, or a `^`, ends the cleanup, and the
+cancellation goes on. Only a failure takes its place: one nothing handles, or one a scope's or a
+transaction's boundary establishes from the cleanup's error (§8.5, §8.7, §8.9; ADR-003's amendment
+of slice WS-CX).
 
 **Step limits** (branch TESSERA; ADR-T01 F row H3; ADR-019 B.12 as amended, the branch's decision
 T47). `Process.steps`, the count a quantum spends, also bounds a transaction's attempt.
@@ -112,8 +122,12 @@ See: ADR-011, "Implementation notes (M2 exit)".
   (`Scheduler::withdraw_checkpoint_waits`; ADR-011's fix notes "WS-K29"); its arrival stays
   recorded.
 - **A held join.** A join held at `#scopeJoinParked` whose step goes on without arriving there again
-  — the owner's cancellation accepted, the scope settled — leaves the list too; a scope's join that
-  any other wake reaches parks at the hold again.
+  — the owner's cancellation accepted, the scope settled — leaves the list too.
+- **A wake for nothing.** The parallel executor may wake a parked process whose wait is not over,
+  and most waits only look again. A process held at a checkpoint, and a candidate that waits for its
+  turn, park there again before their step runs (`Executor::waits_on`), unless a cancellation is
+  requested, their transaction is doomed or the turn has come (ADR-011's fix notes "WS-WK"). So a
+  script's hold ends by its release or a cancellation, a family's also by a doom.
 - **Events** (slice WS-K89; ADR-011's amendment). Every process slot counts the signals its
   process was sent (`Scheduler::signal_event`): a publication into a shared cell it watches
   (`mt_authority::watch`, keyed by the storage's identity hash, signalled after the value is
@@ -889,7 +903,7 @@ passes its bound (F.6) is discarded at once and waits for its turn to re-execute
 whose verdict a preceding position's grant decides. The access mode's `awaits_turn` turns that
 verdict into `AccessFault::Turn` before it reaches the evaluation or the witness; a bytecode parks
 under a `ReExecute { Turn }` frame and a primitive under its `Resend` frame, and the access runs
-again after the promotion under the authority then applicable (J.3).
+again after the promotion under the authority then applicable (J.3), not at a wake for nothing.
 
 ### The doom poll
 

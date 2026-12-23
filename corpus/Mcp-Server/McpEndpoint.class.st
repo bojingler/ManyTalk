@@ -26,13 +26,15 @@ A package's record through the tools (slice WS-K42; ADR-035 K.4 item 3: define_p
 
 Waiting (slice WS-K89; the administrator's decision D189, round GC0's M0; ADR-035's notes of the slice). A round that finds nothing to do waits for an event or my next deadline (awaitEventAfter:over:, nextDeadline), parked in the runtime, where until 0.8.1 it slept 20 ms: my event count is read before the round looks at anything, and every input I take is watched — the carrier's inbox (McpStdio's lines signal through the host), the Transcript's and the change records' queues, the browser tabs' queues, each workspace's queues, control cells and front process's settlement (McpWorkspace >> watchQueues) — so that a put after the look ends the wait. No wait lasts over backstopMillis; a backstop wake looks at every input without allocating (probe:) and counts work no signal announced (missedWakes, judgeBackstop).
 
+What a cancel does not end (slice WS-LIM; ADR-035 E.4 and the notes of the slice; section 8.3). A cleanup of ensure: that has begun runs whole, so a cancelled turn may end late or never; one that handled the failure of a task scope, a parallel collection or a transaction which took the cancellation's place (sections 8.7, 8.9) goes on, and a second cancel ends it. A workspace's session gives it a grace (cancelGraceMillis:) and then answers without it; I word that answer — timeout for a call past its limit, with stillRunning naming the process (failPastLimit:error:, stoppedRun:error:) — and pass on the refusal evaluatorBusy of what is asked of the workspace meanwhile; close_workspace names a turn still running. No call, no other workspace and no stop of mine waits for such a turn.
+
 Stopping (stop): every workspace closed — its evaluation cancelled —, the subscriptions withdrawn. Process-owned.
 
 Low space (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4). Every open workspace is told each entry into the heap's low space and critical and each exit, as a notice of kind lowSpace — { state, since, episodes, criticals, liveWords, boundWords, lowestRoomWords, text }, a statement, no process, object or class —: at a level change (serveLowSpace, comparing the count lowSpaceChanges answers with the one I handled last) a workspace's undelivered low-space notice gives way to one of the present state, and a workspace whose state is back where it was delivered gets none, so a reply heads at most one (tellLowSpace:to:; McpWorkspace >> lowSpaceTold). It never holds a call (gate:, McpWorkspace >> hasGatingNotices); the watch task completes with it, the notices tool counts it, a workspace opened in low space is told with its first reply, and image_info shows the present state (lowSpace). I register my process with the level changes (RuntimeDiagnostics watchLowSpace, in serveInbox:), so a change made by any collection ends my wait, and probe: compares the same count. stubLowSpace: is the fixture's seam."
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked', 'closedUnits', 'approvalsDue', 'backstop', 'wakes', 'missedWakes', 'suspect', 'backstopEnds', 'lowSpaceSeen', 'lowSpaceStub' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked', 'closedUnits', 'approvalsDue', 'backstop', 'wakes', 'missedWakes', 'suspect', 'backstopEnds', 'lowSpaceSeen', 'lowSpaceStub', 'cancelGrace' ],
 	#category : 'Mcp-Server'
 }
 
@@ -360,6 +362,12 @@ McpEndpoint >> millisPerSecond: anInteger [
 ]
 
 { #category : #configuring }
+McpEndpoint >> cancelGraceMillis: millisecondsOrNil [
+	"How long the session of a workspace opened from now on gives a cancelled turn to end before it answers itself (ToolSession >> cancelGraceMillis:; slice WS-LIM), nil for its default. The tests set it: a short one where a cleanup never ends, a long one where a cancelled turn must be seen to end, however busy the machine is."
+	cancelGrace := millisecondsOrNil
+]
+
+{ #category : #configuring }
 McpEndpoint >> progressIntervalMillis: anInteger [
 	"How often an evaluation with a progress token reports (progressIntervalMillis by default); the tests shorten it."
 	progressMillis := anInteger
@@ -551,12 +559,12 @@ McpEndpoint >> probe: anInbox [
 
 { #category : #waiting }
 McpEndpoint >> probeWorkspace: aWorkspace [
-	"Whether an open workspace has work a signal announces (probe:): its outbox, notices or end (McpWorkspace >> hasInput), its call's cancel that the evaluation's pid and the request queue's room now let me hand (handCancelOf:), its test run's tests done that changed (serveTestRun:)."
+	"Whether an open workspace has work a signal announces (probe:): its outbox, notices or end (McpWorkspace >> hasInput), its call's cancel that the request queue's room now lets me hand (handCancelOf:), its test run's tests done that changed (serveTestRun:)."
 	| call |
 	aWorkspace hasInput ifTrue: [ ^ true ].
 	call := aWorkspace current.
 	call isNil ifTrue: [ ^ false ].
-	(call cancelling notNil and: [ call isCancelHanded not and: [ aWorkspace evaluationPid notNil and: [ aWorkspace requestsHaveRoom ] ] ]) ifTrue: [ ^ true ].
+	(call cancelling notNil and: [ call isCancelHanded not and: [ aWorkspace requestsHaveRoom ] ]) ifTrue: [ ^ true ].
 	^ call kind == #tests and: [ aWorkspace testsDone notNil and: [ aWorkspace testsDone ~= call testsDone ] ]
 ]
 
@@ -1155,7 +1163,7 @@ warning: '; nextPutAll: each asString ] ].
 
 { #category : #calls }
 McpEndpoint >> cancel: aCall for: aReason [
-	"Cancel aCall (#client: the client's cancel, #timeout: its limit passed): a call still waiting for its workspace's session is dropped — answered with nothing for the client's cancel, a tool error otherwise —, an evaluation in the session is cancelled through the session's own request as soon as its pid is known (serveWorkspace:), and any other call in flight is left to answer, its reply dropped for the client's cancel. Since the review of slice WS-MV3 (m1) a call waiting for the user's answer to my elicitation/create drops its approval with it: a later yes writes nothing."
+	"Cancel aCall (#client: the client's cancel, #timeout: its limit passed): a call still waiting for its workspace's session is dropped — answered with nothing for the client's cancel, a tool error otherwise —, one in the session is cancelled there, all its requests (handCancelOf:), and any other call in flight is left to answer, its reply dropped for the client's cancel. Since the review of slice WS-MV3 (m1) a call waiting for the user's answer to my elicitation/create drops its approval with it: a later yes writes nothing."
 	aCall cancel: aReason.
 	(approvals values detect: [ :each | each call == aCall ] ifNone: [ nil ]) ifNotNil: [ :approval |
 		self drop: approval how: #withdrawn.
@@ -1170,12 +1178,9 @@ McpEndpoint >> cancel: aCall for: aReason [
 
 { #category : #calls }
 McpEndpoint >> handCancelOf: aCall [
-	"Hand the workspace's session the cancel of aCall's request — an evaluation's, an inspection's: the workspace's evaluator records the pid of every request's turn —, once the pid is recorded; answers whether it was handed."
-	| pid |
+	"Hand the workspace's session the cancel of aCall, once: of every request it sent — an inspection's four, a release's one for each handle —, whether its turn runs, waits or has not been read by the session yet, so that none of them runs on (slice WS-LIM: it used to be the running one's alone, and an inspection whose object and fields both print for ever went on in the second). Answers whether it was handed."
 	aCall isCancelHanded ifTrue: [ ^ false ].
-	pid := aCall workspace evaluationPid.
-	pid isNil ifTrue: [ ^ false ].
-	(aCall workspace cancelEvaluationIn: pid) ifFalse: [ ^ false ].
+	(aCall workspace cancelEvaluationIn: nil) ifFalse: [ ^ false ].
 	aCall cancelHanded.
 	^ true
 ]
@@ -1326,7 +1331,7 @@ McpEndpoint >> close: aWorkspace [
 		call cancelling == #client
 			ifTrue: [ self forget: call ]
 			ifFalse: [ self fail: call tag: 'closed' text: 'the workspace ', aWorkspace handle, ' was closed: its running call was cancelled' ] ].
-	aWorkspace evaluationPid ifNotNil: [ :pid | aWorkspace cancelEvaluationIn: pid ].
+	aWorkspace cancelEvaluationIn: nil.
 	aWorkspace end.
 	closing addLast: { aWorkspace. SystemClock monotonicMillis + self class closeGraceMillis }
 ]
@@ -1373,11 +1378,13 @@ McpEndpoint >> startNextIn: aWorkspace [
 	(self requestsOf: call) do: [ :pair |
 		lastRequestId := lastRequestId + 1.
 		call addRequestId: lastRequestId.
-		aWorkspace send: (Json render: (Dictionary new
-			at: 'id' put: lastRequestId;
-			at: 'op' put: (pair at: 1);
-			at: 'args' put: (pair at: 2);
-			yourself)) ].
+		aWorkspace
+			send: (Json render: (Dictionary new
+				at: 'id' put: lastRequestId;
+				at: 'op' put: (pair at: 1);
+				at: 'args' put: (pair at: 2);
+				yourself))
+			id: lastRequestId ].
 	call markSent
 ]
 
@@ -1466,6 +1473,8 @@ McpEndpoint >> takeReply: aText from: aWorkspace [
 	id := reply at: 'id'.
 	call := aWorkspace current.
 	(call notNil and: [ call includesRequestId: id ]) ifFalse: [ ^ self ].
+	((reply at: 'error' ifAbsent: [ nil ]) isKindOf: Dictionary) ifTrue: [
+		(reply at: 'error') at: 'stillRunning' ifPresent: [ :still | aWorkspace noteStillRunning: still ] ].
 	call reply: reply forRequest: id.
 	call isComplete ifFalse: [ ^ self ].
 	aWorkspace current: nil.
@@ -1474,15 +1483,45 @@ McpEndpoint >> takeReply: aText from: aWorkspace [
 
 { #category : #workspaces }
 McpEndpoint >> complete: aCall [
-	"A workspace call with all its replies: answered by its kind; one cancelled for its limit is a tool error naming it (a test run's with its partial counts, completeTests:)."
+	"A workspace call with all its replies: answered by its kind; one cancelled for its limit is a tool error naming it (a test run's with its partial counts, completeTests:). Since slice WS-LIM a call its session answered itself because a cancelled turn has not ended — this call's own, past its grace, or an earlier one's (evaluatorBusy) — is that error, with stillRunning, and so is one cancelled by its process (cancel_evaluation, a Processes view), whatever its kind (an evaluation's with the transcript, completeEvaluation:): what its other requests answered is dropped."
+	| stopped |
 	aCall kind == #tests ifTrue: [ ^ self completeTests: aCall ].
-	(aCall cancelling == #timeout and: [ aCall replies anySatisfy: [ :each |
-		(((each at: 'error' ifAbsent: [ nil ]) ifNil: [ Dictionary new ]) at: 'tag' ifAbsent: [ nil ]) = 'evaluationCancelled' ] ]) ifTrue: [
-		^ self fail: aCall tag: 'timeout' text: aCall toolName, ' passed its limit of ', aCall limitSeconds printString, ' seconds and was cancelled; the workspace and its objects go on' ].
+	stopped := self stoppedReplyOf: aCall.
+	(stopped notNil and: [ aCall cancelling == #timeout and: [ (stopped at: 'tag') = 'evaluationCancelled' ] ]) ifTrue: [ ^ self failPastLimit: aCall error: stopped ].
+	(stopped notNil and: [ aCall kind ~~ #evaluate ]) ifTrue: [ ^ self fail: aCall error: stopped ].
 	aCall kind == #evaluate ifTrue: [ ^ self completeEvaluation: aCall ].
 	aCall kind == #inspect ifTrue: [ ^ self completeInspection: aCall ].
 	aCall kind == #release ifTrue: [ ^ self completeRelease: aCall ].
 	aCall kind == #view ifTrue: [ ^ self completeView: aCall reply: aCall replies first ]
+]
+
+{ #category : #workspaces }
+McpEndpoint >> stoppedReplyOf: aCall [
+	"The first error among aCall's replies that says its turn was cancelled or did not run beside one that has not ended (slice WS-LIM), or nil."
+	| reply |
+	reply := aCall replies
+		detect: [ :each | #('evaluationCancelled' 'evaluatorBusy') includes: (((each at: 'error' ifAbsent: [ nil ]) ifNil: [ Dictionary new ]) at: 'tag' ifAbsent: [ nil ]) ]
+		ifNone: [ ^ nil ].
+	^ reply at: 'error'
+]
+
+{ #category : #workspaces }
+McpEndpoint >> failPastLimit: aCall error: anErrorDictionary [
+	"The tool error of a call cancelled at its limit: timeout, naming the limit — and since slice WS-LIM, when the turn had not ended within the session's grace, stillRunning and what to do meanwhile; or failure, an error that came up before the turn had ended."
+	| text error |
+	text := aCall toolName, ' passed its limit of ', aCall limitSeconds printString, ' seconds and was '.
+	error := Dictionary new at: 'tag' put: 'timeout'; yourself.
+	anErrorDictionary at: 'stillRunning' ifPresent: [ :still |
+		error
+			at: 'text' put: text, 'asked to stop, ', (ToolSession textOfStillRunning: still role: #mcp);
+			at: 'stillRunning' put: still.
+		^ self fail: aCall error: error ].
+	error at: 'text' put: text, 'cancelled; the workspace and its objects go on'.
+	anErrorDictionary at: 'failure' ifPresent: [ :failure |
+		error
+			at: 'text' put: (error at: 'text'), (ToolSession textOfFailureWhenCancelled: failure);
+			at: 'failure' put: failure ].
+	self fail: aCall error: error
 ]
 
 { #category : #tools }
@@ -1572,7 +1611,7 @@ McpEndpoint >> openWorkspace: aCall [
 			^ self fail: aCall tag: 'refused' text: 'this endpoint holds ', workspaceLimit printString, ' workspaces, none of them idle (', (self listOfWorkspaces: open), '): close one (close_workspace) or wait for one to be idle' ].
 		self close: (idle inject: idle first into: [ :oldest :each | each lastUsed < oldest lastUsed ifTrue: [ each ] ifFalse: [ oldest ] ]) ].
 	number := self nextSessionNumber.
-	workspace := McpWorkspace open: number named: (McpWorkspace safeName: (aCall argument: 'name') number: number) sourcesWriter: ((sourcesWriter isKindOf: ActorReference) ifTrue: [ sourcesWriter ] ifFalse: [ nil ]).
+	workspace := McpWorkspace open: number named: (McpWorkspace safeName: (aCall argument: 'name') number: number) sourcesWriter: ((sourcesWriter isKindOf: ActorReference) ifTrue: [ sourcesWriter ] ifFalse: [ nil ]) cancelGrace: cancelGrace.
 	workspace client: (self boundClientOf: aCall).
 	self noteClient: (self writerClientOf: workspace client) ofHandle: workspace handle.
 	handleNumbers at: workspace handle put: number.
@@ -1629,15 +1668,22 @@ McpEndpoint >> restarted [
 
 { #category : #tools }
 McpEndpoint >> closeWorkspace: aCall [
-	"close_workspace { workspace } (C.4): idempotent — a closed handle answers closed again."
-	| handle workspace |
+	"close_workspace { workspace } (C.4): idempotent — a closed handle answers closed again. A workspace whose evaluator still runs a turn is closed at once too: the turn is cancelled, and since slice WS-LIM stillRunning names its process, which most often ends at once and may go on in a cleanup (section 8.3), in no one's way: I do not wait to see which."
+	| handle workspace pid answer |
 	handle := aCall argument: 'workspace'.
 	workspace := self workspaceAt: handle.
 	workspace isNil ifTrue: [
 		((closedHandles includes: handle) or: [ self restarted notNil ]) ifFalse: [ ^ self failUnknown: handle for: aCall ].
 		^ self finish: aCall structured: (Dictionary new at: 'workspace' put: handle; at: 'closed' put: true; yourself) text: 'workspace ', handle, ' is closed' ].
+	pid := workspace evaluationPid.
 	self close: workspace.
-	self finish: aCall structured: (Dictionary new at: 'workspace' put: handle; at: 'closed' put: true; yourself) text: 'workspace ', handle, ' closed'
+	answer := Dictionary new at: 'workspace' put: handle; at: 'closed' put: true; yourself.
+	pid isNil ifTrue: [ ^ self finish: aCall structured: answer text: 'workspace ', handle, ' closed' ].
+	answer at: 'stillRunning' put: { Dictionary new at: 'pid' put: pid; at: 'process' put: workspace evaluatorName; yourself }.
+	self
+		finish: aCall
+		structured: answer
+		text: 'workspace ', handle, ' closed; its evaluation, which ran in process ', pid printString, ' (', workspace evaluatorName, '), was asked to stop; a cleanup (ensure:) is not cut off: as long as diagnostics { view: processes } shows the process, it still runs'
 ]
 
 { #category : #tools }
@@ -1761,20 +1807,20 @@ McpEndpoint >> testProgressOf: aCall done: anInteger [
 
 { #category : #tools }
 McpEndpoint >> completeTests: aCall [
-	"run_tests' reply: test.run's answer kept within E.6's bound (boundedTestRun:) with its text rendering (textOfTestRun:), or its refusal; a run cancelled — by its cap, by a runner that stopped answering, from a Processes view or cancel_evaluation — is a tool error with its partial counts (stoppedRun:)."
+	"run_tests' reply: test.run's answer kept within E.6's bound (boundedTestRun:) with its text rendering (textOfTestRun:), or its refusal; a run cancelled — by its cap, by a runner that stopped answering, from a Processes view or cancel_evaluation — is a tool error with its partial counts (stoppedRun:error:)."
 	| reply bounded |
 	reply := aCall replies first.
 	(reply includesKey: 'error') ifTrue: [
-		(((reply at: 'error') at: 'tag' ifAbsent: [ nil ]) = 'evaluationCancelled') ifTrue: [ ^ self stoppedRun: aCall ].
+		(((reply at: 'error') at: 'tag' ifAbsent: [ nil ]) = 'evaluationCancelled') ifTrue: [ ^ self stoppedRun: aCall error: (reply at: 'error') ].
 		^ self fail: aCall error: (reply at: 'error') ].
 	bounded := self boundedTestRun: (reply at: 'result').
 	self finish: aCall structured: bounded text: (self textOfTestRun: bounded)
 ]
 
 { #category : #tools }
-McpEndpoint >> stoppedRun: aCall [
-	"A test run cancelled before its end (E.4): a tool error — timeout for the cap of the whole run or a runner that stopped answering, evaluationCancelled for a cancel from a Processes view or cancel_evaluation — whose partial carries the counts the evaluator wrote as its tests ended: done, selected, passed, failed, errors, skipped."
-	| partial text error |
+McpEndpoint >> stoppedRun: aCall error: anErrorDictionary [
+	"A test run cancelled before its end (E.4): a tool error — timeout for the cap of the whole run or a runner that stopped answering, evaluationCancelled for a cancel from a Processes view or cancel_evaluation — whose partial carries the counts the evaluator wrote as its tests ended: done, selected, passed, failed, errors, skipped. Since slice WS-LIM stillRunning lists what has not ended: the tests the runner cancelled and left, or the run's own turn, which its session gave up (then the workspace is not free before it ends)."
+	| partial text error turn var left |
 	partial := self partialCountsOf: aCall workspace.
 	text := StringBuilder new.
 	aCall cancelling == #timeout
@@ -1787,13 +1833,32 @@ McpEndpoint >> stoppedRun: aCall [
 		print: (partial at: 'passed'); nextPutAll: ' passed, ';
 		print: (partial at: 'failed'); nextPutAll: ' failed, ';
 		print: (partial at: 'errors'); nextPutAll: ' errors, ';
-		print: (partial at: 'skipped'); nextPutAll: ' skipped. Narrow the selection, or run the tests with manytalk test --project; the workspace and its objects go on'.
+		print: (partial at: 'skipped'); nextPutAll: ' skipped. Narrow the selection, or run the tests with manytalk test --project'.
+	turn := anErrorDictionary at: 'stillRunning' ifAbsent: [ nil ].
+	left := aCall workspace testsStillRunning.
+	turn isNil
+		ifTrue: [ text nextPutAll: '; the workspace and its objects go on' ]
+		ifFalse: [ text nextPutAll: '. The run was asked to stop, '; nextPutAll: (ToolSession textOfStillRunning: turn role: #mcp) ].
+	text nextPutAll: (self textOfTestsLeft: left).
+	turn isNil ifFalse: [ left := turn, left ].
 	error := Dictionary new
 		at: 'tag' put: (aCall cancelling == #timeout ifTrue: [ 'timeout' ] ifFalse: [ 'evaluationCancelled' ]);
 		at: 'text' put: text contents;
 		at: 'partial' put: partial;
 		yourself.
+	left isEmpty ifFalse: [ error at: 'stillRunning' put: left ].
 	self fail: aCall error: error
+]
+
+{ #category : #tools }
+McpEndpoint >> textOfTestsLeft: someDictionaries [
+	"What a run's text says of the tests it cancelled that have not ended (stillRunning; slice WS-LIM), on a line of its own, empty for none: a later test beside one may fail because of it."
+	someDictionaries isEmpty ifTrue: [ ^ '' ].
+	^ '
+', (someDictionaries inject: '' into: [ :text :each |
+		(text isEmpty ifTrue: [ '' ] ifFalse: [ text, ', ' ]), (each at: 'test'), ' (process ', (each at: 'pid') printString, ', ', (each at: 'process'), ')' ]),
+		(someDictionaries size = 1 ifTrue: [ ' was asked to stop and still runs' ] ifFalse: [ ' were asked to stop and still run' ]),
+		', perhaps in a cleanup (ensure:), which nothing cuts off: what fails after it in this run may fail because of it, and diagnostics { view: processes } shows it until it ends'
 ]
 
 { #category : #tools }
@@ -1848,6 +1913,7 @@ McpEndpoint >> textOfTestRun: aResult [
 		print: (aResult at: 'limitMillis'); nextPutAll: ' ms)'.
 	(aResult at: 'note' ifAbsent: [ nil ]) ifNotNil: [ :note | text nextPutAll: '
 '; nextPutAll: note ].
+	text nextPutAll: (self textOfTestsLeft: (aResult at: 'stillRunning' ifAbsent: [ #() ])).
 	shown := 0.
 	(aResult at: 'tests') do: [ :each |
 		((each at: 'outcome') = 'passed' or: [ text size > self class testsTextChars ]) ifFalse: [ | message |
@@ -2203,8 +2269,22 @@ McpEndpoint >> cancelEvaluation: aCall [
 	workspace := workspaces detect: [ :each | each evaluationPid = pid ] ifNone: [ nil ].
 	workspace isNil ifFalse: [
 		(workspace cancelEvaluationIn: pid) ifFalse: [ ^ self fail: aCall tag: 'unavailable' text: 'the workspace ', workspace handle, ' takes no cancel now: try again' ].
+		(workspace hasGivenUp: pid) ifTrue: [ ^ self finishCancelAgain: aCall of: pid in: workspace ].
 		^ self finish: aCall structured: (Dictionary new at: 'cancelled' put: true; at: 'workspace' put: workspace handle; yourself) text: 'cancelled the evaluation in process ', pid printString, ' of workspace ', workspace handle ].
 	self session: aCall op: 'server.cancelEvaluation' args: (Dictionary new at: 'pid' put: pid; yourself) wrap: 'cancelled'
+]
+
+{ #category : #tools }
+McpEndpoint >> finishCancelAgain: aCall of: aPid in: aWorkspace [
+	"cancel_evaluation's reply for a turn that was asked to stop before and has been answered as still running (slice WS-LIM): not cancelled, asked again."
+	self
+		finish: aCall
+		structured: (Dictionary new
+			at: 'cancelled' put: false;
+			at: 'workspace' put: aWorkspace handle;
+			at: 'stillRunning' put: { Dictionary new at: 'pid' put: aPid; at: 'process' put: aWorkspace evaluatorName; yourself };
+			yourself)
+		text: 'process ', aPid printString, ' (', aWorkspace evaluatorName, ') of workspace ', aWorkspace handle, ' had been asked to stop before and was still running; it was asked again, which cuts off no cleanup (ensure:): as long as diagnostics { view: processes } shows the process, it still runs'
 ]
 
 { #category : #tools }

@@ -942,6 +942,7 @@ impl Encoder<'_> {
                 else {
                     return Ok(Ok(()));
                 };
+                let collection_h = pins.hold(interp, collection);
                 let position_h = pins.hold(interp, position);
                 let read_limit_h = pins.hold(interp, read_limit);
                 // The position and the read limit are SmallIntegers (or nil): values, copied out
@@ -964,6 +965,7 @@ impl Encoder<'_> {
                     return Ok(Ok(()));
                 }
                 self.projection_nodes += 1;
+                let collection = pins.get(interp, collection_h);
                 let encoded = attempt!(self.project(
                     interp,
                     heap,

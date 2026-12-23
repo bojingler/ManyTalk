@@ -6,7 +6,9 @@ ensure: or ifCurtailed: block inside run, the afterCommit: registrations dropped
 handlers outside atomic: receive the reserved TransactionFailure: reason #stepLimit (isStepLimit),
 tag #StepLimitExceeded, origin #error, the packed minimal record, no description. An inner limit
 only lowers an outer one; inside atomicNested: the whole transaction ends; a non-local return out
-of the block ends its limit; a cancellation already unwinding wins over the limit. Misuse: a count
+of the block ends its limit; a cancellation already unwinding wins over the limit, and one that
+waits for a cleanup the limit ends, or whose place a layer's failure took, is delivered after it
+(D211, D212). Misuse: a count
 that is not a positive SmallInteger or a block with arguments signals InvalidArgument; outside a
 transaction, and inside a member of a transaction-compatible operation, TransactionEffectError;
 and while a limit is live, parallelCollect:, parallelDo:, parallelReduce:initial: and
@@ -202,6 +204,110 @@ TransactionStepLimitTest >> testACancellationAlreadyUnwindingWins [
 	task cancel.
 	self assert: task observation awaitOutcome isCancelled.
 	self assert: #entry equals: (report at: 1)
+]
+
+{ #category : #tests }
+TransactionStepLimitTest >> testALimitEndsACleanupThatNeverEnds [
+	"The cleanup of an ensure: whose receiver ended normally masks a cancellation while it runs
+	(ADR-003's notes of slice WS-EN), so nothing but the limit ends one that loops. The mask goes
+	with the cleanup's frames: a request made afterwards is delivered."
+	| after requested report task |
+	after := self freshName: 'h3After'.
+	requested := self freshName: 'h3Requested'.
+	report := SharedStorage size: 2 initial: nil.
+	task := Task execute: [ | owned |
+		owned := Array with: #entry.
+		[ Transaction atomic: [
+			Transaction stepLimit: 5000 during: [
+				[ owned at: 1 put: #tentative ]
+					ensure: [ [ true ] whileTrue: [ owned at: 1 put: #cleaning ] ] ] ] ]
+			on: TransactionFailure do: [ :e | report at: 1 put: e reason. e return: nil ].
+		report at: 2 put: (owned at: 1).
+		Checkpoint reach: after.
+		Checkpoint await: requested.
+		Processor checkCancellation.
+		report at: 2 put: #late ].
+	Checkpoint await: after.
+	task cancel.
+	Checkpoint reach: requested.
+	self assert: task observation awaitOutcome isCancelled.
+	self assert: #stepLimit equals: (report at: 1).
+	self assert: #entry equals: (report at: 2)
+]
+
+{ #category : #tests }
+TransactionStepLimitTest >> testACancellationThatWaitsForAnEndlessCleanupComesAfterTheLimit [
+	"The request arrives while such a cleanup runs, which it cannot end. The limit ends the
+	transaction, its failure is delivered, and the request, never accepted before, after it."
+	| running requested report task |
+	running := self freshName: 'h3Running'.
+	requested := self freshName: 'h3Requested'.
+	report := SharedStorage size: 1 initial: nil.
+	task := Task execute: [ | owned |
+		owned := Array with: #entry.
+		[ Transaction atomic: [
+			Transaction stepLimit: 5000 during: [
+				[ owned at: 1 put: #tentative ] ensure: [
+					Checkpoint reach: running.
+					Checkpoint await: requested.
+					[ true ] whileTrue: [ owned at: 1 put: #cleaning ] ] ] ] ]
+			on: TransactionFailure do: [ :e | e return: nil ].
+		Processor checkCancellation.
+		report at: 1 put: #late ].
+	Checkpoint await: running.
+	task cancel.
+	Checkpoint reach: requested.
+	self assert: task observation awaitOutcome isCancelled.
+	self assert: (report at: 1) isNil
+]
+
+{ #category : #tests }
+TransactionStepLimitTest >> testACancellationWhoseCleanupFailedWinsToo [
+	"The cancellation's first cleanup fails, and the error runs the next one, which loops until the
+	limit. That cleanup is still the cancellation's (ADR-003's notes of slice WS-CX): the
+	transaction is rolled back, no TransactionFailure is delivered, and the task ends cancelled."
+	| parked never report task |
+	parked := self freshName: 'h3Parked'.
+	never := self freshName: 'h3Never'.
+	report := SharedStorage size: 1 initial: nil.
+	task := Task execute: [ | owned |
+		owned := Array with: #entry.
+		[ Transaction atomic: [
+			Transaction stepLimit: 20000 during: [
+				[ [ Checkpoint reach: parked. Checkpoint await: never ]
+					ensure: [ Error signal: 'inside' ] ]
+					ensure: [ [ true ] whileTrue: [ owned at: 1 put: #cleaning ] ] ] ] ]
+			on: Error, TransactionFailure do: [ :e | report at: 1 put: e class name. e return: nil ] ].
+	Checkpoint await: parked.
+	task cancel.
+	self assert: task observation awaitOutcome isCancelled.
+	self assert: nil equals: (report at: 1)
+]
+
+{ #category : #tests }
+TransactionStepLimitTest >> testACancellationALayersFailureReplacedComesAfterTheLimit [
+	"A layer's failure takes the place of a cancellation accepted in it, and the transaction handles
+	that failure; then the limit ends the transaction, the failure with it. The rollback re-arms the
+	request (ADR-020 E.5, as at a retry), and it is delivered after the transaction's failure."
+	| parked never report task |
+	parked := self freshName: 'h3Parked'.
+	never := self freshName: 'h3Never'.
+	report := SharedStorage size: 2 initial: nil.
+	task := Task execute: [
+		[ Transaction atomic: [
+			Transaction stepLimit: 50000 during: [
+				[ Transaction atomicNested: [
+					[ Checkpoint reach: parked. Checkpoint await: never ]
+						ensure: [ Error signal: 'inside' ] ] ]
+					on: Error do: [ :e | e return: nil ].
+				[ true ] whileTrue: [ ] ] ] ]
+			on: TransactionFailure do: [ :e | report at: 1 put: e reason. e return: nil ].
+		Processor checkCancellation.
+		report at: 2 put: #late ].
+	Checkpoint await: parked.
+	task cancel.
+	self assert: task observation awaitOutcome isCancelled.
+	self assert: nil equals: (report at: 2)
 ]
 
 { #category : #tests }

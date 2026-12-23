@@ -99,9 +99,10 @@ evaluationFailed: division by zero
   sent to `future` that captures a `var` temporary, say (`manytalk:concurrency`).
 - Other tags: `timeout` (the evaluation passed its `timeoutSeconds`), `evaluationCancelled`
   (`cancel_evaluation`, a browser's Cancel…), and `unavailable: the session's evaluator did not
-  answer: TestFailure: …` — a failed assertion signalled in an evaluation, which is not an
-  `Error` and escapes the evaluator (`manytalk:testing`, section 6). The workspace goes on after
-  each.
+  answer: TestFailure: …` — a failed assertion signalled in an evaluation, which is not an `Error`
+  and escapes the evaluator (`manytalk:testing`, section 6). The workspace goes on after each —
+  unless the error has `stillRunning`: the evaluation was asked to stop and still runs (section 5),
+  and `evaluatorBusy` answers what you ask of that workspace's evaluator meanwhile.
 
 ## 4. The transcript: output and errors of other processes
 
@@ -152,7 +153,16 @@ transcript.)
   Code cancels its evaluation too.
 - **`close_workspace`** cancels the workspace's evaluation and closes it; its handles are gone.
 - A cancel takes effect at the evaluation's next send, backward jump or wait, and its `ensure:`
-  blocks run.
+  blocks run, whole: nothing cuts off a cleanup that has begun. An evaluation that has not ended 5 s
+  after its cancel is answered without its end: `timeout` or `evaluationCancelled` with
+  `stillRunning`, the process that goes on. Until it ends the workspace refuses `evaluate`,
+  `inspect`, `release` and `run_tests` with `evaluatorBusy`: go on in another workspace, and close
+  this one if it never ends. A second `cancel_evaluation`, of the process that goes on, always
+  answers `cancelled: false`: it asks once more and does not wait. It has no effect on a cleanup,
+  and soon ends an evaluation that goes on for the other reason: a cleanup failed inside a task
+  scope, a parallel collection or a transaction, and the evaluation handled that one's failure. Its
+  process ends with the image at the latest. A cleanup that fails after the cancel is told in the
+  error's `failure`.
 
 **What a cancel leaves behind.** The evaluation's own process ends; its children end only if they
 are structured or cancelled by the evaluation's own cleanup:

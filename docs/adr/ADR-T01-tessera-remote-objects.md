@@ -3085,6 +3085,12 @@ home's use of it is the session's, not the slice's.
   `Kernel-Tests/TransactionStepLimitTest`, thirteen tests, under both executors and both forms of
   Level 0. The Rust tests live in `transactions.rs`, which already runs both executors with the
   transaction rows registered; `tests/executor.rs` registers no transaction rows.
+- **Since main's D211 and D212** (merged 2026-12-23): `ensure:` masks a cancellation while its
+  cleanup runs, however the receiver ended, so a request's turn whose cleanup loops can be ended by
+  its limit alone; and a failure in a cancellation's cleanup no longer ends the cancellation. The
+  limit follows both (ADR-019 B.12 as amended that day): `cancelling_above` counts such a failure as
+  the cancellation, and the abort re-arms a request whose place a layer's failure took. Four tests
+  more in `TransactionStepLimitTest`; each of the two rules was taken out once and its test failed.
 
 ## Implementation notes of slice tessera-hood-stepcharge (H3, second part; 2026-12-03 10:40 to 12:17)
 

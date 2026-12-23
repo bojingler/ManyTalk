@@ -277,16 +277,18 @@ in-attempt waiting forms install (`RetryWaitHook`).
 **A step limit** (branch TESSERA; ADR-T01 F row H3, G item 3; ADR-019 B.12 as amended twice, the
 branch's decision T47) ends an attempt without a retry. `Transaction stepLimit: aCount during:
 aBlock` records a meter — the block's activation and the step count at which the attempt ends —,
-live while that activation is; an inner limit only lowers an outer one, and the dispatch clamps
-the attempt's steps to the least ([part 1](layers.md#inside-a-transactions-attempt)). At the limit
-the attempt ends on ADR-020 F.6's exhaustion path: its frames dropped without their cleanups,
-rolled back with its open layers, and the boundary's reserved `TransactionFailure` delivered at
-the `atomic:` send with the reason `#stepLimit` (`Reason::StepLimit`) and the tag
-`#StepLimitExceeded`, which no handler inside sees; a cancellation already unwinding wins. A meter
-opened with a key (`stepLimit:key:during:`) is reached by the key's holder alone:
-`uncounted:key:` pauses it, its limit moved by the steps the pause took, and `chargeSteps:key:`
-lowers it, ending the attempt at the charge when that reaches it. A key anyone can name is
-refused. A retry's record starts with no meter.
+live while that activation is; an inner limit only lowers an outer one, and the dispatch clamps the
+attempt's steps to the least ([part 1](layers.md#inside-a-transactions-attempt)). At the limit the
+attempt ends on ADR-020 F.6's exhaustion path: its frames dropped without their cleanups, rolled
+back with its open layers, and the boundary's reserved `TransactionFailure` delivered at the
+`atomic:` send with the reason `#stepLimit` (`Reason::StepLimit`) and the tag `#StepLimitExceeded`,
+which no handler inside sees; a cancellation already unwinding wins, and one that waits for a
+cleanup the limit ends, or whose place a layer's failure took, is delivered after it. A limit is so
+the one thing that ends a cleanup that loops inside a transaction. A meter opened with a key
+(`stepLimit:key:during:`) is reached by the key's holder alone: `uncounted:key:` pauses it, its
+limit moved by the steps the pause took, and `chargeSteps:key:` lowers it, ending the attempt at the
+charge when that reaches it. A key anyone can name is refused. A retry's record starts with no
+meter.
 
 ## Grants, suspension and waiting
 

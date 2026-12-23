@@ -1406,12 +1406,16 @@ impl Interpreter {
     /// Begins the exit protocol of the scope exit frame at `index` (E.6): the transfer that
     /// reached it is recorded in the frame, the mask raised (the frame's drop hook releases it),
     /// the scope closed, and for a body failure or an accepted cancellation the unfinished
-    /// children's cancellation requested. The frame is no longer a boundary.
+    /// children's cancellation requested. The frame is no longer a boundary. `replaced` says that
+    /// the transfer is a failure which took the place of a cancellation the body had accepted, an
+    /// exception that escaped its cleanup: F with C, so the failure retains the cancellation
+    /// (§8.9; slice WS-CX).
     pub(crate) fn begin_scope_exit(
         &mut self,
         process: &mut Process,
         index: usize,
         transfer: ExitTransfer,
+        replaced: bool,
     ) {
         let FrameKind::Native(NativeKind::ScopeExit { scope, .. }) = process.frames[index].kind
         else {
@@ -1424,6 +1428,10 @@ impl Interpreter {
             phase: ScopePhase::Exit { transfer, accepts },
         });
         process.frames[index].marker = Marker::RuntimeCleanup;
+        if replaced {
+            // Before the close, which may record the outcome.
+            self.cancel_structured(scope, CancelSource::Body { cancelled: true });
+        }
         self.ledger.close_scope(scope);
         match transfer {
             ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)) => {
@@ -1494,16 +1502,16 @@ impl Interpreter {
         scope: ScopeIdx,
         phase: ScopePhase,
     ) -> Step {
-        let (transfer, accepts) = match phase {
+        let accepts = match phase {
             ScopePhase::Body => {
                 // The block returned: its value is on the frame's operand stack.
-                self.begin_scope_exit(process, index, ExitTransfer::Normal);
+                self.begin_scope_exit(process, index, ExitTransfer::Normal, false);
                 return Step::Continue;
             }
-            ScopePhase::Exit { transfer, accepts } => (transfer, accepts),
+            ScopePhase::Exit { accepts, .. } => accepts,
         };
         match self.await_settled(heap, process, scope, accepts) {
-            Ok(c_now) => self.finish_scope_exit(heap, process, index, scope, transfer, c_now),
+            Ok(c_now) => self.finish_scope_exit(heap, process, index, scope, c_now),
             Err(step) => step,
         }
     }
@@ -1551,7 +1559,9 @@ impl Interpreter {
     /// (`Scheduler::withdraw_checkpoint_waits`), and should the step arrive at the checkpoint
     /// again, it is held there again. Any other wake finds the hold standing and parks there
     /// again, as a held settlement does since WS-K28 (`Scheduler::holds_at_checkpoint`); a release
-    /// between the look and the park is that park's `WokenMeanwhile`. Nothing without a
+    /// between the look and the park is that park's `WokenMeanwhile`. Since slice WS-WK the
+    /// executor makes that look for every held process before its step (`Executor::waits_on`), so
+    /// what is left to this one is a request the join does not accept. Nothing without a
     /// checkpoint park, and without a script the look is one load.
     pub(crate) fn resume_join_hold(&self, process: &mut Process, accepted: bool) -> Option<Step> {
         let Some(WaitReason::Checkpoint(id)) = process.last_wait else {
@@ -1574,30 +1584,52 @@ impl Interpreter {
     /// Finishes a scope's exit (E.6, §10.8) once its children have settled: decides the exit's
     /// outcome from the transfer and the undelivered recorded outcome, allocates what it
     /// delivers, copies the recorded outcome into the `TaskScope`, frees the record, pops the
-    /// frame and completes, replaces or delivers.
+    /// frame and completes, replaces or delivers. The symbols of the scope's last states come
+    /// first: making one may collect, so the transfer is read from the frame and the failure
+    /// allocated after them, and nothing allocates between the failure and its signal.
     fn finish_scope_exit(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         index: usize,
         scope: ScopeIdx,
-        transfer: ExitTransfer,
         c_now: bool,
     ) -> Step {
         let ledger = Arc::clone(&self.ledger);
-        let Some((recorded, delivered, delivered_failure, aggregate_c)) =
-            ledger.with_scope(scope, |r| {
-                (
-                    r.recorded,
-                    r.delivered,
-                    r.delivered_failure,
-                    r.aggregate.cancellation.any(),
-                )
-            })
-        else {
+        let Some(recorded) = ledger.with_scope(scope, |r| r.recorded) else {
             return Step::Error(VmError::Layout("a scope exit without its scope"));
         };
         let recorded = recorded.unwrap_or(RecordedOutcome::Failed);
+        // The record's last words into the handle, below; on the scratch list over the failure's
+        // allocation.
+        let mark = self.scratch.len();
+        for name in [ScopeState::Exited.symbol(), recorded.symbol()] {
+            match self.intern(heap, process, name.as_bytes()) {
+                Ok(symbol) => self.scratch.push(symbol),
+                Err(e) => {
+                    self.scratch.truncate(mark);
+                    return Step::Error(e);
+                }
+            }
+        }
+        let FrameKind::Native(NativeKind::ScopeExit {
+            phase: ScopePhase::Exit { transfer, .. },
+            ..
+        }) = process.frames[index].kind
+        else {
+            self.scratch.truncate(mark);
+            return Step::Error(VmError::Layout("a scope exit without its frame"));
+        };
+        let Some((delivered, delivered_failure, aggregate_c)) = ledger.with_scope(scope, |r| {
+            (
+                r.delivered,
+                r.delivered_failure,
+                r.aggregate.cancellation.any(),
+            )
+        }) else {
+            self.scratch.truncate(mark);
+            return Step::Error(VmError::Layout("a scope exit without its scope"));
+        };
         let undelivered = (!delivered).then_some(recorded);
         let body_failure = match transfer {
             ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(b))) => Some(b),
@@ -1627,22 +1659,13 @@ impl Interpreter {
         } else {
             Ok(ExitAction::Complete)
         };
+        let (exited, recorded_symbol) = (self.scratch[mark], self.scratch[mark + 1]);
+        self.scratch.truncate(mark);
         let action = match action {
             Ok(action) => action,
             Err(e) => return Step::Error(e),
         };
-        // The record's last words into the handle (the symbols may allocate: before the free).
-        let symbols = (|| -> Result<(Oop, Oop), VmError> {
-            let exited = self.intern(heap, process, ScopeState::Exited.symbol().as_bytes())?;
-            self.scratch.push(exited);
-            let recorded = self.intern(heap, process, recorded.symbol().as_bytes())?;
-            let exited = self.scratch.pop().expect("pushed above");
-            Ok((exited, recorded))
-        })();
-        let (exited, recorded_symbol) = match symbols {
-            Ok(symbols) => symbols,
-            Err(e) => return Step::Error(e),
-        };
+        // No allocation from here to the signal.
         let handle = ledger.with_scope(scope, |r| r.handle).unwrap_or(Oop::NULL);
         if handle.is_reference() {
             let nil = self.nil;
@@ -2124,6 +2147,7 @@ impl Interpreter {
         cancellation: bool,
     ) -> Result<Oop, VmError> {
         let ledger = Arc::clone(&self.ledger);
+        let mut cause = cause;
         let fallback = ledger.with_scope(scope, |r| r.fallback).unwrap_or(true);
         if !fallback
             && ledger
@@ -2137,6 +2161,8 @@ impl Interpreter {
             let mark = self.scratch.len();
             self.scratch.push(cause);
             let built = self.build_failure(heap, process, scope, mark, children, cancellation);
+            // The minimal failure below carries it too, after what the attempt collected.
+            cause = self.scratch[mark];
             self.scratch.truncate(mark);
             match built {
                 Ok(failure) => return Ok(failure),

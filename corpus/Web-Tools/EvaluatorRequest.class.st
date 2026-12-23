@@ -1,8 +1,8 @@
-"One request a durable ToolSession forwarded to its evaluator actor and has not answered yet (the owner's decision D42, slice WS-E9.0): the actor request's Task — owner-bound to the session's front process, which made it (ADR-011 C.5): its observation tells when the answer is ready, its cancel is how the session cancels its own evaluation —, the request's id and operation, the generation of the connection that asked (a reattach or a takeover starts a new one, so that an answer finds out whether its page is still the one attached) and, for an evaluation, the purpose the page gave it (do, print, inspect), which eval.completed carries back to a reloaded page. Process-owned: it never leaves the front process."
+"One request a durable ToolSession forwarded to its evaluator actor and has not answered yet (the owner's decision D42, slice WS-E9.0): the actor request's Task — owner-bound to the session's front process, which made it (ADR-011 C.5): its observation tells when the answer is ready, its cancel is how the session cancels its own evaluation —, the request's id and operation, the generation of the connection that asked (a reattach or a takeover starts a new one, so that an answer finds out whether its page is still the one attached) and, for an evaluation, the purpose the page gave it (do, print, inspect), which eval.completed carries back to a reloaded page. Since slice WS-LIM also when the session cancelled it (cancel, cancelledMillis), from which the session counts the grace it gives the turn to end. Process-owned: it never leaves the front process."
 Class {
 	#name : #EvaluatorRequest,
 	#superclass : #IdentityObject,
-	#instVars : [ 'task', 'observation', 'id', 'operation', 'generation', 'purpose' ],
+	#instVars : [ 'task', 'observation', 'id', 'operation', 'generation', 'purpose', 'cancelledMillis' ],
 	#category : 'Web-Tools'
 }
 
@@ -55,6 +55,19 @@ EvaluatorRequest >> generation [
 EvaluatorRequest >> purpose [
 	"The purpose the page gave an evaluation — 'do', 'print', 'inspect' — or nil."
 	^ purpose
+]
+
+{ #category : #cancelling }
+EvaluatorRequest >> cancel [
+	"Cancel the turn through the request's Task, again when it was cancelled before; the time of the first cancel is kept (cancelledMillis)."
+	cancelledMillis isNil ifTrue: [ cancelledMillis := SystemClock monotonicMillis ].
+	task cancel
+]
+
+{ #category : #cancelling }
+EvaluatorRequest >> cancelledMillis [
+	"When the session first cancelled the request, on the monotonic clock, or nil."
+	^ cancelledMillis
 ]
 
 { #category : #testing }

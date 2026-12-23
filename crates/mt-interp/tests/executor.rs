@@ -1199,6 +1199,141 @@ fn a_join_held_at_scope_join_parked_woken_before_its_release_holds_again() {
     }
 }
 
+/// The script of slice WS-WK's hold tests: the process `wkCloser`'s `#actorClosed` held until
+/// `#wkLate`.
+const WK_SCRIPT: &str = "Smalltalk at: #WkLog put: (SharedStorage size: 2 initial: nil). \
+     [ | script | script := ScheduleScript named: #wkClosed. \
+       script checkpoint: #actorClosed for: 'wkCloser'. script checkpoint: #wkLate. \
+       script order: #wkLate before: #actorClosed. script install ] value. 0";
+
+/// A process that closes an actor it spawned, held at `#actorClosed` once `WK_SCRIPT` is
+/// installed: the primitive, executed again, finds the actor closed and answers without arriving
+/// at the checkpoint again (ADR-018 I), so only the hold itself keeps it there.
+const WK_CLOSER: &str = "| control | \
+     control := Actor spawn: ActorTestRecorder with: (ActorSpec named: 'wkActor'). \
+     Processor activeProcess name: 'wkCloser'. control close. 7";
+
+/// The steps `pid` has run, read while it is parked.
+fn steps_of(s: &Session, pid: Pid) -> u64 {
+    s.sched
+        .with_process(pid, |p| p.steps)
+        .expect("a parked process lies in its slot")
+}
+
+/// Wakes the held `pid` for nothing three times: each time it parks at its hold again without
+/// having run a step.
+fn wake_for_nothing(s: &mut Session, pid: Pid, context: &str) {
+    let steps = steps_of(s, pid);
+    for _ in 0..3 {
+        assert!(s.sched.wake(pid), "{context}: the process was parked");
+        until_parked(s, pid);
+        assert_eq!(steps_of(s, pid), steps, "{context}: no step ran");
+        assert!(
+            s.sched.holds_at_checkpoint(pid, mt_core::CheckpointId(0)),
+            "{context}"
+        );
+    }
+}
+
+#[test]
+fn a_hold_outlasts_a_wake_for_nothing() {
+    // Slice WS-WK (ADR-011 B.2; ActorTest >> testActorClosedFollowsTheTransition): `wkCloser`
+    // holds at #actorClosed behind #wkLate, and wakes that are not the release reach it. Before
+    // the slice its step ran at the first: the primitive found the actor closed and the process
+    // ended before #wkLate. Under the parallel executor a wake is also left for it while it runs,
+    // which its park at the hold takes (`Scheduler::wake`).
+    for seed in K29_SEEDS {
+        let mut s = Session::open(seed, None);
+        assert_eq!(s.int(WK_SCRIPT), 0);
+        let closer = s.admit(WK_CLOSER);
+        until_parked(&mut s, closer);
+        wake_for_nothing(&mut s, closer, &format!("seed {seed}"));
+        assert_eq!(s.int("Checkpoint reach: #wkLate. 0"), 0);
+        assert_eq!(s.run_to_its_end(closer), 7, "seed {seed}: released");
+        assert_eq!(s.sched.uninstall_script(), Some(true), "seed {seed}");
+    }
+    for round in 0..8 {
+        let (mut s, pool) = open_parallel(2);
+        let deadline = || Some(std::time::Instant::now() + Duration::from_secs(120));
+        assert_eq!(s.int_until(WK_SCRIPT, deadline()), 0);
+        let closer = s.admit(WK_CLOSER);
+        // The wake it is left with, unless it holds already.
+        s.sched.wake(closer);
+        until_parked(&mut s, closer);
+        wake_for_nothing(&mut s, closer, &format!("round {round}"));
+        assert_eq!(s.int_until("Checkpoint reach: #wkLate. 0", deadline()), 0);
+        assert_eq!(s.run_to_its_end(closer), 7, "round {round}: released");
+        assert_eq!(s.sched.uninstall_script(), Some(true), "round {round}");
+        drop(pool);
+    }
+}
+
+#[test]
+fn a_cancellation_ends_a_hold_that_outlasted_a_wake() {
+    // Slice WS-WK (ADR-011 B.4): `wkCloser`, a task this time, holds at #actorClosed, is woken
+    // for nothing and holds on; its cancellation then ends the hold, at which it is delivered,
+    // and takes its entry off the hold list.
+    for seed in K29_SEEDS {
+        let mut s = Session::open(seed, None);
+        assert_eq!(s.int(WK_SCRIPT), 0);
+        let source = format!(
+            "| t | t := Task execute: [ {WK_CLOSER} ]. WkLog at: 1 put: t observation. \
+             WkLog at: 2 put: t cancellation. \
+             [ RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = 'wkCloser' \
+                 and: [ (row at: 5) == #checkpoint ] ] ] whileFalse: [ Processor yield ]. \
+             (RuntimeDiagnostics processes detect: [ :row | (row at: 2) = 'wkCloser' ]) at: 1"
+        );
+        let closer = Pid(u64::try_from(s.int(&source)).expect("the closer's pid"));
+        wake_for_nothing(&mut s, closer, &format!("seed {seed}"));
+        assert_eq!(
+            s.int(
+                "(WkLog at: 2) cancel. [ (WkLog at: 1) isPending ] whileTrue: [ Processor yield ]. \
+                 (WkLog at: 1) isCancelled ifTrue: [ 1 ] ifFalse: [ 0 ]"
+            ),
+            1,
+            "seed {seed}"
+        );
+        assert!(
+            !s.sched
+                .holds_at_checkpoint(closer, mt_core::CheckpointId(0))
+        );
+        assert_eq!(s.sched.uninstall_script(), Some(false), "seed {seed}");
+    }
+}
+
+#[test]
+fn a_hold_a_masked_request_passed_never_parks_its_process_later() {
+    // Slice WS-WK (§8.3; ADR-011 B.4): `wkCloser` closes its actor from an `ensure:` block and
+    // holds at #actorClosed when its cancellation is requested. The request is masked there, so
+    // the step runs, as it always has, and the primitive answers without arriving again, its entry
+    // still on the hold list. Delivered after the block, the cancellation runs the outer `ensure:`
+    // block, which yields: a look made at each of its runs would park it at the hold it has left,
+    // behind a #wkLate nobody reaches; the look is made once for each wake.
+    for seed in K29_SEEDS {
+        let mut s = Session::open(seed, None);
+        assert_eq!(s.int(WK_SCRIPT), 0);
+        assert_eq!(
+            s.int(
+                "| t | t := Task execute: [ | control | \
+                     control := Actor spawn: ActorTestRecorder with: (ActorSpec named: 'wkActor'). \
+                     Processor activeProcess name: 'wkCloser'. \
+                     [ [ 1 ] ensure: [ control close. WkLog at: 2 put: #closed ]. \
+                       Processor yield. WkLog at: 2 put: #wentOn ] \
+                       ensure: [ 20 timesRepeat: [ Processor yield ]. \
+                                 WkLog at: 1 put: #cleaned ] ]. \
+                 [ RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = 'wkCloser' \
+                     and: [ (row at: 5) == #checkpoint ] ] ] whileFalse: [ Processor yield ]. \
+                 t cancel. [ t observation isPending ] whileTrue: [ Processor yield ]. \
+                 (t observation isCancelled and: [ (WkLog at: 2) == #closed \
+                   and: [ (WkLog at: 1) == #cleaned ] ]) ifTrue: [ 1 ] ifFalse: [ 0 ]"
+            ),
+            1,
+            "seed {seed}"
+        );
+        assert_eq!(s.sched.uninstall_script(), Some(false), "seed {seed}");
+    }
+}
+
 #[test]
 fn diagnostics_answer_processes_and_ledger_counts() {
     let mut s = Session::open(1, None);
@@ -2922,6 +3057,15 @@ fn until_parked(s: &mut Session, pid: Pid) {
 }
 
 impl Session {
+    /// Runs `pid` to its end within two minutes and answers its small integer.
+    fn run_to_its_end(&mut self, pid: Pid) -> i64 {
+        let deadline = Some(std::time::Instant::now() + Duration::from_secs(120));
+        match Executor::new(&mut self.interp, &mut self.heap).run_until(pid, None, deadline) {
+            Run::Done(v) => v.small_integer_value().unwrap(),
+            other => panic!("{pid:?}: {other:?}"),
+        }
+    }
+
     /// [`Session::int`] with a wall-clock deadline (parallel mode).
     fn int_until(&mut self, source: &str, deadline: Option<std::time::Instant>) -> i64 {
         let method = self.compile(source);

@@ -76,6 +76,12 @@ ToolEvaluator >> runTests: args id: id [
 	^ self recordingTurn: [ super runTests: args id: id ]
 ]
 
+{ #category : #'operations - tests' }
+ToolEvaluator >> testGraceMillisFor: args [
+	"How long a cancelled test of a run has to end: as my front process forwarded it (ToolSession >> forwardedTestRun:id:; slice WS-LIM)."
+	^ args at: 'graceMillis' ifAbsent: [ nil ]
+]
+
 { #category : #operations }
 ToolEvaluator >> applicationPackagesFor: args [
 	"The application's package names as the front process forwarded them with a test run (ToolSession >> forwardedTestRun:id:): I hold no sources writer to ask."
@@ -86,8 +92,8 @@ ToolEvaluator >> applicationPackagesFor: args [
 
 { #category : #operations }
 ToolEvaluator >> recordingTurn: aBlock [
-	"aBlock's value, this turn's pid recorded in the control cell's third cell meanwhile — for an evaluation always, for any other request of an MCP workspace's evaluator (answer:; its cell has a fourth, the handle; slice WS-MC1a) —, the cell cleared whatever ends it. A cell already holding a pid (the request's turn recording it) is left to its holder."
+	"aBlock's value, this turn's pid recorded in the control cell's third cell meanwhile — for an evaluation always, for any other request of an MCP workspace's evaluator (answer:; its cell has a fourth, the handle; slice WS-MC1a) —, the cell cleared whatever ends it: the pid is written inside the block whose cleanup clears it, since a cancel may come at any moment, before the write or just after it (slice WS-LIM; a pid left there would keep the workspace busy for good). A cell already holding a pid (the request's turn recording it, around this one) is left to its holder; no other turn writes between my look and my write, an actor running one turn at a time, so that what I clear is mine."
 	(control notNil and: [ control size >= 3 and: [ (control at: 3) isNil ] ]) ifFalse: [ ^ aBlock value ].
-	control at: 3 put: ConnectionTask activeProcessPid.
-	^ aBlock ensure: [ control at: 3 put: nil ]
+	^ [ control at: 3 put: ConnectionTask activeProcessPid.
+	  aBlock value ] ensure: [ control at: 3 put: nil ]
 ]

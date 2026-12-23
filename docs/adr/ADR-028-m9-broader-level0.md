@@ -2936,7 +2936,8 @@ reach the same guard, and a context is never materialised in a chain (`CreateBlo
    label a recovery discards would have the collector clear it (ADR-019 B.7's check).
 4. A layer's checkpoint keeps the per-process state's counts (mask depth, handlers, operand
    height), not copies of its vectors, and the recovery asserts them in debug builds: a copy per
-   issue for an assertion was not worth its cost.
+   issue for an assertion was not worth its cost. Since slice WS-EN the mask is compared after the
+   segment's frames are dropped, since an `ensure:` activation among them may hold it (ADR-003).
 5. Beside `Tx::release_level0` the TM gains `ReadSet::clear_filter`, `ReadSet::truncate` and
    `RedoBuffer::newest`, the release's helpers (G's file, the one TM function O.2 gives WS-L
    widened by three accessors).

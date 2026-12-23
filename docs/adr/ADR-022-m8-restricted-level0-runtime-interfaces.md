@@ -1014,7 +1014,9 @@ attempt's first instruction), `#level0Completed` (the helper, the result compute
 publishes it — a hold here keeps the attempt "in flight" while the continuation observes and waits),
 `#level0Resolving` (the continuation at an observation or barrier, before resolving),
 `#level0Accepted` and `#level0Dropped` (after the slot's outcome, before the substitution or the
-inline send), `#level0Rewound` (after a rewind, before the inline send). A hold on a helper's
+inline send), `#level0Rewound` (after a rewind, before the inline send). A hold of the continuation
+outlasts a wake that is not its release, a helper's of its owner among them (ADR-011's fix notes
+"WS-WK"). A hold on a helper's
 checkpoint parks the **entry**, not a process: the `Level0Boundary` frame's phase records the
 arrival (`frame_checkpoint`'s pattern, ADR-019 P), the entry goes to the checkpoint's hold list as
 `Held(Level0Ref)` and is re-offered when released, resuming the shell from its frames. Under the
@@ -7681,6 +7683,16 @@ ERROR: [seed 1] timeout after 1 s (process 6 running; process 9 runnable)`); wit
 runner none of 163 failed, nor any of 69 runs of the forcing test beside them. After the review's
 rework (one entry per actor, the forcing test's three tests), nine copies of the test and three of
 the forcing test for two and a half minutes: none of 99 and none of 41 runs failed.
+
+**Amended by slice WS-WK (2026-12-23): the runner's own flush.** The runner drains the `Transcript`
+service with a request, `Transcript flush`, whose turn the service accepts after the test's process
+began. The parallel executor settles a request's reply before it ends the turn, so the runner could
+still find that turn active and count it: a leftover turn of `'Transcript'` after tests that never
+wrote to it. `leftover_turns` leaves the flush's turn out, active or — when the drain met its
+deadline — queued. It is told by its message's sender (`actor_message::SENDER`), the flush's
+process, which the runner made for this one request; so no turn a test caused can be taken for it,
+not even the same request sent by a process the test left. The unit test
+`the_turn_of_the_runners_own_flush_is_no_leftover_of_the_test` holds both.
 
 ## Amendment (slice WS-K82: H.2's records sized from the image, 2026-12-10)
 

@@ -931,6 +931,35 @@ TransactionTest >> testAConflictInACleanupOfACancelledAttemptKeepsTheCancellatio
 ]
 
 { #category : #tests }
+TransactionTest >> testAConflictInACleanupAfterANormalEndLeavesNoMask [
+	"ADR-003's notes of slice WS-EN, §17.3: the cleanup of an ensure: whose receiver completed runs
+	with the cancellation masked, inside an attempt as outside. A request recorded there stays
+	pending; the test then writes the cell the attempt has read, the cleanup's next read retries the
+	attempt, its frames dropped, and with them the mask: the retry point, a cancellation point,
+	delivers the request. No further attempt begins and the outer ensure: runs its cleanup."
+	| cell report task spinning start |
+	start := self markTraceStart.
+	cell := SharedStorage size: 1 initial: 0.
+	report := SharedStorage size: 2 initial: nil.
+	spinning := ('spinning' , (Array new: 1) objectId printString) asSymbol.
+	task := Task execute: [
+		[ Transaction atomic: [
+			[ cell at: 1 ] ensure: [
+				Checkpoint reach: spinning.
+				[ (cell at: 1) = 0 ] whileTrue: [ Processor yield ].
+				report at: 2 put: #cleanupEnded ] ] ]
+			ensure: [ report at: 1 put: #outerRan ] ].
+	Checkpoint await: spinning.
+	task cancel.
+	cell at: 1 put: 1.
+	self assert: task observation awaitOutcome isCancelled.
+	self assert: #outerRan equals: (report at: 1).
+	self assert: (report at: 2) isNil.
+	self assert: 1 equals: (self arrivalsAt: #atomicEntered since: start).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying since: start)
+]
+
+{ #category : #tests }
 TransactionTest >> testEffectsWithoutATransactionalVariantAreRefused [
 	"§16.6, §4.11.5, ADR-019 H.1-H.3 (WS-T1.3): inside a transaction the gate refuses, before
 	effect and whatever the state, a primitive of every category without a transactional
@@ -1178,7 +1207,7 @@ TransactionTest >> testAHoldAtTheInterceptionPrecedesTheInScopeUnwinding [
 		[ RuntimeDiagnostics processes anySatisfy: [ :each |
 			(each at: 2) = 'intercepted' and: [ (each at: 5) == #checkpoint ] ] ] whileFalse: [ Processor yield ].
 		cleanups := self arrivalsAt: #cleanupRan.
-		row := self attemptRowOf: 'intercepted'.
+		row := self parkedAttemptRowOf: 'intercepted'.
 		Checkpoint reach: #looked.
 		self assert: #caught equals: holder value ].
 	self assert: 0 equals: cleanups.
@@ -1345,6 +1374,16 @@ TransactionTest >> attemptRowOf: aName [
 	^ RuntimeDiagnostics attempts detect: [ :each | (each at: 2) = aName ] ifNone: [ nil ]
 ]
 
+{ #category : #support }
+TransactionTest >> parkedAttemptRowOf: aName [
+	"The attempts record of the process named aName from the first look that shows it parked: a
+	parked process may be awake for nothing during a look (ADR-011 B.2)."
+	| var row |
+	[ row := self attemptRowOf: aName.
+		row notNil and: [ (row at: 4) == #parked ] ] whileFalse: [ Processor yield ].
+	^ row
+]
+
 { #category : #fixture }
 TransactionTest >> isWaitingAtTheRetryPoint: aName [
 	"Whether the process named aName is held at its retry point (RuntimeDiagnostics attempts)."
@@ -1422,10 +1461,15 @@ TransactionTest >> testRuntimeDiagnosticsListsHeldAndRetryingAttempts [
 		other at: 1 put: 5.
 		Checkpoint reach: #cellWritten.
 		[ self isWaitingAtTheRetryPoint: 'retrier' ] whileFalse: [ Processor yield ].
-		rows := RuntimeDiagnostics attempts.
-		limited := RuntimeDiagnostics attempts: 1.
-		marks := (RuntimeDiagnostics processes select: [ :each | (each at: 8) == true ])
-			collect: [ :each | each at: 2 ].
+		"Each look is repeated until it shows both parked: a parked process may be awake for
+		nothing during one (ADR-011 B.2)."
+		[ rows := RuntimeDiagnostics attempts.
+			(rows count: [ :each | (each at: 5) == #checkpoint ]) = 2 ] whileFalse: [ Processor yield ].
+		[ limited := RuntimeDiagnostics attempts: 1.
+			limited notEmpty and: [ ((limited at: 1) at: 2) = 'held' ] ] whileFalse: [ Processor yield ].
+		[ marks := (RuntimeDiagnostics processes select: [ :each | (each at: 8) == true ])
+				collect: [ :each | each at: 2 ].
+			(marks includes: 'held') and: [ marks includes: 'retrier' ] ] whileFalse: [ Processor yield ].
 		Checkpoint reach: #looked.
 		self assert: #held equals: holder value.
 		self assert: #retried equals: retrier value ].

@@ -56,7 +56,7 @@ ActorDiagnosticsTest >> testRequestCycleIsPresentedAsACycle [
 	self waitUntil: [ (self isProcessNamed: 'cycle117A' waitingOn: #future) and: [ self isProcessNamed: 'cycle117B' waitingOn: #future ] ].
 	relaying := self pidOf: 'cycle117A'.
 	asking := self pidOf: 'cycle117B'.
-	chain := self chainWithPid: relaying.
+	chain := self chainWithPid: relaying size: 2.
 	self assertOnlyDiagnosticData: chain.
 	self assert: (chain at: 2).
 	self assert: 2 equals: (chain at: 1) size.
@@ -66,9 +66,9 @@ ActorDiagnosticsTest >> testRequestCycleIsPresentedAsACycle [
 	self assert: { asking. 'cycle117B'. #future. #queued. 'cycle117A'. relaying. true } equals: edgeB.
 	self assertActor: a active: relaying queued: 1.
 	self assertActor: b active: asking queued: 0.
-	self assert: chain equals: (self chainWithPid: asking).
+	self assert: chain equals: (self chainWithPid: asking size: 2).
 	self yieldAWhile.
-	again := self chainWithPid: relaying.
+	again := self chainWithPid: relaying size: 2.
 	self assert: chain equals: again.
 	self assert: 2 equals: (self entriesOf: logA) size.
 	self assert: #(#askStarted) equals: (self entriesOf: logB).
@@ -82,7 +82,7 @@ ActorDiagnosticsTest >> testRequestCycleIsPresentedAsACycle [
 { #category : #tests }
 ActorDiagnosticsTest >> testChainLeadingIntoACycleIsMarkedAsACycle [
 	<conforms: 'F-34.3-117'>
-	| logA logB a b c task waiter relaying asking calling chain |
+	| logA logB a b c task waiter relaying asking calling chain var count |
 	"A third actor's turn that requests A while A's turn is in the cycle waits on a request
 	#queued behind A's turn: its chain starts with that known edge and runs into the cycle, which
 	is identified (cycle true); every process of the cycle appears on one chain only."
@@ -101,12 +101,16 @@ ActorDiagnosticsTest >> testChainLeadingIntoACycleIsMarkedAsACycle [
 	relaying := self pidOf: 'cycle117C-A'.
 	asking := self pidOf: 'cycle117C-B'.
 	calling := self pidOf: 'cycle117C-C calling'.
-	chain := self chainWithPid: calling.
+	chain := self chainWithPid: calling size: 3.
 	self assertOnlyDiagnosticData: chain.
 	self assert: (chain at: 2).
 	self assert: { calling. 'cycle117C-C'. #future. #queued. 'cycle117C-A'. relaying. true } equals: ((chain at: 1) at: 1).
 	self assert: (((chain at: 1) collect: [ :edge | edge at: 1 ]) asArray) = { calling. relaying. asking }.
-	self assert: 1 equals: (RuntimeDiagnostics waitChains count: [ :each | (each at: 1) anySatisfy: [ :edge | (edge at: 1) = relaying ] ]).
+	"No chain shows relaying while it is awake for nothing (ADR-011 B.2)."
+	self waitUntil: [
+		count := RuntimeDiagnostics waitChains count: [ :each | (each at: 1) anySatisfy: [ :edge | (edge at: 1) = relaying ] ].
+		count > 0 ].
+	self assert: 1 equals: count.
 	self assertActor: a active: relaying queued: 2.
 	task cancel.
 	self assert: task awaitOutcome isCancelled.
@@ -146,7 +150,7 @@ ActorDiagnosticsTest >> testKnownAndUnknownEdgesAreDistinguished [
 	taskPid := self pidOf: 'task117'.
 	senderPid := self pidOf: 'sender117'.
 	holder := (self rowOf: full) at: 3.
-	chain := self chainWithPid: turn.
+	chain := self chainWithPid: turn size: 2.
 	self assertOnlyDiagnosticData: chain.
 	self deny: (chain at: 2).
 	self assert: 2 equals: (chain at: 1) size.
@@ -154,9 +158,9 @@ ActorDiagnosticsTest >> testKnownAndUnknownEdgesAreDistinguished [
 	second := self edgeOf: taskPid in: chain.
 	self assert: { turn. 'waiter117'. #future. nil. nil. taskPid. true } equals: first.
 	self assert: { taskPid. nil. #checkpoint. nil. nil. nil. false } equals: second.
-	edge := self edgeOf: senderPid in: (self chainWithPid: senderPid).
+	edge := self edgeOf: senderPid in: (self chainWithPid: senderPid size: 1).
 	self assert: { senderPid. nil. #mailbox. #pending. 'full117'. holder. true } equals: edge.
-	self assert: 1 equals: ((self rowOf: full) at: 6).
+	self waitForPendingSenders: 1 of: full.
 	Checkpoint reach: released.
 	self assert: #released equals: task observation value.
 	flag at: 1 put: 1.

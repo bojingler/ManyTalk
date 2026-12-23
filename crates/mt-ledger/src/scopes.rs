@@ -1146,10 +1146,11 @@ pub struct Established {
 pub enum CancelSource {
     /// The owner's cancellation was accepted by a join or a scope's exit (E.5): C.
     OwnerAccepted,
-    /// The scope's body failed or its cancellation was accepted at exit (E.6); `cancelled`
-    /// records the body's accepted cancellation as C.
+    /// The scope's body failed or its cancellation was accepted (E.6); `cancelled` records the
+    /// body's accepted cancellation as C.
     Body {
-        /// Whether the body's cancellation was accepted (C), rather than a failure.
+        /// Whether the body accepted a cancellation (C): it goes on, or an exception escaped its
+        /// cleanup (F with C, §8.9; slice WS-CX).
         cancelled: bool,
     },
     /// An operation-level failure (Companion §4.5): recorded apart from child failures.

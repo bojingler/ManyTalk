@@ -962,9 +962,37 @@ from the menu. In `claude -p` a mention stays plain text.
 
 **Limits** (E.4, E.6). `evaluate` stops at its `timeoutSeconds`, 60 by default and at most 1 500
 over stdio, 240 attached; `run_tests` limits each test to 10 s by default. An evaluation's print
-string is cut at 10 000 characters; lists come a hundred at a time. `export_tonel` declares a
-result of up to 200 000 characters, above Claude Code's 50 000 at which it saves a result to a
-file.
+string is cut at 10 000 characters; lists come a hundred at a time. `export_tonel` declares a result
+of up to 200 000 characters, above Claude Code's 50 000 at which it saves a result to a file.
+
+**What a limit cannot end.** A limit, like every cancel, lets the cleanup of an `ensure:` that has
+begun run to its end (§8.3), so a cleanup that never ends outlives it. An evaluation also goes on
+when a cleanup the cancel began fails inside a task scope, a parallel collection or a transaction
+and the evaluation handles that one's failure (§8.7, §8.9). The call is answered all the same, and
+says that the work was asked to stop and still runs, not what it is doing:
+
+- `evaluate` and `inspect` answer at most 5 s after their limit. The error `timeout` then has
+  `stillRunning`, the process that goes on. Until that ends, that workspace refuses `evaluate`,
+  `inspect`, `release`, `run_tests` and its `regions` view at once with `evaluatorBusy`; its other
+  tools, and every other workspace, go on. Continue in another workspace, or close this one:
+  `close_workspace` answers at once and names the process it asked to stop. `cancel_evaluation` of
+  that process asks it once more, and its answer is always `cancelled: false` with `stillRunning`,
+  since the process has not ended then: an evaluation that goes on after such a failure ends soon
+  after, a cleanup is not cut off.
+- `run_tests` leaves a test that has not ended 2 s after its limit: the test is an error naming the
+  process, the tests after it run, and `stillRunning` in the reply names each such test with its
+  process. A later test may fail because of what one left behind still does. The workspace is free
+  once the run is answered.
+- A cancel is for the whole call: `inspect` reads an object in four steps, and none after the
+  cancelled one runs. A client's cancel of its call and `cancel_evaluation` meet the same as a
+  limit: the workspace is free again once the evaluation has ended, and refuses as above until then.
+
+Nothing is ended inside its cleanup. The process stays in the Processes view and in `diagnostics`'
+`processes` view until it ends, with the image at the latest; the workspace then takes evaluations
+again by itself. `manytalk mcp` and `serve --mcp` stop beside it. A cleanup that is merely slow,
+over 5 s, is answered in the same way and ends later: what it did is in the change journal, its
+result is not told. When a cleanup fails after the cancel, the error has its text as `failure`, and
+the change journal says cancelled, with that text.
 
 ## 8. Security and permissions
 
@@ -1090,6 +1118,7 @@ headers is unconfirmed: treat a debug log of an attached session as holding the 
 | `manytalk mcp header` refuses: "… ended without its stop (killed or crashed), so its token opens nothing" | The server on that port was killed or crashed; the helper removed its token file rather than hand Claude Code a dead token (slice WS-K53). Start the server again, then **Reconnect**. |
 | `manytalk mcp header` prints a token, yet `/mcp` refuses it | A server ended without its clean stop left a token file whose holder cannot be told — a server of manytalk 0.7.0 or earlier; each start names such a file (`left <file>: which process wrote it cannot be told`). Remove it once no server of that port runs; the next start on the port replaces it too. Meanwhile whatever listens on the port would receive the client's requests. |
 | A call moves to the background, or ends naming a limit | Claude Code moves a call still running after two minutes to a background task; the image ends an evaluation at its `timeoutSeconds` (60 s by default) and a test at its limit, with a reply naming the limit. Give a longer limit for known long work; a `cancel_evaluation` or **Cancel…** in the browser ends one at once. |
+| `evaluatorBusy`, or `stillRunning` in a reply | An evaluation or a test was asked to stop and still runs, perhaps in the cleanup of an `ensure:`, which nothing cuts off (section 7, Limits). Go on in another workspace, or ask it to stop again with `cancel_evaluation`; the workspace is free again once it ends. If it never does, close the workspace; the process ends with the image. |
 | A result saved to a file | Claude Code keeps a result over 50 000 characters in a file the model reads on demand: ask for less (a class rather than a package), or let Claude read the file. |
 | Standard error: `the image runs in process <pid> (supervised by process <pid>)` | The two processes of one server (section 11): the first holds the channel, the lock and, attached, the port and the tokens; the second serves the image. End the first to stop both; ending the second alone is a crash, which the first recovers from. |
 | Windows: the last Transcript lines missing, a lock taken over at the next start | Claude Code's stop ends the process 300 ms after closing its input (section 4); nothing written is lost. |

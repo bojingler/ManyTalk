@@ -14,7 +14,8 @@ error naming it while the run goes on —, its hooks (each test's outcome, messa
 time), its hygiene (a script a test left installed uninstalled, one installed before the run
 kept), a run cancelled while a test parks leaving no process of the run behind and its hygiene
 done, and runSchedule:during:'s skip in a served image (TestCase class >> served:, set and
-restored)."
+restored). Slice WS-LIM adds a test, and a cancelled run's, whose cleanup never ends, left running
+and named, and one whose cleanup ends within the grace (LastingCleanupFixture)."
 Class {
 	#name : #TestRunnerTest,
 	#superclass : #TestCase,
@@ -184,7 +185,7 @@ TestRunnerTest >> testALimitEndsAParkedTestAndTheRunGoesOn [
 	"The limit (ADR-035 E.3): a test parked far past 500 ms is cancelled by the watchdog and recorded as an error naming the limit; its process is gone and the next test runs and passes, and no watchdog outlives the run — the one that fired and the one the passing test's end cancelled. The limit leaves room for a debug build's slower steps, since under the parallel executor it is real time."
 	| runner result |
 	TestRunnerLimitFixture arm.
-	runner := TestRunner isolated limitMillis: 500 clock: SystemClock.
+	runner := TestRunner isolated limitMillis: 500 clock: SystemClock; graceMillis: self longGrace; yourself.
 	result := runner runCases: (Array with: (TestRunnerLimitFixture selector: #testParksWhenArmed) with: (TestRunnerLimitFixture selector: #testPasses)).
 	self assert: 1 equals: result errorCount.
 	self assert: 1 equals: result passedCount.
@@ -238,7 +239,7 @@ TestRunnerTest >> testACancelledRunLeavesNoProcessBehind [
 	found isNil ifFalse: [ ^ self skip: 'a schedule script is installed: this test installs its own' ].
 	TestRunnerLimitFixture arm.
 	task := Task execute: [
-		(TestRunner isolated beHygienic limitMillis: 600000 clock: SystemClock)
+		(TestRunner isolated beHygienic limitMillis: 600000 clock: SystemClock; graceMillis: 120000; yourself)
 			runCases: (TestRunner casesOf: (Array with: TestRunnerLimitFixture) selector: #testParksWithAScriptWhenArmed).
 		true ].
 	tries := 0.
@@ -252,6 +253,136 @@ TestRunnerTest >> testACancelledRunLeavesNoProcessBehind [
 	self assert: outcome isCancelled.
 	self deny: TestRunnerLimitFixture isParked.
 	self deny: ScheduleScript isInstalled
+]
+
+{ #category : #'support - cleanups' }
+TestRunnerTest >> longGrace [
+	"A grace no cancelled test passes that can end, however busy the machine is (slice WS-LIM)."
+	^ 120000
+]
+
+{ #category : #'support - cleanups' }
+TestRunnerTest >> cleanupRunner: aGrace [
+	"A hygienic runner over LastingCleanupFixture's clock, whose limit passes when the held test is where it is to find it, with aGrace milliseconds of grace."
+	^ TestRunner isolated beHygienic
+		limitMillis: LastingCleanupFixture parkMillis clock: LastingCleanupFixture;
+		graceMillis: aGrace;
+		yourself
+]
+
+{ #category : #'support - cleanups' }
+TestRunnerTest >> awaitNoLastingCleanup [
+	"Every process of a released cleanup ends."
+	[ LastingCleanupFixture isRunning ] whileTrue: [ SystemClock sleepMillis: 1 ]
+]
+
+{ #category : #'tests - tools' }
+TestRunnerTest >> testATestWhoseCleanupNeverEndsIsLeftAndTheRunGoesOn [
+	"Slice WS-LIM (ADR-035 E.3; section 8.3): a test cancelled at its limit whose cleanup never ends, waiting and computing alike. After the grace the runner leaves it: an error naming the limit and the process that still runs — with the failure the test had before, when it had one —, listed in stillRunning by the test's name, the pid and the process's name; the tests after it run and pass; the process is still among the diagnostics', cut off by nothing, and ends once the cleanup does; nothing of the runner's own is left."
+	LastingCleanupFixture kinds do: [ :kind |
+		self checkATestLeft: #testParksAndCleansUpWhenHeld kind: kind.
+		self assert: ((self checkATestLeft: #testFailsAndCleansUpWhenHeld kind: kind) includesSubstring: 'had failed before: the fixture fails on purpose') ]
+]
+
+{ #category : #'support - cleanups' }
+TestRunnerTest >> checkATestLeft: aSelector kind: aKind [
+	"Run the fixture's test aSelector, held in a cleanup of aKind, between its two passing ones, and check what the runner says and leaves; the message it recorded."
+	| runner var result var lives item message |
+	runner := self cleanupRunner: 20.
+	LastingCleanupFixture hold: aKind.
+	[ result := runner runCases: (#(#testAPassesBefore) , { aSelector } , #(#testZPassesAfterwards) collect: [ :each | LastingCleanupFixture selector: each ]) asArray.
+	lives := RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 1) = (runner stillRunning first at: 2) ] ]
+		ensure: [ LastingCleanupFixture release ].
+	self assert: 2 equals: result passedCount.
+	self assert: 1 equals: result errorCount.
+	self assert: 0 equals: result failureCount.
+	message := result errors first value.
+	self assert: 1 equals: runner stillRunning size.
+	item := runner stillRunning first.
+	self assert: 'Web-Tools.LastingCleanupFixture>>', aSelector asString equals: (item at: 1).
+	self assert: lives.
+	self assert: LastingCleanupFixture processName equals: (item at: 3).
+	self assert: (message includesSubstring: 'limit of ', LastingCleanupFixture parkMillis printString, ' milliseconds').
+	self assert: (message includesSubstring: 'still running 20 milliseconds later as process ', (item at: 2) printString, ' (', (item at: 3), ')').
+	self awaitNoLastingCleanup.
+	self deny: (RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = runner watchdogName ]).
+	^ message
+]
+
+{ #category : #'tests - tools' }
+TestRunnerTest >> testATestWhoseCleanupEndsWithinTheGraceIsNotLeft [
+	"Slice WS-LIM: a test cancelled at its limit whose cleanup takes a while and ends within the grace is recorded as before, an error naming the limit; nothing still runs."
+	| runner var releaser var result |
+	runner := self cleanupRunner: self longGrace.
+	LastingCleanupFixture hold: #waiting.
+	[ releaser := Task execute: [
+		[ LastingCleanupFixture hasBegun ] whileFalse: [ Processor yield ].
+		LastingCleanupFixture release.
+		true ].
+	result := runner runCases: { LastingCleanupFixture selector: #testParksAndCleansUpWhenHeld } ]
+		ensure: [ LastingCleanupFixture release ].
+	releaser awaitOutcome.
+	self assert: 1 equals: result errorCount.
+	self assert: 'the test passed its limit of ', LastingCleanupFixture parkMillis printString, ' milliseconds and was cancelled' equals: result errors first value.
+	self assert: runner stillRunning isEmpty.
+	self deny: LastingCleanupFixture isRunning
+]
+
+{ #category : #'tests - tools' }
+TestRunnerTest >> testACancelledRunLeavesATestWhoseCleanupNeverEnds [
+	"Slice WS-LIM: a run cancelled while its test parks, whose cleanup then never ends, ends after the grace — cancelled, with the test in stillRunning —, where it waited for the test for ever."
+	LastingCleanupFixture kinds do: [ :kind | | ended var task var outcome |
+		outcome := nil.
+		ended := SharedStorage size: 1 initial: nil.
+		LastingCleanupFixture hold: kind.
+		[ task := Task execute: [ | runner |
+			runner := TestRunner isolated beHygienic limitMillis: LastingCleanupFixture parkMillis * 2 clock: SystemClock; graceMillis: 0; yourself.
+			[ runner runCases: { LastingCleanupFixture selector: #testParksAndCleansUpWhenHeld } ]
+				ensure: [ ended at: 1 put: runner stillRunning size ].
+			true ].
+		[ LastingCleanupFixture bodyRuns ] whileFalse: [ Processor yield ].
+		task cancel.
+		outcome := task awaitOutcome.
+		self assert: LastingCleanupFixture isRunning ]
+			ensure: [ LastingCleanupFixture release ].
+		self assert: outcome isCancelled.
+		self assert: 1 equals: (ended at: 1).
+		self awaitNoLastingCleanup ]
+]
+
+{ #category : #'tests - tools' }
+TestRunnerTest >> testATestWithoutANameIsLeftOnceItsProcessIsShown [
+	"Slice WS-LIM: a test the runner leaves whose process has no name, as most have none, waiting and computing alike: the first look that shows the process ends the looks — a missing name used to read as a process not shown, for all thousand of them —, and stillRunning lists its pid under its owner's name."
+	LastingCleanupFixture kinds do: [ :kind | | runner var result item |
+		runner := TestRunnerLooksProbe isolated beHygienic
+			limitMillis: LastingCleanupFixture parkMillis clock: LastingCleanupFixture;
+			graceMillis: 20;
+			yourself.
+		LastingCleanupFixture hold: kind; holdUnnamed.
+		[ result := runner runCases: { LastingCleanupFixture selector: #testParksAndCleansUpWhenHeld } ]
+			ensure: [ LastingCleanupFixture release ].
+		self assert: 1 equals: result errorCount.
+		self assert: 1 equals: runner stillRunning size.
+		item := runner stillRunning first.
+		self assert: (item at: 2) isInteger.
+		self assert: (runner processNameFor: 'Web-Tools.LastingCleanupFixture>>testParksAndCleansUpWhenHeld') equals: (item at: 3).
+		self assert: runner looks < 100.
+		[ RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 1) = (item at: 2) ] ] whileTrue: [ SystemClock sleepMillis: 1 ] ]
+]
+
+{ #category : #'tests - tools' }
+TestRunnerTest >> testTheLooksForATestLeftEndWithTheTime [
+	"Slice WS-LIM: looks that show nothing — no process owns such a test — end after lookMillis on the runner's clock, however few they were: beside many computing processes each takes long, and a cancelled run must answer within its session's grace. The test is listed without a pid."
+	| runner var task var item |
+	runner := TestRunnerLooksProbe isolated.
+	runner limitMillis: 1 clock: runner.
+	LastingCleanupFixture hold: #waiting.
+	[ task := Task execute: [ LastingCleanupFixture cleanUpAfter42 ].
+	item := runner noteStillRunning: 'No.Such>>test' of: task observation ]
+		ensure: [ LastingCleanupFixture release ].
+	self assert: { 'No.Such>>test'. nil. runner processNameFor: 'No.Such>>test' } equals: item.
+	self assert: (runner looks between: 1 and: TestRunner lookMillis // 100).
+	self assert: 42 equals: task observation awaitOutcome result
 ]
 
 { #category : #'tests - tools' }
@@ -291,7 +422,7 @@ TestRunnerTest >> testTheHygieneKeepsAScriptAnotherProcessInstalledMeanwhile [
 	found isNil ifFalse: [ ^ self skip: 'a schedule script is installed: this test installs its own' ].
 	TestRunnerLimitFixture arm.
 	task := Task execute: [
-		(TestRunner isolated beHygienic limitMillis: 600000 clock: SystemClock)
+		(TestRunner isolated beHygienic limitMillis: 600000 clock: SystemClock; graceMillis: 120000; yourself)
 			runCases: (TestRunner casesOf: (Array with: TestRunnerLimitFixture) selector: #testWaitsForAScriptWhenArmed).
 		true ].
 	tries := 0.

@@ -39,14 +39,23 @@ What a tool needs (ADR-035 E.3; slice WS-MC2, for ToolSession's test.run):
   alike: it sends isAbstract and testSelectors to each class whose class side overrides them,
   selectors or withAllSuperclasses, and reads the defaults' answers for the others, so that both
   runners honour an override; each runs a selector testSelectors answers twice once.
-- The limit (limitMillis:clock:): each isolated test ends after limitMillis on aClock's
-  sleepMillis: — SystemClock, which SUnit cannot name (Web-Server requires SUnit), so the caller
-  hands it in —: a watchdog Task, holding only the test task's CancellationCapability, sleeps the
-  limit and cancels the test, which is then recorded as an error naming the limit while the run
-  goes on. Without a limit a test that parks forever parks the runner at its awaitOutcome (the
-  reference executor reports the deadlock). The limit is measured on the scheduler's clock, real
-  time in a served image, virtual under manytalk test's reference executor; aClock's
-  monotonicMillis also times each test.
+- The limit (limitMillis:clock:): the runner waits for each isolated test at most limitMillis on
+  aClock's sleepMillis: — SystemClock, which SUnit cannot name (Web-Server requires SUnit), so the
+  caller hands it in —, then cancels it, and the test is recorded as an error naming the limit
+  while the run goes on (hasSettled:within:: one Task waits for the test, a second, the watchdog,
+  sleeps and cancels the first, holding only its CancellationCapability). Without a limit a test
+  that parks forever parks the runner at its awaitOutcome (the reference executor reports the
+  deadlock). The limit is measured on the scheduler's clock, real time in a served image, virtual
+  under manytalk test's reference executor; aClock's monotonicMillis also times each test.
+- The grace (graceMillis:, 2 s by default; slice WS-LIM). A cleanup of ensure: that has begun is
+  never cut off (§8.3; ADR-003's amendment of slice WS-EN), so a cancelled test whose cleanup never
+  ends never ends either, and one goes on that handled the failure of a task scope, a parallel
+  collection or a transaction which took the cancellation's place (§8.7, §8.9). Once the
+  runner cancelled a test — past its limit, or because the run itself is cancelled — it waits
+  graceMillis for it, then leaves it: the test is recorded as an error naming the process that
+  still runs, stillRunning lists it, and the run goes on beside it.
+  Nothing is ended inside a cleanup. A later test of the run may fail because of what a left one
+  still does; stillRunning names the test and the process, so that such a failure can be told.
 - The hygiene (beHygienic), manytalk test's between tests (crates/manytalk/src/test.rs) in the
   image: before each test Level 0's predictor starts afresh (RuntimeDiagnostics
   resetLevelZeroPredictor, for every worker: every workspace's predictor); after each, a
@@ -57,8 +66,8 @@ What a tool needs (ADR-035 E.3; slice WS-MC2, for ToolSession's test.run):
   the change journal's recorder the test found put back if the test replaced or removed it, and
   the Transcript service drained (Transcript flush). Both run on every exit, so a run cancelled while a test runs
   restores the same: the test's task and the watchdog are cancelled and awaited first — no
-  process of the run is left behind — and then the hygiene runs, all before the runner's own
-  process ends.
+  process of the run is left behind but one still running after the grace, above — and then the
+  hygiene runs, all before the runner's own process ends.
 - The hooks: whenStarting: aBlock is valued with the case, its index and the number of cases
   before each test, whenEnded: aBlock with the case, its outcome (#passed, #failed, #error,
   #skipped), its message, its stack (an Array of Strings, or nil) and its milliseconds (nil
@@ -71,7 +80,7 @@ the same isolation, for a workspace or a tool (TestRunner isolated runAll)."
 Class {
 	#name : #TestRunner,
 	#superclass : #IdentityObject,
-	#instVars : [ 'result', 'isolated', 'limitMillis', 'clock', 'hygienic', 'starting', 'ended' ],
+	#instVars : [ 'result', 'isolated', 'limitMillis', 'clock', 'hygienic', 'starting', 'ended', 'graceMillis', 'stillRunning' ],
 	#category : 'SUnit'
 }
 
@@ -79,6 +88,18 @@ Class {
 TestRunner class >> stackLimit [
 	"The most frames a failure's stack lists."
 	^ 20
+]
+
+{ #category : #constants }
+TestRunner class >> graceMillis [
+	"How long a cancelled test has to end before the runner leaves it (graceMillis:): below the grace a tool session gives a cancelled run (ToolSession class >> cancelGraceMillis), so that a cancelled run whose test does not end answers within it."
+	^ 2000
+]
+
+{ #category : #constants }
+TestRunner class >> lookMillis [
+	"How long the runner looks at most for the process of a test it leaves (noteStillRunning:of:), on its clock: with the grace well below what a tool session gives a cancelled run (graceMillis)."
+	^ 500
 ]
 
 { #category : #running }
@@ -240,30 +261,32 @@ TestRunner class >> stackLinesOf: aTextOrNil [
 ]
 
 { #category : #limits }
-TestRunner class >> watch: aCancellationCapability for: milliseconds on: aClock into: aCell named: aName [
-	"A watchdog Task, its process named aName: it sleeps milliseconds on aClock, then marks aCell's
-	second cell true and cancels the test through aCancellationCapability (a bearer capability,
-	which passes every boundary). The block imports the arguments alone."
+TestRunner class >> awaitSettlementOf: aFuture [
+	"A Task that ends once aFuture has settled, however it did (§9.8: the outcome is data); cancelled, it ends at once, and aFuture's producer goes on."
 	^ Task execute: [
-		Processor activeProcess name: aName.
-		aClock sleepMillis: milliseconds.
-		aCell at: 2 put: true.
-		aCancellationCapability cancel.
+		aFuture awaitOutcome.
 		true ]
 ]
 
-
 { #category : #limits }
-TestRunner class >> settle: aTask [
-	"Wait until aTask has ended — run in a cleanup, a cancelled runner's among them, where the wait is no cancellation point —, so that no process of the run outlives it."
-	aTask observation awaitOutcome
+TestRunner class >> cancel: aCancellationCapability after: milliseconds on: aClockOrNil named: aName [
+	"The watchdog, a Task whose process is named aName: it sleeps milliseconds on aClockOrNil — on the scheduler's clock without one —, then cancels through aCancellationCapability (a bearer capability, which passes every boundary). The block imports the arguments alone."
+	^ Task execute: [
+		Processor activeProcess name: aName.
+		aClockOrNil isNil
+			ifTrue: [ [ Processor awaitEventAfter: Processor eventCount forMillis: milliseconds ] whileTrue ]
+			ifFalse: [ aClockOrNil sleepMillis: milliseconds ].
+		aCancellationCapability cancel.
+		true ]
 ]
 
 { #category : #initialization }
 TestRunner >> initialize [
 	result := TestResult new.
 	isolated := false.
-	hygienic := false
+	hygienic := false.
+	graceMillis := self class graceMillis.
+	stillRunning := OrderedCollection new
 ]
 
 { #category : #accessing }
@@ -289,6 +312,18 @@ TestRunner >> limitMillis: anInteger clock: aClock [
 	the limit (ADR-035 E.3); aClock also times each test."
 	limitMillis := anInteger.
 	clock := aClock
+]
+
+{ #category : #configuring }
+TestRunner >> graceMillis: anInteger [
+	"How long a test I cancelled has to end, on my clock, before I leave it still running (graceMillis by default); the tests set their own."
+	graceMillis := anInteger
+]
+
+{ #category : #accessing }
+TestRunner >> stillRunning [
+	"The tests I cancelled that had not ended after graceMillis, in the order I left them, each { the test's qualifiedName. the pid of its process. the process's name }: what they still do goes on beside the run and after it (slice WS-LIM)."
+	^ stillRunning asArray
 ]
 
 { #category : #configuring }
@@ -375,49 +410,56 @@ TestRunner >> runCase: aTestCase [
 	whenEnded: its outcome. A script the test installs is known by a token of its own, bound as
 	the installer while the test's processes are created (ScheduleScript class >>
 	installer:during:), and the change journal's recorder installed when it began is saved."
-	| counts token recorder started var stack |
+	| counts name token recorder started var stack |
 	counts := self counts.
-	token := aTestCase qualifiedName, ' run by ', self identityHash printString, ' at ', result runCount printString.
+	name := aTestCase qualifiedName.
+	token := name, ' run by ', self identityHash printString, ' at ', result runCount printString.
 	recorder := ChangeJournal recorder.
 	hygienic ifTrue: [ self resetLevelZeroPredictor ].
 	started := clock isNil ifTrue: [ nil ] ifFalse: [ clock monotonicMillis ].
 	stack := nil.
 	[ ScheduleScript installer: token during: [
 		isolated
-			ifTrue: [ stack := self runCaseIsolated: aTestCase ]
+			ifTrue: [ stack := self runCaseIsolated: aTestCase named: name ]
 			ifFalse: [ result runCase: aTestCase ] ] ]
 		ensure: [ hygienic ifTrue: [ self cleanUpAfterTest: token recorder: recorder ] ].
 	ended isNil ifFalse: [ self tell: aTestCase since: counts stack: stack started: started ]
 ]
 
 { #category : #running }
-TestRunner >> runCaseIsolated: aTestCase [
+TestRunner >> runCaseIsolated: aTestCase named: aQualifiedName [
 	"Run a fresh case of aTestCase's class and selector as the single fork of its own TaskScope
 	and record the fork's Outcome (§9.8, §10.3; ADR-018 F.7) — or the safe description of the
 	failure the fork's handler recorded in the shared cell, as data too —; answer the lines of the
-	stack its failure was signalled from, or nil. The task owning the scope answers that Outcome; a task that
-	ended cancelled — the fork's cancellation delivered to it — is recorded from its own outcome,
-	as an error, and one the limit's watchdog cancelled as an error naming the limit. Whatever
-	ends the wait — a cancel of the runner's own process among them, from the spawn on —, the
-	test's task and the watchdog are cancelled if still running and awaited, so that neither
-	outlives the runner."
-	| cell var task var watchdog var outcome |
+	stack its failure was signalled from, or nil. The task owning the scope answers that Outcome; a
+	task that ended cancelled — the fork's cancellation delivered to it — is recorded from its own
+	outcome, as an error, and one I cancelled at the limit as an error naming the limit. Whatever
+	ends the wait — the limit, or a cancel of the runner's own process, from the spawn on —, the
+	test's task is cancelled if still running and given graceMillis to end, so that it does not
+	outlive the runner; one that has not ended by then, perhaps in a cleanup, which nothing may cut
+	off (§8.3), is left, listed in stillRunning and recorded as an error naming its process (slice
+	WS-LIM)."
+	| cell var task var outcome var passedLimit var left |
 	cell := SharedStorage size: 3 initial: nil.
 	task := nil.
-	watchdog := nil.
 	outcome := nil.
-	[ task := self spawnCase: aTestCase class selector: aTestCase selector stackInto: cell.
-	  (limitMillis isNil or: [ clock isNil ]) ifFalse: [
-		watchdog := TestRunner watch: task cancellation for: limitMillis on: clock into: cell named: self watchdogName ].
-	  outcome := task observation awaitOutcome ]
+	passedLimit := false.
+	left := nil.
+	[ task := self spawnCase: aTestCase class selector: aTestCase selector stackInto: cell named: (self processNameFor: aQualifiedName).
+	  passedLimit := limitMillis notNil and: [ clock notNil and: [ (self hasSettled: task observation within: limitMillis) not ] ].
+	  passedLimit ifFalse: [ outcome := task observation awaitOutcome ] ]
 		ensure: [
 			(outcome isNil and: [ task notNil ]) ifTrue: [
 				task cancel.
-				TestRunner settle: task ].
-			watchdog isNil ifFalse: [
-				watchdog cancel.
-				TestRunner settle: watchdog ] ].
-	(outcome isCancelled and: [ (cell at: 2) == true ]) ifTrue: [
+				(self hasSettled: task observation within: graceMillis)
+					ifTrue: [ outcome := task observation awaitOutcome ]
+					ifFalse: [
+						left := self noteStillRunning: aQualifiedName of: task observation.
+						left isNil ifTrue: [ outcome := task observation awaitOutcome ] ] ] ].
+	left isNil ifFalse: [
+		result recordError: (self textOfTestLeft: left failure: (cell at: 3)) for: aTestCase.
+		^ TestRunner stackLinesOf: (cell at: 1) ].
+	(outcome isCancelled and: [ passedLimit ]) ifTrue: [
 		result recordError: 'the test passed its limit of ', limitMillis printString, ' milliseconds and was cancelled' for: aTestCase.
 		^ TestRunner stackLinesOf: (cell at: 1) ].
 	(cell at: 3) isNil
@@ -430,19 +472,80 @@ TestRunner >> runCaseIsolated: aTestCase [
 ]
 
 { #category : #running }
-TestRunner >> spawnCase: testClass selector: aSymbol [
-	"The Task whose process owns the test's TaskScope (TestRunner class >>
-	outcomeOfCase:selector:) and answers the fork's Outcome."
-	^ self spawnCase: testClass selector: aSymbol stackInto: nil
+TestRunner >> spawnCase: testClass selector: aSymbol stackInto: aCellOrNil named: aName [
+	"The Task whose process, named aName, owns the test's TaskScope (TestRunner class >>
+	outcomeOfCase:selector:stackInto:) and answers the fork's Outcome; the test's own process, the
+	fork, keeps whatever name the test gives it. The block imports the method's arguments, and
+	references neither self nor any owned object."
+	^ Task execute: [
+		Processor activeProcess name: aName.
+		TestRunner outcomeOfCase: testClass selector: aSymbol stackInto: aCellOrNil ]
 ]
 
-{ #category : #running }
-TestRunner >> spawnCase: testClass selector: aSymbol stackInto: aCellOrNil [
-	"The Task whose process owns the test's TaskScope (TestRunner class >>
-	outcomeOfCase:selector:stackInto:) and answers the fork's Outcome. The block imports
-	testClass, aSymbol and aCellOrNil, the method's arguments, and references neither self nor any
-	owned object."
-	^ Task execute: [ TestRunner outcomeOfCase: testClass selector: aSymbol stackInto: aCellOrNil ]
+{ #category : #limits }
+TestRunner >> hasSettled: aFuture within: milliseconds [
+	"Wait until aFuture has settled, at most milliseconds on my clock (the scheduler's without one); answer whether it has (slice WS-LIM). I wait for a Task that waits for aFuture, and a watchdog Task cancels that one once the time passed: a Task may be cancelled while my own process may not, in a cleanup of mine, where the wait is no cancellation point (§8.4). Both have ended when I answer."
+	| waiter var watchdog |
+	aFuture isPending ifFalse: [ ^ true ].
+	waiter := TestRunner awaitSettlementOf: aFuture.
+	watchdog := nil.
+	[ watchdog := TestRunner cancel: waiter cancellation after: milliseconds on: clock named: self watchdogName.
+	  waiter observation awaitOutcome ]
+		ensure: [
+			waiter cancel.
+			waiter observation awaitOutcome.
+			watchdog isNil ifFalse: [
+				watchdog cancel.
+				watchdog observation awaitOutcome ] ].
+	^ aFuture isPending not
+]
+
+{ #category : #limits }
+TestRunner >> noteStillRunning: aQualifiedName of: aFuture [
+	"Keep, and answer, what stillRunning lists for the test aQualifiedName I leave, whose task's observation is aFuture: the fork that runs the test, under the name the test gave its process or else its owner's. nil, and nothing kept, when the task has settled meanwhile. A process woken for nothing is for a moment without its name and its wait in the diagnostics (section 31; ADR-011 B.2), so the look is repeated until it shows the fork, named or not, at most a thousand times and for lookMillis on my clock — other processes may take their turns between two looks —; what it showed by then is taken, the pid nil when it never showed one."
+	| name end var tries var seen |
+	name := self processNameFor: aQualifiedName.
+	end := clock isNil ifTrue: [ nil ] ifFalse: [ clock monotonicMillis + self class lookMillis ].
+	seen := { nil. nil. false }.
+	tries := 0.
+	[ (seen at: 3) not and: [ tries < 1000 and: [ tries = 0 or: [ end isNil or: [ clock monotonicMillis < end ] ] ] ] ] whileTrue: [
+		aFuture isPending ifFalse: [ ^ nil ].
+		tries > 0 ifTrue: [ Processor yield ].
+		tries := tries + 1.
+		seen := self lookAtTestOwnedBy: name after: seen ].
+	seen := { aQualifiedName. seen at: 1. (seen at: 2) ifNil: [ name ] }.
+	stillRunning add: seen.
+	^ seen
+]
+
+{ #category : #limits }
+TestRunner >> lookAtTestOwnedBy: aName after: anEarlierLook [
+	"One look at the fork whose scope's owner is the process named aName: { its pid. its name. whether it was shown }, the pid of anEarlierLook kept, the pid nil when the diagnostics do not show it at this moment. The fork is what the owner waits for, the first edge of its wait chain (section 31). Its name is nil when the test gave it none, and also while the process is on its way between a queue and a worker; its row has no steps then, which a process that has run otherwise has (ADR-011 B.2): that tells the two apart."
+	| rows var pid row |
+	rows := RuntimeDiagnostics processes.
+	pid := anEarlierLook at: 1.
+	pid isNil ifTrue: [ | owner chain |
+		owner := rows detect: [ :each | (each at: 2) = aName ] ifNone: [ ^ { nil. nil. false } ].
+		chain := RuntimeDiagnostics waitChains detect: [ :each | (((each at: 1) at: 1) at: 1) = (owner at: 1) ] ifNone: [ ^ { nil. nil. false } ].
+		pid := ((chain at: 1) at: 1) at: 6 ].
+	row := rows detect: [ :each | (each at: 1) = pid ] ifNone: [ nil ].
+	row isNil ifTrue: [ ^ { pid. nil. false } ].
+	^ { pid. row at: 2. (row at: 2) notNil or: [ (row at: 6) > 0 ] }
+]
+
+{ #category : #limits }
+TestRunner >> textOfTestLeft: anItem failure: aDescriptionOrNil [
+	"The message of a test left still running, anItem as stillRunning lists it; a failure the test had before its cleanup, with it."
+	| text |
+	text := 'the test passed its limit of ', limitMillis printString, ' milliseconds and was asked to stop, but was still running ', graceMillis printString, ' milliseconds later as process ', (anItem at: 2) printString, ' (', (anItem at: 3), '), perhaps in a cleanup (ensure:), which nothing cuts off; the run goes on beside it'.
+	aDescriptionOrNil isNil ifTrue: [ ^ text ].
+	^ text, '. The test had failed before: ', (result textOf: aDescriptionOrNil)
+]
+
+{ #category : #limits }
+TestRunner >> processNameFor: aQualifiedName [
+	"The name of the process that owns the scope of the test aQualifiedName, as RuntimeDiagnostics processes shows it: mine apart from another runner's of the same test."
+	^ 'test ', aQualifiedName, ' (TestRunner ', self identityHash printString, ')'
 ]
 
 { #category : #hygiene }

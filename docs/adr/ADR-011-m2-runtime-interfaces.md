@@ -383,10 +383,12 @@ bytecodes, by `perform:` and by native frames, and it is the existing `continue_
 shape (the stack is rebuilt, the send reissued). No Rust frame lives across the suspension
 (ADR-003): the `Resend` frame is a logical frame like `UnwindContinue`.
 
-Spurious wakes are tolerated by construction: `wake(pid)` of a process that is not `Waiting`
-is a no-op; a stale pid left in a `WaitList` (the process was cancelled or woke for another
-reason) wakes a process that re-parks on whatever it is now waiting for. Wakers therefore never
-need to remove entries.
+Spurious wakes are tolerated by construction: `wake(pid)` of a process that is not `Waiting` is a
+no-op; a stale pid left in a `WaitList` (the process was cancelled or woke for another reason) wakes
+a process that re-parks on whatever it is now waiting for. Wakers therefore never need to remove
+entries. *Amended by slice WS-WK:* two waits do not leave it to the re-executed step, which need not
+come back to where the process waited — a hold at a checkpoint and a candidate's wait for its turn
+(ADR-020 J.3): the executor looks first and parks the process there again (the fix notes "WS-WK").
 
 ```rust
 // mt-interp
@@ -3965,7 +3967,8 @@ join that abandons after a doom — ends the hold without a re-arrival, its entr
   of its owner is part of the acceptor's protocol (ADR-020 D.1 as amended by slice WS-A11.2), so
   parking at the hold again there would change what the hold holds. **Follow-up** (the review's n1
   for families): whether the acceptor should park at a standing hold, and which of its wakes may
-  end one, `families.rs`'s `run_acceptor`, before its loop.
+  end one, `families.rs`'s `run_acceptor`, before its loop. *Settled by slice WS-WK (its fix
+  notes): it parks there again; a release, a cancellation request and a doom end the hold.*
 - **A helper's hold entry** (ADR-022 F.4) is listed under its own id, never the owner's pid, and
   the owner's cancellation reaches it through the attempt's abandonment (C.8), not through this
   path: its token is stale at the release, whose pick retires it.
@@ -4596,3 +4599,89 @@ three tests, none with the rule, and in each of the 11 traces kept the late look
 stress of the scheduler alone. The independent review (RV-MW) enumerated the atomic steps of 2 to 4
 workers and 2 or 3 wakes, with x86-64's store buffers too: the old look loses the wake in each of the
 12 configurations, the new one in none, and none queues or runs a process twice.
+
+## Fix notes (WS-WK, after 0.9.0): a wake for nothing ends neither a hold nor a wait for a turn (2026-12-23)
+
+**The defects.** B.2 lets a wake reach a process whose wait is not over, because the re-executed
+primitive looks at its condition again. That holds only where the step comes back to the place at
+which the process waited. In two waits it need not:
+
+- **A script's hold.** `ActorControl >> close` arrives at `#actorClosed` after the transition; held
+  there and executed again, it finds the actor closed and answers without arriving. So a wake for
+  nothing ended the hold, and what the script ordered after the release happened before it. Seven
+  tests of five classes failed so in the scratch build named below, among them tests that cancel a
+  claim, a region's creation and a collection's hand-off around their acceptance. The slices WS-K28
+  and WS-K29 had closed this for a settlement and for a scope's join.
+- **A candidate's wait for its turn** (ADR-020 J.3). A preceding position's grant returns at that
+  position's establishment, before the turn's flag is set. A wake for nothing between the two let
+  the access through as a candidate's, ahead of its turn: its witness was then contradicted and the
+  member executed a second time. The outcome was right, the work wasted, and a test that counts
+  executions saw two.
+
+Only a wake for nothing shows either. The parallel executor leaves a wake that found its process
+running or runnable for that process's next park (A.2), a completion of the service pool does so
+under both executors (WS-K5), and a pid left in a wait list wakes its process later. The defects
+were found in a scratch build that delays the workers and wakes random parked processes. The
+unmodified build makes such wakes too — with the fix it parked a held process again 320 times in the
+soak list at 100 seeds in parallel, and 389 times with `--level0`, a waiting candidate never —, but
+the tests that failed in the scratch build passed there before the fix, at 2 497 seeds or more.
+
+**The rule.** `run_one` looks before the step (`Executor::waits_on`). A process whose `last_wait` is
+a checkpoint or a turn parks for the same reason again, without running a step, while
+
+- the script's hold list names it at that checkpoint (`Scheduler::holds_at_checkpoint`), or it is a
+  candidate of that family still under the `ReExecute` or `Resend` frame it waited with
+  (`Interpreter::still_waits_for_turn`); and
+- nothing else calls it: no cancellation is requested, masked or not, its transaction is not doomed
+  and its turn has not come (`Interpreter::family_calls`).
+
+What else a wake was for therefore reaches the step as before. A cancellation is delivered at the
+hold. While a masked request is pending the step runs at every wake, one for nothing too, and waits
+again only where it comes back to the checkpoint: `ActorControl >> close` in a cleanup, held at
+`#actorClosed`, goes on before the release then, as it did before the slice. A doomed member abandons at its quantum's poll; a turn
+promotes at the same poll, a candidate held at a checkpoint included, which is then held on.
+
+**Nothing is lost between the look and the park.** A release takes the entry off the hold list
+before it wakes; the turn's flag, a doom and a request are set before their wakes. A wake that comes
+after the look finds the process `Running`, is remembered, and the park answers `WokenMeanwhile`;
+the next look sees what it was for.
+`a_release_between_the_look_at_a_hold_and_its_park_is_that_parks_wake` (`mt-sched`) makes that order
+for a release.
+
+**The family's join** (WS-K29's follow-up). A held owner is one more held process: only the release,
+a cancellation request or a doom lets its step run. A member's hand-in wakes the owners registered
+with the scope, and an owner registers after `#scopeJoinParked`, so a hand-in never ended a hold at
+the first arrival; it could at a later one, through a registration left from the wait before. Now it
+does at none, and the contribution waits for the release.
+
+**The cost.** Without a script a process woken from anything but a checkpoint or a turn pays one
+compare of `last_wait`; a candidate woken from its wait pays the look, a few loads and no lock. In
+the whole suite under the reference executor, its scripts included, 11 217 of 44 489 159 runs of a
+process made the look (counted, not timed). `last_wait` is consumed by a look that lets the step
+run, so there is one look for each wake; a join's step still reads it and consumes it itself.
+
+**The reference executor.** A look that lets the step run changes nothing the scheduler decides
+from, while one that parks the process leaves a draw from the seed out (`Scheduler::next_quantum`).
+In the whole suite at ten seeds, without Level 0 and in both its forms, no look parked a process. In
+the soak list at 20 seeds, in the same three modes, each run is the same step for step before and
+after — which process ran, for how many steps, in which order — but for two tests of the
+`SystemChangeNotifier`, whose runs differ between two executions of the old build as well.
+
+**Tests**, each failing without its part: `a_hold_outlasts_a_wake_for_nothing` (`close` at
+`#actorClosed`, both executors), `a_cancellation_ends_a_hold_that_outlasted_a_wake` and
+`a_hold_a_masked_request_passed_never_parks_its_process_later` (a look at every run would park the
+process at a hold it has left), in `mt-interp`'s executor tests;
+`a_family_join_held_at_scope_join_parked_woken_before_its_release_holds_on`,
+`a_candidate_woken_for_nothing_waits_on_for_its_turn` (a primitive's access, a bytecode's, a nested
+admission; both executors; without Level 0 and in both its forms) and
+`a_cancellation_and_a_doom_end_a_candidates_wait_after_a_wake_for_nothing`, in its transaction
+tests. Each wakes the parked process from the host and finds it parked again with no step run. The
+unit test `a_candidate_waits_for_its_turn_until_its_turn_or_a_doom_calls` asks the two predicates
+alone.
+
+**In the scratch build**, in parallel, the nine tests that had failed — seven at a hold, among them
+`ActorTest >> testActorClosedFollowsTheTransition`, whose observer waited for a close that no longer
+held, and two at a turn — fail at 400 seeds without the slice and pass with it, without Level 0 and
+with `--level0`. The soak list at 100 seeds, in all three modes, has one failure left, a test's: a
+tool session's test took `inTransaction` from a row whose process was out of its slot at that look.
+It and two that look the same way now repeat the look until the row shows it.

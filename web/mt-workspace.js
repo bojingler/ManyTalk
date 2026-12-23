@@ -19,9 +19,11 @@
 // session runs (client.evaluating) the workspace does not react — its buttons are disabled, the
 // editor is read-only, the pointer over it is the busy cursor (data-busy, style.css) — and every
 // other tool answers; it is cancelled from the Processes view (Cancel… on the evaluation's row,
-// server.cancelEvaluation), after which the status line says so (evaluationCancelled). The text
-// and its selection are kept in the tab's sessionStorage (`manytalk.workspace`) and restored on
-// load; after a reload during an evaluation the workspace stays busy and shows the outcome when
+// server.cancelEvaluation), after which the status line says so (evaluationCancelled) — and, when
+// it has not ended within the session's grace, in a cleanup perhaps, which process still runs
+// (stillRunning); a later evaluation is refused evaluatorBusy until it ends (slice WS-LIM). The
+// text and its selection are kept in the tab's sessionStorage (`manytalk.workspace`) and restored
+// on load; after a reload during an evaluation the workspace stays busy and shows the outcome when
 // it arrives (the client's eval.completed event), opening an Inspect it's result in the Inspector.
 
 import { client, selectView } from './app.js';
@@ -42,6 +44,12 @@ function rememberedText() {
 export function evaluationProblem(error) {
   const tag = error && error.tag;
   if (tag === 'evaluationCancelled') {
+    // Slice WS-LIM: asked to stop, but still running, perhaps in a cleanup (ensure:), which
+    // nothing cuts off: the image's text names the process and says what to do meanwhile.
+    if (error.details && Array.isArray(error.details.stillRunning)) {
+      const text = String(error.message || 'the evaluation was asked to stop but still runs');
+      return text.charAt(0).toUpperCase() + text.slice(1);
+    }
     return 'The evaluation was cancelled (Cancel… in a Processes view). The session and its other objects go on.';
   }
   if (tag === 'sessionEnded') {

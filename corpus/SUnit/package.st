@@ -7,8 +7,9 @@ outcome as data (ADR-018 F.7; ADR-011 H.4; ADR-009 P4, P6); a failed assertion o
 scope the test opens is reported as such (TestCase >> runCase); manytalk test keeps its host-side
 driver with the same isolation. Since slice WS-MC2 (ADR-035 E.3) TestRunner has what a tool's run in a live
 image needs: the selection (testClassesIn:, casesOf:selector:, runCases:), a time limit per test
-(limitMillis:clock:, a watchdog over the test task's cancellation capability — a shared cell
-carries its firing and a failure's stack as text, Kernel-Shared's SharedStorage), manytalk test's
+(limitMillis:clock:; a shared cell carries a failure's stack as text, Kernel-Shared's
+SharedStorage) and since slice WS-LIM a grace for a cancelled test, after which one still in its
+cleanup is left and named (graceMillis:, stillRunning), manytalk test's
 hygiene between tests (beHygienic) and hooks before and after each test (whenStarting:,
 whenEnded:); and in an image marked served (TestCase class >> beServed: WebTools' serving entries
 for manytalk serve, McpStdio >> serve for manytalk mcp) runSchedule:during: skips, a script

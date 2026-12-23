@@ -99,7 +99,7 @@ ActorExclusionTest >> testTurnParkedOnARequestExcludesLaterTurnsUntilItEnds [
 		asker send: #note: with: #later.
 		self assertActor: asker active: asking queued: 1.
 		self assertActor: busy active: busyTurn queued: 0.
-		chain := self chainWithPid: asking.
+		chain := self chainWithPid: asking size: 2.
 		edge := self edgeOf: asking in: chain.
 		self assert: #('asker113' #future #active 'busy113') equals: (edge copyFrom: 2 to: 5).
 		self assert: busyTurn equals: (edge at: 6).
@@ -144,7 +144,7 @@ ActorExclusionTest >> testWaiterOnAQueuedRequestIsNeverHelpedIntoIt [
 		(busy request: #noteAndAnswerProcess: with: #requested) value ].
 	self waitUntil: [ self isProcessNamed: 'requester114' waitingOn: #future ].
 	requesting := self pidOf: 'requester114'.
-	edge := self edgeOf: requesting in: (self chainWithPid: requesting).
+	edge := self edgeOf: requesting in: (self chainWithPid: requesting size: 1).
 	self assert: #(#future #queued 'busy114') equals: (edge copyFrom: 3 to: 5).
 	self assert: holder equals: (edge at: 6).
 	self assert: (edge at: 7).
@@ -162,7 +162,7 @@ ActorExclusionTest >> testWaiterOnAQueuedRequestIsNeverHelpedIntoIt [
 { #category : #tests }
 ActorExclusionTest >> testRequestCycleNeitherReentersNorRunsOnTheWaitingProcess [
 	<conforms: 'F-34.3-114'>
-	| logA logB a b task relaying asking entriesA entriesB |
+	| logA logB a b task relaying asking var count entriesA entriesB |
 	"§15.9.1: A's turn waits for a request to B; B's turn waits for a request queued behind A's
 	turn. The runtime does not resolve the cycle: no second turn of A starts (one live process
 	carries A's name, A's active turn is the relay turn, its log shows the relay turn only), and
@@ -180,7 +180,11 @@ ActorExclusionTest >> testRequestCycleNeitherReentersNorRunsOnTheWaitingProcess 
 	relaying := self pidOf: 'cycle114A'.
 	asking := self pidOf: 'cycle114B'.
 	self yieldAWhile.
-	self assert: 1 equals: (RuntimeDiagnostics processes count: [ :row | (row at: 2) = 'cycle114A' and: [ (row at: 4) ~~ #terminal ] ]).
+	"A process awake for nothing (ADR-011 B.2) has no name in the snapshot."
+	self waitUntil: [
+		count := RuntimeDiagnostics processes count: [ :row | (row at: 2) = 'cycle114A' and: [ (row at: 4) ~~ #terminal ] ].
+		count > 0 ].
+	self assert: 1 equals: count.
 	self assertActor: a active: relaying queued: 1.
 	self assertActor: b active: asking queued: 0.
 	self assert: #relayStarted equals: (self entriesOf: logA) first.

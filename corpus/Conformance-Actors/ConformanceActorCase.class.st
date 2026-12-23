@@ -110,8 +110,12 @@ ConformanceActorCase >> isProcessNamed: aString waitingOn: aKind [
 
 { #category : #diagnostics }
 ConformanceActorCase >> pidOf: aString [
-	"The pid of the live process named aString."
-	^ (self rowOfProcessNamed: aString) at: 1
+	"The pid of the live process named aString, which waits until the test goes on. The look is
+	repeated until it finds the process: a parked process may be woken for nothing (ADR-011 B.2),
+	and until it has parked again its row carries no name."
+	| var row |
+	self waitUntil: [ (row := self rowOfProcessNamed: aString) notNil ].
+	^ row at: 1
 ]
 
 { #category : #diagnostics }
@@ -144,10 +148,29 @@ ConformanceActorCase >> chainWithPid: aPid [
 ]
 
 { #category : #diagnostics }
+ConformanceActorCase >> chainWithPid: aPid size: anInteger [
+	"The wait chain with an edge of the process aPid, from the first look that shows it with
+	anInteger edges: a process of the chain woken for nothing (ADR-011 B.2) has no edge until it
+	has parked again."
+	| var chain |
+	self waitUntil: [
+		chain := self chainWithPid: aPid.
+		chain notNil and: [ (chain at: 1) size = anInteger ] ].
+	^ chain
+]
+
+{ #category : #diagnostics }
 ConformanceActorCase >> edgeOf: aPid in: aChain [
 	"The edge { pid. actor. waitKind. request. target. targetPid. known } of aChain whose
 	waiting process is aPid."
 	^ (aChain at: 1) detect: [ :edge | (edge at: 1) = aPid ]
+]
+
+{ #category : #diagnostics }
+ConformanceActorCase >> waitForPendingSenders: anInteger of: anActorReference [
+	"Yield until anInteger senders wait for capacity of anActorReference's mailbox; a sender woken
+	for nothing (ADR-011 B.2) is not counted until it has parked again."
+	self waitUntil: [ ((self rowOf: anActorReference) at: 6) = anInteger ]
 ]
 
 { #category : #diagnostics }

@@ -913,19 +913,16 @@ impl Interpreter {
         }
         self.level0_chain_count(process);
         let layer = usize::from(table.with_issue(slot, |issue| issue.layer));
-        let restored_mask = process.cancel.mask_depth;
+        let mut recorded_mask = None;
         if let Some(chain) = process.attempt.as_deref_mut() {
             debug_assert!(
                 layer >= usize::from(chain.chain.released),
                 "a recovery never selects a checkpoint behind the frontier (ADR-028 D.5)"
             );
             if let Some(marks) = chain.layers.get(layer).map(|l| l.marks) {
-                debug_assert_eq!(
-                    (
-                        chain.layers[layer].checkpoint.mask_depth,
-                        chain.layers[layer].checkpoint.handlers <= process.handlers.len()
-                    ),
-                    (restored_mask, true),
+                recorded_mask = Some(chain.layers[layer].checkpoint.mask_depth);
+                debug_assert!(
+                    chain.layers[layer].checkpoint.handlers <= process.handlers.len(),
                     "a segment leaves the per-process state unchanged (ADR-028 B.2, I.1)"
                 );
                 {
@@ -980,6 +977,12 @@ impl Interpreter {
                 true
             }
         };
+        // The mask is compared once step 4 dropped the segment's frames: an `ensure:` activation
+        // whose protected block completed in the segment holds it until it leaves (slice WS-EN).
+        debug_assert!(
+            recorded_mask.is_none_or(|mask| mask == process.cancel.mask_depth),
+            "a segment leaves the per-process state unchanged (ADR-028 B.2, I.1)"
+        );
         let counters = self.world.level0_counters().worker(self.worker);
         bump(&counters.recovered, 1);
         let by = match cause {

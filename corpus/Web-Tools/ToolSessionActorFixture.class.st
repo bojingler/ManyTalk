@@ -1,4 +1,4 @@
-"Fixture of ToolSessionTest (ADR-017 J): an actor behaviour standing in for the listener actor and for an actor whose turn waits. It records into a SharedReference given as its spawn arguments — cell 1 the number of #stop messages received, cell 2 set when a waitOn: turn starts to wait, cell 3 (when the log has one) the pid the last cancelConnection: named, cell 4 (when the log has one) the pid the last cancelEvaluation: named (slice WS-E9.0) —, so a test observes from outside the actor that server.stop sent #stop and what server.cancelConnection and server.cancelEvaluation asked — the activity messages of slice WS-MV2 it takes and ignores —, and its waitOn: turn parks on a Future, so diag.waitChains has a known edge to show."
+"Fixture of ToolSessionTest (ADR-017 J): an actor behaviour standing in for the listener actor and for an actor whose turn waits. It records into a SharedReference given as its spawn arguments — cell 1 the number of #stop messages received, cell 2 set when a waitOn: turn starts to wait, cell 3 (when the log has one) the pid the last cancelConnection: named, cell 4 (when the log has one) the pid the last cancelEvaluation: named (slice WS-E9.0), cell 5 (when the log has one, an Array to begin with) the kinds of the activities told (slice WS-LIM) —, so a test observes from outside the actor that server.stop sent #stop and what server.cancelConnection and server.cancelEvaluation asked — the activity messages of slice WS-MV2 it takes and ignores —, and its waitOn: turn parks on a Future, so diag.waitChains has a known edge to show."
 Class {
 	#name : #ToolSessionActorFixture,
 	#superclass : #IdentityObject,
@@ -38,7 +38,8 @@ ToolSessionActorFixture >> cancelEvaluation: aPid [
 
 { #category : #activity }
 ToolSessionActorFixture >> noteActivity: aRecord [
-	"What a session tells the listener of its evaluations (HttpServer >> noteActivity:; slice WS-MV2): nothing to record here."
+	"What a session tells the listener of its evaluations (HttpServer >> noteActivity:; slice WS-MV2): its kind added to those in the log's fifth cell, when the log has one."
+	log size >= 5 ifTrue: [ log at: 5 put: ((log at: 5), { aRecord at: 1 }) asReadOnlyCopy ]
 ]
 
 { #category : #activity }

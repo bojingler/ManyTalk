@@ -241,7 +241,7 @@ ActorMailboxTest >> testClosingWhileSendersAwaitCapacity [
 	script checkpoint: #actorClosed.
 	script order: #actorClosing before: #actorClosed.
 	script order: #actorClosed before: #actorSendBeforeAcceptance.
-	self runSchedule: script during: [ | row |
+	self runSchedule: script during: [ | var row |
 		first at: 1 put: 1.
 		self waitUntil: [ self isProcessNamed: 'waiter009a' waitingOn: #checkpoint ].
 		"The holding turn has started (its slot went to the first sender), but under the parallel
@@ -249,7 +249,7 @@ ActorMailboxTest >> testClosingWhileSendersAwaitCapacity [
 		there, before it logs #holdStarted (about one seed in 1600 on fd163e2). Wait until it runs
 		its loop, so that closing cancels a running turn, as the scenario says."
 		self waitUntil: [ (self entriesOf: log) size = 3 ].
-		row := self rowOf: actor.
+		self waitUntil: [ row := self rowOf: actor. (row at: 6) = 2 ].
 		self assert: #(#accepting) equals: (row copyFrom: 2 to: 2).
 		self assert: #(2 3 2) equals: (row copyFrom: 4 to: 6).
 		control close.
@@ -292,7 +292,7 @@ ActorMailboxTest >> testActorClosingItselfAnswersEveryWaitingSender [
 	firstWaiter := self sendingTask: 'waiter009c' to: actor keeping: #keptByFirst request: false.
 	secondWaiter := self sendingTask: 'waiter009d' to: actor keeping: #keptBySecond request: true.
 	self waitUntil: [ (self isProcessNamed: 'waiter009c' waitingOn: #mailbox) and: [ self isProcessNamed: 'waiter009d' waitingOn: #mailbox ] ].
-	self assert: 2 equals: ((self rowOf: actor) at: 6).
+	self waitForPendingSenders: 2 of: actor.
 	flag at: 1 put: 1.
 	self assert: #keptByFirst equals: firstWaiter observation value.
 	self assert: #keptBySecond equals: secondWaiter observation value.

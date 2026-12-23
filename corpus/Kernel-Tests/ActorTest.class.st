@@ -124,7 +124,7 @@ ActorTest >> testTurnParkedOnARequestKeepsExclusion [
 	row := self actorRowNamed: 'asker'.
 	self assert: (row at: 3) notNil.
 	self assert: 1 equals: (row at: 4).
-	edge := self edgeOf: 'asker' in: (self waitChainOf: 'asker').
+	edge := self edgeOf: 'asker' in: (self waitChainOf: 'asker' size: 1).
 	self assert: (row at: 3) equals: (edge at: 1).
 	self assert: #future equals: (edge at: 3).
 	self assert: #queued equals: (edge at: 4).
@@ -362,6 +362,18 @@ ActorTest >> waitChainOf: aString [
 ]
 
 { #category : #support }
+ActorTest >> waitChainOf: aString size: anInteger [
+	"The wait chain with an edge of a turn of the actor named aString, from the first look that
+	shows it with anInteger edges: a process of the chain woken for nothing (ADR-011 B.2) has no
+	edge until it has parked again."
+	| var chain |
+	self waitUntil: [
+		chain := self waitChainOf: aString.
+		chain notNil and: [ (chain at: 1) size = anInteger ] ].
+	^ chain
+]
+
+{ #category : #support }
 ActorTest >> edgeOf: aString in: aChain [
 	"The edge { pid. actor. waitKind. request. target. targetPid. known } of aChain whose waiting
 	process is a turn of the actor named aString."
@@ -410,7 +422,7 @@ ActorTest >> testWaitChainsIdentifyTheRequestCycle [
 	b := self recorderOn: self newLog named: 'chainB'.
 	task := a request: #relayTo: with: b.
 	self waitUntil: [ (self isProcessNamed: 'chainA' waitingOn: #future) and: [ self isProcessNamed: 'chainB' waitingOn: #future ] ].
-	chain := self waitChainOf: 'chainA'.
+	chain := self waitChainOf: 'chainA' size: 2.
 	self assert: chain isReadOnly.
 	self assert: (chain at: 2).
 	self assert: 2 equals: (chain at: 1) size.
@@ -450,7 +462,7 @@ ActorTest >> testWaitChainsStopAtAnUnknownEdge [
 	task := Task execute: [ Processor activeProcess name: 'chainTask'. Checkpoint await: go. #released ].
 	waiter send: #waitOn: with: task observation.
 	self waitUntil: [ (self isProcessNamed: 'chainWaiter' waitingOn: #future) and: [ self isProcessNamed: 'chainTask' waitingOn: #checkpoint ] ].
-	chain := self waitChainOf: 'chainWaiter'.
+	chain := self waitChainOf: 'chainWaiter' size: 2.
 	self deny: (chain at: 2).
 	self assert: 2 equals: (chain at: 1) size.
 	first := (chain at: 1) at: 1.
@@ -591,7 +603,7 @@ ActorTest >> testWaitingSendersAreAdmittedInOrder [
 	"Companion §3.3–3.6, ADR-017 B.5: senders to a full waiting mailbox wait without holding a
 	worker or a record and are admitted in the order they began to wait, each through a slot
 	handed to it."
-	| log flag recorder first second row chains |
+	| log flag recorder first second var row var chains |
 	log := self newLog.
 	flag := SharedStorage size: 1 initial: 0.
 	recorder := (self recorderOn: log named: 'waiting' capacity: 1 admission: #wait reporter: nil) reference.
@@ -603,12 +615,13 @@ ActorTest >> testWaitingSendersAreAdmittedInOrder [
 	second := Task execute: [ Processor activeProcess name: 'secondSender'. recorder send: #note: with: #second. #sent ].
 	self waitUntil: [ self isProcessNamed: 'secondSender' waitingOn: #mailbox ].
 	"Section 31.1: both senders are counted and each waits on a known #pending edge to the
-	actor's active turn."
-	row := self actorRowNamed: 'waiting'.
+	actor's active turn. Each look is repeated until it shows both: a sender woken for nothing
+	(ADR-011 B.2) is not counted until it has parked again."
+	self waitUntil: [ row := self actorRowNamed: 'waiting'. (row at: 6) = 2 ].
 	self assert: 1 equals: (row at: 4).
-	self assert: 2 equals: (row at: 6).
-	chains := RuntimeDiagnostics waitChains select: [ :chain | (((chain at: 1) at: 1) at: 5) = 'waiting' ].
-	self assert: 2 equals: chains size.
+	self waitUntil: [
+		chains := RuntimeDiagnostics waitChains select: [ :chain | (((chain at: 1) at: 1) at: 5) = 'waiting' ].
+		chains size = 2 ].
 	chains do: [ :chain | | edge |
 		edge := (chain at: 1) at: 1.
 		self assert: #mailbox equals: (edge at: 3).

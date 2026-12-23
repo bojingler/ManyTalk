@@ -1,8 +1,8 @@
-"One MCP workspace as the endpoint keeps it (ADR-035 C.4, the administrator's decision D119 question 10; slice WS-MC1a): a durable tool session (D42's two processes) whose connection is an in-image channel (McpChannel), opened and closed by handle. I am the endpoint's side of it, process-owned: the handle (w and 16 hex digits of operating-system entropy: a name, not a capability), the name, the session's number, the queues — the inbox the endpoint puts the tool protocol's requests on, the outbox it takes the replies from, the request queue it hands the session SessionRequests through (the cancel of its evaluation) — and the control cell (cell 1 the state, 2 the front process's pid, 3 the pid of the running evaluation, which the evaluator records, 4 the handle, the evaluator's origin, and since slice WS-MC2 a test run's progress, which the evaluator writes while it runs one — 5 the tests done, 6 the tests selected, 7 the running test's name, 8 to 11 the tests passed, failed, erred and skipped so far, the partial counts of a run its cap or a cancel ends; the endpoint clears them before it sends a run (clearTestProgress); ADR-035 E.4; since slice WS-K31 the evaluator writes the tests done after the name — at a test's end the next test's — and the endpoint reads them before it), and what the endpoint keeps of the front process's Task: its observation and its cancellation capability, which any later process of the endpoint may use (as ServerConnection keeps them).
+"One MCP workspace as the endpoint keeps it (ADR-035 C.4, the administrator's decision D119 question 10; slice WS-MC1a): a durable tool session (D42's two processes) whose connection is an in-image channel (McpChannel), opened and closed by handle. I am the endpoint's side of it, process-owned: the handle (w and 16 hex digits of operating-system entropy: a name, not a capability), the name, the session's number, the queues — the inbox the endpoint puts the tool protocol's requests on, the outbox it takes the replies from, the request queue it hands the session SessionRequests through (the cancel of its evaluation) — and the control cell (cell 1 the state, 2 the front process's pid, 3 the pid of the running evaluation, which the evaluator records, 4 the handle, the evaluator's origin, and since slice WS-MC2 a test run's progress, which the evaluator writes while it runs one — 5 the tests done, 6 the tests selected, 7 the running test's name, 8 to 11 the tests passed, failed, erred and skipped so far, the partial counts of a run its cap or a cancel ends; since slice WS-LIM 12 the tests a run has left still running, as JSON text; the endpoint clears them before it sends a run (clearTestProgress); ADR-035 E.4; since slice WS-K31 the evaluator writes the tests done after the name — at a test's end the next test's — and the endpoint reads them before it; and 13 the text of an error that came up in a cancelled evaluation before it had ended, which the front process adds to its answer; slice WS-LIM), and what the endpoint keeps of the front process's Task: its observation and its cancellation capability, which any later process of the endpoint may use (as ServerConnection keeps them).
 
-The front process is spawned as a Task (serveNumber:handle:name:inbox:outbox:requests:control:sourcesWriter:): named 'session <number> mcp <name>' (ToolSession class >> processNameFor:role:name:), it records its pid, builds the channel and a ToolSession made a workspace (beWorkspace:named:) and durable (serveAs:token:queue:control:, which spawns the evaluator actor 'session <number> evaluations'), with no grace period: once the channel ends, the session retires as soon as no evaluation runs. Only values, shared references and the sources writer's reference cross into it.
+The front process is spawned as a Task (serveNumber:handle:name:inbox:outbox:requests:control:sourcesWriter:cancelGrace:): named 'session <number> mcp <name>' (ToolSession class >> processNameFor:role:name:), it records its pid, builds the channel and a ToolSession made a workspace (beWorkspace:named:) and durable (serveAs:token:queue:control:, which spawns the evaluator actor 'session <number> evaluations'), with no grace period: once the channel ends, the session retires as soon as no evaluation runs. Only values, shared references and the sources writer's reference cross into it.
 
-The calls. One call at a time is in the session (current): the evaluator answers one request at a time anyway, so a second evaluate waits for the first (E.4), and a call still queued is cancelled by dropping it. A call is sent as one to four requests (the inspect tool reads four operations), each with an id of the endpoint's, and is answered when all their replies are back. lastUsed is the monotonic time of the last call naming me, from which the idle close counts.
+The calls. One call at a time is in the session (current): the evaluator answers one request at a time anyway, so a second evaluate waits for the first (E.4), and a call still queued is cancelled by dropping it. A call is sent as one request or several (the inspect tool reads four operations, release has one for each handle), each with an id of the endpoint's, and is answered when all their replies are back; a cancel is for all of them (cancelEvaluationIn:; slice WS-LIM). lastUsed is the monotonic time of the last call naming me, from which the idle close counts.
 
 The dependency registry (ADR-035 K.2, K.4; the administrator's decision D140; slice WS-MV3). I am a dependent of the image's code: my dependent (CodeDependent workspace: my handle — the owner word of my tool requests, ToolSession >> writer —) is told through my notice queue, which holds CodeDependent noticeLimit undelivered notices and counts what it misses by a gap mark. The endpoint registers what my reads read and what watch names, drains the queue at every slice (takeNotices:) into my pending notices — at most CodeDependent noticeLimit, the rest counted (noticesMore) and told as one notice that more of what I took into account changed —, and a reply to a call naming me heads them: that delivers them (deliver:), K.4 item 1. They replace C.4's changes made elsewhere, which named every change of anyone else (toolset 1): a notice names a change of what I registered, and a gap of the endpoint's feed comes as a gap notice. The client is the Claude Code session that opened me (open_workspace's client, the workflow skill's ${CLAUDE_SESSION_ID}): a name the model passes, no credential — it chooses which workspaces the hook's notices tool counts, nothing else. My watch task (watch_changes) and my approval task (a write answered as a task awaiting the user, during which my other writes are refused awaitingApproval) are at most one each.
 
@@ -10,7 +10,7 @@ The writer (the administrator's decision D144; slice WS-MV7): my client — the 
 Class {
 	#name : #McpWorkspace,
 	#superclass : #IdentityObject,
-	#instVars : [ 'handle', 'name', 'number', 'inbox', 'outbox', 'requests', 'control', 'observation', 'cancellation', 'lastUsed', 'queue', 'current', 'closed', 'opened', 'client', 'dependent', 'noticeQueue', 'notices', 'noticesMore', 'watchTask', 'approvalTask', 'lowSpaceTold' ],
+	#instVars : [ 'handle', 'name', 'number', 'inbox', 'outbox', 'requests', 'control', 'observation', 'cancellation', 'lastUsed', 'queue', 'current', 'closed', 'opened', 'client', 'dependent', 'noticeQueue', 'notices', 'noticesMore', 'watchTask', 'approvalTask', 'lowSpaceTold', 'lastRequestId', 'stillRunning' ],
 	#category : 'Mcp-Server'
 }
 
@@ -44,13 +44,13 @@ McpWorkspace class >> safeName: aStringOrNil number: anInteger [
 ]
 
 { #category : #'instance creation' }
-McpWorkspace class >> open: aNumber named: aName sourcesWriter: aWriterOrNil [
-	"Open a workspace: its queues and control cell, its handle, and the Task of its front process (serveNumber:...), spawned by the calling process — the endpoint's."
-	^ self basicNew setNumber: aNumber name: aName; spawnWith: aWriterOrNil
+McpWorkspace class >> open: aNumber named: aName sourcesWriter: aWriterOrNil cancelGrace: millisecondsOrNil [
+	"Open a workspace: its queues and control cell, its handle, and the Task of its front process (serveNumber:...), spawned by the calling process — the endpoint's. millisecondsOrNil is what the session gives a cancelled turn to end (ToolSession >> cancelGraceMillis:; slice WS-LIM), nil for its default."
+	^ self basicNew setNumber: aNumber name: aName; spawnWith: aWriterOrNil cancelGrace: millisecondsOrNil
 ]
 
 { #category : #serving }
-McpWorkspace class >> serveNumber: aNumber handle: aHandle name: aName inbox: anInbox outbox: anOutbox requests: aRequestQueue control: aControl sourcesWriter: aWriterOrNil [
+McpWorkspace class >> serveNumber: aNumber handle: aHandle name: aName inbox: anInbox outbox: anOutbox requests: aRequestQueue control: aControl sourcesWriter: aWriterOrNil cancelGrace: millisecondsOrNil [
 	"The body of a workspace's front process (ADR-035 C.4): name the process, record its pid in the control cell, and run a ToolSession over the channel as an MCP workspace's durable session until it retires."
 	| session |
 	Processor activeProcess name: (ToolSession processNameFor: aNumber role: #mcp name: aName).
@@ -60,6 +60,7 @@ McpWorkspace class >> serveNumber: aNumber handle: aHandle name: aName inbox: an
 	session beWorkspace: aHandle named: aName.
 	session sourcesWriter: aWriterOrNil.
 	session graceMillis: 0.
+	session cancelGraceMillis: millisecondsOrNil.
 	session serveAs: aNumber token: SessionToken generate queue: (SharedQueue on: aRequestQueue) control: aControl.
 	session run.
 	^ nil
@@ -77,17 +78,18 @@ McpWorkspace >> setNumber: aNumber name: aName [
 	noticeQueue := SharedQueue new: CodeDependent noticeLimit.
 	dependent := CodeDependent workspace: handle notifying: noticeQueue reference.
 	notices := OrderedCollection new.
-	noticesMore := 0
+	noticesMore := 0.
+	lastRequestId := 0
 ]
 
 { #category : #initialization }
-McpWorkspace >> spawnWith: aWriterOrNil [
+McpWorkspace >> spawnWith: aWriterOrNil cancelGrace: millisecondsOrNil [
 	"Make the queues and the control cell, and spawn the front process's Task, keeping its observation and cancellation capability."
 	| task inboxReference outboxReference requestsReference controlReference sessionNumber sessionHandle sessionName |
 	inbox := SharedQueue new: 64.
 	outbox := SharedQueue new: 256.
 	requests := SharedQueue new: 16.
-	control := SharedStorage size: 11 initial: nil.
+	control := SharedStorage size: 13 initial: nil.
 	control at: 1 put: #request.
 	control at: 4 put: handle.
 	inboxReference := inbox reference.
@@ -108,7 +110,8 @@ McpWorkspace >> spawnWith: aWriterOrNil [
 			outbox: outboxReference
 			requests: requestsReference
 			control: controlReference
-			sourcesWriter: aWriterOrNil ].
+			sourcesWriter: aWriterOrNil
+			cancelGrace: millisecondsOrNil ].
 	observation := task observation.
 	cancellation := task cancellation.
 	"Slice WS-K89: the front process's settlement — retired, cancelled, failed — signals the endpoint. The answer, true when it has settled already, is not needed: the endpoint's next round looks at hasEnded after this, so a settlement before the registration is seen there."
@@ -175,9 +178,15 @@ McpWorkspace >> testCounts [
 ]
 
 { #category : #'test runs' }
+McpWorkspace >> testsStillRunning [
+	"The tests the running or the last run cancelled and left, still running then (control cell 12, written by the evaluator as it leaves them; slice WS-LIM), an Array of Dictionaries { test, pid, process }, empty for none."
+	^ (control at: 12) ifNil: [ #() ] ifNotNil: [ :text | Json parse: text ]
+]
+
+{ #category : #'test runs' }
 McpWorkspace >> clearTestProgress [
-	"Before a test run is sent: the progress cells of an earlier run cleared (5 to 11), so that what the endpoint reads is this run's."
-	5 to: 11 do: [ :index | control at: index put: nil ]
+	"Before a test run is sent: the progress cells of an earlier run cleared (5 to 12), so that what the endpoint reads is this run's."
+	5 to: 12 do: [ :index | control at: index put: nil ]
 ]
 
 { #category : #'test runs' }
@@ -250,17 +259,30 @@ McpWorkspace >> hasEnded [
 ]
 
 { #category : #requests }
-McpWorkspace >> send: aRequestText [
-	"Put one request of the tool protocol on the inbox."
+McpWorkspace >> send: aRequestText id: anInteger [
+	"Put one request of the tool protocol, whose id is anInteger, on the inbox; the ids of my requests ascend."
+	lastRequestId := anInteger.
 	inbox nextPut: aRequestText
 ]
 
 { #category : #requests }
-McpWorkspace >> cancelEvaluationIn: aPid [
-	"Hand the session the cancel of its evaluation running in aPid, as the listener hands a tab's session one (SessionRequest #cancelEvaluation): the session cancels it through the request it made. Answers whether it was handed (false while the queue is full)."
+McpWorkspace >> cancelEvaluationIn: aPidOrNil [
+	"Hand the session the cancel of the call whose turn runs in the process aPidOrNil, or of whatever call it has for nil, as the listener hands a tab's session one (SessionRequest #cancelEvaluation): the session cancels every request sent so far that is not answered (ToolSession >> cancelRequestsThrough:in:; slice WS-LIM), since a call may be several. Answers whether it was handed (false while the queue is full)."
 	requests isFull ifTrue: [ ^ false ].
-	requests nextPut: (SessionRequest cancelEvaluation: aPid).
+	requests nextPut: (SessionRequest cancelEvaluation: aPidOrNil through: lastRequestId).
 	^ true
+]
+
+{ #category : #requests }
+McpWorkspace >> noteStillRunning: anObject [
+	"The stillRunning of an error the session answered with: the turn it gave up (ToolSession >> giveUp:; slice WS-LIM)."
+	stillRunning := anObject
+]
+
+{ #category : #requests }
+McpWorkspace >> hasGivenUp: aPid [
+	"Whether the session said of the process aPid that it was asked to stop and still ran (noteStillRunning:) — in a reply's text, so its shape is looked at."
+	^ (stillRunning isKindOf: Array) and: [ stillRunning anySatisfy: [ :each | (each isKindOf: Dictionary) and: [ (each at: 'pid' ifAbsent: [ nil ]) = aPid ] ] ]
 ]
 
 
@@ -377,7 +399,7 @@ McpWorkspace >> approvalTask: anMcpTaskOrNil [
 
 { #category : #watching }
 McpWorkspace >> watchQueues [
-	"Register the active process — the endpoint's, which opens me — as the watcher of what my session and the registry put for it (slice WS-K89; SharedReference >> watchAt:): a reply or push on the outbox, a notice, the running evaluation's pid (control cell 3, which a cancel waits for), a test run's tests done (5), and the room a full request queue gets back (a cancel that waits for it); spawnWith: watches the front process's settlement too (Future >> watchSettlement). Every one signals the endpoint, which waits without polling."
+	"Register the active process — the endpoint's, which opens me — as the watcher of what my session and the registry put for it (slice WS-K89; SharedReference >> watchAt:): a reply or push on the outbox, a notice, the running evaluation's pid (control cell 3, by which I am busy or idle), a test run's tests done (5), and the room a full request queue gets back (a cancel that waits for it); spawnWith: watches the front process's settlement too (Future >> watchSettlement). Every one signals the endpoint, which waits without polling."
 	outbox watchPuts.
 	noticeQueue watchPuts.
 	requests watchTakes.

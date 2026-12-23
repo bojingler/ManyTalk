@@ -9,6 +9,16 @@ and commands, the branch's hood items H1 to H14 —, which goes into ManyTalk's 
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
 hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
 
+## Since the slice 6o
+
+### Under the hood
+
+- **A step limit and a cancellation, after main's D211 and D212** (hood row H3; ADR-019 B.12 as
+  amended). A cleanup of `ensure:` now runs to its end when a cancellation waits, so the limit is
+  what ends one that loops inside a transaction; a request made meanwhile is delivered after the
+  transaction's failure. A cancellation whose cleanup failed still wins over the limit, and one
+  whose place a layer's failure took is delivered after it, where the limit would have lost it.
+
 ## After TM6 — the history format's version 12 (slice 6o)
 
 - **A call to the recipient is written with the attempt it was sent under and the time it was

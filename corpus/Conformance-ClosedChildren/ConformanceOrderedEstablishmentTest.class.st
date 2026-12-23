@@ -71,8 +71,10 @@ ConformanceOrderedEstablishmentTest class >> grantedMemberAt: anInteger cells: c
 	transaction-local grant (the complete disjoint plan). C0 is held at #c0Named078. C1 fails
 	validly — it reads nothing C0 writes. C2 waits until the ordinary writer is parked on its cell,
 	notes it, and then waits for the derived cancellation; its ensure: block, run when it accepts
-	the cancellation, notes whether the writer is still parked — the grant still held. C3 writes its
-	cell and completes ahead, a success."
+	the cancellation, notes whether the writer is still parked — the grant still held —: whether one
+	of many looks finds it parked, since a parked process may be awake for nothing during one
+	(ADR-011 B.2). C3 writes its cell and completes ahead, a success."
+	| var tries |
 	ConformanceClosedChildCase memberAt: anInteger.
 	anInteger = 0 ifTrue: [
 		Checkpoint reach: #c0Named078.
@@ -89,8 +91,13 @@ ConformanceOrderedEstablishmentTest class >> grantedMemberAt: anInteger cells: c
 	  ConformanceClosedChildCase note: #c2Holds078.
 	  ConformanceClosedChildCase spinUntilCancelled ]
 		ensure: [
-			ConformanceClosedChildCase note: 'c2Cleanup078 writerParked ' , (RuntimeDiagnostics processes anySatisfy: [ :row |
-				(row at: 2) = aWriterRole and: [ (row at: 4) == #waiting and: [ (row at: 5) == #access ] ] ]) printString ].
+			tries := 0.
+			[ (RuntimeDiagnostics processes anySatisfy: [ :row |
+				(row at: 2) = aWriterRole and: [ (row at: 4) == #waiting and: [ (row at: 5) == #access ] ] ])
+					or: [ tries >= 10000 ] ] whileFalse: [
+				tries := tries + 1.
+				Processor yield ].
+			ConformanceClosedChildCase note: 'c2Cleanup078 writerParked ' , (tries < 10000) printString ].
 	^ #c2
 ]
 

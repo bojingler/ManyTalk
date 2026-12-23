@@ -59,6 +59,11 @@ evaluationCancelled: the test run was cancelled (cancel_evaluation or a Processe
 manytalk test --project; the workspace and its objects go on
 ```
 
+A test past its limit that goes on, in its cleanup (`ensure:`, `tearDown`) for one, is left 2 s
+later: an error naming its process, listed in `stillRunning` with it, and the tests after it run.
+One of those may fail because of what the left test still does: read `stillRunning` before such a
+failure, and run the later test alone.
+
 Cancelling the request in Claude Code ends the run with no reply; `close_workspace` cancels it and
 closes the workspace.
 

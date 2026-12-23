@@ -3,6 +3,12 @@
 //! primitives (`corpus/PRIMITIVES.md` "Exceptions and unwinding") are stepped here; runtime
 //! faults become Smalltalk exceptions signalled from the middle of a bytecode.
 //!
+//! **A cancellation's cleanup** (§8.3, §8.5; ADR-003's amendment of slice WS-CX): a handler outside
+//! a cleanup that an accepted cancellation runs is found for its error and runs, but no transfer
+//! other than a termination leaves such a cleanup: the cancellation goes on instead
+//! (`Marker::CancellationCleanup`, `Interpreter::end_cleanup`). A failure that a scope's or a
+//! transaction's boundary below establishes from the error replaces it (§8.7, §8.9).
+//!
 //! **The scope boundary** (ADR-018 E.6, §10.8): an unwind stops at a task scope's exit frame
 //! whose body still runs as it stops at an `ensure:` activation — whichever is innermost — and
 //! hands the frame its pending transfer (`Interpreter::begin_scope_exit`), never discarding it
@@ -73,9 +79,10 @@ impl Interpreter {
     }
 
     /// Local return of `value` from the top frame: writes the pc back into a materialised
-    /// context, marks an `Unwind` frame below as `done` when its protected block completed
-    /// normally (the `ensure:` body runs the cleanup itself from here on), and delivers the
-    /// value into the receiver slot.
+    /// context, delivers the value into the receiver slot and, when the frame below is an
+    /// `ensure:` activation whose protected block this return completes, marks it and raises the
+    /// cancellation mask for the cleanup its body runs itself from here on
+    /// ([`Process::protected_block_returned`]).
     pub(crate) fn return_from_top(
         &mut self,
         heap: &mut Heap,
@@ -108,11 +115,7 @@ impl Interpreter {
         match process.top_index() {
             None => self.finish(process, value),
             Some(below) => {
-                if let Marker::Unwind { done: false } = process.frames[below].marker
-                    && !process.frames[below].is_native()
-                {
-                    process.frames[below].marker = Marker::Unwind { done: true };
-                }
+                process.protected_block_returned(below);
                 Step::Continue
             }
         }
@@ -120,7 +123,8 @@ impl Interpreter {
 
     /// Starts or continues the unwind of `pending`: runs the innermost pending cleanup above the
     /// transfer's floor (one per call, through an `UnwindContinue` frame), or completes the
-    /// transfer when none is left.
+    /// transfer when none is left. A transfer that would leave the cleanup of an accepted
+    /// cancellation ends that cleanup, and the cancellation goes on in its place (slice WS-CX).
     ///
     /// A cancellation's unwinding in a member of a doomed transaction abandons instead, its frames
     /// above its boundary dropped without their cleanups (ADR-020 E.3; slice WS-F4.2;
@@ -174,13 +178,51 @@ impl Interpreter {
             Pending::Terminate(_) => 0,
         };
         let cleanup = process.next_cleanup_above(floor);
+        let boundary = crate::structured::innermost_boundary(process, floor);
+        // Slice WS-CX (§8.3, §8.5; ADR-003's amendment): the cleanup of an accepted cancellation
+        // is as far as any other transfer goes. A handler's return or retry, a resumption or a
+        // non-local return whose target lies below it ends the cleanup, and the cancellation goes
+        // on. What such a transfer meets above it — a cleanup inside the cleanup, a scope or a
+        // transaction it opened — acts first, as for every transfer; a boundary below it is the
+        // cancellation's to meet. Such a cleanup holds the mask, so an unmasked process has none.
+        if process.cancel.mask_depth != 0
+            && !matches!(pending, Pending::Terminate(_))
+            && let Some(running) = process.cancellation_cleanup_above(floor)
+            && boundary.max(cleanup).is_none_or(|i| running > i)
+        {
+            process.drop_frames_above(running);
+            return self.end_cleanup(heap, process);
+        }
         // ADR-018 E.6: a task scope's boundary stops the unwind as an `ensure:` does; whichever
         // is innermost acts first. ADR-019 B.5, B.7: so does a transaction's boundary while its
         // attempt is open — every transfer out of the attempt reaches it, after the in-scope
         // cleanups ran tentatively, and it commits or aborts before the transfer goes on.
-        if let Some(boundary) = crate::structured::innermost_boundary(process, floor)
+        if let Some(boundary) = boundary
             && cleanup.is_none_or(|i| boundary > i)
         {
+            // §8.9: a failure that takes an accepted cancellation's place in a scope retains it.
+            // §17.3, ADR-020 E.5: an attempt notes which failure it is, before the export that may
+            // ask for a retry. One it noted earlier may be leaving still while another failure
+            // discards a layer, so only the attempt's own boundary ends its note here.
+            let failure = match pending {
+                Pending::Terminate(Termination::Unhandled(exception)) => exception,
+                _ => Oop::NULL,
+            };
+            let replaced =
+                !failure.is_null() && process.cancellation_cleanup_above(boundary).is_some();
+            let own = matches!(
+                process.frames[boundary].kind,
+                FrameKind::Native(
+                    NativeKind::AtomicBoundary { .. } | NativeKind::ChildBoundary { .. }
+                )
+            );
+            if let Some(attempt) = process.attempt.as_deref_mut() {
+                if replaced {
+                    attempt.note_replaced_request(failure, attempt.layers.len());
+                } else if own && matches!(pending, Pending::Terminate(_)) {
+                    attempt.keep_replaced_request(failure);
+                }
+            }
             process.drop_frames_above(boundary);
             let transfer = mt_process::ExitTransfer::Pending(pending);
             match process.frames[boundary].kind {
@@ -200,7 +242,7 @@ impl Interpreter {
                 FrameKind::Native(NativeKind::ChildBoundary { .. }) => {
                     self.begin_child_exit(process, boundary, transfer);
                 }
-                _ => self.begin_scope_exit(process, boundary, transfer),
+                _ => self.begin_scope_exit(process, boundary, transfer, replaced),
             }
             return Step::Continue;
         }
@@ -213,6 +255,24 @@ impl Interpreter {
             return self.invoke_block(heap, process, block, &[]);
         }
         self.complete_unwind(heap, process, pending)
+    }
+
+    /// The cleanup the unwinder ran has ended, its `UnwindContinue` frame on top: the frame goes,
+    /// the mask with it, and the transfer it holds goes on. The frame of a cancellation's cleanup
+    /// stays on the stack until `unwind` drops it on its way: that is where `Process::arm_cleanup`
+    /// looks for the mark it hands on to the next cleanup (slice WS-CX), whatever ended this one.
+    fn end_cleanup(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
+        let Some(frame) = process.frames.last().copied() else {
+            return Step::Error(VmError::NotRunnable);
+        };
+        let FrameKind::Native(NativeKind::UnwindContinue(pending)) = frame.kind else {
+            return Step::Error(VmError::Layout("a cleanup without its continuation"));
+        };
+        if frame.marker != Marker::CancellationCleanup {
+            process.pop_frame();
+            process.stack.truncate(frame.receiver_slot());
+        }
+        self.unwind(heap, process, pending)
     }
 
     fn complete_unwind(
@@ -313,13 +373,7 @@ impl Interpreter {
                 };
                 self.unwind(heap, process, Pending::HandlerReturn { handler, value })
             }
-            NativeKind::UnwindContinue(pending) => {
-                let Some(f) = process.pop_frame() else {
-                    return Step::Error(VmError::NotRunnable);
-                };
-                process.stack.truncate(f.receiver_slot());
-                self.unwind(heap, process, pending)
-            }
+            NativeKind::UnwindContinue(_) => self.end_cleanup(heap, process),
             NativeKind::AfterFault(completion) => {
                 let value = pop_operand(process, index).unwrap_or(self.nil);
                 let Some(f) = process.pop_frame() else {

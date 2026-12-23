@@ -846,7 +846,10 @@ exit protocol with the mask raised, then lets the transfer continue or replaces 
   children, unwinds the body (its cleanups run), waits until every child has settled, and signals
   from below the boundary a `ScopeFailure` whose `cause` is the body's error B and whose
   `failures` are the undelivered child failures (§10.8: "signal scope failure containing B";
-  F-34.3-075: a failure already delivered by a join is not added again). Resumable exceptions
+  F-34.3-075: a failure already delivered by a join is not added again). Where B escaped a cleanup
+  that an accepted cancellation of the body ran, the failure's `cancellation` is set (§8.9: it
+  "retains applicable cancellation information"; slice WS-CX, 2026-12-23: until then it was only
+  where a child had been cancelled too). Resumable exceptions
   that are not errors (`Notification`, `Warning`) pass the boundary with their ordinary semantics
   (corpus choice).
 - **Accepted cancellation**: close, propagate, settle, then deliver cancellation, or the scope
@@ -4738,6 +4741,15 @@ the executor's quantum (the interpreter's steps), the time to a safepoint and AD
 (attention, cancellation and yields are polled at every send and backward jump whatever the
 budget, and `run_quanta` parks mid-quantum), the run-on bound in steps, and the claim's rule
 (§27.4: no claimed position waits behind an invocation that waits or spins).
+
+## Amendment (E.5 in a cleanup after a normal end; slice WS-EN, 2026-12-22)
+
+E.5's owner "already masked — a join inside an `ensure:` cleanup" was masked only when the
+unwinder ran the cleanup. Since ADR-003's amendment of slice WS-EN the cleanup is masked as well
+when the `ensure:` activation runs it after its receiver completed. A join, a scope's exit or a
+structured operation there therefore begins with `accepts` false on both paths: the request stays
+pending, is not counted as C and cancels no child of the scope, and the owner's first cancellation
+point after the cleanup delivers it. E.5 and E.6 are unchanged.
 
 ## Implementation notes of slice WS-K73 (what an execution holds as its own, 2026-12-08)
 

@@ -239,6 +239,8 @@ pub struct MemberLink {                 // the record of a member (B.3)
 //   witness: WitnessLog                a candidate's datums, every member's verdicts (D.3)
 //   nested_spare: Oop                  an unspent reservation of an outermost layer, reused (F.5)
 //   accepted_request: bool             its join consumed its owner's cancellation request (E.5)
+//   replaced_by: Oop                   the failure in the place of a cancellation it accepted (E.5)
+//   replaced_layers: usize             the layers open around that failure (E.5)
 //   deferred_returns: Vec<LeaseIdx>    a member's explicit returns, due at its establishment (H.7)
 //   report: Option<AttemptId>          a member's report label from its export to its hand-in
 //                                      (F.2; added by WS-X2.1, see its implementation notes)
@@ -885,6 +887,29 @@ three legs: F with C handled and committed, with no second cancellation; an acce
 forced retry; and F with C handled, then an abort by another exception, the request delivered after
 it (R.4).
 
+*Amended 2026-12-23 (slice WS-CX): a cancellation accepted in the attempt whose place a failure
+took* (§8.7; ADR-003's amendment of the slice). Its cleanup failed, and the exception reached a
+layer's boundary or the attempt's own. Until then nothing in the attempt recorded the cancellation,
+so a retry erased it, against §17.3 ("Retry does not erase independently delivered cancellation").
+The unwinder now notes that exception in `Attempt.replaced_by` as it hands it to the boundary,
+before the export, which may itself ask for a retry; a layer's crossing puts its reconstruction in
+its place. While that failure leaves, it stands for the cancellation, and nothing is re-armed:
+handled outside the transaction, it ends the matter (§8.9), as a commit does after it was handled
+inside. Whatever else discards the attempt makes the note the acceptance above
+(`Attempt::keep_replaced_request`), and the rollback re-arms it once: a retry — a conflict later in
+the attempt, or in the export of that very failure —, whose retry point delivers it, and an abort by
+another exception or a witness exhaustion (F.6), after which it is delivered outside the
+transaction, as one that a join accepted. The note carries the number of layers open where it was
+made, fewer once one has merged (`Attempt.replaced_layers`): a layer that another failure discards
+ends the note only where the noted failure dies with it, so that a layer's failure handled in a
+cleanup or a handler of the noted one, which is still leaving, changes nothing. Where a cleanup that
+the noted failure itself runs fails (`[ a layer ] ensure: [ 1 / 0 ]`), that other exception aborts
+the transaction, and the cancellation is delivered after it; without the layer the cancellation's
+mark is still on the stack there, and the second failure takes its place as the first had. A
+cancellation accepted outside the attempt is no part of this. `CleanupCancellationTest` has each
+case. A task scope cannot stand in an attempt (§10.6), and a collection's join notes its acceptance
+itself, as above.
+
 **E.6 Parent recovery after mixed outcomes** (§20.8, §20.10; F-34.3-004). Every member settles
 before the outcome is delivered (D.1's last line); a failure (F, with or without C) is delivered in
 the parent's valid transactional execution as the operation's non-resumable aggregate (H.4), whose
@@ -1460,7 +1485,11 @@ nested admission parks for its turn (H.6), and so does one whose access meets a 
 precedes it (D.3; D35, question 10): the access parks at ADR-019 F.3's `ReExecute` frame, waiting on
 `WaitReason::Turn`, before its verdict reaches the candidate's evaluation, and after the candidate's
 promotion it re-executes under the authority then applicable — E_i's, in which that grant has
-returned. Running on would only produce work that D.2's item 3 invalidates. Which verdicts can
+returned. *Amended by slice WS-WK:* a wake that brings neither its turn nor a doom nor a
+cancellation request leaves the candidate waiting there, at a nested admission too, without
+executing the access again (ADR-011's fix notes "WS-WK"); before, one that came after the grant's
+return and before the turn let it through ahead of its turn.
+Running on would only produce work that D.2's item 3 invalidates. Which verdicts can
 differ is thus settled per half: none in M6a, where every member is a head; in M6b exactly those a
 candidate meets on a preceding position's grant, which it never acts on. A candidate that reaches
 `atomicNested:` does not park, since a layer is part of its member's record and runs under the same

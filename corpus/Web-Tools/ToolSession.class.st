@@ -26,13 +26,13 @@ Restricted Level 0 in the tools (ADR-022 N.1, N.3 and ADR-008 as amended; slice 
 
 The System reporter (slice WS-E10.2; section 31, 29.1, 21.6), three operations of the front process. diag.system answers in one reply what the System view shows (systemDiagnostics): { wordBytes, options, heap, collections, compactions, copyThreads, ledger, actors, weakReferences, levelZero, localSpace, triggers, pauses, idleTrigger, transactions, jit, tunables } — the options the session runs with, the heap now with the pauses' share of the session's wall time (heapNow:collections:compactions:; RuntimeDiagnostics heap), the count-up's record, the ledger's, the actors' and the weak references' counts and Level 0's record under a Level 0 form, read generically, since slice WS-Y4 the process-local young space's counters grouped as the page shows them (localSpaceDiagnostics; { on } alone without manytalk --low-latency), since slice WS-E11 the pressure counters — the collections by what asked for them and by their pause (triggersOver:, pausesOver: over RuntimeDiagnostics collections), the idle trigger's counts (RuntimeDiagnostics idleTrigger), the session's transaction totals (RuntimeDiagnostics transactions) and the JIT's reading (jitDiagnostics over RuntimeDiagnostics jit) —, and the settings system.set changes (tunablesOver:compactions:). system.collectGarbage { compacting? } runs one requested collection — RuntimeDiagnostics collectGarbage, or collectGarbageCompacting with compacting true, which copies under never — and answers { compacting, compacted, collections, pauseMillis, before, after } (heapSample). system.set { name, value } changes the copy threads (copyThreads, 1 to copyThreadsMaximum, manytalk --gc-threads' meaning) or the compaction setting (compaction, one of compactionSettings) from the next collection on, through RuntimeDiagnostics copyThreads: and compactionSetting:, and answers { name, value, previous }; badRequest for another name or value, refused { reason, text } when the runtime refuses, before any change. All three read or set implementation observations and controls of the implementation (section 31), never lifecycle state: setting them changes no reference semantics.
 
-Durable sessions (the owner's decision D42, slice WS-E9.0; ADR-008 as amended). Served by manytalk serve, a session outlives its connection and is two processes. Its connection task, once the listener made it a new session (ConnectionTask >> serveDurable:), becomes the session's front process, named 'session <number>', and calls serveAs:token:queue:control:: the session's number, its id (a SessionToken: 16 bytes of operating-system entropy, compared in constant time, never printed; the page keeps it in the tab's sessionStorage and presents it when it connects), its request queue and the control cell, after which the front process spawns the session's evaluator actor, named evaluatorNameFor: the number ('session <number> evaluations'), whose behaviour is a ToolEvaluator holding the inspector's objects and the kept regions. The split's line is evaluatorOperations: eval.evaluate, inspect.object, inspect.fields, inspect.id, inspect.release, inspect.elements, diag.owner and lifecycle.regions are forwarded to the evaluator — the request's text as it arrived, one actor request each (forward:op:args:id:), answered in the evaluator's turns in their order, each turn answering the reply as JSON text, a String, which crosses back as a value; nothing of the session's objects crosses — while every other operation is answered by the front process at once: the browser (code.*), the processes and regions views (diag.*, lifecycle.self), the transcript, session.ping and server.*. The front process keeps serving while an evaluation runs: each slice (serveSlice) pushes the transcript and code changes, delivers the evaluator's answers that are ready in the order of the requests (deliverAnswers), takes what the listener handed over (takeRequests) and handles one message when one is waiting within the poll slice. When the connection ends the session detaches: it keeps its subscriptions (the queued transcript text waits for the next connection), and an evaluation that ends meanwhile is kept and pushed on the reattach as eval.completed { result | error, purpose }; it waits for a reattach for graceMillis (detachedGraceMillis, a minute, by default) and for as long as an evaluation runs, then the grace period again, and then retires: it asks the listener to forget its id (retireSession:), closes what was handed over meanwhile, closes its evaluator and ends. A SessionRequest #attach on its queue — a newer connection that presented the session's id — reattaches a detached session, and takes over an attached one: the older connection gets the push session.takenOver { number } and is closed, and its page does not reconnect by itself. Every connection the session adopts gets the push session.attached { session, number, resumed, evaluating, evaluator, graceMillis } first — the id, which the page stores and never shows; resumed false for a new session —, and the answers of an earlier connection's requests other than an evaluation are dropped. server.cancelEvaluation { pid } cancels the evaluation that runs in the process pid: this session's own — the evaluator's turn recorded its pid in the control cell's third cell — through the request the front process made, whose cancellation is the front process's own (ADR-011 C.5: the request's Task is owner-bound to it), or another session's through the listener (HttpServer >> cancelEvaluation:), which hands that session a #cancelEvaluation; the evaluation's reply is then the error evaluationCancelled, and the session, its socket, its other tools and the inspector's other objects go on — the evaluator actor and its domain stay, and an actor's turn is cancelled alone (ADR-017 D.2). server.evaluations answers { evaluations: [{ pid, session, evaluator, own }] }, the turns the sessions' evaluator actors run now (RuntimeDiagnostics actors; an evaluator is named after its session), for the processes view's Cancel… buttons. Without serveAs:token:queue:control: — a session the tests or another package build over a connection of their own — nothing of this applies: the session evaluates and inspects in its own process, and run ends with its connection, as before.
+Durable sessions (the owner's decision D42, slice WS-E9.0; ADR-008 as amended). Served by manytalk serve, a session outlives its connection and is two processes. Its connection task, once the listener made it a new session (ConnectionTask >> serveDurable:), becomes the session's front process, named 'session <number>', and calls serveAs:token:queue:control:: the session's number, its id (a SessionToken: 16 bytes of operating-system entropy, compared in constant time, never printed; the page keeps it in the tab's sessionStorage and presents it when it connects), its request queue and the control cell, after which the front process spawns the session's evaluator actor, named evaluatorNameFor: the number ('session <number> evaluations'), whose behaviour is a ToolEvaluator holding the inspector's objects and the kept regions. The split's line is evaluatorOperations: eval.evaluate, inspect.object, inspect.fields, inspect.id, inspect.release, inspect.elements, diag.owner and lifecycle.regions are forwarded to the evaluator — the request's text as it arrived, one actor request each (forward:op:args:id:), answered in the evaluator's turns in their order, each turn answering the reply as JSON text, a String, which crosses back as a value; nothing of the session's objects crosses — while every other operation is answered by the front process at once: the browser (code.*), the processes and regions views (diag.*, lifecycle.self), the transcript, session.ping and server.*. The front process keeps serving while an evaluation runs: each slice (serveSlice) pushes the transcript and code changes, delivers the evaluator's answers that are ready in the order of the requests (deliverAnswers), takes what the listener handed over (takeRequests) and handles one message when one is waiting within the poll slice. When the connection ends the session detaches: it keeps its subscriptions (the queued transcript text waits for the next connection), and an evaluation that ends meanwhile is kept and pushed on the reattach as eval.completed { result | error, purpose }; it waits for a reattach for graceMillis (detachedGraceMillis, a minute, by default) and for as long as an evaluation runs, then the grace period again, and then retires: it asks the listener to forget its id (retireSession:), closes what was handed over meanwhile, closes its evaluator and ends. A SessionRequest #attach on its queue — a newer connection that presented the session's id — reattaches a detached session, and takes over an attached one: the older connection gets the push session.takenOver { number } and is closed, and its page does not reconnect by itself. Every connection the session adopts gets the push session.attached { session, number, resumed, evaluating, evaluator, graceMillis } first — the id, which the page stores and never shows; resumed false for a new session —, and the answers of an earlier connection's requests other than an evaluation are dropped. server.cancelEvaluation { pid } cancels the evaluation that runs in the process pid: this session's own — the evaluator's turn recorded its pid in the control cell's third cell — through the request the front process made, whose cancellation is the front process's own (ADR-011 C.5: the request's Task is owner-bound to it), or another session's through the listener (HttpServer >> cancelEvaluation:), which hands that session a #cancelEvaluation; the evaluation's reply is then the error evaluationCancelled, and the session, its socket, its other tools and the inspector's other objects go on — the evaluator actor and its domain stay, and an actor's turn is cancelled alone (ADR-017 D.2). A cancel does not end every turn: a cleanup of ensure: that has begun runs whole (section 8.3), and where an error in one made a task scope, a parallel collection or a transaction fail, the turn may handle that failure and go on (sections 8.7, 8.9). When a turn has not ended cancelGraceMillis after its cancel, 5 s, then since slice WS-LIM (ADR-035's notes of the slice) the front process answers the request itself, with stillRunning naming the process (giveUp:), refuses every request for the evaluator with evaluatorBusy until the turn ends (isLingering), and forwards again after that; such a turn does not keep a detached session, and a further cancel is passed on to it. server.evaluations answers { evaluations: [{ pid, session, evaluator, own }] }, the turns the sessions' evaluator actors run now (RuntimeDiagnostics actors; an evaluator is named after its session), for the processes view's Cancel… buttons. Without serveAs:token:queue:control: — a session the tests or another package build over a connection of their own — nothing of this applies: the session evaluates and inspects in its own process, and run ends with its connection, as before.
 
 Application projects (ADR-035 B.4, B.5, the administrator's decision D119; slice WS-AP1). Under manytalk serve --project the sources writer holds the application's package names, and before every code.* change the session asks it for them (applicationPackages; nil without a project, when nothing below applies). A package of the kernel is then one the image was built with that is not among them (isKernelPackage:among:); a package defined at run time is the application's — since slice WS-K42 the writer's names grow with its definition and lose a package's name with its removal (SourcesWriter >> syncPackage:, packageRemoved:), so that image_info and test.run's default name it at once. A method belongs to the package whose extension category it is filed under, else to its class's (packageOfMethodIn:category:). Refused before effect, as refused { reason: kernel, properties, text } with the fix in the text (replyRefusedKernel:text:properties:): code.save of a method of the kernel that exists, under any category — an override would change the kernel for every process of the image, and the next build would refuse the method two files define (D119 question 4) —, and of a method filed into a kernel package; code.removeMethod of a kernel method and code.removeProtocol of a protocol holding one, before any removal; code.defineClass defining a class into a kernel package, changing a kernel class's header in place, moving a class into a kernel package or making a new version of a kernel class; code.removeClass of a kernel class and code.removePackage of a kernel package, and since slice WS-K42 code.definePackage's redefinition of a kernel package. A new method on a kernel class filed under an extension category of an application package (*Shapes) is the application's, saved and written to that package's extension file.
 
 MCP workspaces and the change journal (ADR-035 C.4, E.2, E.6, J.3, J.9; slice WS-MC1a). The MCP endpoint (Mcp-Server's McpEndpoint) opens each workspace as a durable session of the two processes above whose connection is an in-image channel (McpChannel) instead of a WebSocket: beWorkspace:named: gives it the role mcp (role; tab otherwise), the workspace's name and its origin — the workspace handle —, its front process is named processNameFor:role:name: ('session <number> mcp <name>', the Processes view's session row with the role mcp) and its evaluator 'session <number> evaluations' as a tab's; the endpoint writes the handle into the control cell's fourth cell, from which the evaluator reads its origin. session.attached names the role. eval.evaluate takes two optional arguments: arguments, handles of this session's inspected objects, which become the arguments of the block the source answers (valueOf:with:), and printLimit, which cuts the print string with a mark saying how much was cut and adds printStringSize (describe:printLimit:) — the endpoint's cut at 10 000 characters. Every evaluation, and every test run (journalTestRun:counts:outcome:), passes the change journal's one seam (ChangeJournal record:) in the session with its source and outcome, before the reply, and runs with ChangeJournal origin bound to the session's origin, so that its change records carry the workspace handle; every code change is one applyCodeChange:, which hands PackageManager the origin and whether a files entry follows, and with a sources writer the session records the files the writer wrote for it (journalFilesOf:change:) through the same seam, keyed by the change's sequence number the manager's turn assigned, an empty list included — the manager's turn cannot ask the writer, whose turns ask the manager —, before the reply.
 
-Tests in the running image (ADR-035 E.3; slice WS-MC2). test.run { package?, class?, selector?, kernel?, timeoutMillis? } runs SUnit tests in this live image — a durable session forwards it to its evaluator with the application's package names (forwardedTestRun:id:), so that it runs in a turn the session cancels as an evaluation —, each with TestRunner isolated under a time limit (testLimitMillis, 10 s, by default) and manytalk test's hygiene between tests (TestRunner >> beHygienic): by default the test classes of the application's packages, a package or a class naming others, a selector narrowing them, kernel true adding the kernel's; it answers { passed, failed, errors, skipped, selected, listed, unlisted, limitMillis, millis, tests: [{ name, outcome, message, stack, millis }], note? }, at most testListLimit tests listed, the failures first, and passes the change journal's seam as a #testRun entry; a workspace's evaluator writes its progress and its counts so far into the control cell's fifth to eleventh cells (runTests:id:).
+Tests in the running image (ADR-035 E.3; slice WS-MC2). test.run { package?, class?, selector?, kernel?, timeoutMillis? } runs SUnit tests in this live image — a durable session forwards it to its evaluator with the application's package names (forwardedTestRun:id:), so that it runs in a turn the session cancels as an evaluation —, each with TestRunner isolated under a time limit (testLimitMillis, 10 s, by default) and manytalk test's hygiene between tests (TestRunner >> beHygienic): by default the test classes of the application's packages, a package or a class naming others, a selector narrowing them, kernel true adding the kernel's; it answers { passed, failed, errors, skipped, selected, listed, unlisted, limitMillis, millis, tests: [{ name, outcome, message, stack, millis }], stillRunning?, note? }, at most testListLimit tests listed, the failures first, stillRunning the tests cancelled at their limit whose cleanups had not ended when the run left them (slice WS-LIM), and passes the change journal's seam as a #testRun entry; a workspace's evaluator writes its progress and its counts so far into the control cell's fifth to eleventh cells (runTests:id:), and at its end what it left running into the twelfth.
 
 Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:) and its logical stack, an unknown package, class or selector notFound, server.stop and server.cancelConnection without a listener unavailable, a cancel of the session's own connection ownConnection, an evaluation cancelled from a Processes view evaluationCancelled, the editing refusals compileFailed, stale and refused (above), the inspector's notReadable, notFound and refused (above) — inspect.elements' among them —, and lifecycle.closeActor's refused (above).
 
@@ -51,7 +51,7 @@ Low space (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4). A 
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord', 'epoch', 'eventWaits', 'missedWakes', 'suspect', 'backstopEnds', 'watchedQueues', 'lowSpacePushed', 'lowSpaceStub' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord', 'epoch', 'eventWaits', 'missedWakes', 'suspect', 'backstopEnds', 'watchedQueues', 'lowSpacePushed', 'lowSpaceStub', 'cancelGrace', 'lingering', 'cancelledThrough' ],
 	#category : 'Web-Tools'
 }
 
@@ -278,6 +278,12 @@ ToolSession class >> detachedGraceMillis [
 ]
 
 { #category : #constants }
+ToolSession class >> cancelGraceMillis [
+	"How long a cancelled turn of my evaluator has to end before I answer its request myself (slice WS-LIM; ADR-035 E.4): a cleanup of ensure: that has begun runs whole and cannot be cancelled (section 8.3), so one that never ends would leave the request without an answer. Longer than TestRunner's own grace, so that a cancelled test run answers with what it knows; with a call's limit below the client's windows (E.4) and the supervisor's margin (J.6, 30 s)."
+	^ 5000
+]
+
+{ #category : #constants }
 ToolSession class >> testLimitMillis [
 	"test.run's time limit of each test without timeoutMillis (ADR-035 E.3): 10 s, manytalk test's under --parallel."
 	^ 10000
@@ -290,6 +296,12 @@ ToolSession class >> testListLimit [
 ]
 
 { #category : #constants }
+ToolSession class >> textOfFailureWhenCancelled: aString [
+	"What a cancelled evaluation's text says of the error aString that came up before it had ended (slice WS-LIM)."
+	^ '. An error came up before it had ended, most likely in a cleanup (ensure:) after the cancel: ', aString
+]
+
+{ #category : #constants }
 ToolSession class >> testMessageLimit [
 	"Where test.run cuts a test's message, in characters."
 	^ 1000
@@ -299,6 +311,18 @@ ToolSession class >> testMessageLimit [
 ToolSession class >> evaluatorOperations [
 	"The operations a durable session forwards to its evaluator actor (slice WS-E9.0): the evaluation, the test run (slice WS-MC2; ADR-035 E.3: in a turn of the evaluator, so that it is cancelled as an evaluation is) and every operation that reads the objects it keeps — the inspector's handles and the kept regions. Every other operation is answered by the front process, an evaluation running or not."
 	^ #('eval.evaluate' 'test.run' 'inspect.object' 'inspect.fields' 'inspect.id' 'inspect.release' 'inspect.elements' 'diag.owner' 'lifecycle.regions')
+]
+
+{ #category : #'durable sessions' }
+ToolSession class >> textOfStillRunning: someProcesses role: aRole [
+	"What goes on after 'the evaluation was asked to stop, ' when its turn has not ended within its grace, someProcesses as stillRunning lists them, and what to do meanwhile: an MCP workspace's words for the role mcp, a browser tab's otherwise (slice WS-LIM). It says that the turn still runs, not what it runs, which I do not know."
+	| process where |
+	process := someProcesses at: 1.
+	where := (process at: 'pid') isNil ifTrue: [ process at: 'process' ] ifFalse: [ 'process ', (process at: 'pid') printString, ' (', (process at: 'process'), ')' ].
+	^ 'but is still running as ', where, ', perhaps in a cleanup (ensure:), which nothing cuts off. ',
+		(aRole == #mcp
+			ifTrue: [ 'This workspace evaluates, inspects and runs tests again once it has ended, and refuses until then: go on in another workspace (open_workspace), ask it to stop again (cancel_evaluation), or close this one (close_workspace); diagnostics { view: processes } shows the process' ]
+			ifFalse: [ 'This session evaluates, inspects and runs tests again once it has ended, and refuses until then: go on in a new tab, or ask it to stop again in the Processes view, which shows the process' ])
 ]
 
 { #category : #constants }
@@ -740,6 +764,18 @@ ToolSession >> graceMillis: milliseconds [
 ]
 
 { #category : #'durable sessions' }
+ToolSession >> cancelGraceMillis [
+	"How long a cancelled turn of my evaluator has to end before I answer its request myself."
+	^ cancelGrace ifNil: [ self class cancelGraceMillis ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> cancelGraceMillis: milliseconds [
+	"How long a cancelled turn of my evaluator has to end before I answer its request myself (cancelGraceMillis by default), on the monotonic clock; the tests set their own."
+	cancelGrace := milliseconds
+]
+
+{ #category : #'durable sessions' }
 ToolSession >> connections: aFactory [
 	"What builds the connection of a handle the listener hands me (connectionFor:): myself by default — a WebSocketConnection over the socket of the handle —, a test's stand-in in the tests."
 	connections := aFactory
@@ -880,7 +916,7 @@ ToolSession >> awaitEvent [
 
 { #category : #'waiting for events' }
 ToolSession >> nextDeadline [
-	"The earliest moment on the monotonic clock at which I have something to do without an event, or nil (slice WS-K89): the end of the grace period while detached and nothing I forwarded runs — an evaluation's or a test run's end is an event (forward:), after which the grace counts again —, the stream's next flush while it is subscribed."
+	"The earliest moment on the monotonic clock at which I have something to do without an event, or nil (slice WS-K89): the end of the grace period while detached and nothing I forwarded runs — an evaluation's or a test run's end is an event (forward:), after which the grace counts again —, the stream's next flush while it is subscribed, the end of the grace a cancelled turn has (giveUp:)."
 	| var due |
 	due := nil.
 	(connection isNil and: [ detachedAt notNil and: [ self isEvaluating not and: [ self isRunningTests not ] ] ])
@@ -888,6 +924,9 @@ ToolSession >> nextDeadline [
 	streamSubscribed == true ifTrue: [ | flush |
 		flush := streamFlushed isNil ifTrue: [ SystemClock monotonicMillis ] ifFalse: [ streamFlushed + self class streamFlushMillis ].
 		due := due isNil ifTrue: [ flush ] ifFalse: [ due min: flush ] ].
+	(answers notEmpty and: [ answers first cancelledMillis notNil ]) ifTrue: [ | end |
+		end := answers first cancelledMillis + self cancelGraceMillis.
+		due := due isNil ifTrue: [ end ] ifFalse: [ due min: end ] ].
 	^ due
 ]
 
@@ -896,6 +935,7 @@ ToolSession >> probe [
 	"Whether an input a signal announces has work for me (slice WS-K89), looked at without allocating: the channel's input, every queue I watch (watchedQueues: the listener's requests, the shared actors, every queue my pump takes, each view's included), an answer of my evaluator."
 	(connection notNil and: [ connection hasInput ]) ifTrue: [ ^ true ].
 	1 to: watchedQueues size do: [ :index | (watchedQueues at: index) looksEmpty ifFalse: [ ^ true ] ].
+	(lingering notNil and: [ lingering isAnswered ]) ifTrue: [ ^ true ].
 	^ answers notEmpty and: [ answers first isAnswered ]
 ]
 
@@ -971,7 +1011,9 @@ ToolSession >> take: aSessionRequest [
 		"Slice WS-MV3b: the socket claimed first with the key its connection task handed it over with; a test's factory builds its own connection."
 		connections == self ifTrue: [ NetSocket claim: aSessionRequest argument key: aSessionRequest key ].
 		^ self attachHandle: aSessionRequest argument ].
-	aSessionRequest isCancelEvaluation ifTrue: [ ^ self cancelEvaluationIn: aSessionRequest argument ]
+	aSessionRequest isCancelEvaluation ifFalse: [ ^ self ].
+	aSessionRequest through isNil ifTrue: [ ^ self cancelEvaluationIn: aSessionRequest argument ].
+	^ self cancelRequestsThrough: aSessionRequest through in: aSessionRequest argument
 ]
 
 { #category : #'durable sessions' }
@@ -1032,8 +1074,11 @@ ToolSession >> recordedPid [
 
 { #category : #'durable sessions' }
 ToolSession >> forward: aRequestText op: op args: args id: id [
-	"Hand a request that reads the session's objects to my evaluator actor (evaluatorOperations): the request's text as it arrived, one actor request, answered in the evaluator's turns in the order of the requests; deliverAnswers sends the answer once it is ready. The request's Task is mine (ADR-011 C.5): its cancel is how my evaluation is cancelled."
+	"Hand a request that reads the session's objects to my evaluator actor (evaluatorOperations): the request's text as it arrived, one actor request, answered in the evaluator's turns in the order of the requests; deliverAnswers sends the answer once it is ready. The request's Task is mine (ADR-011 C.5): its cancel is how my evaluation is cancelled. Refused evaluatorBusy while a cancelled turn I gave up still runs (giveUp:): the evaluator would take the request only after it; and evaluationCancelled when the cancel of its call came before it (cancelRequestsThrough:in:)."
 	| task given purpose |
+	self isLingering ifTrue: [ ^ self sendText: (self refusalText: id) ].
+	(cancelledThrough notNil and: [ id isInteger and: [ id <= cancelledThrough ] ])
+		ifTrue: [ ^ self replyError: id tag: 'evaluationCancelled' text: 'the request was cancelled before it ran' ].
 	task := [ evaluatorReference request: #answer: with: aRequestText ]
 		on: Error
 		do: [ :error | ^ self replyError: id tag: 'unavailable' text: 'the session''s evaluator takes no request: ', (self failureText: error) ].
@@ -1047,8 +1092,56 @@ ToolSession >> forward: aRequestText op: op args: args id: id [
 
 { #category : #'durable sessions' }
 ToolSession >> deliverAnswers [
-	"Deliver every answer of my evaluator that is ready, in the order of the requests."
-	[ answers notEmpty and: [ answers first isAnswered ] ] whileTrue: [ self deliver: answers removeFirst ]
+	"Deliver every answer of my evaluator that is ready, in the order of the requests; since slice WS-LIM also forget a turn I gave up once it ended (isLingering), and give up the running one when it was cancelled and its grace has passed (giveUp:). The end is looked at first, so that a turn that ended in time is answered as it ended."
+	self isLingering.
+	[ answers notEmpty and: [ answers first isAnswered ] ] whileTrue: [ self deliver: answers removeFirst ].
+	(answers notEmpty and: [ answers first cancelledMillis notNil and: [ SystemClock monotonicMillis - answers first cancelledMillis >= self cancelGraceMillis ] ])
+		ifTrue: [ self giveUp: answers removeFirst ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> giveUp: anEvaluatorRequest [
+	"The running turn, cancelled cancelGraceMillis ago, has not ended (slice WS-LIM; ADR-035 E.4): it may be in a cleanup of ensure:, which nothing may cut off (section 8.3), and may go on for ever. I answer its request myself, once — evaluationCancelled with stillRunning, the process that goes on — and keep it as lingering until it ends (isLingering): its answer is then dropped, while what it did is journaled by the turn itself. The requests queued behind it are cancelled before they run and refused, as every later one is meanwhile (forward:op:args:id:); the listener is told of their end, having been told of their start — not by noteEndOf:, which would wait for the outcome of a turn the evaluator has not reached. A session that lingers evaluates nothing, so that a detached one retires; its evaluator, closed then, ends with the turn (ADR-017 E.2)."
+	| waiting |
+	lingering := anEvaluatorRequest.
+	self deliver: anEvaluatorRequest text: (self
+		errorText: anEvaluatorRequest id
+		tag: 'evaluationCancelled'
+		text: 'the evaluation was asked to stop, ', (self class textOfStillRunning: self lingeringProcesses role: self role)
+		stillRunning: self lingeringProcesses).
+	waiting := answers asArray.
+	answers := OrderedCollection new.
+	waiting do: [ :each |
+		each cancel.
+		(each isEvaluation or: [ each isTestRun ]) ifTrue: [ self noteActivity: #evaluationCancelled ].
+		self deliver: each text: (self refusalText: each id) ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> isLingering [
+	"Whether a cancelled turn I gave up still runs (giveUp:); once it ended it is forgotten, my evaluator takes requests again, and the listener is told of the end, as it is told of every evaluation's."
+	lingering isNil ifTrue: [ ^ false ].
+	lingering isAnswered ifFalse: [ ^ true ].
+	self noteEndOf: lingering.
+	self takeFailureWhenCancelled.
+	lingering := nil.
+	^ false
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> lingeringProcesses [
+	"stillRunning's value for the turn I gave up: an Array of one { pid, process }, the pid as my evaluator recorded it (nil once it cleared it), the process named as the Processes view shows it."
+	^ { Dictionary new at: 'pid' put: self evaluationPid; at: 'process' put: self evaluatorName; yourself }
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> refusalText: id [
+	"The reply to a request for my evaluator while a turn I gave up still runs: the error evaluatorBusy, with stillRunning."
+	^ self
+		errorText: id
+		tag: 'evaluatorBusy'
+		text: 'not run: an earlier evaluation of this session was asked to stop, ', (self class textOfStillRunning: self lingeringProcesses role: self role)
+		stillRunning: self lingeringProcesses
 ]
 
 { #category : #'durable sessions' }
@@ -1056,8 +1149,20 @@ ToolSession >> deliver: anEvaluatorRequest [
 	"Send the answer on the connection that asked; an evaluation answered for an earlier connection, or while none is attached, becomes eval.completed — pushed now, or kept for the next connection (the grace period starting again) —; any other answer of an earlier connection is dropped, its page being gone."
 	| text |
 	text := self answerTextOf: anEvaluatorRequest.
+	self noteEndOf: anEvaluatorRequest.
+	self deliver: anEvaluatorRequest text: text
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> noteEndOf: anEvaluatorRequest [
+	"Tell the listener that the turn of an evaluation or a test run has ended."
 	(anEvaluatorRequest isEvaluation or: [ anEvaluatorRequest isTestRun ]) ifTrue: [
-		self noteActivity: (anEvaluatorRequest task awaitOutcome isCancelled ifTrue: [ #evaluationCancelled ] ifFalse: [ #evaluationEnded ]) ].
+		self noteActivity: (anEvaluatorRequest task awaitOutcome isCancelled ifTrue: [ #evaluationCancelled ] ifFalse: [ #evaluationEnded ]) ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> deliver: anEvaluatorRequest text: text [
+	"Send text, the reply to anEvaluatorRequest, as deliver: says."
 	(anEvaluatorRequest generation = generation and: [ connection notNil ]) ifTrue: [ ^ self sendText: text ].
 	anEvaluatorRequest isEvaluation ifFalse: [ ^ self ].
 	completion := self completionOf: text purpose: anEvaluatorRequest purpose.
@@ -1069,8 +1174,9 @@ ToolSession >> deliver: anEvaluatorRequest [
 { #category : #'durable sessions' }
 ToolSession >> answerTextOf: anEvaluatorRequest [
 	"The reply text of a forwarded request: what the evaluator's turn answered, the error evaluationCancelled for an evaluation cancelled from a Processes view, or unavailable when the turn failed."
-	| outcome |
+	| outcome failure |
 	outcome := anEvaluatorRequest task awaitOutcome.
+	failure := self takeFailureWhenCancelled.
 	"Since slice WS-MV6 (the audit's group 5) only a String crosses into this process, told by its
 	class: an evaluation that reached its evaluator's reply queue could answer an object of its own
 	class, whose methods the JSON reader would have run here, beside the session's id."
@@ -1079,8 +1185,39 @@ ToolSession >> answerTextOf: anEvaluatorRequest [
 			ifTrue: [ SystemChange freshText: outcome result ]
 			ifFalse: [ self errorText: anEvaluatorRequest id tag: 'unavailable' text: (SystemChange plainText: outcome result what: 'the session''s evaluator') ] ].
 	outcome isCancelled ifTrue: [
-		^ self errorText: anEvaluatorRequest id tag: 'evaluationCancelled' text: 'the evaluation was cancelled (Cancel… in a Processes view): the session and its other objects go on' ].
+		^ self cancelledText: anEvaluatorRequest id failure: failure ].
 	^ self errorText: anEvaluatorRequest id tag: 'unavailable' text: 'the session''s evaluator did not answer: ', (self outcomeText: outcome)
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> cancelledText: id failure: aStringOrNil [
+	"The error evaluationCancelled as JSON text, with failure, the text of an error that came up before a workspace's evaluation had ended (noteFailureWhenCancelled:; slice WS-LIM), when there was one."
+	| error text |
+	text := 'the evaluation was cancelled (Cancel… in a Processes view): the session and its other objects go on'.
+	aStringOrNil isNil ifTrue: [ ^ self errorText: id tag: 'evaluationCancelled' text: text ].
+	error := Dictionary new
+		at: 'tag' put: 'evaluationCancelled';
+		at: 'text' put: text, (self class textOfFailureWhenCancelled: aStringOrNil);
+		at: 'failure' put: aStringOrNil;
+		yourself.
+	^ Json render: (Dictionary new at: 'id' put: id; at: 'error' put: error; yourself)
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> takeFailureWhenCancelled [
+	"What my evaluator noted of the turn that has ended (noteFailureWhenCancelled:), and the cell free for the next, or nil: I take it at every turn's end, so that no other turn's answer tells it."
+	| text |
+	(control notNil and: [ control size >= 13 ]) ifFalse: [ ^ nil ].
+	text := control at: 13.
+	text isNil ifFalse: [ control at: 13 put: nil ].
+	^ text
+]
+
+{ #category : #operations }
+ToolSession >> noteFailureWhenCancelled: aStringOrNil [
+	"As a cancelled evaluation unwinds (slice WS-LIM): the text of the error my handler met, a failed cleanup's most often, in the control cell's thirteenth cell for the front process, which answers the request (cancelledText:failure:) — a cancelled turn answers nothing itself. A tab's session has no such cell: its journal entry alone tells the error."
+	(aStringOrNil notNil and: [ control notNil and: [ control size >= 13 ] ]) ifFalse: [ ^ self ].
+	control at: 13 put: (self cut: aStringOrNil at: self class testMessageLimit)
 ]
 
 { #category : #'durable sessions' }
@@ -1104,6 +1241,15 @@ ToolSession >> errorText: id tag: aTag text: aText [
 ]
 
 { #category : #'durable sessions' }
+ToolSession >> errorText: id tag: aTag text: aText stillRunning: someProcesses [
+	"An error reply as JSON text whose stillRunning names the processes that go on (slice WS-LIM)."
+	^ Json render: (Dictionary new
+		at: 'id' put: id;
+		at: 'error' put: (Dictionary new at: 'tag' put: aTag; at: 'text' put: aText; at: 'stillRunning' put: someProcesses; yourself);
+		yourself)
+]
+
+{ #category : #'durable sessions' }
 ToolSession >> completionOf: aReplyText purpose: aPurposeOrNil [
 	"eval.completed's data: the reply's result or error, and the purpose the page gave the evaluation (do, print, inspect), so that a reloaded page shows the outcome."
 	| reply data |
@@ -1117,15 +1263,29 @@ ToolSession >> completionOf: aReplyText purpose: aPurposeOrNil [
 
 { #category : #'durable sessions' }
 ToolSession >> cancelEvaluationIn: aPid [
-	"Cancel my evaluation when it runs in the process aPid, through the request I made (its Task is mine); answers whether it did. The evaluation's turn unwinds at its next send, backward jump or park, and its reply is evaluationCancelled; my evaluator and its objects go on."
+	"Cancel my evaluation when it runs in the process aPid, through the request I made (its Task is mine); answers whether it did. The evaluation's turn unwinds at its next send, backward jump or park, and its reply is evaluationCancelled; my evaluator and its objects go on. A turn that has not ended within cancelGraceMillis is given up (giveUp:)."
 	| var evaluation |
 	(aPid notNil and: [ aPid = self evaluationPid ]) ifFalse: [ ^ false ].
+	"A turn I gave up is asked again (slice WS-LIM): one that handled the failure of a task scope, a parallel collection or a transaction which took the first cancellation's place (sections 8.7, 8.9) ends then; a cleanup is not cut off by the second either."
+	self isLingering ifTrue: [
+		lingering cancel.
+		^ true ].
 	evaluation := answers detect: [ :each | (each isEvaluation or: [ each isTestRun ]) and: [ each isAnswered not ] ] ifNone: [ nil ].
 	"An MCP workspace's evaluator records the pid of every request's turn (ToolEvaluator >> answer:; slice WS-MC1a): its running request — the first unanswered, the turns being in the requests' order — is cancelled, an inspection's as an evaluation's."
 	(evaluation isNil and: [ control notNil and: [ control size >= 4 ] ]) ifTrue: [
 		evaluation := answers detect: [ :each | each isAnswered not ] ifNone: [ nil ] ].
 	evaluation isNil ifTrue: [ ^ false ].
-	evaluation task cancel.
+	evaluation cancel.
+	^ true
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> cancelRequestsThrough: aRequestId in: aPidOrNil [
+	"An MCP workspace's cancel (slice WS-LIM; McpWorkspace >> cancelEvaluationIn:): its endpoint sends the requests of one call at a time — an inspection's four, a release's one for each handle —, so every request up to the id aRequestId is the cancelled call's or has been answered, and one with a higher id is a later call's, which a cancel that comes late, after its own call's answer, leaves alone. The running one is cancelled, those behind it before they run, and one I have not read yet is refused when it comes (forward:op:args:id:): nothing of the call runs on, and one grace counts for all of it. A turn I gave up is asked again, as cancelEvaluationIn: says. With a pid only while my evaluator's turn runs in it. Answers whether the cancel was for what runs."
+	(aPidOrNil notNil and: [ aPidOrNil ~= self evaluationPid ]) ifTrue: [ ^ false ].
+	cancelledThrough := aRequestId.
+	self isLingering ifTrue: [ lingering cancel ].
+	answers do: [ :each | (each isAnswered or: [ each id > aRequestId ]) ifFalse: [ each cancel ] ].
 	^ true
 ]
 
@@ -1267,8 +1427,8 @@ ToolSession >> dispatch: op args: args id: id [
 
 { #category : #operations }
 ToolSession >> evaluate: args id: id [
-	"eval.evaluate { source, arguments?, printLimit? }: the result's printString and class name, or the failure's description; either way with the compiler's boundary-capture warnings under 'warnings' when there are any (slice A13). Since slice WS-MC1a (ADR-035 E.2, E.6, J.3): arguments, inspector handles of this session's table, are the arguments of the block the source answers, valued in this evaluation — [:shape | shape area], the standard form (D6), no new syntax —, notFound for a handle the table does not hold, the evaluation failing when the source answers no block of that many arguments; printLimit cuts the print string at that many characters with a mark saying how much was cut (describe:printLimit:), which the MCP endpoint asks for; and every evaluation passes the change journal's one seam (journalEvaluation:handles:outcome:printed:) with its source, the number of handles, its outcome and its print string or failure text — recorded before the reply, and on a cancellation as the turn unwinds — while it runs under ChangeJournal origin bound to this session's origin, so the change records it makes carry the workspace's handle."
-	| source handles count objects printLimit warnings since var result var journaled |
+	"eval.evaluate { source, arguments?, printLimit? }: the result's printString and class name, or the failure's description; either way with the compiler's boundary-capture warnings under 'warnings' when there are any (slice A13). Since slice WS-MC1a (ADR-035 E.2, E.6, J.3): arguments, inspector handles of this session's table, are the arguments of the block the source answers, valued in this evaluation — [:shape | shape area], the standard form (D6), no new syntax —, notFound for a handle the table does not hold, the evaluation failing when the source answers no block of that many arguments; printLimit cuts the print string at that many characters with a mark saying how much was cut (describe:printLimit:), which the MCP endpoint asks for; and every evaluation passes the change journal's one seam (journalEvaluation:handles:outcome:printed:) with its source, the number of handles, its outcome and its print string or failure text — recorded before the reply, and on a cancellation as the turn unwinds; one that was cancelled is #cancelled even when a cleanup of it then fails, whose failure's text is what it printed (slice WS-LIM: such an error reaches my handler, outside the cleanup, after which the cancellation goes on, section 8.3; the handler only keeps it, so that the entry is written once it is known how the evaluation ended: a cancel that came in a cleanup which had begun by itself waits until then and is accepted at the explicit point after the evaluation, checkCancellation, and the entry is written in a cleanup, so that none is lost or written twice) — while it runs under ChangeJournal origin bound to this session's origin, so the change records it makes carry the workspace's handle."
+	| source handles count objects printLimit warnings since var result var failure var ended |
 	source := args at: 'source' ifAbsent: [ nil ].
 	(source isKindOf: String) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'eval.evaluate needs a source string' ].
 	handles := args at: 'arguments' ifAbsent: [ nil ].
@@ -1285,20 +1445,26 @@ ToolSession >> evaluate: args id: id [
 	warnings := self warningsFor: source.
 	since := RuntimeDiagnostics codeModificationEpoch.
 	result := nil.
-	journaled := false.
+	failure := nil.
+	ended := false.
 	[ self asEvaluationDo: [
 		result := [ self describe: (self keepIfActor: (self keepIfRegion: (self valueOf: source with: objects))) printLimit: printLimit ]
 			on: Error
 			do: [ :ex |
-				journaled := true.
-				self journalEvaluation: source handles: count outcome: #failed printed: (self failureText: ex) since: since.
-				self replyEvaluationFailed: id exception: ex warnings: warnings.
+				failure := self evaluationFailure: ex warnings: warnings.
 				ex return: nil ] ].
-	  result isNil ifFalse: [
-		journaled := true.
-		self journalEvaluation: source handles: count outcome: #succeeded printed: (result at: 'printString') since: since ] ]
-		ensure: [ journaled ifFalse: [ self journalEvaluation: source handles: count outcome: #cancelled printed: nil since: since ] ].
-	result isNil ifTrue: [ ^ self ].
+	  Processor checkCancellation.
+	  ended := true ]
+		ensure: [ | text |
+			text := failure isNil ifTrue: [ nil ] ifFalse: [ failure at: 'text' ].
+			ended ifFalse: [ self noteFailureWhenCancelled: text ].
+			self
+				journalEvaluation: source
+				handles: count
+				outcome: (ended ifFalse: [ #cancelled ] ifTrue: [ failure isNil ifTrue: [ #succeeded ] ifFalse: [ #failed ] ])
+				printed: ((ended and: [ failure isNil ]) ifTrue: [ result at: 'printString' ] ifFalse: [ text ])
+				since: since ].
+	failure isNil ifFalse: [ ^ self replyError: id details: failure ].
 	warnings isEmpty ifFalse: [ result at: 'warnings' put: warnings ].
 	self reply: id result: result
 ]
@@ -1425,8 +1591,8 @@ ToolSession >> journalFilesOfResult: aResult change: aCodeChangeResult [
 ]
 
 { #category : #operations }
-ToolSession >> replyEvaluationFailed: id exception: anException warnings: someWarnings [
-	"evaluationFailed { text, stack, warnings? } (ADR-021 D.5): the exception's text (failureText:), its logical stack (stackOf:) and the compiler's warnings when there are any. Sent from the handler, while the signal's activations are still on the stack."
+ToolSession >> evaluationFailure: anException warnings: someWarnings [
+	"The error evaluationFailed { text, stack, warnings? } (ADR-021 D.5) of an evaluation's reply: the exception's text (failureText:), its logical stack (stackOf:) and the compiler's warnings when there are any. Made in the handler, while the signal's activations are still on the stack."
 	| error |
 	error := Dictionary new
 		at: 'tag' put: 'evaluationFailed';
@@ -1434,7 +1600,7 @@ ToolSession >> replyEvaluationFailed: id exception: anException warnings: someWa
 		at: 'stack' put: (self stackOf: anException);
 		yourself.
 	someWarnings isEmpty ifFalse: [ error at: 'warnings' put: someWarnings ].
-	self replyError: id details: error
+	^ error
 ]
 
 { #category : #operations }
@@ -3550,7 +3716,7 @@ ToolSession >> save: args id: id [
 
 { #category : #'operations - tests' }
 ToolSession >> runTests: args id: id [
-	"test.run { package?, class?, selector?, kernel?, timeoutMillis? } (ADR-035 E.3; slice WS-MC2): run tests in this live image, in a turn of a durable session's evaluator — so that it is cancelled as an evaluation is —, each with TestRunner isolated, the fork of a TaskScope of its own, its outcome recorded as data, under a time limit (timeoutMillis, 10 s by default, manytalk test's under --parallel), with manytalk test's hygiene between tests (TestRunner >> beHygienic). The selection (testClassesFor:...): by default the test classes of the application's packages (B.4); a package or a class names its tests — the kernel's too, which the default leaves out —, a selector narrows the classes' tests to it, and kernel true adds every test class of the kernel's packages to the default. Answers { passed, failed, errors, skipped, selected, listed, unlisted, limitMillis, millis, tests: [{ name, outcome, message, stack, millis }], note? }: name Package.Class>>selector, outcome passed, failed, error or skipped, the message cut at testMessageLimit characters, the stack the failure's frames as text (nil for a pass or a skip), at most testListLimit tests listed — every failure, error and skip before the passes that fill the list, in the order they ran. The run passes the change journal's one seam (journalTestRun:counts:outcome:) with its selection and counts — #succeeded once it ran to its end, #cancelled as a cancelled run unwinds, #failed when the runner itself failed —, and it runs under ChangeJournal origin bound to this session's origin, so that what its tests change carries the workspace's handle. A workspace's evaluator writes its progress into the control cell's fifth to eleventh cells (noteTest:index:of:, noteTestsDone:counts:next:): the tests done, the tests selected, the running test's name — at a test's end the next one's, written before the count (slice WS-K31) — and the counts so far, which the MCP endpoint reports as progress and, when its cap or a cancel ends the run, as the partial counts. Refused before any test runs: badRequest for a mistyped argument, notFound for a package, class or selector that names no test."
+	"test.run { package?, class?, selector?, kernel?, timeoutMillis? } (ADR-035 E.3; slice WS-MC2): run tests in this live image, in a turn of a durable session's evaluator — so that it is cancelled as an evaluation is —, each with TestRunner isolated, the fork of a TaskScope of its own, its outcome recorded as data, under a time limit (timeoutMillis, 10 s by default, manytalk test's under --parallel), with manytalk test's hygiene between tests (TestRunner >> beHygienic). The selection (testClassesFor:...): by default the test classes of the application's packages (B.4); a package or a class names its tests — the kernel's too, which the default leaves out —, a selector narrows the classes' tests to it, and kernel true adds every test class of the kernel's packages to the default. Answers { passed, failed, errors, skipped, selected, listed, unlisted, limitMillis, millis, tests: [{ name, outcome, message, stack, millis }], stillRunning?, note? }: name Package.Class>>selector, outcome passed, failed, error or skipped, the message cut at testMessageLimit characters, the stack the failure's frames as text (nil for a pass or a skip), at most testListLimit tests listed — every failure, error and skip before the passes that fill the list, in the order they ran —, stillRunning the tests cancelled at their limit whose cleanup has not ended, with their processes (slice WS-LIM): the run went on beside them. The run passes the change journal's one seam (journalTestRun:counts:outcome:) with its selection and counts — #succeeded once it ran to its end, #cancelled as a cancelled run unwinds, #failed when the runner itself failed —, and it runs under ChangeJournal origin bound to this session's origin, so that what its tests change carries the workspace's handle. A workspace's evaluator writes its progress into the control cell's fifth to eleventh cells (noteTest:index:of:, noteTestsDone:counts:next:): the tests done, the tests selected, the running test's name — at a test's end the next one's, written before the count (slice WS-K31) — and the counts so far, which the MCP endpoint reports as progress and, when its cap or a cancel ends the run, as the partial counts. Refused before any test runs: badRequest for a mistyped argument, notFound for a package, class or selector that names no test."
 	| package className selector kernel limit classes cases records runner text started var failure var finished |
 	package := args at: 'package' ifAbsent: [ nil ].
 	className := args at: 'class' ifAbsent: [ nil ].
@@ -3570,13 +3736,15 @@ ToolSession >> runTests: args id: id [
 		^ self replyError: id tag: 'notFound' text: 'no test selected is named ', selector, ': name the selector of a test method (test...)' ].
 	records := OrderedCollection new.
 	runner := TestRunner isolated beHygienic limitMillis: (limit ifNil: [ self class testLimitMillis ]) clock: SystemClock.
+	(self testGraceMillisFor: args) ifNotNil: [ :grace | runner graceMillis: grace ].
 	runner whenStarting: [ :case :index :total | self noteTest: case index: index of: total ].
 	runner whenEnded: [ :case :outcome :message :stack :millis |
 		records add: (self describeTest: case outcome: outcome message: message stack: stack millis: millis).
 		self
 			noteTestsDone: records size
 			counts: (self countsOf: runner result)
-			next: (records size < cases size ifTrue: [ cases at: records size + 1 ] ifFalse: [ nil ]) ].
+			next: (records size < cases size ifTrue: [ cases at: records size + 1 ] ifFalse: [ nil ]).
+		runner stillRunning isEmpty ifFalse: [ self noteTestsStillRunning: runner stillRunning ] ].
 	text := self selectionTextOf: args.
 	started := SystemClock monotonicMillis.
 	failure := nil.
@@ -3586,13 +3754,18 @@ ToolSession >> runTests: args id: id [
 		do: [ :error |
 			failure := self failureText: error.
 			error return: nil ].
-	  finished := true.
-	  self journalTestRun: text counts: (self countsOf: runner result) outcome: (failure isNil ifTrue: [ #succeeded ] ifFalse: [ #failed ]) ]
+	  "As in evaluate:id: (slice WS-LIM): a cancel that waited is accepted here, and the one entry is written in the cleanup."
+	  Processor checkCancellation.
+	  finished := true ]
 		ensure: [
-			finished ifFalse: [ self journalTestRun: text counts: (self countsOf: runner result) outcome: #cancelled ].
+			self
+				journalTestRun: text
+				counts: (self countsOf: runner result)
+				outcome: (finished ifFalse: [ #cancelled ] ifTrue: [ failure isNil ifTrue: [ #succeeded ] ifFalse: [ #failed ] ]).
+			self noteTestsStillRunning: runner stillRunning.
 			self clearTestProgress ].
 	failure isNil ifFalse: [ ^ self replyError: id tag: 'unavailable' text: 'the test run failed: ', failure ].
-	self reply: id result: (self testRunAnswerOf: runner result records: records selected: cases size limit: runner limitMillis millis: SystemClock monotonicMillis - started note: (classes isEmpty ifTrue: [ self emptySelectionNoteFor: package class: className ] ifFalse: [ nil ]))
+	self reply: id result: (self testRunAnswerOf: runner result records: records selected: cases size limit: runner limitMillis millis: SystemClock monotonicMillis - started stillRunning: runner stillRunning note: (classes isEmpty ifTrue: [ self emptySelectionNoteFor: package class: className ] ifFalse: [ nil ]))
 ]
 
 { #category : #'operations - tests' }
@@ -3603,12 +3776,13 @@ ToolSession >> applicationPackagesFor: args [
 
 { #category : #'operations - tests' }
 ToolSession >> forwardedTestRun: args id: id [
-	"The text of a test.run request as the front process forwards it to its evaluator: args with application, the application's package names as Strings (or null without a project), which the evaluator, holding no sources writer, cannot ask for itself."
+	"The text of a test.run request as the front process forwards it to its evaluator: args with application, the application's package names as Strings (or null without a project), which the evaluator, holding no sources writer, cannot ask for itself, and since slice WS-LIM with graceMillis, two fifths of cancelGraceMillis — the runner's 2 s of the session's 5 —, so that a cancelled run whose test does not end answers before I give it up."
 	| forwarded application |
 	forwarded := Dictionary new.
 	args keysAndValuesDo: [ :key :value | forwarded at: key put: value ].
 	application := self applicationPackages.
 	forwarded at: 'application' put: (application isNil ifTrue: [ nil ] ifFalse: [ (application collect: [ :each | each asString ]) asArray ]).
+	forwarded at: 'graceMillis' put: self cancelGraceMillis * 2 // 5.
 	^ Json render: (Dictionary new
 		at: 'id' put: id;
 		at: 'op' put: 'test.run';
@@ -3682,8 +3856,8 @@ ToolSession >> cut: aString at: aLimit [
 ]
 
 { #category : #'operations - tests' }
-ToolSession >> testRunAnswerOf: aTestResult records: someRecords selected: aCount limit: aLimitMillis millis: someMillis note: aNoteOrNil [
-	"test.run's answer: the counts, the tests listed — at most testListLimit, every failure, error and skip kept before the passes that fill the list, in the order they ran — and how many were not."
+ToolSession >> testRunAnswerOf: aTestResult records: someRecords selected: aCount limit: aLimitMillis millis: someMillis stillRunning: someItems note: aNoteOrNil [
+	"test.run's answer: the counts, the tests listed — at most testListLimit, every failure, error and skip kept before the passes that fill the list, in the order they ran — and how many were not; since slice WS-LIM, when a test cancelled at its limit has not ended, stillRunning (describeStillRunning:), so that a failure of a later test beside it can be told."
 	| listed answer |
 	listed := self listOfTests: someRecords.
 	answer := Dictionary new
@@ -3699,7 +3873,27 @@ ToolSession >> testRunAnswerOf: aTestResult records: someRecords selected: aCoun
 		at: 'tests' put: listed;
 		yourself.
 	aNoteOrNil isNil ifFalse: [ answer at: 'note' put: aNoteOrNil ].
+	someItems isEmpty ifFalse: [ answer at: 'stillRunning' put: (self describeStillRunning: someItems) ].
 	^ answer
+]
+
+{ #category : #'operations - tests' }
+ToolSession >> describeStillRunning: someItems [
+	"TestRunner >> stillRunning's items as stillRunning lists them (slice WS-LIM): an Array of { test, pid, process }, the test's name beside the process that still runs it."
+	^ (someItems collect: [ :each | Dictionary new at: 'test' put: (each at: 1); at: 'pid' put: (each at: 2); at: 'process' put: (each at: 3); yourself ]) asArray
+]
+
+{ #category : #'operations - tests' }
+ToolSession >> noteTestsStillRunning: someItems [
+	"After each test once one was left, and at the run's end, however it ended (slice WS-LIM): the tests the run left running, in the control cell's twelfth cell as the JSON text of stillRunning, nil for none — what the MCP endpoint adds to a cancelled run's partial counts, since such a run answers no result, and one I give up has not come to its end."
+	(control notNil and: [ control size >= 12 ]) ifFalse: [ ^ self ].
+	control at: 12 put: (someItems isEmpty ifTrue: [ nil ] ifFalse: [ Json render: (self describeStillRunning: someItems) ])
+]
+
+{ #category : #'operations - tests' }
+ToolSession >> testGraceMillisFor: args [
+	"How long a cancelled test of a run has to end before the runner leaves it, or nil for the runner's own (TestRunner class >> graceMillis). A durable session's evaluator reads it from the request its front process forwarded (ToolEvaluator)."
+	^ nil
 ]
 
 { #category : #'operations - tests' }

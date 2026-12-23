@@ -557,7 +557,7 @@ TransactionalCollectionTest >> testACandidateWaitsForItsTurnAtAPrecedingPosition
 		task := Task execute: [
 			TransactionalCollectionTest grantedMembersIn: 'ownerTCJ' count: 2 reading: 1 hold: #c0HeldTCJ out: out ].
 		self waitUntil: 'C1' waitsOn: #turn.
-		seen := RuntimeDiagnostics attempts detect: [ :each | (each at: 2) = 'C1' ] ifNone: [ nil ].
+		seen := self waitForMemberAt: 1 in: #awaitingTurn.
 		Checkpoint reach: #lookedTCJ.
 		self assert: #done equals: task observation value ].
 	self assert: #(#written 7 7) equals: { out at: 1. out at: 2. out at: 3 }.
@@ -590,7 +590,7 @@ TransactionalCollectionTest >> testACandidatesInstanceVariableAccessWaitsForItsT
 		| task |
 		task := Task execute: [ TransactionalCollectionTest boxedMembersIn: 'ownerTCB' out: out ].
 		self waitUntil: 'C1' waitsOn: #turn.
-		seen := RuntimeDiagnostics attempts detect: [ :each | (each at: 2) = 'C1' ] ifNone: [ nil ].
+		seen := self waitForMemberAt: 1 in: #awaitingTurn.
 		Checkpoint reach: #lookedTCB.
 		self assert: #done equals: task observation value ].
 	self assert: #(#written 7 7) equals: { out at: 1. out at: 2. out at: 3 }.

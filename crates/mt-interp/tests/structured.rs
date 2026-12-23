@@ -8,10 +8,10 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use mt_boot::{
-    BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
-    plan_corpus,
+    BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image,
+    compile_method_into_image, open_image_bytes, plan_corpus,
 };
-use mt_core::{Oop, Pid};
+use mt_core::{AllocationClass, Oop, Pid};
 use mt_heap::{Heap, HeapConfig, Roots};
 use mt_interp::{
     CompileRequest, CompletionFailure, Executor, Host, HostError, Interpreter, PrimitiveRegistry,
@@ -183,6 +183,54 @@ impl Session {
         }
     }
 
+    /// Compiles `source` as a method of `Array` and installs it under `selector`.
+    fn install_in_array(&mut self, selector: &str, source: &str) {
+        let (Run::Done(array), _) = self.eval("Array") else {
+            panic!("the class Array");
+        };
+        let at = self.interp.pinned().len();
+        self.interp.pinned().push(array);
+        let effects = registry()
+            .table()
+            .into_iter()
+            .map(|(name, effect)| (name.to_string(), effect))
+            .collect();
+        let install = format!("install: aMethod self addSelector: #{selector} withMethod: aMethod");
+        for (source, of_class) in [(source, true), (install.as_str(), false)] {
+            let class = self.interp.pinned()[at];
+            let class = if of_class {
+                class
+            } else {
+                self.interp.class_of(&self.heap, class).expect("its class")
+            };
+            let method = compile_method_into_image(
+                &mut self.heap,
+                &mut self.interp,
+                &self.values,
+                source,
+                class,
+                Some("fixtures"),
+                &effects,
+                false,
+            )
+            .unwrap_or_else(|e| panic!("{source}: {e}"));
+            self.interp.pinned().push(method);
+        }
+        let (array, fresh, installer) = {
+            let pinned = self.interp.pinned();
+            (pinned[at], pinned[at + 1], pinned[at + 2])
+        };
+        self.interp.pinned().truncate(at);
+        let process = self
+            .interp
+            .spawn(&mut self.heap, array, installer, &[fresh])
+            .expect("spawn");
+        let mut executor = Executor::new(&mut self.interp, &mut self.heap);
+        let pid = executor.admit(process).expect("admitted");
+        let run = executor.run_until(pid, Some(50_000_000), None);
+        assert!(matches!(run, Run::Done(_)), "{selector}: {run:?}");
+    }
+
     fn trace(&self) -> Vec<String> {
         self.sched.script_status().trace
     }
@@ -269,6 +317,120 @@ fn a_fatal_owner_settles_its_structured_children_first() {
     let counts = s.interp.ledger.counts();
     assert_eq!((counts.children, counts.scopes), (0, 0), "{counts:?}");
     assert_eq!(s.sched.live_count(), 0);
+}
+
+#[test]
+fn a_scopes_exit_keeps_what_it_delivers_across_a_collection() {
+    // The exit makes the Symbols of the scope's last states, which allocates only where they are
+    // new: each case is the first scope of its session, and no join made them before. What the
+    // exit delivers — its fresh failure, or the value of a transfer through it — must survive a
+    // collection there. The second case records unchanged behaviour: the last states of a scope
+    // with a failed child, `exited` and `failed`, are Symbols of the image, so its exit makes none;
+    // `successful`, the other two's, is new.
+    for (source, answer) in [
+        (
+            "[ TaskScope run: [ :scope | 1 / 0 ] ] on: ScopeFailure do: [ :f | f return: f failures size + 7 ]",
+            7,
+        ),
+        (
+            "[ TaskScope run: [ :scope | scope fork: [ 1 / 0 ]. 0 ] ] on: ScopeFailure do: [ :f | f return: f failures size ]",
+            1,
+        ),
+        (
+            "([ TaskScope run: [ :scope | Warning signal. 0 ] ] on: Warning do: [ :w | w return: (Array new: 7) ]) size",
+            7,
+        ),
+    ] {
+        let mut s = Session::open(5);
+        s.heap.set_gc_stress(true);
+        assert_eq!(s.int(source), answer, "{source}");
+    }
+}
+
+#[test]
+fn a_turns_outcome_survives_its_end_under_collector_stress() {
+    // A turn's end starts its actor's next turn and reports a failure, both of which allocate,
+    // before the turn's outcome leaves its process (ADR-037 C.4): `Executor::local_settled` asserts
+    // that the outcome's oop is still valid there. `copy` answers a new object of the turn's own.
+    let mut s = Session::open(5);
+    s.heap.set_gc_stress(true);
+    assert_eq!(
+        s.int(
+            "| a | a := (Actor spawn: OrderedCollection) reference. a send: #add: with: 3. \
+             a send: #copy. a send: #copy. a send: #at: with: 9. (a request: #size) value",
+        ),
+        1
+    );
+}
+
+#[test]
+fn a_super_sends_class_survives_a_primitive_that_collects_and_parks() {
+    // A primitive that parks is issued again from a `Resend` frame (ADR-011 B.2), which holds the
+    // class a super send looks its method up in. Here the primitive collects, then is held at its
+    // checkpoint, while another process collects again.
+    let mut s = Session::open(5);
+    s.install_in_array(
+        "superParallel",
+        "superParallel ^ super privateParallel: [ :x | x + 1 ] kind: #collect plan: nil",
+    );
+    for every in [1, 2, 3, 5] {
+        s.heap.set_gc_stress_every(every);
+        assert_eq!(
+            s.int(
+                "| script t answer | script := ScheduleScript named: #superSend. \
+                 script checkpoint: #collectionBeforeAdmission. script checkpoint: #collected. \
+                 script order: #collected before: #collectionBeforeAdmission. script install. \
+                 t := Task execute: [ | r | r := #(1 2 3) superParallel. \
+                 (r at: 1) * 100 + ((r at: 2) * 10) + (r at: 3) ]. \
+                 20 timesRepeat: [ Processor yield ]. RuntimeDiagnostics collectGarbage. \
+                 Checkpoint reach: #collected. answer := t value. script uninstall. answer",
+            ),
+            234,
+            "a collection every {every} allocations"
+        );
+    }
+}
+
+#[test]
+fn a_minimal_failure_carries_its_cause_across_a_collection() {
+    // The full failure cannot be allocated after a collection moved its cause: the minimal one
+    // takes its place (§27.6.10, row 7) and answers the same cause. Which allocation of the run
+    // is the failure's depends on the image, so each fails in turn until the run is past them;
+    // the runs that end otherwise are not this test's.
+    const SOURCE: &str = "[ TaskScope run: [ :scope | 1 / 0 ] ] on: ScopeFailure do: [ :f | \
+        f return: (f isTruncated ifTrue: [ 1000 ] ifFalse: [ 0 ]) + f cause messageText size ]";
+    let mut s = Session::open(5);
+    let full = s.int(SOURCE);
+    assert!(full > 0 && full < 1000, "the full failure: {full}");
+    let method = s.compile(SOURCE);
+    s.interp.pinned().push(method);
+    s.heap.set_gc_stress(true);
+    let mut minimal = 0;
+    for after in 0..400 {
+        s.heap
+            .inject_allocation_failure(AllocationClass::Application, after);
+        let nil = s.interp.nil();
+        let method = *s.interp.pinned().last().expect("pinned above");
+        let Ok(process) = s.interp.spawn(&mut s.heap, nil, method, &[]) else {
+            continue;
+        };
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        let pid = executor.admit(process).expect("admitted");
+        if let Run::Done(v) = executor.run_until(pid, Some(50_000_000), None)
+            && let Some(answer) = v.small_integer_value()
+        {
+            assert!(
+                answer == full || answer == 1000 + full,
+                "failing allocation {after}: {answer}"
+            );
+            if answer > 1000 {
+                minimal += 1;
+            } else if minimal > 0 {
+                break;
+            }
+        }
+    }
+    assert!(minimal > 0, "no allocation of the full failure was met");
 }
 
 #[test]

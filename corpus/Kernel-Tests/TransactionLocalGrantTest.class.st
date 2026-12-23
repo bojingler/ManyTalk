@@ -74,8 +74,10 @@ TransactionLocalGrantTest class >> write: aValue into: aReference named: aString
 TransactionLocalGrantTest class >> returningMember: aReference authority: anAuthority [
 	"A member holding an exclusive transaction-local grant of aReference's storage: it waits for
 	the writer's park, returns its lease explicitly — a deferred return, H.7 —, notes #returnedDR,
-	and answers what its own access to the storage meets then and whether the writer still waits."
-	| fault waiting |
+	and answers what its own access to the storage meets then and whether the writer still waits:
+	whether one of many looks finds it parked, since a parked process may be awake for nothing
+	during one (ADR-011 B.2)."
+	| fault var tries |
 	Processor activeProcess name: 'memberDR'.
 	self note: #memberHoldsDR.
 	self awaitAccessWaitOf: 'writerDR'.
@@ -83,8 +85,11 @@ TransactionLocalGrantTest class >> returningMember: aReference authority: anAuth
 	self note: #returnedDR.
 	fault := self faultOf: [ aReference at: 1 ].
 	1 to: 10 do: [ :k | Processor yield ].
-	waiting := self isProcessNamed: 'writerDR' waitingOn: #access.
-	^ { fault. waiting }
+	tries := 0.
+	[ (self isProcessNamed: 'writerDR' waitingOn: #access) or: [ tries >= 10000 ] ] whileFalse: [
+		tries := tries + 1.
+		Processor yield ].
+	^ { fault. tries < 10000 }
 ]
 
 { #category : #callbacks }

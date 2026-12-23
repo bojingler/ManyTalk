@@ -152,7 +152,8 @@
 //! - **Leftover turns, a report**: after every seed, an actor turn accepted after the test's own
 //!   process began (a larger pid: a message's turn has its pid from its acceptance on) that is
 //!   still active or, since slice WS-K79, still queued — once the runner has drained the
-//!   `Transcript` service — outlived its test. It is counted and named in the summary
+//!   `Transcript` service, whose turn for the runner's own flush is not counted (slice WS-WK) —
+//!   outlived its test. It is counted and named in the summary
 //!   (`leftover turns: …`, the test, the seeds, the actors; an actor's turns one entry however
 //!   many messages wait, `an active turn and 3 queued turns of 'A' (processes 42 to 47)`, but
 //!   counted one by one) and in the results entry
@@ -167,9 +168,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mt_boot::{ImageView, class_index_of};
-use mt_core::layout::class_object;
+use mt_core::layout::{actor_message, class_object};
 use mt_core::{ActorId, ClassIndex, Oop, Pid};
 use mt_interp::Step;
+use mt_ledger::Queued;
 use mt_process::Termination;
 
 use crate::session::{
@@ -1146,7 +1148,7 @@ fn run_test(
     // next test starts with an idle service (its turns pass checkpoints and could otherwise run
     // inside the next test's script or trace).
     let deadline = limits.timeout.map(|limit| Instant::now() + limit);
-    session.drain_transcript(deadline);
+    let flush = session.drain_transcript(deadline);
     // The idle actors the test left behind are not closed (ADR-023 D.4; D47, question 6): a
     // collection reclaims those nothing reaches, as outside the runner, and an actor something
     // still reaches lives on. Once the tests since the runner's last collection have left
@@ -1165,7 +1167,7 @@ fn run_test(
     // ADR-022 J row 8 (D40, question 8): the turns that outlived the seed, a report.
     let turns = once
         .pid
-        .map_or_else(Vec::new, |pid| leftover_turns(session, pid));
+        .map_or_else(Vec::new, |pid| leftover_turns(session, pid, flush));
     // What the test began that still lives (slice WS-K77): its processes the cancellation did
     // not settle and, after a failure — a time-out on a service's turn the test asked for, the
     // size audit's F19 —, its leftover turns, active or queued, one entry per actor (slice
@@ -1214,27 +1216,42 @@ fn run_test(
 /// runs inside a later test as an active one would. However many wait, an actor's entry is one
 /// (its span of pids and their count), so that a test that sends many messages to a slow actor
 /// is named in one line.
-fn leftover_turns(session: &Session, test: Pid) -> Vec<LeftoverTurns> {
+///
+/// The turn of the runner's own `Transcript flush`, sent by its process `flush`, is no turn of
+/// the test (slice WS-WK). The parallel executor settles the reply before the turn's end, so the
+/// turn may still be active here, and a flush that met its deadline may still be queued. It is
+/// told by its message's sender (`actor_message::SENDER`), which no turn a test caused shares:
+/// the flush's process is the runner's and sends this one message.
+fn leftover_turns(session: &Session, test: Pid, flush: Option<Pid>) -> Vec<LeftoverTurns> {
     let ledger = &session.interp.ledger;
     let nil = session.interp.nil();
     let view = ImageView::new(&session.heap).ok();
+    let outlived = |turn: &Queued| {
+        turn.pid.0 > test.0
+            && flush.is_none_or(|flush| {
+                let sender = session.heap.slot(turn.message, actor_message::SENDER);
+                sender.small_integer_value() != Some(flush.as_small())
+            })
+    };
     let mut turns = Vec::new();
     for aid in ledger.actor_ids() {
         ledger.with_actor(aid, |record| {
             let active = record
                 .active
-                .map(|turn| turn.pid.0)
-                .filter(|pid| *pid > test.0);
+                .filter(|turn| outlived(turn))
+                .map(|turn| turn.pid.0);
             let mut span = active.map(|pid| TurnSpan {
                 aid,
                 first: pid,
                 last: pid,
                 turns: 1,
             });
-            for pid in record.queue.iter().map(|turn| turn.pid.0) {
-                if pid <= test.0 {
-                    continue;
-                }
+            for pid in record
+                .queue
+                .iter()
+                .filter(|turn| outlived(turn))
+                .map(|turn| turn.pid.0)
+            {
                 let span = span.get_or_insert(TurnSpan {
                     aid,
                     first: pid,
@@ -3362,6 +3379,83 @@ mod tests {
             "  P.C>>testMany: 13 turn(s) after seed(s) 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 3 more \
              (an unnamed actor)"
         );
+    }
+
+    #[test]
+    fn the_turn_of_the_runners_own_flush_is_no_leftover_of_the_test() {
+        // Slice WS-WK (ADR-022 J row 8): the runner drains the `Transcript` service with a
+        // request of its own, whose turn has a pid above the test's. While that turn is queued or
+        // active — the parallel executor settles the reply before it ends the turn; here the
+        // flush is stopped as soon as its request is accepted — it is not counted. The same
+        // request of a process the test left is: the sender tells them apart, nothing else does.
+        let dir = std::env::temp_dir().join(format!("manytalk-flush-turn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("kernel.mtimage");
+        let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+        let options = mt_boot::BootOptions {
+            primitive_effects: crate::session::primitive_effects(),
+            ..mt_boot::BootOptions::default()
+        };
+        let plan = mt_boot::plan_corpus(&corpus, &options).unwrap();
+        crate::build::build(&plan, &options, true, &image).unwrap();
+        let mut session = match Session::open_with(&image, false, &RuntimeOptions::default()) {
+            Ok(session) => session,
+            Err(error) => panic!("{}", error.to_string()),
+        };
+
+        let evaluate = |session: &mut Session, source: &str| {
+            let method = session.compile(source).unwrap_or_else(|e| panic!("{e:?}"));
+            session.spawn_eval(method).unwrap()
+        };
+        // Runs until the service has accepted a message of `sender`, its turn not yet ended.
+        let until_accepted = |session: &mut Session, sender: Pid| {
+            for _ in 0..100_000 {
+                let ledger = &session.interp.ledger;
+                let accepted = ledger.actor_ids().into_iter().any(|aid| {
+                    let turns = |record: &mut mt_ledger::ActorRecord| {
+                        record.active.iter().chain(&record.queue).any(|turn| {
+                            let slot = session.heap.slot(turn.message, actor_message::SENDER);
+                            slot.small_integer_value() == Some(sender.as_small())
+                        })
+                    };
+                    ledger.with_actor(aid, turns) == Some(true)
+                });
+                if accepted {
+                    return;
+                }
+                session.run(sender, Some(1), None);
+            }
+            panic!("process {} never sent its request", sender.0);
+        };
+        let named = |turns: &[LeftoverTurns]| {
+            let names = turns.iter().map(LeftoverTurns::description);
+            names.collect::<Vec<_>>().join("; ")
+        };
+
+        let test = evaluate(&mut session, "3 + 4");
+        session.run(test, None, None);
+        let transcript = session.interp.global(&session.heap, "Transcript").unwrap();
+        let flush = session.symbol("flush").unwrap();
+        let flush = session.spawn_send(transcript, flush, &[]).unwrap();
+        until_accepted(&mut session, flush);
+        let counted = named(&leftover_turns(&session, test, None));
+        assert!(
+            counted.contains(" turn of 'Transcript' (process "),
+            "the turn is there to be counted: {counted}"
+        );
+        assert_eq!(named(&leftover_turns(&session, test, Some(flush))), "");
+        session.run(flush, None, None);
+
+        let left = evaluate(&mut session, "Transcript flush");
+        until_accepted(&mut session, left);
+        let counted = named(&leftover_turns(&session, test, Some(flush)));
+        assert!(
+            counted.contains(" turn of 'Transcript' (process "),
+            "a turn the test caused stays counted: {counted:?}"
+        );
+        drop(session);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
