@@ -35,11 +35,14 @@ TesseraWorldDispatch >> fault: aFault [
 
 { #category : #events }
 TesseraWorldDispatch >> handle: anEvent [
-	"{ #dispatchCall. replica. incarnation. request } at the journal or the recipient: performed and noted, its answer sent back after another delay to the replica that asked, as { #dispatched. replica. incarnation. { token. answer }. request }, the request beside it so that the test as the operator can see an authorization still on its way (findingAgainstAnotherAttemptOf:; TM6's slice 6n)."
-	| request answer |
+	"{ #dispatchCall. replica. incarnation. request. sent } at the journal or the recipient: performed and noted, its answer sent back after another delay to the replica that asked, as { #dispatched. replica. incarnation. { token. answer }. request }, the request beside it so that the test as the operator can see an authorization still on its way (findingAgainstAnotherAttemptOf:; TM6's slice 6n). A call to the recipient is noted with two arguments more, the attempt it was sent under and the time it was sent (want:replica:incarnation:), so that the history tells a packet of an earlier attempt that arrives late (§6.4.2 L1638; the format's version 12; TM6's slice 6o)."
+	| request arguments answer |
 	request := anEvent at: 4.
 	answer := (self perform: request) asReadOnlyCopy.
-	world note: { world now. #dispatch. request first. request at: 2. request at: 3. request at: 4. answer } asReadOnlyCopy.
+	arguments := (request at: 2) = #recipient
+		ifTrue: [ ((request at: 4) , { request at: 6. anEvent at: 5 }) asReadOnlyCopy ]
+		ifFalse: [ request at: 4 ].
+	world note: { world now. #dispatch. request first. request at: 2. request at: 3. arguments. answer } asReadOnlyCopy.
 	world schedule: { #dispatched. anEvent at: 2. anEvent at: 3. { request at: 5. answer } asReadOnlyCopy. request } asReadOnlyCopy after: self delay
 ]
 
@@ -111,13 +114,13 @@ TesseraWorldDispatch >> setWorld: aWorld recipient: aMode seed: aSeed delays: so
 
 { #category : #events }
 TesseraWorldDispatch >> want: aRequest replica: aReplica incarnation: anIncarnation [
-	"A leader's request on its way, arriving after a network delay; the call to the recipient that a #holdNext fault holds arrives that much later (held)."
+	"A leader's request on its way, sent now and arriving after a network delay; the call to the recipient that a #holdNext fault holds arrives that much later (held). The time it was sent goes with it, for the history (handle:)."
 	| var delay |
 	delay := self delay.
 	((aRequest at: 2) = #recipient and: [ held notNil ]) ifTrue: [
 		delay := delay + held.
 		held := nil ].
-	world schedule: { #dispatchCall. aReplica. anIncarnation. aRequest } asReadOnlyCopy after: delay
+	world schedule: { #dispatchCall. aReplica. anIncarnation. aRequest. world now } asReadOnlyCopy after: delay
 ]
 
 { #category : #faults }

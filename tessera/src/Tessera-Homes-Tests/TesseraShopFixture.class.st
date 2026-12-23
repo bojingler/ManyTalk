@@ -222,7 +222,7 @@ TesseraShopFixture >> priceListOf: aCount entriesOf: aSize [
 
 { #category : #'receipt cases' }
 TesseraShopFixture >> publishPriceList: aCount of: aSize [
-	"§7.2, a transition larger than an entry: a deeply immutable price list of aCount objects of about aSize bytes each, published with publishDeeplyImmutable; it reads nothing of another home and produces no effect, and answers an integer."
+	"§7.2, a transition larger than an entry: a deeply immutable price list of aCount objects of about aSize bytes each, published with publishDeeplyImmutable; it reads nothing of another home and produces no effect, and answers an integer. It publishes aCount + 1 objects, the list and its entries (the history format's version 12)."
 	(self priceListOf: aCount entriesOf: aSize) publishDeeplyImmutable.
 	^ aCount
 ]

@@ -3629,10 +3629,10 @@ TesseraHome >> itemDue: anEffectId state: aState at: aReading [
 
 { #category : #dispatch }
 TesseraHome >> ask: anOperation of: aTarget with: someArguments ids: someEffectIds attempt: anInteger [
-	"Send a request to the journal or the recipient (aTarget #journal or #recipient) through the port, { home. target. operation. arguments. token }, read-only at every level, its token the dispatcher's, under which its answer comes back (dispatched:)."
+	"Send a request to the journal or the recipient (aTarget #journal or #recipient) through the port, { home. target. operation. arguments. token. attempt }, read-only at every level, its token the dispatcher's, under which its answer comes back (dispatched:), and attempt the one a delivery or a report is of, 0 otherwise: it goes beside the request for a simulated run's history (tessera/docs/history-format.md, version 12; TM6's slice 6o), and neither the recipient (§6.4.2 L1630: the effect ID and the instruction) nor the journal's wire takes it."
 	| token |
 	token := dispatcher call: anOperation ids: someEffectIds attempt: anInteger.
-	log wantDispatch: { configuration home. aTarget. anOperation. someArguments asArray asReadOnlyCopy. token } asReadOnlyCopy
+	log wantDispatch: { configuration home. aTarget. anOperation. someArguments asArray asReadOnlyCopy. token. anInteger } asReadOnlyCopy
 ]
 
 { #category : #dispatch }

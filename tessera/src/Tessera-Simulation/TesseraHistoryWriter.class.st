@@ -265,8 +265,8 @@ TesseraHistoryWriter >> value: aValue [
 
 { #category : #initialization }
 TesseraHistoryWriter >> version: anInteger [
-	"Write the format's version anInteger, 1 to 11 (version 2 TM4's slice 4g, version 3 TM5's slice 5a4, version 4 TM5's follow-up slice 5j, version 5 slice 5q, version 6 slice tessera-checker-gaps: the authority's further reservations as events; version 7 TM6's slice 6c: the closure of a certified range, closeRange; version 8 TM6's slice 6d: the compaction of a run to a retired range, compactRange; version 9 TM6's slice 6h: the outbox's control transitions and the calls to the test journal and recipient; version 10 TM6's slice 6j: stock-1's sellOneFor:andOneFor:, two effects in one request, which the writer writes as any request; version 11 TM6's slice 6m: the test's forget of an effect at the journal, a journal event of its own (dispatchPairs:), and an item's UnresolvedDelivery from Registered, which the writer writes as any outbox change)."
-	(#(1 2 3 4 5 6 7 8 9 10 11) includes: anInteger) ifFalse: [ ^ TesseraEncodingError new signal: 'no history format version ' , anInteger printString ].
+	"Write the format's version anInteger, 1 to 12 (version 2 TM4's slice 4g, version 3 TM5's slice 5a4, version 4 TM5's follow-up slice 5j, version 5 slice 5q, version 6 slice tessera-checker-gaps: the authority's further reservations as events; version 7 TM6's slice 6c: the closure of a certified range, closeRange; version 8 TM6's slice 6d: the compaction of a run to a retired range, compactRange; version 9 TM6's slice 6h: the outbox's control transitions and the calls to the test journal and recipient; version 10 TM6's slice 6j: stock-1's sellOneFor:andOneFor:, two effects in one request, which the writer writes as any request; version 11 TM6's slice 6m: the test's forget of an effect at the journal, a journal event of its own (dispatchPairs:), and an item's UnresolvedDelivery from Registered, which the writer writes as any outbox change; version 12 TM6's slice 6o: the attempt and the time of sending of a call to the recipient (dispatchPairs:), and shop-2's countOf:, enqueueMany: and keepItems:, which the writer writes as any request)."
+	(anInteger isInteger and: [ anInteger between: 1 and: 12 ]) ifFalse: [ ^ TesseraEncodingError new signal: 'no history format version ' , anInteger printString ].
 	version := anInteger
 ]
 
@@ -475,7 +475,7 @@ TesseraHistoryWriter >> recipient: aMode [
 
 { #category : #writing }
 TesseraHistoryWriter >> dispatchPairs: aLogLine [
-	"{ time. #dispatch. home. target. operation. arguments. answer } (TesseraWorldDispatch; TM6's slice 6h): the pairs of a journal or recipient event, the format's version 9; the test's forget of an effect at the journal (op forget, no home) from version 11 (TM6's slice 6m). A fault answer (unavailable, lost, ambiguous) is written alone, without the answer's other fields."
+	"{ time. #dispatch. home. target. operation. arguments. answer } (TesseraWorldDispatch; TM6's slice 6h): the pairs of a journal or recipient event, the format's version 9; the test's forget of an effect at the journal (op forget, no home) from version 11 (TM6's slice 6m); a call to the recipient with the attempt it was sent under and the time it was sent, its fourth and fifth arguments, from version 12 (TM6's slice 6o). A fault answer (unavailable, lost, ambiguous) is written alone, without the answer's other fields."
 	| home target operation arguments answer what fault pairs |
 	home := aLogLine at: 3.
 	target := aLogLine at: 4.
@@ -489,7 +489,8 @@ TesseraHistoryWriter >> dispatchPairs: aLogLine [
 			'op' -> (recipient = #nonIdempotent ifTrue: [ 'create' ] ifFalse: [ 'createIfAbsent' ]).
 			'effectId' -> (TesseraTce hexOf: arguments first).
 			'order' -> (self value: (arguments at: 3) asArray).
-			'answer' -> what asString } ].
+			'answer' -> what asString } ,
+			(version >= 12 ifTrue: [ { 'attempt' -> (arguments at: 4). 'sent' -> (arguments at: 5) } ] ifFalse: [ #() ]) ].
 	pairs := home isNil ifTrue: [ { 'kind' -> 'journal' } ] ifFalse: [ { 'kind' -> 'journal'. 'home' -> home } ].
 	operation = #register: ifTrue: [ | registration |
 		registration := TesseraTce decode: arguments first.

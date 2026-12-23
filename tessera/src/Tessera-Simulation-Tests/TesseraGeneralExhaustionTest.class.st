@@ -146,11 +146,11 @@ TesseraGeneralExhaustionTest >> testConcurrentHomesFillTheGroupAndComeBack [
 
 { #category : #tests }
 TesseraGeneralExhaustionTest >> testNoCopyTakesMoreThanItsHomesHoldings [
-	"§2.4, 'Where exact size is not yet known, reserve a safe upper bound': for the requests whose completion adds most to a copy beside its entry — the largest result, kept twice; sixteen effects, each an outbox item with its row; many small new objects, each with a row of its publication; a recorded rejection; the least request —, the copy the leader's store then takes is no larger than the home's holdings said just before."
+	"§2.4, 'Where exact size is not yet known, reserve a safe upper bound': for the requests whose completion adds most to a copy beside its entry — the largest result, kept twice; sixteen effects, each an outbox item with its row; many small new objects, each with a row of its publication, deeply immutable or not; a recorded rejection; the least request —, the copy the leader's store then takes is no larger than the home's holdings said just before. Each request is of the history format's shop-2 (its version 12; TM6's slice 6o), so that the checker judges the run."
 	| cases |
-	cases := { #(#bytesOfSize: 65527). #(#bytesOfSize: 1). #(#enqueueMany: 16). #(#enqueueMany: 1). #(#publishLeaves: 1). #(#publishLeaves: 60). #(#keepItems: 60). #(#countOf: 'none') }.
+	cases := { #(#bytesOfSize: #(65527)). #(#bytesOfSize: #(1)). #(#enqueueMany: #(16)). #(#enqueueMany: #(1)). #(#publishLeaves: #(1)). #(#publishLeaves: #(60)). #(#keepItems: #(60)). #(#publishPriceList:of: #(60 10)). #(#countOf: #('none')) }.
 	1 to: cases size do: [ :i | | said copy answer |
-		answer := self submit: (cases at: i) first with: { (cases at: i) last } token: 'c' , i printString attempt: 1 home: 1.
+		answer := self submit: (cases at: i) first with: (cases at: i) last token: 'c' , i printString attempt: 1 home: 1.
 		self assert: (#(#committed #rejected) includes: answer kind) description: 'an entry was committed'.
 		said := (self useOf: 1) last.
 		self checkpoint: 1.
@@ -188,10 +188,4 @@ TesseraGeneralExhaustionTest >> mutationOf: aSize [
 	^ aSize > 65000
 		ifTrue: [ { #publishBlob:. { aSize } } ]
 		ifFalse: [ { #bytesOfSize:. { aSize } } ]
-]
-
-{ #category : #running }
-TesseraGeneralExhaustionTest >> outrunsTheHistoryFormat [
-	"testNoCopyTakesMoreThanItsHomesHoldings alone: sixteen effects in one request and new objects kept without a publication (enqueueMany:, keepItems:) are what makes a copy grow most beside its entry, and no operation of the format's shop-2 does either, so the checker would refuse the history as unsupported. The concurrent case keeps to the format's operations and is checked."
-	^ self selector = #testNoCopyTakesMoreThanItsHomesHoldings
 ]

@@ -108,8 +108,8 @@ TesseraEffectGateTest >> testConcurrentDispatchOfManyRequests [
 
 { #category : #tests }
 TesseraEffectGateTest >> testADeposedLeadersPacketArrivesAfterItsSuccessors [
-	"L2656 and §6.4.2 L1638, one effect dispatched by two leaders at once: the leader's delivery is held on its way for 3 seconds, and the leader crashes before its answer. The new leader, which does not know whether the earlier attempt arrived, reports it unknown; the journal authorizes another under the same effect ID for an idempotent recipient, and the new leader's delivery creates the order. The deposed leader's packet then arrives and is recognized (#exists): one order."
-	| sale ids old answers |
+	"L2656 and §6.4.2 L1638, one effect dispatched by two leaders at once: the leader's delivery is held on its way for 3 seconds, and the leader crashes before its answer. The new leader, which does not know whether the earlier attempt arrived, reports it unknown; the journal authorizes another under the same effect ID for an idempotent recipient, and the new leader's delivery creates the order. The deposed leader's packet then arrives and is recognized (#exists): one order. The history names each call's attempt and the time it was sent (the format's version 12; TM6's slice 6o): the packet handled last is the one sent first, under the earlier attempt, before the later attempt was authorized."
+	| sale ids old calls first second authorized |
 	self assert: (self replenish: 5 token: 'r1') isCommitted.
 	self fault: #(#journal #unavailable).
 	sale := self sell: 's1'.
@@ -124,8 +124,16 @@ TesseraEffectGateTest >> testADeposedLeadersPacketArrivesAfterItsSuccessors [
 	self fault: { #restart. old } asReadOnlyCopy.
 	self runFor: 6000.
 	self assertOneOrderEach: ids.
-	answers := ((self ask: #log) select: [ :each | (each at: 2) = #dispatch and: [ (each at: 4) = #recipient ] ]) collect: [ :each | each last first ].
-	self assert: answers asArray equals: #(#created #exists)
+	calls := (self ask: #log) asArray select: [ :each | (each at: 2) = #dispatch and: [ (each at: 4) = #recipient ] ].
+	self assert: (calls collect: [ :each | each last first ]) equals: #(#created #exists).
+	first := calls first at: 6.
+	second := calls last at: 6.
+	self assert: (second at: 4) < (first at: 4) description: 'the call handled last was sent under the earlier attempt'.
+	authorized := ((self ask: #log) asArray select: [ :each | (each at: 2) = #dispatch and: [ (each at: 5) = #authorize: and: [ each last = { #authorized. first at: 4 } ] ] ]) first first.
+	self assert: (second at: 5) < authorized description: 'and sent before the later attempt was authorized'.
+	self assert: (first at: 5) >= authorized.
+	self assert: (self historyLines anySatisfy: [ :each | each includesSubstring: '"answer":"exists","attempt":' , (second at: 4) printString , ',"sent":' , (second at: 5) printString ]).
+	self deny: ((self historyLinesOfVersion: 11) anySatisfy: [ :each | each includesSubstring: '"sent":' ])
 ]
 
 { #category : #tests }
@@ -159,10 +167,4 @@ TesseraEffectGateTest >> sellAtOnce: someTokens [
 		(world request: #invoke:operation:node:home:at:replyTo: withArguments: { Tessera attemptOn: target requestId: (alice requestId: token) send: #sellOneFor: withArguments: { token } attempt: 1. #submit:. self leader. configuration home. self now. (replies at: i) reference } asReadOnlyCopy) observation value ].
 	self runFor: 3000.
 	^ replies collect: [ :each | each next ]
-]
-
-{ #category : #running }
-TesseraEffectGateTest >> outrunsTheHistoryFormat [
-	"The deposed leader's late packet: the format notes a recipient call when the recipient handles it, with no attempt and no time of sending, so the packet sent under attempt 1 and handled after attempt 2 was reported reads as a dispatch outside the latest authorization, which the checker rejects (§6.4.2 L1638 allows it: 'A worker lease expiring does not prove its earlier packet cannot arrive'). Its history waits for the format to carry the attempt a call was sent under."
-	^ self selector = #testADeposedLeadersPacketArrivesAfterItsSuccessors
 ]
