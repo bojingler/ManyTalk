@@ -2,7 +2,7 @@
 //! the branch's decision T27), beside the 0a model `tessera_model.rs`, the staging model and the
 //! query model: the quotas, an item's life from its enqueue to its compaction, the test journal and
 //! the test recipient with their faults, reconciliation, and the deliberate faults of §7.8 that
-//! concern them. Written from the specification alone (v1.6, its eighth draft), never from the
+//! concern them. Written from the specification alone (v1.6, its ninth draft), never from the
 //! implementation.
 //!
 //! # What is modelled
@@ -64,20 +64,20 @@
 //! events whose conditions of §1.5 (checkpoints, delays, the ledger) are abstracted; they never
 //! inspect the outbox (§1.5 L877).
 //!
-//! **An attempt held unsent** (§6.4.2 L1640, v1.6's eighth draft). The leader's timer may fire for
-//! an attempt that it was authorized and that it, or a worker of it, has not sent (budget `HELD`).
-//! The leader takes the outcome for unknown and reports it, and at a recipient without idempotency
-//! the item goes to `UnresolvedDelivery` with the attempt still held; at either kind of recipient a
-//! leader that finds the registration lost may hold one (below). The leader may send it until its
-//! home holds the item so, and reconciliation waits for it, held unreported or in flight. Then the
-//! leader gives it up for good, and reports it to reconciliation, a step of its own, which is part
-//! of the finding ("An attempt that a leader holds unsent when its item enters `UnresolvedDelivery`
-//! is never sent: the leader gives it up and reports it to reconciliation"). A leader deposed
-//! before its report leaves the attempt to a worker of it, or to no one, as any it holds unsent,
-//! and the deployment's statement covers it (L1638). A further attempt is one that the journal
-//! authorizes anew, under a number of its own.
+//! **An attempt held unsent** (§6.4.2 L1640, since v1.6's eighth draft). The leader's timer may
+//! fire for an attempt that it was authorized and that it, or a worker of it, has not sent (budget
+//! `HELD`). The leader takes the outcome for unknown and reports it, and at a recipient without
+//! idempotency the item goes to `UnresolvedDelivery` with the attempt still held; at either kind of
+//! recipient a leader that finds the registration lost may hold one (below). The leader may send it
+//! until its home holds the item so, and reconciliation waits for it, held unreported or in flight.
+//! Then the leader gives it up for good, and reports it to reconciliation, a step of its own, which
+//! is part of the finding ("An attempt that a leader holds unsent when its item enters
+//! `UnresolvedDelivery` is never sent: the leader gives it up and reports it to reconciliation"). A
+//! leader deposed before its report leaves the attempt to a worker of it, or to no one, as any it
+//! holds unsent, and the deployment's statement covers it (L1638). A further attempt is one that
+//! the journal authorizes anew, under a number of its own.
 //!
-//! **A journal that does not know an item** (§6.4.1 L1620, L1622, since v1.6's sixth draft). The
+//! **A journal that does not know an item** (§6.4.1 L1620, L1622, as of v1.6's ninth draft). The
 //! journal's loss of a key's registration, its association and everything under it (authorizations,
 //! reports, the resolution and its acknowledgement), is an event, at any point after the
 //! registration took effect while an item of the key is still at its home. From then the journal
@@ -103,51 +103,53 @@
 //! of reconciliation, unless the recipient's idempotency makes a repeated attempt safe"), what it
 //! finds before a loss: the order at the recipient, or that the recipient holds none and that no
 //! attempt can still be dispatched or arrive, none in flight and none held unsent. After the loss
-//! the finding covers the attempts that the lost registration authorized, which the journal no
-//! longer shows and the home may not have recorded: the leader's reports are part of it, one that a
-//! leader holds unsent and has not reported keeps it from the finding, and one held by a worker of
-//! a deposed leader as well (L1620: "The leader's report is part of it, and the deployment's
-//! statement covers the rest, as it does without a loss (§6.4.2)"; L1638: "the deployment states
-//! how its reconciliation establishes it, for a worker of a deposed leader among them"). An attempt
-//! that an earlier reconciliation answered stays answered (L1620): what can no longer arrive never
-//! can, and the finding rests on what the recipient holds, not on whether an attempt was
-//! dispatched, so an attempt dispatched and lost on its way no longer quarantines its item for
-//! ever, as the fourth draft's proof that none was dispatched did. The operator records its
-//! decisions in a new registration, which it makes once it resolves an item of the key or opens one
-//! to a further attempt, and later decisions for the key go into it (L1622: "After a loss,
-//! reconciliation records its decisions in such a registration, as it records them at the journal
-//! otherwise"); until then it records nothing, and the items stay quarantined. The new registration
-//! is the key's complete association, from the outbox item, carrying each item's state as
-//! reconciliation found it. An unresolved item whose order the recipient holds is resolved (§6.4.4
-//! L1774: "confirming an existing order"); one open to one further attempt, at an idempotent
-//! recipient whatever may still arrive (`createIfAbsent` makes it safe), and at one without
-//! idempotency on the finding, is allowed it under the new registration; one without the finding is
-//! carried quarantined (L1620: "Without the finding or the idempotency, the item stays
-//! quarantined"), and the journal authorizes nothing for it, nor for a resolved one (L1622). On the
-//! finding the operator may resolve an item as not ordered instead, and the new registration
-//! carries it so; it needs the finding for that at an idempotent recipient as well (L1640: "two
-//! rules hold at either kind of recipient"; "idempotency prevents a second order, not the first").
-//! What the operator decided before the loss it knows from a record of its own, which the loss does
-//! not touch (L1620: "An attempt that an earlier reconciliation answered stays answered, and a
-//! resolution that it made stands: reconciliation records the resolution again in a new
-//! registration (below). For both, reconciliation keeps a record of its own decisions apart from
-//! the journal"): `Item::record` holds the resolution and `Item::reconciled` the attempts answered,
-//! each written in one step with what the journal records. The home may hold an item so resolved
-//! `UnresolvedDelivery` still, and neither the journal nor, where no order was made, the recipient
-//! shows the resolution any more. The operator then carries it resolved again, as it was, and that
-//! alone has it make the new registration, although L1622 names only an item that it "resolves" and
-//! one that it opens: without that, the item of a key of one item would stay `UnresolvedDelivery`
-//! for ever. The leader learns it by lookup, commits `Resolved`, and compacts it on the journal's
-//! acknowledgement, as any other. A later reconciliation, once it has its finding, resolves a
-//! quarantined item or opens it to a further attempt, as it does an `UnresolvedDelivery` (L1616: "A
-//! later reconciliation may resolve an item that an earlier one left quarantined, or open it to a
-//! further attempt, once it has the evidence that the earlier one lacked"). A `Resolved` item
-//! counts as resolved: the new registration carries it so, and the leader, learning it by lookup,
-//! asks the journal to acknowledge it, and compacts it on that acknowledgement (L1622: "A
-//! `Resolved` item whose resolution the journal had not acknowledged before the loss is compacted
-//! once the journal acknowledges it in the new registration"); one the journal had acknowledged
-//! before the loss it carries acknowledged, and a leader that holds that acknowledgement compacts
-//! it as above (L1618, L1622).
+//! the finding covers the attempts authorized under "each registration that was lost" (L1620),
+//! which the journal no longer shows and the home may not have recorded: the leader's reports are
+//! part of it, one that a leader holds unsent and has not reported keeps it from the finding, and
+//! one held by a worker of a deposed leader as well (L1620: "The leader's report is part of it, and
+//! the deployment's statement covers the rest, as it does without a loss (§6.4.2)"; L1638: "the
+//! deployment states how its reconciliation establishes it, for a worker of a deposed leader among
+//! them"). An attempt that an earlier reconciliation's finding covered stays answered, and a later
+//! finding leaves it out (`Item::answered`): what can no longer arrive never can. One is not
+//! answered where the operator opened its item on the recipient's idempotency alone, "since it can
+//! still arrive, and a later finding covers it" (L1620), which matters after a second loss. The
+//! finding rests on what the recipient holds, not on whether an attempt was dispatched, so an
+//! attempt dispatched and lost on its way no longer quarantines its item for ever, as the fourth
+//! draft's proof that none was dispatched did. The operator records its decisions in a new
+//! registration, which it makes once it has one to record, and later decisions for the key go into
+//! it (L1622: "After a loss, reconciliation records its decisions in such a registration, as it
+//! records them at the journal otherwise: it makes one once it resolves an item of the key, records
+//! an earlier resolution again, or opens an item to a further attempt"); until then it records
+//! nothing, and the items stay quarantined. The new registration is the key's complete association,
+//! from the outbox item, carrying each item's state as reconciliation found it. An unresolved item
+//! whose order the recipient holds is resolved (§6.4.4 L1774: "confirming an existing order"); one
+//! open to one further attempt, at an idempotent recipient whatever may still arrive
+//! (`createIfAbsent` makes it safe), and at one without idempotency on the finding, is allowed it
+//! under the new registration; one without the finding is carried quarantined (L1620: "Without the
+//! finding or the idempotency, the item stays quarantined"), and the journal authorizes nothing for
+//! it, nor for a resolved one (L1622). On the finding the operator may resolve an item as not
+//! ordered instead, and the new registration carries it so; it needs the finding for that at an
+//! idempotent recipient as well (L1640: "two rules hold at either kind of recipient"; "idempotency
+//! prevents a second order, not the first"). What the operator found and resolved before the loss
+//! it knows from a record of its own, which the loss does not touch (L1620: "A resolution that an
+//! earlier reconciliation made stands, and reconciliation records it again in a new registration
+//! (below). Reconciliation keeps a record of its own findings and resolutions apart from the
+//! journal, so that they stand after a loss"): `Item::record` holds the resolution and
+//! `Item::answered` the attempts that a finding covered, each written in one step with what the
+//! journal records. The home may hold an item so resolved `UnresolvedDelivery` still, and neither
+//! the journal nor, where no order was made, the recipient shows the resolution any more. The
+//! operator then carries it resolved again, as it was, and that alone has it make the new
+//! registration (L1622). The leader learns it by lookup, commits `Resolved`, and compacts it on the
+//! journal's acknowledgement, as any other. A later reconciliation, once it has its finding,
+//! resolves a quarantined item or opens it to a further attempt, as it does an `UnresolvedDelivery`
+//! (L1616: "A later reconciliation may resolve an item that an earlier one left quarantined, or
+//! open it to a further attempt, once it has the evidence that the earlier one lacked"). A
+//! `Resolved` item counts as resolved: the new registration carries it so, and the leader, learning
+//! it by lookup, asks the journal to acknowledge it, and compacts it on that acknowledgement
+//! (L1622: "A `Resolved` item whose resolution the journal had not acknowledged before the loss is
+//! compacted once the journal acknowledges it in the new registration"); one the journal had
+//! acknowledged before the loss it carries acknowledged, and a leader that holds that
+//! acknowledgement compacts it as above (L1618, L1622).
 //!
 //! # What is checked
 //!
@@ -157,13 +159,11 @@
 //!   items and no others (§6.4.1 L1596, L1598): a replacement is quarantined;
 //! - **(B)** an item is dispatched only once the journal has registered the key's complete
 //!   association and authorized the attempt, which is open (neither a definite outcome nor a
-//!   reconciliation has answered it since, below), and after its home has committed `Registered`
-//!   (§6.4.1 L1600–L1606: "durable registration of complete association → authorized external
-//!   dispatch"; L1616; §7.6 L2730: "no dispatch before registration"); at an idempotent recipient
-//!   the authorization may have closed since, which `createIfAbsent` makes harmless: a worker of a
-//!   deposed leader sends an attempt that a later one has replaced (§6.4.2's automatic retries), or
-//!   a leader one that reconciliation answered, after a second loss that the leader has not found,
-//!   on the recipient's idempotency alone (L1620);
+//!   reconciliation's finding has closed it since, below), and after its home has committed
+//!   `Registered` (§6.4.1 L1600–L1606: "durable registration of complete association → authorized
+//!   external dispatch"; L1616; §7.6 L2730: "no dispatch before registration"); at an idempotent
+//!   recipient a worker of a deposed leader may send an attempt that a later one has replaced
+//!   (§6.4.2's automatic retries), which `createIfAbsent` makes harmless;
 //! - **(N)** at a recipient without idempotency, at most one attempt outstanding: no dispatch while
 //!   another of the effect is in flight, no more dispatches than one and one for each
 //!   reconciliation that authorized a further attempt, and no automatic authorization of a
@@ -214,10 +214,12 @@
 //! (its association, and each item's state) as the record by which (G), (B), (C) and (L) judge what
 //! the home did, until a registration of the key takes effect again; the journal itself answers
 //! from it no longer. An authorization stays open for (B) until the journal answers a definite
-//! outcome of it or a reconciliation answers it, which then stays answered (L1620). An unknown
-//! outcome does not close it: the attempt may still be dispatched, by a worker of a deposed leader,
-//! or by the leader until its item is `UnresolvedDelivery` (L1638, L1640). Nor does a loss, nor a
-//! new registration that carries its item quarantined.
+//! outcome of it or a reconciliation's finding covers it, which then stays answered (L1620); one
+//! that reconciliation let stand on the recipient's idempotency alone stays open until another is
+//! authorized, and so does one beside an order that it found. An unknown outcome does not close it:
+//! the attempt may still be dispatched, by a worker of a deposed leader, or by the leader until its
+//! item is `UnresolvedDelivery` (L1638, L1640). Nor does a loss, nor a new registration that
+//! carries its item quarantined.
 //!
 //! And **progress**, over the reachable graph that the same model enumerates, for each obligation a
 //! configuration owes: in every strongly connected component in which the obligation stays
@@ -265,19 +267,20 @@
 //! recipient's recovery from unavailability; a strict read and a retry; retirement, session closure
 //! and compaction once their conditions hold; and, where a configuration says so, the operator's
 //! reconciliation of an `UnresolvedDelivery`, of an item a new registration carries quarantined,
-//! and of a lost registration once it resolves or opens an item, by its order or a further attempt:
-//! a resolution as not ordered is a choice, and so is a send of an attempt that the leader's timer
-//! gave up. Not assumed, and bounded in number by each configuration, so that leadership and the
-//! dependencies are stable after the last of them (the point that L2798 asks to publish): a change
-//! of leader, one that leaves a worker of the deposed leader holding an authorization, the journal
-//! or the recipient going down, a journal answer lost or ambiguous, a dispatch lost, a reply lost
-//! or ambiguous, a timer that fires early, one that fires for an attempt still held unsent, a crash
-//! between seen and create, the gate's replacement attempt, and the journal's loss of an
-//! authorization or of a registration. No premise says that a key is admitted, an item resolved or
-//! a delivery reconciled (L2798): the model asserts what is owed, and a configuration in which the
-//! operator never reconciles owes no resolution of an unresolved item, nor the compaction of an
-//! item whose registration was lost. The model has no clock: the retry delays, the staging
-//! deadline, `T_retire` and the other delays of the profile (§1.3, §1.5) are events that come.
+//! and of a lost registration once it has a decision to record, by an order, a further attempt or
+//! an earlier resolution: a resolution as not ordered is a choice, and so is a send of an attempt
+//! that the leader's timer gave up. Not assumed, and bounded in number by each configuration, so
+//! that leadership and the dependencies are stable after the last of them (the point that L2798
+//! asks to publish): a change of leader, one that leaves a worker of the deposed leader holding an
+//! authorization, the journal or the recipient going down, a journal answer lost or ambiguous, a
+//! dispatch lost, a reply lost or ambiguous, a timer that fires early, one that fires for an
+//! attempt still held unsent, a crash between seen and create, the gate's replacement attempt, and
+//! the journal's loss of an authorization or of a registration. No premise says that a key is
+//! admitted, an item resolved or a delivery reconciled (L2798): the model asserts what is owed, and
+//! a configuration in which the operator never reconciles owes no resolution of an unresolved item,
+//! nor the compaction of an item whose registration was lost. The model has no clock: the retry
+//! delays, the staging deadline, `T_retire` and the other delays of the profile (§1.3, §1.5) are
+//! events that come.
 //!
 //! **Dependencies, as assumptions** (L2800, by name). *The journal* keeps what it has registered:
 //! the association and with it the dispatch and reconciliation state (§6.4.1 L1596), outside image
@@ -310,21 +313,21 @@
 //! unsent and has not reported, and none that a worker of a deposed leader holds; at an idempotent
 //! recipient after a loss it opens it whatever may still arrive, and needs the finding only to
 //! resolve it as not ordered. The journal does not show what a leader or a worker holds unsent,
-//! before a loss or after one, nor, after a loss, what the lost registration authorized; the
-//! leader's reports and, for the rest, the model's knowledge stand for the means that the
+//! before a loss or after one, nor, after a loss, what each registration that was lost authorized;
+//! the leader's reports and, for the rest, the model's knowledge stand for the means that the
 //! deployment states (L1638: "The journal does not show the second either, and the deployment
 //! states how its reconciliation establishes it, for a worker of a deposed leader among them
 //! (§6.3)"; L1620: "the deployment's statement covers the rest, as it does without a loss"). One
 //! that a leader has reported it has given up (L1640), so that a finding once made stays true: runs
 //! in which the operator's finding and its decision are two steps, with others' steps between
 //! (`Config::apart`), hold as well. The operator records its decisions at the journal, from which
-//! the leader learns them by lookup (L1616), and in a record of its own, which no loss touches
-//! (L1620); it waits for its finding, and after a loss makes the new registration once it resolves
-//! an item of the key or opens one, carrying another item without the finding quarantined, and
-//! takes that one further later (L1616, L1622). `fault_a_reconciliation_on_a_timeout` runs an
-//! operator that does not wait for what is in flight,
-//! `fault_a_reconciliation_over_an_attempt_held_unsent` one that does not look for what a leader or
-//! a deposed leader's worker holds (L1638),
+//! the leader learns them by lookup (L1616), and its findings and resolutions in a record of its
+//! own, which no loss touches (L1620); it waits for its finding, and after a loss makes the new
+//! registration once it resolves an item of the key, records an earlier resolution again, or opens
+//! an item, carrying another item without the finding quarantined, and takes that one further later
+//! (L1616, L1622). `fault_a_reconciliation_on_a_timeout` runs an operator that does not wait for
+//! what is in flight, `fault_a_reconciliation_over_an_attempt_held_unsent` one that does not look
+//! for what a leader or a deposed leader's worker holds (L1638),
 //! `fault_no_order_resolved_on_what_the_recipient_holds_alone` one that resolves an item as not
 //! ordered without looking at either (L2861), `fault_a_send_of_an_attempt_given_up` a leader that
 //! reports an attempt it holds and still sends it (L2862),
@@ -333,9 +336,9 @@
 //! that looks at nothing, `fault_a_send_after_the_loss_was_found` L2862's leader after a loss,
 //! `fault_a_resolution_of_no_order_forgotten_after_a_loss` an operator with no record of what it
 //! resolved before the loss (L2863), `fault_a_standing_resolution_not_recorded_again` one that does
-//! not make the new registration for such a resolution alone (L1620, L1622),
-//! `fault_an_attempt_answered_on_idempotency_left_out_of_the_finding` one that leaves out of a
-//! later finding an attempt that it answered without one (L1620, L1640),
+//! not make the new registration for such a resolution (L2864),
+//! `fault_an_attempt_let_stand_on_idempotency_left_out_of_the_finding` one that leaves out of a
+//! later finding an attempt that no finding covered (L2865),
 //! `fault_a_new_registration_without_the_state_found` a new registration that does not carry what
 //! reconciliation found (L1622), and `fault_compaction_on_evidence_outside_the_journal` an operator
 //! that hands a `Resolved` item's compaction evidence to the leader with no new registration
@@ -423,10 +426,10 @@
 //! alone, leaving out an attempt that a leader holds unsent (L1620, L1638), and a new registration
 //! that does not carry the state reconciliation found, so that the journal authorizes an item found
 //! resolved (L1622), L2863's operator that, after a loss, opens an item to a further attempt that
-//! it had resolved as not ordered before it, at each recipient, which breaks (A), (D) and (L), one
-//! that does not record such a resolution again unless it decides something else for the key, by
-//! progress alone, and one that leaves out of its finding that no order was made an attempt which
-//! it had answered on the recipient's idempotency, and which may still arrive (D); and L2866's
+//! it had resolved as not ordered before it, at each recipient, which breaks (A), (D) and (L),
+//! L2864's, that makes no new registration to record such a resolution again, at each recipient, by
+//! progress alone, and L2865's, that after a second loss leaves out of its finding that no order
+//! was made an attempt which it had let stand on the recipient's idempotency alone (D); and L2866's
 //! attempt authorized while the home holds its item `Pending` (L1616), which a loss turns into a
 //! second order once the home registers the item again as any pending item. Of the other faults of
 //! L2839–L2984 none involves an outbox item: they concern staging and queries, the session records
@@ -537,7 +540,7 @@ const W_TWO_OPEN: &str =
 // An item's ghosts of a registration that the journal lost (`Item::loss`).
 
 /// The home entered `UnresolvedDelivery` on the loss, and no reconciliation has resolved it or
-/// opened it to a further attempt since: one that kept it quarantined has not answered it.
+/// opened it to a further attempt since: one that kept it quarantined has not decided on it.
 const LG_NEED: u16 = 1;
 /// Reconciliation resolved it on finding its order at the recipient: at the new registration it
 /// made, or later, of an item it had kept quarantined.
@@ -698,8 +701,8 @@ enum Fault {
     /// flight alone. It does not look for an attempt that the lost registration authorized and a
     /// leader holds unsent and unreported, which the journal no longer shows and its leader may
     /// still dispatch, nor for one that a worker of a deposed leader holds (L1620: "After a loss
-    /// that finding covers every attempt authorized under the lost registration, which the
-    /// journal no longer shows"; L1638: "What the recipient holds shows the first, and not the
+    /// that finding covers every attempt authorized under each registration that was lost, which
+    /// the journal no longer shows"; L1638: "What the recipient holds shows the first, and not the
     /// second").
     UnseenAuthorization,
     /// The operator gives a `Resolved` item of a lost registration compaction evidence of its own,
@@ -726,20 +729,21 @@ enum Fault {
     /// resolution stating that no order was made needs the finding above that a further attempt
     /// needs").
     NoOrderOnRecipientAlone,
-    /// L2863: an operator that keeps no record of its own decisions (§6.4.1 L1620), and after a
+    /// L2863: an operator that keeps no record of its own resolutions (§6.4.1 L1620), and after a
     /// loss does not know that it had resolved an item as not ordered: the journal has lost that
     /// resolution, the item's home holds it `UnresolvedDelivery` still, and the recipient shows no
     /// order. It opens the item to a further attempt, which makes the order that it had denied.
     NoOrderForgotten,
-    /// An operator that does not take a resolution of its own, which stands after a loss, for a
-    /// reason to make the new registration: it makes one only once it resolves another item of the
-    /// key or opens one to a further attempt (§6.4.1 L1622 read to the letter: "it makes one once
-    /// it resolves an item of the key or opens one to a further attempt").
+    /// L2864: an operator that records a resolution of its own, which stands after a loss, again in
+    /// no new registration: it makes one only once it resolves an item of the key or opens one to a
+    /// further attempt (§6.4.1 L1622: "it makes one once it resolves an item of the key, records an
+    /// earlier resolution again, or opens an item to a further attempt").
     NoRegistrationForARecord,
-    /// An operator that leaves out of the finding of a later reconciliation each attempt that an
-    /// earlier one answered (§6.4.1 L1620: "An attempt that an earlier reconciliation answered
-    /// stays answered"), one that it answered on the recipient's idempotency alone, and that may
-    /// still arrive, among them.
+    /// L2865: an operator that leaves out of a finding each attempt after which an earlier
+    /// reconciliation decided, one let stand on the recipient's idempotency alone among them, and
+    /// not only those that an earlier finding covered (§6.4.1 L1620: "One is not answered where
+    /// reconciliation opened its item to a further attempt on the recipient's idempotency alone,
+    /// since it can still arrive, and a later finding covers it").
     AnsweredLeftOut,
     /// The new registration that reconciliation makes after a loss records each item that its
     /// home holds `UnresolvedDelivery` as a first registration would, registered, and not as
@@ -980,8 +984,14 @@ struct Item {
     open: u8,
     /// The highest attempt the journal answered unresolved (0: none).
     unresolved: u8,
-    /// The highest attempt a reconciliation closed (0: none).
+    /// The highest attempt authorized when a reconciliation last decided on the item (0: none): it
+    /// resolved it or opened it to a further attempt.
     reconciled: u8,
+    /// The highest attempt that a reconciliation's finding covered (0: none), in the record that
+    /// reconciliation keeps of its own findings and resolutions apart from the journal: it and
+    /// those before it stay answered, after a loss as well (§6.4.1 L1620). One that reconciliation
+    /// let stand on the recipient's idempotency alone is above it.
+    answered: u8,
     know: Know,
     /// Dispatches in flight to the recipient: (attempt, the sender's term), sorted.
     packets: Vec<(u8, u8)>,
@@ -1009,10 +1019,9 @@ struct Item {
     /// Where the operator's finding and its decision are apart (`Config::apart`), what it has found
     /// and not yet decided on.
     found: Option<Finding>,
-    /// The resolution that reconciliation made of the item, in the record that it keeps of its own
-    /// decisions apart from the journal, `reconciled` being the attempts it answered (§6.4.1
-    /// L1620): a loss of the registration takes neither. The journal's resolution says the same of
-    /// the order while the journal holds it.
+    /// The resolution that reconciliation made of the item, in the same record as `answered`
+    /// (§6.4.1 L1620): a loss of the registration takes neither. The journal's resolution says the
+    /// same of the order while the journal holds it.
     record: Option<Resolution>,
     /// An authorization (attempt, the deposed leader's term) that a worker of a deposed leader
     /// holds unsent and may still send (attempt 0: none; §6.4.1 L1620, §6.4.2 L1638).
@@ -1020,8 +1029,8 @@ struct Item {
 }
 
 impl Item {
-    /// The home holds the item `UnresolvedDelivery` and no reconciliation has answered it: none
-    /// of the attempt it entered under, or none since it entered on a lost registration (§6.4.1
+    /// The home holds the item `UnresolvedDelivery` and no reconciliation has decided on it: none
+    /// since the attempt it entered under, or none since it entered on a lost registration (§6.4.1
     /// L1616, L1620).
     fn unreconciled(&self) -> bool {
         matches!(self.home, Life::Unresolved(m) if self.reconciled < m || self.loss & LG_NEED != 0)
@@ -1366,11 +1375,12 @@ impl Outbox {
     /// The ways in which the operator may reconcile key `k`, whose registration the journal lost
     /// (§6.4.1 L1620, L1622), each the mask of the items that it resolves as not ordered; none
     /// until the key's home holds each of its items `UnresolvedDelivery`, `Resolved` or compacted,
-    /// and the operator resolves one of them or opens one to a further attempt. It records its
-    /// decisions in a new registration, which it makes then (L1622: "it makes one once it resolves
-    /// an item of the key or opens one to a further attempt"): a `Resolved` item it finds resolved,
-    /// for the journal to acknowledge, and an unresolved one on its order or its finding. Until
-    /// then it records nothing, and the items stay quarantined (L1620). The new registration
+    /// and the operator has a decision to record. It records its decisions in a new registration,
+    /// which it makes then (L1622: "it makes one once it resolves an item of the key, records an
+    /// earlier resolution again, or opens an item to a further attempt"): a `Resolved` item it
+    /// finds resolved, for the journal to acknowledge, one that it resolved itself before the loss
+    /// it records so again, and an unresolved one it resolves or opens on its order or its finding.
+    /// Until then it records nothing, and the items stay quarantined (L1620). The new registration
     /// carries another item without the finding quarantined, and later decisions for the key go
     /// into it.
     fn lost_decisions(&self, s: &State, k: usize) -> Vec<u8> {
@@ -1382,11 +1392,13 @@ impl Outbox {
         let mut deniable = 0u8;
         for i in self.items_of(k) {
             match s.items[i].home {
-                Life::Resolved => decides = true,
-                Life::Unresolved(_) if self.stands(&s.items[i]) => {
-                    // Recorded again, a decision of the key as any other (L1620, L1622).
+                // It records an earlier resolution of its own again.
+                Life::Resolved | Life::Unresolved(_) if self.stands(&s.items[i]) => {
                     decides |= fault != Some(Fault::NoRegistrationForARecord);
                 }
+                // It resolves an item that its home holds `Resolved` on an attempt's outcome.
+                Life::Resolved => decides = true,
+                // It resolves the item, or opens it to a further attempt.
                 Life::Unresolved(_) => {
                     decides |=
                         blind || idempotent || self.finding(s, i, sees) != Finding::Undecided;
@@ -1404,9 +1416,9 @@ impl Outbox {
     }
 
     /// Whether reconciliation's own record holds a resolution of the item, which stands after a
-    /// loss (§6.4.1 L1620: "a resolution that it made stands: reconciliation records the resolution
-    /// again in a new registration"). L2863's operator keeps no such record and goes by what it
-    /// finds: an order again, and of one that it denied nothing.
+    /// loss (§6.4.1 L1620: "A resolution that an earlier reconciliation made stands, and
+    /// reconciliation records it again in a new registration"). L2863's operator keeps no such
+    /// record and goes by what it finds: an order again, and of one that it denied nothing.
     fn stands(&self, it: &Item) -> bool {
         it.record.is_some() && self.cfg.fault != Some(Fault::NoOrderForgotten)
     }
@@ -1445,23 +1457,24 @@ impl Outbox {
     /// item made one, and none can still be dispatched or arrive: none in flight, none that a
     /// leader holds unsent and has not reported, none that a worker of a deposed leader holds
     /// unsent (L1638: "none that a leader or a worker holds unsent, and none in flight"). The
-    /// journal does not show the second half, nor, after a loss, the attempts of the lost
-    /// registration; the leader's report is part of the finding, before a loss as after one (L1640:
-    /// "the leader gives it up and reports it to reconciliation"; L1620), and for the rest, a
-    /// deposed leader's worker among them, the model's knowledge stands for the means that the
+    /// journal does not show the second half, nor, after a loss, the attempts of each registration
+    /// that was lost; the leader's report is part of the finding, before a loss as after one
+    /// (L1640: "the leader gives it up and reports it to reconciliation"; L1620), and for the rest,
+    /// a deposed leader's worker among them, the model's knowledge stands for the means that the
     /// deployment states (L1638: "the deployment states how its reconciliation establishes it, for
     /// a worker of a deposed leader among them"). One that a leader has reported it has given up.
     /// `sees`: whether it looks for an attempt held unsent, which the faults of L2860 and of L1638
-    /// do not. An attempt that an earlier reconciliation answered stays answered (L1620): what can
-    /// no longer arrive never can; but one that it answered on the recipient's idempotency alone
-    /// may still arrive, and the finding covers it.
+    /// do not. An attempt that an earlier finding covered stays answered, and this one leaves it
+    /// out: what can no longer arrive never can. One let stand on the recipient's idempotency alone
+    /// is not answered, "since it can still arrive, and a later finding covers it" (L1620).
     fn finding(&self, s: &State, i: usize, sees: bool) -> Finding {
         let it = &s.items[i];
-        // The fault leaves out what an earlier reconciliation answered.
+        // What an earlier finding covered stays answered and is left out; L2865's fault leaves out
+        // each attempt that an earlier reconciliation decided after, let stand or not.
         let answered = if self.cfg.fault == Some(Fault::AnsweredLeftOut) {
             it.reconciled
         } else {
-            0
+            it.answered
         };
         let held = it.unsent().is_some_and(|n| n > answered) || it.stray.0 > answered;
         if it.orders > 0 {
@@ -1737,14 +1750,16 @@ impl Outbox {
     /// `n` (0: under none).
     fn dispatch(&self, s: &mut State, i: usize, n: u8, t: u8) {
         let k = self.item_key[i];
+        let worker = t != s.term[usize::from(self.home(i))];
         let it = &mut s.items[i];
         // (B): registered, under the open authorization of this attempt, after the home committed
         // `Registered` (L1602, L1616). An unknown outcome leaves it open: the attempt may still be
-        // dispatched, by a deposed leader's worker (L1638). An idempotent recipient takes a closed
-        // one without harm.
+        // dispatched, by a deposed leader's worker (L1638). At an idempotent recipient such a
+        // worker's attempt may have been replaced since, without harm.
         if s.assoc[k] != self.key_mask[k]
             || n == 0
-            || !(it.open == n || (n <= it.last && self.cfg.recipient != Recipient::NonIdempotent))
+            || !(it.open == n
+                || (worker && n <= it.last && self.cfg.recipient != Recipient::NonIdempotent))
             || matches!(it.home, Life::None | Life::Pending)
         {
             s.broke |= PB;
@@ -1848,6 +1863,7 @@ impl Model for Outbox {
             open: 0,
             unresolved: 0,
             reconciled: 0,
+            answered: 0,
             know: Know::Nothing,
             packets: Vec::new(),
             orders: 0,
@@ -2258,7 +2274,7 @@ impl Model for Outbox {
                         s.witness |= WB_RESUMED;
                     }
                     it.know = self.learned(it.journal);
-                    // Reconciliation has answered the item, at an idempotent recipient perhaps
+                    // Reconciliation has decided on the item, at an idempotent recipient perhaps
                     // before the leader's report: there is nothing left to report, and the attempt
                     // it gave up stays given up. Only the faults keep one that they reported.
                     if matches!(it.know, Know::Again(_) | Know::Resolved | Know::Acked)
@@ -2286,32 +2302,40 @@ impl Model for Outbox {
                 // on which it then decides, whatever has happened since.
                 let sees = fault != Some(Fault::ReconcileOverHeldAttempt);
                 let i = usize::from(i);
-                s.items[i].found = Some(self.finding(&s, i, sees));
+                let finding = self.finding(&s, i, sees);
+                let it = &mut s.items[i];
+                it.found = Some(finding);
+                if finding == Finding::Open {
+                    it.answered = it.last;
+                }
             }
             Action::Reconcile(i) | Action::ReconcileNoOrder(i) => {
                 // The operator, through the test journal's reconciliation interface (§6.4.5 L1785),
                 // on its finding (§6.4.2 L1638): the order resolves the item, and none made with
                 // none that can still be dispatched or arrive opens it to one further attempt, or
-                // resolves it as not ordered. It answers the attempt, which stays answered: its
-                // authorization closes.
+                // resolves it as not ordered. The attempts that the finding covers stay answered
+                // (§6.4.1 L1620), and their authorization closes.
                 let denies = matches!(action, Action::ReconcileNoOrder(_));
-                let it = &mut s.items[usize::from(i)];
+                let sees = fault != Some(Fault::ReconcileOverHeldAttempt);
+                let i = usize::from(i);
+                let finding = self.finding(&s, i, sees);
+                let it = &mut s.items[i];
+                let finding = it.found.take().unwrap_or(finding);
                 let quarantined = match it.journal {
                     J::Unresolved(_) => false,
                     J::Quarantined => true,
                     _ => return None,
                 };
                 it.reconciled = it.last;
-                it.open = 0;
+                if finding == Finding::Open {
+                    it.answered = it.last;
+                    it.open = 0;
+                }
                 if quarantined {
                     // The later reconciliation of an item that a new registration carried
                     // quarantined (§6.4.1 L1620, L1622).
                     it.loss &= !LG_NEED;
                 }
-                let ordered = match it.found.take() {
-                    Some(found) => found == Finding::Order,
-                    None => it.orders > 0,
-                };
                 if denies {
                     it.journal = J::Resolved;
                     it.record = Some(Resolution::NotOrdered);
@@ -2322,7 +2346,7 @@ impl Model for Outbox {
                     if it.orders > 0 {
                         s.broke |= PD;
                     }
-                } else if ordered {
+                } else if finding == Finding::Order {
                     it.journal = J::Resolved;
                     it.record = Some(Resolution::Ordered);
                     if quarantined {
@@ -2433,6 +2457,11 @@ impl Model for Outbox {
                     let stands = self.stands(it);
                     let denied = denied & (1 << i) != 0 || (stands && it.denied());
                     // A resolution on its order that stands: the finding shows the order again.
+                    if finding == Finding::Open && matches!(it.home, Life::Unresolved(_)) {
+                        // The attempts that the finding covers stay answered (L1620).
+                        it.answered = it.last;
+                        it.open = 0;
+                    }
                     match it.home {
                         Life::Resolved => {
                             // Carried resolved, for the journal to acknowledge in the new
@@ -2449,7 +2478,6 @@ impl Model for Outbox {
                             // Resolved as not ordered, on the finding that a further attempt needs,
                             // whatever the recipient (`deniable`).
                             it.reconciled = it.last;
-                            it.open = 0;
                             it.loss = it.loss & !LG_NEED | LG_DENIED;
                             if stands {
                                 it.loss |= LG_AGAIN;
@@ -2473,9 +2501,8 @@ impl Model for Outbox {
                                 f => f,
                             };
                             if finding != Finding::Undecided {
-                                // It answers every attempt so far, which stays answered (L1620).
+                                // On idempotency alone it answers no attempt (L1620).
                                 it.reconciled = it.last;
-                                it.open = 0;
                                 it.loss &= !LG_NEED;
                             }
                             match finding {
@@ -3575,14 +3602,14 @@ fn a_resolution_that_no_order_was_made() {
     }
 }
 
-/// §6.4.1 L1620: "a resolution that it made stands: reconciliation records the resolution again in
-/// a new registration". The journal loses the registration after the operator resolved the item as
-/// not ordered and before the item's home has committed it. The operator knows the resolution from
-/// its own record and makes the new registration for it alone, and the item reaches `Resolved` and
-/// its compaction, no order ever made: at a recipient without idempotency, where the first
-/// resolution needs no loss, and at an idempotent one, where a first loss led to it and a second
-/// takes it; and for a key of two items, where the registration carries the other one quarantined
-/// while its attempt may still arrive.
+/// §6.4.1 L1620: "A resolution that an earlier reconciliation made stands, and reconciliation
+/// records it again in a new registration". The journal loses the registration after the operator
+/// resolved the item as not ordered and before the item's home has committed it. The operator knows
+/// the resolution from its own record and makes the new registration for it alone, and the item
+/// reaches `Resolved` and its compaction, no order ever made: at a recipient without idempotency,
+/// where the first resolution needs no loss, and at an idempotent one, where a first loss led to it
+/// and a second takes it; and for a key of two items, where the registration carries the other one
+/// quarantined while its attempt may still arrive.
 #[test]
 fn a_resolution_stands_after_a_loss() {
     for recipient in [Recipient::Idempotent, Recipient::NonIdempotent] {
@@ -3927,7 +3954,7 @@ fn fault_a_reconciliation_on_a_timeout() {
 /// recipient holds shows the first, and not the second"). A worker of a deposed leader holds
 /// attempt 1 unsent; the new leader finds it open at the journal and reports it unknown; the
 /// operator finds no order and nothing in flight and allows attempt 2; the worker's attempt 1 is
-/// sent beside it, outside its answered authorization, and the two make two orders; or it resolves
+/// sent beside it, outside its closed authorization, and the two make two orders; or it resolves
 /// the item as not ordered, and the worker's attempt makes the order. The same with an attempt that
 /// the leader itself holds, its timer fired for it, and has not yet reported.
 #[test]
@@ -3989,11 +4016,11 @@ fn fault_no_order_resolved_on_what_the_recipient_holds_alone() {
 /// L2863 (§6.4.1 L1620): the operator resolves an item as not ordered, its finding made, and the
 /// journal loses the registration, that resolution with it, before the item's home has committed
 /// it. The home holds the item `UnresolvedDelivery`, and the recipient no order, as if nothing had
-/// been decided. An operator that keeps no record of its own and goes by its finding alone opens
-/// the item to a further attempt under the new registration, (A), which makes the order that it had
-/// denied, (D), while a leader that learned the resolution before the loss commits it, (L). A
-/// resolution on an order needs no record: the order is found again. At an idempotent recipient,
-/// where only a loss leads to such a resolution, a second loss takes it.
+/// been decided. An operator that keeps no record of its own resolutions and goes by its finding
+/// alone opens the item to a further attempt under the new registration, (A), which makes the order
+/// that it had denied, (D), while a leader that learned the resolution before the loss commits it,
+/// (L). A resolution on an order needs no record: the order is found again. At an idempotent
+/// recipient, where only a loss leads to such a resolution, a second loss takes it.
 #[test]
 fn fault_a_resolution_of_no_order_forgotten_after_a_loss() {
     for (recipient, losses) in [(Recipient::NonIdempotent, 1), (Recipient::Idempotent, 2)] {
@@ -4008,32 +4035,33 @@ fn fault_a_resolution_of_no_order_forgotten_after_a_loss() {
     }
 }
 
-/// §6.4.1 L1622 read to the letter: "it makes one once it resolves an item of the key or opens one
-/// to a further attempt". An operator that does not count a resolution which stands from before the
-/// loss (L1620) makes no new registration for a key of one item, and the item stays
-/// `UnresolvedDelivery` for ever: nothing breaks, and the progress check finds row 3 undischarged.
+/// L2864 (§6.4.1 L1620, L1622): an operator that records a resolution which stands from before the
+/// loss again in no new registration. For a key of one item it never makes one, and the item stays
+/// `UnresolvedDelivery` for good: nothing breaks, and the progress check finds row 3 undischarged.
+/// At an idempotent recipient, where only a loss leads to a resolution, after a second loss.
 #[test]
 fn fault_a_standing_resolution_not_recorded_again() {
-    stuck(
-        "NoRegistrationForARecord",
-        one_item(Recipient::NonIdempotent)
-            .with(LOSE, 1)
-            .with(PLOST, 1)
-            .faulty(Fault::NoRegistrationForARecord),
-        &[Owed::Compacted(0)],
-        true,
-    );
+    for (recipient, losses) in [(Recipient::NonIdempotent, 1), (Recipient::Idempotent, 2)] {
+        stuck(
+            &format!("NoRegistrationForARecord, {recipient:?}"),
+            one_item(recipient)
+                .with(LOSE, losses)
+                .with(PLOST, 1)
+                .faulty(Fault::NoRegistrationForARecord),
+            &[Owed::Compacted(0)],
+            true,
+        );
+    }
 }
 
-/// §6.4.1 L1620 with §6.4.2 L1640: "An attempt that an earlier reconciliation answered stays
-/// answered" does not take it out of the finding that no order was made. At an idempotent recipient
-/// a first loss leads to a reconciliation that opens the item to a further attempt with attempt 1
-/// still in flight, which idempotency makes safe; after a second loss an operator that leaves
-/// attempt 1 out, as answered, resolves the item as not ordered, and attempt 1 arrives and makes
-/// the order (D). At a recipient without idempotency an answer always rests on the finding, and the
-/// same operator breaks nothing.
+/// L2865 (§6.4.1 L1620, §6.4.2 L1640): at an idempotent recipient a first loss leads to a
+/// reconciliation that opens the item to a further attempt with attempt 1 still in flight, which
+/// idempotency makes safe and which answers nothing; after a second loss an operator that leaves
+/// attempt 1 out of its finding, as answered, resolves the item as not ordered, and attempt 1
+/// arrives and makes the order (D). At a recipient without idempotency each decision but on an
+/// order rests on the finding, and the same operator breaks nothing.
 #[test]
-fn fault_an_attempt_answered_on_idempotency_left_out_of_the_finding() {
+fn fault_an_attempt_let_stand_on_idempotency_left_out_of_the_finding() {
     let cfg = |recipient| {
         one_item(recipient)
             .with(LOSE, 2)
@@ -4086,7 +4114,7 @@ fn fault_a_send_of_an_attempt_given_up() {
         one_item(Recipient::Idempotent)
             .with(LOSE, 1)
             .faulty(Fault::SendGivenUp),
-        &[H_, D_],
+        &[H_, B_, D_],
     );
 }
 
