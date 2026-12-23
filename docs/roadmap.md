@@ -91,6 +91,11 @@ reviewed:
 - **A wake for nothing** ends neither a schedule script's hold nor a candidate's wait for its turn,
   and the test runner's own flush turn stays out of a test's leftovers (WS-WK; ADR-011, ADR-020 and
   ADR-022).
+- **Six references that a collection could leave stale** are roots now, five of them in every
+  release since 0.1.0. Two reviews looked for them: one ran every image test in a process of its
+  own with a collection at every first allocation, one listed every reference the compiler keeps
+  over a call that may collect and read those places. The Rust tests under the same stress were not
+  run through: most pass their time limits there.
 
 The [README](../README.md) gives the status in short, a line per release.
 
