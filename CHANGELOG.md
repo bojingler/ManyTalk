@@ -57,6 +57,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   turn's outcome leaves its process. No wrong result was seen. A debug build now asserts, in every
   mode, that the outcome is valid there. Found by a sweep for the like of the scope's exit: every
   test of the image in a process of its own, with a collection at every first allocation.
+- **Four more stale references across a collection**, found by reading for the like of the scope's
+  exit; each now has a test that forces it.
+  - A structured operation whose failure could not be allocated delivered its minimal failure
+    (§27.6.10, row 7) with a `cause` the collection had moved: a program out of memory could meet
+    it.
+  - `manytalk run --eval` and `verify --fixpoint` read a result again to name its class after its
+    `printString` had failed.
+  - A super send straight onto a primitive that collects and then parks kept its class in the frame
+    that issues it again; no method of the image does that.
+  - The projection of a stream whose position is a value of an aborted attempt copied that value
+    out before it read the stream's collection.
 - **About thirty tests that looked twice** (ADR-011 B.2; slice WS-MT): under the parallel executor a
   parked process may be woken for nothing and run for a moment, and a test that waited until it was
   parked and then read its row in a second look could miss it. The looks are repeated until they show

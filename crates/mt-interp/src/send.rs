@@ -1187,10 +1187,14 @@ impl Interpreter {
                     return self.refuse_effect(heap, process, selector, base, entry);
                 }
                 // The primitive may allocate: the method and selector stay reachable (and
-                // current) in the scratch holder, which every collection traces.
+                // current) in the scratch holder, which every collection traces, and so does a
+                // super send's class, which a park below writes into its `Resend` frame.
                 let mark = self.scratch.len();
                 self.scratch.push(method);
                 self.scratch.push(selector);
+                if let Some(class) = lookup_class {
+                    self.scratch.push(class);
+                }
                 let call = PrimCall {
                     name: entry.name,
                     method_slot: mark,
@@ -1261,6 +1265,7 @@ impl Interpreter {
                         | crate::level0_chain::chain_call_flagged(process);
                     if flagged {
                         let selector = self.scratch[mark + 1];
+                        let lookup_class = lookup_class.map(|_| self.scratch[mark + 2]);
                         self.scratch.truncate(mark);
                         let intact = matches!(
                             result,
@@ -1321,6 +1326,7 @@ impl Interpreter {
                         // ADR-011 B.2: receiver and arguments stay in place under a `Resend`
                         // frame; the scheduler records the wait edge.
                         let selector = self.scratch[mark + 1];
+                        let lookup_class = lookup_class.map(|_| self.scratch[mark + 2]);
                         self.scratch.truncate(mark);
                         process.push_native(
                             NativeKind::Resend {

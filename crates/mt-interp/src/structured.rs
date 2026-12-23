@@ -2147,6 +2147,7 @@ impl Interpreter {
         cancellation: bool,
     ) -> Result<Oop, VmError> {
         let ledger = Arc::clone(&self.ledger);
+        let mut cause = cause;
         let fallback = ledger.with_scope(scope, |r| r.fallback).unwrap_or(true);
         if !fallback
             && ledger
@@ -2160,6 +2161,8 @@ impl Interpreter {
             let mark = self.scratch.len();
             self.scratch.push(cause);
             let built = self.build_failure(heap, process, scope, mark, children, cancellation);
+            // The minimal failure below carries it too, after what the attempt collected.
+            cause = self.scratch[mark];
             self.scratch.truncate(mark);
             match built {
                 Ok(failure) => return Ok(failure),
