@@ -9,6 +9,18 @@ and commands, the branch's hood items H1 to H14 —, which goes into ManyTalk's 
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
 hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
 
+## After TM6 — the history format's version 12 (slice 6o)
+
+- **A call to the recipient is written with the attempt it was sent under and the time it was
+  sent**, so that the checker judges a deposed leader's packet that arrives late (§6.4.2 L1638) by
+  its own attempt. A home's request carries the attempt beside it (`TesseraHome
+  ask:of:with:ids:attempt:`), and the simulated world notes both (`TesseraWorldDispatch`).
+- **The shop's `enqueueMany:` and `keepItems:`, and `countOf:` as a request, are operations of the
+  format's `shop-2`**, and `publishPriceList: c of: s` publishes `c + 1` objects there, the list
+  and its entries, as the shop always did.
+- **Every simulated case's history goes to the checker** but the counterexamples run on purpose:
+  the two cases left out until now are exported (`outrunsTheHistoryFormat` is gone).
+
 ## After TM6 — the per-home storage quota (slice 6i2)
 
 - **A home has its own quota of a voter's store** (§1.1.2 'Size', §2.4; Appendix A's Per-home

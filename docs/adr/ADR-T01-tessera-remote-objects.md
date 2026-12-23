@@ -5481,3 +5481,34 @@ does not yet model a journal that loses a whole registration (L1620), which the 
   all three nodes the case failed in three runs of three; seeded from the operating system's
   entropy (`TesseraNodeLoop newRandom`) it passed in five of five. Simulated groups were never
   concerned: a world draws every node's timeouts from one seeded generator.
+- **Slice 6o, the history format's version 12** (T27; 2026-12-23). Two simulated cases were left
+  out of the checker's histories, since version 11 could not say what they did, and the format
+  counted a price list's objects wrongly.
+  - **A call to the recipient is judged by the attempt it was sent under.** Its event was noted
+    when the recipient handled it, with no attempt, so a deposed leader's packet that arrived after
+    its successor's attempt read as a dispatch outside the latest authorization, which §6.4.2 L1638
+    allows ("A worker lease expiring does not prove its earlier packet cannot arrive"). The event
+    now carries `attempt` and `sent`. A home's request to the journal or the recipient has the
+    attempt beside it (`TesseraHome ask:of:with:ids:attempt:`), and the simulated world adds the
+    time a leader's request leaves it (`TesseraWorldDispatch`). The recipient is told neither: its
+    contract is the effect ID and the instruction (L1630). Nor does the attempt cross the journal's
+    wire between processes, whose runs stay in version 10.
+  - **What a request may do more**: `enqueueMany:` (up to sixteen effects) and `keepItems:` (new
+    mutable objects without a publication), which make a checkpoint copy grow most beside their
+    entry (slice 6i2), and `countOf:` as a request, whose rejection is recorded.
+  - **`publishPriceList: c of: s` publishes `c + 1` objects**, the list and its `c` entries, from
+    version 12. The fixture always did; versions 1 to 11 keep the count they stated, and no
+    history of the port in them holds a price list that committed. The storage case now commits one.
+  - **The order of the work** kept T27: the format's text first, then the checker by an agent of
+    its own from the specification and that text alone, then the port's writer beside it. The
+    oracle accepts all 258 histories, the two cases among them; `outrunsTheHistoryFormat` is gone,
+    and only the counterexamples run on purpose are left out.
+  - **What the checker finds with the two fields** at a recipient without idempotency: a call on
+    its way, or held unsent, when a reconciliation allows another attempt, which before showed
+    itself only by the call that arrived; and a second call under one attempt. What it cannot see:
+    which leader made a call, and what that leader knew, since the events name none.
+  - **Two questions for the specification** (L1638), neither of which the port runs into: whether
+    a reconciliation that resolves an item as not ordered needs the finding that no call is on its
+    way, as one that allows another attempt does; and whether a leader may still send, for the
+    first time, an attempt it holds once the item is `UnresolvedDelivery`, where no registration
+    was lost. The checker accepts both and notes them.

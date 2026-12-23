@@ -218,11 +218,12 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   checkpoint's allocation cursors and a new leader's certification at its election); the outbox
   model taught L1620's lost registration (T27; done 2026-12-17, four findings against the text
   sent to the administrator) and v1.6's fourth draft (done 2026-12-18, three findings more).
-- **Open: the history format's next round**, with the checker's part written apart (T27): the time
-  of sending and the attempt of a recipient's call, so that a deposed leader's late packet can be
-  judged (6j); operations with many effects and with new objects kept without a publication (6i2);
-  and `publishPriceList: c of: s`, which publishes `c + 1` objects, the list and its entries,
-  where the format and the checker say `c` (found with 6i2).
+- **6o** the history format's version 12, with the checker's part written apart (T27; done
+  2026-12-23): the attempt and the time of sending of a recipient's call, so that a deposed
+  leader's late packet is judged by the attempt it was sent under (left open by 6j); requests with
+  many effects and with new objects kept without a publication (left open by 6i2); and
+  `publishPriceList: c of: s` stated as it is, `c + 1` objects published. No simulated case is left
+  out of the checker's histories any more but the counterexamples run on purpose.
 
 ## TM7: the security layer
 

@@ -547,7 +547,8 @@ test's own reconciliation, with the answer the caller got.
   ```
 
   - `attempt` is the attempt the call was sent under: the `attempt` of the journal's `authorized`
-    answer that its leader held as it sent the call.
+    answer that its leader held as it sent the call. A leader that sent under an attempt it
+    learned from a `lookup` would write that attempt; no leader of the port does.
   - `sent` is the time the leader sent the call, on the scale of every event's `time` and no later
     than this event's own. The event's place and its `seq` stay those of the handling. An event
     with an earlier `time` than `sent` came before the sending and one with a later `time` after
