@@ -79,7 +79,18 @@ first library slices and the size audit's first fixes (0.8.1), the process-local
 are under [Done](#done), the CHANGELOG has each release in short, and `git show
 v0.9.0:docs/roadmap.md` the slices one by one.
 
-**On main since 0.9.0:** the records of the release.
+**On main since 0.9.0**, what it left (D211), without a timed run or an optimization, each slice
+reviewed:
+- **`ensure:` runs its cleanup whole** (D209; WS-EN), however its receiver ended; not timed: three
+  more instructions a frame the interpreter pops, read with the next full baseline. About thirty
+  tests that looked twice are mended with it (WS-MT).
+- **An accepted cancellation goes on** after an error in its cleanup was handled outside it (D212;
+  WS-CX); ADR-003 names the sentence of the specification that decides each case.
+- **`evaluate`, `inspect`, `run_tests`, a browser tab and the test runner answer at their limits**
+  beside a cleanup that never ends, which nothing cuts off (WS-LIM; ADR-035's notes).
+- **A wake for nothing** ends neither a schedule script's hold nor a candidate's wait for its turn,
+  and the test runner's own flush turn stays out of a test's leftovers (WS-WK; ADR-011, ADR-020 and
+  ADR-022).
 
 The [README](../README.md) gives the status in short, a line per release.
 
@@ -87,21 +98,9 @@ The [README](../README.md) gives the status in short, a line per release.
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
-**Before the changes to the Foundation** (D211), what 0.9.0 left, without a timed run or an
-optimization:
-1. **`ensure:` runs its cleanup whole** (D209; ADR-003; WS-EN), and the tests that looked twice
-   (WS-MT): done on main. Not timed: three more instructions a frame the interpreter pops, read with
-   the next full baseline.
-2. **The limits of `evaluate`, `run_tests` and the test runner answer at the limit** (WS-LIM), with
-   1: a cleanup that never ends can then no longer be cancelled, so the caller must not wait for it.
-3. **What WS-MW's scratch build found beside the lost wake**, each harmless to a program's answer,
-   with tests and notes in ADR-011, ADR-020 and ADR-022: a schedule script's hold outlasts a needless
-   wake; a candidate woken early waits on for its turn (ADR-020 J.3); the test runner's own flush
-   turn stays out of a test's leftovers.
-
-**Then 0.10.0**, the changes to the Foundation that the administrator announced, and with them the
-next full §34.4 baseline (D207), about 5½ hours of a quiet machine. F-34.3-194's reference (below)
-can be settled in the same revision.
+**0.10.0**, the changes to the Foundation that the administrator announced, and with them the
+next full §34.4 baseline (D207), about 5½ hours of a quiet machine. F-34.3-194's reference and the
+two sentences for §8.3 (both below) can be settled in the same revision.
 
 **After them** (D211), the readings and the optimizations that wait:
 - **A timed night on the administrator's Windows machine**: ADR-039 H's rows, a park and a wake, a
@@ -421,6 +420,13 @@ Each is recorded in the documents for the stream that next works there:
 
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.
+- **Two sentences for §8.3**, proposed for the same revision; the runtime does both already (D209,
+  D212), by a reading of §8.3 to §8.5 that ADR-003 gives:
+  - "Cleanup that has begun executes to its end, however its protected block ended; cancellation
+    requested or accepted meanwhile does not interrupt it."
+  - "A handler established outside the cleanup may run for an exception raised in it, but cannot end
+    the transfer: where control would leave the cleanup, cancellation continues, unless a facility
+    establishes a failure (§8.7, §8.9)."
 - **The decision queue:** no question in it is open. Its thirteen items are decided
   ([decisions.md](decisions.md), "The decision queue").
 
