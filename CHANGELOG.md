@@ -7,6 +7,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-23
+
+ManyTalk 0.9.1, the 0.9 series' patch release (the administrator's decision D213): main since 0.9.0,
+below. It fixes what 0.9.0 left and what the reviews of those fixes found, and brings nothing new.
+The cleanup of `ensure:` runs to its end when a cancellation waits, and a process that accepted a
+cancellation ends cancelled even where a handler outside the cleanup caught an error of it. An
+evaluation, an inspection, a test run and a browser tab answer at their limits beside a cleanup that
+never ends. Six references that a collection could leave stale are held now, five of them in every
+release since 0.1.0; the one a program could meet most easily gave a `ScopeFailure` a wrong `cause`
+when the memory was full. **Images of 0.9.0 run as they are**: image format 2, bytecode 2 and
+runtime layout 12, as in 0.9.0; the fixes of the library's own methods come with a rebuilt image
+(`manytalk build`, or `build --project` for an application's). For macOS on Apple Silicon and
+Windows 11 on x86_64. Built with rustc 1.100.1 (20ddd0171 2026-11-25) on both platforms; the
+archives `manytalk-0.9.1-macos-arm64.tar.gz` and `manytalk-0.9.1-windows-x86_64.zip`, which replace
+0.9.0's as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows),
+`kernel.mtimage`, `corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents,
+each with its SHA-256 beside it.
+
 ### Fixed
 
 - **`ensure:` runs its cleanup whole when a cancellation waits** (0.9.0's known limit, D209; §8.3,
@@ -91,6 +109,30 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 - **0.9.0 accepted** (D210) and released; the roadmap moves to the next release. The entries of 0.8.2
   and 0.8.1 are condensed, each tag holding its full entry.
+
+### Known limits
+
+- **A cleanup that never ends cannot be cancelled** (§8.3). Its process goes on until the image
+  stops; the reply that gave up waiting for it names it in `stillRunning`, and its workspace or tab
+  refuses evaluations until it ends. A cleanup that is only slow, more than 5 s after a cancel, is
+  answered in the same way.
+- **A cancel at the very end of an evaluation or a test run** can be answered `evaluationCancelled`
+  or `timeout` while the change journal says `succeeded`: the entry is written before the turn ends,
+  and the journal is right about what ran.
+- **What `ensure:` costs now was not timed** (D211): three more instructions for each frame the
+  interpreter pops. It is read with the next full baseline.
+- **The search for stale references is no proof.** Every image test ran in a process of its own with
+  a collection at every first allocation, and the places where compiled Rust code keeps a reference
+  over a call that may collect were read; the Rust tests were not all run under that stress.
+- **The full performance baseline was not measured again** (D207, D213): 0.8.0's stands, and the
+  next one comes with 0.10.0. The release gate runs the three scaling checks again; in 0.9.0's they
+  read 10.52 times for G.5, 9.05 for Q.2 and 3.76 for D38's row.
+- 0.9.0's limits that still hold, as they were: images of 0.8 and older are not read; short pieces
+  of work inside one transaction scale less than we want (D208), on Windows with two modes; the
+  scaling checks count with the JIT on (D206); two interpreter loops read 1 to 2 % slower and a
+  small image's median pause about 5 % longer than in 0.8.2; large hashed collections enumerate in
+  another order than in 0.8; low space is a signal, never an error; and 0.8.2's that 0.9.0 kept.
+  Lifted: the skipped cleanup of `ensure:` (D209).
 
 ## [0.9.0] - 2026-12-23
 
