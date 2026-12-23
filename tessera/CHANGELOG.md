@@ -44,6 +44,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   references move with it, by two from L1641 on and by three from L2861 on. Committed unedited.
   The port conforms as it is; one case more shows the operator's finding at an idempotent
   recipient (`TesseraForgettingJournalTest`).
+- **The outbox model and the oracle learn the eighth draft** (T27). The model runs both rules at
+  either kind of recipient and gives the operator a record of its own decisions, from which a
+  resolution is recorded again after a loss; L2861's to L2863's variants each yield their
+  counterexamples at both recipients (47 tests in about 30 s, the sweep 429 combinations). The
+  oracle rejects at an idempotent recipient too what it had noted there, and an attempt allowed or
+  authorized after a resolution (412 tests); it accepts all 261 histories.
 
 ## After TM6 — the per-home storage quota (slice 6i2)
 

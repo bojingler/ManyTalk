@@ -522,7 +522,8 @@ test's own reconciliation, with the answer the caller got.
   From version 12 a `reconcile` with `"resolution": "resolve"` also carries `finding`, whatever the
   answer: `"ordered"` where the operator resolves the item on an order that the recipient holds
   under the effect ID, `"notOrdered"` where the resolution states that no order was made (§6.4.2
-  L1640). One with `"another"` carries none: it states what `"notOrdered"` does.
+  L1640). One with `"another"` carries none: without idempotency it rests on the same finding as
+  `"notOrdered"` (L1638), and at an idempotent recipient it needs none (§6.4.1 L1620).
 - `op` `"forget"` (version 11; no `home`: the test making the journal fail its assumption, §6.3):
   `effectId`; `answer` `"forgotten"` (or `"unknown"` for an effect it did not know). The journal
   forgets that effect and the registration's bytes; the other effects the registration named stay

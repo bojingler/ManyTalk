@@ -2117,7 +2117,7 @@ fn finding(j: &Json, resolution: Resolution, version: u64) -> R<Option<RestsOn>>
         )),
         (Resolution::Another, Some(_)) => {
             Err("\"finding\" of a reconcile with \"another\", which \
-             carries none: it states what \"notOrdered\" does (the format, version 12)"
+             carries none (the format, version 12)"
                 .into())
         }
         (Resolution::Resolve, _) if version >= 12 => match string(j, "finding")?.as_str() {

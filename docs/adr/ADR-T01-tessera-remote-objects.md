@@ -5575,3 +5575,17 @@ does not yet model a journal that loses a whole registration (L1620), which the 
     whose call is on its way, the operator does not resolve it as not ordered, and the call then
     makes the order. The test journal makes no new registration after a loss, so nothing in the
     port records a resolution again (L1620; the profile's difference 30).
+  - **The eighth draft in the model and the oracle.** In the model (H) is now "never", and (D) and
+    (H) hold at either recipient; the operator's record of its own decisions, which no loss
+    touches, has a standing resolution recorded again, and the item reaches its compaction, after a
+    second loss as well. The oracle judges both rules at either recipient, and an attempt allowed or
+    authorized after a resolution. Two findings go to the administrator, each with a fault of the
+    model that shows it:
+    18. *When the new registration is made.* L1622 has reconciliation make it once it resolves an
+        item of the key or opens one; recording a standing resolution again, which L1620 asks for,
+        is neither. Read to the letter, a key whose only item was resolved before the loss gets no
+        registration, and the item stays `UnresolvedDelivery` for ever.
+    19. *An attempt answered on idempotency alone.* At an idempotent recipient an attempt may be
+        answered while it can still arrive, and "stays answered" (L1620). A finding after a second
+        loss that leaves it out resolves the item as not ordered, and the attempt then makes the
+        order.
