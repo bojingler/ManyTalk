@@ -771,7 +771,7 @@ TesseraNodeLoop >> journalPort: aPort [
 
 { #category : #dispatch }
 TesseraNodeLoop >> wantDispatch: aRequest [
-	"A home's call { home. target. operation. arguments. token } to the non-production journal's process (TesseraJournalLink want:for:); answered #(#unavailable) at once where I was given no journal's port."
+	"A home's call { home. target. operation. arguments. token. attempt } to the non-production journal's process (TesseraJournalLink want:for:); answered #(#unavailable) at once where I was given no journal's port."
 	journalLink isNil ifTrue: [ ^ self dispatched: aRequest first token: (aRequest at: 5) answer: #(#unavailable) ].
 	journalLink want: aRequest for: self
 ]

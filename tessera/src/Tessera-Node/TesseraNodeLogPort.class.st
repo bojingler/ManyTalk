@@ -278,7 +278,7 @@ TesseraNodeLogPort >> wantCertification: aRequest [
 
 { #category : #inspecting }
 TesseraNodeLogPort >> wantDispatch: aRequest [
-	"Have the loop carry a home's call to the non-production journal's process, aRequest { home. target. operation. arguments. token } (TesseraHome ask:of:with:ids:attempt:; TM6's slice 6k2), its answer sent to the home as worldDispatched: { token. answer }, as wantCertification: asks the authority. A loop given no journal's port answers #(#unavailable) at once (TesseraNodeLoop wantDispatch:)."
+	"Have the loop carry a home's call to the non-production journal's process, aRequest { home. target. operation. arguments. token. attempt } (TesseraHome ask:of:with:ids:attempt:; TM6's slice 6k2), its answer sent to the home as worldDispatched: { token. answer }, as wantCertification: asks the authority. A loop given no journal's port answers #(#unavailable) at once (TesseraNodeLoop wantDispatch:)."
 	self isGone ifTrue: [ ^ self ].
 	inbox nextPut: { #wantDispatch. { aRequest } asReadOnlyCopy. nil } asReadOnlyCopy
 ]

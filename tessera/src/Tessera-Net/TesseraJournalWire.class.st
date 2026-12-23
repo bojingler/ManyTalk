@@ -34,7 +34,7 @@ TesseraJournalWire class >> arrayOf: aStructure [
 
 { #category : #requests }
 TesseraJournalWire class >> callRequest: aRequest [
-	"A leader's call { home. target. operation. arguments. token } (TesseraHome ask:of:with:ids:attempt:, through its port's wantDispatch:)."
+	"A leader's call { home. target. operation. arguments. token. attempt } (TesseraHome ask:of:with:ids:attempt:, through its port's wantDispatch:); the attempt, there for a simulated run's history, does not cross."
 	^ TesseraTce encode: { 1. aRequest first. self targets indexOf: (aRequest at: 2). (aRequest at: 3) asString utf8Encoded. self encoded: (aRequest at: 4) asArray. aRequest at: 5 }
 ]
 

@@ -213,7 +213,7 @@ TesseraWorldLogPort >> wantCertification: aRequest [
 
 { #category : #inspecting }
 TesseraWorldLogPort >> wantDispatch: aRequest [
-	"Have the world carry a request of the home's leader to the test journal or the test recipient, aRequest { home. target. operation. arguments. token } (TesseraHome ask:of:with:ids:attempt:; TM6's slice 6h), its answer delivered to this replica as worldDispatched: { token. reply }, as wantCertification: carries a request to the authority."
+	"Have the world carry a request of the home's leader to the test journal or the test recipient, aRequest { home. target. operation. arguments. token. attempt } (TesseraHome ask:of:with:ids:attempt:; TM6's slice 6h), its answer delivered to this replica as worldDispatched: { token. reply }, as wantCertification: carries a request to the authority."
 	world send: #wantDispatch:replica:incarnation: withArguments: { aRequest. replica. incarnation } asReadOnlyCopy
 ]
 
