@@ -1,6 +1,6 @@
 "The MCP endpoint over a recording channel, in both eras (ADR-035 C.2, C.4, D.5, E, J.9; slice WS-MC1a): each test builds an McpEndpoint over an McpRecordingTransport, hands it JSON-RPC texts as a carrier would (receive:, receive:exchange:session:) and serves it slice by slice (serveSlice) until the replies it waits for are sent, the workspaces' front processes and evaluators running meanwhile; tearDown stops the endpoint, closing every workspace.
 
-Covered: server/discover — every revision served, the capabilities, the identity in _meta, the instructions within their bound, the caching hints —; an unsupported version (-32022 with the supported ones), a modern request without client capabilities and one with neither era's marks (-32602), an unknown method (-32601), malformed messages; the legacy era — initialize negotiating a revision, notifications/initialized answered with nothing, its results without the modern fields, a resource not found as -32002 —; the tool table — deterministic, every name valid, every tool stating its four hints —, unknown tools and arguments that do not fit; the read-only profile listing and answering only what reads; workspaces — opened and closed by handle, a missing, unknown or closed handle a tool error naming the fix, evaluate, inspect and release, evaluate's arguments and the print string's cut, two workspaces evaluating side by side, their rows in the Processes view with the role mcp, the bound with the least recently used idle workspace closed and the refusal naming them, the idle close —; cancellation — the client's cancel ending a held evaluation with nothing sent for it, two legacy sessions' equal ids kept apart, a timeout answered as a tool error naming the limit, with progress meanwhile —; the code tools on their bases and with their workspace (toolset 2), the changes of other writers to what a workspace read heading its next reply as notices and its own not; the transcript's buffer and evaluate's pieces; the changes made by evaluation listed as not written and taken off the list by a save through the tools; the resources; the calls in flight and the quiet points; and the change journal's one seam — every change record the notifier publishes and every apply through the tools reaching the recorder, the code change's entry paired with its files entry, an evaluation's entry carrying its workspace, the stub reader treating a code change without its files entry as unattributed, and the code-modification primitives and applyIn: sent from the sanctioned methods alone. Since slice WS-MC1b: a transcript text longer than a page read to its end, image_info counting the gap its own reply reports, and a browser tab's cancel handed to the workspace's session. Since slice WS-K31: run_tests' progress naming the test that runs next, never one that already ended, over McpRunTestsFixture's slow names. Since slice WS-MV3 (ADR-035 K.4; the administrator's decision D140): the notice gate holding a code call until the notices are delivered; watch and unwatch; the approval of a write that replaces another writer's version in both eras — 2026-07-28's input_required with its single-use requestState, the legacy era's elicitation/create request and the client's response, a client that cannot be asked — and as a task (tasks/get, tasks/update, tasks/cancel) holding the workspace's other writes; the watch task completing with the notices it does not deliver, cancelled, refused without the extension; the hook's notices tool; image_info's write grant under the read-only profile; the dialog's difference. Since slice WS-K51 the cancel tests cancel an evaluation held at its checkpoint (serveUntilHeldAt:), not one whose pid is only recorded, which a cancel could end before the checkpoint. Each test that changes code works on McpEndpointFixture under selectors of its own and removes them again."
+Covered: server/discover — every revision served, the capabilities, the identity in _meta, the instructions within their bound, the caching hints —; an unsupported version (-32022 with the supported ones), a modern request without client capabilities and one with neither era's marks (-32602), an unknown method (-32601), malformed messages; the legacy era — initialize negotiating a revision, notifications/initialized answered with nothing, its results without the modern fields, a resource not found as -32002 —; the tool table — deterministic, every name valid, every tool stating its four hints —, unknown tools and arguments that do not fit; the read-only profile listing and answering only what reads; workspaces — opened and closed by handle, a missing, unknown or closed handle a tool error naming the fix, evaluate, inspect and release, evaluate's arguments and the print string's cut, two workspaces evaluating side by side, their rows in the Processes view with the role mcp, the bound with the least recently used idle workspace closed and the refusal naming them, the idle close —; cancellation — the client's cancel ending a held evaluation with nothing sent for it, two legacy sessions' equal ids kept apart, a timeout answered as a tool error naming the limit, with progress meanwhile —; the code tools on their bases and with their workspace (toolset 2), the changes of other writers to what a workspace read heading its next reply as notices and its own not; the transcript's buffer and evaluate's pieces; the changes made by evaluation listed as not written and taken off the list by a save through the tools; the resources; the calls in flight and the quiet points; and the change journal's one seam — every change record the notifier publishes and every apply through the tools reaching the recorder, the code change's entry paired with its files entry, an evaluation's entry carrying its workspace, the stub reader treating a code change without its files entry as unattributed, and the code-modification primitives and applyIn: sent from the sanctioned methods alone. Since slice WS-MC1b: a transcript text longer than a page read to its end, image_info counting the gap its own reply reports, and a browser tab's cancel handed to the workspace's session. Since slice WS-K31: run_tests' progress naming the test that runs next, never one that already ended, over McpRunTestsFixture's slow names. Since slice WS-MV3 (ADR-035 K.4; the administrator's decision D140): the notice gate holding a code call until the notices are delivered; watch and unwatch; the approval of a write that replaces another writer's version in both eras — 2026-07-28's input_required with its single-use requestState, the legacy era's elicitation/create request and the client's response, a client that cannot be asked — and as a task (tasks/get, tasks/update, tasks/cancel) holding the workspace's other writes; the watch task completing with the notices it does not deliver, cancelled, refused without the extension; the hook's notices tool; image_info's write grant under the read-only profile; the dialog's difference. Since slice WS-K51 the cancel tests cancel an evaluation held at its checkpoint (serveUntilHeldAt:), not one whose pid is only recorded, which a cancel could end before the checkpoint. Slice WS-LIM: a cleanup that never ends (LastingCleanupFixture, waiting and computing) beside evaluate's and inspect's limits, the client's cancel, close_workspace, the stop, a test run and its cap, one that ends within the grace, and an evaluation a second cancel ends; every other test gives a cancelled turn two minutes (setUp), so that a busy machine changes no reply. Each test that changes code works on McpEndpointFixture under selectors of its own and removes them again."
 Class {
 	#name : #McpEndpointTest,
 	#superclass : #TestCase,
@@ -14,6 +14,7 @@ McpEndpointTest >> setUp [
 	transport := McpRecordingTransport new.
 	endpoint := McpEndpoint on: transport.
 	endpoint start.
+	endpoint cancelGraceMillis: 120000.
 	lastId := 0
 ]
 
@@ -102,7 +103,8 @@ McpEndpointTest >> awaitResponse: anId [
 
 { #category : #support }
 McpEndpointTest >> serveUntil: aBlock [
-	"Serve the endpoint slice by slice until aBlock answers true, parking a millisecond after a slice with nothing to do, so that the workspaces' processes make progress meanwhile without this process spending its steps."
+	"Serve the endpoint slice by slice until aBlock answers true, parking a millisecond after a slice with nothing to do, so that the workspaces' processes make progress meanwhile without this process spending its steps. While a held cleanup computes, no sleep: serveBesideACleanupUntil:."
+	LastingCleanupFixture isComputing ifTrue: [ ^ self serveBesideACleanupUntil: aBlock ].
 	1 to: 20000 do: [ :i |
 		aBlock value ifTrue: [ ^ self ].
 		endpoint serveSlice ifFalse: [ SystemClock sleepMillis: 1 ] ].
@@ -1588,6 +1590,302 @@ McpEndpointTest >> testACancelledRunLeavesNoProcessBehind [
 	self assert: run notNil.
 	self assert: #cancelled equals: run outcome.
 	self assert: '7' equals: ((self structured: (self evaluate: '3 + 4' in: handle)) at: 'printString')
+]
+
+{ #category : #'support - cleanups' }
+McpEndpointTest >> serveBesideACleanupUntil: aBlock [
+	"As serveSleepingUntil:, beside a cleanup that may compute (slice WS-LIM): under the reference executor no sleep ends while a process computes — its clock is virtual —, so this loop yields, and it wakes every workspace's session, which waits for the end of its grace on that clock, by handing it a cancel of no evaluation (pid 0)."
+	| deadline |
+	deadline := SystemClock monotonicMillis + 20000.
+	[ SystemClock monotonicMillis < deadline ] whileTrue: [
+		aBlock value ifTrue: [ ^ self ].
+		endpoint serveSlice.
+		endpoint workspaces do: [ :each | each cancelEvaluationIn: 0 ].
+		Processor yield ].
+	self fail: 'the awaited condition never held: ', self state
+]
+
+{ #category : #'support - cleanups' }
+McpEndpointTest >> evaluateOnceFree: aHandle [
+	"The print string of 3 + 4 once the workspace aHandle evaluates again after a turn its session gave up: asked again as long as it is refused evaluatorBusy — the turn ends some steps after its cleanup."
+	| var result |
+	[ result := self evaluate: '3 + 4' in: aHandle.
+	(result at: 'isError') ] whileTrue: [ self assert: 'evaluatorBusy' equals: (self tagOf: result) ].
+	^ (self structured: result) at: 'printString'
+]
+
+{ #category : #'support - cleanups' }
+McpEndpointTest >> beginHeldEvaluationIn: aHandle id: anId [
+	"Send, under anId, an evaluation held in its fixture's cleanup, and serve until the cleanup has begun; the pid of its turn."
+	self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: aHandle; at: 'source' put: 'LastingCleanupFixture cleanUpAfter42'; yourself) id: anId.
+	self serveUntil: [ LastingCleanupFixture hasBegun ].
+	^ (endpoint workspaceAt: aHandle) evaluationPid
+]
+
+{ #category : #'support - cleanups' }
+McpEndpointTest >> passTheLimitOf: aHandle [
+	"The limit of the call in the workspace aHandle, 7 seconds, passes now: the test decides when, so that no busy machine cancels the call before its cleanup has begun."
+	(endpoint workspaceAt: aHandle) current
+		limitSeconds: 7 millis: 0;
+		markSent
+]
+
+{ #category : #'support - cleanups' }
+McpEndpointTest >> assertStillRunning: anError pid: aPid evaluator: aName [
+	"anError's stillRunning names the one process aPid of the evaluator aName, and so does its text."
+	| still |
+	still := anError at: 'stillRunning'.
+	self assert: 1 equals: still size.
+	self assert: aPid equals: (still first at: 'pid').
+	self assert: aName equals: (still first at: 'process').
+	self assert: ((anError at: 'text') includesSubstring: 'process ', aPid printString, ' (', aName, ')') description: (anError at: 'text')
+]
+
+{ #category : #'support - cleanups' }
+McpEndpointTest >> isPidListed: aPid [
+	"Whether the Processes view shows the process aPid."
+	^ (((self structured: (self call: 'diagnostics' arguments: (Dictionary new at: 'view' put: 'processes'; yourself))) at: 'records') at: 'processes') anySatisfy: [ :each | (each at: 'pid') = aPid ]
+]
+
+{ #category : #'tests - cleanups' }
+McpEndpointTest >> testAnEvaluationWhoseCleanupNeverEndsIsAnsweredAtItsLimit [
+	"Slice WS-LIM (ADR-035 E.4; section 8.3): evaluate passes its limit in a cleanup that never ends, waiting and computing alike. The reply, one, is timeout, naming the limit and the process that still runs; a call behind it in the workspace, and every later one that needs its evaluator — evaluate, inspect, release, run_tests, the regions view —, is refused evaluatorBusy at once, naming it too; another workspace evaluates, the calls in flight are none, and the Processes view shows the process. Once the cleanup ends, the workspace evaluates again by itself; the journal has the evaluation once, #cancelled."
+	LastingCleanupFixture kinds do: [ :kind | self checkAnEvaluationHeld: kind ]
+]
+
+{ #category : #'support - cleanups' }
+McpEndpointTest >> checkAnEvaluationHeld: aKind [
+	| held behind handle other journal evaluator var pid var error var free var listed var refused var again var entries |
+	held := self nextId.
+	behind := self nextId.
+	endpoint cancelGraceMillis: 30.
+	handle := self open: 'held'.
+	other := self open: 'other'.
+	evaluator := (endpoint workspaceAt: handle) evaluatorName.
+	journal := SharedQueue new: 256 producers: #many consumers: #one.
+	LastingCleanupFixture hold: aKind.
+	ChangeJournal install: journal reference.
+	[ pid := self beginHeldEvaluationIn: handle id: held.
+	self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: '1'; yourself) id: behind.
+	self passTheLimitOf: handle.
+	self serveUntil: [ (transport responseTo: behind) notNil ].
+	refused := { (transport responseTo: behind) at: 'result' },
+		(#( #('evaluate' 'source' '2') #('inspect' 'handle' 1) #('release' 'handles' #(1)) #('run_tests' 'class' 'McpRunTestsFixture') #('diagnostics' 'view' 'regions') )
+			collect: [ :each | self call: (each at: 1) arguments: (Dictionary new at: 'workspace' put: handle; at: (each at: 2) put: (each at: 3); yourself) ]).
+	self assert: endpoint isQuiet.
+	free := self evaluate: '3 + 4' in: other.
+	listed := self isPidListed: pid.
+	self assert: pid equals: (endpoint workspaceAt: handle) evaluationPid.
+	LastingCleanupFixture release.
+	again := self evaluateOnceFree: handle ]
+		ensure: [
+			LastingCleanupFixture release.
+			ChangeJournal install: recorder ].
+	self assert: 1 equals: (transport sentObjects select: [ :each | (each at: 'id' ifAbsent: [ nil ]) = held ]) size.
+	error := (self structured: ((transport responseTo: held) at: 'result')) at: 'error'.
+	self assert: 'timeout' equals: (error at: 'tag').
+	self assert: ((error at: 'text') includesSubstring: 'evaluate passed its limit of 7 seconds').
+	self assertStillRunning: error pid: pid evaluator: evaluator.
+	refused do: [ :each |
+		self assert: 'evaluatorBusy' equals: (self tagOf: each).
+		self assertStillRunning: ((self structured: each) at: 'error') pid: pid evaluator: evaluator ].
+	self assert: '7' equals: ((self structured: free) at: 'printString').
+	self assert: listed.
+	self assert: '7' equals: again.
+	entries := OrderedCollection new.
+	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
+	entries := entries select: [ :each | each kind == #evaluation and: [ each outcome == #cancelled ] ].
+	self assert: 1 equals: entries size.
+	self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: other; yourself).
+	self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: handle; yourself)
+]
+
+{ #category : #'tests - cleanups' }
+McpEndpointTest >> testAnInspectionWhoseCleanupNeverEndsIsAnsweredAtItsLimit [
+	"Slice WS-LIM: a call of several requests — inspect's four — whose first is cancelled at the limit and does not end is one reply, timeout with stillRunning; the three behind it are never run."
+	| handle object var pid var reply |
+	endpoint cancelGraceMillis: 20.
+	handle := self open: 'inspector'.
+	object := (self structured: (self evaluate: 'LastingCleanupFixture selector: #testAPassesBefore' in: handle)) at: 'object'.
+	LastingCleanupFixture hold: #waiting; holdPrinting.
+	[ self callAsync: 'inspect' arguments: (Dictionary new at: 'workspace' put: handle; at: 'handle' put: object; yourself) id: 962.
+	self serveUntil: [ LastingCleanupFixture hasBegun ].
+	pid := (endpoint workspaceAt: handle) evaluationPid.
+	self passTheLimitOf: handle.
+	reply := (self awaitResponse: 962) at: 'result' ]
+		ensure: [ LastingCleanupFixture release ].
+	self assert: 'timeout' equals: (self tagOf: reply).
+	self assertStillRunning: ((self structured: reply) at: 'error') pid: pid evaluator: (endpoint workspaceAt: handle) evaluatorName.
+	self assert: '7' equals: (self evaluateOnceFree: handle)
+]
+
+{ #category : #'tests - cleanups' }
+McpEndpointTest >> testACleanupThatEndsWithinTheGraceIsAnsweredAsBefore [
+	"Slice WS-LIM: an evaluation cancelled at its limit whose cleanup takes a while and ends within the grace — two minutes here — is answered as before: timeout, no stillRunning, and the workspace's next evaluation runs."
+	| handle var error |
+	handle := self open: 'slow'.
+	LastingCleanupFixture hold: #waiting.
+	[ self beginHeldEvaluationIn: handle id: 963.
+	self passTheLimitOf: handle.
+	self serveUntil: [ (endpoint workspaceAt: handle) current isCancelHanded ].
+	20 timesRepeat: [ endpoint serveSlice. SystemClock sleepMillis: 1 ].
+	self assert: (transport responseTo: 963) isNil.
+	LastingCleanupFixture release.
+	error := (self structured: ((self awaitResponse: 963) at: 'result')) at: 'error' ]
+		ensure: [ LastingCleanupFixture release ].
+	self assert: 'timeout' equals: (error at: 'tag').
+	self deny: (error includesKey: 'stillRunning').
+	self assert: ((error at: 'text') includesSubstring: 'the workspace and its objects go on').
+	self assert: '7' equals: ((self structured: (self evaluate: '3 + 4' in: handle)) at: 'printString')
+]
+
+{ #category : #'tests - cleanups' }
+McpEndpointTest >> testTheClientsCancelAndTheCloseBesideACleanupThatNeverEnds [
+	"Slice WS-LIM (C.4, E.4): the client cancels an evaluation in a cleanup that never ends, waiting and computing alike: nothing is sent for it and the call leaves the calls in flight after the grace. cancel_evaluation of the process then answers as for any, and close_workspace at once, naming the process; the closed workspace's front process ends, so that the endpoint forgets it, while the process goes on under the Processes view and another workspace evaluates. It ends once its cleanup does."
+	LastingCleanupFixture kinds do: [ :kind | self checkACancelAndACloseHeld: kind ]
+]
+
+{ #category : #'support - cleanups' }
+McpEndpointTest >> checkACancelAndACloseHeld: aKind [
+	| held handle other evaluator var pid var cancelled var closed var listed var free |
+	held := self nextId.
+	endpoint cancelGraceMillis: 20.
+	handle := self open: 'cancelled'.
+	other := self open: 'other'.
+	evaluator := (endpoint workspaceAt: handle) evaluatorName.
+	LastingCleanupFixture hold: aKind.
+	[ pid := self beginHeldEvaluationIn: handle id: held.
+	self send: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'method' put: 'notifications/cancelled'; at: 'params' put: (Dictionary new at: 'requestId' put: held; at: 'reason' put: 'the test'; yourself); yourself).
+	self serveUntil: [ endpoint isQuiet ].
+	self assert: pid equals: (endpoint workspaceAt: handle) evaluationPid.
+	cancelled := self call: 'cancel_evaluation' arguments: (Dictionary new at: 'pid' put: pid; yourself).
+	closed := self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: handle; yourself).
+	self serveUntil: [ endpoint closingCount = 0 ].
+	listed := self isPidListed: pid.
+	free := self evaluate: '3 + 4' in: other ]
+		ensure: [ LastingCleanupFixture release ].
+	self assert: (transport responseTo: held) isNil.
+	self assert: true equals: ((self structured: cancelled) at: 'cancelled').
+	self deny: (closed at: 'isError').
+	self assert: true equals: ((self structured: closed) at: 'closed').
+	self assert: pid equals: (((self structured: closed) at: 'stillRunning') first at: 'pid').
+	self assert: evaluator equals: (((self structured: closed) at: 'stillRunning') first at: 'process').
+	self assert: ((self text: closed) includesSubstring: 'process ', pid printString).
+	self assert: listed.
+	self assert: '7' equals: ((self structured: free) at: 'printString').
+	self serveUntil: [ RuntimeDiagnostics processes noneSatisfy: [ :row | (row at: 1) = pid ] ].
+	self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: other; yourself)
+]
+
+{ #category : #'tests - cleanups' }
+McpEndpointTest >> testTheEndpointStopsBesideACleanupThatNeverEnds [
+	"Slice WS-LIM (C.3): the endpoint's clean stop does not wait for an evaluation whose cleanup never ends, whether its session gave it up or not: every front process ends, the process goes on."
+	#(10 120000) do: [ :grace | | var pid var goesOn |
+		endpoint stop.
+		endpoint := McpEndpoint on: transport.
+		endpoint start.
+		endpoint cancelGraceMillis: grace.
+		LastingCleanupFixture hold: #waiting.
+		[ | handle |
+		handle := self open: 'stopped'.
+		pid := self beginHeldEvaluationIn: handle id: 965.
+		grace = 10 ifTrue: [
+			self passTheLimitOf: handle.
+			self awaitResponse: 965 ].
+		endpoint stop.
+		goesOn := RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 1) = pid ] ]
+			ensure: [ LastingCleanupFixture release ].
+		self assert: goesOn.
+		self assert: 0 equals: endpoint closingCount.
+		[ RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 1) = pid ] ] whileTrue: [ SystemClock sleepMillis: 1 ] ]
+]
+
+{ #category : #'tests - cleanups' }
+McpEndpointTest >> testASecondCancelEndsAnEvaluationWhoseCancellationACleanupsErrorTook [
+	"Slice WS-LIM: an evaluation past its limit may go on for another reason than a cleanup: an error in its cleanup, handled outside it, may take the cancellation with it. Its answer says that it was asked to stop and still runs, not what it runs, and cancel_evaluation of the process, passed on once more, ends it: the workspace evaluates again with nothing released. Where the cancellation goes on past the handler, the first ends it and the answer has no stillRunning."
+	| handle var error var again text |
+	endpoint cancelGraceMillis: 50.
+	handle := self open: 'asked twice'.
+	LastingCleanupFixture hold: #waiting.
+	[ self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'LastingCleanupFixture goOnAfterAFailedCleanup'; yourself) id: 967.
+	self serveUntil: [ LastingCleanupFixture bodyRuns ].
+	self passTheLimitOf: handle.
+	error := (self structured: ((self awaitResponse: 967) at: 'result')) at: 'error'.
+	(error includesKey: 'stillRunning') ifTrue: [
+		self assert: false equals: ((self call: 'cancel_evaluation' arguments: (Dictionary new at: 'pid' put: ((error at: 'stillRunning') first at: 'pid'); yourself)) at: 'isError') ].
+	again := self evaluateOnceFree: handle ]
+		ensure: [ LastingCleanupFixture release ].
+	self assert: 'timeout' equals: (error at: 'tag').
+	text := error at: 'text'.
+	(error includesKey: 'stillRunning') ifTrue: [
+		self assert: (text includesSubstring: 'was asked to stop, but is still running as process ', ((error at: 'stillRunning') first at: 'pid') printString) ].
+	self assert: '7' equals: again
+]
+
+{ #category : #'support - cleanups' }
+McpEndpointTest >> runHeldTestsIn: aHandle [
+	"run_tests' result over LastingCleanupFixture's four tests, its cleanups waiting: run again, each test with a longer limit, as long as a limit passed on a busy machine before a held test was in its cleanup."
+	| var result var limit |
+	limit := 5.
+	[ LastingCleanupFixture hold: #waiting.
+	result := self runTests: { { 'class'. 'LastingCleanupFixture' }. { 'timeoutSeconds'. limit } } in: aHandle.
+	limit < 1000 and: [ ((self structured: result) at: 'stillRunning' ifAbsent: [ #() ]) size < 2 ] ] whileTrue: [
+		LastingCleanupFixture release.
+		limit := limit * 10 ].
+	^ result
+]
+
+{ #category : #'tests - cleanups' }
+McpEndpointTest >> testATestRunGoesOnBesideTestsWhoseCleanupsNeverEnd [
+	"Slice WS-LIM (ADR-035 E.3, E.4): run_tests over a class two of whose tests are cancelled at their limits in cleanups that never end (waiting ones: a computing cleanup would hold the reference executor's virtual clock still, on which the limits run; TestRunnerTest has both kinds, and crates/manytalk/tests/mcp.rs under both executors). Both are errors naming the limit and the process; the tests before and after them are run and counted; stillRunning, and the text, name each test with its process; the workspace evaluates at once."
+	| handle var result var free var still structured errors |
+	endpoint millisPerSecond: 100; cancelGraceMillis: 50.
+	handle := self open: 'tests'.
+	[ result := self runHeldTestsIn: handle.
+	free := self evaluate: '3 + 4' in: handle.
+	still := (self structured: result) at: 'stillRunning'.
+	self assert: (still allSatisfy: [ :each | self isPidListed: (each at: 'pid') ]) ]
+		ensure: [ LastingCleanupFixture release ].
+	structured := self structured: result.
+	self deny: (result at: 'isError').
+	self assert: 4 equals: (structured at: 'selected').
+	self assert: 2 equals: (structured at: 'passed').
+	self assert: 2 equals: (structured at: 'errors').
+	self assert: 2 equals: still size.
+	self assert: #('Web-Tools.LastingCleanupFixture>>testFailsAndCleansUpWhenHeld' 'Web-Tools.LastingCleanupFixture>>testParksAndCleansUpWhenHeld') equals: (still collect: [ :each | each at: 'test' ]).
+	errors := (structured at: 'tests') select: [ :each | (each at: 'outcome') = 'error' ].
+	errors with: still do: [ :error :left |
+		self assert: (left at: 'test') equals: (error at: 'name').
+		self assert: LastingCleanupFixture processName equals: (left at: 'process').
+		self assert: ((error at: 'message') includesSubstring: 'process ', (left at: 'pid') printString).
+		self assert: ((self text: result) includesSubstring: (left at: 'test'), ' (process ', (left at: 'pid') printString) ].
+	self assert: '7' equals: ((self structured: free) at: 'printString').
+	self serveUntil: [ LastingCleanupFixture isRunning not ]
+]
+
+{ #category : #'tests - cleanups' }
+McpEndpointTest >> testTheCapEndsARunBesideATestWhoseCleanupNeverEnds [
+	"Slice WS-LIM (ADR-035 E.4): the cap of a whole run passes while a test parks whose cleanup then never ends. The runner leaves it after its own grace, two fifths of the session's, and the reply is the partial counts as before, with stillRunning naming the test and its process; the workspace evaluates at once."
+	| handle var error var free still |
+	endpoint testsCapSeconds: 1500; cancelGraceMillis: 5000.
+	handle := self open: 'capped'.
+	LastingCleanupFixture hold: #waiting.
+	[ self callAsync: 'run_tests' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'LastingCleanupFixture'; at: 'selector' put: 'testParksAndCleansUpWhenHeld'; at: 'timeoutSeconds' put: 1500; yourself) id: 966.
+	self serveUntil: [ LastingCleanupFixture bodyRuns ].
+	(endpoint workspaceAt: handle) current capMillis: 0; markSent.
+	self serveSleepingUntil: [ (transport responseTo: 966) notNil ].
+	error := (self structured: ((transport responseTo: 966) at: 'result')) at: 'error'.
+	free := self evaluate: '3 + 4' in: handle ]
+		ensure: [ LastingCleanupFixture release ].
+	self assert: 'timeout' equals: (error at: 'tag').
+	self assert: ((error at: 'text') includesSubstring: 'limit of a whole run').
+	self assert: 0 equals: ((error at: 'partial') at: 'done').
+	still := error at: 'stillRunning'.
+	self assert: 1 equals: still size.
+	self assert: 'Web-Tools.LastingCleanupFixture>>testParksAndCleansUpWhenHeld' equals: (still first at: 'test').
+	self assert: LastingCleanupFixture processName equals: (still first at: 'process').
+	self assert: '7' equals: ((self structured: free) at: 'printString').
+	self serveUntil: [ LastingCleanupFixture isRunning not ]
 ]
 
 { #category : #'tests - tests' }
@@ -4071,7 +4369,7 @@ McpEndpointTest >> testAWorkspacesSessionWaitsForItsRequestAndItsEvaluatorsAnswe
 		serveAs: 990000 + (self identityHash \\ 9973)
 		token: SessionToken generate
 		queue: (SharedQueue new: 16)
-		control: (SharedStorage size: 11 initial: nil).
+		control: (SharedStorage size: 12 initial: nil).
 	session backstopEnds: true.
 	self assert: #(0 0 0) equals: session eventWaits.
 	replies := OrderedCollection new.
@@ -4120,7 +4418,7 @@ McpEndpointTest >> testAWorkspacesSessionsBackstopLooksAtEveryQueueItsSliceTakes
 		serveAs: 991000 + (self identityHash \\ 997)
 		token: SessionToken generate
 		queue: (SharedQueue new: 16)
-		control: (SharedStorage size: 11 initial: nil).
+		control: (SharedStorage size: 12 initial: nil).
 	[ | watched names |
 	session subscribeTranscript.
 	session subscribeChanges.

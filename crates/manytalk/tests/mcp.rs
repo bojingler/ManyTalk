@@ -12,7 +12,9 @@
 //! with its token in the file alone, a browser tab's `server.cancelEvaluation` of a workspace's
 //! evaluation reaching the endpoint (m5 of WS-MC1a's review), the file removed at the stop; and
 //! (slice WS-K64) `run_tests` and `manytalk test` selecting the same tests of a project, class-side
-//! overrides of `isAbstract` and `testSelectors` honoured by both. Standard library only
+//! overrides of `isAbstract` and `testSelectors` honoured by both; and (slice WS-LIM) a cleanup of
+//! `ensure:` that never ends keeping no caller, no other workspace and no stop, under both
+//! executors. Standard library only
 //! (ADR-007): JSON is matched as text, the WebSocket client is hand-rolled as in `serve.rs`.
 
 mod common;
@@ -1411,14 +1413,7 @@ fn the_browser_tools_share_the_image_and_a_tab_cancels_a_workspaces_evaluation()
     assert!(answered.contains("\"isError\":true"), "{answered}");
     assert!(answered.contains("evaluationCancelled"), "{answered}");
     // The workspace goes on.
-    let next = mcp.ask(
-        3,
-        &modern_call(
-            3,
-            "evaluate",
-            &format!(r#"{{"workspace":"{handle}","source":"2 + 2"}}"#),
-        ),
-    );
+    let (next, _) = mcp.evaluate_once_free(3, &handle, "2 + 2");
     assert!(next.contains("\"printString\":\"4\""), "{next}");
     drop(tab);
     mcp.close();
@@ -2645,4 +2640,222 @@ fn a_low_space_entry_and_exit_head_the_workspaces_replies() {
         "{stderr}"
     );
     assert!(stderr.contains("manytalk: low space: "), "{stderr}");
+}
+
+impl Mcp {
+    /// The response to `id`, whether [`Mcp::response`] read past it or not: for calls that run
+    /// beside each other, whose responses come in either order.
+    fn response_beside(&self, id: u32) -> String {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let kept = self.stdout.lock().unwrap();
+            if let Some(line) = kept.iter().find(|line| is_response_to(line, id)) {
+                return line.clone();
+            }
+            drop(kept);
+            assert!(
+                Instant::now() < deadline,
+                "no response to {id}; standard error:\n{}",
+                self.stderr.lock().unwrap()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// `source` evaluated in the workspace `handle`: the reply.
+    fn evaluate(&mut self, id: u32, handle: &str, source: &str) -> String {
+        self.ask(
+            id,
+            &modern_call(
+                id,
+                "evaluate",
+                &format!(r#"{{"workspace":"{handle}","source":"{source}"}}"#),
+            ),
+        )
+    }
+
+    /// `source` evaluated in the workspace `handle`, asked again under the next id for as long as
+    /// it is refused `evaluatorBusy` — a cancelled turn ends some steps after its cleanup (slice
+    /// WS-LIM) —: the reply and the next free id.
+    fn evaluate_once_free(&mut self, mut id: u32, handle: &str, source: &str) -> (String, u32) {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let reply = self.evaluate(id, handle, source);
+            id += 1;
+            if !reply.contains("evaluatorBusy") {
+                return (reply, id);
+            }
+            assert!(Instant::now() < deadline, "never free: {reply}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The tool `name` called with `arguments`, a JSON text in which `LIMIT` stands for
+    /// `timeoutSeconds`' value, and waited for without reading past another call's response:
+    /// again with a longer limit for as long as `held` finds that the limit passed before the
+    /// call was in its cleanup, which a busy machine may do. The reply and the next free id.
+    fn past_its_limit(
+        &mut self,
+        mut id: u32,
+        name: &str,
+        arguments: &str,
+        held: impl Fn(&str) -> bool,
+    ) -> (String, u32) {
+        let mut limit = 2;
+        loop {
+            let arguments = arguments.replace("LIMIT", &limit.to_string());
+            self.send(&modern_call(id, name, &arguments));
+            let reply = self.response_beside(id);
+            id += 1;
+            if held(&reply) || limit > 60 {
+                return (reply, id);
+            }
+            limit *= 4;
+        }
+    }
+}
+
+/// Slice WS-LIM (ADR-035 E.4; §8.3): a cleanup of `ensure:` that has begun runs whole, so one that
+/// never ends cannot be cancelled. Over real pipes, under `executor`, with a cleanup of `kind`
+/// (`LastingCleanupFixture`): `evaluate` answers at its limit, after the session's grace, naming
+/// the process that still runs, and that workspace refuses the next evaluation at once while
+/// another evaluates; a client's own cancel sends nothing and its call leaves the calls in flight;
+/// `run_tests` answers with the two tests it left named and the others run; `close_workspace`
+/// answers at once; the Processes view shows what goes on; a workspace evaluates again once its
+/// cleanup has ended; and the end of the input stops the image beside one that has not.
+fn a_cleanup_that_never_ends_keeps_no_caller(executor: &str, kind: &str) {
+    let Some(image) = kernel(&format!("cleanup{executor}-{kind}")) else {
+        return;
+    };
+    let mut mcp = Mcp::start(&["--image", image.to_str().unwrap(), executor]);
+    let mut open = |id: u32| handle_of(&mcp.ask(id, &modern_call(id, "open_workspace", "{}")));
+    let (held, cancelled, free) = (open(1), open(2), open(3));
+    let hold = format!("LastingCleanupFixture hold: #{kind}. 1");
+    let begun = |mcp: &mut Mcp, mut id: u32| {
+        let deadline = Instant::now() + PATIENCE;
+        while !mcp
+            .evaluate(id, &free, "LastingCleanupFixture hasBegun")
+            .contains("\"printString\":\"true\"")
+        {
+            assert!(Instant::now() < deadline, "the cleanup never began");
+            std::thread::sleep(Duration::from_millis(20));
+            id += 1;
+        }
+        id + 1
+    };
+    let reply = mcp.evaluate(4, &free, &hold);
+    assert!(reply.contains("\"isError\":false"), "{reply}");
+
+    // The client's own cancel, in a cleanup.
+    let endless = |workspace: &str, limit: &str| {
+        format!(
+            r#"{{"workspace":"{workspace}","source":"LastingCleanupFixture cleanUpAfter42","timeoutSeconds":{limit}}}"#
+        )
+    };
+    mcp.send(&modern_call(5, "evaluate", &endless(&cancelled, "600")));
+    let id = begun(&mut mcp, 100);
+    mcp.send(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5}}"#);
+
+    // The limit of an evaluation, in a cleanup.
+    let (reply, id) = mcp.past_its_limit(id, "evaluate", &endless(&held, "LIMIT"), |reply| {
+        reply.contains("stillRunning")
+    });
+    assert!(reply.contains("\"isError\":true"), "{reply}");
+    assert!(reply.contains("\"tag\":\"timeout\""), "{reply}");
+    assert!(reply.contains("evaluate passed its limit of"), "{reply}");
+    let pid = json_number(&reply, "pid").expect("the pid of what still runs");
+    let next = mcp.evaluate(id, &held, "3 + 4");
+    assert!(next.contains("\"tag\":\"evaluatorBusy\""), "{next}");
+    assert_eq!(json_number(&next, "pid"), Some(pid), "{next}");
+    let elsewhere = mcp.evaluate(id + 1, &free, "3 + 4");
+    assert!(elsewhere.contains("\"printString\":\"7\""), "{elsewhere}");
+    let view = mcp.ask(
+        id + 2,
+        &modern_call(id + 2, "diagnostics", r#"{"view":"processes"}"#),
+    );
+    assert!(
+        view.contains(&format!("\"pid\":{pid},")) || view.contains(&format!("\"pid\":{pid}}}")),
+        "{view}"
+    );
+
+    // The tests of a run, each cancelled at its limit in its cleanup.
+    let (run, mut id) = mcp.past_its_limit(
+        id + 3,
+        "run_tests",
+        &format!(
+            r#"{{"workspace":"{free}","class":"LastingCleanupFixture","timeoutSeconds":LIMIT}}"#
+        ),
+        |reply| {
+            reply.contains(">>testFailsAndCleansUpWhenHeld (process")
+                && reply.contains(">>testParksAndCleansUpWhenHeld (process")
+        },
+    );
+    assert!(run.contains("\"isError\":false"), "{run}");
+    assert!(run.contains("\"stillRunning\":["), "{run}");
+    assert!(
+        run.contains("4 tests: 2 passed, 0 failed, 2 errors"),
+        "{run}"
+    );
+
+    // The cancelled call has left the calls in flight: `image_info` finds itself alone.
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let info = mcp.ask(id, &modern_call(id, "image_info", "{}"));
+        id += 1;
+        if json_number(&info, "callsInFlight") == Some(1) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{info}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let closed = mcp.ask(
+        id,
+        &modern_call(
+            id,
+            "close_workspace",
+            &format!(r#"{{"workspace":"{cancelled}"}}"#),
+        ),
+    );
+    assert!(closed.contains("\"closed\":true"), "{closed}");
+    assert!(closed.contains("\"stillRunning\":["), "{closed}");
+
+    // Once its cleanup has ended, the workspace evaluates again by itself.
+    let released = mcp.evaluate(id + 1, &free, "LastingCleanupFixture release. 1");
+    assert!(released.contains("\"isError\":false"), "{released}");
+    let (again, id) = mcp.evaluate_once_free(id + 2, &held, "3 + 4");
+    assert!(again.contains("\"printString\":\"7\""), "{again}");
+
+    // The end of the input beside an evaluation in such a cleanup.
+    mcp.evaluate(id, &free, &hold);
+    mcp.send(&modern_call(id + 1, "evaluate", &endless(&held, "600")));
+    begun(&mut mcp, id + 2);
+    mcp.close();
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+    assert_only_messages(&lines);
+    assert!(
+        !lines.iter().any(|line| is_response_to(line, 5)),
+        "nothing answers the cancelled call: {lines:?}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+#[test]
+fn a_waiting_cleanup_that_never_ends_keeps_no_caller() {
+    a_cleanup_that_never_ends_keeps_no_caller("--parallel", "waiting");
+}
+
+#[test]
+fn a_computing_cleanup_that_never_ends_keeps_no_caller() {
+    a_cleanup_that_never_ends_keeps_no_caller("--parallel", "computing");
+}
+
+#[test]
+fn a_waiting_cleanup_that_never_ends_keeps_no_caller_under_the_reference_executor() {
+    a_cleanup_that_never_ends_keeps_no_caller("--reference", "waiting");
+}
+
+#[test]
+fn a_computing_cleanup_that_never_ends_keeps_no_caller_under_the_reference_executor() {
+    a_cleanup_that_never_ends_keeps_no_caller("--reference", "computing");
 }

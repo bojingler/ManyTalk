@@ -2148,11 +2148,21 @@ fn a_reload_reattaches_to_its_session_and_a_newer_tab_takes_it_over() {
     );
     let answered = frames.iter().find(|f| f.contains("\"id\":3")).unwrap();
     assert!(answered.contains("\"result\":true"), "{answered}");
-    send_text(
-        &mut third,
-        r#"{"id": 4, "op": "eval.evaluate", "args": {"source": "6 * 7"}}"#,
-    );
-    assert!(read_text(&mut third).contains("\"printString\":\"42\""));
+    // Refused only while the cancelled turn unwinds past the session's grace (slice WS-LIM), which
+    // a busy machine may bring about.
+    let next = loop {
+        send_text(
+            &mut third,
+            r#"{"id": 4, "op": "eval.evaluate", "args": {"source": "6 * 7"}}"#,
+        );
+        let reply = read_text(&mut third);
+        if !reply.contains("evaluatorBusy") {
+            break reply;
+        }
+        assert!(Instant::now() < deadline, "never free: {reply}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(next.contains("\"printString\":\"42\""), "{next}");
     send_text(
         &mut third,
         &format!(r#"{{"id": 5, "op": "inspect.object", "args": {{"ref": {handle}}}}}"#),
@@ -4049,19 +4059,171 @@ fn a_legacy_cancel_ends_its_call_and_the_workspace_goes_on() {
         second.body.contains(r#""printString":"99""#),
         "the other session's call 7 ran on: {second:?}"
     );
-    let after = legacy(
-        port,
-        &token,
-        &session,
-        8,
-        "tools/call",
-        &format!(r#""name":"evaluate","arguments":{{"workspace":"{workspace}","source":"1 + 1"}}"#),
-    );
+    // Refused only while the cancelled turn unwinds past the session's grace (slice WS-LIM), which
+    // a busy machine may bring about.
+    let deadline = Instant::now() + PATIENCE;
+    let after = loop {
+        let after = legacy(
+            port,
+            &token,
+            &session,
+            8,
+            "tools/call",
+            &format!(
+                r#""name":"evaluate","arguments":{{"workspace":"{workspace}","source":"1 + 1"}}"#
+            ),
+        );
+        if !after.body.contains("evaluatorBusy") {
+            break after;
+        }
+        assert!(Instant::now() < deadline, "never free: {after:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
     assert!(after.body.contains(r#""printString":"2""#), "{after:?}");
     let (status, rest, err) = mcp.stop();
     assert_eq!(status.code(), Some(0), "stderr: {err}");
     assert_no_token(&[&rest, &err], &[&token]);
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// Slice WS-LIM (§8.3; ADR-035 E.3, E.4, C.3): work that goes on after its cancel, in a cleanup of
+/// `ensure:` that never ends, beside a `serve --mcp` with two tabs. The first tab's evaluation,
+/// cancelled from a Processes view, is answered after the session's grace with the process that
+/// still runs, and the tab's next evaluation refused at once; the second tab's test run leaves its
+/// two such tests, names them and evaluates again; a call of `/mcp` past its limit is answered
+/// too. A `stop` then ends the server within the test's patience, with all of them still running.
+fn work_that_never_ends_keeps_no_tab_and_no_stop(executor: &str, kind: &str) {
+    let Some(image) = kernel(&format!("lasting{executor}-{kind}")) else {
+        return;
+    };
+    let mcp = McpServer::start(&image, &[executor]);
+    let (port, token) = (mcp.server.port, mcp.token.clone());
+    let workspace = workspace_of(&modern_call(port, &token, 1, "open_workspace", "{}"));
+    let other = workspace_of(&modern_call(port, &token, 2, "open_workspace", "{}"));
+    let evaluate = |id: u32, workspace: &str, source: &str, limit: u32| {
+        modern_call(
+            port,
+            &token,
+            id,
+            "evaluate",
+            &format!(
+                r#"{{"workspace":"{workspace}","source":"{source}","timeoutSeconds":{limit}}}"#
+            ),
+        )
+    };
+    let held = evaluate(
+        3,
+        &other,
+        &format!("LastingCleanupFixture hold: #{kind}. 1"),
+        60,
+    );
+    assert!(held.body.contains(r#""printString":"1""#), "{held:?}");
+
+    // The first tab's evaluation, cancelled in its cleanup.
+    let mut tab = upgrade(port, &mcp.server.token);
+    send_text(
+        &mut tab,
+        r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "LastingCleanupFixture cleanUpAfter42"}}"#,
+    );
+    let deadline = Instant::now() + PATIENCE;
+    while !evaluate(4, &other, "LastingCleanupFixture hasBegun", 60)
+        .body
+        .contains(r#""printString":"true""#)
+    {
+        assert!(Instant::now() < deadline, "the cleanup never began");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    send_text(
+        &mut tab,
+        r#"{"id": 2, "op": "server.evaluations", "args": {}}"#,
+    );
+    let pid = json_number(&reply_to(&mut tab, 2), "pid").expect("the evaluation's pid");
+    send_text(
+        &mut tab,
+        &format!(r#"{{"id": 3, "op": "server.cancelEvaluation", "args": {{"pid": {pid}}}}}"#),
+    );
+    let cancelled = reply_to(&mut tab, 1);
+    assert!(
+        cancelled.contains("\"tag\":\"evaluationCancelled\""),
+        "{cancelled}"
+    );
+    assert!(cancelled.contains("\"stillRunning\":["), "{cancelled}");
+    assert!(
+        cancelled.contains(&format!(
+            "was asked to stop, but is still running as process {pid} "
+        )),
+        "{cancelled}"
+    );
+    send_text(
+        &mut tab,
+        r#"{"id": 5, "op": "eval.evaluate", "args": {"source": "3 + 4"}}"#,
+    );
+    let refused = reply_to(&mut tab, 5);
+    assert!(refused.contains("\"tag\":\"evaluatorBusy\""), "{refused}");
+
+    // The second tab's test run: with a longer limit again where a busy machine let a limit pass
+    // before a held test was in its cleanup.
+    let mut second = upgrade(port, &mcp.server.token);
+    let (mut id, mut limit) = (1, 2_000);
+    let run = loop {
+        send_text(
+            &mut second,
+            &format!(
+                r#"{{"id": {id}, "op": "test.run", "args": {{"class": "LastingCleanupFixture", "timeoutMillis": {limit}}}}}"#
+            ),
+        );
+        let reply = reply_to(&mut second, id);
+        if reply.matches("\"process\":").count() == 2 || limit > 20_000 {
+            break reply;
+        }
+        (id, limit) = (id + 1, limit * 4);
+    };
+    for expected in [
+        "\"passed\":2",
+        "\"errors\":2",
+        "\"stillRunning\":[",
+        ">>testFailsAndCleansUpWhenHeld\"",
+        ">>testParksAndCleansUpWhenHeld\"",
+    ] {
+        assert!(run.contains(expected), "{expected}: {run}");
+    }
+    send_text(
+        &mut second,
+        r#"{"id": 90, "op": "eval.evaluate", "args": {"source": "3 + 4"}}"#,
+    );
+    let free = reply_to(&mut second, 90);
+    assert!(free.contains("\"printString\":\"7\""), "{free}");
+
+    // An evaluation of a workspace past its limit.
+    let past = evaluate(5, &workspace, "LastingCleanupFixture cleanUpAfter42", 2);
+    assert!(past.body.contains(r#""tag":"timeout""#), "{past:?}");
+    assert!(past.body.contains(r#""stillRunning":["#), "{past:?}");
+
+    let page_token = mcp.server.token.clone();
+    let (status, rest, err) = mcp.stop();
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    assert_no_token(&[&rest, &err], &[&token, &page_token]);
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+#[test]
+fn a_waiting_cleanup_that_never_ends_keeps_no_tab_and_no_stop() {
+    work_that_never_ends_keeps_no_tab_and_no_stop("--parallel", "waiting");
+}
+
+#[test]
+fn a_computing_cleanup_that_never_ends_keeps_no_tab_and_no_stop() {
+    work_that_never_ends_keeps_no_tab_and_no_stop("--parallel", "computing");
+}
+
+#[test]
+fn a_waiting_cleanup_that_never_ends_keeps_no_tab_and_no_stop_under_the_reference_executor() {
+    work_that_never_ends_keeps_no_tab_and_no_stop("--reference", "waiting");
+}
+
+#[test]
+fn a_computing_cleanup_that_never_ends_keeps_no_tab_and_no_stop_under_the_reference_executor() {
+    work_that_never_ends_keeps_no_tab_and_no_stop("--reference", "computing");
 }
 
 /// ADR-035 D.5 over HTTP: under `--mcp-tools read` the MCP token of its own is a boundary — the

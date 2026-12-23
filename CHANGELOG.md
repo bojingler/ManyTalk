@@ -16,6 +16,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   by an error, by `^` or by the cancellation itself. A wait in a cleanup is therefore no
   cancellation point, however the receiver ended, and **a cleanup that never ends cannot be
   cancelled**. `ifCurtailed:` is as before.
+- **A cleanup that never ends keeps no caller waiting** (§8.3; ADR-035 E.4 as amended; slice
+  WS-LIM). `evaluate` and `inspect` past their limits, a client's cancel, `run_tests` and a browser
+  tab's evaluation waited for a cancelled turn for as long as its cleanup ran. The session now gives
+  it 5 s and answers without it: the error, `timeout` or `evaluationCancelled`, says that it was
+  asked to stop and names the process that still runs in `stillRunning`, and that workspace or tab
+  refuses evaluations with the new tag `evaluatorBusy` until it ends; a second cancel is passed on
+  to it. `run_tests` and a tab's `test.run` give a test cancelled at its limit 2 s, record it as an
+  error naming its process, run the tests after it and list it in `stillRunning`.
+  `close_workspace` names a turn still running. Nothing is ended inside a cleanup, and other
+  workspaces, the endpoint and the image's stop go on. A healthy cleanup of more than 5 s is
+  answered in the same way and ends later. The toolset stays 2.
 - **About thirty tests that looked twice** (ADR-011 B.2; slice WS-MT): under the parallel executor a
   parked process may be woken for nothing and run for a moment, and a test that waited until it was
   parked and then read its row in a second look could miss it. The looks are repeated until they show

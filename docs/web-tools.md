@@ -1564,7 +1564,8 @@ connection takes over gets `session.takenOver` before its connection closes; an 
 while no connection of the session that asked for it is attached reaches the next connection as
 `eval.completed`; `server.evaluations` lists the sessions' running evaluations and
 `server.cancelEvaluation` cancels one; an evaluation so cancelled answers the error
-`evaluationCancelled`:
+`evaluationCancelled` (see [an evaluation that does not
+end](#a-cancelled-evaluation-that-does-not-end) for one whose cleanup goes on):
 
 ```text
 → GET /ws?token=<token>&session=<the id the tab keeps, if any>   (the upgrade)
@@ -1629,6 +1630,34 @@ It refuses with `notFound` (no evaluation of a session or a workspace runs in `p
 (no listener actor, or none answering) or `badRequest` (no Integer `pid`). The session, its socket,
 its other tools and the inspector's other objects go on; the cancelled evaluation's reply is
 `evaluationCancelled`.
+
+##### A cancelled evaluation that does not end
+
+*Records: slice WS-LIM; ADR-035's notes of the slice; §8.3.*
+
+The cleanup of an `ensure:` that has begun runs whole and cannot be cancelled, so a cancelled
+evaluation ends only once its cleanups have run; and one whose cleanup failed, the error handled
+outside it, may go on as if it had not been cancelled. The session waits 5 seconds for the end
+(`ToolSession class >> cancelGraceMillis`) and then answers itself, once:
+
+```text
+← { "id": 9, "error": { "tag": "evaluationCancelled",
+                        "text": "the evaluation was asked to stop, but is still running as process 41 (session 3 evaluations), …",
+                        "stillRunning": [ { "pid": 41, "process": "session 3 evaluations" } ] } }
+
+{ "id": 10, "op": "eval.evaluate", "args": { "source": "3 + 4" } }
+← { "id": 10, "error": { "tag": "evaluatorBusy", "text": "not run: …",
+                         "stillRunning": [ { "pid": 41, "process": "session 3 evaluations" } ] } }
+```
+
+Nothing is ended inside its cleanup: the process goes on, in the processes tool and in
+`server.evaluations`, until it ends by itself. `server.cancelEvaluation` asks it to stop again,
+which ends one that runs no cleanup. Until the end the session refuses every operation that needs
+its evaluator — `eval.evaluate`, `test.run`, `inspect.*`, `diag.owner` and `lifecycle.regions`,
+those already queued behind the evaluation too — with `evaluatorBusy`, and answers every other one.
+Once it has ended the session evaluates again by itself; the evaluation's own answer is dropped, and
+what it did is in the change journal as for every cancelled evaluation. A session that has lost its
+connection does not wait for such a process: it ends with its grace period.
 
 #### The processes tool's operations
 
@@ -3136,7 +3165,10 @@ Error tags:
   nothing under, a pid no connection has in `server.cancelConnection`);
 - `unavailable` (`server.stop` and `server.cancelConnection` without a listener actor);
 - `ownConnection` (`server.cancelConnection` of the asking session's own task; since WS-E8.4);
-- `evaluationCancelled` (an evaluation cancelled from a Processes view; since WS-E9.0);
+- `evaluationCancelled` (an evaluation cancelled from a Processes view; since WS-E9.0; with
+  `stillRunning` since slice WS-LIM when it has not ended);
+- `evaluatorBusy` (an operation that needs the evaluator while a cancelled evaluation still runs,
+  with `stillRunning`; since slice WS-LIM);
 - the editing refusals `compileFailed`, `stale` and `refused` (above, for methods, classes and
   packages; a refused header change carries its `classification`; `refused` also for `inspect.id` of
   a value, and since WS-E9.2 for `lifecycle.closeActor`, with its `reason`);
@@ -3342,8 +3374,10 @@ Each test is named `Package.Class>>selector` as `manytalk test` names it; `outco
 `failed`, `error` or `skipped`, `message` the failure's (cut at 1 000 characters), `stack` the
 frames the failure was signalled from — the test's own first, the assertion machinery left out — as
 text, `null` for a pass or a skip; a test past its limit is an `error` naming the limit while the
-run goes on. At most 1 000 tests are listed, every one that did not pass first; the counts cover
-every test.
+run goes on. A test that has not ended 2 s after that is left: its `error` names the process that
+still runs, and the result's `stillRunning: [{ test, pid, process }]`, there only then, lists it,
+since a later test may fail because of what it still does. At most 1 000 tests are listed, every one
+that did not pass first; the counts cover every test.
 
 In an image served by `manytalk serve` or `manytalk mcp` (`TestCase beServed`), `TestCase >>
 runSchedule:during:` skips: a schedule script would steer every process of the image, its listener

@@ -76,6 +76,12 @@ ToolEvaluator >> runTests: args id: id [
 	^ self recordingTurn: [ super runTests: args id: id ]
 ]
 
+{ #category : #'operations - tests' }
+ToolEvaluator >> testGraceMillisFor: args [
+	"How long a cancelled test of a run has to end: as my front process forwarded it (ToolSession >> forwardedTestRun:id:; slice WS-LIM)."
+	^ args at: 'graceMillis' ifAbsent: [ nil ]
+]
+
 { #category : #operations }
 ToolEvaluator >> applicationPackagesFor: args [
 	"The application's package names as the front process forwarded them with a test run (ToolSession >> forwardedTestRun:id:): I hold no sources writer to ask."

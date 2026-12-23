@@ -1,6 +1,6 @@
-"One MCP workspace as the endpoint keeps it (ADR-035 C.4, the administrator's decision D119 question 10; slice WS-MC1a): a durable tool session (D42's two processes) whose connection is an in-image channel (McpChannel), opened and closed by handle. I am the endpoint's side of it, process-owned: the handle (w and 16 hex digits of operating-system entropy: a name, not a capability), the name, the session's number, the queues — the inbox the endpoint puts the tool protocol's requests on, the outbox it takes the replies from, the request queue it hands the session SessionRequests through (the cancel of its evaluation) — and the control cell (cell 1 the state, 2 the front process's pid, 3 the pid of the running evaluation, which the evaluator records, 4 the handle, the evaluator's origin, and since slice WS-MC2 a test run's progress, which the evaluator writes while it runs one — 5 the tests done, 6 the tests selected, 7 the running test's name, 8 to 11 the tests passed, failed, erred and skipped so far, the partial counts of a run its cap or a cancel ends; the endpoint clears them before it sends a run (clearTestProgress); ADR-035 E.4; since slice WS-K31 the evaluator writes the tests done after the name — at a test's end the next test's — and the endpoint reads them before it), and what the endpoint keeps of the front process's Task: its observation and its cancellation capability, which any later process of the endpoint may use (as ServerConnection keeps them).
+"One MCP workspace as the endpoint keeps it (ADR-035 C.4, the administrator's decision D119 question 10; slice WS-MC1a): a durable tool session (D42's two processes) whose connection is an in-image channel (McpChannel), opened and closed by handle. I am the endpoint's side of it, process-owned: the handle (w and 16 hex digits of operating-system entropy: a name, not a capability), the name, the session's number, the queues — the inbox the endpoint puts the tool protocol's requests on, the outbox it takes the replies from, the request queue it hands the session SessionRequests through (the cancel of its evaluation) — and the control cell (cell 1 the state, 2 the front process's pid, 3 the pid of the running evaluation, which the evaluator records, 4 the handle, the evaluator's origin, and since slice WS-MC2 a test run's progress, which the evaluator writes while it runs one — 5 the tests done, 6 the tests selected, 7 the running test's name, 8 to 11 the tests passed, failed, erred and skipped so far, the partial counts of a run its cap or a cancel ends; since slice WS-LIM 12 what a run left still running when it ended, as JSON text; the endpoint clears them before it sends a run (clearTestProgress); ADR-035 E.4; since slice WS-K31 the evaluator writes the tests done after the name — at a test's end the next test's — and the endpoint reads them before it), and what the endpoint keeps of the front process's Task: its observation and its cancellation capability, which any later process of the endpoint may use (as ServerConnection keeps them).
 
-The front process is spawned as a Task (serveNumber:handle:name:inbox:outbox:requests:control:sourcesWriter:): named 'session <number> mcp <name>' (ToolSession class >> processNameFor:role:name:), it records its pid, builds the channel and a ToolSession made a workspace (beWorkspace:named:) and durable (serveAs:token:queue:control:, which spawns the evaluator actor 'session <number> evaluations'), with no grace period: once the channel ends, the session retires as soon as no evaluation runs. Only values, shared references and the sources writer's reference cross into it.
+The front process is spawned as a Task (serveNumber:handle:name:inbox:outbox:requests:control:sourcesWriter:cancelGrace:): named 'session <number> mcp <name>' (ToolSession class >> processNameFor:role:name:), it records its pid, builds the channel and a ToolSession made a workspace (beWorkspace:named:) and durable (serveAs:token:queue:control:, which spawns the evaluator actor 'session <number> evaluations'), with no grace period: once the channel ends, the session retires as soon as no evaluation runs. Only values, shared references and the sources writer's reference cross into it.
 
 The calls. One call at a time is in the session (current): the evaluator answers one request at a time anyway, so a second evaluate waits for the first (E.4), and a call still queued is cancelled by dropping it. A call is sent as one to four requests (the inspect tool reads four operations), each with an id of the endpoint's, and is answered when all their replies are back. lastUsed is the monotonic time of the last call naming me, from which the idle close counts.
 
@@ -44,13 +44,13 @@ McpWorkspace class >> safeName: aStringOrNil number: anInteger [
 ]
 
 { #category : #'instance creation' }
-McpWorkspace class >> open: aNumber named: aName sourcesWriter: aWriterOrNil [
-	"Open a workspace: its queues and control cell, its handle, and the Task of its front process (serveNumber:...), spawned by the calling process — the endpoint's."
-	^ self basicNew setNumber: aNumber name: aName; spawnWith: aWriterOrNil
+McpWorkspace class >> open: aNumber named: aName sourcesWriter: aWriterOrNil cancelGrace: millisecondsOrNil [
+	"Open a workspace: its queues and control cell, its handle, and the Task of its front process (serveNumber:...), spawned by the calling process — the endpoint's. millisecondsOrNil is what the session gives a cancelled turn to end (ToolSession >> cancelGraceMillis:; slice WS-LIM), nil for its default."
+	^ self basicNew setNumber: aNumber name: aName; spawnWith: aWriterOrNil cancelGrace: millisecondsOrNil
 ]
 
 { #category : #serving }
-McpWorkspace class >> serveNumber: aNumber handle: aHandle name: aName inbox: anInbox outbox: anOutbox requests: aRequestQueue control: aControl sourcesWriter: aWriterOrNil [
+McpWorkspace class >> serveNumber: aNumber handle: aHandle name: aName inbox: anInbox outbox: anOutbox requests: aRequestQueue control: aControl sourcesWriter: aWriterOrNil cancelGrace: millisecondsOrNil [
 	"The body of a workspace's front process (ADR-035 C.4): name the process, record its pid in the control cell, and run a ToolSession over the channel as an MCP workspace's durable session until it retires."
 	| session |
 	Processor activeProcess name: (ToolSession processNameFor: aNumber role: #mcp name: aName).
@@ -60,6 +60,7 @@ McpWorkspace class >> serveNumber: aNumber handle: aHandle name: aName inbox: an
 	session beWorkspace: aHandle named: aName.
 	session sourcesWriter: aWriterOrNil.
 	session graceMillis: 0.
+	session cancelGraceMillis: millisecondsOrNil.
 	session serveAs: aNumber token: SessionToken generate queue: (SharedQueue on: aRequestQueue) control: aControl.
 	session run.
 	^ nil
@@ -81,13 +82,13 @@ McpWorkspace >> setNumber: aNumber name: aName [
 ]
 
 { #category : #initialization }
-McpWorkspace >> spawnWith: aWriterOrNil [
+McpWorkspace >> spawnWith: aWriterOrNil cancelGrace: millisecondsOrNil [
 	"Make the queues and the control cell, and spawn the front process's Task, keeping its observation and cancellation capability."
 	| task inboxReference outboxReference requestsReference controlReference sessionNumber sessionHandle sessionName |
 	inbox := SharedQueue new: 64.
 	outbox := SharedQueue new: 256.
 	requests := SharedQueue new: 16.
-	control := SharedStorage size: 11 initial: nil.
+	control := SharedStorage size: 12 initial: nil.
 	control at: 1 put: #request.
 	control at: 4 put: handle.
 	inboxReference := inbox reference.
@@ -108,7 +109,8 @@ McpWorkspace >> spawnWith: aWriterOrNil [
 			outbox: outboxReference
 			requests: requestsReference
 			control: controlReference
-			sourcesWriter: aWriterOrNil ].
+			sourcesWriter: aWriterOrNil
+			cancelGrace: millisecondsOrNil ].
 	observation := task observation.
 	cancellation := task cancellation.
 	"Slice WS-K89: the front process's settlement — retired, cancelled, failed — signals the endpoint. The answer, true when it has settled already, is not needed: the endpoint's next round looks at hasEnded after this, so a settlement before the registration is seen there."
@@ -175,9 +177,15 @@ McpWorkspace >> testCounts [
 ]
 
 { #category : #'test runs' }
+McpWorkspace >> testsStillRunning [
+	"The tests the last run cancelled that had not ended when it did (control cell 12, written by the evaluator at the run's end; slice WS-LIM), an Array of Dictionaries { test, pid, process }, empty for none."
+	^ (control at: 12) ifNil: [ #() ] ifNotNil: [ :text | Json parse: text ]
+]
+
+{ #category : #'test runs' }
 McpWorkspace >> clearTestProgress [
-	"Before a test run is sent: the progress cells of an earlier run cleared (5 to 11), so that what the endpoint reads is this run's."
-	5 to: 11 do: [ :index | control at: index put: nil ]
+	"Before a test run is sent: the progress cells of an earlier run cleared (5 to 12), so that what the endpoint reads is this run's."
+	5 to: 12 do: [ :index | control at: index put: nil ]
 ]
 
 { #category : #'test runs' }

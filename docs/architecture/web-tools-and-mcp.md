@@ -252,7 +252,11 @@ place:
   standard error;
 - `server.cancelConnection` cancels another tab's connection task through the cancellation
   capability the listener holds for it, reading nothing of that process;
-- `server.cancelEvaluation` cancels an evaluation through the session that started it (WS-E9.0).
+- `server.cancelEvaluation` cancels an evaluation through the session that started it (WS-E9.0). A
+  turn may go on after its cancel, in a cleanup, which nothing cuts off, or because its cleanup
+  failed: 5 s after the cancel the session answers the request itself, naming the process, refuses
+  the evaluator's operations with `evaluatorBusy` until the turn ends, and then evaluates again
+  (`ToolSession >> giveUp:`; WS-LIM).
 
 ## Diagnostics in the tools
 
@@ -312,15 +316,19 @@ evaluator, so that the session's own cancel ends it as it ends an evaluation (AD
 WS-MC2).
 
 - **Isolation.** `TestRunner isolated` runs each test as the fork of a `TaskScope` that a `Task`
-  owns. A watchdog `Task` holding only the test task's `CancellationCapability` ends a test at its
-  limit, and the fork's handler records a failure's safe description and stack in a shared cell as
-  data.
+  owns. The runner waits through a second `Task`, which a watchdog `Task` cancels when the test's
+  limit has passed; it then cancels the test. The fork's handler records a failure's safe
+  description and stack in a shared cell as data.
+- **A test that does not end.** A cleanup of `ensure:` that has begun cannot be cancelled (§8.3), so
+  a cancelled test has a grace of 2 s; the runner then leaves it, records an error naming its
+  process, lists it in `stillRunning` and goes on (WS-LIM).
 - **Hygiene.** Between tests the runner keeps `manytalk test`'s hygiene in the image. The
   scheduler's script and the fault governor are the runtime's, so a script the test installed —
   known by the install's number and the installer token the test's processes inherit — is
   uninstalled (`scheduleInstalled`, `scheduleUninstall`), the governor cleared (`faultClear`) and
-  the change journal's recorder the test found put back. Its cleanup awaits the test's task and the
-  watchdog on every exit, a cancel's included, so that no process of the run outlives it.
+  the change journal's recorder the test found put back. Its cleanup cancels the test's task and
+  waits for it and the watchdog on every exit, a cancel's included, so that no process of the run
+  outlives it but a test left as above.
 - **Progress.** A workspace's evaluator writes the run's progress into the control cell it shares
   with the endpoint: the count of tests done last, after the name of the test that runs next; the
   endpoint reads the count first (WS-K31). Each test's end extends the call's deadline, up to a cap
@@ -341,7 +349,8 @@ The endpoint's loop (`serveFrom:`, `McpHttp >> serveRound`) and each workspace's
   workspace's front process and a session's evaluator answers), or the host's line channel, whose
   feeder signals the serving process.
 - **The deadlines** are the endpoint's `nextDeadline` — idle closes, call limits, progress,
-  approvals, tasks, closing graces, the floor while read-only — and a session's grace.
+  approvals, tasks, closing graces, the floor while read-only — and a session's two graces, the one
+  for a page that comes back and the one for a cancelled turn.
 - **The backstop.** No wait lasts over a second; a backstop wake looks at every input without
   allocating, and work it finds that no signal announced is a missed wake, counted and named on the
   Transcript. A quiet image with a workspace open wakes about twice a second (the endpoint's and
