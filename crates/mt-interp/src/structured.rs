@@ -1406,12 +1406,16 @@ impl Interpreter {
     /// Begins the exit protocol of the scope exit frame at `index` (E.6): the transfer that
     /// reached it is recorded in the frame, the mask raised (the frame's drop hook releases it),
     /// the scope closed, and for a body failure or an accepted cancellation the unfinished
-    /// children's cancellation requested. The frame is no longer a boundary.
+    /// children's cancellation requested. The frame is no longer a boundary. `replaced` says that
+    /// the transfer is a failure which took the place of a cancellation the body had accepted, an
+    /// exception that escaped its cleanup: F with C, so the failure retains the cancellation
+    /// (§8.9; slice WS-CX).
     pub(crate) fn begin_scope_exit(
         &mut self,
         process: &mut Process,
         index: usize,
         transfer: ExitTransfer,
+        replaced: bool,
     ) {
         let FrameKind::Native(NativeKind::ScopeExit { scope, .. }) = process.frames[index].kind
         else {
@@ -1424,6 +1428,10 @@ impl Interpreter {
             phase: ScopePhase::Exit { transfer, accepts },
         });
         process.frames[index].marker = Marker::RuntimeCleanup;
+        if replaced {
+            // Before the close, which may record the outcome.
+            self.cancel_structured(scope, CancelSource::Body { cancelled: true });
+        }
         self.ledger.close_scope(scope);
         match transfer {
             ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)) => {
@@ -1451,10 +1459,7 @@ impl Interpreter {
         if let FrameKind::Native(NativeKind::ScopeExit { scope, .. }) =
             process.frames[boundary].kind
         {
-            // §8.9 (slice WS-CX): an exception escaping the cleanup of a cancellation the body
-            // accepted is F over C, and the failure retains the cancellation.
-            let cancelled = process.cancellation_cleanup_above(boundary).is_some();
-            self.cancel_structured(scope, CancelSource::Body { cancelled });
+            self.cancel_structured(scope, CancelSource::Body { cancelled: false });
         }
         self.unwind(
             heap,
@@ -1500,7 +1505,7 @@ impl Interpreter {
         let (transfer, accepts) = match phase {
             ScopePhase::Body => {
                 // The block returned: its value is on the frame's operand stack.
-                self.begin_scope_exit(process, index, ExitTransfer::Normal);
+                self.begin_scope_exit(process, index, ExitTransfer::Normal, false);
                 return Step::Continue;
             }
             ScopePhase::Exit { transfer, accepts } => (transfer, accepts),

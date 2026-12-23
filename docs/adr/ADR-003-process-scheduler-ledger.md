@@ -556,7 +556,11 @@ the cleanups below run once each.
 
 - `Marker` has one more case, **`CancellationCleanup`**, after the others, so that no tag byte
   moves. `Process::arm_cleanup` gives it to the `UnwindContinue` frame when the pending transfer is
-  `Terminate(Cancelled)`, or a `Terminate(Unhandled)` that leaves a frame so marked.
+  `Terminate(Cancelled)`, or a `Terminate(Unhandled)` that finds a frame so marked above the
+  cleanup it arms. So the mark goes on from one cleanup to the next as long as the failure that took
+  the cancellation's place unwinds, however each of them ends — by its error, normally, or because a
+  transfer out of it was stopped: `end_cleanup` leaves the marked frame on the stack, and `unwind`
+  drops it at the next cleanup or boundary, its mask with it.
 - `Interpreter::unwind` looks, for every transfer but a `Terminate`, for the innermost marked frame
   above the transfer's floor. If no cleanup and no boundary lies above it, it drops the frames above
   it and ends the cleanup as its own return does (`end_cleanup`).
@@ -574,7 +578,7 @@ the cleanups below run once each.
 | The handler sends `pass`, `outer` or `signal` (`testTheHandlerForwards`) | the handler found next decides, by this table | §8.3 |
 | The handler fails (`testAnErrorInTheHandlerHandledFurtherOut`, `testAnUnhandledErrorInTheHandler`) | handled further out: cancelled; unhandled: failed | §8.3; §8.5, "escaping cancellation cleanup produces failure" |
 | A later cleanup fails too (`testEveryCleanupRunsOnceAndTheHandlerForEachError`, `testAnUnhandledErrorInALaterCleanup`) | the same, for each | the same |
-| The cleanup's error is unhandled, and a handler handles a later cleanup's (`testAFailureOfTheCleanupIsNotEndedByALaterCleanupsError`) | failed, with the first error | §8.5 |
+| The cleanup's error is unhandled, and a handler handles a later cleanup's, the next one's or another's after it (`testAFailureOfTheCleanupIsNotEndedByALaterCleanupsError`, `testAFailureOfTheCleanupOutlivesEveryLaterCleanup`) | failed, with the first error | §8.5 |
 | `ensure:` and `ifCurtailed:` inside the cleanup (`testCleanupsInsideACancellationsCleanup`) | the transfer runs them first, then cancelled | §8.3, "Required `ensure:` cleanup executes" |
 
 **Unchanged.** A handler the cleanup establishes itself (§8.3's last sentence): its transfer's
@@ -592,13 +596,30 @@ specification gives them an arbitration of their own:
   scope signals `ScopeFailure` below its boundary. What handles it goes on: the cancellation "is not
   delivered a second time merely because the resulting failure is handled", and §8.9 says itself
   that this is no suppression by an ordinary handler. The failure "retains applicable cancellation
-  information", which it did only where a child had been cancelled; `scope_body_failure` records the
-  body's acceptance now (`testAScopesFailureReplacesTheCancellationItsBodyAccepted`). A parallel
-  collection's or reduction's callback fails in the same way, as a child.
+  information", which it did only where a child had been cancelled; a failure that reaches the
+  boundary from a marked frame records the body's acceptance now
+  (`testAScopesFailureReplacesTheCancellationItsBodyAccepted`,
+  `testAScopesFailureFromAnExceptionThatIsNoErrorRetainsTheCancellation`). A parallel collection's
+  or reduction's callback fails in the same way, as a child.
 - *The error reaches a transaction's or a layer's boundary*: §8.7, "An exception escaping
   cancellation cleanup follows the transaction failure-export protocol". The transaction is rolled
   back, its failure signalled below, and what handles that goes on
   (`testATransactionsFailureReplacesTheCancellation`, `testALayersFailureReplacesTheCancellation`).
+- *On the way to such a boundary* the failure is marked like one on its way out of the process: a
+  handler inside the facility that handles a later cleanup's error does not end it
+  (`testAFailureOfTheCleanupOutlivesLaterCleanupsInAScope`,
+  `testAFailureOfTheCleanupOutlivesLaterCleanupsInATransaction`).
+- *Below the boundary* the mark is the pending transfer's again. A boundary that hands the
+  cancellation on hands on a `Terminate(Cancelled)`, whose cleanups are marked
+  (`testACancellationGoesOnBelowABoundary`). One that signals its failure has put it in the
+  cancellation's place, §8.9 delivers the cancellation no second time, and the failure is an
+  ordinary one: unhandled, it unwinds without the mark
+  (`testAFacilitysFailureIsAnOrdinaryOneBelowItsBoundary`).
+- *A conflict in a cleanup that runs after another had failed*: "Retry does not erase independently
+  delivered cancellation" (§17.3). `retry_attempt_for` cancelled the transaction only while the
+  transfer pending was the cancellation itself, and else retried it, the cancellation lost; it looks
+  for the mark now. The failure is the discarded attempt's
+  (`testAConflictAfterAFailedCleanupErasesNoCancellation`).
 - *A `Warning` or `Notification` passes a scope's boundary to its handler, or a `^` leaves through
   it*: no failure is established, so §8.9's "No F, but C: Cancellation" holds, and the rule with it
   (`testAScopeEstablishesNoFailureFromAWarningOfItsCancelledBody`,

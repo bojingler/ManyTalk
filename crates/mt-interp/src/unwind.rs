@@ -189,6 +189,9 @@ impl Interpreter {
         if let Some(boundary) = boundary
             && cleanup.is_none_or(|i| boundary > i)
         {
+            // §8.9: a failure that takes an accepted cancellation's place in a scope retains it.
+            let replaced = matches!(pending, Pending::Terminate(Termination::Unhandled(_)))
+                && process.cancellation_cleanup_above(boundary).is_some();
             process.drop_frames_above(boundary);
             let transfer = mt_process::ExitTransfer::Pending(pending);
             match process.frames[boundary].kind {
@@ -208,7 +211,7 @@ impl Interpreter {
                 FrameKind::Native(NativeKind::ChildBoundary { .. }) => {
                     self.begin_child_exit(process, boundary, transfer);
                 }
-                _ => self.begin_scope_exit(process, boundary, transfer),
+                _ => self.begin_scope_exit(process, boundary, transfer, replaced),
             }
             return Step::Continue;
         }
@@ -224,15 +227,20 @@ impl Interpreter {
     }
 
     /// The cleanup the unwinder ran has ended, its `UnwindContinue` frame on top: the frame goes,
-    /// the mask with it, and the transfer it holds goes on.
+    /// the mask with it, and the transfer it holds goes on. The frame of a cancellation's cleanup
+    /// stays on the stack until `unwind` drops it on its way: that is where `Process::arm_cleanup`
+    /// looks for the mark it hands on to the next cleanup (slice WS-CX), whatever ended this one.
     fn end_cleanup(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
-        let Some(frame) = process.pop_frame() else {
+        let Some(frame) = process.frames.last().copied() else {
             return Step::Error(VmError::NotRunnable);
         };
         let FrameKind::Native(NativeKind::UnwindContinue(pending)) = frame.kind else {
             return Step::Error(VmError::Layout("a cleanup without its continuation"));
         };
-        process.stack.truncate(frame.receiver_slot());
+        if frame.marker != Marker::CancellationCleanup {
+            process.pop_frame();
+            process.stack.truncate(frame.receiver_slot());
+        }
         self.unwind(heap, process, pending)
     }
 

@@ -3411,7 +3411,7 @@ impl Interpreter {
     /// internal conflict recovery, never an application exception, a cancellation or a callback
     /// (§16.5, §4.16.6; F-34.3-090). One conflict does not retry: one met while a cancellation
     /// delivered inside the attempt unwinds its in-scope cleanups, which a retry would erase
-    /// (§17.3) — the attempt is rolled back and the cancellation goes on below the boundary, as
+    /// (§17.3), a failure of one of them included — the attempt is rolled back and the cancellation goes on below the boundary, as
     /// B.7 ends a cancelled attempt. A call outside an attempt is a fatal layout error.
     pub fn retry_attempt(
         &mut self,
@@ -3482,23 +3482,23 @@ impl Interpreter {
         // cancellation"). The attempt is rolled back as B.7 rolls a cancelled attempt back and
         // the cancellation goes on below the boundary; the cleanups it has not run yet were
         // tentative and would run on a view no serialization explains (§16.3).
+        // The same where an exception escaped one of those cleanups and runs the next (slice
+        // WS-CX): the failure is the discarded attempt's, the cancellation is not.
         // An `atomicNested:` layer's boundary carrying the cancellation outward counts as well
         // (ADR-020 G.5): the layer is discarded, the cancellation still unwinding.
-        let cancelling = process.frames[index + 1..].iter().any(|frame| {
-            matches!(
-                frame.kind,
-                FrameKind::Native(
-                    NativeKind::UnwindContinue(Pending::Terminate(Termination::Cancelled))
-                        | NativeKind::NestedBoundary {
-                            phase: NestedPhase::Exit {
-                                transfer: ExitTransfer::Pending(Pending::Terminate(
-                                    Termination::Cancelled
-                                )),
-                            },
-                        }
+        let cancelling = process.cancellation_cleanup_above(index + 1).is_some()
+            || process.frames[index + 1..].iter().any(|frame| {
+                matches!(
+                    frame.kind,
+                    FrameKind::Native(NativeKind::NestedBoundary {
+                        phase: NestedPhase::Exit {
+                            transfer: ExitTransfer::Pending(Pending::Terminate(
+                                Termination::Cancelled
+                            )),
+                        },
+                    })
                 )
-            )
-        });
+            });
         if cancelling {
             process.drop_frames_above(index);
             let operand_base = process.frames[index].operand_base();

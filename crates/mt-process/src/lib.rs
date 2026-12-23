@@ -1045,7 +1045,9 @@ impl Process {
     /// above it, marks it done, raises the cancellation mask and pushes an `UnwindContinue`
     /// native frame (receiver slot `nil`) that will continue `pending` when the cleanup returns,
     /// marked [`Marker::CancellationCleanup`] when an accepted cancellation runs it: `pending` is
-    /// the cancellation, or a failure that left such a cleanup unhandled (§8.5). Answers the
+    /// the cancellation, or a failure that took its place (§8.5), which is one that finds such a
+    /// frame above `index`: it left that cleanup unhandled, or a cleanup it ran has ended, whose
+    /// frame the unwinder leaves on the stack until here. Answers the
     /// location of the frame's first argument, the cleanup block.
     pub fn arm_cleanup(
         &mut self,
@@ -1586,6 +1588,7 @@ mod tests {
             index
         };
         let mut p = process();
+        let outermost = ensure(&mut p);
         let outer = ensure(&mut p);
         let middle = ensure(&mut p);
         assert_eq!(p.cancellation_cleanup_above(0), None);
@@ -1597,10 +1600,14 @@ mod tests {
         p.arm_cleanup(inner, unhandled, Oop::NULL, 10);
         assert_eq!(p.frames[inner + 1].marker, Marker::RuntimeCleanup);
         assert_eq!(p.cancellation_cleanup_above(0), Some(middle + 1));
-        // It leaves: the next cleanup's continuation carries the mark on.
+        // It leaves: the next cleanup's continuation carries the mark on, and that one's to the
+        // cleanup after it, once it has ended.
         p.arm_cleanup(outer, unhandled, Oop::NULL, 10);
         assert_eq!(p.frames.len(), outer + 2);
         assert_eq!(p.cancellation_cleanup_above(0), Some(outer + 1));
+        p.arm_cleanup(outermost, unhandled, Oop::NULL, 10);
+        assert_eq!(p.frames.len(), outermost + 2);
+        assert_eq!(p.cancellation_cleanup_above(0), Some(outermost + 1));
         assert_eq!(p.cancel.mask_depth, 1, "the dropped frames' masks went");
         p.pop_frame().unwrap();
         assert_eq!(p.cancel.mask_depth, 0, "the marked frame holds a mask");

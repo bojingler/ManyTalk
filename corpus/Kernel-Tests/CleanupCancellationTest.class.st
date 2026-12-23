@@ -82,6 +82,25 @@ CleanupCancellationTest class >> leave: anException by: aSymbol [
 ]
 
 { #category : #fixture }
+CleanupCancellationTest class >> afterACleanup: aSymbol in: aLog [
+	"A cleanup between two others: it ends normally, handles an error of its own, or fails with an
+	error that a handler outside it handles."
+	self note: 8 in: aLog.
+	aSymbol == #inside ifTrue: [ [ 1 / 0 ] on: ZeroDivide do: [ :e | e return: nil ] ].
+	aSymbol == #outside ifTrue: [ 1 / 0 ]
+]
+
+{ #category : #fixture }
+CleanupCancellationTest class >> spinIn: aSymbol at: aCheckpoint failing: aBoolean [
+	"Spin until cancelled in a facility, whose cleanup fails or does not."
+	| body |
+	body := [ [ self spinAt: aCheckpoint ] ensure: [ aBoolean ifTrue: [ Error signal: 'inside' ] ] ].
+	aSymbol == #scope ifTrue: [ TaskScope run: [ :scope | body value ] ].
+	aSymbol == #transaction ifTrue: [ Transaction atomic: body ].
+	aSymbol == #layer ifTrue: [ Transaction atomic: [ Transaction atomicNested: body ] ]
+]
+
+{ #category : #fixture }
 CleanupCancellationTest class >> returnFromACancellationsCleanupIn: aLog [
 	[ self cancelIn: aLog ] ensure: [ self note: 2 in: aLog. ^ #returned ].
 	^ #late
@@ -736,6 +755,159 @@ CleanupCancellationTest >> testAFailureOfTheCleanupIsNotEndedByALaterCleanupsErr
 		CleanupCancellationTest note: 4 in: log ].
 	self assert: (self outcomeOf: task in: log) isFailed.
 	self assert: 1285 equals: (log at: 2)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAFailureOfTheCleanupOutlivesEveryLaterCleanup [
+	"The first cleanup's error is unhandled. However the two after it end, an error of the fourth
+	that a handler outside handles does not let the cancelled task go on."
+	#(#(#end 128895) #(#inside 128895) #(#outside 12858595)) do: [ :way | | log task outcome |
+		log := self newLog.
+		task := Task execute: [
+			CleanupCancellationTest startIn: log.
+			[ [ [ [ [ CleanupCancellationTest cancelIn: log ] ensure: [
+				CleanupCancellationTest note: 2 in: log.
+				Error signal: 'the first cleanup' ] ]
+				ensure: [ CleanupCancellationTest afterACleanup: way first in: log ] ]
+				ensure: [ CleanupCancellationTest afterACleanup: way first in: log ] ]
+				ensure: [ CleanupCancellationTest note: 9 in: log. 1 / 0 ] ]
+					on: ZeroDivide do: [ :e | CleanupCancellationTest note: 5 in: log. e return: nil ].
+			CleanupCancellationTest note: 4 in: log ].
+		outcome := self outcomeOf: task in: log.
+		self assert: outcome isFailed description: way first.
+		self assert: 'the first cleanup' equals: outcome failureDescription messageText.
+		self assert: way last equals: (log at: 2) ]
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAFailureOfTheCleanupOutlivesLaterCleanupsInAScope [
+	"The same in a scope's body: the failure goes on to the scope's boundary."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ TaskScope run: [ :scope |
+			[ [ [ [ CleanupCancellationTest cancelIn: log ] ensure: [
+				CleanupCancellationTest note: 2 in: log.
+				Error signal: 'the first cleanup' ] ]
+				ensure: [ CleanupCancellationTest note: 8 in: log ] ]
+				ensure: [ CleanupCancellationTest note: 9 in: log. 1 / 0 ] ]
+					on: ZeroDivide do: [ :e | CleanupCancellationTest note: 5 in: log. e return: nil ].
+			CleanupCancellationTest note: 6 in: log ] ]
+				on: ScopeFailure do: [ :e |
+					CleanupCancellationTest note: 7 in: log.
+					e cancellation isNil ifFalse: [ log at: 3 put: e cause messageText ].
+					e return: nil ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isSucceeded.
+	self assert: 1289574 equals: (log at: 2).
+	self assert: 'the first cleanup' equals: (log at: 3)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAFailureOfTheCleanupOutlivesLaterCleanupsInATransaction [
+	"The same in a transaction and in a layer: the failure goes on to the boundary, whose failure
+	the handler outside it handles."
+	#(#transaction #layer) do: [ :way | | log place task |
+		log := self newLog.
+		place := self newCheckpoint.
+		task := Task execute: [ | body |
+			body := [
+				log at: 3 put: #published.
+				[ [ [ [ CleanupCancellationTest spinAt: place ]
+					ensure: [ Error signal: 'the first cleanup' ] ]
+					ensure: [ log at: 1 ] ]
+					ensure: [ 1 / 0 ] ]
+						on: ZeroDivide do: [ :e | e return: nil ] ].
+			way == #layer
+				ifTrue: [ Transaction atomic: [
+					[ Transaction atomicNested: body ]
+						on: Error do: [ :e | log at: 3 put: e messageText. e return: nil ] ] ]
+				ifFalse: [
+					[ Transaction atomic: body ]
+						on: Error do: [ :e | log at: 3 put: e messageText. e return: nil ] ] ].
+		self assert: (self outcomeOf: task cancelledAt: place) isSucceeded description: way.
+		self assert: 'the first cleanup' equals: (log at: 3) ]
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testACancellationGoesOnBelowABoundary [
+	"A scope, a transaction and a layer whose cleanups end hand the cancellation on: an error of a
+	cleanup outside them, handled outside that, does not end it."
+	#(#scope #transaction #layer) do: [ :way | | log place task |
+		log := self newLog.
+		place := self newCheckpoint.
+		task := Task execute: [
+			[ [ CleanupCancellationTest spinIn: way at: place failing: false ] ensure: [
+				CleanupCancellationTest note: 8 in: log.
+				1 / 0 ] ]
+					on: ZeroDivide do: [ :e | CleanupCancellationTest note: 5 in: log. e return: nil ].
+			CleanupCancellationTest note: 4 in: log ].
+		self assert: (self outcomeOf: task cancelledAt: place) isCancelled description: way.
+		self assert: 85 equals: (log at: 2) ]
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAFacilitysFailureIsAnOrdinaryOneBelowItsBoundary [
+	"§8.7, §8.9: the failure of a scope, a transaction or a layer has taken the cancellation's
+	place, which is not delivered again. Unhandled, it unwinds as an error without a cancellation
+	does: a handled error of a cleanup below the boundary ends it."
+	#(#scope #transaction #layer) do: [ :way | | log place task |
+		log := self newLog.
+		place := self newCheckpoint.
+		task := Task execute: [
+			[ [ CleanupCancellationTest spinIn: way at: place failing: true ] ensure: [
+				CleanupCancellationTest note: 8 in: log.
+				1 / 0 ] ]
+					on: ZeroDivide do: [ :e | CleanupCancellationTest note: 5 in: log. e return: nil ].
+			CleanupCancellationTest note: 4 in: log ].
+		self assert: (self outcomeOf: task cancelledAt: place) isSucceeded description: way.
+		self assert: 854 equals: (log at: 2) ]
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAScopesFailureFromAnExceptionThatIsNoErrorRetainsTheCancellation [
+	"§8.9: handler search for a TestFailure, no Error, passes the scope's boundary; found by nobody,
+	it fails the scope, two cleanups later, and the failure tells of the cancellation too."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ TaskScope run: [ :scope |
+			[ [ CleanupCancellationTest cancelIn: log ] ensure: [
+				CleanupCancellationTest note: 2 in: log.
+				TestFailure new signal ] ]
+				ensure: [ CleanupCancellationTest note: 8 in: log ] ] ]
+				on: ScopeFailure do: [ :e |
+					log at: 3 put: e cancellation notNil.
+					e return: nil ] ].
+	self assert: (self outcomeOf: task in: log) isSucceeded.
+	self assert: 128 equals: (log at: 2).
+	self assert: (log at: 3)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAConflictAfterAFailedCleanupErasesNoCancellation [
+	"§17.3: a retry does not erase a delivered cancellation. The cancellation's first cleanup fails
+	and the next one meets a conflict: the failure is the discarded attempt's, the task cancelled."
+	| cell log place failed task |
+	cell := SharedStorage size: 1 initial: 0.
+	log := self newLog.
+	place := self newCheckpoint.
+	failed := self newCheckpoint.
+	task := Task execute: [
+		Transaction atomic: [
+			(cell at: 1) = 0 ifTrue: [
+				[ [ CleanupCancellationTest spinAt: place ] ensure: [ Error signal ] ] ensure: [
+					Checkpoint reach: failed.
+					[ (cell at: 1) = 0 ] whileTrue: [ Processor yield ] ] ].
+			log at: 3 put: #published ] ].
+	Checkpoint await: place.
+	task cancel.
+	Checkpoint await: failed.
+	cell at: 1 put: 1.
+	self assert: task observation awaitOutcome isCancelled.
+	self assert: (log at: 3) isNil
 ]
 
 { #category : #'tests - accepted' }
