@@ -1515,15 +1515,18 @@ and create, the gate's replacement attempt and the operator's reconciliation are
 committed log. It checks, in every reachable state: the journal holds each key's complete
 association and no other; no dispatch before registration or outside an open authorization; one
 attempt outstanding at a recipient without idempotency; at most one order per effect ID; a
-resolution only with its order; `UnresolvedDelivery` left only after a reconciliation; compaction
+resolution on an attempt's outcome only with its order; no order for an effect resolved as not
+ordered (D); no send by a leader for an item its home holds `UnresolvedDelivery` until a
+reconciliation answers it (H); `UnresolvedDelivery` left only after a reconciliation; compaction
 only after an acknowledged resolution; the home's changes in lifecycle order and each backed by a
 journal answer; neither quota exceeded; and `OutboxBacklogExceeded` only after evaluation and only
 for items that do not fit. Progress (rows 1, 2, 3 and 5 of §2.5) is checked per obligation over the
 reachable graph, exact under weak fairness, with §7.3's drain test, two effects in one request (§7.6
 L2657), a group quota shared by two homes, and L2802's scoped progress, in which one delivery stays
 unresolved for ever while work without effects, the read, the retry and the reclamation of the
-item's own completion and session complete. A sweep runs 362 fault combinations, a worker of a
-deposed leader among them at the recipient without idempotency.
+item's own completion and session complete. A sweep runs 419 fault combinations, at the recipient
+without idempotency a worker of a deposed leader and a timer that fires for an attempt still held
+unsent among them.
 L2856 and outbox items charged to the general budget are found by the progress check alone; L2871, a
 second authorization, a dispatch before registration, compaction before acknowledgement, a blind
 retry out of `UnresolvedDelivery`, quota checks skipped at the home and at the group, a new leader
@@ -1532,39 +1535,49 @@ an accepted replacement each yield a counterexample naming the properties they b
 that loses an authorization it gave (L2798, §6.3 L1542) shows an effect dispatched twice, and the
 seen-before-create recipient that crashes (§7.6 L2656) shows an effect resolved with no order.
 Reconciliation decides by one rule before a loss and after one (§6.4.2 L1638, v1.6's fifth draft).
-It resolves an item on its order, and opens it to one further attempt only where the recipient
-holds no order and no attempt can still be dispatched or arrive: none in flight, none a leader
-holds unsent, none a worker of a deposed leader holds (a change of leader may leave such a worker
-holding the leader's authorization, which it sends later). At an idempotent recipient a further
-attempt is allowed whatever may still arrive. The journal's loss of a key's whole registration
-(§6.4.1 L1620) is an event as well. The leader notices it at a lookup that finds no registration,
-never registers the key again on its own, sends nothing it holds unsent under an authorization of
-the lost registration and reports it, takes an item not yet `Resolved` to `UnresolvedDelivery`,
-from `Registered` or from `Dispatching`, and compacts a `Resolved` item only on an acknowledgement
-it already held. After the loss the same finding covers what the lost registration authorized,
-the leader's reports part of it. Reconciliation records its decisions at the journal and the
-leader learns them by lookup (L1616, v1.6's sixth draft); after a loss the operator makes the new
-registration once it resolves an item of the key or opens one to a further attempt, and records
-later decisions in it (L1622). It carries the key's whole association, each item resolved,
-quarantined or open to one further attempt, and the journal authorizes nothing for an item it
-shows resolved or quarantined, a property of its own (A); a later reconciliation takes a
-quarantined item further (a key of two items shows it), and a `Resolved` item the journal had not
-acknowledged is compacted only once the journal acknowledges it in the new registration. An attempt a reconciliation
-answered stays answered, so an item whose dispatch was lost is no longer quarantined for ever:
-wherever reconciliation comes every obligation is owed, the sweep's 362 combinations included, and
-row 3 is suspended only where reconciliation never comes. Every property holds, and so do (R), a
-key whose items its home holds `Registered` or later is registered again only by reconciliation,
-and (P), no attempt is authorized before the home commits `Registered` (L1616). A registration
-again on the home's own, a compaction on no evidence, a leader that sends an authorization it
-reported, a new registration on no finding, L2858's on a finding of what the recipient holds and
-what is in flight alone, L2861's attempt authorized while the home holds the item `Pending`, a
-reconciliation that overlooks an attempt a worker holds unsent, a new registration that does not
-carry what reconciliation found, and a compaction on evidence outside the journal, which breaks
-(C), each yield a counterexample naming the properties they break (slice 6n; 39 tests in about
-30 s; the findings against L1620's text are in the design record). The checker's
-reading of version 11 has the journal refuse a reconciliation of a forgotten effect, as the
-implementation's test journal does (the profile's difference 30), so the histories show none of the
-reconciliation paths the model runs.
+It resolves an item on its order, and opens it to one further attempt only where the recipient holds
+no order and no attempt can still be dispatched or arrive: none in flight, none a leader holds
+unsent and has not reported, none a worker of a deposed leader holds (a change of leader may leave
+such a worker holding the leader's authorization, which it sends later). On the same finding it may
+resolve the item as not ordered instead (L1638, v1.6's seventh draft), at an idempotent recipient as
+well; a further attempt is allowed there whatever may still arrive. A leader whose timer fires for
+an attempt it holds unsent may send it until its home holds the item `UnresolvedDelivery`; from then
+on it withholds it and reports it to reconciliation, and never sends it, since a further attempt is
+one the journal authorizes anew. The journal's loss of a key's whole registration (§6.4.1 L1620) is
+an event as well. The leader notices it at a lookup that finds no registration, never registers the
+key again on its own, takes an item not yet `Resolved` to `UnresolvedDelivery`, from `Registered` or
+from `Dispatching`, withholds and reports what it holds unsent as for any item in that state, and
+compacts a `Resolved` item only on an acknowledgement it already held. After the loss the same
+finding covers what the lost registration authorized, the leader's reports part of it.
+Reconciliation records its decisions at the journal and the leader learns them by lookup (L1616,
+v1.6's sixth draft); after a loss the operator makes the new registration once it resolves an item
+of the key or opens one to a further attempt, and records later decisions in it (L1622). It carries
+the key's whole association, each item resolved, quarantined or open to one further attempt, and the
+journal authorizes nothing for an item it shows resolved or quarantined, a property of its own (A);
+a later reconciliation takes a quarantined item further (a key of two items shows it), and a
+`Resolved` item the journal had not acknowledged is compacted only once the journal acknowledges it
+in the new registration. An attempt a reconciliation answered stays answered, so an item whose
+dispatch was lost is no longer quarantined for ever: wherever reconciliation comes every obligation
+is owed, the sweep's 419 combinations included, and row 3 is suspended only where reconciliation
+never comes. Every property holds, and so do (R), a key whose items its home holds `Registered` or
+later is registered again only by reconciliation, and (P), no attempt is authorized before the home
+commits `Registered` (L1616). A registration again on the home's own, a compaction on no evidence, a
+new registration on no finding, L2858's on a finding of what the recipient holds and what is in
+flight alone, L2861's attempt authorized while the home holds the item `Pending`, a reconciliation
+that overlooks an attempt a leader or a worker holds unsent, a new registration that does not carry
+what reconciliation found, and a compaction on evidence outside the journal, which breaks (C), each
+yield a counterexample naming the properties they break. So do L2859's resolution that no order was
+made on a finding of what the recipient holds alone, which breaks (D) with the attempt in flight,
+held by a worker or held by the leader, and after a loss at each recipient; and L2860's leader that
+sends an attempt it withheld and reported, beside a further attempt (a second order) and after a
+resolution that no order was made (D). A send after the loss was found is L2860's fault after a
+loss, and breaks the same. An operator that no longer knows, after a loss, that it had resolved an
+item as not ordered opens it to a further attempt, which breaks (A), (D) and (L): L1620 has an
+answered attempt stay answered and does not say it of a resolution, and the model takes the operator
+to hold to its own (44 tests in about 25 s; slice 6n's findings against L1620's text are in the
+design record). The checker's reading of version 11 has the journal refuse a reconciliation of a
+forgotten effect, as the implementation's test journal does (the profile's difference 30), so the
+histories show none of the reconciliation paths the model runs.
 Moves, restoration, Production mode, allocation, the ledger and session records, and dispatch order
 are not modelled; the file's header lists all it leaves out, and its fairness and dependency
 assumptions.
