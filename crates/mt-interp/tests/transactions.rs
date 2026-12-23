@@ -36,14 +36,14 @@ use mt_core::{AttemptId, Oop, Pid, WorkerId};
 use mt_heap::{Heap, HeapConfig, Roots};
 use mt_interp::transactions::backoff_yields;
 use mt_interp::{
-    CompileRequest, CompletionFailure, Executor, Host, HostError, Interpreter, PrimitiveRegistry,
-    Run, Step, ValueSemantics, VmError,
+    CompileRequest, CompletionFailure, Executor, Host, HostError, Interpreter, Level0Form,
+    PrimitiveRegistry, Run, Step, ValueSemantics, VmError,
 };
 use mt_process::{
     AtomicPhase, ExitTransfer, FrameKind, Marker, NativeKind, Pending, Process, RetryWait,
     Termination,
 };
-use mt_sched::{Mode, Scheduler};
+use mt_sched::{Mode, Scheduler, SlotState};
 use mt_values::Values;
 
 static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
@@ -2109,5 +2109,240 @@ fn a_family_join_hold_ended_by_the_owners_cancellation_leaves_the_hold_list() {
             ),
             1
         );
+    }
+}
+
+/// Slice WS-WK (ADR-011 B.2, fix notes "WS-WK"; ADR-020 D.1): the owner `wkf` of a transactional
+/// operation holds at its second arrival at `#scopeJoinParked` behind `#wkLate`, its member
+/// settles, and wakes that are not the release reach it. It holds on without running a step;
+/// before the slice its join step found the operation settled and went on.
+#[test]
+fn a_family_join_held_at_scope_join_parked_woken_before_its_release_holds_on() {
+    for seed in 1..=4 {
+        let mut s = Session::open(seed);
+        assert_eq!(
+            s.int(
+                "| script | Smalltalk at: #WkLog put: (SharedStorage size: 1 initial: nil). \
+                 script := ScheduleScript named: #wkj. \
+                 script checkpoint: #scopeJoinParked for: 'wkf' occurrence: 2. \
+                 script checkpoint: #wkLate. \
+                 script order: #wkLate before: #scopeJoinParked. script install. 0"
+            ),
+            0
+        );
+        let owner = s.int(
+            "| t | t := Task execute: [ Processor activeProcess name: 'wkf'. \
+                (Transaction atomic: [ #(3) parallelCollect: [ :i | \
+                    Processor activeProcess name: 'wkm'. i ] ]) first ]. \
+             WkLog at: 1 put: t observation. \
+             [ (RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = 'wkf' \
+                 and: [ (row at: 5) == #checkpoint ] ]) and: [ (RuntimeDiagnostics processes \
+                   anySatisfy: [ :row | (row at: 2) = 'wkm' ]) not ] ] \
+               whileFalse: [ Processor yield ]. \
+             (RuntimeDiagnostics processes detect: [ :row | (row at: 2) = 'wkf' ]) at: 1",
+        );
+        let owner = Pid(u64::try_from(owner).expect("the owner's pid"));
+        wake_for_nothing(&mut s, owner, &format!("seed {seed}"));
+        assert!(s.sched.holds_at_checkpoint(owner, mt_core::CheckpointId(0)));
+        assert_eq!(
+            s.int("Checkpoint reach: #wkLate. (WkLog at: 1) value"),
+            3,
+            "seed {seed}: released"
+        );
+        assert_eq!(s.sched.uninstall_script(), Some(true), "seed {seed}");
+    }
+}
+
+/// Wakes the parked `pid` for nothing three times: each time it parks again without having run a
+/// step.
+fn wake_for_nothing(s: &mut Session, pid: Pid, context: &str) {
+    let parked = |s: &Session| {
+        s.sched
+            .with_process(pid, |p| (p.steps, p.wait_edge))
+            .filter(|(_, edge)| edge.is_some())
+    };
+    let before = parked(s).unwrap_or_else(|| panic!("{context}: the process is parked"));
+    for _ in 0..3 {
+        assert!(s.sched.wake(pid), "{context}: the process was parked");
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while s.sched.slot(pid).map(|slot| slot.state()) != Some(SlotState::Waiting)
+            || parked(s).is_none()
+        {
+            assert!(
+                std::time::Instant::now() < limit,
+                "{context}: it never parked again: {:?}",
+                s.sched.slot(pid).map(|slot| slot.state())
+            );
+            let run =
+                Executor::new(&mut s.interp, &mut s.heap).run_until(pid, Some(10_000), Some(limit));
+            assert!(
+                matches!(run, Run::Looped | Run::Deadlock(_)),
+                "{context}: it ended instead of parking: {run:?}"
+            );
+        }
+        assert_eq!(parked(s), Some(before), "{context}: no step ran");
+    }
+}
+
+/// A transaction of two members `C0` and `C1` run by the task `owner`: C0 held at `#wkHeld` until
+/// `#wkLate`, C1, a candidate, waiting for its turn meanwhile (`WkLog at: 1` the task's
+/// observation, `at: 2` its cancellation, `at: 3` what the members' method notes). Answers C1's
+/// pid.
+fn a_waiting_candidate(s: &mut Session, members: &str) -> Pid {
+    assert_eq!(
+        s.int(
+            "| script log | log := SharedStorage size: 4 initial: 0. \
+             log at: 3 put: (SharedStorage size: 3 initial: nil). \
+             Smalltalk at: #WkLog put: log. \
+             script := ScheduleScript named: #wkCandidate. \
+             script checkpoint: #wkHeld for: 'C0' occurrence: 1. script checkpoint: #wkLate. \
+             script order: #wkLate before: #wkHeld. script install. 0"
+        ),
+        0
+    );
+    let source = format!(
+        "| t | t := Task execute: [ {members} ]. WkLog at: 1 put: t observation. \
+         WkLog at: 2 put: t cancellation. \
+         [ RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = 'C1' \
+             and: [ (row at: 4) == #waiting and: [ (row at: 5) == #turn ] ] ] ] \
+           whileFalse: [ Processor yield ]. \
+         (RuntimeDiagnostics processes detect: [ :row | (row at: 2) = 'C1' ]) at: 1"
+    );
+    Pid(u64::try_from(s.int(&source)).expect("C1's pid"))
+}
+
+/// How many arrivals at `name` the script's trace holds.
+fn arrivals(s: &Session, name: &str) -> usize {
+    let trace = s.sched.script_status().trace;
+    trace.iter().filter(|each| *each == name).count()
+}
+
+/// The three places a candidate waits for its turn at: a primitive's access of storage a
+/// preceding position's grant holds, a bytecode's access of such a box (J.3), and a nested
+/// admission (H.6). Each holds C0 at `#wkHeld`, runs C1 beside it and answers `#done`.
+const WK_WAITS: [(&str, &str); 3] = [
+    (
+        "a primitive's access",
+        "TransactionalCollectionTest grantedMembersIn: 'wkOwner' count: 2 reading: 1 \
+         hold: #wkHeld out: (WkLog at: 3)",
+    ),
+    (
+        "a bytecode's access",
+        "| shared boxes lent answers | shared := SharedRegion create. \
+         boxes := shared allocateDuring: [ \
+             Array with: TransactionalBoxFixture new with: TransactionalBoxFixture new ]. \
+         lent := (boxes collect: [ :box | shared registerSubregionContaining: { box } ]) asArray. \
+         answers := Transaction atomic: [ (#(1 2) parallelCollect: [ :position | \
+             TransactionalCollectionTest nameAndNoteAt: position - 1. \
+             TransactionalCollectionTest note: 'started C' , (position - 1) printString. \
+             position = 1 ifTrue: [ Checkpoint reach: #wkHeld. (boxes at: 1) contents: 7. 0 ] \
+               ifFalse: [ (boxes at: 1) contents ] ] \
+             under: (BorrowRequest exclusiveEach: lent)) asArray ]. \
+         (answers at: 2) = 7 ifTrue: [ #done ] ifFalse: [ #early ]",
+    ),
+    (
+        "a nested admission",
+        "| answers | answers := Transaction atomic: [ (#(1 2) parallelCollect: [ :position | \
+             TransactionalCollectionTest nameAndNoteAt: position - 1. \
+             TransactionalCollectionTest note: 'started C' , (position - 1) printString. \
+             position = 1 ifTrue: [ Checkpoint reach: #wkHeld ]. \
+             (#(5) parallelCollect: [ :x | x ]) first ]) asArray ]. \
+         (answers at: 2) = 5 ifTrue: [ #done ] ifFalse: [ #early ]",
+    ),
+];
+
+/// Slice WS-WK (ADR-020 J.3, H.6; ADR-011 B.2): a candidate woken for nothing waits on for its
+/// turn without running a step, and its turn still promotes it: it ran once, nothing was
+/// invalidated. Before the slice each such wake executed its access again, and one that came
+/// after the preceding position's grant had returned and before the turn's flag was set let it
+/// through as a candidate, to be invalidated and run a second time. Without Level 0 and in both
+/// its forms, under the reference executor at seeds 1 to 4 and under the parallel one.
+#[test]
+fn a_candidate_woken_for_nothing_waits_on_for_its_turn() {
+    let check = |s: &mut Session, form: Level0Form, members: &str, context: &str| {
+        s.interp.world.set_level0_form(form);
+        let candidate = a_waiting_candidate(s, members);
+        wake_for_nothing(s, candidate, context);
+        assert_eq!(
+            s.int(
+                "Checkpoint reach: #wkLate. \
+                 (WkLog at: 1) value == #done ifTrue: [ 1 ] ifFalse: [ 0 ]"
+            ),
+            1,
+            "{context}"
+        );
+        assert_eq!(arrivals(s, "started C1"), 1, "{context}: C1 ran once");
+        assert_eq!(arrivals(s, "childPromoted"), 1, "{context}");
+        assert_eq!(arrivals(s, "childInvalidated"), 0, "{context}");
+        assert_eq!(s.sched.uninstall_script(), Some(true), "{context}");
+    };
+    for form in [Level0Form::Off, Level0Form::Restricted, Level0Form::Broad] {
+        for (wait, members) in WK_WAITS {
+            for seed in 1..=4 {
+                let mut s = Session::open(seed);
+                check(
+                    &mut s,
+                    form,
+                    members,
+                    &format!("{wait}, {form:?}, seed {seed}"),
+                );
+            }
+            let (mut s, pool) = open_parallel(4);
+            check(
+                &mut s,
+                form,
+                members,
+                &format!("{wait}, {form:?}, 4 workers"),
+            );
+            drop(pool);
+        }
+    }
+}
+
+/// Slice WS-WK (ADR-020 E.3, J.3): what else ends a candidate's wait still does after a wake for
+/// nothing. Its owner's cancellation reaches it beside the held C0, and the transaction ends
+/// cancelled; a doom — C0 reads the cell its parent read, stale since — abandons it, and the
+/// transaction runs again.
+#[test]
+fn a_cancellation_and_a_doom_end_a_candidates_wait_after_a_wake_for_nothing() {
+    for seed in 1..=4 {
+        let mut s = Session::open(seed);
+        let candidate = a_waiting_candidate(&mut s, WK_WAITS[2].1);
+        wake_for_nothing(&mut s, candidate, &format!("seed {seed}"));
+        assert_eq!(
+            s.int(
+                "(WkLog at: 2) cancel. [ (WkLog at: 1) isPending ] whileTrue: [ Processor yield ]. \
+                 (WkLog at: 1) isCancelled ifTrue: [ 1 ] ifFalse: [ 0 ]"
+            ),
+            1,
+            "seed {seed}: cancelled"
+        );
+        assert_eq!(arrivals(&s, "childPromoted"), 0, "seed {seed}");
+        assert_eq!(s.sched.uninstall_script(), Some(false), "seed {seed}");
+
+        let mut s = Session::open(seed);
+        let candidate = a_waiting_candidate(
+            &mut s,
+            "| answers | answers := Transaction atomic: [ | seen | seen := WkLog at: 4. \
+                 (#(1 2) parallelCollect: [ :position | \
+                     TransactionalCollectionTest nameAndNoteAt: position - 1. \
+                     TransactionalCollectionTest note: 'started C' , (position - 1) printString. \
+                     position = 1 \
+                       ifTrue: [ Checkpoint reach: #wkHeld. seen + (WkLog at: 4) ] \
+                       ifFalse: [ (#(5) parallelCollect: [ :x | x ]) first ] ]) asArray ]. \
+             answers = #(4 5) ifTrue: [ #done ] ifFalse: [ #stale ]",
+        );
+        wake_for_nothing(&mut s, candidate, &format!("seed {seed}"));
+        assert_eq!(
+            s.int(
+                "WkLog at: 4 put: 2. Checkpoint reach: #wkLate. \
+                 (WkLog at: 1) value == #done ifTrue: [ 1 ] ifFalse: [ 0 ]"
+            ),
+            1,
+            "seed {seed}: doomed and run again"
+        );
+        assert!(arrivals(&s, "familyDoomed") > 0, "seed {seed}");
+        assert_eq!(arrivals(&s, "started C1"), 2, "seed {seed}");
+        assert_eq!(s.sched.uninstall_script(), Some(true), "seed {seed}");
     }
 }

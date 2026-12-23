@@ -107,8 +107,12 @@ See: ADR-011, "Implementation notes (M2 exit)".
   (`Scheduler::withdraw_checkpoint_waits`; ADR-011's fix notes "WS-K29"); its arrival stays
   recorded.
 - **A held join.** A join held at `#scopeJoinParked` whose step goes on without arriving there again
-  — the owner's cancellation accepted, the scope settled — leaves the list too; a scope's join that
-  any other wake reaches parks at the hold again.
+  — the owner's cancellation accepted, the scope settled — leaves the list too.
+- **A wake for nothing.** The parallel executor may wake a parked process whose wait is not over,
+  and most waits only look again. A process held at a checkpoint, and a candidate that waits for its
+  turn, park there again before their step runs (`Executor::waits_on`), unless a cancellation is
+  requested, their transaction is doomed or the turn has come (ADR-011's fix notes "WS-WK"). So a
+  script's hold ends by its release or a cancellation, a family's also by a doom.
 - **Events** (slice WS-K89; ADR-011's amendment). Every process slot counts the signals its
   process was sent (`Scheduler::signal_event`): a publication into a shared cell it watches
   (`mt_authority::watch`, keyed by the storage's identity hash, signalled after the value is
@@ -864,7 +868,7 @@ passes its bound (F.6) is discarded at once and waits for its turn to re-execute
 whose verdict a preceding position's grant decides. The access mode's `awaits_turn` turns that
 verdict into `AccessFault::Turn` before it reaches the evaluation or the witness; a bytecode parks
 under a `ReExecute { Turn }` frame and a primitive under its `Resend` frame, and the access runs
-again after the promotion under the authority then applicable (J.3).
+again after the promotion under the authority then applicable (J.3), not at a wake for nothing.
 
 ### The doom poll
 

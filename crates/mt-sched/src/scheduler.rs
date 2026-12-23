@@ -3998,7 +3998,8 @@ impl Scheduler {
     /// `Reach::Hold`; ADR-011 A.1): the hold list names `pid` at that checkpoint, an entry that a
     /// release and an uninstall remove before they wake its process, and the next install
     /// clears. The executor asks before it resumes a settlement parked at a hold (C.3; slice
-    /// WS-K28), because any wake but the release — a moot wake left for a park in parallel mode
+    /// WS-K28) and before the step of any other process it held (slice WS-WK; a request ends that
+    /// hold), because any wake but the release — a moot wake left for a park in parallel mode
     /// ([`wake`]), a cancellation request — makes such a process runnable while its hold still
     /// stands. Only the hold's own checkpoint counts (the WS-K28 review's m1): a process cancelled
     /// while held elsewhere kept that entry until slice WS-K29 withdrew it at the cancellation's
@@ -4998,6 +4999,50 @@ mod tests {
         assert_eq!(sched.uninstall_script(), Some(false));
         assert_eq!(sched.slot(holder).unwrap().state(), SlotState::Runnable);
         assert!(sched.take_completed_scripts().is_empty());
+    }
+
+    #[test]
+    fn a_release_between_the_look_at_a_hold_and_its_park_is_that_parks_wake() {
+        // Slice WS-WK (ADR-011 B.2): the executor takes a held process that a wake for nothing
+        // made runnable, finds its hold standing (`holds_at_checkpoint`) and parks it there again.
+        // The release may come between the look and the park, from another worker: it takes the
+        // entry off the hold list, then wakes the process, which is `Running` — remembered, so the
+        // park answers it and the next look finds no hold. Under both executors, though the
+        // reference one has nobody to release in between.
+        for sched in [reference(3), parallel(2)] {
+            sched.enter_worker(WorkerId(0));
+            let ctx = FrameContext::none();
+            let script = ScheduleScript::new()
+                .sequence(&["late", "held"])
+                .validate()
+                .unwrap();
+            sched.install_script("s", script).unwrap();
+            let holder = sched.spawn(process(1), 1, PoolId::DEFAULT);
+            let releaser = Pid(sched.next_pid().unwrap());
+            assert_eq!(sched.pick(WorkerId(0)), Some(holder));
+            let p = sched.take(holder).unwrap();
+            let Reach::Hold(id) = sched.reach(holder, "held", None, &ctx) else {
+                panic!("#held waits for #late");
+            };
+            assert_eq!(
+                sched.park(holder, p, WaitReason::Checkpoint(id)),
+                Parked::Waiting
+            );
+            assert!(sched.wake(holder), "a wake for nothing");
+            assert_eq!(sched.pick(WorkerId(0)), Some(holder));
+            let p = sched.take(holder).unwrap();
+            assert_eq!(p.last_wait, Some(WaitReason::Checkpoint(id)));
+            assert!(sched.holds_at_checkpoint(holder, id), "the hold stands");
+            assert_eq!(sched.reach(releaser, "late", None, &ctx), Reach::Proceed);
+            assert_eq!(
+                sched.park(holder, p, WaitReason::Checkpoint(id)),
+                Parked::WokenMeanwhile,
+                "the release was lost: {:?}",
+                sched.deadlock_report()
+            );
+            assert_eq!(sched.pick(WorkerId(0)), Some(holder), "it runs again");
+            assert!(!sched.holds_at_checkpoint(holder, id), "released");
+        }
     }
 
     #[test]

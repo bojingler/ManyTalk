@@ -1759,6 +1759,33 @@ impl Interpreter {
         (link.mode == MemberMode::Candidate).then_some(link.family.scope)
     }
 
+    /// Whether the candidate `process`, last parked on `WaitReason::Turn(scope)`, still lies where
+    /// it parked (J.3, H.6; slice WS-WK): a candidate of that family under the `ReExecute` frame of
+    /// its access or the `Resend` frame of its send. A member that waits for its turn to restart,
+    /// or after its hand-in, lies under its boundary frame, whose own step looks and parks again.
+    pub(crate) fn still_waits_for_turn(process: &Process, scope: ScopeIdx) -> bool {
+        Self::candidate_scope(process) == Some(scope)
+            && process.frames.last().is_some_and(|frame| {
+                matches!(
+                    frame.kind,
+                    FrameKind::Native(NativeKind::ReExecute { .. } | NativeKind::Resend { .. })
+                )
+            })
+    }
+
+    /// Whether its family has something for `process` to do that no hold and no wait for a turn
+    /// puts off (slice WS-WK; `Executor::waits_on`): its transaction is doomed, so a member
+    /// abandons at its next quantum's poll and an owner in its operation's join (E.3), or a
+    /// candidate's turn has come, at which the poll promotes it (J.3).
+    pub(crate) fn family_calls(process: &Process) -> bool {
+        process
+            .attempt
+            .as_deref()
+            .and_then(|attempt| attempt.root.as_deref())
+            .is_some_and(TxRoot::is_doomed)
+            || Self::turn_has_come(process)
+    }
+
     /// Whether the candidate `process` runs as has its turn flag set already (J.3): it is woken
     /// at once instead of waiting, and its next quantum's poll promotes it.
     fn turn_has_come(process: &Process) -> bool {
@@ -1999,11 +2026,12 @@ impl Interpreter {
         // Slice WS-K29 (ADR-011 A.1, B.4): a step after a park at a checkpoint hold — at
         // `#scopeJoinParked` or one of the owner's arrivals — leaves the hold list first, since
         // the step may end the join without arriving there again: settled, or abandoned after a
-        // doom. A step that arrives again while the hold stands is held and listed again. A wake
-        // that is not the release still ends a hold at `#scopeJoinParked` here when the family
-        // has work or has settled: a member's wake of its owner is part of the protocol (D.1 as
-        // amended), so the join does not park at the hold again as the scope's join does
-        // (`resume_join_hold`); ADR-011's fix notes "WS-K29" record it as a follow-up.
+        // doom. A step that arrives again while the hold stands is held and listed again. Since
+        // slice WS-WK only the release, a cancellation request and a doom let the step run while
+        // the owner is listed: the executor parks a held owner that anything else woke, a
+        // member's hand-in included, whose contribution waits for the hold as one handed in
+        // before the owner registered always has (`Executor::waits_on`; ADR-011's fix notes
+        // "WS-WK").
         if let Some(WaitReason::Checkpoint(_)) = process.last_wait {
             process.last_wait = None;
             self.sched.withdraw_checkpoint_waits(Pid(process.pid));
@@ -3274,6 +3302,82 @@ mod tests {
         // next step to release it.
         assert!(interp.ledger.settle_established(scope, 0, |_| {}));
         assert_eq!(interp.ledger.scope_state(scope), Some(ScopeState::Settled));
+    }
+
+    #[test]
+    fn a_candidate_waits_for_its_turn_until_its_turn_or_a_doom_calls() {
+        // ADR-020 J.3, E.3 (slice WS-WK; `Executor::waits_on`): a candidate woken from
+        // `WaitReason::Turn` waits on while it lies under the frame of the access or the send it
+        // waits with; its turn's flag and its transaction's doom call it out of the wait, each by
+        // itself, before any wake or cancellation request that goes with them. A head waits for
+        // no turn, nor does a candidate under any other frame.
+        let heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        let mut interp = Interpreter::new(&heap);
+        let (parent, scope, family) = owner_under(&mut interp, 2, 1);
+        let nil = interp.nil;
+        let candidate = |frame: Option<NativeKind>| {
+            let mut member = Process::new(
+                101,
+                Oop::NULL,
+                mt_authority::AuthorityContext::new(
+                    101,
+                    mt_authority::RegionId(1),
+                    mt_authority::SubdivisionId(3),
+                ),
+            );
+            let phase = ChildPhase::Body;
+            let boundary = member.push_native_fresh(
+                NativeKind::ChildBoundary { phase },
+                Marker::AbortBoundary,
+                nil,
+            );
+            let id = AttemptId(31);
+            member.attempt = Some(Box::new(Interpreter::member_record(
+                id,
+                boundary,
+                &family,
+                1,
+                EntryCheckpoint::default(),
+                MemberMode::Candidate,
+            )));
+            member.txn = Some(id);
+            if let Some(frame) = frame {
+                member.push_native_fresh(frame, Marker::RuntimeCleanup, nil);
+            }
+            member
+        };
+        let access = NativeKind::ReExecute {
+            wait: mt_process::ReExecuteWait::Turn(scope),
+        };
+        let send = NativeKind::Resend {
+            selector: nil,
+            arity: 0,
+            lookup_class: Oop::NULL,
+        };
+        for frame in [access, send] {
+            let mut member = candidate(Some(frame));
+            assert!(Interpreter::still_waits_for_turn(&member, scope));
+            assert!(!Interpreter::family_calls(&member));
+            family.turns[1].store(true, Ordering::Release);
+            assert!(Interpreter::family_calls(&member), "its turn");
+            family.turns[1].store(false, Ordering::Release);
+            let link = member.attempt.as_deref_mut().unwrap().member.as_mut();
+            link.unwrap().mode = MemberMode::Head;
+            assert!(!Interpreter::still_waits_for_turn(&member, scope));
+        }
+        assert!(!Interpreter::still_waits_for_turn(&candidate(None), scope));
+        let member = candidate(Some(access));
+        assert!(!Interpreter::family_calls(&parent));
+        assert!(family.root.doom(None));
+        assert!(
+            Interpreter::family_calls(&member),
+            "a doom, no word set yet"
+        );
+        assert!(Interpreter::family_calls(&parent), "and its owner");
     }
 
     #[test]

@@ -1460,7 +1460,11 @@ nested admission parks for its turn (H.6), and so does one whose access meets a 
 precedes it (D.3; D35, question 10): the access parks at ADR-019 F.3's `ReExecute` frame, waiting on
 `WaitReason::Turn`, before its verdict reaches the candidate's evaluation, and after the candidate's
 promotion it re-executes under the authority then applicable — E_i's, in which that grant has
-returned. Running on would only produce work that D.2's item 3 invalidates. Which verdicts can
+returned. *Amended by slice WS-WK:* a wake that brings neither its turn nor a doom nor a
+cancellation request leaves the candidate waiting there, at a nested admission too, without
+executing the access again (ADR-011's fix notes "WS-WK"); before, one that came after the grant's
+return and before the turn let it through ahead of its turn.
+Running on would only produce work that D.2's item 3 invalidates. Which verdicts can
 differ is thus settled per half: none in M6a, where every member is a head; in M6b exactly those a
 candidate meets on a preceding position's grant, which it never acts on. A candidate that reaches
 `atomicNested:` does not park, since a layer is part of its member's record and runs under the same

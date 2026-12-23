@@ -317,9 +317,10 @@ budget is spent: its N seed(s) took T s, past K times the per-test limit of L s`
 sets none. A seed that has begun always ends, and a test whose last seed ends past the budget has
 run its seeds; a reference soak without `--timeout` has no budget, its seeds having no limit to
 multiply. After every seed the runner counts the actor turns still active or, since slice WS-K79,
-still queued — once it has drained the `Transcript` service — that an actor accepted after the
-test's own process began (a message's turn has its pid from its acceptance on): turns that outlived
-their test. They are a **report, never a failure** (the administrator's decision D40, question 8):
+still queued — once it has drained the `Transcript` service, whose turn for the runner's own flush
+is not counted — that an actor accepted after the test's own process began (a message's turn has
+its pid from its acceptance on): turns that outlived their test. They are a
+**report, never a failure** (the administrator's decision D40, question 8):
 the summary names them after its count line (`leftover turns: N actor turn(s) outlived the seed
 of their test, S of them of actors the test spawned, after M test(s) …` and, per test, the seeds
 and the actors, an
@@ -920,7 +921,8 @@ The stage-2 tests of `corpus/Conformance-Concurrency`, `-Transfer`, `-Closures`,
   hold's release: one picked before it — after a moot wake of the parallel executor or a
   cancellation request — parks at its checkpoint again (slice WS-K28; until then the producer
   could complete before the release once the recipient had abandoned, about one seed in 30 000 to
-  90 000 under `--parallel --level0`).
+  90 000 under `--parallel --level0`). A process held at any other checkpoint outlasts a moot wake
+  likewise since slice WS-WK; a cancellation request ends its hold.
 - **Producer observation.** `futureTransferTo:` answers the receiver (§8.11.3), so a test that
   asserts the producer's outcome spawns it with `Task execute:transferTo:` inside the recipient
   and logs `task observation`, a `Future` that crosses as a protocol object.

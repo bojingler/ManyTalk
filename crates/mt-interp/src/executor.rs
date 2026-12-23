@@ -934,6 +934,15 @@ impl<'vm> Executor<'vm> {
             self.settle_from(pid, process, pending.raw, pending.phase);
             return Progress::Ran(0);
         }
+        // A wake for nothing (ADR-011 B.2; slice WS-WK) ends neither a script's hold nor a
+        // candidate's wait for its turn: the process parks there again before its step runs. One
+        // compare for a process woken from anything else.
+        if let Some(WaitReason::Checkpoint(_) | WaitReason::Turn(_)) = process.last_wait
+            && let Some(reason) = self.waits_on(pid, &mut process)
+        {
+            let _ = self.sched.park(pid, process, reason);
+            return Progress::Ran(0);
+        }
         if let Some(idx) = process.child
             && !process.marked_running
         {
@@ -949,6 +958,53 @@ impl<'vm> Executor<'vm> {
         self.end_run(pid, process, step);
         self.ran = Some(pid);
         Progress::Ran(ran)
+    }
+
+    /// What `process`, just woken from a checkpoint or from its wait for a turn, waits on for
+    /// (ADR-011 B.2, fix notes "WS-WK"; ADR-020 J.3): the reason it parked for when the wake was
+    /// for nothing, `None` when its step is to run. The parallel executor leaves a wake that
+    /// found its process running or runnable for that process's next park (`Scheduler::wake`),
+    /// and a re-executed step need not come back to the place where it waited: a primitive may
+    /// take another branch before it arrives at the checkpoint again, and a candidate's access
+    /// passes as a candidate's once the grant it met has returned.
+    ///
+    /// - **A hold** stands while the script's hold list names the process at that checkpoint
+    ///   (`Scheduler::holds_at_checkpoint`: one load without a script). A release takes the entry
+    ///   off before it wakes, so one between this look and the park is the park's
+    ///   `WokenMeanwhile`, never lost.
+    /// - **A turn** is waited for while the candidate still lies under the frame of the access or
+    ///   send it waits with (`Interpreter::still_waits_for_turn`); the turn's flag is set before
+    ///   its wake, with the same consequence.
+    ///
+    /// Neither keeps a process from what else it was woken for: a cancellation request, masked
+    /// or not — the step delivers it, or waits again —, its transaction's doom and its own turn
+    /// (`Interpreter::family_calls`). The look is made once for each wake: `last_wait` is
+    /// consumed by a look that lets the step run, but for a join's step, which reads it itself
+    /// (`resume_join_hold`, `run_acceptor`).
+    #[cold]
+    #[inline(never)]
+    fn waits_on(&self, pid: Pid, process: &mut Process) -> Option<WaitReason> {
+        let reason = process.last_wait?;
+        let waits = !process.cancel.is_requested()
+            && !Interpreter::family_calls(process)
+            && match reason {
+                WaitReason::Checkpoint(id) => self.sched.holds_at_checkpoint(pid, id),
+                WaitReason::Turn(scope) => Interpreter::still_waits_for_turn(process, scope),
+                _ => false,
+            };
+        if waits {
+            return Some(reason);
+        }
+        let joins = process.frames.last().is_some_and(|frame| {
+            matches!(
+                frame.kind,
+                FrameKind::Native(NativeKind::StructuredJoin { .. } | NativeKind::ScopeExit { .. })
+            )
+        });
+        if !joins {
+            process.last_wait = None;
+        }
+        None
     }
 
     /// Runs `process` for a quantum and — in parallel mode, while nothing else waits for this

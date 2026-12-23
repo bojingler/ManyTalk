@@ -1551,7 +1551,9 @@ impl Interpreter {
     /// (`Scheduler::withdraw_checkpoint_waits`), and should the step arrive at the checkpoint
     /// again, it is held there again. Any other wake finds the hold standing and parks there
     /// again, as a held settlement does since WS-K28 (`Scheduler::holds_at_checkpoint`); a release
-    /// between the look and the park is that park's `WokenMeanwhile`. Nothing without a
+    /// between the look and the park is that park's `WokenMeanwhile`. Since slice WS-WK the
+    /// executor makes that look for every held process before its step (`Executor::waits_on`), so
+    /// what is left to this one is a request the join does not accept. Nothing without a
     /// checkpoint park, and without a script the look is one load.
     pub(crate) fn resume_join_hold(&self, process: &mut Process, accepted: bool) -> Option<Step> {
         let Some(WaitReason::Checkpoint(id)) = process.last_wait else {

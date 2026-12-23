@@ -2288,29 +2288,25 @@ impl Session {
     /// accepted before it, so after everything written so far has reached the device — runs in a
     /// fresh process until it settles, `deadline` passes or the step budget is spent. Quiet: an
     /// image without the service (pre-boot) only flushes the device, and a drain that cannot
-    /// finish reports nothing and leaves the device as it is. Answers whether the flush settled.
-    pub fn drain_transcript(&mut self, deadline: Option<Instant>) -> bool {
-        let Some(transcript) = self.interp.global(&self.heap, "Transcript") else {
-            return false;
-        };
+    /// finish reports nothing and leaves the device as it is. Answers the flush's process, settled
+    /// or not, or `None` when there was none: the service's turn that answers the request carries
+    /// it as its message's sender (slice WS-WK), and the parallel executor may still be ending
+    /// that turn when its reply has settled the flush here.
+    pub fn drain_transcript(&mut self, deadline: Option<Instant>) -> Option<Pid> {
+        let transcript = self.interp.global(&self.heap, "Transcript")?;
         if transcript == self.interp.nil() {
-            return false;
+            return None;
         }
-        let Some(flush) = self.symbol("flush") else {
-            return false;
-        };
+        let flush = self.symbol("flush")?;
         let quiet = self.reports.quiet.get();
         self.reports.quiet.set(true);
-        let settled = match self.spawn_send(transcript, flush, &[]) {
-            Ok(pid) => {
-                let outcome = self.run(pid, Some(STEP_BUDGET), deadline);
-                self.forget(pid);
-                matches!(outcome, Outcome::Step(Step::Done(_)))
-            }
-            Err(_) => false,
-        };
+        let pid = self.spawn_send(transcript, flush, &[]).ok();
+        if let Some(pid) = pid {
+            self.run(pid, Some(STEP_BUDGET), deadline);
+            self.forget(pid);
+        }
         self.reports.quiet.set(quiet);
-        settled
+        pid
     }
 
     /// Stops the pool workers of parallel mode (ADR-011 A.2) while this thread — worker 0 —

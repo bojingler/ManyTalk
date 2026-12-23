@@ -20,6 +20,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   parked process may be woken for nothing and run for a moment, and a test that waited until it was
   parked and then read its row in a second look could miss it. The looks are repeated until they show
   the parked processes. The tests' defects alone.
+- **A script's hold outlasts a wake for nothing** (ADR-011's fix notes of slice WS-WK). Under the
+  parallel executor a process that a `ScheduleScript` held at a checkpoint could be woken before the
+  release, and where its primitive does not come back to the checkpoint — `ActorControl >> close` at
+  `#actorClosed` — it went on. It now holds until the release, a cancellation, or, in a
+  transaction's family, a doom; the owner of a transactional operation held at `#scopeJoinParked`
+  too.
+- **A candidate waits for its turn through such a wake** (ADR-020 J.3; the same notes). Woken after
+  a preceding position's grant had returned and before its turn, it went on ahead of its turn, was
+  invalidated and ran a second time: work lost, never a wrong result.
+- **`manytalk test` no longer reports its own `Transcript flush` as a leftover turn** (ADR-022 J row
+  8).
 - **A heap test's limit follows the kernel image** (`crates/manytalk/tests/frozen.rs`): 20M was fixed,
   and a somewhat larger kernel would have outgrown it.
 
