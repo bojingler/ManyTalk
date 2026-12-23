@@ -407,7 +407,7 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   the examples;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
-  version 11 (each group and home named, the identity authority's further reservations, the
+  version 12 (each group and home named, the identity authority's further reservations, the
   outbox's control transitions and the calls to the journal and the recipient among its
   events), with the log from its first entry (the world keeps what a compaction drops), so a run
   that retires, closes and compacts goes to the checker too. A case that has the authority reserve

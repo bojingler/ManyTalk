@@ -6471,8 +6471,8 @@ def a_v12_equal_times(g: Group):
 @fixture3
 def a_v12_attempt_by_lookup(g: Group):
     """§6.4.2 L1630, L1632: an idempotent recipient. The answer that authorizes attempt 1 is lost;
-    the leader finds the attempt at the journal by a lookup and dispatches under it (noted: the
-    format names an attempt by the answer that authorized it)."""
+    the leader finds the attempt at the journal by a lookup and dispatches under it (noted: no
+    answer authorized it, and the call names the attempt that the lookup showed)."""
     a = sold12(g)
     authorize(g, a, "lost")
     lookup9(g, a, "dispatching", 1)

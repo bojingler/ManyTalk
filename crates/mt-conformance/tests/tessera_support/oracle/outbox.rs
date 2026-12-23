@@ -1173,8 +1173,7 @@ impl Lifecycle {
                 note = Some(format!(
                     "{call} an attempt that a lookup had shown at seq {} and no answer of the \
                      journal had authorized: a repeated call is safe at an idempotent recipient \
-                     (§6.4.2 L1630), and the format names an attempt by the answer that \
-                     authorized it",
+                     (§6.4.2 L1630)",
                     g.seq
                 ));
                 g
