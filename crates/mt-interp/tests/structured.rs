@@ -272,6 +272,32 @@ fn a_fatal_owner_settles_its_structured_children_first() {
 }
 
 #[test]
+fn a_scopes_exit_keeps_what_it_delivers_across_a_collection() {
+    // The exit makes the Symbols of the scope's last states, which allocates only where they are
+    // new: each case is the first scope of its session, and no join made them before. What the
+    // exit delivers — its fresh failure, or the value of a transfer through it — must survive a
+    // collection there.
+    for (source, answer) in [
+        (
+            "[ TaskScope run: [ :scope | 1 / 0 ] ] on: ScopeFailure do: [ :f | f return: f failures size + 7 ]",
+            7,
+        ),
+        (
+            "[ TaskScope run: [ :scope | scope fork: [ 1 / 0 ]. 0 ] ] on: ScopeFailure do: [ :f | f return: f failures size ]",
+            1,
+        ),
+        (
+            "([ TaskScope run: [ :scope | Warning signal. 0 ] ] on: Warning do: [ :w | w return: (Array new: 7) ]) size",
+            7,
+        ),
+    ] {
+        let mut s = Session::open(5);
+        s.heap.set_gc_stress(true);
+        assert_eq!(s.int(source), answer, "{source}");
+    }
+}
+
+#[test]
 fn structured_operations_survive_collector_stress() {
     let mut s = Session::open(5);
     s.heap.set_gc_stress(true);

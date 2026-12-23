@@ -1502,16 +1502,16 @@ impl Interpreter {
         scope: ScopeIdx,
         phase: ScopePhase,
     ) -> Step {
-        let (transfer, accepts) = match phase {
+        let accepts = match phase {
             ScopePhase::Body => {
                 // The block returned: its value is on the frame's operand stack.
                 self.begin_scope_exit(process, index, ExitTransfer::Normal, false);
                 return Step::Continue;
             }
-            ScopePhase::Exit { transfer, accepts } => (transfer, accepts),
+            ScopePhase::Exit { accepts, .. } => accepts,
         };
         match self.await_settled(heap, process, scope, accepts) {
-            Ok(c_now) => self.finish_scope_exit(heap, process, index, scope, transfer, c_now),
+            Ok(c_now) => self.finish_scope_exit(heap, process, index, scope, c_now),
             Err(step) => step,
         }
     }
@@ -1584,30 +1584,52 @@ impl Interpreter {
     /// Finishes a scope's exit (E.6, §10.8) once its children have settled: decides the exit's
     /// outcome from the transfer and the undelivered recorded outcome, allocates what it
     /// delivers, copies the recorded outcome into the `TaskScope`, frees the record, pops the
-    /// frame and completes, replaces or delivers.
+    /// frame and completes, replaces or delivers. The symbols of the scope's last states come
+    /// first: making one may collect, so the transfer is read from the frame and the failure
+    /// allocated after them, and nothing allocates between the failure and its signal.
     fn finish_scope_exit(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         index: usize,
         scope: ScopeIdx,
-        transfer: ExitTransfer,
         c_now: bool,
     ) -> Step {
         let ledger = Arc::clone(&self.ledger);
-        let Some((recorded, delivered, delivered_failure, aggregate_c)) =
-            ledger.with_scope(scope, |r| {
-                (
-                    r.recorded,
-                    r.delivered,
-                    r.delivered_failure,
-                    r.aggregate.cancellation.any(),
-                )
-            })
-        else {
+        let Some(recorded) = ledger.with_scope(scope, |r| r.recorded) else {
             return Step::Error(VmError::Layout("a scope exit without its scope"));
         };
         let recorded = recorded.unwrap_or(RecordedOutcome::Failed);
+        // The record's last words into the handle, below; on the scratch list over the failure's
+        // allocation.
+        let mark = self.scratch.len();
+        for name in [ScopeState::Exited.symbol(), recorded.symbol()] {
+            match self.intern(heap, process, name.as_bytes()) {
+                Ok(symbol) => self.scratch.push(symbol),
+                Err(e) => {
+                    self.scratch.truncate(mark);
+                    return Step::Error(e);
+                }
+            }
+        }
+        let FrameKind::Native(NativeKind::ScopeExit {
+            phase: ScopePhase::Exit { transfer, .. },
+            ..
+        }) = process.frames[index].kind
+        else {
+            self.scratch.truncate(mark);
+            return Step::Error(VmError::Layout("a scope exit without its frame"));
+        };
+        let Some((delivered, delivered_failure, aggregate_c)) = ledger.with_scope(scope, |r| {
+            (
+                r.delivered,
+                r.delivered_failure,
+                r.aggregate.cancellation.any(),
+            )
+        }) else {
+            self.scratch.truncate(mark);
+            return Step::Error(VmError::Layout("a scope exit without its scope"));
+        };
         let undelivered = (!delivered).then_some(recorded);
         let body_failure = match transfer {
             ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(b))) => Some(b),
@@ -1637,22 +1659,13 @@ impl Interpreter {
         } else {
             Ok(ExitAction::Complete)
         };
+        let (exited, recorded_symbol) = (self.scratch[mark], self.scratch[mark + 1]);
+        self.scratch.truncate(mark);
         let action = match action {
             Ok(action) => action,
             Err(e) => return Step::Error(e),
         };
-        // The record's last words into the handle (the symbols may allocate: before the free).
-        let symbols = (|| -> Result<(Oop, Oop), VmError> {
-            let exited = self.intern(heap, process, ScopeState::Exited.symbol().as_bytes())?;
-            self.scratch.push(exited);
-            let recorded = self.intern(heap, process, recorded.symbol().as_bytes())?;
-            let exited = self.scratch.pop().expect("pushed above");
-            Ok((exited, recorded))
-        })();
-        let (exited, recorded_symbol) = match symbols {
-            Ok(symbols) => symbols,
-            Err(e) => return Step::Error(e),
-        };
+        // No allocation from here to the signal.
         let handle = ledger.with_scope(scope, |r| r.handle).unwrap_or(Oop::NULL);
         if handle.is_reference() {
             let nil = self.nil;
