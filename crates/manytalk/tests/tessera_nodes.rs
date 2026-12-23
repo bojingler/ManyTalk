@@ -27,7 +27,7 @@
 //!   the retry sells once, a second buyer takes the last item, a third finds the stock sold out.
 //!
 //! The third case is the identity authority's outages across processes (TM4's slice 4f4, §7.2
-//! L2381–L2385): the same group under 20 s leases, a caller committing a new request every 100 ms
+//! L2383–L2387): the same group under 20 s leases, a caller committing a new request every 100 ms
 //! and asking for a session every 2 s, while the harness kills the authority for 5 s, for 30 s,
 //! and with every node, the nodes started again from the deployment's facts they keep.
 //!
@@ -37,7 +37,7 @@
 //! home never issued are staged on the leader's node (fetched, observed, looked up at the
 //! authority's process) and commit, one of them through a lost reply and its leader's crash.
 //!
-//! The drain case is TM6's slice 6k2, §7.3's drain test across processes (L2485–L2493): the
+//! The drain case is TM6's slice 6k2, §7.3's drain test across processes (L2487–L2495): the
 //! three nodes dispatch the example home's outbox to the non-production journal's process
 //! (`TesseraJournalMain`, a test journal and an idempotent test recipient over a data directory
 //! of its own) under an outbox quota of two items; a sale's item drains, the harness kills the
@@ -453,7 +453,7 @@ fn start_authority_of(
     child
 }
 
-/// Starts the non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1776), a test
+/// Starts the non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1778), a test
 /// journal and an idempotent test recipient, as `start_authority` starts the authority's: a build
 /// directory and a data directory of its own under `dir`, listening on `port`, its lines tagged
 /// `JOURNAL`. Its records are in its data directory, so that a restart replays them; `built`
@@ -934,7 +934,7 @@ fn longest_gap(from: Instant, moments: &[Instant], to: Instant) -> Duration {
         .unwrap_or_default()
 }
 
-/// TM4's slice 4f4: the identity authority's outages across processes (§7.2 L2381–L2385), the
+/// TM4's slice 4f4: the identity authority's outages across processes (§7.2 L2383–L2387), the
 /// nodes under its leases of 20 s with a margin of 10 s (T39), a caller in a fifth process
 /// committing a new request every 100 ms and asking for a session every 2 s
 /// (`TesseraNodeCaller commitsWithPorts:…`). A: the authority killed and back within 9 s, less
@@ -1020,7 +1020,7 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
             processes.0[3] = Some(child);
         };
 
-        // A: an outage shorter than the margin stops nothing (L2381).
+        // A: an outage shorter than the margin stops nothing (L2383).
         let started = run.lines.first().map(|(at, _, _)| *at).unwrap();
         let killed = Instant::now();
         kill_slot(&mut processes, 3);
@@ -1080,7 +1080,7 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
             "phase B: the last session before the outage {last_before}, the first after {first_later}"
         );
 
-        // C: an outage longer than a lease stops commits until grants resume (L2385).
+        // C: an outage longer than a lease stops commits until grants resume (L2387).
         let killed = Instant::now();
         kill_slot(&mut processes, 3);
         run.drain(Duration::from_secs(30));
@@ -1125,7 +1125,7 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
             resumed.saturating_duration_since(back)
         );
 
-        // D: every node restarted while the authority is away, from the facts it keeps (L2384).
+        // D: every node restarted while the authority is away, from the facts it keeps (L2386).
         kill_slot(&mut processes, 3);
         for id in 1..=3 {
             kill_node(&mut processes, id);
@@ -1613,7 +1613,7 @@ fn start_drain_group(tessera: &Path, corpus: &Path, dir: &Path) -> DrainGroup {
     unreachable!("the third attempt returns or panics")
 }
 
-/// TM6's slice 6k2: §7.3's drain test across processes (L2485–L2493), its item 4 with the
+/// TM6's slice 6k2: §7.3's drain test across processes (L2487–L2495), its item 4 with the
 /// non-production journal's process killed and started again. The three nodes dispatch the
 /// example home's outbox to the journal's process under an outbox quota of `DRAIN_QUOTA` bytes;
 /// the caller sells once and waits until the sale's item is compacted, and on its line the

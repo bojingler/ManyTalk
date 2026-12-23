@@ -52,7 +52,7 @@ TesseraDispatchCase >> recipientMode [
 
 { #category : #helpers }
 TesseraDispatchCase >> reconcile: anEffectId as: aResolution [
-	"The test as the operator (§6.4.5 L1783), a fault scheduled at the present time, which the world's next run takes: #resolve resolves the unresolved effect, on the order the recipient holds or as not ordered, #another authorizes one further attempt; the latter two only on the operator's finding that no attempt of it made an order and none can still arrive (§6.4.2 L1638, v1.6's seventh draft; what stood against them is in notResolvedOf: and notAuthorizedOf:)."
+	"The test as the operator (§6.4.5 L1785), a fault scheduled at the present time, which the world's next run takes: #resolve resolves the unresolved effect, on the order the recipient holds or as not ordered, #another authorizes one further attempt; the latter two only on the operator's finding that no attempt of it made an order and none can still arrive (§6.4.2 L1638, L1640, v1.6's eighth draft; what stood against them is in notResolvedOf: and notAuthorizedOf:)."
 	^ self fault: { #reconcile. anEffectId. aResolution } asReadOnlyCopy
 ]
 
@@ -80,7 +80,7 @@ TesseraDispatchCase >> statesAt: aNode [
 
 { #category : #helpers }
 TesseraDispatchCase >> sellTwo: aToken [
-	"Alice's two sales in one request through the leader, orders aToken , '-a' and aToken , '-b': two effects of one key (stock-1's sellOneFor:andOneFor:; §7.6 L2657)."
+	"Alice's two sales in one request through the leader, orders aToken , '-a' and aToken , '-b': two effects of one key (stock-1's sellOneFor:andOneFor:; §7.6 L2659)."
 	^ self submit: (self attempt: #sellOneFor:andOneFor: with: { aToken , '-a'. aToken , '-b' } token: aToken session: alice attempt: 1) at: self leader
 ]
 
@@ -111,7 +111,7 @@ TesseraDispatchCase >> notAuthorizedOf: anEffectId [
 
 { #category : #helpers }
 TesseraDispatchCase >> notResolvedOf: anEffectId [
-	"What stood against each resolution of anEffectId that the test as the operator was asked for and did not make, no order found, in order (#callInFlight, #authorizationUnsent; TesseraWorldDispatch reconcile:as:, §6.4.2 L1638: a resolution stating that no order was made needs a further attempt's finding; TM6's slice 6o)."
+	"What stood against each resolution of anEffectId that the test as the operator was asked for and did not make, no order found, in order (#callInFlight, #authorizationUnsent; TesseraWorldDispatch reconcile:as:, §6.4.2 L1640: a resolution stating that no order was made needs a further attempt's finding, at either kind of recipient; TM6's slice 6o)."
 	^ self operator: #notResolved of: anEffectId
 ]
 

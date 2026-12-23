@@ -605,7 +605,7 @@ TesseraFileStore >> writeCheckpoint: someBytes home: aHome cut: anIndex sum: aSu
 
 { #category : #checkpoints }
 TesseraFileStore >> compactThrough: aCut by: anIncarnation [
-	"Drop the entries through aCut, a qualifying checkpoint's cut (§2.4, §5.1), when the copy of every home of my group covers it — each one's cut at aCut or later, its content read back and verified now (coveredCut) — and never further (L1004), so that the group's log keeps whatever one of its homes still needs: the base and its entry's term written first, then the segments wholly at or below it deleted, so that a crash between the two leaves segments open deletes. The bytes the entries took are free again (L2545). A cut I cannot drop through changes nothing. Answers my base."
+	"Drop the entries through aCut, a qualifying checkpoint's cut (§2.4, §5.1), when the copy of every home of my group covers it — each one's cut at aCut or later, its content read back and verified now (coveredCut) — and never further (L1004), so that the group's log keeps whatever one of its homes still needs: the base and its entry's term written first, then the segments wholly at or below it deleted, so that a crash between the two leaves segments open deletes. The bytes the entries took are free again (L2547). A cut I cannot drop through changes nothing. Answers my base."
 	| covered cutTerm |
 	self checkWriter: anIncarnation.
 	(aCut > base and: [ aCut <= self lastIndex ]) ifFalse: [ ^ base ].

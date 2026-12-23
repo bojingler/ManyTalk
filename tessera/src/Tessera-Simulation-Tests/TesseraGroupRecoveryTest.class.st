@@ -31,7 +31,7 @@ TesseraGroupRecoveryTest >> saleCrashingAt: aPoint [
 
 { #category : #tests }
 TesseraGroupRecoveryTest >> testACorruptedEntryStopsItsVoterUntilItIsRebuiltFromItsPeers [
-	"§7.3, L2482, and §2.1: corrupt one acknowledged entry on one voter; it stops voting and serving when it reads it, never skipping or guessing; the group commits with its majority; the voter rebuilt from its peers catches up, and no result changes."
+	"§7.3, L2484, and §2.1: corrupt one acknowledged entry on one voter; it stops voting and serving when it reads it, never skipping or guessing; the group commits with its majority; the voter rebuilt from its peers catches up, and no result changes."
 	| first follower sale |
 	first := self leader.
 	follower := (#(1 2 3) reject: [ :each | each = first ]) first.
@@ -52,7 +52,7 @@ TesseraGroupRecoveryTest >> testACorruptedEntryStopsItsVoterUntilItIsRebuiltFrom
 
 { #category : #tests }
 TesseraGroupRecoveryTest >> testACrashAtEachPointOfAnEntryLeavesAllOfItOrNone [
-	"§7.3, L2480: interrupt an entry's life at each point on its leader; after the restart every replica holds the whole committed sale — one decrement, its receipt, one instruction — and none half of it (§2.2)."
+	"§7.3, L2482: interrupt an entry's life at each point on its leader; after the restart every replica holds the whole committed sale — one decrement, its receipt, one instruction — and none half of it (§2.2)."
 	| failures |
 	failures := OrderedCollection new.
 	#(#afterInstall #beforeApply #beforeReply) doWithIndex: [ :each :i |

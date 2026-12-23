@@ -1,12 +1,12 @@
-"I am the test recipient of NonProduction mode (TESSERA §6.4.5 L1776; §6.4.2 L1628–L1638; TM6's slice 6g): the external system an outbox item's instruction is dispatched to, which performs no action outside the test environment. My orders are durable state; whoever owns me keeps me across the homes' crashes.
+"I am the test recipient of NonProduction mode (TESSERA §6.4.5 L1778; §6.4.2 L1628–L1638; TM6's slice 6g): the external system an outbox item's instruction is dispatched to, which performs no action outside the test environment. My orders are durable state; whoever owns me keeps me across the homes' crashes.
 
 In my idempotent mode (idempotent) I offer the contract §6.4.2 asks of a recipient for automatic retries: createIfAbsent:instruction:order: atomically creates one durable order for an effect ID, or recognizes the same one — #created, or #exists for the same instruction —, and rejects different instruction data for the ID (#rejected); lookup: answers the order an effect ID made, so that a lost reply is resolved by a lookup or a retry of the same ID. Each order carries the instruction's { homeId. revision. ordinal } (L1626), from which a recipient that needs order would enforce it; I keep it and enforce none. One durable order is not one physical shipment.
 
 In my non-idempotent mode (nonIdempotent) every create:order: makes an order of its own and there is no lookup by effect ID: a lost reply cannot be told from a lost request, which is why the journal authorizes at most one attempt for such a recipient (L1638).
 
-In the defect mode of §7.6 L2656 (seenBeforeCreate) I mark the effect ID seen before I create its order — the shape §6.4.2 says is not equivalent: with crashBetweenSeenAndCreate set, the next create stops after marking it seen, and a retry is answered #exists although no order was made — the counterexample a dispatcher must not be able to pass.
+In the defect mode of §7.6 L2658 (seenBeforeCreate) I mark the effect ID seen before I create its order — the shape §6.4.2 says is not equivalent: with crashBetweenSeenAndCreate set, the next create stops after marking it seen, and a retry is answered #exists although no order was made — the counterexample a dispatcher must not be able to pass.
 
-Faults (§6.4.5 L1780–L1783) as the journal's: beUnavailable, loseNextReply, ambiguousNextReply. ordersOf: and orderCount, for the tests, read every order made, an effect ID's or all."
+Faults (§6.4.5 L1782–L1785) as the journal's: beUnavailable, loseNextReply, ambiguousNextReply. ordersOf: and orderCount, for the tests, read every order made, an effect ID's or all."
 Class {
 	#name : #TesseraTestRecipient,
 	#superclass : #IdentityObject,
@@ -28,7 +28,7 @@ TesseraTestRecipient class >> nonIdempotent [
 
 { #category : #'instance creation' }
 TesseraTestRecipient class >> seenBeforeCreate [
-	"The defect of §7.6 L2656: an effect ID marked seen before its order is created."
+	"The defect of §7.6 L2658: an effect ID marked seen before its order is created."
 	^ self new setMode: #seenBeforeCreate
 ]
 
@@ -49,7 +49,7 @@ TesseraTestRecipient >> beUnavailable [
 
 { #category : #faults }
 TesseraTestRecipient >> crashBetweenSeenAndCreate [
-	"In the defect mode, the next create stops after marking its effect ID seen, before its order (§7.6 L2656)."
+	"In the defect mode, the next create stops after marking its effect ID seen, before its order (§7.6 L2658)."
 	crashAfterSeen := true
 ]
 

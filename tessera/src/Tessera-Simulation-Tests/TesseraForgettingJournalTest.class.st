@@ -88,3 +88,36 @@ TesseraForgettingJournalTest >> testARegisteredItemTheJournalForgotIsUnresolvedA
 		self assert: ((self statesAt: node) first at: 2) equals: #unresolvedDelivery ].
 	self assert: self digests asSet size equals: 1
 ]
+
+{ #category : #tests }
+TesseraForgettingJournalTest >> testAForgottenItemIsNotDeniedAnOrderWhileItsCallIsOnItsWay [
+	"§6.4.2 L1640 (v1.6's eighth draft): an item is UnresolvedDelivery at an idempotent recipient too, after the journal loses its registration, and a resolution stating that no order was made needs the finding there as well: 'idempotency prevents a second order, not the first'. The leader's call to the recipient is held on its way for 20 seconds, the journal forgets the item and the leader crashes; the new leader finds no record of it. The operator finds no order, but the call on its way, and does not resolve the item as not ordered. The call arrives and makes the one order. The journal reconciles nothing it does not know, so the item stays, and no attempt is made again."
+	| sale id old |
+	self assert: (self replenish: 2 token: 'r1') isCommitted.
+	self fault: #(#journal #unavailable).
+	sale := self sell: 's1'.
+	self assert: sale isCommitted.
+	id := (self effectIdsOf: sale) first.
+	self fault: #(#recipient #holdNext 20000).
+	self fault: #(#journal #available).
+	old := self leader.
+	self runUntil: #journal answered: #authorize:.
+	self runFor: 100.
+	self forget: id.
+	self fault: { #crash. old } asReadOnlyCopy.
+	self runFor: 12000.
+	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#unresolvedDelivery).
+	self assert: (self journalRecordOf: id) first equals: #unknown.
+	self assert: (self ordersOf: id) isEmpty.
+	self reconcile: id as: #resolve.
+	self runFor: 10.
+	self assert: (self notResolvedOf: id) asArray equals: #(#callInFlight).
+	self runFor: 10000.
+	self assert: (self ordersOf: id) size equals: 1.
+	self fault: { #restart. old } asReadOnlyCopy.
+	self runFor: 8000.
+	self assert: self stateEverywhere equals: #(#unresolvedDelivery #unresolvedDelivery #unresolvedDelivery).
+	self assert: (self ordersOf: id) size equals: 1.
+	self assert: (self registerCallsAfterForgetOf: id) isEmpty description: 'the home never registers the item again'.
+	self assert: self digests asSet size equals: 1
+]

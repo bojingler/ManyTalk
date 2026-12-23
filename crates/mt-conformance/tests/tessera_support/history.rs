@@ -39,7 +39,7 @@
 //! completion's own home with the checksum `C(TCE(OBJ))` (edition 16 R0, R3) of the version its
 //! evaluation read, `[]` where it read none; an observation of publication is an entry of type
 //! `publicationObservation` (L907), and a `strictObservation` is a status lookup or a read; and
-//! `notAdmitted` may carry `"LimitExceeded(dependencySet)"` (Appendix A L3294). Versions 1 to 4
+//! `notAdmitted` may carry `"LimitExceeded(dependencySet)"` (Appendix A L3297). Versions 1 to 4
 //! know none of these. Everything else is version 4's.
 //!
 //! Version 6 (slice tessera-checker-gaps) adds the event `reservation`: every range numbered 2 or
@@ -68,7 +68,7 @@
 //! Version 9 (TM6's slice 6h: the outbox lifecycle against the test journal and the test recipient
 //! of NonProduction mode, TESSERA v1.6 §6.4.1, §6.4.2, §6.4.5) adds the profile's `dispatch`,
 //! `"none"` or `"nonProduction"`, the latter with the `recipient`'s kind (`"idempotent"`,
-//! `"nonIdempotent"` or `"seenBeforeCreate"`, the defect of §7.6 L2656); the entry type
+//! `"nonIdempotent"` or `"seenBeforeCreate"`, the defect of §7.6 L2658); the entry type
 //! `outboxControl` (OBC, §6.4.1 L1616), at least one change `{"effectId", "state", "attempt"}`,
 //! the state one of the lifecycle's (L1607); the events `journal`, a call of a home's leader to
 //! the test journal or the test's own reconciliation, and `recipient`, a dispatch to the test
@@ -78,7 +78,7 @@
 //! 9. Whether the changes follow the lifecycle and rest on the journal's answers, and whether the
 //! profile allows the events, is the oracle's to judge. Everything else is version 8's.
 //!
-//! Version 10 (TM6's slice 6j: §7.6's outbox cases, two effects in one request, L2657) adds
+//! Version 10 (TM6's slice 6j: §7.6's outbox cases, two effects in one request, L2659) adds
 //! `stock-1`'s request `sellOneFor: a andOneFor: b`, whose completion enqueues two instructions,
 //! so that one key's association holds two items. It is an operation of the specification, not
 //! a field or a record, so the reader reads it in every version, as it reads any binding, and the
@@ -634,7 +634,7 @@ pub enum RecipientKind {
     Idempotent,
     /// Each call makes an order (§6.4.2 L1638).
     NonIdempotent,
-    /// The defect of §7.6 L2656: it marks an effect ID seen before it creates the order, and so
+    /// The defect of §7.6 L2658: it marks an effect ID seen before it creates the order, and so
     /// "Writing 'seen' before creating the order is not equivalent" (§6.4.2 L1636).
     SeenBeforeCreate,
 }
@@ -712,7 +712,7 @@ pub enum JournalCall {
     Lookup {
         effect_id: Oid,
     },
-    /// The test's own reconciliation, as the operator (§6.4.5 L1783); it names no home. From
+    /// The test's own reconciliation, as the operator (§6.4.5 L1785); it names no home. From
     /// version 12 one that resolves carries its finding, `None` before and with `another`.
     Reconcile {
         effect_id: Oid,
@@ -1368,7 +1368,7 @@ fn response(r: &Json, version: u64) -> R<Response> {
                      know"
                 ));
             }
-            // Version 5's refusal for the bound of the dependency set (Appendix A L3294).
+            // Version 5's refusal for the bound of the dependency set (Appendix A L3297).
             if reason == DEPENDENCY_SET_REFUSAL && version < 5 {
                 return Err(format!(
                     "notAdmitted with {reason:?}, which version {version} of the format does not \
@@ -1501,7 +1501,7 @@ const V3_TYPE: &str = "placementControl";
 /// versions 3 and 4 write as a `strictObservation`.
 const V5_TYPE: &str = "publicationObservation";
 
-/// Version 5's refusal of a delivery whose dependency set passes its bound (Appendix A L3294),
+/// Version 5's refusal of a delivery whose dependency set passes its bound (Appendix A L3297),
 /// as the format spells it.
 pub const DEPENDENCY_SET_REFUSAL: &str = "LimitExceeded(dependencySet)";
 

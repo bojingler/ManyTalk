@@ -1,4 +1,4 @@
-"The outbox lifecycle with a test recipient without atomic idempotency (TESSERA §6.4.2 L1638, §6.4.1 L1616, §6.4.5 L1783; TM6's slice 6h2; the ground is TesseraDispatchCase's): the journal authorizes at most one attempt at a time, and an attempt whose outcome is unknown — a lost reply, or one a crashed leader recorded and never made — leaves the item UnresolvedDelivery, blind retry suspended, until the test as the operator reconciles it: resolving it on the order it finds, or, once it has established that none was made and none can still arrive, resolving it as not ordered or authorizing one further attempt (v1.6's seventh draft; TM6's slices 6n and 6o). The leader learns the decision by looking the item up every 5 s."
+"The outbox lifecycle with a test recipient without atomic idempotency (TESSERA §6.4.2 L1638, §6.4.1 L1616, §6.4.5 L1785; TM6's slice 6h2; the ground is TesseraDispatchCase's): the journal authorizes at most one attempt at a time, and an attempt whose outcome is unknown — a lost reply, or one a crashed leader recorded and never made — leaves the item UnresolvedDelivery, blind retry suspended, until the test as the operator reconciles it: resolving it on the order it finds, or, once it has established that none was made and none can still arrive, resolving it as not ordered or authorizing one further attempt (L1640; TM6's slices 6n and 6o). The leader learns the decision by looking the item up every 5 s."
 Class {
 	#name : #TesseraUnresolvedDeliveryTest,
 	#superclass : #TesseraDispatchCase,
@@ -42,7 +42,7 @@ TesseraUnresolvedDeliveryTest >> testAnAttemptANewLeaderDidNotMakeIsUnresolved [
 
 { #category : #tests }
 TesseraUnresolvedDeliveryTest >> testAnUnknownOutcomeIsUnresolvedUntilTheOperatorResolvesIt [
-	"§6.4.2 L1638: the recipient makes the order and its reply is lost; the outcome unknown, the item is UnresolvedDelivery 1 and no further attempt is made while it waits — the leader only looks it up —; the operator resolves it with its own evidence (§6.4.5 L1783), and the leader, finding it resolved, resolves and compacts the item: one order, one attempt."
+	"§6.4.2 L1638: the recipient makes the order and its reply is lost; the outcome unknown, the item is UnresolvedDelivery 1 and no further attempt is made while it waits — the leader only looks it up —; the operator resolves it with its own evidence (§6.4.5 L1785), and the leader, finding it resolved, resolves and compacts the item: one order, one attempt."
 	| id record |
 	id := self unresolvedSale.
 	self assert: (self journalRecordOf: id) first equals: #unresolved.
@@ -76,7 +76,7 @@ TesseraUnresolvedDeliveryTest >> unresolvedSale [
 
 { #category : #tests }
 TesseraUnresolvedDeliveryTest >> testAnAmbiguousAnswerAcrossAChangeOfLeaderIsNotRetried [
-	"§7.6 L2656, the ambiguous non-idempotent recipient (§6.4.2 L1638: 'A crash, timeout, or ambiguous response produces UnresolvedDelivery(effectId) and suspends blind retry'; TM6's slice 6j): the recipient makes the order and answers ambiguously. The item is UnresolvedDelivery 1, and the leader then crashes: the new leader, which finds the attempt at the journal, makes no further one, concurrent or replacing, while the item waits for reconciliation. The recipient holds the one order."
+	"§7.6 L2658, the ambiguous non-idempotent recipient (§6.4.2 L1638: 'A crash, timeout, or ambiguous response produces UnresolvedDelivery(effectId) and suspends blind retry'; TM6's slice 6j): the recipient makes the order and answers ambiguously. The item is UnresolvedDelivery 1, and the leader then crashes: the new leader, which finds the attempt at the journal, makes no further one, concurrent or replacing, while the item waits for reconciliation. The recipient holds the one order."
 	| sale id old |
 	self fault: #(#recipient #ambiguous).
 	self assert: (self replenish: 2 token: 'r1') isCommitted.
@@ -98,7 +98,7 @@ TesseraUnresolvedDeliveryTest >> testAnAmbiguousAnswerAcrossAChangeOfLeaderIsNot
 
 { #category : #tests }
 TesseraUnresolvedDeliveryTest >> testTheOperatorAuthorizesNoFurtherAttemptOverAnOrderMade [
-	"§6.4.2 L1638 (v1.6's fifth draft): a further attempt is a safe next action only where reconciliation establishes that no attempt of the item made an order and that none can still arrive. The recipient makes the order and its reply is lost, the item UnresolvedDelivery 1. The operator finds the order and authorizes no further attempt, the journal not asked (TesseraWorldDispatch findingAgainstAnotherAttemptOf:); it resolves the item instead (§6.4.5 L1783), and the leader resolves and compacts it: one order, one attempt. Until the fifth draft this case authorized the further attempt and showed its second order as the operator's decision."
+	"§6.4.2 L1638 (v1.6's fifth draft): a further attempt is a safe next action only where reconciliation establishes that no attempt of the item made an order and that none can still arrive. The recipient makes the order and its reply is lost, the item UnresolvedDelivery 1. The operator finds the order and authorizes no further attempt, the journal not asked (TesseraWorldDispatch findingAgainstAnotherAttemptOf:); it resolves the item instead (§6.4.5 L1785), and the leader resolves and compacts it: one order, one attempt. Until the fifth draft this case authorized the further attempt and showed its second order as the operator's decision."
 	| id |
 	id := self unresolvedSale.
 	self reconcile: id as: #another.
@@ -150,7 +150,7 @@ TesseraUnresolvedDeliveryTest >> testAFurtherAttemptWaitsUntilNoneCanStillArrive
 
 { #category : #tests }
 TesseraUnresolvedDeliveryTest >> testAResolutionAsNotOrderedWaitsUntilNoneCanStillArrive [
-	"§6.4.2 L1638 (v1.6's seventh draft): 'A resolution stating that no order was made needs the same finding, since an attempt that arrived after it would make the order that it denies.' The leader's call to the recipient is held on its way for 20 seconds and the leader crashes before its answer; the item is UnresolvedDelivery 1. The operator finds no order, but the call on its way, and resolves nothing, the journal not asked. Once the call has arrived and made the order, the operator resolves the item on the order it finds, which needs no such finding: one order, one attempt."
+	"§6.4.2 L1640 (v1.6's eighth draft): 'A resolution stating that no order was made needs the finding above that a further attempt needs, since an attempt that arrived after it would make the order that it denies'. The leader's call to the recipient is held on its way for 20 seconds and the leader crashes before its answer; the item is UnresolvedDelivery 1. The operator finds no order, but the call on its way, and resolves nothing, the journal not asked. Once the call has arrived and made the order, the operator resolves the item on the order it finds, which needs no such finding: one order, one attempt."
 	| sale id old |
 	self assert: (self replenish: 2 token: 'r1') isCommitted.
 	self fault: #(#journal #unavailable).
@@ -184,7 +184,7 @@ TesseraUnresolvedDeliveryTest >> testAResolutionAsNotOrderedWaitsUntilNoneCanSti
 
 { #category : #tests }
 TesseraUnresolvedDeliveryTest >> testAnAttemptNeverSentIsResolvedAsNotOrdered [
-	"§6.4.2 L1638 (v1.6's seventh draft): the leader crashes after it commits Dispatching 1 and before it dispatches (crash point #afterDispatching), and the new leader takes the item to UnresolvedDelivery 1. The operator finds no order, no call on its way and no authorization held, its holder's process ended, and resolves the item as not ordered; the leader learns it by lookup and compacts the item. The old leader's return sends nothing: no order is ever made, as the resolution states."
+	"§6.4.2 L1640 (v1.6's eighth draft): the leader crashes after it commits Dispatching 1 and before it dispatches (crash point #afterDispatching), and the new leader takes the item to UnresolvedDelivery 1. The operator finds no order, no call on its way and no authorization held, its holder's process ended, and resolves the item as not ordered; the leader learns it by lookup and compacts the item. The old leader's return sends nothing: no order is ever made, as the resolution states."
 	| sale id old |
 	old := self leader.
 	self arm: #afterDispatching at: old.

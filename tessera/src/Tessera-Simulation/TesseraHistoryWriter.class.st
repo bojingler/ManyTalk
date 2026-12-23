@@ -475,7 +475,7 @@ TesseraHistoryWriter >> recipient: aMode [
 
 { #category : #writing }
 TesseraHistoryWriter >> dispatchPairs: aLogLine [
-	"{ time. #dispatch. home. target. operation. arguments. answer } (TesseraWorldDispatch; TM6's slice 6h): the pairs of a journal or recipient event, the format's version 9; the test's forget of an effect at the journal (op forget, no home) from version 11 (TM6's slice 6m); a call to the recipient with the attempt it was sent under and the time it was sent, its fourth and fifth arguments, and the test's resolution of an effect with what it rests on, its third argument (finding, ordered or notOrdered; §6.4.2 L1638), from version 12 (TM6's slice 6o). A fault answer (unavailable, lost, ambiguous) is written alone, without the answer's other fields."
+	"{ time. #dispatch. home. target. operation. arguments. answer } (TesseraWorldDispatch; TM6's slice 6h): the pairs of a journal or recipient event, the format's version 9; the test's forget of an effect at the journal (op forget, no home) from version 11 (TM6's slice 6m); a call to the recipient with the attempt it was sent under and the time it was sent, its fourth and fifth arguments, and the test's resolution of an effect with what it rests on, its third argument (finding, ordered or notOrdered; §6.4.2 L1640), from version 12 (TM6's slice 6o). A fault answer (unavailable, lost, ambiguous) is written alone, without the answer's other fields."
 	| home target operation arguments answer what fault pairs |
 	home := aLogLine at: 3.
 	target := aLogLine at: 4.

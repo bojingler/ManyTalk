@@ -1046,7 +1046,7 @@ impl<'h> Oracle<'h> {
     /// home or of another home declared for reading or for testing, `ImmutabilityViolation` (4)
     /// naming `x` in every home (L317: not `CrossHomeTransaction`); of another home declared for
     /// neither, `UndeclaredRead` (9); nothing published under `x`'s OID, `NotYetPublished` or
-    /// `ObjectGone` (10, 11) as the flag test gives them (§7.2 L2222). The format defines it as a
+    /// `ObjectGone` (10, 11) as the flag test gives them (§7.2 L2224). The format defines it as a
     /// request alone: as a query (§1.1.3 'Context': the publishing primitives stop with
     /// `MutationRequiresRequest` outside a turn, while §1.1.4 has a query that tests a flag fail
     /// as a turn would be rejected) it is refused as unsupported.

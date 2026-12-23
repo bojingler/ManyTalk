@@ -1,4 +1,4 @@
-//! The oracle of TESSERA §7.2 (L2126–L2147) for one home, the operation specifications `stock-1`,
+//! The oracle of TESSERA §7.2 (L2128–L2149) for one home, the operation specifications `stock-1`,
 //! `shop-1` and `shop-2` of `tessera/docs/history-format.md`, and the durable-status order of §1.4;
 //! for version 3 of the format, several homes in one group (§1.1.2), the same for each home and the
 //! checks of the group's log that binds them ([`check`]); for version 4, several groups, the same
@@ -7,8 +7,8 @@
 //! **What it takes as given.** The operation specification, the invocations with their keys,
 //! bindings and arguments, and the committed log as the evidence that §7.2 lets it use: the order
 //! of the home's transitions (each entry advances the home revision by one), what was published
-//! and allocated, and so what is spent at a revision (§1.1.1, L2146). It never takes a logged
-//! answer as an expected result (L2128): every outcome, read, status and receipt is computed again
+//! and allocated, and so what is spent at a revision (§1.1.1, L2148). It never takes a logged
+//! answer as an expected result (L2130): every outcome, read, status and receipt is computed again
 //! from the operation specification over the log's order and compared with what the log records
 //! and with what each caller received. Where the specification leaves a part open (the detail of
 //! a `shop-1` rejection it does not fix, the OID a new object is published under), the recorded
@@ -24,7 +24,7 @@
 //! it (§0.1). Positions are chosen greedily in order of invocation, the earliest that real time
 //! allows, which finds a placement whenever one exists, the constraints being of the form "after".
 //! `NotAdmitted` and `OutcomeUnknown` stand outside the order and are checked against rules 5 and
-//! 6 of §1.4 (L2130): a refused delivery never runs, and a refusal never carries a reason that
+//! 6 of §1.4 (L2132): a refused delivery never runs, and a refusal never carries a reason that
 //! §1.4 requires recorded.
 //!
 //! **What version 2 of the format lets it check besides** (§1.5, §1.1.1, Appendix A): that each
@@ -59,7 +59,7 @@
 //! to that home (TESSERA v1.6 §1.1.2) and declared by the binding; the position is an observation
 //! of publication of that home, committed before the completion and after a delivery that could
 //! run the key; nothing is published under the OID there through it; the reason is 11 exactly
-//! where the prefix through it shows the OID spent (§1.1.1, L2146); and an OID found spent is never
+//! where the prefix through it shows the OID spent (§1.1.1, L2148); and an OID found spent is never
 //! published there later. One naming the turn's own home for an OID of no range its state holds is
 //! `NotYetPublished`, and the OID is of no range the history shows reserved to another home before
 //! the key's first delivery (TESSERA v1.6 §1.2 rule 5 'An OID that no home holds').
@@ -73,7 +73,7 @@
 //! as §1.1.3, §1.1.4's table and §1.2's rules 2, 5 and 7 say ([`shop2`]).
 //!
 //! **What version 5 adds** (TM5's slice 5q; TESSERA v1.6 §1.3 L572, §2.1 L912 and L914, Appendix
-//! A L3294): each completion's dependency set, "each published object of the turn's own home that
+//! A L3297): each completion's dependency set, "each published object of the turn's own home that
 //! it read, tested, or stored into, counted once", with the version that it read
 //! ([`Oracle::dependency_set`]): each object once, in the format's order, at most 10,000; each a
 //! published object of the home in the state the evaluation read, so neither one the completion
@@ -103,7 +103,7 @@
 //! session is compacted, and a `closed` answer to a close of a session the range holds stands
 //! there. A range that the certified coverage already holds changes nothing, which the
 //! specification allows (L855: "Closing a certified range again ... restarts nothing"; §7.3 step
-//! 10, L2533): a note, since the format says the port does not commit it.
+//! 10, L2535): a note, since the format says the port does not commit it.
 //!
 //! **What version 8 adds** (TM6's slice 6d; TESSERA v1.6 §1.5 'The disposition of a compacted
 //! session' L846 to L849, 'Monotonic IDs, retired ranges, and horizons' L857 to L859, 'Pinned
@@ -111,7 +111,7 @@
 //! the compaction of a run of sessions to a retired range, `compactRange`
 //! ([`Oracle::compact_range`]). Its run is the sessions of its range that no earlier compaction
 //! retired, sessions the home never saw among them. The range lies within the home's certified
-//! coverage and the ranges retired before (L2864: no retired range "committed without the
+//! coverage and the ranges retired before (L2867: no retired range "committed without the
 //! authority's certification"); every session of the run is closed (condition 1), has every
 //! completion retired (condition 2) and has had `T_retire` credited since the verified inclusion
 //! of the closure that first closed it (condition 4, L857); and `admitted` names exactly the
@@ -132,7 +132,7 @@
 //! was held ([`Oracle::outbox_refusal`]). An `outboxControl` takes the home's slot of serialized
 //! admission.
 //!
-//! **What version 10 adds** (TM6's slice 6j; TESSERA v1.6 §6.4.1 L1596 to L1598, §7.6 L2657):
+//! **What version 10 adds** (TM6's slice 6j; TESSERA v1.6 §6.4.1 L1596 to L1598, §7.6 L2659):
 //! `stock-1`'s `sellOneFor: a andOneFor: b`, two sales in one request ([`TWO_SALES`]), whose
 //! committed completion enqueues two instructions, ordinals 1 and 2, so that one key's
 //! association holds two items. Their lifecycle is judged per item as version 9's; what a key of
@@ -146,7 +146,7 @@
 //! it held `registered` on a lookup answered `unknown` after a `forget`, and that the home never
 //! registers such an item again are [`outbox`]'s.
 //!
-//! **What version 12 adds** (TM6's slice 6o; TESSERA v1.6 §6.4.2 L1638, Appendix A L3298): the
+//! **What version 12 adds** (TM6's slice 6o; TESSERA v1.6 §6.4.2 L1638, Appendix A L3301): the
 //! attempt each call to the recipient was sent under, and when, by which [`outbox`] judges the call
 //! rather than by the effect's latest attempt; and `shop-2`'s requests `countOf:`
 //! ([`COUNT_OF`]), `enqueueMany:` ([`ENQUEUE_MANY`]), whose key may own up to sixteen items, and
@@ -201,7 +201,7 @@ pub enum Check {
     /// §6.4.1, §6.4.5): an `outboxControl` change that names no item of its home, follows no
     /// order of the lifecycle (L1607: Pending → Registered → Dispatching → Resolved → compacted,
     /// UnresolvedDelivery left only by reconciliation, L1616), names a compacted item again, or
-    /// compacts one that is not resolved (no discard, L1787); a change that comes before the
+    /// compacts one that is not resolved (no discard, L1789); a change that comes before the
     /// journal's answer that allows it (registered, authorized with its attempt, resolved,
     /// acknowledged, or a reconciliation); an `outboxControl` that registers some items of a key
     /// and not the others (the format: "The items of one key are registered together, in one
@@ -217,7 +217,7 @@ pub enum Check {
     /// effect's last, or, for a recipient without idempotency, beyond the one attempt that each
     /// reconciliation allows (L1638: "durably authorize at most one outbound attempt").
     Journal,
-    /// Version 9 ([`outbox`]; §6.4.1 L1626, §6.4.2, §7.6 L2656): a dispatch to the test
+    /// Version 9 ([`outbox`]; §6.4.1 L1626, §6.4.2, §7.6 L2658): a dispatch to the test
     /// recipient that is not under the effect's latest authorization still open, a second order
     /// under one attempt of a recipient without idempotency, a second order or an `exists` with
     /// no order before it from an idempotent one (the defect "seen before create"), an op or an
@@ -247,7 +247,7 @@ pub enum Check {
     /// for a lookup, a close or a request that enqueues nothing, or while the group's outbox held
     /// no item (§2.4 L1022, L1023).
     NotAdmitted,
-    /// `NotYetPublished` or `ObjectGone` that the committed prefix contradicts (§1.1.1, L2146).
+    /// `NotYetPublished` or `ObjectGone` that the committed prefix contradicts (§1.1.1, L2148).
     Spent,
     /// A logged observation whose answer is not the one at its position.
     Observation,
@@ -261,7 +261,7 @@ pub enum Check {
     Retirement,
     /// A compaction that conditions 1, 2 and 4 of §1.5 do not allow; from version 8 also a
     /// retired range outside the home's certified coverage and the ranges retired before (§1.5
-    /// L864, L866; L2864).
+    /// L864, L866; L2867).
     Compaction,
     /// A tick that the ledger of elapsed time does not allow (§1.5 'Ticks').
     Ledger,
@@ -285,7 +285,7 @@ pub enum Check {
     /// publication to make room for the second, a `NoOp` that confirms no strict query of the
     /// home, in the term of both (TESSERA v1.6 §2.3 L955 'Within two entries': "Where no other
     /// work waits, an observation follows an observation, and the leader makes no entry between
-    /// them to make room for it"; §7.2 L2289).
+    /// them to make room for it"; §7.2 L2291).
     Publication,
     /// Version 3 (TM5's slice 5e2): `NotYetPublished` or `ObjectGone` naming another home that
     /// rests on no observation of publication there as §1.2 rule 5 requires: the position named is
@@ -300,7 +300,7 @@ pub enum Check {
     /// the OID, or naming the turn's own home for an OID of a range that the history shows
     /// reserved to another home before the key's first delivery that could run it.
     Range,
-    /// Version 5 (TM5's slice 5q; TESSERA v1.6 §1.3 L572, §2.1 L912 and L914, Appendix A L3294):
+    /// Version 5 (TM5's slice 5q; TESSERA v1.6 §1.3 L572, §2.1 L912 and L914, Appendix A L3297):
     /// a completion's dependency set that is not one: an object named twice or out of the
     /// format's order, past the bound, not a published object of the home before the completion,
     /// without an object the completion changed, or without one that its operation reads or
@@ -373,7 +373,7 @@ impl fmt::Display for Finding {
 }
 
 /// The oracle's verdict: the history is accepted when nothing is rejected. Notes report what is
-/// legal and worth saying, such as a sender that reused an attempt ID (L2145).
+/// legal and worth saying, such as a sender that reused an attempt ID (L2147).
 #[derive(Clone, Debug, Default)]
 pub struct Verdict {
     pub rejections: Vec<Finding>,
@@ -1296,11 +1296,11 @@ const STOCK_READS: &[&str] = &[
     "sellOneFor:andOneFor:",
 ];
 
-/// Version 9's `stock-1` request `replenish: n reorderingBelow: t` (the format; §7.3 L2490).
+/// Version 9's `stock-1` request `replenish: n reorderingBelow: t` (the format; §7.3 L2492).
 const REORDERING: &str = "replenish:reorderingBelow:";
 
 /// Version 10's `stock-1` request `sellOneFor: a andOneFor: b`, two sales in one request (the
-/// format; TM6's slice 6j, §7.6 L2657: "two effects in one request").
+/// format; TM6's slice 6j, §7.6 L2659: "two effects in one request").
 const TWO_SALES: &str = "sellOneFor:andOneFor:";
 
 /// Version 12's `shop-2` request `countOf: label` (a query of `shop-1` and `shop-2` in every
@@ -1317,7 +1317,7 @@ const KEEP_ITEMS: &str = "keepItems:";
 /// `shop-1`'s `publishPriceList: c of: s`, which publishes `c + 1` objects from version 12.
 const PRICE_LIST: &str = "publishPriceList:of:";
 
-/// The most effects of one request (Appendix A L3298), and the largest `n` of `enqueueMany: n`.
+/// The most effects of one request (Appendix A L3301), and the largest `n` of `enqueueMany: n`.
 const MOST_EFFECTS: i128 = 16;
 
 /// The `shop-1` and `shop-2` requests that read the items in every outcome.
@@ -1666,7 +1666,7 @@ const INCLUSION_LAG_MICROS: u64 = 3_600_000_000;
 /// Appendix A: up to 256 records per control entry.
 const CONTROL_RECORDS: usize = 256;
 
-/// Appendix A L3294: a dependency set of at most 10,000 objects. The header does not carry it, and
+/// Appendix A L3297: a dependency set of at most 10,000 objects. The header does not carry it, and
 /// the format's version 5 names this bound ("a dependency set past its bound of 10,000 objects").
 const DEPENDENCY_SET: usize = 10_000;
 
@@ -1942,7 +1942,7 @@ impl<'h> Oracle<'h> {
         if matches!(hd.initial, Initial::Unknown) {
             let msg = format!(
                 "the operation specification {:?} is not one the checker knows (stock-1, shop-1, \
-                 shop-2): it cannot compute the results again (§7.2, L2128)",
+                 shop-2): it cannot compute the results again (§7.2, L2130)",
                 hd.operations
             );
             self.reject(Check::Unsupported, None, msg);
@@ -2054,7 +2054,7 @@ impl<'h> Oracle<'h> {
         for (seq, msg) in wrong {
             self.reject(Check::Delivery, Some(seq), msg);
         }
-        // A sender that reused an attempt ID for two deliveries of one key (L2145, L2191): the
+        // A sender that reused an attempt ID for two deliveries of one key (L2147, L2193): the
         // sender's fault, not the home's.
         let mut by_attempt: HashMap<(&Key, &str), Vec<&Delivery>> = HashMap::new();
         for d in &self.deliveries {
@@ -2111,7 +2111,7 @@ impl<'h> Oracle<'h> {
     /// Spent at a position (§1.1.1), from the committed prefix through it alone: published at or
     /// below it, or in an allocation block committed at or below it in a term earlier than the
     /// term of the entry at the position. Abandoned incarnations do not appear in the format;
-    /// nothing of a leader's allocation is used (L2075, L2146). `None` where the position is
+    /// nothing of a leader's allocation is used (L2077, L2148). `None` where the position is
     /// outside the log. From version 3 a block holds the OIDs of the home's own ranges alone,
     /// those whose upper half names the home (the format's 'Several homes'): an OID of another
     /// home's range, or of none, is in no block of this home whatever its serial.
@@ -2536,7 +2536,7 @@ impl<'h> Oracle<'h> {
                                  leader does not make (§2.3 L955 'Within two entries': \"Where \
                                  no other work waits, an observation follows an observation, and \
                                  the leader makes no entry between them to make room for it\"; \
-                                 §7.2 L2289)",
+                                 §7.2 L2291)",
                                 self.h.header.home, n.revision, first.revision, e.revision, e.term
                             );
                             self.reject(Check::Publication, Some(nseq), msg);
@@ -2574,7 +2574,7 @@ impl<'h> Oracle<'h> {
     }
 
     /// Version 3: two observations of publication of the home in a row, in one term (TESSERA
-    /// v1.6 §2.3 L955; §7.2 L2288), while a ready attempt of the home waited for the slot, which
+    /// v1.6 §2.3 L955; §7.2 L2290), while a ready attempt of the home waited for the slot, which
     /// would then have gone first. The leader chose the second once the first was committed and
     /// applied (§1.2 'Serialized admission': "The next entry waits until its predecessor is
     /// committed and applied"), so after the evaluation of every entry of the group's log before
@@ -2879,7 +2879,7 @@ impl<'h> Oracle<'h> {
     /// changes no closure and starts or restarts no delay. A range that the coverage already holds
     /// therefore changes nothing: TESSERA v1.6 allows it ("Closing a certified range again, or a
     /// wider range that contains it, therefore restarts nothing", L855; condition 4: "A later
-    /// `SessionClose` that covers the session again changes nothing"; §7.3 step 10, L2533: "Present
+    /// `SessionClose` that covers the session again changes nothing"; §7.3 step 10, L2535: "Present
     /// the same certification again: nothing may change"), and the format says that the same
     /// range again is not committed: a note.
     fn close_range(&mut self, seq: u64, e: &Entry, (lo, hi): (u64, u64)) {
@@ -2896,7 +2896,7 @@ impl<'h> Oracle<'h> {
                  coverage of the closures at revisions {at:?} already holds: it closes nothing \
                  and changes no delay, which §1.5 allows (L855: \"Closing a certified range \
                  again, or a wider range that contains it, therefore restarts nothing\"; §7.3 \
-                 step 10, L2533), where the format says that the same range again is not \
+                 step 10, L2535), where the format says that the same range again is not \
                  committed",
                 e.revision
             );
@@ -2915,7 +2915,7 @@ impl<'h> Oracle<'h> {
     /// - the range lies within the home's certified coverage, its `closeRange` entries before it,
     ///   together with the ranges retired before (the format; L864: no retired range may contain
     ///   a pinned session; L866: a session open at the authority pins "because no certified range
-    ///   can contain it"; L2864's broken variant, a retired range "committed without the
+    ///   can contain it"; L2867's broken variant, a retired range "committed without the
     ///   authority's certification");
     /// - every session of the run is closed at the home, by its own `close` or under a
     ///   `closeRange` (condition 1; a session still open pins, L864);
@@ -2925,7 +2925,7 @@ impl<'h> Oracle<'h> {
     ///   `SessionClose` that first covered that ID"), its own `close` where that came first;
     /// - `admitted` names exactly the sessions of the run under which a key was admitted at the
     ///   home (L840, L841, L846): none outside the run, so none of the range that an earlier
-    ///   compaction retired (§7.3 step 12, L2535: the records of the ranges that absorbed B's
+    ///   compaction retired (§7.3 step 12, L2537: the records of the ranges that absorbed B's
     ///   marker "do not hold B in their runs"), none without an admission, and none left out.
     ///
     /// A run that retires no session keeps no record (L846); the entry is still a retired range.
@@ -2949,7 +2949,7 @@ impl<'h> Oracle<'h> {
                      outside the home's certified coverage (its closeRange entries) and the ranges \
                      retired before: a retired range is committed only on the identity \
                      authority's certification (§1.5 L854, L864; L866: a session still open at \
-                     the authority pins, \"because no certified range can contain it\"; L2864: \
+                     the authority pins, \"because no certified range can contain it\"; L2867: \
                      a retired range \"committed without the authority's certification\")"
                 ),
             ));
@@ -3052,7 +3052,7 @@ impl<'h> Oracle<'h> {
                 let at = self.retired_at(x).map_or(0, |(rv, _)| rv);
                 format!(
                     "which the compaction at revision {at} retired: the run leaves it out, and its \
-                     disposition is read only from that compaction's record (§7.3 step 12, L2535)"
+                     disposition is read only from that compaction's record (§7.3 step 12, L2537)"
                 )
             } else if !had.contains(&x) {
                 "a session of its run under which no key was admitted at the home, which has \
@@ -3613,7 +3613,7 @@ impl<'h> Oracle<'h> {
     /// expected versions and changes; L573: a rejection bears them as a commit does). Checked:
     ///
     /// - each object once, in the order of the OIDs' bytes (the format), and no more than
-    ///   Appendix A's 10,000 objects (L3294; a turn past it is refused, nothing recorded);
+    ///   Appendix A's 10,000 objects (L3297; a turn past it is refused, nothing recorded);
     /// - each a published object of the home in the state the evaluation read, the prefix before
     ///   the completion's revision: not one the completion publishes, nor an object of another
     ///   home ("An object staged from another home is not in it"), nor an OID under which nothing
@@ -3660,7 +3660,7 @@ impl<'h> Oracle<'h> {
         if deps.len() > DEPENDENCY_SET {
             findings.push(format!(
                 "key {key} at revision {r} records a dependency set of {} objects, past \
-                 Appendix A's bound of {DEPENDENCY_SET} (L3294): the turn is refused with \
+                 Appendix A's bound of {DEPENDENCY_SET} (L3297): the turn is refused with \
                  LimitExceeded(dependencySet) and nothing is recorded (§1.3)",
                 deps.len()
             ));
@@ -3814,7 +3814,7 @@ impl<'h> Oracle<'h> {
     }
 
     /// `NotYetPublished` or `ObjectGone` recorded for a receiver the prefix shows published, if it
-    /// is: reported as a fact the committed prefix contradicts (§1.1.1, L2146).
+    /// is: reported as a fact the committed prefix contradicts (§1.1.1, L2148).
     fn unpublished_where_published(
         &mut self,
         s: Option<u64>,
@@ -3834,7 +3834,7 @@ impl<'h> Oracle<'h> {
             "ObjectGone"
         };
         let msg = format!(
-            "{name} for the receiver {}, which the prefix shows published at revision {} (§1.1.1, L2146)",
+            "{name} for the receiver {}, which the prefix shows published at revision {} (§1.1.1, L2148)",
             binding.receiver,
             self.published
                 .get(&binding.receiver)
@@ -4191,11 +4191,11 @@ impl<'h> Oracle<'h> {
 
     /// `stock-1` for a keyed request, with the count `count`, in a history of `version`: from
     /// version 9 also `replenish: n reorderingBelow: t`, which adds `n` and then, only while the
-    /// count is below `t`, enqueues `[#shipOrder, 'reorder']` (the format; §7.3 L2490, "a mutation
+    /// count is below `t`, enqueues `[#shipOrder, 'reorder']` (the format; §7.3 L2492, "a mutation
     /// whose turn enqueues an effect only on a condition that it finds false"); from version 10
     /// also `sellOneFor: a andOneFor: b`, sold out below a count of 2 with `sellOneFor:`'s failure
     /// and nothing changed, otherwise the count less 2 and `[#shipOrder, a]` and `[#shipOrder, b]`
-    /// enqueued in that order, ordinals 1 and 2 (the format; §7.6 L2657).
+    /// enqueued in that order, ordinals 1 and 2 (the format; §7.6 L2659).
     fn stock_request(b: &Binding, count: i128, version: u64) -> RequestOutcome {
         let sale = |order: &Value| {
             if count < 1 {
@@ -4495,7 +4495,7 @@ impl<'h> Oracle<'h> {
     /// is wrong, if it is: its detail names the OID qualified by the timeline, the home, and the
     /// position of the fact, which is the home's state at the serialization point (§1.2, rule 5),
     /// the revision before the entry or the entry's own; the prefix through that position decides
-    /// spent (§1.1.1, L2146). From version 3 an OID of no range that the state there holds is in
+    /// spent (§1.1.1, L2148). From version 3 an OID of no range that the state there holds is in
     /// none of the home's blocks, so it is `NotYetPublished`, and it is not of a range that the
     /// history shows reserved to another home before `start`, the first invocation of a delivery
     /// that could run the key (TESSERA v1.6 §1.2 rule 5 'An OID that no home holds';
@@ -4756,8 +4756,8 @@ impl<'h> Oracle<'h> {
     /// that could have run the key was invoked (at `start`: its request is sent after the
     /// attempt's staging began); nothing is published under `x` in `B`'s state through `p`; and
     /// the reason is 11 exactly where the prefix of `B` through `p` shows `x` spent (§1.1.1,
-    /// L2146). An OID spent there is never published at `B` afterwards (§1.1.1 'Spent OIDs',
-    /// L2264).
+    /// L2148). An OID spent there is never published at `B` afterwards (§1.1.1 'Spent OIDs',
+    /// L2266).
     #[allow(clippy::too_many_arguments)]
     fn foreign_claim(
         &self,
@@ -4916,7 +4916,7 @@ impl<'h> Oracle<'h> {
                 let msg = format!(
                     "{what}: {name} for OID {x}, which home {home} published at revision {q}, at \
                      or before the observation's revision {p}, where the rejection says nothing \
-                     is published (§1.1.1, L2146)"
+                     is published (§1.1.1, L2148)"
                 );
                 out.push((Check::Spent, None, msg));
                 return out;
@@ -4934,7 +4934,7 @@ impl<'h> Oracle<'h> {
             let msg = format!(
                 "{what}: {name} for OID {x}, under which nothing is published at home {home} \
                  through revision {p}; the prefix through it {why} term {}, the term of the \
-                 observation (§1.1.1 'Spent OIDs', L2146)",
+                 observation (§1.1.1 'Spent OIDs', L2148)",
                 at.term
             );
             out.push((Check::Spent, None, msg));
@@ -4943,7 +4943,7 @@ impl<'h> Oracle<'h> {
             let msg = format!(
                 "OID {x}, which {what} found spent at home {home} at revision {p}, published there \
                  at revision {q}: if nothing is published under an OID at a position where it is \
-                 spent, nothing ever will be (§1.1.1 'Spent OIDs'; §7.2 L2264)"
+                 spent, nothing ever will be (§1.1.1 'Spent OIDs'; §7.2 L2266)"
             );
             out.push((Check::NeverPublished, Some(pseq), msg));
         }
@@ -5199,7 +5199,7 @@ impl<'h> Oracle<'h> {
                                     "NotAdmitted({reason}) at a home whose whole log publishes \
                                      {objects} object(s): a dependency set holds published \
                                      objects of the turn's own home (§1.3 L572), so none here \
-                                     passes Appendix A's bound of {DEPENDENCY_SET} (L3294), and a \
+                                     passes Appendix A's bound of {DEPENDENCY_SET} (L3297), and a \
                                      request is refused with LimitExceeded naming a bound it \
                                      passes (§2.5, row 1)"
                                 );
@@ -6063,7 +6063,7 @@ impl<'h> Oracle<'h> {
             let msg = if requests_with_binding > 0 {
                 format!(
                     "every delivery of key {key} presenting its binding was refused, and the key is recorded at revision \
-                     {crev} (§1.4, rule 6; §7.2, L2145)"
+                     {crev} (§1.4, rule 6; §7.2, L2147)"
                 )
             } else if lookups > 0 {
                 format!(

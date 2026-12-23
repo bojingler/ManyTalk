@@ -1,4 +1,4 @@
-"The fetch window of a staging (TESSERA §1.2 rule 6, 'Evidence awaiting verification': 'An attempt's staging has at most the fetch window of replies unanswered or unverified at one time', the profile's 16; 'The bound': 'The limits of an attempt's fetches together never exceed it'; §7.2 L2294; TM5's slice 5e5c), and the bound on what staging counted, fact charges included (§1.2 rule 6, L462; §7.2 L2212; TESSERA v1.6, slice 5n), on the ground of TesseraStagingCase: the case's home, B, supplies, and each test opens a further home that stages; L2212's case opens one more, whose object B's link holds, so that the stager's closure reaches a third home (closureBytesOf:home:). The world's fetch log gives, for the fetches for reading (a limit above zero, so that the leader's probes, of limit zero, are left out), the most on their way at once and the most bytes their limits came to at once (windowOf:), and the arrival of the last reply to a fetch of some roots (lastReplyTo:); its observation log gives the time each request for observations was made (requestTimes), which the stager's leader's records of its requests name the attempts of (TesseraHome requesterRecords), and how many answers have come back (observationAnswers). A supplier that signs one member to a reply (#signEach) makes a closure of 182 objects take 182 fetches; a large object (TesseraShopFixture publishBlob:) does not fit a share of what a small bound has left; the fault #holdFetchesOf holds back the fetch of one OID until #releaseFetchesOf, and #holdObservations a home's requests for observations until #releaseObservations."
+"The fetch window of a staging (TESSERA §1.2 rule 6, 'Evidence awaiting verification': 'An attempt's staging has at most the fetch window of replies unanswered or unverified at one time', the profile's 16; 'The bound': 'The limits of an attempt's fetches together never exceed it'; §7.2 L2296; TM5's slice 5e5c), and the bound on what staging counted, fact charges included (§1.2 rule 6, L462; §7.2 L2214; TESSERA v1.6, slice 5n), on the ground of TesseraStagingCase: the case's home, B, supplies, and each test opens a further home that stages; L2214's case opens one more, whose object B's link holds, so that the stager's closure reaches a third home (closureBytesOf:home:). The world's fetch log gives, for the fetches for reading (a limit above zero, so that the leader's probes, of limit zero, are left out), the most on their way at once and the most bytes their limits came to at once (windowOf:), and the arrival of the last reply to a fetch of some roots (lastReplyTo:); its observation log gives the time each request for observations was made (requestTimes), which the stager's leader's records of its requests name the attempts of (TesseraHome requesterRecords), and how many answers have come back (observationAnswers). A supplier that signs one member to a reply (#signEach) makes a closure of 182 objects take 182 fetches; a large object (TesseraShopFixture publishBlob:) does not fit a share of what a small bound has left; the fault #holdFetchesOf holds back the fetch of one OID until #releaseFetchesOf, and #holdObservations a home's requests for observations until #releaseObservations."
 Class {
 	#name : #TesseraFetchWindowTest,
 	#superclass : #TesseraStagingCase,
@@ -13,7 +13,7 @@ TesseraFetchWindowTest >> attemptAt: aStager reading: someStandIns token: aToken
 
 { #category : #checks }
 TesseraFetchWindowTest >> checkNamedWhole: aDigest oids: aCount in: someRequests [
-	"The attempt of aDigest is named in exactly one of someRequests, with every one of the aCount OIDs it awaits, and left out of none (§7.2 L2294: 'Each must then be named whole, with every OID of B that it awaits, in one request'; TesseraHome requesterRecords: named { digest. awaited. named. began }, left { digest. awaited })."
+	"The attempt of aDigest is named in exactly one of someRequests, with every one of the aCount OIDs it awaits, and left out of none (§7.2 L2296: 'Each must then be named whole, with every OID of B that it awaits, in one request'; TesseraHome requesterRecords: named { digest. awaited. named. began }, left { digest. awaited })."
 	| named |
 	named := OrderedCollection new.
 	someRequests do: [ :each | (each at: 4) do: [ :entry | entry first = aDigest ifTrue: [ named add: entry ] ] ].
@@ -25,7 +25,7 @@ TesseraFetchWindowTest >> checkNamedWhole: aDigest oids: aCount in: someRequests
 
 { #category : #checks }
 TesseraFetchWindowTest >> checkRequests: someRequests at: someTimes name: aDigest after: aTime [
-	"Every one of someRequests, made at someTimes, that names the attempt of aDigest was made at or after aTime, when the last reply to its fetches of B arrived (§7.2 L2294: 'Neither may await B while a fetch of B that it knows to make is unsent or unanswered')."
+	"Every one of someRequests, made at someTimes, that names the attempt of aDigest was made at or after aTime, when the last reply to its fetches of B arrived (§7.2 L2296: 'Neither may await B while a fetch of B that it knows to make is unsent or unanswered')."
 	1 to: someRequests size do: [ :each |
 		((someRequests at: each) at: 4) do: [ :entry |
 			entry first = aDigest ifTrue: [
@@ -40,7 +40,7 @@ TesseraFetchWindowTest >> digestOf: anAttempt [
 
 { #category : #helpers }
 TesseraFetchWindowTest >> largeOids [
-	"The OIDs of B the large binding declares, more than the fetch window holds (§7.2 L2294), and k, the OIDs one request names, scaled to them (reported in docs/profile.md), so that the large binding is named whole only in a request of its own."
+	"The OIDs of B the large binding declares, more than the fetch window holds (§7.2 L2296), and k, the OIDs one request names, scaled to them (reported in docs/profile.md), so that the large binding is named whole only in a request of its own."
 	^ 40
 ]
 
@@ -150,7 +150,7 @@ TesseraFetchWindowTest >> testAStagingKeepsTheWindowOfFetchesOnTheirWayAndStages
 
 { #category : #tests }
 TesseraFetchWindowTest >> testNeitherAwaitsTheHomeWhileAFetchOfItIsUnsentOrUnanswered [
-	"§7.2 L2294 (TM5's slice 5e5c): a key declares two OIDs of B under which nothing is published, X1, whose fetch is answered at once, and X2, whose fetch is held back; a large binding behind it declares 40 such OIDs, more than the fetch window of 16 holds at once, at a stager whose k is 40. The large binding's fetches go 16 at a time, and it awaits B only once all 40 are answered; the first key awaits B only once X2 is answered, though X1 was answered long before. Each is then named whole, with every OID of B it awaits, in one request, and is decided Rejected(NotYetPublished). The run reports when each was named beside the last reply to its fetches."
+	"§7.2 L2296 (TM5's slice 5e5c): a key declares two OIDs of B under which nothing is published, X1, whose fetch is answered at once, and X2, whose fetch is held back; a large binding behind it declares 40 such OIDs, more than the fetch window of 16 holds at once, at a stager whose k is 40. The large binding's fetches go 16 at a time, and it awaits B only once all 40 are answered; the first key awaits B only once X2 is answered, though X1 was answered long before. Each is then named whole, with every OID of B it awaits, in one request, and is decided Rejected(NotYetPublished). The run reports when each was named beside the last reply to its fetches."
 	| unused x1 x2 larges largeOids stager small large smallReply largeReply early requests times window smallLast largeLast |
 	unused := self unpublishedOfB: self largeOids + 2.
 	x1 := unused first.
@@ -185,7 +185,7 @@ TesseraFetchWindowTest >> testNeitherAwaitsTheHomeWhileAFetchOfItIsUnsentOrUnans
 	self checkRequests: requests at: times name: (self digestOf: large) after: largeLast.
 	window := self windowOf: largeOids.
 	self assert: window first equals: TesseraProfile fetchWindow.
-	Transcript show: 'fetch window, L2294: X1 answered at ' , (self lastReplyTo: { x1 oid }) printString , ' ms, X2 at ' , smallLast printString , ' ms, the large binding''s 40 fetches at most ' , window first printString , ' at once, its last answered at ' , largeLast printString , ' ms; requests made at ' , times printString , ' ms naming ' , (requests collect: [ :each | (each at: 4) collect: [ :entry | entry at: 3 ] ]) printString , ' OIDs'; cr
+	Transcript show: 'fetch window, L2296: X1 answered at ' , (self lastReplyTo: { x1 oid }) printString , ' ms, X2 at ' , smallLast printString , ' ms, the large binding''s 40 fetches at most ' , window first printString , ' at once, its last answered at ' , largeLast printString , ' ms; requests made at ' , times printString , ' ms naming ' , (requests collect: [ :each | (each at: 4) collect: [ :entry | entry at: 3 ] ]) printString , ' OIDs'; cr
 ]
 
 { #category : #tests }
@@ -231,7 +231,7 @@ TesseraFetchWindowTest >> observationAnswers [
 
 { #category : #tests }
 TesseraFetchWindowTest >> testAFactChargePastTheBoundIsRefusedLimitExceededInEitherOrder [
-	"§7.2 L2212 (TESSERA v1.6, slice 5n; §1.2 rule 6, 'The bound', L462: the fact charge of a fact that is to be staged establishes that a binding does not fit as a size does, 'so the order in which sizes and facts arrive does not decide it'): a further home D publishes a shelf X, and B a link R holding it, its key declaring X for reading. At a stager of one place whose bound holds R's closure, R and X, with their fact charges and one fact charge more but one byte, a key reads R beside an OID of B under which nothing is published. The stager awaits B once its fetches of B are answered, whether X, of D, is staged or not (§7.2 L2294). With B's observations held until X is staged, the answer's fact charge takes the count one byte past the bound; with X's fetches held until B's answer has arrived, the fact charge comes first, before the closure is staged, and X no longer fits what the bound has left. Both attempts are refused NotAdmitted(LimitExceeded(stagedBytes)), neither UnstagedDependency."
+	"§7.2 L2214 (TESSERA v1.6, slice 5n; §1.2 rule 6, 'The bound', L462: the fact charge of a fact that is to be staged establishes that a binding does not fit as a size does, 'so the order in which sizes and facts arrive does not decide it'): a further home D publishes a shelf X, and B a link R holding it, its key declaring X for reading. At a stager of one place whose bound holds R's closure, R and X, with their fact charges and one fact charge more but one byte, a key reads R beside an OID of B under which nothing is published. The stager awaits B once its fetches of B are answered, whether X, of D, is staged or not (§7.2 L2296). With B's observations held until X is staged, the answer's fact charge takes the count one byte past the bound; with X's fetches held until B's answer has arrived, the fact charge comes first, before the closure is staged, and X no longer fits what the bound has left. Both attempts are refused NotAdmitted(LimitExceeded(stagedBytes)), neither UnstagedDependency."
 	| other x replies response root unused bound stager after answers before |
 	other := self openStager: [ :each | each ].
 	x := (self submit: #publishLink:holding: with: { 1. nil } at: other token: 'x') result oid.
@@ -260,5 +260,5 @@ TesseraFetchWindowTest >> testAFactChargePastTheBoundIsRefusedLimitExceededInEit
 	self fault: { #releaseFetchesOf. x } asReadOnlyCopy.
 	self assert: (self run: [ before size > 0 ] within: 1000) description: 'the second attempt was not decided'.
 	self assert: (self responseOn: before) isRefused: #'LimitExceeded(stagedBytes)'.
-	Transcript show: 'a fact charge past the bound, L2212, bound ' , bound printString , ' bytes: B''s answer after the closure and before it, LimitExceeded(stagedBytes) both'; cr
+	Transcript show: 'a fact charge past the bound, L2214, bound ' , bound printString , ' bytes: B''s answer after the closure and before it, LimitExceeded(stagedBytes) both'; cr
 ]

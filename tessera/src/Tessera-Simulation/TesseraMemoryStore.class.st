@@ -266,7 +266,7 @@ TesseraMemoryStore >> termAt: anIndex [
 
 { #category : #checkpoints }
 TesseraMemoryStore >> compactThrough: aCut by: anIncarnation [
-	"Drop the entries through aCut, a qualifying checkpoint's cut (§2.4, §5.1), when the copy of every home of my group covers it — each one's cut at aCut or later, verified now (coveredCut) — and never further, so that what the prefix did stays in the copies (L1004) and the group's log keeps whatever one of its homes still needs; the bytes the entries took are free again (L2545). The base's term is the cut's entry's. A cut I cannot drop through changes nothing. The record of eligibility stays: what lies at or below the base was committed. Answers my base."
+	"Drop the entries through aCut, a qualifying checkpoint's cut (§2.4, §5.1), when the copy of every home of my group covers it — each one's cut at aCut or later, verified now (coveredCut) — and never further, so that what the prefix did stays in the copies (L1004) and the group's log keeps whatever one of its homes still needs; the bytes the entries took are free again (L2547). The base's term is the cut's entry's. A cut I cannot drop through changes nothing. The record of eligibility stays: what lies at or below the base was committed. Answers my base."
 	| covered cutTerm |
 	self checkWriter: anIncarnation.
 	(aCut > base and: [ aCut <= self lastIndex ]) ifFalse: [ ^ base ].

@@ -1,4 +1,4 @@
-"The test journal and the test recipient of NonProduction mode, alone (TESSERA §6.4.1 L1594–L1626, §6.4.2 L1628–L1638, §6.4.5 L1774–L1787, §7.6 L2656; TM6's slice 6g): registration idempotent for the same association and quarantined for another; authorization before dispatch, at most one attempt outstanding for a recipient without atomic idempotency, an unknown outcome unresolved until reconciliation, and for an idempotent recipient resolved by a retry under the same effect ID; reconciliation as the operator's part; acknowledgment, the compaction evidence, only of a resolution; the faults; createIfAbsent's one order; and the counterexample of a recipient that marks an ID seen before it creates the order. A registration here is a JREG built by TesseraRecords over a key of the shop's and stand-in structures for the rest, which the journal reads only for the key and the effects."
+"The test journal and the test recipient of NonProduction mode, alone (TESSERA §6.4.1 L1594–L1626, §6.4.2 L1628–L1638, §6.4.5 L1776–L1789, §7.6 L2658; TM6's slice 6g): registration idempotent for the same association and quarantined for another; authorization before dispatch, at most one attempt outstanding for a recipient without atomic idempotency, an unknown outcome unresolved until reconciliation, and for an idempotent recipient resolved by a retry under the same effect ID; reconciliation as the operator's part; acknowledgment, the compaction evidence, only of a resolution; the faults; createIfAbsent's one order; and the counterexample of a recipient that marks an ID seen before it creates the order. A registration here is a JREG built by TesseraRecords over a key of the shop's and stand-in structures for the rest, which the journal reads only for the key and the effects."
 Class {
 	#name : #TesseraTestJournalTest,
 	#superclass : #TestCase,
@@ -41,7 +41,7 @@ TesseraTestJournalTest >> testANonIdempotentRecipientMakesAnOrderEachTime [
 
 { #category : #tests }
 TesseraTestJournalTest >> testARecipientThatMarksSeenBeforeCreatingLosesTheOrder [
-	"§6.4.2 ('Writing seen before creating the order is not equivalent'), §7.6 L2656: a recipient that marks an effect ID seen and then crashes before it creates the order answers the retry #exists, and no order was ever made — the counterexample a dispatcher that trusts such a recipient yields."
+	"§6.4.2 ('Writing seen before creating the order is not equivalent'), §7.6 L2658: a recipient that marks an effect ID seen and then crashes before it creates the order answers the retry #exists, and no order was ever made — the counterexample a dispatcher that trusts such a recipient yields."
 	| recipient |
 	recipient := TesseraTestRecipient seenBeforeCreate.
 	recipient crashBetweenSeenAndCreate.
@@ -70,7 +70,7 @@ TesseraTestJournalTest >> testARegistrationIsIdempotentAndAnotherAssociationIsQu
 
 { #category : #tests }
 TesseraTestJournalTest >> testAcknowledgmentFollowsOnlyAResolution [
-	"§1.5, §6.4.5 L1778, L1787: the compaction evidence is given for a resolved effect, the same again for one acknowledged already; an effect not resolved is refused, since there is no discard."
+	"§1.5, §6.4.5 L1780, L1789: the compaction evidence is given for a resolved effect, the same again for one acknowledged already; an effect not resolved is refused, since there is no discard."
 	| journal acknowledged |
 	journal := TesseraTestJournal forIdempotentRecipient: true.
 	journal register: (self registrationOf: 't1' effects: { { 0. 7. self instruction: 1 } } binding: #(1 1)).
@@ -121,7 +121,7 @@ TesseraTestJournalTest >> testCreateIfAbsentMakesOneOrderAndRejectsOtherData [
 
 { #category : #tests }
 TesseraTestJournalTest >> testReconciliationResolvesOrAuthorizesOneFurtherAttempt [
-	"§6.4.1 L1616, §6.4.5 L1783: an unresolved effect is left only by reconciliation, the operator's part: it resolves the effect with its own evidence, or authorizes one further attempt; neither applies to an effect that is not unresolved. A report of the latest attempt again answers the state it left (a lost answer reported again; TM6's slice 6h); one of an attempt that is not the latest is stale."
+	"§6.4.1 L1616, §6.4.5 L1785: an unresolved effect is left only by reconciliation, the operator's part: it resolves the effect with its own evidence, or authorizes one further attempt; neither applies to an effect that is not unresolved. A report of the latest attempt again answers the state it left (a lost answer reported again; TM6's slice 6h); one of an attempt that is not the latest is stale."
 	| journal |
 	journal := TesseraTestJournal forIdempotentRecipient: false.
 	journal register: (self registrationOf: 't1' effects: { { 0. 7. self instruction: 1 }. { 1. 9. self instruction: 2 } } binding: #(1 1)).
@@ -144,7 +144,7 @@ TesseraTestJournalTest >> testReconciliationResolvesOrAuthorizesOneFurtherAttemp
 
 { #category : #tests }
 TesseraTestJournalTest >> testTheJournalsFaults [
-	"§6.4.5 L1780–L1782: while unavailable the journal refuses every call and records nothing; a lost reply and an ambiguous one each answer so, the call having taken effect."
+	"§6.4.5 L1782–L1784: while unavailable the journal refuses every call and records nothing; a lost reply and an ambiguous one each answer so, the call having taken effect."
 	| journal |
 	journal := TesseraTestJournal forIdempotentRecipient: true.
 	journal beUnavailable.

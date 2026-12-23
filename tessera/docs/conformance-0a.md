@@ -19,7 +19,7 @@ states (decision T38):
 - **The trust layer's part of 0a is not built.** The suite is TS-0, which checks structure and
   identities and signs nothing; there are no secure channels, and the issuer's credential and
   floor are TS-0 records the identity authority makes at initialization. §6.5's rules for 0a
-  (L2045–2051) are not claimed; they come with milestone TM7.
+  (L2047–2053) are not claimed; they come with milestone TM7.
 - **`CodeControl` and resident code are not built.** A home's manifest identity is the digest of
   its deployment's name, every node of a group running one corpus; code manifests are not claimed.
 
@@ -47,7 +47,7 @@ records (§7.1, "What a step claims").
 The fault budget is that of the home group's voters: one voter domain of three (Appendix A). It
 does not cover the trusted dependencies (§6.3); each is stated here with its own budget.
 
-- **The identity authority** (§6.4.1): a single instance, as Phase 0 allows (L3330): an actor on a
+- **The identity authority** (§6.4.1): a single instance, as Phase 0 allows (L3333): an actor on a
   simulated group, a process of its own across processes (T41), every act recorded in its journal
   before it is answered and its state what the journal's replay rebuilds. Its fault budget is
   none: it is one instance. An outage stops nothing while the leases a quorum holds last (with
@@ -59,7 +59,7 @@ does not cover the trusted dependencies (§6.3); each is stated here with its ow
 - **Storage**: a voter's store keeps what it acknowledged; every record carries a checksum
   verified on read, and damage stops the voter until it is rebuilt from its peers (§2.1, §7.3).
   A rebuilt voter keeps its term and vote where their record verifies; where it does not, the
-  rebuild is refused and the voter votes no more under its membership (L893, L2482; slice 5p).
+  rebuild is refused and the voter votes no more under its membership (L893, L2484; slice 5p).
   Its budget is the voter's: one voter's storage may fail.
 - **Timers**: the leader's monotonic timer for the ledger of elapsed time, assumed to run at no
   more than 1.01 times real time (Appendix A, an assumption); a lease holder's clock counts through
@@ -143,7 +143,7 @@ other homes, declared dependencies and staging, observations of publication, enr
 key rotation and revocation; certified coverage, retired ranges, horizons, pins, and the outbox
 lifecycle against the journal and the recipient.
 
-**Since TESSERA v1.6** (2026-12-05), L2097 places in 0a the coverage of a range of one session that
+**Since TESSERA v1.6** (2026-12-05), L2099 places in 0a the coverage of a range of one session that
 a close on the authority's certification records (L821); this report was written under v1.5, which
 left all certified coverage to 0c. TM6's slice 6a builds it (2026-12-15): a certification of one
 session now closes the range of one and records it as certified coverage
@@ -151,26 +151,26 @@ session now closes the range of one and records it as certified coverage
 
 **Since its second draft** (2026-12-15), v1.6 also bounds the sessions open at a home and at the
 authority, with the refusal `LimitExceeded(openSessions)` (L617, L813, L1093) and the case 'Open
-sessions at their bounds' (L2538); the bound at a home is §1.4's, so 0a's (L2096). TM6's slice 6b
+sessions at their bounds' (L2540); the bound at a home is §1.4's, so 0a's (L2098). TM6's slice 6b
 builds the bound at the authority (2026-12-15: no session is issued while 100,000 are open there, a
 count the suites scale), and slice 6e the bound at a home. This report claims neither: its next
 version does, once both are built.
 
 **Two ledger cases were not run** (found 2026-12-16). "What was tested" below names the ledger's
-cases of §7.3 that 0a enables; two of them have no case: 'Leaders that do not stay' (L2508 to
-L2513: the leader changed at intervals, a new leader's timer started far from the last one's, each
-term's credit and each waiting tail's sampled span asserted) and 'A delayed anchor' (L2515 to
-L2520: a compaction's commit, or the leader's knowledge of it, held back past its period). The
+cases of §7.3 that 0a enables; two of them have no case: 'Leaders that do not stay' (L2510 to
+L2515: the leader changed at intervals, a new leader's timer started far from the last one's, each
+term's credit and each waiting tail's sampled span asserted) and 'A delayed anchor' (L2517 to
+L2522: a compaction's commit, or the leader's knowledge of it, held back past its period). The
 ledger's own cases (`TesseraLedgerTest`) and retirement across a change of leader are run. TM6's
-slice 6d2b builds them (2026-12-16; [ROADMAP.md](../ROADMAP.md)), but for L2520's late commit
+slice 6d2b builds them (2026-12-16; [ROADMAP.md](../ROADMAP.md)), but for L2522's late commit
 across a change of leader, which slice 6n builds once the simulated Raft node holds eligibility
 back from one entry on (2026-12-17); this report's next version claims what is built.
 
 **A fault found later** (2026-12-18, slice 6n). §7.3's steps 1 to 12 under leaders that do not stay
 found that a checkpoint's content carried each voter's own allocation cursors, which differ once
 every voter has led a term with no transition after its block: then no two copies of a cut agreed,
-no cut qualified, and nothing was retired or compacted, against L2508. 'Leaders that do not stay'
-(L2508 to L2513) passed in this report's runs because their cases allocated almost nothing after a
+no cut qualified, and nothing was retired or compacted, against L2510. 'Leaders that do not stay'
+(L2510 to L2515) passed in this report's runs because their cases allocated almost nothing after a
 change of leader. The content now carries what the committed blocks give, and a case of its own
 holds it (`TesseraLeadersThatDoNotStayTest>>testACutQualifiesOnceEveryVoterHasLed`); the run and
 the fix are in the conformance report of Phase 0c ([conformance-0c.md](conformance-0c.md)).
@@ -178,7 +178,7 @@ the fix are in the conformance report of Phase 0c ([conformance-0c.md](conforman
 **Another fault found later** (2026-12-22, slice 6i2). A home cut a checkpoint by itself only while
 a completion or a closure waited for its inclusion, so a home that its logged reads had filled, or
 one that had just retired what it held, stayed full although checkpoint storage was there, against
-§7.3's general exhaustion test, item 4 (L2502). The runs of this report fill a home with writes,
+§7.3's general exhaustion test, item 4 (L2504). The runs of this report fill a home with writes,
 whose completions wait for their inclusion, and did not show it. A refusal for want of room now has
 the group's homes cut a checkpoint (`TesseraHomeQuotaTest`; ADR-T01's note of slice 6i2).
 

@@ -53,7 +53,7 @@ answered, and a restart replays the journal. It answers three things on its port
 
 ## The non-production journal
 
-A deployment whose homes dispatch their outbox (§6.4.5's NonProduction mode, L1776) runs a test
+A deployment whose homes dispatch their outbox (§6.4.5's NonProduction mode, L1778) runs a test
 journal and a test recipient in a process of their own, started by `TesseraJournalMain` with a
 build directory, a data directory and a loopback port of its own (TM6's slice 6k2):
 

@@ -223,7 +223,7 @@ TesseraGroupCase >> storage [
 
 { #category : #running }
 TesseraGroupCase >> usesLeases [
-	"Whether the group runs under the leases of fencing mechanism 3, granted by the case's authority (TM4's slice 4f3; TesseraWorld useAuthority:seed:timing:): every group case does, as Phase 0a's gate runs (L2549: mechanism 3 from the lineage's first entry)."
+	"Whether the group runs under the leases of fencing mechanism 3, granted by the case's authority (TM4's slice 4f3; TesseraWorld useAuthority:seed:timing:): every group case does, as Phase 0a's gate runs (L2551: mechanism 3 from the lineage's first entry)."
 	^ true
 ]
 
@@ -259,7 +259,7 @@ TesseraGroupCase >> openTicks [
 
 { #category : #running }
 TesseraGroupCase >> tearDown [
-	"Every group case runs under the oracle of fencing mechanism 3 (TM4's slice 4f3; L2549, L2706, L2713, L1682): no validation outside a committed grant's guard, none under a lease of an earlier incarnation, no grant added to a transition after its proposal, no report beyond what was validated. A case that provokes violations takes them first (takeFenceViolations)."
+	"Every group case runs under the oracle of fencing mechanism 3 (TM4's slice 4f3; L2551, L2708, L2715, L1684): no validation outside a committed grant's guard, none under a lease of an earlier incarnation, no grant added to a transition after its proposal, no report beyond what was validated. A case that provokes violations takes them first (takeFenceViolations)."
 	| found |
 	found := world isNil
 		ifTrue: [ #() ]
