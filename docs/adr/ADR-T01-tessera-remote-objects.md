@@ -2410,8 +2410,9 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     refuses one. Between the report of an applied transition and its release the charge counts
     twice, which refuses more and never less; a change of leadership drops the reservations. The
     home's configuration carries the group's quota, every home of a group alike, and the profile
-    reports the ratio (`outboxQuotaRatio`, 1/8). Still to build: the per-home storage quota beside
-    the store's shares, and §7.3's general exhaustion with concurrent homes (L2497 to L2504).
+    reports the ratio (`outboxQuotaRatio`, 1/8). The per-home storage quota beside the store's
+    shares, and §7.3's general exhaustion with concurrent homes (L2497 to L2504), are slice 6i2's
+    (TM6's notes).
   - **Phase 0a.** No item leaves the outbox before Phase 0c's registration and dispatch (TM6),
     so a full outbox refuses effects for good; item 4 of the drain test (L2486–2493) and its
     repetition with an `UnresolvedDelivery` are 0c's.
@@ -2428,7 +2429,9 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     a mutation without effects, a strict read and a retry of a recorded key answered); the
     configuration's defaults, copies and `maxBatch`.
 - **Bounds: storage classes and the control-record bound** (slice 4e, second part; 2026-12-02;
-  §2.4 L1006–1025, Appendix A L3294, L3310–3313, §7.3 L2543–2548).
+  §2.4 L1006–1025, Appendix A L3294, L3310–3313, §7.3 L2543–2548). Slice 6i2 (2026-12-22; TM6's
+  notes) replaces what this note says of the normal share and of the per-home quota, which was
+  one ceiling on the entries of a group's one home.
   - **Classes.** Every entry type has a storage class (`TesseraProfile storageClassOf:`):
     reclamation for `retirement`, `sessionControl` and `checkpointControl` (a CPT and an INC),
     readiness for `allocationBlock` and `tick`, normal for the rest — requests and their
@@ -2473,17 +2476,16 @@ conformance report. The administrator decided its open questions on 2026-12-02:
   - **Not yet.** The report of a withheld interval as a missing dependency of row 5, the
     refusals left out of the offered load, and the run that has storage and cuts no checkpoint
     (L2546–2548) are 4g's report. The general exhaustion case across several homes (L2497) is
-    Phase 0b's.
-  - **Tested** (`TesseraStorageClassTest`, Q of 16,000 bytes: a normal share of 2,000,
-    reclamation 1,600, readiness 800): with checkpoint storage withheld from every voter, sales
-    commit until the normal share is in fact full, the next is `NotAdmitted(ResourceExhausted)`
-    and unrecorded, lookups then answer `OutcomeUnknown`, a query
-    `Unavailable(resourceExhausted)`; a closure
-    commits from the reclamation share and a new leader's block from the readiness share, and
-    the new leader refuses the sale as the old one did; with the storage given back a checkpoint
-    qualifies, the voters compact and the refused sale commits under its key; the profile's
-    shares and the classes of the types; every control entry under the bound at the largest
-    integers.
+    Phase 0b's (built in slice 6i2).
+  - **Tested** (`TesseraStorageClassTest`, then with Q of 16,000 bytes: a normal share of 2,000,
+    reclamation 1,600, readiness 800; since slice 6i2 with 80,000 and a home's quota of 10,000):
+    with checkpoint storage withheld from every voter, sales commit until the normal share is in
+    fact full, the next is `NotAdmitted(ResourceExhausted)` and unrecorded, lookups then answer
+    `OutcomeUnknown`, a query `Unavailable(resourceExhausted)`; a closure commits from the
+    reclamation share and a new leader's block from the readiness share, and the new leader refuses
+    the sale as the old one did; with the storage given back a checkpoint qualifies, the voters
+    compact and the refused sale commits under its key; the profile's shares and the classes of the
+    types; every control entry under the bound at the largest integers.
 - **The identity authority's journal and its leases** (slice 4f, first part; 2026-12-02 23:5x
   to 2026-12-03 00:0x; §1.1.1, §6.4.1, §6.4.3 L1692–1717, L1561, L1563, L1578, L3326, L3328; the
   TESSERA session's 4f design and its decisions on Q1, Q6, Q7).
@@ -5402,3 +5404,71 @@ does not yet model a journal that loses a whole registration (L1620), which the 
   fifth draft's compaction on reconciliation's evidence is a fault breaking (C). 39 tests. The
   model counts a `Resolved` item the journal had not acknowledged as a decision that "resolves
   an item of the key", since otherwise no new registration would be made for it. No finding.
+- *Slice 6i2: the per-home storage quota* (2026-12-22; §1.1.2 'Size', §2.4 L1006 to L1031, §7.3
+  L2497 to L2504, Appendix A's Group storage quota, Normal admission, Reserves and Per-home quota).
+  Until now a group's normal entries shared one ceiling, an eighth of Q, whichever home they came
+  from (slice 4e, when a group had one home): one busy home could spend its neighbours' room, and
+  the group stopped at 12.5% of Q where Appendix A lets it fill 70%.
+  - **Two quotas.** The voter that leads keeps an account of its store by class and by home
+    (`TesseraStorageAccount`). A home takes two things of a store: its *log*, the bytes of its
+    normal entries after the store's base, and its *holdings*, what its next checkpoint copy can
+    take: the copy the store has of it, what its entries after that copy's cut can add, and its
+    outbox, backlog and reservation. A normal entry that can make its home larger is admitted
+    while the home's log and holdings, with it, stay within the per-home quota, an eighth of Q;
+    one that cannot, an observation or a `NoOp`, while the home's log alone does, so a home its
+    state has filled is still read ("A home at its quota refuses admission that would grow it");
+    both while the logs and holdings of every home, with it, stay within 70% of Q. A reclamation
+    or readiness entry is held to its class's share as before.
+  - **Why holdings and not entries.** A copy grows by more than the entry that makes it grow: a
+    completion's outcome and key are in it twice, by themselves and in the receipt, and each new
+    object has a row of its publication beside its version. Measured: an entry of 390 bytes with
+    sixteen effects adds 1,081 without their items, one of 4,084 with 62 new objects 5,628, a sale
+    of 199 bytes 508. Counted by entries alone, a group could fill until no next copy fits beside
+    the copies it replaces, and nothing would come free again. The charge is an upper bound (L1018,
+    "reserve a safe upper bound"): twice the entry's bytes and 512 for a completion, a recorded
+    rejection, a home's creation and an installation, its bytes and 128 for a control entry, nothing
+    for an observation, a `NoOp` and a tick (`TesseraProfile copyGrowthOf:size:`). A first charge of
+    the entry's bytes and 512 was measured as too small and dropped. What the bound leaves out is a
+    few bytes for each closed session a home still holds, set by an inclusion record; the fortieth
+    of Q between a home's eighth and the 15% for recovery and staging holds them.
+  - **Control entries may pass the 70%.** They are admitted from the reserves, and what they add to
+    holdings counts, so under withheld storage the checkpoints tried again take the sum a little
+    above the mark; normal entries are then refused, as they should be.
+  - **`OutboxControl` is reclamation** (L1013 names it), not normal as until now: a full home could
+    otherwise not resolve and compact the outbox items that fill it.
+  - **A fault found: a full home could stay full.** A home cut a checkpoint by itself only while a
+    completion or a closure waited for its inclusion, and a store drops its log only through the
+    oldest copy among its homes'. So a home that its reads had filled, one that had just retired
+    what it held, and a busy home beside a quiet one could each stay full with checkpoint storage
+    at hand, against §7.3's fourth point. It was there before this slice, hidden by the one
+    ceiling. Now a refusal for want of room asks for room (`TesseraHome askForRoom`, the wake
+    `#room`): in a tick interval every home of the group whose copy is older than the last entry
+    that is work, neither a checkpoint's nor a tick, cuts a checkpoint (`roomWake`), at most one
+    round in that time (`TesseraStorageAccount homesBehindAt:after:`), on a simulated group and in
+    a node process alike. After one round every copy is as new as the last work, so no further
+    round follows without new work. The caller that sends again under its key is then admitted.
+  - **Tested.** `TesseraHomeQuotaTest` (two homes, Q of 64,000 bytes): a full home refused while its
+    neighbour commits; a home its state fills read, and admitted again once its completions are
+    retired; a home its reads fill read again; a quiet neighbour that holds no room back.
+    `TesseraGeneralExhaustionTest` (eight homes, Q of 32 MiB, entries of 983,072 bytes): with
+    checkpoint storage withheld and mutations, strict reads and retry lookups delivered to all
+    homes at once, seven of the largest entries commit and the eighth home is refused by the
+    group's mark with its own quota nearly empty; each refusal is answered as L2497's points ask;
+    a closure and a new leader's blocks commit from the reserves; with the storage given back every
+    home has a copy, every voter dropped its log, no record was lost, and the refused keys commit.
+    A second case holds the account to its bound for the requests that make a copy grow most.
+    `TesseraStorageClassTest` keeps the case of one home; `TesseraStorageAccountTest` holds the
+    account by itself. On node loops with file stores a home its reads fill is read again
+    (`TesseraSeveralHomesNodeLoopTest`, Q of 8 MiB). The tests fail as they should with the old
+    ceiling, without the request for room, and with the first charge.
+  - **The simulated store checks a copy once while it stays the same** (`TesseraMemoryStore`,
+    `verifiedCopies`), as it does an entry since slice 5a1: a voter reports its copies at every
+    heartbeat, and hashing each one again took most of the steps of a run whose homes are large. A
+    copy is a read-only value, and a damaged one is another, which the next read checks. A store
+    in files keeps the checksum it computed as it wrote the copy.
+  - **Checked by the oracle.** The cases keep to operations of the history format's `shop-2`, so
+    that the checker judges their histories. The account's second case cannot (sixteen effects in
+    one request, new objects kept without a publication) and is left out of the export
+    (`outrunsTheHistoryFormat`). Found on the way, for the format's next round: the format says
+    that `publishPriceList: c of: s` publishes `c` objects, and the fixture publishes `c + 1`, the
+    list and its entries. No history had shown a price list committed, only refused.

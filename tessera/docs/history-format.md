@@ -889,7 +889,9 @@ to reject, not one of the run's. So is a case whose run holds what the format ca
 (`outrunsTheHistoryFormat`, TM6's slice 6j): a recipient event is noted when the recipient
 handles the call, with no attempt and no time of sending, so a deposed leader's packet that
 arrives after its successor's attempt was reported (§6.4.2 L1638) reads as a dispatch outside the
-latest authorization. The directory is not emptied first; empty it before a run.
+latest authorization; and `TesseraGeneralExhaustionTest`'s second case (TM6's slice 6i2) asks for
+sixteen effects in one request and keeps new objects without a publication, which no operation of
+`shop-2` does. The directory is not emptied first; empty it before a run.
 
 TM3's gate across processes (`crates/manytalk/tests/tessera_nodes.rs`) writes its own: its caller,
 `TesseraNodeCaller` in a process of its own, records an `invoke` for each delivery once its

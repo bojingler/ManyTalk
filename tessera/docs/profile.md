@@ -156,7 +156,8 @@ open at a home, which then refuses a first use `LimitExceeded(openSessions)`
 |---|---|---|
 | Group storage `Q` | 8 GiB a voter (a gate run's stores are smaller, reported) | `storageQuota` |
 | Normal admission; reserves | 70% of `Q`; reclamation 10%, election and readiness 5%, recovery 15% | `normalAdmission`, `reclamationReserve`, `readinessReserve`, `recoveryReserve` |
-| Per-home quota | 1 GiB | `homeQuota` |
+| Per-home quota | 1 GiB, scaled with `Q` as its eighth: the home's log and what its next checkpoint copy can take (TM6's slice 6i2) | `homeQuota`, `homeShareOf:` |
+| What an entry can add to a copy | an upper bound (the port's): twice its bytes and 512 for what makes a home larger, its bytes and 128 for a control entry, nothing for an observation, a `NoOp` or a tick | `copyGrowthOf:size:`, `completionCharge`, `controlCharge` |
 | Outbox quota | 32 MiB a home, 256 MiB a group, a ratio of 1/8 (L1096); an item counts until it is compacted (TM6's slice 6h); the group's leader reserves each effectful transition's charge across the homes (slice 6i) | `outboxQuota`, `groupOutboxQuota`, `outboxQuotaRatio` |
 | `T_retire` | 24 hours (a gate run scales it to no less than 60 s, reported) | `retireMicros` |
 | Tick interval | 60 seconds, scaled with `T_retire` | `tickIntervalMicros` |
@@ -382,7 +383,11 @@ the identity authority (`TesseraAuthorityTest`, `openSessionsBound:`) in place o
 (`TesseraDispatchCase`), which a few sales fill, and in `TesseraGroupOutboxQuotaTest` a group's
 1,500 bytes over homes of 1,000, a ratio of 2/3 in place of 1/8, so that two homes reach the group's
 quota before either reaches its own; across processes the drain case runs under 420 bytes, two
-sales' items. **§7.3's drain test repeated** with a delivery unresolved (L2494):
+sales' items. The **group storage** `Q` of 8 GiB a voter (§2.4; the quotas and reserves scale with
+it): 80,000 bytes in `TesseraStorageClassTest`, 64,000 in `TesseraHomeQuotaTest` (a home's quota
+8,000), 32 MiB in `TesseraGeneralExhaustionTest`, whose eight homes have 4 MiB each, room for one
+entry of the largest size and what a copy can take of it, and 8 MiB in the node loops of
+`TesseraSeveralHomesNodeLoopTest`. **§7.3's drain test repeated** with a delivery unresolved (L2494):
 `TesseraUnresolvedDrainTest` runs at Appendix A's least `T_retire` for a gate run, 60 s, the tick
 interval 6.4 s, the inclusion lag bound 12.8 s and Raft ten times slower than the port's default;
 the suites hold the delivery unresolved for two rounds, 1.58 `T_retire`, and the gate run apart from

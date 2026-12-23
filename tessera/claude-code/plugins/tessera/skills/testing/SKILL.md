@@ -157,8 +157,9 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   `withDispositionsFor:bound:` in `configure:` scales the disposition period (at least 60 s)
   and bound.
 - **Storage**: `storeQuota` (a subclass's, Appendix A's Q scaled) shrinks each voter's store, so
-  that the storage classes' shares fill (§2.4): normal entries an eighth of Q, reclamation
-  control 10%, readiness 5%, each from its own; past its share a write answers `#notAdmitted`
+  that the quotas fill (§2.4): a home's log and what its next copy can take an eighth of Q, the
+  group's homes together 70%, reclamation control 10%, readiness 5%, each from its own; a home at
+  its quota is still read until its log alone fills it; past its share a write answers `#notAdmitted`
   (`ResourceExhausted`), a lookup or a retry of a recorded key `#outcomeUnknown`, a query
   `#unavailable` (`resourceExhausted`); `storage` reads each
   store's bytes by class, and the world's log notes `#exhausted`.

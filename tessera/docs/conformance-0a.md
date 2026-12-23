@@ -175,6 +175,13 @@ change of leader. The content now carries what the committed blocks give, and a 
 holds it (`TesseraLeadersThatDoNotStayTest>>testACutQualifiesOnceEveryVoterHasLed`); the run and
 the fix are in the conformance report of Phase 0c ([conformance-0c.md](conformance-0c.md)).
 
+**Another fault found later** (2026-12-22, slice 6i2). A home cut a checkpoint by itself only while
+a completion or a closure waited for its inclusion, so a home that its logged reads had filled, or
+one that had just retired what it held, stayed full although checkpoint storage was there, against
+§7.3's general exhaustion test, item 4 (L2502). The runs of this report fill a home with writes,
+whose completions wait for their inclusion, and did not show it. A refusal for want of room now has
+the group's homes cut a checkpoint (`TesseraHomeQuotaTest`; ADR-T01's note of slice 6i2).
+
 ## Unresolved limitations
 
 The differences [profile.md](profile.md) lists, among them: the trust layer and `CodeControl`

@@ -162,11 +162,14 @@ work (`LimitExceeded(turnWork)`; the port's steps, not edition 16's bytecodes, s
 not identical under both executors). A turn with effects is also refused,
 `NotAdmitted(OutboxBacklogExceeded)`, when its outbox items do not fit what is left of the home's
 outbox quota (32 MiB of pending items, §2.4); a turn without effects is not. The group's storage
-is shared out by class (§2.4): requests and reads may fill an eighth of each voter's store. Past
-it, until a checkpoint lets the voters drop their logs' prefix, a request is
-`NotAdmitted(ResourceExhausted)`, a status lookup or a retry of a request already recorded
-`OutcomeUnknown` (§1.4 rule 5), and a query `Unavailable(resourceExhausted)`. Retirement, closing
-sessions and a new leader's readiness have shares of their own. A turn's cost grows with what it
+is shared out by home and by class (§2.4): one home may fill an eighth of each voter's store with
+its log and what it holds, and the group's homes together 70% of it. A home at its quota refuses
+what would grow it, `NotAdmitted(ResourceExhausted)`, and still answers reads; once its log alone
+fills the quota, a status lookup or a retry of a request already recorded is `OutcomeUnknown` (§1.4
+rule 5), and a query `Unavailable(resourceExhausted)`. A refusal makes the group's homes cut
+checkpoints, so a request sent again under its key after a tick interval finds what room there is:
+the logs dropped, and what has been retired gone. Retirement, closing sessions, the outbox's own
+transitions and a new leader's readiness have shares of their own. A turn's cost grows with what it
 writes, not with the size of its home ([modelling.md](modelling.md)).
 
 ## Where to go next

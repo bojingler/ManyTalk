@@ -142,6 +142,14 @@ beyond one statement a bundle; and everything of Phase 0c: certified coverage, r
 horizons, pins, the bound on retirement records and the outbox lifecycle against the journal and
 the recipient.
 
+**A case missing from these runs** (found with slice 6i2, 2026-12-22). §7.3's general exhaustion test
+with concurrent homes and entries of the largest size waits for Phase 0b (L2504), and this report
+neither ran it nor named it as not run. Until slice 6i2 the homes of a group shared one ceiling, an
+eighth of each voter's store, so that one busy home could use up its neighbours' quota, against
+§1.1.2 'Size' and §2.4's per-home quota, and a busy home beside a quiet one could stay full with
+checkpoint storage at hand (L2502). The quota, the fix and the test are built since
+(`TesseraHomeQuotaTest`, `TesseraGeneralExhaustionTest`; ADR-T01's note of slice 6i2).
+
 ## Unresolved limitations
 
 The differences [profile.md](profile.md) lists, among them those above; across processes, one group
