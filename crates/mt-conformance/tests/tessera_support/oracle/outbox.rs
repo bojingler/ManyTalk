@@ -45,17 +45,18 @@
 //!   answered `created`, or `lost` or `ambiguous`, which took effect (§6.4.5). TESSERA v1.6's
 //!   fifth draft (§6.4.2 L1638): "A further attempt is such an action only where reconciliation
 //!   establishes that no attempt authorized for the item made an order ... What the recipient
-//!   holds shows the first". The second half, that none can still be dispatched or arrive, the
-//!   history shows only after the fact, by a call that reaches the recipient after the
-//!   reconciliation (below);
+//!   holds shows the first". The second half, that none can still be dispatched or arrive, a
+//!   history of versions 9 to 11 shows only after the fact, by a call that reaches the recipient
+//!   after the reconciliation (below); one of version 12 also shows when that call was sent;
 //! - an attempt authorized for an effect that no registration that took effect holds, once the
 //!   effect is resolved, or numbered at or below an attempt the journal had already given or
 //!   shown ("one more than the effect's last"); for a recipient without idempotency, attempt n
 //!   authorized with fewer than n − 1 reconciliations allowing another (§6.4.2 L1638: "durably
 //!   authorize at most one outbound attempt"): a second attempt while one is outstanding, or after
 //!   an unknown outcome without a reconciliation;
-//! - a dispatch to the recipient that is not under the effect's latest authorization still open:
-//!   no authorization answered before it, or one whose attempt a `report` or a reconciliation has
+//! - in versions 9 to 11, whose events name no attempt (version 12's rules are below), a dispatch
+//!   to the recipient that is not under the effect's latest authorization still open: no
+//!   authorization answered before it, or one whose attempt a `report` or a reconciliation has
 //!   since closed (a blind retry, L1638: "suspends blind retry"); for a recipient without
 //!   idempotency, a second call under one attempt that may have made a second order. A call is
 //!   noted when it reaches the recipient, so one after the latest attempt's outcome was reported
@@ -136,6 +137,53 @@
 //! format, so their answers are judged as before, and the quarantine of a later `register` of that
 //! key is not judged.
 //!
+//! **The attempt a call was sent under, and when** (version 12: a `recipient` event's `attempt` and
+//! `sent`; [`Lifecycle::sent_under`]). A call is judged by its own attempt, not by the effect's
+//! latest: it may be handled long after it was sent, by when its attempt was reported and another
+//! authorized. What came first, the sending or an answer of the journal, the times say; of equal
+//! times the history does not say it, and the oracle takes the order that the specification allows,
+//! where one does. At most one of these rejects a call, the first that does:
+//!
+//! - **authorized before it was sent** (§6.4.1 L1602: "durable registration ... → authorized
+//!   external dispatch"): an `authorize` answered `authorized` with the call's attempt no later
+//!   than `sent`. An attempt that only a `lookup` showed by then is accepted and noted at an
+//!   idempotent recipient, where a repeated call is safe; without idempotency it is rejected
+//!   (L1638: "an attempt that the journal shows authorized and whose outcome the home has not
+//!   recorded, whoever made it ... a leader does not resume it as its own"; §7.8 L2857);
+//! - **not after the loss of its registration was found** (L1620: "From then on its leader sends no
+//!   attempt under an authorization of that registration"), at either recipient. A `lookup`
+//!   answered `unknown` shows what the journal answered, not that the leader has the answer; the
+//!   home's `unresolvedDelivery` change after it shows that. A deposed leader may know nothing of
+//!   it. So a call sent after that change was seen committed is rejected where every entry of the
+//!   group's log up to the change is of one term: its leader is then the only one that can hold an
+//!   authorization given before the loss (§2.1 L896: a leader commits an entry of its term before
+//!   it serves). Any other call sent after the lookup's answer is accepted and noted;
+//! - **without idempotency, no call of an attempt that a reconciliation answered by allowing
+//!   another** (L1638: "none that a leader or a worker holds unsent, and none in flight"). A call
+//!   that arrives after such a reconciliation proves its finding wrong whenever it was sent: at or
+//!   before the reconciliation's time, it was in flight (or, at an equal time, held unsent), and
+//!   the reconciliation is rejected (`journal`); later, it was held unsent, and the call is
+//!   rejected (`recipient`). A reconciliation that resolves the item needs no such finding in the
+//!   text, so a call that arrives after one is accepted and noted;
+//! - **without idempotency, one call for each attempt** (L1638: "at most one outbound attempt"): a
+//!   second is a blind retry, unless the first was refused (`unavailable`: it changed nothing) no
+//!   later than the second was sent;
+//! - **without idempotency, no call after its attempt's outcome was definite**: a report of
+//!   `created`, `exists` or `rejected` is of the recipient's answer to a call, and none of the
+//!   attempt had reached it;
+//! - **without idempotency, no call that its leader sends once its home holds the item
+//!   `unresolvedDelivery` under the attempt** (L1616: "left only by reconciliation"; L1638:
+//!   "suspends blind retry"), where the history shows who knew it as it does for a loss: the change
+//!   seen committed before the sending, in a log of one term until then. Any other first call of
+//!   an attempt sent after its outcome was reported unknown is accepted and noted: a deposed leader
+//!   that held it unsent knows nothing of the report, which names no leader.
+//!
+//! At an idempotent recipient everything else is accepted: an earlier attempt's call handled after
+//! its report, after a later authorization and after the later attempt's own call, and a second
+//! call under one attempt (L1632: "Lost replies may be resolved by lookup or retry of the same
+//! ID"); one sent after its attempt was closed at the journal is noted. The order in which the
+//! recipient handled the calls still decides `created` and `exists`.
+//!
 //! The refusal `OutboxBacklogExceeded` is judged by each home's oracle (`Oracle::outbox_refusal`)
 //! from what [`Backlog`] gathers of each group's log.
 
@@ -144,7 +192,7 @@ use std::collections::{HashMap, HashSet};
 use super::super::history::{
     Body, Delivered, Dispatch, Entry, Fault, History, ItemState, JournalAnswer, JournalCall,
     JournalState, Key, Oid, OutboxChange, Outcome, RecipientAnswer, RecipientKind, Record,
-    Resolution,
+    Resolution, Sending,
 };
 use super::{Check, Finding, Verdict};
 
@@ -310,6 +358,72 @@ struct Shown {
     /// Version 11: the lookups answered `unknown` while the effect was forgotten, the evidence of
     /// a change from `registered` to `unresolvedDelivery` (the format, version 11).
     unknown: Vec<u64>,
+    /// Version 12, for [`Lifecycle::sent_under`]: each answer that gave an attempt or showed it
+    /// authorized, each that closed one, each lookup that found the registration lost, each change
+    /// that took the item to `unresolvedDelivery`, and each call that reached the recipient.
+    given: Vec<Given>,
+    closed: Vec<Closed>,
+    found_lost: Vec<FoundLost>,
+    suspended: Vec<Suspended>,
+    arrived: Vec<Arrived>,
+}
+
+/// Version 12: the journal's answer at `seq` and `time` that authorized `attempt`, or, `looked`,
+/// that showed it authorized to a lookup.
+struct Given {
+    seq: u64,
+    time: u64,
+    attempt: u64,
+    looked: bool,
+}
+
+/// Version 12: an answer of the journal that took effect on an attempt, or on every attempt
+/// authorized before it (`attempt` is `None`: a reconciliation).
+struct Closed {
+    seq: u64,
+    time: u64,
+    attempt: Option<u64>,
+    how: Closing,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Closing {
+    ReportedUnknown,
+    ReportedDefinite,
+    AllowedAnother,
+    Reconciled,
+}
+
+/// Version 12: a lookup answered `unknown` at `time` after the `forget` at `forgot`.
+struct FoundLost {
+    forgot: u64,
+    time: u64,
+}
+
+/// Version 12: the home's change at `seq` to `unresolvedDelivery` under `attempt`, after the loss
+/// of the registration forgotten at `lost` was found, if one was. `known` is a time by which the
+/// change was committed, where every entry of its group's log up to it is of one term: any leader
+/// that held an authorization of the item by then is the one that committed it.
+struct Suspended {
+    seq: u64,
+    attempt: u64,
+    lost: Option<u64>,
+    known: Option<u64>,
+}
+
+/// Version 12: a call that reached the recipient; `refused` where it was answered `unavailable`.
+struct Arrived {
+    seq: u64,
+    time: u64,
+    attempt: u64,
+    refused: bool,
+}
+
+/// What [`Lifecycle::sent_under`] finds of a call: a rejection at an event, or a note at the call.
+enum Judged {
+    Rejected(Check, u64, String),
+    Noted(String),
+    Fine,
 }
 
 impl Shown {
@@ -407,10 +521,14 @@ struct Lifecycle {
     forgotten_keys: HashSet<(u64, Key)>,
     shown: HashMap<Oid, Shown>,
     at_home: HashMap<Oid, HomeItem>,
+    /// Version 12: the time of the event being judged (0 of an entry, and before version 12), and
+    /// for an entry [`Suspended::known`].
+    now: u64,
+    known: Option<u64>,
     v: Verdict,
 }
 
-/// The outbox lifecycle of a version 9 history (the module's comment).
+/// The outbox lifecycle of a history from version 9 on (the module's comment).
 pub(super) fn check(h: &History) -> Verdict {
     let kind = match h.header.profile.dispatch {
         Some(Dispatch::NonProduction(kind)) => kind,
@@ -454,9 +572,27 @@ pub(super) fn check(h: &History) -> Verdict {
         forgotten_keys: HashSet::new(),
         shown: HashMap::new(),
         at_home: HashMap::new(),
+        now: 0,
+        known: None,
         v: Verdict::default(),
     };
-    for ev in &h.events {
+    // Version 12: an entry has no time, but it was written, and so committed, no later than the
+    // next event that has one; and whether a group's log has held entries of several terms.
+    let mut next = vec![None; h.events.len()];
+    let mut later = None;
+    for (i, ev) in h.events.iter().enumerate().rev() {
+        next[i] = later;
+        later = ev.time.or(later);
+    }
+    let mut terms: HashMap<Option<u64>, (u64, bool)> = HashMap::new();
+    for (i, ev) in h.events.iter().enumerate() {
+        l.now = ev.time.unwrap_or_default();
+        l.known = None;
+        if let Body::Entry(e) = &ev.body {
+            let (term, several) = terms.entry(e.group).or_insert((e.term, false));
+            *several |= *term != e.term;
+            l.known = next[i].filter(|_| !*several);
+        }
         match &ev.body {
             Body::Journal { home, call, answer } => l.journal(ev.seq, *home, call, *answer),
             Body::Recipient {
@@ -465,6 +601,7 @@ pub(super) fn check(h: &History) -> Verdict {
                 effect_id,
                 order,
                 answer,
+                sending,
             } => l.recipient(
                 ev.seq,
                 *home,
@@ -472,6 +609,7 @@ pub(super) fn check(h: &History) -> Verdict {
                 *effect_id,
                 *order,
                 *answer,
+                *sending,
             ),
             Body::Entry(e) => {
                 if let Record::OutboxControl { changes } = &e.record {
@@ -556,6 +694,7 @@ impl Lifecycle {
             return;
         }
         let kind = self.kind;
+        let time = self.now;
         let s = self.shown.entry(id).or_default();
         let mut wrong = Vec::new();
         // Version 11: an effect the journal no longer knows is answered as one it never
@@ -625,6 +764,12 @@ impl Lifecycle {
                     ));
                 }
                 s.authorize(seq, n);
+                s.given.push(Given {
+                    seq,
+                    time,
+                    attempt: n,
+                    looked: false,
+                });
             }
             (
                 JournalCall::Report {
@@ -649,6 +794,16 @@ impl Lifecycle {
                 }
                 if closes {
                     s.close(Some(*attempt));
+                    s.closed.push(Closed {
+                        seq,
+                        time,
+                        attempt: Some(*attempt),
+                        how: if *outcome == Delivered::Unknown {
+                            Closing::ReportedUnknown
+                        } else {
+                            Closing::ReportedDefinite
+                        },
+                    });
                 }
             }
             (JournalCall::Acknowledge { .. }, JournalAnswer::Acknowledged) => {
@@ -658,8 +813,9 @@ impl Lifecycle {
                 if state != JournalState::Unknown {
                     s.registration = true;
                     s.looked.push(seq);
-                } else if s.forgotten.is_some() {
+                } else if let Some(forgot) = s.forgotten {
                     s.unknown.push(seq);
+                    s.found_lost.push(FoundLost { forgot, time });
                 }
                 if matches!(state, JournalState::Resolved | JournalState::Acknowledged) {
                     s.resolved.push(seq);
@@ -674,6 +830,12 @@ impl Lifecycle {
                         // The effect's last attempt n was authorized; dispatching, it is open.
                         if s.authorized(n).is_none() {
                             s.authorize(seq, n);
+                            s.given.push(Given {
+                                seq,
+                                time,
+                                attempt: n,
+                                looked: true,
+                            });
                         }
                         if state != JournalState::Dispatching {
                             s.close(Some(n));
@@ -716,6 +878,15 @@ impl Lifecycle {
                     s.reconciled.push((seq, r));
                     s.close(None);
                     s.late = false;
+                    s.closed.push(Closed {
+                        seq,
+                        time,
+                        attempt: None,
+                        how: match r {
+                            Resolution::Another => Closing::AllowedAnother,
+                            Resolution::Resolve => Closing::Reconciled,
+                        },
+                    });
                 }
             }
             _ => {}
@@ -975,8 +1146,225 @@ impl Lifecycle {
         }
     }
 
+    /// Version 12: the call of effect ID `id` that `c` describes, handled at `seq`, against the
+    /// journal's answers and the home's changes seen before it (the module's 'The attempt a call
+    /// was sent under, and when').
+    fn sent_under(kind: RecipientKind, s: &Shown, id: Oid, seq: u64, c: Sending) -> Judged {
+        let Sending { attempt: n, sent } = c;
+        let idempotent = kind != RecipientKind::NonIdempotent;
+        let call = format!("a dispatch of effect ID {id} under attempt {n}, sent at time {sent},");
+        let at_call = |msg: String| Judged::Rejected(Check::Recipient, seq, msg);
+        let mut note = None;
+
+        // Authorized before it was sent (§6.4.1 L1602).
+        let of_n = |looked: bool| {
+            s.given
+                .iter()
+                .find(move |g| g.attempt == n && g.looked == looked)
+        };
+        let given = match (of_n(false), of_n(true)) {
+            (Some(g), _) if g.time <= sent => g,
+            (_, Some(g)) if g.time <= sent && idempotent => {
+                note = Some(format!(
+                    "{call} an attempt that a lookup had shown at seq {} and no answer of the \
+                     journal had authorized: a repeated call is safe at an idempotent recipient \
+                     (§6.4.2 L1630), and the format names an attempt by the answer that \
+                     authorized it",
+                    g.seq
+                ));
+                g
+            }
+            (Some(g), _) => {
+                return at_call(format!(
+                    "{call} which the journal authorized only at seq {}, time {}: the order is \
+                     durable registration, then authorized external dispatch (§6.4.1 L1602)",
+                    g.seq, g.time
+                ));
+            }
+            (None, Some(g)) if !idempotent => {
+                return at_call(format!(
+                    "{call} which no answer of the journal authorized and a lookup showed at seq \
+                     {}, to a recipient without idempotency: an attempt that the journal shows \
+                     authorized \"may have been dispatched, and a leader does not resume it as \
+                     its own\" (§6.4.2 L1638; §7.8 L2857)",
+                    g.seq
+                ));
+            }
+            _ => {
+                return at_call(format!(
+                    "{call} which no answer of the journal had authorized by then: the order is \
+                     durable registration, then authorized external dispatch (§6.4.1 L1602), and \
+                     each dispatch is under an authorized attempt (the format, version 12)"
+                ));
+            }
+        };
+
+        // Not after the loss of its registration was found (§6.4.1 L1620).
+        let under = |forgot: u64| {
+            given.seq < forgot && !s.given.iter().any(|g| g.attempt == n && g.seq > forgot)
+        };
+        let committed_before = |x: &&Suspended| x.known.is_some_and(|t| t < sent);
+        if let Some(x) = s
+            .suspended
+            .iter()
+            .filter(|x| x.lost.is_some_and(under))
+            .find(committed_before)
+        {
+            return at_call(format!(
+                "{call} after its home's leader found the registration it was authorized under \
+                 lost, and committed the item unresolvedDelivery for it at seq {}, the only \
+                 leader of its log until then: \"From then on its leader sends no attempt under \
+                 an authorization of that registration, and reports to reconciliation those that \
+                 it holds\" (§6.4.1 L1620)",
+                x.seq
+            ));
+        }
+        if let Some(x) = s
+            .found_lost
+            .iter()
+            .find(|x| under(x.forgot) && x.time < sent)
+        {
+            note = Some(format!(
+                "{call} after a lookup at time {} found the registration it was authorized under \
+                 lost: its leader may send none from then on (§6.4.1 L1620), and the history does \
+                 not show whether the sender knew it",
+                x.time
+            ));
+        }
+
+        // What closed the attempt at the journal, before the call was handled.
+        let closed = |how: Closing| {
+            s.closed.iter().find(move |x| {
+                x.how == how && x.seq > given.seq && x.attempt.is_none_or(|a| a == n)
+            })
+        };
+        if !idempotent {
+            if let Some(r) = closed(Closing::AllowedAnother) {
+                let rule = "a further attempt at a recipient without idempotency is safe only \
+                            where reconciliation establishes that none authorized before \"can \
+                            still be dispatched or arrive: none that a leader or a worker holds \
+                            unsent, and none in flight\" (§6.4.2 L1638)";
+                return if sent <= r.time {
+                    Judged::Rejected(
+                        Check::Journal,
+                        r.seq,
+                        format!(
+                            "a reconciliation at time {} allows a further attempt of effect ID \
+                             {id} while its attempt {n} was still to arrive: its call, sent at \
+                             time {sent}, reached the recipient at seq {seq}; {rule}",
+                            r.time
+                        ),
+                    )
+                } else {
+                    at_call(format!(
+                        "{call} after the reconciliation at seq {}, time {}, allowed a further \
+                         attempt: {rule}",
+                        r.seq, r.time
+                    ))
+                };
+            }
+            if let Some(x) = s
+                .arrived
+                .iter()
+                .find(|x| x.attempt == n && !(x.refused && x.time <= sent))
+            {
+                return at_call(format!(
+                    "{call} to a recipient without idempotency, is the attempt's second: the one \
+                     at seq {} made an order or may have, or was not yet refused when this one \
+                     was sent: \"durably authorize at most one outbound attempt\", and \
+                     uncertainty \"suspends blind retry\" (§6.4.2 L1638)",
+                    x.seq
+                ));
+            }
+            if let Some(x) = closed(Closing::ReportedDefinite) {
+                return at_call(format!(
+                    "{call} reaches a recipient without idempotency after the attempt's outcome \
+                     was reported definite at seq {}, where no call of it that made or refused an \
+                     order had reached the recipient (§6.4.2 L1638)",
+                    x.seq
+                ));
+            }
+            if let Some(x) = s
+                .suspended
+                .iter()
+                .filter(|x| x.attempt == n)
+                .find(committed_before)
+            {
+                return at_call(format!(
+                    "{call} to a recipient without idempotency, after its home's leader, the only \
+                     one of its log until then, committed the item unresolvedDelivery under the \
+                     attempt at seq {}: UnresolvedDelivery is \"left only by reconciliation\" \
+                     (§6.4.1 L1616) and \"suspends blind retry\" (§6.4.2 L1638)",
+                    x.seq
+                ));
+            }
+            if let Some(r) = closed(Closing::Reconciled) {
+                note = Some(format!(
+                    "{call} reaches a recipient without idempotency after the reconciliation at \
+                     seq {}, time {}, resolved the item: §6.4.2 L1638 asks that none is in flight \
+                     of a reconciliation that allows a further attempt, and does not say it of \
+                     one that resolves",
+                    r.seq, r.time
+                ));
+            }
+        }
+        let after = [
+            Closing::ReportedUnknown,
+            Closing::ReportedDefinite,
+            Closing::AllowedAnother,
+            Closing::Reconciled,
+        ]
+        .into_iter()
+        .filter_map(closed)
+        .find(|x| x.time < sent);
+        if let (None, Some(x)) = (&note, after) {
+            note = Some(format!(
+                "{call} after its attempt was closed at the journal at seq {}, time {}: the \
+                 history does not show whether its leader knew it (§6.4.2 L1638: \"none that a \
+                 leader or a worker holds unsent\")",
+                x.seq, x.time
+            ));
+        }
+        note.map_or(Judged::Fine, Judged::Noted)
+    }
+
+    /// Versions 9 to 11, whose event names no attempt: a call of effect ID `id` against the
+    /// effect's latest authorization, as far as the journal has shown it (the module's comment).
+    fn under_latest(kind: RecipientKind, s: &Shown, id: Oid) -> Option<String> {
+        match (s.latest, s.open) {
+            (None, _) => Some(format!(
+                "a dispatch of effect ID {id} that no answer of the journal authorized before \
+                 it: the order is durable registration, then authorized external dispatch \
+                 (§6.4.1 L1602), and each dispatch is under an authorized attempt (the format)"
+            )),
+            // The history notes a call when it reaches the recipient: after an outcome reported
+            // unknown, attempt n's own packet may still arrive, sent before the report, and that
+            // is no retry (§6.4.2 L1638: "A worker lease expiring does not prove its earlier
+            // packet cannot arrive"). It can be that packet while none of attempt n has reached
+            // the recipient and no reconciliation has answered the attempt.
+            (Some(_), false) if s.late && s.calls == 0 => None,
+            (Some(n), false) => Some(format!(
+                "a dispatch of effect ID {id} once its latest attempt {n} is reported or \
+                 reconciled, before another is authorized, where it cannot be attempt {n}'s \
+                 packet still on its way (one reached the recipient before, a reconciliation \
+                 answered the attempt, or its outcome was definite): a dispatch is under the \
+                 effect's latest authorization, and uncertainty \"suspends blind retry\" (§6.4.2 \
+                 L1638)"
+            )),
+            (Some(n), true) if kind == RecipientKind::NonIdempotent && s.calls >= 1 => {
+                Some(format!(
+                    "a second dispatch of effect ID {id} under attempt {n}, to a recipient \
+                     without idempotency, after one that made an order or may have: \"durably \
+                     authorize at most one outbound attempt\" (§6.4.2 L1638)"
+                ))
+            }
+            (Some(_), true) => None,
+        }
+    }
+
     /// A dispatch to the recipient: checked against the profile, the item and what the journal
     /// has shown of the effect's authorization, then recorded.
+    #[allow(clippy::too_many_arguments)]
     fn recipient(
         &mut self,
         seq: u64,
@@ -985,6 +1373,7 @@ impl Lifecycle {
         id: Oid,
         order: (u64, u64, u64),
         answer: RecipientAnswer,
+        sending: Option<Sending>,
     ) {
         let kind = self.kind;
         let mut wrong = Vec::new();
@@ -1029,29 +1418,15 @@ impl Lifecycle {
                  enqueued (§1.5, §6.4.1)"
             )),
         }
+        let time = self.now;
         let s = self.shown.entry(id).or_default();
-        match (s.latest, s.open) {
-            (None, _) => wrong.push(format!(
-                "a dispatch of effect ID {id} that no answer of the journal authorized before \
-                 it: the order is durable registration, then authorized external dispatch \
-                 (§6.4.1 L1602), and each dispatch is under an authorized attempt (the format)"
-            )),
-            // The history notes a call when it reaches the recipient: after an outcome reported
-            // unknown, attempt n's own packet may still arrive, sent before the report, and that
-            // is no retry (§6.4.2 L1638: "A worker lease expiring does not prove its earlier
-            // packet cannot arrive"). It can be that packet while none of attempt n has reached
-            // the recipient and no reconciliation has answered the attempt.
-            (Some(_), false) if s.late && s.calls == 0 => {}
-            (Some(n), false) => wrong.push(format!(
-                "a dispatch of effect ID {id} once its latest attempt {n} is reported or \
-                 reconciled, before another is authorized, where it cannot be attempt {n}'s \
-                 packet still on its way (one reached the recipient before, a reconciliation \
-                 answered the attempt, or its outcome was definite): a dispatch is under the \
-                 effect's latest authorization, and uncertainty \"suspends blind retry\" (§6.4.2 \
-                 L1638)"
-            )),
-            (Some(_), true) => {}
-        }
+        let judged = match sending {
+            Some(c) => Self::sent_under(kind, s, id, seq, c),
+            None => match Self::under_latest(kind, s, id) {
+                Some(msg) => Judged::Rejected(Check::Recipient, seq, msg),
+                None => Judged::Fine,
+            },
+        };
         if idempotent {
             match answer {
                 RecipientAnswer::Created if s.ordered => wrong.push(format!(
@@ -1072,17 +1447,18 @@ impl Lifecycle {
                 RecipientAnswer::Rejected | RecipientAnswer::Crashed => false,
             };
             s.ordered |= ordered;
-        } else if let (Some(n), true) = (s.latest, s.open)
-            && s.calls >= 1
-        {
-            wrong.push(format!(
-                "a second dispatch of effect ID {id} under attempt {n}, to a recipient without \
-                 idempotency, after one that made an order or may have: \"durably authorize at \
-                 most one outbound attempt\" (§6.4.2 L1638)"
-            ));
         }
-        if answer != RecipientAnswer::Fault(Fault::Unavailable) {
+        let refused = answer == RecipientAnswer::Fault(Fault::Unavailable);
+        if !refused {
             s.calls += 1;
+        }
+        if let Some(c) = sending {
+            s.arrived.push(Arrived {
+                seq,
+                time,
+                attempt: c.attempt,
+                refused,
+            });
         }
         let made = match answer {
             RecipientAnswer::Created | RecipientAnswer::Exists => true,
@@ -1091,6 +1467,15 @@ impl Lifecycle {
         };
         if made && s.made.is_none() {
             s.made = Some(seq);
+        }
+        match judged {
+            Judged::Rejected(check, at, msg) => self.reject(check, at, msg),
+            Judged::Noted(message) => self.v.notes.push(Finding {
+                check: Check::Recipient,
+                seq: Some(seq),
+                message,
+            }),
+            Judged::Fine => {}
         }
         for msg in wrong {
             self.reject(Check::Recipient, seq, msg);
@@ -1288,6 +1673,17 @@ impl Lifecycle {
         }
         if cur.at != At::Compacted {
             cur.at = At::of(c.state, n);
+        }
+        if c.state == ItemState::UnresolvedDelivery {
+            let known = self.known;
+            let s = self.shown.entry(id).or_default();
+            let lost = s.forgotten.filter(|_| !s.unknown.is_empty());
+            s.suspended.push(Suspended {
+                seq,
+                attempt: n,
+                lost,
+                known,
+            });
         }
         let home = e.home;
         for msg in wrong {
