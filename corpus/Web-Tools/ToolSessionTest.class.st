@@ -3710,6 +3710,26 @@ ToolSessionTest >> testAWorkspacesCancelEndsEveryRequestOfItsCall [
 ]
 
 { #category : #'tests - cleanups' }
+ToolSessionTest >> testACancelAtTheEndOfARunLeavesOneEntry [
+	"Slice WS-LIM (ADR-035 J.9): a cancel that comes as a test run or an evaluation ends leaves exactly one entry in the change journal, wherever it comes (CancelledTurnFixture). One that waited for the run's last cleanup is accepted at the explicit point behind it, before the outcome is noted: #cancelled. One that comes when the entry is about to be written waits until it is, since that is a cleanup's work: #succeeded, what ran, though the turn is cancelled then."
+	| journal |
+	journal := SharedQueue new: 64 producers: #many consumers: #one.
+	ChangeJournal install: journal reference.
+	[ #('"op": "test.run", "args": {"class": "LastingCleanupFixture"}' '"op": "eval.evaluate", "args": {"source": "3 + 4"}') do: [ :request |
+		#(#afterTheRun #cancelled #beforeTheEntry #succeeded) pairsDo: [ :moment :outcome | | log task outcomes |
+			log := SharedStorage size: 1 initial: nil.
+			task := Task execute: [
+				Processor activeProcess name: 'ToolSessionTest cancelled'.
+				(CancelledTurnFixture cancelledBy: log at: moment) answer: '{"id": 1, ', request, '}' ].
+			log at: 1 put: task cancellation.
+			self assert: task observation awaitOutcome isCancelled.
+			outcomes := OrderedCollection new.
+			[ journal isEmpty ] whileFalse: [ outcomes add: journal next outcome ].
+			self assert: (Array with: outcome) equals: outcomes asArray ] ] ]
+		ensure: [ ChangeJournal install: recorder ]
+]
+
+{ #category : #'tests - cleanups' }
 ToolSessionTest >> testALateCancelLeavesTheNextCallAlone [
 	"Slice WS-LIM: the cancel of an MCP workspace's call may reach the session after the call's answer, when the endpoint has sent the next one already: it is for the requests up to its id, 3 here, and the running request 4 goes on and answers its value. Request 5, cancelled up to 5, ends evaluationCancelled."
 	| session |
