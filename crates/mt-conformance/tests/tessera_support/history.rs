@@ -679,9 +679,9 @@ pub enum Resolution {
     Another,
 }
 
-/// Version 12: what a `reconcile` that resolves an item rests on, its `finding` (§6.4.2 L1638,
-/// v1.6's seventh draft: "A resolution stating that no order was made needs the same finding ...
-/// One that rests on an order found needs none").
+/// Version 12: what a `reconcile` that resolves an item rests on, its `finding` (§6.4.2 L1640,
+/// v1.6's eighth draft: "A resolution stating that no order was made needs the finding above that a
+/// further attempt needs ... One that rests on an order found needs none").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RestsOn {
     /// `ordered`: an order that the recipient holds under the effect ID.

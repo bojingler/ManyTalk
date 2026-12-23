@@ -22,8 +22,8 @@
 //! whose association holds two items (§6.4.1 L1596 to L1598, §7.6 L2659 and L2660),
 //! (`*-v11-*`, slice tessera-checker-v11) for version 11's journal that does not know an item
 //! (§6.4.1 L1616, L1620), and (`*-v12-*`, slice tessera-checker-v12) for version 12's attempt
-//! and time of sending of a call to the recipient (§6.4.2 L1638) and `shop-2`'s three requests;
-//! each test asserts that
+//! and time of sending of a call to the recipient (§6.4.2 L1638, L1640) and `shop-2`'s three
+//! requests; each test asserts that
 //! the oracle accepts it, or rejects it naming the check and the event
 //! (`seq`) the case states, and for an `m-*` history that the reader refuses it naming its line.
 //! `generate.py` beside them writes them (receipts need edition 16's encoding). `gate/` holds
@@ -281,23 +281,24 @@ accept! {
     // arriving late, after the report, with the one order; reconciled resolved and compacted.
     v11_late_packet: "a-v11-late-packet.jsonl",
 
-    // Version 12 (slice tessera-checker-v12; §6.4.1 L1602, L1620, §6.4.2 L1630 to L1638): a call to
+    // Version 12 (slice tessera-checker-v12; §6.4.1 L1602, L1620, §6.4.2 L1630 to L1640): a call to
     // the recipient by the attempt it was sent under and the time it was sent. An idempotent
     // recipient handles an earlier attempt's call late, or a second one under one attempt; one
     // without idempotency a late first call, and a second after a refusal; equal times are taken as
-    // the specification allows them. And what a resolution rests on (the seventh draft, L1638): an
-    // order found, a call arriving after it at an idempotent recipient, and no order where none is
-    // ever made; at an idempotent recipient, of which L1638's paragraph does not speak, also a
-    // resolution denying an order made, and a call that its leader sends while the item is
-    // unresolved.
+    // the specification allows them. And what a resolution rests on (the eighth draft, L1640), an
+    // order found, a call sent in time arriving after it at an idempotent recipient, and no order
+    // where none is ever made; at an idempotent recipient also another attempt with one in flight
+    // or held by a deposed leader (§6.4.1 L1620), and a call again while the item is unresolved;
+    // and a resolution that stands after the journal lost it (L1620).
     v12_deposed_packet: "a-v12-deposed-packet.jsonl",
     v12_repeated_and_late: "a-v12-repeated-and-late.jsonl",
     v12_late_without_idempotency: "a-v12-late-without-idempotency.jsonl",
     v12_resolved_on_the_order_found: "a-v12-resolved-on-the-order-found.jsonl",
     v12_late_after_the_order_found: "a-v12-late-after-the-order-found.jsonl",
     v12_no_order_made: "a-v12-no-order-made.jsonl",
-    v12_no_order_at_an_idempotent_recipient: "a-v12-no-order-at-an-idempotent-recipient.jsonl",
-    v12_sent_while_unresolved_to_an_idempotent_recipient: "a-v12-sent-while-unresolved.jsonl",
+    v12_another_at_an_idempotent_recipient: "a-v12-another-at-an-idempotent-recipient.jsonl",
+    v12_repeated_while_unresolved: "a-v12-repeated-while-unresolved.jsonl",
+    v12_resolution_stands: "a-v12-resolution-stands.jsonl",
     v12_again_after_a_refusal: "a-v12-again-after-a-refusal.jsonl",
     v12_equal_times: "a-v12-equal-times.jsonl",
     v12_attempt_by_lookup: "a-v12-attempt-by-lookup.jsonl",
@@ -725,11 +726,11 @@ reject! {
     // Version 12 (slice tessera-checker-v12), a call to the recipient: authorized by no answer, or
     // only after it was sent (§6.4.1 L1602), or resumed without idempotency after a lookup (§6.4.2
     // L1638, §7.8 L2859); sent after its leader found the registration lost (§6.4.1 L1620); without
-    // idempotency, still to arrive when a reconciliation allows another attempt, the
-    // reconciliation rejected, or sent after it; a second under one attempt; sent, or sent again
-    // after a refusal, by the leader whose home holds the item unresolved and before a
-    // reconciliation answers it (L1638, §7.8 L2862); after a definite outcome (L1638); and at an
-    // idempotent recipient a late packet that makes a second order (L1632).
+    // idempotency, still to arrive when a reconciliation allows another attempt, the reconciliation
+    // rejected, or sent after it; a second under one attempt; sent for the first time by the leader
+    // whose home holds the item unresolved (L1640, §7.8 L2862), or sent again after a refusal
+    // (L1638); after a definite outcome (L1638); and at an idempotent recipient a late packet that
+    // makes a second order (L1636).
     v12_attempt_never_authorized:
         "r-v12-attempt-never-authorized.jsonl" => Recipient at 13,
     v12_authorized_after_sent: "r-v12-authorized-after-sent.jsonl" => Recipient at 13,
@@ -748,7 +749,7 @@ reject! {
     v12_retry_while_unresolved: "r-v12-retry-while-unresolved.jsonl" => Recipient at 17,
     v12_sent_while_unresolved: "r-v12-sent-while-unresolved.jsonl" => Recipient at 16,
     v12_sent_before_the_answer: "r-v12-sent-before-the-answer.jsonl" => Recipient at 17,
-    // What a resolution rests on (§6.4.2 L1638, §7.8 L2861): stating that no order was made with a
+    // What a resolution rests on (§6.4.2 L1640, §7.8 L2861): stating that no order was made with a
     // call in flight, or one held unsent and sent after it, or after an order was made; on an order
     // found where none was made; and a second order after the one found.
     v12_no_order_in_flight: "r-v12-no-order-in-flight.jsonl" => Journal at 15,
@@ -759,6 +760,29 @@ reject! {
         "r-v12-order-found-after-a-refusal.jsonl" => Journal at 16,
     v12_second_order_after_the_one_found:
         "r-v12-second-order-after-the-one-found.jsonl" => Recipient at 20,
+    // The two rules at an idempotent recipient (L1640), and what no reconciliation releases.
+    v12_idempotent_sent_while_unresolved:
+        "r-v12-idempotent-sent-while-unresolved.jsonl" => Recipient at 16,
+    v12_given_up_sent_beside_another:
+        "r-v12-given-up-sent-beside-another.jsonl" => Recipient at 19,
+    v12_given_up_sent_after_the_order_found:
+        "r-v12-given-up-sent-after-the-order-found.jsonl" => Recipient at 19,
+    v12_given_up_in_flight_at_no_order:
+        "r-v12-given-up-in-flight-at-no-order.jsonl" => Recipient at 17,
+    v12_idempotent_no_order_in_flight:
+        "r-v12-idempotent-no-order-in-flight.jsonl" => Journal at 17,
+    v12_idempotent_held_unsent_at_no_order:
+        "r-v12-idempotent-held-unsent-at-no-order.jsonl" => Recipient at 21,
+    v12_idempotent_no_order_after_one_made:
+        "r-v12-idempotent-no-order-after-one-made.jsonl" => Journal at 16,
+    // A resolution stands (§6.4.1 L1607, L1620, §7.8 L2863): another attempt allowed after it,
+    // before and after the journal lost it, and one authorized after.
+    v12_another_after_a_resolution:
+        "r-v12-another-after-a-resolution.jsonl" => Journal at 16,
+    v12_another_after_a_lost_resolution:
+        "r-v12-another-after-a-lost-resolution.jsonl" => Journal at 18,
+    v12_authorized_after_a_lost_resolution:
+        "r-v12-authorized-after-a-lost-resolution.jsonl" => Journal at 19,
     v12_after_a_definite_outcome:
         "r-v12-after-a-definite-outcome.jsonl" => Recipient at 15,
     v12_late_packet_created_again:
@@ -2357,8 +2381,8 @@ fn a_prompt_call_is_judged_as_before_version_12() {
     assert_eq!(n, 35 + 24 + 23, "the outbox's fixtures of versions 9 to 11");
 }
 
-/// Version 12 (§6.4.1 L1602 to L1620, §6.4.2 L1638; the format's 'What version 12 changes'): each
-/// rejected fixture of a call to the recipient or of a reconciliation (those of `stock-1`) is
+/// Version 12 (§6.4.1 L1602 to L1620, §6.4.2 L1638, L1640; the format's 'What version 12 changes'):
+/// each rejected fixture of a call to the recipient or of a reconciliation (those of `stock-1`) is
 /// rejected once, for its own rule, so that a call has one finding; the fixtures of `shop-2`'s
 /// requests are judged by their outcome, which several checks compare.
 #[test]
@@ -2386,19 +2410,17 @@ fn v12_each_rejection_of_a_call_is_its_own() {
         );
     }
     assert_eq!(
-        n, 21,
+        n, 31,
         "the rejected calls and reconciliations of version 12"
     );
 }
 
-/// Version 12: what the oracle accepts and cannot decide it notes, once and at the event: an
-/// attempt that only a lookup showed; a call sent after its attempt was closed, its registration's
-/// loss found, or its item unresolved, by a leader that the history does not show to have known it;
-/// and, where the text leaves it open, at an idempotent recipient, a first call that the leader
-/// sends while its home holds the item unresolved, and a resolution stating that no order was made
-/// where one was, or was made after (§6.4.1 L1620, §6.4.2 L1638). A late packet sent in time, a
-/// repeated call, equal times, a resolution on the order found and a late call after it, and a
-/// resolution where no order is ever made it accepts without a note.
+/// Version 12: what the oracle accepts of a call and cannot decide it notes, once and at the call:
+/// an attempt that only a lookup showed, and a call sent after its attempt was closed, its
+/// registration's loss found, or its item unresolved, by a leader that the history does not show to
+/// have known it (§6.4.1 L1620, §6.4.2 L1638, L1640). A late packet sent in time, a repeated call,
+/// equal times, a resolution on the order found and a late call after it, a resolution where no
+/// order is ever made, and one that stands after a loss it accepts without a note.
 #[test]
 fn v12_what_the_history_does_not_show_is_noted() {
     let noted = |name: &str| -> Vec<(Check, Option<u64>)> {
@@ -2413,6 +2435,8 @@ fn v12_what_the_history_does_not_show_is_noted() {
         "a-v12-resolved-on-the-order-found.jsonl",
         "a-v12-late-after-the-order-found.jsonl",
         "a-v12-no-order-made.jsonl",
+        "a-v12-repeated-while-unresolved.jsonl",
+        "a-v12-resolution-stands.jsonl",
         "a-v12-sixteen-effects.jsonl",
     ] {
         assert_eq!(noted(name), [], "{name}");
@@ -2420,7 +2444,7 @@ fn v12_what_the_history_does_not_show_is_noted() {
     for name in [
         "a-v12-repeated-and-late.jsonl",
         "a-v12-late-without-idempotency.jsonl",
-        "a-v12-sent-while-unresolved.jsonl",
+        "a-v12-another-at-an-idempotent-recipient.jsonl",
         "a-v12-attempt-by-lookup.jsonl",
         "a-v12-loss-unknown-to-the-sender.jsonl",
     ] {
@@ -2430,23 +2454,6 @@ fn v12_what_the_history_does_not_show_is_noted() {
             "{name}: {notes:?}"
         );
     }
-    // The first call that the only leader sends once its home holds the item unresolved, to an
-    // idempotent recipient, and a resolution stating that no order was made there: noted for what
-    // the text leaves open, not for what the sender knew.
-    let open = |name: &str| {
-        let v = verdict(name);
-        assert!(
-            v.notes
-                .iter()
-                .all(|f| f.message.contains("the text leaves it open")),
-            "{v}"
-        );
-    };
-    open("a-v12-sent-while-unresolved.jsonl");
-    let name = "a-v12-no-order-at-an-idempotent-recipient.jsonl";
-    let checks: Vec<Check> = noted(name).iter().map(|(c, _)| *c).collect();
-    assert_eq!(checks, [Check::Journal, Check::Recipient], "{name}");
-    open(name);
 }
 
 /// A version 5 history of one shop-1 home: its creation, a price list of `listed` objects, a
@@ -2620,7 +2627,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 370, "the fixtures generate.py writes");
+    assert_eq!(n, 381, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

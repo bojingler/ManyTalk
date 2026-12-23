@@ -15,7 +15,7 @@ Smalltalk. It lives in `crates/mt-conformance`:
 | `tests/tessera_support/tce.rs` | edition 16's `TCE-1` (R1), R2's values and R6's `KEY`, `BIND` and `QUERY` with their declared dependencies, for receipts (R7), read observations (R8) and retirements |
 | `tests/tessera_support/sha384.rs` | edition 16's `H` (R0), SHA-384, for the digests of keys, bindings and queries |
 | `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1`, in version 3 for each home of the group and the log that binds them, in version 4 for each group's log, in version 5 each completion's dependency set, in version 6 the identity authority's reservations as events, in version 7 the closure of a certified range of sessions, in version 8 the compaction of a run of sessions to a retired range with its record of dispositions, in version 9 the refusal `OutboxBacklogExceeded` and `stock-1`'s `replenish:reorderingBelow:`, in version 10 `stock-1`'s `sellOneFor:andOneFor:`, and in version 12 the price list's `c + 1` objects |
-| `tests/tessera_support/oracle/outbox.rs` | version 9's outbox lifecycle against the test journal and the test recipient, over the whole history (§6.4.1, §6.4.2, §6.4.5), the associations of keys that own several items (version 10; L1596 to L1598), a journal that does not know an item (version 11; L1616, L1620), and a call to the recipient by the attempt it was sent under and the time it was sent (version 12; L1602, L1620, L1638) |
+| `tests/tessera_support/oracle/outbox.rs` | version 9's outbox lifecycle against the test journal and the test recipient, over the whole history (§6.4.1, §6.4.2, §6.4.5), the associations of keys that own several items (version 10; L1596 to L1598), a journal that does not know an item (version 11; L1616, L1620), and a call to the recipient by the attempt it was sent under and the time it was sent (version 12; L1602, L1620, L1638, L1640) |
 | `tests/tessera_support/oracle/shop2.rs` | `shop-2`: the shelves each home's log publishes, in every group, and what a turn or a query that reaches them gives (§1.1.3, §1.1.4, §1.2), with version 6's `republish:` and version 12's requests `countOf:`, `enqueueMany:` and `keepItems:` |
 | `tests/tessera_oracle.rs` | the oracle on the fixtures, and on a directory of gate histories |
 | `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-v5-*` for version 5's, `*-v6-*` for version 6's, `*-v7-*` for version 7's, `*-v8-*` for version 8's, `*-v9-*` for version 9's, `*-v10-*` for version 10's, `*-v11-*` for version 11's, `*-v12-*` for version 12's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
@@ -956,8 +956,8 @@ these as violations:
   oracle keeps the highest attempt shown before, and would refuse it.
 - Progress: that a home finds out at all that the journal does not know an item (a history ends at
   any point).
-- The executable model of the outbox (`tests/tessera_outbox_model.rs`) has no `forget`: L1620 is
-  checked on histories alone.
+- A new registration that a reconciliation makes after the loss (L1622): the test journal makes
+  none. The executable model of the outbox has one ('What the outbox model checks').
 
 ## The attempt a call was sent under (version 12)
 
@@ -1001,51 +1001,58 @@ at most one of them, the first in this order (check `recipient` at the call, but
   recipient without idempotency makes it a finding (§6.4.2 L1638: "an attempt that the journal shows
   authorized and whose outcome the home has not recorded, whoever made it ... a leader does not
   resume it as its own"; §7.8 L2859); at an idempotent one it is accepted and noted.
-- *Sent after the registration's loss was found* (§6.4.1 L1620: "Its leader reports the attempts
-  that it holds unsent ... and never sends them: a further attempt after a loss is authorized under
-  a new registration"), at either recipient, and whatever a reconciliation answers: the attempt was
-  authorized before a `forget`, a lookup was answered `unknown`, the home committed the item
-  `unresolvedDelivery` after it, and the call was sent after that change by the leader that made it,
-  as above. Sent after the lookup's answer in any other case, it is accepted and noted.
-- *On its way, or held, when a reconciliation allowed another attempt, or resolved the item stating
-  that no order was made* (`notOrdered`), at a recipient without idempotency (L1638: "none that a
-  leader or a worker holds unsent, and none in flight"; "A resolution stating that no order was made
-  needs the same finding, since an attempt that arrived after it would make the order that it
-  denies"; §7.8 L2861): a call of an attempt authorized before such a `reconcile` took effect,
-  handled after it. Sent at or before the reconciliation's time, it was in flight, or at an equal
-  time held unsent, and the finding is the reconciliation's (check `journal`, at the `reconcile`):
-  what it had to establish was not so. Sent later, it was held unsent, and the finding is the
-  call's. The answer of the call and who sent it do not matter.
+- *Sent after the registration's loss was found* (§6.4.1 L1620: "only reconciliation authorizes
+  anything further for it ... Its leader gives up the attempts that it holds unsent and reports
+  them"), at either recipient, a call again included: the attempt was authorized before a `forget`,
+  a lookup was answered `unknown`, the home committed the item `unresolvedDelivery` after it, and
+  the call was sent after that change by the leader that made it, as above. Sent after the lookup's
+  answer in any other case, it is accepted and noted.
+- *Sent, though its leader held it unsent when the item became unresolved*, at either recipient
+  (§6.4.2 L1640: "An attempt that a leader holds unsent when its item enters `UnresolvedDelivery` is
+  never sent: the leader gives it up and reports it to reconciliation"; §7.8 L2862): the home
+  committed the item `unresolvedDelivery` under the attempt or a later one, the leader that did so
+  then sent the attempt's call, and no call of the attempt reached the recipient before it or was
+  sent by then. No reconciliation releases it: not one that resolves the item on an order found, nor
+  one that allows another attempt, which an idempotent recipient may have without any finding
+  (L1620). Where the group's log has several terms until then, the sender may be a deposed leader,
+  and the call is accepted and noted. Where such a call is in flight at a reconciliation that has to
+  exclude it, the finding is the call's: the reconciliation relied on the leader's report.
+- *On its way, or held, when a reconciliation resolved the item stating that no order was made*
+  (`notOrdered`), at either recipient, *or allowed another attempt*, at a recipient without
+  idempotency (L1638: "none that a leader or a worker holds unsent, and none in flight"; L1640: such
+  a resolution "needs the finding above that a further attempt needs, since an attempt that arrived
+  after it would make the order that it denies: idempotency prevents a second order, not the first";
+  §7.8 L2861): a call of an attempt authorized before such a `reconcile` took effect, handled after
+  it. Sent at or before the reconciliation's time, it was in flight, or at an equal time held
+  unsent, and the finding is the reconciliation's (check `journal`, at the `reconcile`): what it had
+  to establish was not so. Sent later, it was held unsent, and the finding is the call's. The answer
+  of the call and who sent it do not matter.
 - *A second call under one attempt*, at a recipient without idempotency (L1638: "durably authorize
   at most one outbound attempt ... suspends blind retry"), unless the one handled before was
   answered `unavailable`, which changed nothing, at or before the second was sent.
 - *After a definite outcome*, at a recipient without idempotency: a `report` of `created`, `exists`
   or `rejected` of the attempt took effect, and no call of it but refused ones had reached the
   recipient.
-- *Sent while its home holds the item unresolved, before reconciliation answers it*, at a recipient
-  without idempotency (L1638: "An attempt that a leader holds unsent when its item enters
-  `UnresolvedDelivery` is not sent until reconciliation answers it"; §7.8 L2862): the home committed
-  the item `unresolvedDelivery` under the attempt, and the leader that did so then sent the
-  attempt's call, its first or one again after a refusal ("suspends blind retry"). Where the group's
-  log has several terms until then, the sender may be a deposed leader, and the call is accepted and
-  noted.
+- *Sent again while its home holds the item unresolved*, at a recipient without idempotency: a call
+  of the attempt was refused, or sent before, the home committed the item `unresolvedDelivery`, and
+  the leader that did so then sent the attempt's call again (L1638: "suspends blind retry"; L1616:
+  "`UnresolvedDelivery` is left only by reconciliation").
 
-**"Until reconciliation answers it"** the oracle reads so: a reconciliation that took effect, at or
-before the time of the sending, answers every attempt authorized before it. No answer releases one
-to be sent. Another attempt, and a resolution stating that no order was made, each rest on none
-being sent, so a call sent after one is a finding by the rule above. After a resolution on an order
-found the item's one order is made, and a call that makes a second is its attempt's second call;
-where no order was made, the resolution is the finding (below). So the reading decides which rule
-finds such a history and not whether one does.
+**What a resolution rests on, and that it stands** (check `journal`, at either recipient):
 
-**What a resolution rests on** is judged at the `reconcile` with `resolve` that took effect (check
-`journal`):
-
-- `ordered` where no call had made an order by then (`created`, `exists`, or `lost` or `ambiguous`,
-  which took effect), at either recipient: there is no order to find (L1638: "One that rests on an
-  order found").
-- `notOrdered` where one had, at a recipient without idempotency (L1638: "that no attempt authorized
-  for the item made an order").
+- A `reconcile` with `resolve` that took effect as `ordered` where no call had made an order by then
+  (`created`, `exists`, or `lost` or `ambiguous`, which took effect): there is no order to find
+  (L1640: "One that rests on an order found").
+- One that took effect as `notOrdered` where a call had made one (L1640; L1638: "that no attempt
+  authorized for the item made an order").
+- A further attempt allowed (a `reconcile` with `another` that took effect) or authorized after a
+  `reconcile` that resolved the item. Without a loss the item is resolved (L1607, L1616: it "either
+  resolves the item or authorizes one further attempt"); after a `forget`, "a resolution that it
+  made stands" (L1620), and §7.8 L2863 names the fault: "an item that an earlier reconciliation
+  resolved as not ordered, opened to a further attempt". A history of version 12 shows that fault in
+  two ways. The journal takes an `another` or gives an authorization for an effect it does not know,
+  where it is to answer `refused` or `unknown`; the finding names both faults. Or the item was still
+  pending at its home, which registers it again as any pending item, and the journal opens it anew.
 
 The rules that need no attempt stay as they are: at an idempotent recipient `created` a second time
 and `exists` before any order, in the order the recipient handled the calls (a late call of an
@@ -1056,25 +1063,24 @@ over an order made; the op, the item and its instruction.
 
 - At an idempotent recipient, an earlier attempt's call handled after its report, after a later
   attempt was authorized and after that attempt's own call, and a second call under one attempt:
-  §6.4.2 L1632 has lost replies "resolved by lookup or retry of the same ID", and the recipient
+  §6.4.2 L1636 has lost replies "resolved by lookup or retry of the same ID", and the recipient
   makes one order. One sent after its attempt was closed at the journal (by a report or a
   reconciliation) is noted.
+- At an idempotent recipient, a reconciliation that allows another attempt with a call in flight, or
+  over an order made: L1620 asks the finding "unless the recipient's idempotency makes a repeated
+  attempt safe".
 - At a recipient without idempotency, the first call of an attempt whose outcome was reported
   unknown, no reconciliation having answered it. Sent before the report it was in flight (L1638: "A
   worker lease expiring does not prove its earlier packet cannot arrive"). Sent after it, it is
   noted: a deposed leader may have sent it.
-- A call that arrives after a resolution on an order found, sent before it or after: L1638 asks no
-  finding of what is in flight ("of the item's authorized attempts at most one can make an order,
-  and that order is found"). One that then makes a second order is found without idempotency by the
-  rules above (each attempt has one call, and a second attempt needs a reconciliation that allowed
-  it), and at an idempotent recipient by its answer `created`, given twice.
-- At an idempotent recipient, with a note, what L1638's paragraph says only of one "without atomic
-  recipient idempotency": the first call that a leader sends once its home holds the item
-  `unresolvedDelivery` with no loss found, before a reconciliation answers it; a resolution
-  `notOrdered` over an order made; and a call that makes the first order after such a resolution.
-  The text leaves these open. L1620 has a leader report what it holds unsent "as for any item that
-  enters that state", and says "never sends them" of a lost registration; and the reason L1638 gives
-  for a resolution, the order that a late call would make, holds at an idempotent recipient too.
+- A call sent in time that arrives after a resolution on an order found: L1640 asks no finding of
+  what is in flight ("at most one order can be made for the item, and that one is found"). One that
+  then makes a second order is found without idempotency by the rules above (each attempt has one
+  call, and a second attempt needs a reconciliation that allowed it), and at an idempotent recipient
+  by its answer `created`, given twice.
+- At an idempotent recipient, a call again under an attempt sent before its item became
+  `unresolvedDelivery`, with no loss found: the attempt was not held unsent, and L1636 has lost
+  replies "resolved by lookup or retry of the same ID".
 
 **`shop-2`'s three requests** (the format, 'The operation specification `shop-2`'), refused as
 unsupported before version 12 as `replenish:reorderingBelow:` is before version 9:
@@ -1106,8 +1112,12 @@ with `MutationRequiresRequest` from version 12 also at `c` = 0, where it publish
   history whose entries are all at its end shows it of no call.
 - A call that never arrives, which is no event: whether the reconciliation that allowed another
   attempt, or denied an order, was right about it stays open. So does whether a leader reported the
-  attempts that it held unsent (L1638: "the leader reports it to reconciliation"), which is no event
-  either.
+  attempts that it gave up (L1640), which is no event either.
+- A new registration that a reconciliation makes after a loss (L1622), which "carries each item's
+  state as reconciliation found it": the test journal makes none, so that it records an earlier
+  resolution again (L1620), and that it opens no item so resolved (§7.8 L2863 in the
+  specification's own form), no history shows. The record that reconciliation keeps of its decisions
+  "apart from the journal" is not in the format.
 - A report at an idempotent recipient against the calls that arrived (a definite outcome that no
   call had), and that a call is sent only once its home committed the item `dispatching`, which an
   entry's `seq` does not show.
@@ -1386,28 +1396,34 @@ its call answered `created`, and itself answered `exists`; a second call under o
 sent after its attempt was closed; an attempt that a lookup showed; and a deposed leader's calls
 after the next one found the registration lost; without idempotency, a late first call sent before
 its report and one that a deposed leader sends after, a call sent again once refused, a resolution
-on the order found, and resolutions that no order was made where none ever is; times equal to
-`sent`; and at an idempotent recipient a call that arrives after a resolution on the order found, a
-first call that the only leader sends while its home holds the item unresolved, and resolutions that
-no order was made before and after one is. Of the operations: `countOf:` as a request, present and
-absent; one request with sixteen effects, registered in one association and dispatched, and one with
-none; `keepItems:` of three and of none; and a price list in `shop-1`, in `shop-2`, and in version
-11. And these seeded defects: a call under an attempt never authorized, authorized only after it was
-sent, and resumed after a lookup without idempotency; sent after its leader found the loss, from
-`dispatching` and from `registered`; in flight at a reconciliation that allows another attempt, sent
-at its very time, and sent after it; a second call under an attempt, and one sent before the first
-was refused; sent for the first time while the item is unresolved, handled before or after a refused
-reconciliation, and sent again after a refusal; after a definite outcome; a resolution that no order
-was made with a call in flight, with one sent after it, and over an order made; one on an order
-found where no call had come, and where the only one was refused; a second order after the one
-found; and a late packet that makes a second order; `countOf:` answered wrong, of an absent label
-committed, changing the root, without a dependency and refused `AllocationExhausted`; sixteen
-effects of which fifteen are enqueued, and fifteen registered; effects out of order, with a change,
-and seventeen; `enqueueMany: 0` refused `OutboxBacklogExceeded`; `keepItems:` without its list, with
-the root unchanged, and an item read as immutable; a price list of `c` objects in version 12 and of
-`c + 1` in version 11; the three requests in version 11; and the reader's refusal of `attempt` and
-of `sent` in version 11, of a version 12 event without either, and of one sent later than handled,
-and of a `finding` missing, in version 11, and with `another`.
+on the order found, resolutions that no order was made where none ever is, and one that stands after
+the journal forgot the item; times equal to `sent`; and at an idempotent recipient a call that
+arrives after a resolution on the order found, a call again while the item is unresolved whose first
+arrives after it, and another attempt allowed with one in flight and with one that a deposed leader
+held unsent. Of the operations: `countOf:` as a request, present and absent; one request with
+sixteen effects, registered in one association and dispatched, and one with none; `keepItems:` of
+three and of none; and a price list in `shop-1`, in `shop-2`, and in version 11. And these seeded
+defects: a call under an attempt never authorized, authorized only after it was sent, and resumed
+after a lookup without idempotency; sent after its leader found the loss, from `dispatching` and
+from `registered`; in flight at a reconciliation that allows another attempt, sent at its very time,
+and sent after it; a second call under an attempt, and one sent before the first was refused; sent
+for the first time while the item is unresolved, handled before or after a refused reconciliation,
+and sent again after a refusal; after a definite outcome; a resolution that no order was made with a
+call in flight, with one sent after it, and over an order made; one on an order found where no call
+had come, and where the only one was refused; a second order after the one found; at an idempotent
+recipient, a first call by the only leader while the item is unresolved, beside another attempt
+allowed, and after a resolution on the order found, and a resolution that no order was made with a
+call in flight, with one sent after it, and over an order made; an attempt given up and in flight at
+such a resolution, where the call is rejected; an attempt allowed after a resolution, before and
+after the journal forgot it, and one authorized after both; and a late packet that makes a second
+order; `countOf:` answered wrong, of an absent label committed, changing the root, without a
+dependency and refused `AllocationExhausted`; sixteen effects of which fifteen are enqueued, and
+fifteen registered; effects out of order, with a change, and seventeen; `enqueueMany: 0` refused
+`OutboxBacklogExceeded`; `keepItems:` without its list, with the root unchanged, and an item read as
+immutable; a price list of `c` objects in version 12 and of `c + 1` in version 11; the three
+requests in version 11; and the reader's refusal of `attempt` and of `sent` in version 11, of a
+version 12 event without either, and of one sent later than handled, and of a `finding` missing, in
+version 11, and with `another`.
 
 ## What the model checks
 
@@ -1839,9 +1855,12 @@ assumptions.
   - Version 12: a lookup's answer stands for the authorization whose answer was lost only at an
     idempotent recipient. A call sent under an attempt that its leader learned from a `lookup`
     names that attempt.
-  - Version 12: a reconciliation answers the attempts of its item authorized before it, as it takes
-    effect at the journal; when the leader learned of it (L1616: "the home learns it there by
-    lookup") is not compared with the sending.
+  - Version 12: the first call of an attempt that the history shows is taken for its first. One sent
+    before its item became `unresolvedDelivery` and lost on its way is no event, so a call again
+    after the change, which L1636 allows at an idempotent recipient, would be taken for an attempt
+    held unsent and rejected. L1640 has an item of such a recipient in that state after a loss,
+    where only reconciliation authorizes anything further (L1620); the oracle does not require the
+    loss.
 
 ## Not yet checked
 
