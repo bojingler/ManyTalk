@@ -57,6 +57,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   both (L2864, L2865), so 343 line references after them move by two. Committed unedited; the port
   is unaffected, since its test journal reconciles nothing after a loss (the profile's difference
   30).
+- **The outbox model and the oracle learn the ninth draft** (T27). In the model an attempt is
+  answered once a finding covered it, and L2864's and L2865's variants are faults of its own (47
+  tests in about 33 s, the sweep 429 combinations). The oracle's rules of version 12 judged the
+  case already; in versions 9 to 11 it no longer rejects a late packet at an idempotent recipient
+  after a further attempt was allowed (415 tests, no other verdict changed, all 261 histories
+  accepted).
 
 ## After TM6 — the per-home storage quota (slice 6i2)
 

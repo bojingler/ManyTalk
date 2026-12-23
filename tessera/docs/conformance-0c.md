@@ -99,8 +99,11 @@ mt-conformance` ([checker.md](checker.md)).
   reconciliation may resolve an item as not ordered on the finding a further attempt needs, after
   which no order is made, and a leader gives up for good what it holds unsent when its item becomes
   `UnresolvedDelivery`, at either kind of recipient (L1640), two properties more; and a resolution
-  stands after a loss, recorded again from reconciliation's own record (L1620). The faults of L2861
-  to L2863 each break them, at each recipient (slice 6o; the sweep 429 combinations). No attempt is authorized before the home commits `Registered` (L1616), a property
+  stands after a loss, recorded again from reconciliation's own record (L1620), which with the ninth
+  is of its findings and resolutions: an attempt let stand on the recipient's idempotency alone is
+  not answered. The faults of L2861 to L2863 each break them, at each recipient, L2864's leaves an
+  item unresolved for good, and L2865's shows at the idempotent recipient (slice 6o; the sweep 429
+  combinations). No attempt is authorized before the home commits `Registered` (L1616), a property
   of its own. Six faults of
   those answers and of L1616 each yield a counterexample: a registration again on the home's own,
   a compaction on no evidence, a send after the loss was found, a new registration on no finding
@@ -123,7 +126,7 @@ mt-conformance` ([checker.md](checker.md)).
   resolution by what it says it rests on; the first call of an attempt that a leader sends once its
   item is `UnresolvedDelivery`, and a resolution that denies an order while a call can still arrive,
   are rejected at either kind of recipient (L1640, v1.6's eighth draft), and so is an attempt
-  allowed or authorized after a resolution (L1620). Its own 412 tests pass: histories accepted, and
+  allowed or authorized after a resolution (L1620). Its own 415 tests pass: histories accepted, and
   histories seeded with defects.
 - **0a's model, the staging and query models of 0b, and the run's fence oracle**, as before.
 
@@ -214,7 +217,7 @@ and one case of each half. What the oracle cannot see is named in [checker.md](c
 yet checked'. The gate runs of §7.3's steps 1 to 12 under churn run in the live image, not
 across processes. The outbox model, like the simulated cases, runs a journal that loses a whole
 registration (L1620). This report's runs are those of v1.6's third to sixth drafts (2026-12-17
-and 18), the outbox model's and the oracle's also those of the seventh and the
-eighth (2026-12-23), whose line numbers it cites. The findings
+and 18), the outbox model's and the oracle's also those of the seventh
+to ninth (2026-12-23), whose line numbers it cites. The findings
 against the specification's text that the branch has sent to the administrator, and the
 administrator's answers, are listed in the design record (ADR-T01).

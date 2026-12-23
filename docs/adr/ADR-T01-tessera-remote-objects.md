@@ -5600,3 +5600,12 @@ does not yet model a journal that loses a whole registration (L1620), which the 
         answered while it can still arrive, and "stays answered" (L1620). A finding after a second
         loss that leaves it out resolves the item as not ordered, and the attempt then makes the
         order.
+  - **The ninth draft in the model and the oracle.** The port is unaffected. In the model an attempt
+    is answered once a finding covered it, which the operator's record keeps; one let stand on the
+    recipient's idempotency alone stays open, so that (B) admits a call under a closed
+    authorization only from a deposed leader's worker at an idempotent recipient. The two faults
+    that read the eighth draft to the letter are L2864's, found by the progress check alone, and
+    L2865's, which breaks (D). The oracle needed no rule for version 12; in versions 9 to 11 it had
+    taken a further attempt allowed at an idempotent recipient as answering the earlier one, and
+    rejected that one's late packet, which it now accepts. What it cannot see, L2864 and L2865 after
+    a second loss, `checker.md` names. No finding is open.
