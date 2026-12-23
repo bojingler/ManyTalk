@@ -1427,8 +1427,8 @@ ToolSession >> dispatch: op args: args id: id [
 
 { #category : #operations }
 ToolSession >> evaluate: args id: id [
-	"eval.evaluate { source, arguments?, printLimit? }: the result's printString and class name, or the failure's description; either way with the compiler's boundary-capture warnings under 'warnings' when there are any (slice A13). Since slice WS-MC1a (ADR-035 E.2, E.6, J.3): arguments, inspector handles of this session's table, are the arguments of the block the source answers, valued in this evaluation — [:shape | shape area], the standard form (D6), no new syntax —, notFound for a handle the table does not hold, the evaluation failing when the source answers no block of that many arguments; printLimit cuts the print string at that many characters with a mark saying how much was cut (describe:printLimit:), which the MCP endpoint asks for; and every evaluation passes the change journal's one seam (journalEvaluation:handles:outcome:printed:) with its source, the number of handles, its outcome and its print string or failure text — recorded before the reply, and on a cancellation as the turn unwinds; one that was cancelled is #cancelled even when a cleanup of it then fails, whose failure's text is what it printed (slice WS-LIM: such an error reaches my handler, outside the cleanup, after which the cancellation goes on, section 8.3; the handler only keeps it, so that the entry is written once it is known how the evaluation ended) — while it runs under ChangeJournal origin bound to this session's origin, so the change records it makes carry the workspace's handle."
-	| source handles count objects printLimit warnings since var result var failure var journaled |
+	"eval.evaluate { source, arguments?, printLimit? }: the result's printString and class name, or the failure's description; either way with the compiler's boundary-capture warnings under 'warnings' when there are any (slice A13). Since slice WS-MC1a (ADR-035 E.2, E.6, J.3): arguments, inspector handles of this session's table, are the arguments of the block the source answers, valued in this evaluation — [:shape | shape area], the standard form (D6), no new syntax —, notFound for a handle the table does not hold, the evaluation failing when the source answers no block of that many arguments; printLimit cuts the print string at that many characters with a mark saying how much was cut (describe:printLimit:), which the MCP endpoint asks for; and every evaluation passes the change journal's one seam (journalEvaluation:handles:outcome:printed:) with its source, the number of handles, its outcome and its print string or failure text — recorded before the reply, and on a cancellation as the turn unwinds; one that was cancelled is #cancelled even when a cleanup of it then fails, whose failure's text is what it printed (slice WS-LIM: such an error reaches my handler, outside the cleanup, after which the cancellation goes on, section 8.3; the handler only keeps it, so that the entry is written once it is known how the evaluation ended: a cancel that came in a cleanup which had begun by itself waits until then and is accepted at the explicit point after the evaluation, checkCancellation, and the entry is written in a cleanup, so that none is lost or written twice) — while it runs under ChangeJournal origin bound to this session's origin, so the change records it makes carry the workspace's handle."
+	| source handles count objects printLimit warnings since var result var failure var ended |
 	source := args at: 'source' ifAbsent: [ nil ].
 	(source isKindOf: String) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'eval.evaluate needs a source string' ].
 	handles := args at: 'arguments' ifAbsent: [ nil ].
@@ -1446,22 +1446,24 @@ ToolSession >> evaluate: args id: id [
 	since := RuntimeDiagnostics codeModificationEpoch.
 	result := nil.
 	failure := nil.
-	journaled := false.
+	ended := false.
 	[ self asEvaluationDo: [
 		result := [ self describe: (self keepIfActor: (self keepIfRegion: (self valueOf: source with: objects))) printLimit: printLimit ]
 			on: Error
 			do: [ :ex |
 				failure := self evaluationFailure: ex warnings: warnings.
 				ex return: nil ] ].
-	  journaled := true.
-	  failure isNil
-		ifTrue: [ self journalEvaluation: source handles: count outcome: #succeeded printed: (result at: 'printString') since: since ]
-		ifFalse: [ self journalEvaluation: source handles: count outcome: #failed printed: (failure at: 'text') since: since ] ]
-		ensure: [
-			journaled ifFalse: [ | text |
-				text := failure isNil ifTrue: [ nil ] ifFalse: [ failure at: 'text' ].
-				self noteFailureWhenCancelled: text.
-				self journalEvaluation: source handles: count outcome: #cancelled printed: text since: since ] ].
+	  Processor checkCancellation.
+	  ended := true ]
+		ensure: [ | text |
+			text := failure isNil ifTrue: [ nil ] ifFalse: [ failure at: 'text' ].
+			ended ifFalse: [ self noteFailureWhenCancelled: text ].
+			self
+				journalEvaluation: source
+				handles: count
+				outcome: (ended ifFalse: [ #cancelled ] ifTrue: [ failure isNil ifTrue: [ #succeeded ] ifFalse: [ #failed ] ])
+				printed: ((ended and: [ failure isNil ]) ifTrue: [ result at: 'printString' ] ifFalse: [ text ])
+				since: since ].
 	failure isNil ifFalse: [ ^ self replyError: id details: failure ].
 	warnings isEmpty ifFalse: [ result at: 'warnings' put: warnings ].
 	self reply: id result: result
@@ -3752,10 +3754,14 @@ ToolSession >> runTests: args id: id [
 		do: [ :error |
 			failure := self failureText: error.
 			error return: nil ].
-	  finished := true.
-	  self journalTestRun: text counts: (self countsOf: runner result) outcome: (failure isNil ifTrue: [ #succeeded ] ifFalse: [ #failed ]) ]
+	  "As in evaluate:id: (slice WS-LIM): a cancel that waited is accepted here, and the one entry is written in the cleanup."
+	  Processor checkCancellation.
+	  finished := true ]
 		ensure: [
-			finished ifFalse: [ self journalTestRun: text counts: (self countsOf: runner result) outcome: #cancelled ].
+			self
+				journalTestRun: text
+				counts: (self countsOf: runner result)
+				outcome: (finished ifFalse: [ #cancelled ] ifTrue: [ failure isNil ifTrue: [ #succeeded ] ifFalse: [ #failed ] ]).
 			self noteTestsStillRunning: runner stillRunning.
 			self clearTestProgress ].
 	failure isNil ifFalse: [ ^ self replyError: id tag: 'unavailable' text: 'the test run failed: ', failure ].

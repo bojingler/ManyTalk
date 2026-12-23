@@ -10198,12 +10198,15 @@ evaluation, tells.
 (`evaluate:id:`), which stands outside the cleanup, so the cancellation goes on after it (ADR-003's
 amendment of slice WS-CX). The handler used to write the journal's entry, `#failed`, while the
 caller was told of a cancel. It keeps the error now, and the entry is written once it is known how
-the evaluation ended: `#cancelled`, with the error's text as what it printed. A workspace's
+the evaluation ended: `#cancelled`, with the error's text as what it printed. A cancel that comes
+while a cleanup runs which had begun by itself waits for that cleanup's end; when the cleanup then
+failed, the cancel was accepted between the note that the entry was written and its writing, and the
+journal had none. The evaluation has an explicit cancellation point at its end now
+(`checkCancellation`), and the one entry is written in a cleanup, for a test run too. A workspace's
 evaluator leaves the text in the control cell's thirteenth cell as well, from which the front
 process adds `failure` to the error it answers; a tab's control cell has no room for it, and a turn
-already given up has its answer, so there the journal alone tells. A test run's entry was right
-already: its handler only keeps the failure; the entry has counts and no text. An inspection has no
-entry.
+already given up has its answer, so there the journal alone tells. A test run's handler only kept
+the failure already; its entry has counts and no text. An inspection has no entry.
 
 **Closing and stopping.** `close_workspace` answers at once, as before, now with `stillRunning` when
 a turn ran at the close. A session with a turn given up counts as evaluating nothing, so its front

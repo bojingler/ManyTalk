@@ -1801,8 +1801,8 @@ McpEndpointTest >> testARunGivenUpNamesTheTestsItLeftBefore [
 
 { #category : #'tests - cleanups' }
 McpEndpointTest >> testACancelledEvaluationWhoseCleanupFailsIsCancelledInTheJournal [
-	"Slice WS-LIM (J.9; section 8.3): an evaluation is cancelled at its limit and its cleanup then fails. The session's handler meets the error outside the cleanup and the cancellation goes on after it: the reply is timeout with the error as failure, and the journal has one entry, #cancelled — it said #failed —, whose print string is the error's text. An evaluation that fails uncancelled, its cleanup too, is #failed as before, the next one #succeeded, and neither reply has the first one's failure."
-	| journal handle var error var failed var entries |
+	"Slice WS-LIM (J.9; section 8.3): an evaluation is cancelled at its limit and its cleanup then fails. The session's handler meets the error outside the cleanup and the cancellation goes on after it: the reply is timeout with the error as failure, and the journal has one entry, #cancelled — it said #failed —, whose print string is the error's text. An evaluation that fails uncancelled, its cleanup too, is #failed as before, the next one #succeeded, and neither reply has the first one's failure. A cancel that comes while a cleanup runs which had begun by itself waits for its end: when that is an error, the entry is #cancelled with the error's text as well — there was none at all —, here of an evaluation given up before."
+	| journal var handle var error var failed var entries |
 	handle := self open: 'fails'.
 	journal := SharedQueue new: 256 producers: #many consumers: #one.
 	LastingCleanupFixture hold: #waiting.
@@ -1812,7 +1812,16 @@ McpEndpointTest >> testACancelledEvaluationWhoseCleanupFailsIsCancelledInTheJour
 	self passTheLimitOf: handle.
 	error := (self structured: ((self awaitResponse: 969) at: 'result')) at: 'error'.
 	failed := (self structured: (self evaluate: '[ 1 ] ensure: [ self error: ''not cancelled'' ]' in: handle)) at: 'error'.
-	self assert: '7' equals: ((self structured: (self evaluate: '3 + 4' in: handle)) at: 'printString') ]
+	self assert: '7' equals: ((self structured: (self evaluate: '3 + 4' in: handle)) at: 'printString').
+	endpoint cancelGraceMillis: 20.
+	handle := self open: 'fails later'.
+	LastingCleanupFixture hold: #waiting.
+	self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'LastingCleanupFixture cleanUpAndFail'; yourself) id: 972.
+	self serveUntil: [ LastingCleanupFixture hasBegun ].
+	self passTheLimitOf: handle.
+	self awaitResponse: 972.
+	LastingCleanupFixture release.
+	self serveUntil: [ (endpoint workspaceAt: handle) evaluationPid isNil ] ]
 		ensure: [
 			LastingCleanupFixture release.
 			ChangeJournal install: recorder ].
@@ -1824,8 +1833,8 @@ McpEndpointTest >> testACancelledEvaluationWhoseCleanupFailsIsCancelledInTheJour
 	entries := OrderedCollection new.
 	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
 	entries := entries select: [ :each | each kind == #evaluation ].
-	self assert: #(#cancelled #failed #succeeded) equals: (entries collect: [ :each | each outcome ]) asArray.
-	self assert: ((entries at: 1) printed includesSubstring: 'the fixture''s cleanup fails on purpose').
+	self assert: #(#cancelled #failed #succeeded #cancelled) equals: (entries collect: [ :each | each outcome ]) asArray.
+	#(1 4) do: [ :index | self assert: ((entries at: index) printed includesSubstring: 'the fixture''s cleanup fails on purpose') ].
 	self assert: ((entries at: 2) printed includesSubstring: 'not cancelled')
 ]
 
