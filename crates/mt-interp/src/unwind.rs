@@ -190,8 +190,22 @@ impl Interpreter {
             && cleanup.is_none_or(|i| boundary > i)
         {
             // §8.9: a failure that takes an accepted cancellation's place in a scope retains it.
-            let replaced = matches!(pending, Pending::Terminate(Termination::Unhandled(_)))
-                && process.cancellation_cleanup_above(boundary).is_some();
+            // §17.3, ADR-020 E.5: an attempt notes which failure it is, before the export that may
+            // ask for a retry.
+            let failure = match pending {
+                Pending::Terminate(Termination::Unhandled(exception)) => exception,
+                _ => Oop::NULL,
+            };
+            let replaced =
+                !failure.is_null() && process.cancellation_cleanup_above(boundary).is_some();
+            if matches!(pending, Pending::Terminate(_))
+                && let Some(attempt) = process.attempt.as_deref_mut()
+            {
+                attempt.keep_replaced_request(failure);
+                if replaced {
+                    attempt.replaced_by = failure;
+                }
+            }
             process.drop_frames_above(boundary);
             let transfer = mt_process::ExitTransfer::Pending(pending);
             match process.frames[boundary].kind {

@@ -239,6 +239,7 @@ pub struct MemberLink {                 // the record of a member (B.3)
 //   witness: WitnessLog                a candidate's datums, every member's verdicts (D.3)
 //   nested_spare: Oop                  an unspent reservation of an outermost layer, reused (F.5)
 //   accepted_request: bool             its join consumed its owner's cancellation request (E.5)
+//   replaced_by: Oop                   the failure in the place of a cancellation it accepted (E.5)
 //   deferred_returns: Vec<LeaseIdx>    a member's explicit returns, due at its establishment (H.7)
 //   report: Option<AttemptId>          a member's report label from its export to its hand-in
 //                                      (F.2; added by WS-X2.1, see its implementation notes)
@@ -884,6 +885,22 @@ E.4), so nothing external can be lost with a member's discard. `TransactionalCol
 three legs: F with C handled and committed, with no second cancellation; an acceptance re-armed by a
 forced retry; and F with C handled, then an abort by another exception, the request delivered after
 it (R.4).
+
+*Amended 2026-12-23 (slice WS-CX): a cancellation accepted in the attempt whose place a failure
+took* (§8.7; ADR-003's amendment of the slice). Its cleanup failed, and the exception reached a
+layer's boundary or the attempt's own. Until then nothing in the attempt recorded the cancellation,
+so a retry erased it, against §17.3 ("Retry does not erase independently delivered cancellation").
+The unwinder now notes that exception in `Attempt.replaced_by` as it hands it to the boundary,
+before the export, which may itself ask for a retry; a layer's crossing puts its reconstruction in
+its place. While that failure leaves, it stands for the cancellation, and nothing is re-armed:
+handled outside the transaction, it ends the matter (§8.9), as a commit does after it was handled
+inside. Whatever else discards the attempt makes the note the acceptance above
+(`Attempt::keep_replaced_request`), and the rollback re-arms it once: a retry — a conflict later in
+the attempt, or in the export of that very failure —, whose retry point delivers it, and an abort by
+another exception, after which it is delivered outside the transaction, as one that a join accepted.
+A cancellation accepted outside the attempt is no part of this. `CleanupCancellationTest` has each
+case. A task scope cannot stand in an attempt (§10.6), and a collection's join notes its acceptance
+itself, as above.
 
 **E.6 Parent recovery after mixed outcomes** (§20.8, §20.10; F-34.3-004). Every member settles
 before the outcome is delivered (D.1's last line); a failure (F, with or without C) is delivered in

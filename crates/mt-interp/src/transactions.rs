@@ -3511,7 +3511,12 @@ impl Interpreter {
         process.drop_frames_above(index);
         let operand_base = process.frames[index].operand_base();
         process.stack.truncate(operand_base);
-        // Step 2.
+        // Step 2. The retry discards the failure that took a cancellation's place in the attempt,
+        // so the rollback re-arms the request and the retry point delivers it (§17.3; ADR-020 E.5;
+        // slice WS-CX).
+        if let Some(attempt) = process.attempt.as_deref_mut() {
+            attempt.keep_replaced_request(Oop::NULL);
+        }
         self.rollback_attempt(heap, process);
         // Slice WS-E11: the session's retries, a conflict's or a wait's (one count: the retries
         // are their sum).
@@ -4003,6 +4008,13 @@ impl Interpreter {
                 ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(held))),
             );
             keep_arming(process, index, arming);
+            // ADR-020 E.5: a cancellation this exception replaced is the export's from here on, as
+            // the discard takes the exception, and the reconstruction's below.
+            if let Some(attempt) = process.attempt.as_deref_mut()
+                && !attempt.replaced_by.is_null()
+            {
+                attempt.replaced_by = held;
+            }
             self.discard_layer(heap, process, index);
         }
         // After the discard, which the layer's absence records (P).
@@ -4038,6 +4050,11 @@ impl Interpreter {
             && *attempt.spare_slot() == failure
         {
             *attempt.spare_slot() = Oop::NULL;
+        }
+        if let Some(attempt) = process.attempt.as_deref_mut()
+            && !attempt.replaced_by.is_null()
+        {
+            attempt.replaced_by = failure;
         }
         // At the send, in the enclosing attempt: no mode switch.
         self.signal_existing(heap, process, failure, FaultCompletion::PushValue)

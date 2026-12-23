@@ -27,7 +27,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   handles: the process fails. The failure of a `TaskScope`, a parallel collection or a transaction
   whose cleanup failed still takes the cancellation's place, and what handles that failure goes on
   (§8.7, §8.9); a `ScopeFailure` now tells of the cancellation (`cancellation`) where the scope's
-  own body had accepted it.
+  own body had accepted it. A transaction that retries after such a failure no longer forgets the
+  cancellation (§17.3; ADR-020 E.5): it is delivered at the retry, or, where another error aborts
+  the transaction, after it.
 - **A cleanup that never ends keeps no caller waiting** (§8.3; ADR-035 E.4 as amended; slice
   WS-LIM). `evaluate` and `inspect` past their limits, a client's cancel, `run_tests` and a browser
   tab's evaluation waited for a cancelled turn for as long as its cleanup ran. The session now gives

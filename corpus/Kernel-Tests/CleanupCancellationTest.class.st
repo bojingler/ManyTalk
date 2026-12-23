@@ -101,6 +101,23 @@ CleanupCancellationTest class >> spinIn: aSymbol at: aCheckpoint failing: aBoole
 ]
 
 { #category : #fixture }
+CleanupCancellationTest class >> failALayerAt: aCheckpoint [
+	"In a transaction: a layer is cancelled, its cleanup fails, and the transaction handles the
+	layer's failure."
+	[ Transaction atomicNested: [ [ self spinAt: aCheckpoint ] ensure: [ Error signal ] ] ]
+		on: Error do: [ :e | e return: nil ]
+]
+
+{ #category : #fixture }
+CleanupCancellationTest class >> awaitAConflictOn: aCell at: aCheckpoint [
+	"In a transaction: say that aCell has been read and look until the test's write of it conflicts."
+	| seen |
+	seen := aCell at: 1.
+	Checkpoint reach: aCheckpoint.
+	[ (aCell at: 1) = seen ] whileTrue: [ Processor yield ]
+]
+
+{ #category : #fixture }
 CleanupCancellationTest class >> returnFromACancellationsCleanupIn: aLog [
 	[ self cancelIn: aLog ] ensure: [ self note: 2 in: aLog. ^ #returned ].
 	^ #late
@@ -908,6 +925,215 @@ CleanupCancellationTest >> testAConflictAfterAFailedCleanupErasesNoCancellation 
 	cell at: 1 put: 1.
 	self assert: task observation awaitOutcome isCancelled.
 	self assert: (log at: 3) isNil
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testARetryDeliversTheCancellationALayersFailureReplaced [
+	"§17.3: 'Retry does not erase independently delivered cancellation.' The first attempt meets a
+	conflict and is retried. In the second a layer's failure takes the cancellation's place and is
+	handled; then that attempt meets a conflict too. Its retry point delivers the cancellation: no
+	third attempt begins."
+	| cell log first place handled task |
+	cell := SharedStorage size: 1 initial: 0.
+	log := self newLog.
+	first := self newCheckpoint.
+	place := self newCheckpoint.
+	handled := self newCheckpoint.
+	task := Task execute: [
+		Transaction atomic: [
+			(cell at: 1) = 0 ifTrue: [ CleanupCancellationTest awaitAConflictOn: cell at: first ].
+			(cell at: 1) = 1 ifTrue: [
+				CleanupCancellationTest failALayerAt: place.
+				CleanupCancellationTest awaitAConflictOn: cell at: handled ].
+			log at: 3 put: #published ] ].
+	Checkpoint await: first.
+	cell at: 1 put: 1.
+	Checkpoint await: place.
+	task cancel.
+	Checkpoint await: handled.
+	cell at: 1 put: 2.
+	self assert: task observation awaitOutcome isCancelled.
+	self assert: (log at: 3) isNil
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testARetryDeliversTheReplacedCancellationOnce [
+	"The cancellation the retry point delivers ends the transaction; a scope around it whose cleanup
+	then fails takes its place (§8.9), and the task goes on: nothing is delivered a second time."
+	| cell log place handled task |
+	cell := SharedStorage size: 1 initial: 0.
+	log := self newLog.
+	place := self newCheckpoint.
+	handled := self newCheckpoint.
+	task := Task execute: [
+		[ TaskScope run: [ :scope |
+			[ Transaction atomic: [
+				(cell at: 1) = 0 ifTrue: [
+					CleanupCancellationTest failALayerAt: place.
+					CleanupCancellationTest awaitAConflictOn: cell at: handled ].
+				log at: 3 put: #published ] ]
+				ensure: [ CleanupCancellationTest note: 2 in: log. Error signal ] ] ]
+			on: ScopeFailure do: [ :e |
+				e cancellation isNil ifFalse: [ CleanupCancellationTest note: 5 in: log ].
+				e return: nil ].
+		3 timesRepeat: [ Processor yield ].
+		Processor checkCancellation.
+		CleanupCancellationTest note: 4 in: log ].
+	Checkpoint await: place.
+	task cancel.
+	Checkpoint await: handled.
+	cell at: 1 put: 1.
+	self assert: task observation awaitOutcome isSucceeded.
+	self assert: 254 equals: (log at: 2).
+	self assert: (log at: 3) isNil
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testARetriedExportDeliversTheCancellationItsFailureReplaced [
+	"ADR-019 L.3: the failure of the cancellation's cleanup reads a shared field that this process
+	changes before the export; the export finds the conflict, and the attempt is retried instead of
+	failing. The cancellation is delivered at the retry point, for a transaction and for a layer."
+	#(#transaction #layer) do: [ :way | | log place name script |
+		TransactionRegionZeroFailure reset.
+		TransactionRegionZeroFailure shared setNote: 'first' reference: nil.
+		log := self newLog.
+		place := self newCheckpoint.
+		name := self newCheckpoint asString.
+		script := ScheduleScript named: #retriedExport.
+		script checkpoint: #atomicAbortIntercepted for: name occurrence: 1.
+		script checkpoint: #noteCommitted.
+		script order: #noteCommitted before: #atomicAbortIntercepted.
+		[ self runSchedule: script during: [ | task |
+			task := Task execute: [ | body |
+				Processor activeProcess name: name.
+				body := [ | shared |
+					shared := TransactionRegionZeroFailure shared.
+					shared note = 'first' ifTrue: [
+						[ CleanupCancellationTest spinAt: place ]
+							ensure: [ shared signal: 'about ' , shared note ] ].
+					log at: 3 put: #published ].
+				Transaction atomic: (way == #layer
+					ifTrue: [ [ Transaction atomicNested: body ] ]
+					ifFalse: [ body ]) ].
+			Checkpoint await: place.
+			task cancel.
+			Checkpoint await: #atomicAbortIntercepted.
+			Transaction atomic: [ TransactionRegionZeroFailure shared setNote: 'second' reference: nil ].
+			Checkpoint reach: #noteCommitted.
+			self assert: task observation awaitOutcome isCancelled description: way ] ]
+				ensure: [ TransactionRegionZeroFailure reset ].
+		self assert: (log at: 3) isNil ]
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testARetryAfterACodeChangeDeliversTheCancellationAFailureReplaced [
+	"The same where code changes before the export, which then retries the attempt (ADR-019 B.10)."
+	#(#transaction #layer) do: [ :way | | cell log place name script |
+		cell := SharedStorage size: 1 initial: nil.
+		log := self newLog.
+		place := self newCheckpoint.
+		name := self newCheckpoint asString.
+		script := ScheduleScript named: #retriedExportAfterACodeChange.
+		script checkpoint: #atomicAbortIntercepted for: name occurrence: 1.
+		script checkpoint: #codeChanged.
+		script order: #codeChanged before: #atomicAbortIntercepted.
+		TransactionCodeChangeFixture install: #answerOld.
+		[ self runSchedule: script during: [ | task |
+			task := Task execute: [ | body |
+				Processor activeProcess name: name.
+				body := [
+					(cell at: 1) isNil ifTrue: [
+						[ CleanupCancellationTest spinAt: place ] ensure: [ Error signal ] ].
+					log at: 3 put: #published ].
+				way == #layer
+					ifTrue: [ Transaction atomic: [
+						[ Transaction atomicNested: body ] on: Error do: [ :e | e return: nil ] ] ]
+					ifFalse: [ [ Transaction atomic: body ] on: Error do: [ :e | e return: nil ] ] ].
+			Checkpoint await: place.
+			task cancel.
+			Checkpoint await: #atomicAbortIntercepted.
+			cell at: 1 put: #changed.
+			TransactionCodeChangeFixture install: #answerNew.
+			Checkpoint reach: #codeChanged.
+			self assert: task observation awaitOutcome isCancelled description: way ] ]
+				ensure: [ TransactionCodeChangeFixture restore ].
+		self assert: (log at: 3) isNil ]
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAnAbortByAnotherErrorDeliversTheReplacedCancellation [
+	"ADR-020 E.5: the layer's failure is handled in the transaction, then another error aborts the
+	attempt, and with it the acceptance the attempt had noted: the request is delivered after the
+	abort, as one that a join of the attempt accepted. The layer's own failure leaving the
+	transaction delivers none (testAFacilitysFailureIsAnOrdinaryOneBelowItsBoundary), nor does a
+	commit (testALayersFailureReplacesTheCancellation)."
+	| log place task |
+	log := self newLog.
+	place := self newCheckpoint.
+	task := Task execute: [
+		[ Transaction atomic: [
+			CleanupCancellationTest failALayerAt: place.
+			log at: 3 put: #published.
+			1 / 0 ] ]
+				on: ZeroDivide do: [ :e | e return: nil ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task cancelledAt: place) isCancelled.
+	self assert: 0 equals: (log at: 2).
+	self assert: (log at: 3) isNil
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testACommitAfterAnotherErrorOfAnOuterLayerDeliversNoCancellation [
+	"The failure of a layer in a layer is handled there; then another error discards the outer layer
+	and is handled in the transaction, which commits: nothing is left to deliver."
+	| log place task |
+	log := self newLog.
+	place := self newCheckpoint.
+	task := Task execute: [
+		Transaction atomic: [
+			[ Transaction atomicNested: [
+				CleanupCancellationTest failALayerAt: place.
+				1 / 0 ] ]
+				on: ZeroDivide do: [ :e | e return: nil ].
+			log at: 3 put: #published ].
+		3 timesRepeat: [ Processor yield ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task cancelledAt: place) isSucceeded.
+	self assert: 4 equals: (log at: 2).
+	self assert: #published equals: (log at: 3)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testARetryRearmsNoCancellationAcceptedOutsideTheTransaction [
+	"The cancellation is accepted outside, its cleanup runs the transaction. A layer's failure and a
+	conflict there are the cleanup's own: the next attempt runs to its commit. The scope's failure
+	takes the cancellation's place then (§8.9), and nothing is delivered after it."
+	| cell log handled task |
+	cell := SharedStorage size: 1 initial: 0.
+	log := self newLog.
+	handled := self newCheckpoint.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ TaskScope run: [ :scope |
+			[ CleanupCancellationTest cancelIn: log ] ensure: [
+				Transaction atomic: [
+					[ Transaction atomicNested: [ [ 1 ] ensure: [ Error signal ] ] ]
+						on: Error do: [ :e | e return: nil ].
+					(cell at: 1) = 0 ifTrue: [
+						CleanupCancellationTest awaitAConflictOn: cell at: handled ].
+					log at: 3 put: #published ].
+				CleanupCancellationTest note: 2 in: log.
+				Error signal ] ] ]
+			on: ScopeFailure do: [ :e | CleanupCancellationTest note: 5 in: log. e return: nil ].
+		3 timesRepeat: [ Processor yield ].
+		Processor checkCancellation.
+		CleanupCancellationTest note: 4 in: log ].
+	log at: 1 put: task cancellation.
+	Checkpoint await: handled.
+	cell at: 1 put: 1.
+	self assert: task observation awaitOutcome isSucceeded.
+	self assert: 1254 equals: (log at: 2).
+	self assert: #published equals: (log at: 3)
 ]
 
 { #category : #'tests - accepted' }

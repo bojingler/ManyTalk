@@ -619,7 +619,9 @@ specification gives them an arbitration of their own:
   delivered cancellation" (§17.3). `retry_attempt_for` cancelled the transaction only while the
   transfer pending was the cancellation itself, and else retried it, the cancellation lost; it looks
   for the mark now. The failure is the discarded attempt's
-  (`testAConflictAfterAFailedCleanupErasesNoCancellation`).
+  (`testAConflictAfterAFailedCleanupErasesNoCancellation`). A retry after that failure had reached a
+  layer's boundary or the transaction's, where no marked frame is left, re-arms the request
+  (ADR-020 E.5 as amended).
 - *A `Warning` or `Notification` passes a scope's boundary to its handler, or a `^` leaves through
   it*: no failure is established, so §8.9's "No F, but C: Cancellation" holds, and the rule with it
   (`testAScopeEstablishesNoFailureFromAWarningOfItsCancelledBody`,
