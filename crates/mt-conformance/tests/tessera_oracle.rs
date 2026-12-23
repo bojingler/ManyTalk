@@ -284,14 +284,20 @@ accept! {
     // Version 12 (slice tessera-checker-v12; §6.4.1 L1602, L1620, §6.4.2 L1630 to L1638): a call to
     // the recipient by the attempt it was sent under and the time it was sent. An idempotent
     // recipient handles an earlier attempt's call late, or a second one under one attempt; one
-    // without idempotency a late first call, one sent while the item is unresolved, a second after
-    // a refusal, and one after the item was reconciled resolved; equal times are taken as the
-    // specification allows them.
+    // without idempotency a late first call, and a second after a refusal; equal times are taken as
+    // the specification allows them. And what a resolution rests on (the seventh draft, L1638): an
+    // order found, a call arriving after it at an idempotent recipient, and no order where none is
+    // ever made; at an idempotent recipient, of which L1638's paragraph does not speak, also a
+    // resolution denying an order made, and a call that its leader sends while the item is
+    // unresolved.
     v12_deposed_packet: "a-v12-deposed-packet.jsonl",
     v12_repeated_and_late: "a-v12-repeated-and-late.jsonl",
     v12_late_without_idempotency: "a-v12-late-without-idempotency.jsonl",
-    v12_sent_while_unresolved: "a-v12-sent-while-unresolved.jsonl",
-    v12_resolved_in_flight: "a-v12-resolved-in-flight.jsonl",
+    v12_resolved_on_the_order_found: "a-v12-resolved-on-the-order-found.jsonl",
+    v12_late_after_the_order_found: "a-v12-late-after-the-order-found.jsonl",
+    v12_no_order_made: "a-v12-no-order-made.jsonl",
+    v12_no_order_at_an_idempotent_recipient: "a-v12-no-order-at-an-idempotent-recipient.jsonl",
+    v12_sent_while_unresolved_to_an_idempotent_recipient: "a-v12-sent-while-unresolved.jsonl",
     v12_again_after_a_refusal: "a-v12-again-after-a-refusal.jsonl",
     v12_equal_times: "a-v12-equal-times.jsonl",
     v12_attempt_by_lookup: "a-v12-attempt-by-lookup.jsonl",
@@ -720,9 +726,10 @@ reject! {
     // only after it was sent (§6.4.1 L1602), or resumed without idempotency after a lookup (§6.4.2
     // L1638, §7.8 L2857); sent after its leader found the registration lost (§6.4.1 L1620); without
     // idempotency, still to arrive when a reconciliation allows another attempt, the
-    // reconciliation rejected, or sent after it; a second under one attempt; sent again after a
-    // refusal by the leader whose home holds the item unresolved; after a definite outcome (L1638);
-    // and at an idempotent recipient a late packet that makes a second order (L1632).
+    // reconciliation rejected, or sent after it; a second under one attempt; sent, or sent again
+    // after a refusal, by the leader whose home holds the item unresolved and before a
+    // reconciliation answers it (L1638, §7.8 L2860); after a definite outcome (L1638); and at an
+    // idempotent recipient a late packet that makes a second order (L1632).
     v12_attempt_never_authorized:
         "r-v12-attempt-never-authorized.jsonl" => Recipient at 13,
     v12_authorized_after_sent: "r-v12-authorized-after-sent.jsonl" => Recipient at 13,
@@ -739,6 +746,19 @@ reject! {
     v12_second_call_before_the_refusal:
         "r-v12-second-call-before-the-refusal.jsonl" => Recipient at 14,
     v12_retry_while_unresolved: "r-v12-retry-while-unresolved.jsonl" => Recipient at 17,
+    v12_sent_while_unresolved: "r-v12-sent-while-unresolved.jsonl" => Recipient at 16,
+    v12_sent_before_the_answer: "r-v12-sent-before-the-answer.jsonl" => Recipient at 17,
+    // What a resolution rests on (§6.4.2 L1638, §7.8 L2859): stating that no order was made with a
+    // call in flight, or one held unsent and sent after it, or after an order was made; on an order
+    // found where none was made; and a second order after the one found.
+    v12_no_order_in_flight: "r-v12-no-order-in-flight.jsonl" => Journal at 15,
+    v12_held_unsent_at_no_order: "r-v12-held-unsent-at-no-order.jsonl" => Recipient at 21,
+    v12_no_order_after_one_made: "r-v12-no-order-after-one-made.jsonl" => Journal at 16,
+    v12_order_found_where_none: "r-v12-order-found-where-none.jsonl" => Journal at 15,
+    v12_order_found_after_a_refusal:
+        "r-v12-order-found-after-a-refusal.jsonl" => Journal at 16,
+    v12_second_order_after_the_one_found:
+        "r-v12-second-order-after-the-one-found.jsonl" => Recipient at 20,
     v12_after_a_definite_outcome:
         "r-v12-after-a-definite-outcome.jsonl" => Recipient at 15,
     v12_late_packet_created_again:
@@ -817,6 +837,9 @@ malformed! {
     v12_recipient_without_attempt: "m-v12-recipient-without-attempt.jsonl" at line 14,
     v12_recipient_without_sent: "m-v12-recipient-without-sent.jsonl" at line 14,
     v12_sent_after_handled: "m-v12-sent-after-handled.jsonl" at line 14,
+    v12_resolve_without_finding: "m-v12-resolve-without-finding.jsonl" at line 14,
+    v12_another_with_finding: "m-v12-another-with-finding.jsonl" at line 16,
+    v11_finding: "m-v11-finding.jsonl" at line 17,
 }
 
 /// Appendix A: a gate run scales `T_retire` to no less than 60 seconds; the header's finding names
@@ -2102,11 +2125,12 @@ fn v11_each_rejection_is_its_own() {
 
 /// The reader (slice tessera-checker-v12): version 12 is version 11 with a `recipient` event's
 /// `attempt` and `sent`, both always present, whatever the answer, and `sent` no later than the
-/// event's `time` (the format's 'What version 12 changes from version 11'); versions 9 to 11 know
-/// neither, and no version is above 12.
+/// event's `time`, and with a resolving `reconcile`'s `finding`, whatever the answer, and none of
+/// one with `another` (the format's 'What version 12 changes from version 11'); versions 9 to 11
+/// know none of them, and no version is above 12.
 #[test]
 fn what_version_12_and_the_others_do_not_know_names_its_line() {
-    use tessera_support::history::{Body, History, Sending};
+    use tessera_support::history::{Body, History, JournalCall, RestsOn, Sending};
     let header = |name: &str| -> String {
         std::fs::read_to_string(fixture(name))
             .expect("a fixture")
@@ -2157,6 +2181,31 @@ fn what_version_12_and_the_others_do_not_know_names_its_line() {
         ),
         (of(13, ""), 1),
     ];
+    let reconcile = |resolution: &str, answer: &str, fields: &str| {
+        format!(
+            "{{\"seq\": 1, \"time\": 7, \"kind\": \"journal\", \"op\": \"reconcile\", \
+             \"effectId\": \"00000000000000020000000000000001\", \"resolution\": \
+             \"{resolution}\", \"answer\": \"{answer}\"{fields}}}"
+        )
+    };
+    let (ordered, not) = (
+        ", \"finding\": \"ordered\"",
+        ", \"finding\": \"notOrdered\"",
+    );
+    for answer in ["resolved", "refused", "unavailable", "lost"] {
+        cases.push((of(12, &reconcile("resolve", answer, "")), 2));
+    }
+    for wrong in ["\"found\"", "true", "null"] {
+        let fields = format!(", \"finding\": {wrong}");
+        cases.push((of(12, &reconcile("resolve", "resolved", &fields)), 2));
+    }
+    for finding in [ordered, not] {
+        cases.push((of(12, &reconcile("another", "retryable", finding)), 2));
+        for version in 9..=11 {
+            cases.push((of(version, &reconcile("resolve", "resolved", finding)), 2));
+            cases.push((of(version, &reconcile("another", "retryable", finding)), 2));
+        }
+    }
     for version in 9..=11 {
         cases.push((of(version, &call("created", at, ", \"attempt\": 1")), 2));
         cases.push((of(version, &call("created", at, ", \"sent\": 6")), 2));
@@ -2164,6 +2213,22 @@ fn what_version_12_and_the_others_do_not_know_names_its_line() {
     for (text, line) in cases {
         let err = History::parse(&text).expect_err(&text);
         assert_eq!(err.line, line, "{err}");
+    }
+    for (version, resolution, fields, expected) in [
+        (12, "resolve", ordered, Some(RestsOn::Ordered)),
+        (12, "resolve", not, Some(RestsOn::NotOrdered)),
+        (12, "another", "", None),
+        (11, "resolve", "", None),
+        (9, "another", "", None),
+    ] {
+        let text = of(version, &reconcile(resolution, "refused", fields));
+        let h = History::parse(&text).unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            matches!(&h.events[0].body, Body::Journal {
+                call: JournalCall::Reconcile { finding, .. }, ..
+            } if *finding == expected),
+            "{text}"
+        );
     }
     for (answer, sent) in [("created", 6), ("unavailable", 7), ("ambiguous", 0)] {
         let fields = format!(", \"attempt\": 3, \"sent\": {sent}");
@@ -2189,12 +2254,16 @@ fn what_version_12_and_the_others_do_not_know_names_its_line() {
 
 /// The oracle (slice tessera-checker-v12): the outbox's histories of versions 9 to 11 written as
 /// version 12, each call to the recipient under its effect's latest attempt authorized or shown
-/// before it (1 where there is none) and sent as it was handled, get the verdict they have: where
-/// each call is prompt, judging it by its own attempt and time finds what the rule of the versions
-/// before found by the effect's latest.
+/// before it (1 where there is none) and sent as it was handled, and each reconciliation that
+/// resolves an item with the finding that is true of it, get the verdict they have: where each call
+/// is prompt, judging it by its own attempt and time finds what the rule of the versions before
+/// found by the effect's latest.
 #[test]
 fn a_prompt_call_is_judged_as_before_version_12() {
-    use tessera_support::history::{Body, History, JournalAnswer, JournalState, Sending};
+    use tessera_support::history::{
+        Body, Fault, History, JournalAnswer, JournalCall, JournalState, RecipientAnswer,
+        Resolution, RestsOn, Sending,
+    };
     use tessera_support::oracle::check;
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tessera");
     let mut n = 0;
@@ -2222,6 +2291,7 @@ fn a_prompt_call_is_judged_as_before_version_12() {
         let mut h12 = h.clone();
         h12.header.version = 12;
         let mut latest = std::collections::HashMap::new();
+        let mut made = std::collections::HashSet::new();
         for ev in &mut h12.events {
             // The fixtures' own times (`Group.ev` of generate.py).
             let time = 1000 * ev.seq;
@@ -2242,10 +2312,33 @@ fn a_prompt_call_is_judged_as_before_version_12() {
                     if let (Some(id), Some(n)) = (call.effect_id(), shown) {
                         latest.insert(id, n);
                     }
+                    if let JournalCall::Reconcile {
+                        effect_id,
+                        resolution: Resolution::Resolve,
+                        finding,
+                    } = call
+                    {
+                        *finding = Some(if made.contains(effect_id) {
+                            RestsOn::Ordered
+                        } else {
+                            RestsOn::NotOrdered
+                        });
+                    }
                 }
                 Body::Recipient {
-                    effect_id, sending, ..
+                    effect_id,
+                    sending,
+                    answer,
+                    ..
                 } => {
+                    if matches!(
+                        answer,
+                        RecipientAnswer::Created
+                            | RecipientAnswer::Exists
+                            | RecipientAnswer::Fault(Fault::Lost | Fault::Ambiguous)
+                    ) {
+                        made.insert(*effect_id);
+                    }
                     *sending = Some(Sending {
                         attempt: latest.get(effect_id).copied().unwrap_or(1),
                         sent: time,
@@ -2265,9 +2358,9 @@ fn a_prompt_call_is_judged_as_before_version_12() {
 }
 
 /// Version 12 (§6.4.1 L1602 to L1620, §6.4.2 L1638; the format's 'What version 12 changes'): each
-/// rejected fixture of a call to the recipient (those of `stock-1`) is rejected once, for its own
-/// rule, so that a call has one finding; the fixtures of `shop-2`'s requests are judged by their
-/// outcome, which several checks compare.
+/// rejected fixture of a call to the recipient or of a reconciliation (those of `stock-1`) is
+/// rejected once, for its own rule, so that a call has one finding; the fixtures of `shop-2`'s
+/// requests are judged by their outcome, which several checks compare.
 #[test]
 fn v12_each_rejection_of_a_call_is_its_own() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tessera");
@@ -2292,30 +2385,34 @@ fn v12_each_rejection_of_a_call_is_its_own() {
             "{name} must be rejected once:\n{v}"
         );
     }
-    assert_eq!(n, 13, "the rejected calls of version 12");
+    assert_eq!(
+        n, 21,
+        "the rejected calls and reconciliations of version 12"
+    );
 }
 
-/// Version 12: what the oracle accepts of a call and cannot decide it notes, once a call and at the
-/// call: an attempt that only a lookup showed, a call sent after its attempt was closed or its
-/// registration's loss found, by a leader that the history does not show to have known it, an
-/// attempt's first call sent while its home holds the item unresolved, and one that arrives after a
-/// reconciliation that resolved the item (§6.4.1 L1620, §6.4.2 L1638). A late packet sent in time,
-/// a repeated call, and equal times it accepts without a note.
+/// Version 12: what the oracle accepts and cannot decide it notes, once and at the event: an
+/// attempt that only a lookup showed; a call sent after its attempt was closed, its registration's
+/// loss found, or its item unresolved, by a leader that the history does not show to have known it;
+/// and, where the text leaves it open, at an idempotent recipient, a first call that the leader
+/// sends while its home holds the item unresolved, and a resolution stating that no order was made
+/// where one was, or was made after (§6.4.1 L1620, §6.4.2 L1638). A late packet sent in time, a
+/// repeated call, equal times, a resolution on the order found and a late call after it, and a
+/// resolution where no order is ever made it accepts without a note.
 #[test]
 fn v12_what_the_history_does_not_show_is_noted() {
-    let noted = |name: &str| -> Vec<Option<u64>> {
+    let noted = |name: &str| -> Vec<(Check, Option<u64>)> {
         let v = verdict(name);
         assert!(v.accepted(), "{name}:\n{v}");
-        assert!(
-            v.notes.iter().all(|f| f.check == Check::Recipient),
-            "{name}:\n{v}"
-        );
-        v.notes.iter().map(|f| f.seq).collect()
+        v.notes.iter().map(|f| (f.check, f.seq)).collect()
     };
     for name in [
         "a-v12-deposed-packet.jsonl",
         "a-v12-again-after-a-refusal.jsonl",
         "a-v12-equal-times.jsonl",
+        "a-v12-resolved-on-the-order-found.jsonl",
+        "a-v12-late-after-the-order-found.jsonl",
+        "a-v12-no-order-made.jsonl",
         "a-v12-sixteen-effects.jsonl",
     ] {
         assert_eq!(noted(name), [], "{name}");
@@ -2324,20 +2421,32 @@ fn v12_what_the_history_does_not_show_is_noted() {
         "a-v12-repeated-and-late.jsonl",
         "a-v12-late-without-idempotency.jsonl",
         "a-v12-sent-while-unresolved.jsonl",
-        "a-v12-resolved-in-flight.jsonl",
         "a-v12-attempt-by-lookup.jsonl",
         "a-v12-loss-unknown-to-the-sender.jsonl",
     ] {
-        assert_eq!(noted(name).len(), 1, "{name}");
+        let notes = noted(name);
+        assert!(
+            matches!(notes[..], [(Check::Recipient, Some(_))]),
+            "{name}: {notes:?}"
+        );
     }
-    // The first call that the only leader sends once its home holds the item unresolved: noted at
-    // the call, for what the text leaves open and not for what the sender knew.
-    let v = verdict("a-v12-sent-while-unresolved.jsonl");
-    assert_eq!(v.notes[0].seq, Some(16), "{v}");
-    assert!(
-        v.notes[0].message.contains("the text leaves it open"),
-        "{v}"
-    );
+    // The first call that the only leader sends once its home holds the item unresolved, to an
+    // idempotent recipient, and a resolution stating that no order was made there: noted for what
+    // the text leaves open, not for what the sender knew.
+    let open = |name: &str| {
+        let v = verdict(name);
+        assert!(
+            v.notes
+                .iter()
+                .all(|f| f.message.contains("the text leaves it open")),
+            "{v}"
+        );
+    };
+    open("a-v12-sent-while-unresolved.jsonl");
+    let name = "a-v12-no-order-at-an-idempotent-recipient.jsonl";
+    let checks: Vec<Check> = noted(name).iter().map(|(c, _)| *c).collect();
+    assert_eq!(checks, [Check::Journal, Check::Recipient], "{name}");
+    open(name);
 }
 
 /// A version 5 history of one shop-1 home: its creation, a price list of `listed` objects, a
@@ -2511,7 +2620,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 356, "the fixtures generate.py writes");
+    assert_eq!(n, 370, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.
