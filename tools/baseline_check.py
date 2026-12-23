@@ -21,7 +21,7 @@ The section's contract, which P1.1's pass and P1.3's release-candidate pass of
    excluded, since ``RESULTS.md`` itself lies under ``crates/``; otherwise the check says
    **re-measure** and fails (J.1: a baseline measured on another tree is not this release's).
    A release that keeps an earlier baseline by the administrator's decision (0.8.1 and 0.8.2:
-   D182, D198; 0.9.0: D207, the next full one with 0.10.0) fails here and here alone, as expected;
+   D182, D198; 0.9.0 and 0.9.1: D207, D213, the next full one with 0.10.0) fails here and here alone;
    its rerun of the three checks (``--with-benches``, item 7) must hold. The tool knows no
    exception: the gate's reader compares the one failure with the decision.
 3. **The categories**: a table whose header's first cell is ``§34.4 category``, one row per

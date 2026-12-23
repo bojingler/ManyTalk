@@ -10202,11 +10202,15 @@ the evaluation ended: `#cancelled`, with the error's text as what it printed. A 
 while a cleanup runs which had begun by itself waits for that cleanup's end; when the cleanup then
 failed, the cancel was accepted between the note that the entry was written and its writing, and the
 journal had none. The evaluation has an explicit cancellation point at its end now
-(`checkCancellation`), and the one entry is written in a cleanup, for a test run too. A workspace's
-evaluator leaves the text in the control cell's thirteenth cell as well, from which the front
-process adds `failure` to the error it answers; a tab's control cell has no room for it, and a turn
-already given up has its answer, so there the journal alone tells. A test run's handler only kept
-the failure already; its entry has counts and no text. An inspection has no entry.
+(`checkCancellation`), and the one entry is written in a cleanup, for a test run too. A cancel is
+still accepted between the entry and the turn's end, so the entry can say `#succeeded` where the
+reply says `evaluationCancelled` or `timeout`: the journal tells what ran. And since a cleanup
+writes the entry, a recorder that hangs keeps a cancel from ending the turn, which is then given up
+after the grace. A workspace's evaluator leaves the text in the control cell's thirteenth cell as
+well, from which the front process adds `failure` to the error it answers; a tab's control cell has
+no room for it, and a turn already given up has its answer, so there the journal alone tells. A test
+run's handler only kept the failure already; its entry has counts and no text. An inspection has no
+entry.
 
 **Closing and stopping.** `close_workspace` answers at once, as before, now with `stillRunning` when
 a turn ran at the close. A session with a turn given up counts as evaluating nothing, so its front

@@ -80,7 +80,7 @@ are under [Done](#done), the CHANGELOG has each release in short, and `git show
 v0.9.0:docs/roadmap.md` the slices one by one.
 
 **On main since 0.9.0**, what it left (D211), without a timed run or an optimization, each slice
-reviewed:
+reviewed; 0.9.1 is cut from it (D213):
 - **`ensure:` runs its cleanup whole** (D209; WS-EN), however its receiver ended; not timed: three
   more instructions a frame the interpreter pops, read with the next full baseline. About thirty
   tests that looked twice are mended with it (WS-MT).
@@ -102,6 +102,9 @@ The [README](../README.md) gives the status in short, a line per release.
 ## What comes next
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
+
+**0.9.1**, the patch release of what is above (D213): both release gates on its commit, then the
+administrator's acceptance.
 
 **0.10.0**, the changes to the Foundation that the administrator announced, and with them the
 next full §34.4 baseline (D207), about 5½ hours of a quiet machine. F-34.3-194's reference and the

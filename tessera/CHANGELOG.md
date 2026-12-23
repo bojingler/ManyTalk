@@ -13,6 +13,9 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### Under the hood
 
+- **Main's 0.9.1 merged** (D211 to D213): image format 2 and runtime layout 13 stay, so an image of
+  the branch runs as it is; the kernel's fixes come with a rebuilt one. Nothing in the extension
+  cancels a process, and its cleanups are short, so D211 and D212 change no answer of a home.
 - **A step limit and a cancellation, after main's D211 and D212** (hood row H3; ADR-019 B.12 as
   amended). A cleanup of `ensure:` now runs to its end when a cancellation waits, so the limit is
   what ends one that loops inside a transaction; a request made meanwhile is delivered after the
