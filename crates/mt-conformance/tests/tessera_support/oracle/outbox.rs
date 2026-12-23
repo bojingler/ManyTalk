@@ -63,9 +63,12 @@
 //!   unknown is accepted as that attempt's own packet, sent before the report and late (L1638:
 //!   "A worker lease expiring does not prove its earlier packet cannot arrive"; TESSERA v1.6's
 //!   fifth draft: "none in flight"), where it can be: no call of it has reached the recipient
-//!   before (but one answered `unavailable`), and no reconciliation has answered it since, after
-//!   which none can arrive (L1638, §6.4.1 L1620: "An attempt that an earlier reconciliation
-//!   answered stays answered"). The recipient event names no attempt, so a resend of an attempt
+//!   before (but one answered `unavailable`), and no reconciliation's finding has covered it since,
+//!   after which none can arrive (L1638, §6.4.1 L1620: "An attempt that an earlier reconciliation's
+//!   finding covered stays answered"). At an idempotent recipient a reconciliation that allows
+//!   another rests on the idempotency alone, and one that resolves the item where an order was made
+//!   on that order, so neither covers the attempt, which "can still arrive" (L1620; TESSERA v1.6's
+//!   ninth draft). The recipient event names no attempt, so a resend of an attempt
 //!   whose first packet never arrived looks the same and is accepted too: either way one call of
 //!   it arrives;
 //! - from an idempotent recipient (or the defect), a second `created` for one effect ID after a
@@ -180,7 +183,10 @@
 //!   later, it was held unsent, and the call is rejected (`recipient`). At an idempotent recipient
 //!   another attempt needs no such finding (L1620: "unless the recipient's idempotency makes a
 //!   repeated attempt safe"), so a call in flight as one is allowed, and an order made before it,
-//!   are accepted;
+//!   are accepted. That attempt is not answered, "since it can still arrive, and a later finding
+//!   covers it" (L1620): a `notOrdered` that takes effect later needs a finding of it as of any
+//!   attempt authorized before (§7.8 L2865). Without idempotency the first finding that covered an
+//!   attempt is the one that its call proves wrong, since the attempt "stays answered" (L1620);
 //! - **without idempotency, one call for each attempt** (L1638: "at most one outbound attempt"): a
 //!   second is a blind retry, unless the first was refused (`unavailable`: it changed nothing) no
 //!   later than the second was sent;
@@ -203,12 +209,12 @@
 //!
 //! - a resolution that took effect as `ordered` where no call had made an order by then (there is
 //!   no order to find), or as `notOrdered` where one had (L1640);
-//! - an attempt allowed or authorized after a resolution that took effect: "a resolution that it
-//!   made stands", also once the journal has lost the registration it was recorded in (L1620; §7.8
-//!   L2863), and without a loss the resolved item has no further attempt (L1607). The test journal
-//!   refuses to reconcile an effect it does not know, so after a `forget` only a journal that
-//!   answers wrong, or one that a register of an item still pending at its home reached again,
-//!   shows it.
+//! - an attempt allowed or authorized after a resolution that took effect: "A resolution that an
+//!   earlier reconciliation made stands", also once the journal has lost the registration it was
+//!   recorded in (L1620; §7.8 L2863), and without a loss the resolved item has no further attempt
+//!   (L1607). The test journal refuses to reconcile an effect it does not know, so after a `forget`
+//!   only a journal that answers wrong, or one that a register of an item still pending at its home
+//!   reached again, shows it.
 //!
 //! At an idempotent recipient everything else is accepted: an earlier attempt's call handled after
 //! its report, after a later authorization and after the later attempt's own call, and a second
@@ -375,7 +381,7 @@ struct Shown {
     /// order (any but one answered `unavailable`).
     calls: u32,
     /// Whether a packet of the latest attempt may still be on its way: its outcome was reported
-    /// unknown, and no reconciliation has answered it since (§6.4.2 L1638: "A worker lease
+    /// unknown, and no reconciliation's finding has covered it since (§6.4.2 L1638: "A worker lease
     /// expiring does not prove its earlier packet cannot arrive").
     late: bool,
     /// An idempotent recipient (or the defect): whether a dispatch made the order or may have.
@@ -800,8 +806,8 @@ impl Lifecycle {
             };
             wrong.push(format!(
                 "{opens}, which the reconciliation at seq {at} resolved, {how}{knows}: a resolved \
-                 effect has no further attempt (§6.4.1 L1607), and after a loss \"a resolution \
-                 that it made stands\" (L1620; §7.8 L2863)"
+                 effect has no further attempt (§6.4.1 L1607), and after a loss \"A resolution \
+                 that an earlier reconciliation made stands\" (L1620; §7.8 L2863)"
             ));
         }
         // Version 11: an effect the journal no longer knows is answered as one it never
@@ -1009,11 +1015,16 @@ impl Lifecycle {
                     s.stands = Some((seq, rests));
                 }
                 if let Some(r) = allows {
-                    // It answers the attempt, which stays answered: no packet of it can still
-                    // arrive (§6.4.2 L1638; §6.4.1 L1620).
+                    // An attempt that its finding covered stays answered: no packet of it can still
+                    // arrive (§6.4.2 L1638; §6.4.1 L1620). At an idempotent recipient there is no
+                    // such finding of another attempt, nor of a resolution on an order made.
                     s.reconciled.push((seq, r));
                     s.close(None);
-                    s.late = false;
+                    if kind == RecipientKind::NonIdempotent
+                        || (r == Resolution::Resolve && s.made.is_none())
+                    {
+                        s.late = false;
+                    }
                     s.closed.push(Closed {
                         seq,
                         time,
