@@ -81,12 +81,12 @@ mt-conformance` ([checker.md](checker.md)).
 - **The reclamation model of §7.8** (`tessera_reclaim_model.rs`, on `stateright`; slice 6l):
   retirement, closure at the authority and certified ranges, compaction to markers, retired
   ranges and the horizon, a pin without a time bound, retirement under churn and late inclusion
-  (L2790, L2831, L2833, L2835). Every reclamation fault of L2843 to L2965 that one home can show
+  (L2790, L2831, L2833, L2835). Every reclamation fault of L2843 to L2967 that one home can show
   is a switch whose run yields a counterexample. Its 14 tests pass in about 13 s.
 - **The outbox model of §7.8** (`tessera_outbox_model.rs`; slice 6l): an item's lifecycle against
   the test journal and recipient with their faults, reconciliation as the only way out of
   `UnresolvedDelivery`, the home and group quotas with the drain test, and scoped progress (L2795,
-  L2800, L2804); the outbox's deliberate faults (L2858, L2874 and eleven more) each yield a
+  L2800, L2804); the outbox's deliberate faults (L2858, L2876 and eleven more) each yield a
   counterexample. Its 47 tests pass in about 30 s. It models a journal that loses an
   authorization, and one that loses a whole registration (L1620): the leader sends nothing it
   holds under the lost registration and reports it. With v1.6's fifth draft one finding decides a
@@ -104,7 +104,7 @@ mt-conformance` ([checker.md](checker.md)).
   of its own. Six faults of
   those answers and of L1616 each yield a counterexample: a registration again on the home's own,
   a compaction on no evidence, a send after the loss was found, a new registration on no finding
-  or on L2860's finding of the recipient and the flight alone, and L2864's attempt authorized
+  or on L2860's finding of the recipient and the flight alone, and L2866's attempt authorized
   while the item is `Pending`; two more of the fifth draft, a reconciliation over an attempt held
   unsent and a new registration without the state found, do too, and of the sixth a compaction
   on evidence outside the journal.

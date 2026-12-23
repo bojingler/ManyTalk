@@ -4001,7 +4001,7 @@ def r_v5_shop_2_read_without_its_shelf(g: Group):
 
 @fixture3
 def r_v5_dependency_set_refusal_unfounded(g: Group):
-    """Appendix A L3297, §2.5 row 1: a request refused LimitExceeded(dependencySet) at a home
+    """Appendix A L3299, §2.5 row 1: a request refused LimitExceeded(dependencySet) at a home
     whose whole log publishes one object, so no dependency set there passes 10,000."""
     v5(g)
     g.home(2)
@@ -4669,7 +4669,7 @@ def r_v8_compact_range_holds_an_open_session(g: Group):
 def r_v8_range_without_certification(g: Group):
     """§1.5 L864, L866 (a session still open at the authority pins "because no certified range can
     contain it"), §7.3 step 6 (L2531: a range "without the authority's certification" must be
-    refused), L2867 (a retired range "committed without the authority's certification"): carol
+    refused), L2869 (a retired range "committed without the authority's certification"): carol
     closes her session 7 at home 2 at her request, and no certification covers it; the certified
     ranges [5, 6] and [8, 9] are closed, and once T_retire is credited since every closure's
     inclusion the range [5, 9] is compacted, session 7 in its run. Conditions 1, 2 and 4 hold."""
@@ -7059,7 +7059,7 @@ def a_v12_count_of(g: Group):
 
 @fixture3
 def a_v12_sixteen_effects(g: Group):
-    """Appendix A L3301 (sixteen effects of one request), §6.4.1 L1596, the format's shop-2, version
+    """Appendix A L3303 (sixteen effects of one request), §6.4.1 L1596, the format's shop-2, version
     12 (`enqueueMany: n`): one request enqueues the instructions 1 to 16, whose complete association
     is registered and committed in one entry; the last item goes through its lifecycle, and the
     others are dispatched. One of none enqueues nothing, and one refused OutboxBacklogExceeded
@@ -7200,7 +7200,7 @@ def r_v12_enqueued_and_changed(g: Group):
 
 @fixture3
 def r_v12_seventeen_effects(g: Group):
-    """Appendix A L3301, the format's shop-2, version 12 (0 ≤ `n` ≤ 16): `enqueueMany: 17`."""
+    """Appendix A L3303, the format's shop-2, version 12 (0 ≤ `n` ≤ 16): `enqueueMany: 17`."""
     shop12(g)
     g.mark("reject", many(g, "e-1", 17)[0])
 

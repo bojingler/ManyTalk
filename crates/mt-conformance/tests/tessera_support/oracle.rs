@@ -73,7 +73,7 @@
 //! as §1.1.3, §1.1.4's table and §1.2's rules 2, 5 and 7 say ([`shop2`]).
 //!
 //! **What version 5 adds** (TM5's slice 5q; TESSERA v1.6 §1.3 L572, §2.1 L912 and L914, Appendix
-//! A L3297): each completion's dependency set, "each published object of the turn's own home that
+//! A L3299): each completion's dependency set, "each published object of the turn's own home that
 //! it read, tested, or stored into, counted once", with the version that it read
 //! ([`Oracle::dependency_set`]): each object once, in the format's order, at most 10,000; each a
 //! published object of the home in the state the evaluation read, so neither one the completion
@@ -111,7 +111,7 @@
 //! the compaction of a run of sessions to a retired range, `compactRange`
 //! ([`Oracle::compact_range`]). Its run is the sessions of its range that no earlier compaction
 //! retired, sessions the home never saw among them. The range lies within the home's certified
-//! coverage and the ranges retired before (L2867: no retired range "committed without the
+//! coverage and the ranges retired before (L2869: no retired range "committed without the
 //! authority's certification"); every session of the run is closed (condition 1), has every
 //! completion retired (condition 2) and has had `T_retire` credited since the verified inclusion
 //! of the closure that first closed it (condition 4, L857); and `admitted` names exactly the
@@ -146,7 +146,7 @@
 //! it held `registered` on a lookup answered `unknown` after a `forget`, and that the home never
 //! registers such an item again are [`outbox`]'s.
 //!
-//! **What version 12 adds** (TM6's slice 6o; TESSERA v1.6 §6.4.2 L1638, Appendix A L3301): the
+//! **What version 12 adds** (TM6's slice 6o; TESSERA v1.6 §6.4.2 L1638, Appendix A L3303): the
 //! attempt each call to the recipient was sent under, and when, by which [`outbox`] judges the call
 //! rather than by the effect's latest attempt; and `shop-2`'s requests `countOf:`
 //! ([`COUNT_OF`]), `enqueueMany:` ([`ENQUEUE_MANY`]), whose key may own up to sixteen items, and
@@ -261,7 +261,7 @@ pub enum Check {
     Retirement,
     /// A compaction that conditions 1, 2 and 4 of §1.5 do not allow; from version 8 also a
     /// retired range outside the home's certified coverage and the ranges retired before (§1.5
-    /// L864, L866; L2867).
+    /// L864, L866; L2869).
     Compaction,
     /// A tick that the ledger of elapsed time does not allow (§1.5 'Ticks').
     Ledger,
@@ -300,7 +300,7 @@ pub enum Check {
     /// the OID, or naming the turn's own home for an OID of a range that the history shows
     /// reserved to another home before the key's first delivery that could run it.
     Range,
-    /// Version 5 (TM5's slice 5q; TESSERA v1.6 §1.3 L572, §2.1 L912 and L914, Appendix A L3297):
+    /// Version 5 (TM5's slice 5q; TESSERA v1.6 §1.3 L572, §2.1 L912 and L914, Appendix A L3299):
     /// a completion's dependency set that is not one: an object named twice or out of the
     /// format's order, past the bound, not a published object of the home before the completion,
     /// without an object the completion changed, or without one that its operation reads or
@@ -1317,7 +1317,7 @@ const KEEP_ITEMS: &str = "keepItems:";
 /// `shop-1`'s `publishPriceList: c of: s`, which publishes `c + 1` objects from version 12.
 const PRICE_LIST: &str = "publishPriceList:of:";
 
-/// The most effects of one request (Appendix A L3301), and the largest `n` of `enqueueMany: n`.
+/// The most effects of one request (Appendix A L3303), and the largest `n` of `enqueueMany: n`.
 const MOST_EFFECTS: i128 = 16;
 
 /// The `shop-1` and `shop-2` requests that read the items in every outcome.
@@ -1666,7 +1666,7 @@ const INCLUSION_LAG_MICROS: u64 = 3_600_000_000;
 /// Appendix A: up to 256 records per control entry.
 const CONTROL_RECORDS: usize = 256;
 
-/// Appendix A L3297: a dependency set of at most 10,000 objects. The header does not carry it, and
+/// Appendix A L3299: a dependency set of at most 10,000 objects. The header does not carry it, and
 /// the format's version 5 names this bound ("a dependency set past its bound of 10,000 objects").
 const DEPENDENCY_SET: usize = 10_000;
 
@@ -2915,7 +2915,7 @@ impl<'h> Oracle<'h> {
     /// - the range lies within the home's certified coverage, its `closeRange` entries before it,
     ///   together with the ranges retired before (the format; L864: no retired range may contain
     ///   a pinned session; L866: a session open at the authority pins "because no certified range
-    ///   can contain it"; L2867's broken variant, a retired range "committed without the
+    ///   can contain it"; L2869's broken variant, a retired range "committed without the
     ///   authority's certification");
     /// - every session of the run is closed at the home, by its own `close` or under a
     ///   `closeRange` (condition 1; a session still open pins, L864);
@@ -2949,7 +2949,7 @@ impl<'h> Oracle<'h> {
                      outside the home's certified coverage (its closeRange entries) and the ranges \
                      retired before: a retired range is committed only on the identity \
                      authority's certification (§1.5 L854, L864; L866: a session still open at \
-                     the authority pins, \"because no certified range can contain it\"; L2867: \
+                     the authority pins, \"because no certified range can contain it\"; L2869: \
                      a retired range \"committed without the authority's certification\")"
                 ),
             ));
@@ -3613,7 +3613,7 @@ impl<'h> Oracle<'h> {
     /// expected versions and changes; L573: a rejection bears them as a commit does). Checked:
     ///
     /// - each object once, in the order of the OIDs' bytes (the format), and no more than
-    ///   Appendix A's 10,000 objects (L3297; a turn past it is refused, nothing recorded);
+    ///   Appendix A's 10,000 objects (L3299; a turn past it is refused, nothing recorded);
     /// - each a published object of the home in the state the evaluation read, the prefix before
     ///   the completion's revision: not one the completion publishes, nor an object of another
     ///   home ("An object staged from another home is not in it"), nor an OID under which nothing
@@ -3660,7 +3660,7 @@ impl<'h> Oracle<'h> {
         if deps.len() > DEPENDENCY_SET {
             findings.push(format!(
                 "key {key} at revision {r} records a dependency set of {} objects, past \
-                 Appendix A's bound of {DEPENDENCY_SET} (L3297): the turn is refused with \
+                 Appendix A's bound of {DEPENDENCY_SET} (L3299): the turn is refused with \
                  LimitExceeded(dependencySet) and nothing is recorded (§1.3)",
                 deps.len()
             ));
@@ -5199,7 +5199,7 @@ impl<'h> Oracle<'h> {
                                     "NotAdmitted({reason}) at a home whose whole log publishes \
                                      {objects} object(s): a dependency set holds published \
                                      objects of the turn's own home (§1.3 L572), so none here \
-                                     passes Appendix A's bound of {DEPENDENCY_SET} (L3297), and a \
+                                     passes Appendix A's bound of {DEPENDENCY_SET} (L3299), and a \
                                      request is refused with LimitExceeded naming a bound it \
                                      passes (§2.5, row 1)"
                                 );

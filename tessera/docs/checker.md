@@ -54,7 +54,7 @@ version 11, a journal that does not know an item, which its home takes to `Unres
 (TESSERA v1.6's third draft, §6.4.1 L1616 to L1620; below, 'A journal that does not know an
 item'); and from TM6's slice 6o, with version 12, the attempt each call to the recipient was sent
 under and when (§6.4.2 L1638), and three more requests of `shop-2`, one with up to sixteen effects
-(Appendix A L3301; below, 'The attempt a call was sent under').
+(Appendix A L3303; below, 'The attempt a call was sent under').
 A history whose `operations` names another specification, or a home of one, is refused as
 unsupported: the oracle cannot compute its results again (§7.2, L2130).
 
@@ -442,7 +442,7 @@ read, tested, or stored into, counted once"; L573: a rejection bears them as a c
 L912 and L914). On every completion, committed or rejected (check `dependencies`):
 
 - each object once, in the order of the OIDs' bytes (the format), and at most 10,000 (Appendix A
-  L3297; §7.2 L2190: a turn at the bound commits);
+  L3299; §7.2 L2190: a turn at the bound commits);
 - each a published object of the completion's own home in the state the evaluation read, through
   the revision before the completion: not an object the completion publishes (the format: "Not in
   it: what the evaluation published"), not one of another home (by the other homes' publications
@@ -465,7 +465,7 @@ L912 and L914). On every completion, committed or rejected (check `dependencies`
   turn tests the object it sends `publishDeeplyImmutable` to).
 
 **The refusal `LimitExceeded(dependencySet)`** (§2.5 row 1: a request is refused naming a bound it
-passes; Appendix A L3297) stands only at a home whose log publishes more than 10,000 objects: a
+passes; Appendix A L3299) stands only at a home whose log publishes more than 10,000 objects: a
 dependency set holds published objects of the turn's own home, so at a smaller home none passes the
 bound (check `not-admitted`).
 
@@ -623,7 +623,7 @@ from the specification:
 - *A range outside the certified coverage*: a session of `[low, high]` that no `closeRange` before
   the entry holds and no `compactRange` before it holds either. L854 lets a home close a range on
   the authority's certification, L866 says a session open at the authority pins at every home
-  "because no certified range can contain it", and L2867 names the broken variant: "a retired range
+  "because no certified range can contain it", and L2869 names the broken variant: "a retired range
   that contains a pinned session or a session still open at the authority, or that is committed
   without the authority's certification" (§7.3 step 6, L2531: a range "without the authority's
   certification" must be refused). A session closed at its caller's request and compacted alone,
@@ -1310,7 +1310,7 @@ token of it `Unrecorded`), then joined by the range `[5, 9]` once session 7's ke
 authority certifies it closed (`[7, 7]`) and its delay has passed, its run session 7 alone,
 admitted. And these seeded defects: a run holding session 7 while it is open at the home (§7.3 step
 6, "a range that includes A"); a range holding session 7, closed at its caller's request alone, that
-no certification covers, conditions 1, 2 and 4 met (L2867); a run compacted once `T_retire` is
+no certification covers, conditions 1, 2 and 4 met (L2869); a run compacted once `T_retire` is
 credited since the inclusion of the range `[5, 7]` but not of the wider `[5, 9]`, which first closed
 sessions 8 and 9; a run with a completion not retired (condition 2); `admitted` leaving out session
 6, whose key then answers `NoAdmissions` (rejected at the entry, the logged observation and the
@@ -1436,7 +1436,7 @@ reachable state, authority (no committed entry lost), no duplicate application, 
 outbox, exact responses, the status order, real time, reads and allocation; and progress (§2.5, row
 1) over the reachable graph under the published fairness assumption. Each seeded defect yields a
 counterexample naming the property it breaks, and a seeded progress defect (members received after
-an entry's evaluation left waiting, L2909) is found by the progress check alone.
+an entry's evaluation left waiting, L2911) is found by the progress check alone.
 
 ## What the staging model checks
 
@@ -1464,8 +1464,8 @@ session closed first (L2820); and one attempt for a key whose replies all come w
 (L2815). Progress (§2.5 row 1) is checked for each key over the graph restricted to the states in
 which it is owed a decision, which is exact under weak fairness, and the same check shows that
 rises of the floor without end among other keys keep no waiting attempt from a place (L2812).
-Each staging fault of L2868–L2880 and L2892–L2896, L2857 (an answer that serves an attempt begun
-after its request), and further faults of L2906–L2947 is a switch whose run yields a counterexample
+Each staging fault of L2870–L2882 and L2894–L2898, L2857 (an answer that serves an attempt begun
+after its request), and further faults of L2908–L2949 is a switch whose run yields a counterexample
 naming the property it breaks, or a fair component that the progress check finds; two variants in
 which a dependency fails (a reservation given out again, a timer that stops) show what falls with
 each (L2798). Queries with declared dependencies (L2824, L2825), home batches, and the quantities of
@@ -1492,7 +1492,7 @@ a root of a closure larger than the bound), the caller's learning of it, and for
 leader and its stepping down (§7.2 L2319) are events of their own; A's log is a single committed
 log. It checks, in every reachable state: every answer ordered inside its invocation, judged
 against X's publication and B's observations (L2824); a caller that saw X published never told
-that it is not (L2897, §7.2 L2323); with healthy suppliers, every delivery invoked after the
+that it is not (L2899, §7.2 L2323); with healthy suppliers, every delivery invoked after the
 publication answered as a fresh attempt answers it, `true` or the constant or
 `Unavailable(LimitExceeded(stagedBytes))` (L2825); no delivery served on a fact that nothing is
 published whose request was sent before it arrived, whether the evaluation used the fact or the
@@ -1504,10 +1504,10 @@ query key whose staging began after it arrived, at the latest; every attempt sta
 attempt of the query key at a time (L2823); and progress, every delivery answered, under weak
 fairness, by the same search for fair components as the staging model's. Witnesses show each
 configuration reaching the case of §7.2 that it is for, and one test checks every combination of
-the model's switches (208 configurations). The faults of L2897, L2898 (which is §7.2 L2343's
-leader that counts only the facts that the evaluator consulted), L2896's query half, §7.2 L2323,
-L2857, L2880 and L2881 as they concern a query key, and two seeded defects of L2825's clauses are
-switches whose runs yield counterexamples naming the properties they break; L2909's, as it
+the model's switches (208 configurations). The faults of L2899, L2900 (which is §7.2 L2343's
+leader that counts only the facts that the evaluator consulted), L2898's query half, §7.2 L2323,
+L2857, L2882 and L2883 as they concern a query key, and two seeded defects of L2825's clauses are
+switches whose runs yield counterexamples naming the properties they break; L2911's, as it
 concerns a query key, is found by the progress check alone; and the variant in which machine
 trust fails (L2802: an answer taken for B's leader's that a lagging follower gave) shows a caller
 that saw X published told that it is not. Staging places, the queue and other keys, Raft and
@@ -1540,10 +1540,10 @@ key, and no key run twice or after its session closed; under a leader that stays
 the lag bound and one delay (L2835). Progress (§2.5, row 5) is checked by the same search for fair
 components as the 0a model's, under churn (L2833) and late inclusion (L2835) too. For L2831 it shows
 a cycle that issues sessions, records that do not grow with the run's window, and a home restricted
-to markers that does. The faults of L2843–L2853, L2859–L2867, L2873, L2886, L2954/L2963, L2959,
-L2960, L2962 and L2965, and two variants of the dependencies (a timer past its rate bound; an
+to markers that does. The faults of L2843–L2853, L2859–L2869, L2875, L2888, L2956/L2965, L2961,
+L2962, L2964 and L2967, and two variants of the dependencies (a timer past its rate bound; an
 authority that forgets an open session), each yield a counterexample naming the property they break,
-or a fair component. The claims L2882–L2885 are shown to fail. Recovery, checkpoint replacement,
+or a fair component. The claims L2884–L2887 are shown to fail. Recovery, checkpoint replacement,
 terms shorter than the tick interval, §2.4's budgets, admission and staging, and the outbox are not
 modelled; the file's header lists all it leaves out, with its fairness and dependency assumptions.
 
@@ -1579,7 +1579,7 @@ unresolved for ever while work without effects, the read, the retry and the recl
 item's own completion and session complete. A sweep runs 429 fault combinations, a
 worker of a deposed leader among the faults, and at the recipient without idempotency a timer that
 fires for an attempt still held unsent.
-L2858 and outbox items charged to the general budget are found by the progress check alone; L2874, a
+L2858 and outbox items charged to the general budget are found by the progress check alone; L2876, a
 second authorization, a dispatch before registration, compaction before acknowledgement, a blind
 retry out of `UnresolvedDelivery`, quota checks skipped at the home and at the group, a new leader
 that dispatches under an attempt it found, a reconciliation on a timeout, a partial association and
@@ -1618,7 +1618,7 @@ reconciliation never comes. Every property holds, and so do (R), a key whose ite
 `Registered` or later is registered again only by reconciliation, and (P), no attempt is authorized
 before the home commits `Registered` (L1616). A registration again on the home's own, a compaction
 on no evidence, a new registration on no finding, L2860's on a finding of what the recipient holds
-and what is in flight alone, L2864's attempt authorized while the home holds the item `Pending`, a
+and what is in flight alone, L2866's attempt authorized while the home holds the item `Pending`, a
 reconciliation that overlooks an attempt a leader or a worker holds unsent, a new registration that
 does not carry what reconciliation found, and a compaction on evidence outside the journal, which
 breaks (C), each yield a counterexample naming the properties they break. So do L2861's resolution
