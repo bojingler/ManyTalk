@@ -4682,3 +4682,4 @@ alone.
 held, and two at a turn — fail at 400 seeds without the slice and pass with it, without Level 0 and
 with `--level0`. The soak list at 100 seeds, in all three modes, has one failure left, a test's: a
 tool session's test took `inTransaction` from a row whose process was out of its slot at that look.
+It and two that look the same way now repeat the look until the row shows it.

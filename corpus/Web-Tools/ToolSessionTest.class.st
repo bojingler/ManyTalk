@@ -697,7 +697,7 @@ ToolSessionTest >> pidOf: aString [
 
 { #category : #support }
 ToolSessionTest >> resultOf: anOperation until: aBlock [
-	"The result of the diagnostics operation anOperation, without arguments, from the first answer of which aBlock answers true: a parked process may be awake for nothing during one look (ADR-011 B.2), and its row then carries neither its name nor its wait."
+	"The result of the diagnostics operation anOperation, without arguments, from the first answer of which aBlock answers true: a parked process may be awake for nothing during one look (ADR-011 B.2), and its row then carries neither its name nor its wait, or not that it runs a transaction."
 	| var result |
 	self waitUntil: [
 		result := (self replyTo: '{"id": 1, "op": "' , anOperation , '", "args": {}}') at: 'result'.
@@ -747,8 +747,10 @@ ToolSessionTest >> testListsProvisionalAttemptsAsDiagnostics [
 				Checkpoint reach: #toolHeldInside.
 				#held ] ] future.
 		self waitUntil: [ self isProcessNamed: 'toolHeld' waitingOn: #checkpoint ].
-		result := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {}}') at: 'result'.
-		rows := ((self replyTo: '{"id": 2, "op": "diag.processes", "args": {}}') at: 'result') at: 'processes'.
+		result := self resultOf: 'diag.attempts' until: [ :reply |
+			self isAttemptNamed: 'toolHeld' waitingOn: 'checkpoint' in: reply ].
+		rows := (self resultOf: 'diag.processes' until: [ :reply |
+			(reply at: 'processes') anySatisfy: [ :each | (each at: 'name') = 'toolHeld' and: [ each at: 'inTransaction' ] ] ]) at: 'processes'.
 		Checkpoint reach: #toolLooked.
 		self assert: #held equals: holder value ].
 	self assert: 1 equals: (result at: 'total').
@@ -909,7 +911,9 @@ ToolSessionTest >> testListsAnAttemptWaitingForAccessAtItsRetryPoint [
 			self isAttemptNamed: 'toolRetryWaiter' waitingOn: 'access' in: result ].
 		rows := (self resultOf: 'diag.processes' until: [ :result |
 			#('toolRetryWaiter' 'toolRetryHolder') allSatisfy: [ :name |
-				(result at: 'processes') anySatisfy: [ :each | (each at: 'name') = name and: [ (each at: 'waitKind') notNil ] ] ] ]) at: 'processes'.
+				(result at: 'processes') anySatisfy: [ :each |
+					(each at: 'name') = name and: [ (each at: 'waitKind') notNil
+						and: [ (each at: 'inTransaction') = (name = 'toolRetryWaiter') ] ] ] ] ]) at: 'processes'.
 		chains := self resultOf: 'diag.waitChains' until: [ :result |
 			(result at: 'chains') anySatisfy: [ :chain |
 				(chain at: 'cycle') and: [ (chain at: 'edges') anySatisfy: [ :edge | (edge at: 'pid') = waiterPid ] ] ] ].
@@ -1115,7 +1119,7 @@ ToolSessionTest >> testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics [
 					and: [ window = 0 or: [ self isAttemptNamed: 'toolC2' waitingOn: 'turn' in: result ] ] ] ].
 			grants := ((self replyTo: '{"id": 2, "op": "diag.grants", "args": {}}') at: 'result') at: 'leases'.
 			rows := (self resultOf: 'diag.processes' until: [ :result |
-				(result at: 'processes') anySatisfy: [ :each | (each at: 'name') = 'toolC1' ] ]) at: 'processes'.
+				(result at: 'processes') anySatisfy: [ :each | (each at: 'name') = 'toolC1' and: [ each at: 'inTransaction' ] ] ]) at: 'processes'.
 			Checkpoint reach: #toolFamilyLooked.
 			scope join ] ].
 	owner := self attemptNamed: 'toolFamilyOwner' in: attempts.
