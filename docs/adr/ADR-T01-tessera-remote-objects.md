@@ -5534,3 +5534,24 @@ does not yet model a journal that loses a whole registration (L1620), which the 
     attempt recorded and never sent, resolved as not ordered, after which no order is ever made.
     The `reconcile` event of version 12 carries `finding`, so that the checker can tell a
     resolution that denies an order from one that rests on one.
+  - **The seventh draft in the model and the oracle** (T27, by two agents apart). The model runs a
+    resolution as not ordered beside one on an order; (D) no order is made for an item so resolved,
+    and (H) no leader sends for an item its home holds `UnresolvedDelivery` before reconciliation
+    answers it, both hold, and L2859's and L2860's faults break them, the latter in both ways the
+    text names. Both agents read "until reconciliation answers it" the same way: no answer releases
+    a held attempt to be sent, since another attempt and a resolution as not ordered rest on none
+    being held. Three findings go to the administrator:
+    15. *At an idempotent recipient.* After a loss an item is `UnresolvedDelivery` there too, and a
+        call that arrives after a resolution that no order was made makes the order it denies.
+        L1638's paragraph and L2859 speak only of a recipient without idempotency. The model fails
+        (D) there without the finding; the oracle notes such a history; the port's operator asks
+        for the finding at either recipient.
+    16. *A resolution lost with the registration.* L1620 keeps an attempt that an earlier
+        reconciliation answered answered, and does not say it of a resolution. If the journal loses
+        a resolution that no order was made before the home has learned it, a later reconciliation
+        may open the item to a further attempt, which makes the order denied. The model takes the
+        operator to hold to its own.
+    17. *What becomes of an attempt once it is reported.* L1638 has it "not sent until
+        reconciliation answers it", which can be read as allowing it afterwards, and a further
+        attempt needs "none that a leader ... holds unsent", which a reported attempt still held
+        would never meet. L1620's "never sends them" says it for a loss.

@@ -29,6 +29,13 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   The test as the operator now resolves an item as not ordered only on that finding, and notes
   what stood against it otherwise (`TesseraDispatchCase notResolvedOf:`); a resolution on an order
   it finds needs none. The history says which of the two a resolution is (`finding`).
+- **The outbox model and the oracle learn the seventh draft** (T27). The model gains a resolution
+  that no order was made and two properties, that none is made after it and that a leader sends
+  nothing for an item its home holds `UnresolvedDelivery`; L2859's and L2860's variants each yield
+  their counterexamples (44 tests in about 25 s, the sweep 419 combinations). The oracle rejects
+  both at a recipient without idempotency, the first send where the history shows who knew of the
+  item's state, and a resolution on an order where none was made (401 tests); it accepts all 260
+  histories.
 
 ## After TM6 — the per-home storage quota (slice 6i2)
 

@@ -87,16 +87,20 @@ mt-conformance` ([checker.md](checker.md)).
   the test journal and recipient with their faults, reconciliation as the only way out of
   `UnresolvedDelivery`, the home and group quotas with the drain test, and scoped progress (L2793,
   L2798, L2802); the outbox's deliberate faults (L2856, L2871 and eleven more) each yield a
-  counterexample. Its 39 tests pass in about 30 s. It models a journal that loses an
+  counterexample. Its 44 tests pass in about 25 s. It models a journal that loses an
   authorization, and one that loses a whole registration (L1620): the leader sends nothing it
   holds under the lost registration and reports it. With v1.6's fifth draft one finding decides a
   further attempt before a loss and after one (L1638, L1620): no order at the recipient, nothing
   in flight, nothing held unsent by a leader or by a deposed leader's worker; a new registration
   carries each item resolved, quarantined or open (L1622), so a lost dispatch no longer
-  quarantines an item for ever (slice 6n; the sweep 362 combinations). With the sixth draft the
-  leader learns reconciliation's decisions by lookup at the journal (L1616), and after a loss a
-  `Resolved` item is compacted once the journal acknowledges it in the new registration (L1622). No attempt is
-  authorized before the home commits `Registered` (L1616), a property of its own. Six faults of
+  quarantines an item for ever (slice 6n). With the sixth draft the leader learns reconciliation's
+  decisions by lookup at the journal (L1616), and after a loss a `Resolved` item is compacted once
+  the journal acknowledges it in the new registration (L1622). With the seventh, reconciliation may
+  resolve an item as not ordered on the finding a further attempt needs, after which no order is
+  made, and a leader sends nothing for an item its home holds `UnresolvedDelivery` (L1638), two
+  properties more; L2859's and L2860's faults each break them (slice 6o; the sweep 419
+  combinations). No attempt is authorized before the home commits `Registered` (L1616), a property
+  of its own. Six faults of
   those answers and of L1616 each yield a counterexample: a registration again on the home's own,
   a compaction on no evidence, a send after the loss was found, a new registration on no finding
   or on L2858's finding of the recipient and the flight alone, and L2861's attempt authorized
@@ -113,8 +117,12 @@ mt-conformance` ([checker.md](checker.md)).
   knows an item, which takes it to `UnresolvedDelivery` and is never registered again (version
   11). A call after an unknown outcome is taken for the attempt's late packet where it can be
   one, and a reconciliation that allows another attempt after an order at a recipient without
-  idempotency is rejected (L1638, v1.6's fifth draft). Its own 331 tests pass: histories
-  accepted, and histories seeded with defects.
+  idempotency is rejected (L1638, v1.6's fifth draft). Since slice 6o it reads version 12: each
+  call to the recipient is judged by the attempt it was sent under and the time it was sent, and a
+  resolution by what it says it rests on; a call that a leader sends while its item is
+  `UnresolvedDelivery`, and a resolution that denies an order while a call can still arrive, are
+  rejected at a recipient without idempotency (L1638, v1.6's seventh draft). Its own 401 tests
+  pass: histories accepted, and histories seeded with defects.
 - **0a's model, the staging and query models of 0b, and the run's fence oracle**, as before.
 
 ## What was tested
@@ -204,6 +212,7 @@ and one case of each half. What the oracle cannot see is named in [checker.md](c
 yet checked'. The gate runs of §7.3's steps 1 to 12 under churn run in the live image, not
 across processes. The outbox model, like the simulated cases, runs a journal that loses a whole
 registration (L1620). This report's runs are those of v1.6's third to sixth drafts (2026-12-17
-and 18), and it cites the line numbers of the seventh (2026-12-23). The findings
+and 18), the outbox model's and the oracle's also those of the seventh (2026-12-23), whose line
+numbers it cites. The findings
 against the specification's text that the branch has sent to the administrator, and the
 administrator's answers, are listed in the design record (ADR-T01).
