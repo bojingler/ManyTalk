@@ -11,13 +11,18 @@ ADR-003's notes of slice WS-CX): a handler outside such a cleanup runs for an er
 the handler returns, retries or is left otherwise the cancellation goes on. A failure a scope or a
 transaction establishes from the error replaces the cancellation (§8.7, §8.9).
 
-Every task but the last test's asks for its own cancellation, through the capability the test hands
-it in the first element of a shared log, so the place of the request is the same under either
-executor, whatever the seed. The log's second element is the trace, a decimal number whose digits
-are the places passed: 1 the protected block, 2 the cleanup's begin, 3 its end, 4 the statement
-after the ensure:, 5 a place a test names, a handler in the tests of an accepted cancellation, 6 a
-place no test reaches, 7 to 9 further places a test names. Spawned blocks reach no state of the test
-case, which is process-owned."
+The place of a request is the same under either executor, whatever the seed, unless a test says
+otherwise. Most tasks ask for their own cancellation, through the capability the test hands them in
+the first element of a shared log. A transaction requests none: its task says at a checkpoint where
+it is and spins there until the test's request is delivered. A few other tasks do the same, or wait
+in their join. The log's second element is the trace, a decimal number whose digits are the places
+passed: 1 the protected block, 2 the cleanup's begin, 3 its end, 4 the statement after the ensure:,
+5 a place a test names, a handler in the tests of an accepted cancellation, 6 a place no test
+reaches, 7 to 9 further places a test names. Spawned blocks reach no state of the test case, which
+is process-owned.
+
+A test of an accepted cancellation that records unchanged behaviour, as its comment says, passed
+before slice WS-CX as well."
 Class {
 	#name : #CleanupCancellationTest,
 	#superclass : #TestCase,
@@ -598,7 +603,7 @@ CleanupCancellationTest >> testNoHandlerOutsideTheCleanupEndsTheCancellation [
 { #category : #'tests - accepted' }
 CleanupCancellationTest >> testAWaitInTheHandlerIsNoCancellationPoint [
 	"The handler runs above the cleanup, under its mask: like a cleanup it runs whole, so one that
-	never ends cannot be cancelled."
+	never ends cannot be cancelled. Records unchanged behaviour."
 	| log task |
 	log := self newLog.
 	task := Task execute: [
@@ -632,7 +637,8 @@ CleanupCancellationTest >> testANonLocalReturnOutOfACancellationsCleanup [
 
 { #category : #'tests - accepted' }
 CleanupCancellationTest >> testAResumptionInsideTheCleanup [
-	"The handler outside resumes: the transfer stays in the cleanup, which goes on to its end."
+	"The handler outside resumes: the transfer stays in the cleanup, which goes on to its end.
+	Records unchanged behaviour."
 	| log task |
 	log := self newLog.
 	task := Task execute: [
@@ -708,7 +714,8 @@ CleanupCancellationTest >> testAnErrorInTheHandlerHandledFurtherOut [
 
 { #category : #'tests - accepted' }
 CleanupCancellationTest >> testAnUnhandledErrorInTheHandler [
-	"§8.5: an exception that escapes the cleanup unhandled produces failure."
+	"§8.5: an exception that escapes the cleanup unhandled produces failure. Records unchanged
+	behaviour."
 	| log task |
 	log := self newLog.
 	task := Task execute: [
@@ -746,7 +753,8 @@ CleanupCancellationTest >> testEveryCleanupRunsOnceAndTheHandlerForEachError [
 
 { #category : #'tests - accepted' }
 CleanupCancellationTest >> testAnUnhandledErrorInALaterCleanup [
-	"The first cleanup's error is handled, the second's is not: failure (§8.5)."
+	"The first cleanup's error is handled, the second's is not: failure (§8.5). Records unchanged
+	behaviour."
 	| log task |
 	log := self newLog.
 	task := Task execute: [
@@ -874,7 +882,7 @@ CleanupCancellationTest >> testACancellationGoesOnBelowABoundary [
 CleanupCancellationTest >> testAFacilitysFailureIsAnOrdinaryOneBelowItsBoundary [
 	"§8.7, §8.9: the failure of a scope, a transaction or a layer has taken the cancellation's
 	place, which is not delivered again. Unhandled, it unwinds as an error without a cancellation
-	does: a handled error of a cleanup below the boundary ends it."
+	does: a handled error of a cleanup below the boundary ends it. Records unchanged behaviour."
 	#(#scope #transaction #layer) do: [ :way | | log place task |
 		log := self newLog.
 		place := self newCheckpoint.
@@ -1092,7 +1100,8 @@ CleanupCancellationTest >> testAnAbortByAnotherErrorDeliversTheReplacedCancellat
 CleanupCancellationTest >> testAnotherLayersFailureLeavesTheReplacedCancellationToItsFailure [
 	"The layer's failure leaves the transaction and is handled outside, which ends the matter (§8.9).
 	That another layer fails on the way, handled there, changes nothing: in a cleanup the failure
-	runs, in a handler that passes it on, or after the layer it was handled in has merged."
+	runs, in a handler that passes it on, or after the layer it was handled in has merged. Records
+	unchanged behaviour."
 	#(#cleanup #handler #merged) do: [ :way | | log place task |
 		log := self newLog.
 		place := self newCheckpoint.
@@ -1164,7 +1173,8 @@ CleanupCancellationTest >> testAReplacedCancellationOutlivesTheLayerOfItsFailure
 { #category : #'tests - accepted' }
 CleanupCancellationTest >> testACommitAfterAnotherErrorOfAnOuterLayerDeliversNoCancellation [
 	"The failure of a layer in a layer is handled there; then another error discards the outer layer
-	and is handled in the transaction, which commits: nothing is left to deliver."
+	and is handled in the transaction, which commits: nothing is left to deliver. Records unchanged
+	behaviour."
 	| log place task |
 	log := self newLog.
 	place := self newCheckpoint.
@@ -1186,7 +1196,8 @@ CleanupCancellationTest >> testACommitAfterAnotherErrorOfAnOuterLayerDeliversNoC
 CleanupCancellationTest >> testARetryRearmsNoCancellationAcceptedOutsideTheTransaction [
 	"The cancellation is accepted outside, its cleanup runs the transaction. A layer's failure and a
 	conflict there are the cleanup's own: the next attempt runs to its commit. The scope's failure
-	takes the cancellation's place then (§8.9), and nothing is delivered after it."
+	takes the cancellation's place then (§8.9), and nothing is delivered after it. Records unchanged
+	behaviour."
 	| cell log handled task |
 	cell := SharedStorage size: 1 initial: 0.
 	log := self newLog.
@@ -1252,7 +1263,8 @@ CleanupCancellationTest >> testTheBlockOfIfCurtailedAsACancellationsCleanup [
 
 { #category : #'tests - accepted' }
 CleanupCancellationTest >> testAHandlerInsideACancellationsCleanup [
-	"§8.3: cleanup may establish handlers for its own exceptions; they end nothing but their on:do:."
+	"§8.3: cleanup may establish handlers for its own exceptions; they end nothing but their on:do:.
+	Records unchanged behaviour."
 	#(#return #end #retryUsing) do: [ :way | | log task |
 		log := self newLog.
 		task := Task execute: [
@@ -1271,7 +1283,7 @@ CleanupCancellationTest >> testAHandlerInsideACancellationsCleanup [
 
 { #category : #'tests - accepted' }
 CleanupCancellationTest >> testAnUnhandledErrorInACancellationsCleanup [
-	"§8.5: failure, not a successful cancellation."
+	"§8.5: failure, not a successful cancellation. Records unchanged behaviour."
 	| log task |
 	log := self newLog.
 	task := Task execute: [
@@ -1428,7 +1440,8 @@ CleanupCancellationTest >> testAHandlerInACancelledLayer [
 { #category : #'tests - accepted' }
 CleanupCancellationTest >> testATransactionsFailureReplacesTheCancellation [
 	"§8.7: an exception escaping the cancellation's cleanup follows the failure-export protocol. The
-	transaction is discarded and fails, and what handles its failure goes on."
+	transaction is discarded and fails, and what handles its failure goes on. Records unchanged
+	behaviour."
 	| log task place |
 	log := self newLog.
 	place := self newCheckpoint.
@@ -1445,7 +1458,8 @@ CleanupCancellationTest >> testATransactionsFailureReplacesTheCancellation [
 
 { #category : #'tests - accepted' }
 CleanupCancellationTest >> testALayersFailureReplacesTheCancellation [
-	"The same at a layer's boundary: the layer is discarded, the transaction handles its failure."
+	"The same at a layer's boundary: the layer is discarded, the transaction handles its failure.
+	Records unchanged behaviour."
 	| log task place |
 	log := self newLog.
 	place := self newCheckpoint.
@@ -1547,7 +1561,8 @@ CleanupCancellationTest >> testACallbacksCancellationOutlivesAHandler [
 
 { #category : #'tests - accepted' }
 CleanupCancellationTest >> testACallbacksCancellationOutlivesAHandlerInATransaction [
-	"A closed child of the transaction's family (ADR-020 F.1): cancelled, so nothing is committed."
+	"A closed child of the transaction's family (ADR-020 F.1): cancelled, so nothing is committed.
+	Records unchanged behaviour."
 	| log task place |
 	log := self newLog.
 	place := self newCheckpoint.

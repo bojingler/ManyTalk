@@ -276,7 +276,9 @@ fn a_scopes_exit_keeps_what_it_delivers_across_a_collection() {
     // The exit makes the Symbols of the scope's last states, which allocates only where they are
     // new: each case is the first scope of its session, and no join made them before. What the
     // exit delivers — its fresh failure, or the value of a transfer through it — must survive a
-    // collection there.
+    // collection there. The second case records unchanged behaviour: the last states of a scope
+    // with a failed child, `exited` and `failed`, are Symbols of the image, so its exit makes none;
+    // `successful`, the other two's, is new.
     for (source, answer) in [
         (
             "[ TaskScope run: [ :scope | 1 / 0 ] ] on: ScopeFailure do: [ :f | f return: f failures size + 7 ]",
