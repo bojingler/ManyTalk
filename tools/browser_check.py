@@ -3576,6 +3576,57 @@ def client_call(cdp, body):
     """Runs `body` with the page's client in scope (an async function's body)."""
     return cdp.evaluate("(async () => { const { client } = await import('/web/app.js'); %s })()" % body, await_promise=True)
 
+# What the browser's status line says once the image reported a gap and the page read its lists again
+# (web/mt-browser.js, #resync): a gap of its stream of changes, or of the browser view's own queue.
+GAP_NOTICE = re.compile(r"Reloaded what the browser shows: (the stream of changes had a gap|\d+ changes? went by unheard)\.")
+
+def hear_gaps(cdp):
+    """Has the page keep, from now on, every status line its browser shows and count the gaps the
+    image reports to its stream or its browser view (heard_gaps, own_status); called before a
+    step's action."""
+    client_call(cdp, """
+      if (!window.mtHeard) {
+        window.mtHeard = { gaps: 0, statuses: [] };
+        client.events.on('changes.gap', (data) => { if (data && (data.view === undefined || data.view === 'browser')) { window.mtHeard.gaps += 1; } });
+        new MutationObserver((records) => {
+          for (const record of records) { for (const node of record.addedNodes) { window.mtHeard.statuses.push(node.textContent); } }
+        }).observe(document.querySelector('mt-browser .mt-browser-status'), { childList: true });
+      }
+      window.mtHeard.gaps = 0;
+      window.mtHeard.statuses.length = 0;
+      return 'listening';""")
+
+def heard_gaps(cdp):
+    """What the page heard since hear_gaps: { gaps, statuses }."""
+    return json.loads(cdp.evaluate("JSON.stringify(window.mtHeard ?? { gaps: 0, statuses: [] })"))
+
+def heard_status(prefix):
+    """The condition that the browser showed a status beginning with `prefix` since hear_gaps."""
+    return f"window.mtHeard.statuses.some((text) => text.startsWith({json.dumps(prefix)}))"
+
+def wait_for_record(cdp, kind, klass, origin, seconds=10.0):
+    """Whether the page's log of the stream comes to hold a change of `kind` of the class, made by `origin`."""
+    deadline = time.time() + seconds
+    wanted = json.dumps([kind, klass, origin])
+    while True:
+        if cdp.evaluate("(async () => { const { changeLog } = await import('/web/mt-changes.js'); const [kind, klass, origin] = %s;"
+                        " return changeLog.entries.some((e) => e.kind === kind && e.class === klass && e.origin === origin); })()" % wanted,
+                        await_promise=True):
+            return True
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.05)
+
+def own_status(status, heard, prefix):
+    """Whether a step ended with its own status: the line begins with `prefix`, or it did and the
+    page's reload after a gap took its place. A tab's pump flushes the change notifier
+    once a second; a flush between a class change's advances of the epoch and its one record reports
+    a gap first and the record after it (ADR-035's notes of slice WS-MV1: more notices, never fewer),
+    and the page then reads its lists again. Nothing else may take the line's place."""
+    if status.startswith(prefix):
+        return True
+    return GAP_NOTICE.fullmatch(status) is not None and heard["gaps"] > 0 and any(text.startswith(prefix) for text in heard["statuses"])
+
 def reload_page(cdp, seconds=15.0):
     """Reloads the tab and waits until the new page has connected: the old page's time origin gone
     (an evaluation while the page navigates may fail, and is asked again)."""
@@ -3808,12 +3859,17 @@ def writers_steps(first, second, package, klass, selector, suffix, shot_path, ou
     select_in_browser(first, "selectors", "area")
     browser_idle(first, "document.querySelector('mt-browser').editing?.selector === 'area'", 10.0)
     type_into_editor(first, "area\n\t^ #mine")
+    hear_gaps(first)
     versioned = request_through_client(second, "code.defineClass", {"package": package, "definition": header("'a', 'b'"), "comment": "A class the writers' step versions.",
                                                                     "newVersion": True, "methods": [{"side": "instance", "source": "area\n\t^ 2", "category": "geometry"}]})
     compared = wait_until(first, "document.querySelector('mt-browser').conflict?.theirs === 'area\\n\\t^ 2'", 15.0)
     state = conflict_state(first)
+    heard, who = heard_gaps(first), (state["conflict"] or {}).get("who", "")
+    # a gap may come before the change's record, and the compare view then knows no writer yet: the
+    # record itself has to follow, with the second tab's name, whichever came first
+    recorded = wait_for_record(first, "classVersioned", scratch, other)
     version_ok = ((versioned.get("result") or {}).get("change") == "classVersioned" and bool(compared)
-                  and editor_state(first)["source"] == "area\n\t^ #mine" and other in (state["conflict"] or {}).get("who", "")
+                  and editor_state(first)["source"] == "area\n\t^ #mine" and (other in who or (heard["gaps"] > 0 and who == "another writer")) and recorded
                   and len((state["conflict"] or {}).get("protocols") or []) == 3)
     click_element(first, compare_button("Take theirs"))
     wait_until(first, "document.querySelector('mt-browser').conflict === null && !document.querySelector('mt-browser').isDirty", 10.0)
@@ -3826,7 +3882,7 @@ def writers_steps(first, second, package, klass, selector, suffix, shot_path, ou
     state = conflict_state(first)
     click_element(first, compare_button("Take theirs"))
     closed = wait_until(first, "document.querySelector('mt-browser').conflict === null && document.querySelector('mt-browser').classEditing === null", 10.0)
-    out["class_changes"] = {"versioned": version_ok, "removed_heading": state["heading"],
+    out["class_changes"] = {"versioned": version_ok, "who": who, "gaps": heard["gaps"], "recorded": recorded, "removed_heading": state["heading"],
                             "ok": version_ok and bool(removed) and state["heading"].startswith(f"{scratch} was removed by {other}") and bool(closed)}
     open_browser_on(first, package, klass, EDIT_PROTOCOL)
 
@@ -4062,13 +4118,15 @@ def edit(page_url, shot_path):
                     "ok": state["header"] == new_class_template(package) and state["comment"] == NEW_CLASS_COMMENT
                           and state["paneShown"] and "(new class)" in state["heading"]}
         set_class_pane(first, value_class_header(klass, package, ["x"]), "A point the browser check defines.")
+        hear_gaps(first)
         click_element(first, pane_button("classpane", "Save"))
         browser_idle(first, f"document.querySelector('mt-browser').selection.klass === {json.dumps(klass)} && document.querySelector('mt-browser').classEditing?.mode === 'edit'", 15.0)
         state = class_state(first)
+        heard = heard_gaps(first)
         seen = wait_until(second, has_item("classes", klass), 10.0)
         result["define_class"] = {"template": template, "status": state["status"], "header": state["header"], "heading": state["heading"],
-                                  "other_tab": bool(seen),
-                                  "ok": template["ok"] and state["status"].startswith(f"Defined {klass} in {package} (value, version 1")
+                                  "other_tab": bool(seen), "gaps": heard["gaps"],
+                                  "ok": template["ok"] and own_status(state["status"], heard, f"Defined {klass} in {package} (value, version 1")
                                         and "#fields : [ #x ]" in state["header"] and state["comment"] == "A point the browser check defines."
                                         and "version 1" in state["heading"]
                                         and any(item["value"] == klass and item["selected"] for item in state["classes"]) and bool(seen)}
@@ -4104,13 +4162,15 @@ def edit(page_url, shot_path):
                                    "ok": state["marker"] == expected and state["statusKind"] == "error"
                                          and "compileFailed" in state["status"] and not_installed.get("error") == "notFound"}
         set_editor(first, edit_method_source(suffix))
+        hear_gaps(first)
         click_element(first, browser_button("Save"))
         browser_idle(first, f"document.querySelector('mt-browser').selection.selector === {json.dumps(selector)}", 15.0)
         state = editor_state(first)
         source = method_source_of(first, klass, selector)
-        result["save"] = {"status": state["status"], "selectors": state["selectors"], "selection": state["selection"],
+        heard = heard_gaps(first)
+        result["save"] = {"status": state["status"], "gaps": heard["gaps"], "selectors": state["selectors"], "selection": state["selection"],
                           "source": source, "editing": state["editing"], "warnings": state["warnings"],
-                          "ok": state["status"].startswith("Saved") and selector in state["selectors"]
+                          "ok": own_status(state["status"], heard, "Saved") and selector in state["selectors"]
                                 and state["selection"]["selector"] == selector and state["selection"]["protocol"] == EDIT_PROTOCOL
                                 and source.get("source") == edit_method_source(suffix) and source.get("category") == EDIT_PROTOCOL
                                 and isinstance(source.get("epoch"), int) and source.get("generated") is False
@@ -4128,13 +4188,17 @@ def edit(page_url, shot_path):
 
         # 4. a change elsewhere: the second tab saves a new body while the first shows the method
         #    unmodified; the first reloads it and marks it changed elsewhere
+        hear_gaps(first)
         changed = save_through_client(second, klass, edit_method_source(suffix, "changed"), EDIT_PROTOCOL)
         marked = wait_until(first, "document.querySelector('mt-browser .mt-browser-heading').dataset.changed === 'elsewhere'", 10.0)
         browser_idle(first)
         state = editor_state(first)
-        result["changed_elsewhere"] = {"reply": changed, "status": state["status"], "source": state["source"], "marked": bool(marked),
+        heard = heard_gaps(first)
+        result["changed_elsewhere"] = {"reply": changed, "status": state["status"], "gaps": heard["gaps"], "source": state["source"], "marked": bool(marked),
                                        "ok": bool(marked) and changed.get("selector") == selector and state["source"] == edit_method_source(suffix, "changed")
-                                             and "reloaded" in state["status"] and state["statusKind"] == "changed"
+                                             and own_status(state["status"], heard, f"{klass} >> {selector} changed")
+                                             and any(text.endswith(": reloaded.") for text in heard["statuses"])
+                                             and state["statusKind"] == "changed"
                                              and state["editing"]["epoch"] == changed.get("epoch")}
 
         # 4b. the method menu (slice WS-E9.1): Implementors and Senders, the list browsing each method
@@ -4150,13 +4214,15 @@ def edit(page_url, shot_path):
         # 5. Remove method… (the confirmation accepted): both lists lose it, the pane shows the class
         first.evaluate("window.confirm = () => true; 'confirmations accepted'")
         second.evaluate("window.confirm = () => true; 'confirmations accepted'")
+        hear_gaps(first)
         choose_menu(first, "selectors", "Remove method…")
         browser_idle(first, f"!({has_selector(selector)})", 10.0)
         gone = wait_until(second, f"!({has_selector(selector)})", 10.0)
         state = editor_state(first)
         removed = method_source_of(first, klass, selector)
-        result["remove_method"] = {"status": state["status"], "selectors": state["selectors"], "other_tab_gone": bool(gone),
-                                   "ok": state["status"].startswith("Removed") and selector not in state["selectors"] and bool(gone)
+        heard = heard_gaps(first)
+        result["remove_method"] = {"status": state["status"], "gaps": heard["gaps"], "selectors": state["selectors"], "other_tab_gone": bool(gone),
+                                   "ok": own_status(state["status"], heard, "Removed") and selector not in state["selectors"] and bool(gone)
                                          and not state["editorShown"] and removed.get("error") == "notFound"
                                          and state["selection"]["selector"] is None}
 
@@ -4208,16 +4274,18 @@ def edit(page_url, shot_path):
                                       and refusal.get("error") == "refused"
                                       and (details.get("classification") or {}).get("kind") == "descriptorChanging"
                                       and (details.get("classification") or {}).get("newVersionPossible") is True}
+        hear_gaps(first)
         click_element(first, pane_button("classpane", "Create new version"))
-        browser_idle(first, "document.querySelector('mt-browser .mt-browser-status').textContent.startsWith('Created version')", 20.0)
+        browser_idle(first, heard_status("Created version"), 20.0)
         state = class_state(first)
         entries = [item for item in state["classes"] if item["name"] == klass]
         bound = next((item for item in entries if item["retired"] == "false"), {})
         retired = next((item for item in entries if item["retired"] == "true"), {})
         screenshot(first, version_shot)
         result["version_screenshot"] = version_shot
-        result["new_version"] = {"status": state["status"], "entries": entries, "header": state["header"], "heading": state["heading"],
-                                 "ok": state["status"].startswith(f"Created version 2 of {klass}") and len(entries) == 2
+        heard = heard_gaps(first)
+        result["new_version"] = {"status": state["status"], "gaps": heard["gaps"], "entries": entries, "header": state["header"], "heading": state["heading"],
+                                 "ok": own_status(state["status"], heard, f"Created version 2 of {klass}") and len(entries) == 2
                                        and bound.get("value") == klass and bound.get("version") == "2" and bound.get("selected")
                                        and bound.get("detail") == class_detail({"kind": "value", "version": 2, "retired": False})
                                        and retired.get("version") == "1"
@@ -4270,13 +4338,15 @@ def edit(page_url, shot_path):
 
         # 11. Remove… the class (confirmed): unbound, both versions listed retired; then Remove… the
         #     package: gone from both tabs
+        hear_gaps(first)
         choose_menu(first, "classes", "Remove class…")
-        browser_idle(first, "document.querySelector('mt-browser .mt-browser-status').textContent.startsWith('Removed " + klass + "')", 15.0)
+        browser_idle(first, heard_status(f"Removed {klass}"), 15.0)
         state = class_state(first)
         unbound = request_through_client(first, "eval.evaluate", {"source": f"Smalltalk includesKey: #{klass}"}).get("result") or {}
         entries = [item for item in state["classes"] if item["name"] == klass]
-        result["remove_class"] = {"status": state["status"], "entries": entries, "bound": unbound.get("printString"),
-                                  "ok": state["status"].startswith(f"Removed {klass}") and unbound.get("printString") == "false"
+        heard = heard_gaps(first)
+        result["remove_class"] = {"status": state["status"], "gaps": heard["gaps"], "entries": entries, "bound": unbound.get("printString"),
+                                  "ok": own_status(state["status"], heard, f"Removed {klass}") and unbound.get("printString") == "false"
                                         and len(entries) == 2 and all(item["retired"] == "true" for item in entries)}
         select_in_browser(first, "packages", package)
         choose_menu(first, "packages", "Remove package…")

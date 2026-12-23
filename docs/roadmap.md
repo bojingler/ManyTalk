@@ -224,6 +224,12 @@ two sentences for §8.3 (both below) can be settled in the same revision.
 ### Smaller items
 
 Each is recorded in the documents for the stream that next works there:
+- **The browser's word of a gap after a class change** (ADR-035's notes of slice WS-MV1): a flush of
+  the change notifier between a class sequence's advances of the epoch and its one record reports a
+  gap first, and the page's reload takes the place of its own "Defined …". Its compare view may then
+  name "another writer", or the method's writer before, since `latestOf` of a method reads no record
+  of its class. Either the sequence tells the notifier that its record is on the way, or the page
+  keeps its own status and waits for the name. `tools/browser_check.py` allows for both since 0.9.1.
 - **The young space's on form, what WS-Y7 left** (ADR-037 K.8; D197): an actor's turn still
   costs 7 % with the switch (the attach and detach of each quantum, and its domain living one turn,
   departure F3); the compiled instance-variable store reads 1.046, near D193 (5)'s 5 %; the off form
