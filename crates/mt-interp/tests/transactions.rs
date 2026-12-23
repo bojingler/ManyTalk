@@ -2008,6 +2008,46 @@ fn an_outer_witness_exhaustion_delivers_the_reservation_armed_at_its_delivery() 
 }
 
 #[test]
+fn a_witness_exhaustion_re_arms_the_cancellation_a_layers_failure_replaced() {
+    // ADR-020 E.5 as amended, F.6 (slice WS-CX): a layer accepts a cancellation, its cleanup fails
+    // and the transaction handles the layer's failure; then its read set cannot grow. The abort
+    // discards that failure, so the request is recorded again. Without the cancellation none is.
+    for cancelled in [true, false] {
+        let mut s = Session::open(1);
+        let mut process = s.spawn(
+            "| owned | owned := Array with: #entry. \
+             [ Transaction atomic: [ \
+                 [ Transaction atomicNested: [ \
+                     [ (owned at: 1) == #entry ifTrue: [ Processor checkCancellation ] ] \
+                         ensure: [ Error signal ] ] ] \
+                     on: Error do: [ :e | e return: nil ]. \
+                 owned at: 1 put: #tentative. 7 ] ] \
+                 on: TransactionFailure do: [ :e | e return: nil ]",
+        );
+        step_until(&mut s, &mut process, |p| {
+            p.attempt.as_ref().is_some_and(|a| !a.layers.is_empty()) && pending_cleanups(p) == 1
+        });
+        if cancelled {
+            process.cancel.request();
+        }
+        step_until(&mut s, &mut process, |p| {
+            p.attempt
+                .as_ref()
+                .is_some_and(|a| a.layers.is_empty() && !a.undo.is_empty())
+        });
+        assert!(!process.cancel.is_requested(), "accepted in the layer");
+        let _ = s.interp.retry_attempt_for(
+            &mut s.heap,
+            &mut process,
+            RetryWait::None,
+            Some(mt_authority::tm::Conflict::Exhausted),
+        );
+        assert!(process.attempt.is_none(), "aborted");
+        assert_eq!(process.cancel.is_requested(), cancelled);
+    }
+}
+
+#[test]
 fn an_invalidated_failures_report_label_is_discarded_with_its_contribution() {
     // ADR-020 F.2, E.1 (slice WS-X2.1): a member reads a cell and fails; before its establishment
     // an ordinary write changes the cell, so the owner finds the member's read stale and discards

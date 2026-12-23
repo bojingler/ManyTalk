@@ -240,6 +240,7 @@ pub struct MemberLink {                 // the record of a member (B.3)
 //   nested_spare: Oop                  an unspent reservation of an outermost layer, reused (F.5)
 //   accepted_request: bool             its join consumed its owner's cancellation request (E.5)
 //   replaced_by: Oop                   the failure in the place of a cancellation it accepted (E.5)
+//   replaced_layers: usize             the layers open around that failure (E.5)
 //   deferred_returns: Vec<LeaseIdx>    a member's explicit returns, due at its establishment (H.7)
 //   report: Option<AttemptId>          a member's report label from its export to its hand-in
 //                                      (F.2; added by WS-X2.1, see its implementation notes)
@@ -897,8 +898,15 @@ handled outside the transaction, it ends the matter (§8.9), as a commit does af
 inside. Whatever else discards the attempt makes the note the acceptance above
 (`Attempt::keep_replaced_request`), and the rollback re-arms it once: a retry — a conflict later in
 the attempt, or in the export of that very failure —, whose retry point delivers it, and an abort by
-another exception, after which it is delivered outside the transaction, as one that a join accepted.
-A cancellation accepted outside the attempt is no part of this. `CleanupCancellationTest` has each
+another exception or a witness exhaustion (F.6), after which it is delivered outside the
+transaction, as one that a join accepted. The note carries the number of layers open where it was
+made, fewer once one has merged (`Attempt.replaced_layers`): a layer that another failure discards
+ends the note only where the noted failure dies with it, so that a layer's failure handled in a
+cleanup or a handler of the noted one, which is still leaving, changes nothing. Where a cleanup that
+the noted failure itself runs fails (`[ a layer ] ensure: [ 1 / 0 ]`), that other exception aborts
+the transaction, and the cancellation is delivered after it; without the layer the cancellation's
+mark is still on the stack there, and the second failure takes its place as the first had. A
+cancellation accepted outside the attempt is no part of this. `CleanupCancellationTest` has each
 case. A task scope cannot stand in an attempt (§10.6), and a collection's join notes its acceptance
 itself, as above.
 

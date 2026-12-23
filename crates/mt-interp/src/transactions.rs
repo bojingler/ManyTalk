@@ -3461,6 +3461,12 @@ impl Interpreter {
         {
             return self.member_conflict(heap, process, wait, conflict);
         }
+        // The attempt is discarded, and with it the failure that took a cancellation's place in it:
+        // the rollback re-arms the request, and the retry point — after an exhaustion the next
+        // cancellation point outside — delivers it (§17.3; ADR-020 E.5; slice WS-CX).
+        if let Some(attempt) = process.attempt.as_deref_mut() {
+            attempt.keep_replaced_request(Oop::NULL);
+        }
         if conflict == Some(tm::Conflict::Exhausted) {
             return self.abort_exhausted(heap, process);
         }
@@ -3511,12 +3517,7 @@ impl Interpreter {
         process.drop_frames_above(index);
         let operand_base = process.frames[index].operand_base();
         process.stack.truncate(operand_base);
-        // Step 2. The retry discards the failure that took a cancellation's place in the attempt,
-        // so the rollback re-arms the request and the retry point delivers it (§17.3; ADR-020 E.5;
-        // slice WS-CX).
-        if let Some(attempt) = process.attempt.as_deref_mut() {
-            attempt.keep_replaced_request(Oop::NULL);
-        }
+        // Step 2.
         self.rollback_attempt(heap, process);
         // Slice WS-E11: the session's retries, a conflict's or a wait's (one count: the retries
         // are their sum).
@@ -3985,6 +3986,10 @@ impl Interpreter {
             {
                 let _ = heap.end_attempt(worker, label);
             }
+            let noted = process
+                .attempt
+                .as_deref()
+                .is_some_and(|attempt| attempt.replaced_by == exception);
             let (held, arming) = match (hooks.export)(self, heap, process, exception) {
                 Ok(Export::Description {
                     description,
@@ -4010,10 +4015,9 @@ impl Interpreter {
             keep_arming(process, index, arming);
             // ADR-020 E.5: a cancellation this exception replaced is the export's from here on, as
             // the discard takes the exception, and the reconstruction's below.
-            if let Some(attempt) = process.attempt.as_deref_mut()
-                && !attempt.replaced_by.is_null()
-            {
+            if noted && let Some(attempt) = process.attempt.as_deref_mut() {
                 attempt.replaced_by = held;
+                attempt.replaced_layers = attempt.layers.len().saturating_sub(1);
             }
             self.discard_layer(heap, process, index);
         }
@@ -4032,6 +4036,10 @@ impl Interpreter {
             }) => held,
             _ => return Step::Error(VmError::Layout("an aborting NestedBoundary frame")),
         };
+        let noted = process
+            .attempt
+            .as_deref()
+            .is_some_and(|attempt| attempt.replaced_by == held);
         let export = self.kept_export(process, index, held);
         pop_frame(process);
         // The layer's reservation, which its discard left as the spare of the label enclosing it
@@ -4051,9 +4059,7 @@ impl Interpreter {
         {
             *attempt.spare_slot() = Oop::NULL;
         }
-        if let Some(attempt) = process.attempt.as_deref_mut()
-            && !attempt.replaced_by.is_null()
-        {
+        if noted && let Some(attempt) = process.attempt.as_deref_mut() {
             attempt.replaced_by = failure;
         }
         // At the send, in the enclosing attempt: no mode switch.
@@ -4168,6 +4174,7 @@ impl Interpreter {
             }
         }
         attempt.deferred_returns.truncate(deferred);
+        attempt.discard_replaced_request();
         let Some(mut layer) = attempt.pop_layer() else {
             return;
         };

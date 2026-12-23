@@ -1345,6 +1345,11 @@ pub struct Attempt {
     /// discards it otherwise re-arms the request
     /// ([`keep_replaced_request`](Self::keep_replaced_request)).
     pub replaced_by: Oop,
+    /// How many layers were open where [`replaced_by`](Self::replaced_by) was noted, fewer once one
+    /// of them has merged: the discard of the layer with this number takes the failure with it, so
+    /// the note ends there and never names an object of a discarded chunk
+    /// ([`discard_replaced_request`](Self::discard_replaced_request)).
+    pub replaced_layers: usize,
     /// A member's explicit returns of its transaction-local leases, due at its establishment
     /// (ADR-020 H.7; slice WS-A10.2): tentative state of the member — each lease out of its
     /// `AuthorityContext`, its handle `#returned` under the undo log —, which a re-execution or a
@@ -1402,6 +1407,7 @@ impl Attempt {
             report: None,
             accepted_request: false,
             replaced_by: Oop::NULL,
+            replaced_layers: 0,
             deferred_returns: Vec::new(),
             temporaries: Vec::new(),
             chain: ChainMarks::default(),
@@ -1561,17 +1567,36 @@ impl Attempt {
             .map_or(LayerMarks::default(), |l| l.marks);
         self.quota.set_floor(self.marks.quota as usize);
         self.undo.clear_filter();
+        self.replaced_layers = self.replaced_layers.min(self.layers.len());
         Some(layer)
     }
 
-    /// `leaving` — a failure, or `Oop::NULL` for a cancellation and a retry — unwinds to a boundary
-    /// of the attempt or discards it. A cancellation whose place another failure took, handled in
-    /// the attempt since, is from now on an acceptance the attempt noted, which every rollback but
-    /// the cancellation's own re-arms ([`accepted_request`](Self::accepted_request); ADR-020 E.5).
+    /// `failure` takes the place of a cancellation accepted in the attempt, at a boundary with
+    /// `layers` layers open around it ([`replaced_by`](Self::replaced_by)). Another failure noted
+    /// before stood for a cancellation of its own.
+    pub fn note_replaced_request(&mut self, failure: Oop, layers: usize) {
+        self.keep_replaced_request(failure);
+        self.replaced_by = failure;
+        self.replaced_layers = layers;
+    }
+
+    /// `leaving` — a failure, or `Oop::NULL` for a cancellation, a retry and an exhaustion —
+    /// discards the attempt. A cancellation whose place another failure took is from now on an
+    /// acceptance the attempt noted, which every rollback but the cancellation's own re-arms
+    /// ([`accepted_request`](Self::accepted_request); ADR-020 E.5).
     pub fn keep_replaced_request(&mut self, leaving: Oop) {
         if !self.replaced_by.is_null() && self.replaced_by != leaving {
             self.accepted_request = true;
             self.replaced_by = Oop::NULL;
+        }
+    }
+
+    /// The innermost layer is about to be discarded: a noted failure that dies with it leaves the
+    /// acceptance behind; one of an enclosing layer or of the attempt may still be leaving, and its
+    /// note stays.
+    pub fn discard_replaced_request(&mut self) {
+        if self.replaced_layers >= self.layers.len() {
+            self.keep_replaced_request(Oop::NULL);
         }
     }
 
@@ -1750,7 +1775,7 @@ mod tests {
             spare: Oop::NULL,
         });
         attempt.nested_spare = int(22);
-        attempt.replaced_by = int(24);
+        attempt.note_replaced_request(int(24), 1);
         let mut seen = Vec::new();
         attempt.trace(&mut |o| seen.push(*o));
         assert_eq!(seen, [int(20), int(21), int(24), int(22)]);
@@ -1759,6 +1784,17 @@ mod tests {
         assert!(!attempt.accepted_request && attempt.replaced_by == int(24));
         attempt.keep_replaced_request(int(25));
         assert!(attempt.accepted_request && attempt.replaced_by.is_null());
+        // The discard of the layer it was noted in ends the note, one of a layer above it does not;
+        // a merge hands the failure to the enclosing layer.
+        attempt.accepted_request = false;
+        attempt.note_replaced_request(int(26), 0);
+        attempt.discard_replaced_request();
+        assert!(!attempt.accepted_request && attempt.replaced_by == int(26));
+        attempt.note_replaced_request(int(26), 1);
+        assert!(attempt.pop_layer().is_some());
+        assert_eq!((attempt.replaced_by, attempt.replaced_layers), (int(26), 0));
+        attempt.note_replaced_request(int(27), 0);
+        assert!(attempt.accepted_request && attempt.replaced_by == int(27));
         let mut wait = RetryWait::Pending {
             key: PendingKey::Storage(int(23)),
         };

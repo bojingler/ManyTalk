@@ -191,19 +191,25 @@ impl Interpreter {
         {
             // §8.9: a failure that takes an accepted cancellation's place in a scope retains it.
             // §17.3, ADR-020 E.5: an attempt notes which failure it is, before the export that may
-            // ask for a retry.
+            // ask for a retry. One it noted earlier may be leaving still while another failure
+            // discards a layer, so only the attempt's own boundary ends its note here.
             let failure = match pending {
                 Pending::Terminate(Termination::Unhandled(exception)) => exception,
                 _ => Oop::NULL,
             };
             let replaced =
                 !failure.is_null() && process.cancellation_cleanup_above(boundary).is_some();
-            if matches!(pending, Pending::Terminate(_))
-                && let Some(attempt) = process.attempt.as_deref_mut()
-            {
-                attempt.keep_replaced_request(failure);
+            let own = matches!(
+                process.frames[boundary].kind,
+                FrameKind::Native(
+                    NativeKind::AtomicBoundary { .. } | NativeKind::ChildBoundary { .. }
+                )
+            );
+            if let Some(attempt) = process.attempt.as_deref_mut() {
                 if replaced {
-                    attempt.replaced_by = failure;
+                    attempt.note_replaced_request(failure, attempt.layers.len());
+                } else if own && matches!(pending, Pending::Terminate(_)) {
+                    attempt.keep_replaced_request(failure);
                 }
             }
             process.drop_frames_above(boundary);

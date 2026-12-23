@@ -109,6 +109,12 @@ CleanupCancellationTest class >> failALayerAt: aCheckpoint [
 ]
 
 { #category : #fixture }
+CleanupCancellationTest class >> failAndHandleAnotherLayer [
+	"In a transaction: another layer fails, and its failure is handled."
+	[ Transaction atomicNested: [ 1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ]
+]
+
+{ #category : #fixture }
 CleanupCancellationTest class >> awaitAConflictOn: aCell at: aCheckpoint [
 	"In a transaction: say that aCell has been read and look until the test's write of it conflicts."
 	| seen |
@@ -1080,6 +1086,79 @@ CleanupCancellationTest >> testAnAbortByAnotherErrorDeliversTheReplacedCancellat
 	self assert: (self outcomeOf: task cancelledAt: place) isCancelled.
 	self assert: 0 equals: (log at: 2).
 	self assert: (log at: 3) isNil
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAnotherLayersFailureLeavesTheReplacedCancellationToItsFailure [
+	"The layer's failure leaves the transaction and is handled outside, which ends the matter (§8.9).
+	That another layer fails on the way, handled there, changes nothing: in a cleanup the failure
+	runs, in a handler that passes it on, or after the layer it was handled in has merged."
+	#(#cleanup #handler #merged) do: [ :way | | log place task |
+		log := self newLog.
+		place := self newCheckpoint.
+		task := Task execute: [
+			[ Transaction atomic: [ | layer held |
+				layer := [ Transaction atomicNested: [
+					[ CleanupCancellationTest spinAt: place ] ensure: [ Error signal ] ] ].
+				way == #cleanup ifTrue: [
+					layer ensure: [ CleanupCancellationTest failAndHandleAnotherLayer ] ].
+				way == #handler ifTrue: [
+					layer on: Error do: [ :e |
+						CleanupCancellationTest failAndHandleAnotherLayer.
+						e pass ] ].
+				held := Transaction atomicNested: [ layer on: Error do: [ :e | e return: e ] ].
+				CleanupCancellationTest failAndHandleAnotherLayer.
+				held signal ] ]
+					on: Error do: [ :e | e return: nil ].
+			3 timesRepeat: [ Processor yield ].
+			Processor checkCancellation.
+			CleanupCancellationTest note: 4 in: log ].
+		self assert: (self outcomeOf: task cancelledAt: place) isSucceeded description: way.
+		self assert: 4 equals: (log at: 2) ]
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAFailureInACleanupTheLayersFailureRunsDeliversTheCancellation [
+	"ADR-020 E.5: a cleanup that the layer's failure runs fails itself, so another error aborts the
+	transaction, and the request is delivered after it. Without the layer the cancellation's mark is
+	still there, and the second failure takes its place as the first had."
+	#(#layer #transaction) do: [ :way | | log place task outcome |
+		log := self newLog.
+		place := self newCheckpoint.
+		task := Task execute: [
+			[ Transaction atomic: [ | body |
+				body := [ [ CleanupCancellationTest spinAt: place ] ensure: [ Error signal ] ].
+				(way == #layer ifTrue: [ [ Transaction atomicNested: body ] ] ifFalse: [ body ])
+					ensure: [ 1 / 0 ] ] ]
+				on: Error do: [ :e | e return: nil ].
+			3 timesRepeat: [ Processor yield ].
+			Processor checkCancellation.
+			CleanupCancellationTest note: 4 in: log ].
+		outcome := self outcomeOf: task cancelledAt: place.
+		self assert: way == #layer equals: outcome isCancelled.
+		self assert: way == #transaction equals: outcome isSucceeded ]
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAReplacedCancellationOutlivesTheLayerOfItsFailure [
+	"The layer's failure is handled in an outer layer, which another error discards, the failure with
+	it. The acceptance stays noted: a third error aborts the transaction, and the request is
+	delivered after it. The collection between them finds no trace of the discarded failure."
+	| log place task |
+	log := self newLog.
+	place := self newCheckpoint.
+	task := Task execute: [
+		[ Transaction atomic: [
+			[ Transaction atomicNested: [
+				CleanupCancellationTest failALayerAt: place.
+				1 / 0 ] ]
+				on: ZeroDivide do: [ :e | e return: nil ].
+			RuntimeDiagnostics collectGarbage.
+			1 / 0 ] ]
+				on: ZeroDivide do: [ :e | e return: nil ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task cancelledAt: place) isCancelled.
+	self assert: 0 equals: (log at: 2)
 ]
 
 { #category : #'tests - accepted' }
