@@ -108,6 +108,15 @@ pub fn run(args: &RunArgs) -> ExitCode {
         Outcome::Step(Step::Done(value)) => Some(session.print_string(pid, *value)),
         _ => None,
     };
+    // Described before the drain below, which may collect.
+    let unreported = match &outcome {
+        Outcome::Step(Step::Terminated(Termination::Unhandled(exception)))
+            if !session.reports.reported.get() =>
+        {
+            Some(session.describe_exception(pid, *exception))
+        }
+        _ => None,
+    };
     // `Transcript` output is a one-way send to the service actor (ADR-017 J): drain the service,
     // so everything the evaluation wrote is on the terminal before the result line.
     session.drain_transcript(None);
@@ -116,9 +125,9 @@ pub fn run(args: &RunArgs) -> ExitCode {
             outln!("{}", printed.unwrap_or_default());
             ExitCode::SUCCESS
         }
-        Outcome::Step(Step::Terminated(Termination::Unhandled(exception))) => {
-            if !session.reports.reported.get() {
-                errln!("{}", session.describe_exception(pid, exception));
+        Outcome::Step(Step::Terminated(Termination::Unhandled(_))) => {
+            if let Some(description) = unreported {
+                errln!("{description}");
             }
             ExitCode::from(1)
         }

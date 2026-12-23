@@ -836,3 +836,44 @@ fn the_idle_triggers_backstop_compacts_once_a_long_quiet_gap() {
     assert_eq!(run(&[]), "#(1 0 10000000)", "one backstop, once a gap");
     assert_eq!(run(&["--gc-compact", "never"]), "#(0 0 10000000)");
 }
+
+/// A value the command reads again after it ran Smalltalk code is a root meanwhile: here a
+/// collection runs at every allocation. The first expression answers an object whose `printOn:`
+/// fails, so that the class is shown instead; the second fails unhandled; the third projects a
+/// stream whose position is a value of an aborted attempt, which its projection copies out before
+/// it projects the stream's collection (ADR-019 L.3).
+#[test]
+fn what_a_run_reads_again_survives_a_collection() {
+    let Some(image) = kernel("collected") else {
+        return;
+    };
+    let run = |expression: &str| {
+        let output = common::manytalk_command()
+            .env("MANYTALK_GC_STRESS", "1")
+            .args(["run", "--eval", expression, "--image"])
+            .arg(&image)
+            .output()
+            .expect("the manytalk binary runs");
+        let (out, err) = (stdout(&output), stderr(&output));
+        assert!(!err.contains("panicked"), "{expression}: {err}");
+        (output.status.code(), out, err)
+    };
+    let (code, out, err) = run("AssertionOperandFixture new");
+    assert_eq!(
+        (code, out.as_str()),
+        (Some(0), "an AssertionOperandFixture\n"),
+        "{err}"
+    );
+    assert!(err.contains("printString failed"), "{err}");
+    let (code, _, err) = run("Transcript show: 'before'. Error signal: 'not handled'");
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("not handled"), "{err}");
+    let (code, out, err) = run(
+        "| report | report := [ Transaction atomic: [ (ProjectionFailureFixture report: \
+         ((ReadStream on: (Array with: 10 with: 20 with: 30)) position: 3 / 2; yourself)) \
+         signal: 'aborted' ] ] on: ProjectionFailureFixture do: [ :e | e return: e report ]. \
+         (report fieldAt: #position) = (3 / 2) \
+         and: [ (report fieldAt: #collection) className = #Array ]",
+    );
+    assert_eq!((code, out.as_str()), (Some(0), "true\n"), "{err}");
+}

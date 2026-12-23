@@ -2355,6 +2355,9 @@ impl Session {
     pub fn print_string(&mut self, pid: Pid, value: Oop) -> String {
         self.reports.quiet.set(true);
         *self.reports.last.borrow_mut() = None;
+        // Pinned across the send, which may collect: the description below reads it again.
+        let at = self.interp.pinned().len();
+        self.interp.pinned().push(value);
         let printed = match self.send(pid, value, "printString", &[]) {
             Ok(Outcome::Step(Step::Done(text)))
                 if text.is_reference() && self.heap.format(text) == Format::Bytes =>
@@ -2363,6 +2366,8 @@ impl Session {
             }
             _ => None,
         };
+        let value = self.interp.pinned()[at];
+        self.interp.pinned().truncate(at);
         self.reports.quiet.set(false);
         printed.unwrap_or_else(|| {
             if let Some(report) = self.reports.last.borrow().as_deref() {
