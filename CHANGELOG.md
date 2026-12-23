@@ -52,6 +52,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   a crash or wrong memory. In every release since the scopes came, and rare: at most once in the
   life of an image's process, and only if a collection fell on that very place. No report of it is
   known. The Symbols come first now.
+- **A turn's end used its outcome where a collection had moved it** (ADR-037 C.4), under
+  `--low-latency` alone: an actor's next turn and a failure's report may collect before the ended
+  turn's outcome leaves its process. No wrong result was seen. A debug build now asserts, in every
+  mode, that the outcome is valid there. Found by a sweep for the like of the scope's exit: every
+  test of the image in a process of its own, with a collection at every first allocation.
 - **About thirty tests that looked twice** (ADR-011 B.2; slice WS-MT): under the parallel executor a
   parked process may be woken for nothing and run for a moment, and a test that waited until it was
   parked and then read its row in a second look could miss it. The looks are repeated until they show

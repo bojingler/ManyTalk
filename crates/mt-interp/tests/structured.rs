@@ -300,6 +300,22 @@ fn a_scopes_exit_keeps_what_it_delivers_across_a_collection() {
 }
 
 #[test]
+fn a_turns_outcome_survives_its_end_under_collector_stress() {
+    // A turn's end starts its actor's next turn and reports a failure, both of which allocate,
+    // before the turn's outcome leaves its process (ADR-037 C.4): `Executor::local_settled` asserts
+    // that the outcome's oop is still valid there. `copy` answers a new object of the turn's own.
+    let mut s = Session::open(5);
+    s.heap.set_gc_stress(true);
+    assert_eq!(
+        s.int(
+            "| a | a := (Actor spawn: OrderedCollection) reference. a send: #add: with: 3. \
+             a send: #copy. a send: #copy. a send: #at: with: 9. (a request: #size) value",
+        ),
+        1
+    );
+}
+
+#[test]
 fn structured_operations_survive_collector_stress() {
     let mut s = Session::open(5);
     s.heap.set_gc_stress(true);

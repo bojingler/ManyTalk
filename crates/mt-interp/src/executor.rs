@@ -1836,6 +1836,11 @@ impl<'vm> Executor<'vm> {
     /// A process's true end under `--low-latency` (ADR-037 C.4, G; slice WS-Y3): its outcome's oop
     /// and its remains escape — the world or a handle keeps them —, and its domain ends.
     fn local_settled(&mut self, process: &mut Process, raw: Step) {
+        // In every mode of a debug build: the outcome's oop is where the last collection left it.
+        debug_assert!(
+            !raw_oop(&raw).is_reference() || self.heap.contains(raw_oop(&raw)),
+            "a settled process's outcome is a stale reference: {raw:?}"
+        );
         if !self.heap.low_latency() {
             return;
         }
@@ -2039,6 +2044,10 @@ impl<'vm> Executor<'vm> {
             self.sched.wake_all(&mut waiters);
         }
         self.interp.settling = false;
+        // What is left may allocate, and so collect: a reduction's next position, a turn's report
+        // and its actor's next turn. The raw outcome's oop rides in the scratch holder across it.
+        let mark = self.interp.scratch.len();
+        self.interp.scratch.push(raw_oop(&raw));
         if let Some(scope) = ready {
             // The reduction position this settlement made ready: after settlement proper, a
             // driver is requested for it when none is live (G.1, WS-A7).
@@ -2057,6 +2066,8 @@ impl<'vm> Executor<'vm> {
             // A host's process: kept with its raw outcome for the host to read and re-arm. A
             // turn's process is never a host's (ADR-017 C.4), so no actor hold is kept here.
             debug_assert!(turn.is_none(), "a turn's process is never hosted");
+            let raw = with_raw_oop(raw, self.interp.scratch[mark]);
+            self.interp.scratch.truncate(mark);
             // ADR-037 C.4 (slice WS-Y3): the process is done — its outcome, which the world keeps,
             // and its remains escape; its domain ends.
             self.local_settled(&mut process, raw);
@@ -2103,6 +2114,8 @@ impl<'vm> Executor<'vm> {
                         .report_unhandled(&format!("actor turn end failed: {error}"));
                 }
             }
+            let raw = with_raw_oop(raw, self.interp.scratch[mark]);
+            self.interp.scratch.truncate(mark);
             // ADR-037 C.4 (slice WS-Y3): the process is done; its remains escape and its domain
             // ends.
             self.local_settled(&mut process, raw);
