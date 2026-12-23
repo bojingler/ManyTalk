@@ -110,6 +110,11 @@ each with its SHA-256 beside it.
   8).
 - **A heap test's limit follows the kernel image** (`crates/manytalk/tests/frozen.rs`): 20M was fixed,
   and a somewhat larger kernel would have outgrown it.
+- **A browser check that failed by chance** (`tools/browser_check.py --edit`; found by the first run
+  of 0.9.1's gate). A class defined in the browser can be followed by the page's word of a gap,
+  below; the check took it for a failure. It now wants the step's own status first and lets only
+  that word take its place, where the image reported a gap. The check's defect alone, as old as the
+  page's reload (0.6.0).
 
 ### Changed
 
@@ -125,6 +130,13 @@ each with its SHA-256 beside it.
 - **A cancel at the very end of an evaluation or a test run** can be answered `evaluationCancelled`
   or `timeout` while the change journal says `succeeded`: the entry is written before the turn ends,
   and the journal is right about what ran.
+- **The browser can say that the stream of changes had a gap, or that changes went by unheard, just
+  after a class was defined or versioned**, in place of the class's own status. Nothing is lost: the
+  page has read its lists again, and unsaved text is kept. The image counts code changes once a
+  second for each connected tab against the records that announce them, and a count that falls
+  between a class's change and its record reports a gap first (ADR-035: more notices, never fewer).
+  The compare view opened by such a reload can name "another writer", or the method's writer before,
+  until the record comes. Rare, and in every release since 0.6.0.
 - **What `ensure:` costs now was not timed** (D211): three more instructions for each frame the
   interpreter pops. It is read with the next full baseline.
 - **The search for stale references is no proof.** Every image test ran in a process of its own with

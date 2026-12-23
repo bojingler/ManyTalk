@@ -1495,6 +1495,25 @@ class SeveralWritersTest(unittest.TestCase):
                      "#restoreUnsavedPackage(name) {", "const UNSAVED_PACKAGE_KEY = 'manytalk.browser.unsavedPackage';"):
             self.assertIn(line, BROWSER_JS)
 
+    def test_a_step_ends_with_its_own_status_or_the_reload_after_a_gap(self):
+        # A flush of the change notifier between a class change's advances and its record reports a gap
+        # (ADR-035's notes of slice WS-MV1), and the page's reload takes the place of the step's line.
+        # One run in a release gate met it: the class was defined and the line told of a gap.
+        gap = "Reloaded what the browser shows: the stream of changes had a gap."
+        unheard = "Reloaded what the browser shows: 8 changes went by unheard."
+        told = "Defined Point in Shapes (value, version 1, epoch 2)"
+        heard = {"gaps": 1, "statuses": ["Saving…", told, gap, unheard]}
+        self.assertTrue(bc.own_status(told, {"gaps": 0, "statuses": [told]}, "Defined Point"))
+        for notice in (gap, unheard):
+            self.assertTrue(bc.own_status(notice, heard, "Defined Point"))
+            self.assertFalse(bc.own_status(notice, {**heard, "gaps": 0}, "Defined Point"), "no gap was reported")
+            self.assertFalse(bc.own_status(notice, {"gaps": 1, "statuses": [notice]}, "Defined Point"), "never told")
+        self.assertFalse(bc.own_status("Not saved: refused", heard, "Defined Point"), "another line in its place")
+        self.assertIn("this.#setStatus(`Reloaded what the browser shows: ${why}.`, 'changed');", BROWSER_JS)
+        self.assertIn("'the stream of changes had a gap'", BROWSER_JS)
+        self.assertIn("went by unheard`;", BROWSER_JS)
+        self.assertIsNone(bc.GAP_NOTICE.fullmatch("Reloaded what the browser shows: the connection to the image opened again."))
+
     def test_the_edit_leg_requires_the_several_writers(self):
         source = (Path(__file__).resolve().parents[2] / "tools" / "browser_check.py").read_text(encoding="utf-8")
         self.assertIn('"changed_elsewhere", "references", "writers", "remove_method"', source)
