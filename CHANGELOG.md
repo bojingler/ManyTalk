@@ -7,6 +7,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`ensure:` runs its cleanup whole when a cancellation waits** (0.9.0's known limit, D209; §8.3,
+  §8.5; ADR-003's amendment of slice WS-EN). A cancellation accepted after the receiver of `ensure:`
+  had ended normally skipped the cleanup, or cut it off at its next send, in every release so far;
+  the cleanup now runs to its end and the process is cancelled after it, as when the receiver is left
+  by an error, by `^` or by the cancellation itself. A wait in a cleanup is therefore no
+  cancellation point, however the receiver ended, and **a cleanup that never ends cannot be
+  cancelled**. `ifCurtailed:` is as before.
+- **About thirty tests that looked twice** (ADR-011 B.2; slice WS-MT): under the parallel executor a
+  parked process may be woken for nothing and run for a moment, and a test that waited until it was
+  parked and then read its row in a second look could miss it. The looks are repeated until they show
+  the parked processes. The tests' defects alone.
+- **A heap test's limit follows the kernel image** (`crates/manytalk/tests/frozen.rs`): 20M was fixed,
+  and a somewhat larger kernel would have outgrown it.
+
 ### Changed
 
 - **0.9.0 accepted** (D210) and released; the roadmap moves to the next release. The entries of 0.8.2

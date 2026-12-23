@@ -87,29 +87,29 @@ The [README](../README.md) gives the status in short, a line per release.
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
-**The next release** opens with what 0.9.0 left, in this order; whether it is 0.9.1 or 0.10.0 is the
-administrator's decision:
-1. **`ensure:` runs its cleanup whole** (D209; ADR-003): a cancellation accepted after the receiver
-   has ended normally waits for the cleanup's end. Built with its tests (WS-EN); its review and its
-   timing, three more instructions a frame the interpreter pops, are open.
+**Before the changes to the Foundation** (D211), what 0.9.0 left, without a timed run or an
+optimization:
+1. **`ensure:` runs its cleanup whole** (D209; ADR-003; WS-EN), and the tests that looked twice
+   (WS-MT): done on main. Not timed: three more instructions a frame the interpreter pops, read with
+   the next full baseline.
 2. **The limits of `evaluate`, `run_tests` and the test runner answer at the limit** (WS-LIM), with
    1: a cleanup that never ends can then no longer be cancelled, so the caller must not wait for it.
 3. **What WS-MW's scratch build found beside the lost wake**, each harmless to a program's answer,
    with tests and notes in ADR-011, ADR-020 and ADR-022: a schedule script's hold outlasts a needless
    wake; a candidate woken early waits on for its turn (ADR-020 J.3); the test runner's own flush
-   turn stays out of a test's leftovers. With them the tests that looked twice (WS-MT, built).
-4. **The frozen region's ceiling test** (`crates/manytalk/tests/frozen.rs`): its `--heap-limit 20M`
-   is fixed, and a kernel about 70 000 words larger outgrows it; size it from the image.
-5. **A timed night on the administrator's Windows machine**: ADR-039 H's rows, a park and a wake, a
-   yield, and the length of a stop under GC stress, where a test's 0.9.0 readings were 133 to 188 ms
-   against 0.8.2's 108 to 131, not explained; the workers' sleep through a long stop (WS-PF7) is the
-   first suspect.
-6. **An index for `sendersOf:`** (round PF's C4): about 155 ms a query at 10 000 methods, linear in
-   their number; kept from the change notifications, over the hashed dictionaries.
+   turn stays out of a test's leftovers.
 
-**0.10.0** brings the changes to the Foundation that the administrator announced, and with them the
+**Then 0.10.0**, the changes to the Foundation that the administrator announced, and with them the
 next full §34.4 baseline (D207), about 5½ hours of a quiet machine. F-34.3-194's reference (below)
 can be settled in the same revision.
+
+**After them** (D211), the readings and the optimizations that wait:
+- **A timed night on the administrator's Windows machine**: ADR-039 H's rows, a park and a wake, a
+  yield, and the length of a stop under GC stress, where a test's 0.9.0 readings were 133 to 188 ms
+  against 0.8.2's 108 to 131, not explained; the workers' sleep through a long stop (WS-PF7) is the
+  first suspect.
+- **An index for `sendersOf:`** (round PF's C4): about 155 ms a query at 10 000 methods, linear in
+  their number; kept from the change notifications, over the hashed dictionaries.
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
@@ -240,8 +240,8 @@ Each is recorded in the documents for the stream that next works there:
 - **The size audit's slices** ([size-sensitivity-audit.md](size-sensitivity-audit.md), section
   9; the administrator, 2026-12-08: test runs are not to be trusted to find size edge cases, and
   applications will add many classes and methods), in D179's order after 0.8.1:
-  - the selector index kept from the change notifications (F16's second half; M; the next release's
-    6), so that no walk ends inexact after `walkAttempts`;
+  - the selector index kept from the change notifications (F16's second half; M; above), so
+    that no walk ends inexact after `walkAttempts`;
   - selective invalidation of the method cache and the inline caches (D201 (4): only the entries a
     method change affects; 68 % of the suite's misses and nearly all of a load's follow the global
     epoch today): a record of its own, the installation of a selector no class implements without
