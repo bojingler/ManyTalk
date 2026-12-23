@@ -364,6 +364,7 @@ gc_soak_filters=(
     --filter 'ToolSessionTest>>testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics'
     --filter 'ToolSessionTest>>testOrdersTheAttemptsAsTheirFamiliesTree'
     --filter SharedCacheTest --filter WriteOnceTest --filter PackageManagerTest
+    --filter CleanupCancellationTest
 )
 # The aligned comparison's suite leaves out the tests whose allocation depends on time, so that the
 # oracle repeats every collection and every count is compared with all of them (slice WS-H6.2:

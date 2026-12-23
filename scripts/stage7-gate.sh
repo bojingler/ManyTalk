@@ -184,6 +184,7 @@ soak_filters=(
     --filter 'ToolSessionTest>>testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics'
     --filter 'ToolSessionTest>>testOrdersTheAttemptsAsTheirFamiliesTree'
     --filter SharedCacheTest --filter WriteOnceTest --filter PackageManagerTest
+    --filter CleanupCancellationTest
 )
 # The fault-injection build's reference run and soak, stage 6's selections verbatim.
 reference_fi_filters=(--filter Conformance-Exhaustion --filter Example29)

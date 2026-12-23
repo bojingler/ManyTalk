@@ -827,6 +827,7 @@ jit_soak_filters=(
     --filter 'ToolSessionTest>>testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics'
     --filter 'ToolSessionTest>>testOrdersTheAttemptsAsTheirFamiliesTree'
     --filter SharedCacheTest --filter WriteOnceTest --filter PackageManagerTest
+    --filter CleanupCancellationTest
 )
 jit_dir=$check_dir/jit
 jit_release=./target/release/manytalk

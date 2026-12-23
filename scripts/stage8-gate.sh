@@ -209,6 +209,7 @@ soak_filters=(
     --filter 'ToolSessionTest>>testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics'
     --filter 'ToolSessionTest>>testOrdersTheAttemptsAsTheirFamiliesTree'
     --filter SharedCacheTest --filter WriteOnceTest --filter PackageManagerTest
+    --filter CleanupCancellationTest
 )
 # The fault-injection build's reference run and soak, stage 6's selections verbatim:
 # Conformance-Exhaustion holds ConformanceLevel0ExhaustionTest (X-27.6.10-06, F-34.3-142's row 6).
