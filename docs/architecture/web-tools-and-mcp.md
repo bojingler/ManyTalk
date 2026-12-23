@@ -253,9 +253,10 @@ place:
 - `server.cancelConnection` cancels another tab's connection task through the cancellation
   capability the listener holds for it, reading nothing of that process;
 - `server.cancelEvaluation` cancels an evaluation through the session that started it (WS-E9.0). A
-  turn may go on after its cancel, in a cleanup, which nothing cuts off, or because its cleanup
-  failed: 5 s after the cancel the session answers the request itself, naming the process, refuses
-  the evaluator's operations with `evaluatorBusy` until the turn ends, and then evaluates again
+  turn may go on after its cancel, in a cleanup, which nothing cuts off, or because it handled the
+  failure of a scope, a collection or a transaction that took the cancellation's place (§8.7, §8.9):
+  5 s after the cancel the session answers the request itself, naming the process, refuses the
+  evaluator's operations with `evaluatorBusy` until the turn ends, and then evaluates again
   (`ToolSession >> giveUp:`; WS-LIM).
 
 ## Diagnostics in the tools

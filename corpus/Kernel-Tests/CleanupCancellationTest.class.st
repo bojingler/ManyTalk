@@ -6,12 +6,18 @@ evaluates the cleanup after its receiver completed. Before the slice the normal 
 a request that arrived with the receiver's last send skipped the cleanup, and one that arrived in
 the cleanup cut it off. ifCurtailed: evaluates nothing once its receiver completed.
 
+Once a cancellation is accepted its cleanups are as far as any other transfer goes (§8.3, §8.5;
+ADR-003's notes of slice WS-CX): a handler outside such a cleanup runs for an error of it, and where
+the handler returns, retries or is left otherwise the cancellation goes on. A failure a scope or a
+transaction establishes from the error replaces the cancellation (§8.7, §8.9).
+
 Every task but the last test's asks for its own cancellation, through the capability the test hands
 it in the first element of a shared log, so the place of the request is the same under either
 executor, whatever the seed. The log's second element is the trace, a decimal number whose digits
 are the places passed: 1 the protected block, 2 the cleanup's begin, 3 its end, 4 the statement
-after the ensure:, 5 a place a test names. Spawned blocks reach no state of the test case, which is
-process-owned."
+after the ensure:, 5 a place a test names, a handler in the tests of an accepted cancellation, 6 a
+place no test reaches, 7 to 9 further places a test names. Spawned blocks reach no state of the test
+case, which is process-owned."
 Class {
 	#name : #CleanupCancellationTest,
 	#superclass : #TestCase,
@@ -35,6 +41,90 @@ CleanupCancellationTest class >> returnFromTheCleanupIn: aLog [
 	"Leave through a non-local return of the cleanup, a request pending."
 	[ self note: 1 in: aLog. (aLog at: 1) cancel ] ensure: [ self note: 2 in: aLog. ^ #returned ].
 	^ #late
+]
+
+{ #category : #fixture }
+CleanupCancellationTest class >> cancelIn: aLog [
+	"Request the task's own cancellation and reach a cancellation point: it is accepted here."
+	self note: 1 in: aLog.
+	(aLog at: 1) cancel.
+	self note: 6 in: aLog
+]
+
+{ #category : #fixture }
+CleanupCancellationTest class >> cancelTheOwnerIn: aLog [
+	"In a child: request the owner's cancellation, which its join accepts and passes on to the
+	child, and spin until it is delivered."
+	self note: 1 in: aLog.
+	(aLog at: 1) cancel.
+	[ true ] whileTrue: [ Processor yield ]
+]
+
+{ #category : #fixture }
+CleanupCancellationTest class >> spinAt: aCheckpoint [
+	"In a transaction, which requests no cancellation: say where the test is to make the request
+	and spin until it is delivered."
+	Checkpoint reach: aCheckpoint.
+	[ true ] whileTrue: [ Processor yield ]
+]
+
+{ #category : #fixture }
+CleanupCancellationTest class >> leave: anException by: aSymbol [
+	"Leave the running handler of anException as aSymbol says; #end falls off its end."
+	aSymbol == #return ifTrue: [ anException return: 7 ].
+	aSymbol == #retry ifTrue: [ anException retry ].
+	aSymbol == #retryUsing ifTrue: [ anException retryUsing: [ 7 ] ].
+	aSymbol == #resume ifTrue: [ anException resume: 7 ].
+	aSymbol == #pass ifTrue: [ anException pass ].
+	aSymbol == #outer ifTrue: [ anException outer ].
+	aSymbol == #signal ifTrue: [ anException signal ].
+	^ 7
+]
+
+{ #category : #fixture }
+CleanupCancellationTest class >> returnFromACancellationsCleanupIn: aLog [
+	[ self cancelIn: aLog ] ensure: [ self note: 2 in: aLog. ^ #returned ].
+	^ #late
+]
+
+{ #category : #fixture }
+CleanupCancellationTest class >> returnThroughAScopeIn: aLog [
+	"Leave a cancellation's cleanup through a non-local return out of the scope around it."
+	TaskScope run: [ :scope |
+		scope fork: [ [ true ] whileTrue: [ Processor yield ] ].
+		[ self cancelIn: aLog ] ensure: [ self note: 2 in: aLog. ^ #returned ] ].
+	^ #late
+]
+
+{ #category : #fixture }
+CleanupCancellationTest class >> returnThroughATransactionIn: aLog [
+	"Leave a cancellation's cleanup through a non-local return out of a transaction it runs."
+	[ self cancelIn: aLog ] ensure: [
+		self note: 2 in: aLog.
+		Transaction atomic: [ aLog at: 3 put: #published. ^ #returned ] ].
+	^ #late
+]
+
+{ #category : #fixture }
+CleanupCancellationTest class >> returnOutOfATransactionCancelledAt: aCheckpoint in: aLog [
+	Transaction atomic: [
+		aLog at: 3 put: #published.
+		[ self spinAt: aCheckpoint ] ensure: [ ^ #returned ] ].
+	^ #late
+]
+
+{ #category : #fixture }
+CleanupCancellationTest >> newCheckpoint [
+	"A checkpoint of this run's own."
+	^ ('cleanupCancellation' , (Array new: 1) objectId printString) asSymbol
+]
+
+{ #category : #fixture }
+CleanupCancellationTest >> outcomeOf: aTask cancelledAt: aCheckpoint [
+	"Cancel aTask once it spins at aCheckpoint and answer its outcome."
+	Checkpoint await: aCheckpoint.
+	aTask cancel.
+	^ aTask observation awaitOutcome
 ]
 
 { #category : #fixture }
@@ -439,4 +529,573 @@ CleanupCancellationTest >> testARequestFromOutsideNeverPartsACleanupFromItsRecei
 		task observation awaitOutcome.
 		trace := log at: 2.
 		self assert: (#(0 23 123 1234) includes: trace) description: 'the trace ' , trace printString ]
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testNoHandlerOutsideTheCleanupEndsTheCancellation [
+	"§8.3: a handler established outside the cleanup is found for its error and runs, but it cannot
+	suppress the transfer: whether it returns, falls off its end or retries, the cancellation goes
+	on, its value dropped and nothing evaluated again."
+	#(#return #end #retry #retryUsing) do: [ :way | | log task |
+		log := self newLog.
+		task := Task execute: [
+			CleanupCancellationTest startIn: log.
+			log at: 3 put: ([ [ CleanupCancellationTest cancelIn: log ] ensure: [
+				CleanupCancellationTest note: 2 in: log.
+				Error signal.
+				CleanupCancellationTest note: 3 in: log ] ]
+					on: Error do: [ :e |
+						CleanupCancellationTest note: 5 in: log.
+						CleanupCancellationTest leave: e by: way ]).
+			CleanupCancellationTest note: 4 in: log ].
+		self assert: (self outcomeOf: task in: log) isCancelled description: way.
+		self assert: 125 equals: (log at: 2).
+		self assert: (log at: 3) isNil ]
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAWaitInTheHandlerIsNoCancellationPoint [
+	"The handler runs above the cleanup, under its mask: like a cleanup it runs whole, so one that
+	never ends cannot be cancelled."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ [ CleanupCancellationTest cancelIn: log ] ensure: [
+			CleanupCancellationTest note: 2 in: log.
+			Error signal ] ]
+				on: Error do: [ :e |
+					(log at: 1) cancel.
+					log at: 3 put: [ 5 timesRepeat: [ Processor yield ]. 42 ] future value.
+					CleanupCancellationTest note: 5 in: log ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isCancelled.
+	self assert: 125 equals: (log at: 2).
+	self assert: 42 equals: (log at: 3)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testANonLocalReturnOutOfACancellationsCleanup [
+	"§8.5: an ordinary successful return does not override an accepted cancellation."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		log at: 3 put: (CleanupCancellationTest returnFromACancellationsCleanupIn: log).
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isCancelled.
+	self assert: 12 equals: (log at: 2).
+	self assert: (log at: 3) isNil
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAResumptionInsideTheCleanup [
+	"The handler outside resumes: the transfer stays in the cleanup, which goes on to its end."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ [ CleanupCancellationTest cancelIn: log ] ensure: [
+			CleanupCancellationTest note: 2 in: log.
+			log at: 3 put: Warning new signal.
+			CleanupCancellationTest note: 3 in: log ] ]
+				on: Warning do: [ :e | CleanupCancellationTest note: 5 in: log. e resume: 7 ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isCancelled.
+	self assert: 1253 equals: (log at: 2).
+	self assert: 7 equals: (log at: 3)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testTheCleanupOfAHandlerLeavesWithItsException [
+	"The cancellation is accepted in a handler, whose cleanup sends the handler's own exception a
+	message that leaves it: a resumption too would leave the cleanup."
+	#(#return #retry #retryUsing #resume) do: [ :way | | log task |
+		log := self newLog.
+		task := Task execute: [
+			CleanupCancellationTest startIn: log.
+			[ Warning new signal. CleanupCancellationTest note: 6 in: log ]
+				on: Warning do: [ :e |
+					CleanupCancellationTest note: 5 in: log.
+					[ CleanupCancellationTest cancelIn: log ] ensure: [
+						CleanupCancellationTest note: 2 in: log.
+						CleanupCancellationTest leave: e by: way ] ].
+			CleanupCancellationTest note: 4 in: log ].
+		self assert: (self outcomeOf: task in: log) isCancelled description: way.
+		self assert: 512 equals: (log at: 2) ]
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testTheHandlerForwards [
+	"pass, outer and signal search on from the handler; the transfer of the handler they find leaves
+	the cleanup as well."
+	#(#pass #outer #signal) do: [ :way | | log task |
+		log := self newLog.
+		task := Task execute: [
+			CleanupCancellationTest startIn: log.
+			[ [ [ CleanupCancellationTest cancelIn: log ] ensure: [
+				CleanupCancellationTest note: 2 in: log.
+				Error signal.
+				CleanupCancellationTest note: 3 in: log ] ]
+					on: Error do: [ :e |
+						CleanupCancellationTest note: 5 in: log.
+						CleanupCancellationTest leave: e by: way.
+						CleanupCancellationTest note: 6 in: log ] ]
+					on: Error do: [ :e | CleanupCancellationTest note: 7 in: log. e return: nil ].
+			CleanupCancellationTest note: 4 in: log ].
+		self assert: (self outcomeOf: task in: log) isCancelled description: way.
+		self assert: 1257 equals: (log at: 2) ]
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAnErrorInTheHandlerHandledFurtherOut [
+	"The handler's own error leaves the cleanup no more than the cleanup's does."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ [ [ CleanupCancellationTest cancelIn: log ] ensure: [
+			CleanupCancellationTest note: 2 in: log.
+			Error signal ] ]
+				on: Error do: [ :e | CleanupCancellationTest note: 5 in: log. 1 / 0 ] ]
+				on: ZeroDivide do: [ :e | CleanupCancellationTest note: 7 in: log. e return: nil ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isCancelled.
+	self assert: 1257 equals: (log at: 2)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAnUnhandledErrorInTheHandler [
+	"§8.5: an exception that escapes the cleanup unhandled produces failure."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ [ CleanupCancellationTest cancelIn: log ] ensure: [
+			CleanupCancellationTest note: 2 in: log.
+			Error signal ] ]
+				on: Error do: [ :e | CleanupCancellationTest note: 5 in: log. 1 / 0 ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isFailed.
+	self assert: 125 equals: (log at: 2)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testEveryCleanupRunsOnceAndTheHandlerForEachError [
+	"The cancellation goes on from the inner cleanup to the outer ones, inside the handler and
+	outside it; the handler answers each error."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ [ [ [ CleanupCancellationTest cancelIn: log ] ensure: [
+			CleanupCancellationTest note: 2 in: log.
+			Error signal.
+			CleanupCancellationTest note: 3 in: log ] ] ensure: [
+				CleanupCancellationTest note: 8 in: log.
+				Error signal.
+				CleanupCancellationTest note: 3 in: log ] ]
+					on: Error do: [ :e | CleanupCancellationTest note: 5 in: log. e return: nil ] ]
+					ensure: [ CleanupCancellationTest note: 9 in: log ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isCancelled.
+	self assert: 125859 equals: (log at: 2)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAnUnhandledErrorInALaterCleanup [
+	"The first cleanup's error is handled, the second's is not: failure (§8.5)."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ [ [ CleanupCancellationTest cancelIn: log ] ensure: [
+			CleanupCancellationTest note: 2 in: log.
+			1 / 0 ] ]
+				on: ZeroDivide do: [ :e | CleanupCancellationTest note: 5 in: log. e return: nil ] ]
+				ensure: [ CleanupCancellationTest note: 8 in: log. Error signal: 'the later cleanup' ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isFailed.
+	self assert: 1258 equals: (log at: 2)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAFailureOfTheCleanupIsNotEndedByALaterCleanupsError [
+	"The first cleanup's error is unhandled and ends the task (§8.5); that a handler outside handles
+	an error of the next cleanup does not let the cancelled task go on."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ [ [ CleanupCancellationTest cancelIn: log ] ensure: [
+			CleanupCancellationTest note: 2 in: log.
+			Error signal: 'the first cleanup' ] ] ensure: [
+				CleanupCancellationTest note: 8 in: log.
+				1 / 0 ] ]
+				on: ZeroDivide do: [ :e | CleanupCancellationTest note: 5 in: log. e return: nil ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isFailed.
+	self assert: 1285 equals: (log at: 2)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testCleanupsInsideACancellationsCleanup [
+	"The handler's return first runs what the cleanup established itself, ensure: and ifCurtailed:,
+	each once; then the cancellation goes on."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ [ CleanupCancellationTest cancelIn: log ] ensure: [
+			CleanupCancellationTest note: 2 in: log.
+			[ [ Error signal ] ensure: [ CleanupCancellationTest note: 8 in: log ] ]
+				ifCurtailed: [ CleanupCancellationTest note: 9 in: log ].
+			CleanupCancellationTest note: 3 in: log ] ]
+				on: Error do: [ :e | CleanupCancellationTest note: 5 in: log. e return: nil ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isCancelled.
+	self assert: 12589 equals: (log at: 2)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testTheBlockOfIfCurtailedAsACancellationsCleanup [
+	"ifCurtailed: runs its block for the cancellation as ensure: does."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ [ CleanupCancellationTest cancelIn: log ] ifCurtailed: [
+			CleanupCancellationTest note: 2 in: log.
+			Error signal ] ]
+				on: Error do: [ :e | CleanupCancellationTest note: 5 in: log. e return: nil ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isCancelled.
+	self assert: 125 equals: (log at: 2)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAHandlerInsideACancellationsCleanup [
+	"§8.3: cleanup may establish handlers for its own exceptions; they end nothing but their on:do:."
+	#(#return #end #retryUsing) do: [ :way | | log task |
+		log := self newLog.
+		task := Task execute: [
+			CleanupCancellationTest startIn: log.
+			[ CleanupCancellationTest cancelIn: log ] ensure: [
+				CleanupCancellationTest note: 2 in: log.
+				log at: 3 put: ([ Error signal. 6 ] on: Error do: [ :e |
+					CleanupCancellationTest note: 5 in: log.
+					CleanupCancellationTest leave: e by: way ]).
+				CleanupCancellationTest note: 3 in: log ].
+			CleanupCancellationTest note: 4 in: log ].
+		self assert: (self outcomeOf: task in: log) isCancelled description: way.
+		self assert: 1253 equals: (log at: 2).
+		self assert: 7 equals: (log at: 3) ]
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAnUnhandledErrorInACancellationsCleanup [
+	"§8.5: failure, not a successful cancellation."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ CleanupCancellationTest cancelIn: log ] ensure: [
+			CleanupCancellationTest note: 2 in: log.
+			Error signal: 'from the cleanup'.
+			CleanupCancellationTest note: 3 in: log ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isFailed.
+	self assert: 12 equals: (log at: 2)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAScopesFailureReplacesTheCancellationItsBodyAccepted [
+	"§8.9: an exception escaping the cleanup is a reportable failure of the scope, which takes
+	precedence over the cancellation and retains it; the cancellation is not delivered a second time
+	because the failure is handled."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ TaskScope run: [ :scope |
+			[ CleanupCancellationTest cancelIn: log ] ensure: [
+				CleanupCancellationTest note: 2 in: log.
+				Error signal: 'from the cleanup' ] ] ]
+				on: ScopeFailure do: [ :e |
+					CleanupCancellationTest note: 5 in: log.
+					log at: 3 put: e cancellation notNil.
+					e return: nil ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isSucceeded.
+	self assert: 1254 equals: (log at: 2).
+	self assert: (log at: 3)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAScopeEstablishesNoFailureFromAWarningOfItsCancelledBody [
+	"§8.9: a handled warning is no reportable failure, so the scope's outcome is the cancellation,
+	and its unfinished child is cancelled."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ TaskScope run: [ :scope |
+			scope fork: [ [ true ] whileTrue: [ Processor yield ] ].
+			[ CleanupCancellationTest cancelIn: log ] ensure: [
+				CleanupCancellationTest note: 2 in: log.
+				Warning new signal ] ] ]
+				on: Warning do: [ :e | CleanupCancellationTest note: 5 in: log. e return: nil ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isCancelled.
+	self assert: 125 equals: (log at: 2)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAScopeEstablishesNoFailureFromAReturnOfItsCancelledBody [
+	"§8.9: nor is a ^ out of the cleanup through the scope one."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		log at: 3 put: (CleanupCancellationTest returnThroughAScopeIn: log).
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isCancelled.
+	self assert: 12 equals: (log at: 2).
+	self assert: (log at: 3) isNil
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAScopeOfTheCleanupFails [
+	"The scope belongs to the cleanup: its failure is an error of the cleanup, and the cancellation,
+	accepted outside the scope, is none its arbitration incorporates."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ [ CleanupCancellationTest cancelIn: log ] ensure: [
+			TaskScope run: [ :scope |
+				scope fork: [ CleanupCancellationTest note: 8 in: log ].
+				scope join.
+				Error signal: 'in the scope' ] ] ]
+				on: ScopeFailure do: [ :e | CleanupCancellationTest note: 5 in: log. e return: nil ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isCancelled.
+	self assert: 185 equals: (log at: 2)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testATransactionOfTheCleanupCommitsWhatLeavesIt [
+	"ADR-019 B.5: a non-local return out of a transaction commits it; the return then ends at the
+	cleanup that ran the transaction."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		CleanupCancellationTest returnThroughATransactionIn: log.
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isCancelled.
+	self assert: 12 equals: (log at: 2).
+	self assert: #published equals: (log at: 3)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAHandlerInACancelledTransaction [
+	"§8.7: the cancellation discards what the transaction did, although a handler inside handled its
+	cleanup's error."
+	| log task place |
+	log := self newLog.
+	place := self newCheckpoint.
+	task := Task execute: [
+		Transaction atomic: [
+			log at: 3 put: #published.
+			[ [ CleanupCancellationTest spinAt: place ] ensure: [ Error signal ] ]
+				on: Error do: [ :e | e return: nil ] ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task cancelledAt: place) isCancelled.
+	self assert: 0 equals: (log at: 2).
+	self assert: (log at: 3) isNil
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testANonLocalReturnOutOfACancelledTransaction [
+	"§8.5, §8.7: the return does not commit the transaction it would leave."
+	| log task place |
+	log := self newLog.
+	place := self newCheckpoint.
+	task := Task execute: [
+		CleanupCancellationTest returnOutOfATransactionCancelledAt: place in: log.
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task cancelledAt: place) isCancelled.
+	self assert: 0 equals: (log at: 2).
+	self assert: (log at: 3) isNil
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAHandlerInACancelledLayer [
+	"The same inside an atomicNested: layer: the layer and the transaction are discarded."
+	| log task place |
+	log := self newLog.
+	place := self newCheckpoint.
+	task := Task execute: [
+		Transaction atomic: [
+			log at: 3 put: #published.
+			Transaction atomicNested: [
+				[ [ CleanupCancellationTest spinAt: place ] ensure: [ Error signal ] ]
+					on: Error do: [ :e | e return: nil ] ] ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task cancelledAt: place) isCancelled.
+	self assert: 0 equals: (log at: 2).
+	self assert: (log at: 3) isNil
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testATransactionsFailureReplacesTheCancellation [
+	"§8.7: an exception escaping the cancellation's cleanup follows the failure-export protocol. The
+	transaction is discarded and fails, and what handles its failure goes on."
+	| log task place |
+	log := self newLog.
+	place := self newCheckpoint.
+	task := Task execute: [
+		[ Transaction atomic: [
+			log at: 3 put: #published.
+			[ CleanupCancellationTest spinAt: place ] ensure: [ Error signal ] ] ]
+				on: Error do: [ :e | e return: nil ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task cancelledAt: place) isSucceeded.
+	self assert: 4 equals: (log at: 2).
+	self assert: (log at: 3) isNil
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testALayersFailureReplacesTheCancellation [
+	"The same at a layer's boundary: the layer is discarded, the transaction handles its failure."
+	| log task place |
+	log := self newLog.
+	place := self newCheckpoint.
+	task := Task execute: [
+		Transaction atomic: [
+			log at: 3 put: #published.
+			[ Transaction atomicNested: [
+				log at: 3 put: #layer.
+				[ CleanupCancellationTest spinAt: place ] ensure: [ Error signal ] ] ]
+					on: Error do: [ :e | e return: nil ] ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task cancelledAt: place) isSucceeded.
+	self assert: 4 equals: (log at: 2).
+	self assert: #published equals: (log at: 3)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAFuturesCancellationOutlivesAHandler [
+	"A future, whose process is cancelled because its pending endpoint is abandoned (§4.20.2). Nobody
+	holds an observation of it, so an outer cleanup says when it ends."
+	| log place receiver |
+	log := self newLog.
+	place := self newCheckpoint.
+	receiver := TransferReceiver new.
+	[ [ [ [ CleanupCancellationTest note: 1 in: log. CleanupCancellationTest spinAt: place ]
+		ensure: [
+			CleanupCancellationTest note: 2 in: log.
+			Error signal ] ]
+				on: Error do: [ :e | CleanupCancellationTest note: 5 in: log. e return: nil ].
+		CleanupCancellationTest note: 4 in: log ]
+			ensure: [ log at: 3 put: #ended ] ] futureTransferTo: receiver.
+	Checkpoint await: place.
+	receiver abandon.
+	[ (log at: 3) isNil ] whileTrue: [ Processor yield ].
+	self assert: 125 equals: (log at: 2)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAForksCancellationOutlivesAHandler [
+	"A structured child keeps the acceptance of its scope's word (ADR-018 E.4)."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		TaskScope run: [ :scope |
+			scope fork: [
+				[ [ CleanupCancellationTest cancelTheOwnerIn: log ] ensure: [
+					CleanupCancellationTest note: 2 in: log.
+					Error signal ] ]
+						on: Error do: [ :e | CleanupCancellationTest note: 5 in: log. e return: nil ].
+				CleanupCancellationTest note: 6 in: log ].
+			scope join ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isCancelled.
+	self assert: 125 equals: (log at: 2)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testACancellationAJoinDeliversOutlivesAHandler [
+	"The join accepts the owner's request, waits for the child and delivers the cancellation itself
+	(§10.7): the same transfer. The test makes the request once the owner waits in the join."
+	| log task name |
+	log := self newLog.
+	name := self newCheckpoint asString.
+	task := Task execute: [
+		Processor activeProcess name: name.
+		TaskScope run: [ :scope |
+			scope fork: [ [ true ] whileTrue: [ Processor yield ] ].
+			[ [ CleanupCancellationTest note: 1 in: log. scope join ] ensure: [
+				CleanupCancellationTest note: 2 in: log.
+				Error signal ] ]
+					on: Error do: [ :e | CleanupCancellationTest note: 5 in: log. e return: nil ].
+			CleanupCancellationTest note: 6 in: log ].
+		CleanupCancellationTest note: 4 in: log ].
+	[ RuntimeDiagnostics processes anySatisfy: [ :row |
+		(row at: 2) = name and: [ (row at: 5) == #scope ] ] ] whileFalse: [ Processor yield ].
+	task cancel.
+	self assert: task observation awaitOutcome isCancelled.
+	self assert: 125 equals: (log at: 2)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testACallbacksCancellationOutlivesAHandler [
+	"The callback of a parallel collection."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		#(1) parallelCollect: [ :each |
+				[ [ CleanupCancellationTest cancelTheOwnerIn: log ] ensure: [
+					CleanupCancellationTest note: 2 in: log.
+					Error signal ] ]
+						on: Error do: [ :e | CleanupCancellationTest note: 5 in: log. e return: nil ].
+				CleanupCancellationTest note: 6 in: log ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isCancelled.
+	self assert: 125 equals: (log at: 2)
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testACallbacksCancellationOutlivesAHandlerInATransaction [
+	"A closed child of the transaction's family (ADR-020 F.1): cancelled, so nothing is committed."
+	| log task place |
+	log := self newLog.
+	place := self newCheckpoint.
+	task := Task execute: [
+		Transaction atomic: [
+			log at: 3 put: #published.
+			#(1) parallelCollect: [ :each |
+				[ [ CleanupCancellationTest spinAt: place ] ensure: [ Error signal ] ]
+					on: Error do: [ :e | e return: nil ] ] ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task cancelledAt: place) isCancelled.
+	self assert: 0 equals: (log at: 2).
+	self assert: (log at: 3) isNil
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAnActorsTurnsCancellationOutlivesAHandler [
+	"§15.6: the turn is cancelled, the actor serves its next message."
+	| log control request |
+	log := self newLog.
+	control := Actor spawn: CleanupCancellationActor.
+	request := control reference request: #handleIn: with: log.
+	log at: 1 put: request cancellation.
+	self assert: request awaitOutcome isCancelled.
+	self assert: 125 equals: (log at: 2).
+	self assert: #next equals: (control reference request: #next) value.
+	control close
 ]

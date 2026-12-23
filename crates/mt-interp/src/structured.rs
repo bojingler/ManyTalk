@@ -1451,7 +1451,10 @@ impl Interpreter {
         if let FrameKind::Native(NativeKind::ScopeExit { scope, .. }) =
             process.frames[boundary].kind
         {
-            self.cancel_structured(scope, CancelSource::Body { cancelled: false });
+            // §8.9 (slice WS-CX): an exception escaping the cleanup of a cancellation the body
+            // accepted is F over C, and the failure retains the cancellation.
+            let cancelled = process.cancellation_cleanup_above(boundary).is_some();
+            self.cancel_structured(scope, CancelSource::Body { cancelled });
         }
         self.unwind(
             heap,

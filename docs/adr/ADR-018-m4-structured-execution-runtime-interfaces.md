@@ -846,7 +846,10 @@ exit protocol with the mask raised, then lets the transfer continue or replaces 
   children, unwinds the body (its cleanups run), waits until every child has settled, and signals
   from below the boundary a `ScopeFailure` whose `cause` is the body's error B and whose
   `failures` are the undelivered child failures (§10.8: "signal scope failure containing B";
-  F-34.3-075: a failure already delivered by a join is not added again). Resumable exceptions
+  F-34.3-075: a failure already delivered by a join is not added again). Where B escaped a cleanup
+  that an accepted cancellation of the body ran, the failure's `cancellation` is set (§8.9: it
+  "retains applicable cancellation information"; slice WS-CX, 2026-12-23: until then it was only
+  where a child had been cancelled too). Resumable exceptions
   that are not errors (`Notification`, `Warning`) pass the boundary with their ordinary semantics
   (corpus choice).
 - **Accepted cancellation**: close, propagate, settle, then deliver cancellation, or the scope

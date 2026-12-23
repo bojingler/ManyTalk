@@ -652,6 +652,51 @@ fn a_cleanup_after_a_normal_end_is_whole_in_compiled_code() {
     }
 }
 
+/// Slice WS-CX (§8.3; ADR-003's amendment): no handler outside a cancellation's cleanup ends the
+/// cancellation, wherever a loop is stopped, compiled code or not; the process here is a plain one,
+/// no task. `CxLog` counts the cleanup's begins, the handler's runs and the statements after it.
+#[test]
+fn a_handler_outside_a_cancellations_cleanup_ends_no_cancellation_in_compiled_code() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    for setting in [JIT_OFF, JIT_ON, JIT_STRESS] {
+        let mut session = open(Mode::Parallel { workers: 1 }, setting);
+        session.eval("Smalltalk at: #CxLog put: (SharedStorage size: 3 initial: 0). 0");
+        for way in ["e return: 1", "e retry", "e retryUsing: [ 2 ]", "3"] {
+            let source = format!(
+                "[ [ [ true ] whileTrue: [ 1 to: 9 do: [ :k | k printString ] ] ] ensure: [ \
+                 CxLog at: 1 put: (CxLog at: 1) + 1. Error signal ] ] on: Error do: [ :e | \
+                 CxLog at: 2 put: (CxLog at: 2) + 1. {way} ]. CxLog at: 3 put: 1"
+            );
+            for place in 0..12 {
+                session.eval("1 to: 3 do: [ :i | CxLog at: i put: 0 ]. 0");
+                let mut process = session.process(&source);
+                let mut run = |session: &mut Session, quantum: u32| {
+                    let step = session
+                        .interp
+                        .run_for(&mut session.heap, &mut process, quantum);
+                    (step, process.cancel.handle())
+                };
+                let (step, word) = run(&mut session, 3_000 + place);
+                assert_eq!(step, Step::Yield);
+                word.store(true, std::sync::atomic::Ordering::Relaxed);
+                assert_eq!(
+                    run(&mut session, 30_000).0,
+                    Step::Terminated(Termination::Cancelled),
+                    "setting {setting}, {way}, place {place}"
+                );
+                assert_eq!(
+                    session.eval("(CxLog at: 1) * 100 + ((CxLog at: 2) * 10) + (CxLog at: 3)"),
+                    "110",
+                    "setting {setting}, {way}, place {place}"
+                );
+            }
+        }
+    }
+}
+
 /// Closures created by compiled code (its helper call, a point at which a collection may run)
 /// while every few allocations collect, the frozen code region off so that the methods move too:
 /// the answers are the interpreter's (the re-check of 19c368c3: a check of the frame's method in

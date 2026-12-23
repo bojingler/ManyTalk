@@ -1801,24 +1801,21 @@ McpEndpointTest >> testTheEndpointStopsBesideACleanupThatNeverEnds [
 ]
 
 { #category : #'tests - cleanups' }
-McpEndpointTest >> testASecondCancelEndsAnEvaluationWhoseCancellationACleanupsErrorTook [
-	"Slice WS-LIM: an evaluation past its limit may go on for another reason than a cleanup: an error in its cleanup, handled outside it, may take the cancellation with it. Its answer says that it was asked to stop and still runs, not what it runs, and cancel_evaluation of the process, passed on once more, ends it: the workspace evaluates again with nothing released. Where the cancellation goes on past the handler, the first ends it and the answer has no stillRunning."
-	| handle var error var again text |
+McpEndpointTest >> testASecondCancelEndsAnEvaluationThatHandledItsScopesFailure [
+	"Slice WS-LIM, WS-CX: an evaluation past its limit may go on for another reason than a cleanup: the cancel ended the body of a task scope whose cleanup failed, the scope's failure took the cancellation's place (section 8.9), and the evaluation handled it. Its answer says that it was asked to stop and still runs, not what it runs, and cancel_evaluation of the process, passed on once more, ends it: the workspace evaluates again with nothing released."
+	| handle var error var again |
 	endpoint cancelGraceMillis: 50.
 	handle := self open: 'asked twice'.
 	LastingCleanupFixture hold: #waiting.
-	[ self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'LastingCleanupFixture goOnAfterAFailedCleanup'; yourself) id: 967.
+	[ self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'LastingCleanupFixture goOnAfterItsScopeFailed'; yourself) id: 967.
 	self serveUntil: [ LastingCleanupFixture bodyRuns ].
 	self passTheLimitOf: handle.
 	error := (self structured: ((self awaitResponse: 967) at: 'result')) at: 'error'.
-	(error includesKey: 'stillRunning') ifTrue: [
-		self assert: false equals: ((self call: 'cancel_evaluation' arguments: (Dictionary new at: 'pid' put: ((error at: 'stillRunning') first at: 'pid'); yourself)) at: 'isError') ].
+	self assert: false equals: ((self call: 'cancel_evaluation' arguments: (Dictionary new at: 'pid' put: ((error at: 'stillRunning') first at: 'pid'); yourself)) at: 'isError').
 	again := self evaluateOnceFree: handle ]
 		ensure: [ LastingCleanupFixture release ].
 	self assert: 'timeout' equals: (error at: 'tag').
-	text := error at: 'text'.
-	(error includesKey: 'stillRunning') ifTrue: [
-		self assert: (text includesSubstring: 'was asked to stop, but is still running as process ', ((error at: 'stillRunning') first at: 'pid') printString) ].
+	self assert: ((error at: 'text') includesSubstring: 'was asked to stop, but is still running as process ', ((error at: 'stillRunning') first at: 'pid') printString).
 	self assert: '7' equals: again
 ]
 

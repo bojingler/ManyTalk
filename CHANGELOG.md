@@ -16,6 +16,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   by an error, by `^` or by the cancellation itself. A wait in a cleanup is therefore no
   cancellation point, however the receiver ended, and **a cleanup that never ends cannot be
   cancelled**. `ifCurtailed:` is as before.
+- **A handler outside a cancellation's cleanup no longer ends the cancellation** (D212; §8.3, §8.5;
+  ADR-003's amendment of slice WS-CX). When a cleanup that a cancellation runs signalled an error
+  and an `on:do:` outside that cleanup handled it, the process went on as if it had not been
+  cancelled, in every release so far. The handler still runs, but where it returns, falls off its
+  end, retries or retries with another block, the cancellation goes on: its value is dropped,
+  nothing is evaluated again, the remaining cleanups run and the process is cancelled. So it is for
+  `^` out of such a cleanup, and inside a transaction, which is then rolled back where it was
+  committed before. A handler inside the cleanup is as before, and so is an error that nothing
+  handles: the process fails. The failure of a `TaskScope`, a parallel collection or a transaction
+  whose cleanup failed still takes the cancellation's place, and what handles that failure goes on
+  (§8.7, §8.9); a `ScopeFailure` now tells of the cancellation (`cancellation`) where the scope's
+  own body had accepted it.
 - **A cleanup that never ends keeps no caller waiting** (§8.3; ADR-035 E.4 as amended; slice
   WS-LIM). `evaluate` and `inspect` past their limits, a client's cancel, `run_tests` and a browser
   tab's evaluation waited for a cancelled turn for as long as its cleanup ran. The session now gives

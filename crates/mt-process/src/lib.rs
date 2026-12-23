@@ -37,6 +37,8 @@
 //!   stack order and prunes handler activations whose frames are gone. An `Unwind` frame whose
 //!   protected block returns normally becomes [`Marker::MaskedCleanup`]
 //!   ([`Process::protected_block_returned`]): its own body runs the cleanup, under the mask too.
+//!   The continuation of a cleanup that an accepted cancellation runs is
+//!   [`Marker::CancellationCleanup`], which no ordinary transfer goes past.
 //! - **Cancellation** (§8): `requested` is set by anyone, delivered only when `mask_depth == 0`
 //!   at a safepoint; the runtime raises the mask while a cleanup runs, whether the unwinder or the
 //!   `ensure:` activation itself runs it.
@@ -1031,10 +1033,20 @@ impl Process {
         }
     }
 
+    /// The innermost [`Marker::CancellationCleanup`] frame at or above `floor`: the continuation
+    /// of a cleanup that an accepted cancellation runs (§8.3; slice WS-CX).
+    pub fn cancellation_cleanup_above(&self, floor: usize) -> Option<usize> {
+        (floor..self.frames.len())
+            .rev()
+            .find(|&i| self.frames[i].marker == Marker::CancellationCleanup)
+    }
+
     /// Arms the cleanup of the `Unwind` frame `index` for the pending transfer: drops the frames
     /// above it, marks it done, raises the cancellation mask and pushes an `UnwindContinue`
-    /// native frame (receiver slot `nil`) that will continue `pending` when the cleanup returns.
-    /// Answers the location of the frame's first argument, the cleanup block.
+    /// native frame (receiver slot `nil`) that will continue `pending` when the cleanup returns,
+    /// marked [`Marker::CancellationCleanup`] when an accepted cancellation runs it: `pending` is
+    /// the cancellation, or a failure that left such a cleanup unhandled (§8.5). Answers the
+    /// location of the frame's first argument, the cleanup block.
     pub fn arm_cleanup(
         &mut self,
         index: usize,
@@ -1042,13 +1054,24 @@ impl Process {
         nil: Oop,
         context_named_slots: usize,
     ) -> TempLocation {
+        let cancelling = match pending {
+            Pending::Terminate(Termination::Cancelled) => true,
+            Pending::Terminate(Termination::Unhandled(_)) => {
+                self.cancellation_cleanup_above(index).is_some()
+            }
+            _ => false,
+        };
         self.drop_frames_above(index);
         self.frames[index].marker = Marker::Unwind { done: true };
         self.cancel.mask_depth += 1;
         let location = self.temp_location(index, 0, context_named_slots);
         self.push_native_fresh(
             NativeKind::UnwindContinue(pending),
-            Marker::RuntimeCleanup,
+            if cancelling {
+                Marker::CancellationCleanup
+            } else {
+                Marker::RuntimeCleanup
+            },
             nil,
         );
         location
@@ -1546,6 +1569,57 @@ mod tests {
         let f = p.pop_frame().unwrap();
         assert!(f.is_native());
         assert_eq!(p.cancel.mask_depth, 0);
+    }
+
+    #[test]
+    fn the_cleanup_of_an_accepted_cancellation_is_marked() {
+        // Slice WS-CX (§8.3, §8.5; ADR-003's amendment): the cancellation's own cleanups, and those
+        // a failure runs that left one unhandled; no other transfer's, a failure's inside such a
+        // cleanup included.
+        let cancelled = Pending::Terminate(Termination::Cancelled);
+        let unhandled = Pending::Terminate(Termination::Unhandled(int(9)));
+        let ensure = |p: &mut Process| {
+            p.stack.extend([int(0), int(42)]);
+            method_frame(p, 1, 1);
+            let index = p.frames.len() - 1;
+            p.frames[index].marker = Marker::Unwind { done: false };
+            index
+        };
+        let mut p = process();
+        let outer = ensure(&mut p);
+        let middle = ensure(&mut p);
+        assert_eq!(p.cancellation_cleanup_above(0), None);
+        p.arm_cleanup(middle, cancelled, Oop::NULL, 10);
+        assert_eq!(p.cancellation_cleanup_above(0), Some(middle + 1));
+        assert_eq!(p.cancellation_cleanup_above(middle + 2), None);
+        // A failure stays inside: the cleanup it runs there is not the cancellation's.
+        let inner = ensure(&mut p);
+        p.arm_cleanup(inner, unhandled, Oop::NULL, 10);
+        assert_eq!(p.frames[inner + 1].marker, Marker::RuntimeCleanup);
+        assert_eq!(p.cancellation_cleanup_above(0), Some(middle + 1));
+        // It leaves: the next cleanup's continuation carries the mark on.
+        p.arm_cleanup(outer, unhandled, Oop::NULL, 10);
+        assert_eq!(p.frames.len(), outer + 2);
+        assert_eq!(p.cancellation_cleanup_above(0), Some(outer + 1));
+        assert_eq!(p.cancel.mask_depth, 1, "the dropped frames' masks went");
+        p.pop_frame().unwrap();
+        assert_eq!(p.cancel.mask_depth, 0, "the marked frame holds a mask");
+        for pending in [
+            unhandled,
+            Pending::Return {
+                home: FrameRef {
+                    index: 0,
+                    generation: p.frames[0].generation,
+                },
+                value: int(7),
+            },
+        ] {
+            let mut p = process();
+            let only = ensure(&mut p);
+            p.arm_cleanup(only, pending, Oop::NULL, 10);
+            assert_eq!(p.frames[only + 1].marker, Marker::RuntimeCleanup);
+            assert_eq!(p.cancellation_cleanup_above(0), None);
+        }
     }
 
     #[test]

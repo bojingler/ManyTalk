@@ -156,9 +156,11 @@ transcript.)
   blocks run, whole: nothing cuts off a cleanup that has begun. An evaluation that has not ended 5 s
   after its cancel is answered without its end: `timeout` or `evaluationCancelled` with
   `stillRunning`, the process that goes on. Until it ends the workspace refuses `evaluate`,
-  `inspect`, `release` and `run_tests` with `evaluatorBusy`: go on in another workspace, ask it to
-  stop again with `cancel_evaluation` (that ends it unless a cleanup runs), and close this one if it
-  never ends. Its process ends with the image at the latest.
+  `inspect`, `release` and `run_tests` with `evaluatorBusy`: go on in another workspace, and close
+  this one if it never ends. A second `cancel_evaluation` has no effect on a cleanup. It ends an
+  evaluation that goes on for the other reason: a cleanup failed inside a task scope, a parallel
+  collection or a transaction, and the evaluation handled that one's failure. Its process ends with
+  the image at the latest.
 
 **What a cancel leaves behind.** The evaluation's own process ends; its children end only if they
 are structured or cancelled by the evaluation's own cleanup:

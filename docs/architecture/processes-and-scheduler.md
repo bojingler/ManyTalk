@@ -50,6 +50,12 @@ masked from its protected block's end until it leaves, on both paths: the unwind
 in its `UnwindContinue` frame, and an `ensure:` activation whose receiver completed holds it itself
 (`Marker::MaskedCleanup`, released by `Process::run_drop_hook`). So a cleanup that began runs whole,
 and one that never ends cannot be cancelled (ADR-003's amendment of slice WS-EN).
+An accepted cancellation goes on past every handler outside its cleanups: the `UnwindContinue` frame
+of such a cleanup carries `Marker::CancellationCleanup`, and `Interpreter::unwind` lets no transfer
+but a termination leave it. A handler's return or retry, or a `^`, ends the cleanup, and the
+cancellation goes on. Only a failure takes its place: one nothing handles, or one a scope's or a
+transaction's boundary establishes from the cleanup's error (§8.5, §8.7, §8.9; ADR-003's amendment
+of slice WS-CX).
 
 ## The scheduler
 

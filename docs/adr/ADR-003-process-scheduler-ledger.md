@@ -539,6 +539,95 @@ unwinder runs. The cost is one test of the marker byte for each method or block 
 interpreter pops, three instructions on AArch64, and an addition and a subtraction for each
 `ensure:` whose receiver completes; a return compiled code links does not reach the test.
 
+## Amendment (no handler ends an accepted cancellation; slice WS-CX, 2026-12-23)
+
+The unwinder keeps the transfer it runs a cleanup for in that cleanup's `UnwindContinue` frame. An
+error in the cleanup that a handler outside it handled made a second transfer, the handler's, whose
+target lies below that frame: the frame was dropped, and with it the transfer it held. For a
+non-local return or another handler's return that is right, the later transfer replaces the earlier.
+For an accepted cancellation it is not: "Ordinary exception handlers cannot resume or suppress this
+transfer" (§8.3). The process went on as if not cancelled, in every release since 0.1.0. The
+administrator decided that it is cancelled anyway (D212).
+
+**The rule.** A cleanup that an accepted cancellation runs is as far as any other transfer goes. The
+handler is found and runs as always; where its transfer would leave the cleanup, the cleanup ends
+there and the cancellation goes on. The transfer's value is dropped, nothing is evaluated again, and
+the cleanups below run once each.
+
+- `Marker` has one more case, **`CancellationCleanup`**, after the others, so that no tag byte
+  moves. `Process::arm_cleanup` gives it to the `UnwindContinue` frame when the pending transfer is
+  `Terminate(Cancelled)`, or a `Terminate(Unhandled)` that leaves a frame so marked.
+- `Interpreter::unwind` looks, for every transfer but a `Terminate`, for the innermost marked frame
+  above the transfer's floor. If no cleanup and no boundary lies above it, it drops the frames above
+  it and ends the cleanup as its own return does (`end_cleanup`).
+- The look costs nothing without a mask, which every marked frame holds; under one it reads the
+  markers of the frames above the floor, as the look for the next cleanup does.
+
+**Which transfers.** The test names are `CleanupCancellationTest`'s.
+
+| What happens in the cancellation's cleanup | Then | Decided by |
+|---|---|---|
+| A handler outside it returns, falls off its end, `retry`, `retryUsing:` (`testNoHandlerOutsideTheCleanupEndsTheCancellation`) | cancelled | §8.3, "cannot resume or suppress" |
+| `^` out of it (`testANonLocalReturnOutOfACancellationsCleanup`) | cancelled | §8.5, "ordinary successful return does not override it" |
+| A handler outside resumes the cleanup's exception (`testAResumptionInsideTheCleanup`) | the cleanup goes on, then cancelled | nothing leaves it |
+| The cleanup of a handler sends that handler's exception `return:`, `retry`, `retryUsing:` or `resume:` (`testTheCleanupOfAHandlerLeavesWithItsException`) | cancelled | §8.3 |
+| The handler sends `pass`, `outer` or `signal` (`testTheHandlerForwards`) | the handler found next decides, by this table | §8.3 |
+| The handler fails (`testAnErrorInTheHandlerHandledFurtherOut`, `testAnUnhandledErrorInTheHandler`) | handled further out: cancelled; unhandled: failed | §8.3; §8.5, "escaping cancellation cleanup produces failure" |
+| A later cleanup fails too (`testEveryCleanupRunsOnceAndTheHandlerForEachError`, `testAnUnhandledErrorInALaterCleanup`) | the same, for each | the same |
+| The cleanup's error is unhandled, and a handler handles a later cleanup's (`testAFailureOfTheCleanupIsNotEndedByALaterCleanupsError`) | failed, with the first error | §8.5 |
+| `ensure:` and `ifCurtailed:` inside the cleanup (`testCleanupsInsideACancellationsCleanup`) | the transfer runs them first, then cancelled | §8.3, "Required `ensure:` cleanup executes" |
+
+**Unchanged.** A handler the cleanup establishes itself (§8.3's last sentence): its transfer's
+target lies inside. An error nothing handles: failed (§8.5). A cleanup after a normal end while a
+request waits, the amendment above: nothing is accepted yet, so an error's transfer goes its way and
+the request is delivered at the next point after the cleanup. An unhandled error's own unwinding,
+without a cancellation: a handler that handles an error of one of its cleanups still ends it, as
+before; neither §8.3 nor D212 speaks of it.
+
+**Scopes, collections and transactions.** Their boundaries keep what they did, because the
+specification gives them an arbitration of their own:
+
+- *The error reaches a scope's boundary between the cleanup and the handler*: §8.9's table, "F, with
+  or without C: Failure", an exception escaping required cleanup being a reportable failure. The
+  scope signals `ScopeFailure` below its boundary. What handles it goes on: the cancellation "is not
+  delivered a second time merely because the resulting failure is handled", and §8.9 says itself
+  that this is no suppression by an ordinary handler. The failure "retains applicable cancellation
+  information", which it did only where a child had been cancelled; `scope_body_failure` records the
+  body's acceptance now (`testAScopesFailureReplacesTheCancellationItsBodyAccepted`). A parallel
+  collection's or reduction's callback fails in the same way, as a child.
+- *The error reaches a transaction's or a layer's boundary*: §8.7, "An exception escaping
+  cancellation cleanup follows the transaction failure-export protocol". The transaction is rolled
+  back, its failure signalled below, and what handles that goes on
+  (`testATransactionsFailureReplacesTheCancellation`, `testALayersFailureReplacesTheCancellation`).
+- *A `Warning` or `Notification` passes a scope's boundary to its handler, or a `^` leaves through
+  it*: no failure is established, so §8.9's "No F, but C: Cancellation" holds, and the rule with it
+  (`testAScopeEstablishesNoFailureFromAWarningOfItsCancelledBody`,
+  `testAScopeEstablishesNoFailureFromAReturnOfItsCancelledBody`).
+- *The handler, or the target of the `^`, inside the transaction*: the rule holds, and the
+  cancellation, going on, rolls the transaction back (§8.7, "discards tentative contributions").
+  Before, the handler's return let the block go on to its commit, and a `^` out of the cleanup
+  committed (`testAHandlerInACancelledTransaction`, `testAHandlerInACancelledLayer`,
+  `testANonLocalReturnOutOfACancelledTransaction`).
+- *A scope or a transaction that the cleanup itself opened*: it lies above the marked frame and acts
+  first, as for every transfer; a transaction commits what a `^` leaves it with (ADR-019 B.5). Its
+  failure is an error of the cleanup, and the rule holds for it: the cancellation was accepted
+  outside the facility, so its arbitration incorporates none (`testAScopeOfTheCleanupFails`,
+  `testATransactionOfTheCleanupCommitsWhatLeavesIt`).
+- *A cancellation a join delivers* (§8.8) "initiates the same non-resumable cancellation control
+  transfer specified in §8.3": the same rule (`testACancellationAJoinDeliversOutlivesAHandler`).
+
+**Every kind of execution** has this one unwinder: a task, a future, a scope's fork, a collection's
+callback inside and outside a transaction, an actor's turn (each a test of the class), and a process
+no task owns (`mt-interp`'s `tests/jit.rs`, with compiled code off, on and under stress). A fork or
+a callback that wrongly went on was never cancelled again, since a member keeps the acceptance of
+its scope's request (ADR-018 E.4).
+
+**What it means for a program.** A handler that catches a cleanup's error runs above the cleanup and
+under its mask: a wait in it is no cancellation point, and one that never ends cannot be cancelled,
+as holds for the cleanup (`testAWaitInTheHandlerIsNoCancellationPoint`). A second request is of use
+only to a process that handled a facility's failure and goes on (§8.9: "A distinct pending
+cancellation request remains subject to the ordinary cancellation protocol").
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

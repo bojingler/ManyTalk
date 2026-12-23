@@ -966,16 +966,17 @@ string is cut at 10 000 characters; lists come a hundred at a time. `export_tone
 of up to 200 000 characters, above Claude Code's 50 000 at which it saves a result to a file.
 
 **What a limit cannot end.** A limit, like every cancel, lets the cleanup of an `ensure:` that has
-begun run to its end (§8.3), so a cleanup that never ends outlives it. An evaluation may also go on
-because its cleanup failed and the error was handled outside it. The call is answered all the same,
-and says that the work was asked to stop and still runs, not what it is doing:
+begun run to its end (§8.3), so a cleanup that never ends outlives it. An evaluation also goes on
+when a cleanup the cancel began fails inside a task scope, a parallel collection or a transaction
+and the evaluation handles that one's failure (§8.7, §8.9). The call is answered all the same, and
+says that the work was asked to stop and still runs, not what it is doing:
 
 - `evaluate` and `inspect` answer at most 5 s after their limit. The error `timeout` then has
   `stillRunning`, the process that goes on. Until that ends, that workspace refuses `evaluate`,
   `inspect`, `release`, `run_tests` and its `regions` view at once with `evaluatorBusy`; its other
-  tools, and every other workspace, go on. Continue in another workspace, ask it to stop again with
-  `cancel_evaluation`, which ends it unless a cleanup runs, or close this one: `close_workspace`
-  answers at once and names the process.
+  tools, and every other workspace, go on. Continue in another workspace, or close this one:
+  `close_workspace` answers at once and names the process. `cancel_evaluation` once more ends an
+  evaluation that goes on after such a failure; a cleanup it does not end.
 - `run_tests` leaves a test that has not ended 2 s after its limit: the test is an error naming the
   process, the tests after it run, and `stillRunning` in the reply names each such test with its
   process. A later test may fail because of what one left behind still does. The workspace is free

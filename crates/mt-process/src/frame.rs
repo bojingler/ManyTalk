@@ -42,7 +42,9 @@ pub enum FrameKind {
 /// `RuntimeCleanup` marks native frames with a bounded, non-allocating hook that runs when the
 /// frame is discarded; `AbortBoundary` makes handler search interceptable (§18.2, M5; from M6
 /// also a layer's `NestedBoundary` and a member's `ChildBoundary`, ADR-020 A.2);
-/// `ScopeBoundary` marks a task scope's exit frame (ADR-018 E.6).
+/// `ScopeBoundary` marks a task scope's exit frame (ADR-018 E.6); `MaskedCleanup` and
+/// `CancellationCleanup` mark who runs a cleanup and for what (ADR-003's amendments of slices
+/// WS-EN and WS-CX).
 ///
 /// `#[repr(C, u8)]` (ADR-036 B.10; ADR-003's amendment of slice WS-J1a): the tag byte first,
 /// `None` 0 ([`Marker::NONE_TAG`]), which compiled code tests, then a byte of payload.
@@ -84,6 +86,12 @@ pub enum Marker {
     /// [`Process::protected_block_returned`](crate::Process::protected_block_returned), the mask
     /// released by [`Process::run_drop_hook`](crate::Process::run_drop_hook).
     MaskedCleanup,
+    /// The [`NativeKind::UnwindContinue`] frame of a cleanup that an accepted cancellation runs,
+    /// or the failure of such a cleanup that nothing handled (§8.3, §8.5; slice WS-CX). No
+    /// ordinary transfer goes past it: one whose target lies below ends the cleanup, and the
+    /// frame's own termination goes on (`Interpreter::unwind`). Set by
+    /// [`Process::arm_cleanup`](crate::Process::arm_cleanup).
+    CancellationCleanup,
 }
 
 /// What a runtime-raised fault completion does with the value a resumed exception answers.

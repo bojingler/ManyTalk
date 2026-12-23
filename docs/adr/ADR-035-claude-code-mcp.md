@@ -10139,10 +10139,11 @@ waits for the settlement therefore waited for ever beside a cleanup that never e
 `inspect` past their limits, a client's cancel (its call stayed in flight, so that no quiet point
 came), `run_tests` past a test's limit and past the cap, and a browser tab's evaluation and test
 run. For a cleanup after an error, `^` or the cancellation itself this was so in every release. A
-cancelled turn may also go on outside a cleanup: an error in its cleanup, handled outside it, takes
-the cancellation with it (an older defect, not mended here). The session cannot tell the two apart,
-so its answers say that the turn was asked to stop and is still running as process *n*, perhaps in a
-cleanup, and claim no more.
+cancelled turn may also go on outside a cleanup: where an error in its cleanup makes a task scope, a
+parallel collection or a transaction fail, that failure takes the cancellation's place (§8.7, §8.9),
+and the turn may handle it. (Until slice WS-CX, ADR-003's amendment, any handler outside the cleanup
+had this effect.) The session cannot tell the two apart, so its answers say that the turn was asked
+to stop and is still running as process *n*, perhaps in a cleanup, and claim no more.
 
 **One grace, in one place.** `ToolSession`, the front process of a workspace or a tab, holds the
 evaluator's requests, so it alone counts: `EvaluatorRequest` keeps when it was cancelled first
@@ -10161,7 +10162,8 @@ dropped, since the request has its reply — and evaluates again; the journal's 
 own (`#cancelled`, J.9), written once, at the turn's end. A turn found ended is answered as it
 ended, however long ago the grace passed, because the slice looks at the end first; so exactly one
 reply is sent whichever comes first. A cancel of a turn already given up is passed on to it again:
-it ends one that lost its first cancellation, and cuts off no cleanup.
+it ends one that went on after a facility's failure, a new request under §8.9, and has no effect on
+one in a cleanup.
 
 **A slow but healthy cleanup** of more than 5 s, for which the caller waited until now, looks to the
 caller like one that never ends: `timeout` (or `evaluationCancelled`) with `stillRunning` after the

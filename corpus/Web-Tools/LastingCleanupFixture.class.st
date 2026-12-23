@@ -1,6 +1,6 @@
 "Fixture of slice WS-LIM's tests: a cleanup of ensure: that goes on until the test releases it, which nothing else ends (section 8.3), and which therefore outlives every limit put on what runs it. hold: says of which kind: #waiting parks until the release signals it, #computing never parks; release ends it, and the test that held it sends that on every exit, so that no process outlives the test. Not held — which is how manytalk test meets the fixture — the cleanup ends at once and every test here passes.
 
-cleanUpAfter42 is what an evaluation runs: its body has ended when the cleanup begins. goOnAfterAFailedCleanup goes on after its cancel for another reason: an error in its cleanup, handled outside it, may take the cancellation with it; what it does then is no cleanup, and a second cancel ends it. With holdPrinting my printOn: has such a cleanup too, for an inspection that never answers. testParksAndCleansUpWhenHeld is what a test run cancels at its limit: held, its body parks far past any limit and the cancel begins the cleanup; testFailsAndCleansUpWhenHeld has failed when its cleanup begins; testAPassesBefore and testZPassesAfterwards stand on either side of it in a run's order. hasBegun says whether a cleanup has begun since hold:, for a test that must not cancel or let a limit pass before; the body has begun when the test's process has the name processName.
+cleanUpAfter42 is what an evaluation runs: its body has ended when the cleanup begins. goOnAfterItsScopeFailed goes on after its cancel for another reason: the cancel ends the body of a task scope, whose cleanup fails, and the scope's failure takes the cancellation's place (section 8.9); what the evaluation does once it has handled that failure is no cleanup, and a second cancel ends it. With holdPrinting my printOn: has such a cleanup too, for an inspection that never answers. testParksAndCleansUpWhenHeld is what a test run cancels at its limit: held, its body parks far past any limit and the cancel begins the cleanup; testFailsAndCleansUpWhenHeld has failed when its cleanup begins; testAPassesBefore and testZPassesAfterwards stand on either side of it in a run's order. hasBegun says whether a cleanup has begun since hold:, for a test that must not cancel or let a limit pass before; the body has begun when the test's process has the name processName.
 
 I am also a clock for TestRunner (limitMillis:clock:) on which real time passes under both executors: sleepMillis: yields until SystemClock's monotonic time has passed, or, below a second, yields that many times, so that what a test allocates does not depend on the time (the release gate compares the collections of two runs). The reference executor's own sleeps are virtual and end only when no process can run, which a computing cleanup prevents. A sleep of parkMillis or more, which no test waits for, ends as soon as a held test is where its limit is to find it — its body parked, or failed and cleaning up —, once for each: the limit of the held test passes then, however busy the machine is, and no other test's.
 
@@ -124,14 +124,15 @@ LastingCleanupFixture class >> cleanUpAfter42 [
 ]
 
 { #category : #clock }
-LastingCleanupFixture class >> goOnAfterAFailedCleanup [
-	"42, once released: park, held, until a cancel; the cleanup it begins fails, and the error is handled outside it. Then, unless the cancellation goes on past that, wait for the release outside any cleanup."
-	[ [ BodyRuns := true.
-	    SystemClock sleepMillis: self parkMillis ] ensure: [
+LastingCleanupFixture class >> goOnAfterItsScopeFailed [
+	"42, once released: park, held, in the body of a task scope until a cancel; the cleanup it begins fails, so the scope fails instead of delivering the cancellation (section 8.9). That failure handled, wait for the release outside any cleanup."
+	[ TaskScope run: [ :scope |
+		[ BodyRuns := true.
+		  SystemClock sleepMillis: self parkMillis ] ensure: [
 			Begun := Begun + 1.
-			self error: 'the fixture''s cleanup fails on purpose' ] ]
-		on: Error
-		do: [ :error | error return: nil ].
+			self error: 'the fixture''s cleanup fails on purpose' ] ] ]
+		on: ScopeFailure
+		do: [ :failure | failure return: nil ].
 	[ Kind isNil ] whileFalse: [ SystemClock sleepMillis: 1 ].
 	^ 42
 ]

@@ -1636,8 +1636,9 @@ its other tools and the inspector's other objects go on; the cancelled evaluatio
 *Records: slice WS-LIM; ADR-035's notes of the slice; §8.3.*
 
 The cleanup of an `ensure:` that has begun runs whole and cannot be cancelled, so a cancelled
-evaluation ends only once its cleanups have run; and one whose cleanup failed, the error handled
-outside it, may go on as if it had not been cancelled. The session waits 5 seconds for the end
+evaluation ends only once its cleanups have run; and one goes on that handles the failure of a task
+scope, a parallel collection or a transaction, where that failure took the cancellation's place
+because a cleanup inside it failed (§8.7, §8.9). The session waits 5 seconds for the end
 (`ToolSession class >> cancelGraceMillis`) and then answers itself, once:
 
 ```text
@@ -1652,12 +1653,13 @@ outside it, may go on as if it had not been cancelled. The session waits 5 secon
 
 Nothing is ended inside its cleanup: the process goes on, in the processes tool and in
 `server.evaluations`, until it ends by itself. `server.cancelEvaluation` asks it to stop again,
-which ends one that runs no cleanup. Until the end the session refuses every operation that needs
-its evaluator — `eval.evaluate`, `test.run`, `inspect.*`, `diag.owner` and `lifecycle.regions`,
-those already queued behind the evaluation too — with `evaluatorBusy`, and answers every other one.
-Once it has ended the session evaluates again by itself; the evaluation's own answer is dropped, and
-what it did is in the change journal as for every cancelled evaluation. A session that has lost its
-connection does not wait for such a process: it ends with its grace period.
+which ends one that went on after such a failure and has no effect on a cleanup. Until the end the
+session refuses every operation that needs its evaluator — `eval.evaluate`, `test.run`, `inspect.*`,
+`diag.owner` and `lifecycle.regions`, those already queued behind the evaluation too — with
+`evaluatorBusy`, and answers every other one. Once it has ended the session evaluates again by
+itself; the evaluation's own answer is dropped, and what it did is in the change journal as for
+every cancelled evaluation. A session that has lost its connection does not wait for such a process:
+it ends with its grace period.
 
 #### The processes tool's operations
 
