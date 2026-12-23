@@ -23,25 +23,25 @@ and pins, and the outbox lifecycle against the test journal and recipient; miles
 changes no value that version 4 published. It publishes Appendix A's values that Phase 0c brings
 into force and the port's own beside them:
 
-- **Retired-range certification** (L3322): a home asks the identity authority for the
+- **Retired-range certification** (L3324): a home asks the identity authority for the
   certification of closed runs at least every 6 hours (`certificationIntervalMicros`), and at
   once past 1,024 sessions closed at the home outside coverage since it last asked
   (`certificationCount`); the authority answers at most 64 runs a request, the port's own
   (`certifiedRunsPerAnswer`).
-- **Open sessions** (L3321): at most 100,000 open at the identity authority
+- **Open sessions** (L3323): at most 100,000 open at the identity authority
   (`openSessionsAtTheAuthority`) and 10,000 recorded and open at a home (`openSessionsAtAHome`),
   each refused `LimitExceeded(openSessions)` past its count.
 - **The outbox quota's ratio** (L1096): a group's 256 MiB is 8 homes' 32 MiB, `outboxQuotaRatio`
   1/8, the group's leader reserving each effectful transition's charge across its homes.
-- **Dispatch** (L3324): NonProduction mode, the test journal and the test recipient (§6.4.5),
+- **Dispatch** (L3326): NonProduction mode, the test journal and the test recipient (§6.4.5),
   enabled by a home's configuration (`dispatchMode` `#nonProduction`; `#none`, Phase 0a's, the
   default); across processes the journal and recipient are a process of their own, which records
   every call before it answers (`TesseraJournalMain`). Their budgets are the leader's: Appendix
-  A's backoff for a request to either (50 ms doubling to 5 s, L3303) and a lookup of an unresolved
+  A's backoff for a request to either (50 ms doubling to 5 s, L3305) and a lookup of an unresolved
   item every 5 s.
 
 Difference 21 ends (sessions across processes: TM6's slice 6k). The counts that no clause of
-Appendix A lets a gate run scale, the certification count and the open sessions (L3321, L3322),
+Appendix A lets a gate run scale, the certification count and the open sessions (L3323, L3324),
 are scaled by the suites and run once each at the profile's count (decision T64; 'Gate runs',
 below). The dispatcher's form is the port's: a leader's calls to the journal and the recipient go
 through its port, one outstanding call an effect, each answered once, `unavailable` and `lost`
@@ -143,9 +143,9 @@ between deliveries. At most 64 attempts coalesce per key (above).
 gate run may scale it to no less than 60 seconds, and reports it. Phase 0c's certified coverage
 and retired ranges are built since TM6's slices 6a to 6d: a home asks the identity authority for
 certification at least every 6 hours, and at once past 1,024 sessions closed at the home outside
-coverage since it last asked (Appendix A L3322; `TesseraProfile`'s values, which a gate run scales
+coverage since it last asked (Appendix A L3324; `TesseraProfile`'s values, which a gate run scales
 and reports), and the authority answers at most 64 runs a request (`certifiedRunsPerAnswer`, the
-port's). Open sessions (Appendix A L3321): at most 100,000 open at the identity authority, which
+port's). Open sessions (Appendix A L3323): at most 100,000 open at the identity authority, which
 then issues none (`openSessionsAtTheAuthority`, TM6's slice 6b), and at most 10,000 recorded and
 open at a home, which then refuses a first use `LimitExceeded(openSessions)`
 (`openSessionsAtAHome`, slice 6e); the suites scale both, and one run holds each at its count.
@@ -170,7 +170,7 @@ open at a home, which then refuses a first use `LimitExceeded(openSessions)`
 configuration says whether its outbox items leave it (`dispatchMode`: `#none`, as in Phase 0a, the
 default; `#nonProduction`, the test journal and recipient, which a simulated run gives its world).
 A leader retries a request to the journal or the recipient after Appendix A's backoff, from 50 ms
-doubling to 5 s (L3303), without the jitter a caller adds, and looks an unresolved item up again
+doubling to 5 s (L3305), without the jitter a caller adds, and looks an unresolved item up again
 every 5 s. Edition 16's outbox item records no dispatch mode (L1776): the configuration's holds
 for every item of the home. Across processes a node gives its home's calls to the
 non-production journal's process (`TesseraJournalMain`; TM6's slice 6k2), which records each
@@ -374,10 +374,10 @@ profile's staging values, under leases of 20 s.
 `TesseraLookedUpRangeTest` scales ranges and blocks as `TesseraFurtherRangeTest` does.
 
 Phase 0c's runs (version 5; milestone TM6) scale these. The **certification interval** of 6 hours
-and **count** of 1,024 (L3322): `TesseraCertificationTest` asks every 120 s and at once past 3
+and **count** of 1,024 (L3324): `TesseraCertificationTest` asks every 120 s and at once past 3
 sessions closed outside coverage, so that one case passes the count and another the interval;
 `TesseraUnresolvedDrainTest` and `TesseraTwoEffectsTest` keep the count of 1,024 and ask every 60 s.
-The **open sessions** (L3321): 3 at a home (`TesseraHomeTest`, `reopenWithOpenSessions:`) and 3 at
+The **open sessions** (L3323): 3 at a home (`TesseraHomeTest`, `reopenWithOpenSessions:`) and 3 at
 the identity authority (`TesseraAuthorityTest`, `openSessionsBound:`) in place of 10,000 and
 100,000. The **outbox quotas** (L1020, L1096): 1,000 bytes a home in the dispatch cases
 (`TesseraDispatchCase`), which a few sales fill, and in `TesseraGroupOutboxQuotaTest` a group's

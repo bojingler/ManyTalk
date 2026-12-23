@@ -215,7 +215,7 @@ TesseraSessionCloseTest >> testARangeLeavesAnEarlierClosureAndTheSameCertificati
 
 { #category : #tests }
 TesseraSessionCloseTest >> testTheAuthorityCertifiesOnlyARangeOfClosedSessions [
-	"§1.5 L821, L3235 (TM6's slice 6a): the authority refuses to certify a range that holds a session still open, or an ID it has not issued; a range of closed sessions it certifies, a statement of type 3 naming it."
+	"§1.5 L821, L3237 (TM6's slice 6a): the authority refuses to certify a range that holds a session still open, or an ID it has not issued; a range of closed sessions it certifies, a statement of type 3 naming it."
 	| range |
 	self closedAtTheAuthority: yves.
 	self should: [ (deployment authority request: #certificationFrom:to: with: (yves session min: xena session) with: (yves session max: xena session)) observation value ] raise: Error.

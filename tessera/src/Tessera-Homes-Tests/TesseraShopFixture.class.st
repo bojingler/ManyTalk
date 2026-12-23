@@ -521,7 +521,7 @@ TesseraShopFixture >> keepItems: aCount [
 
 { #category : #requests }
 TesseraShopFixture >> sumOfKeptItems: aCount [
-	"Read the first aCount items of the kept Array and answer the sum of their counts: a dependency set of the shop, the Array and aCount items (Appendix A L3292, §7.2 L2188; slice 5q)."
+	"Read the first aCount items of the kept Array and answer the sum of their counts: a dependency set of the shop, the Array and aCount items (Appendix A L3294, §7.2 L2188; slice 5q)."
 	| var sum |
 	sum := 0.
 	1 to: aCount do: [ :i | sum := sum + (large at: i) count ].

@@ -99,7 +99,7 @@ TESSERA v1.6 §1.3 L572, §2.1 L912; and slice 5o's entry type, L907):
   prefix gave it: two dependencies on one object with no completion between them that changed it
   name the same `version`.
 - **A refusal**: `notAdmitted` with `"LimitExceeded(dependencySet)"`, a dependency set past its
-  bound of 10,000 objects (Appendix A L3292; the reason's spelling is the port's, as for the other
+  bound of 10,000 objects (Appendix A L3294; the reason's spelling is the port's, as for the other
   bounds), nothing recorded.
 - **An observation of publication** is an entry of type `publicationObservation` (TESSERA v1.6
   L907: the type `PublicationObservation`), its record `{"observation": "publication"}` as in
@@ -175,7 +175,7 @@ closed sessions to retired ranges):
   the oldest record goes first, and a record that alone passes the bound is not kept.
 - **A refusal** (TM6's slice 6e): `notAdmitted` with `"LimitExceeded(openSessions)"`, the first
   use of a session the home has not recorded while it holds as many recorded open sessions as the
-  profile allows (§1.4 L617, L1093; Appendix A L3321). It is never the answer for a recorded
+  profile allows (§1.4 L617, L1093; Appendix A L3323). It is never the answer for a recorded
   session, nor to a close, and it records nothing.
 - `"version": 8`. Everything else is version 7's. A version 7 history writes a compaction of a run
   whose range and run are one session as that session's `compact`, with its disposition, and cannot
@@ -249,6 +249,9 @@ did and version 11 could not say, and a count it had wrong):
   leader sent it, by when the leader is deposed or gone, its attempt reported unknown and a later
   attempt authorized and handled (§6.4.2 L1638: "A worker lease expiring does not prove its
   earlier packet cannot arrive"). In versions 9 to 11 such an event says only when it was handled.
+- **The operator's `reconcile` that resolves an item says what it rests on**: `finding`,
+  `"ordered"` or `"notOrdered"` (below, the `journal` event; §6.4.2 L1638, v1.6's seventh draft: "A
+  resolution stating that no order was made needs the same finding").
 - **`shop-2` gains three requests** (below): `enqueueMany: n`, a request with up to sixteen
   effects; `keepItems: c`, which publishes new mutable objects that the shop keeps; and
   `countOf: label`, until now a query alone.
@@ -421,8 +424,8 @@ answered `outcomeUnknown` (§1.4, rule 5: "`Unavailable(reason)` ... is not a su
   session at a home', and for a `close`, §1.5); in version 3 also `"UnstagedDependency"` (§1.2
   rules 3 and 6: a declared dependency not staged, an attempt shed early among them) and
   `"LimitExceeded(stagedBytes)"` (§1.2 rule 6: the declared dependencies do not fit the staged-byte
-  bound); in version 5 also `"LimitExceeded(dependencySet)"` (Appendix A L3292); in version 8
-  also `"LimitExceeded(openSessions)"` (§1.4 L617, L1093; Appendix A L3321: the first use of a
+  bound); in version 5 also `"LimitExceeded(dependencySet)"` (Appendix A L3294); in version 8
+  also `"LimitExceeded(openSessions)"` (§1.4 L617, L1093; Appendix A L3323: the first use of a
   session while the home holds as many recorded open sessions as the profile allows, never for a
   recorded session; TM6's slice 6e); in version 9 also `"OutboxBacklogExceeded"` (§2.4 L1022:
   an effect-producing request whose items do not fit what is left of the outbox quota, refused
@@ -515,6 +518,10 @@ test's own reconciliation, with the answer the caller got.
   and `attempt`, its last; with `"unknown"`, no `attempt`.
 - `op` `"reconcile"` (no `home`: the test as the operator, §6.4.5 L1783): `effectId`,
   `"resolution": "resolve" | "another"`; `answer` `"resolved"`, `"retryable"` or `"refused"`.
+  From version 12 a `reconcile` with `"resolution": "resolve"` also carries `finding`, whatever the
+  answer: `"ordered"` where the operator resolves the item on an order that the recipient holds
+  under the effect ID, `"notOrdered"` where the resolution states that no order was made (§6.4.2
+  L1638). One with `"another"` carries none: it states what `"notOrdered"` does.
 - `op` `"forget"` (version 11; no `home`: the test making the journal fail its assumption, §6.3):
   `effectId`; `answer` `"forgotten"` (or `"unknown"` for an effect it did not know). The journal
   forgets that effect and the registration's bytes; the other effects the registration named stay
@@ -889,7 +896,8 @@ again (§1.5). Once its session is closed, a key with no completion is never adm
 
 A simulated world's `historyLines` writes version 12 for every run (TM6's slice 6o): version 11's,
 with the attempt and the time of sending of each call to the recipient, which the world notes as a
-leader's call leaves it (`TesseraWorldDispatch`), and with `shop-2`'s three further requests. From
+leader's call leaves it (`TesseraWorldDispatch`), with what a resolution of the test as the operator
+rests on, and with `shop-2`'s three further requests. From
 slice 6m it wrote version 11: version 10's, with the test's `forget` of an effect at the journal
 where a case makes the journal fail its assumption, and the home's `unresolvedDelivery` change of
 an item it held `registered` or `dispatching` once a `lookup` of it answers `unknown`. From slice

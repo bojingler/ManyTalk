@@ -157,7 +157,7 @@
 //!   §1.5 L876);
 //! - **(K)** `OutboxBacklogExceeded` only after evaluation, and only for a request whose items do
 //!   not fit what is left of a quota (§2.4 L1022, L1079); a mutation that adds no item is never
-//!   refused for the quota (L1023; L2869);
+//!   refused for the quota (L1023; L2871);
 //! - **(R)** a registration of a key takes effect at a journal that holds none for it (none yet,
 //!   or one it lost) only while the home holds the key's items `Pending`: a key whose items the
 //!   home holds `Registered` or later is registered again only by a reconciliation (§6.4.1 L1620:
@@ -252,7 +252,7 @@
 //! row 3 waits for reconciliation; the tests `a_lost_registration_*` and the sweep run it, and
 //! seven faults of the home, the operator or the new registration show (R), (B), (N), (O), (C) and
 //! (A) falling without those answers. An eighth, an attempt authorized while the home holds its
-//! item `Pending` (L1616, L2859), shows (P) and (B) falling, and with the loss (N) and (O) as
+//! item `Pending` (L1616, L2861), shows (P) and (B) falling, and with the loss (N) and (O) as
 //! well.
 //! *The recipient*: `createIfAbsent` atomically creates one order or recognizes it (§6.4.2), a
 //! recipient without idempotency makes one order for each dispatch it handles (a crash of it is a
@@ -302,7 +302,7 @@
 //! model of migration. The allocation of effect IDs from reservations and `AllocationExhausted`
 //! (§6.4.1 L1590): the 0a model's. Raft, readiness and batching (the 0a model's), and the
 //! batching of several `OutboxControl` changes beyond a key's registration, which L1616 allows
-//! except for `Registered` with a change that follows an authorization (the fault of L2859).
+//! except for `Registered` with a change that follows an authorization (the fault of L2861).
 //! Workers apart from the leader, while its term lasts: the leader and the workers that dispatch
 //! for it are one actor, and what a worker holds and has not sent is what the leader holds. A
 //! deposed leader dispatches nothing itself: its dispatch is one sent before the change of leader
@@ -340,7 +340,7 @@
 //! Each [`Fault`] is a switch whose run yields a counterexample, each asserted by a test of its own
 //! (`fails`, naming the properties it breaks, or `stuck`, finding the obligation that a fair
 //! behaviour leaves undischarged): L2856 (a pending item that blocks retirement and session
-//! compaction, by progress alone); L2869 (a refusal for the outbox quota at the slot's checks); a
+//! compaction, by progress alone); L2871 (a refusal for the outbox quota at the slot's checks); a
 //! second automatic authorization at a recipient without idempotency (§6.4.2 L1638); a dispatch
 //! before registration (L1602, L2728); compaction before the journal's acknowledgement; a home
 //! that leaves `UnresolvedDelivery` without a reconciliation (L1616); the quota check skipped, at
@@ -361,13 +361,13 @@
 //! it on a finding of what the recipient holds and what is in flight alone, leaving out an attempt
 //! that a leader holds unsent (L1620, L1638), and a new registration that does not carry the state
 //! reconciliation found, so that the journal authorizes an item found resolved (L1622); and
-//! L2859's attempt authorized while the home holds its item `Pending` (L1616), which a loss turns
+//! L2861's attempt authorized while the home holds its item `Pending` (L1616), which a loss turns
 //! into a second order once the home registers the item again as any pending item. Of the other
-//! faults of L2837–L2977 none involves an outbox item: they concern staging and queries, the
+//! faults of L2837–L2979 none involves an outbox item: they concern staging and queries, the
 //! session records and the ledger, allocation, restoration and fences, and are left to the models
 //! of those (the staging, query, 0a and reclamation models). L2854's second half (work that
 //! allocates nothing refused for a spent reservation) touches effect-ID reservations (§6.4.1
-//! L1590), which the 0a model's allocation covers; L2967–L2971 and §7.6 L2686 (no dispatch after a
+//! L1590), which the 0a model's allocation covers; L2969–L2973 and §7.6 L2686 (no dispatch after a
 //! restoration) need a restoration, which this model has not.
 
 use std::collections::hash_map::DefaultHasher;
@@ -561,7 +561,7 @@ enum Fault {
     /// The evaluation checks the home's quota and not the group's (§2.4 L1008, L1018:
     /// "Accounting must include concurrent work across homes in the group").
     GroupQuotaUnchecked,
-    /// L2869: the quota checked at the slot, before the evaluation: a mutation that may add items
+    /// L2871: the quota checked at the slot, before the evaluation: a mutation that may add items
     /// is refused while the quota is exhausted.
     QuotaAtTheSlot,
     /// A leader that finds at the journal an open attempt it did not get takes it for its own and
@@ -612,7 +612,7 @@ enum Fault {
     /// acknowledgement (the fifth draft's path; §6.4.1 L1622 of the sixth: "compacted once the
     /// journal acknowledges it in the new registration").
     EvidenceOutsideTheJournal,
-    /// L2859: the leader asks for an authorization while its home still holds the item `Pending`:
+    /// L2861: the leader asks for an authorization while its home still holds the item `Pending`:
     /// its change to `Registered` is batched with the `Dispatching` change that follows the
     /// authorization, and it dispatches before that batch commits (§6.4.1 L1616: "No attempt is
     /// authorized for an item until the home has committed its change to `Registered`").
@@ -1250,7 +1250,7 @@ impl Outbox {
         // The leader's calls to the journal.
         if s.journal_up {
             // L1616: an authorization only once the home has committed `Registered`; the fault
-            // asks for it while the home still holds the item `Pending` (L2859).
+            // asks for it while the home still holds the item `Pending` (L2861).
             if (it.home.in_flight()
                 && matches!(it.know, Know::Reg | Know::Retry(_) | Know::Again(_)))
                 || (fault == Some(Fault::AuthorizeWhilePending)
@@ -3252,7 +3252,7 @@ fn fault_l2849_a_pending_item_blocks_retirement() {
     );
 }
 
-/// L2869: a refusal for the outbox quota at the slot's checks, before the evaluation. The
+/// L2871: a refusal for the outbox quota at the slot's checks, before the evaluation. The
 /// conditional mutation is refused while the quota is full (K), and, with the delivery
 /// unresolved for ever, is never decided.
 #[test]
@@ -3490,7 +3490,7 @@ fn fault_a_new_registration_over_an_unseen_authorization() {
     );
 }
 
-/// L2859 (§6.4.1 L1616): an attempt authorized for an item that its home still holds `Pending`,
+/// L2861 (§6.4.1 L1616): an attempt authorized for an item that its home still holds `Pending`,
 /// its `Registered` batched with the `Dispatching` that follows, and dispatched before that
 /// batch commits. The journal loses the registration; the leader, its report refused, knows the
 /// item only as `Pending`, as a new leader would, and registers it again on its own as any

@@ -8,8 +8,9 @@ and the spikes of `tessera/src/Tessera-Spikes` only. Its number is the branch's 
 decisions are T1, T2, …: it gets its ADR number, and they their D-numbers, when the branch merges
 into `main`, which is its outcome (T5).
 Date: 2026-11-24
-Spec: TESSERA v1.6, its sixth draft since 2026-12-18 13:19 (its fifth from that noon, its fourth
-from that morning, its third from 2026-12-17, its second from 2026-12-15; v1.5's fourteenth draft until 2026-12-05)
+Spec: TESSERA v1.6, its seventh draft since 2026-12-23 (its sixth from 2026-12-18 13:19, its fifth
+from that noon, its fourth from that morning, its third from 2026-12-17, its second from 2026-12-15;
+v1.5's fourteenth draft until 2026-12-05)
 ([`spec/TESSERA_foundation_specification.md`](../../spec/TESSERA_foundation_specification.md))
 §0 to §2, §6.1 to §6.5, §7.1, §8, Appendix A; its reproducibility part, edition 16
 ([`spec/TESSERA-A1-edition-16.md`](../../spec/TESSERA-A1-edition-16.md)), R1 to R8; the Foundation
@@ -568,7 +569,7 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 | H10 | A clean block described as its home method, its index and its captured values, and a closure rebuilt from them, for the block form of a request (TESSERA §1.2; edition 16 R2's block value, R6); the branch's decision T18 | TM1 | S–M |
 | H11 | Bulk byte copies as kernel primitives, so that the encoding (E) copies a byte string in one primitive instead of an image loop: `ByteBuffer >> replaceFrom:to:with:startingAt:` over the row `byteBufferReplaceFrom`, a managed write through the access mode whose range an attempt undo-logs once per 64-bit unit, the inherited loop's result for every input, overlapping ranges of one buffer included; `ByteArray >> copyFrom:to:` over the pure row `byteArrayCopyFrom`; both transactional and in Level 0's third column; built by slice tessera-hood-bytes | TM1, at the administrator's go-ahead (2026-11-26): a transition at the profile's bound took about 6 s to commit, most of it copying bytes | S |
 | H12 | A node process (the branch's decision T28): `manytalk run --no-step-limit`, the evaluation without the step budget of 200 million steps of its own, until it answers or the process is stopped by `SIGTERM` or `SIGINT` (their default action), its Transcript not kept in the host's memory; and `run --project … --build-dir <dir>`, the project's image built into `<dir>/<name>.mtimage`, so that the nodes started together on one project each write and load their own and nothing lands in the project's `build/`; built by slice tessera-hood-run | TM3 | S |
-| H13 | A clock that keeps counting while the machine sleeps, for a lease holder's timer (TESSERA's Appendix A L3326: "on a timer that keeps counting while its machine is suspended"; §6.4.3; the branch's decisions T43 and T46): `SystemClock class >> continuousMicros` in Web-Server over the row `clockContinuousMicros` (an external effect, as `clockMonotonicMillis` is), microseconds since the machine's boot, never decreasing, the same clock for every process of the machine; `mt_platform::continuous_micros` — `clock_gettime` with `CLOCK_MONOTONIC` on macOS and with `CLOCK_BOOTTIME` on 64-bit Linux, `QueryInterruptTime` on Windows (ADR-007 amended) —, `mt-net` depending on `mt-platform` on every platform; where there is none the primitive fails and no lease is granted; built by slice tessera-hood-clock | TM4 (slice 4f: fencing mechanism 3's lease) | S |
+| H13 | A clock that keeps counting while the machine sleeps, for a lease holder's timer (TESSERA's Appendix A L3328: "on a timer that keeps counting while its machine is suspended"; §6.4.3; the branch's decisions T43 and T46): `SystemClock class >> continuousMicros` in Web-Server over the row `clockContinuousMicros` (an external effect, as `clockMonotonicMillis` is), microseconds since the machine's boot, never decreasing, the same clock for every process of the machine; `mt_platform::continuous_micros` — `clock_gettime` with `CLOCK_MONOTONIC` on macOS and with `CLOCK_BOOTTIME` on 64-bit Linux, `QueryInterruptTime` on Windows (ADR-007 amended) —, `mt-net` depending on `mt-platform` on every platform; where there is none the primitive fails and no lease is granted; built by slice tessera-hood-clock | TM4 (slice 4f: fencing mechanism 3's lease) | S |
 | H14 | The read set of an attempt, for a turn's dependency set (TESSERA v1.6 §1.3 L572: "each published object of the turn's own home that it read, tested, or stored into, counted once"; the administrator's decision of 2026-12-05, the v1.6 port impact's item 2: a read set of the own home's objects only): `Transaction class >> recordReads` and `readObjects` in Kernel-Transactions over the rows `transactionRecordReads` and `transactionReadObjects` (process state, transactional). From `recordReads` until the attempt ends the attempt records the distinct objects whose contents its code reads as owned storage — slots, bytes and words, by bytecode and by primitives, told to the mode by the barrier (`AccessMode::read_owned`, empty for `Plain`) —, never its own allocations, completed values and read-only objects (tag 1), runtime-protected objects (tag 0), shared storage or an object's header; `readObjects` answers them once each, in the order of their first read. A retry or an abort drops the record, an `atomicNested:` layer's end keeps its reads; a recording attempt runs interpreted, and `parallelCollect:` and its kin are refused while it records, as is `recordReads` inside a member (ADR-019 B.3 and C.12 as amended); built by slice tessera-hood-readset; the home maps the answer to its published objects as it maps `writtenObjects` (H2) | TM5 (v1.6 L572) | M |
 
 Optional, only on evidence: a strict gate refusing diagnostics in a turn's transaction; a mark
@@ -1311,7 +1312,7 @@ its first slice (allocation by term, above):
   wants (messages, timers, became leader, stepped down, committed through); one vote a term, the
   log-up-to-date rule, the consistency check and suffix truncation, a leader's commit of the
   highest index of its own term a majority holds (never an earlier term's by counting alone,
-  §7.8 L2975), a store that fails its checksum silencing its node.
+  §7.8 L2977), a store that fails its checksum silencing its node.
 - **The world** (`TesseraWorld`, one actor): time, the network (seeded delays, cut links,
   partitions), the voters, scripted faults (crash, restart, partition, heal, a dropped reply, an
   armed crash point), the callers' deliveries and replies (its history), and the homes — one
@@ -2083,7 +2084,7 @@ conformance report. The administrator decided its open questions on 2026-12-02:
 
 - **T38, the claim.** By the text, 0a also enables the trust layer's first part (the suite,
   secure channels with their bounds, credentials issued out of band at initialization, the floor
-  statement; L2045–2051, L2105) and `CodeControl` with resident code (L2092, L3327). TM4 claims
+  statement; L2045–2051, L2105) and `CodeControl` with resident code (L2092, L3329). TM4 claims
   0a with both as differences that MT-P0-1 states, as L560–562 allow: the trust layer comes with
   TM7, and `CodeControl` in a later step of its own (the plan's "a later step of its own").
 - **T39, the leases.** Mechanism 3's lease cases run with the profile's 60-minute leases on the
@@ -2096,12 +2097,12 @@ conformance report. The administrator decided its open questions on 2026-12-02:
   at the observation's revision, so the port logs edition 16's answer 4 and answers 8 and 9 go.
 - **T41, the authority.** Across processes the Phase 0 identity authority, which grants the
   leases, is a fourth process with a data directory of its own, which the nodes reach over
-  loopback; on the simulated group it is an actor of its own. L3328 wants a separate durable
+  loopback; on the simulated group it is an actor of its own. L3330 wants a separate durable
   store, and TM3's copies of the authority, one built in each node process, cannot grant leases.
 
 **Findings against the text**, collected for the administrator and not acted on:
-- The lease row (L3326) has no clause letting gate runs scale it, unlike `T_retire`, `T_session`
-  and the disposition period (L3315, L3319, L3320); L2383 and L2705 then need leases of an hour.
+- The lease row (L3328) has no clause letting gate runs scale it, unlike `T_retire`, `T_session`
+  and the disposition period (L3317, L3321, L3322); L2383 and L2705 then need leases of an hour.
 - `RetiredRequest(WasCommitted | WasRejected)` (L691) has no encoding: edition 16's OBS answer 4
   carries no disposition (A1 L299).
 - Certified coverage is 0c (L2097), yet a close on the authority's certification is recorded as
@@ -2169,7 +2170,7 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     copy `{ home. cut. C }` (a sixth field, `TesseraPeerWire`'s `#copy`), and a leader's voter
     keeps one per peer, as it keeps `matchIndex`; a new leader learns them in its first round.
     The home asks its port who holds which copy (`holders`).
-  - **Qualification** (L800, L3323). A leader that stored a copy asks, a sixteenth of the tick
+  - **Qualification** (L800, L3325). A leader that stored a copy asks, a sixteenth of the tick
     interval apart, until verified copies with one checksum are on two voters (`TesseraProfile
     checkpointCopies`); it then has its voter append `INC [73, homeId, cut, C, holders,
     committedPosition, reading]`, the inclusion record, which carries a tick taken as the voter
@@ -2193,7 +2194,7 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     and a turn that fails holding the world's baton stops the run without a word: the inclusion's
     holders are made read-only at every level. The kernel's Array has no `at:ifAbsent:`.
 - **Prefix drops and snapshot transfer** (slice 4b, second part; 2026-12-02).
-  - **Who drops what** (§2.4, L1004, L3323). A replica that applied an `INC` naming a later cut
+  - **Who drops what** (§2.4, L1004, L3325). A replica that applied an `INC` naming a later cut
     has its voter's store drop the log's prefix through that cut (port `compactThrough:`, sent
     once the entry's transaction is over), and the store drops it only as far as its own
     verified copy covers: a voter without the copy keeps its log, so every allowed single loss
@@ -2381,7 +2382,7 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     less than the period); the bound dropping the oldest record first; markers and records
     across a restart from a copy. `TesseraRequestsTest`: the façade's signals.
 - **Bounds: the outbox quota and `maxBatch`** (slice 4e, first part; 2026-12-02; §2.4
-  L1006–1025, §1.5 L876, §2.5 L1055–1058, Appendix A L3280, L3296, L3314).
+  L1006–1025, §1.5 L876, §2.5 L1055–1058, Appendix A L3282, L3298, L3316).
   - **The charge.** A pending item is charged to the outbox quota at its full self-contained
     size when its transition is admitted (L876). The leader evaluates before it proposes, so it
     knows every part of each item but what the entry's commit gives it: the term, the index and
@@ -2416,7 +2417,7 @@ conformance report. The administrator decided its open questions on 2026-12-02:
   - **Phase 0a.** No item leaves the outbox before Phase 0c's registration and dispatch (TM6),
     so a full outbox refuses effects for good; item 4 of the drain test (L2486–2493) and its
     repetition with an `UnresolvedDelivery` are 0c's.
-  - **`maxBatch`.** The configuration carries it (L3280, §7.1 L2079): 1, and any other value is
+  - **`maxBatch`.** The configuration carries it (L3282, §7.1 L2079): 1, and any other value is
     refused, since home batches (§1.2 L529) are optional in Phase 0 and not built. The history
     format's version 2 (4g) writes it for the checker and the model.
   - **The configuration.** It adds `outboxQuota` and `maxBatch`, the profile's values by
@@ -2429,7 +2430,7 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     a mutation without effects, a strict read and a retry of a recorded key answered); the
     configuration's defaults, copies and `maxBatch`.
 - **Bounds: storage classes and the control-record bound** (slice 4e, second part; 2026-12-02;
-  §2.4 L1006–1025, Appendix A L3294, L3310–3313, §7.3 L2543–2548). Slice 6i2 (2026-12-22; TM6's
+  §2.4 L1006–1025, Appendix A L3296, L3312–3315, §7.3 L2543–2548). Slice 6i2 (2026-12-22; TM6's
   notes) replaces what this note says of the normal share and of the per-home quota, which was
   one ceiling on the entries of a group's one home.
   - **Classes.** Every entry type has a storage class (`TesseraProfile storageClassOf:`):
@@ -2472,7 +2473,7 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     dropped (L1025). A leader whose block its readiness share cannot hold is unready and answers
     as one that leads no term; the share is there so that this does not happen.
   - **The control record bound.** Each control entry of the port is one record, within 256 to
-    an entry; the largest, a retirement of 1,024 keys, is about 51 KiB, under 64 KiB (L3294).
+    an entry; the largest, a retirement of 1,024 keys, is about 51 KiB, under 64 KiB (L3296).
   - **Not yet.** The report of a withheld interval as a missing dependency of row 5, the
     refusals left out of the offered load, and the run that has storage and cuts no checkpoint
     (L2546–2548) are 4g's report. The general exhaustion case across several homes (L2497) is
@@ -2487,7 +2488,7 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     compact and the refused sale commits under its key; the profile's shares and the classes of the
     types; every control entry under the bound at the largest integers.
 - **The identity authority's journal and its leases** (slice 4f, first part; 2026-12-02 23:5x
-  to 2026-12-03 00:0x; §1.1.1, §6.4.1, §6.4.3 L1692–1717, L1561, L1563, L1578, L3326, L3328; the
+  to 2026-12-03 00:0x; §1.1.1, §6.4.1, §6.4.3 L1692–1717, L1561, L1563, L1578, L3328, L3330; the
   TESSERA session's 4f design and its decisions on Q1, Q6, Q7).
   - **The journal** (`TesseraAuthorityJournal`). Every act that changes the authority's state is
     one record, an Array of TCE-1 values, appended and made durable before the act is answered;
@@ -2508,7 +2509,7 @@ conformance report. The administrator decided its open questions on 2026-12-02:
   - **The clock** is a durable lower bound (Q7): the largest reading the journal holds starts a
     restarted authority, and ACLK records a reading once the clock has gone a minute past the
     last recorded one. Time stands still while the authority is down: Δ_guard then waits longer
-    in real time, which is safe, and sessions expire later by the downtime, during which L3328
+    in real time, which is safe, and sessions expire later by the downtime, during which L3330
     certifies no expiry anyway.
   - **Leases.** `requestLease:at:` takes `{ holder. group. request }`: a voter that the genesis
     lists (the port believes the claimed machine ID until TM7, Q8), the one group, numbered 1
@@ -2578,7 +2579,7 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     process H13's clock that counts through sleep (T43), so that no suspension detector is
     needed. `requestDue` answers a new request when no live lease holds more than the margin
     M, or the outstanding one again, its ID unchanged, on Appendix A's backoff (50 ms doubling
-    to 5 s, L3303); IDs are C over `[machine, group, bootNonce, counter]`, cut to 16 bytes, so
+    to 5 s, L3305); IDs are C over `[machine, group, bootNonce, counter]`, cut to 16 bytes, so
     unique for the holder's life (Q1); the first sending's reading is taken once (L1691).
     `take:` verifies a grant (type 13, the authority's credential as role 2 under the floor,
     subject group, holder, request, fence `[7, servingEpoch]`) and keeps the latest-ending one;
@@ -2686,8 +2687,8 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     home open costs 5,073 events (and about a second in the image), three transitions renewing
     all three leases (boot, 30 and 60 minutes). Tested (`TesseraLeaseTest`): every voter leased
     and no violation before a request commits, the lineage's mechanisms `#(2 3)` (L1646, L2549);
-    one transition of three grants at boot (L2709, L3326); renewal at the margin over 70 minutes
-    with no voter unleased (L3326). Every other group case runs as before.
+    one transition of three grants at boot (L2709, L3328); renewal at the margin over 70 minutes
+    with no voter unleased (L3328). Every other group case runs as before.
   - **Every group case under leases** (fourth step, 11:1x). `TesseraGroupCase usesLeases` is
     true: every test of a home on the simulated group runs under mechanism 3 from its lineage's
     first entry, as Phase 0a's gate runs (L2549), with the authority's traffic instant
@@ -2791,7 +2792,7 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     Once a second it closes the sessions whose lifetime ended (`closeExpiredAt:`, which also
     writes ACLK); their certifications go nowhere yet. Its clock is the reading the journal's
     replay leaves plus what the clock that counts through sleep has counted since (H13), read
-    afresh for every act (L2706), standing still while the process is down (L3328).
+    afresh for every act (L2706), standing still while the process is down (L3330).
   - **A node under it.** `runNode:…authorityPort:…` asks the authority for the facts until it
     answers and keeps them in its data directory, the answer's bytes as one record of the store's
     form (length, body, C), so that a node starts again while the authority is down (L2384); a
@@ -2841,7 +2842,7 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     they keep (no commit until it was back, then within 60 s).
   - **Not yet.** A session's close and certification across processes (records 3 and 4), Q13's
     record once a pass.
-- **Further ranges** (slice 4f5, from 2026-12-03 15:4x; §1.1.1, Appendix A L3329; §7.2
+- **Further ranges** (slice 4f5, from 2026-12-03 15:4x; §1.1.1, Appendix A L3331; §7.2
   L2410–L2420; 4f's Q12).
   - **Keyed at the authority.** `TesseraAuthority range:of:for:incarnation:` answers the range of
     a kind with that number among those reserved to the home's incarnation, in the order they
@@ -3160,7 +3161,7 @@ ADR-019 text before the build had gone far (its four points, then three more), a
 ## Implementation notes of slice tessera-hood-clock (H13, a clock that counts through sleep; 2026-12-02 23:42 to 2026-12-03 00:35)
 
 TM4's slice 4f needs it: the holder of fencing mechanism 3's lease must stop acting before its
-lease ends by a timer "that keeps counting while its machine is suspended" (Appendix A L3326;
+lease ends by a timer "that keeps counting while its machine is suspended" (Appendix A L3328;
 §6.4.3 L1693–1694), and a process restarted on the machine must read the same clock as its
 predecessor. Before the slice the kernel had `clockMonotonicMillis` — Rust's `Instant`
 (`clock_gettime(CLOCK_UPTIME_RAW)` on macOS, `CLOCK_MONOTONIC` on Linux, `QueryPerformanceCounter`
@@ -3535,8 +3536,8 @@ survey of the tree.
 
 **Findings against the text** (for the administrator; not acted on):
 
-1. **One group, and cases that need two.** P0-default-22 has one group of three voters (L3276)
-   and up to 64 homes (L3277), and Phase 0b adds "more than one home in the group" (L2042). In
+1. **One group, and cases that need two.** P0-default-22 has one group of three voters (L3278)
+   and up to 64 homes (L3279), and Phase 0b adds "more than one home in the group" (L2042). In
    one group every home has the same leader, which is a replica, and so a supplier, of every
    home. Yet §7.2 declares objects "whose only suppliers are a group that does not answer"
    (L2246, L2250), §1.2 has a home whose leader cannot be reached while the staging home's can
@@ -3556,7 +3557,7 @@ survey of the tree.
    and the port's reading stands. The repository then held the fourteenth draft; the seventeenth
    came with v1.6 (below).
 3. **The dependency set and staged reads.** The transition charge counts 32 bytes for each
-   object of the turn's dependency set (L570, L3293); whether a staged object of another home
+   object of the turn's dependency set (L570, L3295); whether a staged object of another home
    that the turn reads belongs to it is not said. The port keeps no read set (difference 4):
    its dependency set is what the entry records, staged objects are not recorded, and they are
    not charged.
@@ -3573,7 +3574,7 @@ survey of the tree.
 7. **"At most twice"** (L441) leaves out the further waits after a floor refusal that L438 and
    L951 count. Wording only.
 8. Collected members appear in cases of a step in which deletion is disabled (L2295, L2296,
-   L2299; L3330, L463). The port skips those parts and says so. Where the behaviour is the same,
+   L2299; L3332, L463). The port skips those parts and says so. Where the behaviour is the same,
    a replica that lags the member's publication stands in for it (slice 5e6: L2295, and L2299 but
    its repeat); L2296's first part has no such stand-in, since a supplier at the answer's revision
    holds the member, and is not run.
@@ -3757,8 +3758,8 @@ recipient without idempotency, a leader not resuming it as its own (L1638), and 
 broken variant (L2857); §2.4's backlog isolation reads "resolved" (L1020); the delay of a session in
 a range runs from the closure that first closed it (L857, L2530, L2532); the time within which
 condition 4 is met refers to §1.5's statement with the rate bound and the tick interval (L2833,
-L3318); step 10's count runs again from the request whatever the answer (L2533); the journal's
-assumption names its dispatch and reconciliation state (L2798); and L2860 names the authority as
+L3320); step 10's count runs again from the request whatever the answer (L2533); the journal's
+assumption names its dispatch and reconciliation state (L2798); and L2862 names the authority as
 the party that never closes. No other rule, response, record or encoding changes. The draft is
 committed unedited, and the port's line numbers were mapped to it (3,745 references in 143 files).
 
@@ -3778,7 +3779,7 @@ and the text says that a leader that commits another entry first cannot tell the
 and runs the case as it does and again with a leader made to tick first, as the port does. §7.8
 lists two broken variants more: a new registration at a recipient without idempotency on a finding
 of what the recipient holds and what is in flight alone (L2858), and an attempt authorized for an
-item its home still holds `Pending` (L2859). No other rule, response, record or encoding changes.
+item its home still holds `Pending` (L2861). No other rule, response, record or encoding changes.
 The draft is committed unedited, and the port's line numbers were mapped to it (323 references in 42
 files: those from L2858 on move by two lines).
 
@@ -3815,6 +3816,17 @@ key or opens one, and later decisions for the key go into it (the fifth draft's 
 acknowledges it in the new registration, in place of the fifth draft's compaction on evidence
 reconciliation gives. No value or encoding changes; edition 16's files are unchanged. The draft is
 committed unedited.
+
+**TESSERA v1.6, its seventh draft (2026-12-23).** The administrator's revision answers the two
+questions of slice 6o (findings 13 and 14), in three lines changed in place (L152, L1620, L1638)
+and two added to §7.8's list of what a model must break (L2859, L2860), so every line from L2859 on
+moves by two. §6.4.2 L1638: an attempt that a leader holds unsent when its item enters
+`UnresolvedDelivery` is not sent, and the leader reports it to reconciliation, with a loss or
+without one; and a resolution stating that no order was made needs the finding that a further
+attempt needs, none held unsent and none in flight, where one that rests on an order found needs
+none. §6.4.1 L1620 follows: after a loss the leader reports what it holds "as for any item that
+enters that state", never sends it, and a further attempt comes under a new registration. No value
+or encoding changes; edition 16's files are unchanged. The draft is committed unedited.
 
 **What the port decides itself:**
 
@@ -4776,8 +4788,8 @@ every reachable state, and progress per key over the graph restricted to the sta
 key is owed a decision, which is exact under weak fairness; the same check shows that rises of the
 floor without end keep no waiting attempt from a place (L2810). Fairness and dependencies are
 published in the file's header, and no case assumes a reply within the deadline, a cache's
-content, or a supplier that answers. Every staging fault of L2863–L2875, L2887–L2891 and L2855,
-and further ones of L2901–L2942 (36 in all), yields its counterexample, as do two variants of
+content, or a supplier that answers. Every staging fault of L2865–L2877, L2889–L2893 and L2855,
+and further ones of L2903–L2944 (36 in all), yields its counterexample, as do two variants of
 L2796 in which a dependency fails (a reservation given out again, a timer that stops). Nineteen
 tests run in about 15 s, the largest configuration at 288,722 states. Not modelled: queries with
 declared dependencies (L2822, L2823; with slice 5h), home batches, and the quantities of
@@ -4806,8 +4818,8 @@ admission rested on it; every member an evaluation may serve served by it; a fai
 and answered only after its `NoOp`; every delivery answered by the first attempt staged after it
 arrived, at the latest. Witnesses pin the configurations to §7.2's cases (L2317, L2330 and its
 repeats, L2336, L2341), and a sweep checks all 208 combinations of the model's switches (823,846
-states). The faults of L2891's query half, L2892, L2893 (one leader with §7.2 L2341's), §7.2 L2321,
-L2855, L2875, L2876 and L2904 yield their counterexamples, L2904's by the progress check alone, as
+states). The faults of L2893's query half, L2894, L2895 (one leader with §7.2 L2341's), §7.2 L2321,
+L2855, L2877, L2878 and L2906 yield their counterexamples, L2906's by the progress check alone, as
 do two seeded defects of L2823's clauses and a variant in which machine trust fails. Ten tests run
 in about 15 s. The model shows that §7.2 L2321's leader breaks no answer's order where the failure
 rests on another home's observation: the `NoOp` orders what the evaluation read of its own home. It
@@ -4844,11 +4856,11 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   session or the home recorded the session; the others wait for 6d. SCL keeps kind 1, a caller's
   close; its kind 2 is no longer written and still applies from older logs. The identity authority
   certifies a range of closed sessions (`certificationFrom:to:`, type 3, fence [2, high]), refusing
-  one that holds an open session or an ID it has not issued (L3235) — the authority's side of 6b,
+  one that holds an open session or an ID it has not issued (L3237) — the authority's side of 6b,
   built here for the tests. The history format writes an RSC of one session as that session's close,
   the record versions 2 to 6 know; an RSC of more sessions needs the format's version 7 (6f).
 
-- **Slice 6b, the identity authority certifies ranges** (§1.5 L812, L813, L821, L2539, L3235;
+- **Slice 6b, the identity authority certifies ranges** (§1.5 L812, L813, L821, L2539, L3237;
   2026-12-15). The authority keeps the sessions open there by ID with caller and issue reading, in
   the order of issue, and the sessions closed there as runs (`TesseraIdRuns`, moved to
   Tessera-Encoding, which every package requires). Before any act answers, and whenever its clock
@@ -4856,7 +4868,7 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   readings grow with the IDs and T_session is one for all, so the first session not expired ends the
   walk, which costs what it closes (measured: a scan of 10,000 open sessions took 22 ms, of 100,000
   would take about 220 ms per act). `closeExpiredAt:` answers the certifications of what its own
-  move of the clock closed. While as many sessions are open as its bound allows (Appendix A L3321:
+  move of the clock closed. While as many sessions are open as its bound allows (Appendix A L3323:
   100,000; ABND [90, bound] scales it for the suites, T64), it issues none:
   `TesseraOpenSessionsExceeded`, LimitExceeded(openSessions), nothing recorded. It certifies a range
   only of closed sessions it issued (type 3, fence [2, high], TS-STMT-01's form) and answers
@@ -4876,7 +4888,7 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   counts against the bound nor is answered open. One run at the profile's 100,000 is a gate run
   apart (10,000 issues took 0.9 s in the image).
 
-- **Slice 6c, a home asks for certification** (§1.5 L871; Appendix A L3322; §7.3 L2533, L2537;
+- **Slice 6c, a home asks for certification** (§1.5 L871; Appendix A L3324; §7.3 L2533, L2537;
   2026-12-15). A leader asks the identity authority for the runs closed there at or above the first
   session ID its coverage does not hold from 1001 (until 6d's horizon), once when it becomes ready,
   at least every `certificationEvery` (6 hours; a wake `{ #certify. term }`), and at once past
@@ -4917,7 +4929,7 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
 
   A session closed by its caller outside the coverage still compacts alone to its marker (SRT).
   The port's decisions:
-  - a retired range lies within certified coverage and the ranges retired before (L2862's broken
+  - a retired range lies within certified coverage and the ranges retired before (L2864's broken
     variant), so a marker outside the coverage is absorbed only once a certification covers it;
   - a run that only absorbs markers is committed (L2530).
 
@@ -5040,7 +5052,7 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   - Still to build: the whole sequence of steps 1 to 12 under such churn (a gate run apart from
     the suites), and L2520's late commit across a change of leader (slice 6n, below).
 
-- **Slice 6e, open sessions at a home** (§1.4 L617, L1093; Appendix A L3321; §7.3 L2539;
+- **Slice 6e, open sessions at a home** (§1.4 L617, L1093; Appendix A L3323; §7.3 L2539;
   2026-12-16). A home counts the sessions it has recorded that are open there
   (`openRecordedSessions`). A session record lasts from the first outcome under the session until
   its compaction; it is open unless closed at the home, alone or by a range. A retired session
@@ -5105,7 +5117,7 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   - *Its memory.* The dispatcher (`TesseraDispatcher`) is the leader's memory of its requests,
     begun afresh each term as the certifier is. A new leader therefore reports an earlier term's
     attempt as of unknown outcome. Failed requests wait Appendix A's backoff, 50 ms doubling to
-    5 s, without jitter so that a run stays a function of its seed (L3303).
+    5 s, without jitter so that a run stays a function of its seed (L3305).
   - *The world.* `TesseraWorldDispatch` keeps the journal and recipient inside the world, across
     the homes' crashes; mutable, they never cross to a test. It carries each request after a
     seeded delay, notes each call for the history, and injects the faults as events. The world
@@ -5210,12 +5222,12 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   standing for the profile's bounds; and an unbounded stream of sessions above a pin whose retired
   IDs fold into their ranges, which makes L2829's records independent of the number of sessions a
   finite check (a cycle issues sessions, and the maximum does not change with the window). Its 14
-  tests run in about 13 s; every reclamation fault of L2841 to L2960 that one home can show is
+  tests run in about 13 s; every reclamation fault of L2841 to L2962 that one home can show is
   found, the dependency variants for the timer and the authority show what falls, and the claims
-  L2877 to L2880 fail. `tessera_outbox_model.rs` models §7.8's outbox items: the lifecycle of §6.4.1
+  L2879 to L2882 fail. `tessera_outbox_model.rs` models §7.8's outbox items: the lifecycle of §6.4.1
   against the test journal and recipient of §6.4.5, reconciliation as the only way out of
   `UnresolvedDelivery`, the home and group quotas of §2.4 with §7.3's drain test, L2802's scoped
-  progress, and the outbox's deliberate faults (L2856, L2869 and eleven more), each with its
+  progress, and the outbox's deliberate faults (L2856, L2871 and eleven more), each with its
   counterexample; its 24 tests run in about 12 s, the largest configuration of 2.1 M states. It
   makes one reading explicit that the specification leaves implicit, and checks it: a leader that
   finds at the journal an authorized attempt it did not get treats it as possibly dispatched, since
@@ -5303,13 +5315,13 @@ does not yet model a journal that loses a whole registration (L1620), which the 
   recorded `Dispatching` and sent in the turn that receives the authorization
   (`journalAuthorized:reply:`), so a leader that learns of a lost registration holds no unsent
   authorization of it, and has none to report (L1620); and its L2520 case runs both ways already.
-- *The outbox model learns the fourth draft* (§6.4.1 L1616, L1620; §7.8 L2858, L2859; T27; by
+- *The outbox model learns the fourth draft* (§6.4.1 L1616, L1620; §7.8 L2858, L2861; T27; by
   an agent written apart, branch `tessera-outbox-l2857`, 2026-12-18). A property (P): no attempt is
   authorized before the home commits `Registered`. After a lost registration the leader withholds
   and reports every authorization it holds unsent, and the operator registers anew at a recipient
   without idempotency only on its proof that nothing under the lost registration was dispatched;
   the recipient's lack of an order proves nothing, so an item whose dispatch was lost stays
-  quarantined. Two faults more yield their counterexamples, L2859's attempt authorized while the
+  quarantined. Two faults more yield their counterexamples, L2861's attempt authorized while the
   item is `Pending` and a leader that sends after it found the loss; `UnseenAuthorization` is
   L2858's. 35 tests, about 24 s. Findings against the text, sent to the administrator: (6) L1620's
   proof and L1638's ordinary reconciliation differ on the same facts ("no order found, nothing in
@@ -5507,8 +5519,8 @@ does not yet model a journal that loses a whole registration (L1620), which the 
     its way, or held unsent, when a reconciliation allows another attempt, which before showed
     itself only by the call that arrived; and a second call under one attempt. What it cannot see:
     which leader made a call, and what that leader knew, since the events name none.
-  - **Two questions for the specification** (L1638), neither of which the port runs into: whether
-    a reconciliation that resolves an item as not ordered needs the finding that no call is on its
-    way, as one that allows another attempt does; and whether a leader may still send, for the
-    first time, an attempt it holds once the item is `UnresolvedDelivery`, where no registration
-    was lost. The checker accepts both and notes them.
+  - **Two questions for the specification** (L1638; findings 13 and 14), answered the same day by
+    v1.6's seventh draft: whether a reconciliation that resolves an item as not ordered needs the
+    finding that no call is on its way (it does), and whether a leader may still send, for the
+    first time, an attempt it holds once the item is `UnresolvedDelivery` where no registration was
+    lost (it may not, and reports it).

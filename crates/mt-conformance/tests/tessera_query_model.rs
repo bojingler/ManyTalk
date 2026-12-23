@@ -48,7 +48,7 @@
 //!   delivery was invoked, naming an observation of B made after it was invoked, and
 //!   `Unavailable(LimitExceeded(stagedBytes))` only of X published with a closure too large;
 //! - **(S)** a caller that saw X's publication commit is never told that X is not yet published
-//!   (L2892's and §7.2 L2321's counterexamples);
+//!   (L2894's and §7.2 L2321's counterexamples);
 //! - **(T)** with healthy suppliers, every delivery invoked after the publication completed is
 //!   answered as a fresh attempt would answer it: `true`, the constant, or, where X's closure no
 //!   longer fits, `Unavailable(LimitExceeded(stagedBytes))` (L2823, its second and fifth clauses);
@@ -139,11 +139,11 @@
 //! # Deliberate faults
 //!
 //! Each [`Fault`] is a switch; `every_query_fault_is_found` finds a counterexample with each,
-//! naming the properties it breaks: L2892, L2893 (with §7.2 L2341's leader), L2891's query half,
-//! §7.2 L2321's leader that answers a failure without a `NoOp`, L2875, L2855 and L2876 as they
+//! naming the properties it breaks: L2894, L2895 (with §7.2 L2341's leader), L2893's query half,
+//! §7.2 L2321's leader that answers a failure without a `NoOp`, L2877, L2855 and L2878 as they
 //! concern a query key, and two seeded defects of the clauses of L2823 (a failure logged as an
 //! observation; a fact about an object declared for testing alone counted for admission);
-//! `the_progress_fault_is_found` finds L2904's, as it concerns a query key, by the progress check
+//! `the_progress_fault_is_found` finds L2906's, as it concerns a query key, by the progress check
 //! alone. `the_noop_orders_what_a_home_reads_of_itself` shows that the leader of §7.2 L2321 breaks
 //! only (N) where X is of another home: the failure rests on B's observation, made after the
 //! delivery arrived, and the `NoOp` orders what the evaluation read of A itself.
@@ -223,26 +223,26 @@ enum Query {
 /// A deliberate fault of §7.8 (L2835 on) or of a clause of L2823, each a switch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Fault {
-    /// L2892: a joined delivery answered from an evaluation that used a fact that nothing was yet
+    /// L2894: a joined delivery answered from an evaluation that used a fact that nothing was yet
     /// published, requested before the delivery arrived — the leader ignores the facts that the
     /// evaluation used, and keeps only the rule for admission.
     ServeOnUsedFact,
-    /// L2893, and §7.2 L2341's "leader that counts only the facts that the evaluator consulted":
+    /// L2895, and §7.2 L2341's "leader that counts only the facts that the evaluator consulted":
     /// a joined delivery answered from an attempt whose binding fit only because such a fact gave
     /// X's declared closure no members. One leader shows both: the leader ignores admission.
     OnlyConsultedFacts,
-    /// L2891, its query half: two attempts of one query key staged and evaluated at once (a
+    /// L2893, its query half: two attempts of one query key staged and evaluated at once (a
     /// delivery while an attempt is in progress becomes an attempt of its own).
     TwoAttempts,
     /// §7.2 L2321: a leader that answers a failure without a `NoOp` (at its evaluation).
     FailWithoutNoOp,
-    /// L2875, as it concerns a query key: the next attempt keeps what the attempt before it
+    /// L2877, as it concerns a query key: the next attempt keeps what the attempt before it
     /// staged, and the leader takes it for its own.
     KeepAcrossAttempts,
     /// L2855, as it concerns a query key: a member received after the evaluation answered by its
     /// entry.
     AnswerLateMember,
-    /// L2876: a query's retry ordered at an earlier attempt's position: a delivery that arrives
+    /// L2878: a query's retry ordered at an earlier attempt's position: a delivery that arrives
     /// with no attempt in progress answered from the query key's last evaluation.
     RetryAtEarlierPosition,
     /// L2823, its third clause (§1.1.4, §2.3): a failure logged as a `StrictObservation`.
@@ -250,7 +250,7 @@ enum Fault {
     /// L2823 and §7.2 L2341, conversely: a fact about X declared for testing alone counted as one
     /// that admission rests on, so that one evaluation no longer answers both deliveries.
     TestFactRelied,
-    /// L2904, as it concerns a query key: the members that an evaluation could not serve left to
+    /// L2906, as it concerns a query key: the members that an evaluation could not serve left to
     /// wait for a further delivery (a retry that is never answered unless its caller sends
     /// another).
     NoNextAttempt,
@@ -1737,7 +1737,7 @@ fn the_noop_orders_what_a_home_reads_of_itself() {
     );
 }
 
-/// L2904, as it concerns a query key: a leader that leaves the members an evaluation could not
+/// L2906, as it concerns a query key: a leader that leaves the members an evaluation could not
 /// serve to wait for a further delivery breaks no safety property, and the progress check finds
 /// the delivery that no attempt answers.
 #[test]

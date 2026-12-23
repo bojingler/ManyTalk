@@ -4,7 +4,7 @@
 //! retired ranges and to a horizon, checkpoints with verified inclusion as an event apart from
 //! commit, and the commit of an entry as an event apart from its proposal (L2788); the cases
 //! "Bounded session-retirement records" (L2829), "Retirement under churn" (L2831) and "Late
-//! inclusion" (L2833); and the deliberate faults of L2837–L2977 that concern them. Written from the
+//! inclusion" (L2833); and the deliberate faults of L2837–L2979 that concern them. Written from the
 //! specification (v1.6) alone, never from the implementation; line numbers are the specification's.
 //!
 //! # What is modelled
@@ -179,26 +179,26 @@
 //! Each [`Fault`] is a switch. `every_reclamation_fault_is_found` finds a replayable counterexample
 //! with each, naming the property it breaks: L2841 (T); L2842 (K); L2843 (G, K); L2844 (P); L2845
 //! (R, K); L2846 (Q); L2847 (P); L2848 (P); L2850 (K); L2851, by retirement that keeps no per-key
-//! evidence (L806), (S, K, D); L2862, a range over the pin and a range without certification (G);
-//! L2868 (R); L2881 (T); L2949 and L2958, a fenced key answered `Unrecorded` (K); L2954 (V); L2955
-//! (V); L2957 (C); L2960 (C); and the two variants of the dependencies above, the first of which
-//! stands for L2964 too (elapsed time taken from a clock whose rate bound does not hold).
-//! `markers_only_exhaust_the_reserve` finds L2861 (B). `the_progress_faults_are_found` finds L2849
+//! evidence (L806), (S, K, D); L2864, a range over the pin and a range without certification (G);
+//! L2870 (R); L2883 (T); L2951 and L2960, a fenced key answered `Unrecorded` (K); L2956 (V); L2957
+//! (V); L2959 (C); L2962 (C); and the two variants of the dependencies above, the first of which
+//! stands for L2966 too (elapsed time taken from a clock whose rate bound does not hold).
+//! `markers_only_exhaust_the_reserve` finds L2863 (B). `the_progress_faults_are_found` finds L2849
 //! (a range closure that restarts the delays of sessions already closed: the range never advances)
 //! and L2857 (an abandoned session that is never closed pins the horizon without bound) by the
 //! progress check alone. `the_wrong_claims_fail` shows that each assertion that §7.8 forbids a
-//! model to make yields a counterexample: L2877, a commit required of a key whose session closed
-//! first; L2878, `ClosedSession` promised to every caller whose session closed first, whenever it
-//! observes; L2879, a bound in real time for an abandoned session to stop pinning the horizon (an
-//! authority that cannot be reached for a while); L2880, row 5, the bound of (L), or the record
+//! model to make yields a counterexample: L2879, a commit required of a key whose session closed
+//! first; L2880, `ClosedSession` promised to every caller whose session closed first, whenever it
+//! observes; L2881, a bound in real time for an abandoned session to stop pinning the horizon (an
+//! authority that cannot be reached for a while); L2882, row 5, the bound of (L), or the record
 //! bound asserted with no bound on the lag to verified inclusion (a home that cuts no checkpoint:
 //! nothing is reclaimed, (L) fails, and the stream's records pass the most that a home with
-//! checkpoints holds). Left out: the faults of L2837–L2977 that are not of reclamation (staging,
+//! checkpoints holds). Left out: the faults of L2837–L2979 that are not of reclamation (staging,
 //! queries, observations, allocation, admission and its statements, the status order of the 0a
 //! model, restoration and the fences of §6.4.3), which other models carry; L2856 (the outbox
-//! model's); L2882, a manifest counted as qualifying on one voter's copy (checkpoint replacement
+//! model's); L2884, a manifest counted as qualifying on one voter's copy (checkpoint replacement
 //! and the loss of a voter are not modelled; the qualifying manifest is the storage dependency);
-//! L2956, a request admitted under another caller's recorded session (admission, not reclamation).
+//! L2958, a request admitted under another caller's recorded session (admission, not reclamation).
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -248,8 +248,8 @@ const C_: &str = "(C) an early request for certification only on the count";
 const S_: &str = "(S) a key's authoritative statuses in the order of §1.4";
 const K_: &str = "(K) every authoritative status true of the key";
 const D_: &str = "(D) no key run twice, none after its session closed or was retired";
-const X_: &str = "claim L2878: ClosedSession to every caller whose session closed first";
-const W_: &str = "claim L2879: an abandoned session retired within a bound of real time";
+const X_: &str = "claim L2880: ClosedSession to every caller whose session closed first";
+const W_: &str = "claim L2881: an abandoned session retired within a bound of real time";
 const L_: &str = "(L) under a leader that stays, reclaimed within the lag bound and one delay";
 
 const W_CLOSED: &str = "witness: a key answered ClosedSession";
@@ -297,31 +297,31 @@ enum Fault {
     /// L2850: `ClosedSession` returned from an incomplete request table (rule 4 without its last
     /// condition).
     ClosedIncomplete,
-    /// L2949 and L2958: a key whose home's knowledge is `FencedIncomplete` answered `Unrecorded`.
+    /// L2951 and L2960: a key whose home's knowledge is `FencedIncomplete` answered `Unrecorded`.
     FencedUnrecorded,
     /// L2851 by L806: retirement keeps no per-key evidence (a high-water mark with gaps): a retired
     /// key reads `Unrecorded` again and runs as new.
     NoRetirementEvidence,
     /// L2857: an abandoned session that the authority never closes.
     NeverClosed,
-    /// L2861: individual markers only, above a pin without a time bound.
+    /// L2863: individual markers only, above a pin without a time bound.
     MarkersOnly,
-    /// L2862: a retired range that contains a pinned session (incomplete).
+    /// L2864: a retired range that contains a pinned session (incomplete).
     RangeOverPin,
-    /// L2862: a retired range committed without the authority's certification, which may hold a
+    /// L2864: a retired range committed without the authority's certification, which may hold a
     /// session still open at the authority.
     RangeUncertified,
-    /// L2868: a record of dispositions for a compaction that retires no session.
+    /// L2870: a record of dispositions for a compaction that retires no session.
     RecordEmptyRun,
-    /// L2881: delays measured from the commit, so a late inclusion lets them pass sooner.
+    /// L2883: delays measured from the commit, so a late inclusion lets them pass sooner.
     MeasureFromCommit,
-    /// L2954: a session closed at the home on a caller's request alone.
+    /// L2956: a session closed at the home on a caller's request alone.
     CloseOnRequest,
-    /// L2955: a session that the home cannot verify closed on a timer of the home.
+    /// L2957: a session that the home cannot verify closed on a timer of the home.
     HomeTimer,
-    /// L2957: the early-request count stands until coverage clears it, not until the request.
+    /// L2959: the early-request count stands until coverage clears it, not until the request.
     CountUntilCovered,
-    /// L2960: the count stands until coverage clears it, and coverage is recorded only for a
+    /// L2962: the count stands until coverage clears it, and coverage is recorded only for a
     /// closure that closes some session, so sessions closed one by one never clear it.
     CoverageOnlyIfClosing,
     /// The dependency variant: the leader's timer runs at twice its rate bound.
@@ -331,17 +331,17 @@ enum Fault {
     AuthorityForgets,
 }
 
-/// An assertion that §7.8 says a model must not make (L2877–L2880); with it, the model must yield
+/// An assertion that §7.8 says a model must not make (L2879–L2882); with it, the model must yield
 /// a counterexample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Claim {
-    /// L2877: a commit required of every key, whose session may have closed first.
+    /// L2879: a commit required of every key, whose session may have closed first.
     CommitOwed,
-    /// L2878: `ClosedSession` promised to every caller whose session closed first.
+    /// L2880: `ClosedSession` promised to every caller whose session closed first.
     ClosedPromised,
-    /// L2879: an abandoned session retired within this many units of real time from its issue.
+    /// L2881: an abandoned session retired within this many units of real time from its issue.
     WallBound(u8),
-    /// L2880: row 5 asserted with no bound on the lag to verified inclusion.
+    /// L2882: row 5 asserted with no bound on the lag to verified inclusion.
     NoLagBound,
 }
 
@@ -561,7 +561,7 @@ struct Sess {
     issued: bool,
     /// Open at the authority.
     open: bool,
-    /// Real time open at the authority, capped at `T_session` (under the claim L2879, since issue).
+    /// Real time open at the authority, capped at `T_session` (under the claim L2881, since issue).
     age: u8,
     incomplete: bool,
     /// The fenced lineage admitted a key under it (a fact, not the home's knowledge).
@@ -1395,7 +1395,7 @@ impl Reclaim {
 
     /// A leader that stays, inclusion within its bound, nothing late by the case's making: the
     /// conditions under which L2833 bounds the wait (Appendix A 'Session compaction delay').
-    /// Under the claim L2880 the bound is asserted whatever the storage, as that claim would.
+    /// Under the claim L2882 the bound is asserted whatever the storage, as that claim would.
     fn stable(&self) -> bool {
         let c = &self.cfg;
         let no_lag = c.claim == Some(Claim::NoLagBound);
@@ -2518,7 +2518,7 @@ fn bounded_records_above_a_pin() {
     );
 }
 
-/// L2861: a home restricted to individual markers above the pin exhausts the control reserve that
+/// L2863: a home restricted to individual markers above the pin exhausts the control reserve that
 /// a home with retired ranges never passes (the most records the conforming stream holds).
 #[test]
 fn markers_only_exhaust_the_reserve() {
@@ -2768,22 +2768,22 @@ fn the_progress_faults_are_found() {
     stalls("NeverClosed", c);
 }
 
-/// L2877–L2880: the assertions §7.8 forbids each yield a counterexample.
+/// L2879–L2882: the assertions §7.8 forbids each yield a counterexample.
 #[test]
 fn the_wrong_claims_fail() {
     let mut c = one_session();
     c.elections = 0;
     c.claim = Some(Claim::CommitOwed);
-    stalls("L2877: a commit owed to every key", c);
+    stalls("L2879: a commit owed to every key", c);
     let mut c = one_session();
     c.elections = 0;
     c.claim = Some(Claim::ClosedPromised);
-    fails("L2878: ClosedSession promised", c, &[X_]);
+    fails("L2880: ClosedSession promised", c, &[X_]);
     let mut c = Config::new(vec![abandoned(X), open(NOBODY)], vec![]);
     c.authority = Dep::Outages(1);
     c.claim = Some(Claim::WallBound(6));
-    fails("L2879: a bound in real time", c, &[W_]);
-    // L2880 (and L2833: "A model that asserts row 5, or the record bound, with no bound on the
+    fails("L2881: a bound in real time", c, &[W_]);
+    // L2882 (and L2833: "A model that asserts row 5, or the record bound, with no bound on the
     // lag must fail. A home that never cuts a checkpoint is its counterexample."): with every
     // other dependency present and no qualifying manifest ever, nothing is reclaimed, the bound
     // of (L) fails, and the stream's records pass what a home with checkpoints ever holds.
@@ -2793,15 +2793,15 @@ fn the_wrong_claims_fail() {
     let p = progress(&Reclaim { cfg: c.clone() });
     assert!(
         !p.stuck.is_empty(),
-        "L2880: the progress check must find what is never reclaimed"
+        "L2882: the progress check must find what is never reclaimed"
     );
     eprintln!(
-        "L2880: {} fair component(s) among {} states leave reclamation undone",
+        "L2882: {} fair component(s) among {} states leave reclamation undone",
         p.stuck.len(),
         p.states
     );
     fails(
-        "L2880: reclaimed within the lag bound, no lag bound",
+        "L2882: reclaimed within the lag bound, no lag bound",
         c,
         &[L_],
     );
@@ -2811,5 +2811,5 @@ fn the_wrong_claims_fail() {
     c.claim = Some(Claim::NoLagBound);
     c.reserve = most;
     c.window = most + 6;
-    fails("L2880: the record bound, no lag bound", c, &[B_]);
+    fails("L2882: the record bound, no lag bound", c, &[B_]);
 }

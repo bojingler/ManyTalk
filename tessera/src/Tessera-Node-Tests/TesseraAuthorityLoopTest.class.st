@@ -92,7 +92,7 @@ TesseraAuthorityLoopTest >> tearDown [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testACrashKeepsWhatWasRecorded [
-	"The authority's process ends and starts again over the same journal (L3328): nobody is answered while it is down; afterwards the sessions it issued are replayed, so that the next is a new one, and a grant it recorded is answered again to its request's repeat (L1704)."
+	"The authority's process ends and starts again over the same journal (L3330): nobody is answered while it is down; afterwards the sessions it issued are replayed, so that the next is a new one, and a grant it recorded is answered again to its request's repeat (L1704)."
 	| facts first request granted client |
 	facts := self client facts.
 	first := (TesseraStatement fromSigned: (self client sessionFor: 'alice')) body first.
@@ -187,7 +187,7 @@ TesseraAuthorityLoopTest >> testEverySessionIsANewOne [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testRequestsThatArriveTogetherAreGrantedInOneTransition [
-	"Three voters' requests in one write: one transition grants all three (L3326: at most 3 a transition), each answered on the connection."
+	"Three voters' requests in one write: one transition grants all three (L3328: at most 3 a transition), each answered on the connection."
 	| facts socket answers status |
 	facts := self client facts.
 	socket := NetSocket connectToPort: self port timeoutMillis: 2000.

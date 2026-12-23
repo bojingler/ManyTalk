@@ -84,8 +84,8 @@ mt-conformance` ([checker.md](checker.md)).
   reservations as events. It checks in every reachable state what [checker.md](checker.md) lists
   (L2807–L2821), and progress for every key under weak fairness. §7.1's third first run is among
   its cases: every staging place taken (L2814), invalidated evidence (L2810) and a read chosen by
-  local state (L2808). Each staging fault of L2863–L2875 and L2887–L2891, and further faults of
-  L2901–L2942, is a switch whose run yields a counterexample. Its 19 tests pass in 15 s.
+  local state (L2808). Each staging fault of L2865–L2877 and L2889–L2893, and further faults of
+  L2903–L2944, is a switch whose run yields a counterexample. Its 19 tests pass in 15 s.
 - **The query model** (`tessera_query_model.rs`): queries with declared dependencies (L2822) and
   the joined query after a publication (L2823), every combination of its switches, its faults
   seeded. Its 10 tests pass in 15 s.
@@ -185,7 +185,7 @@ bound beside an OID under which nothing is published was admitted; slice 5n refu
 the expected versions of the objects it changed alone, and charged the dependencies its binding
 declared, since the runtime kept no read set (the profile's difference 4); slice 5q records the
 turn's dependency set, each published object of its home it read, tested or stored into, with the
-version it read, charges it, refuses a set past 10,000 objects (L572, L912, L3292, L2188), and has
+version it read, charges it, refuses a set past 10,000 objects (L572, L912, L3294, L2188), and has
 every replica check it; the history format's version 5 carries it. The case at that bound runs
 with the bound scaled to 100 objects, which a run may do and reports (the configuration's
 `dependencySet`): at 10,000 it would publish 9,999 objects in one turn, past a test's step budget.
