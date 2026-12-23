@@ -11,7 +11,8 @@
 {"seq": 10, "kind": "entry", "index": 5, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 5, "record": {"changes": [{"effectId": "00000000000000020000000000000001", "state": "registered", "attempt": 0}]}}
 {"seq": 11, "time": 11000, "kind": "journal", "op": "authorize", "home": 2, "effectId": "00000000000000020000000000000001", "attempt": 1, "answer": "authorized"}
 {"seq": 12, "kind": "entry", "index": 6, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 6, "record": {"changes": [{"effectId": "00000000000000020000000000000001", "state": "dispatching", "attempt": 1}]}}
-{"seq": 13, "time": 13000, "kind": "journal", "op": "report", "home": 2, "effectId": "00000000000000020000000000000001", "attempt": 1, "outcome": "unknown", "answer": "unresolved"}
-{"seq": 14, "kind": "entry", "index": 7, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 7, "record": {"changes": [{"effectId": "00000000000000020000000000000001", "state": "unresolvedDelivery", "attempt": 1}]}}
-{"seq": 15, "time": 15000, "kind": "journal", "op": "authorize", "home": 2, "effectId": "00000000000000020000000000000001", "answer": "refused"}
-{"seq": 16, "time": 16000, "kind": "recipient", "home": 2, "op": "create", "effectId": "00000000000000020000000000000001", "order": [2, 4, 1], "answer": "created", "attempt": 1, "sent": 15500}
+{"seq": 13, "time": 13000, "kind": "recipient", "home": 2, "op": "create", "effectId": "00000000000000020000000000000001", "order": [2, 4, 1], "answer": "unavailable", "attempt": 1, "sent": 12500}
+{"seq": 14, "time": 14000, "kind": "journal", "op": "report", "home": 2, "effectId": "00000000000000020000000000000001", "attempt": 1, "outcome": "unknown", "answer": "unresolved"}
+{"seq": 15, "kind": "entry", "index": 7, "term": 1, "group": 1, "home": 2, "type": "outboxControl", "revision": 7, "record": {"changes": [{"effectId": "00000000000000020000000000000001", "state": "unresolvedDelivery", "attempt": 1}]}}
+{"seq": 16, "time": 16000, "kind": "journal", "op": "authorize", "home": 2, "effectId": "00000000000000020000000000000001", "answer": "refused"}
+{"seq": 17, "time": 17000, "kind": "recipient", "home": 2, "op": "create", "effectId": "00000000000000020000000000000001", "order": [2, 4, 1], "answer": "created", "attempt": 1, "sent": 16500}

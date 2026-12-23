@@ -284,11 +284,13 @@ accept! {
     // Version 12 (slice tessera-checker-v12; §6.4.1 L1602, L1620, §6.4.2 L1630 to L1638): a call to
     // the recipient by the attempt it was sent under and the time it was sent. An idempotent
     // recipient handles an earlier attempt's call late, or a second one under one attempt; one
-    // without idempotency a late first call, a second after a refusal, and one after the item was
-    // reconciled resolved; equal times are taken as the specification allows them.
+    // without idempotency a late first call, one sent while the item is unresolved, a second after
+    // a refusal, and one after the item was reconciled resolved; equal times are taken as the
+    // specification allows them.
     v12_deposed_packet: "a-v12-deposed-packet.jsonl",
     v12_repeated_and_late: "a-v12-repeated-and-late.jsonl",
     v12_late_without_idempotency: "a-v12-late-without-idempotency.jsonl",
+    v12_sent_while_unresolved: "a-v12-sent-while-unresolved.jsonl",
     v12_resolved_in_flight: "a-v12-resolved-in-flight.jsonl",
     v12_again_after_a_refusal: "a-v12-again-after-a-refusal.jsonl",
     v12_equal_times: "a-v12-equal-times.jsonl",
@@ -718,9 +720,9 @@ reject! {
     // only after it was sent (§6.4.1 L1602), or resumed without idempotency after a lookup (§6.4.2
     // L1638, §7.8 L2857); sent after its leader found the registration lost (§6.4.1 L1620); without
     // idempotency, still to arrive when a reconciliation allows another attempt, the
-    // reconciliation rejected, or sent after it; a second under one attempt; sent by the leader
-    // whose home holds the item unresolved; after a definite outcome (L1638); and at an idempotent
-    // recipient a late packet that makes a second order (L1632).
+    // reconciliation rejected, or sent after it; a second under one attempt; sent again after a
+    // refusal by the leader whose home holds the item unresolved; after a definite outcome (L1638);
+    // and at an idempotent recipient a late packet that makes a second order (L1632).
     v12_attempt_never_authorized:
         "r-v12-attempt-never-authorized.jsonl" => Recipient at 13,
     v12_authorized_after_sent: "r-v12-authorized-after-sent.jsonl" => Recipient at 13,
@@ -736,7 +738,7 @@ reject! {
         "r-v12-second-call-of-an-attempt.jsonl" => Recipient at 14,
     v12_second_call_before_the_refusal:
         "r-v12-second-call-before-the-refusal.jsonl" => Recipient at 14,
-    v12_sent_while_unresolved: "r-v12-sent-while-unresolved.jsonl" => Recipient at 16,
+    v12_retry_while_unresolved: "r-v12-retry-while-unresolved.jsonl" => Recipient at 17,
     v12_after_a_definite_outcome:
         "r-v12-after-a-definite-outcome.jsonl" => Recipient at 15,
     v12_late_packet_created_again:
@@ -2295,9 +2297,10 @@ fn v12_each_rejection_of_a_call_is_its_own() {
 
 /// Version 12: what the oracle accepts of a call and cannot decide it notes, once a call and at the
 /// call: an attempt that only a lookup showed, a call sent after its attempt was closed or its
-/// registration's loss found, by a leader that the history does not show to have known it, and one
-/// that arrives after a reconciliation that resolved the item (§6.4.1 L1620, §6.4.2 L1638). A late
-/// packet sent in time, a repeated call, and equal times it accepts without a note.
+/// registration's loss found, by a leader that the history does not show to have known it, an
+/// attempt's first call sent while its home holds the item unresolved, and one that arrives after a
+/// reconciliation that resolved the item (§6.4.1 L1620, §6.4.2 L1638). A late packet sent in time,
+/// a repeated call, and equal times it accepts without a note.
 #[test]
 fn v12_what_the_history_does_not_show_is_noted() {
     let noted = |name: &str| -> Vec<Option<u64>> {
@@ -2320,12 +2323,21 @@ fn v12_what_the_history_does_not_show_is_noted() {
     for name in [
         "a-v12-repeated-and-late.jsonl",
         "a-v12-late-without-idempotency.jsonl",
+        "a-v12-sent-while-unresolved.jsonl",
         "a-v12-resolved-in-flight.jsonl",
         "a-v12-attempt-by-lookup.jsonl",
         "a-v12-loss-unknown-to-the-sender.jsonl",
     ] {
         assert_eq!(noted(name).len(), 1, "{name}");
     }
+    // The first call that the only leader sends once its home holds the item unresolved: noted at
+    // the call, for what the text leaves open and not for what the sender knew.
+    let v = verdict("a-v12-sent-while-unresolved.jsonl");
+    assert_eq!(v.notes[0].seq, Some(16), "{v}");
+    assert!(
+        v.notes[0].message.contains("the text leaves it open"),
+        "{v}"
+    );
 }
 
 /// A version 5 history of one shop-1 home: its creation, a price list of `listed` objects, a
@@ -2499,7 +2511,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 355, "the fixtures generate.py writes");
+    assert_eq!(n, 356, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

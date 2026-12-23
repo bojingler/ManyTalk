@@ -1017,10 +1017,11 @@ at most one of them, the first in this order (check `recipient` at the call, but
 - *After a definite outcome*, at a recipient without idempotency: a `report` of `created`, `exists`
   or `rejected` of the attempt took effect, and no call of it but refused ones had reached the
   recipient.
-- *Sent while its home holds the item unresolved*, at a recipient without idempotency: the home
-  committed `unresolvedDelivery` under the attempt, and the leader that did so then sent the call,
-  the first to arrive (L1616: "`UnresolvedDelivery` is left only by reconciliation"; L1638). In
-  version 11 this looks as a late packet does.
+- *Sent again while its home holds the item unresolved*, at a recipient without idempotency: a call
+  of the attempt was refused, the home committed the item `unresolvedDelivery` under the attempt,
+  and the leader that did so then sent the attempt's call again (L1638: "suspends blind retry";
+  L1616: "`UnresolvedDelivery` is left only by reconciliation"). The attempt's first call is
+  accepted there (below).
 
 The rules that need no attempt stay as they are: at an idempotent recipient `created` a second time
 and `exists` before any order, in the order the recipient handled the calls (a late call of an
@@ -1035,9 +1036,14 @@ over an order made; the op, the item and its instruction.
   makes one order. One sent after its attempt was closed at the journal (by a report or a
   reconciliation) is noted.
 - At a recipient without idempotency, the first call of an attempt whose outcome was reported
-  unknown, no reconciliation allowing another: sent before the report it was in flight (L1638: "A
-  worker lease expiring does not prove its earlier packet cannot arrive"); sent after it, its sender
-  held it unsent, and only a further attempt needs that none does (noted).
+  unknown, no reconciliation allowing another. Sent before the report it was in flight (L1638: "A
+  worker lease expiring does not prove its earlier packet cannot arrive"). Sent after it, it was
+  held unsent, and it is noted, whoever sent it: also where the leader that sent it is the one that
+  had committed the item `unresolvedDelivery`. The text leaves that open. L1638 names an attempt
+  "that a leader or a worker holds unsent" among what a reconciliation has yet to exclude, so it
+  reckons with one held while the item is unresolved; "suspends blind retry" speaks of a retry, and
+  this call is the attempt's first; and only of a lost registration does L1620 say that the leader
+  "sends no attempt" from then on.
 - At a recipient without idempotency, a call that arrives after a reconciliation that *resolved* the
   item, sent before it or after (noted): L1638 states its finding for a further attempt, and the
   text asks none of a reconciliation that resolves.
@@ -1349,16 +1355,17 @@ leader's packet of attempt 1 handled after attempt 1 was reported unknown, attem
 its call answered `created`, and itself answered `exists`; a second call under one attempt, and one
 sent after its attempt was closed; an attempt that a lookup showed; and a deposed leader's calls
 after the next one found the registration lost; without idempotency, a late first call sent before
-its report and one sent after, a call that arrives after the item was reconciled resolved, and a
-call sent again once refused; and times equal to `sent`. Of the operations: `countOf:` as a request,
-present and absent; one request with sixteen effects, registered in one association and dispatched,
-and one with none; `keepItems:` of three and of none; and a price list in `shop-1`, in `shop-2`, and
-in version 11. And these seeded defects: a call under an attempt never authorized, authorized only
-after it was sent, and resumed after a lookup without idempotency; sent after its leader found the
-loss, from `dispatching` and from `registered`; in flight at a reconciliation that allows another
-attempt, sent at its very time, and sent after it; a second call under an attempt, and one sent
-before the first was refused; sent while the item is unresolved; after a definite outcome; and a
-late packet that makes a second order; `countOf:` answered wrong, of an absent label committed,
+its report and one sent after, a first call that the only leader sends while its home holds the item
+unresolved, a call that arrives after the item was reconciled resolved, and a call sent again once
+refused; and times equal to `sent`. Of the operations: `countOf:` as a request, present and absent;
+one request with sixteen effects, registered in one association and dispatched, and one with none;
+`keepItems:` of three and of none; and a price list in `shop-1`, in `shop-2`, and in version 11. And
+these seeded defects: a call under an attempt never authorized, authorized only after it was sent,
+and resumed after a lookup without idempotency; sent after its leader found the loss, from
+`dispatching` and from `registered`; in flight at a reconciliation that allows another attempt, sent
+at its very time, and sent after it; a second call under an attempt, and one sent before the first
+was refused; sent again after a refusal while the item is unresolved; after a definite outcome; and
+a late packet that makes a second order; `countOf:` answered wrong, of an absent label committed,
 changing the root, without a dependency and refused `AllocationExhausted`; sixteen effects of which
 fifteen are enqueued, and fifteen registered; effects out of order, with a change, and seventeen;
 `enqueueMany: 0` refused `OutboxBacklogExceeded`; `keepItems:` without its list, with the root
@@ -1774,8 +1781,8 @@ assumptions.
     an entry is written, and so was committed, no later than the next event that has a time; the
     oracle compares `sent` with both and does not check that the times rise.
   - Version 12: a lookup's answer stands for the authorization whose answer was lost only at an
-    idempotent recipient. The format has a call's `attempt` come from the `authorized` answer that
-    its leader held, which such a call did not.
+    idempotent recipient. A call sent under an attempt that its leader learned from a `lookup`
+    names that attempt.
 
 ## Not yet checked
 

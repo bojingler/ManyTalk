@@ -6397,6 +6397,21 @@ def a_v12_late_without_idempotency(g: Group):
 
 
 @fixture3
+def a_v12_sent_while_unresolved(g: Group):
+    """§6.4.2 L1638, §6.4.1 L1616: a recipient without idempotency. The only leader of the log
+    reports attempt 1 unknown, commits the item unresolvedDelivery, is refused another attempt, and
+    sends attempt 1's first call (noted). The text leaves it open: it suspends a blind retry, and it
+    names an attempt "that a leader or a worker holds unsent" among what a reconciliation has yet to
+    exclude. The test then reconciles the item resolved."""
+    a = sold12(g, "nonIdempotent")
+    dispatching9(g, a, 1)
+    unresolved12(g, a)
+    authorize(g, a, "refused")
+    call(g, a, 1, "created")
+    resolved_by_reconciliation(g, a, 1)
+
+
+@fixture3
 def a_v12_resolved_in_flight(g: Group):
     """§6.4.2 L1638, §6.4.1 L1616: a recipient without idempotency. Attempt 1's outcome is reported
     unknown and the test reconciles the item resolved while attempt 1's call is on its way: it
@@ -6614,14 +6629,14 @@ def r_v12_second_call_before_the_refusal(g: Group):
 
 
 @fixture3
-def r_v12_sent_while_unresolved(g: Group):
-    """§6.4.1 L1616 ("`UnresolvedDelivery` is left only by reconciliation"), §6.4.2 L1638
-    ("suspends blind retry"): a recipient without idempotency. The only leader of the log reports
-    attempt 1 unknown, commits the item unresolvedDelivery, is refused another attempt, and sends
-    attempt 1's call again; its first never arrives. Version 11 could not tell this from a late
-    packet (a_v11_late_packet)."""
+def r_v12_retry_while_unresolved(g: Group):
+    """§6.4.2 L1638 ("suspends blind retry"), §6.4.1 L1616 ("`UnresolvedDelivery` is left only by
+    reconciliation"): a recipient without idempotency refuses attempt 1's call. The only leader of
+    the log reports the attempt unknown, commits the item unresolvedDelivery, is refused another
+    attempt, and then sends attempt 1's call again."""
     a = sold12(g, "nonIdempotent")
     dispatching9(g, a, 1)
+    call(g, a, 1, "unavailable")
     unresolved12(g, a)
     authorize(g, a, "refused")
     g.mark("reject", call(g, a, 1, "created"))

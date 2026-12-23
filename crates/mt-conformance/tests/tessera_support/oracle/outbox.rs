@@ -171,12 +171,17 @@
 //! - **without idempotency, no call after its attempt's outcome was definite**: a report of
 //!   `created`, `exists` or `rejected` is of the recipient's answer to a call, and none of the
 //!   attempt had reached it;
-//! - **without idempotency, no call that its leader sends once its home holds the item
-//!   `unresolvedDelivery` under the attempt** (L1616: "left only by reconciliation"; L1638:
-//!   "suspends blind retry"), where the history shows who knew it as it does for a loss: the change
-//!   seen committed before the sending, in a log of one term until then. Any other first call of
-//!   an attempt sent after its outcome was reported unknown is accepted and noted: a deposed leader
-//!   that held it unsent knows nothing of the report, which names no leader.
+//! - **without idempotency, no call again by the leader whose home holds the item
+//!   `unresolvedDelivery` under the attempt** (L1638: "suspends blind retry"), even after a refused
+//!   one, where the history shows who knew it as it does for a loss: the change seen committed
+//!   before the sending, in a log of one term until then.
+//!
+//! Without idempotency, the first call of an attempt that was sent after its outcome was reported
+//! unknown, or after its home committed the item `unresolvedDelivery` under it, is accepted and
+//! noted, whoever sent it. L1638 names an attempt "that a leader or a worker holds unsent" among
+//! what a reconciliation still has to exclude, so it reckons with one held while the item is
+//! unresolved; what is suspended is a retry, and this is none; and only of a lost registration does
+//! L1620 say that the leader "sends no attempt" from then on.
 //!
 //! At an idempotent recipient everything else is accepted: an earlier attempt's call handled after
 //! its report, after a later authorization and after the later attempt's own call, and a second
@@ -1290,12 +1295,24 @@ impl Lifecycle {
                 .filter(|x| x.attempt == n)
                 .find(committed_before)
             {
-                return at_call(format!(
+                let known = format!(
                     "{call} to a recipient without idempotency, after its home's leader, the only \
                      one of its log until then, committed the item unresolvedDelivery under the \
-                     attempt at seq {}: UnresolvedDelivery is \"left only by reconciliation\" \
-                     (§6.4.1 L1616) and \"suspends blind retry\" (§6.4.2 L1638)",
+                     attempt at seq {}",
                     x.seq
+                );
+                if let Some(first) = s.arrived.iter().find(|a| a.attempt == n) {
+                    return at_call(format!(
+                        "{known}, is a retry of the call refused at seq {}: UnresolvedDelivery \
+                         \"suspends blind retry\" (§6.4.2 L1638), and is \"left only by \
+                         reconciliation\" (§6.4.1 L1616)",
+                        first.seq
+                    ));
+                }
+                note.get_or_insert(format!(
+                    "{known}: it is the attempt's first, and the text leaves it open. \"suspends \
+                     blind retry\" speaks of a retry, and an attempt \"that a leader or a worker \
+                     holds unsent\" is what a reconciliation has yet to exclude (§6.4.2 L1638)"
                 ));
             }
             if let Some(r) = closed(Closing::Reconciled) {
