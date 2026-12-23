@@ -5,20 +5,20 @@ the implementation"; the branch's decision T27): the oracle of §7.2 and the exe
 §7.8, in Rust, from the specification (`spec/TESSERA_foundation_specification.md`, edition 16's
 `spec/TESSERA-A1-edition-16.md`, and for the status answers 8 and 9 the port's edition MT-1,
 [edition.md](edition.md) §2, decision T40) and the history format
-([history-format.md](history-format.md), versions 1 to 11) alone. Its authors read no line of the
+([history-format.md](history-format.md), versions 1 to 12) alone. Its authors read no line of the
 Smalltalk. It lives in `crates/mt-conformance`:
 
 | File | What |
 |---|---|
 | `tests/tessera_support/json.rs` | a JSON reader of its own (ADR-007: no JSON crate) |
-| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 11, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
+| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 12, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
 | `tests/tessera_support/tce.rs` | edition 16's `TCE-1` (R1), R2's values and R6's `KEY`, `BIND` and `QUERY` with their declared dependencies, for receipts (R7), read observations (R8) and retirements |
 | `tests/tessera_support/sha384.rs` | edition 16's `H` (R0), SHA-384, for the digests of keys, bindings and queries |
-| `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1`, in version 3 for each home of the group and the log that binds them, in version 4 for each group's log, in version 5 each completion's dependency set, in version 6 the identity authority's reservations as events, in version 7 the closure of a certified range of sessions, in version 8 the compaction of a run of sessions to a retired range with its record of dispositions, in version 9 the refusal `OutboxBacklogExceeded` and `stock-1`'s `replenish:reorderingBelow:`, and in version 10 `stock-1`'s `sellOneFor:andOneFor:` |
-| `tests/tessera_support/oracle/outbox.rs` | version 9's outbox lifecycle against the test journal and the test recipient, over the whole history (§6.4.1, §6.4.2, §6.4.5), the associations of keys that own several items (version 10; L1596 to L1598), and a journal that does not know an item (version 11; L1616, L1620) |
-| `tests/tessera_support/oracle/shop2.rs` | `shop-2`: the shelves each home's log publishes, in every group, and what a turn or a query that reaches them gives (§1.1.3, §1.1.4, §1.2), with version 6's `republish:` |
+| `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1`, in version 3 for each home of the group and the log that binds them, in version 4 for each group's log, in version 5 each completion's dependency set, in version 6 the identity authority's reservations as events, in version 7 the closure of a certified range of sessions, in version 8 the compaction of a run of sessions to a retired range with its record of dispositions, in version 9 the refusal `OutboxBacklogExceeded` and `stock-1`'s `replenish:reorderingBelow:`, in version 10 `stock-1`'s `sellOneFor:andOneFor:`, and in version 12 the price list's `c + 1` objects |
+| `tests/tessera_support/oracle/outbox.rs` | version 9's outbox lifecycle against the test journal and the test recipient, over the whole history (§6.4.1, §6.4.2, §6.4.5), the associations of keys that own several items (version 10; L1596 to L1598), a journal that does not know an item (version 11; L1616, L1620), and a call to the recipient by the attempt it was sent under and the time it was sent (version 12; L1602, L1620, L1638) |
+| `tests/tessera_support/oracle/shop2.rs` | `shop-2`: the shelves each home's log publishes, in every group, and what a turn or a query that reaches them gives (§1.1.3, §1.1.4, §1.2), with version 6's `republish:` and version 12's requests `countOf:`, `enqueueMany:` and `keepItems:` |
 | `tests/tessera_oracle.rs` | the oracle on the fixtures, and on a directory of gate histories |
-| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-v5-*` for version 5's, `*-v6-*` for version 6's, `*-v7-*` for version 7's, `*-v8-*` for version 8's, `*-v9-*` for version 9's, `*-v10-*` for version 10's, `*-v11-*` for version 11's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
+| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-v5-*` for version 5's, `*-v6-*` for version 6's, `*-v7-*` for version 7's, `*-v8-*` for version 8's, `*-v9-*` for version 9's, `*-v10-*` for version 10's, `*-v11-*` for version 11's, `*-v12-*` for version 12's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
 | `tests/tessera_model.rs` | the executable model of §7.8 for 0a, on `stateright` |
 | `tests/tessera_staging_model.rs` | the executable model of §7.8's staging progress (L2804–L2825) and its staging faults, on `stateright` (TM5) |
 | `tests/tessera_query_model.rs` | the executable model of §7.8's queries with declared dependencies and the joined query after a publication (L2822, L2823) and their faults, on `stateright` (TM5) |
@@ -52,7 +52,9 @@ and the test recipient of NonProduction mode, and the refusal `OutboxBacklogExce
 to L1598, §7.6 L2657 and L2658; below, 'Two effects in one request'); and from TM6's slice 6m, with
 version 11, a journal that does not know an item, which its home takes to `UnresolvedDelivery`
 (TESSERA v1.6's third draft, §6.4.1 L1616 to L1620; below, 'A journal that does not know an
-item').
+item'); and from TM6's slice 6o, with version 12, the attempt each call to the recipient was sent
+under and when (§6.4.2 L1638), and three more requests of `shop-2`, one with up to sixteen effects
+(Appendix A L3296; below, 'The attempt a call was sent under').
 A history whose `operations` names another specification, or a home of one, is refused as
 unsupported: the oracle cannot compute its results again (§7.2, L2128).
 
@@ -103,11 +105,12 @@ recorded part is taken, and what the specification fixes of it is checked.
   <label>` for a count below `n`, and otherwise takes `n`, enqueues `[#ship, label, n]` and answers
   1; `bytesOfSize: n` answers `n` zero bytes; `countOf:` reads the count and fails for an absent
   label. A publication commits with no instruction and publishes exactly the objects it states,
-  `publishPriceList: c of: s` `c` of them, answering `c`, and `publishNew:count:` one, answering a
-  live reference to it in the home's timeline, under an OID that no earlier transition published
-  (§1.1.1: no OID is allocated twice) and that lies inside the home's reservations held when the
-  transition commits (§1.1.1, version 2). As a query, a request that would store stops with
-  `MutationRequiresRequest` (§2.3), or fails as its request is rejected.
+  `publishPriceList: c of: s` `c` of them through version 11 and `c + 1` from version 12 (the list
+  and its `c` entries), answering `c`, and `publishNew:count:` one, answering a live reference to it
+  in the home's timeline, under an OID that no earlier transition published (§1.1.1: no OID is
+  allocated twice) and that lies inside the home's reservations held when the transition commits
+  (§1.1.1, version 2). As a query, a request that would store stops with `MutationRequiresRequest`
+  (§2.3), or fails as its request is rejected.
 - **Exact receipts**: every receipt of a key is the same bytes (§1.4), and is canonical `TCE-1`
   holding R7's `RCPT`: the key's timeline, home, session and token (in version 2 its caller
   identity too), `H(TCE(BIND))` of the binding
@@ -727,7 +730,9 @@ changes, `journal` for the journal's calls and answers, `recipient` for the disp
   last"); and, for a recipient without idempotency, attempt n with fewer than n − 1 reconciliations
   allowing another before it (L1638: "durably authorize at most one outbound attempt"): a second
   attempt while one is outstanding, or after an unknown outcome without a reconciliation.
-- *A dispatch not under the latest authorization* (check `recipient`): no answer of the journal
+- *A dispatch not under the latest authorization* (check `recipient`; versions 9 to 11, whose event
+  names no attempt: from version 12 a call is judged by its own, below, 'The attempt a call was sent
+  under'): no answer of the journal
   authorized the effect before it, or its latest attempt was since closed by a `report` or a
   reconciliation that took effect, before another was authorized: a blind retry (L1638: "suspends
   blind retry"). For a recipient without idempotency, a second dispatch under one attempt after
@@ -802,8 +807,7 @@ not a field or a record, so the reader reads every line of version 10 as version
 request in every version; the oracle refuses it before version 10 as no operation of `stock-1`
 (check `unsupported`), as it refuses version 9's `replenish:reorderingBelow:` before version 9.
 Every history of versions 1 to 9 reads and is judged as before, but for what a key of several
-items adds below, which a history before version 10 cannot show; a version above 11 is refused
-(version 11 below).
+items adds below, which a history before version 10 cannot show.
 
 **`sellOneFor: a andOneFor: b`** (the format's `stock-1`; §7.6 L2657: "two effects in one
 request"): below a count of 2, `sellOneFor:`'s application failure, rejected with reason 1 and the
@@ -877,7 +881,7 @@ test making the journal fail its assumption (§6.3), which names an `effectId` a
 answered `forgotten`, `unknown` (an effect the journal did not know) or a fault; and with
 `authorize`'s answer `unknown` (no registration names the effect). The reader refuses both in
 versions 1 to 10, a `forget` without its effect ID or with another op's answer, `unknown` to any op
-but `authorize`, `forget` and `lookup`, and a version above 11. Every history of versions 1 to 10
+but `authorize`, `forget` and `lookup`. Every history of versions 1 to 10
 reads and is judged as before: each fixture of versions 9 and 10 read as version 11 gets the same
 verdict, but the version 9 one with two sales in one request, which version 11 accepts as version 10
 does.
@@ -954,6 +958,131 @@ these as violations:
   any point).
 - The executable model of the outbox (`tests/tessera_outbox_model.rs`) has no `forget`: L1620 is
   checked on histories alone.
+
+## The attempt a call was sent under (version 12)
+
+**Version 12** (TM6's slice 6o; the format's 'What version 12 changes from version 11') is version
+11 with two fields of the `recipient` event, three requests of `shop-2`, and another count of the
+objects `publishPriceList: c of: s` publishes. `attempt` is the attempt the call was sent under, and
+`sent` the time its leader sent it; the event's `seq` and `time` stay those of the handling. The
+reader requires both, whatever the answer, `attempt` from 1 and `sent` no later than the event's
+`time`, and refuses either in versions 9 to 11 and a version above 12. It requires the `time` of a
+`journal` and a `recipient` event, which no version before uses. Every history of versions 1 to 11
+reads and is judged as before, and an outbox history of versions 9 to 11 written as version 12, its
+calls under the latest attempt and sent as they are handled, gets the same verdict
+(`a_prompt_call_is_judged_as_before_version_12`).
+
+**Before and after** (`oracle/outbox.rs`). A call may be handled long after it was sent, by when its
+leader is deposed, its attempt reported and a later one authorized and handled. So the oracle judges
+it by its own attempt, and compares `sent` with the `time` of the journal's answers: one with an
+earlier time came before the sending, one with a later time after it. Of equal times the history
+does not say it; the oracle then takes the order that the specification allows, where one does. An
+entry has no time: it was committed by the time of the next event that has one, and nothing says how
+long before.
+
+**Who knew what.** No event names the leader that made a call. Two leaders can hold authorizations
+of one item only if the item's group had two terms, and a leader commits an entry of its term before
+it serves (§2.1 L896). So where the home's change of an item was seen committed before a call was
+sent, and every entry of the group's log up to that change is of one term, the leader that sent the
+call is the one that made the change, and knew it. In any other case the sender may be a deposed
+leader that knows nothing of it, or one whose journal's answer was still on its way, and the oracle
+accepts the call with a note.
+
+The oracle decides, from the specification, that a history can show these as violations. A call has
+at most one of them, the first in this order (check `recipient` at the call, but where said):
+
+- *Not authorized when it was sent* (§6.4.1 L1602: "durable registration of complete association →
+  authorized external dispatch"; the format: "each dispatch is under an authorized attempt"), at
+  either recipient: no `authorize` answered `authorized` with the call's attempt at or before
+  `sent`. Where a `lookup` had shown the attempt by then and no answer had authorized it, a
+  recipient without idempotency makes it a finding (§6.4.2 L1638: "an attempt that the journal shows
+  authorized and whose outcome the home has not recorded, whoever made it ... a leader does not
+  resume it as its own"; §7.8 L2857); at an idempotent one it is accepted and noted.
+- *Sent after the registration's loss was found* (§6.4.1 L1620: "From then on its leader sends no
+  attempt under an authorization of that registration, and reports to reconciliation those that it
+  holds"), at either recipient: the attempt was authorized before a `forget`, a lookup was answered
+  `unknown`, the home committed the item `unresolvedDelivery` after it, and the call was sent after
+  that change by the leader that made it, as above. Sent after the lookup's answer in any other
+  case, it is accepted and noted.
+- *On its way, or held, when a reconciliation allowed another attempt*, at a recipient without
+  idempotency (L1638: "none that a leader or a worker holds unsent, and none in flight"): a call of
+  an attempt authorized before a `reconcile` that took effect with `another`, handled after it. Sent
+  at or before the reconciliation's time, it was in flight, or at an equal time held unsent, and the
+  finding is the reconciliation's (check `journal`, at the `reconcile`): what it had to establish
+  was not so. Sent later, it was held unsent, and the finding is the call's. The answer of the call
+  and who sent it do not matter.
+- *A second call under one attempt*, at a recipient without idempotency (L1638: "durably authorize
+  at most one outbound attempt ... suspends blind retry"), unless the one handled before was
+  answered `unavailable`, which changed nothing, at or before the second was sent.
+- *After a definite outcome*, at a recipient without idempotency: a `report` of `created`, `exists`
+  or `rejected` of the attempt took effect, and no call of it but refused ones had reached the
+  recipient.
+- *Sent again while its home holds the item unresolved*, at a recipient without idempotency: a call
+  of the attempt was refused, the home committed the item `unresolvedDelivery` under the attempt,
+  and the leader that did so then sent the attempt's call again (L1638: "suspends blind retry";
+  L1616: "`UnresolvedDelivery` is left only by reconciliation"). The attempt's first call is
+  accepted there (below).
+
+The rules that need no attempt stay as they are: at an idempotent recipient `created` a second time
+and `exists` before any order, in the order the recipient handled the calls (a late call of an
+earlier attempt that finds the order answers `exists`); a reconciliation that allows another attempt
+over an order made; the op, the item and its instruction.
+
+**What the oracle accepts of a call, and why.**
+
+- At an idempotent recipient, an earlier attempt's call handled after its report, after a later
+  attempt was authorized and after that attempt's own call, and a second call under one attempt:
+  §6.4.2 L1632 has lost replies "resolved by lookup or retry of the same ID", and the recipient
+  makes one order. One sent after its attempt was closed at the journal (by a report or a
+  reconciliation) is noted.
+- At a recipient without idempotency, the first call of an attempt whose outcome was reported
+  unknown, no reconciliation allowing another. Sent before the report it was in flight (L1638: "A
+  worker lease expiring does not prove its earlier packet cannot arrive"). Sent after it, it was
+  held unsent, and it is noted, whoever sent it: also where the leader that sent it is the one that
+  had committed the item `unresolvedDelivery`. The text leaves that open. L1638 names an attempt
+  "that a leader or a worker holds unsent" among what a reconciliation has yet to exclude, so it
+  reckons with one held while the item is unresolved; "suspends blind retry" speaks of a retry, and
+  this call is the attempt's first; and only of a lost registration does L1620 say that the leader
+  "sends no attempt" from then on.
+- At a recipient without idempotency, a call that arrives after a reconciliation that *resolved* the
+  item, sent before it or after (noted): L1638 states its finding for a further attempt, and the
+  text asks none of a reconciliation that resolves.
+
+**`shop-2`'s three requests** (the format, 'The operation specification `shop-2`'), refused as
+unsupported before version 12 as `replenish:reorderingBelow:` is before version 9:
+
+- `countOf: label` as a request: the label's count, or for an absent label a rejection with reason
+  1, its detail not fixed. It reads the items (a dependency), publishes and changes nothing, and is
+  never refused `AllocationExhausted`.
+- `enqueueMany: n`, 0 ≤ `n` ≤ 16: the instructions 1 to `n` in that order, ordinals 1 to `n`; the
+  result is `n`; it publishes and changes nothing. Its key owns `n` items, whose complete
+  association is registered and committed as any key's (above, 'Two effects in one request'). With
+  `n` = 0 it enqueues nothing, so neither `OutboxBacklogExceeded` nor `AllocationExhausted` may
+  refuse it; as a query it answers 0, and otherwise stops with `MutationRequiresRequest`. A larger
+  `n` is unsupported.
+- `keepItems: c`: `c + 1` objects published, all mutable, the home's root among `changed`; the
+  result is `c`. No operation reads the list, so the oracle keeps nothing of it but its objects'
+  flags.
+
+**The price list.** `publishPriceList: c of: s`, in `shop-1` and `shop-2`, publishes `c + 1` objects
+from version 12 and `c` in versions 1 to 11, and from version 12 changes none; as a query it stops
+with `MutationRequiresRequest` from version 12 also at `c` = 0, where it publishes the list alone.
+
+**Not checked of a call's attempt and time.**
+
+- Which leader made a call, a report or a lookup: the events name none. So a new leader that resumes
+  its predecessor's attempt at a recipient without idempotency (L2857) is found only where no answer
+  authorized the attempt, or where both leaders' calls arrive.
+- What a leader had learned of the journal's answers when it sent a call: only its home's committed
+  changes show it, and only where the history writes them before a later event that has a time. A
+  history whose entries are all at its end shows it of no call.
+- A call that never arrives, which is no event: whether the reconciliation that allowed another
+  attempt was right about it stays open.
+- A report at an idempotent recipient against the calls that arrived (a definite outcome that no
+  call had), and that a call is sent only once its home committed the item `dispatching`, which an
+  entry's `seq` does not show.
+- That `keepItems:` publishes a list and items (no operation reads them), and the detail of
+  `countOf:`'s rejection.
 
 ## What the fixtures cover
 
@@ -1220,6 +1349,29 @@ acknowledge `acknowledged` and a reconcile `retryable`; a `forget` answered `for
 effect never registered and `unknown` for a registered one; an authorize answered `unknown` for a
 registered effect; and the reader's refusal of a `forget` and of an `authorize` answered `unknown`
 in version 10.
+
+For version 12 (slice tessera-checker-v12) they cover, at an idempotent recipient, a deposed
+leader's packet of attempt 1 handled after attempt 1 was reported unknown, attempt 2 authorized and
+its call answered `created`, and itself answered `exists`; a second call under one attempt, and one
+sent after its attempt was closed; an attempt that a lookup showed; and a deposed leader's calls
+after the next one found the registration lost; without idempotency, a late first call sent before
+its report and one sent after, a first call that the only leader sends while its home holds the item
+unresolved, a call that arrives after the item was reconciled resolved, and a call sent again once
+refused; and times equal to `sent`. Of the operations: `countOf:` as a request, present and absent;
+one request with sixteen effects, registered in one association and dispatched, and one with none;
+`keepItems:` of three and of none; and a price list in `shop-1`, in `shop-2`, and in version 11. And
+these seeded defects: a call under an attempt never authorized, authorized only after it was sent,
+and resumed after a lookup without idempotency; sent after its leader found the loss, from
+`dispatching` and from `registered`; in flight at a reconciliation that allows another attempt, sent
+at its very time, and sent after it; a second call under an attempt, and one sent before the first
+was refused; sent again after a refusal while the item is unresolved; after a definite outcome; and
+a late packet that makes a second order; `countOf:` answered wrong, of an absent label committed,
+changing the root, without a dependency and refused `AllocationExhausted`; sixteen effects of which
+fifteen are enqueued, and fifteen registered; effects out of order, with a change, and seventeen;
+`enqueueMany: 0` refused `OutboxBacklogExceeded`; `keepItems:` without its list, with the root
+unchanged, and an item read as immutable; a price list of `c` objects in version 12 and of `c + 1`
+in version 11; the three requests in version 11; and the reader's refusal of `attempt` and of `sent`
+in version 11, of a version 12 event without either, and of one sent later than handled.
 
 ## What the model checks
 
@@ -1571,7 +1723,7 @@ assumptions.
     the turn's own home, by their home's first entry that allocates from one or names it.
   - Version 6: an event's `seq` is taken to follow the authority's reservation promptly, so that a
     reservation the decision rested on comes before the reply in the history. The `time` of an
-    event is the reader's and not checked.
+    event is the reader's and not checked (from version 12 a call's `sent` is compared with it).
   - Version 6: a home's log may hold its ranges under numbers that skip some, since it "need not
     hold every range reserved to it", where the format's record `rangeReservation` (from version
     2) says the ranges are numbered "2, 3, … in order"; the log's numbers are checked against the
@@ -1625,6 +1777,12 @@ assumptions.
     count is checked, not which attempt each one followed.
   - Version 9: an effect ID names one item of the history (the identity authority's ranges are
     disjoint, §1.1.1), so a `reconcile`, which names no home, is the item's.
+  - Version 12: `time` does not fall from one event to the next, as the format's scale has it, and
+    an entry is written, and so was committed, no later than the next event that has a time; the
+    oracle compares `sent` with both and does not check that the times rise.
+  - Version 12: a lookup's answer stands for the authorization whose answer was lost only at an
+    idempotent recipient. A call sent under an attempt that its leader learned from a `lookup`
+    names that attempt.
 
 ## Not yet checked
 
@@ -1661,8 +1819,9 @@ assumptions.
   refusal `UnstagedDependency` or `LimitExceeded(stagedBytes)` stands outside the order), the
   order and uniqueness of `declared` (R6), and a version reference's read (Phase 2).
 - **The outbox lifecycle** (version 9): what 'The outbox lifecycle' above lists as not checked,
-  (version 10) what 'Two effects in one request' lists of a key with several items, and (version
-  11) what 'A journal that does not know an item' lists.
+  (version 10) what 'Two effects in one request' lists of a key with several items, (version 11)
+  what 'A journal that does not know an item' lists, and (version 12) what 'The attempt a call was
+  sent under' lists.
 - Of observations of publication, all but their place in their home's log: their answers travel to
   the homes that asked and are in no entry and no reply (§2.3 L957: "the leader holds them until the
   entry is applied, as it holds a reply"), so they cannot be compared with the prefix through the
@@ -1713,7 +1872,8 @@ assumptions.
   the index does); the profile's values per group (the header gives one).
 - Of `shop-2`: the value of an object of a graph before a result names its OID (taken as
   recorded); how many objects a publication publishes beside its root, and what `keepNewShelf`
-  and `stock:count:` publish; a completion's `changed`; what the format leaves to the implementing
+  and `stock:count:` publish; a completion's `changed`, but for version 12's operations; what the
+  format leaves to the implementing
   session (above, 'Readings the format leaves open').
 - Of version 5's dependency set (§1.3 L572), beyond what is checked above:
   - that a version is the checksum `C(TCE(OBJ))` of the object as the home's prefix gave it. The

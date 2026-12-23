@@ -1,4 +1,4 @@
-//! The history reader: `tessera/docs/history-format.md`, versions 1 to 11, into Rust values.
+//! The history reader: `tessera/docs/history-format.md`, versions 1 to 12, into Rust values.
 //! Malformed input is an error naming its line, and so is what the history's version does not
 //! know: an entry type, a status answer or a field of another version.
 //!
@@ -93,6 +93,17 @@
 //! after a `forget` are those of an effect it does not know, and whether the home's changes rest
 //! on them, is the oracle's to judge. Everything else is version 10's.
 //!
+//! Version 12 (TM6's slice 6o) adds to the event `recipient` the `attempt` its call was sent under
+//! (from 1, as the journal's `authorized` answers number them) and `sent`, the time the leader sent
+//! it, on the scale of every event's `time` and no later than the event's own (§6.4.2 L1638: "A
+//! worker lease expiring does not prove its earlier packet cannot arrive"). Both are always
+//! present, and versions 9 to 11 know neither. The reader therefore keeps, from version 12, the
+//! `time` of every event but an entry, and requires it of the `journal` and `recipient` events:
+//! `sent` is compared with it. It also adds `shop-2`'s requests `countOf:`, `enqueueMany:` and
+//! `keepItems:`, and `publishPriceList: c of: s` publishes `c + 1` objects: operations, which the
+//! reader reads in every version and the oracle judges by the history's. Everything else is version
+//! 11's.
+//!
 //! The header's `operations` names the operation specification, `stock-1`, `shop-1` or (from
 //! version 2) `shop-2`, and its `initial` the starting state, read by the specification:
 //! `{"count": n}` for `stock-1`, `{"items": {label: count, ...}}` for `shop-1` and `shop-2` (whose
@@ -103,7 +114,8 @@
 //! committed reply and a committed outcome may leave out their instructions (the entry's
 //! `effects` hold them); a read observation names its query as the query or as the hex of
 //! `H(TCE(QUERY))`, R8's subject, and its result as a value or as `{"kind": "committed",
-//! "result": …}`. `time`, `node` and other fields the checker does not use are ignored.
+//! "result": …}`. `node`, `time` (but as version 12 needs it, above) and other fields the checker
+//! does not use are ignored.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -787,6 +799,15 @@ pub enum RecipientAnswer {
     Fault(Fault),
 }
 
+/// Version 12: what a `recipient` event says of its call's sending (§6.4.2 L1638): the attempt it
+/// was sent under, an `authorized` answer's that its leader held, and when, on the scale of every
+/// event's `time` and no later than the event's own, which is the time it was handled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sending {
+    pub attempt: u64,
+    pub sent: u64,
+}
+
 /// An entry of the committed log: in version 3 the group's log, each entry of one home; from
 /// version 4 one group's log, which `group` names, its `index` and `term` that group's.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -841,20 +862,24 @@ pub enum Body {
     },
     /// Version 9: a dispatch of a home's leader to the test recipient (§6.4.2): `createIfAbsent`
     /// (an idempotent recipient, or the defect) or `create` (one without idempotency), the effect
-    /// ID, the instruction's `[homeId, revision, ordinal]` (§6.4.1 L1626), and the answer.
+    /// ID, the instruction's `[homeId, revision, ordinal]` (§6.4.1 L1626), and the answer; from
+    /// version 12 the call's sending, `None` in versions 9 to 11.
     Recipient {
         home: u64,
         create_if_absent: bool,
         effect_id: Oid,
         order: (u64, u64, u64),
         answer: RecipientAnswer,
+        sending: Option<Sending>,
     },
 }
 
-/// An event with its `seq` and its line in the file.
+/// An event with its `seq` and its line in the file, and from version 12 its `time`, which a
+/// call's `sent` is compared with: `None` of an entry, which has none, and before version 12.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
     pub seq: u64,
+    pub time: Option<u64>,
     pub line: usize,
     pub body: Body,
 }
@@ -919,7 +944,7 @@ pub struct GroupSpec {
 /// version 4 `groups` holds every group, and `homes` is empty and `voters` 0 as well.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// The format's version, 1 to 11.
+    /// The format's version, 1 to 12.
     pub version: u64,
     /// The operation specification: `stock-1`, `shop-1`, or a name the checker does not know.
     pub operations: String,
@@ -1906,9 +1931,9 @@ fn header(j: &Json) -> R<Header> {
         return Err("the header's \"format\" is not \"tessera-history\"".into());
     }
     let version = uint(j, "version")?;
-    if !(1..=11).contains(&version) {
+    if !(1..=12).contains(&version) {
         return Err(format!(
-            "the header's \"version\" is {version}, not 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 or 11"
+            "the header's \"version\" is {version}, not 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 or 12"
         ));
     }
     let p = field(j, "profile")?;
@@ -2208,9 +2233,36 @@ fn journal(j: &Json, version: u64) -> R<Body> {
 /// Version 9's event `recipient` (the format's 'Events'): `op` `createIfAbsent` or `create`, the
 /// effect ID, `order` `[homeId, revision, ordinal]` (§6.4.1 L1626) and the answer, or a fault, or
 /// the defect's `crashed`. Which op and answers the profile's recipient allows is the oracle's
-/// to judge.
-fn recipient(j: &Json) -> R<Body> {
+/// to judge. From version 12 also the call's `attempt` and `sent` ([`Sending`]), whatever the
+/// answer, `sent` no later than the event's `time`; versions 9 to 11 know neither.
+fn recipient(j: &Json, version: u64) -> R<Body> {
     let at = |e: String| format!("recipient: {e}");
+    let sending = if version >= 12 {
+        let (attempt, sent) = (
+            uint(j, "attempt").map_err(at)?,
+            uint(j, "sent").map_err(at)?,
+        );
+        let time = uint(j, "time").map_err(at)?;
+        if attempt == 0 {
+            return Err(at("\"attempt\" is 0: an attempt is numbered from 1".into()));
+        }
+        if sent > time {
+            return Err(at(format!(
+                "\"sent\" is {sent}, later than the event's \"time\" {time}: a call is sent \
+                 before it is handled (the format, version 12)"
+            )));
+        }
+        Some(Sending { attempt, sent })
+    } else {
+        for name in ["attempt", "sent"] {
+            if j.get(name).is_some() {
+                return Err(at(format!(
+                    "\"{name}\", which version {version} of the format does not know (version 12)"
+                )));
+            }
+        }
+        None
+    };
     let create_if_absent = match string(j, "op").map_err(at)?.as_str() {
         "createIfAbsent" => true,
         "create" => false,
@@ -2254,6 +2306,7 @@ fn recipient(j: &Json) -> R<Body> {
         effect_id: oid_field(j, "effectId").map_err(at)?,
         order,
         answer,
+        sending,
     })
 }
 
@@ -2291,9 +2344,18 @@ fn reservation(j: &Json) -> R<Body> {
     })
 }
 
-fn event(j: &Json, version: u64) -> R<(u64, Body)> {
+fn event(j: &Json, version: u64) -> R<(u64, Option<u64>, Body)> {
     let seq = uint(j, "seq")?;
-    let body = match string(j, "kind")?.as_str() {
+    let kind = string(j, "kind")?;
+    // Version 12: a call to the recipient names the time it was sent, which is compared with the
+    // times of the events around it; before it, nothing uses `time`.
+    let time = match kind.as_str() {
+        "journal" | "recipient" if version >= 12 => Some(uint(j, "time")?),
+        "entry" => None,
+        _ if version >= 12 && j.get("time").is_some() => Some(uint(j, "time")?),
+        _ => None,
+    };
+    let body = match kind.as_str() {
         "invoke" => {
             let op = match string(j, "op")?.as_str() {
                 "request" => Op::Request {
@@ -2381,7 +2443,7 @@ fn event(j: &Json, version: u64) -> R<(u64, Body)> {
             ));
         }
         "journal" if version >= 9 => journal(j, version)?,
-        "recipient" if version >= 9 => recipient(j)?,
+        "recipient" if version >= 9 => recipient(j, version)?,
         kind @ ("journal" | "recipient") => {
             return Err(format!(
                 "an event of kind {kind:?}, which version {version} of the format does not know \
@@ -2390,7 +2452,7 @@ fn event(j: &Json, version: u64) -> R<(u64, Body)> {
         }
         "entry" => {
             let kind = string(j, "type")?;
-            // Versions 4 to 11: every entry names the group whose log holds it.
+            // From version 4: every entry names the group whose log holds it.
             let group = match (j.get("group"), version >= 4) {
                 (_, true) => Some(uint(j, "group")?),
                 (None, false) => None,
@@ -2413,7 +2475,7 @@ fn event(j: &Json, version: u64) -> R<(u64, Body)> {
         }
         other => return Err(format!("an event of an unknown kind {other:?}")),
     };
-    Ok((seq, body))
+    Ok((seq, time, body))
 }
 
 impl History {
@@ -2435,12 +2497,17 @@ impl History {
             match &header_line {
                 None => header_line = Some(header(&j).map_err(err)?),
                 Some(h) => {
-                    let (seq, body) = event(&j, h.version).map_err(err)?;
+                    let (seq, time, body) = event(&j, h.version).map_err(err)?;
                     let expected = events.len() as u64 + 1;
                     if seq != expected {
                         return Err(err(format!("\"seq\" is {seq}, expected {expected}")));
                     }
-                    events.push(Event { seq, line, body });
+                    events.push(Event {
+                        seq,
+                        time,
+                        line,
+                        body,
+                    });
                 }
             }
         }

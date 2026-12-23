@@ -21,14 +21,14 @@
 //! point (§1.2 rule 5: "the home's own state at the serialization point"). One of another home is
 //! decided as §1.1.4's table, §1.1.3 and §1.2's rules 2, 5 and 7 state, from what the request
 //! declared and what staging found ([`Oracle::access`]): undeclared, `UndeclaredRead` (9); declared
-//! and found mutable, `CrossHomeTransaction` (3) when sent to, its flag `false` when tested;
-//! deeply immutable, its value when declared for reading (a declaration covers the closure,
-//! rule 2), `UndeclaredRead` when read under a declaration for testing alone, its flag `true` when
-//! tested, `ImmutabilityViolation` (4) when stored into; nothing published, `NotYetPublished` or
-//! `ObjectGone` (10, 11), which the object's home's log decides. What staging found of a
-//! published object is fixed by its home's log: a home's root and what its creation,
-//! `stock:count:` and `keepNewShelf` publish are mutable, what a publication of `shop-1` or
-//! `shop-2` publishes is deeply immutable (the format, 'Mutable and deeply immutable'). Whether
+//! and found mutable, `CrossHomeTransaction` (3) when sent to, its flag `false` when tested; deeply
+//! immutable, its value when declared for reading (a declaration covers the closure, rule 2),
+//! `UndeclaredRead` when read under a declaration for testing alone, its flag `true` when tested,
+//! `ImmutabilityViolation` (4) when stored into; nothing published, `NotYetPublished` or
+//! `ObjectGone` (10, 11), which the object's home's log decides. What staging found of a published
+//! object is fixed by its home's log: a home's root and what its creation, `stock:count:`,
+//! `keepNewShelf` and version 12's `keepItems:` publish are mutable, what a publication of `shop-1`
+//! or `shop-2` publishes is deeply immutable (the format, 'Mutable and deeply immutable'). Whether
 //! staging found it published at all is the one thing the history does not show: the oracle takes
 //! the recorded `NotYetPublished` or `ObjectGone` that names the object as that claim and decides
 //! it from the home's log, and otherwise requires the publication in the log, before the turn's
@@ -38,6 +38,11 @@
 //! and nothing else (§1.1.3 'No in-place conversion', 'The same in every home'): it is decided as
 //! the flag test is, the receiver answered unchanged where it is deeply immutable and
 //! `ImmutabilityViolation` where it is published mutable, in the home and in another alike.
+//!
+//! **Version 12's requests.** `countOf: label` answers the label's count as `shop-1`'s query does,
+//! an absent label an application failure; `enqueueMany: n`, 0 ≤ `n` ≤ 16, enqueues the
+//! instructions 1 to `n`; `keepItems: c` publishes a list and its `c` items, all mutable, which the
+//! root holds and no operation reads. None of them is a request before version 12.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -46,8 +51,8 @@ use super::super::history::{
     Binding, Body, Declared, DeclaredKind, Entry, History, Key, Oid, Outcome, Query, Record, Value,
 };
 use super::{
-    Check, HomeFacts, Oracle, QueryOutcome, RequestOutcome, Reserved, Sent, State, covered,
-    describe, home_of, ids_of,
+    COUNT_OF, Check, ENQUEUE_MANY, HomeFacts, KEEP_ITEMS, MOST_EFFECTS, Oracle, QueryOutcome,
+    RequestOutcome, Reserved, Sent, State, covered, describe, home_of, ids_of,
 };
 
 /// An object of a publication's graph: its home, the revision of the transition that published
@@ -178,27 +183,30 @@ const PUBLICATIONS: &[&str] = &[
 ];
 
 /// The flag of what a committed request of the home's operation specification publishes: deeply
-/// immutable for a publication, mutable for `stock:count:` (the map's representation) and
-/// `keepNewShelf`, unknown otherwise.
+/// immutable for a publication, mutable for `stock:count:` (the map's representation),
+/// `keepNewShelf` and version 12's `keepItems:`, unknown otherwise.
 fn flag_of(operations: &str, selector: &str) -> Option<bool> {
     match operations {
         "shop-1" | "shop-2" if PUBLICATIONS.contains(&selector) => Some(true),
         "shop-1" | "shop-2" if matches!(selector, "stock:count:" | "keepNewShelf") => Some(false),
+        "shop-2" if selector == KEEP_ITEMS => Some(false),
         _ => None,
     }
 }
 
-/// Whether a committed `shop-2` request may publish: the publications, and `stock:count:` and
-/// `keepNewShelf`, whose publications the format leaves open. Every other request publishes
-/// nothing.
+/// Whether a committed `shop-2` request may publish: the publications, `stock:count:` and
+/// `keepNewShelf`, whose publications the format leaves open, and version 12's `keepItems:`. Every
+/// other request publishes nothing.
 pub(super) fn may_publish(selector: &str) -> bool {
-    PUBLICATIONS.contains(&selector) || matches!(selector, "stock:count:" | "keepNewShelf")
+    PUBLICATIONS.contains(&selector)
+        || matches!(selector, "stock:count:" | "keepNewShelf" | KEEP_ITEMS)
 }
 
 /// The `shop-2` requests that allocate nothing (§1.1.1, §2.5: never refused with
 /// `AllocationExhausted`): its reads and flag tests, which store nothing, and version 6's
 /// `republish:`, which publishes nothing (§1.1.3: it answers its receiver unchanged or aborts).
-/// Whether a store into `kept` or a label allocates, the format leaves open.
+/// Whether a store into `kept` or a label allocates, the format leaves open. Version 12's
+/// `countOf:` and `enqueueMany: 0` are [`Oracle::allocates_nothing`]'s.
 pub(super) const ALLOCATE_NOTHING: &[&str] = &[
     "labelOf:",
     "sumOfLabelsIn:",
@@ -442,6 +450,10 @@ enum Done {
     /// A store whose result the format leaves open (`relabel:` of a mutable shelf of the home's
     /// own), and what `kept` holds after.
     Stored(Kept),
+    /// Version 12's `enqueueMany:`: this many instructions, the Integers from 1.
+    Enqueued(i128),
+    /// Version 12's `keepItems:`: a list and this many items, mutable, which the root holds.
+    KeptItems(i128),
     /// One of `shop-1`'s operations.
     ShopOne,
 }
@@ -1091,6 +1103,7 @@ impl<'h> Oracle<'h> {
             }
         };
         let count = |v: &Value| matches!(v, Value::Int(n) if *n >= 0);
+        let v12 = self.h.header.version >= 12;
         match (selector, args) {
             ("publishCatalogue:of:", [c, s]) if count(c) && count(s) => {
                 stores(Done::Graph { keep_root: false })
@@ -1220,6 +1233,22 @@ impl<'h> Oracle<'h> {
                 }
                 self.relabel(&x, kept, t)
             }
+            // Version 12's requests (the format, 'The operation specification `shop-2`'). As a
+            // query `countOf:` is `shop-1`'s, and the other two stop where they would enqueue or
+            // publish (§2.3 L361); `enqueueMany: 0` enqueues nothing.
+            (COUNT_OF, [Value::Str(label)]) if v12 && !t.query => match items.get(label) {
+                Some(n) => Ok(Done::Value(Value::Int(*n))),
+                None => Err(Stop::AnyFailure),
+            },
+            (ENQUEUE_MANY, [Value::Int(0)]) if v12 => Ok(Done::Value(Value::Int(0))),
+            (ENQUEUE_MANY, [Value::Int(n)]) if v12 && (1..=MOST_EFFECTS).contains(n) => {
+                stores(Done::Enqueued(*n))
+            }
+            (KEEP_ITEMS, [Value::Int(c)])
+                if v12 && usize::try_from(*c).is_ok_and(|c| c < usize::MAX) =>
+            {
+                stores(Done::KeptItems(*c))
+            }
             _ => Ok(Done::ShopOne),
         }
     }
@@ -1266,8 +1295,19 @@ impl<'h> Oracle<'h> {
                 items: items.clone(),
                 kept: k,
             }),
+            Ok(Done::Enqueued(n)) => RequestOutcome::Outcome(
+                Outcome::Committed {
+                    result: Value::Int(n),
+                    effects: (1..=n).map(Value::Int).collect(),
+                },
+                same(),
+            ),
+            Ok(Done::KeptItems(c)) => RequestOutcome::Publishes {
+                objects: c as usize + 1,
+                result: Some(Value::Int(c)),
+            },
             Ok(Done::ShopOne) => {
-                match Self::shop_request(b, items) {
+                match Self::shop_request(b, items, self.h.header.version) {
                     RequestOutcome::Outcome(o, State::Shop(i)) => RequestOutcome::Outcome(
                         o,
                         State::Shop2 {
@@ -1314,10 +1354,15 @@ impl<'h> Oracle<'h> {
                 (None, Target::Node(n)) => QueryOutcome::ReadsNode(n),
                 (None, Target::Oid(_)) => unreachable!("an OID names itself"),
             },
-            Ok(Done::Kept(..) | Done::Graph { .. } | Done::NewKept | Done::Stored(_)) => {
-                QueryOutcome::MutationRequiresRequest
-            }
-            Ok(Done::ShopOne) => match Self::shop_query(q, items) {
+            Ok(
+                Done::Kept(..)
+                | Done::Graph { .. }
+                | Done::NewKept
+                | Done::Stored(_)
+                | Done::Enqueued(_)
+                | Done::KeptItems(_),
+            ) => QueryOutcome::MutationRequiresRequest,
+            Ok(Done::ShopOne) => match Self::shop_query(q, items, self.h.header.version) {
                 QueryOutcome::Unsupported(_) => QueryOutcome::Unsupported(super::unsupported(
                     "shop-2",
                     "query",

@@ -19,9 +19,10 @@
 //! (`*-v9-*`, slice tessera-checker-v9) for version 9's outbox lifecycle against the test
 //! journal and recipient (§6.4.1, §6.4.2, §6.4.5) and the refusal OutboxBacklogExceeded (§2.4),
 //! (`*-v10-*`, slice tessera-checker-v10) for version 10's two sales in one request and a key
-//! whose association holds two items (§6.4.1 L1596 to L1598, §7.6 L2657 and L2658), and
+//! whose association holds two items (§6.4.1 L1596 to L1598, §7.6 L2657 and L2658),
 //! (`*-v11-*`, slice tessera-checker-v11) for version 11's journal that does not know an item
-//! (§6.4.1 L1616, L1620);
+//! (§6.4.1 L1616, L1620), and (`*-v12-*`, slice tessera-checker-v12) for version 12's attempt
+//! and time of sending of a call to the recipient (§6.4.2 L1638) and `shop-2`'s three requests;
 //! each test asserts that
 //! the oracle accepts it, or rejects it naming the check and the event
 //! (`seq`) the case states, and for an `m-*` history that the reader refuses it naming its line.
@@ -279,6 +280,30 @@ accept! {
     // its way when its leader crashes, its outcome reported unknown by the next, and the packet
     // arriving late, after the report, with the one order; reconciled resolved and compacted.
     v11_late_packet: "a-v11-late-packet.jsonl",
+
+    // Version 12 (slice tessera-checker-v12; §6.4.1 L1602, L1620, §6.4.2 L1630 to L1638): a call to
+    // the recipient by the attempt it was sent under and the time it was sent. An idempotent
+    // recipient handles an earlier attempt's call late, or a second one under one attempt; one
+    // without idempotency a late first call, one sent while the item is unresolved, a second after
+    // a refusal, and one after the item was reconciled resolved; equal times are taken as the
+    // specification allows them.
+    v12_deposed_packet: "a-v12-deposed-packet.jsonl",
+    v12_repeated_and_late: "a-v12-repeated-and-late.jsonl",
+    v12_late_without_idempotency: "a-v12-late-without-idempotency.jsonl",
+    v12_sent_while_unresolved: "a-v12-sent-while-unresolved.jsonl",
+    v12_resolved_in_flight: "a-v12-resolved-in-flight.jsonl",
+    v12_again_after_a_refusal: "a-v12-again-after-a-refusal.jsonl",
+    v12_equal_times: "a-v12-equal-times.jsonl",
+    v12_attempt_by_lookup: "a-v12-attempt-by-lookup.jsonl",
+    v12_loss_unknown_to_the_sender: "a-v12-loss-unknown-to-the-sender.jsonl",
+    // Version 12's requests of `shop-2` (the format; Appendix A L3296), and the objects of a price
+    // list, `c` through version 11 and `c + 1` from version 12.
+    v12_count_of: "a-v12-count-of.jsonl",
+    v12_sixteen_effects: "a-v12-sixteen-effects.jsonl",
+    v12_keep_items: "a-v12-keep-items.jsonl",
+    v12_price_list: "a-v12-price-list.jsonl",
+    v12_price_list_of_shop_1: "a-v12-price-list-of-shop-1.jsonl",
+    v11_price_list: "a-v11-price-list.jsonl",
 }
 
 reject! {
@@ -690,6 +715,58 @@ reject! {
     // reconciliation answered its attempt cannot be that attempt's late packet.
     v11_packet_after_reconciliation:
         "r-v11-packet-after-reconciliation.jsonl" => Recipient at 16,
+
+    // Version 12 (slice tessera-checker-v12), a call to the recipient: authorized by no answer, or
+    // only after it was sent (§6.4.1 L1602), or resumed without idempotency after a lookup (§6.4.2
+    // L1638, §7.8 L2857); sent after its leader found the registration lost (§6.4.1 L1620); without
+    // idempotency, still to arrive when a reconciliation allows another attempt, the
+    // reconciliation rejected, or sent after it; a second under one attempt; sent again after a
+    // refusal by the leader whose home holds the item unresolved; after a definite outcome (L1638);
+    // and at an idempotent recipient a late packet that makes a second order (L1632).
+    v12_attempt_never_authorized:
+        "r-v12-attempt-never-authorized.jsonl" => Recipient at 13,
+    v12_authorized_after_sent: "r-v12-authorized-after-sent.jsonl" => Recipient at 13,
+    v12_resumed_by_lookup: "r-v12-resumed-by-lookup.jsonl" => Recipient at 13,
+    v12_sent_after_the_loss: "r-v12-sent-after-the-loss.jsonl" => Recipient at 17,
+    v12_held_attempt_after_the_loss:
+        "r-v12-held-attempt-after-the-loss.jsonl" => Recipient at 16,
+    v12_another_in_flight: "r-v12-another-in-flight.jsonl" => Journal at 17,
+    v12_another_at_the_time_of_sending:
+        "r-v12-another-at-the-time-of-sending.jsonl" => Journal at 17,
+    v12_held_unsent_at_another: "r-v12-held-unsent-at-another.jsonl" => Recipient at 21,
+    v12_second_call_of_an_attempt:
+        "r-v12-second-call-of-an-attempt.jsonl" => Recipient at 14,
+    v12_second_call_before_the_refusal:
+        "r-v12-second-call-before-the-refusal.jsonl" => Recipient at 14,
+    v12_retry_while_unresolved: "r-v12-retry-while-unresolved.jsonl" => Recipient at 17,
+    v12_after_a_definite_outcome:
+        "r-v12-after-a-definite-outcome.jsonl" => Recipient at 15,
+    v12_late_packet_created_again:
+        "r-v12-late-packet-created-again.jsonl" => Recipient at 19,
+    // Version 12's requests of `shop-2` and the price list; before it they are unsupported.
+    v12_count_of_wrong: "r-v12-count-of-wrong.jsonl" => Outcome at 4,
+    v12_count_of_absent_label: "r-v12-count-of-absent-label.jsonl" => Outcome at 4,
+    v12_count_of_changes_the_root: "r-v12-count-of-changes-the-root.jsonl" => Outcome at 4,
+    v12_count_of_without_a_dependency:
+        "r-v12-count-of-without-a-dependency.jsonl" => Dependencies at 4,
+    v12_count_of_allocation_exhausted:
+        "r-v12-count-of-allocation-exhausted.jsonl" => NotAdmitted at 4,
+    v12_fifteen_of_sixteen: "r-v12-fifteen-of-sixteen.jsonl" => Outbox at 4,
+    v12_enqueued_out_of_order: "r-v12-enqueued-out-of-order.jsonl" => Outcome at 4,
+    v12_enqueued_and_changed: "r-v12-enqueued-and-changed.jsonl" => Outcome at 4,
+    v12_seventeen_effects: "r-v12-seventeen-effects.jsonl" => Unsupported at 4,
+    v12_fifteen_registered: "r-v12-fifteen-registered.jsonl" => Journal at 6,
+    v12_backlog_of_no_effect: "r-v12-backlog-of-no-effect.jsonl" => NotAdmitted at 7,
+    v12_keep_items_without_the_list:
+        "r-v12-keep-items-without-the-list.jsonl" => Outcome at 4,
+    v12_keep_items_root_unchanged: "r-v12-keep-items-root-unchanged.jsonl" => Outcome at 4,
+    v12_kept_item_immutable: "r-v12-kept-item-immutable.jsonl" => Observation at 7,
+    v12_price_list_without_the_list:
+        "r-v12-price-list-without-the-list.jsonl" => Outcome at 4,
+    v11_price_list_with_the_list: "r-v11-price-list-with-the-list.jsonl" => Outcome at 4,
+    v11_count_of_request: "r-v11-count-of-request.jsonl" => Unsupported at 4,
+    v11_enqueue_many: "r-v11-enqueue-many.jsonl" => Unsupported at 4,
+    v11_keep_items: "r-v11-keep-items.jsonl" => Unsupported at 4,
 }
 
 /// One test per history the reader must refuse, naming the line.
@@ -733,6 +810,13 @@ malformed! {
     // Version 11's journal call forget and authorize's answer unknown in a version 10 history.
     v10_forget_event: "m-v10-forget-event.jsonl" at line 12,
     v10_authorize_unknown: "m-v10-authorize-unknown.jsonl" at line 12,
+    // Version 12's attempt and sent of a recipient event: in a version 11 history, missing in a
+    // version 12 one, and sent later than handled.
+    v11_recipient_attempt: "m-v11-recipient-attempt.jsonl" at line 14,
+    v11_recipient_sent: "m-v11-recipient-sent.jsonl" at line 14,
+    v12_recipient_without_attempt: "m-v12-recipient-without-attempt.jsonl" at line 14,
+    v12_recipient_without_sent: "m-v12-recipient-without-sent.jsonl" at line 14,
+    v12_sent_after_handled: "m-v12-sent-after-handled.jsonl" at line 14,
 }
 
 /// Appendix A: a gate run scales `T_retire` to no less than 60 seconds; the header's finding names
@@ -1212,7 +1296,7 @@ fn what_version_5_and_the_others_do_not_know_names_its_line() {
         (at_top("\"voters\": 3"), 1),
         (at_top("\"operations\": \"stock-1\""), 1),
         (at_top("\"initial\": {\"count\": 0}"), 1),
-        (v5.replacen("\"version\": 5", "\"version\": 12", 1), 1),
+        (v5.replacen("\"version\": 5", "\"version\": 13", 1), 1),
         (
             format!("{}}}", &v5[..v5.find(", \"groups\"").expect("groups")]),
             1,
@@ -1330,7 +1414,7 @@ fn what_version_6_and_the_others_do_not_know_names_its_line() {
             format!("{v6}\n{}\n", good.replacen(", \"home\": 2", "", 1)),
             2,
         ),
-        (v6.replacen("\"version\": 6", "\"version\": 12", 1), 1),
+        (v6.replacen("\"version\": 6", "\"version\": 13", 1), 1),
     ];
     for (text, line) in cases {
         let err = History::parse(&text).expect_err(&text);
@@ -1433,7 +1517,7 @@ fn v7_the_same_range_again_is_noted() {
 /// record `{"control": "compactRange", "range": [low, high], "admitted": [s, ...]}`, `low` ≤
 /// `high`, `admitted` ascending, each session once (the format's 'What version 8 changes from
 /// version 7'); version 7 knows no such record, every version 7 record reads as before in version
-/// 8, and no version is above 11 (the own tests of versions 9, 10 and 11 follow).
+/// 8, and no version is above 12 (the own tests of versions 9, 10 and 11 follow).
 #[test]
 fn what_version_8_and_the_others_do_not_know_names_its_line() {
     use tessera_support::history::{Body, History, Record};
@@ -1467,7 +1551,7 @@ fn what_version_8_and_the_others_do_not_know_names_its_line() {
         in_v8(", \"range\": [5, 9], \"admitted\": [6, 6]"),
         in_v8(", \"range\": [5, 9], \"admitted\": [-6]"),
         in_v8(", \"range\": [5, 9], \"admitted\": [\"6\"]"),
-        (v8.replacen("\"version\": 8", "\"version\": 12", 1), 1),
+        (v8.replacen("\"version\": 8", "\"version\": 13", 1), 1),
     ];
     for (text, line) in cases {
         let err = History::parse(&text).expect_err(&text);
@@ -1568,7 +1652,7 @@ fn v8_compactions_name_their_rule() {
 /// change or more, each `{"effectId", "state", "attempt"}`, the state the lifecycle's), and the
 /// events `journal` (each op with the answers the format gives it, or a fault; a `reconcile`
 /// names no home) and `recipient` (`createIfAbsent` or `create`, `order` `[homeId, revision,
-/// ordinal]`); version 8 knows none of them, and no version is above 11. The refusal
+/// ordinal]`); version 8 knows none of them, and no version is above 12. The refusal
 /// `OutboxBacklogExceeded` is read in every version, as the version 1 reader read it.
 #[test]
 fn what_version_9_and_the_others_do_not_know_names_its_line() {
@@ -1631,7 +1715,7 @@ fn what_version_9_and_the_others_do_not_know_names_its_line() {
             with("\"dispatch\": \"production\", \"recipient\": \"idempotent\""),
             1,
         ),
-        (v9.replacen("\"version\": 9", "\"version\": 12", 1), 1),
+        (v9.replacen("\"version\": 9", "\"version\": 13", 1), 1),
         // The entry outboxControl.
         in_v9(obc("[]")),
         in_v9(obc(&format!(
@@ -1783,7 +1867,7 @@ fn v9_each_rejection_is_its_own() {
 /// `stock-1`'s `sellOneFor: a andOneFor: b`, an operation and no field or record of its own (the
 /// format: "Everything else is version 9's"). Every fixture of version 9 written as version 10
 /// reads to the same events and gets the same verdict, but the one with two sales in one
-/// request, which version 9 refuses as unsupported; no version is above 11.
+/// request, which version 9 refuses as unsupported; no version is above 12.
 #[test]
 fn version_10_is_version_9_with_two_sales() {
     use tessera_support::history::History;
@@ -1823,7 +1907,7 @@ fn version_10_is_version_9_with_two_sales() {
     let v10 = std::fs::read_to_string(fixture("a-v10-two-sales.jsonl")).expect("a fixture");
     let header = v10.lines().next().expect("a header");
     assert!(header.contains("\"version\": 10"), "{header}");
-    let above = header.replacen("\"version\": 10", "\"version\": 12", 1);
+    let above = header.replacen("\"version\": 10", "\"version\": 13", 1);
     let err = History::parse(&format!("{above}\n")).expect_err(&above);
     assert_eq!(err.line, 1, "{err}");
 }
@@ -1861,7 +1945,7 @@ fn v10_each_rejection_of_two_items_is_its_own() {
 /// The reader (slice tessera-checker-v11): version 11 is version 10 with the journal event's op
 /// `forget` (an `effectId`, no home, answered `forgotten`, `unknown` or a fault) and
 /// `authorize`'s answer `unknown` (the format's 'What version 11 changes from version 10');
-/// version 10 knows neither, and no version is above 11.
+/// version 10 knows neither, and no version is above 12.
 #[test]
 fn what_version_11_and_the_others_do_not_know_names_its_line() {
     use tessera_support::history::{Body, Fault, History, JournalAnswer, JournalCall};
@@ -1911,7 +1995,7 @@ fn what_version_11_and_the_others_do_not_know_names_its_line() {
         ))),
         // An authorize still names its home.
         in_v11(unknown.replacen("\"home\": 2, ", "", 1)),
-        (v11.replacen("\"version\": 11", "\"version\": 12", 1), 1),
+        (v11.replacen("\"version\": 11", "\"version\": 13", 1), 1),
     ];
     for (text, line) in cases {
         let err = History::parse(&text).expect_err(&text);
@@ -2011,7 +2095,249 @@ fn v11_each_rejection_is_its_own() {
             "{name} must be rejected once:\n{v}"
         );
     }
-    assert_eq!(n, 19, "the rejected fixtures of version 11");
+    // 19 of the journal that forgets, and (slice tessera-checker-v12) three requests of version 12
+    // in a version 11 history, unsupported, and version 11's price list with version 12's count.
+    assert_eq!(n, 23, "the rejected fixtures of version 11");
+}
+
+/// The reader (slice tessera-checker-v12): version 12 is version 11 with a `recipient` event's
+/// `attempt` and `sent`, both always present, whatever the answer, and `sent` no later than the
+/// event's `time` (the format's 'What version 12 changes from version 11'); versions 9 to 11 know
+/// neither, and no version is above 12.
+#[test]
+fn what_version_12_and_the_others_do_not_know_names_its_line() {
+    use tessera_support::history::{Body, History, Sending};
+    let header = |name: &str| -> String {
+        std::fs::read_to_string(fixture(name))
+            .expect("a fixture")
+            .lines()
+            .next()
+            .expect("a header")
+            .to_string()
+    };
+    let v12 = header("a-v12-deposed-packet.jsonl");
+    assert!(v12.contains("\"version\": 12"), "{v12}");
+    let call = |answer: &str, time: &str, fields: &str| {
+        format!(
+            "{{\"seq\": 1, {time}\"kind\": \"recipient\", \"home\": 2, \"op\": \
+             \"createIfAbsent\", \"effectId\": \"00000000000000020000000000000001\", \"order\": \
+             [2, 4, 1], \"answer\": \"{answer}\"{fields}}}"
+        )
+    };
+    let at = "\"time\": 7, ";
+    let of = |version: u64, line: &str| {
+        let header = v12.replacen("\"version\": 12", &format!("\"version\": {version}"), 1);
+        format!("{header}\n{line}\n")
+    };
+    let mut cases = vec![
+        // Both present, of the right kind, the attempt from 1, and sent no later than handled.
+        (of(12, &call("created", at, "")), 2),
+        (of(12, &call("created", at, ", \"attempt\": 1")), 2),
+        (of(12, &call("created", at, ", \"sent\": 6")), 2),
+        (of(12, &call("lost", at, ", \"sent\": 6")), 2),
+        (
+            of(12, &call("created", at, ", \"attempt\": 0, \"sent\": 6")),
+            2,
+        ),
+        (
+            of(
+                12,
+                &call("created", at, ", \"attempt\": \"1\", \"sent\": 6"),
+            ),
+            2,
+        ),
+        (
+            of(12, &call("created", at, ", \"attempt\": 1, \"sent\": 8")),
+            2,
+        ),
+        // Without a time, nothing says when it was handled.
+        (
+            of(12, &call("created", "", ", \"attempt\": 1, \"sent\": 6")),
+            2,
+        ),
+        (of(13, ""), 1),
+    ];
+    for version in 9..=11 {
+        cases.push((of(version, &call("created", at, ", \"attempt\": 1")), 2));
+        cases.push((of(version, &call("created", at, ", \"sent\": 6")), 2));
+    }
+    for (text, line) in cases {
+        let err = History::parse(&text).expect_err(&text);
+        assert_eq!(err.line, line, "{err}");
+    }
+    for (answer, sent) in [("created", 6), ("unavailable", 7), ("ambiguous", 0)] {
+        let fields = format!(", \"attempt\": 3, \"sent\": {sent}");
+        let text = of(12, &call(answer, at, &fields));
+        let h = History::parse(&text).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(h.events[0].time, Some(7), "{text}");
+        assert!(
+            matches!(&h.events[0].body, Body::Recipient { sending: Some(s), .. }
+                if *s == Sending { attempt: 3, sent }),
+            "{text}"
+        );
+    }
+    for version in 9..=11 {
+        let text = of(version, &call("created", at, ""));
+        let h = History::parse(&text).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(h.events[0].time, None, "{text}");
+        assert!(
+            matches!(&h.events[0].body, Body::Recipient { sending: None, .. }),
+            "{text}"
+        );
+    }
+}
+
+/// The oracle (slice tessera-checker-v12): the outbox's histories of versions 9 to 11 written as
+/// version 12, each call to the recipient under its effect's latest attempt authorized or shown
+/// before it (1 where there is none) and sent as it was handled, get the verdict they have: where
+/// each call is prompt, judging it by its own attempt and time finds what the rule of the versions
+/// before found by the effect's latest.
+#[test]
+fn a_prompt_call_is_judged_as_before_version_12() {
+    use tessera_support::history::{Body, History, JournalAnswer, JournalState, Sending};
+    use tessera_support::oracle::check;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tessera");
+    let mut n = 0;
+    for entry in std::fs::read_dir(&dir).expect("the fixtures") {
+        let name = entry
+            .expect("an entry")
+            .file_name()
+            .to_string_lossy()
+            .to_string();
+        let lifted = ["a-v9-", "r-v9-", "a-v10-", "r-v10-", "a-v11-", "r-v11-"];
+        // The operations of version 12 and the sale of version 10, which the version decides.
+        let of_the_version = [
+            "r-v9-two-sales-before-version-10.jsonl",
+            "a-v11-price-list.jsonl",
+            "r-v11-price-list-with-the-list.jsonl",
+            "r-v11-count-of-request.jsonl",
+            "r-v11-enqueue-many.jsonl",
+            "r-v11-keep-items.jsonl",
+        ];
+        if !lifted.iter().any(|p| name.starts_with(p)) || of_the_version.contains(&name.as_str()) {
+            continue;
+        }
+        let text = std::fs::read_to_string(dir.join(&name)).expect("a fixture");
+        let h = History::parse(&text).expect(&name);
+        let mut h12 = h.clone();
+        h12.header.version = 12;
+        let mut latest = std::collections::HashMap::new();
+        for ev in &mut h12.events {
+            // The fixtures' own times (`Group.ev` of generate.py).
+            let time = 1000 * ev.seq;
+            if !matches!(ev.body, Body::Entry(_)) {
+                ev.time = Some(time);
+            }
+            match &mut ev.body {
+                Body::Journal { call, answer, .. } => {
+                    let shown = match answer {
+                        JournalAnswer::Authorized(n) => Some(*n),
+                        JournalAnswer::State(state, Some(n))
+                            if *n >= 1 && *state != JournalState::Registered =>
+                        {
+                            Some(*n)
+                        }
+                        _ => None,
+                    };
+                    if let (Some(id), Some(n)) = (call.effect_id(), shown) {
+                        latest.insert(id, n);
+                    }
+                }
+                Body::Recipient {
+                    effect_id, sending, ..
+                } => {
+                    *sending = Some(Sending {
+                        attempt: latest.get(effect_id).copied().unwrap_or(1),
+                        sent: time,
+                    });
+                }
+                _ => {}
+            }
+        }
+        let found = |v: &Verdict| -> Vec<(Check, Option<u64>)> {
+            v.rejections.iter().map(|f| (f.check, f.seq)).collect()
+        };
+        let (c, c12) = (check(&h), check(&h12));
+        assert_eq!(found(&c), found(&c12), "{name}:\n{c}\n{c12}");
+        n += 1;
+    }
+    assert_eq!(n, 35 + 24 + 23, "the outbox's fixtures of versions 9 to 11");
+}
+
+/// Version 12 (§6.4.1 L1602 to L1620, §6.4.2 L1638; the format's 'What version 12 changes'): each
+/// rejected fixture of a call to the recipient (those of `stock-1`) is rejected once, for its own
+/// rule, so that a call has one finding; the fixtures of `shop-2`'s requests are judged by their
+/// outcome, which several checks compare.
+#[test]
+fn v12_each_rejection_of_a_call_is_its_own() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tessera");
+    let mut n = 0;
+    for entry in std::fs::read_dir(&dir).expect("the fixtures") {
+        let name = entry
+            .expect("an entry")
+            .file_name()
+            .to_string_lossy()
+            .to_string();
+        if !name.starts_with("r-v12-")
+            || !std::fs::read_to_string(fixture(&name))
+                .expect("a fixture")
+                .contains("\"operations\": \"stock-1\"")
+        {
+            continue;
+        }
+        n += 1;
+        let v = verdict(&name);
+        assert!(
+            v.rejections.len() == 1,
+            "{name} must be rejected once:\n{v}"
+        );
+    }
+    assert_eq!(n, 13, "the rejected calls of version 12");
+}
+
+/// Version 12: what the oracle accepts of a call and cannot decide it notes, once a call and at the
+/// call: an attempt that only a lookup showed, a call sent after its attempt was closed or its
+/// registration's loss found, by a leader that the history does not show to have known it, an
+/// attempt's first call sent while its home holds the item unresolved, and one that arrives after a
+/// reconciliation that resolved the item (§6.4.1 L1620, §6.4.2 L1638). A late packet sent in time,
+/// a repeated call, and equal times it accepts without a note.
+#[test]
+fn v12_what_the_history_does_not_show_is_noted() {
+    let noted = |name: &str| -> Vec<Option<u64>> {
+        let v = verdict(name);
+        assert!(v.accepted(), "{name}:\n{v}");
+        assert!(
+            v.notes.iter().all(|f| f.check == Check::Recipient),
+            "{name}:\n{v}"
+        );
+        v.notes.iter().map(|f| f.seq).collect()
+    };
+    for name in [
+        "a-v12-deposed-packet.jsonl",
+        "a-v12-again-after-a-refusal.jsonl",
+        "a-v12-equal-times.jsonl",
+        "a-v12-sixteen-effects.jsonl",
+    ] {
+        assert_eq!(noted(name), [], "{name}");
+    }
+    for name in [
+        "a-v12-repeated-and-late.jsonl",
+        "a-v12-late-without-idempotency.jsonl",
+        "a-v12-sent-while-unresolved.jsonl",
+        "a-v12-resolved-in-flight.jsonl",
+        "a-v12-attempt-by-lookup.jsonl",
+        "a-v12-loss-unknown-to-the-sender.jsonl",
+    ] {
+        assert_eq!(noted(name).len(), 1, "{name}");
+    }
+    // The first call that the only leader sends once its home holds the item unresolved: noted at
+    // the call, for what the text leaves open and not for what the sender knew.
+    let v = verdict("a-v12-sent-while-unresolved.jsonl");
+    assert_eq!(v.notes[0].seq, Some(16), "{v}");
+    assert!(
+        v.notes[0].message.contains("the text leaves it open"),
+        "{v}"
+    );
 }
 
 /// A version 5 history of one shop-1 home: its creation, a price list of `listed` objects, a
@@ -2185,7 +2511,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 304, "the fixtures generate.py writes");
+    assert_eq!(n, 356, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

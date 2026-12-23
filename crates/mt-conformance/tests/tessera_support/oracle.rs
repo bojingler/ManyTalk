@@ -146,6 +146,14 @@
 //! it held `registered` on a lookup answered `unknown` after a `forget`, and that the home never
 //! registers such an item again are [`outbox`]'s.
 //!
+//! **What version 12 adds** (TM6's slice 6o; TESSERA v1.6 §6.4.2 L1638, Appendix A L3296): the
+//! attempt each call to the recipient was sent under, and when, by which [`outbox`] judges the call
+//! rather than by the effect's latest attempt; and `shop-2`'s requests `countOf:`
+//! ([`COUNT_OF`]), `enqueueMany:` ([`ENQUEUE_MANY`]), whose key may own up to sixteen items, and
+//! `keepItems:` ([`KEEP_ITEMS`]). `publishPriceList: c of: s` publishes `c + 1` objects, the list
+//! and its entries, where the versions before state `c`. What each of them changes of the home's
+//! published objects is checked against its completion's `changed` ([`Oracle::changes`]).
+//!
 //! **Stale reads** (§2.3) stand outside every order: each answer is checked against the state at
 //! the revision it names, which the committed log holds, in the home's timeline and the run's one
 //! recovery lineage, no lower than a minimum position given and in its lineage and timeline. A
@@ -1295,6 +1303,23 @@ const REORDERING: &str = "replenish:reorderingBelow:";
 /// format; TM6's slice 6j, §7.6 L2657: "two effects in one request").
 const TWO_SALES: &str = "sellOneFor:andOneFor:";
 
+/// Version 12's `shop-2` request `countOf: label` (a query of `shop-1` and `shop-2` in every
+/// version).
+const COUNT_OF: &str = "countOf:";
+
+/// Version 12's `shop-2` request `enqueueMany: n`, `n` effects of one request, at most
+/// [`MOST_EFFECTS`].
+const ENQUEUE_MANY: &str = "enqueueMany:";
+
+/// Version 12's `shop-2` request `keepItems: c`, which publishes a list and its `c` items, mutable.
+const KEEP_ITEMS: &str = "keepItems:";
+
+/// `shop-1`'s `publishPriceList: c of: s`, which publishes `c + 1` objects from version 12.
+const PRICE_LIST: &str = "publishPriceList:of:";
+
+/// The most effects of one request (Appendix A L3296), and the largest `n` of `enqueueMany: n`.
+const MOST_EFFECTS: i128 = 16;
+
 /// The `shop-1` and `shop-2` requests that read the items in every outcome.
 const SHOP_READS: &[&str] = &["stock:count:", "ship:of:"];
 
@@ -1417,7 +1442,8 @@ enum RequestOutcome {
     RejectedAnyDetail(u32),
     /// Committed with no instruction and the state unchanged, publishing exactly `objects` new
     /// objects; the result is `result`, or without one a live reference to the one object
-    /// published (`shop-1`'s `publishPriceList:of:` and `publishNew:count:`).
+    /// published (`shop-1`'s `publishPriceList:of:` and `publishNew:count:`, `shop-2`'s
+    /// `keepItems:`, whose list no operation reads).
     Publishes {
         objects: usize,
         result: Option<Value>,
@@ -3478,6 +3504,9 @@ impl<'h> Oracle<'h> {
             );
             self.reject(Check::Outcome, s, msg);
         }
+        if matches!(recorded, Outcome::Committed { .. }) {
+            self.changes(s, r, key, binding, published, changed);
+        }
         match recorded {
             Outcome::Rejected { .. } => {
                 if !published.is_empty() || !changed.is_empty() || !effects.is_empty() {
@@ -3749,6 +3778,9 @@ impl<'h> Oracle<'h> {
         let reads = match spec {
             "stock-1" if STOCK_READS.contains(&selector) => Some("reads the count"),
             "shop-1" | "shop-2" if SHOP_READS.contains(&selector) => Some("reads the items"),
+            "shop-2" if selector == COUNT_OF && self.h.header.version >= 12 => {
+                Some("reads the items")
+            }
             "shop-2" if KEPT_READS.contains(&selector) => Some("reads what is kept"),
             "shop-2" if committed && KEPT_STORES.contains(&selector) => {
                 Some("stores into what is kept")
@@ -3813,8 +3845,63 @@ impl<'h> Oracle<'h> {
         true
     }
 
-    /// A completion of a request that publishes `objects` new objects and changes no state
-    /// (`shop-1`'s `publishNew:count:` and `publishPriceList:of:`): it commits with no instruction,
+    /// Version 12: what a committed request of the home's root publishes and changes, where the
+    /// format says it of an operation the version gives or restates: `countOf:` ("nothing changes")
+    /// and `enqueueMany:` ("the rest of the state does not change") publish and change nothing,
+    /// `publishPriceList:of:` changes nothing ("the state does not change"), and `keepItems:`
+    /// "changes the home's root, which holds the list". How many objects the last two publish is
+    /// [`Oracle::publication`]'s.
+    fn changes(
+        &mut self,
+        s: Option<u64>,
+        r: u64,
+        key: &Key,
+        binding: &Binding,
+        published: &[Oid],
+        changed: &[Oid],
+    ) {
+        let hd = &self.h.header;
+        let root = binding.receiver;
+        if hd.version < 12 || self.root != Some(root) {
+            return;
+        }
+        let shop2 = hd.operations == "shop-2";
+        let selector = binding.selector.as_str();
+        let mut findings = Vec::new();
+        match selector {
+            COUNT_OF | ENQUEUE_MANY | PRICE_LIST
+                if shop2 || (selector == PRICE_LIST && hd.operations == "shop-1") =>
+            {
+                if selector != PRICE_LIST && !published.is_empty() {
+                    findings.push(format!(
+                        "key {key} at revision {r} publishes {} object(s); shop-2's {selector} \
+                         publishes nothing (the format, version 12)",
+                        published.len()
+                    ));
+                }
+                if !changed.is_empty() {
+                    findings.push(format!(
+                        "key {key} at revision {r} changes {} object(s) of the home; {}'s \
+                         {selector} changes none (the format, version 12)",
+                        changed.len(),
+                        hd.operations
+                    ));
+                }
+            }
+            KEEP_ITEMS if shop2 && !changed.contains(&root) => findings.push(format!(
+                "key {key} at revision {r} does not change the home's root {root}; shop-2's \
+                 {selector} stores the new list there (the format, version 12)"
+            )),
+            _ => {}
+        }
+        for msg in findings {
+            self.reject(Check::Outcome, s, msg);
+        }
+    }
+
+    /// A completion of a request that publishes `objects` new objects and changes no state that a
+    /// later request reads (`shop-1`'s `publishNew:count:` and `publishPriceList:of:`, and
+    /// `shop-2`'s `keepItems:`): it commits with no instruction,
     /// publishes exactly that many, and answers `result`, or without one a live reference to the
     /// one object it publishes, in the home's timeline, under an OID that no earlier transition
     /// published and that lies inside the home's reservations held when it commits (§1.1.1). The
@@ -3925,6 +4012,11 @@ impl<'h> Oracle<'h> {
             Initial::Items(_) if self.h.header.operations == "shop-2" => {
                 b.selector == "bytesOfSize:"
                     || shop2::ALLOCATE_NOTHING.contains(&b.selector.as_str())
+                    // Version 12: `countOf:` "allocates nothing"; `enqueueMany: n` takes `n`
+                    // effect IDs and no OID.
+                    || (self.h.header.version >= 12
+                        && (b.selector == COUNT_OF
+                            || (b.selector == ENQUEUE_MANY && b.args == [Value::Int(0)])))
             }
             Initial::Items(_) => b.selector == "bytesOfSize:",
             Initial::Unknown => false,
@@ -3932,12 +4024,13 @@ impl<'h> Oracle<'h> {
     }
 
     /// Whether the request enqueues an instruction where its evaluation reads `state`: `Some` as
-    /// the operation specification says it (a `stock-1` sale, the block form among them, while
-    /// the count is 1 or more, version 9's `replenish: n reorderingBelow: t` while the count plus
-    /// `n` is below `t`, and version 10's two sales in one request while the count is 2 or more;
-    /// a `shop-1` or `shop-2` shipment of `n` of a label held `n` times or more; every other
-    /// request never), `None` where the oracle cannot say (such a request sent to an object other
-    /// than the root, or with other arguments).
+    /// the operation specification says it (a `stock-1` sale, the block form among them, while the
+    /// count is 1 or more, version 9's `replenish: n reorderingBelow: t` while the count plus `n`
+    /// is below `t`, and version 10's two sales in one request while the count is 2 or more; a
+    /// `shop-1` or `shop-2` shipment of `n` of a label held `n` times or more, and version 12's
+    /// `enqueueMany: n` of `shop-2` where `n` is 1 or more; every other request never), `None`
+    /// where the oracle cannot say (such a request sent to an object other than the root, or with
+    /// other arguments).
     fn may_enqueue(&self, b: &Binding, state: &State) -> Option<bool> {
         let selector = b.selector.as_str();
         let effectful = match self.h.header.operations.as_str() {
@@ -3946,6 +4039,7 @@ impl<'h> Oracle<'h> {
                     || (selector == REORDERING && self.h.header.version >= 9)
                     || (selector == TWO_SALES && self.h.header.version >= 10)
             }
+            "shop-2" if selector == ENQUEUE_MANY => self.h.header.version >= 12,
             "shop-1" | "shop-2" => selector == "ship:of:",
             _ => return None,
         };
@@ -3956,6 +4050,9 @@ impl<'h> Oracle<'h> {
             return None;
         }
         match (state, b.args.as_slice()) {
+            (State::Shop2 { .. }, [Value::Int(n)]) if selector == ENQUEUE_MANY => {
+                (0..=MOST_EFFECTS).contains(n).then_some(*n >= 1)
+            }
             (State::Stock(count), [_]) if selector == "sellOneFor:" => Some(*count >= 1),
             (State::Stock(count), [.., _]) if selector == "<block>" => Some(*count >= 1),
             (State::Stock(count), [_, _]) if selector == TWO_SALES => Some(*count >= 2),
@@ -4059,7 +4156,7 @@ impl<'h> Oracle<'h> {
         }
         match state {
             State::Stock(count) => Self::stock_request(b, *count, self.h.header.version),
-            State::Shop(items) => Self::shop_request(b, items),
+            State::Shop(items) => Self::shop_request(b, items, self.h.header.version),
             State::Shop2 { items, kept } => {
                 let turn = Turn {
                     declared: b.declared.as_deref().unwrap_or(&[]),
@@ -4192,9 +4289,10 @@ impl<'h> Oracle<'h> {
     /// label` is rejected with reason 1 for an absent label (its detail not fixed) or a count below
     /// `n` (detail `not enough <label>`), and otherwise takes `n`, enqueues `[#ship, label, n]` and
     /// answers its ordinal, 1; `publishNew: label count: n` publishes one new object and answers a
-    /// live reference to it; `publishPriceList: c of: s` publishes `c` new objects and answers `c`;
-    /// `bytesOfSize: n` answers `n` zero bytes. Only `stock:count:` and `ship:of:` change the state.
-    fn shop_request(b: &Binding, items: &BTreeMap<String, i128>) -> RequestOutcome {
+    /// live reference to it; `publishPriceList: c of: s` publishes `c` new objects, from version 12
+    /// `c + 1` (the list and its `c` entries), and answers `c`; `bytesOfSize: n` answers `n` zero
+    /// bytes. Only `stock:count:` and `ship:of:` change the state.
+    fn shop_request(b: &Binding, items: &BTreeMap<String, i128>, version: u64) -> RequestOutcome {
         let state = || State::Shop(items.clone());
         let with = |label: &str, count: i128| {
             let mut next = items.clone();
@@ -4233,11 +4331,11 @@ impl<'h> Oracle<'h> {
                 objects: 1,
                 result: None,
             },
-            ("publishPriceList:of:", [Value::Int(c), Value::Int(size)])
-                if *c >= 0 && *size >= 0 && usize::try_from(*c).is_ok() =>
+            (PRICE_LIST, [Value::Int(c), Value::Int(size)])
+                if *c >= 0 && *size >= 0 && usize::try_from(*c).is_ok_and(|c| c < usize::MAX) =>
             {
                 RequestOutcome::Publishes {
-                    objects: *c as usize,
+                    objects: *c as usize + usize::from(version >= 12),
                     result: Some(Value::Int(*c)),
                 }
             }
@@ -4292,7 +4390,7 @@ impl<'h> Oracle<'h> {
         }
         match state {
             State::Stock(count) => Self::stock_query(q, *count, self.h.header.version),
-            State::Shop(items) => Self::shop_query(q, items),
+            State::Shop(items) => Self::shop_query(q, items, self.h.header.version),
             State::Shop2 { items, kept } => {
                 let turn = Turn {
                     declared: if stale {
@@ -4316,8 +4414,9 @@ impl<'h> Oracle<'h> {
 
     /// `shop-1` for a strict query: `countOf: label` answers the label's count and fails for an
     /// absent label (its answer not fixed); a request that would store fails where its evaluation
-    /// fails before storing, and stops with `MutationRequiresRequest` otherwise (§2.3).
-    fn shop_query(q: &Query, items: &BTreeMap<String, i128>) -> QueryOutcome {
+    /// fails before storing, and stops with `MutationRequiresRequest` otherwise (§2.3). A price
+    /// list of no entry publishes an object, the list, from version 12 on.
+    fn shop_query(q: &Query, items: &BTreeMap<String, i128>, version: u64) -> QueryOutcome {
         match (q.selector.as_str(), q.args.as_slice()) {
             ("countOf:", [Value::Str(label)]) => match items.get(label) {
                 Some(n) => QueryOutcome::Read(Value::Int(*n)),
@@ -4337,8 +4436,8 @@ impl<'h> Oracle<'h> {
             ("publishNew:count:", [Value::Str(_), Value::Int(_)]) => {
                 QueryOutcome::MutationRequiresRequest
             }
-            ("publishPriceList:of:", [Value::Int(c), Value::Int(size)])
-                if *c >= 1 && *size >= 0 =>
+            (PRICE_LIST, [Value::Int(c), Value::Int(size)])
+                if *c >= i128::from(version < 12) && *size >= 0 =>
             {
                 QueryOutcome::MutationRequiresRequest
             }

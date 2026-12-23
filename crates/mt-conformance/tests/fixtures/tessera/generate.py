@@ -9,13 +9,14 @@ group (§1.1.2), written by `Group`, each home with its own revision, keys, rece
 (TM5's slice 5e1) version 3's observations of publication (§2.3 'Observations of publication'),
 and (TM5's slice 5e2) the rejections NotYetPublished and ObjectGone at one home that name another
 home and the revision of an observation of publication there (§1.2 rule 5); and the later versions'
-fixtures (`*-v4-*` to `*-v11-*`), each section below naming its slice, version 7's (slice
+fixtures (`*-v4-*` to `*-v12-*`), each section below naming its slice, version 7's (slice
 tessera-checker-v7) the closure of a certified range of sessions (§1.5), version 8's (slice
 tessera-checker-v8) the compaction of a run of sessions to a retired range (§1.5), version
 9's (slice tessera-checker-v9) the outbox lifecycle against the test journal and recipient
 (§6.4.1, §6.4.2, §6.4.5), version 10's (slice tessera-checker-v10) two effects in one request,
-and version 11's (slice tessera-checker-v11) a journal that does not know an item (§6.4.1
-L1620).
+version 11's (slice tessera-checker-v11) a journal that does not know an item (§6.4.1 L1620),
+and version 12's (slice tessera-checker-v12) the attempt a call to the recipient was sent under and
+when (§6.4.2 L1638), and three more requests of shop-2.
 
 A history is written in version 1 unless it holds an entry or an invocation that only version 2
 knows (`V2_TYPES`, `close`), or asks for version 2: then its header is version 2's, with the
@@ -6264,6 +6265,731 @@ def m_v10_authorize_unknown(g: Group):
     """The reader: authorize answered unknown, which version 11 adds, in a version 10 history."""
     a = stock10_registered(g)
     g.mark("line", authorize(g, a, "unknown") + 1)
+
+
+# ----- slice tessera-checker-v12: version 12, the attempt a call was sent under (§6.4.2 L1638) --
+
+
+def v12(g: Group, recipient: str = "idempotent", dispatch: str = "nonProduction"):
+    """Makes `g` a version 12 history (slice tessera-checker-v12): version 11's, with the attempt
+    and the time of sending of each call to the recipient, shop-2's requests `countOf:`,
+    `enqueueMany:` and `keepItems:`, and the `c + 1` objects of `publishPriceList: c of: s` (TM6's
+    slice 6o)."""
+    v11(g, recipient, dispatch)
+    g.version = 12
+
+
+def sold12(g: Group, recipient: str = "idempotent") -> dict:
+    """Version 12, home 2 of group 1, stock-1, replenished with 3; a sale's item registered."""
+    v12(g, recipient)
+    h = g.home(2)
+    g.open(2)
+    stock_request(g, 2, "r-1", "replenish:", [3], ("committed", 3, []))
+    h.stock = 3
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    return a
+
+
+def now(g: Group) -> int:
+    """A time after the last event's and before the next one's."""
+    return 1000 * len(g.events) + 500
+
+
+def time_of(seq: int) -> int:
+    """The time of the event `seq` (`Group.ev`)."""
+    return 1000 * seq
+
+
+def call(g: Group, it: dict, attempt: int, answer: str, sent=None) -> int:
+    """Version 12: a dispatch of the item under `attempt`, handled now and sent at `sent`, or just
+    before it was handled."""
+    sent = now(g) if sent is None else sent
+    seq = deliver(g, it, answer)
+    g.events[seq - 1].update({"attempt": attempt, "sent": sent})
+    return seq
+
+
+def unresolved12(g: Group, it: dict, n: int = 1) -> int:
+    """Attempt `n`'s outcome reported unknown to a recipient without idempotency (unresolved), and
+    the item's change to unresolvedDelivery; returns the report's seq."""
+    seq = report(g, it, n, "unknown", "unresolved")
+    obc(g, (it, "unresolvedDelivery", n))
+    return seq
+
+
+def resolved_by_reconciliation(g: Group, it: dict, n: int):
+    """The test reconciles the item resolved, and the home records it and compacts it."""
+    reconcile(g, it, "resolve", "resolved")
+    obc(g, (it, "resolved", n))
+    compacted9(g, it, n)
+
+
+def lost_and_found(g: Group, it: dict, n: int):
+    """The journal forgets the item, a lookup finds it unknown, and the home commits the item
+    unresolvedDelivery under `n`, its last attempt."""
+    forget(g, it)
+    unknown(g, it)
+    obc(g, (it, "unresolvedDelivery", n))
+
+
+@fixture3
+def a_v12_deposed_packet(g: Group):
+    """§6.4.2 L1638 ("A worker lease expiring does not prove its earlier packet cannot arrive"),
+    L1630 to L1632, the format's version 12: an idempotent recipient. The leader sends attempt 1's
+    call and is deposed; the next leader reports attempt 1 unknown (retryable), attempt 2 is
+    authorized, and its call creates the order. Then attempt 1's packet arrives and finds it
+    (exists), and attempt 2 is reported, resolved and compacted."""
+    a = sold12(g)
+    dispatching9(g, a, 1)
+    first = now(g)
+    g.new_term(2)
+    report(g, a, 1, "unknown", "retryable")
+    dispatching9(g, a, 2)
+    call(g, a, 2, "created")
+    call(g, a, 1, "exists", first)
+    resolved9(g, a, 2)
+    compacted9(g, a, 2)
+
+
+@fixture3
+def a_v12_repeated_and_late(g: Group):
+    """§6.4.2 L1632 ("Lost replies may be resolved by lookup or retry of the same ID"): an
+    idempotent recipient. Attempt 1's reply is lost and its leader calls again under attempt 1
+    (exists); the reply of that call is ambiguous to the leader's successor, which reports attempt 1
+    unknown, and attempt 2 is authorized and resolved. The deposed leader, which knows nothing of
+    it, sends a third call under attempt 1 after both, and finds the order (noted: the history does
+    not show what it knew)."""
+    a = sold12(g)
+    dispatching9(g, a, 1)
+    call(g, a, 1, "lost")
+    call(g, a, 1, "exists")
+    g.new_term(2)
+    report(g, a, 1, "unknown", "retryable")
+    dispatching9(g, a, 2)
+    call(g, a, 2, "exists")
+    resolved9(g, a, 2, "exists")
+    call(g, a, 1, "exists")
+    compacted9(g, a, 2)
+
+
+@fixture3
+def a_v12_late_without_idempotency(g: Group):
+    """§6.4.2 L1638: a recipient without idempotency; two items. The leader sends the first's
+    attempt 1, holds the second's unsent, and is deposed; its successor reports both unknown
+    (unresolved), and no reconciliation allows another attempt. The first's packet arrives, sent
+    before the report; the second's, which the deposed leader sends only now, too (noted: "none that
+    a leader or a worker holds unsent" is what a further attempt would need). Each item has one
+    call and one order, and the test reconciles both resolved."""
+    a = sold12(g, "nonIdempotent")
+    b = sell9(g, "o-2")
+    registered9(g, b)
+    dispatching9(g, a, 1)
+    dispatching9(g, b, 1)
+    first = now(g)
+    g.new_term(2)
+    unresolved12(g, a)
+    unresolved12(g, b)
+    call(g, a, 1, "created", first)
+    call(g, b, 1, "created")
+    resolved_by_reconciliation(g, a, 1)
+    resolved_by_reconciliation(g, b, 1)
+
+
+@fixture3
+def a_v12_sent_while_unresolved(g: Group):
+    """§6.4.2 L1638, §6.4.1 L1616: a recipient without idempotency. The only leader of the log
+    reports attempt 1 unknown, commits the item unresolvedDelivery, is refused another attempt, and
+    sends attempt 1's first call (noted). The text leaves it open: it suspends a blind retry, and it
+    names an attempt "that a leader or a worker holds unsent" among what a reconciliation has yet to
+    exclude. The test then reconciles the item resolved."""
+    a = sold12(g, "nonIdempotent")
+    dispatching9(g, a, 1)
+    unresolved12(g, a)
+    authorize(g, a, "refused")
+    call(g, a, 1, "created")
+    resolved_by_reconciliation(g, a, 1)
+
+
+@fixture3
+def a_v12_resolved_in_flight(g: Group):
+    """§6.4.2 L1638, §6.4.1 L1616: a recipient without idempotency. Attempt 1's outcome is reported
+    unknown and the test reconciles the item resolved while attempt 1's call is on its way: it
+    arrives after the reconciliation. The text asks that none is in flight of a reconciliation that
+    authorizes a further attempt, and says nothing of one that resolves (noted)."""
+    a = sold12(g, "nonIdempotent")
+    dispatching9(g, a, 1)
+    first = now(g)
+    unresolved12(g, a)
+    reconcile(g, a, "resolve", "resolved")
+    call(g, a, 1, "created", first)
+    obc(g, (a, "resolved", 1))
+    compacted9(g, a, 1)
+
+
+@fixture3
+def a_v12_again_after_a_refusal(g: Group):
+    """§6.4.2 L1638, the format's `unavailable` ("the call was refused and changed nothing"): a
+    recipient without idempotency refuses attempt 1's call; the leader sends it again under attempt
+    1 once it was refused, and it makes the one order."""
+    a = sold12(g, "nonIdempotent")
+    dispatching9(g, a, 1)
+    call(g, a, 1, "unavailable")
+    call(g, a, 1, "created")
+    resolved9(g, a, 1)
+    compacted9(g, a, 1)
+
+
+@fixture3
+def a_v12_equal_times(g: Group):
+    """The format's version 12 ("of an event at the same `time` as `sent`, the history does not say
+    which came first"): a recipient without idempotency; three items. The first's call is sent at
+    the time its attempt is authorized, refused, and sent again at the time of the refusal; the
+    second's is sent at the time its outcome is reported unknown; each is accepted, since the
+    sending may have come on the side that §6.4.2 L1638 allows. So is, at the third, a loss found at
+    the time of the sending (§6.4.1 L1620)."""
+    a = sold12(g, "nonIdempotent")
+    b = sell9(g, "o-2")
+    c = sell9(g, "o-3")
+    registered9(g, b)
+    registered9(g, c)
+    sent = time_of(authorize(g, a, attempt=1))
+    obc(g, (a, "dispatching", 1))
+    refusal = time_of(call(g, a, 1, "unavailable", sent))
+    call(g, a, 1, "created", refusal)
+    resolved9(g, a, 1)
+    dispatching9(g, b, 1)
+    sent = time_of(unresolved12(g, b))
+    call(g, b, 1, "created", sent)
+    dispatching9(g, c, 1)
+    forget(g, c)
+    sent = time_of(unknown(g, c))
+    obc(g, (c, "unresolvedDelivery", 1))
+    call(g, c, 1, "created", sent)
+
+
+@fixture3
+def a_v12_attempt_by_lookup(g: Group):
+    """§6.4.2 L1630, L1632: an idempotent recipient. The answer that authorizes attempt 1 is lost;
+    the leader finds the attempt at the journal by a lookup and dispatches under it (noted: the
+    format names an attempt by the answer that authorized it)."""
+    a = sold12(g)
+    authorize(g, a, "lost")
+    lookup9(g, a, "dispatching", 1)
+    obc(g, (a, "dispatching", 1))
+    call(g, a, 1, "created")
+    resolved9(g, a, 1)
+    compacted9(g, a, 1)
+
+
+@fixture3
+def a_v12_loss_unknown_to_the_sender(g: Group):
+    """§6.4.1 L1620 ("From then on its leader sends no attempt under an authorization of that
+    registration"): an idempotent recipient; two items, attempt 1 of each authorized. The leader
+    sends the first's call and is deposed; the journal forgets both, the next leader finds it and
+    commits both unresolvedDelivery. The first's packet arrives, sent before; the second's the
+    deposed leader sends only then: it is not the leader that found the loss (noted)."""
+    a = sold12(g)
+    b = sell9(g, "o-2")
+    registered9(g, b)
+    dispatching9(g, a, 1)
+    dispatching9(g, b, 1)
+    first = now(g)
+    g.new_term(2)
+    lost_and_found(g, a, 1)
+    lost_and_found(g, b, 1)
+    call(g, a, 1, "created", first)
+    call(g, b, 1, "created")
+
+
+@fixture3
+def r_v12_attempt_never_authorized(g: Group):
+    """§6.4.1 L1602 ("durable registration of complete association → authorized external dispatch"),
+    the format's version 12: attempt 1 is authorized, and a call is sent under attempt 2."""
+    a = sold12(g)
+    dispatching9(g, a, 1)
+    g.mark("reject", call(g, a, 2, "created"))
+
+
+@fixture3
+def r_v12_authorized_after_sent(g: Group):
+    """§6.4.1 L1602: a call under attempt 1 sent before the journal authorizes the attempt, and
+    handled after."""
+    a = sold12(g)
+    early = now(g)
+    dispatching9(g, a, 1)
+    g.mark("reject", call(g, a, 1, "created", early))
+
+
+@fixture3
+def r_v12_resumed_by_lookup(g: Group):
+    """§6.4.2 L1638 ("an attempt that the journal shows authorized and whose outcome the home has
+    not recorded, whoever made it ... it may have been dispatched, and a leader does not resume it
+    as its own"), §7.8 L2857: a recipient without idempotency. The answer that authorizes attempt
+    1 is lost, a lookup shows it, and a leader dispatches under it."""
+    a = sold12(g, "nonIdempotent")
+    authorize(g, a, "lost")
+    lookup9(g, a, "dispatching", 1)
+    g.mark("reject", call(g, a, 1, "created"))
+
+
+@fixture3
+def r_v12_sent_after_the_loss(g: Group):
+    """§6.4.1 L1620 ("From then on its leader sends no attempt under an authorization of that
+    registration, and reports to reconciliation those that it holds"): an idempotent recipient. The
+    only leader of the log has attempt 1 authorized, finds that the journal does not know the item,
+    commits it unresolvedDelivery, asks the journal once more, and then sends attempt 1's call."""
+    a = sold12(g)
+    dispatching9(g, a, 1)
+    lost_and_found(g, a, 1)
+    unknown(g, a)
+    g.mark("reject", call(g, a, 1, "created"))
+
+
+@fixture3
+def r_v12_held_attempt_after_the_loss(g: Group):
+    """§6.4.1 L1616, L1620, §7.8 L2858: a recipient without idempotency. Attempt 1 is authorized,
+    its leader holds it unsent, and the home still holds the item registered when the leader finds
+    the loss: it commits the item unresolvedDelivery under 0, and then sends the attempt that it
+    should have reported."""
+    a = sold12(g, "nonIdempotent")
+    authorize(g, a, attempt=1)
+    lost_and_found(g, a, 0)
+    unknown(g, a)
+    g.mark("reject", call(g, a, 1, "created"))
+
+
+@fixture3
+def r_v12_another_in_flight(g: Group):
+    """§6.4.2 L1638 ("that none can still be dispatched or arrive: none that a leader or a worker
+    holds unsent, and none in flight"): a recipient without idempotency. The leader sends attempt
+    1's call and is deposed; the next one reports it unknown, and the test allows another attempt
+    while the call is on its way. Attempt 2 makes an order, and attempt 1's packet then a second.
+    The reconciliation is rejected."""
+    a = sold12(g, "nonIdempotent")
+    dispatching9(g, a, 1)
+    first = now(g)
+    g.new_term(2)
+    unresolved12(g, a)
+    g.mark("reject", reconcile(g, a, "another", "retryable"))
+    dispatching9(g, a, 2)
+    call(g, a, 2, "created")
+    call(g, a, 1, "created", first)
+
+
+@fixture3
+def r_v12_another_at_the_time_of_sending(g: Group):
+    """§6.4.2 L1638, the format's version 12 (equal times): a recipient without idempotency.
+    Attempt 1's call is sent at the very time of the reconciliation that allows another attempt: it
+    was in flight, or it was held unsent, and the reconciliation needed that neither was so."""
+    a = sold12(g, "nonIdempotent")
+    dispatching9(g, a, 1)
+    g.new_term(2)
+    unresolved12(g, a)
+    seq = g.mark("reject", reconcile(g, a, "another", "retryable"))
+    call(g, a, 1, "unavailable", time_of(seq))
+
+
+@fixture3
+def r_v12_held_unsent_at_another(g: Group):
+    """§6.4.2 L1638, §7.8 L2858 ("an attempt that a leader was authorized and had not sent arrives
+    beside the new one"): a recipient without idempotency. The leader holds attempt 1 unsent and is
+    deposed; the next one reports it unknown, the test allows another attempt, attempt 2 makes the
+    order, and the deposed leader sends attempt 1's call."""
+    a = sold12(g, "nonIdempotent")
+    dispatching9(g, a, 1)
+    g.new_term(2)
+    unresolved12(g, a)
+    reconcile(g, a, "another", "retryable")
+    dispatching9(g, a, 2)
+    call(g, a, 2, "created")
+    g.mark("reject", call(g, a, 1, "created"))
+
+
+@fixture3
+def r_v12_second_call_of_an_attempt(g: Group):
+    """§6.4.2 L1638 ("durably authorize at most one outbound attempt"): a recipient without
+    idempotency. Attempt 1's call is lost on its way back, and its leader sends a second one under
+    attempt 1."""
+    a = sold12(g, "nonIdempotent")
+    dispatching9(g, a, 1)
+    call(g, a, 1, "lost")
+    g.mark("reject", call(g, a, 1, "created"))
+
+
+@fixture3
+def r_v12_second_call_before_the_refusal(g: Group):
+    """§6.4.2 L1638 ("suspends blind retry"): a recipient without idempotency. The leader sends two
+    calls under attempt 1; the first is refused (unavailable) only after the second was sent."""
+    a = sold12(g, "nonIdempotent")
+    dispatching9(g, a, 1)
+    both = now(g)
+    call(g, a, 1, "unavailable", both)
+    g.mark("reject", call(g, a, 1, "created", both + 1))
+
+
+@fixture3
+def r_v12_retry_while_unresolved(g: Group):
+    """§6.4.2 L1638 ("suspends blind retry"), §6.4.1 L1616 ("`UnresolvedDelivery` is left only by
+    reconciliation"): a recipient without idempotency refuses attempt 1's call. The only leader of
+    the log reports the attempt unknown, commits the item unresolvedDelivery, is refused another
+    attempt, and then sends attempt 1's call again."""
+    a = sold12(g, "nonIdempotent")
+    dispatching9(g, a, 1)
+    call(g, a, 1, "unavailable")
+    unresolved12(g, a)
+    authorize(g, a, "refused")
+    g.mark("reject", call(g, a, 1, "created"))
+
+
+@fixture3
+def r_v12_after_a_definite_outcome(g: Group):
+    """§6.4.2 L1638: a recipient without idempotency. Attempt 1 is reported created, which is the
+    recipient's answer to a call, before any call of it has reached the recipient; it does after."""
+    a = sold12(g, "nonIdempotent")
+    dispatching9(g, a, 1)
+    first = now(g)
+    resolved9(g, a, 1)
+    g.mark("reject", call(g, a, 1, "created", first))
+
+
+@fixture3
+def r_v12_late_packet_created_again(g: Group):
+    """§6.4.2 L1632 ("atomically creates one durable order or recognizes the same one"):
+    a_v12_deposed_packet, whose late packet the recipient answers created, a second order."""
+    a = sold12(g)
+    dispatching9(g, a, 1)
+    first = now(g)
+    g.new_term(2)
+    report(g, a, 1, "unknown", "retryable")
+    dispatching9(g, a, 2)
+    call(g, a, 2, "created")
+    g.mark("reject", call(g, a, 1, "created", first))
+
+
+# Version 12's operations of shop-2, and the price list.
+
+COUNT_OF, ENQUEUE_MANY, KEEP_ITEMS = "countOf:", "enqueueMany:", "keepItems:"
+PRICE_LIST = "publishPriceList:of:"
+NO_SUCH = [{"sym": "signal"}, {"sym": "Error"}, "no such label"]
+
+
+def shop12(g: Group, version: int = 12, operations: str = "shop-2") -> Home:
+    """Version 12 (or `version`), home 2 of group 1, its label apple held 7 times, opened."""
+    v12(g)
+    g.version = version
+    h = g.home(2, operations, initial={"items": {"apple": 7}})
+    g.open(2)
+    return h
+
+
+def unchanged(g: Group, token: str, selector: str, args: list, outcome, **kw) -> int:
+    """A shop's request that changes no object of the home; returns the completion's seq."""
+    return s2(g, 2, token, selector, args, outcome, **{"changed": [], **kw})
+
+
+def many(g: Group, token: str, n: int, instructions=None, **kw) -> tuple[int, list]:
+    """`enqueueMany: n` at home 2: the instructions 1 to n; returns the completion's seq and the
+    items."""
+    ins = list(range(1, n + 1)) if instructions is None else instructions
+    seq = unchanged(g, token, ENQUEUE_MANY, [n], ("committed", n, ins), **kw)
+    # The completion comes just before the reply; the items are named at its revision.
+    return seq, items_of(g, key("carol", S2_SESSION, token))
+
+
+@fixture3
+def a_v12_count_of(g: Group):
+    """The format's shop-2, version 12 (`countOf: label` as a request): the count of a label held,
+    nothing changed or published; an absent label rejected with reason 1; and the query `countOf:`
+    beside them."""
+    shop12(g)
+    unchanged(g, "c-1", COUNT_OF, ["apple"], ok(7))
+    unchanged(g, "c-2", COUNT_OF, ["pear"], ("rejected", 1, NO_SUCH))
+    q_read(g, 2, "q-1", s2_query(g, 2, COUNT_OF, ["apple"]), 7)
+
+
+@fixture3
+def a_v12_sixteen_effects(g: Group):
+    """Appendix A L3296 (sixteen effects of one request), §6.4.1 L1596, the format's shop-2, version
+    12 (`enqueueMany: n`): one request enqueues the instructions 1 to 16, whose complete association
+    is registered and committed in one entry; the last item goes through its lifecycle, and the
+    others are dispatched. One of none enqueues nothing, and one refused OutboxBacklogExceeded
+    records nothing. As a query it stops, but of none, which enqueues nothing."""
+    h = shop12(g)
+    _, items = many(g, "e-1", 16)
+    both_registered(g, items)
+    for it in items:
+        dispatching9(g, it, 1)
+        call(g, it, 1, "created")
+    resolved9(g, items[15], 1)
+    compacted9(g, items[15], 1)
+    many(g, "e-2", 0)
+    k, b = key("carol", S2_SESSION, "e-3"), binding3(ENQUEUE_MANY, [1], h.root)
+    g.invoke(2, "carol", 1, "e-3", "request", k, b)
+    g.reply(1, "e-3", {"kind": "notAdmitted", "reason": "OutboxBacklogExceeded"})
+    q_fail(g, 2, "q-1", s2_query(g, 2, ENQUEUE_MANY, [2]), MRR)
+    q_read(g, 2, "q-2", s2_query(g, 2, ENQUEUE_MANY, [0]), 0)
+
+
+def keep_items(g: Group, token: str, c: int, n=None, **kw) -> tuple[int, list]:
+    """`keepItems: c` at home 2, publishing `n` objects (`c + 1`); returns the completion's seq and
+    the OIDs."""
+    oids = alloc(g, 2, c + 1 if n is None else n)
+    return s2(g, 2, token, KEEP_ITEMS, [c], ok(c), published=oids, **kw), oids
+
+
+@fixture3
+def a_v12_keep_items(g: Group):
+    """The format's shop-2, version 12 (`keepItems: c`): the shop keeps a list of three items, then
+    in its place one of none: c + 1 objects published each time, mutable (`isDeeplyImmutable` of one
+    answers false), the root changed; the count of apple is as it was. As a query it stops."""
+    shop12(g)
+    _, oids = keep_items(g, "k-1", 3)
+    q = {"receiver": oids[1], "selector": "isDeeplyImmutable", "args": [], "declared": []}
+    q_read(g, 2, "q-1", q, False)
+    keep_items(g, "k-2", 0)
+    q_read(g, 2, "q-2", s2_query(g, 2, COUNT_OF, ["apple"]), 7)
+    q_fail(g, 2, "q-3", s2_query(g, 2, KEEP_ITEMS, [0]), MRR)
+
+
+def price_list(g: Group, token: str, c: int, n: int, **kw) -> int:
+    """`publishPriceList: c of: 100` at home 2, publishing `n` objects; returns the completion's
+    seq."""
+    oids = alloc(g, 2, n)
+    return unchanged(g, token, PRICE_LIST, [c, 100], ok(c), published=oids, **kw)
+
+
+@fixture3
+def a_v12_price_list(g: Group):
+    """The format's shop-1, whose operations shop-2 has too, version 12 (`publishPriceList: c of: s`
+    publishes `c + 1` objects, the list and its entries): lists of three entries and of none. As a
+    query even the one of none stops, since it publishes the list."""
+    shop12(g)
+    price_list(g, "p-1", 3, 4)
+    price_list(g, "p-2", 0, 1)
+    q_fail(g, 2, "q-1", s2_query(g, 2, PRICE_LIST, [0, 100]), MRR)
+
+
+@fixture3
+def a_v12_price_list_of_shop_1(g: Group):
+    """The format's shop-1, version 12: a price list of two entries publishes three objects."""
+    shop12(g, operations="shop-1")
+    price_list(g, "p-1", 2, 3)
+
+
+@fixture3
+def a_v11_price_list(g: Group):
+    """The format ("Versions 1 to 11 state `c`"): in version 11 a price list of three entries
+    publishes three objects."""
+    shop12(g, 11)
+    price_list(g, "p-1", 3, 3)
+
+
+@fixture3
+def r_v12_count_of_wrong(g: Group):
+    """The format's shop-2, version 12: `countOf:` as a request answers 6 where 7 are held."""
+    shop12(g)
+    g.mark("reject", unchanged(g, "c-1", COUNT_OF, ["apple"], ok(6)))
+
+
+@fixture3
+def r_v12_count_of_absent_label(g: Group):
+    """The format's shop-2, version 12: `countOf:` of an absent label commits with 0, where it is
+    an application failure, rejected with reason 1."""
+    shop12(g)
+    g.mark("reject", unchanged(g, "c-1", COUNT_OF, ["pear"], ok(0)))
+
+
+@fixture3
+def r_v12_count_of_changes_the_root(g: Group):
+    """The format's shop-2, version 12 ("nothing changes"): a `countOf:` that records the home's
+    root changed."""
+    h = shop12(g)
+    g.mark("reject", unchanged(g, "c-1", COUNT_OF, ["apple"], ok(7), changed=[h.root]))
+
+
+@fixture3
+def r_v12_count_of_without_a_dependency(g: Group):
+    """§1.3 L572: a `countOf:` as a request reads the items, and its completion records no
+    dependency."""
+    shop12(g)
+    g.mark("reject", unchanged(g, "c-1", COUNT_OF, ["apple"], ok(7), deps=[]))
+
+
+@fixture3
+def r_v12_count_of_allocation_exhausted(g: Group):
+    """§2.5, the format's shop-2, version 12 ("It allocates nothing"): a `countOf:` refused
+    AllocationExhausted."""
+    h = shop12(g)
+    k, b = key("carol", S2_SESSION, "c-1"), binding3(COUNT_OF, ["apple"], h.root)
+    g.invoke(2, "carol", 1, "c-1", "request", k, b)
+    g.mark("reject", g.reply(1, "c-1", {"kind": "notAdmitted", "reason": "AllocationExhausted"}))
+
+
+@fixture3
+def r_v12_fifteen_of_sixteen(g: Group):
+    """The format's shop-2, version 12: `enqueueMany: 16` enqueues fifteen instructions."""
+    shop12(g)
+    g.mark("reject", many(g, "e-1", 16, list(range(1, 16)))[0])
+
+
+@fixture3
+def r_v12_enqueued_out_of_order(g: Group):
+    """The format's shop-2, version 12 ("in that order, ordinals 1 to n"): `enqueueMany: 3` enqueues
+    1, 3 and 2."""
+    shop12(g)
+    g.mark("reject", many(g, "e-1", 3, [1, 3, 2])[0])
+
+
+@fixture3
+def r_v12_enqueued_and_changed(g: Group):
+    """The format's shop-2, version 12 ("the rest of the state does not change"): an `enqueueMany:`
+    that records the home's root changed."""
+    h = shop12(g)
+    g.mark("reject", many(g, "e-1", 2, changed=[h.root])[0])
+
+
+@fixture3
+def r_v12_seventeen_effects(g: Group):
+    """Appendix A L3296, the format's shop-2, version 12 (0 ≤ `n` ≤ 16): `enqueueMany: 17`."""
+    shop12(g)
+    g.mark("reject", many(g, "e-1", 17)[0])
+
+
+@fixture3
+def r_v12_fifteen_registered(g: Group):
+    """§6.4.1 L1596 ("durably register the complete association"): a key of sixteen items is
+    registered with the first fifteen."""
+    shop12(g)
+    _, items = many(g, "e-1", 16)
+    g.mark("reject", register_key(g, items, ids=[it["id"] for it in items[:15]]))
+
+
+@fixture3
+def r_v12_backlog_of_no_effect(g: Group):
+    """§2.4 L1023 ("Non-effectful mutations ... MUST remain eligible"): `enqueueMany: 0`, which
+    enqueues nothing, refused OutboxBacklogExceeded while an item is held."""
+    h = shop12(g)
+    many(g, "e-1", 1)
+    k, b = key("carol", S2_SESSION, "e-2"), binding3(ENQUEUE_MANY, [0], h.root)
+    g.invoke(2, "carol", 1, "e-2", "request", k, b)
+    g.mark("reject", g.reply(1, "e-2", {"kind": "notAdmitted", "reason": "OutboxBacklogExceeded"}))
+
+
+@fixture3
+def r_v12_keep_items_without_the_list(g: Group):
+    """The format's shop-2, version 12 ("It publishes `c + 1` objects, the list and its items"):
+    `keepItems: 3` publishes three."""
+    shop12(g)
+    g.mark("reject", keep_items(g, "k-1", 3, 3)[0])
+
+
+@fixture3
+def r_v12_keep_items_root_unchanged(g: Group):
+    """The format's shop-2, version 12 ("changes the home's root, which holds the list"): a
+    `keepItems:` that records nothing changed."""
+    shop12(g)
+    g.mark("reject", keep_items(g, "k-1", 2, changed=[])[0])
+
+
+@fixture3
+def r_v12_kept_item_immutable(g: Group):
+    """The format's shop-2, version 12 ("all mutable"): `isDeeplyImmutable` of an item that
+    `keepItems:` published answers true."""
+    shop12(g)
+    _, oids = keep_items(g, "k-1", 1)
+    q = {"receiver": oids[1], "selector": "isDeeplyImmutable", "args": [], "declared": []}
+    g.mark("reject", q_read(g, 2, "q-1", q, True) - 1)
+
+
+@fixture3
+def r_v12_price_list_without_the_list(g: Group):
+    """The format's shop-1 and shop-2, version 12: a price list of three entries publishes three
+    objects, as versions 1 to 11 state it, and not four."""
+    shop12(g)
+    g.mark("reject", price_list(g, "p-1", 3, 3))
+
+
+@fixture3
+def r_v11_price_list_with_the_list(g: Group):
+    """The format ("Versions 1 to 11 state `c`"): in version 11 a price list of three entries
+    publishes four objects."""
+    shop12(g, 11)
+    g.mark("reject", price_list(g, "p-1", 3, 4))
+
+
+@fixture3
+def r_v11_count_of_request(g: Group):
+    """The format's version 12: `countOf:` as a request, in a version 11 history (unsupported)."""
+    shop12(g, 11)
+    g.mark("reject", unchanged(g, "c-1", COUNT_OF, ["apple"], ok(7)))
+
+
+@fixture3
+def r_v11_enqueue_many(g: Group):
+    """The format's version 12: `enqueueMany:`, in a version 11 history (unsupported)."""
+    shop12(g, 11)
+    g.mark("reject", many(g, "e-1", 2)[0])
+
+
+@fixture3
+def r_v11_keep_items(g: Group):
+    """The format's version 12: `keepItems:`, in a version 11 history (unsupported)."""
+    shop12(g, 11)
+    g.mark("reject", keep_items(g, "k-1", 2)[0])
+
+
+@fixture3
+def m_v11_recipient_attempt(g: Group):
+    """The reader: a recipient event's `attempt`, which version 12 adds, in a version 11 history."""
+    a = sold12(g)
+    g.version = 11
+    dispatching9(g, a, 1)
+    seq = deliver(g, a, "created")
+    g.events[seq - 1]["attempt"] = 1
+    g.mark("line", seq + 1)
+
+
+@fixture3
+def m_v11_recipient_sent(g: Group):
+    """The reader: a recipient event's `sent`, which version 12 adds, in a version 11 history."""
+    a = sold12(g)
+    g.version = 11
+    dispatching9(g, a, 1)
+    seq = deliver(g, a, "created")
+    g.events[seq - 1]["sent"] = time_of(seq)
+    g.mark("line", seq + 1)
+
+
+@fixture3
+def m_v12_recipient_without_attempt(g: Group):
+    """The reader: a recipient event of version 12 with no `attempt` ("both always present")."""
+    a = sold12(g)
+    dispatching9(g, a, 1)
+    seq = call(g, a, 1, "created")
+    del g.events[seq - 1]["attempt"]
+    g.mark("line", seq + 1)
+
+
+@fixture3
+def m_v12_recipient_without_sent(g: Group):
+    """The reader: a recipient event of version 12 with no `sent`, its answer a fault ("whatever the
+    answer")."""
+    a = sold12(g)
+    dispatching9(g, a, 1)
+    seq = call(g, a, 1, "unavailable")
+    del g.events[seq - 1]["sent"]
+    g.mark("line", seq + 1)
+
+
+@fixture3
+def m_v12_sent_after_handled(g: Group):
+    """The reader: a call sent later than the event's own `time`, at which it was handled."""
+    a = sold12(g)
+    dispatching9(g, a, 1)
+    seq = call(g, a, 1, "created")
+    g.events[seq - 1]["sent"] = time_of(seq) + 1
+    g.mark("line", seq + 1)
 
 
 def m_v2_invocation_home(h: Hist):
