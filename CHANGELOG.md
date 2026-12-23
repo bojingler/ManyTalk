@@ -42,9 +42,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   fields both print for ever was stopped in the first of its four requests and went on in the
   second, in 0.9.0 too. An evaluation whose cleanup fails after its cancel is `cancelled` in the
   change journal, with the error's text, where it was `failed`, and the workspace's reply has the
-  error as `failure`. Nothing is ended inside a cleanup, and other workspaces, the endpoint and the
-  image's stop go on. A healthy cleanup of more than 5 s is answered in the same way and ends later.
-  The toolset stays 2.
+  error as `failure`. One whose own cleanup was running when the cancel came, and then failed, had
+  no entry in the journal; it is `cancelled` there too. Nothing is ended inside a cleanup, and other
+  workspaces, the endpoint and the image's stop go on. A healthy cleanup of more than 5 s is
+  answered in the same way and ends later. The toolset stays 2.
 - **A task scope's exit could deliver an object that a collection had moved** (ADR-018 E.6). A scope
   that ended without a join looked up two Symbols for its last states after it had made its failure,
   or read the value of a `^` or a handler's return through it. One of them, `#successful`, is new to
