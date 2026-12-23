@@ -1281,11 +1281,11 @@ ToolSession >> cancelEvaluationIn: aPid [
 
 { #category : #'durable sessions' }
 ToolSession >> cancelRequestsThrough: aRequestId in: aPidOrNil [
-	"An MCP workspace's cancel (slice WS-LIM; McpWorkspace >> cancelEvaluationIn:): its endpoint sends the requests of one call at a time — an inspection's four, a release's one for each handle —, so every request up to the id aRequestId is the cancelled call's or has been answered. The running one is cancelled, those behind it before they run, and one I have not read yet is refused when it comes (forward:op:args:id:): nothing of the call runs on, and one grace counts for all of it. A turn I gave up is asked again, as cancelEvaluationIn: says. With a pid only while my evaluator's turn runs in it. Answers whether the cancel was for what runs."
+	"An MCP workspace's cancel (slice WS-LIM; McpWorkspace >> cancelEvaluationIn:): its endpoint sends the requests of one call at a time — an inspection's four, a release's one for each handle —, so every request up to the id aRequestId is the cancelled call's or has been answered, and one with a higher id is a later call's, which a cancel that comes late, after its own call's answer, leaves alone. The running one is cancelled, those behind it before they run, and one I have not read yet is refused when it comes (forward:op:args:id:): nothing of the call runs on, and one grace counts for all of it. A turn I gave up is asked again, as cancelEvaluationIn: says. With a pid only while my evaluator's turn runs in it. Answers whether the cancel was for what runs."
 	(aPidOrNil notNil and: [ aPidOrNil ~= self evaluationPid ]) ifTrue: [ ^ false ].
 	cancelledThrough := aRequestId.
 	self isLingering ifTrue: [ lingering cancel ].
-	answers do: [ :each | each isAnswered ifFalse: [ each cancel ] ].
+	answers do: [ :each | (each isAnswered or: [ each id > aRequestId ]) ifFalse: [ each cancel ] ].
 	^ true
 ]
 

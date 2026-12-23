@@ -157,11 +157,12 @@ transcript.)
   after its cancel is answered without its end: `timeout` or `evaluationCancelled` with
   `stillRunning`, the process that goes on. Until it ends the workspace refuses `evaluate`,
   `inspect`, `release` and `run_tests` with `evaluatorBusy`: go on in another workspace, and close
-  this one if it never ends. A second `cancel_evaluation` has no effect on a cleanup and answers
-  `cancelled: false`. It ends an evaluation that goes on for the other reason: a cleanup failed
-  inside a task scope, a parallel collection or a transaction, and the evaluation handled that one's
-  failure. Its process ends with the image at the latest. A cleanup that fails after the cancel is
-  told in the error's `failure`.
+  this one if it never ends. A second `cancel_evaluation`, of the process that goes on, always
+  answers `cancelled: false`: it asks once more and does not wait. It has no effect on a cleanup,
+  and soon ends an evaluation that goes on for the other reason: a cleanup failed inside a task
+  scope, a parallel collection or a transaction, and the evaluation handled that one's failure. Its
+  process ends with the image at the latest. A cleanup that fails after the cancel is told in the
+  error's `failure`.
 
 **What a cancel leaves behind.** The evaluation's own process ends; its children end only if they
 are structured or cancelled by the evaluation's own cleanup:

@@ -1830,6 +1830,48 @@ McpEndpointTest >> testACancelledEvaluationWhoseCleanupFailsIsCancelledInTheJour
 ]
 
 { #category : #'tests - cleanups' }
+McpEndpointTest >> testTheErrorOfOneCancelledEvaluationIsNotToldOfTheNext [
+	"Slice WS-LIM: the error of a cancelled evaluation's cleanup, which its evaluator leaves for the front process, is told of that evaluation alone: the next one of the workspace, cancelled without an error, has no failure — after one whose reply told the error, and after one given up, whose error came later and is told nobody."
+	| var handle var error |
+	handle := self open: 'fails'.
+	LastingCleanupFixture hold: #waiting.
+	[ self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'LastingCleanupFixture cleanUpFailing'; yourself) id: 970.
+	self serveUntil: [ LastingCleanupFixture bodyRuns ].
+	self passTheLimitOf: handle.
+	error := (self structured: ((self awaitResponse: 970) at: 'result')) at: 'error'.
+	self assert: (error includesKey: 'failure').
+	self deny: ((self errorOfACancelledEvaluationIn: handle) includesKey: 'failure').
+	self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: handle; yourself).
+	endpoint cancelGraceMillis: 20.
+	handle := self open: 'fails later'.
+	LastingCleanupFixture hold: #waiting.
+	self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'LastingCleanupFixture cleanUpAndFail'; yourself) id: 971.
+	self serveUntil: [ LastingCleanupFixture hasBegun ].
+	self passTheLimitOf: handle.
+	error := (self structured: ((self awaitResponse: 971) at: 'result')) at: 'error'.
+	self assert: (error includesKey: 'stillRunning').
+	self deny: (error includesKey: 'failure').
+	LastingCleanupFixture release.
+	self serveUntil: [ (endpoint workspaceAt: handle) evaluationPid isNil ].
+	self deny: ((self errorOfACancelledEvaluationIn: handle) includesKey: 'failure') ]
+		ensure: [ LastingCleanupFixture release ]
+]
+
+{ #category : #'support - cleanups' }
+McpEndpointTest >> errorOfACancelledEvaluationIn: aHandle [
+	"The error of an evaluation in the workspace aHandle that parks and is cancelled at its limit, which passes at once: asked again as long as it is refused evaluatorBusy, an earlier turn being at its end."
+	| var error |
+	[ | id |
+	id := self nextId.
+	self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: aHandle; at: 'source' put: 'SystemClock sleepMillis: 7200000'; yourself) id: id.
+	self passTheLimitOf: aHandle.
+	error := (self structured: ((self awaitResponse: id) at: 'result')) at: 'error'.
+	(error at: 'tag') = 'evaluatorBusy' ] whileTrue.
+	self assert: 'timeout' equals: (error at: 'tag').
+	^ error
+]
+
+{ #category : #'tests - cleanups' }
 McpEndpointTest >> testACleanupThatEndsWithinTheGraceIsAnsweredAsBefore [
 	"Slice WS-LIM: an evaluation cancelled at its limit whose cleanup takes a while and ends within the grace — two minutes here — is answered as before: timeout, no stillRunning, and the workspace's next evaluation runs."
 	| handle var error |
@@ -4407,7 +4449,7 @@ McpEndpointTest >> testTheLoopWaitsForAWorkspacesReply [
 
 { #category : #'tests - waiting' }
 McpEndpointTest >> testTheLoopHandsACancelWhenTheEvaluationsPidIsRecorded [
-	"Slice WS-K89: the client's cancel of an evaluation that has not recorded its pid yet waits for it; the evaluator's write of control cell 3 signals the endpoint, which hands the cancel then — the evaluation sleeps two hours, past the endpoint's backstop, so that only the signal can end it in time."
+	"Slice WS-K89: the client's cancel of an evaluation that may not have begun. It is handed at once since slice WS-LIM — it used to wait until the evaluator had recorded the turn's pid, whence the name —, whatever the turn has done by then: not begun, begun, or just written its pid. The evaluation sleeps two hours, past the endpoint's backstop, so that only the cancel can end it in time, and the pid is cleared."
 	| handle inbox |
 	handle := self open: 'cancel'.
 	inbox := self waitingInbox.

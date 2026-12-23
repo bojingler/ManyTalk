@@ -10163,8 +10163,12 @@ time in a workspace's session and numbers its requests upwards, so `SessionReque
 cancelEvaluation:through:` carries the number of the last one sent, and the session cancels the
 running request, cancels those behind it before they run and refuses one it has not read yet
 (`ToolSession >> cancelRequestsThrough:in:`), all at one moment, from which the grace counts. The
-endpoint need not wait for the turn's pid any more. The limit, the client's cancel,
-`cancel_evaluation`, a tab's cancel and `close_workspace` all go this way.
+endpoint need not wait for the turn's pid any more. So a cancel may come before a turn has recorded
+its pid, or just after, and the evaluator writes the pid inside the block whose cleanup clears it
+(`ToolEvaluator >> recordingTurn:`); one left there would keep the workspace busy for good. A cancel
+may also come after its call's answer, when the next call is in the session already: requests with a
+higher number are left alone. The limit, the client's cancel, `cancel_evaluation`, a tab's cancel
+and `close_workspace` all go this way.
 
 **The next call** is refused at once, `evaluatorBusy` with `stillRunning`, as are the requests
 already queued behind the turn; this is the smaller change against a second evaluator, and one call

@@ -399,7 +399,7 @@ McpWorkspace >> approvalTask: anMcpTaskOrNil [
 
 { #category : #watching }
 McpWorkspace >> watchQueues [
-	"Register the active process — the endpoint's, which opens me — as the watcher of what my session and the registry put for it (slice WS-K89; SharedReference >> watchAt:): a reply or push on the outbox, a notice, the running evaluation's pid (control cell 3, which a cancel waits for), a test run's tests done (5), and the room a full request queue gets back (a cancel that waits for it); spawnWith: watches the front process's settlement too (Future >> watchSettlement). Every one signals the endpoint, which waits without polling."
+	"Register the active process — the endpoint's, which opens me — as the watcher of what my session and the registry put for it (slice WS-K89; SharedReference >> watchAt:): a reply or push on the outbox, a notice, the running evaluation's pid (control cell 3, by which I am busy or idle), a test run's tests done (5), and the room a full request queue gets back (a cancel that waits for it); spawnWith: watches the front process's settlement too (Future >> watchSettlement). Every one signals the endpoint, which waits without polling."
 	outbox watchPuts.
 	noticeQueue watchPuts.
 	requests watchTakes.

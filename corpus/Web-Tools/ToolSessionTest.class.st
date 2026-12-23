@@ -3710,6 +3710,56 @@ ToolSessionTest >> testAWorkspacesCancelEndsEveryRequestOfItsCall [
 ]
 
 { #category : #'tests - cleanups' }
+ToolSessionTest >> testALateCancelLeavesTheNextCallAlone [
+	"Slice WS-LIM: the cancel of an MCP workspace's call may reach the session after the call's answer, when the endpoint has sent the next one already: it is for the requests up to its id, 3 here, and the running request 4 goes on and answers its value. Request 5, cancelled up to 5, ends evaluationCancelled."
+	| session |
+	connection keepOpen.
+	session := self durableSessionOn: connection.
+	session beWorkspace: 'wlastingcleanup' named: 'late'.
+	[ session announce: false.
+	#(4 5) do: [ :id |
+		LastingCleanupFixture hold: #waiting.
+		connection queue: '{"id": ', id printString, ', "op": "eval.evaluate", "args": {"source": "LastingCleanupFixture cleanUp. 3 + 4"}}'.
+		self serve: session until: [ LastingCleanupFixture hasBegun ].
+		session take: (SessionRequest cancelEvaluation: nil through: (id = 4 ifTrue: [ 3 ] ifFalse: [ 5 ])).
+		id = 4 ifTrue: [ LastingCleanupFixture release ].
+		self serve: session until: [ (self reply: id on: connection) notNil ] ] ]
+		ensure: [
+			LastingCleanupFixture release.
+			session finish ].
+	self assert: '7' equals: (((self reply: 4 on: connection) at: 'result' ifAbsent: [ Dictionary new ]) at: 'printString' ifAbsent: [ nil ]).
+	self assert: 'evaluationCancelled' equals: (((self reply: 5 on: connection) at: 'error') at: 'tag')
+]
+
+{ #category : #'tests - cleanups' }
+ToolSessionTest >> testATurnCancelledAsItRecordsItsPidLeavesNoPid [
+	"Slice WS-LIM: a cancel may find a turn that has just written its pid into the control cell and done nothing else: the cell is cleared all the same, or the workspace would be busy for good and no later turn recorded. A turn within a turn leaves the pid of the one around it, before and after its own end."
+	| cells var task seen |
+	cells := SharedStorage size: 4 initial: nil.
+	task := Task execute: [
+		Processor activeProcess name: 'ToolSessionTest recording'.
+		(ToolEvaluator newActorBehaviour: (ControlCellFixture on: cells)) recordingTurn: [ cells at: 4 put: #ran ] ].
+	[ (cells at: 3) notNil ] whileFalse: [ SystemClock sleepMillis: 1 ].
+	task cancel.
+	self assert: task observation awaitOutcome isCancelled.
+	self assert: (cells at: 3) isNil.
+	self assert: (cells at: 4) isNil.
+	task := Task execute: [ | evaluator |
+		Processor activeProcess name: 'ToolSessionTest recording'.
+		evaluator := ToolEvaluator newActorBehaviour: cells.
+		evaluator recordingTurn: [ | pid |
+			pid := cells at: 3.
+			evaluator recordingTurn: [ cells at: 1 put: (cells at: 3) = pid ].
+			cells at: 2 put: (cells at: 3) = pid.
+			pid ] ].
+	seen := task observation awaitOutcome result.
+	self assert: seen isInteger.
+	self assert: (cells at: 1).
+	self assert: (cells at: 2).
+	self assert: (cells at: 3) isNil
+]
+
+{ #category : #'tests - cleanups' }
 ToolSessionTest >> testTheListenerIsToldOfTheEndOfEveryEvaluationARefusalEnds [
 	"Slice WS-LIM (ADR-035 K.3): an evaluation and a test run queued behind a turn the session gives up are refused before they run; the listener, told of their start when they were queued, is told of their end, #evaluationCancelled, at once, and of the given-up one's once it ended. An inspection has neither."
 	| session log listener told |

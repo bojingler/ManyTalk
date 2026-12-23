@@ -975,9 +975,10 @@ says that the work was asked to stop and still runs, not what it is doing:
   `stillRunning`, the process that goes on. Until that ends, that workspace refuses `evaluate`,
   `inspect`, `release`, `run_tests` and its `regions` view at once with `evaluatorBusy`; its other
   tools, and every other workspace, go on. Continue in another workspace, or close this one:
-  `close_workspace` answers at once and names the process it asked to stop. `cancel_evaluation` once
-  more ends an evaluation that goes on after such a failure; a cleanup it does not end, so its
-  answer is `cancelled: false` with `stillRunning`.
+  `close_workspace` answers at once and names the process it asked to stop. `cancel_evaluation` of
+  that process asks it once more, and its answer is always `cancelled: false` with `stillRunning`,
+  since the process has not ended then: an evaluation that goes on after such a failure ends soon
+  after, a cleanup is not cut off.
 - `run_tests` leaves a test that has not ended 2 s after its limit: the test is an error naming the
   process, the tests after it run, and `stillRunning` in the reply names each such test with its
   process. A later test may fail because of what one left behind still does. The workspace is free
