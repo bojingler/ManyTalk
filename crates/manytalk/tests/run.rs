@@ -839,9 +839,11 @@ fn the_idle_triggers_backstop_compacts_once_a_long_quiet_gap() {
 
 /// A value the command reads again after it ran Smalltalk code is a root meanwhile: here a
 /// collection runs at every allocation. The first expression answers an object whose `printOn:`
-/// fails, so that the class is shown instead; the second fails unhandled; the third projects a
-/// stream whose position is a value of an aborted attempt, which its projection copies out before
-/// it projects the stream's collection (ADR-019 L.3).
+/// fails, so that the class is shown instead; the second fails unhandled, which holds the output
+/// alone: the interpreter reports every such exception today, so the command's own description of
+/// one is not reached; the third projects a stream whose position is a value of an aborted
+/// attempt, which its projection copies out before it projects the stream's collection
+/// (ADR-019 L.3).
 #[test]
 fn what_a_run_reads_again_survives_a_collection() {
     let Some(image) = kernel("collected") else {
