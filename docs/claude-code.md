@@ -975,20 +975,23 @@ says that the work was asked to stop and still runs, not what it is doing:
   `stillRunning`, the process that goes on. Until that ends, that workspace refuses `evaluate`,
   `inspect`, `release`, `run_tests` and its `regions` view at once with `evaluatorBusy`; its other
   tools, and every other workspace, go on. Continue in another workspace, or close this one:
-  `close_workspace` answers at once and names the process. `cancel_evaluation` once more ends an
-  evaluation that goes on after such a failure; a cleanup it does not end.
+  `close_workspace` answers at once and names the process it asked to stop. `cancel_evaluation` once
+  more ends an evaluation that goes on after such a failure; a cleanup it does not end, so its
+  answer is `cancelled: false` with `stillRunning`.
 - `run_tests` leaves a test that has not ended 2 s after its limit: the test is an error naming the
   process, the tests after it run, and `stillRunning` in the reply names each such test with its
   process. A later test may fail because of what one left behind still does. The workspace is free
   once the run is answered.
-- A client's cancel of its call and `cancel_evaluation` meet the same: the workspace is free again
-  once the evaluation has ended, and refuses as above until then.
+- A cancel is for the whole call: `inspect` reads an object in four steps, and none after the
+  cancelled one runs. A client's cancel of its call and `cancel_evaluation` meet the same as a
+  limit: the workspace is free again once the evaluation has ended, and refuses as above until then.
 
 Nothing is ended inside its cleanup. The process stays in the Processes view and in `diagnostics`'
 `processes` view until it ends, with the image at the latest; the workspace then takes evaluations
 again by itself. `manytalk mcp` and `serve --mcp` stop beside it. A cleanup that is merely slow,
 over 5 s, is answered in the same way and ends later: what it did is in the change journal, its
-result is not told.
+result is not told. When a cleanup fails after the cancel, the error has its text as `failure`, and
+the change journal says cancelled, with that text.
 
 ## 8. Security and permissions
 

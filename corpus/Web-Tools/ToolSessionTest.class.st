@@ -3681,6 +3681,68 @@ ToolSessionTest >> repliesTo: anId on: aConnection [
 ]
 
 { #category : #'tests - cleanups' }
+ToolSessionTest >> testAWorkspacesCancelEndsEveryRequestOfItsCall [
+	"Slice WS-LIM (ADR-035 E.4): the cancel of an MCP workspace's call names the last request the endpoint sent. The running one is cancelled, one behind it never runs, one the session has not read yet is refused when it comes, each answered evaluationCancelled; a request sent after the cancel runs. A cancel with the pid of another process does nothing."
+	| session var pid var later |
+	connection keepOpen.
+	session := self durableSessionOn: connection.
+	session beWorkspace: 'wlastingcleanup' named: 'several'.
+	LastingCleanupFixture hold: #waiting.
+	[ session announce: false.
+	connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "LastingCleanupFixture cleanUp"}}'.
+	connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "LastingCleanupFixture cleanUp"}}'.
+	self serve: session until: [ LastingCleanupFixture hasBegun and: [ session pendingAnswers = 2 ] ].
+	pid := session evaluationPid.
+	self deny: (session take: (SessionRequest cancelEvaluation: pid + 1 through: 3)).
+	self assert: (session take: (SessionRequest cancelEvaluation: pid through: 3)).
+	connection queue: '{"id": 3, "op": "eval.evaluate", "args": {"source": "LastingCleanupFixture cleanUp"}}'.
+	connection queue: '{"id": 4, "op": "eval.evaluate", "args": {"source": "3 + 4"}}'.
+	self serve: session until: [ (self reply: 4 on: connection) notNil ].
+	later := LastingCleanupFixture begun ]
+		ensure: [
+			LastingCleanupFixture release.
+			session finish ].
+	#(1 2 3) do: [ :id |
+		self assert: 'evaluationCancelled' equals: (((self reply: id on: connection) at: 'error') at: 'tag').
+		self assert: 1 equals: (self repliesTo: id on: connection) ].
+	self assert: 1 equals: later.
+	self assert: '7' equals: (((self reply: 4 on: connection) at: 'result') at: 'printString')
+]
+
+{ #category : #'tests - cleanups' }
+ToolSessionTest >> testTheListenerIsToldOfTheEndOfEveryEvaluationARefusalEnds [
+	"Slice WS-LIM (ADR-035 K.3): an evaluation and a test run queued behind a turn the session gives up are refused before they run; the listener, told of their start when they were queued, is told of their end, #evaluationCancelled, at once, and of the given-up one's once it ended. An inspection has neither."
+	| session log listener told |
+	connection keepOpen.
+	log := SharedStorage size: 5 initial: 0.
+	log at: 5 put: #().
+	listener := self fixtureOn: log named: 'listenerStandInForActivities'.
+	told := [ (listener request: #yourself) value.
+	log at: 5 ].
+	session := self durableSessionOn: connection.
+	session listener: listener.
+	session cancelGraceMillis: 5.
+	LastingCleanupFixture hold: #waiting.
+	[ session announce: false.
+	connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "LastingCleanupFixture cleanUpAfter42"}}'.
+	connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "2"}}'.
+	connection queue: '{"id": 3, "op": "test.run", "args": {"class": "LastingCleanupFixture"}}'.
+	connection queue: '{"id": 4, "op": "inspect.object", "args": {"ref": 1}}'.
+	self serve: session until: [ LastingCleanupFixture hasBegun and: [ session pendingAnswers = 4 ] ].
+	self assert: #(#evaluationStarted #evaluationStarted #evaluationStarted) equals: told value.
+	self assert: (session cancelEvaluationIn: session evaluationPid).
+	self serve: session until: [ (self reply: 4 on: connection) notNil ].
+	self assert: #(#evaluationStarted #evaluationStarted #evaluationStarted #evaluationCancelled #evaluationCancelled) equals: told value.
+	LastingCleanupFixture release.
+	self serve: session until: [ session isLingering not ].
+	self assert: 6 equals: told value size.
+	self assert: #evaluationCancelled equals: told value last ]
+		ensure: [
+			LastingCleanupFixture release.
+			session finish ]
+]
+
+{ #category : #'tests - cleanups' }
 ToolSessionTest >> testACleanupThatEndsWithinTheGraceIsAnsweredAsItEnded [
 	"Slice WS-LIM: a cancelled evaluation whose cleanup ends within the grace — the time was up before the session looked, too: the end is looked at first — is answered by its own end, evaluationCancelled without stillRunning, and the next evaluation runs at once."
 	| session reply |

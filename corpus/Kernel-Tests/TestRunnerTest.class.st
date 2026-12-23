@@ -351,6 +351,41 @@ TestRunnerTest >> testACancelledRunLeavesATestWhoseCleanupNeverEnds [
 ]
 
 { #category : #'tests - tools' }
+TestRunnerTest >> testATestWithoutANameIsLeftOnceItsProcessIsShown [
+	"Slice WS-LIM: a test the runner leaves whose process has no name, as most have none, waiting and computing alike: the first look that shows the process ends the looks — a missing name used to read as a process not shown, for all thousand of them —, and stillRunning lists its pid under its owner's name."
+	LastingCleanupFixture kinds do: [ :kind | | runner var result item |
+		runner := TestRunnerLooksProbe isolated beHygienic
+			limitMillis: LastingCleanupFixture parkMillis clock: LastingCleanupFixture;
+			graceMillis: 20;
+			yourself.
+		LastingCleanupFixture hold: kind; holdUnnamed.
+		[ result := runner runCases: { LastingCleanupFixture selector: #testParksAndCleansUpWhenHeld } ]
+			ensure: [ LastingCleanupFixture release ].
+		self assert: 1 equals: result errorCount.
+		self assert: 1 equals: runner stillRunning size.
+		item := runner stillRunning first.
+		self assert: (item at: 2) isInteger.
+		self assert: (runner processNameFor: 'Web-Tools.LastingCleanupFixture>>testParksAndCleansUpWhenHeld') equals: (item at: 3).
+		self assert: runner looks < 100.
+		[ RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 1) = (item at: 2) ] ] whileTrue: [ SystemClock sleepMillis: 1 ] ]
+]
+
+{ #category : #'tests - tools' }
+TestRunnerTest >> testTheLooksForATestLeftEndWithTheTime [
+	"Slice WS-LIM: looks that show nothing — no process owns such a test — end after lookMillis on the runner's clock, however few they were: beside many computing processes each takes long, and a cancelled run must answer within its session's grace. The test is listed without a pid."
+	| runner var task var item |
+	runner := TestRunnerLooksProbe isolated.
+	runner limitMillis: 1 clock: runner.
+	LastingCleanupFixture hold: #waiting.
+	[ task := Task execute: [ LastingCleanupFixture cleanUpAfter42 ].
+	item := runner noteStillRunning: 'No.Such>>test' of: task observation ]
+		ensure: [ LastingCleanupFixture release ].
+	self assert: { 'No.Such>>test'. nil. runner processNameFor: 'No.Such>>test' } equals: item.
+	self assert: (runner looks between: 1 and: TestRunner lookMillis // 100).
+	self assert: 42 equals: task observation awaitOutcome result
+]
+
+{ #category : #'tests - tools' }
 TestRunnerTest >> testAServedImageSkipsScheduleScripts [
 	"In an image served by manytalk serve or manytalk mcp (TestCase class >> beServed) runSchedule:during: skips with its reason and installs nothing (ADR-035 E.3); unserved, the same test passes — checked only where the image is not served and no script is installed: the test never clears the flag, which in a served image would let a schedule script steer it meanwhile, so that it passes in a served image too (run_tests with kernel true)."
 	| var served var unserved previous |

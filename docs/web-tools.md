@@ -1658,8 +1658,9 @@ session refuses every operation that needs its evaluator — `eval.evaluate`, `t
 `diag.owner` and `lifecycle.regions`, those already queued behind the evaluation too — with
 `evaluatorBusy`, and answers every other one. Once it has ended the session evaluates again by
 itself; the evaluation's own answer is dropped, and what it did is in the change journal as for
-every cancelled evaluation. A session that has lost its connection does not wait for such a process:
-it ends with its grace period.
+every cancelled evaluation: `cancelled`, with the text of the error when a cleanup failed after the
+cancel. A session that has lost its connection does not wait for such a process: it ends with its
+grace period.
 
 #### The processes tool's operations
 

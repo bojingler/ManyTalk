@@ -51,7 +51,7 @@ Low space (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4). A 
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord', 'epoch', 'eventWaits', 'missedWakes', 'suspect', 'backstopEnds', 'watchedQueues', 'lowSpacePushed', 'lowSpaceStub', 'cancelGrace', 'lingering' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord', 'epoch', 'eventWaits', 'missedWakes', 'suspect', 'backstopEnds', 'watchedQueues', 'lowSpacePushed', 'lowSpaceStub', 'cancelGrace', 'lingering', 'cancelledThrough' ],
 	#category : 'Web-Tools'
 }
 
@@ -293,6 +293,12 @@ ToolSession class >> testLimitMillis [
 ToolSession class >> testListLimit [
 	"The most tests test.run lists (ADR-035 E.3): the counts cover every test."
 	^ 1000
+]
+
+{ #category : #constants }
+ToolSession class >> textOfFailureWhenCancelled: aString [
+	"What a cancelled evaluation's text says of the error aString that came up before it had ended (slice WS-LIM)."
+	^ '. An error came up before it had ended, most likely in a cleanup (ensure:) after the cancel: ', aString
 ]
 
 { #category : #constants }
@@ -1005,7 +1011,9 @@ ToolSession >> take: aSessionRequest [
 		"Slice WS-MV3b: the socket claimed first with the key its connection task handed it over with; a test's factory builds its own connection."
 		connections == self ifTrue: [ NetSocket claim: aSessionRequest argument key: aSessionRequest key ].
 		^ self attachHandle: aSessionRequest argument ].
-	aSessionRequest isCancelEvaluation ifTrue: [ ^ self cancelEvaluationIn: aSessionRequest argument ]
+	aSessionRequest isCancelEvaluation ifFalse: [ ^ self ].
+	aSessionRequest through isNil ifTrue: [ ^ self cancelEvaluationIn: aSessionRequest argument ].
+	^ self cancelRequestsThrough: aSessionRequest through in: aSessionRequest argument
 ]
 
 { #category : #'durable sessions' }
@@ -1066,9 +1074,11 @@ ToolSession >> recordedPid [
 
 { #category : #'durable sessions' }
 ToolSession >> forward: aRequestText op: op args: args id: id [
-	"Hand a request that reads the session's objects to my evaluator actor (evaluatorOperations): the request's text as it arrived, one actor request, answered in the evaluator's turns in the order of the requests; deliverAnswers sends the answer once it is ready. The request's Task is mine (ADR-011 C.5): its cancel is how my evaluation is cancelled. Refused evaluatorBusy while a cancelled turn I gave up still runs (giveUp:): the evaluator would take the request only after it."
+	"Hand a request that reads the session's objects to my evaluator actor (evaluatorOperations): the request's text as it arrived, one actor request, answered in the evaluator's turns in the order of the requests; deliverAnswers sends the answer once it is ready. The request's Task is mine (ADR-011 C.5): its cancel is how my evaluation is cancelled. Refused evaluatorBusy while a cancelled turn I gave up still runs (giveUp:): the evaluator would take the request only after it; and evaluationCancelled when the cancel of its call came before it (cancelRequestsThrough:in:)."
 	| task given purpose |
 	self isLingering ifTrue: [ ^ self sendText: (self refusalText: id) ].
+	(cancelledThrough notNil and: [ id isInteger and: [ id <= cancelledThrough ] ])
+		ifTrue: [ ^ self replyError: id tag: 'evaluationCancelled' text: 'the request was cancelled before it ran' ].
 	task := [ evaluatorReference request: #answer: with: aRequestText ]
 		on: Error
 		do: [ :error | ^ self replyError: id tag: 'unavailable' text: 'the session''s evaluator takes no request: ', (self failureText: error) ].
@@ -1091,7 +1101,7 @@ ToolSession >> deliverAnswers [
 
 { #category : #'durable sessions' }
 ToolSession >> giveUp: anEvaluatorRequest [
-	"The running turn, cancelled cancelGraceMillis ago, has not ended (slice WS-LIM; ADR-035 E.4): it may be in a cleanup of ensure:, which nothing may cut off (section 8.3), and may go on for ever. I answer its request myself, once — evaluationCancelled with stillRunning, the process that goes on — and keep it as lingering until it ends (isLingering): its answer is then dropped, while what it did is journaled by the turn itself. The requests queued behind it are cancelled before they run and refused, as every later one is meanwhile (forward:op:args:id:). A session that lingers evaluates nothing, so that a detached one retires; its evaluator, closed then, ends with the turn (ADR-017 E.2)."
+	"The running turn, cancelled cancelGraceMillis ago, has not ended (slice WS-LIM; ADR-035 E.4): it may be in a cleanup of ensure:, which nothing may cut off (section 8.3), and may go on for ever. I answer its request myself, once — evaluationCancelled with stillRunning, the process that goes on — and keep it as lingering until it ends (isLingering): its answer is then dropped, while what it did is journaled by the turn itself. The requests queued behind it are cancelled before they run and refused, as every later one is meanwhile (forward:op:args:id:); the listener is told of their end, having been told of their start — not by noteEndOf:, which would wait for the outcome of a turn the evaluator has not reached. A session that lingers evaluates nothing, so that a detached one retires; its evaluator, closed then, ends with the turn (ADR-017 E.2)."
 	| waiting |
 	lingering := anEvaluatorRequest.
 	self deliver: anEvaluatorRequest text: (self
@@ -1103,6 +1113,7 @@ ToolSession >> giveUp: anEvaluatorRequest [
 	answers := OrderedCollection new.
 	waiting do: [ :each |
 		each cancel.
+		(each isEvaluation or: [ each isTestRun ]) ifTrue: [ self noteActivity: #evaluationCancelled ].
 		self deliver: each text: (self refusalText: each id) ]
 ]
 
@@ -1112,6 +1123,7 @@ ToolSession >> isLingering [
 	lingering isNil ifTrue: [ ^ false ].
 	lingering isAnswered ifFalse: [ ^ true ].
 	self noteEndOf: lingering.
+	self takeFailureWhenCancelled.
 	lingering := nil.
 	^ false
 ]
@@ -1162,8 +1174,9 @@ ToolSession >> deliver: anEvaluatorRequest text: text [
 { #category : #'durable sessions' }
 ToolSession >> answerTextOf: anEvaluatorRequest [
 	"The reply text of a forwarded request: what the evaluator's turn answered, the error evaluationCancelled for an evaluation cancelled from a Processes view, or unavailable when the turn failed."
-	| outcome |
+	| outcome failure |
 	outcome := anEvaluatorRequest task awaitOutcome.
+	failure := self takeFailureWhenCancelled.
 	"Since slice WS-MV6 (the audit's group 5) only a String crosses into this process, told by its
 	class: an evaluation that reached its evaluator's reply queue could answer an object of its own
 	class, whose methods the JSON reader would have run here, beside the session's id."
@@ -1172,8 +1185,39 @@ ToolSession >> answerTextOf: anEvaluatorRequest [
 			ifTrue: [ SystemChange freshText: outcome result ]
 			ifFalse: [ self errorText: anEvaluatorRequest id tag: 'unavailable' text: (SystemChange plainText: outcome result what: 'the session''s evaluator') ] ].
 	outcome isCancelled ifTrue: [
-		^ self errorText: anEvaluatorRequest id tag: 'evaluationCancelled' text: 'the evaluation was cancelled (Cancel… in a Processes view): the session and its other objects go on' ].
+		^ self cancelledText: anEvaluatorRequest id failure: failure ].
 	^ self errorText: anEvaluatorRequest id tag: 'unavailable' text: 'the session''s evaluator did not answer: ', (self outcomeText: outcome)
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> cancelledText: id failure: aStringOrNil [
+	"The error evaluationCancelled as JSON text, with failure, the text of an error that came up before a workspace's evaluation had ended (noteFailureWhenCancelled:; slice WS-LIM), when there was one."
+	| error text |
+	text := 'the evaluation was cancelled (Cancel… in a Processes view): the session and its other objects go on'.
+	aStringOrNil isNil ifTrue: [ ^ self errorText: id tag: 'evaluationCancelled' text: text ].
+	error := Dictionary new
+		at: 'tag' put: 'evaluationCancelled';
+		at: 'text' put: text, (self class textOfFailureWhenCancelled: aStringOrNil);
+		at: 'failure' put: aStringOrNil;
+		yourself.
+	^ Json render: (Dictionary new at: 'id' put: id; at: 'error' put: error; yourself)
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> takeFailureWhenCancelled [
+	"What my evaluator noted of the turn that has ended (noteFailureWhenCancelled:), and the cell free for the next, or nil: I take it at every turn's end, so that no other turn's answer tells it."
+	| text |
+	(control notNil and: [ control size >= 13 ]) ifFalse: [ ^ nil ].
+	text := control at: 13.
+	text isNil ifFalse: [ control at: 13 put: nil ].
+	^ text
+]
+
+{ #category : #operations }
+ToolSession >> noteFailureWhenCancelled: aStringOrNil [
+	"As a cancelled evaluation unwinds (slice WS-LIM): the text of the error my handler met, a failed cleanup's most often, in the control cell's thirteenth cell for the front process, which answers the request (cancelledText:failure:) — a cancelled turn answers nothing itself. A tab's session has no such cell: its journal entry alone tells the error."
+	(aStringOrNil notNil and: [ control notNil and: [ control size >= 13 ] ]) ifFalse: [ ^ self ].
+	control at: 13 put: (self cut: aStringOrNil at: self class testMessageLimit)
 ]
 
 { #category : #'durable sessions' }
@@ -1232,6 +1276,16 @@ ToolSession >> cancelEvaluationIn: aPid [
 		evaluation := answers detect: [ :each | each isAnswered not ] ifNone: [ nil ] ].
 	evaluation isNil ifTrue: [ ^ false ].
 	evaluation cancel.
+	^ true
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> cancelRequestsThrough: aRequestId in: aPidOrNil [
+	"An MCP workspace's cancel (slice WS-LIM; McpWorkspace >> cancelEvaluationIn:): its endpoint sends the requests of one call at a time — an inspection's four, a release's one for each handle —, so every request up to the id aRequestId is the cancelled call's or has been answered. The running one is cancelled, those behind it before they run, and one I have not read yet is refused when it comes (forward:op:args:id:): nothing of the call runs on, and one grace counts for all of it. A turn I gave up is asked again, as cancelEvaluationIn: says. With a pid only while my evaluator's turn runs in it. Answers whether the cancel was for what runs."
+	(aPidOrNil notNil and: [ aPidOrNil ~= self evaluationPid ]) ifTrue: [ ^ false ].
+	cancelledThrough := aRequestId.
+	self isLingering ifTrue: [ lingering cancel ].
+	answers do: [ :each | each isAnswered ifFalse: [ each cancel ] ].
 	^ true
 ]
 
@@ -1373,8 +1427,8 @@ ToolSession >> dispatch: op args: args id: id [
 
 { #category : #operations }
 ToolSession >> evaluate: args id: id [
-	"eval.evaluate { source, arguments?, printLimit? }: the result's printString and class name, or the failure's description; either way with the compiler's boundary-capture warnings under 'warnings' when there are any (slice A13). Since slice WS-MC1a (ADR-035 E.2, E.6, J.3): arguments, inspector handles of this session's table, are the arguments of the block the source answers, valued in this evaluation — [:shape | shape area], the standard form (D6), no new syntax —, notFound for a handle the table does not hold, the evaluation failing when the source answers no block of that many arguments; printLimit cuts the print string at that many characters with a mark saying how much was cut (describe:printLimit:), which the MCP endpoint asks for; and every evaluation passes the change journal's one seam (journalEvaluation:handles:outcome:printed:) with its source, the number of handles, its outcome and its print string or failure text — recorded before the reply, and on a cancellation as the turn unwinds — while it runs under ChangeJournal origin bound to this session's origin, so the change records it makes carry the workspace's handle."
-	| source handles count objects printLimit warnings since var result var journaled |
+	"eval.evaluate { source, arguments?, printLimit? }: the result's printString and class name, or the failure's description; either way with the compiler's boundary-capture warnings under 'warnings' when there are any (slice A13). Since slice WS-MC1a (ADR-035 E.2, E.6, J.3): arguments, inspector handles of this session's table, are the arguments of the block the source answers, valued in this evaluation — [:shape | shape area], the standard form (D6), no new syntax —, notFound for a handle the table does not hold, the evaluation failing when the source answers no block of that many arguments; printLimit cuts the print string at that many characters with a mark saying how much was cut (describe:printLimit:), which the MCP endpoint asks for; and every evaluation passes the change journal's one seam (journalEvaluation:handles:outcome:printed:) with its source, the number of handles, its outcome and its print string or failure text — recorded before the reply, and on a cancellation as the turn unwinds; one that was cancelled is #cancelled even when a cleanup of it then fails, whose failure's text is what it printed (slice WS-LIM: such an error reaches my handler, outside the cleanup, after which the cancellation goes on, section 8.3; the handler only keeps it, so that the entry is written once it is known how the evaluation ended) — while it runs under ChangeJournal origin bound to this session's origin, so the change records it makes carry the workspace's handle."
+	| source handles count objects printLimit warnings since var result var failure var journaled |
 	source := args at: 'source' ifAbsent: [ nil ].
 	(source isKindOf: String) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'eval.evaluate needs a source string' ].
 	handles := args at: 'arguments' ifAbsent: [ nil ].
@@ -1391,20 +1445,24 @@ ToolSession >> evaluate: args id: id [
 	warnings := self warningsFor: source.
 	since := RuntimeDiagnostics codeModificationEpoch.
 	result := nil.
+	failure := nil.
 	journaled := false.
 	[ self asEvaluationDo: [
 		result := [ self describe: (self keepIfActor: (self keepIfRegion: (self valueOf: source with: objects))) printLimit: printLimit ]
 			on: Error
 			do: [ :ex |
-				journaled := true.
-				self journalEvaluation: source handles: count outcome: #failed printed: (self failureText: ex) since: since.
-				self replyEvaluationFailed: id exception: ex warnings: warnings.
+				failure := self evaluationFailure: ex warnings: warnings.
 				ex return: nil ] ].
-	  result isNil ifFalse: [
-		journaled := true.
-		self journalEvaluation: source handles: count outcome: #succeeded printed: (result at: 'printString') since: since ] ]
-		ensure: [ journaled ifFalse: [ self journalEvaluation: source handles: count outcome: #cancelled printed: nil since: since ] ].
-	result isNil ifTrue: [ ^ self ].
+	  journaled := true.
+	  failure isNil
+		ifTrue: [ self journalEvaluation: source handles: count outcome: #succeeded printed: (result at: 'printString') since: since ]
+		ifFalse: [ self journalEvaluation: source handles: count outcome: #failed printed: (failure at: 'text') since: since ] ]
+		ensure: [
+			journaled ifFalse: [ | text |
+				text := failure isNil ifTrue: [ nil ] ifFalse: [ failure at: 'text' ].
+				self noteFailureWhenCancelled: text.
+				self journalEvaluation: source handles: count outcome: #cancelled printed: text since: since ] ].
+	failure isNil ifFalse: [ ^ self replyError: id details: failure ].
 	warnings isEmpty ifFalse: [ result at: 'warnings' put: warnings ].
 	self reply: id result: result
 ]
@@ -1531,8 +1589,8 @@ ToolSession >> journalFilesOfResult: aResult change: aCodeChangeResult [
 ]
 
 { #category : #operations }
-ToolSession >> replyEvaluationFailed: id exception: anException warnings: someWarnings [
-	"evaluationFailed { text, stack, warnings? } (ADR-021 D.5): the exception's text (failureText:), its logical stack (stackOf:) and the compiler's warnings when there are any. Sent from the handler, while the signal's activations are still on the stack."
+ToolSession >> evaluationFailure: anException warnings: someWarnings [
+	"The error evaluationFailed { text, stack, warnings? } (ADR-021 D.5) of an evaluation's reply: the exception's text (failureText:), its logical stack (stackOf:) and the compiler's warnings when there are any. Made in the handler, while the signal's activations are still on the stack."
 	| error |
 	error := Dictionary new
 		at: 'tag' put: 'evaluationFailed';
@@ -1540,7 +1598,7 @@ ToolSession >> replyEvaluationFailed: id exception: anException warnings: someWa
 		at: 'stack' put: (self stackOf: anException);
 		yourself.
 	someWarnings isEmpty ifFalse: [ error at: 'warnings' put: someWarnings ].
-	self replyError: id details: error
+	^ error
 ]
 
 { #category : #operations }
@@ -3683,7 +3741,8 @@ ToolSession >> runTests: args id: id [
 		self
 			noteTestsDone: records size
 			counts: (self countsOf: runner result)
-			next: (records size < cases size ifTrue: [ cases at: records size + 1 ] ifFalse: [ nil ]) ].
+			next: (records size < cases size ifTrue: [ cases at: records size + 1 ] ifFalse: [ nil ]).
+		runner stillRunning isEmpty ifFalse: [ self noteTestsStillRunning: runner stillRunning ] ].
 	text := self selectionTextOf: args.
 	started := SystemClock monotonicMillis.
 	failure := nil.
@@ -3820,7 +3879,7 @@ ToolSession >> describeStillRunning: someItems [
 
 { #category : #'operations - tests' }
 ToolSession >> noteTestsStillRunning: someItems [
-	"At a run's end, however it ended (slice WS-LIM): the tests it left running, in the control cell's twelfth cell as the JSON text of stillRunning, nil for none — what the MCP endpoint adds to a cancelled run's partial counts, since such a run answers no result."
+	"After each test once one was left, and at the run's end, however it ended (slice WS-LIM): the tests the run left running, in the control cell's twelfth cell as the JSON text of stillRunning, nil for none — what the MCP endpoint adds to a cancelled run's partial counts, since such a run answers no result, and one I give up has not come to its end."
 	(control notNil and: [ control size >= 12 ]) ifFalse: [ ^ self ].
 	control at: 12 put: (someItems isEmpty ifTrue: [ nil ] ifFalse: [ Json render: (self describeStillRunning: someItems) ])
 ]

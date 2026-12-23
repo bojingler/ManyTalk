@@ -308,7 +308,9 @@ implementation:
   nothing;
 - `evaluate`, `inspect` and `release` are answered by the durable session of the workspace their
   handle names: a tab's two processes over an in-image channel instead of a WebSocket, its front
-  process named `session <n> mcp <name>`, bounded and closed when idle.
+  process named `session <n> mcp <name>`, bounded and closed when idle. A call may be several
+  requests (`inspect` sends four), one call at a time; its cancel names the last one sent, and the
+  session ends them all (`ToolSession >> cancelRequestsThrough:in:`).
 
 ### Tests in the running image
 

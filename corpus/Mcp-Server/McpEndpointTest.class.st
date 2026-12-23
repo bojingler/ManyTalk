@@ -1720,6 +1720,116 @@ McpEndpointTest >> testAnInspectionWhoseCleanupNeverEndsIsAnsweredAtItsLimit [
 ]
 
 { #category : #'tests - cleanups' }
+McpEndpointTest >> testACancelledInspectionRunsNoneOfItsLaterRequests [
+	"Slice WS-LIM (E.4): inspect sends four requests, and the object, its fields and its elements each print for ever here, in no cleanup. Cancelled at its limit, by its client, by cancel_evaluation of its process, or by close_workspace, the first ends and no other begins — it used to be the first alone that was cancelled, so that the second went on for ever —: the call is answered, or for the client's cancel leaves the calls in flight, and the workspace evaluates again, or the closed one's front process ends."
+	#(#limit #client #tool #close) do: [ :how | self checkAnInspectionCancelled: how ]
+]
+
+{ #category : #'support - cleanups' }
+McpEndpointTest >> checkAnInspectionCancelled: aHow [
+	| id handle object var pid var reply |
+	id := self nextId.
+	handle := self open: 'inspected ', aHow.
+	object := (self structured: (self evaluate: '{ LastingCleanupFixture selector: #testAPassesBefore }' in: handle)) at: 'object'.
+	LastingCleanupFixture hold: #waiting; loopPrinting.
+	[ self callAsync: 'inspect' arguments: (Dictionary new at: 'workspace' put: handle; at: 'handle' put: object; yourself) id: id.
+	self serveUntil: [ LastingCleanupFixture hasBegun ].
+	pid := (endpoint workspaceAt: handle) evaluationPid.
+	aHow == #limit ifTrue: [ self passTheLimitOf: handle ].
+	aHow == #client ifTrue: [ self send: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'method' put: 'notifications/cancelled'; at: 'params' put: (Dictionary new at: 'requestId' put: id; yourself); yourself) ].
+	aHow == #tool ifTrue: [
+		reply := self call: 'cancel_evaluation' arguments: (Dictionary new at: 'pid' put: pid; yourself).
+		self assert: true equals: ((self structured: reply) at: 'cancelled') ].
+	aHow == #close ifTrue: [ self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: handle; yourself) ].
+	self serveUntil: [ endpoint isQuiet and: [ endpoint closingCount = 0 ] ].
+	self assert: 1 equals: LastingCleanupFixture begun.
+	aHow == #close ifFalse: [
+		self assert: '7' equals: ((self structured: (self evaluate: '3 + 4' in: handle)) at: 'printString').
+		self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: handle; yourself) ] ]
+		ensure: [ LastingCleanupFixture release ].
+	reply := transport responseTo: id.
+	aHow == #client ifTrue: [ ^ self assert: reply isNil ].
+	self assert: (#(#timeout #evaluationCancelled #closed) at: (#(#limit #tool #close) indexOf: aHow)) asString equals: (self tagOf: (reply at: 'result')).
+	self deny: (((self structured: (reply at: 'result')) at: 'error') includesKey: 'stillRunning')
+]
+
+{ #category : #'support - cleanups' }
+McpEndpointTest >> beginARunWithATestLeftIn: aHandle [
+	"Send run_tests over LastingCleanupFixture's four tests, its cleanups waiting, and serve until the run has left one of them and goes on, fewer than four tests done: again, each test with a longer limit, when a busy machine let the run end before I saw that. The call's id."
+	| workspace var limit var id |
+	workspace := endpoint workspaceAt: aHandle.
+	limit := 5.
+	[ id := self nextId.
+	LastingCleanupFixture hold: #waiting.
+	self callAsync: 'run_tests' arguments: (Dictionary new at: 'workspace' put: aHandle; at: 'class' put: 'LastingCleanupFixture'; at: 'timeoutSeconds' put: limit; yourself) id: id.
+	self serveUntil: [ (transport responseTo: id) notNil or: [ workspace testsStillRunning notEmpty ] ].
+	limit < 50 and: [ (transport responseTo: id) notNil or: [ workspace testsDone = 4 ] ] ] whileTrue: [
+		LastingCleanupFixture release.
+		self serveUntil: [ workspace current isNil ].
+		limit := limit * 10 ].
+	self assert: (transport responseTo: id) isNil.
+	self assert: 4 > workspace testsDone.
+	^ id
+]
+
+{ #category : #'tests - cleanups' }
+McpEndpointTest >> testARunGivenUpNamesTheTestsItLeftBefore [
+	"Slice WS-LIM (E.3, E.4): a run leaves a test and goes on, and is then given up itself: its session's answer, evaluationCancelled with the run's own turn, which this test hands the endpoint in the session's place. The test left is known at once, not only at the run's end, to which such a run does not come: the reply's text and stillRunning name it beside the turn."
+	| handle workspace var id var error left |
+	endpoint millisPerSecond: 100; cancelGraceMillis: 50.
+	handle := self open: 'given up'.
+	workspace := endpoint workspaceAt: handle.
+	[ id := self beginARunWithATestLeftIn: handle.
+	endpoint takeReply: (Json render: (Dictionary new
+		at: 'id' put: workspace current requestIds first;
+		at: 'error' put: (Dictionary new
+			at: 'tag' put: 'evaluationCancelled';
+			at: 'text' put: 'the test''s';
+			at: 'stillRunning' put: { Dictionary new at: 'pid' put: 78; at: 'process' put: 'the run'; yourself };
+			yourself);
+		yourself)) from: workspace.
+	error := (self structured: ((self awaitResponse: id) at: 'result')) at: 'error' ]
+		ensure: [ LastingCleanupFixture release ].
+	self assert: 'evaluationCancelled' equals: (error at: 'tag').
+	self assert: 78 equals: ((error at: 'stillRunning') first at: 'pid').
+	self assert: ((error at: 'text') includesSubstring: 'as process 78 (the run)').
+	left := (error at: 'stillRunning') at: 2.
+	self assert: 'Web-Tools.LastingCleanupFixture>>testFailsAndCleansUpWhenHeld' equals: (left at: 'test').
+	self assert: ((error at: 'text') includesSubstring: (left at: 'test'), ' (process ', (left at: 'pid') printString, ', ', (left at: 'process'), ')').
+	self serveUntil: [ LastingCleanupFixture isRunning not ]
+]
+
+{ #category : #'tests - cleanups' }
+McpEndpointTest >> testACancelledEvaluationWhoseCleanupFailsIsCancelledInTheJournal [
+	"Slice WS-LIM (J.9; section 8.3): an evaluation is cancelled at its limit and its cleanup then fails. The session's handler meets the error outside the cleanup and the cancellation goes on after it: the reply is timeout with the error as failure, and the journal has one entry, #cancelled — it said #failed —, whose print string is the error's text. An evaluation that fails uncancelled, its cleanup too, is #failed as before, the next one #succeeded, and neither reply has the first one's failure."
+	| journal handle var error var failed var entries |
+	handle := self open: 'fails'.
+	journal := SharedQueue new: 256 producers: #many consumers: #one.
+	LastingCleanupFixture hold: #waiting.
+	ChangeJournal install: journal reference.
+	[ self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'LastingCleanupFixture cleanUpFailing'; yourself) id: 969.
+	self serveUntil: [ LastingCleanupFixture bodyRuns ].
+	self passTheLimitOf: handle.
+	error := (self structured: ((self awaitResponse: 969) at: 'result')) at: 'error'.
+	failed := (self structured: (self evaluate: '[ 1 ] ensure: [ self error: ''not cancelled'' ]' in: handle)) at: 'error'.
+	self assert: '7' equals: ((self structured: (self evaluate: '3 + 4' in: handle)) at: 'printString') ]
+		ensure: [
+			LastingCleanupFixture release.
+			ChangeJournal install: recorder ].
+	self assert: 'timeout' equals: (error at: 'tag').
+	self assert: ((error at: 'failure') includesSubstring: 'the fixture''s cleanup fails on purpose').
+	self assert: ((error at: 'text') includesSubstring: (error at: 'failure')).
+	self assert: 'evaluationFailed' equals: (failed at: 'tag').
+	self deny: (failed includesKey: 'failure').
+	entries := OrderedCollection new.
+	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
+	entries := entries select: [ :each | each kind == #evaluation ].
+	self assert: #(#cancelled #failed #succeeded) equals: (entries collect: [ :each | each outcome ]) asArray.
+	self assert: ((entries at: 1) printed includesSubstring: 'the fixture''s cleanup fails on purpose').
+	self assert: ((entries at: 2) printed includesSubstring: 'not cancelled')
+]
+
+{ #category : #'tests - cleanups' }
 McpEndpointTest >> testACleanupThatEndsWithinTheGraceIsAnsweredAsBefore [
 	"Slice WS-LIM: an evaluation cancelled at its limit whose cleanup takes a while and ends within the grace — two minutes here — is answered as before: timeout, no stillRunning, and the workspace's next evaluation runs."
 	| handle var error |
@@ -1741,7 +1851,7 @@ McpEndpointTest >> testACleanupThatEndsWithinTheGraceIsAnsweredAsBefore [
 
 { #category : #'tests - cleanups' }
 McpEndpointTest >> testTheClientsCancelAndTheCloseBesideACleanupThatNeverEnds [
-	"Slice WS-LIM (C.4, E.4): the client cancels an evaluation in a cleanup that never ends, waiting and computing alike: nothing is sent for it and the call leaves the calls in flight after the grace. cancel_evaluation of the process then answers as for any, and close_workspace at once, naming the process; the closed workspace's front process ends, so that the endpoint forgets it, while the process goes on under the Processes view and another workspace evaluates. It ends once its cleanup does."
+	"Slice WS-LIM (C.4, E.4): the client cancels an evaluation in a cleanup that never ends, waiting and computing alike: nothing is sent for it and the call leaves the calls in flight after the grace. cancel_evaluation of the process then says that it had been asked before and was asked again, not that it is cancelled, and close_workspace answers at once, naming the process; the closed workspace's front process ends, so that the endpoint forgets it, while the process goes on under the Processes view and another workspace evaluates. It ends once its cleanup does."
 	LastingCleanupFixture kinds do: [ :kind | self checkACancelAndACloseHeld: kind ]
 ]
 
@@ -1765,7 +1875,11 @@ McpEndpointTest >> checkACancelAndACloseHeld: aKind [
 	free := self evaluate: '3 + 4' in: other ]
 		ensure: [ LastingCleanupFixture release ].
 	self assert: (transport responseTo: held) isNil.
-	self assert: true equals: ((self structured: cancelled) at: 'cancelled').
+	self deny: (cancelled at: 'isError').
+	self assert: false equals: ((self structured: cancelled) at: 'cancelled').
+	self assert: pid equals: (((self structured: cancelled) at: 'stillRunning') first at: 'pid').
+	self assert: ((self text: cancelled) includesSubstring: 'process ', pid printString, ' (', evaluator, ')').
+	self assert: ((self text: cancelled) includesSubstring: 'it was asked again').
 	self deny: (closed at: 'isError').
 	self assert: true equals: ((self structured: closed) at: 'closed').
 	self assert: pid equals: (((self structured: closed) at: 'stillRunning') first at: 'pid').
@@ -1862,16 +1976,16 @@ McpEndpointTest >> testATestRunGoesOnBesideTestsWhoseCleanupsNeverEnd [
 
 { #category : #'tests - cleanups' }
 McpEndpointTest >> testTheCapEndsARunBesideATestWhoseCleanupNeverEnds [
-	"Slice WS-LIM (ADR-035 E.4): the cap of a whole run passes while a test parks whose cleanup then never ends. The runner leaves it after its own grace, two fifths of the session's, and the reply is the partial counts as before, with stillRunning naming the test and its process; the workspace evaluates at once."
-	| handle var error var free still |
-	endpoint testsCapSeconds: 1500; cancelGraceMillis: 5000.
+	"Slice WS-LIM (ADR-035 E.4): the cap of a whole run passes while a test parks whose cleanup then never ends. The runner leaves it after its own grace, two fifths of the session's, and the reply is the partial counts as before, with stillRunning naming the test and its process; the workspace evaluates at once. Three fifths are the runner's head start: run again with a longer grace as long as a busy machine used them up, so that the session gave the run up first."
+	| var grace var handle var error var free still |
+	endpoint testsCapSeconds: 1500.
+	grace := 1000.
+	[ [ endpoint cancelGraceMillis: grace.
 	handle := self open: 'capped'.
-	LastingCleanupFixture hold: #waiting.
-	[ self callAsync: 'run_tests' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'LastingCleanupFixture'; at: 'selector' put: 'testParksAndCleansUpWhenHeld'; at: 'timeoutSeconds' put: 1500; yourself) id: 966.
-	self serveUntil: [ LastingCleanupFixture bodyRuns ].
-	(endpoint workspaceAt: handle) current capMillis: 0; markSent.
-	self serveSleepingUntil: [ (transport responseTo: 966) notNil ].
-	error := (self structured: ((transport responseTo: 966) at: 'result')) at: 'error'.
+	error := self errorOfARunPastItsCapIn: handle.
+	grace < 25000 and: [ (error at: 'text') includesSubstring: 'The run was asked to stop' ] ] whileTrue: [
+		LastingCleanupFixture release.
+		grace := grace * 5 ].
 	free := self evaluate: '3 + 4' in: handle ]
 		ensure: [ LastingCleanupFixture release ].
 	self assert: 'timeout' equals: (error at: 'tag').
@@ -1883,6 +1997,18 @@ McpEndpointTest >> testTheCapEndsARunBesideATestWhoseCleanupNeverEnds [
 	self assert: LastingCleanupFixture processName equals: (still first at: 'process').
 	self assert: '7' equals: ((self structured: free) at: 'printString').
 	self serveUntil: [ LastingCleanupFixture isRunning not ]
+]
+
+{ #category : #'support - cleanups' }
+McpEndpointTest >> errorOfARunPastItsCapIn: aHandle [
+	"The error of a run in the workspace aHandle of the fixture's test that parks, its cleanup waiting, whose cap passes once it parks."
+	| id |
+	id := self nextId.
+	LastingCleanupFixture hold: #waiting.
+	self callAsync: 'run_tests' arguments: (Dictionary new at: 'workspace' put: aHandle; at: 'class' put: 'LastingCleanupFixture'; at: 'selector' put: 'testParksAndCleansUpWhenHeld'; at: 'timeoutSeconds' put: 1500; yourself) id: id.
+	self serveUntil: [ LastingCleanupFixture bodyRuns ].
+	(endpoint workspaceAt: aHandle) current capMillis: 0; markSent.
+	^ (self structured: ((self awaitResponse: id) at: 'result')) at: 'error'
 ]
 
 { #category : #'tests - tests' }

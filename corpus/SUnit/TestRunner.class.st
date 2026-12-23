@@ -96,6 +96,12 @@ TestRunner class >> graceMillis [
 	^ 2000
 ]
 
+{ #category : #constants }
+TestRunner class >> lookMillis [
+	"How long the runner looks at most for the process of a test it leaves (noteStillRunning:of:), on its clock: with the grace well below what a tool session gives a cancelled run (graceMillis)."
+	^ 500
+]
+
 { #category : #running }
 TestRunner class >> runAll [
 	"Run every concrete TestCase subclass in the calling process; answer the TestResult."
@@ -496,12 +502,13 @@ TestRunner >> hasSettled: aFuture within: milliseconds [
 
 { #category : #limits }
 TestRunner >> noteStillRunning: aQualifiedName of: aFuture [
-	"Keep, and answer, what stillRunning lists for the test aQualifiedName I leave, whose task's observation is aFuture: the fork that runs the test, under the name the test gave its process or else its owner's. nil, and nothing kept, when the task has settled meanwhile. A process woken for nothing is for a moment without its name and its wait in the diagnostics (section 31; ADR-011 B.2), so the look is repeated, at most a thousand times, until it shows both; what it showed by then is taken, the pid nil when it never showed one."
-	| name var tries var seen |
+	"Keep, and answer, what stillRunning lists for the test aQualifiedName I leave, whose task's observation is aFuture: the fork that runs the test, under the name the test gave its process or else its owner's. nil, and nothing kept, when the task has settled meanwhile. A process woken for nothing is for a moment without its name and its wait in the diagnostics (section 31; ADR-011 B.2), so the look is repeated until it shows the fork, named or not, at most a thousand times and for lookMillis on my clock — other processes may take their turns between two looks —; what it showed by then is taken, the pid nil when it never showed one."
+	| name end var tries var seen |
 	name := self processNameFor: aQualifiedName.
-	seen := { nil. nil }.
+	end := clock isNil ifTrue: [ nil ] ifFalse: [ clock monotonicMillis + self class lookMillis ].
+	seen := { nil. nil. false }.
 	tries := 0.
-	[ (seen at: 2) isNil and: [ tries < 1000 ] ] whileTrue: [
+	[ (seen at: 3) not and: [ tries < 1000 and: [ tries = 0 or: [ end isNil or: [ clock monotonicMillis < end ] ] ] ] ] whileTrue: [
 		aFuture isPending ifFalse: [ ^ nil ].
 		tries > 0 ifTrue: [ Processor yield ].
 		tries := tries + 1.
@@ -513,16 +520,17 @@ TestRunner >> noteStillRunning: aQualifiedName of: aFuture [
 
 { #category : #limits }
 TestRunner >> lookAtTestOwnedBy: aName after: anEarlierLook [
-	"One look at the fork whose scope's owner is the process named aName: { its pid. its name }, each nil when the diagnostics do not show it at this moment, the pid of anEarlierLook kept. The fork is what the owner waits for, the first edge of its wait chain (section 31)."
+	"One look at the fork whose scope's owner is the process named aName: { its pid. its name. whether it was shown }, the pid of anEarlierLook kept, the pid nil when the diagnostics do not show it at this moment. The fork is what the owner waits for, the first edge of its wait chain (section 31). Its name is nil when the test gave it none, and also while the process is on its way between a queue and a worker; its row has no steps then, which a process that has run otherwise has (ADR-011 B.2): that tells the two apart."
 	| rows var pid row |
 	rows := RuntimeDiagnostics processes.
 	pid := anEarlierLook at: 1.
 	pid isNil ifTrue: [ | owner chain |
-		owner := rows detect: [ :each | (each at: 2) = aName ] ifNone: [ ^ { nil. nil } ].
-		chain := RuntimeDiagnostics waitChains detect: [ :each | (((each at: 1) at: 1) at: 1) = (owner at: 1) ] ifNone: [ ^ { nil. nil } ].
+		owner := rows detect: [ :each | (each at: 2) = aName ] ifNone: [ ^ { nil. nil. false } ].
+		chain := RuntimeDiagnostics waitChains detect: [ :each | (((each at: 1) at: 1) at: 1) = (owner at: 1) ] ifNone: [ ^ { nil. nil. false } ].
 		pid := ((chain at: 1) at: 1) at: 6 ].
 	row := rows detect: [ :each | (each at: 1) = pid ] ifNone: [ nil ].
-	^ { pid. row isNil ifTrue: [ nil ] ifFalse: [ row at: 2 ] }
+	row isNil ifTrue: [ ^ { pid. nil. false } ].
+	^ { pid. row at: 2. (row at: 2) notNil or: [ (row at: 6) > 0 ] }
 ]
 
 { #category : #limits }
