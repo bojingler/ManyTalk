@@ -138,8 +138,8 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
   (`TesseraWaitingTailTest`), the outbox's dispatch, its effect gate and quotas
   (`TesseraDispatchTest`, `TesseraEffectGateTest`, `TesseraGroupOutboxQuotaTest`,
   `TesseraTwoEffectsTest`), an unresolved delivery, which the test as the operator authorizes a
-  further attempt of only on its finding that no attempt made an order and none can still arrive
-  (§6.4.2 L1638, v1.6's fifth draft), and the drain test's repeat
+  further attempt of, or resolves as not ordered, only on its finding that no attempt made an order
+  and none can still arrive (§6.4.2 L1638, v1.6's seventh draft), and the drain test's repeat
   (`TesseraUnresolvedDeliveryTest`, `TesseraUnresolvedDrainTest`), the recipient that writes
   "seen" first (`TesseraSeenBeforeCreateTest`, L2656) and a journal that does not know an item
   (`TesseraForgettingJournalTest`, L1620);
@@ -204,6 +204,6 @@ and one case of each half. What the oracle cannot see is named in [checker.md](c
 yet checked'. The gate runs of §7.3's steps 1 to 12 under churn run in the live image, not
 across processes. The outbox model, like the simulated cases, runs a journal that loses a whole
 registration (L1620). This report's runs are those of v1.6's third to sixth drafts (2026-12-17
-and 18), and it cites the sixth's line numbers, which are the fifth's. The findings
+and 18), and it cites the line numbers of the seventh (2026-12-23). The findings
 against the specification's text that the branch has sent to the administrator, and the
 administrator's answers, are listed in the design record (ADR-T01).

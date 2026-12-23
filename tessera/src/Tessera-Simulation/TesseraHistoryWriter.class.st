@@ -475,7 +475,7 @@ TesseraHistoryWriter >> recipient: aMode [
 
 { #category : #writing }
 TesseraHistoryWriter >> dispatchPairs: aLogLine [
-	"{ time. #dispatch. home. target. operation. arguments. answer } (TesseraWorldDispatch; TM6's slice 6h): the pairs of a journal or recipient event, the format's version 9; the test's forget of an effect at the journal (op forget, no home) from version 11 (TM6's slice 6m); a call to the recipient with the attempt it was sent under and the time it was sent, its fourth and fifth arguments, from version 12 (TM6's slice 6o). A fault answer (unavailable, lost, ambiguous) is written alone, without the answer's other fields."
+	"{ time. #dispatch. home. target. operation. arguments. answer } (TesseraWorldDispatch; TM6's slice 6h): the pairs of a journal or recipient event, the format's version 9; the test's forget of an effect at the journal (op forget, no home) from version 11 (TM6's slice 6m); a call to the recipient with the attempt it was sent under and the time it was sent, its fourth and fifth arguments, and the test's resolution of an effect with what it rests on, its third argument (finding, ordered or notOrdered; §6.4.2 L1638), from version 12 (TM6's slice 6o). A fault answer (unavailable, lost, ambiguous) is written alone, without the answer's other fields."
 	| home target operation arguments answer what fault pairs |
 	home := aLogLine at: 3.
 	target := aLogLine at: 4.
@@ -507,9 +507,12 @@ TesseraHistoryWriter >> dispatchPairs: aLogLine [
 	operation = #lookup: ifTrue: [
 		^ pairs , { 'op' -> 'lookup'. 'effectId' -> (TesseraTce hexOf: arguments first). 'answer' -> what asString } ,
 			((fault not and: [ answer size >= 2 ]) ifTrue: [ { 'attempt' -> (answer at: 2) } ] ifFalse: [ #() ]) ].
-	operation = #reconcile ifTrue: [
+	operation = #reconcile ifTrue: [ | resolves |
+		resolves := (arguments at: 2) = #resolve.
 		^ pairs , { 'op' -> 'reconcile'. 'effectId' -> (TesseraTce hexOf: arguments first).
-			'resolution' -> ((arguments at: 2) = #resolve ifTrue: [ 'resolve' ] ifFalse: [ 'another' ]). 'answer' -> what asString } ].
+			'resolution' -> (resolves ifTrue: [ 'resolve' ] ifFalse: [ 'another' ]) } ,
+			((resolves and: [ version >= 12 ]) ifTrue: [ { 'finding' -> (arguments at: 3) asString } ] ifFalse: [ #() ]) ,
+			{ 'answer' -> what asString } ].
 	operation = #forget ifTrue: [
 		^ pairs , { 'op' -> 'forget'. 'effectId' -> (TesseraTce hexOf: arguments first). 'answer' -> what asString } ].
 	^ pairs , { 'op' -> operation asString. 'answer' -> what asString }

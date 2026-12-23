@@ -24,7 +24,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   questions of this slice. A leader never sends an attempt it holds unsent once its item is
   `UnresolvedDelivery`, and reports it (§6.4.2 L1638, §6.4.1 L1620); a resolution that no order was
   made needs the finding that no attempt can still arrive (L1638); §7.8 asks a model to break both
-  (L2859, L2860), so the lines after move by two. Committed unedited.
+  (L2859, L2860), so the lines after move by two. Committed unedited. The home needed no change:
+  it sends an attempt in the turn that receives its authorization, so it never holds one unsent.
+  The test as the operator now resolves an item as not ordered only on that finding, and notes
+  what stood against it otherwise (`TesseraDispatchCase notResolvedOf:`); a resolution on an order
+  it finds needs none. The history says which of the two a resolution is (`finding`).
 
 ## After TM6 — the per-home storage quota (slice 6i2)
 

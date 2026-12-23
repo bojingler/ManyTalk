@@ -315,8 +315,9 @@ record is ADR-T01 (its section G, and the notes of each milestone).
    `UnresolvedDelivery` (and a `Resolved` one `Resolved`) until a journal of Phase 1 or later
    offers that reconciliation. Where the journal knows the item, reconciliation records its
    decision at the journal and the home learns it by lookup (L1616), as the port's leader does,
-   looking an unresolved item up again until it is answered. The test as the operator authorizes a further attempt of an item
-   the journal knows only on that finding (`TesseraWorldDispatch reconcile:as:`).
+   looking an unresolved item up again until it is answered. The test as the operator authorizes
+   a further attempt of an item the journal knows, or resolves it as not ordered, only on that
+   finding (`TesseraWorldDispatch reconcile:as:`).
 31. **A new leader asks for certification at its election** (version 5; TM6's slice 6n,
    2026-12-18; §1.5 L871). No longer a difference since v1.6's fifth draft (2026-12-18), whose
    L871 has a new leader ask once its term begins, ready or not; the entry keeps its number. The

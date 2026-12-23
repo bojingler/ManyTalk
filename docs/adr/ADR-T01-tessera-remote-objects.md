@@ -5524,3 +5524,13 @@ does not yet model a journal that loses a whole registration (L1620), which the 
     finding that no call is on its way (it does), and whether a leader may still send, for the
     first time, an attempt it holds once the item is `UnresolvedDelivery` where no registration was
     lost (it may not, and reports it).
+  - **The seventh draft in the port.** The home needed no change: its calls for one item go one at a
+    time, and an authorized attempt is recorded and sent in the turn that receives the
+    authorization, so a leader whose item enters `UnresolvedDelivery` holds none of it unsent. The
+    simulated operator resolved an item without looking for a call on its way; it now resolves one
+    as not ordered only on the finding a further attempt needs (`TesseraWorldDispatch
+    reconcile:as:`), and on an order it finds without it, as L1638 says of each. Two cases more: a
+    resolution refused while a call is held on its way and made once its order is found, and an
+    attempt recorded and never sent, resolved as not ordered, after which no order is ever made.
+    The `reconcile` event of version 12 carries `finding`, so that the checker can tell a
+    resolution that denies an order from one that rests on one.

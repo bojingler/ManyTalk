@@ -52,7 +52,7 @@ TesseraDispatchCase >> recipientMode [
 
 { #category : #helpers }
 TesseraDispatchCase >> reconcile: anEffectId as: aResolution [
-	"The test as the operator (§6.4.5 L1783), a fault scheduled at the present time, which the world's next run takes: #resolve resolves the unresolved effect, #another authorizes one further attempt, only on the operator's finding that no attempt of it made an order and none can still arrive (§6.4.2 L1638, v1.6's fifth draft; what stood against it is in notAuthorizedOf:)."
+	"The test as the operator (§6.4.5 L1783), a fault scheduled at the present time, which the world's next run takes: #resolve resolves the unresolved effect, on the order the recipient holds or as not ordered, #another authorizes one further attempt; the latter two only on the operator's finding that no attempt of it made an order and none can still arrive (§6.4.2 L1638, v1.6's seventh draft; what stood against them is in notResolvedOf: and notAuthorizedOf:)."
 	^ self fault: { #reconcile. anEffectId. aResolution } asReadOnlyCopy
 ]
 
@@ -106,5 +106,17 @@ TesseraDispatchCase >> runUntil: aTarget answered: anOperation [
 { #category : #helpers }
 TesseraDispatchCase >> notAuthorizedOf: anEffectId [
 	"What stood against each further attempt of anEffectId that the test as the operator was asked for and did not authorize, in order (#orderMade, #callInFlight, #authorizationUnsent; TesseraWorldDispatch reconcile:as:, §6.4.2 L1638; TM6's slice 6n)."
-	^ ((self ask: #log) select: [ :each | (each at: 2) = #operator and: [ (each at: 3) = #notAuthorized and: [ (each at: 4) = anEffectId ] ] ]) collect: [ :each | each last ]
+	^ self operator: #notAuthorized of: anEffectId
+]
+
+{ #category : #helpers }
+TesseraDispatchCase >> notResolvedOf: anEffectId [
+	"What stood against each resolution of anEffectId that the test as the operator was asked for and did not make, no order found, in order (#callInFlight, #authorizationUnsent; TesseraWorldDispatch reconcile:as:, §6.4.2 L1638: a resolution stating that no order was made needs a further attempt's finding; TM6's slice 6o)."
+	^ self operator: #notResolved of: anEffectId
+]
+
+{ #category : #helpers }
+TesseraDispatchCase >> operator: aRefusal of: anEffectId [
+	"What stood against each act on anEffectId that the test as the operator did not take, aRefusal #notAuthorized or #notResolved, in order: the world's log lines { time. #operator. aRefusal. effectId. what } (TesseraWorldDispatch reconcile:as:)."
+	^ ((self ask: #log) select: [ :each | (each at: 2) = #operator and: [ (each at: 3) = aRefusal and: [ (each at: 4) = anEffectId ] ] ]) collect: [ :each | each last ]
 ]

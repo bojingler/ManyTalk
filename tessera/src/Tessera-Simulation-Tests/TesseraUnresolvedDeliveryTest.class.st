@@ -1,4 +1,4 @@
-"The outbox lifecycle with a test recipient without atomic idempotency (TESSERA §6.4.2 L1638, §6.4.1 L1616, §6.4.5 L1783; TM6's slice 6h2; the ground is TesseraDispatchCase's): the journal authorizes at most one attempt at a time, and an attempt whose outcome is unknown — a lost reply, or one a crashed leader recorded and never made — leaves the item UnresolvedDelivery, blind retry suspended, until the test as the operator reconciles it: resolving it with its own evidence, or authorizing one further attempt, which the leader learns by looking the item up every 5 s."
+"The outbox lifecycle with a test recipient without atomic idempotency (TESSERA §6.4.2 L1638, §6.4.1 L1616, §6.4.5 L1783; TM6's slice 6h2; the ground is TesseraDispatchCase's): the journal authorizes at most one attempt at a time, and an attempt whose outcome is unknown — a lost reply, or one a crashed leader recorded and never made — leaves the item UnresolvedDelivery, blind retry suspended, until the test as the operator reconciles it: resolving it on the order it finds, or, once it has established that none was made and none can still arrive, resolving it as not ordered or authorizing one further attempt (v1.6's seventh draft; TM6's slices 6n and 6o). The leader learns the decision by looking the item up every 5 s."
 Class {
 	#name : #TesseraUnresolvedDeliveryTest,
 	#superclass : #TesseraDispatchCase,
@@ -145,5 +145,63 @@ TesseraUnresolvedDeliveryTest >> testAFurtherAttemptWaitsUntilNoneCanStillArrive
 	self runFor: 12000.
 	self assert: self stateEverywhere asArray equals: #(nil nil nil).
 	self assert: (self ordersOf: id) size equals: 1.
+	self assert: self digests asSet size equals: 1
+]
+
+{ #category : #tests }
+TesseraUnresolvedDeliveryTest >> testAResolutionAsNotOrderedWaitsUntilNoneCanStillArrive [
+	"§6.4.2 L1638 (v1.6's seventh draft): 'A resolution stating that no order was made needs the same finding, since an attempt that arrived after it would make the order that it denies.' The leader's call to the recipient is held on its way for 20 seconds and the leader crashes before its answer; the item is UnresolvedDelivery 1. The operator finds no order, but the call on its way, and resolves nothing, the journal not asked. Once the call has arrived and made the order, the operator resolves the item on the order it finds, which needs no such finding: one order, one attempt."
+	| sale id old |
+	self assert: (self replenish: 2 token: 'r1') isCommitted.
+	self fault: #(#journal #unavailable).
+	sale := self sell: 's1'.
+	self assert: sale isCommitted.
+	id := (self effectIdsOf: sale) first.
+	self fault: #(#recipient #holdNext 20000).
+	self fault: #(#journal #available).
+	old := self leader.
+	self runUntil: #journal answered: #authorize:.
+	self runFor: 100.
+	self fault: { #crash. old } asReadOnlyCopy.
+	self runFor: 12000.
+	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#unresolvedDelivery).
+	self assert: (self ordersOf: id) isEmpty.
+	self reconcile: id as: #resolve.
+	self runFor: 10.
+	self assert: (self notResolvedOf: id) asArray equals: #(#callInFlight).
+	self assert: (self journalRecordOf: id) first equals: #unresolved.
+	self runFor: 10000.
+	self assert: (self ordersOf: id) size equals: 1.
+	self reconcile: id as: #resolve.
+	self fault: { #restart. old } asReadOnlyCopy.
+	self runFor: 12000.
+	self assert: (self notResolvedOf: id) size equals: 1.
+	self assert: (self journalRecordOf: id) last last equals: 'reconciled by the test: ordered' utf8Encoded.
+	self assert: self stateEverywhere asArray equals: #(nil nil nil).
+	self assert: (self ordersOf: id) size equals: 1.
+	self assert: self digests asSet size equals: 1
+]
+
+{ #category : #tests }
+TesseraUnresolvedDeliveryTest >> testAnAttemptNeverSentIsResolvedAsNotOrdered [
+	"§6.4.2 L1638 (v1.6's seventh draft): the leader crashes after it commits Dispatching 1 and before it dispatches (crash point #afterDispatching), and the new leader takes the item to UnresolvedDelivery 1. The operator finds no order, no call on its way and no authorization held, its holder's process ended, and resolves the item as not ordered; the leader learns it by lookup and compacts the item. The old leader's return sends nothing: no order is ever made, as the resolution states."
+	| sale id old |
+	old := self leader.
+	self arm: #afterDispatching at: old.
+	self assert: (self replenish: 2 token: 'r1') isCommitted.
+	sale := self sell: 's1'.
+	self assert: sale isCommitted.
+	id := (self effectIdsOf: sale) first.
+	self runFor: 12000.
+	self deny: (self isUp: old).
+	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#unresolvedDelivery).
+	self reconcile: id as: #resolve.
+	self fault: { #restart. old } asReadOnlyCopy.
+	self runFor: 12000.
+	self assert: (self notResolvedOf: id) isEmpty.
+	self assert: (self journalRecordOf: id) last last equals: 'reconciled by the test: notOrdered' utf8Encoded.
+	self assert: self stateEverywhere asArray equals: #(nil nil nil).
+	self assert: (self ordersOf: id) isEmpty.
+	self assert: self codesOfControls equals: #(1 2 4 3 5).
 	self assert: self digests asSet size equals: 1
 ]

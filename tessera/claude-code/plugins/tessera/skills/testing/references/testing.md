@@ -393,9 +393,10 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   (the next call takes effect and its answer is lost) and `#ambiguous`, the same for
   `#recipient`, and `{ #recipient. #crashBetweenSeenAndCreate }` (L2656's defect); the test
   takes the operator's part with `reconcile: effectId as: #resolve` or `#another` (§6.4.5 L1783),
-  the world's operator authorizing a further attempt only on its finding that no attempt made an
-  order and none can still arrive, none held unsent and none in flight (§6.4.2 L1638), and
-  noting what stood against it otherwise (`notAuthorizedOf:`: `#orderMade`, `#callInFlight`,
+  the world's operator authorizing a further attempt, or resolving an item as not ordered, only on
+  its finding that no attempt made an order and none can still arrive, none held unsent and none
+  in flight (§6.4.2 L1638; a resolution on an order it finds needs none), and noting what stood
+  against it otherwise (`notAuthorizedOf:` and `notResolvedOf:`: `#orderMade`, `#callInFlight`,
   `#authorizationUnsent`), and makes the journal fail its assumption with `forget: effectId`
   (§6.4.1 L1620). Read the
   journal's record of an effect (`journalRecordOf:`, `{ state. attempts. resolution }`), the
