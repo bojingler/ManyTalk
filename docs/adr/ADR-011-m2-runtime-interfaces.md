@@ -4636,7 +4636,9 @@ a checkpoint or a turn parks for the same reason again, without running a step, 
   and its turn has not come (`Interpreter::family_calls`).
 
 What else a wake was for therefore reaches the step as before. A cancellation is delivered at the
-hold, or the masked process waits again; a doomed member abandons at its quantum's poll; a turn
+hold. While a masked request is pending the step runs at every wake, one for nothing too, and waits
+again only where it comes back to the checkpoint: `ActorControl >> close` in a cleanup, held at
+`#actorClosed`, goes on before the release then, as it did before the slice. A doomed member abandons at its quantum's poll; a turn
 promotes at the same poll, a candidate held at a checkpoint included, which is then held on.
 
 **Nothing is lost between the look and the park.** A release takes the entry off the hold list

@@ -977,8 +977,9 @@ impl<'vm> Executor<'vm> {
     ///   its wake, with the same consequence.
     ///
     /// Neither keeps a process from what else it was woken for: a cancellation request, masked
-    /// or not — the step delivers it, or waits again —, its transaction's doom and its own turn
-    /// (`Interpreter::family_calls`). The look is made once for each wake: `last_wait` is
+    /// or not — the step delivers it; a masked one's step runs too, and where it does not come
+    /// back to the checkpoint the hold ends there, as before —, its transaction's doom and its own
+    /// turn (`Interpreter::family_calls`). The look is made once for each wake: `last_wait` is
     /// consumed by a look that lets the step run, but for a join's step, which reads it itself
     /// (`resume_join_hold`, `run_acceptor`).
     #[cold]

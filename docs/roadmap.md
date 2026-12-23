@@ -312,6 +312,10 @@ Each is recorded in the documents for the stream that next works there:
 - **An interrupted release gate leaves its side-by-side parts running**: `scripts/release-gate.sh`
   ended on SIGINT, its stage gates and soaks went on until they were stopped by hand (seen in a
   rehearsal of 0.9.0's gate); `check.sh` stops its own.
+- **Two tests of the `SystemChangeNotifier` do not repeat with their seed** under the reference
+  executor: `SystemChangeNotifier >> life` subtracts two readings of the real clock (found by the
+  review of slice WS-WK; with both fixed every run of the soak list repeats). A clock of the
+  scheduler's, or a life the tests set, would.
 - **Three tests pass with their first seed only**, under the parallel executor:
   `McpEndpointTest>>testAPrimitivesChangeIsAnInstalledEntry`, `testEveryChangeGoesThroughTheJournalsOneSeam`
   and `ToolSessionTest>>testListsTheStreamNewestFirstWithTheVersionsOfAChange` leave changes behind
