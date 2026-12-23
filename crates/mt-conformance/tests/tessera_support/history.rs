@@ -99,10 +99,11 @@
 //! worker lease expiring does not prove its earlier packet cannot arrive"). Both are always
 //! present, and versions 9 to 11 know neither. The reader therefore keeps, from version 12, the
 //! `time` of every event but an entry, and requires it of the `journal` and `recipient` events:
-//! `sent` is compared with it. It also adds `shop-2`'s requests `countOf:`, `enqueueMany:` and
-//! `keepItems:`, and `publishPriceList: c of: s` publishes `c + 1` objects: operations, which the
-//! reader reads in every version and the oracle judges by the history's. Everything else is version
-//! 11's.
+//! `sent` is compared with it. A `reconcile` that resolves an item says what it rests on,
+//! `finding`, whatever its answer ([`RestsOn`]); one with `another` carries none, and versions 9 to
+//! 11 do not know it. It also adds `shop-2`'s requests `countOf:`, `enqueueMany:` and `keepItems:`,
+//! and `publishPriceList: c of: s` publishes `c + 1` objects: operations, which the reader reads in
+//! every version and the oracle judges by the history's. Everything else is version 11's.
 //!
 //! The header's `operations` names the operation specification, `stock-1`, `shop-1` or (from
 //! version 2) `shop-2`, and its `initial` the starting state, read by the specification:
@@ -678,6 +679,17 @@ pub enum Resolution {
     Another,
 }
 
+/// Version 12: what a `reconcile` that resolves an item rests on, its `finding` (§6.4.2 L1638,
+/// v1.6's seventh draft: "A resolution stating that no order was made needs the same finding ...
+/// One that rests on an order found needs none").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestsOn {
+    /// `ordered`: an order that the recipient holds under the effect ID.
+    Ordered,
+    /// `notOrdered`: the resolution states that no order was made.
+    NotOrdered,
+}
+
 /// Version 9: a call to the test journal (§6.4.1, §6.4.5), by its `op`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JournalCall {
@@ -700,10 +712,12 @@ pub enum JournalCall {
     Lookup {
         effect_id: Oid,
     },
-    /// The test's own reconciliation, as the operator (§6.4.5 L1783); it names no home.
+    /// The test's own reconciliation, as the operator (§6.4.5 L1783); it names no home. From
+    /// version 12 one that resolves carries its finding, `None` before and with `another`.
     Reconcile {
         effect_id: Oid,
         resolution: Resolution,
+        finding: Option<RestsOn>,
     },
     /// Version 11: the test making the journal fail its assumption (§6.3, §6.4.1 L1620): from
     /// then the journal no longer knows the effect, nor the registration that named it. It names
@@ -2094,12 +2108,35 @@ fn fault(answer: &str) -> Option<Fault> {
     }
 }
 
+/// Version 12: the `finding` of a `reconcile`, which one that resolves carries, whatever its
+/// answer, and no other (the format's 'Events').
+fn finding(j: &Json, resolution: Resolution, version: u64) -> R<Option<RestsOn>> {
+    match (resolution, j.get("finding")) {
+        (_, Some(_)) if version < 12 => Err(format!(
+            "\"finding\", which version {version} of the format does not know (version 12)"
+        )),
+        (Resolution::Another, Some(_)) => {
+            Err("\"finding\" of a reconcile with \"another\", which \
+             carries none: it states what \"notOrdered\" does (the format, version 12)"
+                .into())
+        }
+        (Resolution::Resolve, _) if version >= 12 => match string(j, "finding")?.as_str() {
+            "ordered" => Ok(Some(RestsOn::Ordered)),
+            "notOrdered" => Ok(Some(RestsOn::NotOrdered)),
+            other => Err(format!(
+                "a finding {other:?}, not \"ordered\" or \"notOrdered\""
+            )),
+        },
+        _ => Ok(None),
+    }
+}
+
 /// Version 9's event `journal` (the format's 'Events'): `op` and its fields, and the `answer`
 /// the caller got, one the op may have or a fault (whose other answer fields are absent). A
 /// `reconcile` is the test's own, as the operator, and names no home; every other call is a
 /// home's leader's. Its `time` is for the reader. Version 11 adds the op `forget`, the test's
 /// own too (no home), answered `forgotten` or `unknown`, and `authorize`'s answer `unknown`;
-/// versions 9 and 10 know neither.
+/// versions 9 and 10 know neither. Version 12 adds a resolving `reconcile`'s `finding`.
 fn journal(j: &Json, version: u64) -> R<Body> {
     let at = |e: String| format!("journal: {e}");
     let op = string(j, "op").map_err(at)?;
@@ -2154,9 +2191,8 @@ fn journal(j: &Json, version: u64) -> R<Body> {
         "lookup" => JournalCall::Lookup {
             effect_id: effect()?,
         },
-        "reconcile" => JournalCall::Reconcile {
-            effect_id: effect()?,
-            resolution: match string(j, "resolution").map_err(at)?.as_str() {
+        "reconcile" => {
+            let resolution = match string(j, "resolution").map_err(at)?.as_str() {
                 "resolve" => Resolution::Resolve,
                 "another" => Resolution::Another,
                 other => {
@@ -2164,8 +2200,13 @@ fn journal(j: &Json, version: u64) -> R<Body> {
                         "a resolution {other:?}, not \"resolve\" or \"another\""
                     )));
                 }
-            },
-        },
+            };
+            JournalCall::Reconcile {
+                effect_id: effect()?,
+                resolution,
+                finding: finding(j, resolution, version).map_err(at)?,
+            }
+        }
         "forget" if version >= 11 => JournalCall::Forget {
             effect_id: effect()?,
         },

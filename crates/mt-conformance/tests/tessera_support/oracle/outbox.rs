@@ -150,38 +150,58 @@
 //!   idempotent recipient, where a repeated call is safe; without idempotency it is rejected
 //!   (L1638: "an attempt that the journal shows authorized and whose outcome the home has not
 //!   recorded, whoever made it ... a leader does not resume it as its own"; §7.8 L2857);
-//! - **not after the loss of its registration was found** (L1620: "From then on its leader sends no
-//!   attempt under an authorization of that registration"), at either recipient. A `lookup`
-//!   answered `unknown` shows what the journal answered, not that the leader has the answer; the
-//!   home's `unresolvedDelivery` change after it shows that. A deposed leader may know nothing of
-//!   it. So a call sent after that change was seen committed is rejected where every entry of the
-//!   group's log up to the change is of one term: its leader is then the only one that can hold an
-//!   authorization given before the loss (§2.1 L896: a leader commits an entry of its term before
-//!   it serves). Any other call sent after the lookup's answer is accepted and noted;
-//! - **without idempotency, no call of an attempt that a reconciliation answered by allowing
-//!   another** (L1638: "none that a leader or a worker holds unsent, and none in flight"). A call
-//!   that arrives after such a reconciliation proves its finding wrong whenever it was sent: at or
-//!   before the reconciliation's time, it was in flight (or, at an equal time, held unsent), and
-//!   the reconciliation is rejected (`journal`); later, it was held unsent, and the call is
-//!   rejected (`recipient`). A reconciliation that resolves the item needs no such finding in the
-//!   text, so a call that arrives after one is accepted and noted;
+//! - **never after the loss of its registration was found** (L1620: "Its leader reports the
+//!   attempts that it holds unsent ... and never sends them: a further attempt after a loss is
+//!   authorized under a new registration"), at either recipient, and whatever a reconciliation
+//!   answers. A `lookup` answered `unknown` shows what the journal answered, not that the leader
+//!   has the answer; the home's `unresolvedDelivery` change after it shows that. A deposed leader
+//!   may know nothing of it. So a call sent after that change was seen committed is rejected where
+//!   every entry of the group's log up to the change is of one term: its leader is then the only
+//!   one that can hold an authorization given before the loss (§2.1 L896: a leader commits an entry
+//!   of its term before it serves). Any other call sent after the lookup's answer is accepted and
+//!   noted;
+//! - **without idempotency, no call of an attempt after a reconciliation that allowed another, or
+//!   that resolved the item stating that no order was made** (`notOrdered`; L1638: "none that a
+//!   leader or a worker holds unsent, and none in flight", and "A resolution stating that no order
+//!   was made needs the same finding, since an attempt that arrived after it would make the order
+//!   that it denies"; §7.8 L2859). A call that arrives after such a reconciliation proves its
+//!   finding wrong whenever it was sent: at or before the reconciliation's time, it was in flight
+//!   (or, at an equal time, held unsent), and the reconciliation is rejected (`journal`); later, it
+//!   was held unsent, and the call is rejected (`recipient`);
 //! - **without idempotency, one call for each attempt** (L1638: "at most one outbound attempt"): a
 //!   second is a blind retry, unless the first was refused (`unavailable`: it changed nothing) no
 //!   later than the second was sent;
 //! - **without idempotency, no call after its attempt's outcome was definite**: a report of
 //!   `created`, `exists` or `rejected` is of the recipient's answer to a call, and none of the
 //!   attempt had reached it;
-//! - **without idempotency, no call again by the leader whose home holds the item
-//!   `unresolvedDelivery` under the attempt** (L1638: "suspends blind retry"), even after a refused
-//!   one, where the history shows who knew it as it does for a loss: the change seen committed
-//!   before the sending, in a log of one term until then.
+//! - **without idempotency, no call that a leader sends once its home holds the item
+//!   `unresolvedDelivery` under the attempt, until reconciliation answers it** (L1638: "An attempt
+//!   that a leader holds unsent when its item enters `UnresolvedDelivery` is not sent until
+//!   reconciliation answers it"; §7.8 L2860; and of a call again after a refused one: "suspends
+//!   blind retry"), where the history shows who knew it as it does for a loss: the change seen
+//!   committed before the sending, in a log of one term until then. In a log of several terms a
+//!   deposed leader may have sent it, which knows nothing of the change, and it is accepted and
+//!   noted. A reconciliation answers the attempts authorized before it once it takes effect, no
+//!   later than the sending. No answer releases one to be sent: another attempt, and a resolution
+//!   `notOrdered`, rest on none being sent (above), and after a resolution `ordered` the item's
+//!   order is made, or the resolution is the finding (below). So what the reading decides is which
+//!   rule finds such a history.
 //!
-//! Without idempotency, the first call of an attempt that was sent after its outcome was reported
-//! unknown, or after its home committed the item `unresolvedDelivery` under it, is accepted and
-//! noted, whoever sent it. L1638 names an attempt "that a leader or a worker holds unsent" among
-//! what a reconciliation still has to exclude, so it reckons with one held while the item is
-//! unresolved; what is suspended is a retry, and this is none; and only of a lost registration does
-//! L1620 say that the leader "sends no attempt" from then on.
+//! After a resolution `ordered` a call needs no finding (L1638: "One that rests on an order found
+//! needs none: of the item's authorized attempts at most one can make an order, and that order is
+//! found"), so one that arrives late is accepted. One that then makes a second order is found by
+//! the rules above without idempotency: it is its attempt's second call, or its attempt is one of
+//! several, of which a reconciliation allowed the later; and at an idempotent recipient by the
+//! answer `created`, given twice (L1632).
+//!
+//! What a resolution rests on is judged at the `reconcile` that took effect: `ordered` where no
+//! call had made an order by then, at either recipient (there is no order to find); and
+//! `notOrdered` where one had, without idempotency. At an idempotent recipient L1638's sentence
+//! reads two ways, its paragraph being of recipients "without atomic recipient idempotency" and its
+//! reason, the order that a late call would make, holding there too: `notOrdered` over an order
+//! made, or before a call that makes the first, is accepted and noted. So is there the first call
+//! that the leader sends once its home holds the item `unresolvedDelivery` with no loss found,
+//! which the same paragraph speaks of.
 //!
 //! At an idempotent recipient everything else is accepted: an earlier attempt's call handled after
 //! its report, after a later authorization and after the later attempt's own call, and a second
@@ -197,7 +217,7 @@ use std::collections::{HashMap, HashSet};
 use super::super::history::{
     Body, Delivered, Dispatch, Entry, Fault, History, ItemState, JournalAnswer, JournalCall,
     JournalState, Key, Oid, OutboxChange, Outcome, RecipientAnswer, RecipientKind, Record,
-    Resolution, Sending,
+    Resolution, RestsOn, Sending,
 };
 use super::{Check, Finding, Verdict};
 
@@ -396,7 +416,10 @@ enum Closing {
     ReportedUnknown,
     ReportedDefinite,
     AllowedAnother,
-    Reconciled,
+    /// A reconciliation that resolved the item stating that no order was made.
+    DeniedOrder,
+    /// One that resolved it on an order found.
+    FoundOrder,
 }
 
 /// Version 12: a lookup answered `unknown` at `time` after the `forget` at `forgot`.
@@ -406,14 +429,16 @@ struct FoundLost {
 }
 
 /// Version 12: the home's change at `seq` to `unresolvedDelivery` under `attempt`, after the loss
-/// of the registration forgotten at `lost` was found, if one was. `known` is a time by which the
-/// change was committed, where every entry of its group's log up to it is of one term: any leader
-/// that held an authorization of the item by then is the one that committed it.
+/// of the registration forgotten at `lost` was found, if one was. `committed` is a time by which
+/// the change was committed, if a later event shows one; `alone` whether every entry of its group's
+/// log up to it is of one term, so that any leader that held an authorization of the item by then
+/// is the one that committed it.
 struct Suspended {
     seq: u64,
     attempt: u64,
     lost: Option<u64>,
-    known: Option<u64>,
+    committed: Option<u64>,
+    alone: bool,
 }
 
 /// Version 12: a call that reached the recipient; `refused` where it was answered `unavailable`.
@@ -512,6 +537,15 @@ fn took_effect(f: Fault) -> bool {
     matches!(f, Fault::Lost | Fault::Ambiguous)
 }
 
+/// Whether a call answered so made its effect's order, or found it made.
+fn makes_order(answer: RecipientAnswer) -> bool {
+    match answer {
+        RecipientAnswer::Created | RecipientAnswer::Exists => true,
+        RecipientAnswer::Fault(f) => took_effect(f),
+        RecipientAnswer::Rejected | RecipientAnswer::Crashed => false,
+    }
+}
+
 struct Lifecycle {
     kind: RecipientKind,
     items: HashMap<Oid, Item>,
@@ -527,9 +561,10 @@ struct Lifecycle {
     shown: HashMap<Oid, Shown>,
     at_home: HashMap<Oid, HomeItem>,
     /// Version 12: the time of the event being judged (0 of an entry, and before version 12), and
-    /// for an entry [`Suspended::known`].
+    /// for an entry [`Suspended::committed`] and [`Suspended::alone`].
     now: u64,
-    known: Option<u64>,
+    committed: Option<u64>,
+    alone: bool,
     v: Verdict,
 }
 
@@ -578,7 +613,8 @@ pub(super) fn check(h: &History) -> Verdict {
         shown: HashMap::new(),
         at_home: HashMap::new(),
         now: 0,
-        known: None,
+        committed: None,
+        alone: false,
         v: Verdict::default(),
     };
     // Version 12: an entry has no time, but it was written, and so committed, no later than the
@@ -592,11 +628,11 @@ pub(super) fn check(h: &History) -> Verdict {
     let mut terms: HashMap<Option<u64>, (u64, bool)> = HashMap::new();
     for (i, ev) in h.events.iter().enumerate() {
         l.now = ev.time.unwrap_or_default();
-        l.known = None;
         if let Body::Entry(e) = &ev.body {
             let (term, several) = terms.entry(e.group).or_insert((e.term, false));
             *several |= *term != e.term;
-            l.known = next[i].filter(|_| !*several);
+            l.committed = next[i];
+            l.alone = !*several;
         }
         match &ev.body {
             Body::Journal { home, call, answer } => l.journal(ev.seq, *home, call, *answer),
@@ -702,6 +738,7 @@ impl Lifecycle {
         let time = self.now;
         let s = self.shown.entry(id).or_default();
         let mut wrong = Vec::new();
+        let mut noted = None;
         // Version 11: an effect the journal no longer knows is answered as one it never
         // registered (the format's `forget`; §6.4.1 L1620).
         if let Some(at) = s.forgotten {
@@ -848,7 +885,14 @@ impl Lifecycle {
                     }
                 }
             }
-            (JournalCall::Reconcile { resolution, .. }, answer) => {
+            (
+                JournalCall::Reconcile {
+                    resolution,
+                    finding,
+                    ..
+                },
+                answer,
+            ) => {
                 let allows = match answer {
                     JournalAnswer::Resolved => {
                         s.resolved.push(seq);
@@ -877,6 +921,36 @@ impl Lifecycle {
                          What the recipient holds shows the first\" (§6.4.2 L1638)"
                     ));
                 }
+                // Version 12, the seventh draft: what a resolution says it rests on.
+                match (
+                    finding.filter(|_| allows == Some(Resolution::Resolve)),
+                    s.made,
+                ) {
+                    (Some(RestsOn::Ordered), None) => wrong.push(format!(
+                        "a reconciliation resolves effect ID {id} on an order that the recipient \
+                         holds (ordered), where no call that reached the recipient before had made \
+                         one: a resolution without the finding that no attempt can still arrive \
+                         \"rests on an order found\" (§6.4.2 L1638; the format, version 12)"
+                    )),
+                    (Some(RestsOn::NotOrdered), Some(at)) => {
+                        let msg = format!(
+                            "a reconciliation resolves effect ID {id} stating that no order was \
+                             made (notOrdered), after the call at seq {at} made its order \
+                             (created, or lost or ambiguous: the call took effect, §6.4.5): it \
+                             \"needs the same finding\" as a further attempt, \"that no attempt \
+                             authorized for the item made an order\" (§6.4.2 L1638)"
+                        );
+                        if kind == RecipientKind::NonIdempotent {
+                            wrong.push(msg);
+                        } else {
+                            noted = Some(format!(
+                                "{msg}; at an idempotent recipient, of which that paragraph does \
+                                 not speak, the text leaves it open"
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
                 if let Some(r) = allows {
                     // It answers the attempt, which stays answered: no packet of it can still
                     // arrive (§6.4.2 L1638; §6.4.1 L1620).
@@ -889,7 +963,10 @@ impl Lifecycle {
                         attempt: None,
                         how: match r {
                             Resolution::Another => Closing::AllowedAnother,
-                            Resolution::Resolve => Closing::Reconciled,
+                            Resolution::Resolve if *finding == Some(RestsOn::NotOrdered) => {
+                                Closing::DeniedOrder
+                            }
+                            Resolution::Resolve => Closing::FoundOrder,
                         },
                     });
                 }
@@ -898,6 +975,13 @@ impl Lifecycle {
         }
         for msg in wrong {
             self.reject(Check::Journal, seq, msg);
+        }
+        if let Some(message) = noted {
+            self.v.notes.push(Finding {
+                check: Check::Journal,
+                seq: Some(seq),
+                message,
+            });
         }
     }
 
@@ -1153,10 +1237,18 @@ impl Lifecycle {
 
     /// Version 12: the call of effect ID `id` that `c` describes, handled at `seq`, against the
     /// journal's answers and the home's changes seen before it (the module's 'The attempt a call
-    /// was sent under, and when').
-    fn sent_under(kind: RecipientKind, s: &Shown, id: Oid, seq: u64, c: Sending) -> Judged {
+    /// was sent under, and when'). `answer` is the recipient's.
+    fn sent_under(
+        kind: RecipientKind,
+        s: &Shown,
+        id: Oid,
+        seq: u64,
+        c: Sending,
+        answer: RecipientAnswer,
+    ) -> Judged {
         let Sending { attempt: n, sent } = c;
         let idempotent = kind != RecipientKind::NonIdempotent;
+        let makes = makes_order(answer);
         let call = format!("a dispatch of effect ID {id} under attempt {n}, sent at time {sent},");
         let at_call = |msg: String| Judged::Rejected(Check::Recipient, seq, msg);
         let mut note = None;
@@ -1207,19 +1299,19 @@ impl Lifecycle {
         let under = |forgot: u64| {
             given.seq < forgot && !s.given.iter().any(|g| g.attempt == n && g.seq > forgot)
         };
-        let committed_before = |x: &&Suspended| x.known.is_some_and(|t| t < sent);
+        let committed_before = |x: &&Suspended| x.committed.is_some_and(|t| t < sent);
         if let Some(x) = s
             .suspended
             .iter()
-            .filter(|x| x.lost.is_some_and(under))
+            .filter(|x| x.alone && x.lost.is_some_and(under))
             .find(committed_before)
         {
             return at_call(format!(
                 "{call} after its home's leader found the registration it was authorized under \
                  lost, and committed the item unresolvedDelivery for it at seq {}, the only \
-                 leader of its log until then: \"From then on its leader sends no attempt under \
-                 an authorization of that registration, and reports to reconciliation those that \
-                 it holds\" (§6.4.1 L1620)",
+                 leader of its log until then: \"Its leader reports the attempts that it holds \
+                 unsent ... and never sends them: a further attempt after a loss is authorized \
+                 under a new registration\" (§6.4.1 L1620)",
                 x.seq
             ));
         }
@@ -1230,7 +1322,7 @@ impl Lifecycle {
         {
             note = Some(format!(
                 "{call} after a lookup at time {} found the registration it was authorized under \
-                 lost: its leader may send none from then on (§6.4.1 L1620), and the history does \
+                 lost: its leader never sends it from then on (§6.4.1 L1620), and the history does \
                  not show whether the sender knew it",
                 x.time
             ));
@@ -1243,26 +1335,43 @@ impl Lifecycle {
             })
         };
         if !idempotent {
-            if let Some(r) = closed(Closing::AllowedAnother) {
-                let rule = "a further attempt at a recipient without idempotency is safe only \
-                            where reconciliation establishes that none authorized before \"can \
-                            still be dispatched or arrive: none that a leader or a worker holds \
-                            unsent, and none in flight\" (§6.4.2 L1638)";
+            let refuted = [Closing::AllowedAnother, Closing::DeniedOrder]
+                .into_iter()
+                .filter_map(closed)
+                .min_by_key(|r| r.seq);
+            if let Some(r) = refuted {
+                let (does, rule) = if r.how == Closing::AllowedAnother {
+                    (
+                        "allows a further attempt of",
+                        "a further attempt at a recipient without idempotency is safe only where \
+                         reconciliation establishes that none authorized before \"can still be \
+                         dispatched or arrive: none that a leader or a worker holds unsent, and \
+                         none in flight\" (§6.4.2 L1638)",
+                    )
+                } else {
+                    (
+                        "states that no order was made (notOrdered) as it resolves",
+                        "at a recipient without idempotency it \"needs the same finding\" as a \
+                         further attempt, that none can still be dispatched or arrive, \"since an \
+                         attempt that arrived after it would make the order that it denies\" \
+                         (§6.4.2 L1638; §7.8 L2859)",
+                    )
+                };
                 return if sent <= r.time {
                     Judged::Rejected(
                         Check::Journal,
                         r.seq,
                         format!(
-                            "a reconciliation at time {} allows a further attempt of effect ID \
-                             {id} while its attempt {n} was still to arrive: its call, sent at \
-                             time {sent}, reached the recipient at seq {seq}; {rule}",
+                            "a reconciliation at time {} {does} effect ID {id} while its attempt \
+                             {n} was still to arrive: its call, sent at time {sent}, reached the \
+                             recipient at seq {seq}; {rule}",
                             r.time
                         ),
                     )
                 } else {
                     at_call(format!(
-                        "{call} after the reconciliation at seq {}, time {}, allowed a further \
-                         attempt: {rule}",
+                        "{call} after the reconciliation at seq {}, time {}, which {does} the \
+                         effect: {rule}",
                         r.seq, r.time
                     ))
                 };
@@ -1288,47 +1397,84 @@ impl Lifecycle {
                     x.seq
                 ));
             }
-            if let Some(x) = s
-                .suspended
-                .iter()
-                .filter(|x| x.attempt == n)
-                .find(committed_before)
-            {
-                let known = format!(
-                    "{call} to a recipient without idempotency, after its home's leader, the only \
-                     one of its log until then, committed the item unresolvedDelivery under the \
-                     attempt at seq {}",
-                    x.seq
-                );
-                if let Some(first) = s.arrived.iter().find(|a| a.attempt == n) {
+        }
+
+        // Not sent once its home holds the item unresolved, until reconciliation answers it (§6.4.2
+        // L1638): without idempotency by a resolution on an order found, since the other two are
+        // judged above.
+        let answered = s
+            .closed
+            .iter()
+            .any(|x| x.attempt.is_none() && x.seq > given.seq && x.time <= sent);
+        let first = s.arrived.iter().find(|a| a.attempt == n);
+        if let Some(x) = s
+            .suspended
+            .iter()
+            .filter(|x| x.attempt == n && x.lost.is_none_or(|l| !under(l)))
+            .find(committed_before)
+            .filter(|_| !answered)
+        {
+            let held = "\"An attempt that a leader holds unsent when its item enters \
+                        UnresolvedDelivery is not sent until reconciliation answers it\" (§6.4.2 \
+                        L1638; §7.8 L2860)";
+            match (idempotent, x.alone, first) {
+                (false, true, None) => {
                     return at_call(format!(
-                        "{known}, is a retry of the call refused at seq {}: UnresolvedDelivery \
-                         \"suspends blind retry\" (§6.4.2 L1638), and is \"left only by \
-                         reconciliation\" (§6.4.1 L1616)",
-                        first.seq
+                        "{call} to a recipient without idempotency, after its home's leader, the \
+                         only one of its log until then, committed the item unresolvedDelivery \
+                         under the attempt at seq {}, and before a reconciliation answered it: \
+                         {held}",
+                        x.seq
                     ));
                 }
-                note.get_or_insert(format!(
-                    "{known}: it is the attempt's first, and the text leaves it open. \"suspends \
-                     blind retry\" speaks of a retry, and an attempt \"that a leader or a worker \
-                     holds unsent\" is what a reconciliation has yet to exclude (§6.4.2 L1638)"
-                ));
+                (false, true, Some(refused)) => {
+                    return at_call(format!(
+                        "{call} to a recipient without idempotency, after its home's leader, the \
+                         only one of its log until then, committed the item unresolvedDelivery \
+                         under the attempt at seq {}, is a retry of the call refused at seq {}: \
+                         UnresolvedDelivery \"suspends blind retry\" (§6.4.2 L1638), and is \"left \
+                         only by reconciliation\" (§6.4.1 L1616)",
+                        x.seq, refused.seq
+                    ));
+                }
+                (false, false, _) => {
+                    note.get_or_insert(format!(
+                        "{call} to a recipient without idempotency, after its home committed the \
+                         item unresolvedDelivery under the attempt at seq {}, and before a \
+                         reconciliation answered it: {held}, and the history does not show \
+                         whether its sender, of an earlier term perhaps, knew it",
+                        x.seq
+                    ));
+                }
+                (true, _, None) => {
+                    note.get_or_insert(format!(
+                        "{call} the attempt's first, to an idempotent recipient, after its home \
+                         committed the item unresolvedDelivery under the attempt at seq {}, no \
+                         loss found, and before a reconciliation answered it: {held} is said of \
+                         recipients without idempotency, and the text leaves it open here",
+                        x.seq
+                    ));
+                }
+                (true, _, Some(_)) => {}
             }
-            if let Some(r) = closed(Closing::Reconciled) {
-                note = Some(format!(
-                    "{call} reaches a recipient without idempotency after the reconciliation at \
-                     seq {}, time {}, resolved the item: §6.4.2 L1638 asks that none is in flight \
-                     of a reconciliation that allows a further attempt, and does not say it of \
-                     one that resolves",
-                    r.seq, r.time
-                ));
-            }
+        }
+        if let (true, true, Some(r), None) =
+            (idempotent, makes, closed(Closing::DeniedOrder), s.made)
+        {
+            note.get_or_insert(format!(
+                "{call} makes the order that the reconciliation at seq {} denied (notOrdered) as \
+                 it resolved the item: such a resolution \"needs the same finding\" as a further \
+                 attempt (§6.4.2 L1638), and at an idempotent recipient, of which that paragraph \
+                 does not speak, the text leaves it open",
+                r.seq
+            ));
         }
         let after = [
             Closing::ReportedUnknown,
             Closing::ReportedDefinite,
             Closing::AllowedAnother,
-            Closing::Reconciled,
+            Closing::DeniedOrder,
+            Closing::FoundOrder,
         ]
         .into_iter()
         .filter_map(closed)
@@ -1437,7 +1583,7 @@ impl Lifecycle {
         let time = self.now;
         let s = self.shown.entry(id).or_default();
         let judged = match sending {
-            Some(c) => Self::sent_under(kind, s, id, seq, c),
+            Some(c) => Self::sent_under(kind, s, id, seq, c, answer),
             None => match Self::under_latest(kind, s, id) {
                 Some(msg) => Judged::Rejected(Check::Recipient, seq, msg),
                 None => Judged::Fine,
@@ -1457,12 +1603,7 @@ impl Lifecycle {
                 )),
                 _ => {}
             }
-            let ordered = match answer {
-                RecipientAnswer::Created | RecipientAnswer::Exists => true,
-                RecipientAnswer::Fault(f) => took_effect(f),
-                RecipientAnswer::Rejected | RecipientAnswer::Crashed => false,
-            };
-            s.ordered |= ordered;
+            s.ordered |= makes_order(answer);
         }
         let refused = answer == RecipientAnswer::Fault(Fault::Unavailable);
         if !refused {
@@ -1476,12 +1617,7 @@ impl Lifecycle {
                 refused,
             });
         }
-        let made = match answer {
-            RecipientAnswer::Created | RecipientAnswer::Exists => true,
-            RecipientAnswer::Fault(f) => took_effect(f),
-            RecipientAnswer::Rejected | RecipientAnswer::Crashed => false,
-        };
-        if made && s.made.is_none() {
+        if makes_order(answer) && s.made.is_none() {
             s.made = Some(seq);
         }
         match judged {
@@ -1691,14 +1827,15 @@ impl Lifecycle {
             cur.at = At::of(c.state, n);
         }
         if c.state == ItemState::UnresolvedDelivery {
-            let known = self.known;
+            let (committed, alone) = (self.committed, self.alone);
             let s = self.shown.entry(id).or_default();
             let lost = s.forgotten.filter(|_| !s.unknown.is_empty());
             s.suspended.push(Suspended {
                 seq,
                 attempt: n,
                 lost,
-                known,
+                committed,
+                alone,
             });
         }
         let home = e.home;
