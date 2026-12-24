@@ -1521,7 +1521,9 @@ entry and exit, and so is every browser tab.
   (the replay of E.11.6 read the 5th and the 24th), under `--low-latency` critical at the 61st
   stop, back to low at the 63rd (the forcing tests read the entries, not the state at the end); at
   28M and the default never (since slice WS-K100 the test reads 30M: with a grown kernel image 28M
-  read 0.748, and the next test classes passed 3/4). The low line names the default ceiling as "the default
+  read 0.748, and the next test classes passed 3/4; since 0.9.2 the tests take their bounds from the
+  image file's size: 24M had come to hold less than the reproducer's Arrays, and the grown image of
+  one commit made the main process the one that ran out of memory). The low line names the default ceiling as "the default
   ceiling of N, a quarter of memory". `test`'s results file carries `low_space` of the run's
   session (a `--jobs` run's shards report on standard error). The suite's guard runs in
   `check.sh`'s reference leg and in the parallel interpreter's leg, which now runs under

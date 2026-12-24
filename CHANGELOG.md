@@ -111,6 +111,8 @@ each with its SHA-256 beside it.
 - **A test of a cancelled test run in the browser no longer fails on a machine under heavy load**:
   once the session had given the run up, the test asked it again and again whether it was free, and
   read every earlier answer for each question, until its step budget ended. The test alone was wrong.
+- **The low-space tests follow the kernel image's size**: under their fixed bound of 24M the program
+  they watch no longer fitted, and which process then ran out of memory was a matter of order.
 
 ### Known limits
 

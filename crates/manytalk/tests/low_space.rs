@@ -71,6 +71,30 @@ fn reproducer(rounds: u32) -> String {
     )
 }
 
+/// The room, in KiB beyond the image file's size, at which the reproducer's Arrays all fit and
+/// leave less than 2 % of the bound free: 6550 to 6700 answer alike, for 0.9.1's image too. With
+/// less some process runs out of memory, and where that is the main one the run ends without a
+/// reading; with 6750 the heap is never critical. A bound in whole MiB, 24M until 0.9.1, came to
+/// that as the image grew.
+const FULL: u64 = 6600;
+
+/// The room at which the reproducer stays below 3/4 of the bound (9216 does; 8192 reads 0.82).
+const AMPLE: u64 = 10240;
+
+/// `--heap-fixed`'s value that leaves `room` KiB beyond the image file's size, written as the
+/// reporter writes it.
+fn bound(room: u64) -> Option<String> {
+    let image = std::fs::metadata(kernel()?)
+        .expect("the kernel image")
+        .len();
+    let size = image.div_ceil(1024) + room;
+    Some(if size.is_multiple_of(1024) {
+        format!("{}M", size / 1024)
+    } else {
+        format!("{size}K")
+    })
+}
+
 /// The reproducer's reading under `options`: the state at the end, the collection that entered
 /// low space and the one that entered critical last (0 for none), the episodes, and standard
 /// error.
@@ -105,13 +129,16 @@ fn lines(text: &str, level: &str) -> usize {
         .count()
 }
 
-/// E.11.8 (WS-LS1): under `--reference --heap-fixed 24M` at seed 1 the reproducer enters low space
+/// E.11.8 (WS-LS1): under `--reference` and a bound it fills, at seed 1, the reproducer enters low space
 /// within its first 10 collections and critical within 40 (E.11.6's replay: the 5th and the
-/// 24th; this build reads the 1st and the 5th), each reporter's line once.
+/// 24th; this build reads the 1st and the 6th), each reporter's line once.
 #[test]
-fn the_reproducer_at_24m_is_low_then_critical_each_line_once() {
+fn the_reproducer_in_a_full_heap_is_low_then_critical_each_line_once() {
+    let Some(size) = bound(FULL) else {
+        return;
+    };
     let Some((state, low, critical, episodes, text)) = levels(
-        &["--reference", "--seed", "1", "--heap-fixed", "24M"],
+        &["--reference", "--seed", "1", "--heap-fixed", &size],
         20_000,
     ) else {
         return;
@@ -129,16 +156,19 @@ fn the_reproducer_at_24m_is_low_then_critical_each_line_once() {
     assert_eq!(lines(&text, "critical"), 1, "{text}");
     assert!(
         text.contains("of the heap's bound live after a collection (")
-            && text.contains("--heap-fixed 24M; ADR-032 E.11)"),
+            && text.contains(&format!("--heap-fixed {size}; ADR-032 E.11)")),
         "{text}"
     );
 }
 
-/// E.11.8 (WS-LS1; E.11.7's F1): under `--reference --low-latency --heap-fixed 24M` the young
+/// E.11.8 (WS-LS1; E.11.7's F1): under `--reference --low-latency` and the same bound the young
 /// space's needed stops count toward the row, so the heap is critical within 100 global stops
-/// (RV-K97's replay: the 58th, the 996th with the stops read as requested; this build the 61st).
+/// (RV-K97's replay: the 58th, the 996th with the stops read as requested; this build the 72nd).
 #[test]
 fn the_reproducer_under_low_latency_is_critical_within_100_stops() {
+    let Some(size) = bound(FULL) else {
+        return;
+    };
     let Some((state, _, critical, _, text)) = levels(
         &[
             "--reference",
@@ -146,7 +176,7 @@ fn the_reproducer_under_low_latency_is_critical_within_100_stops() {
             "--seed",
             "1",
             "--heap-fixed",
-            "24M",
+            &size,
         ],
         20_000,
     ) else {
@@ -160,13 +190,15 @@ fn the_reproducer_under_low_latency_is_critical_within_100_stops() {
     );
 }
 
-/// E.11.8 (WS-LS1): at `--heap-fixed 30M` (x 0.63) and at the default ceiling the reproducer never
-/// enters low space, and no line is written. At 28M, E.11.6's count, the kernel image had grown to
-/// x 0.748, and slice WS-K100's test classes took it to 3/4: the bound leaves the corpus room.
+/// E.11.8 (WS-LS1): with ample room and at the default ceiling the reproducer never enters low
+/// space, and no line is written.
 #[test]
-fn the_reproducer_at_30m_and_at_the_default_never_is_low() {
+fn the_reproducer_with_room_and_at_the_default_never_is_low() {
+    let Some(size) = bound(AMPLE) else {
+        return;
+    };
     for options in [
-        &["--reference", "--seed", "1", "--heap-fixed", "30M"][..],
+        &["--reference", "--seed", "1", "--heap-fixed", &size][..],
         &["--reference", "--seed", "1"][..],
     ] {
         let Some((state, low, _, episodes, text)) = levels(options, 500) else {
