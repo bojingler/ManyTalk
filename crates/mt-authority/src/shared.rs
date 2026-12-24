@@ -882,7 +882,8 @@ pub fn grant_exclusive(heap: &SharedHeap, storage: Oop, lease_slot: u32) -> u64 
 /// accessor the grant's removal and the marks' restoration are one step: an access is admitted
 /// under that lock (`AuthorityTables::shared_access`), so none is admitted while the cells are
 /// released — none takes the holder's in-place path or reads a `Granted` cell — and the holder,
-/// the only one who reached the cells in place, has stopped accessing them.
+/// the only one who reached the cells in place, has stopped accessing them. A grant lent on from
+/// another exclusive one returns through [`return_to_outer_exclusive`] instead.
 ///
 /// The clock is read here, after the holder's last store (ADR-019 D.3, amending ADR-018 B.5's
 /// `saved_version + 1`): the released version then lies above every read version a transaction
@@ -898,6 +899,22 @@ pub fn return_exclusive(heap: &SharedHeap, storage: Oop, saved_version: u64) {
         }
     }
     let _ = update_state(heap, storage, |w| w & !so::EXCLUSIVE_ACTIVE);
+}
+
+/// An exclusive grant's return to the holder of the exclusive grant it was lent on from, in
+/// `lease_slot` (§4.15.4, §4.16.1; ADR-018's amendment on sub-leases of a storage): the marks of
+/// that outer grant again, every orec `Granted(lease_slot)` and `EXCLUSIVE_ACTIVE` left set, so
+/// that nobody else reaches the cells until it returns too. No version is released: the outer
+/// grant kept the highest one it replaced, and its return resumes from that ([`return_exclusive`]).
+/// Allocation-free, under the tables' write lock in the step that removes the inner grant, as
+/// [`return_exclusive`].
+pub fn return_to_outer_exclusive(heap: &SharedHeap, storage: Oop, lease_slot: u32) {
+    if let Some(n) = cell_count(heap, storage) {
+        let granted = Orec::Granted(lease_slot).to_oop();
+        for i in 0..n {
+            heap.set_slot_seqcst(storage, so::orec_slot(i), granted);
+        }
+    }
 }
 
 /// A transaction-local exclusive grant over every cell takes effect (ADR-020 I.3; §3.4.1:
@@ -916,7 +933,8 @@ pub fn grant_exclusive_local(heap: &SharedHeap, storage: Oop) {
 /// A transaction-local exclusive grant's return (ADR-020 I.3): clears `EXCLUSIVE_ACTIVE` without
 /// a version change — nothing was written in place. Allocation-free, under the tables' write
 /// lock in the step that removes the grant, as [`return_exclusive`]. Declared by slice M6.0;
-/// every such return takes it since WS-A10.1 (`mt-interp`'s `return_lease`).
+/// every such return takes it since WS-A10.1 (`mt-interp`'s `return_lease`), but for a grant lent
+/// on from another exclusive one: the marks are then the outer grant's and stay as they are.
 pub fn return_exclusive_local(heap: &SharedHeap, storage: Oop) {
     let _ = update_state(heap, storage, |w| w & !so::EXCLUSIVE_ACTIVE);
 }
@@ -1385,6 +1403,43 @@ mod tests {
         for i in 0..3 {
             assert_eq!(load_orec(&heap, s, i), Ok(Orec::Unlocked(ahead + 1)));
         }
+    }
+
+    #[test]
+    fn a_grant_lent_on_returns_the_cells_to_the_outer_one_and_keeps_its_version() {
+        // §4.15.4, §4.16.1; ADR-018's amendment on sub-leases of a storage: the inner grant finds
+        // no version to save, its return makes the cells the outer grant's again, and the outer
+        // one's return still releases them above the highest version from before both, here one
+        // the clock has not reached.
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let s = storage(&mut heap, &mut roots, 2, int(0));
+        for _ in 0..5 {
+            write_cell(&heap, s, 1, int(1)).unwrap();
+        }
+        let saved = grant_exclusive(&heap, s, 7);
+        assert_eq!(
+            grant_exclusive(&heap, s, 8),
+            0,
+            "no version left to replace"
+        );
+        write_granted_cell(&heap, s, 0, int(3)).unwrap();
+        return_to_outer_exclusive(&heap, s, 7);
+        assert_eq!(state(&heap, s), Some(so::EXCLUSIVE_ACTIVE));
+        for i in 0..2 {
+            assert_eq!(load_orec(&heap, s, i), Ok(Orec::Granted(7)));
+            assert_eq!(
+                write_cell(&heap, s, i, int(5)),
+                Err(CellError::ExclusiveActive),
+                "nobody but the outer holder"
+            );
+        }
+        return_exclusive(&heap, s, saved);
+        for i in 0..2 {
+            assert!(matches!(load_orec(&heap, s, i), Ok(Orec::Unlocked(v)) if v > saved));
+        }
+        assert!(!has_grants(&heap, s));
+        assert_eq!(read_cell(&heap, s, 0), Ok(int(3)));
     }
 
     #[test]

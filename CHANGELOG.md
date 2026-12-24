@@ -7,6 +7,27 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A borrow of shared storage that was lent on works, and its return opens the storage to nobody
+  but its lender** (§4.15.2, §4.15.4–4.15.6, §4.16.1; ADR-018's amendment on sub-leases of a
+  storage).
+  A child that holds an exclusive borrow of a `SharedStorage` with `delegation: #partition` can lend
+  the whole storage on to a child of its own. Until now the inner child got `AccessSuspended` for its
+  own reads and writes. When it had returned the storage, everybody could read and write the cells,
+  although the outer borrow was still live. Now the innermost holder reads and writes, everybody
+  else waits or gets `AccessSuspended`, and each return gives the cells back to the next holder
+  outside. The same holds inside a transaction: a closed child that has returned such a storage no
+  longer lets others read what the transaction has not committed. A program that relied on the open
+  storage now gets `AccessSuspended`; it can use `awaitAt:` and `awaitAt:put:`, or wait for the outer
+  child to end.
+- **A transaction notices when storage it had lent on comes back** (§3.4.1, §16.3; the same
+  amendment). The holder of an exclusive borrow of a `SharedStorage` could read other shared storage
+  in a transaction, get the cells back from a read-only borrow it had issued, write them and commit,
+  although what it had read was no longer current. The transaction now runs again, also when a closed
+  child of it makes the access. 0.9.2's entry on storage that comes back names this case as not
+  covered.
+
 ## [0.9.2] - 2026-12-24
 
 ManyTalk 0.9.2, the 0.9 series' second patch release (the administrator's decision D215): main since

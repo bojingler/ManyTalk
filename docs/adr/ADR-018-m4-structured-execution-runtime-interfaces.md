@@ -4869,6 +4869,94 @@ native stack; 20 000 do not.
 No layout and no image format changes. Allocation by an owner into a region it has lent as a whole
 is not part of this amendment.
 
+## Amendment (sub-leases of a shared storage, 2026-12-24)
+
+B.5 describes one exclusive grant over a `SharedStorage`. The holder of one that permits it
+(`delegation: #partition`) may lend the storage on (§4.15.2). Its footprint covers every cell, so the
+grants over one storage nest: each exclusive one is lent on from the one outside it, and read-only
+ones may follow the innermost. The code took a storage to have one exclusive grant, with three
+effects, in every release so far:
+
+- the access rule took the first exclusive grant it found, the outermost as a rule, and refused the
+  sub-lease's holder, a closed child too, its own reads and writes (§4.15.4: "an exclusive lease
+  authorizes reads and writes within its footprint");
+- the sub-lease's return unlocked the cells and cleared `EXCLUSIVE_ACTIVE`, so everybody reached the
+  cells while the outer lease was live (§4.15.4, §4.16.1);
+- a transaction-local grant's return cleared the bit as well, also under an ordinary exclusive
+  grant, whose holder writes its cells in place: others could read what its transaction had written
+  before it lent them to a closed child, and not committed (§16.1). Both transaction-local cases can
+  be reached, a closed child under an ordinary borrow and a closed child of a closed child.
+
+**The access rule** is one function, `AuthorityTables::suspending_among`: which live grants suspend
+an operation by a context. `shared_access` and `shared_verdict` ask whether there is none,
+`suspending_grants` answers them, so an access that waits (ADR-019 I.2) waits exactly for what
+suspends it. What the context holds decides first: the holder of an exclusive grant is suspended only
+by what was lent on from it. For anyone else every exclusive grant suspends the access, the
+outermost included, and every read-only one a write; the holder of a read-only sub-lease reads.
+
+**The return** (B.6). The step that removes an exclusive grant looks up the grant it was lent on
+from (`outer_storage_grant`, one lookup by the grant's `parent`). If that is an exclusive grant over
+the same storage, it is the innermost one left, since a lease returns after everything beneath it.
+The marks become that grant's: `return_to_outer_exclusive` sets the orecs to `Granted(outer lease)`
+and leaves the bit; a transaction-local grant, which marked no orec, leaves everything. Without an
+outer grant the return is B.6's. All of it happens under the tables' write lock and allocates
+nothing.
+
+**Versions.** A sub-lease finds no `Unlocked` orec, saves no version and releases none. The outermost
+grant keeps the highest version it replaced and releases the cells above it and above the clock
+(ADR-019 D.3), so an attempt that read a cell before the first lending cannot validate after the last
+return.
+
+**The holder's open transaction** (§3.4.1, §16.3; ADR-019's amendment of slice WS-RA). The cells a
+holder gets back are `Granted`, a state without a version. Before this amendment an exclusive
+sub-lease's return showed itself by the versions it wrongly released, and a read-only one's not at
+all, a case WS-RA's amendment lists as not covered. Now the return of an ordinary sub-lease records its
+clock position in the outer grant's entry (`Grant::returned`, the `ReturnPositions` of a
+subdivision; a read-only one's for writes alone), before the grant leaves the tables. An attempt's
+access to a lent storage asks for the position with its verdict, under the same lock
+(`storage_returned_since`), and extends its view past it before it touches the cell
+(`AccessMode::takes_cells_back`, `Tx::extend_past`); a stale read retries the attempt.
+
+- *Who extends.* Only an attempt whose process holds a grant over the storage: the position is the
+  newest one in the grants the accessor holds, of either kind, and in every grant outside them, and
+  is 0 for everyone else, whose access meets a versioned cell or is refused. The outer grants belong
+  to the question because a closed child's grant stands under the one the cells came back to: they
+  came back to the transaction as a whole (§16.7.2), and a member that takes them needs the return
+  in its view as its parent does. The walk does not stop at the first ordinary grant. Beyond it are
+  returns from before that grant was accepted, and so from before the holder's attempt began; one
+  of them, not yet reached by the clock, costs that attempt one extension or one retry. The
+  extension samples the clock, validates every read the attempt has kept, those of its family
+  included, and raises the read version only then. The cell is read or written after that. No
+  attempt has the cell's new contents beside a read that was not current at the new position.
+- *Two returns in one attempt.* The holder cannot open a scope inside its attempt, so these are
+  sub-leases lent before it: read-only ones side by side, or a chain. The write is admitted when the
+  last one beside it has returned, and the position is the highest recorded (`fetch_max`), so one
+  extension covers all. In a chain the inner return is recorded in the middle grant and the middle
+  one in the outer; the middle one comes later and covers both. Nothing is remembered between two
+  accesses: each asks again, and a later position extends the view again.
+- *What another worker sees.* The position is recorded, the grant removed and the marks restored
+  under one hold of the tables' write lock; an access takes its verdict and the position under one
+  hold of the read lock. It sees none of the three or all. A commit does not take that lock, but it
+  finds `EXCLUSIVE_ACTIVE` set and every orec `Granted` throughout, first to the inner lease and then
+  to the outer one, never `Unlocked`, so it fails for a cell it read or writes. There is no
+  checkpoint inside the step, since the lock is held; the test's hook runs at the first moment after
+  it.
+
+*Cost.* A storage that nobody has lent is accessed as before, by one load of `STATE`. An attempt's
+access to a lent one scans the storage grants once more; a return makes one more lookup.
+
+*Layout.* `Grant` gains two 64-bit words, in the authority tables only. No object, image, bytecode
+or runtime layout changes, and no image holds a live grant.
+
+Tests: `BorrowTest` (three levels, every party at every step; two waiting writes; a closed child
+under a borrow; closed children nested) and `AuthorityReturnTest` (an exclusive and a read-only
+sub-lease returned in the attempt of the holder, of its closed child, and of that one's closed
+child; a read from before the lendings). In `mt-authority`
+`a_storage_lent_on_is_its_innermost_holders_and_waits_for_the_outermost_return`,
+`a_grant_within_a_transaction_finds_the_return_to_the_grant_it_stands_under` and
+`a_grant_lent_on_returns_the_cells_to_the_outer_one_and_keeps_its_version`; in `mt-interp`
+`a_sub_leases_return_restores_the_outer_grants_marks`.
+
 ## Implementation notes of slice WS-K73 (what an execution holds as its own, 2026-12-08)
 
 Superseded by ADR-019's WS-K75 amendment (D180, 2026-12-09): `deepCopy` copies what the caller may
