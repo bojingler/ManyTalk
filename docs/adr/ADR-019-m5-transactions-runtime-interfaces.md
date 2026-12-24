@@ -4833,6 +4833,13 @@ whose export met a read its parent's view holds and that had gone stale (`Confli
 ran again alone, met the same read and never ended; the transaction must begin again instead
 (ADR-020 E.1–E.3). 0.9.1 has this defect where a projection reads a shared object.
 
+*Specifications of temporary footprints* (`allocation::temporary_footprints`, ADR-018 C.7). Reading
+them answered every fault as a refused specification, so a conflict reached the program as an
+`OwnershipError` or `InvalidFootprint` it could handle. Now a conflict goes to the attempt's
+recovery with its kind; another attempt's transaction-local grant and a candidate's turn are waited
+for (F.3, ADR-020 J.3), and an ordinary grant's suspension signals `AccessSuspended` (I.1). A
+missing authority and a malformed specification are refused as before.
+
 *What records nothing.* A transaction-local grant and default lease, whose return the family's order
 places (ADR-020 I); a grant over a `SharedStorage`. An exclusive one's return releases the cells
 above the clock (D.3), so an attempt of anyone who reads them by version meets it; the case where
@@ -4856,9 +4863,11 @@ An extension may be needless, as after an ordinary write under the lazy clock; i
 shared read is stale.
 
 Tests: `AuthorityReturnTest`, schedules ordered by checkpoints for each event, each way to the
-storage and several ways it comes back (18 of its 19 fail in 0.9.1; the other one holds that an
+storage and several ways it comes back (20 of its 21 fail in 0.9.1; the other one holds that an
 attempt whose reads still hold goes on without a retry). Two of them hold that the export of a
-closed child, or of a layer in one, ends; without the conflict it does not. In `mt-interp`
+closed child, or of a layer in one, ends; without the conflict it does not. Two hold that stale
+specifications retry the transaction; `TransactionLocalGrantTest` and `AllocationLeaseTest` hold
+that lent ones are waited for or signal `AccessSuspended`. In `mt-interp`
 `a_check_by_tag_begins_the_transaction_again_past_the_event`; in `mt-authority`
 `a_view_extends_past_an_events_position_or_the_attempt_retries`,
 `the_slow_path_takes_owner_only_authority_through_the_mode_before_it_caches`,

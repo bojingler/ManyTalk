@@ -1116,8 +1116,36 @@ fn signal_category(
 /// its `length`.
 type TemporarySpan = (u32, u32, i64, i64);
 
-/// A refused specification: the category signalled and the exception's reason.
-type SpecificationRefusal = (mt_core::ErrorCategory, &'static str);
+/// Why the specifications of temporary footprints were not taken.
+enum SpecificationRefusal {
+    /// Refused: the category signalled and the exception's reason.
+    Category(mt_core::ErrorCategory, &'static str),
+    /// Reading them met a fault with an answer of its own ([`unread_specification`]), which
+    /// `primitives::fault` gives.
+    Fault(mt_authority::AccessFault),
+}
+
+/// The refusal of a specification that `fault` kept from being read: `category` with `reason` for
+/// a missing authority or slot. The other faults say nothing about the specification. A conflict
+/// is the attempt's own recovery and keeps its kind, never an exception a program can catch
+/// (§16.5; ADR-019 B.6, ADR-020 E.1–E.3); another attempt's transaction-local grant and a
+/// candidate's turn are waited for (§4.16.6; ADR-020 J.3), a guard ends a speculative attempt
+/// (ADR-022 B.1), and an ordinary grant's suspension signals `AccessSuspended` (§4.15.6).
+fn unread_specification(
+    fault: mt_authority::AccessFault,
+    category: mt_core::ErrorCategory,
+    reason: &'static str,
+) -> SpecificationRefusal {
+    use mt_authority::AccessFault as F;
+    match fault {
+        F::Conflict(_) | F::Coordinate(_) | F::Turn | F::Guard | F::Suspended => {
+            SpecificationRefusal::Fault(fault)
+        }
+        F::Ownership | F::NoSuchSlot | F::Immutable | F::Boundary(_) | F::TransactionEffect(_) => {
+            SpecificationRefusal::Category(category, reason)
+        }
+    }
+}
 
 /// `AllocationLease >> temporaryDisjointRangesOf: anObject specifications: specs` and
 /// `temporarySlotsOf: anObject indices: anArray` (`leaseTemporaryFootprints`, ADR-018 C.7;
@@ -1129,7 +1157,8 @@ type SpecificationRefusal = (mt_core::ErrorCategory, &'static str);
 /// (`OwnershipError`); a malformed or out-of-range specification, overlapping ones, or an object
 /// outside the lease's current fresh storage are `InvalidFootprint` (§4.23.3: a live descendant's
 /// storage, a sibling's, the destination's members and private objects included); a live grant
-/// over a requested slot `BorrowConflict`; exhaustion before establishment `ResourceExhausted`
+/// over a requested slot `BorrowConflict`; reading the specifications in an attempt may retry it,
+/// as any read does ([`unread_specification`]); exhaustion before establishment `ResourceExhausted`
 /// (`(BeforeCompoundAcceptance, Admission | Application, TemporaryFootprint)`, row 1 of §27.6.10).
 /// Creating descriptors lends nothing and suspends nothing (§4.23.4).
 pub(crate) fn temporary_footprints(
@@ -1173,7 +1202,8 @@ pub(crate) fn temporary_footprints(
     );
     let object = call.arg(process, 0);
     let specs = call.arg(process, 1);
-    let invalid = |reason: &'static str| (C::InvalidFootprint, reason);
+    let invalid =
+        |reason: &'static str| SpecificationRefusal::Category(C::InvalidFootprint, reason);
     let parsed: Result<Vec<TemporarySpan>, SpecificationRefusal> = (|| {
         if !object.is_reference() || !heap.format(object).holds_oops() {
             return Err(invalid(
@@ -1189,8 +1219,15 @@ pub(crate) fn temporary_footprints(
             .map_or(0, |r| r.instance_size as usize);
         let indexed = interp.logical_len(heap, object).saturating_sub(fixed);
         let n = interp.logical_len(heap, specs);
-        let elements = crate::primitives::read_arguments(interp, heap, process, specs, n)
-            .map_err(|_| (C::OwnershipError, "the specifications cannot be read"))?;
+        let elements = crate::primitives::read_arguments(interp, heap, process, specs, n).map_err(
+            |fault| {
+                unread_specification(
+                    fault,
+                    C::OwnershipError,
+                    "the specifications cannot be read",
+                )
+            },
+        )?;
         let mut spans = Vec::with_capacity(n);
         for element in elements {
             if ranges {
@@ -1198,7 +1235,13 @@ pub(crate) fn temporary_footprints(
                     return Err(invalid("a range specification is { first. count }"));
                 }
                 let pair = crate::primitives::read_arguments(interp, heap, process, element, 2)
-                    .map_err(|_| invalid("a range specification is { first. count }"))?;
+                    .map_err(|fault| {
+                        unread_specification(
+                            fault,
+                            C::InvalidFootprint,
+                            "a range specification is { first. count }",
+                        )
+                    })?;
                 let (Some(first), Some(count)) =
                     (pair[0].small_integer_value(), pair[1].small_integer_value())
                 else {
@@ -1226,8 +1269,11 @@ pub(crate) fn temporary_footprints(
     })();
     let parsed = match parsed {
         Ok(parsed) => parsed,
-        Err((category, reason)) => {
+        Err(SpecificationRefusal::Category(category, reason)) => {
             return signal_category(interp, heap, process, call, category, reason);
+        }
+        Err(SpecificationRefusal::Fault(fault)) => {
+            return Ok(crate::primitives::fault(interp, heap, process, call, fault));
         }
     };
     let spans: Vec<(u32, u32)> = parsed.iter().map(|&(f, l, _, _)| (f, l)).collect();

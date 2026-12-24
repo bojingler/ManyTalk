@@ -32,6 +32,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   with `FailureDescription of:`, and the description read a shared object that had changed together
   with something its parent had read before, the child ran again without end instead of the whole
   transaction. 0.9.1 has this defect as well. The transaction now runs again from its start.
+- **A stale range specification runs the transaction again** (§4.23.4, §16.5; ADR-019's amendment of
+  slice WS-RA). Where `temporaryDisjointRangesOf:specifications:` or `temporarySlotsOf:indices:` in
+  a closed child read specifications that another transaction had changed, the child got an
+  `OwnershipError` or `InvalidFootprint`, which it could handle, and the transaction could commit.
+  Outside a transaction, specifications that another transaction has lent are waited for (§4.16.6),
+  and ones under a live borrow signal `AccessSuspended` (§4.15.6).
 - **Allocation under a selected region that is sealed or was handed over is refused** (§4.12.2,
   §4.17.1; ADR-018's amendment of slice WS-RG). A block of `allocateDuring:` that seals its region
   with `TransferUnit define:` and goes on allocating never ended in 0.9.1 at an instantiation —

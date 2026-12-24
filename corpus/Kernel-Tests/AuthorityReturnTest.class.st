@@ -18,7 +18,8 @@ attempt. Each round names its checkpoints apart, so that a test makes several ro
 
 A closed child runs again alone after a conflict of its own, but not after one its parent's reads
 have: then the whole transaction runs again. Two tests hold this for the export of a failure, one of
-them with a shared region's object, where nothing comes back."
+them with a shared region's object, where nothing comes back, and two for the specifications of
+temporary footprints, which lie in a shared region as well."
 Class {
 	#name : #AuthorityReturnTest,
 	#superclass : #TestCase,
@@ -226,6 +227,31 @@ AuthorityReturnTest class >> memberLayerFailsWithReport: aReport [
 		[ Transaction atomicNested: [ (ProjectionFailureFixture report: aReport) signal. 0 ] ]
 			on: ProjectionFailureFixture
 			do: [ :e | e return: (self sourceOf: e report) ] ]) first
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> memberDescribesRanges: specifications in: aRegion [
+	"A closed child describes a range of an Array of its lease's by specifications, a one-element
+	Array of { first. count } pairs: 1 when the count read is the changed one, 2, 0 when it is the
+	old one, 1, or the class name of the error met."
+	^ (#(1)
+		parallelCollect: [ :i :authority | | lease array |
+			lease := authority allocationNamed: #growth.
+			array := lease allocateDuring: [ Array new: 4 ].
+			[ (lease temporaryDisjointRangesOf: array specifications: specifications) first length - 1 ]
+				on: Error
+				do: [ :e | e return: e class name asSymbol ] ]
+		under: (AllocationRequest into: aRegion named: #growth)) first
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> replaceFirstOf: specifications by: aPair [
+	specifications at: 1 put: aPair
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> changeFirstOf: specifications to: aPair [
+	(specifications at: 1) at: 2 put: (aPair at: 2)
 ]
 
 { #category : #accesses }
@@ -572,6 +598,49 @@ AuthorityReturnTest >> testAClosedChildsExportOfAChangedSharedObjectRetriesTheTr
 				reading: [ AuthorityReturnTest perform: reading with: report ] ].
 		self assert: #(1 1) equals: seen.
 		self assert: 2 equals: (self arrivalsAt: #attemptRead round: round) ]
+]
+
+{ #category : #rounds }
+AuthorityReturnTest >> specificationRound: aChange [
+	"A closed child reads specifications in a shared region after another transaction set the flag
+	its parent had read and performed aChange on them, which makes the count of the only pair 2.
+	The transaction before the round moves the clock past the writes that made the Arrays, so that
+	only what aChange writes is newer than the attempt."
+	| round flag region shared specifications changed |
+	round := aChange asString.
+	flag := SharedStorage size: 1 initial: 0.
+	region := OwnedRegion create.
+	shared := SharedRegion create.
+	specifications := shared allocateDuring: [ Array with: (Array with: 1 with: 1) ].
+	changed := shared allocateDuring: [ Array with: 1 with: 2 ].
+	Transaction atomic: [ flag at: 1 put: 0 ].
+	^ TaskScope run: [ :scope |
+		scope fork: [
+			Checkpoint await: (AuthorityReturnTest mark: #attemptRead round: round).
+			Transaction atomic: [
+				flag at: 1 put: 1.
+				AuthorityReturnTest perform: aChange with: specifications with: changed ].
+			Checkpoint reach: (AuthorityReturnTest mark: #givenBack round: round) ].
+		AuthorityReturnTest
+			attemptRound: round
+			flag: flag
+			reading: [ AuthorityReturnTest memberDescribesRanges: specifications in: region ] ]
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testAChangedArrayOfRangeSpecificationsRetriesTheTransaction [
+	"A closed child reads the specifications of temporary footprints (§4.23.4) in its transaction's
+	view: a stale Array of them is the transaction's retry, not an OwnershipError the child could
+	handle."
+	self assert: #(1 1) equals: (self specificationRound: #replaceFirstOf:by:).
+	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'replaceFirstOf:by:')
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testAChangedRangeSpecificationRetriesTheTransaction [
+	"As above, where only the pair { first. count } changed: no InvalidFootprint."
+	self assert: #(1 1) equals: (self specificationRound: #changeFirstOf:to:).
+	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'changeFirstOf:to:')
 ]
 
 { #category : #tests }
