@@ -812,9 +812,23 @@ impl AccessQueues {
         left
     }
 
+    /// Removes `pid` from every lease queue, freeing those left idle: its wait has ended, and no
+    /// grant keeps it waiting any more. Allocates nothing.
+    fn leave_leases(&mut self, pid: Pid) {
+        for slot in 0..self.slots.len() {
+            let left = match self.slots[slot].queue.as_mut() {
+                Some(q) if matches!(q.key, QueueKey::Lease(_)) => q.waiters.remove(pid),
+                _ => false,
+            };
+            if left {
+                self.free_if_idle(slot);
+            }
+        }
+    }
+
     /// The transaction-local grants for whose return `pid` is registered (F.3). A process waits for
-    /// one at a time; a registration that a cancelled wait left behind is answered too, until its
-    /// grant returns.
+    /// one at a time, and its registration goes with the wait
+    /// ([`release_pending_of`](AuthorityTables::release_pending_of)).
     fn leases_awaited_by(&self, pid: Pid) -> impl Iterator<Item = LeaseIdx> {
         self.slots
             .iter()
@@ -1176,8 +1190,13 @@ impl AuthorityTables {
     /// storage's bit); `None` when `pid` is registered nowhere. The release of every registration
     /// of a process calls it until `None`, taking the lock each time, so that no list is merged:
     /// allocation-free (a settlement runs it).
+    ///
+    /// The wait that `pid` registered for has ended, by its verdict, a cancellation or the end of the
+    /// process, so it leaves the lease queues too: a registration left there would say of its next
+    /// wait that the earlier grant keeps it waiting ([`pending_regrant`](Self::pending_regrant)).
     pub fn release_pending_of(&mut self, pid: Pid) -> Option<Released> {
         let key = self.access_queues.registered_key_of(pid)?;
+        self.access_queues.leave_leases(pid);
         self.access_queues.release_count(key, pid)
     }
 
