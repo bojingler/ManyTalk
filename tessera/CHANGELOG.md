@@ -13,6 +13,20 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **A silent channel is given up after ten seconds** (slice 7n; §6.5.4). Where a path forgets its
+  connections, as a firewall does that starts again, or a machine loses its power, nobody is told.
+  The system found that out after minutes, and until then a voter was cut off and a caller waited a
+  minute for each answer. Now a process that got a message and has no answer ready gives a sign
+  within two seconds, four bytes; the side that made the channel gives it up where nothing at all
+  comes for ten seconds after it wrote, and opens another. A caller goes on under the same key, and
+  nothing runs twice.
+  - *Idle channels send nothing* and stay open, and a machine that slept ends none for its sleep. The
+    authority and the journal close one on which nothing was asked for thirty minutes, since a path
+    may have forgotten it; whoever made it opens another when it asks.
+  - *A loop that stands still for more than ten seconds* loses the channels on which others wrote to
+    it; they open them again ([deploying.md](docs/deploying.md), "When a machine is not reached").
+  - *Every process of a deployment has to run this build*: an earlier one refuses the sign as a frame
+    beyond the bound.
 - **A deployment's processes may stand on several machines** (slice 7l, first part; decision T70;
   §6.5.1, §6.5.4). A node, the authority, the journal, a caller and an operator name each other by a
   *place*: a loopback port as before, or an address with its port, `'192.0.2.7:7401'`. The process is
@@ -24,7 +38,8 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
     repeats, exchanges, cuts, stalls and slows what passes, and holds no key
     ([testing.md](docs/testing.md), "A relay in the path"). It found two rules missing, and nothing
     false was said for want of them: a leader that hears nobody while it is still heard did not step
-    down (the next entry has it), and a channel is not given up for silence alone.
+    down (the next entry has it), and a channel was not given up for silence alone (the entry
+    before).
 - **A leader that no majority answers steps down** (slice 7m; §2.1), after about four seconds, and a
   voter that hears a leader leaves other requests for its vote unread. A network that loses one
   direction alone no longer stops a group. A group's timing takes a fifth element, the heartbeats

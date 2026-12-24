@@ -395,9 +395,32 @@ runAuthority: '192.0.2.1:7400'`.
   files and, once, each machine's enrollment secret ([above](#giving-a-deployment-its-keys)).
 - **The firewall** of each machine has to let the two ports in from the other machines and from the
   callers, and the authority's port from everybody of the deployment. ManyTalk changes no setting. A
-  machine whose incoming connections are blocked while its outgoing ones pass can hold a group up:
-  see the limits below.
+  machine whose incoming connections are blocked while its outgoing ones pass cannot lead its group:
+  it steps down after some four seconds, and another node leads.
 - **Not yet run between machines.** The cases ran on loopback, a relay standing for the network.
+
+### When a machine is not reached
+
+Nothing has to be done: whoever made a channel makes it again by itself. How soon it notices depends
+on what happened.
+
+| What happened | When the channel ends | What follows |
+|---|---|---|
+| The other process ended, or its machine shut down | at once | an attempt every quarter of a second (a node), or the next node is asked (a caller) |
+| The other machine lost its power, a cable is out, or a firewall started again and forgot its connections | ten to eleven seconds after the first message that nothing answered | the same; an attempt that nobody takes is given two seconds |
+| The other machine reads nothing of what is sent to it | ten seconds after it last took something | the same |
+| This machine slept, or its process was stopped | not for that alone; the seconds are counted while the process runs | the channels go on if the path still knows them |
+
+A process that got a message and has no answer ready says so within two seconds with a sign of four
+bytes. So a node or an authority that is slow is not taken for one that is gone, as long as its loop
+runs; a home may work on one request for as long as it did before. A loop that stands still for more
+than ten seconds loses the channels on which others wrote to it, and they open them again. Two sides
+with nothing to say send nothing. A path that forgets connections on which nothing was said for a
+while is therefore noticed at the next message, and that message waits the ten seconds.
+
+The operator reads `the peer was silent for 10000 ms` beside the machine's name in a node's events
+(`TesseraNodeLoop status`). Once in a while it means a path that was interrupted; again and again for
+one machine, a firewall or a router that forgets connections early, or a machine that is overloaded.
 
 ## A caller
 
@@ -420,7 +443,10 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
 - **A caller speaks for itself.** A request, a retry or a status lookup under a key of another
   caller is refused by the node, before the home sees it (§1.4).
 - **A channel stays open** for the caller's next delivery. A node closes one on which nothing was
-  asked for ten minutes; one delivery at a time is answered on a channel.
+  asked for ten minutes; one delivery at a time is answered on a channel. A caller to whom a node
+  gives no sign for ten seconds after a request gives the channel up and asks the next node
+  ("When a machine is not reached"); where the path forgot its channels to several nodes, it finds
+  out each at its turn.
 - **A retry** goes under the same key wherever it is sent (§1.4): the new leader answers it from
   the record, never by running it again.
 - **A caller that runs for days** calls the keeper's `step` from time to time, after its
@@ -451,8 +477,10 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
 ## Limits on this branch
 
 - A deployment on several machines is built and was not run between machines yet (TM7's slice 7l).
-- A channel over a path that forgot its connections, as a firewall that started again, is given up
-  only when the system does so, after minutes.
+- Where a path forgets its connections, only the side that made a channel finds it out by the
+  silence ("When a machine is not reached"). The other side's half keeps its place until a newer
+  channel of the same voter comes, or of the same machine where it stays at the authority; or until
+  nothing was asked on it for ten minutes at a node, thirty at the authority and the journal.
 - The key of the issuer and that of the trust root stay: only a machine's key pair is changed while
   the deployment runs ("Changing a machine's key").
 - An operator cannot change the roles of a machine that stands: revoke it, and expect it with the

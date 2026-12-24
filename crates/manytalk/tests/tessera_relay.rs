@@ -58,6 +58,10 @@ const CROWD: &str = "((1 to: 16) collect: [ :i | TesseraTrustRecords caller: ('c
 /// How long a process may take to say something, for a case's sake.
 const SOON: Duration = Duration::from_secs(60);
 
+/// How long a side that wrote waits for any sign of the other before it gives the channel up, and at
+/// most a second more (`TesseraChannelLink silenceMicros`).
+const SILENCE: Duration = Duration::from_secs(10);
+
 /// The caller among those who ask the authority and the nodes.
 const CALLER: usize = 0;
 
@@ -998,8 +1002,8 @@ fn account_for(what: &str, relays: &[&Relay], since: Instant) {
 /// nothing on its old word, though a caller reaches it all the while: the count of every strict read
 /// is that of the commits, and the checker finds one history (§6.4.3, §2.3). What opens meanwhile
 /// gives its pending place back at the opening deadline. Once the path is whole the old leader
-/// follows, and holds the same log. The channels that were open stay open all the while, on both
-/// sides: [`a_path_that_forgot_its_connections_is_opened_anew`].
+/// follows, and holds the same log. The channels on which somebody wrote are given up meanwhile, and
+/// so are the attempts to open others: [`a_path_that_forgot_its_connections_is_opened_anew`].
 #[test]
 fn a_leader_whose_paths_stall_is_replaced() {
     with_group("stalled", |mut group| {
@@ -1037,35 +1041,71 @@ fn a_leader_whose_paths_stall_is_replaced() {
 }
 
 /// M2-05's other half, a path that forgot its connections, as a firewall does that starts again:
-/// those there are pass nothing on and end nowhere, and new ones pass. The peers should find that
-/// out by a deadline of their own, give the channels up and open others.
-///
-/// They do not yet. A channel on which nothing arrives says nothing about its path, and what is
-/// sent on it goes into the system's buffer, which a voter's heartbeats do not fill for a long
-/// time: only then, or when the system gives the connection up after some minutes, does it end.
+/// those there are pass nothing on and end nowhere, and new ones pass. The system would tell nobody
+/// for minutes. Whoever wrote on such a channel finds it out by the silence that follows, since a
+/// peer that lives gives a sign within two seconds, and opens another (TM7's slice 7n;
+/// `TesseraChannelLink lookAt:`).
 #[test]
-#[ignore = "no channel is given up for silence yet (ADR-T01, the note on TM7's slice 7l)"]
 fn a_path_that_forgot_its_connections_is_opened_anew() {
     with_group("forgotten", |mut group| {
         let leader = group.call();
         let alone = (leader + 1) % 3;
+        // What each of the two sends the other, and what the cut-off node sends the third voter,
+        // which it asks for its vote while it hears nobody.
+        let paths = |group: &Group| {
+            let of = |from: usize, to: usize| group.peers[from][to].links();
+            [
+                of(leader, alone),
+                of(alone, leader),
+                of(alone, 3 - leader - alone),
+            ]
+        };
+        let before = paths(&group).map(|links| links.len());
         let (out, into) = around(&group, alone);
-        let before: Vec<usize> = out.iter().map(|relay| relay.links().len()).collect();
         for relay in out.iter().chain(&into) {
             relay.stall_present(&Way::BOTH);
         }
+        let since = Instant::now();
         group.commits(5);
-        let (out, _) = around(&group, alone);
-        within(SOON, "the cut-off node's new channels", || {
-            out.iter()
-                .zip(&before)
-                .all(|(relay, before)| {
-                    relay.links()[*before..]
-                        .iter()
-                        .any(|link| link.carried_messages())
-                })
-                .then_some(())
+        within(SILENCE * 3, "the cut-off node's new channels", || {
+            let now = paths(&group);
+            let new = |path: usize| &now[path][before[path]..];
+            let both = [0, 1]
+                .iter()
+                .all(|path| new(*path).iter().any(|link| link.carried_messages()));
+            (both && new(2).iter().any(|link| link.opened())).then_some(())
         });
+        let first = |path: usize| paths(&group)[path][before[path]].began - since;
+        println!(
+            "opened anew: to the cut-off node after {:?}, from it after {:?} and {:?}",
+            first(0),
+            first(1),
+            first(2)
+        );
+        group.finish();
+    });
+}
+
+/// The same for a caller: its request is lost with the channels, and so would be an answer. It gives
+/// each channel up for its silence, asks again under the same key (§1.4), and is answered long
+/// before the minute that it waits for an answer from a node that lives. The count at the end says
+/// that nothing ran twice.
+#[test]
+fn a_caller_on_forgotten_channels_is_answered() {
+    with_group("asking", |mut group| {
+        group.call();
+        let held: usize = group.clients.iter().map(|relay| relay.open().len()).sum();
+        for relay in &group.clients {
+            relay.stall_present(&Way::BOTH);
+        }
+        let since = Instant::now();
+        group.commits(2);
+        let took = since.elapsed();
+        println!("answered after {took:?}, {held} channels having been forgotten");
+        assert!(
+            held > 0 && took < SILENCE * 4,
+            "{took:?} over {held} channels"
+        );
         group.finish();
     });
 }

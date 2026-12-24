@@ -1,4 +1,4 @@
-"The connections of a process (TesseraConnections; TESSERA §6.5.4) over true loopback connections and their carrier, several machines in one process, each stepped in turn, under the suite of the trust tests (TesseraDigestSuite). The cases: a link opens and carries frames both ways; more frames than one look takes keep their order; a stranger who sends rubbish, one who sends nothing and one whose role the path does not admit end alone; a floor ends a channel at both ends; at most four openings end in a step; a machine whose credential does not stand connects to nobody and accepts nobody; a link that ended is forgotten and its place given back; a place is an address with its port, and one of a machine that was not granted is refused; a link is there before its connection, and one that nobody takes ends without a word; a kept link (TesseraKeptLink) is replaced before the floor ends it, and comes back after an end.
+"The connections of a process (TesseraConnections; TESSERA §6.5.4) over true loopback connections and their carrier, several machines in one process, each stepped in turn, under the suite of the trust tests (TesseraDigestSuite). The cases: a link opens and carries frames both ways; more frames than one look takes keep their order; a stranger who sends rubbish, one who sends nothing and one whose role the path does not admit end alone; a floor ends a channel at both ends; at most four openings end in a step; a machine whose credential does not stand connects to nobody and accepts nobody; a link that ended is forgotten and its place given back; a place is an address with its port, and one of a machine that was not granted is refused; a link is there before its connection, and one that nobody takes ends without a word; a kept link (TesseraKeptLink) is replaced before the floor ends it, and comes back after an end; of three peers written to, one that is silent for ten seconds loses its link alone (TM7's slice 7n).
 
 The image that runs these needs the kernel's carrier (NetSocket secureAs:); they run under manytalk test on every executor."
 Class {
@@ -454,4 +454,65 @@ TesseraConnectionsTest >> testALinkNobodyTookEndsWithoutAWord [
 	self assert: ended isClosed.
 	self deny: ended isUntaken.
 	self assert: reports size equals: 1
+]
+
+{ #category : #tests }
+TesseraConnectionsTest >> testALinkWhosePeerIsSilentEndsAlone [
+	"TM7's slice 7n: node-1 writes to node-3 and node-4 each second, as a voter does, and asked node-2 once, whose owner paused the link over that request and works on it for forty seconds. node-2 and node-3 are stepped and give their signs; node-4's loop is busy for nine seconds, is there again, and is then busy for good. Its link ends alone, with a word for the operator. The seconds are the readings given to the steps."
+	| one two three four links began second |
+	one := self voters: 'node-1'.
+	two := self voters: 'node-2'.
+	three := self voters: 'node-3'.
+	four := self connectionsUnder: (self voterNamed: 'node-4').
+	links := { 'node-2' -> two. 'node-3' -> three. 'node-4' -> four } collect: [ :each | self link: one to: each key port: (self listen: each value) ].
+	self stepUntil: [ (links allSatisfy: [ :each | each isOpen ]) and: [ { two. three. four } allSatisfy: [ :each | each accepted size = 1 ] ] ].
+	one write: #[1] to: links first.
+	self stepUntil: [ (self framesOf: two) notEmpty ].
+	two accepted first pause.
+	began := one reading.
+	second := [ :count :busy |
+		(links copyFrom: 2 to: 3) do: [ :each | one write: #[1] to: each ].
+		3 timesRepeat: [
+			(busy ifTrue: [ { two. three. one } ] ifFalse: [ { two. three. four. one } ]) do: [ :each |
+				each stepAt: began + (count * 1000000).
+				each read: each accepted do: [ :link :payload | self assert: payload equals: #[1] ] ].
+			one read: links do: [ :link :payload | self fail: 'a sign is no message' ].
+			SystemClock sleepMillis: 2 ] ].
+	1 to: 9 do: [ :count | second value: count value: true ].
+	10 to: 14 do: [ :count | second value: count value: false ].
+	15 to: 22 do: [ :count | second value: count value: true ].
+	self assert: (links allSatisfy: [ :each | each isOpen ]).
+	self assert: reports isEmpty.
+	23 to: 40 do: [ :count | second value: count value: true ].
+	self assert: links last isClosed.
+	self assert: reports asArray equals: #('NetError: the peer was silent for 10000 ms').
+	self assert: links first isOpen.
+	self assert: (links at: 2) isOpen
+]
+
+{ #category : #tests }
+TesseraConnectionsTest >> testAnAcceptedChannelIdleForLongEnds [
+	"TM7's slice 7n: node-2 closes a channel on which the machine that made it said nothing for a minute (endIdleAfter:), whatever it writes on it itself, and one that is used stays. node-1, told nothing of the kind, closes none."
+	| one two three links began |
+	one := self voters: 'node-1'.
+	two := self voters: 'node-2'.
+	three := self voters: 'node-3'.
+	two endIdleAfter: 60000000.
+	links := { one. three } collect: [ :each | self link: each to: 'node-2' port: (self listen: two) ].
+	self stepUntil: [ (links allSatisfy: [ :each | each isOpen ]) and: [ two accepted size = 2 ] ].
+	began := two reading.
+	1 to: 70 do: [ :second |
+		three write: #[1] to: links last.
+		two accepted do: [ :each | two write: #[2] to: each ].
+		3 timesRepeat: [
+			{ three. one. two } do: [ :each | each stepAt: began + (second * 1000000) ].
+			two read: two accepted do: [ :link :payload | self assert: payload equals: #[1] ].
+			{ one. three } with: links do: [ :each :link | each read: { link } do: [ :its :payload | self assert: payload equals: #[2] ] ].
+			SystemClock sleepMillis: 1 ].
+		second = 50 ifTrue: [ self assert: two accepted size equals: 2 ] ].
+	self assert: reports asArray equals: #('idle' 'NetError: the connection ended').
+	self assert: links first isClosed.
+	self assert: two accepted size equals: 1.
+	self assert: two accepted first channel peer machineId equals: 'node-3' utf8Encoded.
+	self assert: links last isOpen
 ]

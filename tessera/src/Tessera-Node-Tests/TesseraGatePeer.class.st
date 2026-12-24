@@ -116,7 +116,7 @@ TesseraGatePeer >> answer: someBytes exporter: aBlock [
 
 { #category : #private }
 TesseraGatePeer >> echo: aLink [
-	"Send back each whole frame that aLink holds; whether the peer has not closed it."
+	"Send back each whole frame that aLink holds; whether the peer has not closed it. The link sends it, and so knows that the peer was answered: the other implementation knows no sign of life (TesseraChannelLink lookAt:)."
 	[ true ] whileTrue: [ | size |
 		size := lengths at: aLink.
 		[ aLink available >= (size ifNil: [ 4 ]) ] whileFalse: [ | more |
@@ -126,7 +126,7 @@ TesseraGatePeer >> echo: aLink [
 			ifTrue: [ lengths at: aLink put: (TesseraFrames lengthOf: (aLink take: 4)) ]
 			ifFalse: [ | data |
 				data := aLink take: size.
-				aLink socket write: (TesseraFrames headerOf: size) , data.
+				aLink send: (TesseraFrames headerOf: size) , data.
 				lengths at: aLink put: nil.
 				echoed := echoed + 1 ] ]
 ]

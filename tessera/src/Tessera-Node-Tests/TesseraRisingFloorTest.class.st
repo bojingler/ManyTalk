@@ -76,6 +76,24 @@ TesseraRisingFloorTest >> testAMachineThatStaysIsToldOfEveryEpoch [
 ]
 
 { #category : #tests }
+TesseraRisingFloorTest >> testAMachineStaysOnItsNewestChannelAlone [
+	"A path forgot the channel where a machine stays, and told nobody; the machine opened another and asks there (TM7's slice 7n). The authority closes the older one, tells the machine once of what changes, and does not count it as one that is still to come."
+	| store links |
+	self expect: 'node-4'.
+	store := self storeOf: 'node-4' number: 1.
+	self assert: (self ask: store) isDone.
+	links := (1 to: 2) collect: [ :i | | link |
+		link := self channelOf: store.
+		link write: TesseraAuthorityWire stayingRequest.
+		self assert: (self nextOn: link) first equals: #renewed.
+		link ].
+	self assert: (self answerOn: links first) isNil.
+	self assert: links last isOpen.
+	self assert: (loop connections accepted count: [ :each | each peerMachine = 'node-4' utf8Encoded ]) equals: 1.
+	self assert: loop behind isEmpty
+]
+
+{ #category : #tests }
 TesseraRisingFloorTest >> testARevocationReachesEveryMachineInReach [
 	"§6.5.3, 'Exclusion': the floor lists the credential, the machine's record is disabled with it, its channel ends, and the others hear of it at once. The same request again under its key changes nothing."
 	| first other operator revoked answer sequence |

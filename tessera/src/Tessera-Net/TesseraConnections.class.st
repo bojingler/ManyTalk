@@ -2,7 +2,9 @@
 
 Where a machine listens is named by a place, here and wherever a message takes a port of TESSERA's processes: an Integer is a port of loopback, and a String names an address with its port as manytalk run --listen and --connect take them, '192.0.2.7:7401' or '[2001:db8::7]:7401' (decision T70; TM7's slice 7l). The process must have been started with it: --listen for its own place beyond loopback, --connect for each other one.
 
-A loop calls step once in each of its passes. In one look at all my connections (NetSocket class readyAmong:timeoutMillis:) I find those that have something; then I accept, at most four at a door, move on the openings that something came for or whose deadline passed, and once a second look for a channel whose keys are an hour old. Judging a peer costs signatures, so at most four openings end in one step, well or badly, and the others keep their turn. read:do: gives the loop the frames of the links it names, at most sixteen of each, and write:to: sends one, waiting for no peer: what a connection does not take goes out in my next passes, a peer that takes nothing for ten seconds loses its link alone, and one that asks and does not read its answers is not heard until it does (holdsBack:). connectTo:port:role:peerRole:millis: waits for nobody either: the link is there at once, and its connection is made while the loop goes on. wait:millis:, on my class, lets a loop, or several of one process, rest until one of its connections has something.
+A loop calls step once in each of its passes. In one look at all my connections (NetSocket class readyAmong:timeoutMillis:) I find those that have something; then I accept, at most four at a door, move on the openings that something came for or whose deadline passed, and once a second look for a channel whose keys are an hour old and for one that is silent (tendAt:). Judging a peer costs signatures, so at most four openings end in one step, well or badly, and the others keep their turn. read:do: gives the loop the frames of the links it names, at most sixteen of each, and write:to: sends one, waiting for no peer: what a connection does not take goes out in my next passes, a peer that takes nothing for ten seconds loses its link alone, and one that asks and does not read its answers is not heard until it does (holdsBack:). connectTo:port:role:peerRole:millis: waits for nobody either: the link is there at once, and its connection is made while the loop goes on. wait:millis:, on my class, lets a loop, or several of one process, rest until one of its connections has something.
+
+A link whose peer gives no sign of life for ten seconds after this machine wrote on it ends alone too, since a path can forget its connections and tell nobody (TesseraChannelLink lookAt:; TM7's slice 7n). My steps give the signs that the other machines wait for; so a loop that takes longer than that over one pass loses the links that others made to it, and they make them again.
 
 A link that fails is closed alone, and nothing is sent on it: my reporter hears why, the peer sees only the end. Of a link whose connection nobody took it hears nothing, since a peer that is down is normal. Whoever holds a link finds it closed at its next look.
 
@@ -12,7 +14,7 @@ I ask my trust to be told of every floor it installs, and close there, before an
 Class {
 	#name : #TesseraConnections,
 	#superclass : #IdentityObject,
-	#instVars : [ 'trust', 'pools', 'doors', 'links', 'rekeyDueAt', 'reporter', 'shown' ],
+	#instVars : [ 'trust', 'pools', 'doors', 'links', 'tendDueAt', 'reporter', 'shown', 'idleMicros' ],
 	#category : 'Tessera-Net'
 }
 
@@ -267,13 +269,27 @@ TesseraConnections >> reading [
 	^ SystemClock monotonicMillis * 1000
 ]
 
-{ #category : #private }
-TesseraConnections >> rekeyAt: aReading [
-	"Once a second: the channels whose keys are an hour old get new ones (TesseraChannelLink rekeyIfDueAt:)."
-	aReading >= rekeyDueAt ifFalse: [ ^ self ].
-	rekeyDueAt := aReading + 1000000.
+{ #category : #bounds }
+TesseraConnections class >> idleMicros [
+	"After how long without a word of its maker the authority and the journal close a channel (endIdleAfter:): three order check intervals, 30 minutes. A machine that stays at the authority asks in each (TesseraCredentialKeeper), so that one which lost two questions keeps its channel."
+	^ 3 * TesseraProfile orderCheckIntervalMicros
+]
+
+{ #category : #initialization }
+TesseraConnections >> endIdleAfter: someMicros [
+	"Whether and when an accepted channel on which its maker says nothing is closed; nil, as at first, for never. For a process that others keep channels to and seldom ask: where a path forgot such a channel, nobody closes this half of it, and where nothing is written on it the system never does, so that it would keep its place for ever (TM7's slice 7n). A maker that lives asks more often, or opens another."
+	idleMicros := someMicros
+]
+
+{ #category : #stepping }
+TesseraConnections >> tendAt: aReading [
+	"Once a second: the channels whose keys are an hour old get new ones (TesseraChannelLink rekeyIfDueAt:), and each link's silence is looked at (lookAt:), save where this machine made the link and something stands on it that its loop has not read yet, or where a client waits on it by itself. An accepted link that was idle for long ends (endIdleAfter:)."
+	aReading >= tendDueAt ifFalse: [ ^ self ].
+	tendDueAt := aReading + TesseraChannelLink lookMicros.
 	links asArray do: [ :each |
-		[ each rekeyIfDueAt: aReading ] on: NetError do: [ :e | e return: (self end: each because: e) ] ]
+		[ each rekeyIfDueAt: aReading.
+		(each isInitiator and: [ each hasArrived ]) ifFalse: [ each lookAt: aReading ].
+		(idleMicros notNil and: [ each isInitiator not and: [ each isOpen and: [ each isIdleFor: idleMicros ] ] ]) ifTrue: [ self end: each with: 'idle' ] ] on: NetError do: [ :e | e return: (self end: each because: e) ] ]
 ]
 
 { #category : #initialization }
@@ -288,7 +304,8 @@ TesseraConnections >> setTrust: aTrust pools: somePools [
 	pools := somePools.
 	doors := OrderedCollection new.
 	links := OrderedCollection new.
-	rekeyDueAt := 0.
+	tendDueAt := 0.
+	idleMicros := nil.
 	reporter := nil.
 	shown := Dictionary new.
 	trust whenFloorRises: [ :floor | self meetFloor: floor ]
@@ -308,7 +325,7 @@ TesseraConnections >> stepAt: aReading [
 	waiting := self markArrived.
 	waiting do: [ :door | self acceptAt: door reading: aReading ].
 	self advanceAt: aReading.
-	self rekeyAt: aReading
+	self tendAt: aReading
 ]
 
 { #category : #private }

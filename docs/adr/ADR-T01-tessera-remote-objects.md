@@ -6313,23 +6313,22 @@ listener was opened on another address yet, and no second machine was used.
 - **The relay** (`crates/manytalk/tests/tessera_harness/relay.rs`) stands between every two
   processes of a run and holds no key. It counts, records, delays, throttles, stalls, cuts, repeats,
   exchanges and alters, by the outside of the carrier's records. The cases are `tessera_relay.rs`'s
-  ([testing.md](../../tessera/docs/testing.md), "A relay in the path"), and they hold but for the
-  second below. `tessera_nodes.rs` and it share one harness (`tessera_harness`).
+  ([testing.md](../../tessera/docs/testing.md), "A relay in the path"), and they hold.
+  `tessera_nodes.rs` and it share one harness (`tessera_harness`).
 
 **What the relay found.** Two rules were missing, neither of which lets anything false be said. Each
-has its test. The first is built since (slice 7m, above). The second is for slice 7n; its test is
-ignored until then and names this note.
+has its test, and both are built since (slice 7m, above, and slice 7n, below).
 
 1. *A leader that hears nobody but is still heard did not step down.* If only what its peers send
    was lost, its heartbeats went on and kept them from an election, while it could commit nothing:
    the group stood still until the path was whole. It happens where a machine's incoming connections
    are blocked and its outgoing ones are not (`a_leader_that_hears_nobody_steps_down`).
-2. *No channel is given up for silence.* A path can forget its connections without telling either
-   end, as a firewall does that starts again. Then both ends keep the channel until the system's
-   buffer is full and nothing was taken for ten seconds, or the system gives the connection up. A
-   voter's heartbeats are some 50 bytes, so that takes minutes, and the voter is cut off meanwhile
-   (`a_path_that_forgot_its_connections_is_opened_anew`). For the same reason a caller waits up to
-   60 seconds for an answer on such a channel before it asks another node (`TesseraNodeClient
+2. *No channel was given up for silence.* A path can forget its connections without telling either
+   end, as a firewall does that starts again. Then both ends kept the channel until the system's
+   buffer was full and nothing was taken for ten seconds, or the system gave the connection up. A
+   voter's heartbeats are some 50 bytes, so that took minutes, and the voter was cut off meanwhile
+   (`a_path_that_forgot_its_connections_is_opened_anew`). For the same reason a caller waited up to
+   60 seconds for an answer on such a channel before it asked another node (`TesseraNodeClient
    answerMillis`).
 
 **What the cases cannot show here.**
@@ -6368,3 +6367,69 @@ M2-11, M2-12 and part 4):
   module of the tests.
 - *The administrator's agreement* to a listener on each machine, for the time of a run, and somebody
   at the machines for the cable, the sleep and the clock (M3-04 to M3-06).
+
+## Implementation notes of slice 7n (a silent channel is given up; TM7; 2026-12-24)
+
+§6.5.4 ("Ending"), §1.4; slice 7l's second finding, above. TESSERA leaves the wire beneath its
+messages to the port, and the time after which a peer counts as gone too.
+
+- **The sign is no frame.** It stands where a frame may begin: four bytes that give a length no frame
+  has (`TesseraFrames sign`, FF FF FF FF), and nothing behind them. An empty payload was taken: it is
+  a frame like any other, and its owner would be given it. The sign has no checksum, since the carrier
+  authenticates it as it does everything else and it says nothing but that its sender lives and
+  reads. `TesseraFrameReader` passes over it. No record of the reproducibility part changes, nor the
+  frames of the run of two peers, which are that run's own.
+- **One rule, in `TesseraChannelLink lookAt:`, for every role.** What the side that made a connection
+  says stands *unanswered* from its first bytes until any byte comes back.
+  - *The accepting side* gives a sign at the second look that finds it so: one to two seconds after
+    the bytes came. What it writes of its own takes the sign's place, so that a request answered at
+    once costs nothing. Part of a frame counts, or 16 MiB on a slow path would end the link that
+    carries them.
+  - *The making side* ends the link at the eleventh look that finds it so: ten to eleven seconds after
+    it wrote. What it writes meanwhile begins no new count, else a voter's heartbeats would keep a
+    dead link for ever.
+- **Looks are counted, not time.** A link looks once a second at most. A process that was stopped for
+  an hour has made one look in it, and reads what came meanwhile before the next.
+- **Why the accepting side ends nothing.** It cannot open the link again, so it would gain a place in
+  a pool and no more. And the clients that wait (`TesseraWireClient`) step nobody between their
+  requests, so a server that waited for a sign of theirs after each answer would end every idle
+  caller, or they would have to give one with each answer, at the price of a record and a pass of the
+  server's loop for each request. So a sign goes one way, and the making side gives none.
+- **Who steps the links.** A loop's connections look at all of them once a second (`TesseraConnections
+  tendAt:`), those too that are paused while a home works on a request, or held back because the peer
+  does not read. A client that waits looks for itself (`nextPayloadWithin:`). A link of this machine's
+  on which something stands unread is not silent, and is left out.
+
+**A process that works for longer than ten seconds.**
+
+- *A node* and *the callers' Task* go on with their passes while a home works, and *the authority*
+  while an operator's act or a rotation waits for the machines to hear of it (up to ten seconds, slice
+  7g): the sign goes out, and the rule leaves the request alone from then on, however long it takes.
+- *The journal* and every answer that one pass gives by itself, as a node's log to a caller, are
+  worked out within the pass. One that took more than ten seconds would lose its link, and the maker
+  would ask again. None comes near that.
+
+**What the cases show** (`tessera_relay.rs`, a debug build beside other work): a cut-off node's
+channels were opened anew 9 to 14 seconds after the path forgot them, ten to eleven after the first
+message that nothing answered; a caller had its answer after 22 seconds, having asked two nodes over
+channels that were both forgotten. Each channel is found out by itself, so a caller that waits for
+one node after another pays the ten seconds for each.
+
+**What stays.**
+
+- *A path that forgets a connection after the sign and before the answer*: nothing is outstanding by
+  this rule then, and a caller waits its 60 seconds as before (`TesseraNodeClient answerMillis`). It
+  takes a request that a home works on for more than a second. A sign repeated for as long as the
+  answer is owed would close this; it needs the owner of the link to say that one is.
+- *The other half of a forgotten channel* stays with the side that accepted it, for a time: the
+  system never ends it where nothing is written on it, and it keeps its place. So each process that
+  accepts has a rule of its own. A voter's is closed by the same voter's next channel
+  (`voterConnected:`), a caller's after ten minutes without a request. At the authority a machine
+  stays on its newest channel alone (`TesseraAuthorityLoop renew:staying:rotating:`), so that a
+  revocation that raises the floor waits for no dead one; and the authority and the journal close a
+  channel on which its maker said nothing for thirty minutes, three order check intervals
+  (`TesseraConnections endIdleAfter:`). What the accepting side writes itself does not count there.
+- *A channel that is idle when its path is forgotten* is found out at the next message of the side that
+  made it. What the authority tells unasked is lost on it, and the machine hears of it with its next
+  question, ten minutes later at most (Appendix A, "Order check interval"), or from the next peer that
+  opens a channel to it.

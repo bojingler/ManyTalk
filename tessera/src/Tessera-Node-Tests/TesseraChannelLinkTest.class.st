@@ -1,4 +1,4 @@
-"A connection from its carrier's handshake to its end (TesseraChannelLink; TESSERA §6.5.4) over two joined stand-ins of a secured socket (TesseraStandInSocket), the timer's readings the test's own. The cases: an opening whose bytes arrive one at a time, and frames both ways after it; nothing passes before; the opening deadline, at a silent handshake and at a silent peer; a length beyond the opening bound; an end in the middle; bytes sent behind the opening message; a pool without a place, and a place given back once; a floor that arrives with another opening and ends an open channel, what had arrived on it unread."
+"A connection from its carrier's handshake to its end (TesseraChannelLink; TESSERA §6.5.4) over two joined stand-ins of a secured socket (TesseraStandInSocket), the timer's readings the test's own. The cases: an opening whose bytes arrive one at a time, and frames both ways after it; nothing passes before; the opening deadline, at a silent handshake and at a silent peer; a length beyond the opening bound; an end in the middle; bytes sent behind the opening message; a pool without a place, and a place given back once; a floor that arrives with another opening and ends an open channel, what had arrived on it unread; and, of a path that forgets its connections (TM7's slice 7n), the sign of life, none between idle sides, the end for silence, none while signs come, none for a process that stood still, a large frame on a slow path, and what keeps a link from being idle."
 Class {
 	#name : #TesseraChannelLinkTest,
 	#superclass : #TesseraTrustTestCase,
@@ -227,4 +227,168 @@ TesseraChannelLinkTest >> testALinkHoldsSoMuchAndNoMore [
 	self assert: one isCrowded.
 	one write: large.
 	self should: [ one write: #[2] ] raise: NetError
+]
+
+{ #category : #helpers }
+TesseraChannelLinkTest >> openPair [
+	"{ one's link. two's }, both open, one's made; and both have made the first of their looks (lookAt:), at the reading 1000000."
+	| links |
+	links := self linksOver: self pair from: (self voterNamed: 'node-1') to: (self voterNamed: 'node-2').
+	self open: links.
+	links do: [ :each | each lookAt: 1000000 ].
+	^ links
+]
+
+{ #category : #helpers }
+TesseraChannelLinkTest >> silenceOf: aLink at: aReading [
+	"What aLink says at its look at aReading, or nil where it goes on."
+	^ [ aLink lookAt: aReading.
+	nil ] on: NetError do: [ :e | e return: e messageText ]
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testASignSaysThatAMessageArrived [
+	"TM7's slice 7n: the side that accepted the connection read a message and wrote nothing for a second since. It writes four bytes that nobody above the framing sees; they are answered by nothing, and one message has one sign."
+	| links one two |
+	links := self openPair.
+	one := links first.
+	two := links last.
+	one write: #[1 2 3].
+	self assert: two nextPayload equals: #[1 2 3].
+	two lookAt: 2000000.
+	two lookAt: 2999999.
+	self assert: one socket arrivedSize equals: 0.
+	two lookAt: 3000000.
+	self assert: one socket arrivedSize equals: 4.
+	self assert: one nextPayload isNil.
+	self assert: one socket arrivedSize equals: 0.
+	4 to: 100 do: [ :second | links do: [ :each | each lookAt: second * 1000000 ] ].
+	self assert: one socket arrivedSize equals: 0.
+	self assert: two socket arrivedSize equals: 0
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testIdleSidesSendNothing [
+	"An hour with nothing said costs nothing and ends nothing, before a first message and after an answer, which takes the sign's place. Neither does the accepting side end the link, whose answer nobody has to answer."
+	| links one two |
+	links := self openPair.
+	one := links first.
+	two := links last.
+	2 to: 3600 do: [ :second | links do: [ :each | each lookAt: second * 1000000 ] ].
+	one write: #[1].
+	self assert: two nextPayload equals: #[1].
+	two write: #[2].
+	self assert: one nextPayload equals: #[2].
+	3601 to: 7200 do: [ :second | links do: [ :each | each lookAt: second * 1000000 ] ].
+	links do: [ :each |
+		self assert: each isOpen.
+		self assert: each socket arrivedSize equals: 0 ]
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testWhatTheMakerSaysAloneKeepsALinkFromBeingIdle [
+	"The accepting side counts the looks since the side that made the connection said anything. What it writes itself changes nothing, since a path that forgot the connection takes that too."
+	| links one two |
+	links := self openPair.
+	one := links first.
+	two := links last.
+	2 to: 60 do: [ :second |
+		two write: #[1].
+		self assert: one nextPayload equals: #[1].
+		two lookAt: second * 1000000 ].
+	self assert: (two isIdleFor: 60000000).
+	self deny: (two isIdleFor: 61000000).
+	one write: #[2].
+	self assert: two nextPayload equals: #[2].
+	self deny: (two isIdleFor: 1000000).
+	two lookAt: 61000000.
+	self assert: (two isIdleFor: 1000000)
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testSilenceEndsTheLink [
+	"The side that made the connection wrote, and nothing at all comes for silenceMicros: the path forgot the connection, say. What it writes meanwhile, as a voter does with its heartbeats, begins no new count."
+	| links one |
+	links := self openPair.
+	one := links first.
+	2 to: 11 do: [ :second |
+		one write: #[1].
+		self assert: (self silenceOf: one at: second * 1000000) isNil ].
+	one write: #[1].
+	self assert: (self silenceOf: one at: 11999999) isNil.
+	self assert: (self silenceOf: one at: 12000000) equals: 'the peer was silent for 10000 ms'
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testSignsKeepALinkOfOneDirection [
+	"A voter's channel carries messages one way alone (TesseraNodeLoop send:to:): a sign a second or so is all that comes back, and the link stands. Once the signs stay away it ends, counted from the last."
+	| links one two var signs |
+	links := self openPair.
+	one := links first.
+	two := links last.
+	signs := 0.
+	2 to: 61 do: [ :second |
+		one write: #[1].
+		self assert: two nextPayload equals: #[1].
+		two lookAt: second * 1000000.
+		signs := signs + (one socket arrivedSize // 4).
+		self assert: one nextPayload isNil.
+		self assert: (self silenceOf: one at: second * 1000000) isNil ].
+	self assert: signs equals: 30.
+	62 to: 71 do: [ :second |
+		one write: #[1].
+		self assert: (self silenceOf: one at: second * 1000000) isNil ].
+	self assert: (self silenceOf: one at: 72000000) equals: 'the peer was silent for 10000 ms'
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testAProcessThatStoodStillEndsNothing [
+	"What counts are the looks that a side made: an hour between two of them, in which the process was stopped or the machine slept, is one look, and the sign that came meanwhile is read before the next."
+	| links one two |
+	links := self openPair.
+	one := links first.
+	two := links last.
+	one write: #[1].
+	self assert: (self silenceOf: one at: 2000000) isNil.
+	self assert: two nextPayload equals: #[1].
+	two lookAt: 2000000.
+	two lookAt: 3000000.
+	self assert: (self silenceOf: one at: 3600000000) isNil.
+	self assert: one nextPayload isNil.
+	3601 to: 3700 do: [ :second | self assert: (self silenceOf: one at: second * 1000000) isNil ]
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testALargeFrameMayTakeItsTime [
+	"A slow path: ten bytes of a frame arrive in a second, and it takes half a minute. Its reader has no message yet and gives its signs all the same, since bytes came; its writer hears them and goes on."
+	| links one two var got |
+	links := self openPair.
+	one := links first.
+	two := links last.
+	one socket room: 10.
+	one write: (ByteArray new: 300).
+	got := nil.
+	2 to: 40 do: [ :second |
+		got isNil ifTrue: [ got := two nextPayload ].
+		two lookAt: second * 1000000.
+		one flushAt: second * 1000000.
+		self assert: one nextPayload isNil.
+		self assert: (self silenceOf: one at: second * 1000000) isNil ].
+	self assert: got equals: (ByteArray new: 300)
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testSignsStandBetweenFrames [
+	"The reader passes over a sign wherever a frame may begin; any other length beyond the bound ends the link as before."
+	| links one two |
+	links := self openPair.
+	one := links first.
+	two := links last.
+	two socket write: TesseraFrames sign , TesseraFrames sign , (TesseraFrames frameOf: #[7]) , TesseraFrames sign.
+	two write: #[].
+	self assert: one nextPayload equals: #[7].
+	self assert: one nextPayload equals: #[].
+	self assert: one nextPayload isNil.
+	two socket write: #[255 255 255 254].
+	self should: [ one nextPayload ] raise: TesseraFrameError
 ]

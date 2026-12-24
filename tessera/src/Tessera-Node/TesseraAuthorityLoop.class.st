@@ -118,6 +118,7 @@ TesseraAuthorityLoop >> lease: aRequest from: aLink [
 { #category : #connections }
 TesseraAuthorityLoop >> listenOn: aPort [
 	"Listen on the loopback port aPort, 0 for one the system chooses, for the machines of the deployment, each in its role, and for those that ask for a key to be certified; answer the port."
+	connections endIdleAfter: TesseraConnections idleMicros.
 	port := connections
 		listenOn: aPort
 		admitting: [ :context | TesseraWireRoles admitsAtAuthority: context group: self group ]
@@ -327,8 +328,12 @@ TesseraAuthorityLoop >> tellContested [
 
 { #category : #machines }
 TesseraAuthorityLoop >> renew: aLink staying: aBoolean rotating: anotherBoolean [
-	"The answer to a renewal on aLink (TesseraIssuingAuthority renewUnder:; renewInPlaceUnder: for a machine that rotates its key in place of it where an order names it). A machine that stays is told on the same channel, as long as it is open, whenever there is another answer (tellStaying)."
+	"The answer to a renewal on aLink (TesseraIssuingAuthority renewUnder:; renewInPlaceUnder: for a machine that rotates its key in place of it where an order names it). A machine that stays is told on the same channel, as long as it is open, whenever there is another answer (tellStaying). It stays on one channel: an older one is closed, since a path that forgot it told nobody, and a rise of the floor would wait for it (behind)."
 	aBoolean ifTrue: [
+		staying copy do: [ :each |
+			(each ~~ aLink and: [ each peerMachine = aLink peerMachine ]) ifTrue: [
+				staying remove: each.
+				each isClosed ifFalse: [ connections end: each with: 'a newer channel of the same machine' ] ] ].
 		coming removeKey: aLink peerMachine ifAbsent: [ nil ].
 		(staying anySatisfy: [ :each | each == aLink ]) ifFalse: [ staying addLast: aLink ] ].
 	^ self refusing: nil during: [

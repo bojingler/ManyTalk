@@ -8,13 +8,15 @@ Writing waits for nobody either. What my connection does not take at once stays 
 
 Reading waits for nothing where somebody watches my connection with others (watched, then arrived whenever it has something): I then ask the connection for bytes only after arrived, once, and again only behind a large piece, which is seldom the last. Nobody watching, I ask each time, for a millisecond at most. openWaiting, answerWaiting and nextPayloadWithin: wait, for a client that has nothing else to do.
 
+Where a path forgets its connections, as a firewall does that starts again, neither side is told: what is written waits in the system for minutes, and nothing comes. So I end for silence (TM7's slice 7n), and the rule is the same in every role. The side that accepted the connection gives a sign of life (TesseraFrames sign) where it read bytes of a message and wrote nothing for lookMicros since; the side that made it ends me where it wrote and read nothing at all, not even a sign, for silenceMicros since. Whichever of the two it is, whoever steps me calls lookAt:, and I count looks, one in lookMicros at most, and not the time alone: a process that stood still, or a machine that slept, has made one look in all that while and ends nothing for it. Two idle sides send nothing and may stay so for any time, and a sign is never answered. The accepting side ends nothing for silence: it could not open me again, and a client that makes one request after another steps nobody between them. It may give up a link on which nothing was asked for long (isIdleFor:; TesseraConnections endIdleAfter:). Whatever bytes arrive count, so that a large frame may take its time.
+
 A machine asks the issuer to certify its key on a connection of the same kind, which never opens (§6.5.3, 'Enrollment'): with a TesseraKeyAsking in the place of the opening I send its request, give it the answer and close (isDone), and at the identity authority's door a desk answers such a request in place of an opening message; there I close after the asker, or at the opening deadline, so that the answer leaves whole. Such a connection is pending for as long as it lasts, takes no place in the pools and carries nothing else.
 
 Every failure is a TesseraTrustRefused, a TesseraFrameError or a NetError, on which my owner closes me and sends nothing. My socket is a NetSocket, or whatever answers its messages."
 Class {
 	#name : #TesseraChannelLink,
 	#superclass : #IdentityObject,
-	#instVars : [ 'socket', 'opening', 'pools', 'deadline', 'secured', 'length', 'channel', 'reader', 'closed', 'ready', 'whenOpen', 'rekeyedAt', 'failure', 'paused', 'desk', 'done', 'waiting', 'waitingSize', 'movedAt', 'untaken' ],
+	#instVars : [ 'socket', 'opening', 'pools', 'deadline', 'secured', 'length', 'channel', 'reader', 'closed', 'ready', 'whenOpen', 'rekeyedAt', 'failure', 'paused', 'desk', 'done', 'waiting', 'waitingSize', 'movedAt', 'untaken', 'unanswered', 'looks', 'lookDueAt', 'idle' ],
 	#category : 'Tessera-Net'
 }
 
@@ -130,6 +132,10 @@ TesseraChannelLink >> setSocket: aSocket opening: anOpening pools: somePools at:
 	waitingSize := 0.
 	movedAt := nil.
 	untaken := false.
+	unanswered := false.
+	looks := 0.
+	idle := 0.
+	lookDueAt := aReading.
 	socket secureAs: (opening side = 0 ifTrue: [ #initiator ] ifFalse: [ #responder ])
 ]
 
@@ -238,6 +244,7 @@ TesseraChannelLink >> tesseraPull: milliseconds [
 	ready == false ifTrue: [ ^ #none ].
 	before := socket available.
 	pulled := socket tesseraPull: milliseconds.
+	pulled = #data ifTrue: [ self passed: self isInitiator not ].
 	(ready == true and: [ socket available - before < 4096 ]) ifTrue: [ ready := false ].
 	^ pulled
 ]
@@ -258,13 +265,14 @@ TesseraChannelLink >> openWaiting [
 
 { #category : #messages }
 TesseraChannelLink >> nextPayloadWithin: milliseconds [
-	"The next frame's payload, waiting for it at most milliseconds; NetError when none has arrived whole by then. For a client with nothing else to do."
+	"The next frame's payload, waiting for it at most milliseconds; NetError when none has arrived whole by then, and where the peer is silent for silenceMicros, which closes me (lookAt:). For a client with nothing else to do."
 	| limit var payload |
 	limit := SystemClock monotonicMillis + milliseconds.
-	[ (payload := self nextPayload) isNil ] whileTrue: [ | left |
-		left := limit - SystemClock monotonicMillis.
-		left > 0 ifFalse: [ ^ NetError signal: 'no frame within ' , milliseconds printString , ' ms' ].
-		self restAtMost: left ].
+	[ (payload := self nextPayload) isNil ] whileTrue: [ | now |
+		now := SystemClock monotonicMillis.
+		now < limit ifFalse: [ ^ NetError signal: 'no frame within ' , milliseconds printString , ' ms' ].
+		[ self lookAt: now * 1000 ] ifCurtailed: [ self close ].
+		self restAtMost: (limit min: lookDueAt // 1000) - now ].
 	^ payload
 ]
 
@@ -373,6 +381,7 @@ TesseraChannelLink >> send: someBytes [
 	"Send someBytes behind whatever waits: what the connection does not take now goes out in my owner's next passes (flushAt:). NetError where the connection ended, or where more would wait than waitingMaximum."
 	| sent |
 	waitingSize + someBytes size > self class waitingMaximum ifTrue: [ ^ NetError signal: 'the peer leaves more waiting than a link holds' ].
+	self passed: self isInitiator.
 	sent := waitingSize = 0
 		ifTrue: [ socket tesseraWrite: someBytes within: self class patienceMillis ]
 		ifFalse: [ 0 ].
@@ -423,4 +432,45 @@ TesseraChannelLink >> leaveAt: aReading [
 	"I answered a request to certify a key, which is all that such a connection carries (§6.5.3, 'What enrollment does not open'). The asker ends it once it has the answer: close at its end, at anything more it sends, and at the opening deadline. Closed at once, I could cut the answer short where the connection has not taken all of it."
 	((self isLateAt: aReading) or: [ (self tesseraPull: 1) ~= #none ]) ifTrue: [ self close ].
 	^ nil
+]
+
+{ #category : #bounds }
+TesseraChannelLink class >> lookMicros [
+	"The shortest time between two looks at a link's silence (lookAt:), and how long the accepting side leaves a message without anything written before it gives a sign: 1 s."
+	^ 1000000
+]
+
+{ #category : #bounds }
+TesseraChannelLink class >> silenceMicros [
+	"How long the side that made a connection waits, once it wrote, for anything at all to come before the link ends: 10 s, as long as a peer may take nothing (stallMicros)."
+	^ 10000000
+]
+
+{ #category : #silence }
+TesseraChannelLink >> lookAt: aReading [
+	"One look at my silence, the monotonic timer reading aReading; one that comes sooner than lookMicros after the last does nothing. Where the making side's words stand unanswered (passed:), the accepting side gives its sign at the second look that finds them so, and the making side signals a NetError once silenceMicros of looks have followed its first."
+	(self isOpen and: [ aReading >= lookDueAt ]) ifFalse: [ ^ self ].
+	lookDueAt := aReading + self class lookMicros.
+	idle := idle + 1.
+	unanswered ifFalse: [ ^ self ].
+	looks := looks + 1.
+	self isInitiator ifFalse: [
+		looks > 1 ifTrue: [ self send: TesseraFrames sign ].
+		^ self ].
+	looks > (self class silenceMicros // self class lookMicros) ifTrue: [ ^ NetError signal: 'the peer was silent for ' , (self class silenceMicros // 1000) printString , ' ms' ]
+]
+
+{ #category : #silence }
+TesseraChannelLink >> passed: isMakers [
+	"Bytes passed on my connection, isMakers where the side that made it wrote them. Its words stand unanswered from the first of them until anything comes back; what it says further meanwhile changes nothing."
+	isMakers ifTrue: [ idle := 0 ].
+	(isMakers and: [ unanswered ]) ifTrue: [ ^ self ].
+	unanswered := isMakers.
+	looks := 0
+]
+
+{ #category : #silence }
+TesseraChannelLink >> isIdleFor: someMicros [
+	"Whether the side that made the connection said nothing in the last someMicros of my looks (lookAt:). What the other side writes does not count: on a path that forgot the connection it would go on writing for ever."
+	^ idle * self class lookMicros >= someMicros
 ]

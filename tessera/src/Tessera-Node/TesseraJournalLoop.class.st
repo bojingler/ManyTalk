@@ -47,6 +47,7 @@ TesseraJournalLoop >> journal [
 { #category : #connections }
 TesseraJournalLoop >> listenOn: aPort [
 	"Listen at the place aPort (TesseraConnections), on loopback 0 for a port the system chooses, for replicas and a harness's callers (TesseraWireRoles admitsAtJournal:); answer the port."
+	connections endIdleAfter: TesseraConnections idleMicros.
 	port := connections listenOn: aPort admitting: [ :context | TesseraWireRoles admitsAtJournal: context ] whenOpen: nil.
 	^ port
 ]
