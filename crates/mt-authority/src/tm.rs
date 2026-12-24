@@ -1950,16 +1950,9 @@ impl<'a> Tx<'a> {
                 .map_err(ModeFault::Conflict);
         }
         // The extension (D.3 step 4): sample, revalidate, recheck, and only then `rv := s`.
-        let sample = GVC.fetch_max(version, Ordering::SeqCst).max(version);
-        window(Window::AfterSample);
-        if let Some(view) = self.view
-            && !retained_hold(tables, heap, view.family, view.head)
-        {
-            return Err(ModeFault::Conflict(Conflict::Doomed));
-        }
-        if !revalidate(tables, heap, [self.reads.entries()]) {
-            return Err(ModeFault::Conflict(Conflict::ReadInvalidated));
-        }
+        let sample = self
+            .sample_past(tables, heap, version, &mut window)
+            .map_err(ModeFault::Conflict)?;
         window(Window::AfterRevalidation);
         if !entry.holds(tables, heap) {
             return Err(ModeFault::Conflict(Conflict::ReadInvalidated));
@@ -1975,15 +1968,72 @@ impl<'a> Tx<'a> {
         // exhausted, the candidate's speculation lost (F.6), never an allocator failure.
         #[cfg(debug_assertions)]
         let _zone = mt_core::no_alloc::NoAllocZone::enter();
+        self.raise(sample);
+        self.reads
+            .record(heap, entry, key, limit)
+            .map_err(ModeFault::Conflict)
+    }
+
+    /// The first half of an extension (D.3 step 4; ADR-020 C.4): the clock sampled at or above
+    /// `version`, then the reads revalidated — a member's retained ones first, whose failure
+    /// dooms the transaction, then its own. Answers the sample, which [`raise`](Self::raise)
+    /// installs once the caller has made its own recheck.
+    fn sample_past(
+        &self,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        version: u64,
+        window: &mut impl FnMut(Window),
+    ) -> Result<u64, Conflict> {
+        let sample = GVC.fetch_max(version, Ordering::SeqCst).max(version);
+        window(Window::AfterSample);
+        if let Some(view) = self.view
+            && !retained_hold(tables, heap, view.family, view.head)
+        {
+            return Err(Conflict::Doomed);
+        }
+        if !revalidate(tables, heap, [self.reads.entries()]) {
+            return Err(Conflict::ReadInvalidated);
+        }
+        Ok(sample)
+    }
+
+    /// `rv := sample` at the end of an extension, a head raising its family's `rv` with it
+    /// (ADR-020 C.4). Allocation-free.
+    fn raise(&mut self, sample: u64) {
         *self.rv = sample;
         if let Some(view) = self.view
             && view.head
         {
             view.family.rv().fetch_max(sample, Ordering::SeqCst);
         }
-        self.reads
-            .record(heap, entry, key, limit)
-            .map_err(ModeFault::Conflict)
+    }
+
+    /// Extends the attempt's view past `position`, the clock position at which an event of another
+    /// execution gave back authority over owner-only storage (§3.4.1; ADR-019 C.2, D.3): nothing
+    /// when the read version covers it; otherwise D.3's extension without a location — sample,
+    /// revalidate, `rv := s` — so that every read the attempt keeps was still current after the
+    /// event. A stale read answers [`Conflict::ReadInvalidated`], a member's stale retained read
+    /// [`Conflict::Doomed`], as a shared read's extension does: no view contains both it and the
+    /// event. The owner-only storage itself enters no read set: from the event on nobody else
+    /// writes it while the attempt runs.
+    ///
+    /// Why `position <= rv` is enough: `position` is the clock the event read, plus one
+    /// (`ReturnPositions`), after everything done under the authority that ended; the clock only
+    /// grows, so the sample that set `rv` follows that read, and D.3's argument holds with the
+    /// event's read of the clock in the place of a write's.
+    pub fn extend_past(
+        &mut self,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        position: u64,
+    ) -> Result<(), Conflict> {
+        if position <= *self.rv {
+            return Ok(());
+        }
+        let sample = self.sample_past(tables, heap, position, &mut |_| {})?;
+        self.raise(sample);
+        Ok(())
     }
 
     /// C.3 steps 2–4 (ADR-020; H.6): the value and unit the family view holds for `location`, if
@@ -6733,6 +6783,60 @@ mod tests {
         // A refused extension changes no rv.
         let (_, rv, _, before, family_rv) = run(true, &[1]);
         assert_eq!((rv, family_rv), (before, before));
+    }
+
+    #[test]
+    fn a_view_extends_past_an_events_position_or_the_attempt_retries() {
+        // §3.4.1, ADR-019 C.2, D.3: authority that came back at a position within rv is taken as
+        // it is; past rv the clock is sampled at or above the position, the reads are revalidated
+        // and rv := s, with no read-set entry. A stale read is the attempt's retry and leaves rv
+        // alone; a member's stale retained read dooms its transaction; the head raises the
+        // family's rv, a candidate keeps its own (ADR-020 C.4).
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storages(&mut heap, &mut roots, 1, 4)[0];
+        let mut a = Record::new(1);
+        let start = a.rv;
+        a.tx().read(&tables, &heap, cell(s, 0)).unwrap();
+        assert_eq!(a.tx().extend_past(&tables, &heap, start), Ok(()));
+        assert_eq!(a.rv, start, "the view held the event");
+        assert_eq!(a.tx().extend_past(&tables, &heap, start + 4), Ok(()));
+        assert_eq!(a.rv, start + 4, "sampled at the position, a lazy clock");
+        assert_eq!(read_version(), start + 4, "the clock raised to it");
+        assert_eq!(a.reads.len(), 1, "the event is no read");
+        shared::write_cell(&heap, s, 0, int(7)).unwrap();
+        assert_eq!(
+            a.tx().extend_past(&tables, &heap, start + 4),
+            Ok(()),
+            "within rv nothing is revalidated"
+        );
+        assert_eq!(
+            a.tx().extend_past(&tables, &heap, start + 5),
+            Err(Conflict::ReadInvalidated)
+        );
+        assert_eq!(a.rv, start + 4);
+        // `stale`: 0 a read of R_P, 1 one of R_est, 2 the member's own.
+        let run = |head: bool, stale: Option<usize>| {
+            let family = family_reading(&tables, &heap, s);
+            let rv = family.rv_now();
+            let mut member = Record::member(2, &family);
+            let mut tx = member.view(&family, head);
+            tx.read(&tables, &heap, cell(s, 2)).unwrap();
+            if let Some(i) = stale {
+                shared::write_cell(&heap, s, i, int(9)).unwrap();
+            }
+            let extended = tx.extend_past(&tables, &heap, rv + 1);
+            (extended, *tx.rv - rv, family.rv_now() - rv)
+        };
+        assert_eq!(run(true, None), (Ok(()), 1, 1), "the family's rv raised");
+        assert_eq!(run(false, None), (Ok(()), 1, 0), "a candidate's own");
+        assert_eq!(run(true, Some(0)), (Err(Conflict::Doomed), 0, 0));
+        assert_eq!(run(false, Some(0)), (Err(Conflict::Doomed), 0, 0));
+        assert_eq!(run(true, Some(1)), (Err(Conflict::Doomed), 0, 0));
+        assert_eq!(run(false, Some(1)), (Ok(()), 1, 0), "no R_est in its view");
+        assert_eq!(run(true, Some(2)), (Err(Conflict::ReadInvalidated), 0, 0));
     }
 
     #[test]

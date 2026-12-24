@@ -506,7 +506,9 @@ cancellation point (F-34.3-009, F-34.3-195).
 - **Opacity.** Every shared read is validated against `rv` when it is made, and `rv` is extended
   only after the whole read set revalidates (D.3), so a live attempt never executes a bytecode on
   an inconsistent view; a read that cannot be made consistent retries at once. Owner-only storage
-  is private to the attempt (§3.4.1) and needs nothing.
+  is private to the attempt (§3.4.1) and needs nothing while the attempt keeps the authority; what
+  another execution's event gives it during the attempt it takes only under a view that contains
+  the event (amended by slice WS-RA, below).
 - **Older wins.** A commit that meets an orec another commit holds reads the holder's age from it
   (`TxLocked(age)`, A.1) and compares: the older spins (a commit is one allocation-free step,
   D.6), the younger releases what it locked and retries. No commit waits for a younger one, so no
@@ -611,6 +613,8 @@ for the attempt: region creation, conversion and transfer are refused inside it 
   log's size: slice WS-K71's amendment backs the filter with an exact index, so a unit is logged
   once per segment.)
 - No read-set entry, no orec, no validation, no conflict detection (§3.4.1: "should not").
+  Authority that comes back during the attempt is compared once, when the attempt takes it, and
+  may extend `rv` (amended by slice WS-RA, below).
 - Structural mutations of owned storage are refused rather than logged: `basicResize:` (H.2).
 
 **C.3 Lexical variables and captured cells (§17.2).**
@@ -4767,3 +4771,75 @@ conflict's retry and conflict, the retried commit, a cancellation's abort), `Awa
 retry that waits; a cancellation delivered at the retry point, an abort), `InspectorPrimitivesTest` (a commit, a crossing exception, the sums), and
 `mt-interp`'s `an_outer_witness_exhaustion_delivers_the_reservation_armed_at_its_delivery` (one
 abort by exhaustion, no retry).
+
+## Amendment (slice WS-RA: authority that comes back during an attempt, 2026-12-24)
+
+B.9 said that owner-only storage needs nothing. That holds for storage the attempt could reach when
+it began. Three events of another execution can give an attempt such storage later: the return of
+an ordinary grant (§4.16.1), which gives the issuer back its right to read and write, or after a
+read-only grant its right to write; the return of an allocation lease, explicit or a child's default
+one (§4.21.9); and the acceptance of a message whose unit becomes the property of the actor whose
+turn runs the attempt (§15.2). The storage then holds what the other execution wrote until the
+event. An attempt that had read shared storage before the event combined the two into a state that
+never existed, and committed it (§16.3), as 0.9.1 does.
+
+**The rule.** An attempt takes authority over owner-only storage only under a view that contains the
+last event that gave it back.
+
+- *The position.* The event records `GVC + 1`, a SeqCst load without a tick, in the record of every
+  subdivision it gives back (`ReturnPositions` in `Subdivision`): a grant's subtree, each range's
+  subdivision, each part of a union, a lease's fresh subdivision, an accepted unit's root. It does
+  so after the last access under the authority that ends and before the new authority is usable:
+  before the grant is removed, the default lease's `live` cleared or the region's domain changed.
+  There are two positions, for reads and for writes; a read-only grant's return raises the second
+  alone. The
+  plus one is an ordinary write's (D.3): the event's shared writes and its position may carry the
+  clock value the attempt sampled.
+- *Where they live.* Two 64-bit words in a record that exists anyway, a worker's batch slot
+  included; a promotion takes them along. Nothing is listed or freed: they go with the subdivision's
+  record. They do not wrap, and the image does not hold them, since no attempt spans a save.
+- *The comparison.* The barrier's two slow paths, `barrier_miss` and `resolve_object_in`, ask the
+  access mode (`AccessMode::takes_authority`) once the verdict admits owner-only storage and before
+  it is cached. `Plain` inlines the question away. An attempt's access takes the newest position on
+  the way from the subdivision to its root (`returned_since`). At or below `rv` it goes on; above,
+  `Tx::extend_past` makes D.3's extension without a location: sample, revalidate, `rv := s`. A
+  member revalidates its family's retained reads first, whose failure dooms the transaction, and a
+  head raises the family's `rv` (ADR-020 C.4). A failed revalidation is the conflict that retries
+  the attempt (B.6). The storage enters no read set.
+- *The fast path is unchanged.* The authority caches cannot hold a tag from before the event: every
+  acceptance of a grant flushes its issuer, nothing is cached while a grant suspends it, a lease's
+  fresh tag was admitted for nobody else, and a transfer flushes every context. A tag cached in the
+  attempt has passed the comparison; one cached before the attempt was given back before its first
+  sample.
+
+*Why `position ≤ rv` suffices.* The event read the clock at `position − 1 < rv`. The clock only
+grows, so that read precedes the sample that set `rv`, or the step that had raised the clock before
+it. Every shared write made before the event precedes the event's read, so D.3's argument holds with
+that read in the place of a write's own. The storage's words are ordered by the tables' lock, or by
+the default lease's `live`, as before.
+
+*Bulk and trusted reads.* Copies, `replaceFrom:to:with:startingAt:`, spread argument Arrays and the
+builders pass `resolve_object_in`. The failure export reads an exception's and a cause's fields by
+trusted access, so it asks first (`local_grants::view_of`); there and in the projections a conflict
+marks the export a retry (L.3), never an unreadable object, and `FailureDescription of:` retries the
+attempt.
+
+*What records nothing.* A transaction-local grant and default lease, whose return the family's order
+places (ADR-020 I); a grant over a `SharedStorage`, whose cells carry versions (D.3). A shared
+region's subdivision records its position, but nothing compares it, since its slots carry versions.
+Broader Level 0's chain is ordinary execution, not one view, and takes authority as `Plain` does.
+
+*Not covered.* An attempt that handles `AccessSuspended` and then repeats the access in the same
+attempt can see the refusal beside the storage given back: the refusal enters no view.
+
+An extension may be needless, as after an ordinary write under the lazy clock; it fails only when a
+shared read is stale.
+
+Tests: `AuthorityReturnTest`, a schedule ordered by checkpoints for each event and each way to the
+storage (12 of its 13 fail without the change; the other one holds that an attempt whose reads still
+hold goes on without a retry); in `mt-authority`
+`a_view_extends_past_an_events_position_or_the_attempt_retries`,
+`the_slow_path_takes_owner_only_authority_through_the_mode_before_it_caches`,
+`a_returned_ordinary_grant_records_the_clock_position_of_what_it_gives_back`,
+`an_ended_allocation_lease_records_the_clock_position_of_its_fresh_storage` and
+`a_slot_keeps_the_clock_position_of_its_leases_end_through_its_promotion`.

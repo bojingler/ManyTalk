@@ -132,7 +132,7 @@
 use mt_authority::boundary::{self, Mode, Recipient};
 use mt_authority::shared::CellError;
 use mt_authority::tm::{Conflict, VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
-use mt_authority::{Access, ModeFault};
+use mt_authority::{Access, AccessFault, ModeFault};
 use mt_core::layout::{
     class_object, exception_escape_schema as es, exception_object, failure_description as fd,
     well_known_classes as w,
@@ -661,6 +661,13 @@ impl Encoder<'_> {
                 Refused::Layout => Err(VmError::Layout(what)),
             },
         }
+    }
+
+    /// Marks the export a retry for `conflict`: the attempt cannot take authority that came back
+    /// while it ran under a view that keeps its reads (§3.4.1; ADR-019 C.2).
+    pub(crate) fn conflicted(&mut self, conflict: Conflict) {
+        self.retry = true;
+        self.exhausted |= conflict == Conflict::Exhausted;
     }
 
     /// `value` as the description holds it (ADR-019 L.3): itself — a reference outside the
@@ -1300,6 +1307,12 @@ fn encode_one(
     encoder: &mut Encoder<'_>,
     exception: Oop,
 ) -> Attempt<(Oop, Option<usize>)> {
+    // The fields of the exception, or of a cause, are read by trusted access: an attempt's view
+    // must contain the event that last gave its storage back (§3.4.1; ADR-019 C.2).
+    if let Err(conflict) = mt_interp::local_grants::view_of(interp, heap, process, exception) {
+        encoder.conflicted(conflict);
+        return Ok(Ok((interp.nil(), None)));
+    }
     let class = interp.class_of(heap, exception)?;
     let class_name = rt_slot(heap, class, class_object::NAME)?;
     let schema = schema_of(interp, heap, class)?;
@@ -1699,10 +1712,20 @@ pub fn prim_encode(
         return fail();
     }
     // The encoder reads by trusted access: the caller must hold read authority itself.
-    if mt_interp::local_grants::resolve_object_of(interp, heap, process, exception, Access::Read)
-        .is_err()
+    match mt_interp::local_grants::resolve_object_of(interp, heap, process, exception, Access::Read)
     {
-        return fail();
+        Ok(_) => {}
+        // Authority that came back while the attempt ran, which no view of it can take with its
+        // reads (§3.4.1; ADR-019 C.2, B.6): the attempt's retry, not the primitive's failure.
+        Err(AccessFault::Conflict(conflict)) => {
+            return Ok(PrimResult::Control(interp.retry_attempt_for(
+                heap,
+                process,
+                RetryWait::None,
+                Some(conflict),
+            )));
+        }
+        Err(_) => return fail(),
     }
     match encode(
         interp,
@@ -1831,10 +1854,7 @@ mod tests {
             }
         }
         assert_eq!(
-            refused(
-                ModeFault::Access(mt_authority::AccessFault::Suspended),
-                true
-            ),
+            refused(ModeFault::Access(AccessFault::Suspended), true),
             Refused::Unreadable
         );
         for error in [CellError::Bounds, CellError::Corrupt] {

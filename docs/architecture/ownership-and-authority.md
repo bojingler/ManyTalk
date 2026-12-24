@@ -19,7 +19,9 @@ Runtime-protected structures reference each other by id, never by address:
 - `Domain = Process(pid) | Actor(aid) | Shared | Escrow | Discarded | Runtime`; an `aid` is an
   actor table slot and its generation (M4 slice 0).
 - `Region { domain, root_sub, sealed, escrow, grant_tree, range_grants }`
-- `Subdivision { region, parent, children, kind: Registered | Fresh(LeaseIdx) | Default(Pid) }`
+- `Subdivision { region, parent, children, kind: Registered | Fresh(LeaseIdx) | Default(Pid),
+  returned }`; `returned` holds the clock positions at which reading and writing its storage last
+  came back (below)
 - `Footprint = Sub(id) | Range { obj, first, len, layout_ver } | Union(..)`
 - `Lease { kind: Exclusive | ReadOnly | Alloc { dest, delegable, quota, fresh_sub }, footprint,
   principal, issuer, lifetime, state, grant_class: Ordinary | TransactionLocal(age),
@@ -87,6 +89,14 @@ A miss refills the sets in one cold call and re-executes the bytecode. The slow 
 subdivision → region → grant tree → the process's leases, and fails with `OwnershipError` before
 touching contents. The barrier costs 2.2–2.4 % in dispatch-bound interpreter code (ADR-002
 Evidence).
+
+**Authority that comes back** (§3.4.1; ADR-019's amendment of slice WS-RA). The return of an
+ordinary grant, the end of an allocation lease and an actor's acceptance of a unit record a position
+of the global version clock on each subdivision they give back, before the authority is usable. The
+slow path asks the access mode before it admits owner-only storage (`AccessMode::takes_authority`):
+ordinary execution goes on without a look, and a transaction's attempt extends its view past the
+position or retries ([part 6](transactions.md#what-needs-conflict-detection)). A hit asks nothing,
+because no cache keeps a tag from before the event.
 
 **The caches** (ADR-021 E.4 a, c; WS-P1.2):
 

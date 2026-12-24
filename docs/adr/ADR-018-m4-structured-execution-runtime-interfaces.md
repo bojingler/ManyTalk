@@ -508,6 +508,9 @@ transaction-local grants reuse the encoding and the `PENDING_EXTERNAL` bit for t
   the world: a return only *restores* authority, and a restored verdict was never cached as a
   denial; the returning holder flushes its own caches. The borrower's writes are ordered before
   the issuer's next access by the tables' lock and the issuer's wake at join (ADR-015 H3).
+  *Amended by slice WS-RA:* removing an ordinary grant, or ending a default allocation lease (A9.1),
+  first records the global clock's position on each subdivision it gives back, so that an attempt
+  of the issuer's takes the authority under a view that contains the return (ADR-019's amendment).
 
 #### B.7 Disjoint plans and sequential lending (§4.16.3–4.16.4, §14.2)
 

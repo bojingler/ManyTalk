@@ -254,11 +254,11 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use mt_authority::tm::{self, Location, Tx};
-use mt_authority::{AccessFault, AccessMode, ModeFault, Plain, SharedTables};
+use mt_authority::tm::{self, Conflict, Location, Tx};
+use mt_authority::{Access, AccessFault, AccessMode, ModeFault, Plain, SharedTables};
 use mt_core::layout::{global_binding, process_object, shared_storage_object, well_known_classes};
 use mt_core::no_alloc::NoAllocZone;
-use mt_core::{AttemptId, Format, Oop};
+use mt_core::{AttemptId, Format, Oop, Tag};
 use mt_heap::Heap;
 use mt_ledger::MinimalFailure;
 use mt_process::attempt::{ChunkRanges, EntryCheckpoint, Labels, UndoEntry, Undone};
@@ -1371,6 +1371,36 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
         self.attempt
             .as_deref()
             .is_some_and(|attempt| crate::local_grants::awaits_turn(attempt, decider))
+    }
+
+    /// §3.4.1, ADR-019 C.2, D.3: authority over owner-only storage that an event of another
+    /// execution gave back past the attempt's read version — a grant's or a lease's return, a
+    /// unit's acceptance by the actor whose turn runs the attempt — is taken only under a view
+    /// extended past the event, else the attempt retries. Broader Level 0's chain is ordinary
+    /// execution, not one view (ADR-028 C.2): it takes the authority as `Plain` does.
+    fn takes_authority(
+        &mut self,
+        tables: &SharedTables,
+        heap: Option<&Heap>,
+        tag: Tag,
+        op: Access,
+    ) -> Result<(), Conflict> {
+        let Some(attempt) = self.attempt.as_deref_mut() else {
+            return Ok(());
+        };
+        if chain_record::<CHAIN>(attempt) {
+            return Ok(());
+        }
+        let position = tables.returned_since(tag, op);
+        if position <= attempt.rv {
+            return Ok(());
+        }
+        match heap {
+            Some(heap) => tx(attempt).extend_past(tables, heap, position),
+            // A check by tag alone holds no heap to revalidate the reads in: the next attempt
+            // samples the clock past the event.
+            None => Err(Conflict::AuthorityChanged),
+        }
     }
 }
 

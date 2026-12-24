@@ -1,0 +1,477 @@
+"Authority that comes back while a transaction's attempt runs (spec §3.4.1, §16.3, §16.4; ADR-019
+C.2, D.3; ADR-018 B.6). Owner-only storage carries no versions: an attempt reads and writes it
+plainly, because nobody else can reach it. Three events of another execution can give an attempt
+such storage after it began: the return of a borrow, the return of an allocation lease, explicit or
+a child's default one, and the acceptance of a message whose unit becomes the property of the
+actor whose turn runs the attempt. What the storage then holds is newer than the attempt's first
+shared reads may be, so the attempt uses the authority only under a view that contains the event: it
+extends its read version past the event, which revalidates its shared reads, and retries when one is
+stale.
+
+Every schedule has one form. The attempt reads a shared flag, 0, and lets the other execution go on;
+that one sets the flag to 1, writes the owner-only storage and gives it back; then the attempt
+reaches the storage. No serialization has the flag's 0 beside the storage's new contents, so the
+attempt must run again and answer #(1 1), having begun twice. Where the other execution leaves the
+flag alone, the extension succeeds and the attempt begins once. The orders are made with
+checkpoints, whose arrivals no rollback undoes: Checkpoint await: answers at once in the second
+attempt. Each round names its checkpoints apart, so that a test makes several rounds."
+Class {
+	#name : #AuthorityReturnTest,
+	#superclass : #TestCase,
+	#category : 'Kernel-Tests'
+}
+
+{ #category : #rounds }
+AuthorityReturnTest class >> mark: aSymbol round: aString [
+	"The checkpoint name of the mark aSymbol in the round aString."
+	^ (aSymbol , aString) asSymbol
+]
+
+{ #category : #rounds }
+AuthorityReturnTest class >> attemptRound: aString flag: aFlag reading: aBlock [
+	"One transaction: the flag read, the other execution let go and awaited, then what aBlock
+	answers of the storage that came back. Answers { the flag. aBlock's answer }."
+	^ Transaction atomic: [ | first second |
+		first := aFlag at: 1.
+		Checkpoint reach: (self mark: #attemptRead round: aString).
+		Checkpoint await: (self mark: #givenBack round: aString).
+		second := aBlock value.
+		first = second ifFalse: [ Checkpoint reach: (self mark: #mixed round: aString) ].
+		{ first. second } ]
+]
+
+{ #category : #rounds }
+AuthorityReturnTest class >> borrowRound: aString of: anObject footprint: aFootprint setting: aNumber changing: aChange reading: aReading [
+	^ self
+		borrowRound: aString
+		of: anObject
+		footprint: aFootprint
+		setting: aNumber
+		changing: aChange
+		readingWith: [ self perform: aReading with: anObject ]
+]
+
+{ #category : #rounds }
+AuthorityReturnTest class >> borrowRound: aString of: anObject footprint: aFootprint setting: aNumber changing: aChange readingWith: aBlock [
+	^ self
+		borrowRound: aString
+		of: anObject
+		footprint: aFootprint
+		setting: aNumber
+		changing: aChange
+		attempting: [ :flag | self attemptRound: aString flag: flag reading: aBlock ]
+]
+
+{ #category : #rounds }
+AuthorityReturnTest class >> borrowRound: aString of: anObject footprint: aFootprint setting: aNumber changing: aChange attempting: aBlock [
+	"A child holds an exclusive borrow of anObject while the scope's owner begins an attempt; it sets
+	the flag to aNumber, evaluates aChange with the object and returns its borrow. Answers aBlock's
+	answer for the flag: aBlock runs the attempt."
+	| flag |
+	flag := SharedStorage size: 1 initial: 0.
+	^ TaskScope run: [ :scope |
+		scope
+			fork: [ :authority |
+				Checkpoint await: (self mark: #attemptRead round: aString).
+				aNumber = 0 ifFalse: [ flag at: 1 put: aNumber ].
+				self perform: aChange with: anObject.
+				authority leases first return.
+				Checkpoint reach: (self mark: #givenBack round: aString) ]
+			under: (BorrowRequest exclusive: aFootprint).
+		aBlock value: flag ]
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> writeSlot: anArray [
+	anArray at: 1 put: 1
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> readSlot: anArray [
+	^ anArray at: 1
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> writeAndReadSlot: anArray [
+	"The attempt's first access is a write."
+	anArray at: 2 put: 7.
+	^ anArray at: 1
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> readCopy: anArray [
+	^ anArray copy at: 1
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> readReplaced: anArray [
+	"replaceFrom:to:with:startingAt: reads the storage in one bulk access."
+	^ (Array new: 2)
+		replaceFrom: 1 to: 2 with: anArray startingAt: 1;
+		at: 1
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> readArguments: anArray [
+	"A primitive that spreads an Array reads it at once."
+	^ [ :a :b | a ] valueWithArguments: anArray
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> appendTo: aStringBuilder [
+	aStringBuilder nextPutAll: 'X'
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> readContents: aStringBuilder [
+	"1 when the builder holds what appendTo: appended to its eight characters."
+	^ aStringBuilder contents size - 8
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> readThroughAMember: anArray footprint: aFootprint [
+	"A closed child of the attempt reads the slot under a transaction-local borrow the attempt
+	grants it: the grant takes no access of the attempt's own."
+	^ (#(1)
+		parallelCollect: [ :i | anArray at: 1 ]
+		under: (BorrowRequest exclusiveEach: { aFootprint })) first
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> changeText: anException [
+	anException messageText: 'changed'
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> readDescription: anException [
+	"1 when the description the trusted encoder makes of anException has the changed text."
+	^ (FailureDescription of: anException) messageText = 'changed' ifTrue: [ 1 ] ifFalse: [ 0 ]
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> readDescriptionOfCause: anException [
+	"As readDescription:, with anException the cause of a failure of the attempt's own, which the
+	encoder reaches by itself."
+	| outer |
+	outer := Error new messageText: 'outer'; cause: anException; yourself.
+	^ (FailureDescription of: outer) causes first messageText = 'changed'
+		ifTrue: [ 1 ]
+		ifFalse: [ 0 ]
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> changeReport: aReport [
+	aReport setSource: 'changed' errors: nil tree: nil
+]
+
+{ #category : #rounds }
+AuthorityReturnTest class >> awaitLeaseReturns: aNumber [
+	"Yield until the runtime recorded aNumber lease returns (#leaseReturned, ADR-018 I): the last
+	one of a child is recorded once its default allocation lease has ended too."
+	[ (RuntimeDiagnostics checkpointTrace count: [ :each | each == #leaseReturned ]) < aNumber ]
+		whileTrue: [ Processor yield ]
+]
+
+{ #category : #rounds }
+AuthorityReturnTest class >> nodeGrownIn: aRegion explicitly: aBoolean flag: aFlag [
+	"A child allocates an Array in aRegion's domain — under an explicit allocation lease, or under
+	its default one —, installs it in a slot it borrows and returns that borrow; the owner takes the
+	reference and begins its attempt; then the child writes the Array and its lease ends. Answers
+	what the attempt saw."
+	| slots footprint plan |
+	slots := aRegion allocateDuring: [ Array new: 1 ].
+	footprint := aRegion registerSubregionContaining: (Array with: slots).
+	plan := aBoolean
+		ifTrue: [ CapturePlan
+			snapshotting: nil
+			borrowing: { BorrowRequest exclusive: footprint }
+			allocating: { AllocationRequest into: aRegion named: #growth } ]
+		ifFalse: [ CapturePlan
+			snapshotting: nil
+			borrowing: {
+				BorrowRequest exclusive: footprint.
+				BorrowRequest exclusive: (self heldBorrowIn: aRegion) }
+			allocating: nil ].
+	^ aRegion allocateDuring: [
+		TaskScope run: [ :scope | | node |
+			scope
+				fork: [ :authority | | mine |
+					mine := aBoolean
+						ifTrue: [
+							(authority allocationNamed: #growth)
+								allocateDuring: [ (Array new: 1) at: 1 put: 0; yourself ] ]
+						ifFalse: [ (Array new: 1) at: 1 put: 0; yourself ].
+					slots at: 1 put: mine.
+					authority leases first return.
+					Checkpoint reach: #installed.
+					Checkpoint await: #attemptReadGrown.
+					aFlag at: 1 put: 1.
+					mine at: 1 put: 1 ]
+				under: plan.
+			Checkpoint await: #installed.
+			node := slots at: 1.
+			Transaction atomic: [ | first second |
+				first := aFlag at: 1.
+				Checkpoint reach: #attemptReadGrown.
+				self awaitLeaseReturns: 2.
+				second := node at: 1.
+				first = second ifFalse: [ Checkpoint reach: #mixedGrown ].
+				{ first. second } ] ] ]
+]
+
+{ #category : #rounds }
+AuthorityReturnTest class >> heldBorrowIn: aRegion [
+	"A footprint of its own, whose borrow a child keeps until it settles: the runtime records the
+	#leaseReturned of a settling holder of leases."
+	^ aRegion registerSubregionContaining: (Array with: (aRegion allocateDuring: [ Array new: 1 ]))
+]
+
+{ #category : #rounds }
+AuthorityReturnTest >> arrivalsAt: aSymbol round: aString [
+	"How many times the round's mark was passed: arrivals survive rollback (ADR-019 P)."
+	| name |
+	name := AuthorityReturnTest mark: aSymbol round: aString.
+	^ RuntimeDiagnostics checkpointTrace count: [ :each | each == name ]
+]
+
+{ #category : #rounds }
+AuthorityReturnTest >> borrowRound: aString setting: aNumber reading: aReading [
+	| region array footprint |
+	region := OwnedRegion create.
+	array := region allocateDuring: [ (Array new: 2) at: 1 put: 0; at: 2 put: 0; yourself ].
+	footprint := region registerSubregionContaining: (Array with: array).
+	^ AuthorityReturnTest
+		borrowRound: aString
+		of: array
+		footprint: footprint
+		setting: aNumber
+		changing: #writeSlot:
+		reading: aReading
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testAnExclusiveBorrowReturnedInAnAttempt [
+	"A child's exclusive borrow returns after the attempt read the flag, read by a slot access and by
+	the bulk primitives: the attempt runs again and never sees the mixed state."
+	#(#readSlot: #readCopy: #readReplaced: #readArguments:) do: [ :reading |
+		| round |
+		round := reading asString.
+		self assert: #(1 1) equals: (self borrowRound: round setting: 1 reading: reading).
+		self assert: 2 equals: (self arrivalsAt: #attemptRead round: round).
+		self assert: 0 equals: (self arrivalsAt: #mixed round: round) ]
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testAnAttemptWhoseReadsStillHoldGoesOn [
+	"The other execution leaves the flag alone: the view extends past the return, and the attempt
+	that began before it commits what the storage holds now, without a retry."
+	#(#readSlot: #readCopy: #readReplaced: #readArguments:) do: [ :reading |
+		| round |
+		round := reading asString.
+		self assert: #(0 1) equals: (self borrowRound: round setting: 0 reading: reading).
+		self assert: 1 equals: (self arrivalsAt: #attemptRead round: round) ]
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testARangeBorrowReturnedInAnAttempt [
+	"The borrow covers one slot of the Array; the attempt reaches the slot, and the whole Array, in
+	one access each."
+	#(#readSlot: #readCopy:) do: [ :reading |
+		| round region array footprint |
+		round := reading asString.
+		region := OwnedRegion create.
+		array := region allocateDuring: [ (Array new: 2) at: 1 put: 0; at: 2 put: 0; yourself ].
+		footprint := region registerRangeOf: array from: 1 length: 1.
+		self assert: #(1 1) equals: (AuthorityReturnTest
+			borrowRound: round of: array footprint: footprint setting: 1 changing: #writeSlot: reading: reading).
+		self assert: 2 equals: (self arrivalsAt: #attemptRead round: round).
+		self assert: 0 equals: (self arrivalsAt: #mixed round: round) ]
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testAReturnedByteBufferIsReadUnderAViewWithTheReturn [
+	"Bytes and a StringBuilder's buffer, which the string primitives read in bulk."
+	| region bytes texts builder |
+	region := OwnedRegion create.
+	bytes := region allocateDuring: [ ByteBuffer new: 4 ].
+	self assert: #(1 1) equals: (AuthorityReturnTest
+		borrowRound: 'bytes' of: bytes
+		footprint: (region registerSubregionContaining: (Array with: bytes))
+		setting: 1 changing: #writeSlot: reading: #readSlot:).
+	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'bytes').
+	texts := OwnedRegion create.
+	builder := texts allocateDuring: [ StringBuilder new nextPutAll: 'abcdefgh'; yourself ].
+	self assert: #(1 1) equals: (AuthorityReturnTest
+		borrowRound: 'builder' of: builder
+		footprint: texts control wholeRegionFootprint
+		setting: 1 changing: #appendTo: reading: #readContents:).
+	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'builder')
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testAReadOnlyBorrowReturnedInAnAttemptGivesBackTheRightToWrite [
+	"While the child reads under a read-only borrow the owner may read, not write. The attempt
+	reads the flag, 0; the child sets it, reads the slot, 0, and returns; the attempt writes the
+	slot. Its view must hold the return, else it would come before the child, by the flag, and after
+	it, by the slot. It writes no shared location, so that no commit would validate its reads."
+	| region array footprint flag seen |
+	flag := SharedStorage size: 1 initial: 0.
+	region := OwnedRegion create.
+	array := region allocateDuring: [ (Array new: 1) at: 1 put: 0; yourself ].
+	footprint := region registerSubregionContaining: (Array with: array).
+	seen := TaskScope run: [ :scope | | reader attempt |
+		reader := scope
+			fork: [ :authority | | value |
+				Checkpoint await: #attemptReadOnly.
+				flag at: 1 put: 1.
+				value := array at: 1.
+				authority leases first return.
+				Checkpoint reach: #givenBackReadOnly.
+				value ]
+			under: (BorrowRequest readOnly: footprint).
+		attempt := Transaction atomic: [ | first |
+			first := flag at: 1.
+			array at: 1.
+			Checkpoint reach: #attemptReadOnly.
+			Checkpoint await: #givenBackReadOnly.
+			array at: 1 put: 1.
+			first ].
+		{ attempt. reader value } ].
+	self assert: #(1 0) equals: seen.
+	self assert: 1 equals: (array at: 1).
+	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'Only')
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testAnAllocationLeaseEndedInAnAttempt [
+	"The fresh storage of a child's allocation lease comes back to the owner of its destination when
+	the child settles."
+	| flag |
+	flag := SharedStorage size: 1 initial: 0.
+	self
+		assert: #(1 1)
+		equals: (AuthorityReturnTest nodeGrownIn: OwnedRegion create explicitly: true flag: flag).
+	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'Grown').
+	self assert: 0 equals: (self arrivalsAt: #mixed round: 'Grown')
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testADefaultAllocationLeaseEndedInAnAttempt [
+	"As testAnAllocationLeaseEndedInAnAttempt for a child without a lease in its plan, which
+	allocates under its default one (§4.3)."
+	| flag |
+	flag := SharedStorage size: 1 initial: 0.
+	self
+		assert: #(1 1)
+		equals: (AuthorityReturnTest nodeGrownIn: OwnedRegion create explicitly: false flag: flag).
+	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'Grown').
+	self assert: 0 equals: (self arrivalsAt: #mixed round: 'Grown')
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testAClosedChildTakesReturnedAuthorityUnderTheTransactionsView [
+	"The attempt read the flag before the borrow came back, and lends the storage to a closed child
+	afterwards: the child's access finds the attempt's read stale, and the whole transaction runs
+	again (§16.4, §20.4)."
+	| region array footprint |
+	region := OwnedRegion create.
+	array := region allocateDuring: [ (Array new: 2) at: 1 put: 0; yourself ].
+	footprint := region registerSubregionContaining: (Array with: array).
+	self assert: #(1 1) equals: (AuthorityReturnTest
+		borrowRound: 'member' of: array footprint: footprint setting: 1 changing: #writeSlot:
+		readingWith: [ AuthorityReturnTest readThroughAMember: array footprint: footprint ]).
+	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'member').
+	self assert: 0 equals: (self arrivalsAt: #mixed round: 'member')
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testALayerTakesReturnedAuthorityUnderTheTransactionsView [
+	"The access runs in an atomicNested: layer of the attempt that read the flag."
+	| region array |
+	region := OwnedRegion create.
+	array := region allocateDuring: [ (Array new: 2) at: 1 put: 0; yourself ].
+	self assert: #(1 1) equals: (AuthorityReturnTest
+		borrowRound: 'layer' of: array
+		footprint: (region registerSubregionContaining: (Array with: array))
+		setting: 1 changing: #writeSlot:
+		readingWith: [ Transaction atomicNested: [ array at: 1 ] ]).
+	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'layer').
+	self assert: 0 equals: (self arrivalsAt: #mixed round: 'layer')
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testAUnitAcceptedByTheActorWhoseTurnRunsTheAttempt [
+	"The turn sent the unit away and kept an alias; the other actor's turn writes the unit and
+	sends it back while the first turn's attempt runs: from the message's acceptance on the unit
+	is the actor's, not from the turn that will handle the message (§14.2, §15.2)."
+	| log first second |
+	log := SharedStorage size: 3 initial: 0.
+	first := (Actor
+		spawn: AuthorityReturnActor
+		with: (ActorSpec build: [ :spec | spec name: 'first'; arguments: log ])) reference.
+	second := (Actor
+		spawn: AuthorityReturnActor
+		with: (ActorSpec build: [ :spec | spec name: 'second'; arguments: log ])) reference.
+	first send: #keepAliasAndSendTo: with: second.
+	(first request: #yourself) value.
+	self assert: #(1 1) equals: { log at: 2. log at: 3 }.
+	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'message').
+	self assert: 0 equals: (self arrivalsAt: #mixed round: 'message')
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testADescriptionOfAReturnedExceptionHoldsTheReturn [
+	"FailureDescription of: inside the attempt: the exception that came back, or a cause of one the
+	attempt made. A read the attempt cannot keep is its retry, not a failure to describe."
+	#(#readDescription: #readDescriptionOfCause:) do: [ :reading |
+		| round region exception |
+		round := reading asString.
+		region := OwnedRegion create.
+		exception := region allocateDuring: [ Error new messageText: 'entry'; yourself ].
+		self assert: #(1 1) equals: (AuthorityReturnTest
+			borrowRound: round of: exception
+			footprint: (region registerSubregionContaining: (Array with: exception))
+			setting: 1 changing: #changeText: reading: reading).
+		self assert: 2 equals: (self arrivalsAt: #attemptRead round: round).
+		self assert: 0 equals: (self arrivalsAt: #mixed round: round) ]
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testAFailureLeavesTheAttemptWithOneView [
+	"The attempt fails with the flag it read in the failure's text and the object that came back in
+	a #projection field (ADR-016 §3): what crosses the abort boundary is one view, so the export
+	retries instead of describing the object, or of calling it unreadable (ADR-019 L.3)."
+	| region report seen |
+	region := OwnedRegion create.
+	report := region allocateDuring: [ ProjectionReportFixture source: 'entry' errors: nil tree: nil ].
+	seen := AuthorityReturnTest
+		borrowRound: 'failure' of: report
+		footprint: (region registerSubregionContaining: (Array with: report))
+		setting: 1 changing: #changeReport:
+		attempting: [ :flag |
+			[ Transaction atomic: [ | first |
+				first := flag at: 1.
+				Checkpoint reach: #attemptReadfailure.
+				Checkpoint await: #givenBackfailure.
+				(ProjectionFailureFixture report: report) signal: first printString ] ]
+				on: ProjectionFailureFixture
+				do: [ :e | e return: { e messageText. e report fieldAt: #source } ] ].
+	self assert: #('1' 'changed') equals: seen.
+	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'failure')
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testCompiledAccessesTakeReturnedAuthorityUnderAViewWithTheReturn [
+	"The accesses run often inside an attempt over an Array of the owner's before the round, so that
+	under the JIT the round's attempt runs their compiled form (ADR-036 D.3), whose inline test of
+	the barrier's cache misses like the interpreter's; without the JIT the test repeats the others."
+	| own |
+	own := (Array new: 2) at: 1 put: 0; at: 2 put: 0; yourself.
+	#(#readSlot: #writeAndReadSlot:) do: [ :reading |
+		| round |
+		round := 'compiled' , reading asString.
+		Transaction atomic: [ 1 to: 5000 do: [ :i | AuthorityReturnTest perform: reading with: own ] ].
+		self assert: #(1 1) equals: (self borrowRound: round setting: 1 reading: reading).
+		self assert: 2 equals: (self arrivalsAt: #attemptRead round: round).
+		self assert: 0 equals: (self arrivalsAt: #mixed round: round) ]
+]

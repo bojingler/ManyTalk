@@ -471,6 +471,12 @@ impl SharedTables {
         self.read().verdict_at(ctx, tag, op, probe)
     }
 
+    /// [`AuthorityTables::returned_since`]: the newest position at which authority for `op` over
+    /// storage tagged `tag` came back by an event of another execution (ADR-019 C.2).
+    pub fn returned_since(&self, tag: Tag, op: Access) -> u64 {
+        self.read().returned_since(tag, op)
+    }
+
     /// [`AuthorityTables::register_subregion`].
     pub fn register_subregion(
         &self,

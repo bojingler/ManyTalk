@@ -51,7 +51,9 @@ use std::sync::{Arc, OnceLock};
 
 use mt_core::Pid;
 
-use crate::tables::{RegionId, RetiredKind, Subdivision, SubdivisionId, SubdivisionKind};
+use crate::tables::{
+    RegionId, RetiredKind, ReturnPositions, Subdivision, SubdivisionId, SubdivisionKind,
+};
 
 /// How many tags a worker's batch reserves at a time (ADR-021 E.4 (f): chosen by measurement,
 /// slice WS-A11.5 — `sched_costs --only subdivisions` with 16, 64 and 256; the notes of ADR-021).
@@ -154,11 +156,17 @@ impl BatchSlot {
 
     /// Ends the default lease (its holder settled; under the tables' read lock, allocation-free):
     /// `Some(true)` when a live one ended, `Some(false)` when it had ended, `None` when the slot no
-    /// longer answers for its record (the tables' maps do).
+    /// longer answers for its record (the tables' maps do). The position at which the storage
+    /// comes back (§3.4.1; ADR-019 C.2) is stored before the state says so.
     pub(crate) fn end(&self) -> Option<bool> {
         let state = self.state.load(Ordering::Acquire);
         if state & PHASE != ACTIVE {
             return None;
+        }
+        if state & LIVE != 0
+            && let Some(record) = self.record.get()
+        {
+            record.returned.record(false);
         }
         Some(
             self.update_active(|s| (s & LIVE != 0).then_some(s & !LIVE))
@@ -322,6 +330,7 @@ impl SubdivisionBatch {
             range_grants: 0,
             valid: true,
             retired_children: 0,
+            returned: ReturnPositions::default(),
         };
         if slot.record.set(record).is_err() {
             return None;
@@ -530,6 +539,29 @@ mod tests {
             Err("registered subregions or ranges"),
             "a slot's record is a child of the root"
         );
+    }
+
+    #[test]
+    fn a_slot_keeps_the_clock_position_of_its_leases_end_through_its_promotion() {
+        // §3.4.1, ADR-019 C.2: a default lease that ends in its worker's slot records the clock
+        // plus one there, a second end does not move it, and the record's promotion into the map
+        // takes it along.
+        use crate::shared::{GVC, clock_lock};
+        let _clock = clock_lock();
+        let (mut t, region, root, _) = world();
+        let batch = open(&mut t, 2);
+        let sub = batch.take(Pid(7), region, root, false).unwrap();
+        assert_eq!(t.returned_since(sub.tag(), Access::Read), 0);
+        GVC.fetch_add(1, Ordering::SeqCst);
+        let position = GVC.load(Ordering::SeqCst) + 1;
+        assert_eq!(t.end_default_shared(Pid(7), Some(sub)), Some(true));
+        assert_eq!(t.returned_since(sub.tag(), Access::Read), position);
+        GVC.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(t.end_default_shared(Pid(7), Some(sub)), Some(false));
+        assert!(t.is_batched(sub) && t.promote(sub, true) && !t.is_batched(sub));
+        for op in [Access::Read, Access::Write] {
+            assert_eq!(t.returned_since(sub.tag(), op), position);
+        }
     }
 
     #[test]

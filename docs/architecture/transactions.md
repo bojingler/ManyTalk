@@ -29,6 +29,16 @@ Instrumentation follows authority (Foundation §3.4.1, as revised on 2026-10-19;
 - **Needs none:** process-owned, actor-owned and borrowed storage, which is single-writer for an
   attempt; and sealed class-side and global bindings (ADR-014), which are immutable.
 
+**Authority that comes back during an attempt** (ADR-019's amendment of slice WS-RA). Another
+execution can give an attempt owner-only storage after it began: by returning a borrow or an
+allocation lease, or by a message whose unit the actor of the running turn accepts. The event leaves
+its clock position on the storage's subdivision. The attempt's first access afterwards compares it
+with the read version and, if it is later, extends the view past it as a shared read does (sample,
+revalidate, raise), or retries. The storage enters no read set. Closed children do the same with
+their own read version, bulk primitives through `resolve_object_in`, and the failure export through
+`local_grants::view_of`. A transaction-local grant's return records nothing, since the family's
+order places it. An attempt that handles `AccessSuspended` and then repeats the access is not covered.
+
 There is one TM in both executors (ADR-019). Mode-specialised dispatch (`Plain` and `InAttempt`;
 [part 3](ownership-and-authority.md#attempt-modes)) decides how a store or a conflict is treated;
 there is no `TxPolicy` trait (ADR-019).
@@ -494,8 +504,9 @@ The failure export reads what the execution that fails sees (§19.2; ADR-019 L.3
   the rest. A settlement exports after B.7 rolled the attempt back, and ordinary execution has no
   record, so both read `Plain`'s committed values.
 - **Retry.** A read that cannot be made consistent — a failed extension, or inside an attempt a
-  hold that outlasted the wait budget (D.6) — marks the export a retry (`failure::refused`). The
-  encoder reads and builds nothing more, `encode` answers `Encoded::Retry` and `mt_tx::export`
+  hold that outlasted the wait budget (D.6) — marks the export a retry (`failure::refused`), and so
+  does owner-only storage that came back during the attempt and that no consistent view can take.
+  The encoder reads and builds nothing more, `encode` answers `Encoded::Retry` and `mt_tx::export`
   `Export::Retry`, the boundary retries the attempt, and the next attempt's export delivers.
 - **References.** A reference read out of a shared location, possibly out of the redo buffer,
   meets the boundary engine's verdicts like any other. One into the aborted attempt's chunks makes

@@ -11,6 +11,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 - **0.9.1 accepted** (D214) and released; the roadmap moves to 0.10.0.
 
+### Fixed
+
+- **A transaction no longer combines what it read with storage that came back to it later**
+  (§3.4.1, §16.3, §16.4; ADR-019's amendment of slice WS-RA). A transaction that had read shared
+  storage and then used storage that another execution gave back while it ran could see, and commit,
+  a combination of states that never existed: an old counter beside the new contents of a buffer
+  that a child had filled and returned. Three events give storage back so: the return of a borrow,
+  the return of an allocation lease (a structured child's default one included), and an actor's
+  acceptance of a message with a transfer unit. The transaction now moves its view past the event
+  before it uses the storage, and runs again from its start where something it read has changed
+  since. This holds for reads, writes, copies and other bulk operations, for closed children, and
+  for the description of a failure. A transaction that handles `AccessSuspended` and then repeats
+  the access in the same attempt is not covered yet.
+
 ## [0.9.1] - 2026-12-23
 
 ManyTalk 0.9.1, the 0.9 series' patch release (the administrator's decision D213): main since 0.9.0,

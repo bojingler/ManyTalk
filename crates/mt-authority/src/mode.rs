@@ -62,10 +62,11 @@
 //! the program's behalf into owner-only storage with `crate::write_owned_slot_trusted`, which
 //! calls [`AccessMode::write_owned`] first.
 
-use mt_core::Oop;
+use mt_core::{Oop, Tag};
 use mt_heap::Heap;
 
 use crate::barrier::AccessFault;
+use crate::context::Access;
 use crate::shared::CellError;
 use crate::shared_tables::SharedTables;
 use crate::tm::{Conflict, Location, VerdictEntry};
@@ -205,6 +206,29 @@ pub trait AccessMode {
     fn awaits_turn(&self, decider: crate::tm::Decider) -> bool {
         let _ = decider;
         false
+    }
+
+    /// The barrier's slow path admitted `op` over owner-only storage tagged `tag`, decided by
+    /// tag, by a lease or by slot, and the access, or the verdict's caching, follows when this
+    /// answers `Ok` (§3.4.1; ADR-019 C.2, D.3). An attempt's mode asks the tables at which clock
+    /// position an event of another execution last gave the authority back
+    /// ([`SharedTables::returned_since`]) and, when that lies past its read version, extends it
+    /// first ([`Tx::extend_past`](crate::tm::Tx::extend_past)): the attempt uses the authority
+    /// only under a view that contains the event, and answers [`Conflict`] when no such view keeps
+    /// its reads. Never asked for a shared region's object, whose slots carry versions, nor on
+    /// the cache-hit path: the caches hold only what this hook let through, and what was cached
+    /// before the attempt began was given back before its first sample. [`Plain`] answers `Ok` —
+    /// this default — without a look, so ordinary execution pays nothing.
+    #[inline(always)]
+    fn takes_authority(
+        &mut self,
+        tables: &SharedTables,
+        heap: Option<&Heap>,
+        tag: Tag,
+        op: Access,
+    ) -> Result<(), Conflict> {
+        let _ = (tables, heap, tag, op);
+        Ok(())
     }
 }
 

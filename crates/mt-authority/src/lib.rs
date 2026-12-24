@@ -239,6 +239,13 @@
 //! verdict, a doomed transaction every younger one's until it ends. A transaction-local exclusive
 //! grant over a storage takes the local form ([`shared::grant_exclusive_local`]), whose cells
 //! [`shared::cell_granted`] tells from an ordinary grant's `Granted` ones.
+//!
+//! Slice WS-RA (§3.4.1, ADR-019 C.2, D.3): authority over owner-only storage that another
+//! execution's event gives back — an ordinary grant's return, an allocation lease's end, a unit's
+//! acceptance — leaves its position on the global clock in the subdivision's record
+//! ([`tables::ReturnPositions`], [`SharedTables::returned_since`]), and the slow path asks the
+//! access mode before it admits the storage ([`AccessMode::takes_authority`]): an attempt extends
+//! its view past the event ([`tm::Tx::extend_past`]) or retries.
 
 mod barrier;
 pub mod batch;
