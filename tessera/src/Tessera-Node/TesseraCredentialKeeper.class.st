@@ -16,7 +16,7 @@ Class {
 
 { #category : #'instance creation' }
 TesseraCredentialKeeper class >> store: aStore at: aPort telling: aBlock [
-	"The keeper of the machine whose trust store aStore is, over connections made here, the issuer's machine listening on the loopback port aPort; my class comment says what aBlock is given."
+	"The keeper of the machine whose trust store aStore is, over connections made here, the issuer's machine listening at the place aPort (TesseraConnections); my class comment says what aBlock is given."
 	^ self new setStore: aStore port: aPort teller: aBlock
 ]
 
@@ -38,9 +38,7 @@ TesseraCredentialKeeper >> ask [
 		do: [ :e |
 			self tell: (e messageText ifNil: [ e class name ]).
 			e return: self ].
-	made == self ifTrue: [ ^ nil ].
-	made isNil ifTrue: [ self tell: 'the identity authority is not reached' ].
-	^ made
+	^ made == self ifTrue: [ nil ] ifFalse: [ made ]
 ]
 
 { #category : #private }
@@ -61,6 +59,11 @@ TesseraCredentialKeeper >> end [
 	| ended |
 	ended := link.
 	link := nil.
+	ended isUntaken ifTrue: [
+		"Nobody was there, which refuses nothing."
+		refused := false.
+		self tell: 'the identity authority is not reached'.
+		^ self waitLonger ].
 	(answered or: [ ended isDone ]) ifTrue: [
 		refused := false.
 		told := nil.
@@ -115,7 +118,6 @@ TesseraCredentialKeeper >> renew [
 		role: store trust credential roles first
 		peerRole: TesseraTrustRecords identityAuthority
 		millis: TesseraNodeLoop connectMillis.
-	made isNil ifTrue: [ ^ nil ].
 	refused := self canEnroll.
 	made whenOpen: [ :opened |
 		refused := false.

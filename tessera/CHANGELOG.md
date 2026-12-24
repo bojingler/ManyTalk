@@ -13,6 +13,18 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **A deployment's processes may stand on several machines** (slice 7l, first part; decision T70;
+  §6.5.1, §6.5.4). A node, the authority, the journal, a caller and an operator name each other by a
+  *place*: a loopback port as before, or an address with its port, `'192.0.2.7:7401'`. The process is
+  granted each address when it starts ([deploying.md](docs/deploying.md), "On several machines").
+  **It ran on one machine alone so far**; the runs between machines are still to come.
+  - *A peer that is far away or switched off holds no loop up.* A connection is begun and the loop goes
+    on; the link opens when the connection is made, or ends without a word when nobody took it.
+  - *Cases with an adversary in the path*: a relay between every two processes records, changes,
+    repeats, exchanges, cuts, stalls and slows what passes, and holds no key
+    ([testing.md](docs/testing.md), "A relay in the path"). It found two rules missing, and nothing
+    false was said for want of them: a leader that hears nobody while it is still heard did not step
+    down (the next entry has it), and a channel is not given up for silence alone.
 - **A leader that no majority answers steps down** (slice 7m; §2.1), after about four seconds, and a
   voter that hears a leader leaves other requests for its vote unread. A network that loses one
   direction alone no longer stops a group. A group's timing takes a fifth element, the heartbeats
@@ -179,6 +191,17 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### Under the hood
 
+- **Addresses beyond loopback, granted one by one, and no plain byte on them** (TM7's slice 7l; T70;
+  hood rows H4 and H8; ADR-008 amended). `manytalk run --listen <address>:<port>` and `--connect
+  <address>:<port>` name literal addresses; every other form ends the command before the image loads,
+  and no other command takes them. `mt-net` refuses what was not granted before a packet leaves, and
+  lets nothing pass on a connection beyond loopback until it is secured. `NetListener class >>
+  onAddress:port:`, `NetSocket class >> connectToAddress:port:timeoutMillis:`. `serve` and `mcp` stay
+  on loopback.
+- **A connection that is begun and not waited for** (the same slice): `NetSocket class >>
+  beginConnectToPort:timeoutMillis:` and `beginConnectToAddress:port:timeoutMillis:`, over the
+  primitive `netConnectBegin`. `readyAmong:timeoutMillis:` says when it is made or was refused, and
+  `wasNotMade` which of the two.
 - **Connections over TLS 1.3, one wait for a thousand of them, and a bound on those that have not
   opened** (TM7's slice 7c; hood rows H7 and H8; §6.5.4). `NetSocket >> secureAs:` carries a
   loopback connection through the carrier of slice 7a from its first byte on; `isSecured`,

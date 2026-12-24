@@ -6,7 +6,7 @@ Every delivery (deliver:operation:request:to:as:) is recorded as an invocation a
 
 My machine's credential is refreshed when I find the channels refused (refresh, keeper:; slice 7g): I run no loop that would hear of it. Where a home cannot verify my session (SessionUnverified), because the floor refuses the credential that signed its statement, the authority states it anew (attestSessionOf:; §6.5.5, 'Re-attestation'), and the request goes out again under its key; attestations counts these.
 
-The gate cases are class-side, each one's harness in crates/manytalk/tests/tessera_nodes.rs: decisiveCaseWithPorts:… TM3's gate, commitsWithPorts:authorityPort: the authority's outages, retirementCaseWithPorts:… a key that completes, retires and is answered retiredRequest and a session closed at the authority, stagingCaseWithPorts:… TM5's staging, drainCaseWithPorts:… §7.3's drain test, floorCaseWithPorts:… a credential floor that rises under load.
+The gate cases are class-side, each one's harness in crates/manytalk/tests/tessera_nodes.rs: decisiveCaseWithPorts:… TM3's gate, commitsWithPorts:authorityPort: the authority's outages, retirementCaseWithPorts:… a key that completes, retires and is answered retiredRequest and a session closed at the authority, stagingCaseWithPorts:… TM5's staging, drainCaseWithPorts:… §7.3's drain test, floorCaseWithPorts:… a credential floor that rises under load; and in crates/manytalk/tests/tessera_relay.rs relayCaseWithPorts:…, a relay in the path. A port I am given is a place (TesseraConnections).
 
 Several homes (TM5's slice 5i3, T52): atHome: names the home my deliveries go to from then on (TesseraNodeClient home:; home, nil for a node's first home), and my facts are then that home's, kept by home once factsWithin: has told them (homeFacts). Every invocation I record names its home, so that the run's history can be written in the format's version 3 (writeHistory:configurations:entries:). A request may declare objects of other homes for reading (submit:with:reading:token:as:within:, submitWithoutReply:with:reading:token:as:), its binding then carrying them (§1.2 rule 2); query:with:within: reads with arguments."
 Class {
@@ -101,7 +101,7 @@ TesseraNodeCaller >> waitUntilGone: aNode within: someMillis [
 	| deadline |
 	deadline := SystemClock monotonicMillis + someMillis.
 	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | socket |
-		socket := NetSocket connectToPort: (ports at: aNode) timeoutMillis: 1000.
+		socket := TesseraConnections connectAt: (ports at: aNode) millis: 1000.
 		socket isNil ifTrue: [
 			faults add: { self now. #fault. #crash. aNode } asReadOnlyCopy.
 			self closeChannelsTo: aNode.
@@ -496,7 +496,7 @@ TesseraNodeCaller >> waitUntilJournal: aPort is: aBoolean within: someMillis [
 	| deadline |
 	deadline := SystemClock monotonicMillis + someMillis.
 	[ | socket |
-	  socket := [ NetSocket connectToPort: aPort timeoutMillis: 1000 ] on: NetError do: [ :e | e return: nil ].
+	  socket := [ TesseraConnections connectAt: aPort millis: 1000 ] on: NetError do: [ :e | e return: nil ].
 	  socket isNil ifFalse: [ socket close ].
 	  socket notNil = aBoolean ifTrue: [ ^ true ].
 	  SystemClock monotonicMillis < deadline ] whileTrue: [ SystemClock sleepMillis: 100 ].
@@ -823,4 +823,51 @@ TesseraNodeCaller class >> floorCase: aName withPorts: someClientPorts authority
 	entries isNil ifTrue: [ ^ 'the log kept has a gap: ' , caller collectedSummary ].
 	caller writeHistory: aName configuration: (caller configurationOf: 1 root: aRootName classes: someNames) entries: entries.
 	^ 'the floor rose: ' , (made + 1) printString , ' commits, read ' , (read at: 2) result printString , ', sessions stated anew ' , caller attestations printString , ', the longest commit ' , longest printString , ' ms'
+]
+
+{ #category : #'the relay' }
+TesseraNodeCaller class >> relayCaseWithPorts: someClientPorts authorityPort: aPort signalPort: anotherPort root: aRootName classes: someNames [
+	"TM7's slice 7l, the caller's side of the cases with a relay in the path (TESSERA §6.5.1, whose adversary controls the network and holds no key): alice adds one to the stock at every step, each under a key of its own and tried again under it until it is answered (§1.4), each commit a line that names its node; every fifth is followed by a strict read, which must know them all (§2.3). It goes on until the harness listens on anotherPort. Then every node gives its log, which must be the others' (differencesIn:), and the history is written. Answers how many commits were made, the count read, and how far the logs agree."
+	| caller var made var read agreed entries |
+	caller := self ports: someClientPorts authorityPort: aPort.
+	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
+	(caller sessionFor: 'alice') ifFalse: [ ^ 'the authority issued no session' ].
+	made := 0.
+	read := nil.
+	[ made > 0 and: [ made \\ 5 = 0 and: [ caller waitUntilJournal: anotherPort is: true within: 0 ] ] ] whileFalse: [ | answer |
+		answer := caller submit: #replenish: with: #(1) token: 'tm7-relay-' , made printString as: 'alice' within: 120000.
+		(answer notNil and: [ answer last isCommitted ]) ifFalse: [ ^ 'the ' , (made + 1) printString , 'th commit was not made: ' , (self outcomeOfPair: answer) ].
+		made := made + 1.
+		Transcript show: 'commit ' , made printString , ' at node ' , answer first printString; cr.
+		made \\ 5 = 0 ifTrue: [
+			read := caller query: #count within: 120000.
+			read isNil ifTrue: [ ^ 'no node answered the read' ].
+			read last result = made ifFalse: [ ^ 'the read after ' , made printString , ' commits: ' , read last result printString ] ].
+		made \\ 100 = 0 ifTrue: [ caller collectEntriesFrom: answer first ].
+		SystemClock sleepMillis: 40 ].
+	agreed := caller differencesIn: someClientPorts size within: 30000.
+	agreed isString ifTrue: [ ^ agreed ].
+	entries := caller collectedEntries.
+	entries isNil ifTrue: [ ^ 'the log kept has a gap: ' , caller collectedSummary ].
+	caller writeHistory: 'tm7-relay' configuration: (caller configurationOf: 1 root: aRootName classes: someNames) entries: entries.
+	^ 'the relay: ' , made printString , ' commits, read ' , read last result printString , ', the logs agree to ' , agreed printString
+]
+
+{ #category : #'the relay' }
+TesseraNodeCaller >> differencesIn: aCount within: someMillis [
+	"The last index to which every one of nodes 1 to aCount gives the same log, once each has all that the first gave; or a String that says which entry of which node differs, or which node did not give its log within someMillis."
+	| deadline var last |
+	deadline := SystemClock monotonicMillis + someMillis.
+	last := 0.
+	1 to: aCount do: [ :node | | var entries |
+		entries := nil.
+		[ entries notNil and: [ entries notEmpty and: [ entries last index >= last ] ] ] whileFalse: [
+			SystemClock monotonicMillis > deadline ifTrue: [ ^ 'node ' , node printString , ' did not give its log' ].
+			entries isNil ifFalse: [ SystemClock sleepMillis: 100 ].
+			entries := self entriesFrom: node after: 0 ].
+		entries do: [ :each | | kept |
+			kept := collected at: each index ifAbsentPut: [ each ].
+			kept checksum = each checksum ifFalse: [ ^ 'entry ' , each index printString , ' of node ' , node printString , ' differs' ] ].
+		node = 1 ifTrue: [ last := entries last index ] ].
+	^ last
 ]

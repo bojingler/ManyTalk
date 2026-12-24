@@ -49,7 +49,7 @@ TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames [
 
 { #category : #running }
 TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames period: someSeconds bound: aCount [
-	"Run the authority that the process's data directory holds on the loopback port aPort until the process ends, the callers someCallerNames alone authorized for the acts of an operator (§6.3); a gate run scales the credentials' rotation period, to 60 seconds at least, and the revocations that a floor lists, and reports both (Appendix A, Credentials). Answers how many passes its loop ran."
+	"Run the authority that the process's data directory holds at the place aPort (TesseraConnections) until the process ends, the callers someCallerNames alone authorized for the acts of an operator (§6.3); a gate run scales the credentials' rotation period, to 60 seconds at least, and the revocations that a floor lists, and reports both (Appendix A, Credentials). Answers how many passes its loop ran."
 	| authority loop lease |
 	SystemClock continuousMicros.
 	authority := self issuingAuthorityOn: SystemData suite: TesseraSignedSuite new.

@@ -1,8 +1,10 @@
 "I hold the connections of one process of a machine (TESSERA §6.5.4; the TESSERA session's TM7 design, slice 7d): what the machine trusts and shows for itself (TesseraMachineTrust), its pools of places (TesseraChannelPools), the ports it listens on, and every link it accepted or made (TesseraChannelLink). There is no other way to a socket: whatever TESSERA's processes say to each other passes over a channel on which both sides proved who they are. The one exception opens no channel: a machine asks the issuer to certify its key (askAt:millis:with:; §6.5.3, 'Enrollment'), and the identity authority's desk answers at its port (listenOn:admitting:whenOpen:desk:).
 
-A loop calls step once in each of its passes. In one look at all my connections (NetSocket class readyAmong:timeoutMillis:) I find those that have something; then I accept, at most four at a door, move on the openings that something came for or whose deadline passed, and once a second look for a channel whose keys are an hour old. Judging a peer costs signatures, so at most four openings end in one step, well or badly, and the others keep their turn. read:do: gives the loop the frames of the links it names, at most sixteen of each, and write:to: sends one, waiting for no peer: what a connection does not take goes out in my next passes, a peer that takes nothing for ten seconds loses its link alone, and one that asks and does not read its answers is not heard until it does (holdsBack:). wait:millis:, on my class, lets a loop, or several of one process, rest until one of its connections has something.
+Where a machine listens is named by a place, here and wherever a message takes a port of TESSERA's processes: an Integer is a port of loopback, and a String names an address with its port as manytalk run --listen and --connect take them, '192.0.2.7:7401' or '[2001:db8::7]:7401' (decision T70; TM7's slice 7l). The process must have been started with it: --listen for its own place beyond loopback, --connect for each other one.
 
-A link that fails is closed alone, and nothing is sent on it: my reporter hears why, the peer sees only the end. Whoever holds a link finds it closed at its next look.
+A loop calls step once in each of its passes. In one look at all my connections (NetSocket class readyAmong:timeoutMillis:) I find those that have something; then I accept, at most four at a door, move on the openings that something came for or whose deadline passed, and once a second look for a channel whose keys are an hour old. Judging a peer costs signatures, so at most four openings end in one step, well or badly, and the others keep their turn. read:do: gives the loop the frames of the links it names, at most sixteen of each, and write:to: sends one, waiting for no peer: what a connection does not take goes out in my next passes, a peer that takes nothing for ten seconds loses its link alone, and one that asks and does not read its answers is not heard until it does (holdsBack:). connectTo:port:role:peerRole:millis: waits for nobody either: the link is there at once, and its connection is made while the loop goes on. wait:millis:, on my class, lets a loop, or several of one process, rest until one of its connections has something.
+
+A link that fails is closed alone, and nothing is sent on it: my reporter hears why, the peer sees only the end. Of a link whose connection nobody took it hears nothing, since a peer that is down is normal. Whoever holds a link finds it closed at its next look.
 
 A client with nothing else to do takes openTo:port:role:peerRole:millis:, which waits for the open channel.
 
@@ -18,6 +20,46 @@ Class {
 TesseraConnections class >> openingsPerStep [
 	"How many openings end in one step at most (my class comment)."
 	^ 4
+]
+
+{ #category : #places }
+TesseraConnections class >> addressAndPortOf: aPlace [
+	"{ address. port } of aPlace (my class comment), the address as NetSocket and NetListener take it, an IPv6 one without its brackets. They judge both; NetError for a String that names no port."
+	| var colon address port |
+	aPlace isString ifFalse: [ ^ { '127.0.0.1'. aPlace } ].
+	colon := aPlace size.
+	[ colon > 0 and: [ (aPlace at: colon) ~= $: ] ] whileTrue: [ colon := colon - 1 ].
+	port := (aPlace copyFrom: colon + 1 to: aPlace size) asInteger.
+	(colon < 2 or: [ port isNil or: [ port < 0 or: [ port printString ~= (aPlace copyFrom: colon + 1 to: aPlace size) ] ] ])
+		ifTrue: [ ^ NetError signal: 'no address with its port: ' , aPlace printString ].
+	address := aPlace copyFrom: 1 to: colon - 1.
+	^ (address first = $[ and: [ address last = $] ])
+		ifTrue: [ { address copyFrom: 2 to: address size - 1. port } ]
+		ifFalse: [ { address. port } ]
+]
+
+{ #category : #places }
+TesseraConnections class >> beginAt: aPlace millis: milliseconds [
+	"A socket whose connection to aPlace begins now and is made within milliseconds or not at all; nothing is waited for (NetSocket class beginConnectToAddress:port:timeoutMillis:). NetError for a place that was not granted."
+	| parts |
+	parts := self addressAndPortOf: aPlace.
+	^ NetSocket beginConnectToAddress: parts first port: parts last timeoutMillis: milliseconds
+]
+
+{ #category : #places }
+TesseraConnections class >> connectAt: aPlace millis: milliseconds [
+	"A socket connected to aPlace, or nil where nobody takes the connection within milliseconds, waiting for it. NetError for a place that was not granted."
+	| parts |
+	parts := self addressAndPortOf: aPlace.
+	^ NetSocket connectToAddress: parts first port: parts last timeoutMillis: milliseconds
+]
+
+{ #category : #places }
+TesseraConnections class >> listenerAt: aPlace [
+	"A listener at aPlace; port 0, for one the system chooses, on loopback alone. NetError for a place that was not granted, or where somebody listens already."
+	| parts |
+	parts := self addressAndPortOf: aPlace.
+	^ NetListener onAddress: parts first port: parts last
 ]
 
 { #category : #'instance creation' }
@@ -92,17 +134,24 @@ TesseraConnections >> close [
 
 { #category : #'making and accepting' }
 TesseraConnections >> connectTo: aMachineId port: aPort role: aRole peerRole: anotherRole millis: milliseconds [
-	"A link to aMachineId in the role anotherRole, this machine in the role aRole, over a new connection to the loopback port aPort; its channel opens in my steps. nil where nobody takes the connection within milliseconds: a peer that is down is normal. NetError for a port that was not granted; TesseraTrustRefused, and no connection is tried, where this machine holds no credential that stands (§6.5.4, 'Ending')."
-	| link |
-	link := self newLinkTo: aMachineId port: aPort role: aRole peerRole: anotherRole millis: milliseconds.
-	link isNil ifTrue: [ ^ nil ].
+	"A link to aMachineId in the role anotherRole, this machine in the role aRole, over a connection to the place aPort that begins now. Nobody waits: my steps see the connection made and its channel opened, and the opening deadline runs from here. The link closes by itself where nobody takes the connection within milliseconds (TesseraChannelLink isUntaken): a peer that is down is normal. NetError for a place that was not granted; TesseraTrustRefused, and no connection is tried, where this machine holds no credential that stands (§6.5.4, 'Ending')."
+	| began link |
+	self checkStanding.
+	began := self reading.
+	link := self newLinkTo: aMachineId over: (self class beginAt: aPort millis: milliseconds) role: aRole peerRole: anotherRole at: began.
 	link watched.
 	^ link
 ]
 
+{ #category : #private }
+TesseraConnections >> checkStanding [
+	(trust stands: trust credential) ifFalse: [ ^ TesseraTrustRefused new signal: 'this machine''s own credential does not stand' ]
+]
+
 { #category : #ending }
 TesseraConnections >> end: aLink because: anException [
-	"Close aLink alone, and report why."
+	"Close aLink alone, and report why, unless nobody took its connection."
+	aLink isUntaken ifTrue: [ ^ aLink closeBecause: 'nobody took the connection' ].
 	self end: aLink with: anException class name , ': ' , (anException messageText ifNil: [ '' ])
 ]
 
@@ -120,7 +169,7 @@ TesseraConnections >> hasArrivals [
 
 { #category : #'making and accepting' }
 TesseraConnections >> listenOn: aPort admitting: aBlock whenOpen: anotherBlock [
-	"Listen on the loopback port aPort, 0 for one the system chooses, and answer the port. aBlock answers whether this path admits a TesseraChannelContext (TesseraWireRoles); anotherBlock, or nil, is given each link once its channel is open. At most 64 connections of the process are pending at a time, each until its deadline (Appendix A)."
+	"Listen at the place aPort, on loopback 0 for a port the system chooses, and answer the port. aBlock answers whether this path admits a TesseraChannelContext (TesseraWireRoles); anotherBlock, or nil, is given each link once its channel is open. At most 64 connections of the process are pending at a time, each until its deadline (Appendix A)."
 	^ self listenOn: aPort admitting: aBlock whenOpen: anotherBlock desk: nil
 ]
 
@@ -152,14 +201,10 @@ TesseraConnections >> meetFloor: aFloor [
 ]
 
 { #category : #private }
-TesseraConnections >> newLinkTo: aMachineId port: aPort role: aRole peerRole: anotherRole millis: milliseconds [
-	| began socket link |
-	(trust stands: trust credential) ifFalse: [ ^ TesseraTrustRefused new signal: 'this machine''s own credential does not stand' ].
-	began := self reading.
-	socket := NetSocket connectToPort: aPort timeoutMillis: milliseconds.
-	socket isNil ifTrue: [ ^ nil ].
-	link := [ TesseraChannelLink initiate: socket trust: trust role: aRole to: aMachineId role: anotherRole pools: pools at: began ]
-		ifCurtailed: [ socket close ].
+TesseraConnections >> newLinkTo: aMachineId over: aSocket role: aRole peerRole: anotherRole at: aReading [
+	| link |
+	link := [ TesseraChannelLink initiate: aSocket trust: trust role: aRole to: aMachineId role: anotherRole pools: pools at: aReading ]
+		ifCurtailed: [ aSocket close ].
 	links addLast: link.
 	^ link
 ]
@@ -172,11 +217,14 @@ TesseraConnections >> openCount [
 
 { #category : #'making and accepting' }
 TesseraConnections >> openTo: aMachineId port: aPort role: aRole peerRole: anotherRole millis: milliseconds [
-	"The open link to aMachineId, as connectTo:port:role:peerRole:millis: names it, waiting until its channel is open: for a client with nothing else to do. nil where nobody takes the connection. A failure is signalled: a NetError where the peer ends it, as it does where it refuses this machine, whose reason it does not say; TesseraTrustRefused where this machine refuses the peer or itself."
-	| link |
+	"The open link to aMachineId, as connectTo:port:role:peerRole:millis: names it, waiting for the connection, at most milliseconds, and until its channel is open: for a client with nothing else to do. nil where nobody takes the connection. A failure is signalled: a NetError where the peer ends it, as it does where it refuses this machine, whose reason it does not say; TesseraTrustRefused where this machine refuses the peer or itself."
+	| began socket link |
 	self sweep.
-	link := self newLinkTo: aMachineId port: aPort role: aRole peerRole: anotherRole millis: milliseconds.
-	link isNil ifTrue: [ ^ nil ].
+	self checkStanding.
+	began := self reading.
+	socket := self class connectAt: aPort millis: milliseconds.
+	socket isNil ifTrue: [ ^ nil ].
+	link := self newLinkTo: aMachineId over: socket role: aRole peerRole: anotherRole at: began.
 	link openWaiting.
 	^ link
 ]
@@ -296,7 +344,7 @@ TesseraConnections >> write: aPayload to: aLinkOrNil [
 TesseraConnections >> listenOn: aPort admitting: aBlock whenOpen: anotherBlock desk: aDesk [
 	"As listenOn:admitting:whenOpen:, and aDesk, where it is not nil, answers the requests to certify a key that come to this port (TesseraChannelLink desk:): the identity authority's alone has one."
 	| listener |
-	listener := NetListener on: aPort.
+	listener := self class listenerAt: aPort.
 	listener pendingPlaces: TesseraProfile pendingConnectionsBound deadlineMillis: TesseraProfile openingDeadlineMicros // 1000.
 	doors addLast: { listener. aBlock. anotherBlock. aDesk }.
 	^ listener port
@@ -304,11 +352,10 @@ TesseraConnections >> listenOn: aPort admitting: aBlock whenOpen: anotherBlock d
 
 { #category : #'making and accepting' }
 TesseraConnections >> askAt: aPort millis: milliseconds with: aBlock [
-	"A link to the issuer's machine on the loopback port aPort, on which this machine asks for a key to be certified: aBlock is given the block that answers the connection's exporter for a context, and answers the asking (TesseraKeyAsking), told what to ask. My steps move it on, and it closes by itself: isDone once the credential is installed, else its failure says why. nil where nobody takes the connection within milliseconds. It needs no credential, since none is presented (§6.5.3, 'Enrollment')."
+	"A link to the issuer's machine at the place aPort, over a connection that begins now, on which this machine asks for a key to be certified: aBlock is given the block that answers the connection's exporter for a context, and answers the asking (TesseraKeyAsking), told what to ask. My steps move it on, and it closes by itself: isDone once the credential is installed, isUntaken where nobody took the connection within milliseconds, else its failure says why. It needs no credential, since none is presented (§6.5.3, 'Enrollment')."
 	| began socket link |
 	began := self reading.
-	socket := NetSocket connectToPort: aPort timeoutMillis: milliseconds.
-	socket isNil ifTrue: [ ^ nil ].
+	socket := self class beginAt: aPort millis: milliseconds.
 	link := [ TesseraChannelLink ask: socket with: (aBlock value: [ :context | socket exporterFor: context ]) at: began ]
 		ifCurtailed: [ socket close ].
 	link watched.

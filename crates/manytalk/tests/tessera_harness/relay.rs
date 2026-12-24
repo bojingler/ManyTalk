@@ -1,0 +1,520 @@
+//! A relay in the path between two processes of a run, over loopback: the harness's stand-in for a
+//! network, and for the adversary of TESSERA §6.5.1, who controls it and holds no key (the cases
+//! M2-01 to M2-10 of TM7's slice 7l). It listens on a port of its own and connects each connection
+//! it takes to one port ([`Relay::to`]); what a process sends it passes on, a record of the carrier
+//! at a time, and meanwhile it counts, records ([`Link::recorded`]), and, told to, delays, throttles
+//! ([`Relay::slow`]), cuts into pieces ([`Relay::pieces`]), stalls ([`Relay::stall`]), and alters,
+//! repeats, exchanges and cuts ([`Relay::rule`]).
+//!
+//! It reads no more than an adversary can: the outside of a TLS record, five bytes that give its
+//! kind and length (RFC 8446, §5.1). From kinds and order it tells how far a connection is
+//! ([`Stage`]), which holds for the one carrier TESSERA has (§6.5.4): the initiator's handshake ends
+//! with its first encrypted record, its opening message comes next, and the responder's after that.
+//!
+//! A stall tells no one: both connections stay open, whatever either side sends or however it ends
+//! ([`Relay::stall`]). Up to [`HELD`] bytes of a stalled direction the relay takes and keeps, as a
+//! path keeps what is under way; then its reading stops, and the sender's own buffer fills.
+//! Standard library only (ADR-007).
+
+use std::collections::VecDeque;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+/// How much of a stalled direction the relay takes from its sender.
+pub const HELD: usize = 64 * 1024;
+
+/// How long a direction rests before it looks again at what the test told the relay.
+const LOOK: Duration = Duration::from_millis(5);
+
+/// A direction of a connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// From the process that connected, the initiator.
+    Up,
+    /// From the process that listens, the responder.
+    Down,
+}
+
+impl Way {
+    pub const BOTH: [Way; 2] = [Way::Up, Way::Down];
+}
+
+/// How far a connection is, as its records show from outside.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stage {
+    /// The first flight: a hello.
+    Hello,
+    /// The rest of the carrier's handshake.
+    Handshake,
+    /// The initiator's opening message, up; the responder's, down.
+    Opening,
+    /// Protocol messages: both proofs have passed.
+    Messages,
+}
+
+/// One record that arrived at the relay.
+#[derive(Clone, Copy, Debug)]
+pub struct Seen {
+    /// The number of its connection at this relay, from 0.
+    pub connection: usize,
+    pub way: Way,
+    pub stage: Stage,
+    /// Its number in its direction of the connection, from 0.
+    pub index: usize,
+    /// Its length, the five bytes before it counted.
+    pub length: usize,
+}
+
+/// What becomes of a record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    Pass,
+    /// It is passed on twice.
+    Twice,
+    /// It is passed on behind the next one.
+    BehindTheNext,
+    /// Its first bytes are passed on, as many as this, and both connections end.
+    Cut(usize),
+}
+
+type Rule = Box<dyn FnMut(Seen, &mut Vec<u8>) -> Act + Send>;
+
+/// Where both directions of a connection are.
+#[derive(Default)]
+struct Stages {
+    /// How many records came, by direction, and how many of them were encrypted.
+    counted: [usize; 2],
+    encrypted: [usize; 2],
+    /// How many encrypted records the initiator had sent when it was first answered.
+    answered: Option<usize>,
+}
+
+impl Stages {
+    /// The stage of a record of `kind` that goes `way`, and its number there. The opening message
+    /// of either side may take several records.
+    fn next(&mut self, way: Way, kind: u8) -> (Stage, usize) {
+        const ENCRYPTED: u8 = 23;
+        let index = self.counted[way as usize];
+        self.counted[way as usize] += 1;
+        if kind == ENCRYPTED {
+            self.encrypted[way as usize] += 1;
+        }
+        let up = self.encrypted[Way::Up as usize];
+        let stage = match (index, way) {
+            (0, _) => Stage::Hello,
+            _ if kind != ENCRYPTED || up < 2 => Stage::Handshake,
+            (_, Way::Up) if self.answered.is_none() => Stage::Opening,
+            (_, Way::Down) if *self.answered.get_or_insert(up) == up => Stage::Opening,
+            _ => Stage::Messages,
+        };
+        (stage, index)
+    }
+}
+
+/// One connection through the relay, as it was so far.
+pub struct Link {
+    /// Its number at this relay, from 0.
+    pub number: usize,
+    pub began: Instant,
+    recorded: [Mutex<Vec<u8>>; 2],
+    passed: [AtomicU64; 2],
+    ended: Mutex<Option<(Way, Instant)>>,
+    stages: Mutex<Stages>,
+    near: TcpStream,
+    far: TcpStream,
+    over: AtomicBool,
+}
+
+impl Link {
+    /// Every byte that came from the sender of `way`, passed on or not.
+    pub fn recorded(&self, way: Way) -> Vec<u8> {
+        lock(&self.recorded[way as usize]).clone()
+    }
+
+    /// How many bytes went on in direction `way`.
+    pub fn passed(&self, way: Way) -> u64 {
+        self.passed[way as usize].load(SeqCst)
+    }
+
+    /// Which side ended the connection, by the direction it sends in, and when; `None` while both
+    /// keep it, and where the relay cut it.
+    pub fn ended(&self) -> Option<(Way, Instant)> {
+        *lock(&self.ended)
+    }
+
+    /// How long it lasted, once a side ended it.
+    pub fn lasted(&self) -> Option<Duration> {
+        self.ended().map(|(_, at)| at - self.began)
+    }
+
+    /// Whether the responder answered the initiator's opening message with its own.
+    pub fn opened(&self) -> bool {
+        lock(&self.stages).answered.is_some()
+    }
+
+    /// Whether the initiator sent a protocol message, both proofs having passed.
+    pub fn carried_messages(&self) -> bool {
+        let stages = lock(&self.stages);
+        let up = stages.encrypted[Way::Up as usize];
+        stages.answered.is_some_and(|answered| up > answered)
+    }
+
+    /// Whether the relay passes nothing on any more.
+    pub fn is_over(&self) -> bool {
+        self.over.load(SeqCst)
+    }
+
+    /// Ends the connection on both sides.
+    pub fn cut(&self) {
+        self.over.store(true, SeqCst);
+        let _ = self.near.shutdown(Shutdown::Both);
+        let _ = self.far.shutdown(Shutdown::Both);
+    }
+}
+
+/// What the test told the relay.
+struct Told {
+    address: IpAddr,
+    to: AtomicU16,
+    /// By direction, the number below which connections are stalled: 0 for none.
+    stalled: [AtomicUsize; 2],
+    refusing: AtomicBool,
+    delay_micros: AtomicU64,
+    bytes_per_second: AtomicU64,
+    piece: AtomicUsize,
+    pause_micros: AtomicU64,
+    rule: Mutex<Option<Rule>>,
+    links: Mutex<Vec<Arc<Link>>>,
+    stopped: AtomicBool,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A relay to one port (the module's documentation). Its connections end with it.
+pub struct Relay {
+    pub port: u16,
+    told: Arc<Told>,
+}
+
+impl Relay {
+    /// A relay on loopback to the port `to`, whether anybody listens there yet or not: where nobody
+    /// does, a connection ends as soon as it is made.
+    pub fn to(to: u16) -> Relay {
+        Relay::at(IpAddr::from([127, 0, 0, 1]), to)
+    }
+
+    /// [`Relay::to`] at `address`, an address of this machine, listening there and connecting there.
+    pub fn at(address: IpAddr, to: u16) -> Relay {
+        let listener = TcpListener::bind((address, 0)).expect("a port for the relay");
+        let port = listener.local_addr().expect("the relay's address").port();
+        listener.set_nonblocking(true).expect("a listener");
+        let told = Arc::new(Told {
+            address,
+            to: AtomicU16::new(to),
+            stalled: Default::default(),
+            refusing: AtomicBool::new(false),
+            delay_micros: AtomicU64::new(0),
+            bytes_per_second: AtomicU64::new(0),
+            piece: AtomicUsize::new(0),
+            pause_micros: AtomicU64::new(0),
+            rule: Mutex::new(None),
+            links: Mutex::new(Vec::new()),
+            stopped: AtomicBool::new(false),
+        });
+        let its = Arc::clone(&told);
+        std::thread::spawn(move || accept(&listener, &its));
+        Relay { port, told }
+    }
+
+    /// From now on each record goes where `rule` says, which may change it.
+    pub fn rule(&self, rule: impl FnMut(Seen, &mut Vec<u8>) -> Act + Send + 'static) {
+        *lock(&self.told.rule) = Some(Box::new(rule));
+    }
+
+    /// From now on every record passes.
+    pub fn no_rule(&self) {
+        *lock(&self.told.rule) = None;
+    }
+
+    /// Passes nothing on in the directions `ways`, and tells no one, on the connections there are
+    /// and on those to come.
+    pub fn stall(&self, ways: &[Way]) {
+        for way in ways {
+            self.told.stalled[*way as usize].store(usize::MAX, SeqCst);
+        }
+    }
+
+    /// The same on the connections there are, while those to come pass: a path that forgot them.
+    pub fn stall_present(&self, ways: &[Way]) {
+        let count = lock(&self.told.links).len();
+        for way in ways {
+            self.told.stalled[*way as usize].store(count, SeqCst);
+        }
+    }
+
+    /// Ends every stall: what was held goes on.
+    pub fn release(&self) {
+        for way in Way::BOTH {
+            self.told.stalled[way as usize].store(0, SeqCst);
+        }
+    }
+
+    /// New connections go to the port `to`.
+    pub fn redirect(&self, to: u16) {
+        self.told.to.store(to, SeqCst);
+    }
+
+    /// Whether each new connection ends at once, before a byte passed.
+    pub fn refuse(&self, refusing: bool) {
+        self.told.refusing.store(refusing, SeqCst);
+    }
+
+    /// Each record goes on `delay` after it came, and at most `bytes_per_second` of them, 0 for any
+    /// number.
+    pub fn slow(&self, delay: Duration, bytes_per_second: u64) {
+        let micros = delay.as_micros() as u64;
+        self.told.delay_micros.store(micros, SeqCst);
+        self.told.bytes_per_second.store(bytes_per_second, SeqCst);
+    }
+
+    /// What goes on goes in pieces of at most `size` bytes, `pause` apart; 0 for whole records.
+    pub fn pieces(&self, size: usize, pause: Duration) {
+        let micros = pause.as_micros() as u64;
+        self.told.pause_micros.store(micros, SeqCst);
+        self.told.piece.store(size, SeqCst);
+    }
+
+    /// The connections so far, in the order they were taken.
+    pub fn links(&self) -> Vec<Arc<Link>> {
+        lock(&self.told.links).clone()
+    }
+
+    /// Those that neither side ended nor the relay.
+    pub fn open(&self) -> Vec<Arc<Link>> {
+        let mut links = self.links();
+        links.retain(|link| !link.is_over() && link.ended().is_none());
+        links
+    }
+
+    /// Cuts every connection there is.
+    pub fn cut(&self) {
+        for link in self.links() {
+            link.cut();
+        }
+    }
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        self.told.stopped.store(true, SeqCst);
+        self.cut();
+    }
+}
+
+/// The relay's listener, until it is dropped.
+fn accept(listener: &TcpListener, told: &Arc<Told>) {
+    while !told.stopped.load(SeqCst) {
+        let Ok((near, _)) = listener.accept() else {
+            std::thread::sleep(LOOK);
+            continue;
+        };
+        if told.refusing.load(SeqCst) {
+            continue;
+        }
+        // A system may give an accepted connection its listener's mode.
+        if near.set_nonblocking(false).is_err() {
+            continue;
+        }
+        let Ok(far) = TcpStream::connect((told.address, told.to.load(SeqCst))) else {
+            continue;
+        };
+        let _ = near.set_nodelay(true);
+        let _ = far.set_nodelay(true);
+        let mut links = lock(&told.links);
+        let link = Arc::new(Link {
+            number: links.len(),
+            began: Instant::now(),
+            recorded: Default::default(),
+            passed: Default::default(),
+            ended: Mutex::new(None),
+            stages: Mutex::new(Stages::default()),
+            near,
+            far,
+            over: AtomicBool::new(false),
+        });
+        links.push(Arc::clone(&link));
+        drop(links);
+        for way in Way::BOTH {
+            let (told, link) = (Arc::clone(told), Arc::clone(&link));
+            std::thread::spawn(move || {
+                let _ = carry(&told, &link, way);
+                link.cut();
+            });
+        }
+    }
+}
+
+/// The next whole record at the head of `bytes`, taken from it: the carrier's (RFC 8446, §5.1), or
+/// everything there is where these are no records of the carrier.
+fn take_record(bytes: &mut Vec<u8>) -> Option<Vec<u8>> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let length = if (20..=23).contains(&bytes[0]) {
+        if bytes.len() < 5 {
+            return None;
+        }
+        5 + usize::from(u16::from_be_bytes([bytes[3], bytes[4]]))
+    } else {
+        bytes.len()
+    };
+    if bytes.len() < length {
+        return None;
+    }
+    let rest = bytes.split_off(length);
+    Some(std::mem::replace(bytes, rest))
+}
+
+/// The kinds and lengths of the records in `bytes`, for a failure's message.
+pub fn records(bytes: &[u8]) -> Vec<(u8, usize)> {
+    let mut rest = bytes.to_vec();
+    let mut found = Vec::new();
+    while let Some(record) = take_record(&mut rest) {
+        found.push((record[0], record.len()));
+    }
+    found
+}
+
+/// Whether an operation only took longer than it was given.
+fn is_waiting(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+    )
+}
+
+/// Carries one direction of `link` until either side ends, the relay is dropped or a rule cuts it.
+fn carry(told: &Told, link: &Link, way: Way) -> std::io::Result<()> {
+    let (mut from, mut to) = match way {
+        Way::Up => (link.near.try_clone()?, link.far.try_clone()?),
+        Way::Down => (link.far.try_clone()?, link.near.try_clone()?),
+    };
+    to.set_write_timeout(Some(LOOK))?;
+    let mut buffer = vec![0; 64 * 1024];
+    let mut arrived = Vec::new();
+    let mut behind: Option<Vec<u8>> = None;
+    // What goes on and when; `true` with what the connection ends after.
+    let mut due: VecDeque<(Instant, Vec<u8>, bool)> = VecDeque::new();
+    let mut last = Instant::now();
+    let mut ended = false;
+    while !link.over.load(SeqCst) && !told.stopped.load(SeqCst) {
+        let stalled = link.number < told.stalled[way as usize].load(SeqCst);
+        if !stalled {
+            while let Some(mut record) = take_record(&mut arrived) {
+                let (stage, index) = lock(&link.stages).next(way, record[0]);
+                let seen = Seen {
+                    connection: link.number,
+                    way,
+                    stage,
+                    index,
+                    length: record.len(),
+                };
+                let act = match lock(&told.rule).as_mut() {
+                    Some(rule) => rule(seen, &mut record),
+                    None => Act::Pass,
+                };
+                let mut cut = false;
+                match act {
+                    Act::Pass => {}
+                    Act::Twice => record.extend_from_within(..),
+                    Act::BehindTheNext if behind.is_none() => {
+                        behind = Some(record);
+                        continue;
+                    }
+                    Act::BehindTheNext => {}
+                    Act::Cut(count) => {
+                        record.truncate(count);
+                        cut = true;
+                    }
+                }
+                if let Some(held) = behind.take() {
+                    record.extend(held);
+                }
+                let delay = Duration::from_micros(told.delay_micros.load(SeqCst));
+                last = last.max(Instant::now() + delay);
+                let rate = told.bytes_per_second.load(SeqCst);
+                if let Some(micros) = (record.len() as u64 * 1_000_000).checked_div(rate) {
+                    last += Duration::from_micros(micros);
+                }
+                due.push_back((last, record, cut));
+            }
+            while due.front().is_some_and(|(at, ..)| *at <= Instant::now()) {
+                let (_, bytes, cut) = due.pop_front().expect("it is there");
+                give(told, link, way, &mut to, &bytes)?;
+                if cut {
+                    return Ok(());
+                }
+            }
+            if ended && due.is_empty() {
+                // What is no whole record goes on as it is.
+                return give(told, link, way, &mut to, &arrived);
+            }
+        }
+        if ended || (stalled && arrived.len() >= HELD) {
+            std::thread::sleep(LOOK);
+            continue;
+        }
+        let rest = due.front().map_or(LOOK, |(at, ..)| {
+            at.saturating_duration_since(Instant::now())
+                .clamp(Duration::from_micros(100), LOOK)
+        });
+        from.set_read_timeout(Some(rest))?;
+        match from.read(&mut buffer) {
+            Ok(0) => ended = true,
+            Ok(count) => {
+                lock(&link.recorded[way as usize]).extend_from_slice(&buffer[..count]);
+                arrived.extend_from_slice(&buffer[..count]);
+            }
+            Err(error) if is_waiting(&error) => {}
+            Err(_) => ended = true,
+        }
+        if ended && !link.over.load(SeqCst) {
+            lock(&link.ended).get_or_insert((way, Instant::now()));
+        }
+    }
+    Ok(())
+}
+
+/// Gives `bytes` to the receiver, in the pieces the test asked for.
+fn give(
+    told: &Told,
+    link: &Link,
+    way: Way,
+    to: &mut TcpStream,
+    mut bytes: &[u8],
+) -> std::io::Result<()> {
+    while !bytes.is_empty() && !link.over.load(SeqCst) {
+        let piece = match told.piece.load(SeqCst) {
+            0 => bytes.len(),
+            size => size.min(bytes.len()),
+        };
+        match to.write(&bytes[..piece]) {
+            Ok(count) => {
+                link.passed[way as usize].fetch_add(count as u64, SeqCst);
+                bytes = &bytes[count..];
+            }
+            Err(error) if is_waiting(&error) => continue,
+            Err(error) => return Err(error),
+        }
+        let pause = told.pause_micros.load(SeqCst);
+        if pause > 0 && !bytes.is_empty() {
+            std::thread::sleep(Duration::from_micros(pause));
+        }
+    }
+    Ok(())
+}

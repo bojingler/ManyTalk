@@ -117,7 +117,7 @@ TesseraNodeServer >> isStopped [
 
 { #category : #running }
 TesseraNodeServer >> listenOn: aPort [
-	"Listen on the loopback port aPort, 0 for one the system chooses, for callers alone; answer the port."
+	"Listen at the place aPort (TesseraConnections), on loopback 0 for a port the system chooses, for callers alone; answer the port."
 	| number |
 	number := group.
 	port := connections

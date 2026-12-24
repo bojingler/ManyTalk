@@ -1,4 +1,4 @@
-"The connections of a process (TesseraConnections; TESSERA §6.5.4) over true loopback connections and their carrier, several machines in one process, each stepped in turn, under the suite of the trust tests (TesseraDigestSuite). The cases: a link opens and carries frames both ways; more frames than one look takes keep their order; a stranger who sends rubbish, one who sends nothing and one whose role the path does not admit end alone; a floor ends a channel at both ends; at most four openings end in a step; a machine whose credential does not stand connects to nobody and accepts nobody; a link that ended is forgotten and its place given back; a kept link (TesseraKeptLink) is replaced before the floor ends it, and comes back after an end.
+"The connections of a process (TesseraConnections; TESSERA §6.5.4) over true loopback connections and their carrier, several machines in one process, each stepped in turn, under the suite of the trust tests (TesseraDigestSuite). The cases: a link opens and carries frames both ways; more frames than one look takes keep their order; a stranger who sends rubbish, one who sends nothing and one whose role the path does not admit end alone; a floor ends a channel at both ends; at most four openings end in a step; a machine whose credential does not stand connects to nobody and accepts nobody; a link that ended is forgotten and its place given back; a place is an address with its port, and one of a machine that was not granted is refused; a link is there before its connection, and one that nobody takes ends without a word; a kept link (TesseraKeptLink) is replaced before the floor ends it, and comes back after an end.
 
 The image that runs these needs the kernel's carrier (NetSocket secureAs:); they run under manytalk test on every executor."
 Class {
@@ -395,4 +395,63 @@ TesseraConnectionsTest >> bytes: aSize ending: aByte [
 	made := ByteBuffer new: aSize.
 	made at: aSize put: aByte.
 	^ made asByteArray
+]
+
+{ #category : #tests }
+TesseraConnectionsTest >> testAPlaceIsAnAddressWithItsPort [
+	"Decision T70: a machine is named by its address and port, as run --listen and --connect take them; a port alone is one of loopback. Which addresses there are the kernel judges: a place that nobody granted is refused before anything is sent (ADR-008)."
+	| one |
+	self assert: (TesseraConnections addressAndPortOf: 7401) equals: { '127.0.0.1'. 7401 }.
+	self assert: (TesseraConnections addressAndPortOf: '192.0.2.7:7401') equals: { '192.0.2.7'. 7401 }.
+	self assert: (TesseraConnections addressAndPortOf: '[2001:db8::7]:7401') equals: { '2001:db8::7'. 7401 }.
+	{ ''. ':'. '7401'. ':7401'. '192.0.2.7'. '192.0.2.7:'. '192.0.2.7:74x'. '192.0.2.7:-1' } do: [ :each |
+		self should: [ TesseraConnections addressAndPortOf: each ] raise: NetError ].
+	one := self voters: 'node-1'.
+	{ '192.0.2.7:7401'. '[2001:db8::7]:7401'. '192.0.2.7:0'. 'node-2.example:7401' } do: [ :each |
+		self should: [ self link: one to: 'node-2' port: each ] raise: NetError.
+		self should: [ one openTo: 'node-2' utf8Encoded port: each role: self voter peerRole: self voter millis: 100 ] raise: NetError.
+		self should: [ (self voters: 'node-2') listenOn: each admitting: [ :context | true ] whenOpen: nil ] raise: NetError ].
+	self assert: one openingCount equals: 0
+]
+
+{ #category : #tests }
+TesseraConnectionsTest >> testALinkIsThereBeforeItsConnection [
+	"A loop waits for no peer, however far it is: connectTo:port:role:peerRole:millis: answers a link whose connection is still to be made, to a place as to a port, and the steps see it made and opened."
+	| one two port link got |
+	one := self voters: 'node-1'.
+	two := self voters: 'node-2'.
+	port := self listen: two.
+	link := self link: one to: 'node-2' port: '127.0.0.1:' , port printString.
+	self deny: link isOpen.
+	self deny: link isClosed.
+	self assert: one openingCount equals: 1.
+	self stepUntil: [ link isOpen and: [ two accepted size = 1 ] ].
+	self deny: link isUntaken.
+	self assert: (one write: #[1 2] to: link).
+	got := OrderedCollection new.
+	self stepUntil: [ got addAll: (self framesOf: two). got notEmpty ].
+	self assert: got asArray equals: { #[1 2] }.
+	self assert: reports isEmpty
+]
+
+{ #category : #tests }
+TesseraConnectionsTest >> testALinkNobodyTookEndsWithoutAWord [
+	"A peer that is down is normal: a link whose connection was refused, or not made in its time, ends in the next step, as untaken, and nothing is reported; one that ended in its opening is. The openings alone are moved on: the kernel waits for no stand-in."
+	| one var socket link ended |
+	one := self voters: 'node-1'.
+	socket := (TesseraStandInSocket pairNamed: 'nobody' chunk: 100 handshake: 1) first.
+	link := one newLinkTo: 'node-2' utf8Encoded over: socket role: self voter peerRole: self voter at: one reading.
+	self deny: link isUntaken.
+	socket refuse.
+	one advanceAt: one reading.
+	self assert: link isClosed.
+	self assert: link isUntaken.
+	self assert: one openingCount equals: 0.
+	self assert: reports isEmpty.
+	socket := (TesseraStandInSocket pairNamed: 'gone' chunk: 100 handshake: 1) first.
+	ended := one newLinkTo: 'node-2' utf8Encoded over: socket role: self voter peerRole: self voter at: one reading - TesseraProfile openingDeadlineMicros.
+	one advanceAt: one reading.
+	self assert: ended isClosed.
+	self deny: ended isUntaken.
+	self assert: reports size equals: 1
 ]

@@ -1,6 +1,6 @@
 "I am one connection between two machines from its carrier's handshake to its end (TESSERA §6.5.4; the TESSERA session's TM7 design, slice 7d): whoever holds me (TesseraConnections) steps me in its passes without ever waiting on me.
 
-stepAt: moves the opening on as far as the bytes that arrived allow, and answers the open channel (TesseraChannel), or nil while it is under way: first the carrier's handshake, then this side's opening message and the other side's (TesseraOpening), the initiator's before the responder's. A place in the machine's pools (TesseraChannelPools) is taken once the peer's proof has verified, and by a responder before it answers, so that a connection for which there is no place is closed in place of accepting a protocol message. Four bytes give an opening message's length, and a length beyond the opening bound ends the connection with nothing more read. An opening still under way at the deadline ends too, and so does one whose initiator sent more than its opening message before it was answered.
+stepAt: moves the opening on as far as the bytes that arrived allow, and answers the open channel (TesseraChannel), or nil while it is under way: first the connection itself, where this machine began it and it is not made yet, and the carrier's handshake, then this side's opening message and the other side's (TesseraOpening), the initiator's before the responder's. A place in the machine's pools (TesseraChannelPools) is taken once the peer's proof has verified, and by a responder before it answers, so that a connection for which there is no place is closed in place of accepting a protocol message. Four bytes give an opening message's length, and a length beyond the opening bound ends the connection with nothing more read. An opening still under way at the deadline ends too, and so does one whose initiator sent more than its opening message before it was answered.
 
 Once I am open, nextPayload and write: carry the frames of the wire (TesseraFrames), and channel says who the peer is and in which role it speaks. Before that both refuse. meetFloor: closes me where a floor just installed refuses the peer's credential or the one this machine opened me with; what had arrived and was not read is gone with me. close gives my place back.
 
@@ -14,13 +14,13 @@ Every failure is a TesseraTrustRefused, a TesseraFrameError or a NetError, on wh
 Class {
 	#name : #TesseraChannelLink,
 	#superclass : #IdentityObject,
-	#instVars : [ 'socket', 'opening', 'pools', 'deadline', 'secured', 'length', 'channel', 'reader', 'closed', 'ready', 'whenOpen', 'rekeyedAt', 'failure', 'paused', 'desk', 'done', 'waiting', 'waitingSize', 'movedAt' ],
+	#instVars : [ 'socket', 'opening', 'pools', 'deadline', 'secured', 'length', 'channel', 'reader', 'closed', 'ready', 'whenOpen', 'rekeyedAt', 'failure', 'paused', 'desk', 'done', 'waiting', 'waitingSize', 'movedAt', 'untaken' ],
 	#category : 'Tessera-Net'
 }
 
 { #category : #'instance creation' }
 TesseraChannelLink class >> initiate: aSocket trust: aTrust role: aRole to: aMachineId role: aPeerRole pools: somePools at: aReading [
-	"The link over aSocket, which this machine just connected, on which it opens as aRole a channel to aMachineId as aPeerRole (TesseraOpening initiate:role:to:role:exporter:). aReading is the monotonic timer's, in microseconds, at the attempt to connect: the opening deadline runs from it (§6.5.4)."
+	"The link over aSocket, which this machine just connected or began to connect, on which it opens as aRole a channel to aMachineId as aPeerRole (TesseraOpening initiate:role:to:role:exporter:). aReading is the monotonic timer's, in microseconds, at the attempt to connect: the opening deadline runs from it (§6.5.4)."
 	^ self new
 		setSocket: aSocket
 		opening: (TesseraOpening initiate: aTrust role: aRole to: aMachineId role: aPeerRole exporter: [ :context | aSocket exporterFor: context ])
@@ -129,6 +129,7 @@ TesseraChannelLink >> setSocket: aSocket opening: anOpening pools: somePools at:
 	waiting := OrderedCollection new.
 	waitingSize := 0.
 	movedAt := nil.
+	untaken := false.
 	socket secureAs: (opening side = 0 ifTrue: [ #initiator ] ifFalse: [ #responder ])
 ]
 
@@ -167,6 +168,13 @@ TesseraChannelLink >> stepAt: aReading [
 	opening side = 1 ifTrue: [ self send: opening message ].
 	whenOpen isNil ifFalse: [ whenOpen value: self ].
 	^ channel
+]
+
+{ #category : #testing }
+TesseraChannelLink >> isUntaken [
+	"Whether this machine began my connection and it was refused, or not made in its time (NetSocket wasNotMade): nobody was there. Whoever ends me asks it before (TesseraConnections end:because:), and it stays so then."
+	untaken ifFalse: [ untaken := secured not and: [ self isInitiator and: [ socket wasNotMade ] ] ].
+	^ untaken
 ]
 
 { #category : #messages }

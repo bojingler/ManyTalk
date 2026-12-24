@@ -10,7 +10,7 @@ Class {
 
 { #category : #'instance creation' }
 TesseraJournalLink class >> to: aMachineId port: aPort role: aRole peerRole: anotherRole over: someConnections [
-	"The link to the machine aMachineId in the role anotherRole, listening on the loopback port aPort, this machine speaking in the role aRole over a channel of someConnections (TesseraConnections); no channel yet."
+	"The link to the machine aMachineId in the role anotherRole, listening at the place aPort (TesseraConnections), this machine speaking in the role aRole over a channel of someConnections (TesseraConnections); no channel yet."
 	^ self new setMachine: aMachineId port: aPort role: aRole peerRole: anotherRole connections: someConnections
 ]
 
@@ -42,7 +42,7 @@ TesseraJournalLink >> close [
 
 { #category : #channel }
 TesseraJournalLink >> connectFor: aLoop [
-	"One attempt to connect, at most the node loop's connectMillis, once the backoff since the last has passed; the calls that wait are sent as soon as the channel is open. Nobody listening, a port that was not granted, and a credential of this machine that no longer stands leave me without one."
+	"One attempt to connect, once the backoff since the last has passed; the calls that wait are sent as soon as the channel is open. Where nobody listens the link closes soon; a port that was not granted, and a credential of this machine that no longer stands, leave me without one."
 	aLoop now < retryAt ifTrue: [ ^ self ].
 	retryAt := aLoop now + TesseraNodeLoop backoffMillis.
 	link := [ connections connectTo: machine port: port role: role peerRole: peerRole millis: TesseraNodeLoop connectMillis ]

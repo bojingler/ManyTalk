@@ -539,6 +539,37 @@ starts with its new key.
 Run them with `cargo test -p manytalk --test tessera_nodes`. Their processes build their own
 images, so a run takes about three minutes, and the retirement case five.
 
+### A relay in the path
+
+`crates/manytalk/tests/tessera_relay.rs` puts a relay between every two processes of a group: the
+adversary of §6.5.1, who controls the network and holds no key. It passes on what they say, and
+meanwhile records, changes, repeats, exchanges, cuts, stalls or slows it (`tessera_harness/relay.rs`;
+the two files share the harness `tessera_harness`). The caller commits all the while, each request
+tried again under its key until it is answered, and reads after every fifth commit. At a case's end the
+count read is the number of commits, every node's log is the others', and the checker accepts the
+history. The cases (TM7's slice 7l):
+
+| Case | What the relay does | What holds |
+|---|---|---|
+| M2-01 | records a whole run | no key, secret, credential, machine's name, identifier or content is in it |
+| M2-02 | completes a handshake with each side and passes on both openings | each side refuses the other |
+| M2-03 | changes a bit in a handshake, an opening, an entry, an answer | the connection ends, the group goes on over another |
+| M2-04 | repeats a connection and a record, exchanges two records | no effect |
+| M2-05 | stalls the leader's connections and tells nobody | another leads; every strict read counts right |
+| M2-06 | loses what the leader sends, or what it is sent | another leads, and it learns so |
+| M2-07 | cuts at each stage of a connection | a connection that failed; the retry answers once |
+| M2-08 | passes the largest openings on in pieces of 1, 536 and 1,460 bytes, and slower than the deadline | they open; the slow one ends at the deadline |
+| M2-09 | sends an opening a byte a second | closed at the opening deadline, 10 s |
+| M2-10 | holds every pending place while a peer returns | the peer is back after the deadline |
+
+One case is ignored, since the rule it asks for is not there yet: a channel over a path that forgot
+it is opened anew (ADR-T01's note of slice 7l).
+
+Run them with `cargo test -p manytalk --test tessera_relay`. The cases M1-04 to M1-08, here, in
+`run.rs` and in `tessera_nodes.rs`, run also on an address of this machine on a network, where
+`TESSERA_NETWORK_ADDRESS` names it. They open listeners that the network can reach, so set it only
+where that is agreed; without it they say that they were skipped.
+
 ## What to assert
 
 - A retry under the same key answers the **same receipt** (§1.4), wherever it is sent.

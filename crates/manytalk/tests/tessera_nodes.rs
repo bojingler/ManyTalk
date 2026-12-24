@@ -70,28 +70,19 @@
 #![cfg(unix)]
 
 mod common;
+mod tessera_harness;
 
 /// The checker of TESSERA's gate histories, shared with `mt-conformance`'s `tessera_oracle.rs`.
 #[path = "../../mt-conformance/tests/tessera_support/mod.rs"]
 mod tessera_support;
 
-use std::collections::BTreeSet;
-use std::fs::OpenOptions;
-use std::io::BufRead;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::mpsc::{Receiver, Sender};
-use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-/// The tag of the identity authority's lines (the nodes' are 1 to 3, the caller's 0).
-const AUTHORITY: usize = 4;
-
-/// A gate run's scaled lease in milliseconds (the branch's decision T39): 20 s, a margin of 10 s.
-const LEASE_MILLIS: u64 = 20_000;
-
-/// The tag of the non-production journal's lines (TM6's slice 6k2).
-const JOURNAL: usize = 5;
+use tessera_harness::*;
 
 /// The tag of the lines of a party that asks for the caller's credential with a copy of its secret.
 const THIEF: usize = 6;
@@ -99,399 +90,6 @@ const THIEF: usize = 6;
 /// The outbox quota of the drain case, in bytes, for the home and its group alike: a sale's item
 /// is charged 168 bytes, so two pending items fit and a third is refused (TM6's slice 6k2).
 const DRAIN_QUOTA: u64 = 420;
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// The kernel's corpus and the TESSERA project, `None` (the test skipped) without them.
-fn roots() -> Option<(PathBuf, PathBuf)> {
-    let corpus = repo_root().join("corpus");
-    let tessera = repo_root().join("tessera");
-    if corpus.is_dir() && tessera.join("project.st").is_file() {
-        Some((
-            corpus.canonicalize().unwrap(),
-            tessera.canonicalize().unwrap(),
-        ))
-    } else {
-        println!("skipped: no corpus or no tessera project");
-        None
-    }
-}
-
-/// A fresh scratch directory for `name`.
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("manytalk-tessera-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
-}
-
-/// `manytalk run --project <tessera> --kernel <corpus> --build-dir <dir>` and `more`.
-fn node(tessera: &Path, corpus: &Path, dir: &Path, more: &[&str]) -> Command {
-    let mut command = common::manytalk_command();
-    command
-        .args([
-            "run",
-            "--project",
-            tessera.to_str().unwrap(),
-            "--kernel",
-            corpus.to_str().unwrap(),
-            "--build-dir",
-            dir.to_str().unwrap(),
-        ])
-        .args(more);
-    command
-}
-
-/// The roles of a deployment's machines, as the operator admits them (`TesseraTrustSetup
-/// admit:roles:`): a replica of the one group, the test journal with the test recipient, and the
-/// callers that the harness's caller speaks for.
-const REPLICA: &str = "{ TesseraTrustRecords replicaOfGroup: 1 }";
-const JOURNAL_ROLES: &str = "{ TesseraTrustRecords journal. TesseraTrustRecords recipient }";
-const CALLERS: &str = "{ TesseraTrustRecords caller: 'alice' utf8Encoded. TesseraTrustRecords \
-                       caller: 'bob' utf8Encoded. TesseraTrustRecords caller: 'carol' utf8Encoded }";
-
-/// The machines beside the root's and the authority's in the deployment that the cases share, by
-/// name, each with its roles.
-const MACHINES: [(&str, &str); 5] = [
-    ("node-1", REPLICA),
-    ("node-2", REPLICA),
-    ("node-3", REPLICA),
-    ("journal", JOURNAL_ROLES),
-    ("caller", CALLERS),
-];
-
-/// A deployment to which the operator's steps gave its keys and credentials, in a directory of its
-/// own: the image that every step ran from, and for every machine `<machine>-data`, its data
-/// directory, `<machine>-keys`, that of its private keys, and `<machine>-secrets`, that of its
-/// enrollment secrets, empty but where machines enroll. Removed when the last case that uses it has
-/// ended.
-struct Deployed {
-    dir: PathBuf,
-}
-
-impl Deployed {
-    /// The deployment of three voters and one home that the cases share, made by the first case
-    /// that asks for it.
-    fn shared(tessera: &Path, corpus: &Path) -> Arc<Deployed> {
-        static SHARED: Mutex<(Weak<Deployed>, usize)> = Mutex::new((Weak::new(), 0));
-        let mut shared = SHARED
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(deployed) = shared.0.upgrade() {
-            return deployed;
-        }
-        // Another number each time: the last one's directory may just be going.
-        shared.1 += 1;
-        let name = format!("deployment-{}", shared.1);
-        let deployed = Arc::new(Deployed::new(tessera, corpus, &name, 3, &MACHINES));
-        shared.0 = Arc::downgrade(&deployed);
-        deployed
-    }
-
-    /// The root's first step, which builds the image, and the authority's: the deployment, and the
-    /// digest of the root's public key, which the operator compares by eye wherever it is carried,
-    /// and so does the harness; and that of the issuer's request.
-    fn begin(tessera: &Path, corpus: &Path, name: &str) -> (Deployed, String, String) {
-        let deployed = Deployed { dir: scratch(name) };
-        let dir = deployed.dir.as_path();
-        let (data, keys) = directories(dir, "root");
-        let made = node(
-            tessera,
-            corpus,
-            &dir.join("build"),
-            &[
-                "--data-dir",
-                data.to_str().unwrap(),
-                "--keys-dir",
-                keys.to_str().unwrap(),
-                "--eval",
-                "TesseraTrustSetup here makeRoot",
-            ],
-        )
-        .output()
-        .expect("the manytalk binary runs");
-        let root = answer_of("root", &made);
-        carry(dir, "root.pub", "root", "authority");
-        let begun = deployed.step(
-            dir,
-            "authority",
-            "TesseraTrustSetup here makeIssuerFor: 'tessera-tm3' machine: 'authority' \
-             root: 'root.pub'",
-        );
-        let (seen, request) = begun.split_once("; ").expect("two digests");
-        assert_eq!(seen, root, "the trust root's digest at the authority");
-        carry(dir, "issuer.req", "authority", "root");
-        let request = request.to_string();
-        (deployed, root, request)
-    }
-
-    /// A deployment whose machines enroll in band (§6.5.3, 'Provisioning'; TM7's slice 7f): the
-    /// authority's process holds the enrollment master secret, and the operator carries to each
-    /// machine its provisioning, which is public, and its secret, which is not, and which leaves the
-    /// authority's directory then. No machine holds a credential before its process starts.
-    fn enrolling(
-        tessera: &Path,
-        corpus: &Path,
-        name: &str,
-        voters: usize,
-        machines: &[(&str, &str)],
-    ) -> Deployed {
-        let (deployed, root, request) = Deployed::begin(tessera, corpus, name);
-        let dir = deployed.dir.as_path();
-        let certified = deployed.step(
-            dir,
-            "root",
-            "TesseraTrustSetup here certifyIssuer: 'issuer.req'",
-        );
-        assert_eq!(certified, request, "the request's digest");
-        carry(dir, "issuer.cert", "root", "authority");
-        let expected: String = machines
-            .iter()
-            .map(|(machine, roles)| format!("; expect: '{machine}' roles: {roles}"))
-            .collect();
-        deployed.step(
-            dir,
-            "authority",
-            &format!(
-                "{}; makeEnrollmentSecret{expected}",
-                begin_issuer(voters, 1)
-            ),
-        );
-        std::thread::scope(|scope| {
-            for (machine, _) in machines {
-                let (steps, root) = (&deployed, &root);
-                scope.spawn(move || {
-                    carry(dir, &format!("{machine}.prov"), "authority", machine);
-                    carry_secret(dir, &format!("{machine}.p1"), machine);
-                    let taken = steps.step(
-                        dir,
-                        machine,
-                        &format!("TesseraTrustSetup here takeIn: '{machine}.prov'"),
-                    );
-                    let wanted = format!("{root}; the secret {machine}.p1 is here");
-                    assert_eq!(taken, wanted, "the provisioning at {machine}");
-                });
-            }
-        });
-        let forgotten: Vec<String> = machines
-            .iter()
-            .map(|(machine, _)| format!("forget: '{machine}.p1'"))
-            .collect();
-        deployed.step(
-            dir,
-            "authority",
-            &format!("TesseraTrustSetup here {}", forgotten.join("; ")),
-        );
-        deployed
-    }
-
-    /// The steps in the order of `TesseraTrustSetup`'s class comment, for a group of `voters`, every
-    /// credential given out of band; what one machine does not depend on another for runs side by
-    /// side.
-    fn new(
-        tessera: &Path,
-        corpus: &Path,
-        name: &str,
-        voters: usize,
-        machines: &[(&str, &str)],
-    ) -> Deployed {
-        let (deployed, root, request) = Deployed::begin(tessera, corpus, name);
-        let dir = deployed.dir.as_path();
-        let steps = &deployed;
-        std::thread::scope(|scope| {
-            let certified = scope.spawn(|| {
-                steps.step(
-                    dir,
-                    "root",
-                    "TesseraTrustSetup here certifyIssuer: 'issuer.req'",
-                )
-            });
-            for (machine, _) in machines {
-                let root = &root;
-                scope.spawn(move || {
-                    carry(dir, "root.pub", "root", machine);
-                    let made = steps.step(
-                        dir,
-                        machine,
-                        &format!(
-                            "TesseraTrustSetup here makeMachine: '{machine}' \
-                             deployment: 'tessera-tm3' issuerMachine: 'authority' root: 'root.pub'"
-                        ),
-                    );
-                    assert_eq!(&made, root, "the trust root's digest at {machine}");
-                    carry(dir, &format!("{machine}.req"), machine, "authority");
-                });
-            }
-            assert_eq!(certified.join().unwrap(), request, "the request's digest");
-        });
-        carry(dir, "issuer.cert", "root", "authority");
-        let admissions: String = machines
-            .iter()
-            .map(|(machine, roles)| format!("; admit: '{machine}.req' roles: {roles}"))
-            .collect();
-        deployed.step(
-            dir,
-            "authority",
-            &format!("{}{admissions}", begin_issuer(voters, 1)),
-        );
-        std::thread::scope(|scope| {
-            for (machine, _) in machines {
-                scope.spawn(move || {
-                    carry(dir, &format!("{machine}.cred"), "authority", machine);
-                    steps.step(
-                        dir,
-                        machine,
-                        &format!("TesseraTrustSetup here install: '{machine}.cred'"),
-                    )
-                });
-            }
-        });
-        deployed
-    }
-
-    /// The image that the first step built.
-    fn image(&self) -> PathBuf {
-        self.dir.join("build").join("Tessera.mtimage")
-    }
-
-    /// `manytalk run --image` over the directories of `machine` under `dir`, and `more`.
-    fn launch(&self, dir: &Path, machine: &str, more: &[&str]) -> Command {
-        let (data, keys) = directories(dir, machine);
-        let mut command = common::manytalk_command();
-        command
-            .args(["run", "--image", self.image().to_str().unwrap()])
-            .args(["--no-step-limit", "--data-dir", data.to_str().unwrap()])
-            .args(["--keys-dir", keys.to_str().unwrap()])
-            .args(["--secrets-dir", secrets(dir, machine).to_str().unwrap()])
-            .args(more);
-        command
-    }
-
-    /// One of the operator's steps on `machine`'s directories under `dir`: what it answers.
-    fn step(&self, dir: &Path, machine: &str, eval: &str) -> String {
-        let output = self
-            .launch(dir, machine, &["--eval", eval])
-            .output()
-            .expect("the manytalk binary runs");
-        answer_of(machine, &output)
-    }
-
-    /// Copies every machine's directories into `dir`, for one case; the root's stay behind.
-    fn equip(&self, dir: &Path) {
-        for entry in std::fs::read_dir(&self.dir).expect("the deployment's directory") {
-            let from = entry.expect("an entry").path();
-            let name = from.file_name().unwrap().to_str().unwrap();
-            if name != "build" && !name.starts_with("root-") {
-                copy_directory(&from, &dir.join(name));
-            }
-        }
-    }
-}
-
-impl Drop for Deployed {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// The data directory and the keys directory of `machine` under `dir`.
-fn directories(dir: &Path, machine: &str) -> (PathBuf, PathBuf) {
-    (
-        dir.join(format!("{machine}-data")),
-        dir.join(format!("{machine}-keys")),
-    )
-}
-
-/// The directory of enrollment secrets of `machine` under `dir`.
-fn secrets(dir: &Path, machine: &str) -> PathBuf {
-    dir.join(format!("{machine}-secrets"))
-}
-
-/// The operator carries the enrollment secret `name` from the authority's machine to `machine`, into
-/// a directory of its user's alone: `run` refuses any other.
-fn carry_secret(dir: &Path, name: &str, machine: &str) {
-    use std::os::unix::fs::DirBuilderExt;
-    let to = secrets(dir, machine);
-    if !to.is_dir() {
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&to)
-            .expect("a directory of secrets");
-    }
-    std::fs::copy(secrets(dir, "authority").join(name), to.join(name)).expect("a secret to carry");
-}
-
-/// The authority's step that begins its journal, with the genesis of a group of `voters` and of
-/// `homes` homes; run again with more homes, it adds them.
-fn begin_issuer(voters: usize, homes: usize) -> String {
-    format!(
-        "TesseraTrustSetup here beginIssuer: 'issuer.cert' voters: {voters} \
-         leaseMillis: {LEASE_MILLIS} homes: {homes}"
-    )
-}
-
-/// The operator carries the public file `name` from one machine's data directory to another's.
-fn carry(dir: &Path, name: &str, from: &str, to: &str) {
-    let (to, _) = directories(dir, to);
-    std::fs::create_dir_all(&to).expect("a data directory");
-    std::fs::copy(directories(dir, from).0.join(name), to.join(name)).expect("a file to carry");
-}
-
-/// What a step answered, a string's print string on the last line of its standard output.
-fn answer_of(machine: &str, output: &std::process::Output) -> String {
-    let printed = String::from_utf8_lossy(&output.stdout);
-    let errors = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "a step on {machine} failed: {printed}\n{errors}"
-    );
-    printed
-        .lines()
-        .rev()
-        .find_map(|line| line.trim().strip_prefix('\'')?.strip_suffix('\''))
-        .unwrap_or_else(|| panic!("a step on {machine} answered nothing: {printed}\n{errors}"))
-        .to_string()
-}
-
-/// Copies the directory `from` to `to`, with every permission: `run` refuses a directory of keys
-/// that others may enter.
-fn copy_directory(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("a directory");
-    for entry in std::fs::read_dir(from).expect("a directory to copy") {
-        let entry = entry.expect("an entry").path();
-        let target = to.join(entry.file_name().unwrap());
-        if entry.is_dir() {
-            copy_directory(&entry, &target);
-        } else {
-            std::fs::copy(&entry, &target).expect("a file is copied");
-        }
-    }
-    let permissions = std::fs::metadata(from).unwrap().permissions();
-    std::fs::set_permissions(to, permissions).expect("a directory's permissions");
-}
-
-/// Stops a node with `SIGTERM` and waits for it, at most ten seconds.
-fn stop(mut child: Child) -> std::process::ExitStatus {
-    let killed = Command::new("/bin/kill")
-        .arg("-TERM")
-        .arg(child.id().to_string())
-        .status()
-        .unwrap();
-    assert!(killed.success());
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            return status;
-        }
-        if Instant::now() > deadline {
-            let _ = child.kill();
-            panic!("SIGTERM did not stop the node");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
 
 /// Decision T21's moment: a caller in one process and a home served by a node in another exchange a
 /// request, its retry and a read over a channel. The deployment has one voter; the node and the
@@ -543,10 +141,12 @@ fn two_processes_exchange_a_request() {
             .expect("the manytalk binary runs");
         forward_lines(&mut server, 1, &lines);
         processes.0.push(Some(server));
-        assert!(
-            wait_until_ready(&received, &mut seen, 1),
-            "the node did not start: {seen:#?}\n{}",
-            errors(&dir)
+        wait_until_ready(
+            &received,
+            &mut seen,
+            &mut processes.0,
+            &[AUTHORITY, 1],
+            &dir,
         );
         let exchange = format!(
             "TesseraNodeExample exchangeWithNode: 'node-1' port: {client} \
@@ -639,189 +239,6 @@ fn two_processes_exchange_a_request() {
     });
 }
 
-/// `count` loopback ports free now, for the processes started next: drawn from 20000 to 31999,
-/// below the ephemeral ranges of macOS (49152 on) and Linux (32768 on), whose ports a machine gives
-/// to the outgoing connections its processes open. A port that binding port 0 chose and let go
-/// lies in that range, and on a loaded machine another process's connection took one before the
-/// node it was chosen for listened on it ("cannot listen", in a full check of 2026-12-17). Each
-/// port drawn is bound once to see it free, and none is given out twice in this process, whose
-/// cases run side by side.
-fn free_ports(count: usize) -> Vec<u16> {
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static GIVEN: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
-    static DRAWS: AtomicU64 = AtomicU64::new(0);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos() as u64);
-    let seed = nanos ^ (u64::from(std::process::id()) << 32);
-    let mut given = GIVEN
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut ports = Vec::with_capacity(count);
-    for _ in 0..100_000 {
-        if ports.len() == count {
-            break;
-        }
-        // splitmix64 over the seed and the draw's number: a spread of ports, std alone (ADR-007)
-        let mut x = seed.wrapping_add(
-            DRAWS
-                .fetch_add(1, Ordering::Relaxed)
-                .wrapping_mul(0x9E37_79B9_7F4A_7C15),
-        );
-        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        x ^= x >> 31;
-        let port = 20_000 + (x % 12_000) as u16;
-        if !given.contains(&port) && std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            given.insert(port);
-            ports.push(port);
-        }
-    }
-    assert_eq!(
-        ports.len(),
-        count,
-        "free loopback ports from 20000 to 31999"
-    );
-    ports
-}
-
-/// Runs a case of this module in a fresh scratch directory named after `name`. Its processes
-/// listen on ports that `free_ports` chose, and such a port may be taken by another process before
-/// the one it was chosen for listens on it: the test binaries run side by side, and a node builds
-/// its image first (a full check of 2026-12-18 on a second build machine, a node's client port in
-/// `staging_across_homes`). That process then ends saying it cannot listen, and the case fails. A
-/// run that fails so runs again on fresh ports, in a fresh directory, at most three times in all;
-/// a failure of any other kind is the case's own, and stands.
-fn with_fresh_ports_on_a_taken_port(name: &str, case: impl Fn(&Path)) {
-    for attempt in 1..=3 {
-        let dir = scratch(name);
-        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| case(&dir)));
-        let Err(failure) = run else {
-            return;
-        };
-        if attempt < 3 && errors(&dir).contains("cannot listen") {
-            println!("a port was taken before its process listened; the case runs again");
-            continue;
-        }
-        std::panic::resume_unwind(failure);
-    }
-}
-
-/// Ports as a ManyTalk literal array, `#(7401 7402 7403)`.
-fn literal(ports: &[u16]) -> String {
-    let names: Vec<String> = ports.iter().map(u16::to_string).collect();
-    format!("#({})", names.join(" "))
-}
-
-/// Sends every line `child` writes on standard output to `lines`, tagged with `tag`.
-fn forward_lines(child: &mut Child, tag: usize, lines: &Sender<(usize, String)>) {
-    let out = child.stdout.take().expect("piped standard output");
-    let lines = lines.clone();
-    std::thread::spawn(move || {
-        for line in std::io::BufReader::new(out).lines() {
-            let Ok(line) = line else { break };
-            if lines.send((tag, line)).is_err() {
-                break;
-            }
-        }
-    });
-}
-
-/// Standard error of a process, appended to `<dir>/<name>.err` for the failure's message.
-fn error_file(dir: &Path, name: &str) -> Stdio {
-    let file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join(format!("{name}.err")))
-        .expect("a file for standard error");
-    Stdio::from(file)
-}
-
-/// The processes of a test, killed when it ends however it ends, so that none outlives it.
-struct Processes(Vec<Option<Child>>);
-
-impl Drop for Processes {
-    fn drop(&mut self) {
-        for child in self.0.iter_mut().flatten() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-/// The first line `wanted` accepts within `limit`, as `(tag, line)`; every line read is kept in
-/// `seen`, for the failure's message.
-fn wait_for_line(
-    received: &Receiver<(usize, String)>,
-    limit: Duration,
-    seen: &mut Vec<String>,
-    wanted: impl Fn(usize, &str) -> bool,
-) -> Option<(usize, String)> {
-    let deadline = Instant::now() + limit;
-    loop {
-        let left = deadline.checked_duration_since(Instant::now())?;
-        let (tag, line) = received.recv_timeout(left).ok()?;
-        seen.push(format!("{tag}: {line}"));
-        if wanted(tag, &line) {
-            return Some((tag, line));
-        }
-    }
-}
-
-/// The ports of a run: the nodes' peer ports and client ports, by node id, and the identity
-/// authority's port.
-type Ports<'a> = (&'a [u16], &'a [u16], u16);
-
-/// How a node starts: with a gate run's scaled intervals (`scaled:`, `{ tickMicros. retireMicros.
-/// inclusionLagMicros. certificationMicros }` as a literal array) or the profile's; with one home,
-/// the example's stock, or the replicas of the deployment's homes that a literal array names
-/// (`homes:`, `{ rootName. classNames }` each, TM5's slice 5i1); and, where told, dispatching its
-/// outbox to the non-production journal's process on a port under an outbox quota
-/// (`journal:port:outboxQuota:`, TM6's slice 6k2).
-#[derive(Clone, Copy, Default)]
-struct Start<'a> {
-    scaled: Option<&'a str>,
-    homes: Option<&'a str>,
-    dispatch: Option<(u16, u64)>,
-}
-
-/// Starts the process of `machine` under `dir` on `eval`, granted the ports `connect`, its lines
-/// tagged `tag` and its standard error kept (`error_file`).
-fn start(
-    deployed: &Deployed,
-    dir: &Path,
-    (machine, tag): (&str, usize),
-    connect: &[u16],
-    eval: &str,
-    lines: &Sender<(usize, String)>,
-) -> Child {
-    let mut command = deployed.launch(dir, machine, &[]);
-    for port in connect {
-        command.arg("--connect").arg(port.to_string());
-    }
-    let mut child = command
-        .args(["--eval", eval])
-        .stdout(Stdio::piped())
-        .stderr(error_file(dir, machine))
-        .spawn()
-        .expect("the manytalk binary runs");
-    forward_lines(&mut child, tag, lines);
-    child
-}
-
-/// Starts the identity authority's process (TM4's slice 4f4), listening on `port`, its lines tagged
-/// `AUTHORITY`. Its journal is in its data directory, so that a restart replays it.
-fn start_authority(
-    deployed: &Deployed,
-    dir: &Path,
-    port: u16,
-    lines: &Sender<(usize, String)>,
-) -> Child {
-    let eval = format!("TesseraAuthorityMain runAuthority: {port}");
-    start(deployed, dir, ("authority", AUTHORITY), &[], &eval, lines)
-}
-
 /// Starts the identity authority's process obeying the caller `operator` for the acts of an
 /// operator (§6.3), a floor listing `bound` revocations at most: a run's scaled value, which it
 /// reports.
@@ -839,180 +256,6 @@ fn start_obeying_authority(
     start(deployed, dir, ("authority", AUTHORITY), &[], &eval, lines)
 }
 
-/// Starts the non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1778), a test
-/// journal and an idempotent test recipient, listening on `port`, its lines tagged `JOURNAL`; its
-/// machine renews its credential at the authority's port. Its records are in its data directory, so
-/// that a restart replays them.
-fn start_journal(
-    deployed: &Deployed,
-    dir: &Path,
-    (port, authority): (u16, u16),
-    lines: &Sender<(usize, String)>,
-) -> Child {
-    let eval = format!(
-        "TesseraJournalMain runJournal: {port} recipient: #idempotent authorityPort: {authority}"
-    );
-    start(
-        deployed,
-        dir,
-        ("journal", JOURNAL),
-        &[authority],
-        &eval,
-        lines,
-    )
-}
-
-/// Starts node `id` (1 to 3) of the group, granted the other nodes' peer ports and the identity
-/// authority's port (T32), and the journal's where it dispatches there; it gives the checker's
-/// evidence (T27).
-fn start_node(
-    deployed: &Deployed,
-    dir: &Path,
-    id: usize,
-    ports: Ports,
-    how: Start,
-    lines: &Sender<(usize, String)>,
-) -> Child {
-    let (peers, clients, authority) = ports;
-    let mut connect: Vec<u16> = Vec::new();
-    for (index, port) in peers.iter().enumerate() {
-        if index + 1 != id {
-            connect.push(*port);
-        }
-    }
-    connect.push(authority);
-    let mut eval = format!(
-        "(TesseraNodeMain node: {id} peerPorts: {} clientPorts: {} authorityPort: {authority}) ",
-        literal(peers),
-        literal(clients),
-    );
-    match how.homes {
-        Some(homes) => eval.push_str(&format!("homes: {homes}")),
-        None => eval.push_str("root: #TesseraStock classes: #(#TesseraStock)"),
-    }
-    if let Some(intervals) = how.scaled {
-        eval.push_str(&format!("; scaled: {intervals}"));
-    }
-    if let Some((journal, quota)) = how.dispatch {
-        connect.push(journal);
-        eval.push_str(&format!(
-            "; journal: 'journal' port: {journal} outboxQuota: {quota}"
-        ));
-    }
-    eval.push_str("; givesEvidence: true; run");
-    start(
-        deployed,
-        dir,
-        (&format!("node-{id}"), id),
-        &connect,
-        &eval,
-        lines,
-    )
-}
-
-/// Starts the caller's process on `eval`, its lines tagged 0, granted `connect`.
-fn start_caller(
-    deployed: &Deployed,
-    dir: &Path,
-    connect: &[u16],
-    eval: &str,
-    lines: &Sender<(usize, String)>,
-) -> Child {
-    start(deployed, dir, ("caller", 0), connect, eval, lines)
-}
-
-/// Every process's standard error under `dir` (`<name>.err`), for a failure's message: a node that
-/// ended on an error says why there.
-fn errors(dir: &Path) -> String {
-    let mut names: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
-        .unwrap_or_default();
-    names.retain(|path| path.extension().is_some_and(|extension| extension == "err"));
-    names.sort();
-    names
-        .iter()
-        .map(|path| {
-            let text = std::fs::read_to_string(path).unwrap_or_default();
-            format!("--- {}\n{text}", path.display())
-        })
-        .collect()
-}
-
-/// Waits until node `id` says it is ready.
-fn wait_until_ready(
-    received: &Receiver<(usize, String)>,
-    seen: &mut Vec<String>,
-    id: usize,
-) -> bool {
-    let ready = format!("tessera node {id} ready");
-    wait_for_line(received, Duration::from_secs(300), seen, |tag, line| {
-        tag == id && line.trim() == ready
-    })
-    .is_some()
-}
-
-/// The history the caller wrote, tagged 0 in `seen`, between a line `>>> tessera-history <name>`
-/// and a line `<<< tessera-history`: its name and its lines.
-fn caller_history(seen: &[String]) -> Option<(String, Vec<String>)> {
-    let mut name = None;
-    let mut lines = Vec::new();
-    for entry in seen {
-        let Some(line) = entry.strip_prefix("0: ") else {
-            continue;
-        };
-        if let Some(rest) = line.strip_prefix(">>> tessera-history ") {
-            name = Some(rest.trim().to_string());
-            lines.clear();
-        } else if line.trim() == "<<< tessera-history" {
-            return name.map(|name| (name, lines));
-        } else if name.is_some() {
-            lines.push(line.to_string());
-        }
-    }
-    None
-}
-
-/// The node id at the end of `line` after `prefix` (`committed at node 2`), checked to be one of
-/// the group's three.
-fn node_after(line: &str, prefix: &str) -> usize {
-    let id: usize = line[prefix.len()..].trim().parse().expect("a node id");
-    assert!((1..=3).contains(&id), "{line}");
-    id
-}
-
-/// Kills node `id`'s process (`SIGKILL`: a crash) and waits for its end.
-fn kill_node(processes: &mut Processes, id: usize) {
-    kill_slot(processes, id - 1);
-}
-
-/// Kills the process in `slot` (`SIGKILL`: a crash) and waits for its end: the nodes are in slots 0
-/// to 2, the identity authority in slot 3, the drain case's journal in slot 4.
-fn kill_slot(processes: &mut Processes, slot: usize) {
-    let mut ended = processes.0[slot].take().expect("the process runs");
-    ended.kill().expect("SIGKILL");
-    ended.wait().expect("the process ends");
-}
-
-/// Restarts node `id` over its data directory and waits until it says it is ready.
-fn restart_node(
-    run: (&Deployed, &Path),
-    id: usize,
-    ports: Ports,
-    processes: &mut Processes,
-    lines: &Sender<(usize, String)>,
-    received: &Receiver<(usize, String)>,
-    seen: &mut Vec<String>,
-) {
-    let (deployed, dir) = run;
-    let child = start_node(deployed, dir, id, ports, Start::default(), lines);
-    processes.0[id - 1] = Some(child);
-    assert!(
-        wait_until_ready(received, seen, id),
-        "node {id} did not restart: {seen:#?}\n{}",
-        errors(dir)
-    );
-}
-
 /// TM3's gate, TESSERA §8's decisive case across processes (the module's second case), in two
 /// phases on the caller's lines. Phase 1: a request commits at the leader A, A is killed, and the
 /// retry under the same key is answered from the record with the same receipt; A restarts over
@@ -1022,48 +265,44 @@ fn restart_node(
 /// history, and X comes back over its files.
 #[test]
 fn a_request_runs_once_across_the_end_of_its_leader() {
+    the_decisive_case("group", None);
+}
+
+/// The same with every process at an address of this machine on a network (T70, case M1-07), as on
+/// loopback; where `TESSERA_NETWORK_ADDRESS` names one ([`common::network_address`]).
+#[test]
+fn a_request_runs_once_at_a_network_address() {
+    if let Some(address) = common::network_address("§8's decisive case (M1-07)") {
+        the_decisive_case("network-group", Some(address));
+    }
+}
+
+/// TM3's gate in the directory `name`, each process at `address`, or on loopback.
+fn the_decisive_case(name: &str, address: Option<IpAddr>) {
     let Some((corpus, tessera)) = roots() else {
         return;
     };
     let deployed = Deployed::shared(&tessera, &corpus);
-    with_fresh_ports_on_a_taken_port("group", |dir| {
+    with_fresh_ports_on_a_taken_port(name, |dir| {
         let dir = dir.to_path_buf();
         deployed.equip(&dir);
         let ports = free_ports(7);
         let (peers, rest) = ports.split_at(3);
         let (clients, authority) = rest.split_at(3);
-        let ports: Ports = (peers, clients, authority[0]);
+        let at = Places::at(address, (peers, clients, authority[0]));
+        let asked = [&at.clients[..], &[at.authority]].concat();
         let (lines, received) = std::sync::mpsc::channel();
         let mut seen = Vec::new();
         let mut processes = Processes(Vec::new());
         for id in 1..=3 {
-            let child = start_node(&deployed, &dir, id, ports, Start::default(), &lines);
+            let child = start_node_at(&deployed, &dir, id, &at, Start::default(), &lines);
             processes.0.push(Some(child));
         }
-        let child = start_authority(&deployed, &dir, authority[0], &lines);
+        let child = start_authority_at(&deployed, &dir, at.authority, &lines);
         processes.0.push(Some(child));
         // The authority and the nodes build their images side by side and say they are ready in any
         // order; a node asks the authority for the deployment's facts until it answers.
-        let mut ready = BTreeSet::new();
-        while ready.len() < 4 {
-            let said = wait_for_line(
-                &received,
-                Duration::from_secs(300),
-                &mut seen,
-                |tag, line| {
-                    let line = line.trim();
-                    (tag == AUTHORITY && line == "tessera authority ready")
-                        || line == format!("tessera node {tag} ready")
-                },
-            );
-            let Some((id, _)) = said else {
-                panic!(
-                    "the processes did not all start: {seen:#?}\n{}",
-                    errors(&dir)
-                );
-            };
-            ready.insert(id);
-        }
+        wait_until_ready(&received, &mut seen, &mut processes.0, &GROUP, &dir);
         if let Some(lease) = seen
             .iter()
             .find_map(|entry| entry.strip_prefix(&format!("{AUTHORITY}: tessera authority lease ")))
@@ -1074,16 +313,10 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
         let eval = format!(
             "TesseraNodeCaller decisiveCaseWithPorts: {} authorityPort: {} \
              root: #TesseraStock classes: #(#TesseraStock)",
-            literal(clients),
-            authority[0]
+            literal_places(&at.clients),
+            at.authority.literal()
         );
-        let caller = start_caller(
-            &deployed,
-            &dir,
-            &[clients, authority].concat(),
-            &eval,
-            &lines,
-        );
+        let caller = start_caller_at(&deployed, &dir, &asked, &eval, &lines);
         processes.0.push(Some(caller));
         // Phase 1: the leader's process crashes after the commit.
         let Some((_, committed)) = wait_for_line(
@@ -1119,7 +352,7 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
         restart_node(
             run,
             first,
-            ports,
+            &at,
             &mut processes,
             &lines,
             &received,
@@ -1181,7 +414,7 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
         restart_node(
             run,
             second,
-            ports,
+            &at,
             &mut processes,
             &lines,
             &received,
@@ -1192,15 +425,11 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
         assert!(caller.wait().expect("the caller ends").success());
         let eval = format!(
             "TesseraNodeCaller rootAtNode: {second} ports: {} authorityPort: {} within: 120000",
-            literal(clients),
-            authority[0]
+            literal_places(&at.clients),
+            at.authority.literal()
         );
-        processes.0.push(Some(start_caller(
-            &deployed,
-            &dir,
-            &[clients, authority].concat(),
-            &eval,
-            &lines,
+        processes.0.push(Some(start_caller_at(
+            &deployed, &dir, &asked, &eval, &lines,
         )));
         let known = format!("'root known at node {second}'");
         let said = wait_for_line(
@@ -1282,12 +511,20 @@ impl Timed {
             .collect()
     }
 
-    /// Waits until the identity authority says it is ready: when.
-    fn authority_ready(&mut self, limit: Duration) -> Option<Instant> {
-        self.wait_for(limit, |tag, line| {
-            tag == AUTHORITY && line.trim() == "tessera authority ready"
-        })
-        .map(|(at, _)| at)
+    /// Waits until the processes `children`, whose lines are tagged `tags`, say that they are ready
+    /// ([`wait_for_starts`]): when the last one did.
+    fn ready(&mut self, children: &mut [Option<Child>], tags: &[usize], dir: &Path) -> Instant {
+        let mut last = Instant::now();
+        let started = wait_for_starts(children, tags, dir, |limit| {
+            let (at, tag) = self.wait_for(limit, |_, _| true)?;
+            last = at;
+            let (.., line) = self.lines.last()?;
+            Some((tag, line.clone()))
+        });
+        if let Err(why) = started {
+            panic!("{why}\n{}", self.tail());
+        }
+        last
     }
 
     /// Waits for the caller's next commit: when.
@@ -1344,22 +581,7 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
         }
         let child = start_authority(&deployed, &dir, authority, &lines);
         processes.0.push(Some(child));
-        let mut ready = BTreeSet::new();
-        while ready.len() < 4 {
-            let said = run.wait_for(Duration::from_secs(300), |tag, line| {
-                let line = line.trim();
-                (tag == AUTHORITY && line == "tessera authority ready")
-                    || line == format!("tessera node {tag} ready")
-            });
-            let Some((_, tag)) = said else {
-                panic!(
-                    "the processes did not all start:\n{}\n{}",
-                    run.tail(),
-                    errors(&dir)
-                );
-            };
-            ready.insert(tag);
-        }
+        run.ready(&mut processes.0, &GROUP, &dir);
         let eval = format!(
             "TesseraNodeCaller commitsWithPorts: {} authorityPort: {authority}",
             literal(clients)
@@ -1395,13 +617,7 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
         kill_slot(&mut processes, 3);
         run.drain(Duration::from_secs(5));
         restart_authority(&mut processes);
-        let Some(back) = run.authority_ready(Duration::from_secs(60)) else {
-            panic!(
-                "the authority did not start again:\n{}\n{}",
-                run.tail(),
-                errors(&dir)
-            );
-        };
+        let back = run.ready(&mut processes.0[3..4], &[AUTHORITY], &dir);
         let outage = back - killed;
         assert!(
             outage < Duration::from_secs(9),
@@ -1471,13 +687,7 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
             run.tail()
         );
         restart_authority(&mut processes);
-        let Some(back) = run.authority_ready(Duration::from_secs(60)) else {
-            panic!(
-                "the authority did not start again:\n{}\n{}",
-                run.tail(),
-                errors(&dir)
-            );
-        };
+        let back = run.ready(&mut processes.0[3..4], &[AUTHORITY], &dir);
         let Some(resumed) = run.next_commit(Duration::from_secs(30)) else {
             panic!(
                 "phase C: no commit within 30 s of the authority's return:\n{}\n{}",
@@ -1503,30 +713,11 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
             let child = start_node(&deployed, &dir, id, ports, Start::default(), &lines);
             processes.0[id - 1] = Some(child);
         }
-        let mut again = BTreeSet::new();
-        while again.len() < 3 {
-            let said = run.wait_for(Duration::from_secs(120), |tag, line| {
-                line.trim() == format!("tessera node {tag} ready")
-            });
-            let Some((_, tag)) = said else {
-                panic!(
-                    "phase D: the nodes did not start again while the authority was away:\n{}\n{}",
-                    run.tail(),
-                    errors(&dir)
-                );
-            };
-            again.insert(tag);
-        }
+        run.ready(&mut processes.0[..3], &[1, 2, 3], &dir);
         let nodes_back = Instant::now();
         run.drain(Duration::from_secs(5));
         restart_authority(&mut processes);
-        let Some(back) = run.authority_ready(Duration::from_secs(60)) else {
-            panic!(
-                "the authority did not start again:\n{}\n{}",
-                run.tail(),
-                errors(&dir)
-            );
-        };
+        let back = run.ready(&mut processes.0[3..4], &[AUTHORITY], &dir);
         assert!(
             run.caller("commit ", nodes_back, back).is_empty(),
             "phase D: a commit before the authority was back:\n{}",
@@ -1591,26 +782,7 @@ fn a_key_retires_across_processes() {
         }
         let child = start_authority(&deployed, &dir, authority[0], &lines);
         processes.0.push(Some(child));
-        let mut ready = BTreeSet::new();
-        while ready.len() < 4 {
-            let said = wait_for_line(
-                &received,
-                Duration::from_secs(300),
-                &mut seen,
-                |tag, line| {
-                    let line = line.trim();
-                    (tag == AUTHORITY && line == "tessera authority ready")
-                        || line == format!("tessera node {tag} ready")
-                },
-            );
-            let Some((id, _)) = said else {
-                panic!(
-                    "the processes did not all start: {seen:#?}\n{}",
-                    errors(&dir)
-                );
-            };
-            ready.insert(id);
-        }
+        wait_until_ready(&received, &mut seen, &mut processes.0, &GROUP, &dir);
         let eval = format!(
             "TesseraNodeCaller retirementCaseWithPorts: {} authorityPort: {} \
              root: #TesseraStock classes: #(#TesseraStock) scaled: {RETIREMENT_SCALE}",
@@ -1748,26 +920,7 @@ fn staging_across_homes() {
         deployed.step(&dir, "authority", &begin_issuer(3, 2));
         let child = start_authority(&deployed, &dir, authority[0], &lines);
         processes.0.push(Some(child));
-        let mut ready = BTreeSet::new();
-        while ready.len() < 4 {
-            let said = wait_for_line(
-                &received,
-                Duration::from_secs(300),
-                &mut seen,
-                |tag, line| {
-                    let line = line.trim();
-                    (tag == AUTHORITY && line == "tessera authority ready")
-                        || line == format!("tessera node {tag} ready")
-                },
-            );
-            let Some((id, _)) = said else {
-                panic!(
-                    "the processes did not all start: {seen:#?}\n{}",
-                    errors(&dir)
-                );
-            };
-            ready.insert(id);
-        }
+        wait_until_ready(&received, &mut seen, &mut processes.0, &GROUP, &dir);
         let eval = format!(
             "TesseraNodeCaller stagingCaseWithPorts: {} authorityPort: {} homes: {SHOPS}",
             literal(clients),
@@ -1872,83 +1025,40 @@ struct DrainGroup {
     seen: Vec<String>,
 }
 
-/// Whether a process of `processes` has ended: a node that cannot listen on its port ends at once.
-fn any_ended(processes: &mut Processes) -> bool {
-    processes
-        .0
-        .iter_mut()
-        .flatten()
-        .any(|child| matches!(child.try_wait(), Ok(Some(_))))
-}
-
 /// The drain case's five processes (the module's sixth case), each said ready: the three nodes
 /// dispatching to the journal's process, the identity authority's and the journal's, on fresh
-/// ports from `free_ports(8)`: peers, clients, the authority's and the journal's. A port that
-/// `free_ports` chose may be taken by another process before the one it was chosen for listens
-/// on it (the test binaries run side by side): a group in which a process ended saying it cannot
-/// listen is stopped and started again on fresh ports, in a fresh directory, at most three times.
+/// ports from `free_ports(8)`: peers, clients, the authority's and the journal's.
 fn start_drain_group(deployed: &Deployed, dir: &Path) -> DrainGroup {
-    for attempt in 1..=3 {
-        deployed.equip(dir);
-        let ports = free_ports(8);
-        let (lines, received) = std::sync::mpsc::channel();
-        let mut seen = Vec::new();
-        let mut processes = Processes(Vec::new());
-        {
-            let (peers, rest) = ports.split_at(3);
-            let (clients, rest) = rest.split_at(3);
-            let (authority, journal) = (rest[0], rest[1]);
-            let group: Ports = (peers, clients, authority);
-            let dispatching = Start {
-                dispatch: Some((journal, DRAIN_QUOTA)),
-                ..Start::default()
-            };
-            for id in 1..=3 {
-                let child = start_node(deployed, dir, id, group, dispatching, &lines);
-                processes.0.push(Some(child));
-            }
-            let child = start_authority(deployed, dir, authority, &lines);
-            processes.0.push(Some(child));
-            let child = start_journal(deployed, dir, (journal, authority), &lines);
-            processes.0.push(Some(child));
-        }
-        let deadline = Instant::now() + Duration::from_secs(300);
-        let mut ready = BTreeSet::new();
-        let mut ended = false;
-        while ready.len() < 5 && Instant::now() < deadline {
-            let said = wait_for_line(&received, Duration::from_secs(2), &mut seen, |tag, line| {
-                let line = line.trim();
-                (tag == AUTHORITY && line == "tessera authority ready")
-                    || (tag == JOURNAL && line == "tessera journal ready")
-                    || line == format!("tessera node {tag} ready")
-            });
-            if let Some((id, _)) = said {
-                ready.insert(id);
-            } else if any_ended(&mut processes) {
-                ended = true;
-                break;
-            }
-        }
-        if ready.len() == 5 {
-            return DrainGroup {
-                ports,
-                processes,
-                lines,
-                received,
-                seen,
-            };
-        }
-        let errors = errors(dir);
-        if ended && errors.contains("cannot listen") && attempt < 3 {
-            println!("a port was taken before its process listened; the group starts again");
-            drop(processes);
-            let _ = std::fs::remove_dir_all(dir);
-            std::fs::create_dir_all(dir).expect("the scratch directory");
-            continue;
-        }
-        panic!("the processes did not all start: {seen:#?}\n{errors}");
+    deployed.equip(dir);
+    let ports = free_ports(8);
+    let (lines, received) = std::sync::mpsc::channel();
+    let mut seen = Vec::new();
+    let mut processes = Processes(Vec::new());
+    let (peers, rest) = ports.split_at(3);
+    let (clients, rest) = rest.split_at(3);
+    let (authority, journal) = (rest[0], rest[1]);
+    let group: Ports = (peers, clients, authority);
+    let dispatching = Start {
+        dispatch: Some((journal, DRAIN_QUOTA)),
+        ..Start::default()
+    };
+    for id in 1..=3 {
+        let child = start_node(deployed, dir, id, group, dispatching, &lines);
+        processes.0.push(Some(child));
     }
-    unreachable!("the third attempt returns or panics")
+    let child = start_authority(deployed, dir, authority, &lines);
+    processes.0.push(Some(child));
+    let child = start_journal(deployed, dir, (journal, authority), &lines);
+    processes.0.push(Some(child));
+    let tags = [1, 2, 3, AUTHORITY, JOURNAL];
+    wait_until_ready(&received, &mut seen, &mut processes.0, &tags, dir);
+    DrainGroup {
+        ports,
+        processes,
+        lines,
+        received,
+        seen,
+    }
 }
 
 /// TM6's slice 6k2: §7.3's drain test across processes (L2487–L2495), its item 4 with the
@@ -2188,23 +1298,7 @@ fn the_floor_rises_under_load() {
         }
         let child = start_obeying_authority(&deployed, &dir, authority, 2, &lines);
         processes.0.push(Some(child));
-        let mut ready = BTreeSet::new();
-        while ready.len() < 4 {
-            let said = wait_for_line(
-                &received,
-                Duration::from_secs(300),
-                &mut seen,
-                |tag, line| {
-                    let line = line.trim();
-                    (tag == AUTHORITY && line == "tessera authority ready")
-                        || line == format!("tessera node {tag} ready")
-                },
-            );
-            let Some((id, _)) = said else {
-                panic!("not every process is ready: {seen:#?}\n{}", errors(&dir));
-            };
-            ready.insert(id);
-        }
+        wait_until_ready(&received, &mut seen, &mut processes.0, &GROUP, &dir);
         let spares = ["spare-1", "spare-2", "spare-3"];
         std::thread::scope(|scope| {
             for spare in spares {
@@ -2292,11 +1386,7 @@ fn the_floor_rises_under_load() {
             Start::default(),
             &lines,
         ));
-        assert!(
-            wait_until_ready(&received, &mut seen, 3),
-            "node 3 did not come back: {seen:#?}\n{}",
-            errors(&dir)
-        );
+        wait_until_ready(&received, &mut seen, &mut processes.0[2..3], &[3], &dir);
         kill_slot(&mut processes, 1);
         wait_for_commits(
             &received,
@@ -2368,7 +1458,7 @@ const ROTATING_MACHINES: [(&str, &str); 5] = [
 
 /// The names of the key pairs that `machine` holds under `dir`: a file for each in its keys
 /// directory, beside the directory's lock.
-fn key_names(dir: &Path, machine: &str) -> BTreeSet<String> {
+fn key_names(dir: &Path, machine: &str) -> std::collections::BTreeSet<String> {
     std::fs::read_dir(directories(dir, machine).1)
         .expect("the machine's keys directory")
         .map(|entry| entry.expect("an entry").file_name())
@@ -2416,23 +1506,7 @@ fn keys_rotate_under_load() {
         }
         let child = start_obeying_authority(&deployed, &dir, authority, 4, &lines);
         processes.0.push(Some(child));
-        let mut ready = BTreeSet::new();
-        while ready.len() < 4 {
-            let said = wait_for_line(
-                &received,
-                Duration::from_secs(300),
-                &mut seen,
-                |tag, line| {
-                    let line = line.trim();
-                    (tag == AUTHORITY && line == "tessera authority ready")
-                        || line == format!("tessera node {tag} ready")
-                },
-            );
-            let Some((id, _)) = said else {
-                panic!("not every process is ready: {seen:#?}\n{}", errors(&dir));
-            };
-            ready.insert(id);
-        }
+        wait_until_ready(&received, &mut seen, &mut processes.0, &GROUP, &dir);
         let eval = format!(
             "TesseraNodeCaller rotationCaseWithPorts: {} authorityPort: {authority} \
              signalPort: {signal} root: #TesseraStock classes: #(#TesseraStock)",
@@ -2521,11 +1595,7 @@ fn keys_rotate_under_load() {
             Start::default(),
             &lines,
         ));
-        assert!(
-            wait_until_ready(&received, &mut seen, 1),
-            "node 1 did not come back: {seen:#?}\n{}",
-            errors(&dir)
-        );
+        wait_until_ready(&received, &mut seen, &mut processes.0[..1], &[1], &dir);
         kill_slot(&mut processes, 1);
         wait_for_commits(
             &received,

@@ -13,7 +13,7 @@ TesseraJournalMain class >> recordsOn: aDisk [
 
 { #category : #running }
 TesseraJournalMain class >> runJournal: aPort recipient: aMode authorityPort: anotherPort [
-	"Run the journal and a test recipient of aMode (#idempotent, #nonIdempotent, #seenBeforeCreate) on the loopback port aPort, its machine certified by the identity authority that listens on anotherPort, until the process ends; answer how many passes its loop ran."
+	"Run the journal and a test recipient of aMode (#idempotent, #nonIdempotent, #seenBeforeCreate) at the place aPort (TesseraConnections), its machine certified by the identity authority that listens on anotherPort, until the process ends; answer how many passes its loop ran."
 	| keeper loop |
 	SystemClock continuousMicros.
 	keeper := TesseraCredentialKeeper startOn: SystemData suite: TesseraSignedSuite new at: anotherPort staying: true telling: [ :why | Transcript show: 'tessera journal: ' , why; cr ].

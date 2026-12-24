@@ -20,8 +20,8 @@ TesseraKeptLink class >> backoffMillis [
 
 { #category : #bounds }
 TesseraKeptLink class >> connectMillis [
-	"The time limit of one attempt to connect (on Windows the whole of it is one attempt)."
-	^ 50
+	"How long a connection may take to be made, of which nobody waits for: longer than a round trip between any two machines takes, with one packet lost on the way, and short enough that a machine that comes back is found soon after."
+	^ 2000
 ]
 
 { #category : #bounds }
@@ -32,7 +32,7 @@ TesseraKeptLink class >> replaceMillis [
 
 { #category : #'instance creation' }
 TesseraKeptLink class >> to: aMachineId port: aPort role: aRole peerRole: anotherRole over: someConnections [
-	"The channel to the machine aMachineId in the role anotherRole, listening on the loopback port aPort, this machine in the role aRole; not yet tried."
+	"The channel to the machine aMachineId in the role anotherRole, listening at the place aPort (TesseraConnections), this machine in the role aRole; not yet tried."
 	^ self new setMachine: aMachineId port: aPort role: aRole peerRole: anotherRole connections: someConnections
 ]
 

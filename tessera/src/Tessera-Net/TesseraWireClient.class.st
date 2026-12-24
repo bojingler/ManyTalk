@@ -10,13 +10,13 @@ Class {
 
 { #category : #bounds }
 TesseraWireClient class >> connectMillis [
-	"The time limit of one attempt to connect."
+	"How long one attempt to connect may take, which the client waits for: enough between any two machines."
 	^ 2000
 ]
 
 { #category : #'instance creation' }
 TesseraWireClient class >> to: aMachineId port: aPort role: aRole peerRole: anotherRole over: someConnections [
-	"A client of the machine aMachineId in the role anotherRole, listening on the loopback port aPort, this machine speaking in the role aRole over a channel of someConnections; nil where no channel opens."
+	"A client of the machine aMachineId in the role anotherRole, listening at the place aPort (TesseraConnections), this machine speaking in the role aRole over a channel of someConnections; nil where no channel opens."
 	| link |
 	link := [ someConnections openTo: aMachineId port: aPort role: aRole peerRole: anotherRole millis: self connectMillis ]
 		on: NetError

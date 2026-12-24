@@ -18,8 +18,8 @@ A node is one `manytalk run` process of the project, started by `TesseraNodeMain
   checksummed records, each synced before it is acknowledged, and the term and vote in two
   copies (`TesseraFileStore`);
 - **its replica of the home**, which applies every committed entry in order (§2.2);
-- **two loopback ports**: a *peer port* the other nodes connect to, and a *client port* callers
-  connect to;
+- **two ports**, on loopback or on an address of its machine (below): a
+  *peer port* the other nodes connect to, and a *client port* callers connect to;
 - **its machine's trust store and keys**: which deployment it belongs to, the credential that says
   what the machine may do, and the private key by which it proves who it is (below);
 - **its voter's lease** from the identity authority (below): without a live one the voter writes
@@ -364,6 +364,44 @@ a node is told stands before `; run`, the same for every node of the group.
 - **Data directories from before TM4's slice 4f2** are refused: their log records lack the term
   each entry was accepted in (§6.4.3). Start the nodes on fresh directories.
 
+## On several machines
+
+Everything above names a process by a port, which is a port of loopback. Wherever a port stands, an
+address with its port may stand instead, as a string: `'192.0.2.7:7401'`, an IPv6 address in brackets
+(`'[2001:db8::7]:7401'`). The address is a literal one; no name is resolved. The two forms may be
+mixed, as where the authority runs on the machine of a node.
+
+A process is granted each address when it starts: its own with `--listen`, those it connects to with
+`--connect`. The machines `node-1` to `node-3` at 192.0.2.1 to 192.0.2.3, the authority beside node 1:
+
+```sh
+manytalk run --project tessera --kernel corpus \
+    --build-dir node/build --data-dir node/data --keys-dir node/keys --no-step-limit \
+    --listen 192.0.2.2:7401 --listen 192.0.2.2:7411 \
+    --connect 192.0.2.1:7401 --connect 192.0.2.3:7401 --connect 192.0.2.1:7400 \
+    --eval "(TesseraNodeMain node: 2 \
+            peerPorts: #('192.0.2.1:7401' '192.0.2.2:7401' '192.0.2.3:7401') \
+            clientPorts: #('192.0.2.1:7411' '192.0.2.2:7411' '192.0.2.3:7411') \
+            authorityPort: '192.0.2.1:7400') \
+            root: #TesseraStock classes: #(#TesseraStock); run"
+```
+
+This is node 2. The authority is started with `--listen 192.0.2.1:7400` and `TesseraAuthorityMain
+runAuthority: '192.0.2.1:7400'`.
+
+- **An address gives nobody a role.** Who answers there is what its credential says. An address that
+  leads to another machine of the deployment opens no channel, and the group goes on without that
+  link.
+- **Nothing goes in the clear.** Beyond loopback ManyTalk carries a connection over TLS 1.3 or not at
+  all; the opening then proves both machines over it (§6.5.4).
+- **Each machine keeps its own keys.** Make them on it, and carry between the machines only the public
+  files and, once, each machine's enrollment secret (above).
+- **The firewall** of each machine has to let the two ports in from the other machines and from the
+  callers, and the authority's port from everybody of the deployment. ManyTalk changes no setting. A
+  machine whose incoming connections are blocked while its outgoing ones pass can hold a group up:
+  see the limits below.
+- **Not yet run between machines.** The cases ran on loopback, a relay standing for the network.
+
 ## A caller
 
 A caller is a process granted the client ports and the authority's (`run --connect`), on a machine
@@ -415,8 +453,9 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
 
 ## Limits on this branch
 
-- Loopback only: a deployment's processes run on one machine until TM7's connections between
-  machines.
+- A deployment on several machines is built and was not run between machines yet (TM7's slice 7l).
+- A channel over a path that forgot its connections, as a firewall that started again, is given up
+  only when the system does so, after minutes.
 - The key of the issuer and that of the trust root stay: only a machine's key pair is changed while
   the deployment runs ("Changing a machine's key").
 - An operator cannot change the roles of a machine that stands: revoke it, and expect it with the

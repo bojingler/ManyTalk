@@ -561,11 +561,11 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 | H1 | The third root and the stand-in (B.1, D.1 to D.4; T10). `RemoteObject` under `Object`: the Foundation §1 and the glossary, the boot planner's name test, `isAbstract` and the refusal's text, the receiver kind of both compilers, `PackageManager`'s text, row R-1-01 with its test and documents. The stand-in: H0.6 named `REMOTE` (ADR-001 amended), the test and the protocol's lookup with the forward in `send_at`, a primitive that makes a stand-in, `identityEqual` and `identityHash` by OID (and a resident's identity hash from its OID at allocation), the boundary engine's admission by the bit, runtime layout version 13 (11 before main's 0.9.0) | early in TM1, after a spike in a hood worktree | M |
 | H2 | `Transaction class >> writtenObjects`: the distinct objects of the current attempt's undo log and redo targets, kept already for rollback (ADR-006) | TM1 | S |
 | H3 | A work budget on an attempt that ends it at the boundary with a typed failure: `Transaction class >> stepLimit: aCount during: aBlock` in Kernel-Transactions over the row `transactionStepLimit` (process state, transactional), `aBlock` run with at most `aCount` further interpreter steps of the attempt's process; at the limit the whole attempt ends on ADR-020 F.6's path — its frames dropped without their cleanups, rolled back, no retry — and the reserved `TransactionFailure` is delivered at the `atomic:` send with the reason `#stepLimit` (`mt_ledger::Reason::StepLimit`, code 7), the tag `#StepLimitExceeded`; an inner limit only lowers an outer one; a cancellation already unwinding wins; inside the limit `parallelCollect:` and its kin are refused (`TransactionEffectError`), and so is the message outside a transaction and inside a member (ADR-019 B.12 as amended); built by slice tessera-hood-steplimit. Its second part (T47; ADR-019 B.12 as amended again; slice tessera-hood-stepcharge): `stepLimit: aCount key: aKey during: aBlock` opens a limit only the holder of `aKey` can pause, `uncounted: aBlock key: aKey` running `aBlock` without the limits of the key counting its steps (rows `transactionStepPause`, `transactionStepResume`), or charge, `chargeSteps: aCount key: aKey` counting further steps against them (row `transactionStepCharge`), which ends the attempt at the charge when it reaches a limit | TM4 | S–M |
-| H4 | `netConnect`, an outgoing connection, loopback only: `NetSocket class >> connectToPort:timeoutMillis:` in Web-Server over the row `netConnect` (external effect, submitted to the blocking pool as `netAccept` is), to `127.0.0.1` at a port of 1 to 65535 and nowhere else (ADR-008 amended), the connection held and served as an accepted one, `nil` when refused or not made in time; built by slice tessera-hood-connect. Since the branch's decision T32 only to a granted port — one the process's own open listeners are bound to, or one `manytalk run --connect <port>` names —, every other refused with `NetError` before any attempt; built by slice tessera-hood-grant | TM3 | S |
+| H4 | `netConnect`, an outgoing connection, loopback only: `NetSocket class >> connectToPort:timeoutMillis:` in Web-Server over the row `netConnect` (external effect, submitted to the blocking pool as `netAccept` is), to `127.0.0.1` at a port of 1 to 65535 and nowhere else (ADR-008 amended), the connection held and served as an accepted one, `nil` when refused or not made in time; built by slice tessera-hood-connect. Since the branch's decision T32 only to a granted port — one the process's own open listeners are bound to, or one `manytalk run --connect <port>` names —, every other refused with `NetError` before any attempt; built by slice tessera-hood-grant. Since T70 also to an address beyond loopback that `manytalk run --connect <address>:<port>` names, `connectToAddress:port:timeoutMillis:`, and by `beginConnectToAddress:port:timeoutMillis:` over the row `netConnectBegin`, which answers at once and lets `netReady` say when the connection is made; built by slice tessera-network | TM3 | S |
 | H5 | A data directory for a process: `manytalk run --data-dir <dir>` — at most once, made when it is missing, opened at the start and held (slice tessera-hood-nofollow), locked for the process so that one process holds it (T48, slice tessera-hood-datalock) — and under `manytalk test` a scratch directory of each run's own, removed at its end; every other command grants none. `SystemData`'s class side in Web-Server over seven rows, external effects submitted to the blocking pool as `fileRead` is: `append:bytes:sync:` (`dataAppend`, `sync_data` when asked), `read:from:count:` (`dataRead`, at most 16 MiB a call), `sizeOf:`, `list:`, `delete:`, `replace:bytes:` (`dataReplace`: a temporary file beside it, `sync_all`, a rename, the directory synced) and `truncate:to:` (`dataTruncate`, synced; never lengthens). Paths relative, at most four names of `[A-Za-z0-9._-]`, never `.` or `..`, refused with `SystemDataError` before any I/O; no symbolic link followed. Beside main's journal primitives, which it does not touch; built by slice tessera-hood-data | TM3 | M |
 | H6 | SHA-384 as a primitive (std only): `Sha384 class >> digest:` and `hexDigest:` in Kernel-Text over the pure kernel row `sha384Digest`, transactional, admitted in Level 0's speculative attempts; built by slice tessera-hood-sha384 | TM2–TM3; built in TM1 at the administrator's go-ahead (2026-11-26), since the block form hashes code twice a request | S |
 | H7 | Waiting on many long-lived links without one pool thread each: `NetSocket class >> readyAmong:timeoutMillis:` in Web-Server over the row `netReady` (external effect, submitted), one pool thread for up to 1,200 connections and listeners, over `mt_platform::SocketSet` (`poll`, `WSAPoll`; ADR-007 amended). With it the bound on connections that have not opened (§6.5.4, L1969 to L1973): `NetListener >> pendingPlaces:deadlineMillis:` over `netPending`, a place from the acceptance until `NetSocket >> opened` (`netOpened`) or a close, none accepted while none is free, closed by the pool at the deadline (ADR-008 amended); built by slice tessera-carrier | TM7 (slice 7c) | M |
-| H8 | The trust suite `TS-1`, TLS 1.3 and addresses beyond loopback: crates under ADR-007, ADR-008 and SECURITY.md. Built by slice tessera-hood-trust (T67 to T69): the crate `mt-trust` with every algorithm, the key directories and the carrier without its socket; `manytalk run --keys-dir <dir>` and `--secrets-dir <dir>`, scratch ones under `manytalk test`; `SystemTrust`'s class side in Web-Server over ten rows, nine external effects on keys and secrets by name, on the blocking pool, and the pure `trustVerify`. Slice tessera-carrier put the carrier on a connection: `NetSocket >> secureAs:`, `isSecured`, `exporterFor:` and `rekey` over the rows `netSecure`, `netCarrier`, `netExporter` and `netRekey`, `mt-net` moving the bytes through a trait of its own that `mt-trust` implements. To come: addresses beyond loopback (T70) | TM7 | L |
+| H8 | The trust suite `TS-1`, TLS 1.3 and addresses beyond loopback: crates under ADR-007, ADR-008 and SECURITY.md. Built by slice tessera-hood-trust (T67 to T69): the crate `mt-trust` with every algorithm, the key directories and the carrier without its socket; `manytalk run --keys-dir <dir>` and `--secrets-dir <dir>`, scratch ones under `manytalk test`; `SystemTrust`'s class side in Web-Server over ten rows, nine external effects on keys and secrets by name, on the blocking pool, and the pure `trustVerify`. Slice tessera-carrier put the carrier on a connection: `NetSocket >> secureAs:`, `isSecured`, `exporterFor:` and `rekey` over the rows `netSecure`, `netCarrier`, `netExporter` and `netRekey`, `mt-net` moving the bytes through a trait of its own that `mt-trust` implements. Slice tessera-network built the addresses beyond loopback (T70): `manytalk run --listen <address>:<port>` and `--connect <address>:<port>`, and `mt-net`'s rule that no plain byte passes on a connection that leaves loopback | TM7 | L |
 | H9 | A `Float` read as, and built from, its eight IEEE 754 bytes, for the float type (E.2) | TM1 | S |
 | H10 | A clean block described as its home method, its index and its captured values, and a closure rebuilt from them, for the block form of a request (TESSERA §1.2; edition 16 R2's block value, R6); the branch's decision T18 | TM1 | S–M |
 | H11 | Bulk byte copies as kernel primitives, so that the encoding (E) copies a byte string in one primitive instead of an image loop: `ByteBuffer >> replaceFrom:to:with:startingAt:` over the row `byteBufferReplaceFrom`, a managed write through the access mode whose range an attempt undo-logs once per 64-bit unit, the inherited loop's result for every input, overlapping ranges of one buffer included; `ByteArray >> copyFrom:to:` over the pure row `byteArrayCopyFrom`; both transactional and in Level 0's third column; built by slice tessera-hood-bytes | TM1, at the administrator's go-ahead (2026-11-26): a transition at the profile's bound took about 6 s to commit, most of it copying bytes | S |
@@ -6286,3 +6286,85 @@ Raft's; nothing durable and no message changes.
   other case runs with the port's default.
 - **Seen in the simulated group** (`TesseraWorldTest`; the world's fault `#lose`): under the loss of
   either way the group has one new leader, which keeps its term while the path stays broken.
+
+## Implementation notes of slice 7l, first part (addresses beyond loopback, and a relay in the path; TM7; 2026-12-24)
+
+Decision T70; §6.5.1, §6.5.4, §7.10; ADR-008's last amendment has the network policy. It amends T32:
+a grant names a loopback port, or an address with its port. Everything here ran on loopback. No
+listener was opened on another address yet, and no second machine was used.
+
+- **Who keeps the rules.** `mt-net` knows from a connection's two addresses whether it leaves
+  loopback, and then lets nothing but a carrier use it. A test may hold a loopback address to the
+  same rule (`ServicePool::expose`), which can only make it stricter, and that is how the rule is
+  tested in every check. With the rule taken out, that test fails.
+- **A place** is how TESSERA's processes name each other: an integer, a port of loopback as before,
+  or a string, an address with its port: `'192.0.2.7:7401'`, `'[2001:db8::7]:7401'`
+  (`TesseraConnections class >> addressAndPortOf:`). `TesseraNodeMain`, `TesseraAuthorityMain`,
+  `TesseraJournalMain`, `TesseraCredentialKeeper`, `TesseraAdministrator` and `TesseraNodeCaller`
+  take one wherever they took a port, and the two may be mixed. The selectors keep their names. A
+  place is no identity: who answers there is what its credential says.
+- **A loop waits for no connection.** `connectTo:…millis:` waited, which on loopback is nothing, and
+  over a network a round trip, or its whole time where nobody answers. A leader would have missed
+  its own heartbeats for a peer that is switched off. Now a link is there at once, over a connection
+  that is begun (`netConnectBegin`), and fails later if nobody took it (`isUntaken`), which is not
+  reported: a peer that is down is normal. A node gives an attempt two seconds. `std` has no connect
+  that does not block, so each attempt has a thread for its time, 64 at most. The clients that ask
+  and wait (`openTo:…millis:`) still wait.
+- **The relay** (`crates/manytalk/tests/tessera_harness/relay.rs`) stands between every two
+  processes of a run and holds no key. It counts, records, delays, throttles, stalls, cuts, repeats,
+  exchanges and alters, by the outside of the carrier's records. The cases are `tessera_relay.rs`'s
+  ([testing.md](../../tessera/docs/testing.md), "A relay in the path"), and they hold but for the
+  second below. `tessera_nodes.rs` and it share one harness (`tessera_harness`).
+
+**What the relay found.** Two rules were missing, neither of which lets anything false be said. Each
+has its test. The first is built since (slice 7m, above). The second is for slice 7n; its test is
+ignored until then and names this note.
+
+1. *A leader that hears nobody but is still heard did not step down.* If only what its peers send
+   was lost, its heartbeats went on and kept them from an election, while it could commit nothing:
+   the group stood still until the path was whole. It happens where a machine's incoming connections
+   are blocked and its outgoing ones are not (`a_leader_that_hears_nobody_steps_down`).
+2. *No channel is given up for silence.* A path can forget its connections without telling either
+   end, as a firewall does that starts again. Then both ends keep the channel until the system's
+   buffer is full and nothing was taken for ten seconds, or the system gives the connection up. A
+   voter's heartbeats are some 50 bytes, so that takes minutes, and the voter is cut off meanwhile
+   (`a_path_that_forgot_its_connections_is_opened_anew`). For the same reason a caller waits up to
+   60 seconds for an answer on such a channel before it asks another node (`TesseraNodeClient
+   answerMillis`).
+
+**What the cases cannot show here.**
+
+- *M2-01* asks that the harness know every key of the run. The keys of the channels never leave the
+  processes, so the recording is searched for the private keys, secrets and credentials that lie in
+  files, for the markers, the machines' names, and the identifiers.
+- *One machine* has no round trip, loses no packet, and answers for every address of its own. So two
+  machines must show: a connection that takes a round trip to make, while the loop goes on; one to
+  an address where nobody answers at all, which here only a stalled relay stands for; the system's
+  own repetition of lost packets; and what each system's firewall asks.
+- *M1-04 to M1-08* need a listener on an address that the network reaches. They are written, and run
+  where `TESSERA_NETWORK_ADDRESS` names an address of the machine; otherwise they say that they were
+  skipped. What of them loopback can show runs in every check: that the plain bytes of the case do
+  arrive on loopback, that a listener on one loopback address does not answer on the other, and
+  M1-08 whole, the third party put in the place of a peer by the relay.
+
+**What the program for several machines will need** (`tessera/tools/machines_run.py`; the cases
+M2-11, M2-12 and part 4):
+
+- *An inventory* outside the repository: for each machine how to reach it, its system, its directory
+  for the run, the address to listen on, and its ports. The report numbers the machines and names
+  none.
+- *The same program on each machine*, built there from one commit, its image too; the manifest
+  identities compared (M3-12).
+- *The operator's steps apart*: each machine makes its keys itself, and only public files and each
+  machine's own enrollment secret are carried, as [deploying.md](../../tessera/docs/deploying.md)
+  has it. The harness here copies directories instead.
+- *Starting, stopping and killing by exact process id*, the id written by the process that started
+  it, and a deadline on the machine itself, so that nothing goes on when the program loses its way
+  to it.
+- *A clock for the histories.* The checker reads one time line. The caller's own clock gives it
+  where one caller runs; the journal's calls (§7.3) are noted by another process on the same clock
+  today.
+- *The relay as a program of its own*, to stand on a machine between two others; today it is a
+  module of the tests.
+- *The administrator's agreement* to a listener on each machine, for the time of a run, and somebody
+  at the machines for the cable, the sleep and the clock (M3-04 to M3-06).

@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraStandInSocket,
 	#superclass : #IdentityObject,
-	#instVars : [ 'peer', 'arrived', 'buffer', 'chunk', 'handshake', 'name', 'open', 'openedCount', 'room' ],
+	#instVars : [ 'peer', 'arrived', 'buffer', 'chunk', 'handshake', 'name', 'open', 'openedCount', 'room', 'notMade' ],
 	#category : 'Tessera-Node-Tests'
 }
 
@@ -50,9 +50,16 @@ TesseraStandInSocket >> isOpen [
 
 { #category : #carrier }
 TesseraStandInSocket >> isSecured [
+	notMade ifTrue: [ ^ NetError signal: 'the connection was refused, or not made in its time' ].
 	peer asked ifFalse: [ ^ false ].
 	handshake > 0 ifTrue: [ handshake := handshake - 1 ].
 	^ handshake = 0
+]
+
+{ #category : #carrier }
+TesseraStandInSocket >> wasNotMade [
+	"The two ends are joined from the start, unless a test said otherwise (refuse)."
+	^ notMade
 ]
 
 { #category : #carrier }
@@ -76,6 +83,12 @@ TesseraStandInSocket >> secureAs: aSymbol [
 	open := true
 ]
 
+{ #category : #carrier }
+TesseraStandInSocket >> refuse [
+	"From now on my connection was begun, and nobody took it (NetSocket wasNotMade)."
+	notMade := true
+]
+
 { #category : #initialization }
 TesseraStandInSocket >> setName: aString chunk: aCount handshake: aTurnCount [
 	name := aString.
@@ -84,7 +97,8 @@ TesseraStandInSocket >> setName: aString chunk: aCount handshake: aTurnCount [
 	arrived := #[].
 	buffer := #[].
 	open := nil.
-	openedCount := 0
+	openedCount := 0.
+	notMade := false
 ]
 
 { #category : #reading }

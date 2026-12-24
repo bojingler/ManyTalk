@@ -32,8 +32,8 @@ TesseraNodeLoop class >> backoffMillis [
 
 { #category : #bounds }
 TesseraNodeLoop class >> connectMillis [
-	"The time limit of one attempt to connect to a peer (on Windows the whole of it is one attempt)."
-	^ 50
+	"How long a connection of this process may take to be made (TesseraKeptLink connectMillis); no loop waits for it."
+	^ TesseraKeptLink connectMillis
 ]
 
 { #category : #bounds }
@@ -171,7 +171,7 @@ TesseraNodeLoop >> isStopped [
 
 { #category : #connections }
 TesseraNodeLoop >> listenOn: aPort [
-	"Listen on the loopback port aPort, 0 for one the system chooses, for the voters of my group and nobody else (§6.5.3, 'Role confinement'); answer the port."
+	"Listen at the place aPort (TesseraConnections), on loopback 0 for a port the system chooses, for the voters of my group and nobody else (§6.5.3, 'Role confinement'); answer the port."
 	| others number |
 	others := (peers collect: [ :each | machines at: each ]) asArray.
 	number := groupNumber.
@@ -764,7 +764,7 @@ TesseraNodeLoop >> supplier [
 
 { #category : #journal }
 TesseraNodeLoop >> journal: aMachineId port: aPort [
-	"Before I start, after I was given my connections (TM6's slice 6k2): the non-production journal's process on the machine aMachineId listens on the loopback port aPort; my homes' calls to the test journal and to the test recipient go to it, each over a channel to its role (TesseraJournalLink)."
+	"Before I start, after I was given my connections (TM6's slice 6k2): the non-production journal's process on the machine aMachineId listens at the place aPort (TesseraConnections); my homes' calls to the test journal and to the test recipient go to it, each over a channel to its role (TesseraJournalLink)."
 	journalLinks := { TesseraTrustRecords journal. TesseraTrustRecords recipient } collect: [ :each |
 		TesseraJournalLink to: aMachineId port: aPort role: self role peerRole: each over: connections ]
 ]
