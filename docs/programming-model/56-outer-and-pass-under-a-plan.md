@@ -31,7 +31,5 @@ difference without a transaction.
 - The exception has to be resumable, and its escape schema has to say what it can be resumed with:
   `#resumption : #scalar` in `ExampleMissingValue`. Without that, `#resume` is there for handlers only.
 - For an exception that cannot be resumed, `outer` is `pass`, and the plan is not asked.
-- It has to be a failure where nobody handles it, as an `Error` is. A `Notification` or a `Warning` goes on
-  with its default action, `outer` has the value of that action, and the plan is not asked (§18.1).
 
 Without a plan, both forms discard the transaction.
