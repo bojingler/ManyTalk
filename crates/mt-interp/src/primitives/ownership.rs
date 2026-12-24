@@ -2475,11 +2475,7 @@ impl Interpreter {
     /// acceptance point"). The caller sets a storage's marks in its world stop.
     pub fn install_sequential(&self, lending: &mut SequentialLending) -> Result<(), GrantRefusal> {
         let lease = lending.lease;
-        self.authority.write().install_grants(
-            &lending.issuer,
-            std::slice::from_mut(&mut lending.request),
-            &[lease],
-        )
+        (self.authority.write()).install_regrant(&lending.issuer, &mut lending.request, lease)
     }
 
     /// The end of the operation (ADR-018 B.7): a grant still live returns (a no-op when its

@@ -110,7 +110,9 @@
 //! while it waits for an ordinary grant: such a grant returns only when its holder settles
 //! (§4.14.2), and the holder may be the one that waits on the count. A sequential regrant asks
 //! [`AuthorityTables::pending_regrant`]: an older transaction's registration dooms the regranting
-//! transaction, an ordinary waiter's count is waited out (WS-F4.1's sequential lending calls it).
+//! transaction, and an ordinary waiter is waited out unless a live transaction-local grant,
+//! whoever's it is, keeps it waiting. So a member waits only for somebody who needs nothing that
+//! such a grant withholds, and no circle passes through a regrant.
 //! While a storage's count holds an ordinary registration the storage is **pending external**
 //! ([`AccessQueues::pending_external`]), mirrored in its `PENDING_EXTERNAL` bit
 //! ([`mark_pending_external`]) by the callers under the same lock.
@@ -122,7 +124,7 @@ use mt_core::{AccessWaitIdx, AttemptId, LeaseIdx, Oop, Pid};
 use mt_heap::SharedHeap;
 use mt_ledger::WaitList;
 
-use super::Coverage;
+use super::{Coverage, Grant};
 use crate::context::Access;
 use crate::tables::{AuthorityTables, FootprintId};
 
@@ -198,17 +200,18 @@ pub struct PendingRegistration {
 /// [`AuthorityTables::pending_regrant`] answers it: WS-F4.1's sequential lending only calls it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PendingRegrant {
-    /// No count holds the footprint back: the regrant is accepted as any acceptance is.
+    /// Nobody to wait for: no count over the footprint, or none but younger transactions and
+    /// ordinary waiters that a live transaction-local grant keeps waiting. The regrant is accepted.
     Proceed,
     /// An older transaction waits for the footprint: the regranting transaction is doomed (E.3)
     /// and its outermost attempt retries, returning every grant, and waits for this count — an
     /// older transaction's retry may need the holder's other grants, so waiting here could close a
     /// cycle.
     Doom(PendingKey),
-    /// Only ordinary waiters wait for the footprint: the position stays unmaterialised, registered
-    /// among the count's waiters ([`AuthorityTables::register_pending_wait`]), until the count
-    /// clears — an ordinary waiter waits for nothing the holder's transaction holds, and no new
-    /// waiter registers while no grant covers the footprint, so the count drains.
+    /// An ordinary waiter that no live transaction-local grant keeps waiting: the member waits
+    /// among the count's waiters ([`AuthorityTables::register_regrant_wait`]). It asks again at
+    /// each release, and when such a waiter waits on for another grant
+    /// ([`AuthorityTables::take_waiters_behind`]).
     Wait(PendingKey),
 }
 
@@ -716,6 +719,23 @@ impl AccessQueues {
         left
     }
 
+    /// The waiters of every pending count in which `pid` is registered, taken out
+    /// ([`AuthorityTables::take_waiters_behind`]). One load while no count lives.
+    fn take_waiters_behind(&mut self, pid: Pid) -> WaitList {
+        let mut taken = WaitList::new();
+        if self.counts == 0 {
+            return taken;
+        }
+        for queue in self.slots.iter_mut().filter_map(|s| s.queue.as_mut()) {
+            if queue.registrations.iter().any(|r| r.pid == pid) {
+                for waiter in queue.waiters.drain() {
+                    taken.push(waiter);
+                }
+            }
+        }
+        taken
+    }
+
     /// Whether the pending count of `key` holds back an establishment by the transaction aged
     /// `age` ([`PendingWaiter::blocks`]).
     pub fn count_blocks(&self, key: PendingKey, age: AttemptId) -> bool {
@@ -790,6 +810,19 @@ impl AccessQueues {
             .is_some_and(|q| q.waiters.remove(pid));
         self.free_if_idle(slot);
         left
+    }
+
+    /// The transaction-local grants for whose return `pid` is registered (F.3). A process waits for
+    /// one at a time; a registration that a cancelled wait left behind is answered too, until its
+    /// grant returns.
+    fn leases_awaited_by(&self, pid: Pid) -> impl Iterator<Item = LeaseIdx> {
+        self.slots
+            .iter()
+            .filter_map(|s| s.queue.as_ref())
+            .filter_map(move |q| match q.key {
+                QueueKey::Lease(lease) if q.waiters.as_slice().contains(&pid) => Some(lease),
+                _ => None,
+            })
     }
 
     /// Takes every waiter of `lease`'s queue out (the grant's return wakes them all), leaving
@@ -1167,12 +1200,16 @@ impl AuthorityTables {
     }
 
     /// The rule of a sequential regrant of a transaction-local grant over `coverage` by the
-    /// transaction aged `age` (ADR-020 I.5; D35, question 5), for WS-F4.1's sequential lending:
-    /// an overlapping count with an older transaction's registration dooms the regranting
-    /// transaction ([`PendingRegrant::Doom`], before any ordinary waiter's count, since waiting
-    /// for an older transaction could close a cycle); one with an ordinary waiter's registration
-    /// is waited out ([`PendingRegrant::Wait`]); otherwise the regrant proceeds. Its own and
-    /// younger transactions' registrations are ignored.
+    /// transaction aged `age` (ADR-020 I.5 and its amendment on whom a regrant waits for; D35,
+    /// question 5): an overlapping count with an older transaction's registration dooms the
+    /// regranting transaction ([`PendingRegrant::Doom`], before any ordinary waiter's count); an
+    /// ordinary waiter is waited out ([`PendingRegrant::Wait`]), unless a live transaction-local
+    /// grant keeps it waiting; otherwise the regrant proceeds. Its own and younger transactions'
+    /// registrations are ignored.
+    ///
+    /// The two kinds differ since the answer does: a doomed transaction returns every grant before
+    /// it waits, so no circle closes whatever the older one still waits for; a member that waits
+    /// here keeps its transaction's grants.
     pub fn pending_regrant(&self, coverage: &Coverage, age: AttemptId) -> PendingRegrant {
         if self.access_queues.counts == 0 {
             return PendingRegrant::Proceed;
@@ -1188,13 +1225,57 @@ impl AuthorityTables {
                         return PendingRegrant::Doom(key);
                     }
                     PendingWaiter::Ordinary => {
-                        wait.get_or_insert(key);
+                        if wait.is_none() && !self.is_held_up(key, registration.pid) {
+                            wait = Some(key);
+                        }
                     }
                     PendingWaiter::Transaction { .. } => {}
                 }
             }
         }
         wait.map_or(PendingRegrant::Proceed, PendingRegrant::Wait)
+    }
+
+    /// Whether a live transaction-local grant, whoever's it is, keeps the ordinary waiter `pid`
+    /// waiting that is registered in the count of `key`. A queued access is judged by every grant
+    /// over its storage, any other waiter by the grant whose return it registered for; one that was
+    /// woken and has not looked again yet counts as able to go on, and says so if it is not
+    /// ([`take_waiters_behind`](Self::take_waiters_behind)). Allocates nothing.
+    fn is_held_up(&self, key: PendingKey, pid: Pid) -> bool {
+        let local = |g: &Grant| g.is_external_local(pid.0, None);
+        let queued = key.storage().and_then(|storage| {
+            let ticket = (self.access_queues.waiting_for(storage)).find(|t| t.pid == pid)?;
+            Some((storage, ticket))
+        });
+        match queued {
+            Some((storage, ticket)) => self.suspending_waiting(storage, ticket).any(local),
+            None => (self.access_queues.leases_awaited_by(pid))
+                .any(|lease| self.grants.get(lease).is_some_and(local)),
+        }
+    }
+
+    /// [`pending_regrant`](Self::pending_regrant) once more under the write lock, the member `pid`
+    /// registered in the same step among the waiters of the count that it has to wait for: the
+    /// queue to park on, `None` when the rule answers otherwise now. No release and no waiter that
+    /// waits on for another grant slips in between. May allocate.
+    pub fn register_regrant_wait(
+        &mut self,
+        coverage: &Coverage,
+        pid: Pid,
+        age: AttemptId,
+    ) -> Option<AccessWaitIdx> {
+        match self.pending_regrant(coverage, age) {
+            PendingRegrant::Wait(key) => self.access_queues.register_count_wait(key, pid),
+            PendingRegrant::Proceed | PendingRegrant::Doom(_) => None,
+        }
+    }
+
+    /// Whoever waits for a count in which `pid` is registered, taken out to be woken after the
+    /// lock: `pid` waits on, now for the return of another grant. A regrant has to ask again, since
+    /// it does not wait for one that a grant keeps waiting (`is_held_up`); a transaction at its
+    /// retry point registers again. May allocate.
+    pub fn take_waiters_behind(&mut self, pid: Pid) -> WaitList {
+        self.access_queues.take_waiters_behind(pid)
     }
 
     /// Records the hold of a ticket's `#awaitParked` arrival ([`AccessQueues::set_held`]).

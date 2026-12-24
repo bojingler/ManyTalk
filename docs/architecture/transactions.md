@@ -713,7 +713,13 @@ Transaction-local grants know their family (ADR-020 I.1, I.3, I.5, I.7, D.3; WS-
 - a doomed transaction's registration, made with its age, holds back every younger one's until the
   transaction ends;
 - an establishment held back retries and waits for the count (`RetryWait::Pending`);
-- `pending_regrant` is the sequential regrant rule WS-F4.1 calls.
+- a sequential regrant asks `pending_regrant` instead, since its transaction keeps its other grants
+  while the next member waits: an older transaction's registration dooms its transaction, and an
+  ordinary waiter is waited for only if no live transaction-local grant, whoever's it is, keeps it
+  waiting. Such a waiter is passed by for this lending and stays registered. The verdict and the
+  installation (`install_regrant`), or the verdict and the member's entry among the count's waiters
+  (`register_regrant_wait`), are one hold of the tables' write lock; a registered waiter that waits on
+  for another grant wakes the count's waiters, so that the member asks again (`take_waiters_behind`).
 
 `tx_grants.rs` drives it under both executors, the harness standing in for the members.
 

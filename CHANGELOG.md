@@ -90,6 +90,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `awaitAt:put:` then waited for an ordinary borrow, and the borrower lent the storage on inside a
   transaction of its own, the two waited for each other for ever. The transaction now stops holding
   them back while it waits for a borrow. In 0.9.2 too.
+- **A lending in input order inside a transaction no longer waits for an access that waits for the
+  transaction** (§4.16.4, §4.16.6; ADR-020's amendment on whom a regrant waits for). Two forms never
+  ended, both in 0.9.2 too:
+  - A member of a transaction had been lent a storage and lent it on to members of its own, one after
+    the other (`assignment: #sequential`). Another process waited to write the storage. The second
+    member waited for the write to be made first, and the write waited for the outer lending to end.
+  - Two transactions each lent one object for a whole operation and one in input order, and two other
+    processes each needed one object of both.
+
+  Now the next member waits for another process's access only if no lending inside a transaction keeps
+  that access waiting. An access that is passed by goes before the next lending of the storage or
+  object, and before the next member as soon as nothing else keeps it waiting.
 
 ### Known limits
 

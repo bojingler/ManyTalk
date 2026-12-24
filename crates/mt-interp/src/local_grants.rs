@@ -81,11 +81,11 @@ use mt_authority::shared as cells;
 use mt_authority::tm::{VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
 use mt_authority::{
     AuthorityContext, Coverage, GrantRefusal, GrantRequest, LocalConflict, PendingKey,
-    PendingWaiter, Released, SharedTables, mark_pending_external,
+    PendingRegrant, PendingWaiter, Released, SharedTables, mark_pending_external,
 };
 use mt_core::{AccessWaitIdx, AttemptId, LeaseIdx, Oop, Pid};
 use mt_heap::{Heap, SharedHeap};
-use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, LeaseKind, Plan};
+use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, LeaseKind, Plan, WaitList};
 use mt_process::{Attempt, Marker, NativeKind, Process, ReExecuteWait, RetryWait, WaitReason};
 use mt_sched::Scheduler;
 
@@ -560,11 +560,13 @@ impl Interpreter {
     /// - an **older transaction** waits for the footprint: the member's transaction is doomed
     ///   (E.3) — `retry_attempt`, `RetryWait::Pending`: its outermost attempt rolls back,
     ///   returning every grant of its families, and waits for the count, so no cycle closes;
-    /// - only **ordinary waiters** wait for it: the member waits until the count clears,
-    ///   registered among the count's waiters, its callback not begun — an ordinary waiter
-    ///   waits for nothing the holder's transaction holds, and no new waiter registers while no
-    ///   grant covers the footprint, so the count drains —; a release wakes it and the re-issued
-    ///   primitive asks again;
+    /// - an **ordinary waiter** that no live transaction-local grant keeps waiting: the member
+    ///   waits for it, registered among the count's waiters, its callback not begun; a release
+    ///   wakes it and the re-issued primitive asks again. A waiter that such a grant keeps waiting
+    ///   — one that encloses the operation, a sibling's, another transaction's — is not waited
+    ///   for, since that grant's holder may be this transaction or wait, through others, for it;
+    ///   its registration stays. A waiter that has not looked again since the predecessor's return
+    ///   may still turn out to be such a one; it then wakes the member (`register_local_wait`);
     /// - otherwise the grant is installed — a storage's local mark set inside a world stop, a
     ///   shared region's grant inside the round that flushes every cache (ADR-019 J.6) — and
     ///   records the position it is held for (D.3).
@@ -583,10 +585,9 @@ impl Interpreter {
         }
         let age = process.authority.family?;
         let pid = Pid(process.pid);
-        let (lease, coverage, shared, region) = self.world.with_sequential(scope, |lending| {
+        let (lease, shared, region) = self.world.with_sequential(scope, |lending| {
             (
                 lending.lease,
-                lending.request.coverage.clone(),
                 matches!(lending.request.coverage, Coverage::SharedCells { .. }),
                 lending.request.region,
             )
@@ -598,66 +599,72 @@ impl Interpreter {
         if !holds || self.authority.read().grant(lease).is_some() {
             return None;
         }
-        let regrant = self.authority.read().pending_regrant(&coverage, age);
-        match regrant {
-            mt_authority::PendingRegrant::Proceed => {}
-            mt_authority::PendingRegrant::Doom(key) => {
-                return Some(Ok(PrimResult::Control(self.retry_attempt(
-                    heap,
-                    process,
-                    RetryWait::Pending { key },
-                ))));
-            }
-            mt_authority::PendingRegrant::Wait(key) => {
-                let queue = self.authority.write().register_pending_wait(key, pid, age);
-                if let Some(queue) = queue {
+        let shared_region = region.is_some_and(|r| self.authority.is_shared_region(r));
+        loop {
+            // Read anew at each turn: it names objects, and the stop below is a GC point.
+            let coverage =
+                (self.world).with_sequential(scope, |lending| lending.request.coverage.clone())?;
+            let regrant = self.authority.read().pending_regrant(&coverage, age);
+            match regrant {
+                PendingRegrant::Proceed => {}
+                PendingRegrant::Doom(key) => {
+                    return Some(Ok(PrimResult::Control(self.retry_attempt(
+                        heap,
+                        process,
+                        RetryWait::Pending { key },
+                    ))));
+                }
+                PendingRegrant::Wait(_) => {
+                    // Asked again and registered in one step, so that no wake is lost.
+                    let queue = (self.authority.write()).register_regrant_wait(&coverage, pid, age);
+                    let Some(queue) = queue else {
+                        continue;
+                    };
                     SessionQueues::install(self, heap, process);
                     return Some(Ok(PrimResult::Park(WaitReason::Access(queue))));
                 }
-                // The count cleared meanwhile: the grant is installed now.
             }
-        }
-        let shared_region = region.is_some_and(|r| self.authority.is_shared_region(r));
-        let stop = if shared || shared_region {
-            Some(self.stop_world(heap, process))
-        } else {
-            None
-        };
-        let installed = self.world.with_sequential(scope, |lending| {
-            let installed = self.install_sequential(lending);
-            if installed.is_ok() {
-                let mut tables = self.authority.write();
-                tables.set_grant_position(lending.lease, scope, position);
-                if let Some(stop) = &stop {
-                    crate::primitives::set_storage_marks(
-                        &mut tables,
-                        stop,
-                        &lending.request,
-                        lending.lease,
-                    );
+            let stop = if shared || shared_region {
+                Some(self.stop_world(heap, process))
+            } else {
+                None
+            };
+            let installed = self.world.with_sequential(scope, |lending| {
+                let installed = self.install_sequential(lending);
+                if installed.is_ok() {
+                    let mut tables = self.authority.write();
+                    tables.set_grant_position(lending.lease, scope, position);
+                    if let Some(stop) = &stop {
+                        crate::primitives::set_storage_marks(
+                            &mut tables,
+                            stop,
+                            &lending.request,
+                            lending.lease,
+                        );
+                    }
                 }
+                installed
+            })?;
+            if shared_region && installed.is_ok() {
+                self.flush_every_cache_in_round();
             }
-            installed
-        })?;
-        if shared_region && installed.is_ok() {
-            self.flush_every_cache_in_round();
-        }
-        drop(stop);
-        process.authority.flush();
-        match installed {
-            Ok(()) => None,
-            // Another transaction's grant, or a count that holds the regrant back after all: an
-            // internal conflict, which dooms the member's transaction (I.4, I.5); anything else
-            // the admission secured cannot fail but the same way.
-            Err(refusal) => {
-                let wait = match refusal.local {
+            drop(stop);
+            process.authority.flush();
+            let wait = match installed {
+                Ok(()) => return None,
+                // A waiter registered since the rule was asked: it is asked again.
+                Err(refusal) => match refusal.local {
+                    Some(LocalConflict::Pending(_)) => continue,
+                    // Another transaction's grant: an internal conflict, which dooms the member's
+                    // transaction (I.4); anything else the admission secured cannot fail but the
+                    // same way.
                     Some(conflict) => retry_wait_for(conflict),
                     None => RetryWait::None,
-                };
-                Some(Ok(PrimResult::Control(
-                    self.retry_attempt(heap, process, wait),
-                )))
-            }
+                },
+            };
+            return Some(Ok(PrimResult::Control(
+                self.retry_attempt(heap, process, wait),
+            )));
         }
     }
 
@@ -707,6 +714,11 @@ impl Interpreter {
     /// count in [`Process::pending`]; `None` when the grant returned meanwhile. Notes the
     /// registration for the operation re-executing now ([`pending_renewed`]), which keeps it.
     ///
+    /// An ordinary waiter that is registered already waits on, for another grant than before.
+    /// Whoever waits for its count is woken and asks again: a member that is to be granted the
+    /// footprint next does not wait for one that a grant keeps waiting
+    /// (`AuthorityTables::pending_regrant`).
+    ///
     /// [`pending_renewed`]: Interpreter::pending_renewed
     fn register_local_wait(
         &mut self,
@@ -716,16 +728,23 @@ impl Interpreter {
         waiter: PendingWaiter,
     ) -> Option<AccessWaitIdx> {
         let pid = Pid(process.pid);
-        let (queue, key) = {
+        let ((queue, key), mut behind) = {
             let mut tables = self.authority.write();
             let registered = tables.register_local_wait(lease, pid, waiter)?;
+            let behind = match waiter {
+                PendingWaiter::Ordinary if process.pending.is_some() => {
+                    tables.take_waiters_behind(pid)
+                }
+                _ => WaitList::new(),
+            };
             if waiter == PendingWaiter::Ordinary
                 && let PendingKey::Storage(storage) = registered.1
             {
                 mark_pending_external(heap.shared(), storage, true);
             }
-            registered
+            (registered, behind)
         };
+        self.sched.wake_all(&mut behind);
         SessionQueues::install(self, heap, process);
         process.pending = Some(key);
         self.pending_renewed = true;
