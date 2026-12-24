@@ -33,60 +33,69 @@ ConformanceTransferExhaustionTest >> run: aBlock in: aSymbol [
 ]
 
 { #category : #fixtures }
-ConformanceTransferExhaustionTest >> leave: aCell in: aSymbol noting: aLog [
-	"A handler enters a transaction, writes aCell and leaves with a replacement block that holds a value
-	and another block. aLog has 1 when the handler's block goes on after the send, and in 2 what the
-	ensure: block below the send saw of it."
-	^ [ Error signal: 'outside' ] on: Error do: [ :e |
+ConformanceTransferExhaustionTest >> leave: aCell in: aSymbol by: operationSymbol noting: aLog [
+	"A handler enters a transaction, writes aCell and leaves with a block that holds a value and another
+	block: as the replacement block, or as an argument of a restart, with the other block beside it. aLog
+	has 1 when the handler's block goes on after the send, and in 2 what the ensure: block below the send
+	saw of it."
+	^ [ [ Error signal: 'outside' ] on: Error do: [ :e |
 		self
 			run: [ | text inner |
 				aCell at: 1 put: #tentative.
 				text := 'made ' , 'inside'.
 				inner := [ text ].
-				[ [ e retryUsing: [ inner value -> aCell ] ]
+				[ [ operationSymbol == #retryUsing
+						ifTrue: [ e retryUsing: [ inner value -> aCell ] ]
+						ifFalse: [ e invokeRestart: #use withArguments: { [ inner value -> aCell ]. inner } ] ]
 						on: ResourceExhausted
 						do: [ :shortage | aLog at: 1 put: 1. shortage return: #shortage ] ]
 					ensure: [ aLog at: 2 put: (aLog at: 1) ] ]
-			in: aSymbol ]
+			in: aSymbol ] ]
+		withRestart: #use
+		do: [ :given :beside | beside value == given value key ifTrue: [ given value ] ifFalse: [ #twice ] ]
 ]
 
 { #category : #tests }
 ConformanceTransferExhaustionTest >> testEveryShortageOfAnExtractionIsReportedAtTheSend [
 	<conforms: 'F-34.3-689'>
 	"The n-th allocation of the extraction fails, for every n: ResourceExhausted reaches a handler inside
-	the transaction, which goes on and commits. The first n beyond the last allocation fails nothing."
-	#(#transaction #child) do: [ :way | | var fired var nth |
-		fired := true.
-		nth := 0.
-		[ fired ] whileTrue: [ | cell log var answer |
-			nth := nth + 1.
-			cell := SharedStorage size: 1 initial: #entry.
-			log := Array new: 2 withAll: 0.
-			answer := nil.
-			fired := self
-				failAt: #beforeCompoundAcceptance
-				operation: #transferExtract
-				nth: nth
-				during: [ answer := self leave: cell in: way noting: log ].
-			fired
-				ifTrue: [
-					self assert: #shortage equals: answer.
-					self assert: #tentative equals: (cell at: 1).
-					self assert: { 1. 1 } equals: log ]
-				ifFalse: [
-					self assert: 'made inside' equals: answer key.
-					self assert: #entry equals: (cell at: 1).
-					self assert: { 0. 0 } equals: log ] ].
-		"The value, the two blocks and the context of the transaction's block, at least."
-		self assert: nth > 4 ]
+	the transaction, which goes on and commits. The first n beyond the last allocation fails nothing.
+	The value, the two blocks and a context are four allocations at least. A restart that carries the
+	same objects needs one more, for the Array of its arguments."
+	#(#transaction #child) do: [ :way | | counts |
+		counts := #(#retryUsing #restart) collect: [ :operation | | var fired var nth |
+			fired := true.
+			nth := 0.
+			[ fired ] whileTrue: [ | cell log var answer |
+				nth := nth + 1.
+				cell := SharedStorage size: 1 initial: #entry.
+				log := Array new: 2 withAll: 0.
+				answer := nil.
+				fired := self
+					failAt: #beforeCompoundAcceptance
+					operation: #transferExtract
+					nth: nth
+					during: [ answer := self leave: cell in: way by: operation noting: log ].
+				fired
+					ifTrue: [
+						self assert: #shortage equals: answer.
+						self assert: #tentative equals: (cell at: 1).
+						self assert: { 1. 1 } equals: log ]
+					ifFalse: [
+						self assert: 'made inside' equals: answer key.
+						self assert: #entry equals: (cell at: 1).
+						self assert: { 0. 0 } equals: log ] ].
+			nth - 1 ].
+		self assert: counts first >= 4.
+		self assert: counts first + 1 equals: counts last ]
 ]
 
 { #category : #tests }
 ConformanceTransferExhaustionTest >> testATransferAllocatesNothingAfterItsFirstRollback [
 	<conforms: 'F-34.3-689'>
-	"The first allocation between the first rollback and the start of the replacement block would fail,
-	and with it every one: none is made, and the transfer completes."
-	#(#transaction #child) do: [ :way | | cell log var answer fired |
+	"The first allocation between the first rollback and the start of the replacement block, or of the
+	restart's block, would fail, and with it every one: none is made, and the transfer completes."
+	#(#transaction #child) do: [ :way | #(#retryUsing #restart) do: [ :operation | | cell log var answer fired |
 		cell := SharedStorage size: 1 initial: #entry.
 		log := Array new: 2 withAll: 0.
 		answer := nil.
@@ -94,11 +103,11 @@ ConformanceTransferExhaustionTest >> testATransferAllocatesNothingAfterItsFirstR
 			failAt: #duringFailureEncoding
 			operation: #transferPerform
 			nth: 1
-			during: [ answer := self leave: cell in: way noting: log ].
+			during: [ answer := self leave: cell in: way by: operation noting: log ].
 		self deny: fired.
 		self assert: 'made inside' equals: answer key.
 		self assert: #entry equals: (cell at: 1).
-		self assert: { 0. 0 } equals: log ]
+		self assert: { 0. 0 } equals: log ] ]
 ]
 
 { #category : #tests }

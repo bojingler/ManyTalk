@@ -30,9 +30,9 @@
 use std::collections::HashMap;
 
 use mt_core::layout::{block_closure, context, well_known_classes};
-use mt_core::{AllocationClass, Branch, FaultOperation, Format, InjectionPoint, Oop, Tag};
+use mt_core::{AllocationClass, Branch, Format, Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
-use mt_interp::{Abandoned, AllocFault, Interpreter, VmError, capture};
+use mt_interp::{Abandoned, Interpreter, VmError, capture};
 use mt_process::Process;
 
 /// What a slot of a rebuilt closure or context, or an operand, holds in the end.
@@ -375,30 +375,6 @@ fn resolve(interp: &Interpreter, link: Link, old: Oop, copies: usize) -> Oop {
     }
 }
 
-/// Allocates `request` in the domain that will receive it: the chunks of the scope that goes on, or
-/// outside the attempt. A shortage, or one that the fault hook injects ([`FaultOperation`]'s
-/// `TransferExtract`), is the ordinary failure of the send.
-fn allocate(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    abandoned: Abandoned,
-    request: AllocRequest,
-) -> Result<Oop, VmError> {
-    interp
-        .ledger
-        .check(
-            InjectionPoint::BeforeCompoundAcceptance,
-            AllocationClass::Application,
-            FaultOperation::TransferExtract,
-        )
-        .map_err(|_| AllocFault::HeapExhausted)?;
-    match abandoned.receiving {
-        Some(label) => interp.alloc_in_enclosing_label(heap, process, request, label),
-        None => interp.alloc(heap, process, request.outside_attempt()),
-    }
-}
-
 /// A closure or a context of the class and the length of the one pinned at `original`, not filled:
 /// an object the runtime creates for the execution itself, as the original was.
 fn allocate_like(
@@ -413,7 +389,7 @@ fn allocate_like(
     let request = AllocRequest::pointers(heap.class_index(original), heap.len(original))
         .with_tag(tag)
         .for_runtime();
-    allocate(interp, heap, process, abandoned, request)
+    interp.alloc_extracted(heap, process, abandoned, request)
 }
 
 /// Fills the closure or the context pinned at `copy`, which takes the place of the one pinned at
@@ -494,7 +470,7 @@ fn copy_value(
         .in_class(AllocationClass::Application)
         .with_tag(interp.runtime_tag(process)?)
         .for_runtime();
-    let copy = allocate(interp, heap, process, abandoned, request)?;
+    let copy = interp.alloc_extracted(heap, process, abandoned, request)?;
     // Nothing allocates below. C.11 bookkeeping: the copy outlives the scopes that hold the
     // original, and nothing else reaches it yet.
     let value = interp.pinned_roots()[original];

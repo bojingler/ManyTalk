@@ -273,7 +273,7 @@ use mt_authority::tm::{self, Conflict, Location, Tx};
 use mt_authority::{Access, AccessFault, AccessMode, ModeFault, Plain, SharedTables};
 use mt_core::layout::{global_binding, process_object, shared_storage_object, well_known_classes};
 use mt_core::no_alloc::NoAllocZone;
-use mt_core::{AttemptId, Format, Oop, Tag};
+use mt_core::{AllocationClass, AttemptId, FaultOperation, Format, InjectionPoint, Oop, Tag};
 use mt_heap::Heap;
 use mt_ledger::MinimalFailure;
 use mt_process::attempt::{ChunkRanges, EntryCheckpoint, Labels, UndoEntry, Undone};
@@ -3977,6 +3977,30 @@ impl Interpreter {
         Ok(Some(pending))
     }
 
+    /// Allocates a part of what a transfer carries out of the scopes `abandoned`, before anything
+    /// unwinds: in the chunks of the scope that goes on, or outside the attempt. A shortage, or one
+    /// that the fault hook injects ([`FaultOperation`]'s `TransferExtract`), is the ordinary failure
+    /// of the send (§18.5; ADR-040 F.3).
+    pub fn alloc_extracted(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        abandoned: Abandoned,
+        request: mt_heap::AllocRequest,
+    ) -> Result<Oop, VmError> {
+        self.ledger
+            .check(
+                InjectionPoint::BeforeCompoundAcceptance,
+                AllocationClass::Application,
+                FaultOperation::TransferExtract,
+            )
+            .map_err(|_| crate::runtime::AllocFault::HeapExhausted)?;
+        match abandoned.receiving {
+            Some(label) => self.alloc_in_enclosing_label(heap, process, request, label),
+            None => self.alloc(heap, process, request.outside_attempt()),
+        }
+    }
+
     /// The runtime's Array of `arguments`, which the transfer to the restart that the frame `target`
     /// establishes carries there (§18.5; ADR-040 E, F.1). Where it leaves transactions or layers the
     /// arguments are extracted together, so that what two of them hold is copied once, and the
@@ -4001,10 +4025,9 @@ impl Interpreter {
             .for_runtime();
         let mark = self.scratch.len();
         self.scratch.extend_from_slice(&arguments);
-        let held = match abandoned.map(|scopes| scopes.receiving) {
+        let held = match abandoned {
             None => self.alloc(heap, process, request),
-            Some(None) => self.alloc(heap, process, request.outside_attempt()),
-            Some(Some(label)) => self.alloc_in_enclosing_label(heap, process, request, label),
+            Some(abandoned) => self.alloc_extracted(heap, process, abandoned, request),
         };
         let arguments = self.scratch.split_off(mark);
         let held = held?;

@@ -2620,8 +2620,8 @@ text = "`retryUsing:` inside such a transaction with a block that was created be
 source = "spec/foundation_specification.md:14740"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceTransferredBlockTest>>testABlockFromBeforeAndALiteralAsAnArgument"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-397"
@@ -2630,8 +2630,8 @@ text = "two block literals created inside such a transaction that capture one te
 source = "spec/foundation_specification.md:14741"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceTransferredBlockTest>>testTwoArgumentsOfARestartShareATemporary"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-398"

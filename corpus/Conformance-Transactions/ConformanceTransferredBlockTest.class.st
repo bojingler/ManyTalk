@@ -1,9 +1,9 @@
 "The rows of §34.3 on a block that a transfer carries out of a transaction (spec §18.5, 'Blocks in an
 abortive transfer'; ADR-040 F.2). A block made before the transaction goes as itself. One made inside is
 rebuilt: it has the same code, a binding from outside is the same binding, with its contents after the
-rollback, and a binding from inside is a new one with the contents of the send. What an argument could
-not carry, such a block does not carry either: the send signals TransactionBoundaryError before anything
-unwinds."
+rollback, and a binding from inside is a new one with the contents of the send, one for all operands of
+the transfer. What an argument could not carry, such a block does not carry either: the send signals
+TransactionBoundaryError before anything unwinds."
 Class {
 	#name : #ConformanceTransferredBlockTest,
 	#superclass : #ConformanceTransactionCase,
@@ -156,6 +156,56 @@ ConformanceTransferredBlockTest >> testBlocksThatShareABindingShareTheRebuiltOne
 		self assert: 5 equals: (operations value at: 2) value.
 		self assert: 5 equals: ((operations value at: 3) value: 10).
 		self assert: (operations value at: 2) == (operations value at: 4) ]
+]
+
+{ #category : #tests }
+ConformanceTransferredBlockTest >> testABlockFromBeforeAndALiteralAsAnArgument [
+	<conforms: 'F-34.3-396'>
+	"§18.5: a replacement block that was made before the transaction goes as itself. A literal made
+	inside is accepted as the argument of a restart beyond the boundary, whose block receives a block
+	that evaluates with the value the literal captured."
+	#(#transaction #child) do: [ :way | | pair before var answer |
+		pair := self pair.
+		before := [ { #before. pair left } ].
+		answer := [ Error signal: 'outside' ] on: Error do: [ :e |
+			self run: [ pair left: #tentative. e retryUsing: before. self class note: #wentOn ] in: way ].
+		self assert: { #before. #entry } equals: answer.
+		answer := [ self
+				run: [ | text |
+					text := 'made ' , 'inside'.
+					[ pair left: #tentative. Error signal ] on: Error do: [ :e |
+						e invokeRestart: #use with: [ { text. pair left } ].
+						self class note: #wentOn ] ]
+				in: way ]
+			withRestart: #use
+			do: [ :given |
+				self deny: Transaction isActive.
+				RuntimeDiagnostics collectGarbage.
+				given value ].
+		self assert: { 'made inside'. #entry } equals: answer ].
+	self assert: 0 equals: (self arrivalsAt: #wentOn)
+]
+
+{ #category : #tests }
+ConformanceTransferredBlockTest >> testTwoArgumentsOfARestartShareATemporary [
+	<conforms: 'F-34.3-397'>
+	"§18.5, 'Blocks in an abortive transfer': the binding that two literals capture is rebuilt once for
+	all arguments of the transfer. What one assigns afterwards the other reads, in both directions."
+	#(#transaction #child) do: [ :way | | answer |
+		answer := [ self
+				run: [ | var count |
+					count := 1.
+					[ Error signal ] on: Error do: [ :e |
+						e
+							invokeRestart: #use
+							withArguments: {
+								[ :new | | old | old := count. count := new. old ].
+								[ count := count + 1 ] } ] ]
+				in: way ]
+			withRestart: #use
+			do: [ :exchange :increment |
+				{ exchange value: 10. increment value. exchange value: 20. increment value } ].
+		self assert: { 1. 11. 11. 21 } equals: answer ]
 ]
 
 { #category : #tests }

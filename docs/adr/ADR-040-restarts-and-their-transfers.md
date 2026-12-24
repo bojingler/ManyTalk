@@ -255,12 +255,12 @@ leads to it but the transfer's, so no program can observe or change it before th
 runs, and it is fixed at the point of call. §18.5 permits this: "An implementation may secure the
 capacity that reconstruction requires during step 1." Nothing is then allocated between the rollback
 and the block, and the failure of §18.5 "Reconstruction failure" cannot arise (question 4). Two fault
-operations of the fault-injection build show it: `#transferExtract` fails an allocation of the
-extraction, `#transferPerform` one of the process between the first rollback and the end of the
-unwinding (`mt_ledger::set_transferring`), and finds none unless a cleanup block makes it. The
-alternative, a description rebuilt after the rollback, needs a second format beside failure
-descriptions, a further reason code and a reservation for each transfer, and gains nothing a program
-can see.
+operations of the fault-injection build show it. `#transferExtract` fails an allocation of the
+extraction, the Array of a restart's arguments included (`Interpreter::alloc_extracted`).
+`#transferPerform` fails one of the process between the first rollback and the end of the unwinding
+(`mt_ledger::set_transferring`), and finds none unless a cleanup block makes it. The alternative, a
+description rebuilt after the rollback, needs a second format beside failure descriptions, a further
+reason code and a reservation for each transfer, and gains nothing a program can see.
 
 **F.4 At each boundary**, innermost first, once its cleanups have run:
 
@@ -329,7 +329,7 @@ R2, R3a and R3b are built.
 | R2, with the floor | 667, 674, 677 | |
 | R3a | 668 to 671 | |
 | R3a | 648, 649, 651 to 661, 683 | with F.4 for restarts; 655 to 657 order the invalidation with checkpoints |
-| R3b | 393, 394 | rebuilt blocks; 396 and 397 need a restart too |
+| R3b | 393, 394, 396, 397 | rebuilt blocks |
 | R3b | 689 | a path this implementation does not have; `ConformanceTransferExhaustionTest` shows question 4's two things by fault injection |
 | ADR-041 | 641, 650 | need an offer |
 
