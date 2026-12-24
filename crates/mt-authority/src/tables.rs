@@ -204,7 +204,8 @@ pub enum SubdivisionKind {
 /// moment would release its orec at; 0 is no event. Two are kept, since the return of a read-only
 /// grant gives back the right to write alone. They are atomics because a default allocation lease
 /// ends under the tables' read lock. They live and go with the subdivision's record, two words of
-/// 64 bits that never wrap, and no image holds them: no attempt spans a save.
+/// 64 bits that never wrap, and no image holds them: no attempt spans a save. An exclusive grant
+/// over a shared storage keeps a pair of its own (`Grant::returned`).
 #[derive(Debug, Default)]
 pub struct ReturnPositions {
     reads: AtomicU64,

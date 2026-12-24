@@ -124,7 +124,7 @@ use range_index::{RangeIndex, RangeNode};
 use crate::context::{Access, AuthorityContext};
 use crate::tables::{
     AuthorityTables, Domain, FootprintId, FootprintKind, IdHasher, Principal, RegionId,
-    SubdivisionId,
+    ReturnPositions, SubdivisionId,
 };
 use crate::tm::{Decided, Decider};
 
@@ -252,6 +252,12 @@ pub struct Grant {
     /// its return resumes from (B.5); 0 otherwise — a transaction-local exclusive grant over a
     /// storage leaves its orecs alone (ADR-020 I.3).
     pub saved_version: u64,
+    /// For an exclusive grant over a shared storage: where on the version clock the ordinary
+    /// grants its holder lent on over the same cells last returned (§3.4.1; ADR-018's amendment on
+    /// sub-leases of a storage). The holder's cells are `Granted`, a state without a version, so an
+    /// attempt of the holder, or of a closed child it lent them to, learns of such a return here
+    /// ([`AuthorityTables::storage_returned_since`]). A subdivision keeps its own positions.
+    pub returned: ReturnPositions,
     /// The position of a transaction-compatible operation a transaction-local grant is held for
     /// (ADR-020 D.3: "position j", decided from the grant's holder): the decider of a verdict the
     /// grant gives another execution of its transaction ([`Grant::family_decider`]). `None` for an
@@ -1068,6 +1074,12 @@ fn suspends(g: &Grant, pid: u64, op: Access) -> bool {
         LeaseKind::Exclusive | LeaseKind::Allocation => !g.holds(pid),
         LeaseKind::ReadOnly => op == Access::Write,
     }
+}
+
+/// Whether `ctx` holds grant `g`: as its holder or a pid of its block, with the lease in its
+/// context.
+fn holds_in(g: &Grant, ctx: &AuthorityContext) -> bool {
+    g.holds(ctx.pid) && ctx.leases.contains(&g.lease)
 }
 
 /// Which live grants a decision of the slow path consults (ADR-019 F.3, slice WS-A9.3; ADR-020
@@ -1973,6 +1985,7 @@ impl AuthorityTables {
                 region: request.region,
                 footprint: request.footprint,
                 saved_version: 0,
+                returned: ReturnPositions::default(),
                 held_for: None,
             };
             if matches!(request.class, GrantClass::TransactionLocal(_)) {
@@ -2068,11 +2081,11 @@ impl AuthorityTables {
         }
         // §3.4.1, ADR-019 C.2: the issuer, which may run an attempt now, gets back the right to
         // write, and to read unless the grant left it that. A transaction-local grant returns
-        // within its family, whose order covers it. A grant over shared cells records nothing: an
-        // exclusive one's return releases its cells above the clock (B.5), but a sub-lease's
-        // return to the holder of an exclusive grant does not — the holder's cells are `Granted`,
-        // which carries no version —, a case ADR-019's amendment names as not covered. Under the
-        // write lock, before anyone finds the grant gone.
+        // within its family, whose order covers it. A grant over shared cells records its return
+        // only for the holder of the exclusive grant it was lent on from, whose cells are
+        // `Granted`, a state without a version; for everyone else an exclusive one's return
+        // releases the cells above the clock (B.5). Under the write lock, before anyone finds the
+        // grant gone.
         if grant.class == GrantClass::Ordinary {
             for_each_part(&grant.coverage, &mut |part| match *part {
                 Coverage::Subtree(sub) | Coverage::Fresh(sub) | Coverage::Range { sub, .. } => {
@@ -2080,6 +2093,9 @@ impl AuthorityTables {
                 }
                 Coverage::Union(_) | Coverage::SharedCells { .. } => {}
             });
+            if let Some(outer) = self.outer_storage_grant(&grant) {
+                outer.returned.record(grant.kind == LeaseKind::ReadOnly);
+            }
         }
         let mut part_no = 0;
         for_each_range(&grant.coverage, &mut |part| {
@@ -2165,6 +2181,46 @@ impl AuthorityTables {
         Decided::new(Err(Suspended), Decider::External)
     }
 
+    /// The live exclusive grant over a shared storage from which `grant`, a grant over the same
+    /// cells, was lent on (§4.15.2), if it was: its holder gets the cells back when `grant`
+    /// returns, and nobody else (§4.15.4, §4.16.1). A lease returns after everything lent on from
+    /// it, so the grant found for a returning one is the innermost exclusive grant left. One lookup;
+    /// allocates nothing.
+    pub fn outer_storage_grant(&self, grant: &Grant) -> Option<&Grant> {
+        let Coverage::SharedCells { .. } = grant.coverage else {
+            return None;
+        };
+        self.grants
+            .get(grant.parent?)
+            .filter(|outer| outer.kind == LeaseKind::Exclusive && outer.coverage == grant.coverage)
+    }
+
+    /// The newest clock position at which `op` over the cells of `storage` came back to the authority
+    /// `ctx` uses there ([`Grant::returned`]; §3.4.1): over every grant `ctx` holds, of either
+    /// kind, and every grant outside it, since a grant within a transaction stands under an
+    /// ordinary one, whose cells came back to the transaction as a whole (§16.7.2). 0 when nothing
+    /// was lent on and returned, and for a context that holds no grant, whose accesses meet
+    /// versioned cells. Allocates nothing.
+    pub fn storage_returned_since(&self, ctx: &AuthorityContext, storage: Oop, op: Access) -> u64 {
+        let mut newest = 0;
+        for &lease in self.grants.of_shared() {
+            let over = |g: &&Grant| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage);
+            let mut at = self
+                .grants
+                .get(lease)
+                .filter(over)
+                .filter(|g| holds_in(g, ctx));
+            while let Some(grant) = at {
+                newest = newest.max(grant.returned.since(op));
+                at = grant
+                    .parent
+                    .and_then(|outer| self.grants.get(outer))
+                    .filter(over);
+            }
+        }
+        newest
+    }
+
     /// Whether a lease of `ctx` covers some of the storage of `target` (tagged `tag`, identity
     /// hash `hash`): a subtree containing its subdivision or a range of it.
     pub fn context_leases_cover(
@@ -2201,13 +2257,14 @@ impl AuthorityTables {
     /// Whether `ctx` may perform `op` on the cells of shared storage `storage` while grants live
     /// over it (ADR-018 B.5; §4.15.4–4.15.6, F-34.3-018): with an exclusive grant only its holder
     /// reaches the cells — the manager included, everyone else is refused — and a holder of a
-    /// read-only sub-lease of it may read; with read-only grants everyone reads and nobody
-    /// writes. A refusal is [`Suspended`](crate::AccessFault::Suspended) (ADR-019 I.1,
-    /// `AccessSuspended`) before any cell is touched: the authority to access the cells is the
-    /// `SharedReference`, a bearer capability whose mode the primitive checked first, so a
-    /// refusal here is always a live grant's suspension. The shared primitives ask only when the
-    /// storage's `STATE` records a grant. A refusal by transaction-local grants alone is a
-    /// suspension here too; [`shared_verdict`](Self::shared_verdict) tells it apart (ADR-019 F.3).
+    /// read-only sub-lease of it may read; where the holder lent it on exclusively, the innermost
+    /// holder alone reaches them; with read-only grants everyone reads and nobody writes. A
+    /// refusal is [`Suspended`](crate::AccessFault::Suspended) (ADR-019 I.1, `AccessSuspended`)
+    /// before any cell is touched: the authority to access the cells is the `SharedReference`, a
+    /// bearer capability whose mode the primitive checked first, so a refusal here is always a
+    /// live grant's suspension. The shared primitives ask only when the storage's `STATE` records
+    /// a grant. A refusal by transaction-local grants alone is a suspension here too;
+    /// [`shared_verdict`](Self::shared_verdict) tells it apart (ADR-019 F.3).
     pub fn shared_access(
         &self,
         ctx: &AuthorityContext,
@@ -2284,41 +2341,13 @@ impl AuthorityTables {
         op: Access,
         consulted: Consulted,
     ) -> bool {
-        let over =
-            |g: &&Grant| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage);
-        let live: Vec<&Grant> = self
-            .grants
-            .of_shared()
-            .iter()
-            .filter_map(|&l| self.grants.get(l))
-            .filter(over)
-            .filter(|g| consulted.consults(g, ctx))
-            .collect();
-        let held = |g: &Grant| g.holds(ctx.pid) && ctx.leases.contains(&g.lease);
-        match live.iter().find(|g| g.kind == LeaseKind::Exclusive) {
-            Some(exclusive) => {
-                let lent_on = live
-                    .iter()
-                    .any(|g| g.parent == Some(exclusive.lease) && suspends(g, ctx.pid, op));
-                if held(exclusive) && !lent_on {
-                    return true;
-                }
-                // A read-only sub-lease of the exclusive grant reads.
-                let reader = live
-                    .iter()
-                    .any(|g| g.kind == LeaseKind::ReadOnly && g.parent.is_some() && held(g));
-                op == Access::Read && reader
-            }
-            None => !(op == Access::Write && !live.is_empty()),
-        }
+        self.suspending_among(ctx, storage, op, consulted)
+            .is_empty()
     }
 
     /// The live grants over `storage` that suspend `op` by `ctx` (ADR-018 B.5; ADR-019 I.2,
-    /// I.4): empty exactly when [`shared_access`](Self::shared_access) admits the access. Under
-    /// an exclusive grant: for its holder, the sub-leases of it that suspend the holder; for
-    /// anyone else the grant itself — and every read-only grant for a write —, unless a
-    /// read-only sub-lease of it held by `ctx` admits a read. Without one: every read-only grant
-    /// for a write, nothing for a read. Allocates the answer (the waiting forms and the
+    /// I.4): empty exactly when [`shared_access`](Self::shared_access) admits the access, which
+    /// asks the same function, `suspending_among`. Allocates the answer (the waiting forms and the
     /// diagnostics ask, never a settlement).
     pub fn suspending_grants(
         &self,
@@ -2326,42 +2355,53 @@ impl AuthorityTables {
         storage: Oop,
         op: Access,
     ) -> Vec<&Grant> {
-        let live: Vec<&Grant> = self
+        self.suspending_among(ctx, storage, op, Consulted::All)
+    }
+
+    /// The grants over `storage`, of those `consulted` names, that suspend `op` by `ctx`: the one
+    /// rule of [`shared_access`](Self::shared_access) and
+    /// [`suspending_grants`](Self::suspending_grants).
+    ///
+    /// Exclusive grants over one storage are nested, each lent on from the one outside it
+    /// (§4.15.2). What the accessor holds decides first (§4.15.4: an exclusive lease authorizes
+    /// reads and writes within its footprint): for the holder of an exclusive grant, only what
+    /// was lent on from it suspends an access, however many grants enclose it. For anyone else
+    /// every exclusive grant does, the outermost one included, which returns last — and every
+    /// read-only grant for a write —, unless a read-only sub-lease held by `ctx` admits a read.
+    /// Without an exclusive grant every read-only grant suspends a write and nothing a read.
+    fn suspending_among(
+        &self,
+        ctx: &AuthorityContext,
+        storage: Oop,
+        op: Access,
+        consulted: Consulted,
+    ) -> Vec<&Grant> {
+        let mut live: Vec<&Grant> = self
             .grants
             .of_shared()
             .iter()
             .filter_map(|&l| self.grants.get(l))
             .filter(|g| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage))
+            .filter(|g| consulted.consults(g, ctx))
             .collect();
-        let held = |g: &Grant| g.holds(ctx.pid) && ctx.leases.contains(&g.lease);
-        match live
-            .iter()
-            .copied()
-            .find(|g| g.kind == LeaseKind::Exclusive)
-        {
-            Some(exclusive) if held(exclusive) => live
-                .iter()
-                .copied()
-                .filter(|g| g.parent == Some(exclusive.lease) && suspends(g, ctx.pid, op))
-                .collect(),
-            Some(exclusive) => {
-                let reader = live
-                    .iter()
-                    .any(|g| g.kind == LeaseKind::ReadOnly && g.parent.is_some() && held(g));
-                if op == Access::Read && reader {
-                    return Vec::new();
-                }
-                live.iter()
-                    .copied()
-                    .filter(|g| {
-                        g.lease == exclusive.lease
-                            || (op == Access::Write && g.kind == LeaseKind::ReadOnly)
-                    })
-                    .collect()
-            }
-            None if op == Access::Write => live,
-            None => Vec::new(),
+        let held = |g: &Grant| holds_in(g, ctx);
+        let exclusive = |g: &Grant| g.kind == LeaseKind::Exclusive;
+        if live.iter().any(|g| exclusive(g) && held(g)) {
+            let mine = |lease| {
+                self.grants
+                    .get(lease)
+                    .is_some_and(|g| exclusive(g) && held(g))
+            };
+            live.retain(|g| g.parent.is_some_and(mine) && suspends(g, ctx.pid, op));
+            return live;
         }
+        if op == Access::Read {
+            let reader = live
+                .iter()
+                .any(|g| g.kind == LeaseKind::ReadOnly && g.parent.is_some() && held(g));
+            live.retain(|g| exclusive(g) && !reader);
+        }
+        live
     }
 
     /// The at-once rule of a waiting access (ADR-019 I.2, F-34.3-217; §4.14.2): whether an
@@ -3737,6 +3777,133 @@ mod tests {
     }
 
     #[test]
+    fn a_storage_lent_on_is_its_innermost_holders_and_waits_for_the_outermost_return() {
+        // §4.15.4–4.15.5, §4.16.1; ADR-018's amendment on sub-leases of a storage: 1 (the manager)
+        // lends to 7, 7 to 8, 8 to 9, exclusively, then 8 to 9 read-only. At every step, for every
+        // holder and a stranger: what is admitted, and that the suspending grants are empty exactly
+        // when it is and name the outermost grant for a stranger.
+        let mut w = world();
+        let storage = Oop::small_integer(500).unwrap();
+        let manager = w.owner.clone();
+        let lend = |w: &mut World, issuer: &AuthorityContext, kind, to, n| {
+            let mut requests = cells_request(w, storage, kind, to);
+            requests[0].delegation = Delegation::Partition;
+            requests[0].manager = n == 0;
+            w.install(issuer, requests, n).unwrap()[0]
+        };
+        // The pids whose reads, and whose writes, are admitted.
+        let admitted = |w: &World, contexts: &[AuthorityContext]| {
+            [Access::Read, Access::Write].map(|op| {
+                let mut pids = Vec::new();
+                for ctx in contexts {
+                    let suspending = w.t.suspending_grants(ctx, storage, op);
+                    let access = w.t.shared_access(ctx, storage, op);
+                    assert_eq!(suspending.is_empty(), access.is_ok(), "{} {op:?}", ctx.pid);
+                    if access.is_ok() {
+                        pids.push(ctx.pid);
+                    } else if ctx.pid == 20 {
+                        assert!(suspending.iter().any(|g| g.lease == lease(0)));
+                    }
+                }
+                pids
+            })
+        };
+        let mut contexts = vec![manager.clone(), holder(20, &w, &[])];
+        let outer = lend(&mut w, &manager, LeaseKind::Exclusive, 7, 0);
+        contexts.push(holder(7, &w, &[outer]));
+        assert_eq!(admitted(&w, &contexts), [vec![7], vec![7]]);
+        let middle = lend(&mut w, &contexts[2], LeaseKind::Exclusive, 8, 1);
+        contexts.push(holder(8, &w, &[middle]));
+        assert_eq!(admitted(&w, &contexts), [vec![8], vec![8]]);
+        let inner = lend(&mut w, &contexts[3], LeaseKind::Exclusive, 9, 2);
+        contexts.push(holder(9, &w, &[inner]));
+        assert_eq!(admitted(&w, &contexts), [vec![9], vec![9]]);
+        let names = |w: &World, ctx: &AuthorityContext| {
+            w.t.suspending_grants(ctx, storage, Access::Write)
+                .iter()
+                .map(|g| g.lease)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&w, &contexts[2]), [middle], "what it lent on itself");
+        let removed = w.t.remove_grant(inner).unwrap();
+        let outside = w.t.outer_storage_grant(&removed).map(|g| g.lease);
+        assert_eq!(outside, Some(middle), "whose marks come back");
+        assert_eq!(admitted(&w, &contexts), [vec![8], vec![8]]);
+        let reader = lend(&mut w, &contexts[3], LeaseKind::ReadOnly, 9, 3);
+        contexts[4] = holder(9, &w, &[reader]);
+        assert_eq!(admitted(&w, &contexts), [vec![8, 9], vec![]]);
+        // The positions of the returns, for the holder that lent on alone (§3.4.1): both rights
+        // after the exclusive one, the right to write after the read-only one.
+        let since = |w: &World, at: usize| {
+            [Access::Read, Access::Write]
+                .map(|op| w.t.storage_returned_since(&contexts[at], storage, op))
+        };
+        let [read, write] = since(&w, 3);
+        assert!(read > 0 && read == write);
+        assert_eq!([since(&w, 1), since(&w, 2)], [[0, 0]; 2]);
+        crate::tm::raise_clock(write + 5);
+        w.t.remove_grant(reader).unwrap();
+        let after = since(&w, 3);
+        assert!(after[0] == read && after[1] > write);
+        assert_eq!(admitted(&w, &contexts), [vec![8], vec![8]]);
+        let removed = w.t.remove_grant(middle).unwrap();
+        assert_eq!(
+            w.t.outer_storage_grant(&removed).map(|g| g.lease),
+            Some(outer)
+        );
+        assert_eq!(admitted(&w, &contexts), [vec![7], vec![7]]);
+        let removed = w.t.remove_grant(outer).unwrap();
+        assert!(w.t.outer_storage_grant(&removed).is_none());
+        assert_eq!(admitted(&w, &contexts).map(|pids| pids.len()), [5, 5]);
+    }
+
+    #[test]
+    fn a_grant_within_a_transaction_finds_the_return_to_the_grant_it_stands_under() {
+        // §3.4.1, §16.7.2; ADR-018's amendment on sub-leases of a storage: 1 lends to 7, 7 to 10,
+        // which returns; then 7's transaction lends to its closed child 8, exclusively or
+        // read-only, and 8 to a closed child of its own, 9. Each of them uses cells that came back
+        // to 7, so each finds the position 7 finds; what returns within the transaction records
+        // none.
+        let mut w = world();
+        let storage = Oop::small_integer(501).unwrap();
+        let manager = w.owner.clone();
+        let mut next = 0;
+        let mut lend = |w: &mut World, issuer: &AuthorityContext, kind, attempt, to| {
+            let mut requests = cells_request(w, storage, kind, to);
+            requests[0].delegation = Delegation::Partition;
+            requests[0].manager = issuer.pid == 1;
+            if let Some(attempt) = attempt {
+                requests[0].class = GrantClass::TransactionLocal(mt_core::AttemptId(attempt));
+            }
+            next += 1;
+            let lease = w.install(issuer, requests, next).unwrap()[0];
+            (lease, holder(to, w, &[lease]))
+        };
+        let since = |w: &World, ctx: &AuthorityContext| {
+            [Access::Read, Access::Write].map(|op| w.t.storage_returned_since(ctx, storage, op))
+        };
+        let (_, outer) = lend(&mut w, &manager, LeaseKind::Exclusive, None, 7);
+        let (lent_on, _) = lend(&mut w, &outer, LeaseKind::Exclusive, None, 10);
+        assert_eq!(since(&w, &outer), [0, 0]);
+        w.t.remove_grant(lent_on).unwrap();
+        let back = since(&w, &outer);
+        assert!(back[0] > 0 && back[0] == back[1]);
+        for kind in [LeaseKind::Exclusive, LeaseKind::ReadOnly] {
+            let (in_child, child) = lend(&mut w, &outer, kind, Some(30), 8);
+            assert_eq!(since(&w, &child), back, "{kind:?}");
+            let (in_grandchild, grandchild) =
+                lend(&mut w, &child, LeaseKind::ReadOnly, Some(30), 9);
+            assert_eq!(since(&w, &grandchild), back, "{kind:?}");
+            crate::tm::raise_clock(back[1] + 5);
+            w.t.remove_grant(in_grandchild).unwrap();
+            assert_eq!(since(&w, &child), back, "a return within the transaction");
+            w.t.remove_grant(in_child).unwrap();
+            assert_eq!(since(&w, &outer), back, "a return within the transaction");
+        }
+        assert_eq!(since(&w, &holder(20, &w, &[])), [0, 0], "versioned cells");
+    }
+
+    #[test]
     fn a_retry_waiter_depends_on_the_suspending_holders_and_never_on_the_head() {
         // ADR-019 I.3, I.4 (WS-A9.2b): a transaction waiting at its retry point is registered in
         // the storage's queue beside the FIFO, with no ticket — the FIFO's head and order are
@@ -4233,6 +4400,7 @@ mod tests {
                 region: None,
                 footprint: FootprintId(0),
                 saved_version: 0,
+                returned: ReturnPositions::default(),
                 held_for: None,
             },
         );

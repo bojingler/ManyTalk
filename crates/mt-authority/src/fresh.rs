@@ -1269,6 +1269,7 @@ impl AuthorityTables {
                 region: Some(region),
                 footprint: NO_FOOTPRINT,
                 saved_version: 0,
+                returned: crate::tables::ReturnPositions::default(),
                 held_for: None,
             });
             request.fresh = Some(fresh);

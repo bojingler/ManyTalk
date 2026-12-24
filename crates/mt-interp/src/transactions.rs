@@ -1415,6 +1415,22 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
             }
         }
     }
+
+    /// §3.4.1, ADR-018's amendment on sub-leases of a storage: the same for an access under a grant
+    /// over a shared storage, whose cells carry no version — the holder's, or a closed child's.
+    fn takes_cells_back(
+        &mut self,
+        tables: &SharedTables,
+        heap: &Heap,
+        position: u64,
+    ) -> Result<(), Conflict> {
+        match self.attempt.as_deref_mut() {
+            Some(attempt) if position > attempt.rv && !chain_record::<CHAIN>(attempt) => {
+                tx(attempt).extend_past(tables, heap, position)
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 /// The step that began or ended an attempt answers [`Step::ModeSwitch`] where it would have

@@ -38,9 +38,10 @@ version and, if it is later, extends the view past it as a shared read does (sam
 raise), or retries. The storage enters no read set. Closed children do the same with their own read
 version, bulk primitives through `resolve_object_in`, and the failure export through
 `local_grants::view_of`. A transaction-local grant's return records nothing, since the family's
-order places it. The amendment names three cases that are not covered: an attempt that handles
-`AccessSuspended` and then repeats the access, the return of a read-only sub-lease of a
-`SharedStorage` to its exclusive holder, and a value another execution completes in place.
+order places it. The return of a sub-lease of a `SharedStorage` to its exclusive holder leaves its
+position in the holder's grant, since the holder's cells carry no version (ADR-018's amendment on
+sub-leases of a storage). Two cases are not covered: an attempt that handles `AccessSuspended` and
+then repeats the access, and a value another execution completes in place.
 
 There is one TM in both executors (ADR-019). Mode-specialised dispatch (`Plain` and `InAttempt`;
 [part 3](ownership-and-authority.md#attempt-modes)) decides how a store or a conflict is treated;
@@ -61,7 +62,10 @@ TxLocked(attempt) | Granted(lease) }` and a global clock (TL2-hybrid):
   advance the global clock, because a per-write clock tick serialises all shared writes
   machine-wide (ADR-006 Evidence). Transactional reads raise the clock lazily when they meet a
   newer version.
-- **Grants.** An ordinary exclusive grant over shared storage sets `Granted(lease)`. A
+- **Grants.** An ordinary exclusive grant over shared storage sets `Granted(lease)`. A holder may
+  lend the storage on: the innermost holder alone reaches the cells, and a sub-lease's return sets
+  `Granted(outer lease)` again and records its clock position in the outer grant, for an open
+  attempt of its holder (ADR-018's amendment on sub-leases of a storage). A
   transaction-local one leaves the orecs `Unlocked` and marks the storage exclusively lent, its
   holder's writes staying in the redo buffer (ADR-020 I.3). External conflicting access waits on
   the lease's return (a cancellation point) and revalidates (§4.16.6).
@@ -686,8 +690,9 @@ Transaction-local grants know their family (ADR-020 I.1, I.3, I.5, I.7, D.3; WS-
   lease.
 - **Shared storage.** A transaction-local exclusive grant over a storage takes the local form
   (`EXCLUSIVE_ACTIVE`, orecs left `Unlocked`, returned without a version change), so its holder
-  reads and writes through TL2. Over a shared region's footprint `establish_local_grant` advances
-  the shared epoch (I.7).
+  reads and writes through TL2. One lent on from another exclusive grant leaves the marks as they
+  are when it returns: they are the outer grant's. Over a shared region's footprint
+  `establish_local_grant` advances the shared epoch (I.7).
 
 **Fairness** is a pending count per footprint in the access queues
 (`QueueKey::Count(PendingKey)`):
