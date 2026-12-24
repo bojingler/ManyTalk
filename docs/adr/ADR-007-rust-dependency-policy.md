@@ -380,6 +380,20 @@ would write ourselves.
   from `std`'s `metadata` of the open directory. On Windows `standing` answers that it does not
   know.*
 
+  *Amended 2026-12-24 (TESSERA, slice tessera-carrier; ADR-T01 F row H7):* one wait for the first of
+  many sockets, which `std` cannot do: it waits on one socket at a time, under that socket's own
+  timeout. One foreign function joins `mt-platform` on macOS, Linux and the other Unixes, `poll` from
+  the C library, in the module `sockets.rs` behind the safe type `SocketSet`, in one `unsafe` block
+  with its `// SAFETY:` comment. A set borrows its sockets, so none is closed while the system looks
+  at it, and `poll` keeps no pointer. `nfds_t` is `unsigned long` on Linux and `unsigned int`
+  elsewhere; the structure and the two events asked for are the same on every Unix. On Windows no
+  function is added: `WSAPoll`, declared since D52, now takes a table of any length
+  (`poll_sockets`), and `wait_readable` calls it with one entry, so the number of blocks there stays.
+  `kqueue` and `epoll` were not taken: their cost does not grow with the sockets that are idle, but
+  they are two mechanisms, each with a state in the system to be kept in step with the handle table.
+  ADR-T01's notes of the slice hold what a pass over 1,024 idle connections costs. No `Send` or
+  `Sync` and no dependency is added.*
+
   *Note 2026-12-02 (ADR-036 B.10, C.4; the administrator's decision D164, questions 1 and 5; slice
   WS-J1a):* the JIT adds `unsafe` in three places, and no dependency:
   - **`mt-jit`**, a fourth crate that opts in at crate level (a runtime crate, std only, over

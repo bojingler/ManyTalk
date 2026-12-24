@@ -85,6 +85,14 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### Under the hood
 
+- **Connections over TLS 1.3, one wait for a thousand of them, and a bound on those that have not
+  opened** (TM7's slice 7c; hood rows H7 and H8; §6.5.4). `NetSocket >> secureAs:` carries a loopback
+  connection through the carrier of slice 7a from its first byte on; `isSecured`, `exporterFor:` and
+  `rekey` go with it. `NetSocket class >> readyAmong:timeoutMillis:` waits on one thread for up to
+  1,200 connections and listeners. `NetListener >> pendingPlaces:deadlineMillis:` bounds the
+  connections that have not opened, each closed at its deadline whatever the image does, until
+  `NetSocket >> opened`. Seven primitives; `serve` and `mcp` use none of them, and TESSERA's node
+  loops do not yet.
 - **Signatures, private keys by name and the cryptography of a TLS carrier** (TM7's slice 7a; T67 to
   T69; hood row H8). `manytalk run --keys-dir <dir>` and `--secrets-dir <dir>` grant a process a
   directory of key pairs and one of enrollment secrets, `manytalk test` scratch ones; an image names

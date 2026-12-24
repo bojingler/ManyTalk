@@ -139,8 +139,26 @@ The baseline protections, as implemented in milestones M1 to M9:
   with exact versions, listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). The
   post-quantum ones (`ml-kem`, `ml-dsa`, `slh-dsa`) were never independently audited, by their own
   statement; machine signatures and the key exchange pair each with a classical algorithm, and both
-  must hold. A fix of a crate reaches you as a release of ManyTalk. The TLS code is linked and
-  tested but no command opens a TLS connection yet.
+  must hold. A fix of a crate reaches you as a release of ManyTalk.
+- **Secured connections, when the image asks for them** (on the branch TESSERA; ADR-T01 F row H8,
+  slice tessera-carrier; ADR-008's amendment). Code in the image can carry a loopback connection of
+  its own over TLS 1.3 (`NetSocket >> secureAs:`), one version, one key exchange (X25519MLKEM768),
+  one cipher suite. Neither `serve` nor `mcp` does.
+  - *It does not say who the other end is.* The certificate is made at the process's start over a key
+    of its own and proves nothing, and none is checked. What a connection's two ends can prove to
+    each other, they prove over its binding (`exporterFor:`), which no other connection shares; until
+    then whoever connected may be anyone, or stand between the two.
+  - *No byte in the clear.* A connection is secured before its first byte or not at all. No read
+    answers a byte before the handshake is over, or after the connection failed, and no write sends
+    one. There is no resumption, no ticket and no early data.
+  - *An end is told from a cut.* A connection that ends without its peer's closing word fails the
+    read, once what came before is read; the peer's own end answers an empty one.
+- **A bound on connections that have not opened yet** (on the branch TESSERA; ADR-T01 F row H7, slice
+  tessera-carrier). An image can hold its listeners to a rule (`NetListener >>
+  pendingPlaces:deadlineMillis:`): so many connections pending at a time, each closed by the process
+  at its deadline unless the image said that it opened. Who only connects, stops in the middle of a
+  handshake or sends a byte a second holds one place until then and no thread. While all places are
+  taken a new peer waits, so a local program that keeps them taken can still delay the others.
 - **Code modification through the tools** (M7, ADR-021 C, D.8). The browser saves and removes
   methods and defines, changes, versions and removes classes and packages, each change one request
   to `PackageManager`, the image's one writer of code modification, and refused before effect when
@@ -638,7 +656,8 @@ The baseline protections, as implemented in milestones M1 to M9:
   `never` where the heap holds more than `never` from the start would, take more copy threads than
   the bound, or read anything new. By the administrator's decision D120 they stay open to the
   image's code, documented here, the run-time count bounded; no capability guards them.
-- **No TLS** in the baseline: the traffic never leaves the machine.
+- **No TLS** in the baseline: the traffic never leaves the machine. What the branch TESSERA adds
+  is for connections the image secures itself (above), not for the server's.
 
 Known limits (ADR-008 implementation notes): an authenticated user can spawn as many tasks as the
 admission ledger admits and as many actors as the actor table holds at once (`--ledger-actors`,

@@ -1508,3 +1508,36 @@ as processes on one machine and talk over loopback (ADR-T01, milestone TM3).
 Unchanged: the loopback binding of every listener, the tokens, `Host` and `Origin`, the bounds of a
 request. The rest is ADR-T01's implementation notes of slices tessera-hood-connect and
 tessera-hood-grant.
+
+## Amendment (ADR-T01 F rows H7 and H8; slice tessera-carrier, branch TESSERA, 2026-12-24): secured connections and pending places, still loopback only
+
+A connection of the image can carry TLS 1.3. Nothing else about where it may come from or go to
+changes: every listener and every outgoing connection stays on `127.0.0.1`, and no command, option or
+primitive of this slice allows another address (T70's addresses are a slice of their own). `serve` and
+`mcp` neither secure a connection nor set a rule for pending places; their traffic is what it was.
+
+- **What securing is for.** The carrier keeps a connection's bytes secret and whole and gives both
+  ends one binding. It says nothing about who the other end is: its certificate proves nothing
+  (TESSERA §6.5.4, edition 16 R9.4). An image that needs to know proves it over the binding, inside
+  the connection. So a secured connection is no substitute for the token of `serve`, and the open
+  question of TLS for remote development stays open: a browser needs a certificate it can judge.
+- **One way in.** `netSecure` gives a carrier to a connection of which no byte was read or written,
+  once, as the initiator or the responder. From then on no operation reads or writes a plain byte of
+  it: reads and writes wait for the handshake's end, and after a failure both fail.
+- **Pending places beside the admission** (WS-RJ3). Both bound what a stranger who reaches the port
+  can hold. They stay two rules, and a listener is held to one of them:
+
+  | | the admission of `serve` | the pending places (`netPending`) |
+  |---|---|---|
+  | waits for | the head of an HTTP request, which the pool reads itself | the image's word that the connection has opened (`netOpened`) |
+  | the image sees the connection | after it | from its acceptance on |
+  | when full | closes the oldest | accepts none; the next wait in the listener's backlog |
+  | the bound | by the process's descriptors | the image's: places and a deadline, one rule a process |
+
+  What they share is the accept loop and its gate in `mt-net`'s pool. Closing the oldest would let a
+  stranger who only connects push out a peer that opens honestly, which TESSERA's §6.5.4 gives the
+  whole of its deadline.
+- **What it adds to the threat model** (SECURITY.md): `rustls` now reads bytes that whoever connects to
+  a secured listener sends. Its errors end the connection they arose on and no other.
+
+The rest is ADR-T01's implementation notes of slice 7c.

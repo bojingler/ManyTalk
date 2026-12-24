@@ -564,8 +564,8 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 | H4 | `netConnect`, an outgoing connection, loopback only: `NetSocket class >> connectToPort:timeoutMillis:` in Web-Server over the row `netConnect` (external effect, submitted to the blocking pool as `netAccept` is), to `127.0.0.1` at a port of 1 to 65535 and nowhere else (ADR-008 amended), the connection held and served as an accepted one, `nil` when refused or not made in time; built by slice tessera-hood-connect. Since the branch's decision T32 only to a granted port — one the process's own open listeners are bound to, or one `manytalk run --connect <port>` names —, every other refused with `NetError` before any attempt; built by slice tessera-hood-grant | TM3 | S |
 | H5 | A data directory for a process: `manytalk run --data-dir <dir>` — at most once, made when it is missing, opened at the start and held (slice tessera-hood-nofollow), locked for the process so that one process holds it (T48, slice tessera-hood-datalock) — and under `manytalk test` a scratch directory of each run's own, removed at its end; every other command grants none. `SystemData`'s class side in Web-Server over seven rows, external effects submitted to the blocking pool as `fileRead` is: `append:bytes:sync:` (`dataAppend`, `sync_data` when asked), `read:from:count:` (`dataRead`, at most 16 MiB a call), `sizeOf:`, `list:`, `delete:`, `replace:bytes:` (`dataReplace`: a temporary file beside it, `sync_all`, a rename, the directory synced) and `truncate:to:` (`dataTruncate`, synced; never lengthens). Paths relative, at most four names of `[A-Za-z0-9._-]`, never `.` or `..`, refused with `SystemDataError` before any I/O; no symbolic link followed. Beside main's journal primitives, which it does not touch; built by slice tessera-hood-data | TM3 | M |
 | H6 | SHA-384 as a primitive (std only): `Sha384 class >> digest:` and `hexDigest:` in Kernel-Text over the pure kernel row `sha384Digest`, transactional, admitted in Level 0's speculative attempts; built by slice tessera-hood-sha384 | TM2–TM3; built in TM1 at the administrator's go-ahead (2026-11-26), since the block form hashes code twice a request | S |
-| H7 | Waiting on many long-lived links without one pool thread each | TM3 or later | M |
-| H8 | The trust suite `TS-1`, TLS 1.3 and addresses beyond loopback: crates under ADR-007, ADR-008 and SECURITY.md. Built by slice tessera-hood-trust (T67 to T69): the crate `mt-trust` with every algorithm, the key directories and the carrier without its socket; `manytalk run --keys-dir <dir>` and `--secrets-dir <dir>`, scratch ones under `manytalk test`; `SystemTrust`'s class side in Web-Server over ten rows, nine external effects on keys and secrets by name, on the blocking pool, and the pure `trustVerify`. To come: the carrier on a connection, and addresses beyond loopback (T70) | TM7 | L |
+| H7 | Waiting on many long-lived links without one pool thread each: `NetSocket class >> readyAmong:timeoutMillis:` in Web-Server over the row `netReady` (external effect, submitted), one pool thread for up to 1,200 connections and listeners, over `mt_platform::SocketSet` (`poll`, `WSAPoll`; ADR-007 amended). With it the bound on connections that have not opened (§6.5.4, L1969 to L1973): `NetListener >> pendingPlaces:deadlineMillis:` over `netPending`, a place from the acceptance until `NetSocket >> opened` (`netOpened`) or a close, none accepted while none is free, closed by the pool at the deadline (ADR-008 amended); built by slice tessera-carrier | TM7 (slice 7c) | M |
+| H8 | The trust suite `TS-1`, TLS 1.3 and addresses beyond loopback: crates under ADR-007, ADR-008 and SECURITY.md. Built by slice tessera-hood-trust (T67 to T69): the crate `mt-trust` with every algorithm, the key directories and the carrier without its socket; `manytalk run --keys-dir <dir>` and `--secrets-dir <dir>`, scratch ones under `manytalk test`; `SystemTrust`'s class side in Web-Server over ten rows, nine external effects on keys and secrets by name, on the blocking pool, and the pure `trustVerify`. Slice tessera-carrier put the carrier on a connection: `NetSocket >> secureAs:`, `isSecured`, `exporterFor:` and `rekey` over the rows `netSecure`, `netCarrier`, `netExporter` and `netRekey`, `mt-net` moving the bytes through a trait of its own that `mt-trust` implements. To come: addresses beyond loopback (T70) | TM7 | L |
 | H9 | A `Float` read as, and built from, its eight IEEE 754 bytes, for the float type (E.2) | TM1 | S |
 | H10 | A clean block described as its home method, its index and its captured values, and a closure rebuilt from them, for the block form of a request (TESSERA §1.2; edition 16 R2's block value, R6); the branch's decision T18 | TM1 | S–M |
 | H11 | Bulk byte copies as kernel primitives, so that the encoding (E) copies a byte string in one primitive instead of an image loop: `ByteBuffer >> replaceFrom:to:with:startingAt:` over the row `byteBufferReplaceFrom`, a managed write through the access mode whose range an attempt undo-logs once per 64-bit unit, the inherited loop's result for every input, overlapping ranges of one buffer included; `ByteArray >> copyFrom:to:` over the pure row `byteArrayCopyFrom`; both transactional and in Level 0's third column; built by slice tessera-hood-bytes | TM1, at the administrator's go-ahead (2026-11-26): a transition at the profile's bound took about 6 s to commit, most of it copying bytes | S |
@@ -5831,6 +5831,56 @@ request: those checks (R9.5 and R9.6, 1, 2, 4 and 5) come before it. No authorit
 - **A floor that is not the held one is verified whatever its sequence** (`TesseraMachineTrust
   meetFloor:issuer:`; changed here). R9.4 lets a side accept nothing before the whole opening has
   verified, and in the steady state both sides hold the same bytes, which cost no signature.
+
+## Implementation notes of slice 7c (tessera-carrier: secured connections, one wait, pending places; TM7; 2026-12-24)
+
+Slice 7c puts slice 7a's carrier on `mt-net`'s connections (F row H8) and builds what H7 asked for.
+The node loops, `TesseraChannelLink` among them, do not use it yet: that is slice 7d's.
+
+- **The seam.** `mt-net` has a trait of its own, `Carrier`, a state machine without I/O, and
+  `mt-trust` implements it; the host lends the maker (`ServicePool::carry_with`). So `mt-net` links
+  no third-party crate, and its tests run the pool against a carrier of a few lines that can be made
+  to fail at any point. A process has one initiator and one responder, each made at its first use:
+  the certificate's key is made once, from fresh entropy, and never by a process that secures nothing.
+- **One lock a connection.** The carrier and the socket are worked together under it, without
+  waiting: the socket is non-blocking from `netSecure` on, and an operation waits outside the lock.
+  So records leave in the order they were sealed, a record sent in part is finished before the next,
+  and a read that waits holds up no write. ADR-024 B.12's limit on a send under Windows does not
+  apply to a secured connection for the same reason.
+- **What a write counts.** `netWrite` answers how many bytes it sealed. At its deadline the socket may
+  not have taken the last of them; they leave with the next operation on the connection, and
+  `netReady` asks the system for room while some wait. They cannot be taken back: a record sealed is
+  a record the peer counts.
+- **Failure and cut.** After a failure of the carrier the alert is sent, every later operation fails,
+  and plain bytes that had arrived and were not read are dropped. A connection that ends without its
+  peer's `close_notify` first gives what came before, then fails; it never answers an end of file.
+- **`netReady`** answers what the image can act on: it carries handshakes and parts of records on by
+  itself. It reports the end of a handshake once, until an operation has seen it, since a peer that
+  waits for this side to speak sends nothing. A handle that is not open is reported, as an end is, so
+  that a connection closed at its deadline ends the wait instead of failing it for all the others.
+  `readyAmong:timeoutMillis:` does not look at what a `NetSocket` has read and kept (`available`).
+- **Pending places.** One rule and one count a process. The place is taken before the accept, so the
+  65th connection stays in the backlog. A thread that does nothing else keeps the deadlines, on the
+  monotonic clock from the acceptance on. `netPending`, a seventh primitive, sets the rule. Main's
+  admission (WS-RJ3) stays as it is: ADR-008's amendment compares the two.
+- **Rekeying.** The carrier changes a direction's keys at the suite's limit of 2^24 records; `netRekey`
+  changes both. `rustls` ends a connection whose peer asks for more than 32 changes without sending a
+  byte between them, so `netRekey` does nothing after 16 with nothing written since.
+- **`netCarrier`** answers `nil`, 1 or 0, as the host's other primitives answer truths in integers;
+  `isSecured` answers the Boolean.
+- **Measured** on the administrator's Mac (arm64, macOS), in a release build, untimed: other work ran
+  on the machine (load average 30), so these are orders of magnitude. A connection made, secured at
+  both ends in one process and closed: 0.48 ms. One direction over loopback in parts of 1 MiB:
+  2.9 GB/s sealed, 4.9 GB/s plain. One look at 1,024 idle secured connections: 0.26 ms, which a wait
+  repeats 40 times a second, about 1 % of a core. A byte written on one of them until `netReady`
+  answers: 0.33 ms. The run is `mt-trust`'s ignored test `measured`.
+- **Tests.** In `mt-net` the pool's part against a carrier of the tests' own (13 cases); in `mt-trust`
+  the TLS carrier over sockets (10 cases: a handshake in pieces of any length from either side, both
+  directions full while keys change, the change at a limit of 8 records, a peer that goes at each
+  stage and this side's close at each, changed and replayed records, 64 pending with a 65th, an idle
+  and a slow peer to their deadline, tickets, resumption and early data); in the image
+  `NetSecureTest` (8 cases) under both executors, two workers, `--level0` and `--level0=broad`. On
+  Windows nothing ran: it was linted for both targets. Linux was not compiled.
 
 ## Implementation notes of slice 7k (a model of machine trust; TM7; 2026-12-24)
 
