@@ -87,9 +87,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   answers are the same. Flat and small values are compared as before, without working storage; where
   that of a large comparison cannot be had, the comparison ends as a refused allocation does, with
   the existing out-of-memory, for a child's observer `ResourceExhausted`.
-- **A test of a cancelled test run in the browser no longer fails on a machine under heavy load**: it
-  asked without a pause while it waited for the runner to leave its test, and the reference
-  executor's clock moves only while every process sleeps. The test alone was wrong.
+- **A test of a cancelled test run in the browser no longer fails on a machine under heavy load**:
+  once the session had given the run up, the test asked it again and again whether it was free, and
+  read every earlier answer for each question, until its step budget ended. The test alone was wrong.
 
 ## [0.9.1] - 2026-12-23
 

@@ -3635,10 +3635,10 @@ ToolSessionTest >> checkACleanupGivenUp: aKind [
 
 { #category : #'support - cleanups' }
 ToolSessionTest >> sleepServing: aSession until: aBlock [
-	"Serve aSession, a millisecond's sleep after each slice — in which the reference executor's virtual clock moves, on which a test run's limits stand —, until aBlock is true."
+	"Serve aSession, ten milliseconds' sleep after each slice — in which the reference executor's virtual clock moves, on which a test run's limits stand —, until aBlock is true."
 	[ aBlock value ] whileFalse: [
 		aSession serveSlice.
-		SystemClock sleepMillis: 1 ]
+		SystemClock sleepMillis: 10 ]
 ]
 
 { #category : #'tests - cleanups' }
@@ -3700,7 +3700,7 @@ ToolSessionTest >> testATabsCancelledTestRunIsAnsweredBesideACleanupThatNeverEnd
 
 { #category : #'support - cleanups' }
 ToolSessionTest >> evaluateOnceFree: aSession from: anId [
-	"The printString of 3 + 4 once aSession evaluates again after a turn it gave up: asked again, under the next id, as long as it is refused evaluatorBusy — the turn ends some steps after its cleanup, or once a test runner in it left its test. That runner's grace is a sleep, and the reference executor's clock moves only while every process sleeps, so I sleep before I ask again."
+	"The printString of 3 + 4 once aSession evaluates again after a turn it gave up: asked again, under the next id, as long as it is refused evaluatorBusy — the turn ends some steps after its cleanup, or once a test runner in it left its test. That runner's grace is a sleep, and the reference executor's clock moves only while every process sleeps, so I sleep, serving aSession, until it is rid of the turn: to ask without end would read every reply before again for each question, and take the test's step budget."
 	| var id |
 	id := anId.
 	[ connection queue: '{"id": ', id printString, ', "op": "eval.evaluate", "args": {"source": "3 + 4"}}'.
@@ -3708,6 +3708,7 @@ ToolSessionTest >> evaluateOnceFree: aSession from: anId [
 	(self reply: id on: connection) includesKey: 'result' ] whileFalse: [
 		self assert: 'evaluatorBusy' equals: (((self reply: id on: connection) at: 'error') at: 'tag').
 		SystemClock sleepMillis: 1.
+		self sleepServing: aSession until: [ aSession isLingering not ].
 		id := id + 1 ].
 	^ ((self reply: id on: connection) at: 'result') at: 'printString'
 ]
