@@ -660,6 +660,8 @@ frames and answer `Pushed` exactly as `exceptionSignal` does.
 | `SharedReference` | — | `at:` (`at:put:` if read-write) | — | — | **Pass** (bearer, keeps its mode) |
 | `SharedStorageControl`, `RegionControl`, `OwnedRegion` | — | — | — | — | **Reject** (owner-bound) |
 | `Outcome`, `FailureDescription`, `CancellationDescription`, descriptors (`RegionDescriptor`, `FootprintDescriptor`, `TransferUnit`), `ExceptionEscapeSchema`, `ValueDescriptor`, `CaptureManifest`, classes, compiled code, `SafeCallable` | — | — | — | — | **Pass** (read-only or protocol objects; descriptors grant nothing) |
+| `OfferDescription`, `AnswerPlan` (0.10.0; ADR-041 F, H.1) | — | — | — | — | **Pass** (read-only, judged with what they hold): the runtime puts into a description only what everyone may have; each argument of a plan must be admissible for the recipient (§19.12.6) |
+| `LiveOffer` (0.10.0; ADR-041 J.5) | — | — | — | — | **Reject** (owner-bound to the supervising process, §19.12.9) |
 | `TransferResult` | — | — | — | — | **Reject** except as the result of a transfer-mode child (§7.5) |
 | `BlockClosure`, `Context` | — | — | — | — | **Reject** (ordinary closure, unrestricted activation; F-34.3-143) |
 

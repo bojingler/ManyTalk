@@ -25,14 +25,17 @@
 //!    `Outcome` or a `FailureDescription` is judged by rule 2, with what it holds. The refusals
 //!    hold whatever the tag says: an owner-bound object (`Task`, `TaskScope`, `ScopedResult`,
 //!    `ChildAuthority`, `ActorControl`, `SharedStorageControl`, `RegionControl`, `OwnedRegion`,
-//!    `BorrowLease`, `AllocationLease`) fails with [`Violation::OwnerBound`]; an ordinary
+//!    `BorrowLease`, `AllocationLease`, `LiveOffer`) fails with [`Violation::OwnerBound`]; an ordinary
 //!    `BlockClosure` fails with [`Violation::OrdinaryClosure`] (F-34.3-143), a `Context` with
 //!    [`Violation::Context`]; a `TransferResult` fails with
 //!    [`Violation::TransferDescriptorOutsidePublication`] unless the mode is [`Mode::Transfer`]
 //!    (§7.5), where its tag decides.
 //! 2. **`Tag::VALUE`** (completed values and read-only identity objects such as the Arrays of
 //!    `asReadOnlyCopy`): the object passes and every pointer field is pushed — a value may embed
-//!    restricted identity references (§1.6, §6.8.4), which are judged by their own rules.
+//!    restricted identity references (§1.6, §6.8.4), which are judged by their own rules. So an
+//!    `AnswerPlan` passes when each of its arguments does (§19.12.6; ADR-041 F), its selectors
+//!    being classes and schemas, and an `OfferDescription` everywhere, because the runtime puts
+//!    nothing else into it (§19.12.3; ADR-041 H.1).
 //! 3. **`Tag::RUNTIME`**: a class object (an instance of a metaclass) passes and stops the walk;
 //!    any other runtime-protected object of a class the table does not list fails with
 //!    [`Violation::Runtime`] — it is reached only through primitives and grants another process
@@ -237,7 +240,7 @@ pub enum Violation {
     ActorOwned,
     /// An owner-bound capability: an instance of a class of `OWNER_BOUND_WELL_KNOWN` — `Task`,
     /// `TaskScope`, `ScopedResult`, `ChildAuthority`, `ActorControl`, `SharedStorageControl`,
-    /// `OwnedRegion`, `BorrowLease`, `AllocationLease` — or of `RegionControl` (ADR-011 C.5).
+    /// `OwnedRegion`, `BorrowLease`, `AllocationLease`, `LiveOffer` — or of `RegionControl` (ADR-011 C.5).
     OwnerBound(ClassIndex),
     /// A runtime-protected object of a class the table does not list as a protocol object.
     Runtime(ClassIndex),
@@ -284,7 +287,7 @@ impl Violation {
             // adds by name (slice WS-K39: the text named four, not `ActorControl` refused in a
             // capture; `owner_bound_text_names_every_owner_bound_class` keeps it whole).
             Violation::OwnerBound(_) => {
-                "an owner-bound capability (Task, TaskScope, ScopedResult, ChildAuthority, ActorControl, SharedStorageControl, RegionControl, OwnedRegion, BorrowLease, AllocationLease) cannot cross the boundary"
+                "an owner-bound capability (Task, TaskScope, ScopedResult, ChildAuthority, ActorControl, SharedStorageControl, RegionControl, OwnedRegion, BorrowLease, AllocationLease, LiveOffer) cannot cross the boundary"
             }
             Violation::Runtime(_) => "a runtime-protected object cannot cross the boundary",
             Violation::OrdinaryClosure => {
@@ -315,7 +318,7 @@ impl Violation {
 /// [`Violation::OwnerBound`]; `RegionControl` is not well known and is added by name
 /// ([`BoundaryKinds::add_owner_bound`]) — by the interpreter, `mt_interp::Interpreter::new`, the
 /// second of the runtime's two lists (slice WS-K41). [`Violation::describe`] names every one.
-const OWNER_BOUND_WELL_KNOWN: [usize; 9] = [
+const OWNER_BOUND_WELL_KNOWN: [usize; 10] = [
     w::TASK,
     w::SHARED_STORAGE_CONTROL,
     w::OWNED_REGION,
@@ -328,6 +331,8 @@ const OWNER_BOUND_WELL_KNOWN: [usize; 9] = [
     w::CHILD_AUTHORITY,
     w::BORROW_LEASE,
     w::ALLOCATION_LEASE,
+    // ADR-041 J.5 (§19.12.9): the right to answer an offer stays with the supervising process.
+    w::LIVE_OFFER,
 ];
 
 /// The class table of the engine (ADR-011 C.5), built from the well-known classes at start-up
@@ -973,6 +978,8 @@ mod tests {
     const SHARED_STORAGE: usize = 12;
     const EXCEPTION: usize = 13;
     const ERROR: usize = 14;
+    const ANSWER_PLAN: usize = 15;
+    const LIVE_OFFER: usize = 16;
 
     struct World {
         heap: Heap,
@@ -1002,7 +1009,7 @@ mod tests {
                 ..HeapConfig::default()
             });
             let mut roots = RootSet::new();
-            for i in 0..=ERROR {
+            for i in 0..=LIVE_OFFER {
                 let record = ClassRecord {
                     name_symbol: Oop::NULL,
                     class_object: Oop::NULL,
@@ -1017,7 +1024,7 @@ mod tests {
             }
             // Class objects: `Thing`'s class object is an instance of META_OF_THING, whose class
             // object is an instance of METACLASS.
-            let mut class_objects = vec![Oop::NULL; ERROR + 1];
+            let mut class_objects = vec![Oop::NULL; LIVE_OFFER + 1];
             for (i, meta) in [(THING, META_OF_THING), (META_OF_THING, METACLASS)] {
                 let req = AllocRequest::pointers(class(meta), 1).with_tag(Tag::RUNTIME);
                 let oop = heap.alloc(WorkerId(0), &mut roots, req).unwrap();
@@ -1048,6 +1055,8 @@ mod tests {
                     w::PROCESS => Some(class(PROCESS)),
                     w::METACLASS => Some(class(METACLASS)),
                     w::SHARED_STORAGE => Some(class(SHARED_STORAGE)),
+                    w::ANSWER_PLAN => Some(class(ANSWER_PLAN)),
+                    w::LIVE_OFFER => Some(class(LIVE_OFFER)),
                     _ => None,
                 }
             };
@@ -2006,6 +2015,92 @@ mod tests {
         assert_eq!(w.check(envelope, publication, Mode::Transfer), Ok(()));
         let imitation = w.object(RESULT, tag_a, &[in_unit]);
         assert_eq!(w.check(imitation, publication, Mode::Transfer), refused);
+    }
+
+    #[test]
+    fn plans_and_offer_descriptions_pass_with_what_they_hold_and_live_offers_never() {
+        // ADR-041 F, H.1, J.5 (§19.12.6, §19.12.3, §19.12.9). The runtime makes a plan and a
+        // description read-only, so rule 2 judges each argument and lets the classes and schemas of
+        // the selectors pass; a program's own object of the class bears its owner's tag.
+        let mut w = World::new();
+        let (tag_a, tag_b) = (w.tag_a(), w.tag_b());
+        let one = Oop::small_integer(1).unwrap();
+        let owned = w.object(THING, tag_a, &[]);
+        let task = w.object(TASK, Tag::RUNTIME, &[]);
+        let future = w.object(FUTURE, Tag::RUNTIME, &[owned]);
+        let shared = w.object(THING, Tag(IMAGE_SHARED_TAG), &[]);
+        let class_object = w.class_objects[THING];
+        let schema = w.object(THING, Tag::VALUE, &[class_object, one]);
+        let plan = |w: &mut World, arguments: &[Oop]| {
+            let classes = w.object(ARRAY, Tag::VALUE, &[class_object, class_object]);
+            let arguments = w.object(ARRAY, Tag::VALUE, arguments);
+            let rows = [classes, class_object, schema, w.heap.nil()]
+                .map(|selector| w.object(ARRAY, Tag::VALUE, &[one, selector, one, arguments, one]));
+            let rows = w.object(ARRAY, Tag::VALUE, &rows);
+            w.object(ANSWER_PLAN, Tag::VALUE, &[rows])
+        };
+        let value = w.value(&[one, shared]);
+        let admissible = plan(&mut w, &[one, value, shared, future, class_object]);
+        let with_owned = plan(&mut w, &[one, owned]);
+        let with_task = plan(&mut w, &[task]);
+        let embedding = w.value(&[owned]);
+        let with_embedded = plan(&mut w, &[embedding]);
+        // Identity, summary, rows: read-only objects over values and class objects.
+        let identity = w.object(THING, Tag::VALUE, &[]);
+        let summary = w.object(THING, Tag::VALUE, &[class_object, one]);
+        let offered = w.object(ARRAY, Tag::VALUE, &[one, value]);
+        let description = w.object(THING, Tag::VALUE, &[identity, summary, offered]);
+        let live = w.object(LIVE_OFFER, Tag::RUNTIME, &[one, description]);
+        let live_in_value = w.value(&[live]);
+        let live_in_plan = plan(&mut w, &[live]);
+        let imitated_plan = w.object(ANSWER_PLAN, tag_a, &[one]);
+        let imitated_live = w.object(LIVE_OFFER, tag_a, &[one, description]);
+
+        let refused = Err(Violation::ProcessOwned { tag: tag_a });
+        let owner_bound = |i| Err(Violation::OwnerBound(class(i)));
+        let transfer = Recipient::Transfer {
+            unit: w.b,
+            recipient: Domain::Process(9),
+        };
+        for (recipient, mode) in [
+            (Recipient::Child(Pid(9)), Mode::RepeatedSharing),
+            (Recipient::Child(Pid(1)), Mode::RepeatedSharing),
+            (Recipient::Actor(ActorId::new(2, 0)), Mode::RepeatedSharing),
+            (Recipient::Shared, Mode::RepeatedSharing),
+            (Recipient::Repeated, Mode::RepeatedSharing),
+            (Recipient::Owner(Domain::Process(2)), Mode::RepeatedSharing),
+            (transfer, Mode::Transfer),
+        ] {
+            let check = |root| w.check(root, recipient, mode);
+            assert_eq!(check(admissible), Ok(()), "{recipient:?}");
+            assert_eq!(check(with_owned), refused, "{recipient:?}");
+            assert_eq!(check(with_embedded), refused, "{recipient:?}");
+            assert_eq!(check(with_task), owner_bound(TASK), "{recipient:?}");
+            assert_eq!(check(imitated_plan), refused, "{recipient:?}");
+            assert_eq!(check(description), Ok(()), "{recipient:?}");
+            for root in [live, live_in_value, live_in_plan, imitated_live] {
+                assert_eq!(check(root), owner_bound(LIVE_OFFER), "{recipient:?}");
+            }
+        }
+        // An argument of the unit moves with it, as from every read-only object.
+        let in_unit = w.object(THING, tag_b, &[]);
+        let moving = plan(&mut w, &[in_unit]);
+        assert_eq!(w.check(moving, transfer, Mode::Transfer), Ok(()));
+        // At an abort boundary the receiving domain keeps its own argument (§19.4); a plan that
+        // the attempt made is discarded with it (§19.5).
+        let attempt = AttemptId(7);
+        w.heap.begin_attempt(WorkerId(0), attempt);
+        let made_inside = plan(&mut w, &[one]);
+        w.heap.end_attempt(WorkerId(0), attempt).unwrap();
+        let abort = Recipient::AbortBoundary {
+            attempt,
+            receiving: Domain::Process(1),
+        };
+        let check = |root| w.check(root, abort, Mode::RepeatedSharing);
+        assert_eq!(check(with_owned), Ok(()));
+        assert_eq!(check(description), Ok(()));
+        assert_eq!(check(made_inside), Err(Violation::DiscardedAllocation));
+        assert_eq!(check(live), owner_bound(LIVE_OFFER));
     }
 
     #[test]

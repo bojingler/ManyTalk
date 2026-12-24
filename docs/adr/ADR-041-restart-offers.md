@@ -223,10 +223,13 @@ aPlan , anotherPlan
   `resume:` for the standard restart. The arguments are immediates, completed values and admissible
   references; none has an identity that a copy would have to renew, so they are handed over as they
   are (§1.1).
-- **Passage.** The boundary walk gives the class a rule of its own: it descends into the arguments
-  and validates each for the recipient, and lets the class references pass. So a plan with a
-  process-owned argument can be built, and is refused where it is passed (F-34.3-709). At a
-  transaction, which it does not cross to reach, its entry does not apply.
+- **Passage.** The boundary walk needs no rule for the class (ADR-011 D.2): a plan is read-only, so
+  the walk descends into it, judges each argument for the recipient, and lets classes and schemas
+  pass. An `OfferDescription` passes everywhere by the same rule, because the runtime puts nothing
+  into it that a recipient could not have. `LiveOffer` is in the table of the owner-bound classes. An
+  object that a program made with one of the first two classes has the tag of its owner and is judged
+  as the owner's. So a plan with a process-owned argument can be built, and is refused where it is
+  passed (F-34.3-709). At a transaction, which it does not cross to reach, its entry does not apply.
 - `planChoosing:` and `planChoosing:with:` of a lapsed offer make a plan of one entry: the tag of
   the summary's class where it has a schema, else the exact class. They refuse a name the offer
   does not list and arguments that do not fit.
