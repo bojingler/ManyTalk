@@ -4319,7 +4319,7 @@ ToolSessionTest >> testCountsTheWorkersOfAParallelCollect [
 			[ (flag at: 1) = 0 ] whileTrue: [ ].
 			i ].
 		#collected ] future.
-	parallel := (RuntimeDiagnostics workers at: 1) == #parallel and: [ (RuntimeDiagnostics workers at: 2) >= 4 ].
+	parallel := (RuntimeDiagnostics workers at: 1) == #parallel and: [ (RuntimeDiagnostics workers at: 2) >= 2 ].
 	[ 1 to: 2000 do: [ :attempt | | result counted named |
 		result := ((self replyTo: '{"id": 1, "op": "diag.processes", "args": {}}') at: 'result') at: 'processes'.
 		own := result first.
