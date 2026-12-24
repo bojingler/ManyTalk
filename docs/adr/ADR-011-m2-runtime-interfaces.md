@@ -856,7 +856,7 @@ equality or hash method runs (§19.11.5; F-34.3-175) — and checks the declared
 | `#completedValue` | a completed value whose embedded identity references each pass `boundary::validate(recipient)` | the value itself (complete representation, non-key fields included, §19.3; F-34.3-179) |
 | `#survivingReference` | an identity reference passing `boundary::validate(recipient)` | the reference |
 | `#optional` | `nil` or the inner kind | as such |
-| `#boundedSequence` | a read-only `Array` or value sequence of at most `sequence_len` elements under the element kind | a fresh read-only Array of encoded elements |
+| `#boundedSequence` | a read-only `Array` of at most `sequence_len` elements under the element kind (after 0.9.2: an `Array` alone; any other object with pointer slots violates the kind) | a fresh read-only Array of encoded elements |
 
 An omitted field is not read (`OMITTED := true`; F-34.3-178). A field violating its kind makes
 the export fall back to **descriptive delivery** of the same tag with the offending field

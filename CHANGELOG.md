@@ -32,6 +32,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **`define_class` on the base `"absent"` says that the class was removed**, where the image still
   holds a version of it; it said that the class exists, which `find_class` denied. `remove_class` on
   that base answers `notFound`.
+- **A `#boundedSequence` field takes a read-only Array alone** (ADR-011 F). In an escape schema or
+  an export projection it took any other value with fields for a sequence of them: `1 to: 5 by: 2`
+  arrived as `#(1 5 2)`, `3 @ 4` as `#(3 4)`, without a mark. In a schema such a value now violates
+  the declared kind (§19.11.6: descriptive delivery, the field omitted); in a projection it is
+  described by the projection's own rule, as itself where it may cross. In 0.9.2 and before; to pass
+  an Interval's elements, store `asArray asReadOnlyCopy`.
+- **A `Warning` or `Notification` forwarded inside `atomicNested:` aborts the enclosing transaction**
+  (§18.1; ADR-019 L.1). Forwarded with `pass`, `outer` or `signal` and accepted by no handler of the
+  transaction, it left the nested block alone: the enclosing transaction ran its default action and
+  committed without the nested block's part, and a handler outside was never asked. An `Error` was
+  not concerned, nor a transaction without `atomicNested:`. In 0.9.2 and before.
+- **A cancelled test run loses no running test.** A cancel that arrived after `TestRunner` had spawned
+  a test's process and before it held the task ended the run without cancelling the test, which went
+  on unnamed by the run (`stillRunning`). A cancel may be delivered at any scheduling safe point
+  (§8.2); in a cleanup it waits (§8.4), so the runner spawns there. In 0.9.2 and before. A program
+  that must not lose a task does the same (since 0.9.1), within the block whose cleanup cancels the
+  task: `[ [] ensure: [ task := Task execute: [ … ] ]. … ] ensure: [ task ifNotNil: [ task cancel ] ]`.
 
 ### Known limits
 

@@ -343,6 +343,57 @@ NestedTransactionTest >> testAWarningStaysInsideTheLayerUnlessForwarded [
 	self assert: #crossed equals: forwarded
 ]
 
+{ #category : #support }
+NestedTransactionTest >> forward: aBlock class: anExceptionClass layers: anInteger in: aCell [
+	"Within anInteger layers, write 2 into aCell's second slot and signal an exception that a handler there forwards with aBlock."
+	^ anInteger = 0
+		ifTrue: [
+			aCell at: 2 put: 2.
+			[ anExceptionClass signal: 'forwarded' ] on: anExceptionClass do: aBlock ]
+		ifFalse: [ Transaction atomicNested: [ self forward: aBlock class: anExceptionClass layers: anInteger - 1 in: aCell ] ]
+]
+
+{ #category : #'tests - discard' }
+NestedTransactionTest >> testAnExceptionForwardedInALayerCrossesTheTransactionToo [
+	"§18.1: a handler in a layer is a handler within the enclosing transaction, so a Warning or
+	Notification it forwards that no further handler there accepts crosses that transaction's
+	boundary as well, whatever the number of layers: nothing is committed and the handler outside
+	receives it, or the default action runs outside. The discard of the layer used to end the
+	forwarding, and the transaction committed without the layer's part."
+	| cell |
+	cell := SharedStorage size: 2 initial: 0.
+	{ Warning. Notification } do: [ :class |
+		{ [ :e | e pass ]. [ :e | e outer ]. [ :e | e signal ] } do: [ :forward |
+			0 to: 3 do: [ :layers | | answer |
+				answer := [ Transaction atomic: [
+					cell at: 1 put: 1.
+					self forward: forward class: class layers: layers in: cell ] ] on: class do: [ :e | e return: #outside ].
+				self assert: { #outside. 0. 0 } equals: { answer. cell at: 1. cell at: 2 } ] ] ].
+	self assert: (Transaction atomic: [
+		cell at: 1 put: 1.
+		self forward: [ :e | e pass ] class: Notification layers: 1 in: cell.
+		#committed ]) isNil.
+	self assert: 0 equals: (cell at: 1)
+]
+
+{ #category : #'tests - discard' }
+NestedTransactionTest >> testAForwardedExceptionTakenBetweenKeepsTheTransaction [
+	"The enclosing transaction's own handler takes what a layer forwards, and the transaction
+	commits without the layer's part. The same exception signalled again by the program is
+	forwarded by nobody: its default action runs inside, and the transaction commits."
+	| cell answer |
+	cell := SharedStorage size: 2 initial: 0.
+	answer := Transaction atomic: [ | var kept |
+		kept := nil.
+		cell at: 1 put: 1.
+		[ self forward: [ :e | e pass ] class: Notification layers: 2 in: cell ]
+			on: Notification
+			do: [ :e | kept := e. e return: nil ].
+		{ kept class. kept signal } ].
+	self assert: { Notification. nil } equals: answer.
+	self assert: { 1. 0 } equals: { cell at: 1. cell at: 2 }
+]
+
 { #category : #'tests - discard' }
 NestedTransactionTest >> testCancellationDiscardsTheLayerAndGoesOnOutward [
 	"ADR-020 G.5 (§20.7, §8.7): a cancellation delivered inside a layer runs the layer's cleanups

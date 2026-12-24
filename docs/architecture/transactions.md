@@ -506,7 +506,8 @@ allocation. A reservation is armed only when it is delivered.
 
 **Which exceptions cross** (Foundation §18.1 as revised by D33). The handler search decides at the
 boundary marker by class tests and the handler bookkeeping alone: a `Warning` or `Notification`
-with no handler activation above the boundary stays inside; anything else crosses through
+with no handler activation above the boundary stays inside, unless the abort of an `atomicNested:`
+block just signalled it, which its handler had forwarded; anything else crosses through
 `#atomicAbortIntercepted`.
 
 The export is three pieces (ADR-019 L.3–L.7; WS-X1.1):
