@@ -68,5 +68,7 @@ WeakIdentitySet of the documents a process has open, which a collection clears o
 else holds, its test forcing the collection. Example31NamedRestart (0.10.0, ADR-040) shows a handler
 that chooses a restart, Example36RestartOutOfATransaction one that abandons its transaction so.
 Example37HiddenOffer and Example38WithheldLedger (with ExampleUncoveredPosting) show what a failure tells
-of the restarts that were on offer (§19.12.3)."
+of the restarts that were on offer (§19.12.3). Example32PlannedCallbacks,
+Example34PlanAtAnAbortBoundary, Example35AnsweredReexecution and Example56OuterAndPassUnderAPlan (with
+ExampleMissingValue) decide in advance which of them to choose, with an AnswerPlan (§19.12.6)."
 Package { #name : #'Examples-ProgrammingModel', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transactions', #'Kernel-Transfer' ] }

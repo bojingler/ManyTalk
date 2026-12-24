@@ -93,6 +93,9 @@ answers, and what to write (§1.11; ADR-042; `ArrayLiteralTest` in `corpus/Confo
 | 29 | [Minimal safe failure delivery and authority return under allocator exhaustion](29-minimal-failure-under-exhaustion.md) | 4 | M4 | executable (`Example29MinimalFailureUnderExhaustion`; needs `--features fault-injection`) |
 | 30 | [Graph growth under a structured child's default allocation lease, without an allocation plan](30-default-allocation-growth.md) | 4 | M4 | executable (`Example30DefaultAllocationGrowth`) |
 | 31 | [A handler choosing a named restart within one process, with an `ensure:` block on the way](31-named-restart.md) | 1 | 0.10.0 | executable (`Example31NamedRestart`) |
+| 32 | [An answer plan completing failed callbacks of a parallel collection without cancelling their siblings](32-planned-callbacks.md) | 1 | 0.10.0 | executable (`Example32PlannedCallbacks`) |
+| 34 | [An answer plan choosing an in-scope restart at an abort boundary, so that the transaction continues and commits](34-plan-at-an-abort-boundary.md) | 1 | 0.10.0 | executable (`Example34PlanAtAnAbortBoundary`) |
+| 35 | [Answered re-execution of a transaction from the lapsed offer of its reconstructed failure](35-answered-reexecution.md) | 1 | 0.10.0 | executable (`Example35AnsweredReexecution`) |
 | 36 | [A restart beyond an abort boundary chosen from inside the transaction, abandoning its tentative work](36-restart-out-of-a-transaction.md) | 1 | 0.10.0 | executable (`Example36RestartOutOfATransaction`) |
 | 37 | [An offerable restart hidden from an offer by an inner local restart with the same name, and offered again once the inner extent has ended](37-hidden-offer.md) | 1 | 0.10.0 | executable (`Example37HiddenOffer`) |
 | 38 | [A failure whose reconstructed exception retains a process-owned reference while the failure summary of its lapsed offer withholds it](38-withheld-ledger.md) | 1 | 0.10.0 | executable (`Example38WithheldLedger`, fixture `ExampleUncoveredPosting`) |
@@ -105,6 +108,7 @@ answers, and what to write (§1.11; ADR-042; `ArrayLiteralTest` in `corpus/Confo
 | 51 | [A handler that completes its exception inside a transaction it has entered, beside one that does so after it](51-handler-leaves-its-transaction.md) | 1 | 0.10.0 | executable (`Example51HandlerLeavesItsTransaction`) |
 | 53 | [An owner that cancels its scope and goes on, beside an owner that is cancelled while it joins](53-owner-cancels-its-scope.md) | 1 | 0.10.0 | executable (`Example53OwnerCancelsItsScope`) |
 | 55 | [A process-local binding whose rule has an external effect, first read outside and inside a transaction](55-rule-with-an-effect.md) | 1 | 0.10.0 | executable (`Example55RuleWithAnEffect`) |
+| 56 | [A handler that forwards a resumable exception with `outer` out of a transaction with an answer plan, beside one that forwards it with `pass`](56-outer-and-pass-under-a-plan.md) | 1 | 0.10.0 | executable (`Example56OuterAndPassUnderAPlan`, fixture `ExampleMissingValue`) |
 
 The revision of 2026-12-24 added examples 31 to 59. Those not in the table wait for a facility that
 is not built yet: `docs/coverage.md` lists their rows, E-33.6-31 to E-33.6-59, with their stage.

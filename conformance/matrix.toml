@@ -9212,8 +9212,8 @@ group = "programming-model"
 text = "An answer plan completing failed callbacks of a parallel collection without cancelling their siblings"
 source = "spec/foundation_specification.md:14204"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example32PlannedCallbacks>>testThePlanCompletesTheCallbacksThatFail"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-33"
@@ -9230,8 +9230,8 @@ group = "programming-model"
 text = "An answer plan choosing an in-scope restart at an abort boundary, so that the transaction continues and commits"
 source = "spec/foundation_specification.md:14206"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example34PlanAtAnAbortBoundary>>testThePlanKeepsTheTransaction"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-35"
@@ -9239,8 +9239,8 @@ group = "programming-model"
 text = "Answered re-execution of a transaction from the lapsed offer of its reconstructed failure"
 source = "spec/foundation_specification.md:14207"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example35AnsweredReexecution>>testTheLapsedOfferMakesThePlanOfASecondExecution"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-36"
@@ -9437,8 +9437,8 @@ group = "programming-model"
 text = "A handler that enters a transaction governed by an answer plan and forwards its resumable exception with `outer`, beside the same handler forwarding with `pass`: the plan answering the first inside the transaction, which commits, and the second abandoning the transaction without an offer (§18.5, §19.12.4)"
 source = "spec/foundation_specification.md:14228"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example56OuterAndPassUnderAPlan>>testThePlanAnswersOuterAndNotPass"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-57"
