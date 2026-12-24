@@ -3739,7 +3739,7 @@ ToolSession >> save: args id: id [
 		at: 'selector' put: outcome selector asString;
 		at: 'category' put: (outcome category ifNil: [ nil ] ifNotNil: [ :each | each asString ]);
 		at: 'epoch' put: outcome epoch;
-		at: 'warnings' put: outcome warnings asArray, (self methodWarningsFor: source in: behavior), (self overrideWarningsOf: outcome selector in: behavior);
+		at: 'warnings' put: outcome warnings asArray, (self methodWarningsFor: source in: behavior), (self blockBodyWarningsOf: source classSide: (Behavior isMeta: behavior)), (self overrideWarningsOf: outcome selector in: behavior);
 		yourself.
 	self writeSourcesOf: outcome selector in: behavior categories: categories into: result.
 	self journalFilesOfResult: result change: outcome.
@@ -4064,6 +4064,22 @@ ToolSession >> replyRefusedKernel: id text: aString properties: someStrings [
 ToolSession >> methodWarningsFor: aSource in: aBehavior [
 	"The boundary-capture warnings of a saved method — MethodCompiler warningsFor:in:, BoundaryRules over the boundary operations the image declares (the in-image compiler's twin of the doits' Compiler warningsFor:; ADR-021's notes of slices B6.3 and E8.2) —, each worded as eval.evaluate words its own: 'line L:C: message'. The façade analyses no source without a block literal and reads the declarations of the selectors the method sends alone (BoundaryRules tableFromImageFor:, the table slice WS-E8.2 built here as boundaryTableFor: and slice WS-K7 moved into Kernel-Compiler, one implementation for the session and the façade), where BoundaryRules tableFromImage reads every method of the image — a tenth of a second in a release build, minutes under a debug build's collector stress —: the same warnings, since the analysis asks its table for the method's own sends only (BoundaryRules >> specOf:). None when they cannot be had (a source that does not compile)."
 	^ [ ((MethodCompiler warningsFor: aSource in: aBehavior) collect: [ :each | 'line ' , each ]) asArray ]
+		on: Error
+		do: [ :error | error return: #() ]
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> blockBodyWarningsOf: aSource classSide: aBoolean [
+	"The warning of a saved method whose whole body is one block literal, in an Array, or none: nobody
+	evaluates the block, so the method answers its receiver — but for a primitive's, whose body is its
+	fallback. It is what a source in a Tonel file's form, selector [ statements ], compiles to; a
+	source is the selector line and the bare body. A source without a bracket is not parsed."
+	(aSource includes: $[) ifFalse: [ ^ #() ].
+	^ [ | node |
+		node := Parser parseMethod: aSource.
+		(node primitivePragma isNil and: [ node temporaries isEmpty and: [ node statements size = 1 and: [ node statements first isBlockNode ] ] ])
+			ifTrue: [ { (aBoolean ifTrue: [ 'class >> ' ] ifFalse: [ '' ]), node selector asString, ': the whole body is one block, which nothing evaluates, so the method answers self: write the statements without the brackets of a Tonel file' } ]
+			ifFalse: [ #() ] ]
 		on: Error
 		do: [ :error | error return: #() ]
 ]
@@ -4472,6 +4488,9 @@ ToolSession >> defineClass: args id: id [
 	result := self describeClassChange: outcome.
 	self writeSourcesOfClass: outcome categories: categories movedFrom: oldPackage into: result.
 	self addClassWarningsOf: outcome into: result.
+	methods do: [ :each | | found |
+		found := self blockBodyWarningsOf: (each at: 2) classSide: (each at: 1) == #class.
+		found isEmpty ifFalse: [ result at: 'warnings' put: (result at: 'warnings' ifAbsent: [ #() ]) asArray, found ] ].
 	self journalFilesOfResult: result change: outcome.
 	self reply: id result: result
 ]
