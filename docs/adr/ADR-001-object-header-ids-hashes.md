@@ -585,24 +585,29 @@ recursed over the parts of the two values, once for each path to a part: exponen
 of shared levels, and a native stack as deep as the nesting, whose overflow ended the program — at
 100 000 levels on the main thread (8 MiB), at 10 000 (`==`) and 20 000 (`=`) on a worker's (2 MiB).
 
-- **The bound.** A comparison looks at fewer pairs than the two values have distinct parts, keeps
-  working storage in proportion to them, and takes a constant part of the native stack
-  (`mt_values`' module `compare`). It merges the two parts of each pair it looks at into one class
-  (a union-find) and passes over a pair whose parts are in one class already. That is right because
-  each relation is an equivalence (§1.2, §1.8.4) and so is one look at a pair, and because the graph
-  of values is acyclic (§1.4). Remembering the pairs alone would not bound it: `m` copies of a part
-  in one value against `n` copies in the other are `m·n` pairs, and at most `m + n − 1` merges.
-- **Small values.** A recursion of at most 64 levels, 1024 pairs and the content that costs as much
-  comes first and allocates nothing; the merging walk starts over where it gives up. The same word,
-  two immediates and two classes are told apart before either.
+- **The bound.** A comparison looks at some 1024 pairs at most, a pair again for each path to it,
+  before it changes to the merging walk, which looks at no more pairs than the two values have
+  distinct parts, keeps working storage in proportion to them, and takes a constant part of the
+  native stack (`mt_values`' module `compare`). The walk merges the two parts of each pair it looks
+  at into one class (a union-find) and passes over a pair whose parts are in one class already. That
+  is right because each relation is an equivalence (§1.2, §1.8.4) and so is one look at a pair, and
+  because the graph of values is acyclic (§1.4). Remembering the pairs alone would not bound it: `m`
+  copies of a part in one value against `n` copies in the other are `m·n` pairs, and fewer than
+  `m + n` merges.
+- **Small values.** A recursion of at most 64 levels and 1024 pairs comes first, 64 words of content
+  or 64 fields to go through counting as a pair; the recursion itself allocates nothing. The merging
+  walk starts over where it gives up. The same word, two immediates and two classes are told apart
+  before either.
 - **Failure.** Working storage is native memory, reserved before each growth. Where it cannot be
   had, the comparison has no answer: `mt_values::ComparisonExhausted`, of which the interpreter
   makes `VmError::Allocation(OutOfMemory)`, at a send of `==` or `~~` that it answers itself (D190)
   and in the primitives `identityEqual` and `semanticEqual`. So `=` and `==` can now end their
   process out of memory, as an allocation can; before, the program ended.
-- **As before.** A comparison is one step of its process: no collection runs until it ends. An
-  exact comparison of two numbers still allocates its intermediate integers without a check.
+- **As before.** A comparison is one step of its process: no collection runs until it ends. A look
+  at two numbers, in either form, still allocates its intermediate integers without a check, so that
+  the bounds on allocation above are the walk's alone.
 - **Tests.** `mt-values`' `compare_tests.rs`: both ways against the old recursion on random graphs
-  with sharing, the number of looks, 200 shared levels, a million nested ones on a thread with
-  128 KiB of stack, each growth refused in turn. `mt-interp`'s `jit.rs`: under both executors, in
-  compiled code, on pool workers, and out of memory. `ValueComparisonTest` in the image.
+  with sharing, that cross the limits often, the number of looks and of fields, 200 shared levels, a
+  million nested ones on a thread with 128 KiB of stack, each growth refused in turn. `mt-interp`'s
+  `jit.rs`: under both executors, in compiled code, on pool workers, and out of memory.
+  `ValueComparisonTest` in the image.

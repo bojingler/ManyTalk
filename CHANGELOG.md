@@ -48,12 +48,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   itself, were not compared within 20 s; and they recursed on the native stack, so that two values
   nested 100 000 deep ended the whole program with a stack overflow, on a worker thread already at
   10 000 (`==`) and 20 000 (`=`) levels, no handler reached. So did what compares by `=`: `Set`,
-  `Dictionary`, `indexOf:`, `=` of Arrays. In every release so far. Each pair of parts is now looked
-  at once at most, the working storage is bounded by the size of the two values as they are stored,
-  and the native stack does not grow with the nesting. The answers are the same. Flat and small
-  values are compared as before, without working storage; where that of a large comparison cannot be
-  had, the comparison ends as a refused allocation does, with the existing out-of-memory, for a
-  child's observer `ResourceExhausted`.
+  `Dictionary`, `indexOf:`, `=` of Arrays. In every release so far. A comparison now looks at some
+  1024 pairs of parts at most before it changes to a form that looks at no more pairs than the two
+  values have parts, however many paths reach them; its working storage is bounded by the size of
+  the two values as they are stored, and the native stack does not grow with the nesting. The
+  answers are the same. Flat and small values are compared as before, without working storage; where
+  that of a large comparison cannot be had, the comparison ends as a refused allocation does, with
+  the existing out-of-memory, for a child's observer `ResourceExhausted`.
 
 ## [0.9.1] - 2026-12-23
 

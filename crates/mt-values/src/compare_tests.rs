@@ -1,7 +1,7 @@
-//! Tests of the walk over a value's parts (`compare`, the module): the bounded form against the
-//! recursion it replaced, on random graphs with sharing; its cost by the pairs it looks at; 200
-//! shared levels and a million nested ones, on a thread with a small stack too; and working storage
-//! that cannot be had.
+//! Tests of the walk over a value's parts (`compare`, the module): both forms, and the change from
+//! the one to the other, against the recursion they replaced, on random graphs with sharing; their
+//! cost by the pairs they look at and the fields they go through; 200 shared levels and a million
+//! nested ones, on a thread with a small stack too; and working storage that cannot be had.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -19,96 +19,128 @@ use crate::{
     representation_identical,
 };
 
-/// `==` as the releases to 0.9.1 computed it: one recursion for each path to a part.
-fn old_identical(heap: &Heap, a: Oop, b: Oop) -> bool {
-    if a == b {
-        return true;
-    }
-    if !(a.is_reference() && b.is_reference()) {
-        return false;
-    }
-    let is_value = |o: Oop| heap.branch(o) == Branch::Value && heap.is_completed(o);
-    if !is_value(a) || !is_value(b) || heap.class_index(a) != heap.class_index(b) {
-        return false;
-    }
-    let format = heap.format(a);
-    if format != heap.format(b) {
-        return false;
-    }
-    match format {
-        Format::Bytes => heap.bytes(a) == heap.bytes(b),
-        Format::Words => {
-            heap.len(a) == heap.len(b)
-                && (0..heap.len(a)).all(|i| heap.word(a, i) == heap.word(b, i))
-        }
-        _ => {
-            heap.len(a) == heap.len(b)
-                && (0..heap.len(a)).all(|i| old_identical(heap, heap.slot(a, i), heap.slot(b, i)))
-        }
-    }
+/// `=` and `==` as the releases to 0.9.1 computed them, by recursion, but for a memo of the pairs
+/// answered, without which the larger graphs would not end.
+struct Oracle<'h> {
+    heap: &'h Heap,
+    ctx: Ctx,
+    equal: HashMap<(Oop, Oop), bool>,
+    identical: HashMap<(Oop, Oop), bool>,
 }
 
-/// `=` as the releases to 0.9.1 computed it.
-fn old_equal(ctx: &Ctx, heap: &Heap, a: Oop, b: Oop) -> bool {
-    if a == b {
-        return true;
+impl Oracle<'_> {
+    fn identical(&mut self, a: Oop, b: Oop) -> bool {
+        if a == b {
+            return true;
+        }
+        if let Some(&answer) = self.identical.get(&(a, b)) {
+            return answer;
+        }
+        let answer = self.identical_parts(a, b);
+        self.identical.insert((a, b), answer);
+        answer
     }
-    let (ma, mb) = (ctx.classify(heap, a), ctx.classify(heap, b));
-    if Ctx::is_number(ma) && Ctx::is_number(mb) {
-        return match (ctx.number_of(heap, a), ctx.number_of(heap, b)) {
-            (Some(x), Some(y)) => numeric_equal(&x, &y),
-            _ => false,
-        };
-    }
-    match (ma, mb) {
-        (
-            Member::Value {
-                class: ca,
-                repr: ra,
-                completed: true,
-            },
-            Member::Value {
-                class: cb,
-                repr: rb,
-                completed: true,
-            },
-        ) => match (ra, rb) {
-            (Repr::String, Repr::String)
-            | (Repr::Symbol, Repr::Symbol)
-            | (Repr::ByteArray, Repr::ByteArray) => heap.bytes(a) == heap.bytes(b),
-            (Repr::Nominal(da), Repr::Nominal(db)) if da == db && ca == cb => {
-                match heap.format(a) {
-                    Format::Bytes => heap.bytes(a) == heap.bytes(b),
-                    Format::Words => {
-                        heap.len(a) == heap.len(b)
-                            && (0..heap.len(a)).all(|i| heap.word(a, i) == heap.word(b, i))
-                    }
-                    _ => old_key_fields_equal(ctx, heap, ca, a, b),
-                }
+
+    fn identical_parts(&mut self, a: Oop, b: Oop) -> bool {
+        let heap = self.heap;
+        if !(a.is_reference() && b.is_reference()) {
+            return false;
+        }
+        let is_value = |o: Oop| heap.branch(o) == Branch::Value && heap.is_completed(o);
+        if !is_value(a) || !is_value(b) || heap.class_index(a) != heap.class_index(b) {
+            return false;
+        }
+        let format = heap.format(a);
+        if format != heap.format(b) {
+            return false;
+        }
+        match format {
+            Format::Bytes => heap.bytes(a) == heap.bytes(b),
+            Format::Words => same_words(heap, a, b),
+            _ => {
+                heap.len(a) == heap.len(b)
+                    && (0..heap.len(a)).all(|i| self.identical(heap.slot(a, i), heap.slot(b, i)))
             }
+        }
+    }
+
+    fn equal(&mut self, a: Oop, b: Oop) -> bool {
+        if a == b {
+            return true;
+        }
+        if let Some(&answer) = self.equal.get(&(a, b)) {
+            return answer;
+        }
+        let answer = self.equal_parts(a, b);
+        self.equal.insert((a, b), answer);
+        answer
+    }
+
+    fn equal_parts(&mut self, a: Oop, b: Oop) -> bool {
+        let (heap, ctx) = (self.heap, self.ctx);
+        let (ma, mb) = (ctx.classify(heap, a), ctx.classify(heap, b));
+        if Ctx::is_number(ma) && Ctx::is_number(mb) {
+            return match (ctx.number_of(heap, a), ctx.number_of(heap, b)) {
+                (Some(x), Some(y)) => numeric_equal(&x, &y),
+                _ => false,
+            };
+        }
+        match (ma, mb) {
+            (
+                Member::Value {
+                    class: ca,
+                    repr: ra,
+                    completed: true,
+                },
+                Member::Value {
+                    class: cb,
+                    repr: rb,
+                    completed: true,
+                },
+            ) => match (ra, rb) {
+                (Repr::String, Repr::String)
+                | (Repr::Symbol, Repr::Symbol)
+                | (Repr::ByteArray, Repr::ByteArray) => heap.bytes(a) == heap.bytes(b),
+                (Repr::Nominal(da), Repr::Nominal(db)) if da == db && ca == cb => {
+                    match heap.format(a) {
+                        Format::Bytes => heap.bytes(a) == heap.bytes(b),
+                        Format::Words => same_words(heap, a, b),
+                        _ => self.equal_keys(ca, a, b),
+                    }
+                }
+                _ => false,
+            },
             _ => false,
-        },
-        _ => false,
+        }
+    }
+
+    fn equal_keys(&mut self, class: ClassIndex, a: Oop, b: Oop) -> bool {
+        let heap = self.heap;
+        let Some(descriptor) = heap.classes().get(class).and_then(|r| r.descriptor) else {
+            return false;
+        };
+        let n = heap.len(a);
+        if n != heap.len(b) {
+            return false;
+        }
+        self.ctx
+            .descriptor_key(heap, descriptor)
+            .into_iter()
+            .all(|i| i < n && self.equal(heap.slot(a, i), heap.slot(b, i)))
     }
 }
 
-fn old_key_fields_equal(ctx: &Ctx, heap: &Heap, class: ClassIndex, a: Oop, b: Oop) -> bool {
-    let Some(descriptor) = heap.classes().get(class).and_then(|r| r.descriptor) else {
-        return false;
-    };
-    let n = heap.len(a);
-    if n != heap.len(b) {
-        return false;
-    }
-    ctx.descriptor_key(heap, descriptor)
-        .into_iter()
-        .all(|i| i < n && old_equal(ctx, heap, heap.slot(a, i), heap.slot(b, i)))
+fn same_words(heap: &Heap, a: Oop, b: Oop) -> bool {
+    heap.len(a) == heap.len(b) && (0..heap.len(a)).all(|i| heap.word(a, i) == heap.word(b, i))
 }
 
 const W: WorkerId = WorkerId(0);
 
+/// The fields of [`Fx::wide`].
+const WIDE: usize = 37;
+
 /// A heap that never collects (the tests keep plain references), with the privileged classes
-/// and four declared ones.
+/// and declared ones.
 struct Fx {
     heap: Heap,
     values: Values,
@@ -124,6 +156,13 @@ struct Fx {
     keyed: ClassIndex,
     /// No fields.
     empty: ClassIndex,
+    /// [`WIDE`] fields, of which the key names every second, from the last on.
+    wide: ClassIndex,
+    /// Bytes, and words.
+    bytes: ClassIndex,
+    words: ClassIndex,
+    /// Two fields, and no declaration.
+    undeclared: ClassIndex,
 }
 
 impl Fx {
@@ -159,8 +198,10 @@ impl Fx {
             character: define(Format::Pointers, Branch::Value, 0),
             scaled_decimal: Some(define(Format::Pointers, Branch::Value, 3)),
         };
-        let [pair, twin, keyed, empty] =
-            [2, 2, 3, 0].map(|fields| define(Format::Pointers, Branch::Value, fields));
+        let [pair, twin, keyed, empty, wide, undeclared] = [2, 2, 3, 0, WIDE as u32, 2]
+            .map(|fields| define(Format::Pointers, Branch::Value, fields));
+        let [bytes, words] =
+            [Format::Bytes, Format::Words].map(|format| define(format, Branch::Value, 0));
         heap.classes_mut().set_immediates(ImmediateClasses {
             small_integer: Some(known.small_integer),
             character: Some(known.character),
@@ -177,6 +218,10 @@ impl Fx {
             twin,
             keyed,
             empty,
+            wide,
+            bytes,
+            words,
+            undeclared,
         };
         let nil = fx.identity();
         fx.heap.set_nil(nil);
@@ -188,7 +233,13 @@ impl Fx {
         fx.declare(twin, &["a", "b"], None, DeclaredDomain::Nominal);
         let key = Some(&["c", "a"][..]);
         fx.declare(keyed, &["a", "b", "c"], key, DeclaredDomain::Nominal);
-        fx.declare(empty, &[], None, DeclaredDomain::Nominal);
+        let names: Vec<String> = (0..WIDE).map(|i| format!("f{i}")).collect();
+        let fields: Vec<&str> = names.iter().map(String::as_str).collect();
+        let key: Vec<&str> = fields.iter().rev().step_by(2).copied().collect();
+        fx.declare(wide, &fields, Some(&key), DeclaredDomain::Nominal);
+        for class in [empty, bytes, words] {
+            fx.declare(class, &[], None, DeclaredDomain::Nominal);
+        }
         fx
     }
 
@@ -240,14 +291,47 @@ impl Fx {
         self.heap.alloc(W, &mut self.roots, request).unwrap()
     }
 
+    /// Construction storage of `class` with these fields.
+    fn storage(&mut self, class: ClassIndex, fields: &[Oop]) -> Oop {
+        let request = AllocRequest::pointers(class, fields.len()).in_branch(Branch::Value);
+        let storage = self.heap.alloc(W, &mut self.roots, request).unwrap();
+        for (i, &field) in fields.iter().enumerate() {
+            self.heap.set_slot(storage, i, field);
+        }
+        storage
+    }
+
     /// A completed value of `class` with these fields.
     fn value(&mut self, class: ClassIndex, fields: &[Oop]) -> Oop {
-        let request = AllocRequest::pointers(class, fields.len()).in_branch(Branch::Value);
-        let value = self.heap.alloc(W, &mut self.roots, request).unwrap();
-        for (i, &field) in fields.iter().enumerate() {
-            self.heap.set_slot(value, i, field);
-        }
+        let value = self.storage(class, fields);
         self.values.complete(&mut self.heap, value).unwrap();
+        value
+    }
+
+    /// As [`value`](Self::value), past the checks, as only a crafted image holds one.
+    fn crafted(&mut self, class: ClassIndex, fields: &[Oop]) -> Oop {
+        let value = self.storage(class, fields);
+        self.heap.complete_value(value, 7).unwrap();
+        value
+    }
+
+    /// A completed value of `words`, or of the Floats' class, past the checks.
+    fn word_value(&mut self, class: ClassIndex, content: &[u64]) -> Oop {
+        let request = AllocRequest::words(class, content.len()).in_branch(Branch::Value);
+        let value = self.heap.alloc(W, &mut self.roots, request).unwrap();
+        for (i, &word) in content.iter().enumerate() {
+            self.heap.set_word(value, i, word);
+        }
+        self.heap.complete_value(value, 7).unwrap();
+        value
+    }
+
+    /// A completed value of `bytes`.
+    fn byte_value(&mut self, content: &str) -> Oop {
+        let request = AllocRequest::bytes(self.bytes, content.len()).in_branch(Branch::Value);
+        let value = self.heap.alloc(W, &mut self.roots, request).unwrap();
+        self.heap.set_bytes(value, content.as_bytes());
+        self.values.complete_bytes(&mut self.heap, value).unwrap();
         value
     }
 
@@ -303,27 +387,57 @@ fn int(i: i64) -> Oop {
     Oop::small_integer(i).unwrap()
 }
 
-/// A relation that counts the looks it takes.
+/// What a comparison did: its looks, and the fields of the pairs of which a look gave the parts.
+#[derive(Default)]
+struct Tally {
+    looks: Cell<usize>,
+    fields: Cell<usize>,
+}
+
+/// A relation that counts.
 #[derive(Clone, Copy)]
-struct Counted<'c, R>(R, &'c Cell<usize>);
+struct Counted<'c, R>(R, &'c Tally);
 
 impl<R: Relation> Relation for Counted<'_, R> {
     fn look(self, heap: &Heap, a: Oop, b: Oop) -> Look {
-        self.1.set(self.1.get() + 1);
-        self.0.look(heap, a, b)
+        let Counted(relation, tally) = self;
+        tally.looks.set(tally.looks.get() + 1);
+        let look = relation.look(heap, a, b);
+        if let Look::Parts(parts) = &look {
+            tally.fields.set(tally.fields.get() + parts.count);
+        }
+        look
     }
 }
 
 /// The bounded form alone, whatever the operands' size, and the looks it took.
 fn bounded_alone(relation: impl Relation, heap: &Heap, a: Oop, b: Oop) -> (bool, usize) {
-    let looks = Cell::new(0);
-    let counted = Counted(relation, &looks);
+    let tally = Tally::default();
+    let counted = Counted(relation, &tally);
     let answer = match counted.look(heap, a, b) {
         Look::Different => false,
         Look::Same { .. } => true,
         Look::Parts(parts) => bounded(counted, heap, parts).unwrap(),
     };
-    (answer, looks.get())
+    (answer, tally.looks.get())
+}
+
+/// [`compare`] with other limits: the answer, and whether the quick form gave up.
+fn within(
+    relation: impl Relation,
+    heap: &Heap,
+    (a, b): (Oop, Oop),
+    depth: u32,
+    mut budget: usize,
+) -> (bool, bool) {
+    match relation.look(heap, a, b) {
+        Look::Different => (false, false),
+        Look::Same { .. } => (true, false),
+        Look::Parts(parts) => match quick(relation, heap, parts, depth, &mut budget) {
+            Some(answer) => (answer, false),
+            None => (bounded(relation, heap, parts).unwrap(), true),
+        },
+    }
 }
 
 /// splitmix64.
@@ -340,14 +454,19 @@ impl Rng {
     }
 }
 
-/// Parts without parts: groups of which the members are `=`, some `==`, some neither, among them
-/// each kind of number (with both zeros and two NaN objects), text, identity objects.
-fn leaves(fx: &mut Fx) -> Vec<Vec<Oop>> {
+/// Parts that the graphs take as leaves: groups of which the members are `=`, some `==`, some
+/// neither, among them each kind of number (with both zeros and two NaN objects), text, bytes and
+/// words, identity objects. With `crafted` also what no completed value may hold, but a crafted
+/// image can: construction storage, the null word, deferred references, a value of no declared
+/// class, numbers that are none, not in lowest terms or with a NaN's payload.
+fn leaves(fx: &mut Fx, crafted: bool) -> Vec<Vec<Oop>> {
     let ratio = |n: i64, d: i64| Number::rational(Integer::from_i64(n), Integer::from_i64(d));
     let scaled = |n: i64, d: i64, scale| {
         Number::scaled_decimal(Integer::from_i64(n), Integer::from_i64(d), scale).unwrap()
     };
     let huge = Integer::from_f64_trunc(1e30).unwrap();
+    let two_to_64 = 18_446_744_073_709_551_616.0;
+    let wide = Integer::from_f64_trunc(two_to_64).unwrap();
     let one = [Number::Float(1.0), ratio(1, 1).unwrap(), scaled(1, 1, 2)];
     let half = [
         Number::Float(0.5),
@@ -358,11 +477,18 @@ fn leaves(fx: &mut Fx) -> Vec<Vec<Oop>> {
     let large = [Number::Integer(huge), Number::Float(1e30)];
     let zero = [Number::Float(0.0), Number::Float(-0.0), Number::Float(0.0)];
     let nan = [Number::Float(f64::NAN), Number::Float(f64::NAN)];
-    let mut groups = vec![vec![int(1)], vec![], vec![], vec![int(0)], vec![]];
-    for (group, numbers) in groups
-        .iter_mut()
-        .zip([&one[..], &half, &large, &zero, &nan])
-    {
+    let infinite = [Number::Float(f64::INFINITY), Number::Float(f64::INFINITY)];
+    let two_words = [
+        Number::Integer(wide.clone()),
+        Number::Float(two_to_64),
+        Number::scaled_decimal(wide.clone(), Integer::from_i64(1), 7).unwrap(),
+        Number::Integer(wide),
+    ];
+    let numbers = [&one[..], &half, &large, &zero, &nan, &infinite, &two_words];
+    let mut groups = vec![vec![]; numbers.len()];
+    groups[0].push(int(1));
+    groups[3].push(int(0));
+    for (group, numbers) in groups.iter_mut().zip(numbers) {
         for number in numbers {
             group.push(fx.number(number));
         }
@@ -377,119 +503,271 @@ fn leaves(fx: &mut Fx) -> Vec<Vec<Oop>> {
     groups.push(vec![fx.identity()]);
     let empty = fx.empty;
     groups.push(vec![fx.value(empty, &[]), fx.value(empty, &[])]);
+    let long = "long".repeat(300);
+    groups.push(vec![fx.text(string, &long), fx.text(string, &long)]);
+    groups.push(vec![fx.byte_value("ab"), fx.byte_value("ab")]);
+    groups.push(vec![fx.byte_value("abc")]);
+    let words = fx.words;
+    for content in [&[1, 2][..], &[1, 3], &[]] {
+        groups.push(vec![
+            fx.word_value(words, content),
+            fx.word_value(words, content),
+        ]);
+    }
+    if !crafted {
+        return groups;
+    }
+    let (pair, undeclared, float) = (fx.pair, fx.undeclared, fx.known.float);
+    let (fraction, scaled) = (fx.known.fraction, fx.known.scaled_decimal.unwrap());
+    // Each of these is `=` to itself alone.
+    for _ in 0..2 {
+        groups.push(vec![fx.storage(pair, &[int(1), int(2)])]);
+        groups.push(vec![fx.crafted(undeclared, &[int(1), int(2)])]);
+        // A scale beyond the bound: no number.
+        groups.push(vec![fx.crafted(scaled, &[int(3), int(2), int(5000)])]);
+    }
+    groups.push(vec![Oop::NULL]);
+    groups.push(vec![
+        fx.word_value(float, &[0x7FF8_0000_0000_0001]),
+        fx.word_value(float, &[0x7FF8_0000_0000_0001]),
+        fx.word_value(float, &[0xFFF8_0000_0000_0000]),
+    ]);
+    // A debug build stops at a deferred reference in a slot, and at a fraction not in lowest terms.
+    if !cfg!(debug_assertions) {
+        for deferred in [3, 4] {
+            let word = (5 << 11) | (deferred << 3) | Oop::TAG_DEFERRED;
+            groups.push(vec![Oop::from_raw(word)]);
+        }
+        groups.push(vec![
+            fx.crafted(fraction, &[int(2), int(4)]),
+            fx.crafted(fraction, &[int(2), int(4)]),
+            fx.crafted(scaled, &[int(2), int(4), int(1)]),
+        ]);
+    }
     groups
 }
 
-/// A copy of the value `of` that shares its parts anew: a part met again is, by chance, the copy
-/// made of it before or another one. A leaf is now and then exchanged — for another of its group,
-/// often `=` and not `==`, or, once in `strangeness` leaves, for any other.
-fn reshared(
-    fx: &mut Fx,
-    rng: &mut Rng,
-    leaves: &[Vec<Oop>],
-    of: Oop,
-    made: &mut HashMap<Oop, Oop>,
-    strangeness: usize,
-) -> Oop {
-    let container =
-        of.is_reference() && [fx.pair, fx.twin, fx.keyed].contains(&fx.heap.class_index(of));
-    if !container {
-        if rng.below(strangeness) == 0 {
-            let group = rng.below(leaves.len());
-            return rng.pick(&leaves[group]);
+/// Random graphs of containers over the leaves, and copies of them.
+struct Graphs {
+    fx: Fx,
+    rng: Rng,
+    leaves: Vec<Vec<Oop>>,
+    /// The containers are completed past the checks, so that they hold the crafted leaves.
+    crafted: bool,
+}
+
+impl Graphs {
+    fn new(seed: u64, crafted: bool) -> Graphs {
+        let mut fx = Fx::new(1 << 22);
+        let leaves = leaves(&mut fx, crafted);
+        Graphs {
+            fx,
+            rng: Rng(seed),
+            leaves,
+            crafted,
         }
-        let group = leaves.iter().find(|group| group.contains(&of)).unwrap();
-        return if rng.below(4) == 0 {
-            rng.pick(group)
+    }
+
+    fn value(&mut self, class: ClassIndex, fields: &[Oop]) -> Oop {
+        if self.crafted {
+            self.fx.crafted(class, fields)
         } else {
-            of
+            self.fx.value(class, fields)
+        }
+    }
+
+    fn is_container(&self, o: Oop) -> bool {
+        let fx = &self.fx;
+        o.is_reference()
+            && [fx.pair, fx.twin, fx.keyed, fx.wide].contains(&fx.heap.class_index(o))
+            && fx.heap.is_completed(o)
+    }
+
+    /// `size` containers, each over the leaves and the last few before it; the last holds, mostly,
+    /// many of the others.
+    fn graph(&mut self, size: usize) -> Vec<Oop> {
+        let fx = &self.fx;
+        let classes = [(fx.pair, 2), (fx.twin, 2), (fx.keyed, 3), (fx.wide, WIDE)];
+        let reach = 1 + self.rng.below(8);
+        let leafy = 2 + self.rng.below(6);
+        let mut nodes: Vec<Oop> = Vec::new();
+        for _ in 0..size {
+            let (class, width) = classes[[0, 0, 0, 0, 0, 1, 1, 2, 2, 2, 2, 3][self.rng.below(12)]];
+            let fields: Vec<Oop> = (0..width)
+                .map(|_| {
+                    if nodes.is_empty() || self.rng.below(leafy) == 0 {
+                        let group = self.rng.below(self.leaves.len());
+                        self.rng.pick(&self.leaves[group])
+                    } else {
+                        let recent = nodes.len().saturating_sub(reach);
+                        nodes[recent + self.rng.below(nodes.len() - recent)]
+                    }
+                })
+                .collect();
+            nodes.push(self.value(class, &fields));
+        }
+        nodes
+    }
+
+    /// The containers below `root` and itself, each after its parts.
+    fn containers(&self, root: Oop) -> Vec<Oop> {
+        let mut seen = std::collections::HashSet::new();
+        let mut order = Vec::new();
+        let mut open = vec![(root, false)];
+        while let Some((o, parts_done)) = open.pop() {
+            if parts_done {
+                order.push(o);
+            } else if self.is_container(o) && seen.insert(o) {
+                open.push((o, true));
+                let heap = &self.fx.heap;
+                open.extend((0..heap.len(o)).map(|i| (heap.slot(o, i), false)));
+            }
+        }
+        order
+    }
+
+    /// A copy of `root` that shares its parts anew: of each container one to three copies, and one
+    /// time in `keep` the container itself, of which each reference takes any; one leaf in `swap`
+    /// exchanged for another of its group, often `=` and not `==` (0 for never, both); and, if
+    /// `plant`, one field of one copy of one container exchanged for any leaf.
+    fn copy(&mut self, root: Oop, keep: usize, swap: usize, plant: bool) -> Oop {
+        let order = self.containers(root);
+        let planted = plant.then(|| self.rng.below(order.len()));
+        let mut copies: HashMap<Oop, Vec<Oop>> = HashMap::new();
+        for (at, &of) in order.iter().enumerate() {
+            let class = self.fx.heap.class_index(of);
+            let width = self.fx.heap.len(of);
+            let mut made = Vec::new();
+            if keep != 0 && self.rng.below(keep) == 0 {
+                made.push(of);
+            }
+            for copy in 0..1 + self.rng.below(3) {
+                let mut fields: Vec<Oop> = Vec::with_capacity(width);
+                for i in 0..width {
+                    let field = self.fx.heap.slot(of, i);
+                    fields.push(if let Some(copies) = copies.get(&field) {
+                        self.rng.pick(copies)
+                    } else if swap != 0 && self.rng.below(swap) == 0 {
+                        let group = self.leaves.iter().find(|group| group.contains(&field));
+                        self.rng.pick(group.unwrap())
+                    } else {
+                        field
+                    });
+                }
+                if planted == Some(at) && copy == 0 {
+                    let group = self.rng.below(self.leaves.len());
+                    fields[self.rng.below(width)] = self.rng.pick(&self.leaves[group]);
+                }
+                made.push(self.value(class, &fields));
+            }
+            copies.insert(of, made);
+        }
+        self.rng.pick(&copies[&root])
+    }
+
+    /// Checks every way to compare `a` and `b` against the recursion, and counts the answers.
+    fn check(&mut self, a: Oop, b: Oop, met: &mut Met, what: &str) {
+        let (fx, rng) = (&self.fx, &mut self.rng);
+        let (heap, ctx) = (&fx.heap, fx.values.ctx());
+        let mut oracle = Oracle {
+            heap,
+            ctx,
+            equal: HashMap::new(),
+            identical: HashMap::new(),
         };
+        let old = (oracle.equal(a, b), oracle.identical(a, b));
+        *met.answers.entry(old).or_default() += 1;
+        // Values of no declared class are alone in being `==` and not `=`.
+        assert!(self.crafted || old != (false, true), "{what}");
+        assert_eq!(fx.both(a, b), old, "{what}");
+        let parts = fx.parts(a, b);
+        for (a, b) in [(a, b), (b, a)] {
+            let (equal, looks) = bounded_alone(Semantic(ctx), heap, a, b);
+            assert_eq!(equal, old.0, "{what}: =, bounded");
+            assert!(looks <= parts, "{what}: {looks} looks at {parts} parts");
+            let (identical, looks) = bounded_alone(Identical, heap, a, b);
+            assert_eq!(identical, old.1, "{what}: ==, bounded");
+            assert!(looks <= parts, "{what}: {looks} looks at {parts} parts");
+            // The limits as they are, and smaller ones.
+            let smaller = (rng.below(20) as u32, rng.below(200));
+            for (which, (depth, budget)) in [(QUICK_DEPTH, QUICK_BUDGET), smaller]
+                .into_iter()
+                .enumerate()
+            {
+                let limits = format!("{what}: depth {depth}, budget {budget}");
+                let (equal, gave_up) = within(Semantic(ctx), heap, (a, b), depth, budget);
+                assert_eq!(equal, old.0, "{limits}: =");
+                *met.changes.entry((which == 0, equal, gave_up)).or_default() += 1;
+                let (identical, gave_up) = within(Identical, heap, (a, b), depth, budget);
+                assert_eq!(identical, old.1, "{limits}: ==");
+                *met.changes
+                    .entry((which == 0, identical, gave_up))
+                    .or_default() += 1;
+            }
+            // A growth refused is an error, or falls on none, and is never another answer.
+            let refused = |after: usize| {
+                heap.inject_allocation_failure(AllocationClass::Application, after as u64);
+            };
+            refused(rng.below(8));
+            assert!(
+                fx.equal(a, b).unwrap_or(old.0) == old.0,
+                "{what}: =, refused"
+            );
+            refused(rng.below(8));
+            assert!(
+                fx.identical(a, b).unwrap_or(old.1) == old.1,
+                "{what}: ==, refused"
+            );
+            heap.inject_allocation_failure(AllocationClass::Settlement, u64::MAX);
+        }
     }
-    if let Some(&copy) = made.get(&of)
-        && rng.below(4) != 0
-    {
-        return copy;
-    }
-    let class = fx.heap.class_index(of);
-    let fields: Vec<Oop> = (0..fx.heap.len(of))
-        .map(|i| {
-            let field = fx.heap.slot(of, i);
-            reshared(fx, rng, leaves, field, made, strangeness)
-        })
-        .collect();
-    let copy = fx.value(class, &fields);
-    made.insert(of, copy);
-    copy
+}
+
+/// How often the random graphs met what.
+#[derive(Default)]
+struct Met {
+    /// By the answers of `=` and `==`.
+    answers: HashMap<(bool, bool), usize>,
+    /// By whether the limits were the module's own, the answer, and whether the quick form gave up.
+    changes: HashMap<(bool, bool, bool), usize>,
 }
 
 #[test]
-fn the_bounded_form_answers_as_the_recursion_did_on_random_graphs() {
-    // The answers met: (=, ==).
-    let mut met: HashMap<(bool, bool), usize> = HashMap::new();
-    for seed in 0..40 {
-        let mut rng = Rng(seed);
-        let mut fx = Fx::new(1 << 22);
-        let leaves = leaves(&mut fx);
-        let flat: Vec<Oop> = leaves.iter().flatten().copied().collect();
-        for round in 0..60 {
-            // A graph of up to twelve containers, each over the leaves and those before it.
-            let mut nodes: Vec<Oop> = Vec::new();
-            for _ in 0..1 + rng.below(12) {
-                let (class, fields) =
-                    rng.pick(&[(fx.pair, 2), (fx.pair, 2), (fx.twin, 2), (fx.keyed, 3)]);
-                let fields: Vec<Oop> = (0..fields)
-                    .map(|_| {
-                        if nodes.is_empty() || rng.below(3) == 0 {
-                            rng.pick(&flat)
-                        } else {
-                            let recent = nodes.len().saturating_sub(3);
-                            nodes[recent + rng.below(nodes.len() - recent)]
-                        }
-                    })
-                    .collect();
-                nodes.push(fx.value(class, &fields));
-            }
+fn both_forms_answer_as_the_recursion_did_on_random_graphs() {
+    let mut met = Met::default();
+    for seed in 0..30 {
+        let mut graphs = Graphs::new(seed, seed % 3 == 2);
+        for round in 0..12 {
+            let size = 1 + graphs.rng.below([6, 30, 100, 250][round % 4]);
+            let nodes = graphs.graph(size);
             let root = *nodes.last().unwrap();
-            let mut others = vec![rng.pick(&nodes), rng.pick(&flat)];
-            for strangeness in [1000, 1000, 12] {
-                let mut made = HashMap::new();
-                let copy = reshared(&mut fx, &mut rng, &leaves, root, &mut made, strangeness);
-                others.push(copy);
-            }
-            // Construction storage equals only itself.
-            let request = AllocRequest::pointers(fx.pair, 2).in_branch(Branch::Value);
-            others.push(fx.heap.alloc(W, &mut fx.roots, request).unwrap());
-            for (which, other) in others.into_iter().enumerate() {
-                let what = format!("seed {seed}, round {round}, operand {which}");
-                let ctx = fx.values.ctx();
-                let heap = &fx.heap;
-                let old = (
-                    old_equal(&ctx, heap, root, other),
-                    old_identical(heap, root, other),
-                );
-                assert_eq!(fx.both(root, other), old, "{what}");
-                assert_eq!(fx.both(other, other), (true, true), "{what}");
-                let parts = fx.parts(root, other);
-                for (a, b) in [(root, other), (other, root)] {
-                    let (equal, looks) = bounded_alone(Semantic(ctx), heap, a, b);
-                    assert_eq!(equal, old.0, "{what}: =");
-                    assert!(looks <= parts, "{what}: {looks} looks at {parts} parts");
-                    let (identical, looks) = bounded_alone(Identical, heap, a, b);
-                    assert_eq!(identical, old.1, "{what}: ==");
-                    assert!(looks <= parts, "{what}: {looks} looks at {parts} parts");
+            for variant in 0..6 {
+                let what = format!("seed {seed}, round {round}, variant {variant}");
+                let keep = graphs.rng.pick(&[0, 0, 3, 10]);
+                let swap = graphs.rng.pick(&[0, 2, 5]);
+                let other = graphs.copy(root, keep, swap, variant % 2 == 1);
+                graphs.check(root, other, &mut met, &what);
+                if variant % 3 == 0 {
+                    // Two copies, and two parts of one graph.
+                    let third = graphs.copy(other, keep, swap, false);
+                    graphs.check(other, third, &mut met, &what);
+                    let (a, b) = (graphs.rng.pick(&nodes), graphs.rng.pick(&nodes));
+                    graphs.check(a, b, &mut met, &what);
                 }
-                *met.entry(old).or_default() += 1;
             }
         }
     }
-    // The graphs reach every answer there is, `==` without `=` being none.
+    // The graphs reach every answer there is, and each answer both ways, under the module's own
+    // limits and under smaller ones.
     for answer in [(true, true), (true, false), (false, false)] {
-        assert!(
-            met.get(&answer).is_some_and(|&n| n > 300),
-            "{answer:?}: {met:?}"
-        );
+        let times = met.answers.get(&answer).copied().unwrap_or(0);
+        assert!(times > 400, "{answer:?}: {:?}", met.answers);
     }
-    assert!(!met.contains_key(&(false, true)), "{met:?}");
+    for case in 0..8 {
+        let case = (case & 4 == 0, case & 2 == 0, case & 1 == 0);
+        let times = met.changes.get(&case).copied().unwrap_or(0);
+        assert!(times > 200, "{case:?}: {:?}", met.changes);
+    }
 }
 
 #[test]
@@ -558,21 +836,87 @@ fn a_large_content_is_not_compared_for_each_path() {
     assert_eq!(fx.both(a, b), (true, true));
     let (answer, looks) = bounded_alone(Identical, &fx.heap, a, b);
     assert_eq!((answer, looks), (true, 301));
-    let looks = Cell::new(0);
+    let tally = Tally::default();
     let Look::Parts(parts) = Identical.look(&fx.heap, a, b) else {
         panic!("two pairs");
     };
     let mut budget = QUICK_BUDGET;
-    let counted = Counted(Identical, &looks);
+    let counted = Counted(Identical, &tally);
+    let answer = quick(counted, &fx.heap, parts, QUICK_DEPTH, &mut budget);
+    assert_eq!(answer, None);
     assert_eq!(
-        quick(counted, &fx.heap, parts, QUICK_DEPTH, &mut budget),
-        None
-    );
-    assert_eq!(
-        looks.get(),
+        tally.looks.get(),
         1,
         "one comparison of the content spends the budget"
     );
+}
+
+/// Fields that are the same word in both operands need no look, but the quick form pays for going
+/// through them: a wide value that many paths reach is not gone through for each.
+#[test]
+fn a_wide_value_is_not_gone_through_for_each_path() {
+    const FIELDS: usize = 5000;
+    let mut fx = Fx::new(1 << 20);
+    let names: Vec<String> = (0..FIELDS).map(|i| format!("f{i}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let record = ClassRecord {
+        name_symbol: Oop::NULL,
+        class_object: Oop::NULL,
+        format: Format::Pointers,
+        branch: Branch::Value,
+        instance_size: FIELDS as u32,
+        superclass: None,
+        descriptor: None,
+    };
+    let class = fx.heap.classes_mut().define(record).unwrap();
+    fx.declare(class, &names, None, DeclaredDomain::Nominal);
+    let integers: Vec<Oop> = (0..FIELDS).map(|i| int(i as i64)).collect();
+    let [wide, copy] = [(); 2].map(|()| fx.value(class, &integers));
+    // The quick form alone: the answer, what it spent, and the fields it was given beside those of
+    // the operands.
+    let quick_alone = |fx: &Fx, a: Oop, b: Oop| {
+        let tally = Tally::default();
+        let Look::Parts(parts) = Identical.look(&fx.heap, a, b) else {
+            panic!("two values with parts");
+        };
+        let mut budget = QUICK_BUDGET;
+        let counted = Counted(Identical, &tally);
+        let answer = quick(counted, &fx.heap, parts, QUICK_DEPTH, &mut budget);
+        (answer, QUICK_BUDGET - budget, tally.fields.get())
+    };
+    let (a, b) = (fx.shared(wide, 12), fx.shared(copy, 12));
+    let (answer, _, fields) = quick_alone(&fx, a, b);
+    assert_eq!(answer, None);
+    // The last pair given is the one it gives up over, without going through its fields.
+    let most = QUICK_BUDGET * QUICK_WORDS + FIELDS;
+    assert!(fields <= most, "{fields} fields, {most} at most");
+    assert_eq!(fx.both(a, b), (true, true));
+    let (answer, looks) = bounded_alone(Identical, &fx.heap, a, b);
+    assert_eq!((answer, looks), (true, 13));
+    // Flat values spend nothing for their width, and small ones one for each pair, as ever.
+    assert_eq!(quick_alone(&fx, wide, copy), (Some(true), 0, 0));
+    let (a, b) = (fx.nested(int(0), 10, true), fx.nested(int(0), 10, true));
+    assert_eq!(quick_alone(&fx, a, b), (Some(true), 9, 18));
+}
+
+/// A comparison looks at some 1024 pairs, or 64 levels down, before it changes its form, and from
+/// there on at no more pairs than there are parts.
+#[test]
+fn a_comparison_changes_its_form_after_1024_pairs_or_64_levels() {
+    let mut fx = Fx::new(1 << 20);
+    let mut looks = |levels: usize| {
+        let (a, b) = (fx.shared(int(1), levels), fx.shared(int(1), levels));
+        let tally = Tally::default();
+        let answer = compare(Counted(Identical, &tally), &fx.heap, a, b);
+        assert_eq!(answer, Ok(true));
+        tally.looks.get()
+    };
+    // Up to ten levels each path to a pair costs a look.
+    assert_eq!([1, 5, 10].map(&mut looks), [1, 31, 1023]);
+    // The operands' look, 1024 paid for and the one that is not; then one for each level below.
+    assert_eq!(looks(11), 1026 + 10);
+    // The operands' look, 64 levels and the one below them; then the same.
+    assert_eq!(looks(200), 66 + 199);
 }
 
 #[test]

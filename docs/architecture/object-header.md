@@ -139,12 +139,13 @@ slices A11.3 and WS-K54.
 the walk over the parts (`compare`, the module; ADR-001's amendment of slice WS-EQ). Parts may be
 shared and may nest as deep as memory allows, so the walk goes one of two ways, which answer alike:
 
-- **Quick.** A recursion of at most 64 levels, over a bounded number of pairs and words of content.
-  It allocates nothing. Flat and small values end here.
+- **Quick.** A recursion of at most 64 levels, over a bounded number of pairs, words of content and
+  fields. The recursion allocates nothing (a look at two numbers makes its intermediate integers, in
+  either way). Flat and small values end here.
 - **Bounded.** Where that does not suffice: a stack of unfinished pairs in native memory, and a
   union-find over the parts, which merges the two parts of each pair looked at. Both relations are
-  equivalences, so a pair whose parts are in one class already needs no look. There are fewer looks
-  than parts, each part counted once however many paths reach it, and working storage in
+  equivalences, so a pair whose parts are in one class already needs no look. There are no more
+  looks than parts, each part counted once however many paths reach it, and working storage in
   proportion; the native stack does not grow.
 
 Working storage that cannot be reserved is an error (`ComparisonExhausted`), which the interpreter

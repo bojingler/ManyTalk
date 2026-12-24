@@ -6,7 +6,8 @@
 //! whole program. [`compare`] does neither. It takes one of two ways, which answer alike:
 //!
 //! - **[`quick`]** recurses, as deep as [`QUICK_DEPTH`] and over as many pairs as [`QUICK_BUDGET`]
-//!   allows. It allocates nothing. Flat values and small ones end here.
+//!   allows: 1024 at most, a pair again for each path to it. The walk allocates nothing. Flat
+//!   values and small ones end here.
 //! - **[`bounded`]** takes over, from the start, when `quick` has spent either. It keeps the pairs
 //!   still to be finished on a stack of its own in native memory, and it **merges** the two parts of
 //!   each pair it has looked at: the parts known to be equal, and those that are equal if the rest
@@ -20,15 +21,19 @@
 //! the nesting, which ends because the graph of values is acyclic (§1.4), all members of a class are
 //! equal. The answer is `true` only then; the first pair that is not alike answers `false`.
 //!
-//! **What it costs.** Each look that finds a pair alike merges two classes into one, so there are
-//! fewer of them than the two operands have parts, and each part's fields are read at most once for
-//! each such look: time (but for the class lookups, whose number is that of the fields read) and
-//! working storage are linear in the operands' stored size, the parts of each counted once however
-//! many paths reach them. The entry of a class member and that of an unfinished pair are of
-//! constant size. The native stack does not grow with the operands.
+//! **What it costs.** `quick` costs a constant at most, beside one pass over the operands' own
+//! fields and one comparison of a content, that over which it gives up. In `bounded`, each look
+//! that finds a pair alike merges two classes into one, so there are fewer of them than the two
+//! operands have parts, and each part's fields are read at most once for each such look: time (but
+//! for the class lookups, whose number is that of the fields read) and working storage are linear
+//! in the operands' stored size, the parts of each counted once however many paths reach them. The
+//! entry of a class member and that of an unfinished pair are of constant size. The native stack
+//! does not grow with the operands.
 //!
-//! **Working storage that cannot be had** is [`ComparisonExhausted`]: every growth reserves before
-//! it writes, so nothing aborts. The interpreter makes the existing out-of-memory of it.
+//! **Working storage that cannot be had** is [`ComparisonExhausted`]: every growth of the walk's
+//! own reserves before it writes, so none aborts the program. The interpreter makes the existing
+//! out-of-memory of it. The look at two numbers is not the walk's: it makes integers of their
+//! magnitudes ([`crate::Integer`]), which allocate without a check, in either way.
 //!
 //! A comparison is one step of its process: it holds plain references, so no collection runs
 //! before it ends, as with every primitive that reads much.
@@ -45,11 +50,13 @@ use mt_heap::{Heap, mix64};
 const QUICK_DEPTH: u32 = 64;
 
 /// What [`quick`] may spend: one for each pair of parts that are not the same word, and one more
-/// for each [`QUICK_WORDS`] words of content compared, so that a large part reached by many paths
-/// is not compared for each of them.
+/// for each [`QUICK_WORDS`] words of content compared or fields of the pair to go through, so that
+/// a large part reached by many paths is not compared for each of them, nor a wide one gone through,
+/// be its fields the same words on both sides. The operands' own fields are gone through once and
+/// cost nothing, so that a flat comparison spends for its unlike words alone.
 const QUICK_BUDGET: usize = 1024;
 
-/// Words of content that cost [`quick`] as much as a pair.
+/// Words of content, or fields, that cost [`quick`] as much as a pair.
 const QUICK_WORDS: usize = 64;
 
 /// A comparison needed native working storage that could not be reserved (§1.1's relations are
@@ -209,7 +216,7 @@ fn quick(
             Look::Different => return Some(false),
             Look::Same { words } => *budget = budget.checked_sub(1 + words / QUICK_WORDS)?,
             Look::Parts(inner) => {
-                *budget = budget.checked_sub(1)?;
+                *budget = budget.checked_sub(1 + inner.count / QUICK_WORDS)?;
                 if !quick(relation, heap, inner, depth.checked_sub(1)?, budget)? {
                     return Some(false);
                 }

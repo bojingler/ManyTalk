@@ -1,7 +1,8 @@
 "I compare values whose parts are shared or nest deeply (§1.1, §1.7.3, §1.7.4; slice WS-EQ). =, ==,
-~= and ~~ look at each pair of parts at most once, so a value of 200 levels, each holding the one
-below twice, compares at once: visited once for each path to it, its innermost part would be
-visited 2 raisedTo: 200 times. They take no native stack for the nesting, so a value nested 100000
+~= and ~~ look at some 1024 pairs of parts at most before they change to a form that looks at no
+more pairs than there are parts, so a value of 200 levels, each holding the one below twice,
+compares at once: visited once for each path to it, its innermost part would be visited
+2 raisedTo: 200 times. They take no native stack for the nesting, so a value nested 100000
 deep compares too, on whichever worker its process runs; to ManyTalk 0.9.1 the first comparison did
 not end and the second ended the whole program. What they answer is what the definitions of the two
 relations say, whatever the sharing: the operands here differ in it."
