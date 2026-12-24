@@ -44,7 +44,13 @@
 //!   representation at once (§1.8.2); a ScaledDecimal's scale is not part of the key (§1.8.4 as
 //!   the administrator's decision D175 revised it, a compatible revision under §1.8.3).
 //!
-//! The crate never allocates on the equality or hashing paths and performs no `unsafe`
+//! - **Comparisons are bounded** (`compare`, the module): `=` and `==` look at a part that many
+//!   paths reach once, not once for each path, in working storage linear in the operands' stored
+//!   size, and their native stack does not grow with the nesting. Flat and small values need no
+//!   working storage; where a large comparison's cannot be reserved, the answer is
+//!   [`ComparisonExhausted`], not an abort.
+//!
+//! The equality and hashing paths never allocate in the heap, and the crate performs no `unsafe`
 //! operation. Allocation (descriptors, large integers, floats, fractions, scaled decimals,
 //! text) always goes through `Heap::allocator` with every oop the operation still needs
 //! registered as a root.
@@ -63,6 +69,7 @@
 
 mod alloc;
 mod bigint;
+mod compare;
 mod complete;
 mod descriptor;
 mod domain;
@@ -73,6 +80,7 @@ pub mod layout;
 mod numeric;
 
 pub use bigint::Integer;
+pub use compare::ComparisonExhausted;
 pub use descriptor::{Declaration, DeclaredDomain, Descriptor};
 pub use domain::{Constraint, DomainGenerator, DomainId, DomainsExhausted, PrivilegedDomain};
 pub use equality::representation_identical;

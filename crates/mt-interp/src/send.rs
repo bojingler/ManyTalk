@@ -11,6 +11,7 @@ use mt_heap::Heap;
 use mt_process::{
     FaultCompletion, Frame, FrameKind, Marker, NativeKind, Process, RetryWait, WaitReason,
 };
+use mt_values::ComparisonExhausted;
 
 use mt_authority::Plain;
 
@@ -942,16 +943,26 @@ impl Interpreter {
     /// word, or two completed values whose representations are identical
     /// (`mt_values::representation_identical`: the same class with identical fields, §1.1–1.2).
     /// What the `identityEqual` primitive answers, and since D190 what every send of `==` answers,
-    /// whatever the receiver's class: no method decides it.
+    /// whatever the receiver's class: no method decides it. An error when the native working
+    /// storage of a comparison of large values cannot be reserved ([`VmError::comparison`]).
     #[inline]
-    pub(crate) fn identical(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
-        a == b || mt_values::representation_identical(heap, a, b)
+    pub(crate) fn identical(
+        &self,
+        heap: &Heap,
+        a: Oop,
+        b: Oop,
+    ) -> Result<bool, ComparisonExhausted> {
+        if a == b {
+            return Ok(true);
+        }
+        mt_values::representation_identical(heap, a, b)
     }
 
-    /// `a == b` (`negated`: `a ~~ b`) answered by the runtime as D190 asks, or `None` when an
+    /// `a == b` (`negated`: `a ~~ b`) decided by the runtime as D190 asks, or `None` when an
     /// operand is a deferred reference of Level 0 (ADR-022 D) and the words differ: such a pair
     /// is left to the path that observes it, as it was before D190 (a deferred reference never
-    /// reaches here from a send, D.3 resolving every operand first).
+    /// reaches here from a send, D.3 resolving every operand first). The answer is two bytes, in
+    /// registers, and the caller takes its Boolean.
     #[inline]
     pub(crate) fn identity_answer(
         &self,
@@ -959,11 +970,11 @@ impl Interpreter {
         a: Oop,
         b: Oop,
         negated: bool,
-    ) -> Option<Oop> {
+    ) -> Result<Option<bool>, ComparisonExhausted> {
         if a != b && (a.is_deferred() || b.is_deferred()) {
-            return None;
+            return Ok(None);
         }
-        Some(self.boolean(self.identical(heap, a, b) != negated))
+        Ok(Some(self.identical(heap, a, b)? != negated))
     }
 
     /// The administrator's decision D190 (identity is the VM's): a send of `==` or `~~` with one
@@ -977,7 +988,8 @@ impl Interpreter {
     /// `Object >> ~~`'s negation of it, each pure (no barrier of Level 0's, admitted in an attempt
     /// of any mode). `Some(Step::Continue)` with the Boolean in place of the receiver and the
     /// argument, as a primitive's return leaves them; `None` for every other send, and for a pair
-    /// [`identity_answer`](Self::identity_answer) leaves to the send.
+    /// [`identity_answer`](Self::identity_answer) leaves to the send; `Some(Step::Error(_))`, the
+    /// existing out-of-memory, for a comparison whose working storage cannot be reserved.
     #[inline(always)]
     pub(crate) fn identity_send(
         &self,
@@ -998,9 +1010,12 @@ impl Interpreter {
         };
         let n = process.stack.len();
         let answer =
-            self.identity_answer(heap, process.stack[n - 2], process.stack[n - 1], negated)?;
+            match self.identity_answer(heap, process.stack[n - 2], process.stack[n - 1], negated) {
+                Ok(answer) => answer?,
+                Err(e) => return Some(Step::Error(VmError::comparison(heap, e))),
+            };
         process.stack.truncate(n - 2);
-        process.stack.push(answer);
+        process.stack.push(self.boolean(answer));
         Some(Step::Continue)
     }
 

@@ -341,6 +341,19 @@ pub enum VmError {
     ForgedClosure,
 }
 
+impl VmError {
+    /// The out-of-memory a comparison of two values ends in when its native working storage cannot
+    /// be reserved (§1.1; slice WS-EQ): the one the heap answers, so that it ends the process as a
+    /// refused allocation does, a child's creator catching `ResourceExhausted`.
+    #[cold]
+    pub(crate) fn comparison(heap: &Heap, exhausted: mt_values::ComparisonExhausted) -> VmError {
+        VmError::Allocation(AllocError::OutOfMemory {
+            requested_words: exhausted.requested_words(),
+            capacity_words: heap.capacity_words(),
+        })
+    }
+}
+
 impl From<AllocError> for VmError {
     fn from(e: AllocError) -> VmError {
         VmError::Allocation(e)

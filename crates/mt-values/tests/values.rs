@@ -330,7 +330,7 @@ impl Fx {
     }
 
     fn eq(&self, a: Oop, b: Oop) -> bool {
-        self.values.semantic_equal(&self.heap, a, b)
+        self.values.semantic_equal(&self.heap, a, b).unwrap()
     }
 
     fn hash(&self, a: Oop) -> u32 {
@@ -909,11 +909,7 @@ fn privileged_representations_are_validated_at_completion() {
     let two_over_one = fraction(&mut fx, small(2), small(1)).expect("denominator one");
     assert!(fx.eq(two_over_one, small(2)) && fx.eq(small(2), two_over_one));
     assert_eq!(fx.hash(two_over_one), fx.hash(small(2)));
-    assert!(!mt_values::representation_identical(
-        &fx.heap,
-        two_over_one,
-        small(2)
-    ));
+    assert!(!mt_values::representation_identical(&fx.heap, two_over_one, small(2)).unwrap());
     assert_eq!(
         fraction(&mut fx, small(1), small(-2)),
         Err(CompletionError::InvalidFraction),
@@ -1132,7 +1128,7 @@ fn scaled_decimals_join_the_numeric_domain() {
     }
     // Representation identity keeps kinds and scales apart (§1.1), and separately made equal
     // representations are identical.
-    let identical = |fx: &Fx, a, b| mt_values::representation_identical(&fx.heap, a, b);
+    let identical = |fx: &Fx, a, b| mt_values::representation_identical(&fx.heap, a, b).unwrap();
     assert!(!identical(&fx, one_five_s1, three_halves));
     assert!(!identical(&fx, one_five_s1, one_five_s2));
     assert!(!identical(&fx, zero_s2, small(0)));
@@ -1898,7 +1894,8 @@ fn representation_identity_follows_representations_not_allocations() {
     // with identical representations are, however and wherever they were allocated.
     let mut fx = Fx::new(8);
     let k = fx.known;
-    let same = |fx: &Fx, a: Oop, b: Oop| mt_values::representation_identical(&fx.heap, a, b);
+    let same =
+        |fx: &Fx, a: Oop, b: Oop| mt_values::representation_identical(&fx.heap, a, b).unwrap();
     let small = |v: i64| Oop::small_integer(v).unwrap();
     let one = fx.float(1.0);
     assert!(
@@ -2030,8 +2027,8 @@ fn ascii_twins_are_equal_hash_alike_and_identical() {
             fx2.heap.ident_hash(new_value)
         );
         assert!(
-            mt_values::representation_identical(&fx2.heap, old_value, new_value)
-                && mt_values::representation_identical(&fx2.heap, new_value, old_value),
+            mt_values::representation_identical(&fx2.heap, old_value, new_value).unwrap()
+                && mt_values::representation_identical(&fx2.heap, new_value, old_value).unwrap(),
             "specimen {i}: identical (==)"
         );
     }

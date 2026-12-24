@@ -233,6 +233,8 @@ Slice WS-RA adds AuthorityReturnTest, storage that comes back while a transactio
 with AuthorityReturnActor, whose turn runs such an attempt.
 Slice WS-RG adds SelectedRegionTest: allocation under a selected owned region that is sealed or was
 handed over.
+Slice WS-EQ adds ValueComparisonTest: = and == of values whose parts are shared on 200 levels or
+nest 100000 deep, in children and as the keys of collections too.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

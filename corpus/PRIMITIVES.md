@@ -881,8 +881,8 @@ and code — stay global.
 
 | Class | Rows | Why: its stores, its Rust references, its re-entries |
 |---|---|---|
-| safe | `identityEqual` | compares two words (`Interpreter::identical`): no store, no allocation, nothing kept |
-| safe | `semanticEqual`, `semanticHash`, `identityHash` | `mt_values`' equality and hash over immediates and completed values, or the header's hash: reads only |
+| safe | `identityEqual` | compares two words, or the representations of two completed values (`Interpreter::identical`): reads only, no allocation in the heap; a large comparison's working storage is native memory that holds words until it ends, and no safepoint lies within |
+| safe | `semanticEqual`, `semanticHash`, `identityHash` | `mt_values`' equality and hash over immediates and completed values, or the header's hash: reads only, `semanticEqual` with working storage as `identityEqual` |
 | safe | `objectClass`, `objectClassOf` | the class table's class object, of the receiver or of the argument: reads only |
 | safe | `objectIsShared` | one header load and the shared tags' filter (`mt_authority::shares`): reads only |
 | safe | `performWithArguments` | reads the Array through the barrier onto its own process's stack and sends (`Interpreter::send`): a frame of its own process |

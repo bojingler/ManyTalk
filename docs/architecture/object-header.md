@@ -2,7 +2,8 @@
 
 **Modules:** `crates/mt-heap/src/ids.rs` · `crates/mt-core/src/header.rs` ·
 `crates/mt-core/src/oop.rs` · `crates/mt-core/src/layout.rs` · `crates/mt-core/src/ids.rs` ·
-`crates/mt-values/src/layout.rs`
+`crates/mt-values/src/layout.rs` · `crates/mt-values/src/equality.rs` ·
+`crates/mt-values/src/compare.rs`
 
 Every heap object starts with two 64-bit header words, which travel with it through relocation
 and image save. They hold the object's branch (identity or value), its completion state, format,
@@ -130,3 +131,22 @@ slices A11.3 and WS-K54.
 - **Persistence.** The key, the high-water mark and the `IdTable: Oop → u64` form the identity
   domain saved with the image.
 - **Exhaustion** of the 48-bit space is an allocation failure, never wrap-around.
+
+## Comparing two values
+
+`=` (§1.7.3, §1.8.4) and `==` (§1.1) of completed values differ in what one look at a pair says
+(`Relation::look` in `mt-values`: the classes, the content, and which parts still decide) and share
+the walk over the parts (`compare`, the module; ADR-001's amendment of slice WS-EQ). Parts may be
+shared and may nest as deep as memory allows, so the walk goes one of two ways, which answer alike:
+
+- **Quick.** A recursion of at most 64 levels, over a bounded number of pairs and words of content.
+  It allocates nothing. Flat and small values end here.
+- **Bounded.** Where that does not suffice: a stack of unfinished pairs in native memory, and a
+  union-find over the parts, which merges the two parts of each pair looked at. Both relations are
+  equivalences, so a pair whose parts are in one class already needs no look. There are fewer looks
+  than parts, each part counted once however many paths reach it, and working storage in
+  proportion; the native stack does not grow.
+
+Working storage that cannot be reserved is an error (`ComparisonExhausted`), which the interpreter
+makes the existing out-of-memory of (`VmError::Allocation`): it ends the process, not the program. A
+comparison is one step of its process, without a safepoint, as every primitive that only reads.
