@@ -98,6 +98,12 @@ activation, a method of its safe callable (`Interpreter::activate_governed`): th
 where the child's own base is below it, and `false` for a closed child, whose base is an abort boundary.
 `Transaction atomic:answering:` governs the block it evaluates.
 
+The offer point (`mt-interp/src/offers.rs`) asks the plan of a process body or of a transaction's scope;
+the search for a handler (`step_handler_search`) asks that of an inner `atomic:`, which has no boundary.
+`apply_plan` compares classes by their superclass slots and arguments by the declared kinds, sends
+nothing, raises the entry's count by a logged store, and unwinds to the restart as a handler's choice
+does, or resumes the signal.
+
 ## The scheduler
 
 The scheduler runs N workers (default cores − 1) over per-worker deques and a global injection

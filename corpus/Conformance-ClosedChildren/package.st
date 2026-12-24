@@ -20,7 +20,8 @@ derived cancellation, structured outcomes and callback identity.
 - ConformanceChildRecoveryTest: imported environments discarded by a retry and by a member's
   re-execution (F-34.3-043), recovery writes and later outcomes invalidated with the outcome they
   depend on (F-34.3-062, F-34.3-063), attempt-local derived cancellation removed by a retry while
-  an external request persists (F-34.3-065); all scripted.
+  an external request persists (F-34.3-065), and a plan's entry applied in a child that ran on stale
+  state (F-34.3-730); all scripted.
 - ConformanceWitnessTest: the witness-model group — mixed versions rejected (F-34.3-059, beside
   its Rust companion mt-conformance::tx_rows::members_never_see_mixed_versions), reads a failed
   child's own writes explain (F-34.3-060), failure-payload dependencies retained (F-34.3-061),

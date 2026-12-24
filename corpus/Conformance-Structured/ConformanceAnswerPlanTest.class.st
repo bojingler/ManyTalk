@@ -1,11 +1,68 @@
-"The rows of §34.3 on what an answer plan is made of (F-34.3-712, F-34.3-721; §19.12.6), and which
-operations and arguments it may go with (F-34.3-709). The failures are ConformancePlanFailure, ConformancePlanSubfailure below it and
-ConformancePlanLeafFailure below that; only the first and the last have an escape schema."
+"The rows of §34.3 on answer plans whose governed block is the body of a child: what a plan is made of
+and where it may go (F-34.3-709, F-34.3-712, F-34.3-721), which exceptions an entry selects
+(F-34.3-713 to F-34.3-720), how often it applies (F-34.3-711, F-34.3-722), and what stands beside it: a
+collection's other callbacks (F-34.3-710), handlers inside (F-34.3-724) and children (F-34.3-725). The
+plans of transactions are ConformanceAnsweredTransactionTest's.
+
+skip:under: is the usual arrangement: a future whose body signals an exception of a class where #skip is
+on offer. It answers #skipped when the plan has applied, and how the offer lapsed when not. The
+failures are ConformancePlanFailure, ConformancePlanSubfailure below it and ConformancePlanLeafFailure
+below that; only the first and the last have an escape schema."
 Class {
 	#name : #ConformanceAnswerPlanTest,
 	#superclass : #ConformanceStructuredCase,
 	#category : 'Conformance-Structured'
 }
+
+{ #category : #fixtures }
+ConformanceAnswerPlanTest class >> skip: aClass [
+	"Class-side, so that a child need not capture the test case."
+	^ [ aClass signal. #wentOn ] withRestart: #skip offering: #() do: [ #skipped ]
+]
+
+{ #category : #fixtures }
+ConformanceAnswerPlanTest class >> chooseFor: aClass [
+	"A signal of aClass where two restarts are on offer, each answering its name."
+	^ [ [ aClass signal. #wentOn ] withRestart: #first offering: #() do: [ #first ] ]
+		withRestart: #second offering: #() do: [ #second ]
+]
+
+{ #category : #fixtures }
+ConformanceAnswerPlanTest class >> skipEachInto: aLog [
+	"What a signal of each of the three failures answers, as far as it goes."
+	{ ConformancePlanFailure. ConformancePlanSubfailure. ConformancePlanLeafFailure } do: [ :class |
+		self logEntry: (self skip: class) in: aLog ]
+]
+
+{ #category : #fixtures }
+ConformanceAnswerPlanTest >> resultOf: aFuture [
+	"The value of aFuture, or the disposition of the offer that lapsed with its failure, #noOffer when
+	it carries none."
+	| outcome offer |
+	outcome := aFuture awaitOutcome.
+	outcome isSucceeded ifTrue: [ ^ outcome value ].
+	offer := outcome failureDescription lapsedOffer.
+	^ offer isNil ifTrue: [ #noOffer ] ifFalse: [ offer disposition ]
+]
+
+{ #category : #fixtures }
+ConformanceAnswerPlanTest >> skip: aClass under: aPlan [
+	^ self resultOf: ([ ConformanceAnswerPlanTest skip: aClass ] futureAnswering: aPlan)
+]
+
+{ #category : #fixtures }
+ConformanceAnswerPlanTest >> choiceFor: aClass under: aPlan [
+	^ self resultOf: ([ ConformanceAnswerPlanTest chooseFor: aClass ] futureAnswering: aPlan)
+]
+
+{ #category : #fixtures }
+ConformanceAnswerPlanTest >> does: aPlan select: selected not: others [
+	"Whether a signal of each class in selected is answered and one of each in others is not."
+	selected do: [ :each |
+		self assert: #skipped equals: (self skip: each under: aPlan) ].
+	others do: [ :each |
+		self assert: #unanswered equals: (self skip: each under: aPlan) ]
+]
 
 { #category : #fixtures }
 ConformanceAnswerPlanTest >> isRefused: aBlock [
@@ -216,11 +273,302 @@ ConformanceAnswerPlanTest >> testWhoTakesNoPlan [
 	self assert: before equals: (self childrenOf: self ledgerFootprint)
 ]
 
+{ #category : #'tests - selection' }
+ConformanceAnswerPlanTest >> testAClassSelectsItsSubclasses [
+	<conforms: 'F-34.3-713'>
+	"§19.12.6: 'An exception class selects itself and its subclasses, as a handler for that class does.'"
+	self
+		does: (AnswerPlan on: ConformancePlanFailure choose: #skip with: #())
+		select: { ConformancePlanFailure. ConformancePlanSubfailure. ConformancePlanLeafFailure }
+		not: { Error. ZeroDivide }.
+	self
+		does: (AnswerPlan on: ConformancePlanSubfailure choose: #skip with: #())
+		select: { ConformancePlanSubfailure. ConformancePlanLeafFailure }
+		not: { ConformancePlanFailure. ZeroDivide }.
+	self
+		does: (AnswerPlan onEveryExceptionChoose: #skip with: #())
+		select: { ConformancePlanLeafFailure. Error. ZeroDivide }
+		not: #()
+]
+
+{ #category : #'tests - selection' }
+ConformanceAnswerPlanTest >> testASubclassDefinedLaterIsSelected [
+	<conforms: 'F-34.3-714'>
+	"§19.12.6: 'A subclass that is defined after the plan was constructed is selected as well'."
+	| plan exact later |
+	plan := AnswerPlan on: ConformancePlanFailure choose: #skip with: #().
+	exact := AnswerPlan onExactly: ConformancePlanFailure choose: #skip with: #().
+	later := Behavior primDefine: {
+		#name -> ('LaterFailure' , (Array new: 1) objectId printString) asSymbol.
+		#superclass -> #ConformancePlanFailure }.
+	later privateSealDefined.
+	later primBind.
+	self does: plan select: { later } not: { ZeroDivide }.
+	self does: exact select: { ConformancePlanFailure } not: { later }
+]
+
+{ #category : #'tests - selection' }
+ConformanceAnswerPlanTest >> testASetSelectsItsClassesAndOrderDecides [
+	<conforms: 'F-34.3-715'>
+	"§19.12.6: 'A set of classes selects what any of its classes selects', and 'Entries whose selectors
+	overlap are distinguished by plan order alone.'"
+	| general special |
+	self
+		does: (AnswerPlan on: ZeroDivide , ConformancePlanSubfailure choose: #skip with: #())
+		select: { ZeroDivide. ConformancePlanSubfailure. ConformancePlanLeafFailure }
+		not: { ConformancePlanFailure. KeyNotFound }.
+	general := AnswerPlan on: ConformancePlanFailure choose: #first with: #().
+	special := AnswerPlan on: ConformancePlanLeafFailure choose: #second with: #().
+	self assert: #first equals: (self choiceFor: ConformancePlanLeafFailure under: general , special).
+	self assert: #second equals: (self choiceFor: ConformancePlanLeafFailure under: special , general).
+	self assert: #first equals: (self choiceFor: ConformancePlanSubfailure under: special , general)
+]
+
+{ #category : #'tests - selection' }
+ConformanceAnswerPlanTest >> testATagSelectsItsClassAlone [
+	<conforms: 'F-34.3-716'>
+	"§19.12.6: 'A schema tag selects the exact class of its schema and no subclass', and the form for it
+	'is rejected for a class without an established schema.'"
+	self
+		does: (AnswerPlan onTagOf: ConformancePlanFailure choose: #skip with: #())
+		select: { ConformancePlanFailure }
+		not: { ConformancePlanSubfailure. ConformancePlanLeafFailure. Error }.
+	self assert: (self isRefused: [ AnswerPlan onTagOf: ConformancePlanSubfailure choose: #skip with: #() ])
+]
+
+{ #category : #'tests - selection' }
+ConformanceAnswerPlanTest >> testAnExactClassSelectsItselfAlone [
+	<conforms: 'F-34.3-717'>
+	"§19.12.6: 'An exact class selects that class and no subclass', whether or not it has a schema."
+	self
+		does: (AnswerPlan onExactly: ConformancePlanFailure choose: #skip with: #())
+		select: { ConformancePlanFailure }
+		not: { ConformancePlanSubfailure. Error }.
+	self
+		does: (AnswerPlan onExactly: ConformancePlanSubfailure choose: #skip with: #())
+		select: { ConformancePlanSubfailure }
+		not: { ConformancePlanLeafFailure. ConformancePlanFailure }
+]
+
+{ #category : #'tests - selection' }
+ConformanceAnswerPlanTest >> testAPlanDerivedFromALapsedOffer [
+	<conforms: 'F-34.3-718'>
+	"§19.12.11: 'Its entry selects the exact class of the signaled exception: by its tag where that class
+	has an established schema, and otherwise by the class reference that the failure summary carries'. The
+	offers of the other classes list the same name."
+	| offerOf var plan var entry |
+	offerOf := [ :class |
+		([ ConformanceAnswerPlanTest skip: class ] future awaitOutcome) failureDescription lapsedOffer ].
+	plan := (offerOf value: ConformancePlanSubfailure) planChoosing: #skip.
+	self assert: 1 equals: plan entries size.
+	entry := plan entries first.
+	self assert: #exactly equals: entry selectorKind.
+	self assert: entry selector == ConformancePlanSubfailure.
+	self
+		does: plan
+		select: { ConformancePlanSubfailure }
+		not: { ConformancePlanLeafFailure. ConformancePlanFailure. ZeroDivide }.
+	plan := (offerOf value: ConformancePlanFailure) planChoosing: #skip with: #().
+	entry := plan entries first.
+	self assert: #tag equals: entry selectorKind.
+	self assert: entry selector == (ExceptionEscapeSchema for: ConformancePlanFailure).
+	self does: plan select: { ConformancePlanFailure } not: { ConformancePlanSubfailure. ZeroDivide }.
+	"A name that is not on offer, and arguments that do not fit, make no plan."
+	self assert: (self isRefused: [ (offerOf value: ZeroDivide) planChoosing: #other ]).
+	self assert: (self isRefused: [ (offerOf value: ZeroDivide) planChoosing: #skip with: { 1 } ])
+]
+
+{ #category : #'tests - selection' }
+ConformanceAnswerPlanTest >> testAClassWithoutASchemaIsSelected [
+	<conforms: 'F-34.3-719'>
+	"§19.12.6: 'A class is selected whether or not it has an established schema.' What its offer says of
+	it is the fallback, which names the class (§19.12.3)."
+	| offer |
+	offer := ([ ConformanceAnswerPlanTest skip: ConformancePlanSubfailure ] future awaitOutcome) failureDescription lapsedOffer.
+	self assert: offer summary isFallback.
+	self assert: offer summary exceptionClass == ConformancePlanSubfailure.
+	{ ConformancePlanSubfailure. ConformancePlanFailure. Error } do: [ :class |
+		self
+			assert: #skipped
+			equals: (self skip: ConformancePlanSubfailure under: (AnswerPlan on: class choose: #skip with: #())) ]
+]
+
+{ #category : #'tests - selection' }
+ConformanceAnswerPlanTest >> testMatchingRunsNoApplicationCode [
+	<conforms: 'F-34.3-720'>
+	"§19.12.6: 'A handles:, isKindOf:, or inheritsFrom: method and any other predicate of the application
+	are not consulted.' The witness notes each of them, and is selected although it answers no."
+	{ AnswerPlan on: ConformancePlanWitness choose: #skip with: #().
+		AnswerPlan on: Error choose: #skip with: #().
+		(AnswerPlan on: ZeroDivide , ConformancePlanFailure choose: #skip with: #())
+			, (AnswerPlan onExactly: ConformancePlanWitness choose: #skip with: #()) } do: [ :plan |
+				self
+					assert: { #skipped. #skipped }
+					equals: (#(1 2) parallelCollect: [ :i | ConformanceAnswerPlanTest skip: ConformancePlanWitness ] answering: plan).
+				self
+					assert: #skipped
+					equals: (Transaction atomic: [ ConformanceAnswerPlanTest skip: ConformancePlanWitness ] answering: plan) ].
+	self assert: 0 equals: (RuntimeDiagnostics checkpointTrace count: [ :each | each == #applicationAsked ])
+]
+
+{ #category : #'tests - application' }
+ConformanceAnswerPlanTest >> testABoundIsOfOneEvaluation [
+	<conforms: 'F-34.3-711'>
+	"§19.12.6: 'Applications are counted per evaluation of the governed block'. Each callback, and each
+	transaction, has the whole bound; the third signal of one is not answered."
+	| twice plan three |
+	plan := AnswerPlan on: ZeroDivide choose: #skip with: #() times: 2.
+	twice := { #skipped. #skipped }.
+	self
+		assert: { twice. twice. twice }
+		equals: (#(1 2 3) parallelCollect: [ :i |
+			{ ConformanceAnswerPlanTest skip: ZeroDivide. ConformanceAnswerPlanTest skip: ZeroDivide } asReadOnlyCopy ]
+				answering: plan).
+	2 timesRepeat: [
+		self
+			assert: twice
+			equals: (Transaction atomic: [
+				{ ConformanceAnswerPlanTest skip: ZeroDivide. ConformanceAnswerPlanTest skip: ZeroDivide } ] answering: plan) ].
+	three := SharedStorage size: 1 initial: 0.
+	self assert: #unanswered equals: (self resultOf: ([
+		1 to: 3 do: [ :i |
+			ConformanceAnswerPlanTest skip: ZeroDivide.
+			three at: 1 put: i ] ] futureAnswering: plan)).
+	self assert: 2 equals: (three at: 1)
+]
+
+{ #category : #'tests - application' }
+ConformanceAnswerPlanTest >> testABoundCountsAcrossTheClassesOfAnEntry [
+	<conforms: 'F-34.3-722'>
+	"§19.12.6: 'An entry has one bound, however many classes it selects, and its applications to
+	different classes count against that bound.' The next entry has a bound of its own."
+	| bounded two three |
+	bounded := AnswerPlan on: ConformancePlanFailure choose: #skip with: #() times: 2.
+	two := self newLog.
+	self
+		assert: #unanswered
+		equals: (self resultOf: ([ ConformanceAnswerPlanTest skipEachInto: two ] futureAnswering: bounded)).
+	self assert: #(#skipped #skipped) asArray equals: (self entriesOf: two).
+	three := self newLog.
+	self resultOf: ([ ConformanceAnswerPlanTest skipEachInto: three ]
+		futureAnswering: bounded , (AnswerPlan on: Error choose: #skip with: #())).
+	self assert: #(#skipped #skipped #skipped) asArray equals: (self entriesOf: three)
+]
+
+{ #category : #'tests - application' }
+ConformanceAnswerPlanTest >> testAnEntryAppliesWhereItsAnswerFits [
+	"§19.12.6, 'Application': the offer lists the name, and the arguments satisfy the declaration in
+	number and kind. An entry that does not fit is passed over, and so is one whose argument the
+	declaration of the restart in force refuses though another entry's fits."
+	| use |
+	use := [ :plan | self resultOf: ([
+			[ ZeroDivide signal. #wentOn ]
+				withRestart: #use
+				offering: { #count -> #scalar. #name -> { #optional. #immutableText } }
+				do: [ :count :name | { count. name } asReadOnlyCopy ] ] futureAnswering: plan) ].
+	{ { 1 }. { 1. 'one'. 2 }. { 1. 2 }. { 'one'. 1 }. #() } do: [ :arguments | | plan |
+		plan := AnswerPlan on: ZeroDivide choose: #use with: arguments.
+		self assert: #unanswered equals: (use value: plan).
+		self
+			assert: { 3. nil }
+			equals: (use value: plan , (AnswerPlan on: ZeroDivide choose: #use with: { 3. nil })) asArray ].
+	self
+		assert: { 1. 'one' }
+		equals: (use value: (AnswerPlan on: ZeroDivide choose: #other with: { 1. 'one' })
+			, (AnswerPlan on: ZeroDivide choose: #use with: { 1. 'one' })) asArray
+]
+
+{ #category : #'tests - application' }
+ConformanceAnswerPlanTest >> testHandlersInsideComeFirst [
+	<conforms: 'F-34.3-724'>
+	"§19.12.6: 'Handlers within the block take precedence over it.' The entry's one application is left
+	for the signal that no handler takes, the forwarded one of the third line among them."
+	| plan |
+	plan := AnswerPlan on: ZeroDivide choose: #skip with: #() times: 2.
+	self
+		assert: { #handled. #skipped. #skipped }
+		equals: ([ {
+			[ ConformanceAnswerPlanTest skip: ZeroDivide ] on: ZeroDivide do: [ :e | e return: #handled ].
+			[ ConformanceAnswerPlanTest skip: ZeroDivide ] on: KeyNotFound do: [ :e | e return: #handled ].
+			[ ConformanceAnswerPlanTest skip: ZeroDivide ] on: ZeroDivide do: [ :e | e pass ] } asReadOnlyCopy ]
+				futureAnswering: plan) value asArray
+]
+
+{ #category : #'tests - application' }
+ConformanceAnswerPlanTest >> testAPlanIsNotInherited [
+	<conforms: 'F-34.3-725'>
+	"§19.12.6: 'A child created within a governed block is governed only by a plan supplied at its own
+	creation'. The creator's own signal is answered."
+	| results |
+	results := ([ | created |
+		created := ([ ConformanceAnswerPlanTest skip: ZeroDivide ] future) awaitOutcome.
+		{ created isFailed.
+			created failureDescription lapsedOffer disposition.
+			[ #(1) parallelCollect: [ :i | ConformanceAnswerPlanTest skip: ZeroDivide ]. #answered ]
+				on: CollectionFailure
+				do: [ :e | e return: #failed ].
+			ConformanceAnswerPlanTest skip: ZeroDivide } asReadOnlyCopy ]
+				futureAnswering: (AnswerPlan onEveryExceptionChoose: #skip with: #() times: 9)) value.
+	self assert: { true. #unanswered. #failed. #skipped } equals: results asArray
+]
+
+{ #category : #'tests - children' }
+ConformanceAnswerPlanTest >> testAnAnsweredCallbackCancelsNobody [
+	<conforms: 'F-34.3-710'>
+	"§19.12.6: 'Every invocation that fails to parse its line completes with the replacement entry. No
+	sibling is cancelled, and the invoker runs no code while the operation is in progress.' The other
+	callbacks wait until the second has been answered; one that was cancelled would end there."
+	| answered results |
+	answered := self newFlag.
+	results := [ #(1 2 3) parallelCollect: [ :i |
+			i = 2
+				ifTrue: [ | value |
+					value := [ ZeroDivide signal. #wentOn ]
+						withRestart: #use
+						offering: { #replacement -> #completedValue }
+						do: [ :given | given ].
+					answered at: 1 put: 1.
+					value ]
+				ifFalse: [
+					ConformanceStructuredCase waitForFlag: answered.
+					i ] ]
+			answering: (AnswerPlan on: ZeroDivide choose: #use with: { 1 -> 2 }) ]
+		on: ConformancePlanWitness , Exception
+		do: [ :e | Checkpoint reach: #invokerAsked. e pass ].
+	self assert: { 1. 1 -> 2. 3 } equals: results.
+	self assert: 0 equals: (RuntimeDiagnostics checkpointTrace count: [ :each |
+		each == #invokerAsked or: [ each == #applicationAsked ] ])
+]
+
+{ #category : #'tests - children' }
+ConformanceAnswerPlanTest >> testEveryOperationThatCreatesChildrenTakesAPlan [
+	"§19.12.6: 'The same answer-plan facility must be available to futures, tasks, structured forks,
+	parallel collection and reduction operations'. under: takes the plan with other requests."
+	| plan skip |
+	plan := AnswerPlan on: ZeroDivide choose: #skip with: #() times: 9.
+	skip := [ ConformanceAnswerPlanTest skip: ZeroDivide ].
+	self assert: #skipped equals: (skip futureAnswering: plan) value.
+	self assert: #skipped equals: (skip futureUnder: plan asCapturePlan) value.
+	self assert: #skipped equals: (Task execute: skip answering: plan) value.
+	self assert: #skipped equals: (TaskScope run: [ :scope | (scope fork: skip answering: plan) value ]).
+	self
+		assert: { #skipped. #skipped }
+		equals: (#(1 2) parallelCollect: [ :i | ConformanceAnswerPlanTest skip: ZeroDivide ] answering: plan).
+	#(1 2) parallelDo: [ :i | ConformanceAnswerPlanTest skip: ZeroDivide ] answering: plan.
+	self
+		assert: #skipped
+		equals: (#(1 2 3) parallelReduce: [ :a :b | ConformanceAnswerPlanTest skip: ZeroDivide ] initial: 0 answering: plan).
+	self
+		assert: #skipped
+		equals: (#(1 2 3) parallelReduceFixed: [ :a :b | ConformanceAnswerPlanTest skip: ZeroDivide ] initial: 0 answering: plan)
+]
+
 { #category : #'tests - children' }
 ConformanceAnswerPlanTest >> testAPlanWhoseArgumentMayNotGoIsRefused [
 	<conforms: 'F-34.3-709'>
 	"§19.12.6: 'inadmissible arguments reject the creation before acceptance'. The body of no child has
-	run, and the ledger knows of none."
+	run, and the ledger knows of none. That the plan itself is not the matter shows the transaction,
+	which takes it (§19.12.6: it 'crosses no process boundary')."
 	| plan before run |
 	plan := (AnswerPlan on: ZeroDivide choose: #skip with: #())
 		, (AnswerPlan on: KeyNotFound choose: #skip with: { Array new: 1 }).
@@ -238,7 +586,129 @@ ConformanceAnswerPlanTest >> testAPlanWhoseArgumentMayNotGoIsRefused [
 		equals: (TaskScope run: [ :scope |
 			ConformanceStructuredCase faultOf: [ scope fork: run answering: plan ] ]).
 	self assert: 0 equals: (RuntimeDiagnostics checkpointTrace count: [ :each | each == #bodyRan ]).
-	self assert: before equals: (self childrenOf: self ledgerFootprint)
+	self assert: before equals: (self childrenOf: self ledgerFootprint).
+	self
+		assert: #skipped
+		equals: (Transaction atomic: [ ConformanceAnswerPlanTest skip: ZeroDivide ] answering: plan)
+]
+
+{ #category : #'tests - one name' }
+ConformanceAnswerPlanTest >> testOneNameForAnOfferedAndALocalRestart [
+	"§19.12.3, 'Shadowing, filtering, and binding', for the plan's half of F-34.3-691 to F-34.3-694; that
+	of the live answer is the channels'. A local restart inside hides the name (691), once its extent has
+	ended the outer one is offered (692), an offered one inside is listed once, whatever lies outside,
+	and is the one that runs (693, 694)."
+	| plan var failure |
+	plan := AnswerPlan on: ZeroDivide choose: #use with: #().
+	failure := ([ [ [ ZeroDivide signal ] withRestart: #use do: [ Checkpoint reach: #blockRan ] ]
+			withRestart: #use offering: #() do: [ Checkpoint reach: #blockRan ] ]
+				futureAnswering: plan) awaitOutcome failureDescription.
+	self assert: failure lapsedOffer isNil.
+	failure := ([ [ [ [ ZeroDivide signal ] withRestart: #use do: [ Checkpoint reach: #blockRan ] ]
+			withRestart: #use offering: #() do: [ Checkpoint reach: #blockRan ] ]
+				withRestart: #other offering: #() do: [ Checkpoint reach: #blockRan ] ]
+					futureAnswering: plan) awaitOutcome failureDescription.
+	self assert: #(#other) asArray equals: (failure lapsedOffer restarts collect: [ :each | each name ]).
+	self assert: 0 equals: (RuntimeDiagnostics checkpointTrace count: [ :each | each == #blockRan ]).
+	self assert: #outer equals: ([ [ [ #ended ] withRestart: #use do: [ #inner ].
+			ZeroDivide signal ]
+				withRestart: #use offering: #() do: [ #outer ] ] futureAnswering: plan) value.
+	self assert: #inner equals: ([ [ [ ZeroDivide signal ] withRestart: #use offering: #() do: [ #inner ] ]
+			withRestart: #use do: [ #outer ] ] futureAnswering: plan) value.
+	self assert: #inner equals: ([ [ [ ZeroDivide signal ] withRestart: #use offering: #() do: [ #inner ] ]
+			withRestart: #use offering: #() do: [ #outer ] ] futureAnswering: plan) value.
+	failure := [ [ [ ZeroDivide signal ] withRestart: #use offering: #() do: [ #inner ] ]
+			withRestart: #use do: [ #outer ] ] future awaitOutcome failureDescription.
+	self assert: 1 equals: failure lapsedOffer restarts size
+]
+
+{ #category : #'tests - cancellation' }
+ConformanceAnswerPlanTest >> testAPlanInACancellationsCleanup [
+	"§19.12.7, §8.4, the plan's half of F-34.3-687: a cleanup block that a cancellation runs has an offer
+	point, with the restarts of the cleanup block alone. An entry that applies lets the block go on; one
+	that names a restart from before the cancellation does not apply, and the offer lapses."
+	#(#(#inside #answered) #(#outside #lapsed)) do: [ :row | | log ready task |
+		log := self newLog.
+		ready := self newFlag.
+		task := Task
+			execute: [ [ [ ready at: 1 put: 1. ConformanceStructuredCase spinUntilCancelled ]
+				ensure: [
+					[ [ ZeroDivide signal ] withRestart: #inside offering: #() do: [ #answered ] ]
+						ensure: [ ConformanceStructuredCase logEntry: #left in: log ].
+					ConformanceStructuredCase logEntry: #answered in: log ] ]
+						withRestart: #outside offering: #() do: [ ConformanceStructuredCase logEntry: #outside in: log ] ]
+			answering: (AnswerPlan on: ZeroDivide choose: (row at: 1) with: #()).
+		self waitUntil: [ (ready at: 1) = 1 ].
+		task cancel.
+		self settle: task observation.
+		(row at: 2) == #answered
+			ifTrue: [
+				self assert: #(#left #answered) asArray equals: (self entriesOf: log).
+				self assert: task observation isCancelled ]
+			ifFalse: [ | offer |
+				self assert: #(#left) asArray equals: (self entriesOf: log).
+				offer := task observation awaitOutcome failureDescription lapsedOffer.
+				self assert: #unanswered equals: offer disposition.
+				self assert: #(#inside) asArray equals: (offer restarts collect: [ :each | each name ]) ] ]
+]
+
+{ #category : #'tests - transfer results' }
+ConformanceAnswerPlanTest >> testAnAnsweredCallbackHandsOverAUnit [
+	<conforms: 'F-34.3-338'>
+	"§11.9.8, §34.3: 'a callback whose signal the plan answers completing with a transfer result that its
+	restart builds in the callback, no sibling cancelled, the invoker running no code, and the handoff
+	delivering every unit in input-position order'. The others build theirs once the second has been
+	answered; one that was cancelled would not."
+	| before answered roots after |
+	before := self ledgerFootprint.
+	answered := self newFlag.
+	roots := [ #(10 20 30)
+		parallelCollectTransfer: [ :each |
+			each = 20
+				ifTrue: [
+					[ ZeroDivide signal. TransferResult build: [ Array with: #wentOn ] ]
+						withRestart: #use
+						offering: { #replacement -> #scalar }
+						do: [ :value |
+							answered at: 1 put: 1.
+							TransferResult build: [ Array with: value ] ] ]
+				ifFalse: [
+					ConformanceStructuredCase waitForFlag: answered.
+					TransferResult build: [ Array with: each ] ] ]
+		answering: (AnswerPlan on: ZeroDivide choose: #use with: { 21 }) ]
+			on: Exception
+			do: [ :e | Checkpoint reach: #invokerAsked. e pass ].
+	after := self ledgerFootprint.
+	self assert: { 10. 21. 30 } equals: (roots collect: [ :each | each at: 1 ]).
+	(roots at: 2) at: 1 put: #writtenByTheInvoker.
+	self assert: 0 equals: (RuntimeDiagnostics checkpointTrace count: [ :each | each == #invokerAsked ]).
+	self assert: (self endpointsOf: before) equals: (self endpointsOf: after).
+	self assert: (self discardedUnitsOf: before) equals: (self discardedUnitsOf: after)
+]
+
+{ #category : #'tests - transfer results' }
+ConformanceAnswerPlanTest >> testAnAnswerThatIsNoTransferResultFailsTheCollection [
+	"§11.9.8, the plan's half of F-34.3-340: 'whose block answers an ordinary value: the callback failing
+	its transfer-result contract, the collection failing, and the escrowed units of its siblings
+	discarded'."
+	| before target failure after |
+	before := self ledgerFootprint.
+	target := (self readyEndpointsOf: before) + 2.
+	failure := [ #(1 2 3)
+			parallelCollectTransfer: [ :each |
+				each = 2 ifTrue: [ ConformanceStructuredCase waitForReadyEndpoints: target ].
+				[ each = 2 ifTrue: [ ZeroDivide signal ].
+					TransferResult build: [ Array with: each ] ]
+						withRestart: #skip offering: #() do: [ #ordinary ] ]
+			answering: (AnswerPlan on: ZeroDivide choose: #skip with: #()).
+		nil ]
+		on: CollectionFailure
+		do: [ :signalled | signalled return: signalled ].
+	after := self ledgerFootprint.
+	self assert: 1 equals: failure failures size.
+	self assert: #(2) asArray equals: failure positions asArray.
+	self assert: (self discardedUnitsOf: before) + 2 equals: (self discardedUnitsOf: after).
+	self assert: (self endpointsOf: before) equals: (self endpointsOf: after)
 ]
 
 { #category : #'tests - children' }

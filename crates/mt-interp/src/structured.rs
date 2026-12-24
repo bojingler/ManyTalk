@@ -3853,7 +3853,8 @@ impl Interpreter {
         let mut nargs = 0;
         // §19.12.6: the answer plan that governs the invocation, before what its callback takes.
         let answering = answer_plans::of_operation(self, heap, plan);
-        if answering != self.nil {
+        let governed = answering != self.nil;
+        if governed {
             child.stack.push(answering);
             nargs += 1;
         }
@@ -3881,7 +3882,7 @@ impl Interpreter {
             self.settle_unstarted(scope, position);
             return Ok(None);
         }
-        if answering != self.nil {
+        if governed {
             self.activate_governed(heap, &mut child, nargs, ChildEntry::Callback)?;
             return Ok(Some(child));
         }

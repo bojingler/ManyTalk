@@ -1619,8 +1619,8 @@ text = "`parallelCollectTransfer:` under an answer plan: a callback whose signal
 source = "spec/foundation_specification.md:14643"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testAnAnsweredCallbackHandsOverAUnit"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-339"
@@ -2660,8 +2660,8 @@ text = "`outer` for a resumable exception performed inside such a transaction, w
 source = "spec/foundation_specification.md:14744"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testOuterHasTheAnsweredValue"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-401"
@@ -2670,8 +2670,8 @@ text = "the same with an entry that names an offerable restart which the handler
 source = "spec/foundation_specification.md:14745"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testARestartAroundOuterIsChosen"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-402"
@@ -2680,8 +2680,8 @@ text = "`pass`, and `outer` for a non-resumable exception, performed inside the 
 source = "spec/foundation_specification.md:14746"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testASignalFromOutsideHasNoOfferInside"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-403"
@@ -2690,8 +2690,8 @@ text = "`outer` for a resumable exception performed inside a governed transactio
 source = "spec/foundation_specification.md:14747"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testOuterWithoutAnApplicableEntry"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-404"
@@ -7335,8 +7335,8 @@ text = "an answer plan applied in a collection callback without cancelling sibli
 source = "spec/foundation_specification.md:15264"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testAnAnsweredCallbackCancelsNobody"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-711"
@@ -7345,8 +7345,8 @@ text = "a plan entry’s application bound being enforced per governed evaluatio
 source = "spec/foundation_specification.md:15265"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testABoundIsOfOneEvaluation"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-712"
@@ -7365,8 +7365,8 @@ text = "a plan entry that names an exception class applying to a signal of that 
 source = "spec/foundation_specification.md:15267"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testAClassSelectsItsSubclasses"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-714"
@@ -7375,8 +7375,8 @@ text = "a subclass that is defined after a plan was constructed being selected b
 source = "spec/foundation_specification.md:15268"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testASubclassDefinedLaterIsSelected"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-715"
@@ -7385,8 +7385,8 @@ text = "a plan entry for an exception set applying to each of its classes and th
 source = "spec/foundation_specification.md:15269"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testASetSelectsItsClassesAndOrderDecides"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-716"
@@ -7395,8 +7395,8 @@ text = "a plan entry that records a schema tag applying to the exact class of th
 source = "spec/foundation_specification.md:15270"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testATagSelectsItsClassAlone"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-717"
@@ -7405,8 +7405,8 @@ text = "a plan entry that records an exact class applying to a signal of that cl
 source = "spec/foundation_specification.md:15271"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testAnExactClassSelectsItselfAlone"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-718"
@@ -7415,8 +7415,8 @@ text = "a plan derived with `planChoosing:` from the lapsed offer of an exceptio
 source = "spec/foundation_specification.md:15272"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testAPlanDerivedFromALapsedOffer"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-719"
@@ -7425,8 +7425,8 @@ text = "an exception class without an established schema being selected by an en
 source = "spec/foundation_specification.md:15273"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testAClassWithoutASchemaIsSelected"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-720"
@@ -7435,8 +7435,8 @@ text = "plan matching invoking no application code: no `handles:`, `isKindOf:`, 
 source = "spec/foundation_specification.md:15274"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testMatchingRunsNoApplicationCode"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-721"
@@ -7455,8 +7455,8 @@ text = "the application bound of a class entry being counted across the classes 
 source = "spec/foundation_specification.md:15276"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testABoundCountsAcrossTheClassesOfAnEntry"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-723"
@@ -7466,8 +7466,8 @@ source = "spec/foundation_specification.md:15277"
 class = "I"
 applies_to = "internal retry"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testARetryRestoresTheCount"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-724"
@@ -7476,8 +7476,8 @@ text = "handlers within the governed block taking precedence over its plan"
 source = "spec/foundation_specification.md:15278"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testHandlersInsideComeFirst"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-725"
@@ -7486,8 +7486,8 @@ text = "a plan not being inherited by children created within the governed block
 source = "spec/foundation_specification.md:15279"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testAPlanIsNotInherited"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-726"
@@ -7496,8 +7496,8 @@ text = "an answer plan choosing an in-scope restart at an abort boundary, with t
 source = "spec/foundation_specification.md:15280"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testAnInScopeRestartLetsTheTransactionCommit"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-727"
@@ -7506,8 +7506,8 @@ text = "a plan with no applicable entry leaving the crossing, rollback, and reco
 source = "spec/foundation_specification.md:15281"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testAPlanWithoutAnApplicableEntryChangesNothing"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-728"
@@ -7516,8 +7516,8 @@ text = "a plan supplied to a flattened inner `atomic:` applying an entry when a 
 source = "spec/foundation_specification.md:15282"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testThePlanOfAFlattenedBlock"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-729"
@@ -7526,8 +7526,8 @@ text = "a plan supplied to a flattened inner `atomic:` with no applicable entry:
 source = "spec/foundation_specification.md:15283"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testAFlattenedBlockWithoutAnApplicableEntry"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-730"
@@ -7537,8 +7537,8 @@ source = "spec/foundation_specification.md:15284"
 class = "I"
 applies_to = "provisional execution"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceChildRecoveryTest>>testAnEntryAppliedInAStaleChildLeavesNoTrace"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-731"

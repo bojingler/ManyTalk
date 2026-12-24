@@ -19,8 +19,10 @@ parallelCollectTransfer: — the all-or-none handoff (F-34.3-044), failure and c
 discarding every escrowed unit (F-34.3-045, F-34.3-077), cancellation right before and right
 after the handoff (F-34.3-046), the callbacks' default allocation (F-34.3-536) and the allocation
 domains the operation is admitted in (F-34.3-537, F-34.3-539 to F-34.3-541). ConformanceAnswerPlanTest
-covers answer plans (§19.12.6; F-34.3-709, F-34.3-712, F-34.3-721), with the failures ConformancePlanFailure and
-the two below it.
+covers answer plans (§19.12.6): their construction and passage (F-34.3-709, F-34.3-712, F-34.3-721), what a
+selector selects (F-34.3-713 to F-34.3-720), the bound (F-34.3-711, F-34.3-722) and the child that a plan governs
+(F-34.3-338, F-34.3-710, F-34.3-724, F-34.3-725), with the failures ConformancePlanFailure, the two below it and
+ConformancePlanWitness, whose class overrides what a handler is asked.
 
 ConformanceStructuredCase is the shared harness (no tests): SharedStorage logs appended through
 class-side helpers, so that a fork block or a callback never captures the test case, which is

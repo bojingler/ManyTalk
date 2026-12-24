@@ -6,7 +6,8 @@ recovery record invalidated with the failure it was built from (F-34.3-062, orde
 recoveryInvalidated), a later member's outcome invalidated with the earlier outcome it read
 (F-34.3-063, order laterOutcomeInvalidated), and attempt-local derived cancellation removed by a
 retry while an external cancellation request persists (F-34.3-065, orders
-derivedCancellationDiscardedOnRetry and externalRequestSurvivesRetry). Each transaction runs in a
+derivedCancellationDiscardedOnRetry and externalRequestSurvivesRetry), and a plan's answer to a
+member that is found stale (F-34.3-730, order answeredThenStale; §19.12.4). Each transaction runs in a
 task named after its role; a whole retry is forced at the commit — the parent writes a shared cell,
 so its commit validates every retained read (ADR-019 D.5), and the script holds it at
 #atomicBeforeCommit while the test writes a location some retained read covers —, a member's
@@ -220,6 +221,60 @@ ConformanceChildRecoveryTest >> testAReexecutionRestartsImportedCellsFromTheirTe
 	self assert: 2 equals: (self arrivalsAt: #'count043 C0 11').
 	self assert: 1 equals: (self arrivalsAt: #'count043 C1 11').
 	self assert: { 10. 11. 11 } equals: (self entriesOf: log)
+]
+
+{ #category : #tasks }
+ConformanceChildRecoveryTest class >> answeredIn: aRole reading: aCell tracing: aTrace log: aLog [
+	"F-34.3-730's task: C0 reads aCell and signals; the plan of the collection answers, once, and the
+	restart's block writes into the cell of aTrace that the read value names."
+	| result |
+	ConformanceClosedChildCase named: aRole.
+	result := Transaction atomic: [
+		#(0 1)
+			parallelCollect: [ :i |
+				ConformanceClosedChildCase memberAt: i.
+				i = 0
+					ifTrue: [ | read |
+						read := aCell at: 1.
+						[ ZeroDivide signal ]
+							withRestart: #use
+							offering: { #factor -> #scalar }
+							do: [ :factor |
+								aTrace at: read put: factor.
+								Checkpoint reach: #c0Applied730.
+								read * factor ] ]
+					ifFalse: [ i ] ]
+			answering: (AnswerPlan on: ZeroDivide choose: #use with: { 10 }) ].
+	result do: [ :each | ConformanceClosedChildCase logEntry: each in: aLog ].
+	^ #done
+]
+
+{ #category : #tests }
+ConformanceChildRecoveryTest >> testAnEntryAppliedInAStaleChildLeavesNoTrace [
+	<conforms: 'F-34.3-730'>
+	| cell trace log script |
+	"§34.3 'a plan entry applied in a stale candidate child leaving no application-visible trace', order
+	answeredThenStale (§19.12.4: 'A plan entry it applies remains provisional with the candidate.'): the
+	plan has answered C0's signal when the test writes what C0 read. The re-executed callback reads
+	the new value and is answered again, although the entry applies once; what the restart wrote for the
+	old value is not there."
+	cell := self newCell: 1.
+	trace := SharedStorage size: 2 initial: 0.
+	log := self newLog.
+	script := ScheduleScript named: #answeredThenStale.
+	script checkpoint: #c0Applied730 for: 'C0' occurrence: 1.
+	script checkpoint: #cellWritten730.
+	script order: #cellWritten730 before: #c0Applied730.
+	self runSchedule: script during: [ | task |
+		task := Task execute: [
+			ConformanceChildRecoveryTest answeredIn: 'parent730' reading: cell tracing: trace log: log ].
+		Checkpoint await: #c0Applied730.
+		cell at: 1 put: 2.
+		Checkpoint reach: #cellWritten730.
+		self assert: #done equals: task observation value ].
+	self assert: 2 equals: (self arrivalsAt: #c0Applied730).
+	self assert: { 0. 10 } equals: { trace at: 1. trace at: 2 }.
+	self assert: { 20. 1 } equals: (self entriesOf: log)
 ]
 
 { #category : #tests }

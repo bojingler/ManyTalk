@@ -36,6 +36,7 @@ use mt_core::{AllocationClass, FaultOperation, InjectionPoint, Oop};
 use mt_heap::{AllocRequest, Heap};
 use mt_process::{Failed, Marker, Process};
 
+use crate::answer_plans;
 use crate::runtime::{rt_bytes, rt_set_slot, rt_slot};
 use crate::unwind::{RESTART_DECLARATION, RESTART_NAME, RESTART_REPORT};
 use crate::{Interpreter, Step, VmError};
@@ -89,6 +90,13 @@ impl Interpreter {
             (self.offered_restarts(heap, process, exception, base)).map_err(Step::Error)?;
         if offered.frames.is_empty() {
             return Ok(exception.into());
+        }
+        // The first step: the answer plan that governs the block (§19.12.6).
+        if let Some(governed) = answer_plans::governing(process, base)
+            && let Some(step) = (self.apply_plan(heap, process, exception, governed, &offered))
+                .map_err(Step::Error)?
+        {
+            return Err(step);
         }
         (self.record_offer(heap, process, exception, offered)).map_err(Step::Error)
     }

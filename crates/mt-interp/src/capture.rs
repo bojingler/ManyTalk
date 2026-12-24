@@ -602,7 +602,8 @@ fn captured_value(
     rt_slot(heap, ctx, context::NAMED_SLOTS + index as usize)
 }
 
-fn admissible(
+/// The boundary engine's verdict on `value`, shared with `recipient` (§7, §6.9.4).
+pub(crate) fn admissible(
     interp: &Interpreter,
     heap: &Heap,
     value: Oop,

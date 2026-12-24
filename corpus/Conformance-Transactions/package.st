@@ -13,7 +13,10 @@ abortive exit, §18.4 as revised on 2026-12-24 (F-34.3-662 to F-34.3-666, F-34.3
 ConformanceHandlerTransferTest a handler that has entered a transaction or a closed child, §18.5 (F-34.3-390
 to F-34.3-392, F-34.3-395, F-34.3-398, F-34.3-399, F-34.3-404, F-34.3-668 to F-34.3-670);
 ConformanceTransferredBlockTest the blocks that such a handler's operation or a restart's arguments carry
-out (F-34.3-393, F-34.3-394, F-34.3-396, F-34.3-397), with one method of BlockClosure as its fixture; ConformanceTransactionEffectTest the
+out (F-34.3-393, F-34.3-394, F-34.3-396, F-34.3-397), with one method of BlockClosure as its fixture;
+ConformanceAnsweredTransactionTest the plan of a transaction and of a flattened atomic: (F-34.3-723, F-34.3-726
+to F-34.3-729) and what outer meets on its way out, §18.5 (F-34.3-400 to F-34.3-403), with the signal
+ConformanceResumableSignal, which offers #resume; ConformanceTransactionEffectTest the
 rejection of observations of terminal
 producers (F-34.3-111). ConformanceTransactionCase is the shared harness, ConformanceTransactionalPair
 and ConformanceCleanupFailure its fixtures.

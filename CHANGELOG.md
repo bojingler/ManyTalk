@@ -69,8 +69,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   reductions, `Transaction atomic:answering:` and `atomicNested:answering:`. `under:` takes one too, alone
   or with other requests: `items parallelCollect: aBlock under: aRequest , aPlan`. A plan with an argument
   that a child may not have, such as an Array of its creator, is refused with `BoundaryViolation` before
-  there is a child, for an empty collection as well. A safe callable and a generator take no plan. No
-  entry is applied yet.
+  there is a child, for an empty collection as well. A safe callable and a generator take no plan.
+- **A failure that a plan answers does not leave its block** (§19.12.4, §19.12.6, §19.12.7, §18.5;
+  F-34.3-400 to F-34.3-403, F-34.3-710, F-34.3-711, F-34.3-713 to F-34.3-720, F-34.3-722 to F-34.3-730;
+  ADR-041 A, E, F). When no handler in the block takes an exception, the first entry applies that selects
+  its class and names a restart which the block has on offer (`withRestart:offering:do:`, or `#resume` of
+  a class whose escape schema declares a resumption value) with arguments that it declares. The
+  restart runs where the exception was signalled: `lines parallelCollect: [ :line | [ parser parse: line ]
+  withRestart: #skip offering: #() do: [ nil ] ] answering: (AnswerPlan on: ParseError choose: #skip with:
+  #() times: 100)` answers `nil` for the lines that do not parse, and no other invocation is cancelled. A
+  transaction goes on in the same way instead of being rolled back. The matching runs none of the
+  program's code. Without an applicable entry everything is as before. `failure lapsedOffer planChoosing:
+  #skip` makes a plan for executing the operation again.
 - **A failure tells what was on offer: `lapsedOffer`** (§19.12.3, §19.12.11; ADR-041 H;
   `docs/programming-model/37-hidden-offer.md`, `38-withheld-ledger.md`). When an exception leaves a
   transaction, a closed child or a process, the restarts established there with
@@ -87,9 +97,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     the fields. A field without an alternative, and a class without a schema, make a summary without
     fields (`isFallback`), whose `reason` says why. The restarts are on offer all the same. The offer
     crosses every boundary, also where the failure does not.
-  - **An offer cannot be answered yet.** That a plan answers one, and the offers of a waiting child,
-    follow. `answer:`, `answer:with:`, `answer:withArguments:` and `decline`, sent to a description,
-    signal `TransactionBoundaryError` for the offer of a transaction, else `OfferStateError`.
+  - **A description cannot be answered.** Offers of a waiting child follow. `answer:`,
+    `answer:with:`, `answer:withArguments:` and `decline`, sent to a description, signal
+    `TransactionBoundaryError` for the offer of a transaction, else `OfferStateError`.
   - **Known limit.** The specification lets a summary keep every footprint descriptor. ManyTalk keeps that
     of a whole region. The descriptor of a range or a subregion holds the object it covers, and that of a
     shared storage a reference to it, so these are left out like any object of a process (ADR-041 H.2).

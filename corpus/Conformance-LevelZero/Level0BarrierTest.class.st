@@ -15,7 +15,8 @@ WS-L1.1 has merged (the barriers' enforcement points, E.1), row 13 until WS-L1.2
 helper's checkpoint), and WS-D8.2 completes them. Since slice WS-K21 row 10's order under
 --level0=broad is read after the region's first issue (Level0Case >> passesAfterTheIssueIn:).
 Since slice WS-L1a row 9 is also run with a ZeroDivide that its handler resumes, ZeroDivide being
-resumable now (ANSI's <ZeroDivide>): a resumable signal is a barrier as any signal (§25.4)."
+resumable now (ANSI's <ZeroDivide>): a resumable signal is a barrier as any signal (§25.4). It is run
+under an answer plan too, whose entry counts once for each signal (§19.12.4; ADR-041 E)."
 Class {
 	#name : #Level0BarrierTest,
 	#superclass : #Level0Case,
@@ -133,6 +134,18 @@ Level0BarrierTest class >> resumedSignalAs: aRole [
 	answer := [ 1 / 0 ] on: ZeroDivide do: [ :e | e resume: 9 ].
 	self end: ending.
 	^ sum + answer
+]
+
+{ #category : #bodies }
+Level0BarrierTest class >> quotients: anInteger [
+	"What so many candidate sends come to that each divide by zero, under a restart #use."
+	^ ((1 to: anInteger) collect: [ :i |
+		[ | sum |
+			sum := Level0Kernels quotientsTo: 1000 by: 0.
+			sum + i ]
+				withRestart: #use
+				offering: { #sum -> #scalar }
+				do: [ :sum | sum ] ]) asReadOnlyCopy
 ]
 
 { #category : #bodies }
@@ -281,6 +294,28 @@ Level0BarrierTest >> testAResumedSignalResolvesFirst [
 	slice, resolves the attempt first as any signal does, and its handler's resume: 9 is the
 	division's value."
 	self passesOfBody: #resumedSignalAs: as: 'barrier09r' answering: 500509
+]
+
+{ #category : #tests }
+Level0BarrierTest >> testAnAnsweredSignalIsCountedOnce [
+	"E.1 row 9 under an answer plan (§19.12.4: 'A plan entry it applies remains provisional with the
+	candidate'; §19.12.6). A candidate that signals is dropped and its send executed again, so the entry
+	applies at the signal's logical position and once for each: two applications answer two signals, and
+	a third one leaves the process."
+	| plan before after |
+	self requireLevelZero.
+	self forgetPredictions.
+	plan := AnswerPlan on: ZeroDivide choose: #use with: #(7) times: 2.
+	before := RuntimeDiagnostics levelZero.
+	self
+		assert: #(7 7) asArray
+		equals: ([ Level0BarrierTest quotients: 2 ] futureAnswering: plan) value asArray.
+	after := RuntimeDiagnostics levelZero.
+	self assert: (self delta: #attempts from: before to: after) >= 1.
+	self
+		assert: #ZeroDivide
+		equals: ([ Level0BarrierTest quotients: 3 ] futureAnswering: plan) awaitOutcome
+			failureDescription className
 ]
 
 { #category : #tests }

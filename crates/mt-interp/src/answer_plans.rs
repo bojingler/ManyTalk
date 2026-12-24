@@ -8,20 +8,37 @@
 //! the plan goes; whether an argument may enter an execution is a question of the boundary
 //! (`mt_authority::boundary`) and of the offer point.
 //!
+//! **Applying** ([`Interpreter::apply_plan`]) is the first step of an offer point: the first entry that
+//! selects the exception's class, names an offered restart, brings what that restart declares and is not
+//! used up runs the restart at the signal point. The class and its superclasses are read as slots;
+//! nothing is sent, so none of the program's code decides (§19.12.6). The counts belong to the
+//! activation of the governed block, so a retry, which enters the block again, has new ones; a count is
+//! raised by the ordinary store of the attempt all the same. Two callers: `Interpreter::offer_point`,
+//! for the plan of a process body or of a transaction's scope ([`governing`]), and the search for a
+//! handler, for the plan of an inner `atomic:`, which has no boundary ([`Interpreter::ask_flattened`]).
+//!
 //! **The selectors** are kept as class objects and schemas, never as names and never as the
 //! `ExceptionSet` they were written with: a class that is bound to another name, or a set that is
 //! changed later, leaves the plan as it is.
 
 use mt_authority::AccessFault;
-use mt_core::layout::{answer_plan, answer_plan_row, class_object, well_known_classes};
-use mt_core::{Oop, Tag};
+use mt_authority::boundary::Recipient;
+use mt_bytecode::layout::method;
+use mt_core::layout::{
+    answer_plan, answer_plan_row, class_object, failure_description, offer_description,
+    offered_restart, well_known_classes,
+};
+use mt_core::{Oop, Pid, Tag};
 use mt_heap::Heap;
-use mt_process::{Marker, Process};
+use mt_process::{FaultCompletion, Marker, Pending, Process};
 
-use crate::capture::capture_plan;
+use crate::capture::{self, capture_plan};
+use crate::declarations::{arguments_satisfy, satisfies};
+use crate::offers::Offered;
 use crate::primitives::{PrimCall, PrimResult};
-use crate::runtime::{rt_bytes, rt_set_slot, rt_slot};
-use crate::{Interpreter, VmError};
+use crate::runtime::{rt_bytes, rt_int, rt_set_owned_slot, rt_set_slot, rt_slot, small};
+use crate::transactions::{InAttempt, Mode};
+use crate::{Interpreter, Step, VmError};
 
 type Out = Result<PrimResult, VmError>;
 
@@ -39,7 +56,8 @@ impl From<AccessFault> for Refusal {
 
 /// `AnswerPlan class >> primSelecting: aKind of: aSelector choose: aName with: anArray times: bound`
 /// (§19.12.6; ADR-041 F), a plan of one entry, and by arity `AnswerPlan >> primFollowedBy: aPlan`, the
-/// receiver's entries before those of the argument.
+/// receiver's entries before those of the argument, and `OfferDescription >> primPlanChoosing: index with:
+/// anArray`, a plan that answers a lapsed offer in another execution (§19.12.11).
 ///
 /// `aKind` is a Symbol of `answer_plan_row::SELECTOR_KIND`, and `aSelector` an Array of exception
 /// classes for `#kindOf`, a class for `#exactly` and `#tag` — whose established schema the entry then
@@ -54,6 +72,7 @@ pub(crate) fn answer_plan_make(
     let mark = interp.scratch.len();
     let read = match call.arity {
         1 => read_plans(interp, heap, process, call),
+        2 => read_answer(interp, heap, process, call)?,
         5 => read_entry(interp, heap, process, call)?,
         _ => return Ok(PrimResult::Fail),
     };
@@ -156,6 +175,61 @@ fn read_entry(
     interp.scratch.extend(selected);
     interp.scratch.extend(arguments);
     Ok(Ok(Entries::One(set)))
+}
+
+/// The entry of a plan derived from a lapsed offer (§19.12.11; ADR-041 F): the restart of the number
+/// `index` that the offer lists, for exactly the class of the failure it was made for, by its tag where
+/// the class has a schema.
+fn read_answer(
+    interp: &mut Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<Result<Entries, Refusal>, VmError> {
+    let invalid = |text| Ok(Err(Refusal::Invalid(text)));
+    let offer = call.receiver(process);
+    let [index, arguments] = [0, 1].map(|i| call.arg(process, i));
+    if !interp.is_instance_of_well_known(heap, offer, well_known_classes::OFFER_DESCRIPTION)
+        || heap.tag(offer) != Tag::VALUE
+    {
+        return invalid("a plan is derived from the description of an offer");
+    }
+    let restarts = heap.slot(offer, offer_description::ROWS);
+    let Some(restart) = (index.small_integer_value())
+        .and_then(|i| usize::try_from(i - 1).ok())
+        .filter(|&i| i < heap.len(restarts))
+    else {
+        return invalid("the offer lists no such restart");
+    };
+    if !interp.is_array(heap, arguments) {
+        return invalid("the arguments of a restart are an Array");
+    }
+    let n = interp.logical_len(heap, arguments);
+    let arguments = match crate::primitives::read_arguments(interp, heap, process, arguments, n) {
+        Ok(arguments) => arguments,
+        Err(fault) => return Ok(Err(fault.into())),
+    };
+    let restart = heap.slot(restarts, restart);
+    let row: Vec<Oop> = (0..offered_restart::LENGTH)
+        .map(|i| heap.slot(restart, i))
+        .collect();
+    if !arguments_satisfy(interp, heap, row[offered_restart::DECLARATION], &arguments) {
+        return invalid("the arguments are not what the restart declares");
+    }
+    let summary = heap.slot(offer, offer_description::SUMMARY);
+    let class = heap.slot(summary, failure_description::EXCEPTION_CLASS);
+    let (kind, selector) = match established_schema(interp, heap, class)? {
+        Some(schema) => ("tag", schema),
+        None => ("exactly", class),
+    };
+    let Some(kind) = interp.symbol_named(heap, kind) else {
+        return Err(VmError::Layout("an image without the selectors of a plan"));
+    };
+    interp
+        .scratch
+        .extend([kind, row[offered_restart::NAME], small(1), selector]);
+    interp.scratch.extend(arguments);
+    Ok(Ok(Entries::One(None)))
 }
 
 /// The plan of `entries`, which lie on the scratch holder from `mark` on. The objects are the
@@ -293,6 +367,193 @@ impl Interpreter {
         let body = child.attempt.is_none();
         crate::send::activate_method(self, heap, child, method, nargs, Marker::Governed { body })
     }
+}
+
+/// The activation that carries the plan of a governed block: of the scope above the abort boundary
+/// `base`, or of the body of the process (`None`). A closed child's entry lies directly above its
+/// boundary; for a transaction the block of [`Interpreter::apply_plan`]'s corpus form,
+/// `[ aBlock privateGovernedBy: aPlan ]`, lies between. An inner `atomic:` begins further up.
+pub(crate) fn governing(process: &Process, base: Option<usize>) -> Option<usize> {
+    let marked = |i: usize, body| {
+        (process.frames.get(i)).is_some_and(|f| f.marker == Marker::Governed { body })
+    };
+    match base {
+        Some(boundary) => (boundary + 1..=boundary + 2).find(|&i| marked(i, false)),
+        None => (0..process.frames.len()).find(|&i| marked(i, true)),
+    }
+}
+
+/// Whether the activation `index` carries the plan of a block without a boundary, an inner `atomic:`
+/// evaluated in place (§18.1, §19.12.4).
+pub(crate) fn governs_in_place(process: &Process, index: usize) -> bool {
+    let boundary = |distance| {
+        (index.checked_sub(distance)).filter(|&i| process.frames[i].marker == Marker::AbortBoundary)
+    };
+    process.frames[index].marker == Marker::Governed { body: false }
+        && (boundary(1).or_else(|| boundary(2)))
+            .is_none_or(|boundary| governing(process, Some(boundary)) != Some(index))
+}
+
+impl Interpreter {
+    /// The plan of a block without a boundary, whose activation is `governed`, is asked for the signal
+    /// `exception` is in, which is about to leave the block (§19.12.4, §19.12.6): `None` when no entry
+    /// applies, and the search goes on.
+    pub(crate) fn ask_flattened(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        exception: Oop,
+        governed: usize,
+    ) -> Option<Step> {
+        let applied = (self.offered_restarts(heap, process, exception, Some(governed)))
+            .and_then(|offered| self.apply_plan(heap, process, exception, governed, &offered));
+        applied.unwrap_or_else(|error| Some(Step::Error(error)))
+    }
+
+    /// The same for each such block between the frames `from` and `handler`, innermost first, that the
+    /// signal of an `outer` at `from` leaves because the handler that forwards it lies below them. The
+    /// first abort boundary between ends the row: the exception crosses it before anything beyond is
+    /// asked (§18.5).
+    pub(crate) fn ask_flattened_above(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        exception: Oop,
+        mut from: usize,
+        handler: usize,
+    ) -> Option<Step> {
+        loop {
+            from = (handler + 1..from)
+                .rev()
+                .take_while(|&i| process.frames[i].marker != Marker::AbortBoundary)
+                .find(|&i| governs_in_place(process, i))?;
+            let applied = self.ask_flattened(heap, process, exception, from);
+            if applied.is_some() {
+                return applied;
+            }
+        }
+    }
+
+    /// Applies the first applicable entry of the plan that the activation `governed` carries to what
+    /// its block offers for the signal `exception` is in (§19.12.6): its restart is invoked at the
+    /// signal point, or the signal resumed for `#resume`. `None` when no entry applies; then nothing
+    /// has changed.
+    pub(crate) fn apply_plan(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        exception: Oop,
+        governed: usize,
+        offered: &Offered,
+    ) -> Result<Option<Step>, VmError> {
+        if offered.frames.is_empty() {
+            return Ok(None);
+        }
+        let parameters = rt_int(heap, process.frames[governed].code, method::NUM_ARGS)?;
+        let plan = self.read_temp(heap, process, governed, 0)?;
+        // `nil` until the block begins.
+        let counts = self.read_temp(heap, process, governed, parameters as usize)?;
+        let Some(rows) = rows(self, heap, plan).filter(|_| self.is_array(heap, counts)) else {
+            return Ok(None);
+        };
+        let class = self.class_of(heap, exception)?;
+        for entry in 0..heap.len(rows) {
+            let row = heap.slot(rows, entry);
+            let applied = rt_int(heap, counts, entry)?;
+            // A bound beyond the small integers is never reached.
+            let bound = heap.slot(row, answer_plan_row::BOUND).small_integer_value();
+            if bound.is_some_and(|bound| applied >= bound) || !selects(self, heap, row, class)? {
+                continue;
+            }
+            let Some(restart) = self.fitting(heap, process, offered, row) else {
+                continue;
+            };
+            let arguments = heap.slot(row, answer_plan_row::ARGUMENTS);
+            // The process's own Array, which an attempt it is older than logs.
+            if let Err(fault) = rt_set_owned_slot::<_, mt_heap::ByFlag>(
+                &mut InAttempt::access(&mut process.attempt),
+                &self.authority,
+                heap,
+                counts,
+                entry,
+                small(applied + 1),
+            ) {
+                let completion = FaultCompletion::PushValue;
+                return Ok(Some(self.raise_fault(heap, process, fault, completion)));
+            }
+            let frame = process.frame_ref(offered.frames[restart]);
+            let standard = offered.row(restart)[offered_restart::STANDARD] == self.true_object();
+            let pending = if standard {
+                Pending::Resume {
+                    signal: frame,
+                    value: heap.slot(arguments, 0),
+                    evaluate: false,
+                }
+            } else {
+                Pending::Restart { frame, arguments }
+            };
+            return Ok(Some(self.unwind(heap, process, pending)));
+        }
+        Ok(None)
+    }
+
+    /// The offered restart that the entry `row` answers with: the one of its name, if the arguments are
+    /// of the declared kinds and each may be passed to this process (§19.12.5).
+    fn fitting(
+        &self,
+        heap: &Heap,
+        process: &Process,
+        offered: &Offered,
+        row: Oop,
+    ) -> Option<usize> {
+        let name = heap.slot(row, answer_plan_row::RESTART);
+        let arguments = heap.slot(row, answer_plan_row::ARGUMENTS);
+        let arguments: Vec<Oop> = (0..heap.len(arguments))
+            .map(|i| heap.slot(arguments, i))
+            .collect();
+        let restart =
+            (0..offered.frames.len()).find(|&i| offered.row(i)[offered_restart::NAME] == name)?;
+        let recipient = Recipient::Child(Pid(process.pid));
+        let admissible = |&value: &Oop| capture::admissible(self, heap, value, recipient).is_ok();
+        let row = offered.row(restart);
+        let declared = row[offered_restart::DECLARATION];
+        // The row of `#resume` has the one kind of the resumption value in this place.
+        let fits = if row[offered_restart::STANDARD] == self.true_object() {
+            matches!(arguments[..], [value] if satisfies(self, heap, declared, value))
+        } else {
+            arguments_satisfy(self, heap, declared, &arguments)
+        };
+        (fits && arguments.iter().all(admissible)).then_some(restart)
+    }
+}
+
+impl Offered {
+    /// What the block says of its restart `index`, an `offered_restart`.
+    fn row(&self, index: usize) -> &[Oop] {
+        &self.rows[index * offered_restart::LENGTH..][..offered_restart::LENGTH]
+    }
+}
+
+/// Whether the entry `row` selects an exception of exactly `class` (§19.12.6).
+fn selects(interp: &Interpreter, heap: &Heap, row: Oop, class: Oop) -> Result<bool, VmError> {
+    let selector = heap.slot(row, answer_plan_row::SELECTOR);
+    Ok(
+        match rt_bytes(heap, heap.slot(row, answer_plan_row::SELECTOR_KIND))? {
+            b"every" => true,
+            b"exactly" => selector == class,
+            b"tag" => established_schema(interp, heap, class)? == Some(selector),
+            _ => {
+                let mut at = class;
+                while !at.is_null() && at != interp.nil {
+                    if (0..heap.len(selector)).any(|i| heap.slot(selector, i) == at) {
+                        return Ok(true);
+                    }
+                    at = rt_slot(heap, at, class_object::SUPERCLASS)?;
+                }
+                false
+            }
+        },
+    )
 }
 
 /// Whether `oop` is an integer of at least 1, of whatever size (§1.8.4).

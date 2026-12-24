@@ -59,6 +59,43 @@ OfferDescription >> disposition [
 	^ disposition
 ]
 
+{ #category : #'answered re-execution' }
+OfferDescription >> planChoosing: aName [
+	"planChoosing:with: for a restart that takes no arguments."
+	^ self planChoosing: aName with: #()
+]
+
+{ #category : #'answered re-execution' }
+OfferDescription >> planChoosing: aName with: anArray [
+	"An AnswerPlan for executing the operation again (§19.12.11): it answers a failure of the class that
+	mine was of, and of no subclass, with the restart aName and the arguments anArray, once.
+
+		[ Transaction atomic: transfer ]
+			on: InsufficientFunds
+			do: [ :failure |
+				Transaction
+					atomic: transfer
+					answering: (failure lapsedOffer planChoosing: #useOverdraft) ]
+
+	The restart I list has ended with its execution. The plan names the one that the new execution
+	establishes, if it comes to the same failure. InvalidArgument when I list no restart aName, or when
+	it declares other arguments."
+	| names index |
+	names := self restarts collect: [ :each | each name ].
+	index := names indexOf: aName.
+	index = 0 ifTrue: [
+		^ InvalidArgument signal: (String streamContents: [ :stream |
+			stream nextPutAll: 'the offer lists no restart '; print: aName; nextPutAll: ', but '.
+			names do: [ :each | stream print: each ] separatedBy: [ stream nextPutAll: ', ' ] ]) ].
+	^ self primPlanChoosing: index with: anArray
+]
+
+{ #category : #private }
+OfferDescription >> primPlanChoosing: anInteger with: anArray [
+	<primitive: #answerPlanMake>
+	^ self primitiveFailed
+]
+
 { #category : #testing }
 OfferDescription >> includes: aName [
 	"Whether a restart named aName is on offer."

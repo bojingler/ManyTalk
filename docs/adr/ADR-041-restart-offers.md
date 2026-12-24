@@ -179,7 +179,9 @@ process's default allocation domain.
   before it is needed, so applying an entry allocates nothing for it.
 - **A count is raised by an ordinary, logged store.** The plan's activation can lie outside a
   stretch that is executed speculatively, and the array with it. The store goes the way of every
-  write to an object, so that a Level 0 recovery restores the count (§19.12.6).
+  write to an object, so that a Level 0 recovery restores the count (§19.12.6). This is a precaution
+  that no test can show today: Level 0 ends such a stretch before a signal (ADR-022 E.1, row 9), and
+  every transaction or layer in which an entry applies is one that the plan's activation began in.
 - **A plan does not end with an exit.** The live-frames walk skips handlers and restarts of an
   execution that is exiting. It must not skip plans: in a cleanup block an applicable entry is still
   applied (§8.4, §19.12.7, F-34.3-687). The walk therefore yields a `Governed` activation from an
@@ -187,8 +189,16 @@ process's default allocation domain.
 - **`body: true`** marks the activation around a process body. The search passes over it, because
   the default action comes first (section A), and `unhandled` consults it. Every other one is
   consulted by the search.
+- **Whose plan an activation carries** its place tells. That of a scope or of a closed child lies
+  directly above the abort boundary, with at most the block of the form below between them, and
+  `offer_point` asks it once the exception has been intercepted (§18.2). One further up belongs to a
+  flattened `atomic:`: the search asks it where it comes to it, and goes on below it when no entry
+  applies.
 - **Forwarding from inside** (ADR-040 F.6) skips the handlers between the forwarding handler and the
-  boundary, but no plan.
+  boundary, but no plan. `outer` signals where it stands and searches below the handler, so the
+  search first asks the plans of the flattened blocks between, up to the first abort boundary; the
+  same holds for the reconstruction that goes on below that handler after a crossing. `pass`
+  signals nothing in those blocks, and their plans are not asked (§19.12.4).
 
 | Operation | Becomes |
 |---|---|
@@ -252,7 +262,9 @@ aPlan , anotherPlan
   passed (F-34.3-709). At a transaction, which it does not cross to reach, its entry does not apply.
 - `planChoosing:` and `planChoosing:with:` of a lapsed offer make a plan of one entry: the tag of
   the summary's class where it has a schema, else the exact class. They refuse a name the offer
-  does not list and arguments that do not fit.
+  does not list and arguments that do not fit, with `InvalidArgument`: deriving a plan is
+  constructing one, and nothing has been chosen yet. The runtime compares the arguments with the
+  declaration in the offer's row, by the function that the offer point uses.
 
 ### G. How an operation takes a plan or a channel
 

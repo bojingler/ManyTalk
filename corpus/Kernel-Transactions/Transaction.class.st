@@ -48,6 +48,12 @@ A handler inside the transaction that chooses a restart established outside it (
 abandons the transaction in the same way, with the same rule for the arguments. The restart's
 description says so before the choice (abandonsTransaction).
 
+A decision made beforehand. atomic:answering: and atomicNested:answering: take an AnswerPlan, which says
+for an exception that no handler inside accepts which restart of the block it chooses. The restart runs
+inside, the transaction goes on, and nothing is rolled back (§19.12.7). When no entry applies the
+exception crosses the boundary as described above, and lapsedOffer of the reconstruction lists the
+restarts that could have been chosen; planChoosing: makes of it the plan for another execution.
+
 A cancellation delivered inside rolls the transaction back and goes on outward; a code change by
 another process dooms it, so it never runs old code and new together (ADR-019 B.10).
 

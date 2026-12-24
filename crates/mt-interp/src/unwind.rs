@@ -52,6 +52,7 @@ use mt_process::{
     Process, ProcessState, Termination,
 };
 
+use crate::answer_plans::governs_in_place;
 use crate::placeholders::{exception_object, global_names};
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{require, rt_bytes, rt_set_slot, rt_set_slot_as, rt_slot, small};
@@ -630,29 +631,38 @@ impl Interpreter {
         mut cursor: usize,
         pass: bool,
     ) -> Step {
-        if let Some(answer) = pop_operand(process, index)
-            && answer == self.true_object
-        {
+        let answer = pop_operand(process, index);
+        if answer == Some(self.true_object) {
             return self.accept_handler(heap, process, index, exception, cursor, pass);
+        }
+        // `outer` signals where it stands and searches below the handler that forwards. An answer plan
+        // of a block between is asked first (§19.12.4); `pass` signals nothing.
+        if answer.is_none()
+            && !pass
+            && let Some(step) = self.ask_flattened_above(heap, process, exception, index, cursor)
+        {
+            return step;
         }
         // Nobody accepts: the body runs the default action, and the signal lasts until it has
         // returned (§5.5.5; ADR-040 B).
         let unhandled = Marker::DefaultAction { pass };
-        let boundary = |i: usize| match process.frames[i].marker {
-            Marker::AbortBoundary => true,
-            Marker::ScopeBoundary => self.is_error(heap, exception),
-            _ => false,
-        };
-        let forwarded = |i: usize| match process.frames[i].kind {
-            FrameKind::Native(NativeKind::Forwarded {
-                exception: crossed,
-                handler,
-                pass,
-            }) if crossed == exception => process.live_index(handler).map(|i| (i, pass)),
-            _ => None,
-        };
         let mut pass = pass;
+        // Where the search goes on: below the handler it asked last, or a plan that did not apply.
+        let mut from = cursor;
         let i = loop {
+            let boundary = |i: usize| match process.frames[i].marker {
+                Marker::AbortBoundary => true,
+                Marker::ScopeBoundary => self.is_error(heap, exception),
+                _ => false,
+            };
+            let forwarded = |i: usize| match process.frames[i].kind {
+                FrameKind::Native(NativeKind::Forwarded {
+                    exception: crossed,
+                    handler,
+                    pass,
+                }) if crossed == exception => process.live_index(handler).map(|i| (i, pass)),
+                _ => None,
+            };
             // §18.5: a handler that has entered a transaction or a layer forwards the exception
             // out of it. The search goes on below the handler, where nothing is asked before the
             // scope between is discarded: the exception crosses its boundary first.
@@ -662,27 +672,46 @@ impl Interpreter {
                 return self.abort_boundary_crossing(heap, process, exception, forwarder);
             }
             // The innermost handler that has not ended (§8.3, §18.4), unless a boundary lies
-            // nearer. Below the cleanup of a cancellation there is none, but the boundaries there
-            // are the failure's to cross as they were the cancellation's.
-            let found = process
-                .live_frames_below(cursor)
-                .find(|&i| {
-                    process.frames[i].marker == Marker::Handler { active: false }
-                        || boundary(i)
-                        || forwarded(i).is_some()
-                })
-                .or_else(|| {
-                    (process.cancel.mask_depth != 0)
-                        .then(|| (0..cursor).rev().find(|&i| boundary(i)))
-                        .flatten()
-                });
+            // nearer, or the answer plan of a block without one, which no exit ends (§19.12.6).
+            let stops = |i: &usize| {
+                process.frames[*i].marker == Marker::Handler { active: false }
+                    || boundary(*i)
+                    || forwarded(*i).is_some()
+            };
+            let plan = |i: usize| governs_in_place(process, i);
+            let mut found = process
+                .live_frames_below(from)
+                .find(|i| stops(i) || plan(*i));
+            // Below the cleanup of a cancellation there is no handler, but the boundaries there are
+            // the failure's to cross as they were the cancellation's.
+            if process.cancel.mask_depth != 0 && found.is_none_or(plan) {
+                let crossed = || (0..from).rev().find(|&i| boundary(i));
+                let stop = process.live_frames_below(from).find(stops);
+                found = found.max(stop.or_else(crossed));
+            }
             let Some(i) = found else {
                 return self.native_fail_into_body(heap, process, index, unhandled);
             };
-            match forwarded(i) {
-                Some(forwarder) => (cursor, pass) = forwarder,
-                None => break i,
+            if plan(i) {
+                // §18.1: a `Warning` whose default action goes on is not asked for (ADR-041, question 4).
+                if !self.stays_inside_attempt(heap, process, exception, i)
+                    && let Some(step) = self.ask_flattened(heap, process, exception, i)
+                {
+                    return step;
+                }
+                from = i;
+                continue;
             }
+            let Some((handler, passed)) = forwarded(i) else {
+                break i;
+            };
+            // A reconstruction that `outer` forwards is a signal in the blocks between as well.
+            if !passed
+                && let Some(step) = self.ask_flattened_above(heap, process, exception, i, handler)
+            {
+                return step;
+            }
+            (cursor, pass, from) = (handler, passed, handler);
         };
         match process.frames[i].marker {
             // ADR-019 L.1 (§18.1 as revised, D33; WS-T1.3): a `Warning` or `Notification` that
