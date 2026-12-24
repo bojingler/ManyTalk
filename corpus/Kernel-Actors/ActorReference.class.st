@@ -33,9 +33,12 @@ Future or a SharedReference; §15.1, §34.1), otherwise the send signals Boundar
 anything is accepted. A send is accepted at one indivisible point (§15.2); a send that fails
 before it — the actor is not #accepting (ActorUnavailable), its mailbox is full (MailboxFull, or
 the sender waits when the mailbox admits by waiting, Companion §3), the ledger has no record
-left (ResourceExhausted), the arguments are inadmissible — has no effect at all. Accepted
-messages start in acceptance order, so the sends of one process to one actor keep its program
-order (§15.3). Sending is an effect: inside a transaction it signals TransactionEffectError.
+left (ResourceExhausted), the arguments are inadmissible — has no effect at all. The with: forms
+allocate the Array of the arguments in the sender's allocation domain; where that is a sealed region
+or one no longer the sender's, send:withArguments: and request:withArguments: take an Array made
+before (AllocationDomain). Accepted messages start in acceptance order, so the sends of one process
+to one actor keep its program order (§15.3). Sending is an effect: inside a transaction it signals
+TransactionEffectError.
 The runtime-internal checkpoint #actorAccepted follows every acceptance (ADR-017 G).
 
 A request a turn makes to its own actor, or a cycle of requests between actors, cannot complete:

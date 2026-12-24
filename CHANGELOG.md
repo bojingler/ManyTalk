@@ -24,6 +24,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   since. This holds for reads, writes, copies and other bulk operations, for closed children, and
   for the description of a failure. A transaction that handles `AccessSuspended` and then repeats
   the access in the same attempt is not covered yet.
+- **Allocation under a selected region that is sealed or was handed over is refused** (§4.12.2,
+  §4.17.1; ADR-018's amendment of slice WS-RG). A block of `allocateDuring:` that seals its region
+  with `TransferUnit define:` and goes on allocating never ended in 0.9.1 at an instantiation —
+  `Array new:`, a brace array, a concatenation —, while a copy was allocated in the sealed region;
+  after the unit was sent, everything the block allocated, and what the structured children it
+  started allocated, went into the new owner's region. Each such allocation now signals
+  `RegionSealed` while the region is sealed, and `OwnershipError` once it is no longer the
+  process's, before anything is allocated; the selection stays in force, and an allocation succeeds
+  again after the owner's `unseal`. Structured children are refused before one starts. Values
+  (numbers, an `Association`, a completed String), blocks and futures are made as ever, and an
+  exception goes to the process's own region then, so the refusal can be handled inside the block;
+  while the region accepts allocations nothing changes. The argument Array of `send:with:` and the
+  builder of a concatenation are ordinary allocations and are refused: `send:withArguments:` takes
+  an Array made before.
+- **A nested `allocateDuring:` gives the outer region back whatever became of it** (§4.12.2; the
+  same slice). When the inner block sealed the outer region or handed it over, the end of the inner
+  block signalled an error in 0.9.1, and the outer region was no longer selected. It is selected
+  again now, and refuses as above.
 
 ## [0.9.1] - 2026-12-23
 

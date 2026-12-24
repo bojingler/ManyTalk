@@ -246,6 +246,73 @@ fn compiled_sends_and_returns_answer_as_the_reference_executor() {
     );
 }
 
+/// Allocation under a selected region, from compiled code (ADR-018's notes of slice WS-RG; spec
+/// §4.12.2, §4.17): a compiled loop's instantiation and copy, both compiled sends of a primitive,
+/// succeed 300 times, are refused 300 times with `RegionSealed` while a unit seals the region,
+/// succeed 300 times after `unseal`, and are refused 300 times with `OwnershipError` once the unit
+/// was sent to an actor. Every refusal is handled inside the selection: its exception is in the
+/// process's own region, and the exception set is made before the selection. Before the slice the
+/// first refused instantiation never ended.
+#[test]
+fn compiled_allocation_is_refused_under_a_sealed_and_a_handed_over_region() {
+    let doit = class_doit(
+        "JitSealed",
+        &[
+            ("make:", "make: n ^ Array new: n"),
+            ("copyOf:", "copyOf: anArray ^ anArray shallowCopy"),
+            (
+                "run",
+                "run | region sample arguments receiver errors var unit var made var sealed var \
+                 foreign | \
+                 region := OwnedRegion create. sample := Array with: 1. arguments := Array new: 1. \
+                 receiver := (Actor spawn: ActorTestRecorder with: (ActorSpec named: ''r'')) \
+                 reference. errors := RegionSealed, OwnershipError. made := 0. sealed := 0. \
+                 foreign := 0. \
+                 region allocateDuring: [ | root | root := Array with: 1. \
+                 1 to: 1200 do: [ :i | \
+                 i = 301 ifTrue: [ unit := TransferUnit define: region ]. \
+                 i = 601 ifTrue: [ unit unseal ]. \
+                 i = 901 ifTrue: [ arguments at: 1 put: (TransferResult root: root unit: \
+                 (TransferUnit define: region)). \
+                 receiver send: #receive: withArguments: arguments ]. \
+                 [ self make: 1. made := made + 1 ] on: errors do: [ :e | \
+                 e class == RegionSealed ifTrue: [ sealed := sealed + 1 ] ifFalse: [ foreign := \
+                 foreign + 1 ]. e return: nil ]. \
+                 [ self copyOf: sample. made := made + 1 ] on: errors do: \
+                 [ :e | e class == RegionSealed ifTrue: [ sealed := sealed + 1 ] ifFalse: [ \
+                 foreign := foreign + 1 ]. e return: nil ] ] ]. \
+                 ^ { made. sealed. foreign }",
+            ),
+        ],
+        "c new run",
+    );
+    let want = "#(1200 600 600)";
+    assert_eq!(run(&[], &[], &doit), want, "the reference executor");
+    let interpreted = ["--workers", "1", "--jit", "off"];
+    assert_eq!(run(&interpreted, &[], &doit), want, "--jit off");
+    let stats = std::env::temp_dir().join(format!("manytalk-jit-sealed-{}", std::process::id()));
+    let stats_path = stats.to_str().unwrap();
+    let _ = std::fs::remove_file(&stats);
+    let jit = ["--workers", "1", "--jit", "on"];
+    let answer = run(&jit, &[("MANYTALK_JIT_STATS", stats_path)], &doit);
+    assert_eq!(answer, want, "--jit on");
+    if cfg!(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    )) {
+        let line = std::fs::read_to_string(&stats).unwrap();
+        assert!(
+            stat(&line, "compiled") > Some(10) && stat(&line, "entries") > Some(1000),
+            "the loop and its sends ran compiled: {line}"
+        );
+    }
+    let _ = std::fs::remove_file(&stats);
+    let stress = [("MANYTALK_JIT_STRESS", "exit")];
+    assert_eq!(run(&jit, &stress, &doit), want, "the exit stress");
+    let four = ["--workers", "4", "--jit", "on"];
+    assert_eq!(run(&four, &[], &doit), want, "four workers");
+}
+
 /// The count `name` (`compiled`, `entries`, …) of a `MANYTALK_JIT_STATS` line; `None` when the
 /// line has none.
 fn stat(line: &str, name: &str) -> Option<u64> {

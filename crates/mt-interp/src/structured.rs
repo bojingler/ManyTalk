@@ -845,18 +845,7 @@ fn fork_blocks(
     };
     // The children's default allocation lease (§4.3, §4.21.2; ADR-018 A9.1): the owner's
     // selected allocation domain, validated with the plan's requests before any effect.
-    let child_default = match interp.children_default(process, requests.private) {
-        Ok(child_default) => child_default,
-        Err(_) => {
-            return interp.signal_well_known_from_primitive(
-                heap,
-                process,
-                call,
-                w::RESOURCE_EXHAUSTED,
-                "the tag space is exhausted (ADR-018 G.3)",
-            );
-        }
-    };
+    let child_default = interp.children_default(process, requests.private)?;
     if let Err(refusal) = interp.validate_children_default(child_default, &pids, &requests.borrows)
     {
         return plans::signal_refusal(interp, heap, process, call, refusal.into());
@@ -2797,18 +2786,7 @@ fn admit_positions(
     // The positions' default allocation lease (§4.3, §4.21.2; ADR-018 A9.1): the invoker's
     // selected allocation domain, validated with the plan's requests before any effect; one
     // group for the whole operation, ended with its plan.
-    let child_default = match interp.children_default(process, requests.private) {
-        Ok(child_default) => child_default,
-        Err(_) => {
-            return interp.signal_well_known_from_primitive(
-                heap,
-                process,
-                call,
-                w::RESOURCE_EXHAUSTED,
-                "the tag space is exhausted (ADR-018 G.3)",
-            );
-        }
-    };
+    let child_default = interp.children_default(process, requests.private)?;
     let holders: Vec<Pid> = (0..count.min(2))
         .map(|i| Pid(base.0 + u64::from(i)))
         .collect();

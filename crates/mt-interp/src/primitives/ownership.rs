@@ -34,7 +34,7 @@
 use mt_authority::shared as cells;
 use mt_authority::tm::Decided;
 use mt_authority::{
-    AccessFault, AuthorityContext, Coverage, FootprintId, FootprintKind, GrantRefusal,
+    AccessFault, AuthorityContext, Coverage, Domain, FootprintId, FootprintKind, GrantRefusal,
     GrantRequest, Principal, RegionId, RetryWaiters, Selection, SubdivisionId,
 };
 use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes};
@@ -387,6 +387,12 @@ fn is_default_handle(heap: &Heap, handle: Oop) -> bool {
 /// C.2, §4.21.4; WS-A8): every allocation the program makes then carries the lease's fresh tag,
 /// `OwnershipError` for anyone else and for a returned lease, `RegionSealed` for a sealed
 /// destination. Other authorities fail into `OwnershipError`.
+///
+/// `privateRestore:`, the same primitive in `select:during:`'s cleanup, takes a region back that
+/// was selected before, whatever became of it in the block (§4.12.2 "Exit": every exit restores
+/// the previous domain; slice WS-RG): a region sealed or handed over meanwhile is selected again,
+/// and each allocation into it is refused (`Interpreter::selected_target`), as it is when nothing
+/// was selected in between. A control that names no region of the process gains nothing by it.
 pub fn allocation_domain_select(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -409,13 +415,20 @@ pub fn allocation_domain_select(
     let Some(region) = control_region(interp, heap, authority)? else {
         return Ok(PrimResult::Fail);
     };
-    let Some(record) = interp.authority.region(region) else {
-        return Ok(PrimResult::Fail);
+    let restores = crate::runtime::symbol_is(heap, call.selector(interp), b"privateRestore:");
+    let root = match interp.authority.region(region) {
+        Some(record)
+            if (restores && record.domain != Domain::Shared)
+                || (Principal::of(&process.authority).holds(record.domain)
+                    && record.sealed.is_none()) =>
+        {
+            record.root_sub
+        }
+        // The region retired with its new owner: a selection that admits no allocation.
+        None if restores => SubdivisionId(Tag::RUNTIME.0),
+        _ => return Ok(PrimResult::Fail),
     };
-    if !Principal::of(&process.authority).holds(record.domain) || record.sealed.is_some() {
-        return Ok(PrimResult::Fail);
-    }
-    let selection = Selection::region(region, SubdivisionId(interp.authority.root_tag(region).0));
+    let selection = Selection::region(region, root);
     process.authority.set_selection(Some(selection));
     match process.alloc_authorities.last_mut() {
         Some(top) => *top = authority,
@@ -3430,7 +3443,7 @@ pub fn shared_region_control(
 /// allocate into the region — and every allocation of the selecting execution, a constructor's
 /// included, belongs to the region from allocation on, but for the objects the runtime creates
 /// for the execution, an exception's and a value's construction storage
-/// (`Interpreter::instance_tag`). No existing object is converted (§4.5). Transactional (H.2):
+/// (`Interpreter::instance_target`). No existing object is converted (§4.5). Transactional (H.2):
 /// inside an attempt the allocations are tentative, in the attempt's chunks under the region's
 /// tag (J.7). A shared region is never sealed.
 fn select_shared_region(

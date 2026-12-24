@@ -2307,7 +2307,7 @@ impl<'vm> Executor<'vm> {
         else {
             return Settled::Cancelled(fallback);
         };
-        let Ok(tag) = self.interp.alloc_tag(process) else {
+        let Ok(tag) = self.interp.reporting_tag(process) else {
             return Settled::Cancelled(fallback);
         };
         let request = AllocRequest::pointers(class, cancellation_description::SLOT_COUNT)

@@ -245,12 +245,16 @@ impl Interpreter {
         // children get what they would get with nothing selected — the invoker's own default
         // lease or home region —; a child allocates into the shared region by selecting it
         // itself, with the `SharedRegion` its block captures.
-        let selection = process
-            .authority
-            .alloc_stack
-            .last()
-            .copied()
-            .filter(|&selection| !self.selects_shared_region(selection));
+        //
+        // A selected region that is sealed or no longer the invoker's is refused here as every
+        // allocation into it is (§4.12.2; slice WS-RG): a default lease would let the children
+        // allocate into another owner's region.
+        let selection = match process.authority.alloc_stack.last().copied() {
+            Some(selection) if !self.selected_target(process, selection)?.is_shared() => {
+                Some(selection)
+            }
+            _ => None,
+        };
         Ok(match selection {
             Some(Selection {
                 region,

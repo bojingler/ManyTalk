@@ -549,7 +549,7 @@ impl Interpreter {
         else {
             return Ok(fallback);
         };
-        let Ok(tag) = self.alloc_tag(process) else {
+        let Ok(tag) = self.reporting_tag(process) else {
             return Ok(fallback);
         };
         let request = AllocRequest::pointers(class, cancellation_description::SLOT_COUNT)
