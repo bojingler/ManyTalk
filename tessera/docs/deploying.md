@@ -216,7 +216,9 @@ manytalk run --project tessera --kernel corpus \
 | `exclude: 'node-3'` | it leaves in good order: nothing more is issued, and its credentials fall with the epochs |
 | `expect: 'node-3' roles: { … }` | it is to come back, or its secret was seen: provisioned again under the next number |
 | `clearMark: 'node-3'` | it was contested, and you know why |
-| `stateOf: 'node-3'` | you want to see its number, its credentials and the floor |
+| `rotate: 'node-3'` | it is to change its key pair and goes on working (next section) |
+| `withdrawOrder: '<order>'` | it is not to, after all, and has not yet |
+| `stateOf: 'node-3'` | you want to see its number, credentials and unused orders, and the floor |
 
 - **To bring a revoked node back**, ask for `expect:roles:`, which writes `node-3.prov` and the new
   secret, `node-3.p2`, into the directories of the authority's machine; stop the node, carry the two
@@ -232,6 +234,45 @@ manytalk run --project tessera --kernel corpus \
 - **An act may be asked again**: `TesseraAdministrator` does so for a minute if the authority does
   not answer, and it takes effect once. If `expect:roles:` is refused because its files could not be
   written, make room for them and ask again: the machine keeps its number.
+
+### Changing a machine's key
+
+A machine changes its key pair while it runs, on an operator's order (§6.5.3, "Key rotation"; TM7's
+slice 7h). The order is an act as those above are, asked from the operator's machine:
+
+```sh
+    --eval "(TesseraAdministrator at: 7400) rotate: 'node-3'"
+```
+
+`ordered: machine node-3, number 1, enabled, credentials 1; floor 5 at epoch 2, issuing at epoch 3, rotation order 5f0c…`
+
+Nothing else is to be done by hand. A machine at work hears of the order at once, any other when it
+starts or asks for its credential. It makes a new key pair, asks the authority to certify it, and
+the authority revokes its old credentials in the same step. The machine destroys the old pair, opens
+its channels again, and says on its standard output: `tessera node 3: this machine's key was changed
+on the order 5f0c…`. The group goes on meanwhile. An answer that is lost, and a stop at any moment,
+cost nothing: the machine asks again with the same pair until it knows which one holds.
+
+- **The machine needs its enrollment secret**, `node-3.p1` in its secrets directory. One that was
+  given its credential by hand has none and cannot change its key: it says so once, and the order
+  waits. Provision it again instead ("Excluding a machine").
+- **`rotate:` orders once.** While an order for the machine is unused, asking again places no second
+  one and the answer begins with `ordered before`. `stateOf:` names the unused orders;
+  `withdrawOrder:` takes one back.
+- **The authority's machine changes its own key** in the same way, within a second:
+  `rotate: 'authority'`. It says so on its standard output (`tessera authority: this machine's key
+  was changed on the order …`). Every channel to it ends and is opened again, the voters ask for
+  new leases, and sessions are stated anew. The issuer's key is another one, and stays.
+- **`this machine's key is not changed yet: …`** gives the reason, once for each. The machine goes
+  on with the key that it has, and tries again.
+- **If a key may be in other hands and the secret is not**, a rotation is the answer: whoever has
+  the old key alone cannot rotate, and is out as soon as the machine has. If the secret may be seen
+  too, or the wait is too long, revoke the machine and provision it again.
+- **How many at a time.** Each rotation puts one or two revocations on the floor's list, which leave
+  it within two periods. The authority begins an epoch early at half of the list (512), and a
+  rotation that finds it full raises the floor; it then waits for the machines in reach, as a
+  revocation does. Rotate a large fleet in parts: up to some 120 machines in 30 days the half is
+  never reached.
 
 ## Starting a group of three
 
@@ -373,8 +414,8 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
 
 - Loopback only: a deployment's processes run on one machine until TM7's connections between
   machines.
-- A machine keeps its key pair as long as it is not provisioned again: changing it while the machine
-  runs (§6.5.3, "Rotation") comes with TM7's next slice.
+- The key of the issuer and that of the trust root stay: only a machine's key pair is changed while
+  the deployment runs ("Changing a machine's key").
 - An operator cannot change the roles of a machine that stands: revoke it, and expect it with the
   other roles.
 - A node, the authority and the journal keep every floor they met in their trust journal, up to 54 KB

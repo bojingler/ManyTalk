@@ -2353,3 +2353,234 @@ fn the_floor_rises_under_load() {
         let _ = std::fs::remove_dir_all(&dir);
     });
 }
+
+/// The machines of the rotation's case, which all enroll in band.
+const ROTATING_MACHINES: [(&str, &str); 5] = [
+    ("node-1", REPLICA),
+    ("node-2", REPLICA),
+    ("node-3", REPLICA),
+    ("caller", CALLERS),
+    (
+        "operator",
+        "{ TesseraTrustRecords caller: 'operator' utf8Encoded }",
+    ),
+];
+
+/// The names of the key pairs that `machine` holds under `dir`: a file for each in its keys
+/// directory, beside the directory's lock.
+fn key_names(dir: &Path, machine: &str) -> BTreeSet<String> {
+    std::fs::read_dir(directories(dir, machine).1)
+        .expect("the machine's keys directory")
+        .map(|entry| entry.expect("an entry").file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with('.'))
+        .collect()
+}
+
+/// TM7's slice 7h: machines change their key pairs under load (§6.5.3, 'Key rotation'; §7.10).
+///
+/// The operator orders a rotation for each node in turn, the group's leader among them, while a
+/// caller commits, and then for the authority's own machine. Each hears of the order on the channel
+/// where it stays, makes a new pair, asks for it to be certified with both signatures and the code
+/// of its enrollment secret, and opens its channels again; its old pair is destroyed. A floor lists
+/// four revocations in this run, so that the issuer begins its next epoch early on the way. Nobody
+/// enrolls again and nobody is contested. What the authority signed under its old key, the leases
+/// and the late caller's session, is stated anew. A node that is killed then starts again with its
+/// new key. The checker accepts the run's history.
+#[test]
+fn keys_rotate_under_load() {
+    let Some((corpus, tessera)) = roots() else {
+        return;
+    };
+    let deployed = Deployed::enrolling(
+        &tessera,
+        &corpus,
+        "rotation-deployment",
+        3,
+        &ROTATING_MACHINES,
+    );
+    with_fresh_ports_on_a_taken_port("rotation", |dir| {
+        let dir = dir.to_path_buf();
+        deployed.equip(&dir);
+        let ports = free_ports(8);
+        let (peers, rest) = ports.split_at(3);
+        let (clients, rest) = rest.split_at(3);
+        let (authority, signal) = (rest[0], rest[1]);
+        let group: Ports = (peers, clients, authority);
+        let (lines, received) = std::sync::mpsc::channel();
+        let mut seen = Vec::new();
+        let mut processes = Processes(Vec::new());
+        for id in 1..=3 {
+            let child = start_node(&deployed, &dir, id, group, Start::default(), &lines);
+            processes.0.push(Some(child));
+        }
+        let child = start_obeying_authority(&deployed, &dir, authority, 4, &lines);
+        processes.0.push(Some(child));
+        let mut ready = BTreeSet::new();
+        while ready.len() < 4 {
+            let said = wait_for_line(
+                &received,
+                Duration::from_secs(300),
+                &mut seen,
+                |tag, line| {
+                    let line = line.trim();
+                    (tag == AUTHORITY && line == "tessera authority ready")
+                        || line == format!("tessera node {tag} ready")
+                },
+            );
+            let Some((id, _)) = said else {
+                panic!("not every process is ready: {seen:#?}\n{}", errors(&dir));
+            };
+            ready.insert(id);
+        }
+        let eval = format!(
+            "TesseraNodeCaller rotationCaseWithPorts: {} authorityPort: {authority} \
+             signalPort: {signal} root: #TesseraStock classes: #(#TesseraStock)",
+            literal(clients)
+        );
+        let caller = start_caller(
+            &deployed,
+            &dir,
+            &[clients, &[authority, signal]].concat(),
+            &eval,
+            &lines,
+        );
+        processes.0.push(Some(caller));
+        wait_for_commits(&received, &mut seen, 1, ("at the start", &dir));
+        let operate = |act: &str| {
+            let eval = format!("(TesseraAdministrator at: {authority}) {act}");
+            let told = ask_authority(&deployed, &dir, "operator", authority, &eval);
+            println!("the operator, {act}: {told}");
+            told
+        };
+        for id in 1..=3 {
+            let machine = format!("node-{id}");
+            let before = key_names(&dir, &machine);
+            assert_eq!(before.len(), 1, "{machine} has one key pair: {before:?}");
+            let told = operate(&format!("rotate: '{machine}'"));
+            assert!(
+                told.starts_with(&format!("ordered: machine {machine}, number 1, enabled"))
+                    && told.contains(", rotation order "),
+                "{told}"
+            );
+            let changed = wait_for_line(
+                &received,
+                Duration::from_secs(60),
+                &mut seen,
+                |tag, line| {
+                    tag == id && line.contains("this machine's key was changed on the order ")
+                },
+            );
+            assert!(
+                changed.is_some(),
+                "{machine} did not change its key: {seen:#?}\n{}",
+                errors(&dir)
+            );
+            wait_for_commits(&received, &mut seen, 2, (&machine, &dir));
+            let after = key_names(&dir, &machine);
+            assert!(
+                after.len() == 1 && after.is_disjoint(&before),
+                "the old pair is gone and the new one is there: {before:?}, {after:?}"
+            );
+            let told = operate(&format!("stateOf: '{machine}'"));
+            assert!(
+                told.contains(", enabled, credentials ") && !told.contains("rotation order"),
+                "{told}"
+            );
+        }
+
+        // §6.5.3, after step 7: the machine that holds the issuer's key rotates its own there.
+        let before = key_names(&dir, "authority");
+        let told = operate("rotate: 'authority'");
+        assert!(told.starts_with("ordered: machine authority, "), "{told}");
+        let start = Instant::now();
+        while operate("stateOf: 'authority'").contains("rotation order") {
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "the authority did not change its key: {seen:#?}\n{}",
+                errors(&dir)
+            );
+        }
+        wait_for_commits(&received, &mut seen, 2, ("the authority", &dir));
+        let after = key_names(&dir, "authority");
+        assert!(
+            after.len() == before.len()
+                && after.difference(&before).count() == 1
+                && before.difference(&after).count() == 1,
+            "one pair in place of another, the issuer's stays: {before:?}, {after:?}"
+        );
+
+        // The new pair is what a start finds.
+        kill_slot(&mut processes, 0);
+        seen.push("--- node 1 starts again".to_string());
+        processes.0[0] = Some(start_node(
+            &deployed,
+            &dir,
+            1,
+            group,
+            Start::default(),
+            &lines,
+        ));
+        assert!(
+            wait_until_ready(&received, &mut seen, 1),
+            "node 1 did not come back: {seen:#?}\n{}",
+            errors(&dir)
+        );
+        kill_slot(&mut processes, 1);
+        wait_for_commits(
+            &received,
+            &mut seen,
+            2,
+            ("node 1 back, node 2 killed", &dir),
+        );
+        for wrong in ["contested", "enrolled", "is not changed yet", "refuse"] {
+            assert!(
+                !seen.iter().any(|line| line.contains(wrong)),
+                "nobody enrolled again, was refused or asked twice ({wrong}): {seen:#?}"
+            );
+        }
+
+        let done = std::net::TcpListener::bind(("127.0.0.1", signal)).expect("the signal's port");
+        let Some((_, answer)) = wait_for_line(
+            &received,
+            Duration::from_secs(180),
+            &mut seen,
+            |tag, line| tag == 0 && line.starts_with('\''),
+        ) else {
+            panic!("the caller did not finish: {seen:#?}\n{}", errors(&dir));
+        };
+        drop(done);
+        let line = answer.trim().trim_matches('\'').to_string();
+        println!("the caller, {line}");
+        let number = |after: &str| -> u64 {
+            line.split(after)
+                .nth(1)
+                .and_then(|rest| rest.split([' ', ',']).next())
+                .and_then(|count| count.parse().ok())
+                .unwrap_or_else(|| panic!("no number after {after:?}: {line}\n{}", errors(&dir)))
+        };
+        assert_eq!(
+            number("the floor rose: "),
+            number("read "),
+            "every commit once: {line}"
+        );
+        assert!(
+            number("stated anew ") >= 1,
+            "the late session was stated anew: {line}"
+        );
+        let Some((name, history)) = caller_history(&seen) else {
+            panic!("the caller wrote no history: {seen:#?}\n{}", errors(&dir));
+        };
+        let file = dir.join(format!("{name}.jsonl"));
+        std::fs::write(&file, history.join("\n") + "\n").expect("the history is written");
+        match tessera_support::check_file(&file) {
+            Ok(verdict) if verdict.accepted() => {
+                println!("the checker: {}", verdict.to_string().trim_end())
+            }
+            Ok(verdict) => panic!("the checker rejects the run's history: {verdict}"),
+            Err(error) => panic!("the run's history does not read: {error}"),
+        }
+        drop(processes);
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}

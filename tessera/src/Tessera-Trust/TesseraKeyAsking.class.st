@@ -2,7 +2,7 @@
 
 enroll: answers the request to certify the key pair of a name, rotateFrom:to:order: the request to replace one by another on a rotation order; both have the length before them. receive: judges the answer in R9.5's order — the context, the issuer under the trust root, the floor, the issuer's machine and its proof over this connection, then the credential issued — and installs the credential, answering the name of the key it is over: after a rotation that name says which key the issuer's record holds, and the other pair is to be destroyed. TesseraTrustRefused on any failure: no credential is installed then, though a newer floor that verified is, and the machine keeps its keys and asks again on a new connection. No answer is the same as one refused; a machine learns nothing from it.
 
-On a connection I take the place of an opening (TesseraChannelLink ask:with:at:): toEnroll: tells me what message is to ask, side is the initiator's, and channel is nil for ever."
+On a connection I take the place of an opening (TesseraChannelLink ask:with:at:): toEnroll: or toRotateFrom:to:order: tells me what message is to ask, side is the initiator's, and channel is nil for ever."
 Class {
 	#name : #TesseraKeyAsking,
 	#superclass : #IdentityObject,
@@ -122,7 +122,7 @@ TesseraKeyAsking >> toEnroll: aKeyName [
 
 { #category : #opening }
 TesseraKeyAsking >> message [
-	"The request I was told to make (toEnroll:), with its length, once the carrier's handshake is done: what the initiator of a connection sends first, as an opening does (TesseraOpening message)."
+	"The request I was told to make (toEnroll:, toRotateFrom:to:order:), with its length, once the carrier's handshake is done: what the initiator of a connection sends first, as an opening does (TesseraOpening message)."
 	^ wish value
 ]
 
@@ -148,4 +148,10 @@ TesseraKeyAsking >> context [
 TesseraKeyAsking >> certifiedKeyName [
 	"The name of the key pair that the credential I installed is over, or nil while none came."
 	^ certified
+]
+
+{ #category : #asking }
+TesseraKeyAsking >> toRotateFrom: aKeyName to: anotherKeyName order: anOrder [
+	"What message is to answer: the request to replace the pair named aKeyName by the other on that order (rotateFrom:to:order:)."
+	wish := [ self rotateFrom: aKeyName to: anotherKeyName order: anOrder ]
 ]

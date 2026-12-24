@@ -4,11 +4,13 @@ A process with a loop stays on that channel (startOn:suite:at:staying:telling:; 
 
 I hold the process's trust store and its connections. startOn:suite:at:telling: is a process's beginning: it settles, which waits, and refuses a machine that could open no channel. From then on the process's loop calls step in each of its passes, after its connections' step, and I never wait. The next channel opens under a renewed credential; those that are open stay bound to the one they opened with (§6.5.4, 'Rekeying is not renewal'), and whoever keeps one replaces it before the floor ends it (TesseraKeptLink).
 
-After an attempt that brought nothing I wait, from 50 ms, doubled each time, to 5 s, part of it by chance (Appendix A, Client retry). teller is given why, in words for the operator, each time that it is another reason than the last."
+After an attempt that brought nothing I wait, from 50 ms, doubled each time, to 5 s, part of it by chance (Appendix A, Client retry). teller is given why, in words for the operator, each time that it is another reason than the last.
+
+I change the machine's key pair, too, where a rotation order names it (§6.5.3, 'Key rotation'; slice 7h), of which I hear with each renewal. The trust store makes the new pair and keeps it with the order; I ask for it on a connection of its own, beside the channel where the machine stays, and in place of the renewal: I asked for that so that none is issued at a newer epoch first, unless the last attempt at a rotation failed, since a machine must not lapse over it. The answer says which key the issuer's record holds now, and the pair of the other is destroyed, once whoever else uses it has let go of it (destroyWhen:). Until there is an answer I ask again with the same order and the same two keys, whatever happened to the first request, and draw no conclusion from a refusal: the machine enrolls over neither key, and where its credential stands no more, the rotation's answer brings the next. A machine that holds no enrollment secret cannot rotate; its operator is told so, once for each order. A process that does not stay rotates before it is settled."
 Class {
 	#name : #TesseraCredentialKeeper,
 	#superclass : #IdentityObject,
-	#instVars : [ 'store', 'connections', 'port', 'teller', 'random', 'link', 'answered', 'refused', 'dueAt', 'wait', 'told', 'attempts', 'failing', 'stays', 'askedAt', 'begunAt' ],
+	#instVars : [ 'store', 'connections', 'port', 'teller', 'random', 'link', 'answered', 'refused', 'dueAt', 'wait', 'told', 'attempts', 'failing', 'stays', 'askedAt', 'begunAt', 'orders', 'asking', 'askedOn', 'askAgainAt', 'askWait', 'askTold', 'asks', 'unable', 'destroying' ],
 	#category : 'Tessera-Node'
 }
 
@@ -85,8 +87,9 @@ TesseraCredentialKeeper >> enroll [
 
 { #category : #testing }
 TesseraCredentialKeeper >> isSettled [
-	"Whether a process may begin: an attempt was made and is over, or answered on the channel where this machine stays, and the machine holds a credential that stands, or no attempt can bring it one."
+	"Whether a process may begin: an attempt was made and is over, or answered on the channel where this machine stays, a machine that does not stay has asked for the key that an order wants, and the machine holds a credential that stands, or no attempt can bring it one."
 	(attempts > 0 and: [ link isNil or: [ stays and: [ answered ] ] ]) ifFalse: [ ^ false ].
+	(stays or: [ asking isNil and: [ asks > 0 or: [ self wantsRotation not ] ] ]) ifFalse: [ ^ false ].
 	^ self needsEnrollment not or: [ self canEnroll not ]
 ]
 
@@ -140,30 +143,38 @@ TesseraCredentialKeeper >> setStore: aStore port: aPort teller: aBlock [
 	wait := 50.
 	stays := false.
 	askedAt := 0.
-	begunAt := 0
+	begunAt := 0.
+	orders := #().
+	asking := nil.
+	askAgainAt := 0.
+	askWait := 50.
+	asks := 0.
+	unable := Set new
 ]
 
 { #category : #keeping }
 TesseraCredentialKeeper >> settle [
 	"Wait until the process may begin (isSettled): a machine that holds a credential that stands asks once, and goes on with what it holds where nothing comes of it, as while the authority is down (§7.2 L2386); one that holds none asks until it has one."
 	[ self step.
-	self isSettled ] whileFalse: [
-		link isNil
-			ifTrue: [ SystemClock sleepMillis: (dueAt - self now max: 1) ]
-			ifFalse: [
-				TesseraConnections wait: { connections } millis: 100.
-				connections step ] ]
+	self isSettled ] whileFalse: [ self rest ]
 ]
 
 { #category : #keeping }
 TesseraCredentialKeeper >> step [
 	"Move on what I asked for, and ask when it is time to; my caller steps the connections."
+	self stepRenewal.
+	self stepRotation
+]
+
+{ #category : #private }
+TesseraCredentialKeeper >> stepRenewal [
+	"The channel on which I ask for the credential, or the connection on which the machine enrolls."
 	link isNil ifFalse: [
 		connections read: { link } do: [ :from :payload | self take: (TesseraAuthorityWire answerFrom: payload) ].
 		link isClosed ifTrue: [ ^ self end ].
 		link isOpen ifFalse: [ ^ self ].
 		^ self stay ].
-	self now < dueAt ifTrue: [ ^ self ].
+	(self now < dueAt or: [ self awaitsRotation ]) ifTrue: [ ^ self ].
 	link := self ask.
 	link isNil ifTrue: [ self waitLonger ]
 ]
@@ -180,6 +191,7 @@ TesseraCredentialKeeper >> take: anAnswer [
 	answered := false.
 	anAnswer first = #renewed ifFalse: [ ^ TesseraTrustRefused new signal: 'no answer to a renewal' ].
 	store trust takeRenewal: (anAnswer at: 2).
+	orders := (anAnswer at: 2) at: 4.
 	answered := true.
 	refused := false.
 	told := nil.
@@ -227,9 +239,13 @@ TesseraCredentialKeeper >> staying: aBoolean [
 
 { #category : #private }
 TesseraCredentialKeeper >> askOn: aLink [
-	"Ask for the renewal on aLink, whose channel is open."
+	"Ask for the renewal on aLink, whose channel is open; for none beside a rotation order where this machine can rotate and its last attempt did not fail."
+	| request |
 	askedAt := self now.
-	connections write: (stays ifTrue: [ TesseraAuthorityWire stayingRequest ] ifFalse: [ TesseraAuthorityWire renewalRequest ]) to: aLink
+	request := (askWait = 50 and: [ self canEnroll ])
+		ifTrue: [ TesseraAuthorityWire rotatingRequest: stays ]
+		ifFalse: [ stays ifTrue: [ TesseraAuthorityWire stayingRequest ] ifFalse: [ TesseraAuthorityWire renewalRequest ] ].
+	connections write: request to: aLink
 ]
 
 { #category : #keeping }
@@ -259,17 +275,140 @@ TesseraCredentialKeeper >> refreshWithin: someMillis [
 	deadline := self now + someMillis.
 	attempts := 0.
 	dueAt := 0.
+	asks := 0.
+	askAgainAt := 0.
 	[ self step.
-	self isSettled or: [ self now >= deadline ] ] whileFalse: [
-		link isNil
-			ifTrue: [ SystemClock sleepMillis: ((dueAt - self now max: 1) min: 100) ]
-			ifFalse: [
-				TesseraConnections wait: { connections } millis: 100.
-				connections step ] ]
+	self isSettled or: [ self now >= deadline ] ] whileFalse: [ self rest ]
 ]
 
 { #category : #keeping }
 TesseraCredentialKeeper >> isDue [
-	"Whether an order check interval has passed since my last answer, for a client that steps me nowhere else."
-	^ link isNil and: [ self now >= dueAt ]
+	"Whether an order check interval has passed since my last answer, or a rotation is to be asked for again, for a client that steps me nowhere else."
+	^ link isNil and: [ asking isNil and: [ self now >= dueAt or: [ self wantsRotation and: [ self now >= askAgainAt ] ] ] ]
+]
+
+{ #category : #'key rotation' }
+TesseraCredentialKeeper >> askRotation [
+	"Begin an attempt at the rotation under way, or at one on the next order: a link on which this machine asks for its other key, or nil, and why was told."
+	| made |
+	attempts := attempts + 1.
+	made := [
+		store isRotating ifFalse: [ store beginRotation: self nextOrder ].
+		askedOn := store rotation first.
+		connections askAt: port millis: TesseraNodeLoop connectMillis with: [ :exporter | store rotationOver: exporter ] ]
+		on: NetError, TesseraTrustRefused, TesseraTrustUnavailable
+		do: [ :e |
+			self tellRotation: (e messageText ifNil: [ e class name ]).
+			e return: self ].
+	made == self ifTrue: [ ^ nil ].
+	made isNil ifTrue: [ self tellRotation: 'the identity authority is not reached' ].
+	^ made
+]
+
+{ #category : #'key rotation' }
+TesseraCredentialKeeper >> awaitsRotation [
+	"Whether a rotation's answer, and nothing else, brings the machine's next credential: it holds none that stands or was refused with it, and does not know which of two keys the issuer's record holds (§6.5.3, 'Key rotation' 7)."
+	^ store isRotating and: [ self needsEnrollment and: [ self canEnroll ] ]
+]
+
+{ #category : #'key rotation' }
+TesseraCredentialKeeper >> destroyWhen: aBlock [
+	"aBlock answers whether everyone in this process has let go of the machine's last key pair (TesseraSharedTrust isTaken); I destroy it at my next step otherwise."
+	destroying := aBlock
+]
+
+{ #category : #'key rotation' }
+TesseraCredentialKeeper >> endRotation [
+	"The connection on which I asked for another key has ended. With an answer, the machine holds a credential over the key that the issuer's record holds, and opens its channels again under it, at once; without one it knows nothing, and asks again."
+	| ended |
+	ended := asking.
+	asking := nil.
+	asks := asks + 1.
+	refused := false.
+	ended isDone ifFalse: [
+		self tellRotation: (ended failure ifNil: [ 'the connection ended' ]).
+		^ self waitToAskAgain ].
+	askWait := 50.
+	askAgainAt := 0.
+	askTold := nil.
+	store isRotating
+		ifTrue: [
+			store endRotation.
+			teller value: 'this machine''s key stays as it was: no rotation is made on the order ' , (TesseraTce hexOf: askedOn) ]
+		ifFalse: [ teller value: 'this machine''s key was changed on the order ' , (TesseraTce hexOf: askedOn) ].
+	self openAgain
+]
+
+{ #category : #'key rotation' }
+TesseraCredentialKeeper >> nextOrder [
+	"The first order of which the issuer told this machine and on which it has not had its answer, or nil."
+	^ orders detect: [ :each | (store isAnswered: each) not ] ifNone: [ nil ]
+]
+
+{ #category : #'key rotation' }
+TesseraCredentialKeeper >> openAgain [
+	"The machine's credential is another one: the floor beside it has ended my channel, or its opening is under the old one and would fail. One that is open still is replaced as any that is behind (stay)."
+	told := nil.
+	(link notNil and: [ link isOpen ]) ifTrue: [ ^ self ].
+	link isNil ifFalse: [ link close ].
+	link := nil.
+	wait := 50.
+	dueAt := self now + (stays ifTrue: [ 0 ] ifFalse: [ TesseraProfile orderCheckIntervalMicros // 1000 ])
+]
+
+{ #category : #private }
+TesseraCredentialKeeper >> rest [
+	"For settle and refreshWithin:, whose caller steps nobody: until something comes for what I asked, or it may be time to ask, 100 ms at most."
+	| var due |
+	(link isNil and: [ asking isNil ]) ifFalse: [
+		TesseraConnections wait: { connections } millis: 100.
+		^ connections step ].
+	due := self awaitsRotation ifTrue: [ askAgainAt ] ifFalse: [ dueAt ].
+	self wantsRotation ifTrue: [ due := due min: askAgainAt ].
+	SystemClock sleepMillis: ((due - self now max: 1) min: 100)
+]
+
+{ #category : #'key rotation' }
+TesseraCredentialKeeper >> stepRotation [
+	"The connection on which I ask for the key that an order wants, and the pair of which nothing is left to do."
+	asking isNil ifFalse: [ ^ asking isClosed ifTrue: [ self endRotation ] ].
+	(store hasRetiredKeys and: [ destroying isNil or: [ destroying value ] ]) ifTrue: [
+		store destroyRetiredKeys ifNotNil: [ :why | teller value: why ] ].
+	self wantsRotation ifFalse: [ ^ self tellUnable ].
+	self now < askAgainAt ifTrue: [ ^ self ].
+	asking := self askRotation.
+	asking isNil ifTrue: [
+		asks := asks + 1.
+		self waitToAskAgain ]
+]
+
+{ #category : #'key rotation' }
+TesseraCredentialKeeper >> tellRotation: aString [
+	"Why this machine has not changed its key yet, each time that it is another reason than the last."
+	aString = askTold ifTrue: [ ^ self ].
+	askTold := aString.
+	teller value: 'this machine''s key is not changed yet: ' , aString
+]
+
+{ #category : #'key rotation' }
+TesseraCredentialKeeper >> tellUnable [
+	"An order names this machine, and it cannot ask for a rotation: its operator hears why, once for each order. The old key's signature alone rotates nothing (§6.5.3, 'What key rotation answers')."
+	| order |
+	order := store isRotating ifTrue: [ store rotation first ] ifFalse: [ self nextOrder ].
+	(order isNil or: [ unable includes: order ]) ifTrue: [ ^ self ].
+	unable add: order.
+	teller value: 'this machine cannot change its key on the order ' , (TesseraTce hexOf: order) , ': it holds no enrollment secret ' , store secretName
+]
+
+{ #category : #'key rotation' }
+TesseraCredentialKeeper >> waitToAskAgain [
+	"As waitLonger, for the rotation."
+	askAgainAt := self now + (askWait // 2) + (random nextInt: askWait // 2).
+	askWait := askWait * 2 min: 5000
+]
+
+{ #category : #'key rotation' }
+TesseraCredentialKeeper >> wantsRotation [
+	"Whether this machine is to ask for another key: a rotation is under way, or an order names it, and it holds the secret for it."
+	^ (store isRotating or: [ self nextOrder notNil ]) and: [ self canEnroll ]
 ]

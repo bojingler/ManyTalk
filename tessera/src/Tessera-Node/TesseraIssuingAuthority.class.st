@@ -4,11 +4,13 @@ What the issuer signed and decided is kept by TesseraIssuerRecords, whose record
 
 beginWith: takes the issuer's certificate, which the trust root signed over the key that this machine holds, and certifies this machine first. admit:over:roles: certifies another machine out of band, at initialization: the machine's record and its credential are in my journal before I answer them. Each act takes up where a stopped one left off, and a start brings this machine's trust up to what my journal holds.
 
-While I serve (slice 7g), turn moves the epoch and the floor on by the rotation period and renews this machine's own credential, and standingNow says what every machine is to hear of when it changes. An operator's acts (administration) are obeyed for the callers named by obeying: alone, none unless told: a credential revoked, a machine excluded, a mark cleared; each answers what stands of the machine then."
+While I serve (slice 7g), turn moves the epoch and the floor on by the rotation period and renews this machine's own credential, and standingNow says what every machine is to hear of when it changes. An operator's acts (administration) are obeyed for the callers named by obeying: alone, none unless told: a credential revoked, a machine excluded, a mark cleared; each answers what stands of the machine then.
+
+A rotation order is placed and withdrawn so, too (slice 7h). A machine that an order names asks my desk for its next key (§6.5.3, 'Key rotation'). This machine holds the issuer's key and needs no connection for its own: turn begins the rotation in its trust store, makes it in my journal, and takes the credential over the new key; a stop at any point is completed by the next turn or start. What this machine signed before is then refused, and stated anew as after a rise of the floor."
 Class {
 	#name : #TesseraIssuingAuthority,
 	#superclass : #TesseraAuthority,
-	#instVars : [ 'store', 'issuer', 'administrators' ],
+	#instVars : [ 'store', 'issuer', 'administrators', 'holding', 'keyWords' ],
 	#category : 'Tessera-Node'
 }
 
@@ -64,8 +66,9 @@ TesseraIssuingAuthority >> certifyMyself [
 	(issuer enrollmentOf: own) isNil ifTrue: [ issuer provision: own roles: { TesseraTrustRecords identityAuthority } ].
 	signed := issuer certifyHere: own over: self ownKey.
 	signed isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'the authority''s own machine is not certified by its record' ].
-	(trust credential notNil and: [ trust credential signed = signed and: [ trust floor signed = issuer floor signed ] ]) ifTrue: [ ^ self ].
-	store installIssuer: issuer signedIssuer floor: issuer floor signed credential: signed
+	(trust credential notNil and: [ trust credential signed = signed and: [ trust floor signed = issuer floor signed ] ]) ifFalse: [
+		store installIssuer: issuer signedIssuer floor: issuer floor signed credential: signed ].
+	store destroyRetiredKeys
 ]
 
 { #category : #issuing }
@@ -182,7 +185,7 @@ TesseraIssuingAuthority >> checkStanding [
 TesseraIssuingAuthority >> deskWith: aMasterName [
 	"Who answers the requests of machines to certify a key (TesseraIssuerDesk), under the enrollment master secret named aMasterName."
 	self checkBegun.
-	^ TesseraIssuerDesk trust: store trust records: issuer master: aMasterName
+	^ (TesseraIssuerDesk trust: store trust records: issuer master: aMasterName) holdingRises: [ :machine | self holdsRotationOf: machine ]; yourself
 ]
 
 { #category : #issuing }
@@ -219,7 +222,8 @@ TesseraIssuingAuthority >> turn [
 	self checkAvailable.
 	self isBegun ifFalse: [ ^ self ].
 	issuer turnEpochs.
-	self certifyMyself
+	self certifyMyself.
+	self rotateMyKey
 ]
 
 { #category : #'epoch and floor' }
@@ -298,7 +302,7 @@ TesseraIssuingAuthority >> clearMarkOf: aMachineId caller: aCallerIdentity [
 
 { #category : #administration }
 TesseraIssuingAuthority >> accountOf: aMachineIdOrNil words: aString [
-	"What an operator is told of a machine, after an act of which aString says what was done: { machine. provisioning number. whether its enrollment is enabled. whether it is contested. { identity. epoch. how } of each credential that stands. the floor's sequence. its epoch. the epoch issued at. the words }, the machine nil where there is none to speak of."
+	"What an operator is told of a machine, after an act of which aString says what was done: { machine. provisioning number. whether its enrollment is enabled. whether it is contested. { identity. epoch. how } of each credential that stands. the floor's sequence. its epoch. the epoch issued at. the words. the identifiers of the unused rotation orders that name it }, the machine nil where there is none to speak of."
 	| machine |
 	machine := aMachineIdOrNil isNil ifTrue: [ nil ] ifFalse: [ issuer enrollmentOf: aMachineIdOrNil ].
 	(aMachineIdOrNil notNil and: [ machine isNil ]) ifTrue: [ ^ TesseraAuthorityRefused new signal: 'no machine of that identity' ].
@@ -311,7 +315,8 @@ TesseraIssuingAuthority >> accountOf: aMachineIdOrNil words: aString [
 		issuer floor sequence.
 		issuer floor epoch.
 		issuer epoch.
-		aString utf8Encoded } asReadOnlyCopy
+		aString utf8Encoded.
+		machine isNil ifTrue: [ #() ] ifFalse: [ (issuer ordersOf: aMachineIdOrNil) asReadOnlyCopy ] } asReadOnlyCopy
 ]
 
 { #category : #administration }
@@ -320,4 +325,82 @@ TesseraIssuingAuthority >> issuesTo: aMachineId [
 	| machine |
 	machine := issuer enrollmentOf: aMachineId.
 	^ machine notNil and: [ machine isEnabled ]
+]
+
+{ #category : #'key rotation' }
+TesseraIssuingAuthority >> holdingRises: aBlock [
+	"What decides whether a key rotation that forces the floor up waits for the machines in reach: aBlock is given the machine whose key it is. None waits unless told."
+	holding := aBlock
+]
+
+{ #category : #'key rotation' }
+TesseraIssuingAuthority >> holdsRotationOf: aMachineId [
+	"Whether the rotation of the machine's key, which could be made now, must wait: it would force the floor up, so that every machine in reach gets its credential at the present epoch first (§6.5.3, 'The size of a floor statement'); the epoch is moved on where the rise needs it, and this machine's credential with it."
+	(issuer prepareRiseFor: aMachineId) ifFalse: [ ^ false ].
+	self certifyMyself.
+	^ holding notNil and: [ holding value: aMachineId ]
+]
+
+{ #category : #administration }
+TesseraIssuingAuthority >> order: aMachineId caller: aCallerIdentity key: aKey [
+	"Place a rotation order for the machine by the caller's keyed request (TesseraIssuerRecords order:caller:key:), and answer its account, which names the order while it is unused."
+	self checkAdministrator: aCallerIdentity.
+	issuer order: aMachineId caller: aCallerIdentity key: aKey.
+	^ self accountOf: aMachineId words: 'ordered'
+]
+
+{ #category : #'key rotation' }
+TesseraIssuingAuthority >> renewInPlaceUnder: aCredentialRecord [
+	"The answer to a machine that rotates its key in place of the renewal it asks for, where an order names it (§6.5.3, 'Key rotation' 3): the credential it has and the orders (TesseraIssuerRecords keep:over:); renewUnder:'s answer otherwise."
+	| answer |
+	self checkAvailable; checkBegun.
+	answer := issuer keep: aCredentialRecord machineId over: aCredentialRecord publicKey.
+	answer isNil ifTrue: [ ^ self renewUnder: aCredentialRecord ].
+	^ { issuer signedIssuer. issuer floor signed. answer first. (answer at: 2) asArray. self credential signed } asReadOnlyCopy
+]
+
+{ #category : #'key rotation' }
+TesseraIssuingAuthority >> keyWords [
+	"What my last turn did about this machine's key pair, for its operator, or nil: that it was changed, or why it could not be."
+	^ keyWords
+]
+
+{ #category : #'key rotation' }
+TesseraIssuingAuthority >> rotateMyKey [
+	"Where an unused order names this machine, change its key (changeMyKey). A directory of keys that fails does not end my process, since nothing but this order needs it: the order waits, and my next turn tries again. A failure of my journal ends the process as ever."
+	keyWords := [ self changeMyKey ]
+		on: TesseraTrustUnavailable
+		do: [ :e | e return: 'this machine''s key is not changed yet: ' , (e messageText ifNil: [ e class name ]) ]
+]
+
+{ #category : #'key rotation' }
+TesseraIssuingAuthority >> changeMyKey [
+	"On an unused order that names this machine: the new pair and the order in its trust store first, then the one transition in my journal, then the floor and the credential in its trust, and the old pair destroyed; what is to be said of it, or nil. What a stop left under way goes on here with the same pair; where the transition was recorded, certifyMyself has completed it by now."
+	| own signed under old new |
+	own := store trust machineId.
+	store isRotating ifFalse: [ | order |
+		order := (issuer ordersOf: own) detect: [ :each | (store isAnswered: each) not ] ifNone: [ ^ nil ].
+		store beginRotation: order ].
+	under := store rotation.
+	old := store publicKeyOf: (under at: 2).
+	new := store publicKeyOf: (under at: 3).
+	((issuer canRotate: (issuer enrollmentOf: own) from: old to: new order: under first) and: [ self holdsRotationOf: own ]) ifTrue: [ ^ nil ].
+	signed := issuer rotateHere: own from: old to: new order: under first.
+	signed isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'the authority''s own machine is not certified by its record' ].
+	store installIssuer: issuer signedIssuer floor: issuer floor signed credential: signed.
+	store isRotating ifTrue: [ store endRotation ].
+	^ store destroyRetiredKeys ifNil: [
+		store trust credential publicKey = new
+			ifTrue: [ 'this machine''s key was changed on the order ' , (TesseraTce hexOf: under first) ]
+			ifFalse: [ 'this machine''s key stays as it was: no rotation is made on the order ' , (TesseraTce hexOf: under first) ] ]
+]
+
+{ #category : #administration }
+TesseraIssuingAuthority >> withdraw: anOrder caller: aCallerIdentity key: aKey [
+	"Withdraw that unused rotation order by the caller's keyed request; the account of the machine it named."
+	| machine |
+	self checkAdministrator: aCallerIdentity.
+	issuer withdraw: anOrder caller: aCallerIdentity key: aKey.
+	machine := issuer machineOfOrder: anOrder.
+	^ self accountOf: machine words: 'withdrawn'
 ]

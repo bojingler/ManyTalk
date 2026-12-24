@@ -1,4 +1,4 @@
-"I keep one channel of this machine to another machine open, for a loop that steps me in each of its passes and never waits (TESSERA §6.5.4; TM7's slice 7g). I make the connection, and make it again once backoffMillis have passed where nobody took it, the opening failed or the channel ended.
+"I keep one channel of this machine to another machine open, for a loop that steps me in each of its passes and never waits (TESSERA §6.5.4; TM7's slice 7g). I make the connection, and make it again where nobody took it, the opening failed or the channel ended, but no sooner than backoffMillis after the last attempt: a channel that stood for longer is made again at once. So one that a floor ended, because the key of either machine was rotated (§6.5.3, 'Key rotation' 6; slice 7h), costs an opening and no wait.
 
 A channel stays bound to the two credentials that opened it, and ends when a floor refuses either. A machine that has renewed should open its channels again before the floor passes the old credential, so that a rise closes nothing still in use (§6.5.4, 'Ending'). So where my channel is behind (TesseraConnections isBehind:), because this machine or the other one shows a later credential by now, I open a second one beside it, and close the first once the second is open. After an attempt at that I wait replaceMillis, should the other machine go on showing the old one.
 
@@ -14,7 +14,7 @@ Class {
 
 { #category : #bounds }
 TesseraKeptLink class >> backoffMillis [
-	"How long after an attempt, or after the end of a channel, the next attempt waits."
+	"How long after an attempt the next one waits, whatever became of it."
 	^ 250
 ]
 
@@ -93,9 +93,7 @@ TesseraKeptLink >> setMachine: aMachineId port: aPort role: aRole peerRole: anot
 { #category : #channel }
 TesseraKeptLink >> stepAt: aMillis [
 	"Once in each pass, after the connections' step, the loop's clock reading aMillis: see to my channel as my class comment says."
-	(link notNil and: [ link isClosed ]) ifTrue: [
-		link := nil.
-		retryAt := aMillis + self class backoffMillis ].
+	(link notNil and: [ link isClosed ]) ifTrue: [ link := nil ].
 	next isNil ifFalse: [
 		next isClosed ifTrue: [ next := nil ] ifFalse: [
 			next isOpen ifTrue: [

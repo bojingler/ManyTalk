@@ -787,7 +787,19 @@ TesseraNodeCaller >> refresh [
 
 { #category : #'gate cases' }
 TesseraNodeCaller class >> floorCaseWithPorts: someClientPorts authorityPort: aPort signalPort: anotherPort root: aRootName classes: someNames [
-	"TM7's slice 7g, the caller's side of a floor that rises under load (TESSERA §6.5.3, 'The size of a floor statement' and 'Exclusion'; §6.4.3, 'A lease whose signer is refused'): alice adds one to the stock at every step, each under a key of its own, until the harness listens on anotherPort, which it does once its operator is through; every twentieth commit is a line. bob's session is issued at the beginning and used for the first time at the end, when the floor refuses what signed it: the authority states it anew. Then the count is read, and the history written. Answers how many commits were made, the count, how often a session was stated anew, and the longest time that one commit took."
+	"TM7's slice 7g: a floor that rises under load, its history named tm7-floor (floorCase:withPorts:authorityPort:signalPort:root:classes:)."
+	^ self floorCase: 'tm7-floor' withPorts: someClientPorts authorityPort: aPort signalPort: anotherPort root: aRootName classes: someNames
+]
+
+{ #category : #'gate cases' }
+TesseraNodeCaller class >> rotationCaseWithPorts: someClientPorts authorityPort: aPort signalPort: anotherPort root: aRootName classes: someNames [
+	"TM7's slice 7h: machines change their key pairs under load (TESSERA §6.5.3, 'Key rotation'), the nodes' and then the authority's; its history named tm7-rotation (floorCase:withPorts:authorityPort:signalPort:root:classes:)."
+	^ self floorCase: 'tm7-rotation' withPorts: someClientPorts authorityPort: aPort signalPort: anotherPort root: aRootName classes: someNames
+]
+
+{ #category : #'gate cases' }
+TesseraNodeCaller class >> floorCase: aName withPorts: someClientPorts authorityPort: aPort signalPort: anotherPort root: aRootName classes: someNames [
+	"TM7's slice 7g, the caller's side of a floor that rises under load (TESSERA §6.5.3, 'The size of a floor statement' and 'Exclusion'; §6.4.3, 'A lease whose signer is refused'): alice adds one to the stock at every step, each under a key of its own, until the harness listens on anotherPort, which it does once its operator is through; every twentieth commit is a line. bob's session is issued at the beginning and used for the first time at the end, when the floor refuses what signed it: the authority states it anew. Then the count is read, and the history written, under aName. Answers how many commits were made, the count, how often a session was stated anew, and the longest time that one commit took."
 	| caller var made var longest late read entries |
 	caller := self ports: someClientPorts authorityPort: aPort.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
@@ -796,19 +808,19 @@ TesseraNodeCaller class >> floorCaseWithPorts: someClientPorts authorityPort: aP
 	longest := 0.
 	[ made > 0 and: [ made \\ 10 = 0 and: [ caller waitUntilJournal: anotherPort is: true within: 0 ] ] ] whileFalse: [ | began answer |
 		began := SystemClock monotonicMillis.
-		answer := caller submit: #replenish: with: #(1) token: 'tm7-floor-' , made printString as: 'alice' within: 60000.
+		answer := caller submit: #replenish: with: #(1) token: aName , '-' , made printString as: 'alice' within: 60000.
 		(answer notNil and: [ answer last isCommitted ]) ifFalse: [ ^ 'the ' , (made + 1) printString , 'th commit was not made: ' , (self outcomeOfPair: answer) ].
 		longest := longest max: SystemClock monotonicMillis - began.
 		made := made + 1.
 		made \\ 20 = 0 ifTrue: [ Transcript show: 'floor: ' , made printString , ' commits, the longest ' , longest printString , ' ms'; cr ].
 		SystemClock sleepMillis: 40 ].
-	late := caller submit: #replenish: with: #(1) token: 'tm7-floor-late' as: 'bob' within: 60000.
+	late := caller submit: #replenish: with: #(1) token: aName , '-late' as: 'bob' within: 60000.
 	(late notNil and: [ late last isCommitted ]) ifFalse: [ ^ 'the late session''s commit was not made: ' , (self outcomeOfPair: late) ].
 	read := caller query: #count within: 30000.
 	read isNil ifTrue: [ ^ 'no node answered the read' ].
 	caller collectEntriesFrom: read first.
 	entries := caller collectedEntries.
 	entries isNil ifTrue: [ ^ 'the log kept has a gap: ' , caller collectedSummary ].
-	caller writeHistory: 'tm7-floor' configuration: (caller configurationOf: 1 root: aRootName classes: someNames) entries: entries.
+	caller writeHistory: aName configuration: (caller configurationOf: 1 root: aRootName classes: someNames) entries: entries.
 	^ 'the floor rose: ' , (made + 1) printString , ' commits, read ' , (read at: 2) result printString , ', sessions stated anew ' , caller attestations printString , ', the longest commit ' , longest printString , ' ms'
 ]

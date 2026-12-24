@@ -734,8 +734,9 @@ TesseraNodeLoop >> peerOf: aLink [
 
 { #category : #connections }
 TesseraNodeLoop >> keeper: aKeeper [
-	"Before I start (TM7's slice 7f): what keeps my machine's credential current (TesseraCredentialKeeper), over the connections that I step; I step it in each pass. Without one my machine's credential lapses."
-	keeper := aKeeper
+	"Before I start (TM7's slice 7f): what keeps my machine's credential current (TesseraCredentialKeeper), over the connections that I step; I step it in each pass. Without one my machine's credential lapses. The key pair that a rotation replaced is destroyed once the Task that serves the callers has let go of it (sharing:; slice 7h)."
+	keeper := aKeeper.
+	keeper destroyWhen: [ sharing isNil or: [ sharing isTaken ] ]
 ]
 
 { #category : #connections }

@@ -309,10 +309,12 @@ TesseraNodeLogPort >> noteWaitingEndedFor: aHome [
 
 { #category : #serving }
 TesseraNodeLogPort >> signed: aBundle as: aSupplier [
-	"aBundle signed by the node's machine, aSupplier being { signed credential. group. suite. key name }."
-	^ aBundle
-		signedBy: (TesseraCredential fromSigned: aSupplier first)
-		group: (aSupplier at: 2)
-		suite: (aSupplier at: 3)
-		key: (aSupplier at: 4)
+	"aBundle signed by the node's machine, aSupplier being { signed credential. group. suite. key name }. Where the machine has changed its key since the delivery came and destroyed that pair (§6.5.3, 'Key rotation' 6; TM7's slice 7h), aBundle as it is: the stager refuses an answer without its statement, as it would refuse one under a credential that the floor revokes, and asks again."
+	^ [ aBundle
+			signedBy: (TesseraCredential fromSigned: aSupplier first)
+			group: (aSupplier at: 2)
+			suite: (aSupplier at: 3)
+			key: (aSupplier at: 4) ]
+		on: TesseraTrustUnavailable
+		do: [ :e | e return: aBundle ]
 ]

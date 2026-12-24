@@ -1,6 +1,6 @@
 "I am this port's side of the run between two peers that share no code (TESSERA §7.10, 'Two independent peers'; TM7's slice 7f). The other side is tessera/tools/second_peer, and tessera/tools/two_peer_run.py plays the two against each other. Each case starts me in a process of my own, on directories made for the run (manytalk run --data-dir --keys-dir --secrets-dir --eval), and reads the lines I write. Every one begins with 'gate: '.
 
-As the responder (serve:, and serveDesk: on the issuer's machine) I listen on a port that I name first, 'listening <port>'. Of each connection I then say how it ended: 'closed <n>' for a channel on which I sent n frames back, 'granted' for a key that was certified, 'refused <why>' for everything else. 'opened <machine> <epoch>' comes before a 'closed'. As the initiator (openTo:at:role:peerRole:, enrollAt:) I make one connection and say the same of it, 'enrolled <identity> <epoch>' for a credential that I hold now.
+As the responder (serve:, and serveDesk: on the issuer's machine) I listen on a port that I name first, 'listening <port>'. Of each connection I then say how it ended: 'closed <n>' for a channel on which I sent n frames back, 'granted' for a key that was certified, 'refused <why>' for everything else. 'opened <machine> <epoch>' comes before a 'closed'. As the initiator (openTo:at:role:peerRole:, enrollAt:, rotateAt:order:) I make one connection and say the same of it, 'enrolled <identity> <epoch>' for a credential that I hold now, and 'rotated' or 'kept' in its place where I asked for another key (slice 7h). On the issuer's machine order:, withdraw: and provisionAgain:roles: are the operator's acts, and tally: says what came of them.
 
 The frames on an open channel are the run's own, since the specification fixes none: a length in four bytes and that many bytes, which the responder sends back as they are. All the rest is what TESSERA's processes use, from the connections down (TesseraConnections); I admit any role that this machine's credential holds."
 Class {
@@ -178,4 +178,68 @@ TesseraGatePeer >> setConnections: someConnections desk: aDeskOrNil [
 	connections reporter: [ :link :text |
 		lengths removeKey: link ifAbsent: [ nil ].
 		self over: 'refused ' , text ]
+]
+
+{ #category : #desk }
+TesseraGatePeer class >> issuer [
+	"The issuer's machine, as its next process starts."
+	^ TesseraAuthorityMain issuingAuthorityOn: SystemData suite: TesseraSignedSuite new
+]
+
+{ #category : #desk }
+TesseraGatePeer class >> order: aMachineName [
+	"Order that the machine change its key pair (§6.5.3, 'Key rotation' 1), and say the order's identifier."
+	| issuer |
+	issuer := self issuer.
+	self say: 'ordered ' , (TesseraTce hexOf: (issuer issuer order: aMachineName utf8Encoded caller: 'operator' utf8Encoded key: issuer journal records size printString utf8Encoded))
+]
+
+{ #category : #desk }
+TesseraGatePeer class >> provisionAgain: aMachineName roles: someRoles [
+	"Revoke what stands of the machine and provision it again, under the next number (§6.5.3, 'Exclusion', 'Provisioning'), and say that number."
+	| issuer |
+	issuer := self issuer.
+	(issuer issuer standingOf: aMachineName utf8Encoded) do: [ :each |
+		issuer issuer revoke: each first caller: 'operator' utf8Encoded key: each first ].
+	TesseraTrustSetup here expect: aMachineName roles: someRoles by: issuer.
+	self say: 'provisioned ' , (issuer issuer enrollmentOf: aMachineName utf8Encoded) provisioning printString
+]
+
+{ #category : #running }
+TesseraGatePeer class >> rotateAt: aPort order: anOrder [
+	"Ask the issuer's machine at the loopback port aPort, once, to certify another key in place of this machine's, on the order of that identifier in hexadecimal; the same request again where one is under way (§6.5.3, 'Key rotation' 3 and 7)."
+	| store connections link next |
+	store := self store.
+	store isRotating ifFalse: [ store beginRotation: (TesseraTce bytesFromHex: anOrder) ].
+	next := store rotation at: 3.
+	connections := TesseraConnections trust: store trust.
+	link := connections askAt: aPort millis: 5000 with: [ :exporter | store rotationOver: exporter ].
+	link isNil ifTrue: [ ^ self say: 'refused nobody listens' ].
+	[ link isClosed ] whileFalse: [
+		TesseraConnections wait: { connections } millis: 100.
+		connections step ].
+	link isDone ifFalse: [ ^ self say: 'refused ' , link failure ].
+	self say: (store trust keyName = next ifTrue: [ 'rotated ' ] ifFalse: [ 'kept ' ])
+		, (TesseraTce hexOf: store trust credential identity) , ' ' , store trust credential epoch printString
+]
+
+{ #category : #desk }
+TesseraGatePeer class >> tally: aMachineName [
+	"Say how many key rotations the issuer committed, how many credentials of the machine stand, how many the floor lists, and how many machines are marked."
+	| issuer rotations |
+	issuer := self issuer.
+	rotations := (issuer journal records select: [ :each | each first = 95 ]) size.
+	self say: 'tally ' , rotations printString
+		, ' ' , (issuer issuer standingOf: aMachineName utf8Encoded) size printString
+		, ' ' , issuer issuer floor revoked size printString
+		, ' ' , issuer contestedMachines size printString
+]
+
+{ #category : #desk }
+TesseraGatePeer class >> withdraw: anOrder [
+	"Withdraw the rotation order of that identifier, in hexadecimal."
+	| order |
+	order := TesseraTce bytesFromHex: anOrder.
+	self issuer issuer withdraw: order caller: 'operator' utf8Encoded key: order.
+	self say: 'withdrawn'
 ]

@@ -279,3 +279,54 @@ TesseraTrustSetupTest >> testEnrollingWithTrueKeys [
 		names do: [ :each | suite destroyKey: each ].
 		secrets do: [ :each | suite destroySecret: each ] ]
 ]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testRotatingWithTrueKeys [
+	"TS-1, over the pairs and secrets of one process's directories (§6.5.3, 'Key rotation'; TM7's slice 7h): a machine that stays hears of the order, and its request carries both signatures and the code of its secret; the pair that was replaced is in the directory no more, and the new one opens a channel. The authority's own machine does the same without a connection, and what it states then verifies under the new key."
+	| var store var served secrets var loop var keeper var until var order names |
+	(SystemTrust hasKeys and: [ SystemTrust hasSecrets ]) ifFalse: [ ^ self skip: 'no directories of keys and secrets are granted (manytalk test grants scratch ones)' ].
+	suite := TesseraSignedSuite new.
+	names := #('root' 'issuer' 'authority' 'authority.1' 'authority.2' 'node-1' 'node-1.1' 'node-1.2').
+	secrets := { TesseraTrustSuite masterSecretName. 'node-1.p1' }.
+	names do: [ :each | suite destroyKey: each ].
+	secrets do: [ :each | suite destroySecret: each ].
+	[ | var old signer |
+	self beginAuthority.
+	(self on: authority) makeEnrollmentSecret.
+	self expect: 1.
+	served := self authorityAgain.
+	loop := TesseraAuthorityLoop authority: served home: 1 inbox: nil connections: (TesseraConnections trust: served trust).
+	loop enrollingWith: TesseraTrustSuite masterSecretName announcing: [ :line | self fail: line ].
+	store := TesseraTrustStore on: (TesseraTrustJournal onDisk: (nodes at: 1)) suite: suite.
+	keeper := TesseraCredentialKeeper store: store at: (loop listenOn: 0) telling: [ :line | self assert: (line includesSubstring: 'key was changed') ].
+	keeper staying: true.
+	until := [ :block |
+		self assert: ((1 to: 2000) anySatisfy: [ :round |
+			TesseraConnections wait: { loop connections. keeper connections } millis: 5.
+			loop pass.
+			keeper connections step.
+			keeper step.
+			block value ]) ].
+	until value: [ keeper isStaying ].
+	old := store trust keyName.
+	self assert: (suite holdsKey: old).
+	order := served issuer order: 'node-1' utf8Encoded caller: 'operator' utf8Encoded key: #[1].
+	loop tellOrdersTo: 'node-1' utf8Encoded.
+	until value: [ keeper isStaying and: [ store isRotating not and: [ store hasRetiredKeys not and: [ store trust keyName ~= old ] ] ] ].
+	self deny: (suite holdsKey: old).
+	self assert: (suite publicKeyOf: store trust keyName) equals: (served issuer enrollmentOf: 'node-1' utf8Encoded) certifiedKey.
+	self assert: (served issuer ordersOf: 'node-1' utf8Encoded) isEmpty.
+	old := served keyName.
+	served issuer order: served trust machineId caller: 'operator' utf8Encoded key: #[2].
+	served turn.
+	self deny: (suite holdsKey: old).
+	signer := served credential.
+	(TesseraStatement fromSigned: (served issueSessionTo: 'shop' utf8Encoded)) verifiedWith: suite signer: signer floor: served issuer floor roleKind: 2.
+	until value: [ keeper isStaying and: [ store trust authorities first identity = signer identity ] ].
+	keeper connections close.
+	loop stop.
+	(TesseraTrustStore standingOn: (nodes at: 1) suite: suite) trust.
+	self authorityAgain checkStanding ] ensure: [
+		names do: [ :each | suite destroyKey: each ].
+		secrets do: [ :each | suite destroySecret: each ] ]
+]

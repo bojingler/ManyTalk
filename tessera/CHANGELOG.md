@@ -13,6 +13,18 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **A machine changes its key pair while it runs** (slice 7h; §6.5.3, "Key rotation"). An operator
+  orders it with `TesseraAdministrator rotate:`; the machine hears of the order on the channel where
+  it stays, or at its next start or renewal, makes a new pair, and has it certified on a connection
+  of its own, with the signatures of both keys and the code of its enrollment secret. The authority
+  revokes the old credentials in the same step, the machine destroys the old pair and opens its
+  channels again, and its group goes on committing. A lost answer or a stop at any moment costs
+  nothing: the machine asks again with the same pair until it knows which one holds. The authority's
+  machine changes its own key in the same way ([deploying.md](docs/deploying.md), "Changing a
+  machine's key").
+  - `withdrawOrder:` takes an order back, and `stateOf:` names the unused ones.
+  - *A machine without its enrollment secret cannot change its key*, and says so once.
+  - The run of two independent peers plays key rotation from both sides.
 - **The identity authority signs a certification once** (slice 7i; decision T65; §1.5, §6.3). It
   certifies each maximal run of closed sessions with one signature and gives that statement again to
   whoever asks, until the run grows or the authority's credential changes. So a close of a session

@@ -4,13 +4,13 @@ I am the loop's end. ends answers what the Task is made from, values and referen
 
 A caller may bring a newer floor than the machine holds. The Task then gives it to the loop, whose trust verifies and records it, and waits until the cell says that a floor of that sequence is held, waitMillis at most: nothing is acted on that the machine would not hold after a stop. Without that word the opening is refused, and the caller comes again.
 
-The Task's end is a TesseraMachineTrust whose recorder does this, with the block that takes what the loop handed over, for the Task to value in each pass. What the loop handed over before it recorded a floor that the Task met may be refused under that floor; the Task passes it over, since the loop hands over what it holds now in its next pass.
+The Task's end is a TesseraMachineTrust whose recorder does this, with the block that takes what the loop handed over, for the Task to value in each pass. What the loop handed over before it recorded a floor that the Task met may be refused under that floor; the Task passes it over, since the loop hands over what it holds now in its next pass. The Task counts what it has taken, so that the loop knows when the machine's last key pair is out of use there (isTaken; slice 7h).
 
 A process whose loop goes on while the Task that serves its callers has ended looks well to its group and serves nobody: the loop's end watches the Task (watch:), and a Task's failure becomes the failure of the pass, and so of the process."
 Class {
 	#name : #TesseraSharedTrust,
 	#superclass : #IdentityObject,
-	#instVars : [ 'trust', 'given', 'met', 'held', 'told', 'tasks' ],
+	#instVars : [ 'trust', 'given', 'met', 'held', 'told', 'tasks', 'handed' ],
 	#category : 'Tessera-Node'
 }
 
@@ -23,13 +23,17 @@ TesseraSharedTrust class >> of: aTrust [
 { #category : #'instance creation' }
 TesseraSharedTrust class >> task: someEnds suite: aSuite [
 	"The Task's end of what ends answered: { the trust, over aSuite. the block to value in each pass }."
-	| given met held trust |
+	| given met held trust var count |
 	given := SharedQueue on: (someEnds at: 2).
 	met := SharedQueue on: (someEnds at: 3).
 	held := someEnds at: 4.
 	trust := TesseraMachineTrust suite: aSuite facts: someEnds first.
 	trust recorder: [ :installed | installed first == #floor ifTrue: [ self hand: installed to: met until: held ] ].
-	^ { trust. [ [ given isEmpty ] whileFalse: [ [ trust takeFacts: given next ] on: TesseraTrustRefused do: [ :e | e return: nil ] ] ] }
+	count := 0.
+	^ { trust. [ [ given isEmpty ] whileFalse: [
+		count := count + 1.
+		[ trust takeFacts: given next.
+		held at: 2 put: count ] on: TesseraTrustRefused do: [ :e | e return: nil ] ] ] }
 ]
 
 { #category : #bounds }
@@ -53,7 +57,7 @@ TesseraSharedTrust class >> hand: installed to: aQueue until: aStorage [
 
 { #category : #accessing }
 TesseraSharedTrust >> ends [
-	"What the Task's end is made from: { what the machine trusts and shows now. the queue of what changes. the queue of floors that the Task met. the cell with the sequence of the floor that the machine holds }."
+	"What the Task's end is made from: { what the machine trusts and shows now. the queue of what changes. the queue of floors that the Task met. the cells with the sequence of the floor that the machine holds, and the number of the last hand-over that the Task has taken }."
 	^ { told. given reference. met reference. held } asReadOnlyCopy
 ]
 
@@ -62,7 +66,9 @@ TesseraSharedTrust >> setTrust: aTrust [
 	trust := aTrust.
 	given := SharedQueue new: 1.
 	met := SharedQueue new: 1.
-	held := SharedStorage size: 1 initial: trust floor sequence.
+	held := SharedStorage size: 2 initial: 0.
+	held at: 1 put: trust floor sequence.
+	handed := 0.
 	told := trust facts.
 	tasks := #()
 ]
@@ -80,6 +86,7 @@ TesseraSharedTrust >> step [
 	now := trust facts.
 	((6 to: 9) allSatisfy: [ :i | (now at: i) = (told at: i) ]) ifTrue: [ ^ self ].
 	told := now.
+	handed := handed + 1.
 	given nextPut: now
 ]
 
@@ -97,4 +104,10 @@ TesseraSharedTrust >> lookAtTasks [
 	ended isEmpty ifTrue: [ ^ self ].
 	tasks := tasks reject: [ :each | ended includes: each ].
 	ended do: [ :each | each value ]
+]
+
+{ #category : #sharing }
+TesseraSharedTrust >> isTaken [
+	"Whether the Task shows the machine's present credential: it uses the key pair of no earlier one (TesseraCredentialKeeper destroyWhen:; slice 7h). What it passed over it has not taken, though nothing is in the queue any more."
+	^ (held at: 2) = handed and: [ (told at: 7) = trust credential signed ]
 ]

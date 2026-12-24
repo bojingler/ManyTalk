@@ -6211,3 +6211,52 @@ to 7h's first part.
   the way of a fetch to one of its nodes, and the role that admits it there; the answer's wire form
   with the supplier's statement and credential; and either that signature on each answer or the
   judgement of a direct one by its channel.
+
+## Implementation notes of slice 7h, second part (a machine changes its key pair while it runs; TM7; 2026-12-24)
+
+§6.5.3's "Key rotation", steps 1 to 7, and what it "keeps" and "answers"; edition 16 R9.6; §7.10's
+cases of a rotation. The issuer's transition is of 7h's first part, the channel to the authority and
+the wait before a floor rises are 7g's.
+
+- **Two records at the machine.** 116 (`TROT`) has the order's identifier, the new pair's name and
+  public key and the old pair's name, and is written before anything can ask for the new key; 117
+  (`TEND`) says that an order was answered with the old key. The credential's own record (114) over
+  the new key ends the rotation too. While one is under way the store makes no other pair and
+  refuses to enroll: an enrollment over either key would be a conclusion drawn from silence. A
+  higher provisioning ends it. A process that stops between making the pair and the record leaves a
+  pair that nothing names; its name is passed over and it stays in the directory.
+- **In place of the renewal.** A renewal may say so in a third field, `[10, stays, true]`: where an
+  order names the machine, the answer is its present credential and the order, and issues nothing,
+  so that a machine which was about to renew puts one revoked credential on the floor's list and not
+  two. After an attempt that failed the machine asks for a plain renewal: it does not lapse over a
+  rotation that cannot be made.
+- **The old pair goes last.** It is destroyed when the loop holds the new credential and the Task
+  that serves a node's callers took it over (`TesseraSharedTrust isTaken`), or at the next start.
+  The Task counts what it took: a hand-over that its floor refuses leaves the queue and is not
+  taken, and the Task still shows the credential before it.
+- **A rotation that forces the floor up waits as a revocation does**, but without an answer: the
+  request is refused, nothing is recorded, and the machine asks again, for an opening deadline at
+  most. In reach is also a machine whose channel ended a moment ago. A machine that changed its key
+  is just then without a channel, and without this rule the last of five that rotated at once under
+  a small bound made the first enroll again. The rule holds for a revocation's wait too. Rotations
+  and revocations that wait together each prepare their own rise: a rotation does so with every
+  request, and has its time again when the epoch moved on.
+- **An epoch begun early comes before the rotation's credential**, which is therefore at the current
+  epoch (§6.5.3, step 5), and needs no renewal after it.
+- **An operator orders once.** `rotate:` looks for an unused order first, and its request has a
+  random key, since a second rotation of the same machine is another act. `withdrawOrder:` has the
+  order itself as its key.
+- **The authority's machine** rotates in the issuer's turn, once a second, by the same records and
+  without a request to itself. Its channels end by its own floor; leases and sessions are stated
+  anew by what 7g built, and what 7i keeps signed goes with the credential. A directory of keys that
+  fails leaves the order unused, is told to the operator, and does not end the process.
+- **A channel that ended is opened again at once.** `TesseraKeptLink` counts its wait from the last
+  attempt and not from the end, so that a rotation costs a link one opening and no pause.
+- **Seen across processes:** three nodes, the leader among them, and the authority's machine change
+  their keys under a caller that commits every 40 ms, with a bound of four revocations. Nobody
+  enrolls again. The longest commit took 1.1 s while the nodes changed their keys and 2.6 s after
+  the authority had changed its own, in one run on a machine with other work. The second was not
+  traced; what is known to end then, as after a rise of the floor (7g), is every lease signed under
+  the old credential.
+- **Not here:** the change of the issuer's key and of the trust root's; an act that rotates a whole
+  fleet at a rate; a machine without an enrollment secret, which has to be provisioned again.

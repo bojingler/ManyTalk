@@ -2,7 +2,7 @@
 
 Every act is one record, given to recorder, which makes it durable, before I apply it and before anything of it is answered; replaying the records with apply: rebuilds me. A crash therefore leaves each act whole or not at all. The records, numbered on from TesseraAuthority's: AISS [91, reading, signedIssuer, signedFloor], my beginning; AENR [92, machine, roles, provisioning]; AEXC [93, machine], an exclusion; ACRE [94, machine, how, signedCredential], how 1 by enrollment, 2 by renewal, 3 after a key rotation, 4 at the issuer's own machine, 5 out of band at initialization (§7.1); AROT [95, machine, order, oldKey, newKey, signedCredential, signedFloor], the one transition of a key rotation; AREV [96, machine, identity, caller, key, signedFloor], a revocation, which disables the machine's record in the same step; AORD [97, order, machine, caller, key] and AWDR [98, order, caller, key], a rotation order placed and withdrawn; AEPO [99, epoch, reading, early], a new epoch; AFLR [100, signedFloor], a rise of the floor after a rotation period; AMRK [101, machine] and ACLR [102, machine], the contested mark set and cleared.
 
-The rules. One certified key: after the first enrollment under a provisioning number a request is granted over the record's key alone, and a first enrollment names a key that I never certified, for any machine (the port's reading of R9.5's check 6; plans of TM7, finding 5). One holder: while a credential of the machine stands, only its key is granted. A request refused under either sets the contested mark, once. A repeated request is answered with the credential that stands at the present epoch. A machine is provisioned again once it is excluded and none of its credentials stands. The epoch advances each rotation period, and early, once for each floor, when a floor statement lists half of bound; the floor follows a period behind, or at once to the present epoch where a revocation would pass bound, the forced rise. Epochs and periods are measured on clock, the authority's own timer in microseconds.
+The rules. One certified key: after the first enrollment under a provisioning number a request is granted over the record's key alone, and a first enrollment names a key that I never certified, for any machine (the port's reading of R9.5's check 6; plans of TM7, finding 5). One holder: while a credential of the machine stands, only its key is granted. A request refused under either sets the contested mark, once. A repeated request is answered with the credential that stands at the present epoch. A machine is provisioned again once it is excluded and none of its credentials stands. The epoch advances each rotation period, and early, once for each floor, when a floor statement lists half of bound; the floor follows a period behind, or at once to the present epoch where a revocation would pass bound, the forced rise. A key rotation revokes one credential or more, and is held to the bound as a revocation is (prepareRiseFor:; slice 7h). Epochs and periods are measured on clock, the authority's own timer in microseconds.
 
 A revocation, an order and a withdrawal are keyed requests of a caller (§6.3): the repeat of one has no further effect and the same answer. Whether the caller may make them is the authority's to decide."
 Class {
@@ -374,21 +374,21 @@ TesseraIssuerRecords >> rotate: aRotation [
 	machine certifiedKey = old ifFalse: [
 		self mark: machine.
 		^ nil ].
-	(order notNil and: [ order first = machine machineId and: [ (order at: 2) == #unused and: [ new ~= old and: [ (self isKnown: new) not ] ] ] ])
-		ifFalse: [ ^ self credentialOf: machine over: old how: 3 ].
+	(self canRotate: machine from: old to: new order: aRotation order) ifFalse: [ ^ self credentialOf: machine over: old how: 3 ].
 	^ self rotate: machine from: old to: new order: aRotation order
 ]
 
 { #category : #'rotating keys' }
 TesseraIssuerRecords >> rotate: anEnrollmentRecord from: anOldKey to: aNewKey order: anOrder [
-	"The transition (§6.5.3, 'Key rotation' 5), one record: every credential of the machine that stands is revoked, the new key certified and the order used, with the credential over the new key and the next floor signed in it."
+	"The transition (§6.5.3, 'Key rotation' 5), one record: every credential of the machine that stands is revoked, the new key certified and the order used, with the credential over the new key and the next floor signed in it. Where the floor's list would pass the bound, an epoch begins before (prepareRiseFor:). Where the transition itself makes the epoch advance early, the answer is the credential at the epoch that is current then ('At the current epoch')."
 	| signed |
+	self prepareRiseFor: anEnrollmentRecord machineId.
 	signed := suite
 		signRecord: (TesseraTrustRecords machineCredentialSuite: suite suiteNumber deployment: deployment lineage: lineage epoch: epoch machine: anEnrollmentRecord machineId roles: anEnrollmentRecord roles publicKey: aNewKey)
 		key: keyName.
 	self record: { 95. anEnrollmentRecord machineId. anOrder. anOldKey. aNewKey. signed. self signedFloorRevoking: (self standingOf: anEnrollmentRecord machineId) }.
 	self settle.
-	^ signed
+	^ self credentialOf: (self enrollmentOf: anEnrollmentRecord machineId) over: aNewKey how: 3
 ]
 
 { #category : #initialization }
@@ -476,8 +476,69 @@ TesseraIssuerRecords >> withdraw: anOrder caller: aCallerIdentity key: aKey [
 { #category : #epochs }
 TesseraIssuerRecords >> prepareRise [
 	"A further revocation may be about to pass the bound. Where what is revoked at the present epoch alone fills the list, a rise to that epoch would drop too little, and I must sign no longer list (§6.5.3, 'The size of a floor statement'): begin the next epoch first. Answers whether the next revocation raises the floor, before which I issue at the present epoch to every machine that is reached."
-	(self forcesRise: 1) ifFalse: [ ^ false ].
-	(revocations inject: 0 into: [ :sum :each | each >= epoch ifTrue: [ sum + 1 ] ifFalse: [ sum ] ]) >= bound
+	^ self prepareRiseOf: 1 present: 1
+]
+
+{ #category : #'rotating keys' }
+TesseraIssuerRecords >> canRotate: anEnrollmentRecord from: anOldKey to: aNewKey order: anOrder [
+	"Whether a rotation is to be made (§6.5.3, 'To rotate'): the old key is the record's certified key, an unused order of that identifier names the machine, and I never certified the new key, for any machine."
+	| order |
+	order := orders at: anOrder ifAbsent: [ ^ false ].
+	^ anEnrollmentRecord isEnabled
+		and: [ anEnrollmentRecord certifiedKey = anOldKey
+		and: [ order first = anEnrollmentRecord machineId
+		and: [ (order at: 2) == #unused
+		and: [ (self isKnown: aNewKey) not ] ] ] ]
+]
+
+{ #category : #'rotating keys' }
+TesseraIssuerRecords >> isToRotate: aRotation [
+	"Whether rotate: would make a rotation of aRotation now, and so revoke what stands of its machine; nothing is recorded."
+	| machine |
+	machine := self enrollmentOf: aRotation machineId.
+	^ machine notNil and: [ self canRotate: machine from: aRotation oldPublicKey to: aRotation newPublicKey order: aRotation order ]
+]
+
+{ #category : #'rotating keys' }
+TesseraIssuerRecords >> keep: aMachineId over: aPublicKey [
+	"The answer to a renewal of a machine that rotates its key in its place, where an unused order names it (§6.5.3, 'Key rotation' 3): { its newest signed credential that stands. the orders }, as renew:over: has them, and none issued, so that the rotation revokes one credential and not two ('The floor's list'). nil where no order names the machine, and where a renewal would be refused."
+	| machine entries found |
+	machine := self enrollmentOf: aMachineId.
+	entries := (self standingOf: aMachineId) select: [ :each | (each at: 3) = aPublicKey ].
+	found := self ordersOf: aMachineId.
+	(found notEmpty and: [ entries notEmpty and: [ machine isEnabled and: [ machine certifiedKey = aPublicKey ] ] ]) ifFalse: [ ^ nil ].
+	^ { (entries inject: entries first into: [ :newest :each | (each at: 2) > (newest at: 2) ifTrue: [ each ] ifFalse: [ newest ] ]) at: 4. found }
+]
+
+{ #category : #epochs }
+TesseraIssuerRecords >> prepareRiseFor: aMachineId [
+	"prepareRise for a key rotation of the machine, which revokes every credential of it that stands: whether it raises the floor."
+	| entries |
+	entries := self standingOf: aMachineId.
+	^ self prepareRiseOf: entries size present: (entries count: [ :each | (each at: 2) >= epoch ])
+]
+
+{ #category : #epochs }
+TesseraIssuerRecords >> prepareRiseOf: aCount present: anotherCount [
+	"Whether aCount further revocations, of which anotherCount are of credentials at the present epoch, force the floor up; the next epoch is begun where those at the present one alone would pass the bound."
+	(self forcesRise: aCount) ifFalse: [ ^ false ].
+	(revocations inject: anotherCount into: [ :sum :each | each >= epoch ifTrue: [ sum + 1 ] ifFalse: [ sum ] ]) > bound
 		ifTrue: [ self record: { 99. epoch + 1. clock value. true } ].
 	^ true
+]
+
+{ #category : #'rotating keys' }
+TesseraIssuerRecords >> rotateHere: aMachineId from: anOldKey to: aNewKey order: anOrder [
+	"rotate: for the machine that holds the issuer's key, on an order and by the same transition, without a connection (§6.5.3, after 'Key rotation' 7): its signed credential, over the new key where the rotation was made before or is made now, over the old one where that order allows none; nil where the record refuses."
+	| machine |
+	machine := self enrollmentOf: aMachineId.
+	machine certifiedKey = aNewKey ifTrue: [ ^ self credentialOf: machine over: aNewKey how: 3 ].
+	(self canRotate: machine from: anOldKey to: aNewKey order: anOrder) ifFalse: [ ^ self certifyHere: aMachineId over: anOldKey ].
+	^ self rotate: machine from: anOldKey to: aNewKey order: anOrder
+]
+
+{ #category : #accessing }
+TesseraIssuerRecords >> machineOfOrder: anOrder [
+	"The machine that the rotation order of that identifier names, or nil."
+	^ (orders at: anOrder ifAbsent: [ ^ nil ]) first
 ]

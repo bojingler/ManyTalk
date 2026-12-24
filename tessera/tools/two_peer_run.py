@@ -12,6 +12,10 @@ directories made for the case. What each side says of it must be what is written
   that the signer's role does not permit;
 - **enroll**: each enrolls at the other, which is the issuer for the run under a master secret of
   its own, and as the issuer or the machine that asks it refuses the other's hostile variants;
+- **rotate**: each changes its key pair at the other's issuer, on an order (§6.5.3, "Key rotation"):
+  honestly, after a lost answer, after the order was withdrawn, with two requests at once, and with
+  the hostile variants of a rotation; the port's issuer commits one rotation, or none, and marks
+  nobody but for a key or a secret that is not the machine's;
 - **open**: each opens a channel to the other and accepts one, both derive one binding, frames pass
   both ways, and each refuses the other's hostile variants;
 - **carrier**: other certificates change nothing, and a machine in the middle is refused by both;
@@ -113,7 +117,8 @@ PORT_ISSUES = {
     **dict.fromkeys(("recorded", "request-binding", "request-other-machine"),
                     "a request that is not of this connection"),
     **dict.fromkeys(("code-wrong", "secret-other"), "a code that does not verify"),
-    "key-other": "a request that the record refuses",
+    **dict.fromkeys(("key-other", "enroll-while-rotating"), "a request that the record refuses"),
+    "number-earlier": "no enabled record of that machine and number",
     "message-behind-request": "bytes behind an opening message that is not answered yet",
     "message-behind-answer": "",
 }  # fmt: skip
@@ -126,10 +131,18 @@ PORT_ENROLLS = {
     "message-with-answer": "",
     **dict.fromkeys(("lose-answer", "stop-before-commit"), ENDED),
 }  # fmt: skip
-# Variants without a case yet, and why.
+# The same two, asked for a key rotation: the issuer, and the machine that asks.
+PORT_ROTATES = {
+    **{name: why for name, why in PORT_ISSUES.items() if name != "enroll-while-rotating"},
+    **{f"request-{half}": "a request not signed by both keys it names" for half in HALVES},
+    "old-signature-missing": "a request not signed by both keys it names",
+    "old-signature-other": "a request not signed by both keys it names",
+    "order-unknown": "",  # answered with a credential over the key that the machine has
+}
+PORT_ASKS_TO_ROTATE = {name: why for name, why in PORT_ENROLLS.items() if name != "false-issuer"}
+# Variants without a case, each with its place, and why.
 NOT_PLAYED = {
-    "number-earlier": "needs a machine that was provisioned twice",
-    "enroll-while-rotating": "needs key rotation in the port",
+    ("responder rotate", "false-issuer"): "needs a machine that no issuer of its own certified",
 }
 
 
@@ -361,7 +374,7 @@ class Gate:
         events = self.peer("enroll", "--side", side, "--port", port, *self._kept(place), *more)
         return self.port_ended(process)[-1], events
 
-    def enroll_at_peer(self, place: Path, guest: Path, *more, side="issuer-2.json"):
+    def ask_at_peer(self, place: Path, guest: Path, asking: str, *more, side="issuer-2.json"):
         house = place / "peers-issuer"
         if not house.exists():
             shutil.copytree(self.work / "peers-issuer", house)
@@ -369,8 +382,28 @@ class Gate:
         process, port = self.peer_listens(
             "--side", place / side, "--issuer", house, *self._kept(place), *more
         )
-        said = self.port(guest, f"TesseraGatePeer enrollAt: {port}", port)[-1]
+        said = self.port(guest, f"TesseraGatePeer {asking.format(port=port)}", port)[-1]
         return said, self.peer_ended(process)
+
+    def enroll_at_peer(self, place: Path, guest: Path, *more, side="issuer-2.json"):
+        return self.ask_at_peer(place, guest, "enrollAt: {port}", *more, side=side)
+
+    def rotate_at_peer(self, place: Path, guest: Path, order: str, *more):
+        return self.ask_at_peer(place, guest, f"rotateAt: {{port}} order: '{order}'", *more)
+
+    def rotate_at_port(self, place: Path, issuer: Path, side: Path, *more, connections=1):
+        process, port = self.port_listens(issuer, f"TesseraGatePeer serveDesk: {connections}")
+        events = self.peer("rotate", "--side", side, "--port", port, *self._kept(place), *more)
+        return self.port_ended(process), events
+
+    def order_at_port(self, issuer: Path, machine: str) -> str:
+        return self.port(issuer, f"TesseraGatePeer order: '{machine}'")[-1].split()[1]
+
+    def tally(self, issuer: Path, machine: str) -> list[int]:
+        """Of the port's issuer: the rotations it committed, the credentials of `machine` that
+        stand, the floor's revocations, and the machines that are marked."""
+        said = self.port(issuer, f"TesseraGatePeer tally: '{machine}'")[-1]
+        return [int(word) for word in said.split()[1:]]
 
     def open_at_port(self, place: Path, machine: str, side: str, *more, through=None):
         shutil.copytree(self.work / machine, place / machine)
@@ -431,6 +464,7 @@ def expect_reason(wanted: str | None, said: str, *seen) -> str:
 
 
 def expect_played(variant: str, events: list[dict]) -> None:
+    expect(bool(events), f"the second peer said nothing of {variant}")
     expect(variant in events[-1].get("played", []), f"{variant} had no occasion", events[-1])
 
 
@@ -536,7 +570,7 @@ def statements(gate: Gate) -> list[Case]:
 def enrollments(gate: Gate, variants: list[dict]) -> list[Case]:
     def at_port(variant: str) -> Callable[[Path], str]:
         def play(place: Path) -> str:
-            enrolled = variant == "key-other"
+            enrolled = variant in ("key-other", "number-earlier", "enroll-while-rotating")
             shutil.copytree(gate.work / ("issuer-asked" if enrolled else "issuer"), place / "issuer")
             side = place / "peer-1.json"
             shutil.copy2(gate.work / ("peer-1.json" if enrolled else "peer-1-asking.json"), side)
@@ -544,6 +578,16 @@ def enrollments(gate: Gate, variants: list[dict]) -> list[Case]:
             more = ["--hostile", variant, *PATIENT]
             if variant == "secret-other":
                 more += ["--secret-of", gate.work / "guest-1.json"]
+            if variant == "number-earlier":
+                provisioned_again(gate, place / "issuer", side)
+                shutil.copy2(side, place / "before.json")
+            if variant == "enroll-while-rotating":
+                # The certified key is still the old one: the request for the new one was refused.
+                order = gate.order_at_port(place / "issuer", "peer-1")
+                asked = ["--order", order, "--hostile", "code-wrong"]
+                said, events = gate.rotate_at_port(place, place / "issuer", side, *asked)
+                expect(said[-1].startswith("refused "), said, events)
+                shutil.copy2(side, place / "before.json")
             if variant == "recorded":
                 gate.enroll_at_port(place / "earlier", place / "issuer", side)
                 more += ["--recorded", *(place / "earlier/transcripts").glob("initiator-*.json")]
@@ -559,6 +603,11 @@ def enrollments(gate: Gate, variants: list[dict]) -> list[Case]:
                 expect(events[-1]["event"] == "refused", events)
             # Whatever was asked before, the machine itself is served as if nothing had been.
             shutil.copy2(place / "before.json", side)
+            if variant == "enroll-while-rotating":
+                said, events = gate.rotate_at_port(place, place / "issuer", side)
+                tally = gate.tally(place / "issuer", "peer-1")
+                expect(said[-1] == "granted" and tally[:2] == [1, 1], said, tally, events)
+                return result
             said, events = gate.enroll_at_port(place, place / "issuer", side)
             expect(said == "granted" and events[-1].get("outcome") == "installed", said, events)
             return result
@@ -605,12 +654,215 @@ def enrollments(gate: Gate, variants: list[dict]) -> list[Case]:
     cases = [Case("enroll/peer asks again after a lost answer", twice)]
     for variant in variants:
         name = variant["name"]
-        if name in NOT_PLAYED:
-            continue
         if "initiator enroll" in variant["where"] and name != "lose-answer":
             cases.append(Case(f"enroll/peer asks: {name}", at_port(name)))
         if "responder enroll" in variant["where"]:
             cases.append(Case(f"enroll/peer issues: {name}", at_peer(name)))
+    return cases
+
+
+def provisioned_again(gate: Gate, issuer: Path, side: Path) -> None:
+    """`peer-1`, whose side file is `side`, is revoked at the port's issuer and provisioned under
+    the next number; the operator carries its new secret, and it makes a new key."""
+    asked = f"TesseraGatePeer provisionAgain: 'peer-1' roles: {ROLES_OF_PEER}"
+    said = gate.port(issuer, asked)[-1]
+    expect(said == "provisioned 2", said)
+    held = json.loads(side.read_text())
+    secret = (issuer / "secrets/peer-1.p2").read_bytes()[12:60]
+    names = ("profile", "deployment", "lineage", "machine", "trust_root", "authority")
+    held = {name: held[name] for name in names}
+    held |= {"provisioning": 2, "enrollment_secret": secret.hex()}
+    write_private(side, json.dumps(held).encode())
+    gate.peer("key", "--side", side)
+
+
+def rotations(gate: Gate, variants: list[dict]) -> list[Case]:
+    def machines(place: Path) -> tuple[Path, Path]:
+        shutil.copytree(gate.work / "issuer-asked", place / "issuer")
+        shutil.copy2(gate.work / "peer-1.json", place)
+        return place / "issuer", place / "peer-1.json"
+
+    def held(side: Path) -> tuple[str, bool]:
+        """The credential that the second peer holds, and whether its rotation has no answer."""
+        kept = json.loads(side.read_text())
+        return kept["credential"], bool(kept.get("rotation"))
+
+    def rotated(issuer: Path, side: Path, before: str, marked: int = 0) -> str:
+        """One rotation was committed and nobody else marked: one credential stands."""
+        tally, (credential, waits) = gate.tally(issuer, "peer-1"), held(side)
+        expect(tally == [1, 1, 1, marked], "tally", tally)
+        expect(credential != before and not waits, "the peer holds its old credential", tally)
+        return "one rotation, one credential stands"
+
+    def at_port(place: Path) -> str:
+        issuer, side = machines(place)
+        before, _ = held(side)
+        order = ["--order", gate.order_at_port(issuer, "peer-1")]
+        said, events = gate.rotate_at_port(place, issuer, side, *order)
+        expect(said[-1] == "granted", said, events)
+        return rotated(issuer, side, before)
+
+    def after_a_lost_answer(place: Path) -> str:
+        issuer, side = machines(place)
+        before, _ = held(side)
+        order = ["--order", gate.order_at_port(issuer, "peer-1")]
+        said, events = gate.rotate_at_port(place, issuer, side, *order, "--hostile", "lose-answer")
+        expect(said[-1] == "granted" and held(side) == (before, True), said, events)
+        said, events = gate.rotate_at_port(place, issuer, side)
+        expect(said[-1] == "granted", said, events)
+        return rotated(issuer, side, before)
+
+    def after_a_withdrawal(place: Path) -> str:
+        issuer, side = machines(place)
+        before, _ = held(side)
+        order = gate.order_at_port(issuer, "peer-1")
+        gate.port(issuer, f"TesseraGatePeer withdraw: '{order}'")
+        said, events = gate.rotate_at_port(place, issuer, side, "--order", order)
+        tally = gate.tally(issuer, "peer-1")
+        expect(said[-1] == "granted" and tally == [0, 1, 0, 0], said, tally, events)
+        expect(held(side) == (before, False), "another credential", events)
+        return "no rotation, the old credential stands"
+
+    def two_at_once(place: Path) -> str:
+        issuer, side = machines(place)
+        order = ["--order", gate.order_at_port(issuer, "peer-1"), "--two-keys"]
+        said, events = gate.rotate_at_port(place, issuer, side, *order, connections=2)
+        tally = gate.tally(issuer, "peer-1")
+        expect(tally[:3] == [1, 1, 1], said, tally, events)
+        refused = [line for line in said if line.startswith("refused ")]
+        expect(len(refused) == 1 and "granted" in said, said, events)
+        return expect_reason("a request that the record refuses", refused[0])
+
+    def variant_at_port(variant: str) -> Callable[[Path], str]:
+        def play(place: Path) -> str:
+            issuer, side = machines(place)
+            if variant == "number-earlier":
+                provisioned_again(gate, issuer, side)
+                said, events = gate.enroll_at_port(place, issuer, side)
+                expect(said == "granted", said, events)
+            before, _ = held(side)
+            listed = gate.tally(issuer, "peer-1")[2]
+            order = ["--order", gate.order_at_port(issuer, "peer-1")]
+            shutil.copy2(side, place / "before.json")
+            more = [*order, "--hostile", variant, *PATIENT]
+            if variant == "secret-other":
+                more += ["--secret-of", gate.work / "guest-1.json"]
+            if variant == "recorded":
+                shutil.copytree(issuer, place / "earlier/issuer")
+                gate.rotate_at_port(place / "earlier", place / "earlier/issuer", side, *order)
+                more += ["--recorded", *(place / "earlier/transcripts").glob("initiator-*.json")]
+                shutil.copy2(place / "before.json", side)
+            said, events = gate.rotate_at_port(place, issuer, side, *more)
+            expect_played(variant, events)
+            wanted, marked = PORT_ROTATES.get(variant), int(variant == "key-other")
+            done = wanted == "" and variant != "order-unknown"
+            tally = gate.tally(issuer, "peer-1")
+            expect(tally == [int(done), 1, listed + done, marked], "tally", tally, said, events)
+            if wanted == "":
+                expect(said[-1] == "granted", said, events)
+                result = "one rotation" if done else "answered, and nothing changed"
+            else:
+                result = expect_reason(wanted, said[-1], events)
+            # Whatever was asked before, the machine itself rotates on the order.
+            shutil.copy2(place / "before.json", side)
+            if not done:
+                said, events = gate.rotate_at_port(place, issuer, side, *order)
+                tally = gate.tally(issuer, "peer-1")
+                expect(said[-1] == "granted" and tally[:3] == [1, 1, listed + 1], said, tally)
+                expect(held(side)[0] != before and not held(side)[1], events)
+            return result
+
+        return play
+
+    asked = gate.work / "enrolled-once"  # the second peer's issuer, which certified `guest-1`
+
+    def order_at_peer(place: Path) -> str:
+        house = place / "peers-issuer"
+        shutil.copytree(asked / "peers-issuer", house)
+        shutil.copy2(asked / "issuer-2.json", place)
+        placed, *_ = gate.peer(
+            "order", "--dir", house, "--caller", hexed("operator"), "--key", "02",
+            "--machine", hexed("guest-1"),
+        )  # fmt: skip
+        expect("order" in placed, placed)
+        return placed["order"]
+
+    def record_of_peer(house: Path) -> tuple[int, str]:
+        """Of the second peer's issuer: how many revocations its floor lists, and the key that it
+        certified for the port's machine."""
+        state = gate.peer("state", "--dir", house)[-1]
+        return len(state["revoked"]), state["records"][hexed("guest-1")]["certified_key"]
+
+    def rotated_at_peer(place: Path) -> None:
+        """The second peer's issuer committed one rotation, however often it was asked."""
+        (listed, key), (more, other) = map(
+            record_of_peer, (asked / "peers-issuer", place / "peers-issuer")
+        )
+        expect(more == listed + 1 and other != key, f"{more} revocations after {listed}")
+
+    def at_peer(place: Path) -> str:
+        shutil.copytree(gate.work / "guest-1", place / "guest-1")
+        order = order_at_peer(place)
+        first, events = gate.rotate_at_peer(place, place / "guest-1", order)
+        expect(first.startswith("rotated "), first, events)
+        rotated_at_peer(place)
+        return "a credential over the new key"
+
+    def at_peer_withdrawn(place: Path) -> str:
+        shutil.copytree(gate.work / "guest-1", place / "guest-1")
+        order = order_at_peer(place)
+        gate.peer(
+            "withdraw", "--dir", place / "peers-issuer", "--caller", hexed("operator"),
+            "--key", "03", "--order", order,
+        )  # fmt: skip
+        said, events = gate.rotate_at_peer(place, place / "guest-1", order)
+        expect(said.startswith("kept "), said, events)
+        before = record_of_peer(asked / "peers-issuer")
+        expect(record_of_peer(place / "peers-issuer") == before, "the peer's record changed")
+        return "a credential over the old key"
+
+    def variant_at_peer(variant: str) -> Callable[[Path], str]:
+        def play(place: Path) -> str:
+            guest = place / "guest-1"
+            shutil.copytree(gate.work / "guest-1", guest)
+            order = order_at_peer(place)
+            more = ["--hostile", variant, *PATIENT]
+            if variant == "recorded":
+                shutil.copytree(place / "peers-issuer", place / "earlier/peers-issuer")
+                shutil.copy2(place / "issuer-2.json", place / "earlier")
+                shutil.copytree(guest, place / "earlier/guest-1")
+                gate.rotate_at_peer(place / "earlier", place / "earlier/guest-1", order)
+                more += ["--recorded", *(place / "earlier/transcripts").glob("responder-*.json")]
+            said, events = gate.rotate_at_peer(place, guest, order, *more)
+            expect_played(variant, events)
+            wanted = PORT_ASKS_TO_ROTATE.get(variant)
+            if wanted == "":
+                expect(said.startswith("rotated "), said, events)
+                rotated_at_peer(place)
+                return "a credential over the new key"
+            result = expect_reason(wanted, said, events)
+            # The machine drew no conclusion: the same request goes again, and is answered.
+            said, events = gate.rotate_at_peer(place, guest, order)
+            expect(said.startswith("rotated "), said, events)
+            rotated_at_peer(place)
+            return result
+
+        return play
+
+    cases = [
+        Case("rotate/peer asks", at_port),
+        Case("rotate/peer asks again after a lost answer", after_a_lost_answer),
+        Case("rotate/peer asks after a withdrawal", after_a_withdrawal),
+        Case("rotate/peer asks twice at once, for two keys", two_at_once),
+        Case("rotate/port asks", at_peer),
+        Case("rotate/port asks after a withdrawal", at_peer_withdrawn),
+    ]
+    for variant in variants:
+        name = variant["name"]
+        if "initiator rotate" in variant["where"] and name != "lose-answer":
+            cases.append(Case(f"rotate/peer asks: {name}", variant_at_port(name)))
+        if "responder rotate" in variant["where"] and ("responder rotate", name) not in NOT_PLAYED:
+            cases.append(Case(f"rotate/peer issues: {name}", variant_at_peer(name)))
     return cases
 
 
@@ -853,8 +1105,8 @@ def main(arguments: list[str] | None = None) -> int:
             return 1
         variants = [event for event in gate.peer("variants") if event["event"] == "variant"]
         cases = [
-            *statements(gate), *enrollments(gate, variants), *openings(gate, variants),
-            *carriers(gate), *readings(gate),
+            *statements(gate), *enrollments(gate, variants), *rotations(gate, variants),
+            *openings(gate, variants), *carriers(gate), *readings(gate),
         ]  # fmt: skip
         cases = [case for case in cases if given.only in case.name]
         with concurrent.futures.ThreadPoolExecutor(given.jobs) as pool:
@@ -862,11 +1114,12 @@ def main(arguments: list[str] | None = None) -> int:
     failed = [result for result in results if not result["passed"]]
     for result in results:
         print(f"{'ok    ' if result['passed'] else 'FAILED'} {result['case']}: {result['result']}")
-    for name, why in NOT_PLAYED.items():
+    not_played = {f"{name} ({place})": why for (place, name), why in NOT_PLAYED.items()}
+    for name, why in not_played.items():
         print(f"not played: {name}, which {why}")
     print(f"two_peer_run: {len(results)} cases, {len(failed)} failed")
     if given.report:
-        report = {"openssl": probe["openssl"], "cases": results, "not_played": NOT_PLAYED}
+        report = {"openssl": probe["openssl"], "cases": results, "not_played": not_played}
         given.report.write_text(json.dumps(report, indent=1) + "\n")
     return 1 if failed or not results else 0
 

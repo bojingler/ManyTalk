@@ -1,10 +1,12 @@
 "I answer the requests to certify a key that reach the issuer's machine, each on a connection of its own (TESSERA §6.5.3, 'Enrollment' and 'Key rotation'; edition 16 R9.5, R9.6), apart from the socket. I have the machine's own trust, whose credential holds the role of the identity authority, the issuer's records (TesseraIssuerRecords), and the name of the enrollment master secret.
 
-answer:exporter: takes the bytes of a request and makes the checks in their order: the context; that the request is of this connection; the enrollment record; the code; and only then a signature. The records judge what passes. The answer, with its length before it, is this machine's opening with the newest floor that the issuer has signed, and the credential. TesseraTrustRefused on any failure: the caller closes the connection and sends nothing, and the words of the refusal stay on this machine. What a request changed is durable in the records before I answer it."
+answer:exporter: takes the bytes of a request and makes the checks in their order: the context; that the request is of this connection; the enrollment record; the code; and only then a signature. The records judge what passes. The answer, with its length before it, is this machine's opening with the newest floor that the issuer has signed, and the credential. TesseraTrustRefused on any failure: the caller closes the connection and sends nothing, and the words of the refusal stay on this machine. What a request changed is durable in the records before I answer it.
+
+A key rotation that would force the floor up may have to wait until the machines in reach hold a credential at the newest epoch (holdingRises:; TM7's slice 7h): it is then refused as anything else is, nothing recorded, and the machine asks again."
 Class {
 	#name : #TesseraIssuerDesk,
 	#superclass : #IdentityObject,
-	#instVars : [ 'trust', 'records', 'masterName' ],
+	#instVars : [ 'trust', 'records', 'masterName', 'holding' ],
 	#category : 'Tessera-Authority'
 }
 
@@ -95,6 +97,8 @@ TesseraIssuerDesk >> rotated: aRequest signatures: someSignatures [
 		and: [ (aRequest isSignature: someSignatures first with: trust suite by: aRequest oldPublicKey)
 		and: [ aRequest isSignature: (someSignatures at: 2) with: trust suite by: aRequest newPublicKey ] ])
 		ifFalse: [ ^ TesseraTrustRefused new signal: 'a request not signed by both keys it names' ].
+	(holding notNil and: [ (records isToRotate: aRequest) and: [ holding value: aRequest machineId ] ])
+		ifTrue: [ ^ TesseraTrustRefused new signal: 'a rotation that raises the floor, and waits for the machines in reach' ].
 	^ records rotate: aRequest
 ]
 
@@ -103,4 +107,10 @@ TesseraIssuerDesk >> setTrust: aTrust records: someRecords master: aSecretName [
 	trust := aTrust.
 	records := someRecords.
 	masterName := aSecretName
+]
+
+{ #category : #answering }
+TesseraIssuerDesk >> holdingRises: aBlock [
+	"Before a rotation that every check passed is made, aBlock is given its machine and answers whether it must wait (§6.5.3, 'The size of a floor statement'); none waits unless told."
+	holding := aBlock
 ]

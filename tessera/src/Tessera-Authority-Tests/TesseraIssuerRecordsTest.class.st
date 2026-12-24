@@ -265,11 +265,17 @@ TesseraIssuerRecordsTest >> testARotationIsOneTransition [
 	self assert: (issuer enrollmentOf: node) certifiedKey equals: (self key: 'node-1b').
 	self assert: (issuer enrollmentOf: node) isEnabled.
 	self assert: (issuer ordersOf: node) isEmpty.
-	after := journal size.
+	"Two revocations are half of the list: the epoch advanced, and the answer is at the current one."
 	self assert: { issuer epoch. issuer floor epoch } equals: #(3 1).
-	self assert: (TesseraCredential fromSigned: (issuer rotate: rotation)) epoch equals: 3.
-	self assert: (journal at: after + 1) first equals: 94.
-	self assert: issuer floor equals: floor.
+	self assert: (TesseraCredential fromSigned: signed) epoch equals: 3.
+	after := journal size.
+	self assert: (issuer rotate: rotation) equals: signed.
+	self assert: journal size equals: after.
+	reading := 200.
+	issuer turnEpochs.
+	self assert: (TesseraCredential fromSigned: (issuer rotate: rotation)) epoch equals: issuer epoch.
+	self assert: journal last first equals: 94.
+	self assert: (issuer standingOf: node) size equals: 2.
 	self assert: issuer contestedMachines isEmpty
 ]
 
@@ -426,4 +432,60 @@ TesseraIssuerRecordsTest >> testAtMostThreeEpochsStand [
 		last := issuer epoch.
 		issuer turnEpochs.
 		self assert: issuer floor epoch equals: last ]
+]
+
+{ #category : #tests }
+TesseraIssuerRecordsTest >> testARotationIsHeldToTheBound [
+	"§6.5.3, 'The size of a floor statement' and 'The floor''s list', with a bound of 4: a rotation that revokes two credentials where one place is left forces the floor up, after an epoch of its own where those revoked at the present one fill the list. The list never passes the bound, and the credential issued stands, at the current epoch."
+	| var issuer var order var signed node ops |
+	issuer := self begun.
+	ops := 'ops' utf8Encoded.
+	node := self machine: 'node-1'.
+	self on: issuer enrolled: 'node-1'.
+	self assert: (issuer prepareRiseFor: node) equals: false.
+	{ 'old-1'. 'old-2' } do: [ :each | issuer revoke: (self on: issuer enrolled: each) caller: ops key: each utf8Encoded ].
+	self assert: { issuer epoch. issuer floor epoch } equals: #(2 1).
+	issuer renew: node over: (self key: 'node-1').
+	{ 'old-3'. 'old-4' } do: [ :each | issuer revoke: (self on: issuer enrolled: each) caller: ops key: each utf8Encoded ].
+	self assert: issuer floor revoked size equals: 4.
+	order := issuer order: node caller: ops key: #[1].
+	signed := issuer rotate: (self rotationOf: 'node-1' from: 'node-1' to: 'node-1b' order: order).
+	self assert: { issuer epoch. issuer floor epoch. issuer floor revoked size } equals: #(3 2 3).
+	self assert: (TesseraCredential fromSigned: signed) epoch equals: 3.
+	self deny: (issuer floor refuses: (TesseraCredential fromSigned: signed)).
+	self assert: (self keyOf: signed) equals: (self key: 'node-1b').
+	self setUp.
+	issuer := self begun.
+	issuer period: 100 bound: 8.
+	self on: issuer enrolled: 'node-1'.
+	{ 'old-1'. 'old-2' } do: [ :each | issuer revoke: (self on: issuer enrolled: each) caller: ops key: each utf8Encoded ].
+	issuer period: 100 bound: 2.
+	order := issuer order: node caller: ops key: #[1].
+	self assert: (issuer prepareRiseFor: node).
+	self assert: (issuer prepareRiseFor: node).
+	self assert: { issuer epoch. issuer floor epoch } equals: #(2 1).
+	signed := issuer rotate: (self rotationOf: 'node-1' from: 'node-1' to: 'node-1b' order: order).
+	self assert: { issuer epoch. issuer floor epoch. issuer floor revoked size } equals: #(2 2 0).
+	self assert: (TesseraCredential fromSigned: signed) epoch equals: 2
+]
+
+{ #category : #tests }
+TesseraIssuerRecordsTest >> testAMachineThatRotatesInPlaceOfARenewalPutsOneOnTheList [
+	"§6.5.3, 'The floor''s list': one revoked credential where the machine rotates in place of its renewal, two where it renewed at the current epoch before; without an order a renewal is a renewal."
+	#(false true) do: [ :renewsBefore | | issuer node order kept |
+		self setUp.
+		issuer := self begun.
+		node := self machine: 'node-1'.
+		self on: issuer enrolled: 'node-1'.
+		reading := 100.
+		issuer turnEpochs.
+		self assert: (issuer keep: node over: (self key: 'node-1')) isNil.
+		order := issuer order: node caller: 'ops' utf8Encoded key: #[1].
+		renewsBefore ifTrue: [ issuer renew: node over: (self key: 'node-1') ].
+		kept := issuer keep: node over: (self key: 'node-1').
+		self assert: (TesseraCredential fromSigned: kept first) epoch equals: (renewsBefore ifTrue: [ 2 ] ifFalse: [ 1 ]).
+		self assert: (kept at: 2) equals: { order }.
+		self assert: (issuer keep: node over: (self key: 'node-2')) isNil.
+		issuer rotate: (self rotationOf: 'node-1' from: 'node-1' to: 'node-1b' order: order).
+		self assert: issuer floor revoked size equals: (renewsBefore ifTrue: [ 2 ] ifFalse: [ 1 ]) ]
 ]

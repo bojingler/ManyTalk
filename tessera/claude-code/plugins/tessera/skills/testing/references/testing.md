@@ -522,7 +522,7 @@ version 10 with the journal's calls as the journal's process noted them, each at
 handled it on the caller's time line (both read the clock that counts through sleep, H13), and
 the checker judges the items' lifecycle against them.
 
-Two cases are the trust layer's. In one a deployment of one voter has machines that **enroll** by
+Three cases are the trust layer's. In one a deployment of one voter has machines that **enroll** by
 themselves, while a party with a copy of a machine's secret asks after it and gets nothing (§6.5.3;
 TM7's slice 7f). In the other the **credential floor rises under load** (slice 7g): an operator, each
 of its acts a process, revokes three machines, of which the third forces the floor up since a floor
@@ -530,6 +530,11 @@ lists two revocations there, then a voter, provisions that voter again and start
 harness kills another node, so that every further commit needs the vote of the one that came back. The
 caller commits throughout; a session issued at the start and used at the end is stated anew. The case
 fails if a machine in reach had to enroll again.
+In the third the **machines' keys change under load** (slice 7h): the operator orders that each node
+change its key pair, one after the other and the leader among them, and then the authority's own
+machine (`tessera/docs/deploying.md`, "Changing a machine's key"). The keys directory of each holds
+one pair in place of the other afterwards, nobody enrolls again, and a node that is killed then
+starts with its new key.
 
 Run them with `cargo test -p manytalk --test tessera_nodes`. Their processes build their own
 images, so a run takes about three minutes, and the retirement case five.

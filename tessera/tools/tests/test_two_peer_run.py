@@ -17,7 +17,10 @@ PLACES = {
     (hostile.RESPONDER, hostile.OPEN): gate.PORT_OPENS,
     (hostile.INITIATOR, hostile.ENROLLMENT): gate.PORT_ISSUES,
     (hostile.RESPONDER, hostile.ENROLLMENT): gate.PORT_ENROLLS,
+    (hostile.INITIATOR, hostile.ROTATION): gate.PORT_ROTATES,
+    (hostile.RESPONDER, hostile.ROTATION): gate.PORT_ASKS_TO_ROTATE,
 }
+ASKS = {(hostile.INITIATOR, of) for of in (hostile.ENROLLMENT, hostile.ROTATION)}
 
 
 class Outcomes(unittest.TestCase):
@@ -26,12 +29,14 @@ class Outcomes(unittest.TestCase):
         for place, written in PLACES.items():
             with self.subTest(place):
                 variants = {name for name, of in hostile.VARIANTS.items() if place in of.where}
-                if place == (hostile.INITIATOR, hostile.ENROLLMENT):
+                if place in ASKS:
                     variants -= own_case
-                self.assertEqual(set(written), variants - set(gate.NOT_PLAYED))
+                variants -= {name for at, name in gate.NOT_PLAYED if at == " ".join(place)}
+                self.assertEqual(set(written), variants)
 
     def test_what_is_not_played_exists(self):
-        self.assertLessEqual(set(gate.NOT_PLAYED), set(hostile.VARIANTS))
+        for place, name in gate.NOT_PLAYED:
+            self.assertIn(tuple(place.split()), hostile.VARIANTS[name].where)
 
     def test_a_refusal_counts_for_its_reason_alone(self):
         said = "refused TesseraTrustRefused: a proof of the other side"

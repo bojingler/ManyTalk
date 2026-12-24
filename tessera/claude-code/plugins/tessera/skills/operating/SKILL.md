@@ -4,14 +4,14 @@ description: >-
   Running a TESSERA group as node processes on one machine: what a node is (TesseraNodeMain,
   TesseraNodeLoop, TesseraFileStore over run --data-dir, its machine's keys and credential, its
   voter's lease), giving a deployment its keys (TesseraTrustSetup's steps, letting machines enroll
-  on a secret, contested machines, TesseraCredentialKeeper), revoking a machine and bringing it back
-  (TesseraAdministrator), starting the identity authority
-  (TesseraAuthorityMain) and three nodes with manytalk run (ports, --connect grants, --data-dir,
-  --keys-dir, --secrets-dir, --no-step-limit, the ready lines), stopping and killing them, the
-  authority's outages, a caller in another process (TesseraAuthorityClient, TesseraNodeClient,
+  on a secret, contested machines, TesseraCredentialKeeper), revoking a machine and bringing it
+  back, changing a machine's key pair while it runs (TesseraAdministrator), starting the identity
+  authority (TesseraAuthorityMain) and three nodes with manytalk run (ports, --connect grants,
+  --data-dir, --keys-dir, --secrets-dir, --no-step-limit, the ready lines), stopping and killing
+  them, the authority's outages, a caller in another process (TesseraAuthorityClient, TesseraNodeClient,
   redirects, retries under the same key), the non-production journal's process
   (TesseraJournalMain), what survives a node's end, damage that stops a node, and the limits of
-  this branch (loopback only, no key rotation yet, one group, fixed membership). Use
+  this branch (loopback only, one group, fixed membership). Use
   when setting up a deployment, starting, stopping or restarting TESSERA nodes or the journal,
   writing a caller of a group, or reading why a node did not start or ended.
 ---
@@ -126,6 +126,20 @@ manytalk run --project . --build-dir operator/build --data-dir operator/data \
 - Each answers a line: `revoked: machine node-3, number 1, disabled, credentials 0; floor 5 at epoch
   2, issuing at epoch 3`. An act may be asked again.
 - A revoked voter counts as one that is down: a group of three goes on with two.
+
+### Changing a machine's key
+
+`rotate: 'node-3'`, asked in the same way, orders that a machine change its key pair while it runs
+(§6.5.3, "Key rotation"). The machine does the rest by itself: it hears of the order at once where
+it is at work, otherwise when it starts or renews, asks with a new pair until it has an answer, and
+then says `this machine's key was changed on the order …`. The group goes on.
+
+- It needs its enrollment secret (`node-3.p1`) in its secrets directory. Without it the machine says
+  so once, and the order waits.
+- `stateOf:` names an unused order, `withdrawOrder: '<order>'` takes it back, and `rotate:` places
+  no second one beside it. `rotate: 'authority'` changes the key of the authority's own machine.
+- It answers a key that may be in other hands only where the secret is not: otherwise revoke the
+  machine and provision it again. Rotate a large fleet in parts, some 120 machines in 30 days.
 
 ## The non-production journal
 
@@ -246,8 +260,7 @@ response kind
 
 - Loopback only: a deployment's processes run on one machine until TM7's connections between
   machines.
-- A machine keeps its key pair until it is provisioned again; its rotation comes with TM7's next
-  slice.
+- The issuer's key and the trust root's stay; a machine's key pair changes by `rotate:`.
 - A caller closes its session at the authority's process (`TesseraAuthorityClient close:as:`);
   the homes learn of it by their own requests for certification over the same wire.
 - Every home of a deployment is in one group, a node running a replica of each.

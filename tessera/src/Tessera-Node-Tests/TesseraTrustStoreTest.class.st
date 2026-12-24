@@ -272,3 +272,40 @@ TesseraTrustStoreTest >> testTwoFloorsOfOneEpochInEitherOrder [
 			self assert: (self storeOn: disk) trust floor sequence equals: (before max: (TesseraFloor fromSigned: signed) sequence) ].
 		self assert: (self storeOn: disk) trust floor signed equals: later ]
 ]
+
+{ #category : #tests }
+TesseraTrustStoreTest >> testARotationIsKeptWithItsOrder [
+	"§6.5.3, 'Key rotation' 3, 6 and 7: the new pair and the order's identifier are one record, before anything asks for them; there is one pair until there is an answer, whatever other order comes; a machine that starts again holds the same; an enrollment is refused meanwhile, over either key. A credential over the new key ends it, and one over the old key with the word that no rotation is made; the order begins none again."
+	| journal store before order other under var again |
+	journal := TesseraTrustJournal on: (TesseraMemoryStore node: 0 quota: 1000000) incarnation: 1.
+	store := TesseraTrustStore on: journal suite: self suite.
+	order := ByteArray new: 16.
+	other := (ByteArray new: 15) , #[1].
+	self provision: store number: 1.
+	self should: [ store beginRotation: order ] raise: TesseraTrustRefused.
+	store makeKey.
+	store installIssuer: (self issuerSignedBy: 'root') floor: (self floor: 7 epoch: 3 revoked: #()) credential: (self credentialOfEpoch: 4).
+	before := journal size.
+	under := store beginRotation: order.
+	self assert: journal size equals: before + 1.
+	self assert: under asArray = { order. 'node-1'. 'node-1.2' }.
+	self assert: (store beginRotation: other) == under.
+	self should: [ store enrollmentOver: [ :context | context ] ] raise: TesseraTrustRefused.
+	store trust installIssuer: (self issuerSignedBy: 'root') credential: (self credentialOfEpoch: 5) key: 'node-1'.
+	self assert: store isRotating.
+	again := TesseraTrustStore on: journal suite: self suite.
+	self assert: again rotation asArray = under asArray.
+	self assert: (again publicKeyOf: 'node-1.2') = (self suite publicKeyOf: 'node-1.2').
+	self deny: again hasRetiredKeys.
+	again endRotation.
+	self deny: again isRotating.
+	self assert: again hasRetiredKeys.
+	self assert: again keyToEnroll equals: 'node-1'.
+	self should: [ again beginRotation: order ] raise: TesseraTrustRefused.
+	self assert: ((again beginRotation: other) at: 3) equals: 'node-1.3'.
+	self provision: again number: 2.
+	self deny: again isRotating.
+	self assert: again keyToEnroll equals: 'node-1.4'.
+	again := TesseraTrustStore on: journal suite: self suite.
+	self assert: { again isRotating. again isAnswered: order. again isAnswered: other } equals: #(false true true)
+]

@@ -6,13 +6,15 @@ provisionRootKey:deployment:lineage:machine:issuerMachine:number: is what an ope
 
 enrollmentOver: is the request for this machine's credential in band (§6.5.3, 'Enrollment'; slice 7f), under the enrollment secret that the operator carried here, whose name is secretName, and over keyToEnroll: the pair of the last credential held under this provisioning number, or before the first enrollment one made for it. TesseraCredentialKeeper asks, when a process starts and as long as it runs.
 
-My records: TPRV [110, suite, rootKey, deployment, lineage, machine, issuerMachine, provisioning]; TKEY [111, keyName, publicKey]; TISS [112, signedIssuer], before the first floor or credential under another issuer than the last; TFLR [113, signedFloor]; TCRE [114, signedCredential, keyName]; TAUT [115, signedCredential], a credential of the identity authority's machine, by which the authority's statements are verified (§6.5.5), whichever of its credentials signed them while the floor accepts it.
+beginRotation: makes the pair that is to replace the credential's on a rotation order (§6.5.3, 'Key rotation'; slice 7h). The new pair and the order's identifier are one record, on the disk before anything asks for them, so that a machine that stops asks again with the same order and the same two keys (rotationOver:), whatever became of the first request. rotation is what is under way, never more than one. It ends with a credential over the new key, or with the word that the key stays (endRotation); the pair that is in use no more is retired, and destroyRetiredKeys destroys it, again at each start until it is gone. A pair is never retired before my records say what took its place.
+
+My records: TPRV [110, suite, rootKey, deployment, lineage, machine, issuerMachine, provisioning]; TKEY [111, keyName, publicKey]; TISS [112, signedIssuer], before the first floor or credential under another issuer than the last; TFLR [113, signedFloor]; TCRE [114, signedCredential, keyName]; TAUT [115, signedCredential], a credential of the identity authority's machine, by which the authority's statements are verified (§6.5.5), whichever of its credentials signed them while the floor accepts it; TROT [116, order, newKeyName, newPublicKey, oldKeyName], a key rotation begun; TEND [117, order], one ended with the key as it was. A rotation that is made ends with the TCRE over its new key.
 
 A floor is recorded whole, 54 KB at the bound of 1,024 revocations, so the journal grows with every statement that the issuer signs."
 Class {
 	#name : #TesseraTrustStore,
 	#superclass : #IdentityObject,
-	#instVars : [ 'journal', 'suite', 'facts', 'trust', 'keys', 'signedIssuer', 'firstKey', 'enrolledKey' ],
+	#instVars : [ 'journal', 'suite', 'facts', 'trust', 'keys', 'signedIssuer', 'firstKey', 'enrolledKey', 'rotation', 'answered', 'retired' ],
 	#category : 'Tessera-Node'
 }
 
@@ -32,9 +34,11 @@ TesseraTrustStore >> apply: aRecord [
 	number = 112 ifTrue: [ ^ signedIssuer := aRecord at: 2 ].
 	number = 113 ifTrue: [ ^ trust meetFloor: (aRecord at: 2) issuer: (trust issuerFrom: signedIssuer) ].
 	number = 114 ifTrue: [
-		enrolledKey := (aRecord at: 3) utf8Decoded.
-		^ trust installIssuer: signedIssuer credential: (aRecord at: 2) key: (aRecord at: 3) utf8Decoded ].
+		trust installIssuer: signedIssuer credential: (aRecord at: 2) key: (aRecord at: 3) utf8Decoded.
+		^ self holdCredentialOver: (aRecord at: 3) utf8Decoded ].
 	number = 115 ifTrue: [ ^ trust takeAuthority: (aRecord at: 2) issuer: (trust issuerFrom: signedIssuer) ].
+	number = 116 ifTrue: [ ^ self applyRotation: aRecord ].
+	number = 117 ifTrue: [ ^ self retire: (rotation at: 3) ].
 	^ TesseraLogFault new signal: 'no record of a trust store ' , number printString
 ]
 
@@ -44,6 +48,7 @@ TesseraTrustStore >> applyProvisioning: aRecord [
 	facts := aRecord.
 	firstKey := keys size.
 	enrolledKey := nil.
+	rotation isNil ifFalse: [ self retire: (rotation at: 3) ].
 	trust isNil ifTrue: [ trust := TesseraMachineTrust suite: suite rootKey: (aRecord at: 3) deployment: (aRecord at: 4) lineage: (aRecord at: 5) machine: (aRecord at: 6) ]
 ]
 
@@ -149,7 +154,7 @@ TesseraTrustStore >> record: installed [
 	installed first == #floor ifTrue: [ ^ journal append: { 113. installed at: 3 } ].
 	installed first == #authority ifTrue: [ ^ journal append: { 115. installed at: 3 } ].
 	journal append: { 114. installed at: 3. (installed at: 4) utf8Encoded }.
-	enrolledKey := installed at: 4
+	self holdCredentialOver: (installed at: 4)
 ]
 
 { #category : #initialization }
@@ -158,6 +163,8 @@ TesseraTrustStore >> setJournal: aJournal suite: aSuite [
 	suite := aSuite.
 	keys := OrderedCollection new.
 	firstKey := 0.
+	answered := Set new.
+	retired := OrderedCollection new.
 	journal records do: [ :each | self apply: each ].
 	self keepRecording
 ]
@@ -198,8 +205,99 @@ TesseraTrustStore >> keyToEnroll [
 
 { #category : #enrollment }
 TesseraTrustStore >> enrollmentOver: anExporterBlock [
-	"The request for a credential on the connection whose exporter anExporterBlock answers (TesseraConnections askAt:millis:with:); its answer is my record before the machine holds it."
+	"The request for a credential on the connection whose exporter anExporterBlock answers (TesseraConnections askAt:millis:with:); its answer is my record before the machine holds it. TesseraTrustRefused while a key rotation is under way: whichever key it named, the issuer's record may hold the other."
+	rotation isNil ifFalse: [ ^ TesseraTrustRefused new signal: 'a key rotation is under way' ].
 	^ (TesseraKeyAsking for: trust provisioning: self provisioning secret: self secretName at: self issuerMachine exporter: anExporterBlock)
 		toEnroll: self keyToEnroll;
+		yourself
+]
+
+{ #category : #'key rotation' }
+TesseraTrustStore >> applyRotation: aRecord [
+	| name |
+	name := (aRecord at: 3) utf8Decoded.
+	keys addLast: { name. aRecord at: 4 }.
+	rotation := { aRecord at: 2. (aRecord at: 5) utf8Decoded. name } asReadOnlyCopy
+]
+
+{ #category : #'key rotation' }
+TesseraTrustStore >> beginRotation: anOrder [
+	"A new pair for the rotation order of that identifier, recorded with it beside the pair that it is to replace (§6.5.3, 'Key rotation' 3): what is under way then (rotation). One that is under way already stays as it is, whatever its order: this machine asks with one new pair until it has an answer. TesseraTrustRefused for an order that was answered before, and where this machine holds no key pair to replace."
+	| old name public record |
+	rotation isNil ifFalse: [ ^ rotation ].
+	(self isAnswered: anOrder) ifTrue: [ ^ TesseraTrustRefused new signal: 'a rotation order that was answered before' ].
+	enrolledKey isNil ifTrue: [ ^ TesseraTrustRefused new signal: 'this machine holds no certified key to replace' ].
+	old := self keyToEnroll.
+	name := self freeKeyName.
+	public := suite makeKey: name.
+	record := { 116. anOrder. name utf8Encoded. public. old utf8Encoded }.
+	journal append: record.
+	self applyRotation: record.
+	^ rotation
+]
+
+{ #category : #'key rotation' }
+TesseraTrustStore >> destroyRetiredKeys [
+	"Destroy the pairs that a key rotation left without use (§6.5.3, 'Key rotation' 6). My records name them for ever, so that a start after a stop finds what is left to destroy, and what could not be destroyed; answers why one could not, or nil."
+	| var why |
+	retired asArray do: [ :each |
+		[ (suite holdsKey: each) ifTrue: [ suite destroyKey: each ] ] on: TesseraTrustUnavailable do: [ :e |
+			why := 'the replaced key pair ' , each , ' is not destroyed: ' , (e messageText ifNil: [ e class name ]).
+			e return: nil ].
+		retired remove: each ].
+	^ why
+]
+
+{ #category : #'key rotation' }
+TesseraTrustStore >> endRotation [
+	"The issuer's answer was a credential over the old key: no rotation is made on that order, and the new pair is of no use. The credential was my record before."
+	journal append: { 117. rotation first }.
+	self retire: (rotation at: 3)
+]
+
+{ #category : #'key rotation' }
+TesseraTrustStore >> hasRetiredKeys [
+	"Whether a pair waits to be destroyed (destroyRetiredKeys)."
+	^ retired notEmpty
+]
+
+{ #category : #'key rotation' }
+TesseraTrustStore >> holdCredentialOver: aKeyName [
+	"The machine's credential is over that pair from now on. Where it is the new one of a rotation under way, the rotation was made. A renewal over the old one meanwhile ends nothing."
+	enrolledKey := aKeyName.
+	(rotation notNil and: [ (rotation at: 3) = aKeyName ]) ifTrue: [ self retire: (rotation at: 2) ]
+]
+
+{ #category : #'key rotation' }
+TesseraTrustStore >> isAnswered: anOrder [
+	"Whether a rotation on that order ended here, well or not: it begins no second one, even where a word of the issuer's that is older than its answer still names it."
+	^ answered includes: anOrder
+]
+
+{ #category : #'key rotation' }
+TesseraTrustStore >> isRotating [
+	"Whether this machine asked, or is about to ask, for another key and has no answer yet: it does not know which key the issuer's record holds, and enrolls over neither (§6.5.3, 'Key rotation' 7)."
+	^ rotation notNil
+]
+
+{ #category : #'key rotation' }
+TesseraTrustStore >> retire: aKeyName [
+	"The rotation under way is over, and that pair of it is of no further use."
+	answered add: rotation first.
+	retired add: aKeyName.
+	rotation := nil
+]
+
+{ #category : #'key rotation' }
+TesseraTrustStore >> rotation [
+	"{ the order's identifier. the name of the pair in use. the name of the new pair } of the key rotation under way, or nil."
+	^ rotation
+]
+
+{ #category : #'key rotation' }
+TesseraTrustStore >> rotationOver: anExporterBlock [
+	"The request of the rotation under way (R9.6), on the connection whose exporter anExporterBlock answers, as enrollmentOver: is an enrollment's; the same order and the same two keys each time. A credential over either key is my record before the machine holds it."
+	^ (TesseraKeyAsking for: trust provisioning: self provisioning secret: self secretName at: self issuerMachine exporter: anExporterBlock)
+		toRotateFrom: (rotation at: 2) to: (rotation at: 3) order: rotation first;
 		yourself
 ]

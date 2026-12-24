@@ -2,7 +2,9 @@
 
 revoke: ends a machine whose key somebody else may hold: every credential of it that stands is refused wherever the new floor arrives, its channels closed there, and nothing more is issued to it. exclude: is for a departure in good order: its credentials fall below the floor in time. expect:roles: provisions a machine to enroll, for the first time or again after either; the two files that the operator carries to it (TesseraTrustSetup) are written on the authority's machine, since a secret travels on no wire. clearMark: ends the mark of a machine that was contested. stateOf: tells what stands.
 
-Each answers a line for the operator. Every act may be asked again: a revocation has a key, the credential's identity, and the others say the same twice. I ask until the authority answers, for 60 s at most; what it refuses is signalled with its reason (TesseraAuthorityRefused)."
+rotate: orders that a machine change its key (§6.5.3, 'Key rotation'; slice 7h): the machine hears of it at once where it is at work, otherwise when it next asks or starts, and does the rest by itself. The order stays until the machine used it; stateOf: names it until then, and withdrawOrder: takes it back.
+
+Each answers a line for the operator. Every act may be asked again: a revocation has a key, the credential's identity, rotate: orders nothing where an order for the machine is unused, and the others say the same twice. I ask until the authority answers, for 60 s at most; what it refuses is signalled with its reason (TesseraAuthorityRefused)."
 Class {
 	#name : #TesseraAdministrator,
 	#superclass : #IdentityObject,
@@ -79,6 +81,10 @@ TesseraAdministrator >> lineOf: anAccount [
 		nextPutAll: (anAccount at: 7) printString;
 		nextPutAll: ', issuing at epoch ';
 		nextPutAll: (anAccount at: 8) printString.
+	(anAccount at: 10) do: [ :each |
+		stream
+			nextPutAll: ', rotation order ';
+			nextPutAll: (TesseraTce hexOf: each) ].
 	^ stream contents
 ]
 
@@ -134,4 +140,23 @@ TesseraAdministrator >> setKeeper: aKeeper port: aPort [
 	role := aKeeper trust credential roles
 		detect: [ :each | TesseraWireRoles isCaller: each ]
 		ifNone: [ TesseraTrustRefused new signal: 'this machine is certified for no caller' ]
+]
+
+{ #category : #acts }
+TesseraAdministrator >> rotate: aMachineName [
+	"Order that the machine change its key pair, unless an order for it is unused already. The request has a key of its own, under which it is asked until an answer comes, so that a lost one makes no second order (§6.3)."
+	| account random key |
+	account := self act: #account argument: aMachineName utf8Encoded key: #[].
+	(account at: 10) isEmpty ifFalse: [ ^ 'ordered before; ' , (self lineOf: account) ].
+	random := Random new.
+	key := ByteArray withAll: ((1 to: 16) collect: [ :each | (random nextInt: 256) - 1 ]).
+	^ self lineOf: (self act: #order argument: aMachineName utf8Encoded key: key)
+]
+
+{ #category : #acts }
+TesseraAdministrator >> withdrawOrder: anOrderInHex [
+	"Withdraw an unused rotation order, its identifier in hexadecimal as stateOf: gives it. A machine that asks on it later keeps its key."
+	| order |
+	order := TesseraTce bytesFromHex: anOrderInHex.
+	^ self lineOf: (self act: #withdraw argument: order key: order)
 ]
