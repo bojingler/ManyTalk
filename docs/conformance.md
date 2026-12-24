@@ -3656,8 +3656,8 @@ by a test of each: a row that turns out to be met gets its test and stage 1.
 
 - **layout change of existing instances** (§28.3): 8 rows — a changed class layout reaches the
   instances that exist; today they keep the version they were made with
-- **contexts of live activations only** (§28.1): 5 rows — a context is an instrument for an activation
-  that still runs; it dies with it and changes nothing in it
+- **contexts of live activations only** (§28.1): 6 rows — a context is an instrument for an activation
+  that still runs; it dies with it, changes nothing in it and shows another process nothing of it
 - **protected runtime objects** (§28.2): 4 rows — no reflective copy, instantiation or store makes a
   second future, lease, receiver or other protected object
 - **validation of the whole transfer unit** (§4.17): 20 rows — a transfer is judged by everything in

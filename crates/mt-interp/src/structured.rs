@@ -883,20 +883,25 @@ fn fork_blocks(
     for (i, &pid) in pids.iter().enumerate().take(n) {
         requests.refresh(interp, roots);
         let closure = interp.scratch[mark + i];
-        let snapshot =
-            match capture::resolve_structured_plan(interp, heap, closure, call.arg(process, 1))? {
-                Ok(snapshot) => snapshot,
-                Err(error) => {
-                    let text = capture::plan_failure_text(heap, CaptureSite::Fork, error);
-                    return interp.signal_well_known_from_primitive(
-                        heap,
-                        process,
-                        call,
-                        w::INVALID_CAPTURE,
-                        &text,
-                    );
-                }
-            };
+        let snapshot = match capture::resolve_structured_plan(
+            interp,
+            heap,
+            process,
+            closure,
+            call.arg(process, 1),
+        )? {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                let text = capture::plan_failure_text(heap, CaptureSite::Fork, error);
+                return interp.signal_well_known_from_primitive(
+                    heap,
+                    process,
+                    call,
+                    w::INVALID_CAPTURE,
+                    &text,
+                );
+            }
+        };
         let coverage = requests.coverage_of(Some(i as u32));
         let verdict = |interp: &Interpreter, heap: &Heap, value: Oop| {
             validate_structured(heap, &interp.authority, value, pid, &coverage).verdict
@@ -2920,6 +2925,7 @@ fn judge_operation(
     let captures = capture::resolve_structured_plan(
         interp,
         heap,
+        process,
         call.arg(process, 0),
         call.arg(process, plan_arg),
     )

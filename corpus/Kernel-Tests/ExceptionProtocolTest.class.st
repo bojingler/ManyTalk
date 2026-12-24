@@ -138,3 +138,44 @@ ExceptionProtocolTest >> testAssertionFailure [
 	self deny: AssertionFailure new isResumable.
 	self assert: 'Assertion failed' equals: ([ 3 assert: false ] on: AssertionFailure do: [ :e | e messageText ])
 ]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testAnExceptionWithoutARunningHandlerCannotReturn [
+	"§5.5.6, §8.3 (as §5.5.5's completions): once the handler has ended — by its value, by a resumption or by a
+	return — the exception's signal is no longer active, and return:, retry, resume: and the rest
+	find no handler to complete. Each signals CannotReturn where it is sent, transfers nothing and
+	runs no block; so it does for an exception never signaled, and for a non-resumable one. So it
+	does while the exception's default action runs, which is because no handler took it: a handler
+	of another class around the signal is none of its own."
+	| operations refused var ended var resumed var failed |
+	operations := {
+		#return -> [ :e | e return ]. #return: -> [ :e | e return: 1 ].
+		#retry -> [ :e | e retry ]. #retryUsing: -> [ :e | e retryUsing: [ self fail ] ].
+		#resume -> [ :e | e resume ]. #resume: -> [ :e | e resume: 1 ].
+		#resignalAs: -> [ :e | e resignalAs: Warning new ].
+		#outer -> [ :e | e outer ]. #pass -> [ :e | e pass ]. #isNested -> [ :e | e isNested ] }.
+	refused := [ :exception | operations do: [ :each |
+		self
+			assert: #CannotReturn
+			equals: ([ each value value: exception. #went ] on: Exception do: [ :e | e return: e class name asSymbol ]) ] ].
+	[ Warning signal ] on: Warning do: [ :e | ended := e ].
+	refused value: ended.
+	[ Warning signal ] on: Warning do: [ :e | resumed := e. e resume ].
+	refused value: resumed.
+	[ Error signal ] on: Error do: [ :e | failed := e. e return: 1 ].
+	refused value: failed.
+	refused value: Warning new.
+	refused value: Error new.
+	operations do: [ :each | | seen |
+		seen := [ (SelfCompletingWarningFixture operation: [ :e |
+			[ each value value: e. #went ] on: CannotReturn do: [ :c | c return: c messageText ] ]) signal ]
+			on: Error
+			do: [ :e | e return: e class name ].
+		self assert: (seen endsWith: ': no handler of the exception is running') ].
+	"Another signal's handler is no handler of the ended one, and is left alone."
+	self assert: #(#CannotReturn #own) asArray equals: ([ Warning signal. #resumed ] on: Warning do: [ :e | | first |
+		first := [ ended return: 7 ] on: CannotReturn do: [ :c | c return: #CannotReturn ].
+		{ first. #own } asReadOnlyCopy ]).
+	"Signaled again, the exception has an active signal again."
+	self assert: 8 equals: ([ ended signal ] on: Warning do: [ :e | e resume: 8 ])
+]

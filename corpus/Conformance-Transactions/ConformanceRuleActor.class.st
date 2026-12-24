@@ -1,6 +1,7 @@
-"Fixture of ConformanceInitializationRuleTest (Foundation §4.9.5): an actor behaviour whose message
-rule: notes that it arrived, so that the test sees whether a send from an initialization rule took
-place."
+"Fixture of the initialization rules' tests: an actor behaviour whose message rule: notes that it
+arrived, so that ConformanceInitializationRuleTest sees whether a send from a rule took place
+(Foundation §4.9.5), and whose message readTwice: reads a process-local binding twice in one turn
+(§6.4; ConformanceProcessLocalTest)."
 Class {
 	#name : #ConformanceRuleActor,
 	#superclass : #IdentityObject,
@@ -10,4 +11,12 @@ Class {
 { #category : #turns }
 ConformanceRuleActor >> rule: aSymbol [
 	ConformanceTransactionCase note: aSymbol
+]
+
+{ #category : #turns }
+ConformanceRuleActor >> readTwice: aProcessLocal [
+	"Notes #sameTwice501 when both reads of this turn answer the same object."
+	| first |
+	first := aProcessLocal value.
+	first == aProcessLocal value ifTrue: [ ConformanceTransactionCase note: #sameTwice501 ]
 ]

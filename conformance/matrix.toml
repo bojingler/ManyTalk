@@ -4025,8 +4025,8 @@ text = "a process-local binding with an initialization rule: the rule not evalua
 source = "spec/foundation_specification.md:14883"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testEachProcessEvaluatesTheRuleAtItsFirstRead"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-492"
@@ -4035,8 +4035,8 @@ text = "a store before the first read initializing such a binding without an eva
 source = "spec/foundation_specification.md:14884"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testAStoreAndANilResultInitializeTheBinding"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-493"
@@ -4045,8 +4045,8 @@ text = "a rule of a process-local binding that performs an external effect, firs
 source = "spec/foundation_specification.md:14885"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testAnExternalEffectIsPerformedOutsideATransactionAndRefusedInsideOne"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-494"
@@ -4055,8 +4055,8 @@ text = "a rule that performs only what a transaction may perform, first read ins
 source = "spec/foundation_specification.md:14886"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testAnInitializationEndsAsItsTransactionDoes"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-495"
@@ -4066,8 +4066,8 @@ source = "spec/foundation_specification.md:14887"
 class = "I"
 applies_to = "internal retry"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testAnExecutionThatRunsAgainEvaluatesTheRuleAgain"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-496"
@@ -4076,8 +4076,8 @@ text = "a synchronous closed child that initializes a process-local binding thro
 source = "spec/foundation_specification.md:14888"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testAClosedChildsDiscardedInitializationIsUndoneForTheParent"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-497"
@@ -4086,8 +4086,8 @@ text = "a rule of a process-local binding left by an exception: nothing stored, 
 source = "spec/foundation_specification.md:14889"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testARuleLeftByAnExceptionStoresNothing"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-498"
@@ -4096,8 +4096,8 @@ text = "a rule of a process-local binding that reads its own binding receiving `
 source = "spec/foundation_specification.md:14890"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testARuleThatReadsItsOwnBindingReceivesRecursiveInitialization"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-499"
@@ -4106,8 +4106,8 @@ text = "a rule of a process-local binding that stores `10` into its own binding 
 source = "spec/foundation_specification.md:14891"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testARuleThatStoresIntoItsOwnBindingAnswersTheStoredValue"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-500"
@@ -4116,8 +4116,8 @@ text = "a process-local binding whose rule performs an external effect, first re
 source = "spec/foundation_specification.md:14892"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testAReadInsideAWriteOnceRuleIsHeldToItsRestriction"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-501"
@@ -4126,8 +4126,8 @@ text = "two turns of an actor that each read a process-local binding: the rule e
 source = "spec/foundation_specification.md:14893"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testEachTurnOfAnActorEvaluatesTheRule"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-502"
@@ -4488,8 +4488,8 @@ text = "a block of a settled child that has no mutable lexical cell and no non-l
 source = "spec/foundation_specification.md:14932"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceForeignBlockTest>>testAPlainBlockRunsAsTheEvaluatingProcesss"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-519"
@@ -4498,8 +4498,8 @@ text = "a block of another process whose code contains a lexical non-local retur
 source = "spec/foundation_specification.md:14933"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceForeignBlockTest>>testABlockWithANonLocalReturnIsRefusedBeforeItsBody"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-520"
@@ -4507,9 +4507,11 @@ group = "Delegated allocation"
 text = "reflection by another process on such a block yielding a non-authorizing home descriptor and no receiver, locals, or continuation of the home activation, both while the creating process is live and after it has terminated"
 source = "spec/foundation_specification.md:14934"
 class = "B"
-stage = 1
+stage = 10
+awaits = "contexts of live activations only"
 tests = []
 status = "missing"
+notes = "Not shown: Context >> receiver answers for another process's activation (Â§28.1)."
 
 [[requirement]]
 id = "F-34.3-521"
@@ -4518,8 +4520,8 @@ text = "a reflective read or write of a mutable lexical cell of another processâ
 source = "spec/foundation_specification.md:14935"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceForeignBlockTest>>testAReflectiveAccessToAnothersCellIsRefused"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-522"
@@ -4528,8 +4530,8 @@ text = "a block reached through storage remaining inadmissible as an argument, c
 source = "spec/foundation_specification.md:14936"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceForeignBlockTest>>testAReachedBlockIsNoDataForABoundary"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-523"

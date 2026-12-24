@@ -4148,7 +4148,8 @@ in a lent slot, or writing an owner's activation through a lent `Context`):
   when its compiled block's manifest captures a mutable cell — `OwnershipError` before the body
   begins (§6.8.1: a closure's representation grants no authority over its captured cells; §6.8.11
   as revised); a closure whose captures are immutable bindings runs with the evaluating process's
-  own authority, and its non-local return finds a foreign home (`CannotReturn`, as before);
+  own authority, and its non-local return finds a foreign home (`CannotReturn`, as before; since
+  0.10.0 before the body begins, see "Amendment (A9.1: another process's block)");
 - `Context >> tempAt:` and `tempAt:put:` refuse another process's context (`OwnershipError`).
 
 The runtime's own writes into these objects — a closure's receiver, an exception's signal context
@@ -5172,6 +5173,38 @@ child; a read from before the lendings). In `mt-authority`
 `a_grant_within_a_transaction_finds_the_return_to_the_grant_it_stands_under` and
 `a_grant_lent_on_returns_the_cells_to_the_outer_one_and_keeps_its_version`; in `mt-interp`
 `a_sub_leases_return_restores_the_outer_grants_marks`.
+
+## Amendment (A9.1: another process's block, 2026-12-24)
+
+The Foundation's 0.10.0 lists what is asked of a block that another process reaches through storage,
+before its body begins (§6.8.11). `activate_block` compares the process of the closure's outer
+context with its own, as before; a block of the process's own passes there and is asked nothing new.
+For another's, `Interpreter::admit_foreign` asks in this order:
+
+1. Does it lie in storage that the process gave back with an allocation lease? `OwnershipError`
+   (`VmError::ReturnedStorage`). A settled descendant's block lies there once its storage has
+   consolidated into the lease (C.4), and the holder may have kept a reference to it. §4.21.9 ends the
+   holder's access to all of that storage with the return; the block ran on.
+2. Does its environment hold a mutable cell? `OwnershipError`, as before.
+3. Does it, or a block nested in it, contain a `^`? `CannotReturn` (`VmError::ForeignReturn`), wherever
+   the `^` lies: no return from it could be legal, and its body must not perform effects ahead of one.
+   It ran up to the `^`. The answer is `CONTAINS_NLR` of the compiled block, which counts the nested
+   ones.
+
+*The first question is not "may the process read the block".* A borrower evaluates a block that it
+reads in its footprint (§6.8.11), and that block lies in its lender's working domain, which no borrow
+covers. So the question is about a grant the process itself has ended. A fresh subdivision keeps its
+lease's index (`SubdivisionKind::Fresh`), no index is given twice (B.1's generation), and
+`AuthorityContext::leases` now keeps the index of an allocation lease its holder returned, which
+admits nothing: B.2 defines a lease by its grant, and every use of the list asks for that.
+`AuthorityTables::in_returned_lease` walks the subdivision's parents for such a lease. A process
+without leases asks nothing.
+
+*A plan* that names a mutable cell of another process's block is refused with `InvalidCapture`
+(`PlanError::ForeignCell`): a snapshot would read the cell for a process that may not (§6.8.11). It
+was taken before.
+
+Tests: `ConformanceForeignBlockTest` (F-34.3-518, 519, 521, 522; the borrower, the returned lease).
 
 ## Implementation notes of slice WS-K73 (what an execution holds as its own, 2026-12-08)
 

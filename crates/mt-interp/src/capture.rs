@@ -128,6 +128,10 @@ pub enum PlanError {
     /// `CompiledBlock basicNew:` would carry bytecodes nothing verified into a child or a safe
     /// callable (§28.3).
     NotARuntimeBlock,
+    /// The plan names a mutable cell of a block that another process created: a snapshot would
+    /// read the cell under an authority the running process does not have (§6.8.11: "only when
+    /// the block has no mutable lexical cell").
+    ForeignCell(Oop),
 }
 
 /// Why a template could not be built.
@@ -230,6 +234,11 @@ pub fn plan_failure_text(heap: &Heap, site: CaptureSite, error: PlanError) -> St
         PlanError::NotARuntimeBlock => {
             format!("{prefix}: the block is not a closure the runtime made over compiled code")
         }
+        PlanError::ForeignCell(name) => format!(
+            "{prefix}: another process created the block, and it captures the var cell {}, which \
+             only that process may read",
+            symbol_text(heap, name)
+        ),
     }
 }
 
@@ -348,16 +357,18 @@ fn names_of(interp: &Interpreter, heap: &Heap, plan: Oop) -> Result<Option<Vec<O
 /// Symbols naming the cells to snapshot, or a `CapturePlan` value (ADR-011 D.1, §6.8.3, §6.9.3):
 /// every mutable cell of the manifest must be named ([`PlanError::MutableWithoutPolicy`],
 /// F-34.3-036), every plan name must resolve to exactly one binding
-/// ([`PlanError::UnknownName`], [`PlanError::Conflicting`]); unused source receivers and locals
+/// ([`PlanError::UnknownName`], [`PlanError::Conflicting`]), and a block with a mutable cell must be
+/// `process`'s own ([`PlanError::ForeignCell`]); unused source receivers and locals
 /// are not in the manifest and are therefore never imported (F-34.3-035). `Err(VmError)` is a
 /// broken layout; `Ok(Err(_))` a plan the corpus rejects with `InvalidCapture`.
 pub fn resolve_plan(
     interp: &Interpreter,
     heap: &Heap,
+    process: &Process,
     closure: Oop,
     plan: Oop,
 ) -> Result<Result<ResolvedPlan, PlanError>, VmError> {
-    resolve(interp, heap, closure, plan, false)
+    resolve(interp, heap, process, closure, plan, false)
 }
 
 /// [`resolve_plan`] for a structured operation (ADR-018 B.1, B.3 step 1; WS-F3.6): the plan's
@@ -367,15 +378,17 @@ pub fn resolve_plan(
 pub fn resolve_structured_plan(
     interp: &Interpreter,
     heap: &Heap,
+    process: &Process,
     closure: Oop,
     plan: Oop,
 ) -> Result<Result<ResolvedPlan, PlanError>, VmError> {
-    resolve(interp, heap, closure, plan, true)
+    resolve(interp, heap, process, closure, plan, true)
 }
 
 fn resolve(
     interp: &Interpreter,
     heap: &Heap,
+    process: &Process,
     closure: Oop,
     plan: Oop,
     structured: bool,
@@ -440,6 +453,15 @@ fn resolve(
     for &(name, ..) in &mutable {
         if !plan_names.contains(&name) {
             return Ok(Err(PlanError::MutableWithoutPolicy(name)));
+        }
+    }
+    // §6.8.11: the cells of a block found in storage stay its creator's.
+    if let Some(&(name, ..)) = mutable.first()
+        && !process.object.is_null()
+    {
+        let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)?;
+        if !is_nil(interp, outer) && rt_slot(heap, outer, context::PROCESS)? != process.object {
+            return Ok(Err(PlanError::ForeignCell(name)));
         }
     }
     for &name in &plan_names {

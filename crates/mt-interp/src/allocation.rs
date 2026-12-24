@@ -936,6 +936,29 @@ impl Interpreter {
                     mt_process::FaultCompletion::PushValue,
                 )
             }
+            // §6.8.11: its home belongs to another process, so no return could be legal (§5.4).
+            VmError::ForeignReturn => {
+                process.stack.truncate(base - 1);
+                self.signal_well_known(
+                    heap,
+                    process,
+                    well_known_classes::CANNOT_RETURN,
+                    "a block created by another process that contains a non-local return cannot be evaluated here (§6.8.11)",
+                    mt_process::FaultCompletion::PushValue,
+                )
+            }
+            // §4.21.9: the lease's grant ended with its return, over a settled descendant's block
+            // in its storage as over every other survivor.
+            VmError::ReturnedStorage => {
+                process.stack.truncate(base - 1);
+                self.signal_well_known(
+                    heap,
+                    process,
+                    well_known_classes::OWNERSHIP_ERROR,
+                    "the block lies in the fresh storage of an allocation lease this process has returned (§4.21.9)",
+                    mt_process::FaultCompletion::PushValue,
+                )
+            }
             // §4.12.2, §4.17.1 (slice WS-RG): an allocation into the selected region while a unit
             // seals it, or once it is no longer the execution's, is refused before allocation; the
             // selection stays. The runtime signals it, not the primitive's method body, whose own

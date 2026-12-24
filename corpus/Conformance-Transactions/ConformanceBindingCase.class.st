@@ -22,6 +22,12 @@ ConformanceBindingCase >> once: aBlockOrNil [
 ]
 
 { #category : #support }
+ConformanceBindingCase >> local: aBlock [
+	"A process-local binding every process may reach, with aBlock as its rule."
+	^ SharedRegion create allocateDuring: [ ProcessLocal fresh: aBlock asSafeCallable ]
+]
+
+{ #category : #support }
 ConformanceBindingCase >> exchange: names named: aSymbol during: aBlock [
 	"Evaluate aBlock, in which the checkpoints names are first reached in this order."
 	| script |

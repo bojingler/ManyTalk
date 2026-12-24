@@ -334,6 +334,15 @@ pub enum VmError {
     /// lexical cell (§6.8.1, §6.8.11; ADR-018 A9.1): refused before its body begins, and the send
     /// signals `OwnershipError` in the evaluating process.
     ForeignEnvironment,
+    /// The activation of a block another process created, which contains a lexical non-local
+    /// return, in it or in a block nested in it (§6.8.11; ADR-018 A9.1): refused before its body
+    /// begins, whether the return would be reached or not, and the send signals `CannotReturn` in
+    /// the evaluating process.
+    ForeignReturn,
+    /// The activation of a block another process created, which lies in the fresh storage of an
+    /// allocation lease that the evaluating process has returned (§4.21.9; ADR-018 B.6): refused
+    /// before its body begins, and the send signals `OwnershipError`.
+    ReturnedStorage,
     /// The activation of a closure over a block or an outer context the runtime did not make
     /// (slice WS-K34; §28.2, §28.3): a `BlockClosure basicNew:`, refused before anything is read
     /// through it; the block primitives fail into their method bodies. Since slice WS-K40 also a
@@ -393,6 +402,12 @@ impl std::fmt::Display for VmError {
             }
             VmError::ForeignEnvironment => f.write_str(
                 "a block created by another process whose environment holds a mutable cell",
+            ),
+            VmError::ForeignReturn => {
+                f.write_str("a block created by another process that contains a non-local return")
+            }
+            VmError::ReturnedStorage => f.write_str(
+                "a block of another process in the storage of a returned allocation lease",
             ),
             VmError::ForgedClosure => {
                 f.write_str("a closure over a block or a context the runtime did not make")

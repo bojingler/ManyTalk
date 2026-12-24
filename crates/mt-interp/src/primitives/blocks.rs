@@ -507,7 +507,7 @@ fn shared_environment(
 ///   attempt in its chunks, so that a retry or an abort discards it with the callable and its
 ///   template and a commit keeps it with them (§6.9.10, ADR-019 C.11). `PROCESS` stays `nil`: it
 ///   belongs to no process, and every reader of that slot answers "another process's" for it
-///   (`home_status`, `live_frame_of_context`; `foreign_cells` and the `Context` primitives'
+///   (`home_status`, `live_frame_of_context`; `admit_foreign` and the `Context` primitives'
 ///   `foreign_context` too, except for a process without a `Process` object, the boot's, which
 ///   they answer "not foreign" before reading the slot) — though none reaches it, no closure or
 ///   frame having it as its own context. Once filled, each context is tagged read-only
@@ -617,7 +617,7 @@ pub fn safe_callable_create(
     }
     // Every rejection is `InvalidCapture` (§6.9.9), its text naming the capture and the fix
     // (slice A13).
-    let plan = match capture::resolve_plan(interp, heap, closure, plan)? {
+    let plan = match capture::resolve_plan(interp, heap, process, closure, plan)? {
         Ok(plan) => plan,
         Err(error) => {
             let text = capture::plan_failure_text(heap, CaptureSite::SafeCallable, error);

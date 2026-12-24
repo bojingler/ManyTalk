@@ -113,6 +113,9 @@ index moves.
   are dropped and their cleanups run; the `HandlerRun` frame is popped without a value, its
   handler armed again by `prune_handlers`; the replacement's signal block is invoked over the
   waiting `signal`, whose value becomes the block's.
+- **An exception that no handler is handling** (`Process::find_handler`) has no signal to act on:
+  the completions, `outer`, `pass` and `isNested` signal `CannotReturn` where they are sent (§5.5.6;
+  `Exception >> signalNotActive:`).
 
 `Random` (xoshiro128**, SmallInteger arithmetic only) binds `entropyBytes` itself;
 `schedulerSeed` answers a LargeInteger past the SmallIntegers.

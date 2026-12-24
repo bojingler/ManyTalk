@@ -375,6 +375,28 @@ impl AuthorityTables {
         }
     }
 
+    /// Whether objects tagged `tag` lie in the fresh storage of an explicit allocation lease that
+    /// the process of `ctx` held and has returned (§4.21.9): its own allocations under the lease,
+    /// and those of its settled descendants, consolidated into it (§4.22.6). A fresh subdivision
+    /// keeps the index of its lease, whose generation no later lease repeats, and the holder's
+    /// context keeps the index of a lease it returned; one that no lease record answers for has
+    /// ended. `false` once the destination region is the process's own, transferred to it since.
+    pub fn in_returned_lease(&self, ctx: &AuthorityContext, tag: Tag) -> bool {
+        let mut at = Some(SubdivisionId(tag.0));
+        while let Some(record) = at.and_then(|sub| self.subdivision(sub.tag())) {
+            if let SubdivisionKind::Fresh(lease) = record.kind
+                && ctx.leases.contains(&lease)
+                && !self.fresh.leases.contains_key(&lease)
+            {
+                return self
+                    .region(record.region)
+                    .is_none_or(|region| region.domain != Domain::Process(ctx.pid));
+            }
+            at = record.parent;
+        }
+        false
+    }
+
     /// The live allocation lease that holds the fresh storage of objects tagged `tag`, with the
     /// domain of its destination (ADR-018 C.3, F.4): what a primitive filling such an object, or
     /// the runtime writing a result into it, validates every stored reference against. `None`
@@ -1674,6 +1696,7 @@ mod tests {
             w.t.region_has_grants(w.region),
             "the region does not retire"
         );
+        assert!(!w.t.in_returned_lease(&child, fresh.tag()), "still live");
         let record = w.t.allocation_lease(l).unwrap().clone();
         assert_eq!(
             (
@@ -1692,6 +1715,10 @@ mod tests {
         assert_eq!(removed.kind, LeaseKind::Allocation);
         assert_eq!(w.t.allocation_lease(l), None);
         assert_eq!(w.t.live_fresh_lease(fresh), None);
+        // §4.21.9: only the former holder gave this storage back, and none beside it.
+        assert!(w.t.in_returned_lease(&child, fresh.tag()));
+        assert!(!w.t.in_returned_lease(&child, w.root.tag()));
+        assert!(!w.t.in_returned_lease(&owner, fresh.tag()));
         for op in [Access::Read, Access::Write] {
             assert_eq!(w.t.verdict(&owner, fresh.tag(), op), Ok(Verdict::Owner));
             assert_eq!(

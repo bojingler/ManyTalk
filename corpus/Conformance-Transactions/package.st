@@ -39,8 +39,9 @@ recovery of a second transaction that meets a closed child's transaction-local g
 
 0.10.0 adds the rows of class-side bindings, whose guarantees are a transaction's (§4.9.3-4.9.5):
 ConformanceWriteOnceTest the first store, its races and its reads (F-34.3-462 to -474, -486 to -490),
-ConformanceInitializationRuleTest what a rule may read and do (F-34.3-475 to -483), over the harness
-ConformanceBindingCase and the actor ConformanceRuleActor. ConformanceContextTest covers reified
+ConformanceInitializationRuleTest what a rule may read and do (F-34.3-475 to -483),
+ConformanceProcessLocalTest the rule of a process-local binding (§6.4; F-34.3-491 to -501), over the
+harness ConformanceBindingCase and the actor ConformanceRuleActor. ConformanceContextTest covers reified
 contexts (§28.1): the sender chain of a process and of its children (F-34.3-598), and reads through
 a live context, outside a transaction and inside an attempt (F-34.3-599)."
 Package { #name : #'Conformance-Transactions', #requires : [ #SUnit, #'Kernel-Transactions', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer', #'Kernel-Structured', #'Kernel-Actors' ] }

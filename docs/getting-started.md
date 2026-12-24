@@ -325,7 +325,8 @@ as derived:
   `Transaction atomic:`.
 - `local Cache := [ Dictionary new ]` keeps one value per process (`ProcessLocal fresh:`): each
   process that reads it first gets a Dictionary of its own; `local Count` without a rule starts at
-  `nil`.
+  `nil`. This rule is ordinary code of the reading process, so outside a transaction it may perform
+  any effect. A rule of either form that reads its own binding signals `RecursiveInitialization`.
 - `dynamic Current := nil` passes context to the work a process starts: `Current value: x during:
   [ … ]` binds it for the extent of the block, children included, and a store `Current := x` is a
   compile error.

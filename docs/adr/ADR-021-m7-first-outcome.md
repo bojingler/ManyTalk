@@ -9607,3 +9607,23 @@ Images: the primitive's name is new in the kernel's table; bytecode, image forma
 unchanged by this amendment. Tests: `ConformanceWriteOnceTest`, `ConformanceInitializationRuleTest`
 (F-34.3-462 to -483, -486 to -490), `ClassDefinitionTest`, `ClassDefinitionReaderTest`; in
 `mt-process` `rules::tests`.
+
+## Amendment (0.10.0: the rule of a process-local binding, 2026-12-24)
+
+F.1's `local` form with a rule follows the Foundation's new §6.4. `ProcessLocal fresh:` already
+evaluated the rule in each process at its first read, inside the attempt when there is one, and an
+abort, a retry or a discarded layer took the value back. Two points change.
+
+1. **A rule that reads its own binding** signals `RecursiveInitialization` at that read, the error of
+   §4.9.4; it evaluated itself again without end. `processLocalRuleValue`, the
+   primitive of `ProcessLocal >> valueOfRule:`, pushes the same `NativeKind::RuleExtent` frame as a
+   write-once rule's with the scope `RuleScope::Local`: it restricts nothing, since one process
+   evaluates the rule for itself and no race decides who does (§6.4), and a child is not handed it,
+   since the child has a binding of its own. Inside a write-once rule the restriction of that rule
+   stands (F-34.3-500).
+2. **A rule that stores into its own binding** decides its value: what the rule answers afterwards is
+   dropped. The answer replaced the store.
+
+A read of a bound variable does what it did. The first read is evaluated by a primitive now and no
+longer by a plain send, so it is a barrier for Level 0. Tests: `ConformanceProcessLocalTest`
+(F-34.3-491 to -501).

@@ -1197,7 +1197,7 @@ pub fn child_create(
             "the pid space is exhausted",
         );
     };
-    let plan = match capture::resolve_plan(interp, heap, closure, call.arg(process, 0))? {
+    let plan = match capture::resolve_plan(interp, heap, process, closure, call.arg(process, 0))? {
         Ok(plan) => plan,
         Err(PlanError::Borrowing | PlanError::Allocating) => {
             return interp.signal_well_known_from_primitive(

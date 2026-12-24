@@ -25,6 +25,9 @@ allocation', 'Required illustrative outcome' and 'Recursive allocation delegatio
   F-34.3-535 (interleaving invokerLooksAtStorageLentOn) and F-34.3-543 — what a child's surviving
   allocations may hold and what of it the invoker reaches, and structured operations accepted
   without a plan under a shared region.
+- ConformanceForeignBlockTest: F-34.3-518, F-34.3-519, F-34.3-521 and F-34.3-522 (§6.8.11, §4.21.9; A9.1 as amended) — what
+  is asked of another process's block before its body begins, for a settled child's and for a
+  lender's, and in the storage of a returned lease.
 - ConformanceTemporaryFootprintTest: F-34.3-134, F-34.3-136 (interleaving
   builderAliasDuringRangeBorrow) and F-34.3-137 (§4.23; C.7) — batches established all or none,
   the builder's alias faulting on a lent range, a descendant's descriptors dying with its lease.
@@ -55,4 +58,4 @@ the transactional rows, and ConformanceAllocationFailure F-34.3-103's failure; W
 stage-6 tests in M6's round 1, each skipping until the slices of ADR-020 S it named had merged:
 F-34.3-168 and 169 run since WS-F4.1, F-34.3-103 since WS-X2.1, F-34.3-102, 105 and 135 since
 WS-A10.2 — 105 asserting the error its construction meets, as the owner decided (ADR-020 R.2)."
-Package { #name : #'Conformance-Allocation', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transfer' ] }
+Package { #name : #'Conformance-Allocation', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transfer', #'Kernel-Actors' ] }

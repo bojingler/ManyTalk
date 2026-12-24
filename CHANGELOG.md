@@ -131,10 +131,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `TransactionEffectError` inside. The handlers that enclose the forwarding one now receive a
   reconstruction after the rollback, a handler established around the transaction is not asked, and
   neither operation returns, also for a `Warning` or a `Notification`.
-- **`return:`, `retry`, `retryUsing:`, `resume:`, `pass` and `outer` of an exception that no handler is
-  handling signal `CannotReturn`** (§8.3, §18.4), an `Error`. The first four signalled a plain `Error`,
-  and `pass` and `outer` ran the exception's default action. That is so too in a cleanup of an exit
-  that ended the handler.
+- **`return:`, `retry`, `retryUsing:`, `resume:`, `resignalAs:`, `isNested`, `pass` and `outer` of an
+  exception signal `CannotReturn` while no handler of it is running** (§5.5.6, §8.3, §18.4), an
+  `Error`. The first six signalled a plain `Error`, and `pass` and `outer` ran the exception's default
+  action. The exception was never signalled, its signal has ended, or another process signalled it; or
+  its own `defaultAction` sends the message, which runs because no handler took the exception. That is
+  so too in a cleanup of an exit that ended the handler.
 - **A cancelled evaluation whose cleanup fails** is told as cancelled with the error as `failure`, as
   before; its entry in the change journal says `#cancelled` and no longer has the error's text
   (ADR-035 E.3, J.9). `run_tests` records a test that ends so as one that passed its limit.
@@ -237,6 +239,19 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   shows no runtime machinery in the chain. In a callback of `parallelCollect:`, `parallelDo:` or a
   parallel reduction, `thisContext sender` answers `nil`, as it does in a future, a task and a fork;
   in 0.9.2 it answered a context of the method in which the runtime starts the callback.
+- **A process-local rule that reads its own binding ends** (§6.4; F-34.3-498). The read signals
+  `RecursiveInitialization`; the rule evaluated itself again without end. A rule that stores into its
+  own binding decides its value (F-34.3-499): `value:` in the rule stands, and what the rule answers
+  is dropped, where it replaced the stored value.
+- **A block of another process that contains a `^` is refused before its first statement**
+  (§6.8.11; F-34.3-519). It is a block found in storage, such as one a settled child left in its
+  result. `CannotReturn` was signalled at the `^`, after the statements before it had run, and not at
+  all where the `^` was not reached. Write the block without `^`, or hand over a safe callable.
+  `asSafeCallableUnder:` and the `under:` plans take no snapshot of such a block's cells any more:
+  `InvalidCapture`, since only its creator may read them (F-34.3-522).
+- **A block in the storage of a returned allocation lease is refused** (§4.21.9, §6.8.11) with
+  `OwnershipError`, as every other object there. A block that a settled child of the holder had left
+  there still ran.
 
 ### Fixed
 

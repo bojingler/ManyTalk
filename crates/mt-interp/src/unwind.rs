@@ -867,7 +867,7 @@ impl Interpreter {
                 heap,
                 process,
                 well_known_classes::CANNOT_RETURN,
-                "outer or pass outside an active handler",
+                "outer or pass: no handler of the exception is running",
                 FaultCompletion::PushValue,
             ));
         };

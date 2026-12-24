@@ -222,14 +222,15 @@ class's scope, whose forms the image's record supplies (`mt_boot::live::class_co
 
 A write-once binding's rule runs under two demands: a read of the binding by its own rule signals
 `RecursiveInitialization` (§4.9.4), and the rule may do no more than a transaction may, whoever reads
-first (§4.9.5). Both follow from one frame (`mt_process::rules`, `mt_interp::rules`; ADR-021 F.1's
+first (§4.9.5). The rule of a process-local binding is held to the first alone (§6.4): each process
+evaluates it for itself. Both follow from one frame (`mt_process::rules`, `mt_interp::rules`; ADR-021 F.1's
 amendment for 0.10.0):
 
-- **The extent.** `WriteOnce >> valueOfRule:` pushes `NativeKind::RuleExtent` over its send and sends
-  `value` to the rule above it. The frame names the facility, so a nested read finds the evaluation in
+- **The extent.** `WriteOnce >> valueOfRule:` and `ProcessLocal >> valueOfRule:` push
+  `NativeKind::RuleExtent` over their send and send `value` to the rule above it. The frame names the facility, so a nested read finds the evaluation in
   progress and its primitive fails into the body that signals. Whatever ends the evaluation drops the
   frame: the rule's answer, an exception, a retry, an abort, a cancellation.
-- **The restriction.** For the extent the process is of kind `ProcessKind::Rule`, and outside a
+- **The restriction.** For the extent of a write-once rule the process is of kind `ProcessKind::Rule`, and outside a
   transaction it runs in the mode `InRule` ([part 3](ownership-and-authority.md#attempt-modes)),
   whose send asks the effect gate's own table (`TxClass`) what an attempt asks it. A row that an
   attempt admits and refuses in part asks `Process::rule_restricts`.

@@ -1,4 +1,4 @@
-//! The evaluations of initialization rules a process is part of (§4.9.4, §4.9.5; ADR-021
+//! The evaluations of initialization rules a process is part of (§4.9.4, §4.9.5, §6.4; ADR-021
 //! F.1's amendment): what the [`NativeKind::RuleExtent`] frames on its stack and the evaluations
 //! its creator handed it say.
 
@@ -25,8 +25,9 @@ impl Process {
         );
     }
 
-    /// Whether an evaluation of `facility`'s rule is in progress in the process (§4.9.4): one it
-    /// began, or a write-once rule's that created it as a structured child.
+    /// Whether an evaluation of `facility`'s rule is in progress in the process (§4.9.4, §6.4): one
+    /// it began, or a write-once rule's that created it as a structured child. A process-local
+    /// rule is not handed on: the child has a binding of its own.
     pub fn evaluates(&self, facility: Oop) -> bool {
         self.rules.contains(&facility)
             || self.frames.iter().any(|f| {

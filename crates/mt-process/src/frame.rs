@@ -391,7 +391,7 @@ pub enum NativeKind {
         /// The checkpoint's index in `mt_interp::level0::CHECKPOINTS`.
         checkpoint: u8,
     },
-    /// The extent of an initialization rule (§4.9.4, §4.9.5; ADR-021 F.1's amendment),
+    /// The extent of an initialization rule (§4.9.4, §4.9.5, §6.4; ADR-021 F.1's amendment),
     /// marked [`Marker::RuntimeCleanup`]: pushed over the send whose primitive evaluates the rule
     /// of `facility`, the rule above it; the rule's value returns here and the frame answers it.
     /// While the frame is on the stack the evaluation is in progress in the process
@@ -413,6 +413,9 @@ pub enum NativeKind {
 pub enum RuleScope {
     /// The rule of a write-once binding: held to the effect rules of a transaction (§4.9.5).
     WriteOnce,
+    /// The rule of a process-local binding: ordinary code of its process, restricted only where
+    /// the read is (§6.4).
+    Local,
     /// The block of a `Transaction afterCommit:` sent during a write-once rule outside a
     /// transaction. A transaction would defer it and then run it unrestricted, so it runs at
     /// once and unrestricted; the send answers `nil`.

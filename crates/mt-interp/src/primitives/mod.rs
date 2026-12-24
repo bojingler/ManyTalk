@@ -1652,6 +1652,12 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         crate::rules::prim_effects_restricted,
     ),
+    // The rule of a process-local binding (§6.4), after the last row for the same reason.
+    entry(
+        "processLocalRuleValue",
+        E::ProcessState,
+        crate::rules::prim_process_local_rule_value,
+    ),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -2502,9 +2508,10 @@ mod tests {
         // reading (ADR-019 N, ADR-036 as amended); slice WS-LS1's `lowSpaceStats`, the heap's
         // low-space levels (ADR-032 E.11); slice WS-M2's `methodCacheStats`, the method cache's
         // sets in force (ADR-039 I); slice WS-RG's `allocationDomainAdmits`, whether the selected
-        // domain admits an allocation; and `writeOnceRuleValue` and `effectsRestricted`, the
-        // evaluation of a write-once rule and what it may do (§4.9.4, §4.9.5); without
-        // `identityEqual` and `identityHash`, operations of the runtime (§1.7.4).
+        // domain admits an allocation; and `writeOnceRuleValue`, `effectsRestricted` and
+        // `processLocalRuleValue`, the evaluation of an initialization rule and what a write-once
+        // one may do (§4.9.4, §4.9.5, §6.4); without `identityEqual` and `identityHash`, operations
+        // of the runtime (§1.7.4).
         assert_eq!(
             PRIMITIVES.len(),
             137 - 2
@@ -2534,7 +2541,7 @@ mod tests {
                 + 1
                 + 1
                 + 1
-                + 2
+                + 3
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

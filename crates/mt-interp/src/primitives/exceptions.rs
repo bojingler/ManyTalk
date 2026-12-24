@@ -245,6 +245,10 @@ pub fn exception_enclosing_selectors(
 /// one that forwards. Inside a transaction or a layer which that handler has entered, the exception
 /// crosses the scope's boundary first, and its reconstruction goes to the same handlers (§18.5):
 /// none of them runs on the tentative state, and `outer` does not return.
+///
+/// An exception of which no handler is running has no search to continue: `CannotReturn`, as its
+/// other completions signal it from the corpus (`Exception >> signalNotActive:`; §5.5.6). The
+/// method's body, the default action, runs for a search that found no handler.
 pub fn exception_outer(
     interp: &mut Interpreter,
     heap: &mut Heap,

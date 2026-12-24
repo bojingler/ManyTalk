@@ -2810,7 +2810,12 @@ pub fn lease_return(
         }
         LeaseReturn::Returned | LeaseReturn::AlreadyReturned => {}
     }
-    process.authority.leases.retain(|&l| l != lease);
+    // An allocation lease's index stays: it admits nothing, and `in_returned_lease` tells by it
+    // that the process gave the storage back (§4.21.9; the evaluation of a settled descendant's
+    // block, `Interpreter::admit_foreign`).
+    if !allocation {
+        process.authority.leases.retain(|&l| l != lease);
+    }
     process.authority.flush();
     let returned = interp.intern(heap, process, b"returned")?;
     let handle = call.receiver(process);

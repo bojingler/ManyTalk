@@ -315,8 +315,8 @@ mod tests {
         // `lowSpaceChanges`, a diagnostic. Slice WS-M2 (ADR-039 I): `methodCacheStats`, the method
         // cache's sets in force, a diagnostic. Slice WS-RG: `allocationDomainAdmits`, whether the
         // selected domain admits an allocation (transactional, as `allocationDomainCurrent`).
-        // 0.10.0: `writeOnceRuleValue`, the evaluation of a
-        // write-once rule, and `effectsRestricted`, whether one restricts the running code
+        // 0.10.0: `writeOnceRuleValue` and `processLocalRuleValue`, the evaluation of an
+        // initialization rule, and `effectsRestricted`, whether one restricts the running code
         // (transactional).
         // `scopeCancel` (§10.5, §10.6), a task scope's cancellation by its owner, is forbidden as
         // the scope's other rows are. `identityEqual` and `identityHash` are gone (§1.7.4): the send
@@ -325,7 +325,7 @@ mod tests {
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 314);
+        assert_eq!(entries.len(), 315);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -335,7 +335,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 50),
                 ("forbidden", 99),
-                ("transactional", 165),
+                ("transactional", 166),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries

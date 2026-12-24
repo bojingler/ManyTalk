@@ -238,7 +238,9 @@ settings answer: 7
   `Transaction atomic:` (`manytalk:concurrency`). Stores accept shareable values only.
 - **local**: per-process caches and settings. Each process that reads it first gets the rule's
   value (`[ Dictionary new ]` makes one Dictionary per process); a store changes only the storing
-  process's value.
+  process's value. The rule is ordinary code of the reading process and may perform any effect
+  outside a transaction; one that reads its own binding before storing into it gets
+  `RecursiveInitialization`.
 - **dynamic**: context for a piece of work and everything it starts (a current request, a mode):
   `Mode value: x during: [ … ]`, never a store.
 - **A service**: several writers, or effects (a registry, a log, a connection pool): an actor that

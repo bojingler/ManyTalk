@@ -657,8 +657,9 @@ cancellation request remains subject to the ordinary cancellation protocol").
 ## Amendment (0.10.0: the extent of an initialization rule, 2026-12-24)
 
 `NativeKind::RuleExtent { facility, scope, outer }`, marked `RuntimeCleanup`, is the frame of an
-initialization rule's evaluation (§4.9.4, §4.9.5; ADR-021 F.1's amendment). `scope` is
-`RuleScope::WriteOnce` or, for the block of an `afterCommit:` that such a rule runs at once,
+initialization rule's evaluation (§4.9.4, §4.9.5, §6.4; ADR-021 F.1's amendment). `scope` is
+`RuleScope::WriteOnce`, `Local` for a process-local binding's rule, which restricts nothing and is not
+handed to a child, or, for the block of an `afterCommit:` that a write-once rule runs at once,
 `Deferred`; `outer` is what the process's kind was, which the frame's drop hook restores on every
 exit. `ProcessKind` gains `Rule`: a logical process that evaluates a write-once rule, or a
 structured child of one. `Process.rules`, traced, emptied and re-armed with the record, holds the
@@ -770,6 +771,17 @@ signals an `Error` through an `AfterFault(Negate)` frame of its own, at the plac
 The variant holds nothing, so `NativeKind` keeps its 48 bytes and no frame record changes. The frame
 is no unwind boundary, no handler and no cleanup. It is copied into an attempt's checkpoint, discarded
 and restored as every `AfterFault` frame is, and holds no oop but its `nil` receiver.
+
+## Amendment (0.10.0: an exception of which no handler is running, 2026-12-24)
+
+The amendment of slice NF1 above lets the completions of an exception whose handler ended with an exit
+signal `CannotReturn`. The rule is that of every exception of which `Process::find_handler` finds no
+handler running (§5.5.6, §5.4): it was never signalled, its signal has ended, another process signalled
+it, or its `defaultAction` runs, which it does because no handler took it. `resignalAs:` and `isNested`
+follow the rule as `return:` and the others do. `resume:` of a non-resumable exception told of its
+resumability first; it now asks for the running handler before (`Exception >> resume:`). The primitives
+fail and the bodies in the corpus signal (`Exception >> signalNotActive:`); `exceptionOuter` signals
+itself, because its body is the default action.
 
 ## Evidence
 

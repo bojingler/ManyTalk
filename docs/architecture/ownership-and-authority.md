@@ -35,6 +35,12 @@ parented under the issuing lease's subdivision at creation, so a return consolid
 (ADR-018 C.4). A `Default` subdivision is a structured child's default allocation lease, created
 at its first allocation (ADR-018 A9.1).
 
+**Another process's block.** A block reached through storage is checked at its activation, and only
+where the process of its outer context is another (`Interpreter::admit_foreign`, §6.8.11): refused
+with `OwnershipError` when it lies in the storage of an allocation lease the process has returned or
+its environment holds a mutable cell, with `CannotReturn` when its code contains a `^`; otherwise it
+runs with the evaluating process's authority.
+
 **Regions.** A region is a logical ownership domain, never a root set (ADR-002 amendment):
 
 - membership is the subdivision tag each object carries from allocation;

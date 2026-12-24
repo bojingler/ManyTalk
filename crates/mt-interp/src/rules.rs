@@ -1,9 +1,9 @@
-//! Initialization rules (§4.9.3–4.9.5; ADR-021 F.1's amendment): the evaluation of the rule of a
-//! write-once binding, and what the rule may do.
+//! Initialization rules (§4.9.3–4.9.5, §6.4; ADR-021 F.1's amendment): the evaluation of the rule
+//! of a write-once or a process-local binding, and what a write-once rule may do.
 //!
-//! `WriteOnce` (`corpus/`) evaluates its rule through the primitive here. It pushes a
-//! `mt_process::NativeKind::RuleExtent` frame over its send and sends `value` to the rule above
-//! it. The frame is what the text calls the evaluation in progress: a nested read finds it
+//! `WriteOnce` and `ProcessLocal` (`corpus/`) evaluate their rules through the primitives here.
+//! Each pushes a `mt_process::NativeKind::RuleExtent` frame over its send and sends `value` to the
+//! rule above it. The frame is what the text calls the evaluation in progress: a nested read finds it
 //! and fails into its body, which signals `RecursiveInitialization` (§4.9.4), and whatever ends
 //! the evaluation drops it — the rule's value, an exception, a retry, an abort, a cancellation.
 //!
@@ -95,7 +95,7 @@ impl Interpreter {
             return Step::Error(VmError::StackUnderflow);
         }
         let value = match (process.stack.pop(), scope) {
-            (Some(value), RuleScope::WriteOnce) => value,
+            (Some(value), RuleScope::WriteOnce | RuleScope::Local) => value,
             _ => self.nil,
         };
         let kind = process.kind;
@@ -148,21 +148,41 @@ impl Interpreter {
     }
 }
 
-/// `WriteOnce >> valueOfRule: aSafeCallable` (`writeOnceRuleValue`; §4.9.4, §4.9.5): evaluates
-/// the receiver's rule, the argument, unless an evaluation of it is in progress in the process:
-/// then the read is a nested one and the primitive fails into its body.
-pub fn prim_write_once_rule_value(
+/// Evaluates the receiver's rule, the argument, unless an evaluation of it is in progress in the
+/// process: then the read is a nested one (§4.9.4, §6.4) and the primitive fails into its body.
+fn rule_value(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
+    scope: RuleScope,
 ) -> Out {
     let facility = call.receiver(process);
     if call.arity != 1 || !facility.is_reference() || process.evaluates(facility) {
         return Ok(PrimResult::Fail);
     }
     let rule = call.arg(process, 0);
-    interp.evaluate_rule(heap, process, call, facility, RuleScope::WriteOnce, rule)
+    interp.evaluate_rule(heap, process, call, facility, scope, rule)
+}
+
+/// `WriteOnce >> valueOfRule: aSafeCallable` (`writeOnceRuleValue`; §4.9.4, §4.9.5).
+pub fn prim_write_once_rule_value(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    rule_value(interp, heap, process, call, RuleScope::WriteOnce)
+}
+
+/// `ProcessLocal >> valueOfRule: aBlock` (`processLocalRuleValue`; §6.4).
+pub fn prim_process_local_rule_value(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    rule_value(interp, heap, process, call, RuleScope::Local)
 }
 
 /// `Transaction class >> restrictsEffects` (`effectsRestricted`; §4.9.5): whether the running code

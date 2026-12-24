@@ -96,14 +96,15 @@ Exception >> signal: aString [
 { #category : #'handler control' }
 Exception >> return: anObject [
 	"Unwind to the on:do: activation whose handler is running (running ensure: blocks on the
-	way) and make anObject its value. Outside an active handler nothing is unwound, and the
-	send signals CannotReturn (§5.5.6): so in a cleanup of a cancellation, or of a transaction's
-	abortive exit, for an exception whose handler was running as that exit began (§8.3, §18.4).
+	way) and make anObject its value. While no handler of the receiver is running nothing is
+	unwound, and the send signals CannotReturn (signalNotActive:, §5.5.6): so in a cleanup of a
+	cancellation, or of a transaction's abortive exit, for an exception whose handler was running as
+	that exit began (§8.3, §18.4).
 	A transaction that the handler has entered and that this leaves is abandoned (§18.5): anObject
 	is then older than the transaction or a completed value, or the send signals
 	TransactionBoundaryError. So for the other three."
 	<primitive: #exceptionReturn>
-	^ CannotReturn signal: 'return: outside an active handler'
+	^ self signalNotActive: #return:
 ]
 
 { #category : #'handler control' }
@@ -116,7 +117,7 @@ Exception >> retry [
 	"Unwind to the on:do: activation and evaluate its protected block again, with the handler
 	re-established. Outside an active handler: CannotReturn, as return: says."
 	<primitive: #exceptionRetry>
-	^ CannotReturn signal: 'retry outside an active handler'
+	^ self signalNotActive: #retry
 ]
 
 { #category : #'handler control' }
@@ -125,7 +126,7 @@ Exception >> retryUsing: aBlock [
 	the handler re-established. Outside an active handler: CannotReturn, as return: says. Inside a
 	transaction that the handler has entered, aBlock is one that was made before it (§18.5)."
 	<primitive: #exceptionRetryUsing>
-	^ CannotReturn signal: 'retryUsing: outside an active handler'
+	^ self signalNotActive: #retryUsing:
 ]
 
 { #category : #'handler control' }
@@ -134,10 +135,13 @@ Exception >> resume: anObject [
 	has no signal point to resume, whatever isResumable answers, so the runtime refuses it first
 	(primRefuseIfReconstructed): one delivered across a transaction's abort boundary signals
 	TransactionBoundaryError (§18.3), one reconstructed from a future's failure description
-	ProtectedSemanticsError (F-34.3-185). Any other exception that is not resumable is refused
-	as before, and a resumable one outside an active handler signals CannotReturn (§5.5.6)."
+	ProtectedSemanticsError (F-34.3-185). While no handler of it is running, any other exception
+	signals CannotReturn, resumable or not (enclosingHandlerSelectors, signalNotActive:; §5.5.6);
+	while one is, an exception that is not resumable is refused with an Error."
 	self primRefuseIfReconstructed.
-	self isResumable ifFalse: [ ^ self error: self class name, ' is not resumable' ].
+	self isResumable ifFalse: [
+		self enclosingHandlerSelectors.
+		^ self error: self class name, ' is not resumable' ].
 	^ self primResume: anObject
 ]
 
@@ -158,9 +162,10 @@ Exception >> outer [
 	"Continue the handler search above the current handler frame. If the outer handler
 	resumes, its resumption value is answered here, in the inner handler; if it returns or
 	retries, the inner handler is unwound with everything else; if there is none, the
-	primitive fails and defaultAction runs. Outside an active handler: CannotReturn, as return:
-	says; so for pass. Inside a transaction that the inner handler has entered neither returns: the
-	transaction is discarded first, and the outer handlers receive a reconstruction (§18.5)."
+	primitive fails and defaultAction runs. CannotReturn when no handler of the receiver is
+	running: there is no search to continue (§5.5.6); so for pass. Inside a transaction that the
+	inner handler has entered neither returns: the transaction is discarded first, and the outer
+	handlers receive a reconstruction (§18.5)."
 	<primitive: #exceptionOuter>
 	^ self defaultAction
 ]
@@ -184,7 +189,7 @@ Exception >> resignalAs: replacementException [
 Exception >> primResumeEvaluating: aBlock [
 	"Unwind to the signal environment and evaluate aBlock there, its value the signal's."
 	<primitive: #exceptionResumeEvaluating>
-	^ CannotReturn signal: 'resignalAs: outside an active handler'
+	^ self signalNotActive: #resignalAs:
 ]
 
 { #category : #'handler control' }
@@ -200,7 +205,18 @@ Exception >> enclosingHandlerSelectors [
 	"The exception selectors of the handler frames below the active handler that an outer search
 	would ask, innermost first."
 	<primitive: #exceptionEnclosingSelectors>
-	^ CannotReturn signal: 'isNested outside an active handler'
+	^ self signalNotActive: #isNested
+]
+
+{ #category : #private }
+Exception >> signalNotActive: aSelector [
+	"The answer to a message that completes or forwards the handling of the receiver while no handler
+	of it is running (§5.5.6): the receiver was never signalled, its signal has ended, its default
+	action runs, its handler ended with the exit whose cleanup sends the message (§8.3, §18.4), or
+	another process signalled it. There is no on:do: activation to complete, so it signals
+	CannotReturn where it is sent, as a non-local return to a home that has returned does (§5.4),
+	and transfers nothing."
+	^ CannotReturn signal: aSelector , ': no handler of the exception is running'
 ]
 
 { #category : #'handler control' }
@@ -212,7 +228,7 @@ Exception >> defaultAction [
 { #category : #private }
 Exception >> primResume: anObject [
 	<primitive: #exceptionResume>
-	^ CannotReturn signal: 'resume: outside an active handler'
+	^ self signalNotActive: #resume:
 ]
 
 { #category : #private }
