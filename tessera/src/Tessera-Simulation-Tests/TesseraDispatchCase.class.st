@@ -13,7 +13,7 @@ TesseraDispatchCase >> codesOfControls [
 
 { #category : #running }
 TesseraDispatchCase >> configure: aConfiguration [
-	"The home dispatches its outbox (§6.4.5), under an outbox quota of 1,000 bytes, which a few sales fill (§2.4 L1020; Appendix A's 32 MiB scaled, as a gate run may and must report)."
+	"The home dispatches its outbox (§6.4.5), under an outbox quota of 1,000 bytes, which a few sales fill (§2.4 L1028; Appendix A's 32 MiB scaled, as a gate run may and must report)."
 	^ (aConfiguration withDispatchMode: #nonProduction) withOutboxQuota: 1000
 ]
 
@@ -46,13 +46,13 @@ TesseraDispatchCase >> outboxControls [
 
 { #category : #running }
 TesseraDispatchCase >> recipientMode [
-	"The test recipient's mode, #idempotent (createIfAbsent, §6.4.2 L1630) unless a subclass says otherwise."
+	"The test recipient's mode, #idempotent (createIfAbsent, §6.4.2 L1638) unless a subclass says otherwise."
 	^ #idempotent
 ]
 
 { #category : #helpers }
 TesseraDispatchCase >> reconcile: anEffectId as: aResolution [
-	"The test as the operator (§6.4.5 L1785), a fault scheduled at the present time, which the world's next run takes: #resolve resolves the unresolved effect, on the order the recipient holds or as not ordered, #another authorizes one further attempt; the latter two only on the operator's finding that no attempt of it made an order and none can still arrive (§6.4.2 L1638, L1640, v1.6's eighth draft; what stood against them is in notResolvedOf: and notAuthorizedOf:)."
+	"The test as the operator (§6.4.5 L1793), a fault scheduled at the present time, which the world's next run takes: #resolve resolves the unresolved effect, on the order the recipient holds or as not ordered, #another authorizes one further attempt; the latter two only on the operator's finding that no attempt of it made an order and none can still arrive (§6.4.2 L1646, L1648, v1.6's eighth draft; what stood against them is in notResolvedOf: and notAuthorizedOf:)."
 	^ self fault: { #reconcile. anEffectId. aResolution } asReadOnlyCopy
 ]
 
@@ -80,13 +80,13 @@ TesseraDispatchCase >> statesAt: aNode [
 
 { #category : #helpers }
 TesseraDispatchCase >> sellTwo: aToken [
-	"Alice's two sales in one request through the leader, orders aToken , '-a' and aToken , '-b': two effects of one key (stock-1's sellOneFor:andOneFor:; §7.6 L2659)."
+	"Alice's two sales in one request through the leader, orders aToken , '-a' and aToken , '-b': two effects of one key (stock-1's sellOneFor:andOneFor:; §7.6 L2670)."
 	^ self submit: (self attempt: #sellOneFor:andOneFor: with: { aToken , '-a'. aToken , '-b' } token: aToken session: alice attempt: 1) at: self leader
 ]
 
 { #category : #helpers }
 TesseraDispatchCase >> forget: anEffectId [
-	"The journal fails its assumption (§6.3; §6.4.1 L1620; TM6's slice 6m): it loses the effect and the registration naming it (TesseraTestJournal forget:), scheduled as a fault at the present time, which the world's next run fires before anything later."
+	"The journal fails its assumption (§6.3; §6.4.1 L1628; TM6's slice 6m): it loses the effect and the registration naming it (TesseraTestJournal forget:), scheduled as a fault at the present time, which the world's next run fires before anything later."
 	^ self fault: { #forget. anEffectId } asReadOnlyCopy
 ]
 
@@ -105,13 +105,13 @@ TesseraDispatchCase >> runUntil: aTarget answered: anOperation [
 
 { #category : #helpers }
 TesseraDispatchCase >> notAuthorizedOf: anEffectId [
-	"What stood against each further attempt of anEffectId that the test as the operator was asked for and did not authorize, in order (#orderMade, #callInFlight, #authorizationUnsent; TesseraWorldDispatch reconcile:as:, §6.4.2 L1638; TM6's slice 6n)."
+	"What stood against each further attempt of anEffectId that the test as the operator was asked for and did not authorize, in order (#orderMade, #callInFlight, #authorizationUnsent; TesseraWorldDispatch reconcile:as:, §6.4.2 L1646; TM6's slice 6n)."
 	^ self operator: #notAuthorized of: anEffectId
 ]
 
 { #category : #helpers }
 TesseraDispatchCase >> notResolvedOf: anEffectId [
-	"What stood against each resolution of anEffectId that the test as the operator was asked for and did not make, no order found, in order (#callInFlight, #authorizationUnsent; TesseraWorldDispatch reconcile:as:, §6.4.2 L1640: a resolution stating that no order was made needs a further attempt's finding, at either kind of recipient; TM6's slice 6o)."
+	"What stood against each resolution of anEffectId that the test as the operator was asked for and did not make, no order found, in order (#callInFlight, #authorizationUnsent; TesseraWorldDispatch reconcile:as:, §6.4.2 L1648: a resolution stating that no order was made needs a further attempt's finding, at either kind of recipient; TM6's slice 6o)."
 	^ self operator: #notResolved of: anEffectId
 ]
 

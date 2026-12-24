@@ -1,4 +1,4 @@
-"""The records 41 to 49 of edition 16 (R9): their shapes, their signatures, and what they imply.
+"""The records 41 to 49 of edition 17 (R9): their shapes, their signatures, and what they imply.
 
 Every `parse` is strict: it takes the canonical bytes of a well-formed record and nothing else. A
 record's `suite` is kept as it was read, because refusing a foreign suite is a check of its own.

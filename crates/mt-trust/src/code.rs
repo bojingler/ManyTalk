@@ -1,5 +1,5 @@
 //! The code of an enrollment or rotation request, and the secret under it: HMAC and HKDF over
-//! SHA-384 (TESSERA §6.5.3; edition 16's R9.5, R9.6; FIPS 198-1, RFC 5869).
+//! SHA-384 (TESSERA §6.5.3; edition 17's R9.5, R9.6; FIPS 198-1, RFC 5869).
 //!
 //! ```text
 //! PRK    = HKDF-Extract("TESSERA-TS1:enroll-secret", master)

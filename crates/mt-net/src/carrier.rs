@@ -25,7 +25,7 @@ use std::io::{self, Read, Write};
 use crate::error::NetError;
 
 /// The length of a connection's binding and of the context it is taken for, in bytes (TESSERA
-/// edition 16, R9.4).
+/// edition 17, R9.4).
 pub const BINDING_BYTES: usize = 48;
 
 /// Which end of a connection a carrier is.

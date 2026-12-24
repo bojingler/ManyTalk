@@ -29,7 +29,7 @@ const MAX_CHAIN: usize = 256;
 /// `RemoteStandIn class >> for: aClass oid: aByteArray timeline: anInteger` (ADR-T01 D.1): a
 /// fresh stand-in of the remote object `aByteArray` names on timeline `anInteger`, of class
 /// `aClass`. Its identity hash is the OID's last four bytes read as a big-endian unsigned Integer,
-/// modulo 2^30 (TESSERA edition 16 R5.4, primitive 22's rule, which residents will use too). The
+/// modulo 2^30 (TESSERA edition 17 R5.4, primitive 22's rule, which residents will use too). The
 /// object is allocated in the process's home region, as an object the runtime makes for the
 /// execution (ADR-018 C.2), and sealed: tag 1 from its completion on, never written again. Fails
 /// into the method body, before any allocation, for a receiver that is not `RemoteStandIn`, a

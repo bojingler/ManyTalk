@@ -1,4 +1,4 @@
-"The identity authority's loop (TesseraAuthorityLoop; TM4's slice 4f4) over real loopback connections in one image: setUp runs it in a Task (TesseraTestDeployment runAuthorityOf:…), leases of 4 s, listening on a port the system chooses, which it puts on a cell; the tests reach it over channels, as clients (clientAs:) and as bare links (linkAs:) of machines each in its own role, and ask its inbox for its status, a crash and a restart. Every node is told the same facts, every session is a new one, a grant verifies as the voter's lease and a repeat of a granted request is answered with the same statement (L1706), a machine that is no voter is refused, nobody asks for another (TM7's slice 7d), requests that arrive together are granted in one transition, a request the wire does not read or a frame half sent troubles nobody else, and a crash keeps what was recorded. Real time throughout: skipped on manytalk test's virtual clock, as TesseraNodeLoopTest's loops are."
+"The identity authority's loop (TesseraAuthorityLoop; TM4's slice 4f4) over real loopback connections in one image: setUp runs it in a Task (TesseraTestDeployment runAuthorityOf:…), leases of 4 s, listening on a port the system chooses, which it puts on a cell; the tests reach it over channels, as clients (clientAs:) and as bare links (linkAs:) of machines each in its own role, and ask its inbox for its status, a crash and a restart. Every node is told the same facts, every session is a new one, a grant verifies as the voter's lease and a repeat of a granted request is answered with the same statement (L1714), a machine that is no voter is refused, nobody asks for another (TM7's slice 7d), requests that arrive together are granted in one transition, a request the wire does not read or a frame half sent troubles nobody else, and a crash keeps what was recorded. Real time throughout: skipped on manytalk test's virtual clock, as TesseraNodeLoopTest's loops are."
 Class {
 	#name : #TesseraAuthorityLoopTest,
 	#superclass : #TestCase,
@@ -69,7 +69,7 @@ TesseraAuthorityLoopTest >> tearDown [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testACrashKeepsWhatWasRecorded [
-	"The authority's process ends and starts again over the same journal (L3335): nobody is answered while it is down; afterwards the sessions it issued are replayed, so that the next is a new one, and a grant it recorded is answered again to its request's repeat (L1706)."
+	"The authority's process ends and starts again over the same journal (L3359): nobody is answered while it is down; afterwards the sessions it issued are replayed, so that the next is a new one, and a grant it recorded is answered again to its request's repeat (L1714)."
 	| facts first request granted |
 	facts := (self clientAs: 'alice') facts.
 	first := (TesseraStatement fromSigned: ((self clientAs: 'alice') sessionFor: 'alice')) body first.
@@ -79,7 +79,7 @@ TesseraAuthorityLoopTest >> testACrashKeepsWhatWasRecorded [
 	self assert: (TesseraTestDeployment clientAs: 'alice' deployment: 'tessera-loop' port: self port within: 0) isNil description: 'nobody listens while the authority is down'.
 	self assert: (self ask: #restart) equals: self port.
 	self assert: (TesseraStatement fromSigned: ((self clientAs: 'alice') sessionFor: 'alice')) body first > first description: 'the sessions issued before the crash are replayed (ASES)'.
-	self assert: ((self clientAs: 'node-1') lease: request within: 3000) = granted description: 'a grant recorded before the crash is answered again (L1706)'.
+	self assert: ((self clientAs: 'node-1') lease: request within: 3000) = granted description: 'a grant recorded before the crash is answered again (L1714)'.
 	self assert: (self clientAs: 'node-1') facts = facts
 ]
 
@@ -118,7 +118,7 @@ TesseraAuthorityLoopTest >> testAMachineThatIsNoVoterIsRefused [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testARepeatOfAGrantedRequestIsAnsweredWithItsStatement [
-	"L1706: a request already granted is answered with the recorded grant's statement, on another channel of its voter too."
+	"L1714: a request already granted is answered with the recorded grant's statement, on another channel of its voter too."
 	| facts request first |
 	facts := (self clientAs: 'alice') facts.
 	request := (self holder: 1 facts: facts) requestDue.
@@ -162,7 +162,7 @@ TesseraAuthorityLoopTest >> testEverySessionIsANewOne [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testRequestsThatArriveTogetherAreGrantedInOneTransition [
-	"Three voters' requests, each on its own channel, that one pass of the loop finds: one transition grants all three (L3333: at most 3 a transition), each answered on its channel. The loop is this test's own, passed by hand, so that the pass comes once all three wait."
+	"Three voters' requests, each on its own channel, that one pass of the loop finds: one transition grants all three (L3357: at most 3 a transition), each answered on its channel. The loop is this test's own, passed by hand, so that the pass comes once all three wait."
 	| authority loop port voters links facts answers |
 	authority := TesseraTestDeployment authorityOf: 'tessera-loop' leaseMillis: 4000 homes: 1.
 	loop := TesseraAuthorityLoop authority: authority home: 1 inbox: nil connections: (TesseraConnections trust: authority trust).
@@ -200,7 +200,7 @@ TesseraAuthorityLoopTest >> waitUntil: aBlock millis: milliseconds [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testTheDeploymentsFactsAreCachedForANodesRestart [
-	"A node asks the authority's process for the deployment's facts once and caches them in its data directory (TesseraNodeMain deploymentFactsAt:machine:role:over:disk:), so that it starts again while the authority is down (§7.2 L2386); a cache of another deployment and a damaged one are refused."
+	"A node asks the authority's process for the deployment's facts once and caches them in its data directory (TesseraNodeMain deploymentFactsAt:machine:role:over:disk:), so that it starts again while the authority is down (§7.2 L2397); a cache of another deployment and a damaged one are refused."
 	| disk facts connections |
 	disk := TesseraMemoryDisk empty.
 	connections := TesseraTestDeployment connectionsOf: 'node-1' deployment: 'tessera-loop'.
@@ -353,7 +353,7 @@ TesseraAuthorityLoopTest >> testFactsOfAnAuthorityThatNoLongerStandsAreNotTaken 
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testALookupIsAnsweredFromTheReservedRanges [
-	"TM5's slice 5i2 (§1.2 rule 5, 'The lookup'): a staging leader's lookup is answered from the authority's committed state, each OID with the record { home. low. high } of the reserved range that holds it (TESSERA v1.6, slice 5m: the leader caches the range, L445) — the deployment's home and its first range for an OID of that range, nil for one past every range of it and for one of a home that does not exist —, repeating the home and token it names. The channel says that the identity authority answered."
+	"TM5's slice 5i2 (§1.2 rule 5, 'The lookup'): a staging leader's lookup is answered from the authority's committed state, each OID with the record { home. low. high } of the reserved range that holds it (TESSERA v1.6, slice 5m: the leader caches the range, L452) — the deployment's home and its first range for an OID of that range, nil for one past every range of it and for one of a home that does not exist —, repeating the home and token it names. The channel says that the identity authority answered."
 	| facts home inRange pastRange noHome link answer |
 	facts := (self clientAs: 'alice') facts.
 	home := facts at: 3.

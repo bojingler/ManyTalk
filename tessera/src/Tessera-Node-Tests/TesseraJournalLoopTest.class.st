@@ -34,7 +34,7 @@ TesseraJournalLoopTest >> registration [
 
 { #category : #tests }
 TesseraJournalLoopTest >> testAJournalStartedAgainReplaysWhatItRecorded [
-	"§6.4.1 L1594: a durable journal outside image rollback; the process's journal killed and started again over its data directory answers on as it would have."
+	"§6.4.1 L1602: a durable journal outside image rollback; the process's journal killed and started again over its data directory answers on as it would have."
 	| records loop again |
 	records := TesseraJournalRecords inMemory.
 	loop := TesseraJournalLoop records: records recipient: #idempotent connections: nil.
@@ -72,7 +72,7 @@ TesseraJournalLoopTest >> testARecordThatReplaysToAnotherAnswerStopsTheJournal [
 
 { #category : #tests }
 TesseraJournalLoopTest >> testAnItemGoesThroughTheJournalsLoop [
-	"§6.4.1 L1594 to L1626, §6.4.2 L1630, §6.4.5: a leader's calls, each recorded before it is answered and noted with its answer, in order."
+	"§6.4.1 L1602 to L1634, §6.4.2 L1638, §6.4.5: a leader's calls, each recorded before it is answered and noted with its answer, in order."
 	| records loop |
 	records := TesseraJournalRecords inMemory.
 	loop := TesseraJournalLoop records: records recipient: #idempotent connections: nil.

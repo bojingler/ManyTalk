@@ -1,5 +1,5 @@
 //! The signatures of machines and issuers: `id-MLDSA65-Ed25519-SHA512` of RFC 10073, ML-DSA-65
-//! (FIPS 204) with Ed25519 (RFC 8032) (TESSERA Appendix A.2; edition 16's R9.1, R9.2).
+//! (FIPS 204) with Ed25519 (RFC 8032) (TESSERA Appendix A.2; edition 17's R9.1, R9.2).
 //!
 //! Both components sign one representative of the message, which hashes it once with SHA-512
 //! inside the scheme (RFC 10073 §2.2, §3.2):

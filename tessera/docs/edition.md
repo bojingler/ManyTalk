@@ -8,26 +8,27 @@ copy, and changed no byte of MT-1. MT-2 is this document without section 6 and M
 and TM5's for MT-1, TM6's for MT-2.
 
 TESSERA's profile has two parts (§1.3). The sizing part sets bounds; the reproducibility part
-fixes what two implementations must agree on byte for byte. The port takes edition 16 as Appendix
-A.1 publishes it, and adds this edition for what edition 16 cannot express on ManyTalk. Nothing
-edition 16 expresses changes a byte (decision T6). The profile that names both is
+fixes what two implementations must agree on byte for byte. The port takes edition 17 as Appendix
+A.1 publishes it (edition 16 until 2026-12-24; of what the port uses, edition 17 changes the bytes
+of the initiator's channel proof alone), and adds this edition for what edition 17 cannot express on
+ManyTalk. Nothing edition 17 expresses changes a byte (decision T6). The profile that names both is
 [profile.md](profile.md). A byte of this edition changes only by a new edition, never in place
 (A.1).
 
-## What is taken from edition 16
+## What is taken from edition 17
 
 `TCE-1` (R1), the values of R2, the records `KEY`, `BIND`, `QUERY`, `SKEY`, `RES`, `REJ`, `RCPT`,
 `CMP`, `OBS`, `OBX`, `JREG` (R6 to R8), the object versions `OBJ` (R3), the checksum `C` and the
-digest `H` (SHA-384, R0), byte for byte. The port reproduces edition 16's vectors `TCE`, `VAL`,
+digest `H` (SHA-384, R0), byte for byte. The port reproduces edition 17's vectors `TCE`, `VAL`,
 `OBJ`, `KEY`, `BIND`, `QRY`, `SKEY`, `RES`, `REJ`, `RCPT`, `CMP`, `OBS`, `OBX`, `JREG` and `CHG`
 and refuses `TCE-BAD-01` to `TCE-BAD-10`, each for its own reason (`TesseraTceTest`,
 `TesseraRecordsTest`, `TesseraObjectsTest`).
 
-The trust layer's records are edition 16's as well (R9), byte for byte: `ISSUER`, `MCRED`, `FLOOR`
+The trust layer's records are edition 17's as well (R9), byte for byte: `ISSUER`, `MCRED`, `FLOOR`
 and `STMT`, and since TM7's slice 7b `CHCTX`, `CHPROOF`, `ENROLL`, `ESEC` and `ROTATE`, the length
 before an opening message and its bound, the context strings, and the derivation of an enrollment
 secret with the codes under it. The port reproduces every `TS` vector (`TesseraTrustTest`,
-`TesseraChannelRecordsTest`). Those vectors carry no signature; what edition 16 fixes of the
+`TesseraChannelRecordsTest`). Those vectors carry no signature; what edition 17 fixes of the
 signature scheme is checked with the suite `TS-1` itself.
 
 What is not taken: the instruction set `TIS-1` and its vectors `CODE`, `CLASS`, `MAN` and `EXE`.
@@ -54,16 +55,16 @@ type 7 but `false`, `true` and `null`.
 
 ## 2. A retired request's disposition (decision T40, withdrawn)
 
-*Withdrawn in slice 5o (2026-12-06).* TESSERA v1.6 (L912) has a logged observation name the status
-alone: `RetiredRequest` is edition 16's answer 4, and its disposition is the key's retirement
+*Withdrawn in slice 5o (2026-12-06).* TESSERA v1.6 (L920) has a logged observation name the status
+alone: `RetiredRequest` is edition 17's answer 4, and its disposition is the key's retirement
 evidence, home state at the observation's revision, which a checker that holds the log reads. The
 port logs answer 4 and writes neither 8 nor 9; histories written before keep them, and the checker
 reads them (`history-format.md`). What follows is the section as it stood.
 
-A status observation (R8's `OBS`) answers 0 to 7 in edition 16. This edition adds answer 8,
+A status observation (R8's `OBS`) answers 0 to 7 in edition 17. This edition adds answer 8,
 `RetiredRequest` with the disposition `WasCommitted`, and answer 9, `RetiredRequest` with
-`WasRejected` (§1.4 rule 2, L691), as R8 added answers 6 and 7 for `SessionRetired`'s
-dispositions. Edition 16's answer 4 carries no disposition, a finding against it.
+`WasRejected` (§1.4 rule 2, L698), as R8 added answers 6 and 7 for `SessionRetired`'s
+dispositions. Edition 17's answer 4 carries no disposition, a finding against it.
 
 | Vector | Record | Bytes |
 |---|---|---|
@@ -114,7 +115,7 @@ for an OID the home does not hold.
 
 ## 5. Records of the port's own
 
-These are the port's records, decided under decision T17 (edition 16 leaves an entry's framing to
+These are the port's records, decided under decision T17 (edition 17 leaves an entry's framing to
 the implementation, R5.5, R8). Two implementations need not share them: they frame a home's log,
 its checkpoints and the Phase 0 identity authority's journal. They are listed so that a reader of
 a log or a history knows them.
@@ -151,13 +152,13 @@ a log or a history knows them.
 
 The context of a secure channel, and of the connection of an enrollment or a key rotation, names
 the profile version in force as ASCII bytes (R9.4, `CHCTX`), and its digest enters the binding of
-the connection. Edition 16's `TS-CHCTX-01` and `-02` name `P0-default-22`; under another profile
+the connection. Edition 17's `TS-CHCTX-01` and `-02` name `P0-default-23`; under another profile
 version the specification requires an edition that names it. The port's is `MT-P0-1-v6`, the ten
 ASCII bytes of the profile's name and version ([profile.md](profile.md)). A later profile version
 has another name here, a new edition and new vectors, so that two sides under different versions
 have different bindings and open no channel.
 
-The vectors are edition 16's two contexts under that name: `node-1` opens a channel to `node-2`,
+The vectors are edition 17's two contexts under that name: `node-1` opens a channel to `node-2`,
 both replicas of group 3; and `node-3` enrolls at `authority-1`. The digest is the exporter's
 context.
 

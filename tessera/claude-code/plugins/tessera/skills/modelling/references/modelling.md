@@ -91,7 +91,7 @@ replicas keep it (§1.2, §2.2).
 ## What crosses
 
 A request's arguments, its result and its outbox instructions are values or live references
-(§1.1.4, edition 16 R2, decision T16). An `Array` of them crosses as a tuple, which arrives
+(§1.1.4, edition 17 R2, decision T16). An `Array` of them crosses as a tuple, which arrives
 read-only. A `Dictionary`, an `OrderedCollection` or a `Set` does not cross: a turn that answers
 one is recorded as rejected (`#resultNotAValue`). Answer an `Array` instead, sorted where order
 matters, or a tuple of pairs. An instruction is a tuple too, built by a class-side method (the
@@ -142,7 +142,7 @@ terms of sale. From Phase 0b these are what another home's turn may read, staged
 
 ## What a turn costs
 
-A turn is charged toward the transition bound, 960 KiB (edition 16 R5.5):
+A turn is charged toward the transition bound, 960 KiB (edition 17 R5.5):
 
 | Charged | Not charged |
 |---|---|

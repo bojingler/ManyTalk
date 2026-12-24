@@ -1,4 +1,4 @@
-"I am TESSERA's qualified reference (§1.1.1; edition 16 R2, value kind 7): a timeline and a 16-byte OID, the form a reference has wherever it leaves object state — in a request's key and binding, a result, an outbox instruction. I am a value of two value fields, so I cross every boundary and two of me with the same fields are ==. My structure is [7, timeline, oid]."
+"I am TESSERA's qualified reference (§1.1.1; edition 17 R2, value kind 7): a timeline and a 16-byte OID, the form a reference has wherever it leaves object state — in a request's key and binding, a result, an outbox instruction. I am a value of two value fields, so I cross every boundary and two of me with the same fields are ==. My structure is [7, timeline, oid]."
 Class {
 	#name : #TesseraQualifiedReference,
 	#superclass : #ValueObject,

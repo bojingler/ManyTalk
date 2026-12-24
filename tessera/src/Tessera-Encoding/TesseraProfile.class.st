@@ -1,4 +1,4 @@
-"I hold the values of TESSERA's default execution profile, P0-default-22 (Appendix A, the sizing part), that the port's code uses, class side only: each method answers one value and names its row. The port's own profile, MT-P0-1 (tessera/docs/profile.md; ADR-T01 G), takes these values and states every difference; the page names its reproducibility part, edition 16 and the port's edition (tessera/docs/edition.md). A value changes only by a new profile version, never in place (TESSERA §0.5)."
+"I hold the values of TESSERA's default execution profile, P0-default-23 (Appendix A, the sizing part), that the port's code uses, class side only: each method answers one value and names its row. The port's own profile, MT-P0-1 (tessera/docs/profile.md; ADR-T01 G), takes these values and states every difference; the page names its reproducibility part, edition 17 and the port's edition (tessera/docs/edition.md). A value changes only by a new profile version, never in place (TESSERA §0.5)."
 Class {
 	#name : #TesseraProfile,
 	#superclass : #ValueObject,
@@ -45,7 +45,7 @@ TesseraProfile class >> keyBound [
 { #category : #identity }
 TesseraProfile class >> profileName [
 	"The profile version these values belong to (TESSERA Appendix A)."
-	^ 'P0-default-22'
+	^ 'P0-default-23'
 ]
 
 { #category : #'encoded sizes' }
@@ -62,7 +62,7 @@ TesseraProfile class >> transitionBound [
 
 { #category : #turns }
 TesseraProfile class >> turnWork [
-	"Appendix A, Turn work: at most 1,000,000 bytecodes (on ManyTalk: steps, ADR-T01 G item 3), enforced by TesseraHome on a request's preconditions and operation and on a query's evaluation (Transaction stepLimit:key:during:, hood item H3), the home's own work for TESSERA §1.1.3's primitives and enqueue: charged by edition 16's R5.5 column (T47); past it NotAdmitted(LimitExceeded(turnWork))."
+	"Appendix A, Turn work: at most 1,000,000 bytecodes (on ManyTalk: steps, ADR-T01 G item 3), enforced by TesseraHome on a request's preconditions and operation and on a query's evaluation (Transaction stepLimit:key:during:, hood item H3), the home's own work for TESSERA §1.1.3's primitives and enqueue: charged by edition 17's R5.5 column (T47); past it NotAdmitted(LimitExceeded(turnWork))."
 	^ 1000000
 ]
 
@@ -80,7 +80,7 @@ TesseraProfile class >> effectIdReservation [
 
 { #category : #effects }
 TesseraProfile class >> effectBytes [
-	"Appendix A, Effects: at most 64 KiB in total per request, which the port reads as the sum of the requests' encoded instructions (edition 16 R8)."
+	"Appendix A, Effects: at most 64 KiB in total per request, which the port reads as the sum of the requests' encoded instructions (edition 17 R8)."
 	^ 65536
 ]
 
@@ -116,7 +116,7 @@ TesseraProfile class >> waitingAttemptsPerKey [
 
 { #category : #'elapsed time' }
 TesseraProfile class >> tickIntervalMicros [
-	"Appendix A, Elapsed-time evidence: the tick interval, 60 seconds, in microseconds. A gate run that scales T_retire scales it with it (L3323)."
+	"Appendix A, Elapsed-time evidence: the tick interval, 60 seconds, in microseconds. A gate run that scales T_retire scales it with it (L3347)."
 	^ 60000000
 ]
 
@@ -134,7 +134,7 @@ TesseraProfile class >> checkpointCopies [
 
 { #category : #retirement }
 TesseraProfile class >> retireMicros [
-	"Appendix A, T_retire: 24 hours, in microseconds, from a completion's verified inclusion in a qualifying manifest to its earliest retirement (§1.5 condition 3). Gate runs may scale it to no less than 60 seconds and must report the value used (L3322)."
+	"Appendix A, T_retire: 24 hours, in microseconds, from a completion's verified inclusion in a qualifying manifest to its earliest retirement (§1.5 condition 3). Gate runs may scale it to no less than 60 seconds and must report the value used (L3346)."
 	^ 86400000000
 ]
 
@@ -152,13 +152,13 @@ TesseraProfile class >> retirementBatch [
 
 { #category : #sessions }
 TesseraProfile class >> sessionLifetimeMicros [
-	"Appendix A, Session lifetime T_session: at most 7 days open, in microseconds on the identity authority's own clock, from a session's issuance to its closure there, which the authority certifies to homes (§1.5). Gate runs may scale it to no less than 60 seconds and must report the value used (L3327)."
+	"Appendix A, Session lifetime T_session: at most 7 days open, in microseconds on the identity authority's own clock, from a session's issuance to its closure there, which the authority certifies to homes (§1.5). Gate runs may scale it to no less than 60 seconds and must report the value used (L3351)."
 	^ 604800000000
 ]
 
 { #category : #sessions }
 TesseraProfile class >> dispositionPeriodMicros [
-	"Appendix A, Session dispositions: the disposition period, 30 days in microseconds, measured as T_retire is (§1.5), from the anchor of a compaction's commit; a home keeps the record of a compaction at least so long, within the disposition bound. Gate runs may scale it to no less than 60 seconds and must report the value used (L3326)."
+	"Appendix A, Session dispositions: the disposition period, 30 days in microseconds, measured as T_retire is (§1.5), from the anchor of a compaction's commit; a home keeps the record of a compaction at least so long, within the disposition bound. Gate runs may scale it to no less than 60 seconds and must report the value used (L3350)."
 	^ 2592000000000
 ]
 
@@ -176,7 +176,7 @@ TesseraProfile class >> outboxQuota [
 
 { #category : #outbox }
 TesseraProfile class >> groupOutboxQuota [
-	"Appendix A, Outbox quota: 256 MiB of outbox items per group, counted until they are compacted (§2.4 L1020). The group's leader keeps the account across its homes and reserves each effectful transition's charge from it before proposing it (TesseraOutboxAccount; TM6's slice 6i); a home's configuration carries it (TesseraHomeConfiguration groupOutboxQuota)."
+	"Appendix A, Outbox quota: 256 MiB of outbox items per group, counted until they are compacted (§2.4 L1028). The group's leader keeps the account across its homes and reserves each effectful transition's charge from it before proposing it (TesseraOutboxAccount; TM6's slice 6i); a home's configuration carries it (TesseraHomeConfiguration groupOutboxQuota)."
 	^ 268435456
 ]
 
@@ -230,7 +230,7 @@ TesseraProfile class >> recoveryReserve [
 
 { #category : #storage }
 TesseraProfile class >> storageClassOf: aType [
-	"The storage class of a log entry of type aType (§2.4: normal admission must not consume what is reserved for control transitions; Appendix A, Normal admission and Reserves): #reclamation for the control transitions that reclaim (L1013: Retirement, SessionControl, CheckpointControl and, since TM6's slice 6i2, OutboxControl, without which a full home could not compact the outbox items it holds), #readiness for a term's allocation block, a further range of the home's reservations (TM4's slice 4f5) and the ledger's ticks (election and readiness), #normal for everything else — requests and their rejections, observations, a query's NoOp, the home's creation (PlacementControl, §2.1's HomeCreate). Recovery and checkpoint staging are the store's checkpoint copies, which are not entries."
+	"The storage class of a log entry of type aType (§2.4: normal admission must not consume what is reserved for control transitions; Appendix A, Normal admission and Reserves): #reclamation for the control transitions that reclaim (L1021: Retirement, SessionControl, CheckpointControl and, since TM6's slice 6i2, OutboxControl, without which a full home could not compact the outbox items it holds), #readiness for a term's allocation block, a further range of the home's reservations (TM4's slice 4f5) and the ledger's ticks (election and readiness), #normal for everything else — requests and their rejections, observations, a query's NoOp, the home's creation (PlacementControl, §2.1's HomeCreate). Recovery and checkpoint staging are the store's checkpoint copies, which are not entries."
 	(#(#retirement #sessionControl #checkpointControl #outboxControl) includes: aType) ifTrue: [ ^ #reclamation ].
 	(#(#allocationBlock #rangeReservation #tick) includes: aType) ifTrue: [ ^ #readiness ].
 	^ #normal
@@ -297,7 +297,7 @@ TesseraProfile class >> leasesPerGroup [
 
 { #category : #leases }
 TesseraProfile class >> grantsPerTransition [
-	"Appendix A, Leases: at most 3 grants in one transition of the authority (§6.4.3, L1705; §7.6 L2712)."
+	"Appendix A, Leases: at most 3 grants in one transition of the authority (§6.4.3, L1713; §7.6 L2723)."
 	^ 3
 ]
 
@@ -363,7 +363,7 @@ TesseraProfile class >> stagingCacheBytes [
 
 { #category : #transition }
 TesseraProfile class >> dependencySet [
-	"Appendix A, Dependency set: at most 10,000 objects in a turn's dependency set (TESSERA v1.6 §1.3 L572, A L3299); passing it is NotAdmitted(LimitExceeded(dependencySet)), the port's name for the bound (slice 5q)."
+	"Appendix A, Dependency set: at most 10,000 objects in a turn's dependency set (TESSERA v1.6 §1.3 L579, A L3323); passing it is NotAdmitted(LimitExceeded(dependencySet)), the port's name for the bound (slice 5q)."
 	^ 10000
 ]
 
@@ -381,31 +381,31 @@ TesseraProfile class >> certifiedRunsPerAnswer [
 
 { #category : #sessions }
 TesseraProfile class >> openSessionsAtTheAuthority [
-	"Appendix A, Open sessions (L3328): at most 100,000 open at the identity authority (§1.5 L813): while that many are open there it issues no session, refusing the request with LimitExceeded(openSessions) and recording nothing. The figure bounds the retired ranges a home can hold. The suites scale it, and one gate run holds it at this count (decision T64; TM6's slice 6b)."
+	"Appendix A, Open sessions (L3352): at most 100,000 open at the identity authority (§1.5 L820): while that many are open there it issues no session, refusing the request with LimitExceeded(openSessions) and recording nothing. The figure bounds the retired ranges a home can hold. The suites scale it, and one gate run holds it at this count (decision T64; TM6's slice 6b)."
 	^ 100000
 ]
 
 { #category : #sessions }
 TesseraProfile class >> certificationCount [
-	"Appendix A, Retired-range certification (L3329): a home asks at once, before its interval, when more than 1,024 sessions have been closed at the home, outside certified coverage, since it last asked (§1.5 L871; TM6's slice 6c). The count runs from the last request, whatever the answer was; a session inside certified coverage is not counted. The suites scale it (decision T64)."
+	"Appendix A, Retired-range certification (L3353): a home asks at once, before its interval, when more than 1,024 sessions have been closed at the home, outside certified coverage, since it last asked (§1.5 L879; TM6's slice 6c). The count runs from the last request, whatever the answer was; a session inside certified coverage is not counted. The suites scale it (decision T64)."
 	^ 1024
 ]
 
 { #category : #sessions }
 TesseraProfile class >> certificationIntervalMicros [
-	"Appendix A, Retired-range certification (L3329): a home asks the identity authority for the certification of the closed runs of session IDs above each pin at least once every 6 hours, in microseconds on its leader's clock (§1.5 L871; TM6's slice 6c). Gate runs may scale it with T_retire and must report the value used."
+	"Appendix A, Retired-range certification (L3353): a home asks the identity authority for the certification of the closed runs of session IDs above each pin at least once every 6 hours, in microseconds on its leader's clock (§1.5 L879; TM6's slice 6c). Gate runs may scale it with T_retire and must report the value used."
 	^ 21600000000
 ]
 
 { #category : #sessions }
 TesseraProfile class >> openSessionsAtAHome [
-	"Appendix A, Open sessions (L3328): at most 10,000 sessions recorded at a home and open there (§1.4 L617): while a home holds that many, an attempt under a session it has not recorded, other than a request to close it, ends at step 3 with NotAdmitted(LimitExceeded(openSessions)) and records nothing (L1093: never for a recorded session). The suites scale it, and one run holds it at this count (decision T64; TM6's slice 6e)."
+	"Appendix A, Open sessions (L3352): at most 10,000 sessions recorded at a home and open there (§1.4 L624): while a home holds that many, an attempt under a session it has not recorded, other than a request to close it, ends at step 3 with NotAdmitted(LimitExceeded(openSessions)) and records nothing (L1101: never for a recorded session). The suites scale it, and one run holds it at this count (decision T64; TM6's slice 6e)."
 	^ 10000
 ]
 
 { #category : #outbox }
 TesseraProfile class >> outboxQuotaRatio [
-	"The ratio of a home's outbox quota to its group's, which a deployment MUST report (§2.4 L1096): 1/8 under Appendix A, so that no single home can consume the group's quota alone, though eight stalled homes can; a run that scales the quotas reports its own (TesseraHomeConfiguration outboxQuota / groupOutboxQuota)."
+	"The ratio of a home's outbox quota to its group's, which a deployment MUST report (§2.4 L1104): 1/8 under Appendix A, so that no single home can consume the group's quota alone, though eight stalled homes can; a run that scales the quotas reports its own (TesseraHomeConfiguration outboxQuota / groupOutboxQuota)."
 	^ self outboxQuota / self groupOutboxQuota
 ]
 

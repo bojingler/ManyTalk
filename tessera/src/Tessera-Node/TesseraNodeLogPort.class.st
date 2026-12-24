@@ -241,7 +241,7 @@ TesseraNodeLogPort >> crashed [
 
 { #category : #serving }
 TesseraNodeLogPort >> reply: aResponse delivery: aDelivery [
-	"The response to a delivery the home answers in a later turn than the one it arrived in (TesseraHome answer:with:; TM5's slice 5i2), sent where the delivery says: to a stager's replica as a supplier's answer to its fetch, { #stager. replica. token. supplier }, a bundle with objects signed on the way by the node's machine as a replica of the group (the statement of staged objects and facts, edition 16 R9.3 type 14), supplier being { signed credential. group. suite. key name } (TesseraNodeLoop supplier), as a node signs what its replicas supply (worldFetched:token:); to a stager's replica as the answer to its request for observations of publication, { #observer. replica. token. credential }, an observation answer carrying the credential (worldObserved:token:); and otherwise on the reply cell the delivery names, a reference to a SharedQueue a server looks at (TesseraNodeServer)."
+	"The response to a delivery the home answers in a later turn than the one it arrived in (TesseraHome answer:with:; TM5's slice 5i2), sent where the delivery says: to a stager's replica as a supplier's answer to its fetch, { #stager. replica. token. supplier }, a bundle with objects signed on the way by the node's machine as a replica of the group (the statement of staged objects and facts, edition 17 R9.3 type 14), supplier being { signed credential. group. suite. key name } (TesseraNodeLoop supplier), as a node signs what its replicas supply (worldFetched:token:); to a stager's replica as the answer to its request for observations of publication, { #observer. replica. token. credential }, an observation answer carrying the credential (worldObserved:token:); and otherwise on the reply cell the delivery names, a reference to a SharedQueue a server looks at (TesseraNodeServer)."
 	(aDelivery isArray and: [ aDelivery notEmpty and: [ aDelivery first = #stager ] ]) ifTrue: [
 		^ self
 			send: #worldFetched:token:
@@ -285,7 +285,7 @@ TesseraNodeLogPort >> wantDispatch: aRequest [
 
 { #category : #outbox }
 TesseraNodeLogPort >> reserveOutbox: someBytes quota: aQuota [
-	"Reserve the charge of my home's effectful transition within its group's outbox quota aQuota at the voter, as leader, before it is proposed (TesseraRaftNode reserveOutbox:home:quota:; §2.4 L1022; TM6's slice 6i): #reserved, #full, or #notLeader, also when the loop is gone."
+	"Reserve the charge of my home's effectful transition within its group's outbox quota aQuota at the voter, as leader, before it is proposed (TesseraRaftNode reserveOutbox:home:quota:; §2.4 L1030; TM6's slice 6i): #reserved, #full, or #notLeader, also when the loop is gone."
 	^ self ask: #reserveOutbox with: { someBytes. home. aQuota } otherwise: #notLeader
 ]
 

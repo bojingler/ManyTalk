@@ -2292,7 +2292,7 @@ impl SharedHeap {
 
     /// Makes the fresh byte object `oop` a **stand-in** (ADR-T01 D.1; T10; the `standInNew`
     /// primitive's last step): H0's `REMOTE` set, H1 the identity hash `ident_hash` — the OID's,
-    /// TESSERA edition 16 R5.4 ([`mt_core::layout::stand_in::oid_hash`]) — and tag 1, immutable
+    /// TESSERA edition 17 R5.4 ([`mt_core::layout::stand_in::oid_hash`]) — and tag 1, immutable
     /// contents, so that every process may read it and none write it. The caller allocated `oop`
     /// in the identity branch with the [`mt_core::layout::stand_in`] body and wrote that body;
     /// no other worker reaches it yet. Nothing clears the bit afterwards.

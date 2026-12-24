@@ -1,4 +1,4 @@
-"I am a simulated node's durable state (the TESSERA session's TM2 design; TESSERA §2.1's storage fault model, §2.4's quotas): what I acknowledged I keep through the node's crash, and I hand back nothing I cannot verify. I hold the node's log entries (TesseraLogEntry, each with its checksum), its current term and vote (with a checksum of their own), a byte quota and the bytes used, an epoch that counts the times I was rebuilt from peers, and the latest full checkpoint of each home of my group (§5.1, Appendix A 'Checkpoints'; TM4's slice 4b, a copy per home since TM5's slice 5a1): its content's bytes with the home, the cut and C of the content, replaced only by a later copy of the same home (putCheckpoint:home:cut:by:) and verified as it is read (checkpointManifestOf:, checkpointBytesOf:; checkpointManifest and checkpointBytes name the copy of a group's one home), so that a damaged copy is neither reported nor loaded. My log may begin after a base (TM4's slice 4b2): compactThrough:by: drops the entries through a cut that the copy of every home of my group covers (homes:, as the world or the node tells me them; coveredCut), and never further (§2.4, L1004: what the prefix did is then in the copies), so that the group's log keeps whatever one of its homes still needs; installSnapshot:cut:term:by: takes a leader's copies in place of the entries I lack. The base and its entry's term (baseTerm) answer for the dropped prefix: termAt: the base answers baseTerm, lastIndex and lastTerm count from them, and an entry at or below the base is gone (TesseraLogCompacted). Once my log is compacted, a copy that fails its checksum stops me, since nothing stands in for the prefix.
+"I am a simulated node's durable state (the TESSERA session's TM2 design; TESSERA §2.1's storage fault model, §2.4's quotas): what I acknowledged I keep through the node's crash, and I hand back nothing I cannot verify. I hold the node's log entries (TesseraLogEntry, each with its checksum), its current term and vote (with a checksum of their own), a byte quota and the bytes used, an epoch that counts the times I was rebuilt from peers, and the latest full checkpoint of each home of my group (§5.1, Appendix A 'Checkpoints'; TM4's slice 4b, a copy per home since TM5's slice 5a1): its content's bytes with the home, the cut and C of the content, replaced only by a later copy of the same home (putCheckpoint:home:cut:by:) and verified as it is read (checkpointManifestOf:, checkpointBytesOf:; checkpointManifest and checkpointBytes name the copy of a group's one home), so that a damaged copy is neither reported nor loaded. My log may begin after a base (TM4's slice 4b2): compactThrough:by: drops the entries through a cut that the copy of every home of my group covers (homes:, as the world or the node tells me them; coveredCut), and never further (§2.4, L1012: what the prefix did is then in the copies), so that the group's log keeps whatever one of its homes still needs; installSnapshot:cut:term:by: takes a leader's copies in place of the entries I lack. The base and its entry's term (baseTerm) answer for the dropped prefix: termAt: the base answers baseTerm, lastIndex and lastTerm count from them, and an entry at or below the base is gone (TesseraLogCompacted). Once my log is compacted, a copy that fails its checksum stops me, since nothing stands in for the prefix.
 
 For fencing mechanism 3 (§6.4.3, 'Across a restart'; TM4's slice 4f2) I keep with every entry the term of the leader from which the voter accepted it (append:acceptedIn:by:, acceptedTermAt:; append:by: takes the entry's own term, a leader's), and the voter's durable record of eligibility (recordEligibility:by:, eligibility): { logIndex. logTerm. term. vote }, how far its log is eligible by index and term, and the term and vote that are, with a checksum of its own. The voter writes it only after the validation it records; a truncation lowers it first to the entry before the cut, so that it never names an index whose entry changed; a compaction and a snapshot leave it, since what lies at or below the base was committed; a rebuild drops it. None recorded, nothing is eligible after a restart until the voter validates again; a record that fails its checksum stops me, as a damaged term and vote do.
 
@@ -109,7 +109,7 @@ TesseraMemoryStore >> node [
 
 { #category : #faults }
 TesseraMemoryStore >> rebuild [
-	"Empty the log, its base, the record of eligibility and the checkpoints for a catch-up from the node's peers, under the node's identity, the epoch counted (§2.1: a voter that found a bad checksum is a lost domain until rebuilt from its peers). A rebuild restores the log and state alone: the term and vote are the node's own, and stay where their record verifies, so that the node never votes twice in a term (Raft's election safety; §2.1 L893). Where it does not verify, the node may have cast a vote it no longer knows of, and its term too is unknown: it votes no more under its membership and rejoins only as a new voter, by a change of configuration (L893; TESSERA v1.6, slice 5p), so I refuse (TesseraStoreRefused) and stay stopped, changing nothing, as TesseraFileStore does with neither copy of the record intact. The homes of my group stay: they are the group's, not my state."
+	"Empty the log, its base, the record of eligibility and the checkpoints for a catch-up from the node's peers, under the node's identity, the epoch counted (§2.1: a voter that found a bad checksum is a lost domain until rebuilt from its peers). A rebuild restores the log and state alone: the term and vote are the node's own, and stay where their record verifies, so that the node never votes twice in a term (Raft's election safety; §2.1 L901). Where it does not verify, the node may have cast a vote it no longer knows of, and its term too is unknown: it votes no more under its membership and rejoins only as a new voter, by a change of configuration (L901; TESSERA v1.6, slice 5p), so I refuse (TesseraStoreRefused) and stay stopped, changing nothing, as TesseraFileStore does with neither copy of the record intact. The homes of my group stay: they are the group's, not my state."
 	voteChecksum = (self checksumOfTerm: term vote: vote) ifFalse: [
 		stopped := true.
 		^ TesseraStoreRefused new signal: 'the record of the term and vote of node ' , node printString , ' does not verify: it votes no more under its membership, and rejoins only as a new voter' ].
@@ -208,7 +208,7 @@ TesseraMemoryStore >> checksumOfTerm: aTerm vote: aVote [
 
 { #category : #checkpoints }
 TesseraMemoryStore class >> checksumOf: someBytes [
-	"C (edition 16, R0): the first 16 bytes of H."
+	"C (edition 17, R0): the first 16 bytes of H."
 	^ (TesseraSha384 digestOf: someBytes) copyFrom: 1 to: 16
 ]
 
@@ -267,7 +267,7 @@ TesseraMemoryStore >> termAt: anIndex [
 
 { #category : #checkpoints }
 TesseraMemoryStore >> compactThrough: aCut by: anIncarnation [
-	"Drop the entries through aCut, a qualifying checkpoint's cut (§2.4, §5.1), when the copy of every home of my group covers it — each one's cut at aCut or later, verified now (coveredCut) — and never further, so that what the prefix did stays in the copies (L1004) and the group's log keeps whatever one of its homes still needs; the bytes the entries took are free again (L2547). The base's term is the cut's entry's. A cut I cannot drop through changes nothing. The record of eligibility stays: what lies at or below the base was committed. Answers my base."
+	"Drop the entries through aCut, a qualifying checkpoint's cut (§2.4, §5.1), when the copy of every home of my group covers it — each one's cut at aCut or later, verified now (coveredCut) — and never further, so that what the prefix did stays in the copies (L1012) and the group's log keeps whatever one of its homes still needs; the bytes the entries took are free again (L2558). The base's term is the cut's entry's. A cut I cannot drop through changes nothing. The record of eligibility stays: what lies at or below the base was committed. Answers my base."
 	| covered cutTerm |
 	self checkWriter: anIncarnation.
 	(aCut > base and: [ aCut <= self lastIndex ]) ifFalse: [ ^ base ].
@@ -374,7 +374,7 @@ TesseraMemoryStore >> checkpointHomes [
 
 { #category : #checkpoints }
 TesseraMemoryStore >> checkpointManifestOf: aHome [
-	"{ home. cut. C } of aHome's copy, verified as it is read, once: a copy identical to the one that verified is not checked again (verifiedCopies; a copy is a read-only value, so a damaged one is another); nil when I hold none, or when it fails its checksum. A copy that fails while my log begins after a base stops me (TesseraLogFault): the prefix is gone, and nothing stands in for it (L1004)."
+	"{ home. cut. C } of aHome's copy, verified as it is read, once: a copy identical to the one that verified is not checked again (verifiedCopies; a copy is a read-only value, so a damaged one is another); nil when I hold none, or when it fails its checksum. A copy that fails while my log begins after a base stops me (TesseraLogFault): the prefix is gone, and nothing stands in for it (L1012)."
 	| copy |
 	copy := checkpoints at: aHome ifAbsent: [ ^ nil ].
 	(verifiedCopies at: aHome ifAbsent: [ nil ]) == copy ifFalse: [
@@ -389,7 +389,7 @@ TesseraMemoryStore >> checkpointManifestOf: aHome [
 
 { #category : #checkpoints }
 TesseraMemoryStore >> coveredCut [
-	"The cut through which every home of my group has a verified copy — the least of their copies' cuts —, or nil when one of them has none (or I know no home): no compaction may pass it (L1004)."
+	"The cut through which every home of my group has a verified copy — the least of their copies' cuts —, or nil when one of them has none (or I know no home): no compaction may pass it (L1012)."
 	| known |
 	known := self homes.
 	known isEmpty ifTrue: [ ^ nil ].
@@ -495,7 +495,7 @@ TesseraMemoryStore >> checkpointManifests [
 
 { #category : #checkpoints }
 TesseraMemoryStore >> compactThrough: aCut home: aHome by: anIncarnation [
-	"Drop the entries through aCut, the cut of aHome's qualifying checkpoint (its inclusion record's, §1.5, §5.1), when my verified copy of aHome covers it, and only as far as the copy of every home of my group covers (coveredCut): through the least of aCut and the other homes' cuts, nothing while one home has no copy, so that the group's log keeps whatever one of its homes still needs (L1004; TM5's slice 5a2). Each home's inclusion record thus compacts what all have covered, whichever home checkpointed last; with one home this is compactThrough:by:. Answers my base."
+	"Drop the entries through aCut, the cut of aHome's qualifying checkpoint (its inclusion record's, §1.5, §5.1), when my verified copy of aHome covers it, and only as far as the copy of every home of my group covers (coveredCut): through the least of aCut and the other homes' cuts, nothing while one home has no copy, so that the group's log keeps whatever one of its homes still needs (L1012; TM5's slice 5a2). Each home's inclusion record thus compacts what all have covered, whichever home checkpointed last; with one home this is compactThrough:by:. Answers my base."
 	| own covered |
 	self checkWriter: anIncarnation.
 	own := self checkpointManifestOf: aHome.

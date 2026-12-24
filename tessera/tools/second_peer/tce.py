@@ -1,4 +1,4 @@
-"""`TCE-1`, the canonical encoding of edition 16 (R1): an encoder and a strict decoder.
+"""`TCE-1`, the canonical encoding of edition 17 (R1): an encoder and a strict decoder.
 
 A value is an int, a bytes, a list, a dict with unsigned integers as keys, True, False or None.
 """

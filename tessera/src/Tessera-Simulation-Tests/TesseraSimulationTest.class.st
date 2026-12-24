@@ -12,7 +12,7 @@ TesseraSimulationTest >> entry: anIndex term: aTerm payload: someBytes [
 
 { #category : #tests }
 TesseraSimulationTest >> testADamagedEntryStopsTheNodeUntilItIsRebuiltWithItsVote [
-	"§2.1 L893: a damaged acknowledged entry stops the store; a rebuild empties the log and keeps the term and vote, whose record verifies. A record of the term and vote that does not verify refuses the rebuild, the store staying stopped: the node votes no more under its membership (TESSERA v1.6, slice 5p; until then it abstained in that term alone)."
+	"§2.1 L901: a damaged acknowledged entry stops the store; a rebuild empties the log and keeps the term and vote, whose record verifies. A record of the term and vote that does not verify refuses the rebuild, the store staying stopped: the node votes no more under its membership (TESSERA v1.6, slice 5p; until then it abstained in that term alone)."
 	| store |
 	store := TesseraMemoryStore node: 1 quota: 1000.
 	store attach: #first.
@@ -171,7 +171,7 @@ TesseraSimulationTest >> testAStoreKeepsACopyPerHome [
 
 { #category : #tests }
 TesseraSimulationTest >> testAHomesInclusionCompactsAsFarAsEveryCopyCovers [
-	"TM5's slice 5a2 (L1004): a home's inclusion record compacts the log where the store's copy of that home covers its cut, and only through the least cut of every home's copy; nothing while one home has none. So a later home's record compacts what the earlier one's copy covers."
+	"TM5's slice 5a2 (L1012): a home's inclusion record compacts the log where the store's copy of that home covers its cut, and only through the least cut of every home's copy; nothing while one home has none. So a later home's record compacts what the earlier one's copy covers."
 	| store |
 	store := TesseraMemoryStore node: 1 quota: 10000.
 	store attach: 1.
@@ -190,7 +190,7 @@ TesseraSimulationTest >> testAHomesInclusionCompactsAsFarAsEveryCopyCovers [
 
 { #category : #tests }
 TesseraSimulationTest >> testTheHistoryWritersVersionThreeCarriesDeclaredDependencies [
-	"TM5's slice 5a4: the history format's version 3 writes a binding's declared dependencies (edition 16's BIND, §1.2 rule 2) — a read of a live reference, a test, a read of a version reference with the home revision it names — in the binding's order; versions 1 and 2 write none."
+	"TM5's slice 5a4: the history format's version 3 writes a binding's declared dependencies (edition 17's BIND, §1.2 rule 2) — a read of a live reference, a test, a read of a version reference with the home revision it names — in the binding's order; versions 1 and 2 write none."
 	| here read tested older binding three two |
 	here := TesseraQualifiedReference timeline: 1 oid: (TesseraOids oidOfHome: 1 serial: 1).
 	read := TesseraOids oidOfHome: 2 serial: 1.

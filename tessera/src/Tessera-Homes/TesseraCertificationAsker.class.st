@@ -1,4 +1,4 @@
-"I am a leader's memory of its requests to the identity authority for the certification of closed runs of sessions (TESSERA §1.5 L871; Appendix A L3329; TM6's slice 6c): not applied state, kept by the replica that leads and begun afresh at each term it leads (beginTerm:), since a new leader does not know when the home last asked and asks once at the start of its term, counting from that request. term is the term I was begun for: the port's leader begins me at its election (TesseraHome led), before its readiness, which it takes only for work (TM6's slice 6n: an idle leader under churn never became ready, and so never asked, against L871's 'A home MUST request this certification at the interval'), and its readiness later in the same term keeps what I hold. count is how many sessions the leader closed at the home, outside certified coverage, since the last request (noteClosedOutsideCoverage), reset at every request whatever its answer, so that sessions closed at the home and open at the authority, which no certification covers, do not make it ask again; askedAt is the leader's reading of the last request, nil before the first; outstanding the token of the request whose answer is awaited, one at a time (a token that is not answered is given up at the next interval); pending the certifications received and not yet committed, each { bytes. low. high }, oldest first. isDueAt:every:count: says whether to ask: before the first request, once the interval has passed since the last, or, with no request outstanding, once the count is passed. continueAt: asks for the next page of an answer that says more remain, as part of the same request. keepsCount: true is a broken variant for the tests (§7.3 L2539, L2964): a request does not reset the count, so a home whose closed sessions stay open at the authority asks again at every closure; the case must yield that counterexample. asks counts the requests and their pages, for the reports."
+"I am a leader's memory of its requests to the identity authority for the certification of closed runs of sessions (TESSERA §1.5 L879; Appendix A L3353; TM6's slice 6c): not applied state, kept by the replica that leads and begun afresh at each term it leads (beginTerm:), since a new leader does not know when the home last asked and asks once at the start of its term, counting from that request. term is the term I was begun for: the port's leader begins me at its election (TesseraHome led), before its readiness, which it takes only for work (TM6's slice 6n: an idle leader under churn never became ready, and so never asked, against L879's 'A home MUST request this certification at the interval'), and its readiness later in the same term keeps what I hold. count is how many sessions the leader closed at the home, outside certified coverage, since the last request (noteClosedOutsideCoverage), reset at every request whatever its answer, so that sessions closed at the home and open at the authority, which no certification covers, do not make it ask again; askedAt is the leader's reading of the last request, nil before the first; outstanding the token of the request whose answer is awaited, one at a time (a token that is not answered is given up at the next interval); pending the certifications received and not yet committed, each { bytes. low. high }, oldest first. isDueAt:every:count: says whether to ask: before the first request, once the interval has passed since the last, or, with no request outstanding, once the count is passed. continueAt: asks for the next page of an answer that says more remain, as part of the same request. keepsCount: true is a broken variant for the tests (§7.3 L2550, L2975): a request does not reset the count, so a home whose closed sessions stay open at the authority asks again at every closure; the case must yield that counterexample. asks counts the requests and their pages, for the reports."
 Class {
 	#name : #TesseraCertificationAsker,
 	#superclass : #IdentityObject,
@@ -46,7 +46,7 @@ TesseraCertificationAsker >> asks [
 
 { #category : #initialization }
 TesseraCertificationAsker >> beginTerm [
-	"A term this replica leads begins: nothing asked yet in it, nothing counted, nothing awaited or pending; a request is due at once (L871: a new leader asks once when it is ready). The token count and the broken variant stay."
+	"A term this replica leads begins: nothing asked yet in it, nothing counted, nothing awaited or pending; a request is due at once (L879: a new leader asks once when it is ready). The token count and the broken variant stay."
 	count := 0.
 	askedAt := nil.
 	outstanding := nil.
@@ -71,7 +71,7 @@ TesseraCertificationAsker >> hasPending [
 
 { #category : #asking }
 TesseraCertificationAsker >> isDueAt: aReading every: someMicros count: aCount [
-	"Whether to ask now: before the first request of the term; once someMicros have passed on the leader's clock since the last, an outstanding request then given up; or, with none outstanding, once more than aCount sessions have been closed outside coverage since the last (§1.5 L871; Appendix A L3329)."
+	"Whether to ask now: before the first request of the term; once someMicros have passed on the leader's clock since the last, an outstanding request then given up; or, with none outstanding, once more than aCount sessions have been closed outside coverage since the last (§1.5 L879; Appendix A L3353)."
 	askedAt isNil ifTrue: [ ^ true ].
 	aReading - askedAt >= someMicros ifTrue: [ ^ true ].
 	outstanding notNil ifTrue: [ ^ false ].
@@ -80,7 +80,7 @@ TesseraCertificationAsker >> isDueAt: aReading every: someMicros count: aCount [
 
 { #category : #testing }
 TesseraCertificationAsker >> keepsCount: aBoolean [
-	"The broken variant of §7.3 L2539 when aBoolean is true: a request does not reset the count."
+	"The broken variant of §7.3 L2550 when aBoolean is true: a request does not reset the count."
 	keepsCount := aBoolean
 ]
 
@@ -128,7 +128,7 @@ TesseraCertificationAsker >> takePending [
 
 { #category : #initialization }
 TesseraCertificationAsker >> beginTerm: aTerm [
-	"The term aTerm that this replica leads begins for me, at its election or at its readiness, whichever comes first (TesseraHome led, ensureReady): unless I was begun for aTerm already, nothing asked yet in it, nothing counted, nothing awaited or pending (beginTerm), and a request is due at once (L871: a new leader asks once at the start of its term)."
+	"The term aTerm that this replica leads begins for me, at its election or at its readiness, whichever comes first (TesseraHome led, ensureReady): unless I was begun for aTerm already, nothing asked yet in it, nothing counted, nothing awaited or pending (beginTerm), and a request is due at once (L879: a new leader asks once at the start of its term)."
 	term = aTerm ifTrue: [ ^ self ].
 	self beginTerm.
 	term := aTerm

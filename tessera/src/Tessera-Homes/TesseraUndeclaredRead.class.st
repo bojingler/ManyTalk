@@ -1,4 +1,4 @@
-"I am signalled when a turn sends to an object of another home that its request did not declare (TESSERA §1.1.4, §1.2 rule 7): the turn aborts and the home records Rejected(UndeclaredRead), REJ reason 9 with the object's qualified reference (edition 16 R7). reference is the canonical bytes of that reference, [7, timeline, oid]. The router signals me for a forwarded message inside a turn (ADR-T01 D.5)."
+"I am signalled when a turn sends to an object of another home that its request did not declare (TESSERA §1.1.4, §1.2 rule 7): the turn aborts and the home records Rejected(UndeclaredRead), REJ reason 9 with the object's qualified reference (edition 17 R7). reference is the canonical bytes of that reference, [7, timeline, oid]. The router signals me for a forwarded message inside a turn (ADR-T01 D.5)."
 Class {
 	#name : #TesseraUndeclaredRead,
 	#superclass : #Error,

@@ -1,6 +1,6 @@
-"I am a leader's memory of its dispatch of the home's outbox items (TESSERA §6.4.1 L1594–L1626, §6.4.2, §6.4.5; Appendix A L3310; TM6's slice 6h): not applied state, kept by the replica that leads and begun afresh at each term it leads (beginTerm), as TesseraCertificationAsker is, since what a leader asked of the journal and the recipient, and what it was answered, is its own; a new leader learns where each item stands from the applied state — the outbox's items and their states, which OutboxControl entries change (TesseraHome applyOutboxControl:) — and from the journal.
+"I am a leader's memory of its dispatch of the home's outbox items (TESSERA §6.4.1 L1602–L1634, §6.4.2, §6.4.5; Appendix A L3334; TM6's slice 6h): not applied state, kept by the replica that leads and begun afresh at each term it leads (beginTerm), as TesseraCertificationAsker is, since what a leader asked of the journal and the recipient, and what it was answered, is its own; a new leader learns where each item stands from the applied state — the outbox's items and their states, which OutboxControl entries change (TesseraHome applyOutboxControl:) — and from the journal.
 
-calls are the requests outstanding to the journal or the recipient, by token: { operation. effect IDs. attempt } (call:ids:attempt:, answered:), and busy the effect IDs they name, so that no item has two at once. retries hold, for an effect ID, the count of its consecutive failures and the reading of the leader's clock before which it is not asked again (backOff:at:): Appendix A's backoff of a retry, from 50 ms doubling to 5 s, without the jitter a caller adds — a leader retries its own items, deterministically under a world's seed (L3310) —; an item's progress settles it (settle:). pollLater:at: holds an unresolved item for the poll interval, 5 s, at which the leader looks it up at the journal again until reconciliation leaves it. reports hold what an attempt came to, { attempt. outcome. evidence }, until the journal has taken the report; dispatched are the items this term dispatched, retryable those the journal allows another attempt of. wakeAt is the reading of the wake the leader asked for its next due retry ({ #dispatch. term }), so that it asks for no second one before it. asks counts the requests made, for a run's report."
+calls are the requests outstanding to the journal or the recipient, by token: { operation. effect IDs. attempt } (call:ids:attempt:, answered:), and busy the effect IDs they name, so that no item has two at once. retries hold, for an effect ID, the count of its consecutive failures and the reading of the leader's clock before which it is not asked again (backOff:at:): Appendix A's backoff of a retry, from 50 ms doubling to 5 s, without the jitter a caller adds — a leader retries its own items, deterministically under a world's seed (L3334) —; an item's progress settles it (settle:). pollLater:at: holds an unresolved item for the poll interval, 5 s, at which the leader looks it up at the journal again until reconciliation leaves it. reports hold what an attempt came to, { attempt. outcome. evidence }, until the journal has taken the report; dispatched are the items this term dispatched, retryable those the journal allows another attempt of. wakeAt is the reading of the wake the leader asked for its next due retry ({ #dispatch. term }), so that it asks for no second one before it. asks counts the requests made, for a run's report."
 Class {
 	#name : #TesseraDispatcher,
 	#superclass : #IdentityObject,
@@ -30,7 +30,7 @@ TesseraDispatcher >> asks [
 
 { #category : #retries }
 TesseraDispatcher >> backOff: someEffectIds at: aReading [
-	"A request for these items failed (an unavailable journal, a lost or ambiguous answer, no room for the entry): each is asked again no sooner than its backoff, 50 ms after its first failure, doubling to 5 s (Appendix A L3310), and never sooner than a hold it is under already — an unresolved item's poll keeps its 5 s however its lookup fails."
+	"A request for these items failed (an unavailable journal, a lost or ambiguous answer, no room for the entry): each is asked again no sooner than its backoff, 50 ms after its first failure, doubling to 5 s (Appendix A L3334), and never sooner than a hold it is under already — an unresolved item's poll keeps its 5 s however its lookup fails."
 	someEffectIds do: [ :each | | held count |
 		held := retries at: each ifAbsent: [ #(0 0) ].
 		count := held first + 1.
@@ -106,7 +106,7 @@ TesseraDispatcher >> outstanding [
 
 { #category : #retries }
 TesseraDispatcher >> pollLater: anEffectId at: aReading [
-	"An unresolved item is looked up at the journal again in 5 s (UnresolvedDelivery, left only by reconciliation, which the leader polls; §6.4.2, §6.4.5 L1785)."
+	"An unresolved item is looked up at the journal again in 5 s (UnresolvedDelivery, left only by reconciliation, which the leader polls; §6.4.2, §6.4.5 L1793)."
 	retries at: anEffectId put: { 0. aReading + 5000000 }
 ]
 

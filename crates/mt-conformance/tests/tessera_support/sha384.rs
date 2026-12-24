@@ -1,4 +1,4 @@
-//! SHA-384 (FIPS 180-4), edition 16's `H` (R0), for the digests a receipt and a read observation
+//! SHA-384 (FIPS 180-4), edition 17's `H` (R0), for the digests a receipt and a read observation
 //! name: `H(TCE(BIND))` (R7) and `H(TCE(QUERY))` (R8). Written here, as the JSON reader is
 //! (ADR-007).
 

@@ -154,7 +154,7 @@ TesseraRequestsTest >> testTheCodeIdentityNamesTheBlocksCode [
 
 { #category : #tests }
 TesseraRequestsTest >> testABlockRequestRunsOnceUnderItsKey [
-	"TESSERA §1.2, §1.4; edition 16 R6's operation [2, block]: the block runs at its receiver's home once under its key, the stand-in it captures resolved to the resident there; the same block with the same inputs under the key answers the recorded result; other inputs, or the send form, under the key are another binding."
+	"TESSERA §1.2, §1.4; edition 17 R6's operation [2, block]: the block runs at its receiver's home once under its key, the stand-in it captures resolved to the resident there; the same block with the same inputs under the key answers the recorded result; other inputs, or the send form, under the key are another binding."
 	self assert: (self on: root request: 'b1' stock: 'widget' count: 5) equals: 5.
 	self assert: (self on: root request: 'b1' stock: 'widget' count: 5) = 5 description: 'the retry answers the recorded result; it does not run again'.
 	self assert: (root countOf: 'widget') equals: 5.
@@ -193,7 +193,7 @@ TesseraRequestsTest >> testABlockWhoseCodeTheHomeCannotFindIsMalformed [
 
 { #category : #tests }
 TesseraRequestsTest >> testPreconditionsAreEvaluatedBeforeTheOperation [
-	"Edition 16 R6, R7; decision T22: each precondition is evaluated in order against the home's state before the operation; the first that does not answer true records the request as rejected with reason 2 and its index from 0, one that fails as an application failure; the operation then does not run."
+	"Edition 17 R6, R7; decision T22: each precondition is evaluated in order against the home's state before the operation; the first that does not answer true records the request as rejected with reason 2 and its index from 0, one that fails as an application failure; the operation then does not run."
 	| shop done refused failed |
 	shop := root.
 	self on: shop request: 'p0' stock: 'widget' count: 2.
@@ -340,7 +340,7 @@ TesseraRequestsTest >> testAPreconditionPastTheWorkBoundIsNotAdmitted [
 
 { #category : #tests }
 TesseraRequestsTest >> testARequestDeclaresObjectsOfItsOwnHome [
-	"TESSERA §1.2 rule 2 (TM5's slice 5b1): a request declares a deeply immutable object of its own home for reading and its root for its flag alone. A declaration of the turn's own home stages nothing and costs nothing, so the request runs as one that declares nothing, and the turn reads the declared object. A retry under the key answers the recorded result; one with other declarations, or none, is a RequestIdConflict, since two bindings that differ in their declarations alone differ (edition 16 BIND-09). The block form declares as the send form does."
+	"TESSERA §1.2 rule 2 (TM5's slice 5b1): a request declares a deeply immutable object of its own home for reading and its root for its flag alone. A declaration of the turn's own home stages nothing and costs nothing, so the request runs as one that declares nothing, and the turn reads the declared object. A retry under the key answers the recorded result; one with other declarations, or none, is a RequestIdConflict, since two bindings that differ in their declarations alone differ (edition 17 BIND-09). The block form declares as the send form does."
 	| catalog |
 	catalog := self on: root request: 'c1' send: #publishNew:count: with: { 'catalog'. 3 }.
 	self assert: (Tessera atomicOn: root reading: { catalog } testing: { root } requestId: (session requestId: 'd1') send: #stock:count: withArguments: { 'widget'. 5 }) equals: 5.

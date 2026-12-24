@@ -1,4 +1,4 @@
-"The outbox quota across the homes of a group (TESSERA §2.4 L1020 to L1022, 'When a home or group reaches its outbox quota'; L1096; Appendix A, Outbox quota; TM6's slice 6i; the ground is TesseraDispatchCase's): two homes in one simulated group, each under a home quota of 1,000 bytes and both under a group quota of 1,500 — Appendix A's 32 MiB and 256 MiB scaled, a ratio of 2/3 where the profile's is 1/8, so that the group fills before either home does —, which the run reports. The group's leader keeps the account across the homes (TesseraOutboxAccount) and reserves each effectful transition's charge before proposing it. The cases: while the journal is unavailable, one home's sales fill the group's quota below its own, and the next effectful mutation at either home is NotAdmitted(OutboxBacklogExceeded) and recorded nowhere, while a mutation without effects, a strict read and a lookup at either go on (L1022); one home's stalled outbox holds back its neighbour's effects until the journal recovers and its items are compacted, after which the neighbour's are admitted again (L1096); and the account a new leader keeps is the same, from its replicas' reports."
+"The outbox quota across the homes of a group (TESSERA §2.4 L1028 to L1030, 'When a home or group reaches its outbox quota'; L1104; Appendix A, Outbox quota; TM6's slice 6i; the ground is TesseraDispatchCase's): two homes in one simulated group, each under a home quota of 1,000 bytes and both under a group quota of 1,500 — Appendix A's 32 MiB and 256 MiB scaled, a ratio of 2/3 where the profile's is 1/8, so that the group fills before either home does —, which the run reports. The group's leader keeps the account across the homes (TesseraOutboxAccount) and reserves each effectful transition's charge before proposing it. The cases: while the journal is unavailable, one home's sales fill the group's quota below its own, and the next effectful mutation at either home is NotAdmitted(OutboxBacklogExceeded) and recorded nowhere, while a mutation without effects, a strict read and a lookup at either go on (L1030); one home's stalled outbox holds back its neighbour's effects until the journal recovers and its items are compacted, after which the neighbour's are admitted again (L1104); and the account a new leader keeps is the same, from its replicas' reports."
 Class {
 	#name : #TesseraGroupOutboxQuotaTest,
 	#superclass : #TesseraDispatchCase,
@@ -8,7 +8,7 @@ Class {
 
 { #category : #running }
 TesseraGroupOutboxQuotaTest >> configure: aConfiguration [
-	"Both homes dispatch their outboxes (§6.4.5), each under a home quota of 1,000 bytes and both under a group quota of 1,500 (§2.4 L1020; Appendix A's 32 MiB and 256 MiB scaled, as a run may and must report with their ratio, L1096)."
+	"Both homes dispatch their outboxes (§6.4.5), each under a home quota of 1,000 bytes and both under a group quota of 1,500 (§2.4 L1028; Appendix A's 32 MiB and 256 MiB scaled, as a run may and must report with their ratio, L1104)."
 	^ (aConfiguration withDispatchMode: #nonProduction) withOutboxQuota: 1000 group: 1500
 ]
 
@@ -80,7 +80,7 @@ TesseraGroupOutboxQuotaTest >> fillGroup [
 
 { #category : #tests }
 TesseraGroupOutboxQuotaTest >> testTheGroupsQuotaHoldsBackEitherHomesEffects [
-	"§2.4 L1020 to L1022: with the journal unavailable, sales at the two homes fill the group's quota while each home stays below its own. The next effect-producing mutation at either home is NotAdmitted(OutboxBacklogExceeded), proposes nothing and is recorded nowhere (item 1); a mutation without effects, a strict read and a lookup at either home still commit (item 2). The leader's account is the two homes' applied backlogs, within the group's quota."
+	"§2.4 L1028 to L1030: with the journal unavailable, sales at the two homes fill the group's quota while each home stays below its own. The next effect-producing mutation at either home is NotAdmitted(OutboxBacklogExceeded), proposes nothing and is recorded nowhere (item 1); a mutation without effects, a strict read and a lookup at either home still commit (item 2). The leader's account is the two homes' applied backlogs, within the group's quota."
 	| filled first secondBacklog account |
 	filled := self fillGroup.
 	self assert: filled first >= 2.
@@ -106,7 +106,7 @@ TesseraGroupOutboxQuotaTest >> testTheGroupsQuotaHoldsBackEitherHomesEffects [
 
 { #category : #tests }
 TesseraGroupOutboxQuotaTest >> testAStalledOutboxHoldsBackItsNeighbourUntilItDrains [
-	"§2.4 L1096: one home's stalled outbox can exhaust the group's quota. While the journal is unavailable the second home's effects are refused for the group's sake; once the journal recovers and both homes' items are registered, dispatched, resolved and compacted, the account drops to nothing and the second home's sales are admitted again."
+	"§2.4 L1104: one home's stalled outbox can exhaust the group's quota. While the journal is unavailable the second home's effects are refused for the group's sake; once the journal recovers and both homes' items are registered, dispatched, resolved and compacted, the account drops to nothing and the second home's sales are admitted again."
 	| filled |
 	filled := self fillGroup.
 	self assert: filled last text equals: #OutboxBacklogExceeded.
@@ -134,7 +134,7 @@ TesseraGroupOutboxQuotaTest >> testANewLeaderKeepsTheGroupsAccount [
 
 { #category : #tests }
 TesseraGroupOutboxQuotaTest >> testTwoHomesAtTheEdgeOfTheGroupsQuotaAreAdmittedOneAtATime [
-	"§2.4 L1020, the group's quota at its edge: with room in the group for one more sale, a sale delivered to each home in the same instant evaluates in each home's own turn, and both reach the leader's account; exactly one is reserved and committed, the other refused NotAdmitted(OutboxBacklogExceeded) and recorded nowhere, and the group's backlog stays within its quota. Applied backlogs alone, without the reservation, would have admitted both."
+	"§2.4 L1028, the group's quota at its edge: with room in the group for one more sale, a sale delivered to each home in the same instant evaluates in each home's own turn, and both reach the leader's account; exactly one is reserved and committed, the other refused NotAdmitted(OutboxBacklogExceeded) and recorded nowhere, and the group's backlog stays within its quota. Applied backlogs alone, without the reservation, would have admitted both."
 	| var repliesA var repliesB before responses committed account |
 	self fault: #(#journal #unavailable).
 	self assert: (self replenish: 20 token: 'r0') isCommitted.
@@ -159,7 +159,7 @@ TesseraGroupOutboxQuotaTest >> testTwoHomesAtTheEdgeOfTheGroupsQuotaAreAdmittedO
 
 { #category : #tests }
 TesseraGroupOutboxQuotaTest >> testTheQuotasAndTheirRatioAreReported [
-	"§2.4 L1096: the per-home and group quotas and their ratio are reported — Appendix A's 32 MiB and 256 MiB, 1/8, and this run's scaled 1,000 and 1,500 bytes, 2/3, which every home of the group is given alike."
+	"§2.4 L1104: the per-home and group quotas and their ratio are reported — Appendix A's 32 MiB and 256 MiB, 1/8, and this run's scaled 1,000 and 1,500 bytes, 2/3, which every home of the group is given alike."
 	self assert: TesseraProfile outboxQuota equals: 33554432.
 	self assert: TesseraProfile groupOutboxQuota equals: 268435456.
 	self assert: TesseraProfile outboxQuotaRatio equals: 1 / 8.

@@ -1,5 +1,5 @@
 """Tests of tessera/tools/second_peer, the second peer of the machine-trust gate (TESSERA §7.10):
-the vectors of edition 16 and of the primitives' standards, each exchange of the peer with itself,
+the vectors of edition 17 and of the primitives' standards, each exchange of the peer with itself,
 and each hostile variant refused at the check that is named for it."""
 
 import base64
@@ -30,7 +30,7 @@ from second_peer.records import Floor, Machine, Refused, Signed, Statement  # no
 from second_peer.side import Side  # noqa: E402
 
 DATA = json.loads((Path(__file__).parent / "data/second_peer_primitives.json").read_text())
-VECTORS = TOOLS.parent.parent / "spec/TESSERA-A1-edition-16-vectors.json"
+VECTORS = TOOLS.parent.parent / "spec/TESSERA-A1-edition-17-vectors.json"
 EDITION = {vector["id"]: vector for vector in json.loads(VECTORS.read_text())["vectors"]}
 # Where the whole of the official files lies, as DATA's sources name them, if somewhere.
 OFFICIAL = os.environ.get("TESSERA_OFFICIAL_VECTORS")
@@ -48,7 +48,7 @@ def unhex(text: str) -> bytes:
 
 
 class Encoding(unittest.TestCase):
-    """TCE-1 (R1) and the records of R9 against the vectors of edition 16."""
+    """TCE-1 (R1) and the records of R9 against the vectors of edition 17."""
 
     def test_values(self):
         values = {
@@ -118,7 +118,7 @@ class Encoding(unittest.TestCase):
         peer = one(DEPLOYMENT, 1, 4, TWO, (REPLICA,), key)
         floor = Floor(DEPLOYMENT, 1, 12, 3, (peer.identity,))
         self.assertEqual(floor.tbs().hex(), EDITION["TS-FLOOR-01"]["hex"])
-        proof = records.Proof(0, bytes(range(48)), made.identity, peer.identity)
+        proof = records.Proof(0, bytes(range(48)), made.identity, None)
         self.assertEqual(proof.tbs().hex(), EDITION["TS-CHPROOF-01"]["hex"])
         enroll = records.Enroll(DEPLOYMENT, 1, b"node-3", 1, b"\x3c" * 32, bytes(range(48, 96)))
         self.assertEqual(enroll.tbs().hex(), EDITION["TS-ENROLL-01"]["hex"])
@@ -133,7 +133,7 @@ class Encoding(unittest.TestCase):
 
         enrollee = (records.ENROLLEE, None)
         for profile, one, two in (
-            (b"P0-default-22", EDITION["TS-CHCTX-01"], EDITION["TS-CHCTX-02"]),
+            (b"P0-default-23", EDITION["TS-CHCTX-01"], EDITION["TS-CHCTX-02"]),
             (
                 records.PROFILE,
                 # Computed apart for the profile version of ManyTalk's port, `MT-P0-1-v6`.

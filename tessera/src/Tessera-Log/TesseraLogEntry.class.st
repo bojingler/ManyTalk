@@ -1,4 +1,4 @@
-"I am one entry of a group's log (TESSERA §2.1): the group log identity (bytes), the leader term, the log index, the home the entry belongs to, its type, its payload (the canonical bytes of the transition it carries) and its checksum, C of the canonical encoding of [group, term, index, home, type, payload]. isIntact recomputes it; a replica checks it whenever it reads me. The types are §2.1's, their codes the port's own (edition 16 encodes no entry): 1 MutationCompletion, 2 StrictObservation, 3 Retirement, 4 SessionControl, 5 CodeControl, 6 Freeze, 7 MoveClosureOrThaw, 8 Installation, 9 PlacementControl, 10 GCProtection, 11 GCTombstone, 12 OutboxControl, 13 ReferenceTransfer, 14 TimelineControl, 15 CheckpointControl, 16 MembershipControl, 17 NoOp, 18 Tick; and the port's 19 AllocationBlock, §1.1.1's control transition that takes a leader's block from its home's reservations, which §2.1's list does not name, and 20 AuthorityRecord, a record of the Phase 0 identity authority's journal (TesseraAuthorityJournal; TM4's slice 4f1), kept in a store of its own and carried by no group's log."
+"I am one entry of a group's log (TESSERA §2.1): the group log identity (bytes), the leader term, the log index, the home the entry belongs to, its type, its payload (the canonical bytes of the transition it carries) and its checksum, C of the canonical encoding of [group, term, index, home, type, payload]. isIntact recomputes it; a replica checks it whenever it reads me. The types are §2.1's, their codes the port's own (edition 17 encodes no entry): 1 MutationCompletion, 2 StrictObservation, 3 Retirement, 4 SessionControl, 5 CodeControl, 6 Freeze, 7 MoveClosureOrThaw, 8 Installation, 9 PlacementControl, 10 GCProtection, 11 GCTombstone, 12 OutboxControl, 13 ReferenceTransfer, 14 TimelineControl, 15 CheckpointControl, 16 MembershipControl, 17 NoOp, 18 Tick; and the port's 19 AllocationBlock, §1.1.1's control transition that takes a leader's block from its home's reservations, which §2.1's list does not name, and 20 AuthorityRecord, a record of the Phase 0 identity authority's journal (TesseraAuthorityJournal; TM4's slice 4f1), kept in a store of its own and carried by no group's log."
 Class {
 	#name : #TesseraLogEntry,
 	#superclass : #ValueObject,
@@ -10,7 +10,7 @@ Class {
 
 { #category : #checksums }
 TesseraLogEntry class >> checksumOf: aStructure [
-	"C (edition 16, R0): the first 16 bytes of H."
+	"C (edition 17, R0): the first 16 bytes of H."
 	^ (TesseraSha384 digestOf: (TesseraTce encode: aStructure)) copyFrom: 1 to: 16
 ]
 
@@ -40,7 +40,7 @@ TesseraLogEntry class >> typeCode: aSymbol [
 
 { #category : #types }
 TesseraLogEntry class >> typeNames [
-	"§2.1's types, then the port's own: 19 AllocationBlock, the control transition of §1.1.1's allocation by term, which §2.1's list does not name; 20 AuthorityRecord, a record of the Phase 0 identity authority's journal (TesseraAuthorityJournal; TM4's slice 4f1), which no group's log carries; 21 RangeReservation, a further range of a home's reservations that its leader obtained from the identity authority (§1.1.1; TM4's slice 4f5). Then 22 PublicationObservation, an observation of publication, which §2.1's list names since TESSERA v1.6 (L907, L912; slice 5o), after the port's own so that every earlier code stands in the logs and checkpoints already written. Then the port's 23 JournalRecord, a record of the non-production journal's process (TesseraJournalRecords; TM6's slice 6k2), which no group's log carries either."
+	"§2.1's types, then the port's own: 19 AllocationBlock, the control transition of §1.1.1's allocation by term, which §2.1's list does not name; 20 AuthorityRecord, a record of the Phase 0 identity authority's journal (TesseraAuthorityJournal; TM4's slice 4f1), which no group's log carries; 21 RangeReservation, a further range of a home's reservations that its leader obtained from the identity authority (§1.1.1; TM4's slice 4f5). Then 22 PublicationObservation, an observation of publication, which §2.1's list names since TESSERA v1.6 (L915, L920; slice 5o), after the port's own so that every earlier code stands in the logs and checkpoints already written. Then the port's 23 JournalRecord, a record of the non-production journal's process (TesseraJournalRecords; TM6's slice 6k2), which no group's log carries either."
 	^ #(#mutationCompletion #strictObservation #retirement #sessionControl #codeControl #freeze #moveClosureOrThaw #installation #placementControl #gcProtection #gcTombstone #outboxControl #referenceTransfer #timelineControl #checkpointControl #membershipControl #noOp #tick #allocationBlock #authorityRecord #rangeReservation #publicationObservation #journalRecord)
 ]
 

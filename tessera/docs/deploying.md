@@ -57,7 +57,7 @@ allows that its credential proves:
 
 ## The non-production journal
 
-A deployment whose homes dispatch their outbox (§6.4.5's NonProduction mode, L1778) runs a test
+A deployment whose homes dispatch their outbox (§6.4.5's NonProduction mode, L1786) runs a test
 journal and a test recipient in a process of their own, started by `TesseraJournalMain` with a
 build directory, a data directory, a keys directory and a loopback port of its own (TM6's slice
 6k2), its machine admitted as journal and recipient (below), and granted the authority's port, where
@@ -74,7 +74,7 @@ It writes `tessera journal ready`. The recipient is `#idempotent` (it offers `cr
 `#nonIdempotent` or `#seenBeforeCreate`, as the simulated runs' recipients are. Every call a
 home's leader makes — register, authorize, deliver, report, acknowledge, look up — is recorded in
 its data directory before it is answered, and a restart replays the records, so that the journal
-answers on as it would have, as a durable journal outside image rollback does (§6.4.1 L1594). It
+answers on as it would have, as a durable journal outside image rollback does (§6.4.1 L1602). It
 is a test journal: no fault is injected into it, and a production journal is not part of Phase 0.
 
 ## Giving a deployment its keys
@@ -498,7 +498,7 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
 - A channel ends when the other machine takes nothing of what is sent to it for ten seconds, or when
   more than 32 MiB wait for it; the machine that made it opens another. A caller whose answers wait
   (1 MiB) is not heard until it reads them.
-- A caller closes its session at the authority's process (its wire's record 3; §1.5 L823); the
+- A caller closes its session at the authority's process (its wire's record 3; §1.5 L831); the
   homes learn of it by their own requests for certification over the same wire (record 4), at the
   interval a run's fourth scaled interval gives (TM6's slice 6k).
 - Every home of a deployment is in one group (T52), a node running a replica of each.

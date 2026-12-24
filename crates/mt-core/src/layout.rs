@@ -866,7 +866,7 @@ pub mod stand_in {
     pub const TIMELINE_SIZE: usize = 8;
     /// The body's size in bytes.
     pub const SIZE: usize = 24;
-    /// The bits of the OID's hash the identity hash keeps (TESSERA edition 16 R5.4, primitive 22's
+    /// The bits of the OID's hash the identity hash keeps (TESSERA edition 17 R5.4, primitive 22's
     /// rule): the OID's last four bytes read as a big-endian unsigned Integer, modulo 2^30.
     pub const HASH_MASK: u32 = (1 << 30) - 1;
 
@@ -2205,7 +2205,7 @@ mod tests {
             well_known_classes::NAMES[well_known_classes::REMOTE_STAND_IN],
             "RemoteStandIn"
         );
-        // TESSERA edition 16 R5.4: the OID's last four bytes, big-endian, modulo 2^30.
+        // TESSERA edition 17 R5.4: the OID's last four bytes, big-endian, modulo 2^30.
         let mut oid = [0u8; stand_in::OID_SIZE];
         oid[12..].copy_from_slice(&[0xC1, 0x02, 0x03, 0x04]);
         assert_eq!(stand_in::oid_hash(&oid), 0x0102_0304);

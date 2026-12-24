@@ -1,4 +1,4 @@
-"I am a block as a value (edition 16 R2, value kind 9): the 48-byte identity of its code (H of its canonical code description; on ManyTalk ADR-T01 G item 1 says how it is formed) and its captured inputs, in order. Since a value's fields must be values to compare as one, I keep the inputs as the canonical bytes of their structures (encodedInputs) and answer them decoded (inputs). My structure is [9, codeIdentity, [input, ...]]."
+"I am a block as a value (edition 17 R2, value kind 9): the 48-byte identity of its code (H of its canonical code description; on ManyTalk ADR-T01 G item 1 says how it is formed) and its captured inputs, in order. Since a value's fields must be values to compare as one, I keep the inputs as the canonical bytes of their structures (encodedInputs) and answer them decoded (inputs). My structure is [9, codeIdentity, [input, ...]]."
 Class {
 	#name : #TesseraBlockValue,
 	#superclass : #ValueObject,

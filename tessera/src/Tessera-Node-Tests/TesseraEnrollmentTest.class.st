@@ -1,4 +1,4 @@
-"Machines that ask the identity authority for their credential over loopback connections (TESSERA §6.5.3, 'Enrollment' and 'Renewal'; edition 16 R9.5; TM7's slice 7f): the authority's loop (TesseraAuthorityLoop, its desk TesseraIssuerDesk) and the machines' connections stepped in turn in one process, under TesseraDigestSuite, whose names are keys and secrets.
+"Machines that ask the identity authority for their credential over loopback connections (TESSERA §6.5.3, 'Enrollment' and 'Renewal'; edition 17 R9.5; TM7's slice 7f): the authority's loop (TesseraAuthorityLoop, its desk TesseraIssuerDesk) and the machines' connections stepped in turn in one process, under TesseraDigestSuite, whose names are keys and secrets.
 
 The cases: a machine enrolls and opens a channel at once; an answer that was lost is given again; a request for an unknown machine, under a wrong number or over a wrong secret gets nothing back and marks nothing; a second holder of a secret is refused, and the operator told once; a port other than the authority's, and an authority without the enrollment master secret, certify nobody; a renewal at the same epoch is the same credential, and at a new one another over the same key; which key pair a machine asks for; and what a process does without its operator (TesseraCredentialKeeper): it enrolls, renews, enrolls again where the issuer or a floor refuses it, and starts while the authority is down. What they share with the cases of a rising floor is in my superclass."
 Class {
@@ -201,7 +201,7 @@ TesseraEnrollmentTest >> testAKeeperEnrollsAgainWhereTheIssuerRefusesIt [
 
 { #category : #tests }
 TesseraEnrollmentTest >> testAProcessStartsWithWhatItsMachineHolds [
-	"While the authority is down, a machine that holds a credential that stands begins after one attempt (§7.2 L2386)."
+	"While the authority is down, a machine that holds a credential that stands begins after one attempt (§7.2 L2397)."
 	| store keeper |
 	self expect: 'node-4'.
 	store := self storeOf: 'node-4' number: 1.

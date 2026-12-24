@@ -546,8 +546,8 @@ fn hmac_and_hkdf_over_sha_384_are_the_rfcs() {
 }
 
 #[test]
-fn an_enrollment_secret_and_its_code_are_edition_16s() {
-    // TS-ESEC-01, TS-ESEC-02 and TS-ENROLL-01 of TESSERA-A1-edition-16-vectors.json.
+fn an_enrollment_secret_and_its_code_are_edition_17s() {
+    // TS-ESEC-01, TS-ESEC-02 and TS-ENROLL-01 of TESSERA-A1-edition-17-vectors.json.
     let master = Zeroizing::new(std::array::from_fn(|at| 0x40 + at as u8));
     let esec = |number| {
         [

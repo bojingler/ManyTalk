@@ -2,8 +2,8 @@
 
 A checker written apart from the implementation (TESSERA §7.1: "a checker written independently of
 the implementation"; the branch's decision T27): the oracle of §7.2 and the executable model of
-§7.8, in Rust, from the specification (`spec/TESSERA_foundation_specification.md`, edition 16's
-`spec/TESSERA-A1-edition-16.md`, and for the status answers 8 and 9 the port's edition MT-1,
+§7.8, in Rust, from the specification (`spec/TESSERA_foundation_specification.md`, edition 17's
+`spec/TESSERA-A1-edition-17.md`, and for the status answers 8 and 9 the port's edition MT-1,
 [edition.md](edition.md) §2, decision T40) and the history format
 ([history-format.md](history-format.md), versions 1 to 12) alone. Its authors read no line of the
 Smalltalk. It lives in `crates/mt-conformance`:
@@ -12,18 +12,18 @@ Smalltalk. It lives in `crates/mt-conformance`:
 |---|---|
 | `tests/tessera_support/json.rs` | a JSON reader of its own (ADR-007: no JSON crate) |
 | `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 12, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
-| `tests/tessera_support/tce.rs` | edition 16's `TCE-1` (R1), R2's values and R6's `KEY`, `BIND` and `QUERY` with their declared dependencies, for receipts (R7), read observations (R8) and retirements |
-| `tests/tessera_support/sha384.rs` | edition 16's `H` (R0), SHA-384, for the digests of keys, bindings and queries |
+| `tests/tessera_support/tce.rs` | edition 17's `TCE-1` (R1), R2's values and R6's `KEY`, `BIND` and `QUERY` with their declared dependencies, for receipts (R7), read observations (R8) and retirements |
+| `tests/tessera_support/sha384.rs` | edition 17's `H` (R0), SHA-384, for the digests of keys, bindings and queries |
 | `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1`, in version 3 for each home of the group and the log that binds them, in version 4 for each group's log, in version 5 each completion's dependency set, in version 6 the identity authority's reservations as events, in version 7 the closure of a certified range of sessions, in version 8 the compaction of a run of sessions to a retired range with its record of dispositions, in version 9 the refusal `OutboxBacklogExceeded` and `stock-1`'s `replenish:reorderingBelow:`, in version 10 `stock-1`'s `sellOneFor:andOneFor:`, and in version 12 the price list's `c + 1` objects |
-| `tests/tessera_support/oracle/outbox.rs` | version 9's outbox lifecycle against the test journal and the test recipient, over the whole history (§6.4.1, §6.4.2, §6.4.5), the associations of keys that own several items (version 10; L1596 to L1598), a journal that does not know an item (version 11; L1616, L1620), and a call to the recipient by the attempt it was sent under and the time it was sent (version 12; L1602, L1620, L1638, L1640) |
+| `tests/tessera_support/oracle/outbox.rs` | version 9's outbox lifecycle against the test journal and the test recipient, over the whole history (§6.4.1, §6.4.2, §6.4.5), the associations of keys that own several items (version 10; L1604 to L1606), a journal that does not know an item (version 11; L1624, L1628), and a call to the recipient by the attempt it was sent under and the time it was sent (version 12; L1610, L1628, L1646, L1648) |
 | `tests/tessera_support/oracle/shop2.rs` | `shop-2`: the shelves each home's log publishes, in every group, and what a turn or a query that reaches them gives (§1.1.3, §1.1.4, §1.2), with version 6's `republish:` and version 12's requests `countOf:`, `enqueueMany:` and `keepItems:` |
 | `tests/tessera_oracle.rs` | the oracle on the fixtures, and on a directory of gate histories |
 | `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-v5-*` for version 5's, `*-v6-*` for version 6's, `*-v7-*` for version 7's, `*-v8-*` for version 8's, `*-v9-*` for version 9's, `*-v10-*` for version 10's, `*-v11-*` for version 11's, `*-v12-*` for version 12's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
 | `tests/tessera_model.rs` | the executable model of §7.8 for 0a, on `stateright` |
-| `tests/tessera_staging_model.rs` | the executable model of §7.8's staging progress (L2806–L2827) and its staging faults, on `stateright` (TM5) |
-| `tests/tessera_query_model.rs` | the executable model of §7.8's queries with declared dependencies and the joined query after a publication (L2824, L2825) and their faults, on `stateright` (TM5) |
-| `tests/tessera_reclaim_model.rs` | the executable model of §7.8's session reclamation (L2790, L2831, L2833, L2835) and its faults, on `stateright` (TM6) |
-| `tests/tessera_outbox_model.rs` | the executable model of §7.8's outbox items (L2795, L2800, L2804, L2858) against the test journal and recipient, and their faults, on `stateright` (TM6) |
+| `tests/tessera_staging_model.rs` | the executable model of §7.8's staging progress (L2817–L2838) and its staging faults, on `stateright` (TM5) |
+| `tests/tessera_query_model.rs` | the executable model of §7.8's queries with declared dependencies and the joined query after a publication (L2835, L2836) and their faults, on `stateright` (TM5) |
+| `tests/tessera_reclaim_model.rs` | the executable model of §7.8's session reclamation (L2801, L2842, L2844, L2846) and its faults, on `stateright` (TM6) |
+| `tests/tessera_outbox_model.rs` | the executable model of §7.8's outbox items (L2806, L2811, L2815, L2869) against the test journal and recipient, and their faults, on `stateright` (TM6) |
 | `tests/tessera_trust_model.rs` | the executable model of machine trust (§6.5.3, §6.5.4): the floor, enrollment, key rotation and the ending of channels, and its faults, on `stateright` (TM7) |
 
 Scope: Phase 0a — one home in one group of three voters (or one), the operation specifications
@@ -39,7 +39,7 @@ of publication (§1.2 rule 5); and from slice 5j, with version 4, several groups
 `shop-2` (from version 2, a home alone in its group running it), whose turns and queries read,
 test and store into objects of other homes, declared or not (§1.1.3, §1.1.4, §1.2 rules 2, 5 and
 7; below, '`shop-2` and several groups'); from the port's slice 5q, with version 5, each
-completion's dependency set (TESSERA v1.6 §1.3 L572, §2.1 L912; below, 'The dependency set'); and
+completion's dependency set (TESSERA v1.6 §1.3 L579, §2.1 L920; below, 'The dependency set'); and
 from slice tessera-checker-gaps, with version 6, the identity authority's further reservations as
 events, by which an OID resolves to its home whether or not that home's log holds its range
 (§1.1.1, §1.1.2, §1.2 rule 5), and `shop-2`'s `republish:` (§1.1.3; below, 'Reservations and
@@ -49,15 +49,15 @@ a run of sessions to a retired range, with its record of dispositions (§1.5; be
 ranges'); from TM6's slice 6h, with version 9, the outbox lifecycle against the test journal
 and the test recipient of NonProduction mode, and the refusal `OutboxBacklogExceeded` (§6.4.1,
 §6.4.2, §6.4.5, §2.4; below, 'The outbox lifecycle'); and from TM6's slice 6j, with version 10,
-`stock-1`'s two sales in one request, whose key owns two items through the lifecycle (§6.4.1 L1596
-to L1598, §7.6 L2659 and L2660; below, 'Two effects in one request'); and from TM6's slice 6m, with
+`stock-1`'s two sales in one request, whose key owns two items through the lifecycle (§6.4.1 L1604
+to L1606, §7.6 L2670 and L2671; below, 'Two effects in one request'); and from TM6's slice 6m, with
 version 11, a journal that does not know an item, which its home takes to `UnresolvedDelivery`
-(TESSERA v1.6's third draft, §6.4.1 L1616 to L1620; below, 'A journal that does not know an
+(TESSERA v1.6's third draft, §6.4.1 L1624 to L1628; below, 'A journal that does not know an
 item'); and from TM6's slice 6o, with version 12, the attempt each call to the recipient was sent
-under and when (§6.4.2 L1638), and three more requests of `shop-2`, one with up to sixteen effects
-(Appendix A L3303; below, 'The attempt a call was sent under').
+under and when (§6.4.2 L1646), and three more requests of `shop-2`, one with up to sixteen effects
+(Appendix A L3327; below, 'The attempt a call was sent under').
 A history whose `operations` names another specification, or a home of one, is refused as
-unsupported: the oracle cannot compute its results again (§7.2, L2130).
+unsupported: the oracle cannot compute its results again (§7.2, L2141).
 
 ## Running it on a directory of histories
 
@@ -83,7 +83,7 @@ reads the same format, and the gate fails unless it accepts.
 
 Its input is the operation specification, the invocations with their keys, bindings and arguments,
 and the committed log as the evidence §7.2 lets it use. It never takes a logged answer as an
-expected result (L2130): every outcome, read, status and receipt is computed again from the
+expected result (L2141): every outcome, read, status and receipt is computed again from the
 operation specification (`stock-1` or `shop-1`) over the log's order, and compared with what the
 log records and with what each caller received. Where `shop-1` leaves a part open (the detail of a
 shipment of an absent label, the answer of `countOf:` for one, the OID of a new object), the
@@ -96,7 +96,7 @@ recorded part is taken, and what the specification fixes of it is checked.
   and every entry the harness saw committed, before its delivery was invoked. A key's completion
   must come after a delivery that could run it was invoked: a request presenting the binding that
   ran, not refused.
-- **Exact outcomes** (L2130): each completion is the operation specification's at its position; a
+- **Exact outcomes** (L2141): each completion is the operation specification's at its position; a
   rejection publishes, changes and enqueues nothing (§1.4); each committed request has the
   instructions its specification gives (a `stock-1` sale one `shipOrder`, from version 10 two
   sales in one request two, a `shop-1` shipment one `ship`, every other request none), in order,
@@ -115,7 +115,7 @@ recorded part is taken, and what the specification fixes of it is checked.
 - **Exact receipts**: every receipt of a key is the same bytes (§1.4), and is canonical `TCE-1`
   holding R7's `RCPT`: the key's timeline, home, session and token (in version 2 its caller
   identity too), `H(TCE(BIND))` of the binding
-  that ran (R6, encoded as edition 16's `BIND-06` writes a selector), the completion's revision,
+  that ran (R6, encoded as edition 17's `BIND-06` writes a selector), the completion's revision,
   the outcome `stock-1` gives encoded by R2 and R7, and the completion's effect IDs in order.
 - **Responses**: every `committed`, `rejected` and `read` carries what the operation specification
   gives; `Committed` or `Rejected` answer the binding that ran, `RequestIdConflict` another (§1.4).
@@ -135,7 +135,7 @@ recorded part is taken, and what the specification fixes of it is checked.
   completion; `SessionRetired` only after a compaction of the session, and a disposition it carries
   is the compaction's (from version 8 that of the record whose run holds the session, below), and
   none once given is followed by one (§1.5). A logged status observation's
-  answer is the status at its own revision: R8's code, edition 16's 4 or the port's edition's 8 or
+  answer is the status at its own revision: R8's code, edition 17's 4 or the port's edition's 8 or
   9 for `RetiredRequest`, and 5 or the disposition's 6 or 7 for `SessionRetired`.
 - **Retirement** (version 2; §1.5 'Retirement'): each key a retirement names meets the four
   conditions. (1) Its completion is committed before the retirement: a key named by its digest
@@ -200,15 +200,15 @@ recorded part is taken, and what the specification fixes of it is checked.
   passes the highest revision at which it has been answered never reads an older state"); without
   a minimum a stale read may read an older state than its caller has seen, on its connection or
   another.
-- **Non-authoritative responses** stand outside the order (L2132) and are checked against rules 5
+- **Non-authoritative responses** stand outside the order (L2143) and are checked against rules 5
   and 6 of §1.4: a delivery answered `notAdmitted`, `bindingNotRetained`, `malformed`,
   `unauthorized` or `redirect` (§2.3: a follower redirects, and the delivery proposed nothing)
   never runs its key, so a key every one of whose deliveries was refused must not be
-  found recorded (L2147); a refusal never names a reason that §1.4 requires recorded; work that
+  found recorded (L2158); a refusal never names a reason that §1.4 requires recorded; work that
   allocates nothing (`stock-1`'s `replenish:` and `sellOneThenChangeMindFor:`, `shop-1`'s
-  `bytesOfSize:`) is never refused with `AllocationExhausted` (L2469). A sender that reused an
-  attempt ID is reported as the sender's fault, in a note, and not against the home (L2147).
-- **Spent, from the revision** (§1.1.1, L2148): an OID is spent at a position when the committed
+  `bytesOfSize:`) is never refused with `AllocationExhausted` (L2480). A sender that reused an
+  attempt ID is reported as the sender's fault, in a note, and not against the home (L2158).
+- **Spent, from the revision** (§1.1.1, L2159): an OID is spent at a position when the committed
   prefix through it published it, or holds it in an allocation block of a term earlier than the
   term of the entry at the position. `NotYetPublished` for an OID spent or published there, and
   `ObjectGone` for one not spent, are rejected. Nothing of a leader's allocation is used: two runs
@@ -221,13 +221,13 @@ recorded part is taken, and what the specification fixes of it is checked.
   `maxBatch` (§1.2), the keys of one retirement no more than 256 (Appendix A: up to 256 records per
   control entry).
 - **Observations of publication** (version 3, TM5's slice 5e1; §2.3 'Observations of publication',
-  L945–L957): a `strictObservation` `publication` records its revision alone (§2.1 L910). It
+  L953–L965): a `strictObservation` `publication` records its revision alone (§2.1 L918). It
   advances its home's revision as every entry does, changes no state, and answers no caller of its
   home: no lookup, retry, query or failure is placed at it. Like every entry it comes after its
   home's creation (check `placement`). Its place among the home's entries that take its slot of
   serialized admission (a `mutationCompletion`, a `strictObservation` of any kind, a `noOp` and a
   `sessionControl` `close`, the format's list, version 7's `closeRange` and version 8's
-  `compactRange`) follows TESSERA v1.6's L955 'Within two entries':
+  `compactRange`) follows TESSERA v1.6's L963 'Within two entries':
   the next one is an observation "unless its preceding state-dependent entry was one and other
   work waits for the slot: a ready attempt, or a transition of the home's own control work, which
   then goes first. Where no other work waits, an observation follows an observation, and the
@@ -237,7 +237,7 @@ recorded part is taken, and what the specification fixes of it is checked.
     (so no new leader's first entry, §2.1), at `maxBatch` 1, that confirms no strict query of the
     home: none was invoked before the `noOp` was seen committed whose reply is absent, a failure,
     `mutationRequiresRequest` or `unavailable` (§2.3 'A failure is ordered as a result is'). It is
-    an entry made to make room for the second (§7.2 L2291: "`B` may make no entry before it");
+    an entry made to make room for the second (§7.2 L2302: "`B` may make no entry before it");
   - two observations in a row, in one term, while an attempt of the home was ready and waited: a
     key `K2` of the home decided after the second, in that term, whose binding declares nothing
     (ready once queued, §2.5 'Service in order'), with one delivery that could run it (any other
@@ -250,11 +250,11 @@ recorded part is taken, and what the specification fixes of it is checked.
 
   Where only the order of invocation across channels suggests that such an attempt waited (a
   delivery of `K2` invoked before the first delivery of a key that a completion at or before the
-  first observation answered), the oracle notes it and accepts. A tick (L955: "Ticks are not
+  first observation answered), the oracle notes it and accepts. A tick (L963: "Ticks are not
   counted"), a compaction, an allocation block, a checkpoint's control, a retirement, a
   reservation, a home's creation and the entries of the group's other homes are not counted.
 - **Rejections naming another home** (version 3, TM5's slice 5e2; §1.2 rule 5 'By an observation of
-  publication at its home', §2.3, §7.2 L2148 and L2265–L2268): a completion at home `A` recorded
+  publication at its home', §2.3, §7.2 L2159 and L2276–L2279): a completion at home `A` recorded
   `NotYetPublished` (10) or `ObjectGone` (11) whose detail, R7's `[qualified reference, homeId,
   position]`, names a home `B` other than `A` and a position `p` is decided from `B`'s log, since "a
   checker that holds the log finds the same answers from the revision" (§2.3 'What it records'). The
@@ -338,11 +338,11 @@ is §1.1.4's and refused as unsupported, unless it is recorded `NotYetPublished`
 naming that home, which the other home's log decides (above, 'Rejections naming another home');
 `shop-2`'s sends to other homes' objects are decided (below).
 
-**Declared dependencies.** A binding's and a query's `declared` (edition 16's R6, §1.2 rule 2) is
+**Declared dependencies.** A binding's and a query's `declared` (edition 17's R6, §1.2 rule 2) is
 read, carried and compared; what it allows is checked in `shop-2` alone (below): `BIND` and `QUERY`
 encode it, so a
 receipt's binding digest and a read observation's subject include it, and two bindings that differ
-in `declared` alone are different bindings (edition 16's `BIND-09`), so that a retry under the same
+in `declared` alone are different bindings (edition 17's `BIND-09`), so that a retry under the same
 key with another `declared` is answered `RequestIdConflict`. Its staging is slice 5b's; of the
 observations of
 publication the oracle checks what the log shows (above, from slice 5e1), and from slice 5e2 that
@@ -431,19 +431,19 @@ has named, whose object, value and closures are open, is taken as recorded, with
 
 ## The dependency set (version 5)
 
-**Version 5** (the format's 'What version 5 changes from version 4'; TESSERA v1.6 L907) writes
+**Version 5** (the format's 'What version 5 changes from version 4'; TESSERA v1.6 L915) writes
 version 4's layout whatever the shape, one home in one group included. The reader refuses in it the
 header's top-level `home`, `homes`, `voters`, `operations` and `initial`, an `installation`, a
 `strictObservation` of publication (version 5 types it `publicationObservation`) and a
 `mutationCompletion` without `dependencies`; versions 1 to 4 know neither `publicationObservation`,
 nor `dependencies`, nor the refusal `LimitExceeded(dependencySet)`. A version is 16 bytes in hex.
 
-**A completion's dependencies** (§1.3 L572: "each published object of the turn's own home that it
-read, tested, or stored into, counted once"; L573: a rejection bears them as a commit does; §2.1
-L912 and L914). On every completion, committed or rejected (check `dependencies`):
+**A completion's dependencies** (§1.3 L579: "each published object of the turn's own home that it
+read, tested, or stored into, counted once"; L580: a rejection bears them as a commit does; §2.1
+L920 and L922). On every completion, committed or rejected (check `dependencies`):
 
 - each object once, in the order of the OIDs' bytes (the format), and at most 10,000 (Appendix A
-  L3299; §7.2 L2190: a turn at the bound commits);
+  L3323; §7.2 L2201: a turn at the bound commits);
 - each a published object of the completion's own home in the state the evaluation read, through
   the revision before the completion: not an object the completion publishes (the format: "Not in
   it: what the evaluation published"), not one of another home (by the other homes' publications
@@ -451,7 +451,7 @@ L912 and L914). On every completion, committed or rejected (check `dependencies`
   has published nothing yet;
 - every object of `changed` among them (the format: "Every object of `changed` is in it");
 - one object named by two completions, with no completion between them whose `changed` holds it,
-  named with one version (the format; L914: an unexpected version mismatch is a consistency
+  named with one version (the format; L922: an unexpected version mismatch is a consistency
   fault);
 - what the operation specification reads, tests or stores into of the home's own, for a request
   to the home's root. `stock-1`'s `replenish:`, `sellOneFor:` and block request read the count;
@@ -466,7 +466,7 @@ L912 and L914). On every completion, committed or rejected (check `dependencies`
   turn tests the object it sends `publishDeeplyImmutable` to).
 
 **The refusal `LimitExceeded(dependencySet)`** (§2.5 row 1: a request is refused naming a bound it
-passes; Appendix A L3299) stands only at a home whose log publishes more than 10,000 objects: a
+passes; Appendix A L3323) stands only at a home whose log publishes more than 10,000 objects: a
 dependency set holds published objects of the turn's own home, so at a smaller home none passes the
 bound (check `not-admitted`).
 
@@ -497,7 +497,7 @@ check `reservation`), by home and kind: each listed home's first is the header's
   block inside the ranges its log took before it).
 
 **The home of an OID** (the format's 'OIDs and reservations'; §1.1.2: "the range reservation
-record resolves any OID to its home"; §1.2 rule 5 L445, 'Looked up at once', §7.2 L2278): an OID is
+record resolves any OID to its home"; §1.2 rule 5 L452, 'Looked up at once', §7.2 L2289): an OID is
 of the home whose range holds it, the header's first or an event's, whatever its log holds. A
 `NotYetPublished` or `ObjectGone` naming another home `B` needs the OID in `B`'s first range or in
 one an event reserved to `B` before the reply that records the decision (check `range`): the
@@ -509,7 +509,7 @@ the history version 5 could not: an OID of a range only the authority's record h
 never taking it, named for `B`.
 
 **`republish: x`** (the format's `shop-2`; §1.1.3 'No in-place conversion' and 'The same in every
-home', L316–L317, L334; §1.1.4 L357; §7.2 L2224, L2365–L2368) sends `publishDeeplyImmutable` to
+home', L323–L324, L341; §1.1.4 L364; §7.2 L2235, L2376–L2379) sends `publishDeeplyImmutable` to
 `x`, which needs `x`'s flag and reads none of its state, so it is decided as the flag test is:
 `x` deeply immutable, of the home or staged so under a declaration of either kind, commits with
 `x` as its result and no instruction, and publishes nothing; `x` published mutable,
@@ -528,12 +528,12 @@ a certified range of sessions (RSC). The reader refuses it before version 7, and
 one whose range is not `[low, high]` with `low` ≤ `high`. Every history of versions 1 to 6 reads
 and is judged as before.
 
-**What a range closure does** (TESSERA v1.6 §1.5 'Evidence for closing a session at a home' L821,
-'Monotonic IDs, retired ranges, and horizons' L854 to L857, condition 4; §1.4 rules 1 and 4). Each
+**What a range closure does** (TESSERA v1.6 §1.5 'Evidence for closing a session at a home' L829,
+'Monotonic IDs, retired ranges, and horizons' L862 to L865, condition 4; §1.4 rules 1 and 4). Each
 session's first closure at the home is the earlier of its own `close` and the first `closeRange`
-whose range holds it (L855: a range closes "those sessions of the range that are not already
+whose range holds it (L863: a range closes "those sessions of the range that are not already
 closed at the home, and no others"; a session already closed "keeps that closure and the delay
-that runs from it"); a session the home never saw is closed by a range like any other (L854). So:
+that runs from it"); a session the home never saw is closed by a range like any other (L862). So:
 
 - from the entry on no key of a session it closed is admitted (check `admission`; §1.5 'Closing a
   session');
@@ -541,22 +541,22 @@ that runs from it"); a session the home never saw is closed by a range like any 
   compacted session stays `SessionRetired` whatever range later holds it (check `status-order`,
   and `observation` for a logged answer; §1.4's order: "`SessionRetired` is final");
 - a compaction's condition 4 is measured from the verified inclusion of the first closure, its own
-  `close` where that came first, the range's otherwise (check `compaction`; L857: "each measured
+  `close` where that came first, the range's otherwise (check `compaction`; L865: "each measured
   from verified inclusion of the `SessionClose` that first covered that ID");
 - a `closed` answer to a close stands at a range that holds the session, as at its own `close`, or
   where the range committed before the close was invoked, at the invocation (check `unexplained`
   for a `closed` that no closure explains); a range closure needs no `close` invocation before it
-  (the home asks the identity authority itself, L871);
+  (the home asks the identity authority itself, L879);
 - a range closure takes the home's slot of serialized admission, as a `close` does (above,
   'Observations of publication');
 - each home's ranges are its own (§1.1.2): a range at one home closes nothing at another.
 
 **A range the coverage already holds.** The ranges closed so far are the home's certified coverage
-(L856). A `closeRange` whose range the coverage already holds closes nothing and starts or restarts
+(L864). A `closeRange` whose range the coverage already holds closes nothing and starts or restarts
 no delay. The specification allows it: condition 4 ("A later `SessionClose` that covers the
-session again changes nothing"), L855 ("Closing a certified range again, or a wider range that
-contains it, therefore restarts nothing"), L856 (the home commits the coverage "whether or not the
-closure closes any session"), and §7.3 step 10 (L2535: "Present the same certification again:
+session again changes nothing"), L863 ("Closing a certified range again, or a wider range that
+contains it, therefore restarts nothing"), L864 (the home commits the coverage "whether or not the
+closure closes any session"), and §7.3 step 10 (L2546: "Present the same certification again:
 nothing may change"), whose "nothing" is the closures, the delays, the coverage and the count,
 none of which such an entry changes. The oracle accepts it, with a note (check `closure`), since
 the format says that "the same range again is not committed".
@@ -564,7 +564,7 @@ the format says that "the same range again is not committed".
 **A compaction measured from the range.** A home that measured a session's compaction from the
 inclusion of a range that holds it, where the session's own close came earlier, would compact no
 earlier than condition 4 allows: the first inclusion that holds the range holds the earlier close
-too. That is a restarted delay (L855; §7.3 step 9: "No closure may restart the delay of a session
+too. That is a restarted delay (L863; §7.3 step 9: "No closure may restart the delay of a session
 that an earlier closure covered", and step 10), a loss of progress that a history cannot tell from
 a home that compacts late, and not a finding.
 The violation is the converse: a session that the range first closed, compacted once `T_retire`
@@ -572,10 +572,10 @@ is credited since an inclusion before the range's (the fixtures show both).
 
 **Not checked of a range closure.** The history carries no certification, as it carries none for a
 certified `close`, so the checker cannot judge that the identity authority closed every session of
-the range at the authority (L821, L823: a session closed at a home at its caller's request and
-still open at the authority is in no certified range; L866), that the home resolved its inherited
+the range at the authority (L829, L831: a session closed at a home at its caller's request and
+still open at the authority is in no certified range; L874), that the home resolved its inherited
 proposals before closing, or that it asked for certification at the profile's interval and count
-(L856, L871), cleared the count, or committed a certified range as soon as it held it. The
+(L864, L879), cleared the count, or committed a certified range as soon as it held it. The
 compaction of a run to a retired range is version 8's (below, 'Retired ranges').
 
 ## Retired ranges (version 8)
@@ -589,10 +589,10 @@ session IDs in ascending order, each once. Every history of versions 1 to 7 read
 as before: a `compact` keeps its meaning.
 
 **What a compaction of a run does** (TESSERA v1.6 §1.5 'The disposition of a compacted session'
-L838 to L849, 'Monotonic IDs, retired ranges, and horizons' L857 to L859, 'Pinned sessions' L864
-to L868; §1.4 rule 1). Its **run** is the sessions of its range that no earlier compaction retired,
-neither a `compact` nor a `compactRange` (L846: "those of its range that were not already retired
-when it commits"), sessions the home never saw among them (L858); what an earlier compaction
+L846 to L857, 'Monotonic IDs, retired ranges, and horizons' L865 to L867, 'Pinned sessions' L872
+to L876; §1.4 rule 1). Its **run** is the sessions of its range that no earlier compaction retired,
+neither a `compact` nor a `compactRange` (L854: "those of its range that were not already retired
+when it commits"), sessions the home never saw among them (L866); what an earlier compaction
 inside the range retired is absorbed and keeps its record. So, from the entry on:
 
 - a key of a session of the run answers `SessionRetired` with the disposition of this entry's
@@ -601,8 +601,8 @@ inside the range retired is absorbed and keeps its record. So, from the entry on
   one (check `disposition` for a reply, `observation` for a logged answer, `status-order` for a
   status other than `SessionRetired`);
 - a session retired earlier keeps the disposition of the record that retired it, whatever range
-  absorbs it later (L846: "A disposition is read only from the record of the compaction that
-  retired the session, which is the one record whose run holds it"; §7.3 step 12, L2537: "a token
+  absorbs it later (L854: "A disposition is read only from the record of the compaction that
+  retired the session, which is the one record whose run holds it"; §7.3 step 12, L2548: "a token
   of B must never read `NoAdmissions` from them");
 - no key of a session of the run is admitted (check `admission`; §1.5 'Compacting a closed
   session': "After compaction, every request bearing `sessionId` returns `SessionRetired`");
@@ -614,57 +614,57 @@ from the specification:
 
 - *A run holding a session open at the home*: neither its own `close` nor a `closeRange` closed it
   before the entry. Condition 1 ("`SessionClose(sessionId)` is committed at the home") fails, and
-  L864 says a session still open pins: "no retired range may contain it".
+  L872 says a session still open pins: "no retired range may contain it".
 - *A run holding a session inside its delay*: `T_retire` is not credited since the verified
   inclusion of the closure that first closed it, its own `close` where that came first, the first
-  `closeRange` that holds it otherwise (condition 4; L857: "Condition 4 holds for a run when it
+  `closeRange` that holds it otherwise (condition 4; L865: "Condition 4 holds for a run when it
   holds for every ID in it, each measured from verified inclusion of the `SessionClose` that first
   covered that ID"). A session that a wider range first closed is measured from that range.
 - *A run with a completion not retired* (condition 2).
 - *A range outside the certified coverage*: a session of `[low, high]` that no `closeRange` before
-  the entry holds and no `compactRange` before it holds either. L854 lets a home close a range on
-  the authority's certification, L866 says a session open at the authority pins at every home
-  "because no certified range can contain it", and L2869 names the broken variant: "a retired range
+  the entry holds and no `compactRange` before it holds either. L862 lets a home close a range on
+  the authority's certification, L874 says a session open at the authority pins at every home
+  "because no certified range can contain it", and L2880 names the broken variant: "a retired range
   that contains a pinned session or a session still open at the authority, or that is committed
-  without the authority's certification" (§7.3 step 6, L2531: a range "without the authority's
+  without the authority's certification" (§7.3 step 6, L2542: a range "without the authority's
   certification" must be refused). A session closed at its caller's request and compacted alone,
   a `compact`, is not coverage: a range that absorbs its marker needs a certification of it, which
-  §7.3 step 10 (L2535) presents before the range absorbs the markers.
+  §7.3 step 10 (L2546) presents before the range absorbs the markers.
 - *`admitted` naming a session with no admission* (check `disposition`): its disposition is
-  `NoAdmissions` (L840: "A session of the run that the home never saw has this disposition").
+  `NoAdmissions` (L848: "A session of the run that the home never saw has this disposition").
 - *`admitted` leaving out a session with an admission* (check `disposition`): its keys would read
-  `NoAdmissions`, which "proves ... that the key never ran there" (L840).
+  `NoAdmissions`, which "proves ... that the key never ran there" (L848).
 - *`admitted` naming a session outside the run* (check `disposition`): outside the range, or of the
   range and retired by an earlier compaction. "A record names the sessions of its run under which a
-  key was admitted" (L846), and the runs of two records never overlap.
+  key was admitted" (L854), and the runs of two records never overlap.
 
 A run that retires no session, one that only absorbs `compact`s and ranges, is still an entry and
-keeps no record (L846: "A compaction whose run is empty retires no session and records nothing";
+keeps no record (L854: "A compaction whose run is empty retires no session and records nothing";
 §7.3 step 10: such a range "must add no record of dispositions"); its `admitted` must then be
 empty, by the last rule above. Conditions 3 and 5 are not in the format, as for a `compact`.
 
 **Not checked of a retired range.** The history carries no disposition period and no disposition
 bound (Appendix A: 30 days, which a gate run may scale to no less than 60 seconds and must report;
 65,536 units of 8 bytes), so a `SessionRetired` with no disposition is accepted at any time after
-the compaction, and neither the period (L847), the anchor of a record's period (§1.5 'Anchors': the
-first tick whose committed position covers the compaction), the bound's units (L848: two for each
+the compaction, and neither the period (L855), the anchor of a record's period (§1.5 'Anchors': the
+first tick whose committed position covers the compaction), the bound's units (L856: two for each
 sub-run, one for the baseline, one for each session named), the dropping of the oldest record
 first, nor that a record which alone passes the bound is not kept, is checked. Header fields for
 the period and the bound would let the checker require the disposition until the period has passed
 by the ledger while the bound holds. Nor is what a history cannot show at a point: that no marker
-remains once the range that absorbs it is eligible (L2532, §7.3 step 7), that the ranges on either
-side of a pin are joined once it clears (L868, L871), that the upper end of a growing range
+remains once the range that absorbs it is eligible (L2543, §7.3 step 7), that the ranges on either
+side of a pin are joined once it clears (L876, L879), that the upper end of a growing range
 advances (§7.3 step 9), or that the home's session-retirement records stay within their bound
-(L871): each is a progress obligation of the run, and a history ends at any point. The horizon is
-a retired range (L860) and is checked as one; the merging of retired ranges and coverage records
+(L879): each is a progress obligation of the run, and a history ends at any point. The horizon is
+a retired range (L868) and is checked as one; the merging of retired ranges and coverage records
 as home state is not in the format.
 
 ## The outbox lifecycle (version 9)
 
 **Version 9** (TM6's slice 6h; the format's 'What version 9 changes from version 8') is version 8
 with the profile's `dispatch`, `"none"` or `"nonProduction"` with the `recipient`'s kind
-(`"idempotent"`, `"nonIdempotent"` or `"seenBeforeCreate"`, the defect of §7.6 L2658), the entry
-`outboxControl` (OBC, §6.4.1 L1616), the events `journal` and `recipient`, and `stock-1`'s
+(`"idempotent"`, `"nonIdempotent"` or `"seenBeforeCreate"`, the defect of §7.6 L2669), the entry
+`outboxControl` (OBC, §6.4.1 L1624), the events `journal` and `recipient`, and `stock-1`'s
 `replenish: n reorderingBelow: t`. The reader refuses each of them in versions 1 to 8; in version
 9 a profile without `dispatch`, a `recipient` beside `"none"` or none beside `"nonProduction"`, an
 `outboxControl` with no change, a state outside the lifecycle, or a change without its effect ID
@@ -676,16 +676,16 @@ reader read it, a refusal's reason (the version 1 fixture `r-l2148-every-deliver
 it), and judged from version 9 alone. Every history of versions 1 to 8 reads and is judged as
 before; in them `replenish:reorderingBelow:` is no operation of `stock-1`, refused as unsupported.
 
-**`replenish: n reorderingBelow: t`** (the format's `stock-1`; §7.3 L2492): the count grows by
+**`replenish: n reorderingBelow: t`** (the format's `stock-1`; §7.3 L2503): the count grows by
 `n`, and while it is then below `t` the instruction `[#shipOrder, 'reorder']` is enqueued; the
 result is the count. It reads the count (a dependency from version 5), and as a query it stops with
 `MutationRequiresRequest`.
 
 **What the history shows.** An item is pending from the committed completion that enqueued it
-(each of its `effects`) until a change of its home names it; the lifecycle is L1607's, Pending →
+(each of its `effects`) until a change of its home names it; the lifecycle is L1615's, Pending →
 Registered → Dispatching (attempt n) → Resolved → compacted, with UnresolvedDelivery beside
 Dispatching, "left only by reconciliation, which either resolves the item or authorizes one further
-attempt" (L1616). The leader's calls to the journal and the recipient are events at the time the
+attempt" (L1624). The leader's calls to the journal and the recipient are events at the time the
 journal or the recipient handles them, with the answer the leader got; an entry is written once it
 is known committed, so its `seq` bounds its commit from above. A change seen committed before the
 journal's answer that allows it was committed before that answer, which the oracle finds; the
@@ -702,65 +702,65 @@ changes, `journal` for the journal's calls and answers, `recipient` for the disp
   `unresolvedDelivery` its current one, and of any other the item's last (0 before any).
 - *Registered before the journal registered it*: no `register` of the item's key at its home naming
   the effect ID answered `registered`, and no `lookup` found it registered or later, before the
-  change (§6.4.1 L1602: "home commit and atomic application → durable registration of complete
+  change (§6.4.1 L1610: "home commit and atomic application → durable registration of complete
   association → authorized external dispatch").
 - *Dispatching under n before an authorization of n*: no `authorize` of the item answered
   `authorized` with n, and no `lookup` found n its last attempt, before the change.
 - *Leaving unresolvedDelivery without reconciliation*: to `dispatching` or to `resolved` with no
   `reconcile` of the item (answered `retryable` or `resolved` as the step needs, or lost or
-  ambiguous with that resolution) after the authorization of its attempt (L1616); and, for a
-  recipient without idempotency, a further attempt from `dispatching` with none (§6.4.2 L1638: "Do
+  ambiguous with that resolution) after the authorization of its attempt (L1624); and, for a
+  recipient without idempotency, a further attempt from `dispatching` with none (§6.4.2 L1646: "Do
   not authorize concurrent or replacement attempts automatically").
 - *Resolved before the journal resolved it*: no `report` answered `resolved`, no `reconcile`
   resolved it, and no `lookup` found it resolved or acknowledged, before the change.
 - *Compacted before the compaction evidence*: no `acknowledge` answered `acknowledged`, and no
   `lookup` found it acknowledged, before the change.
-- *An item that leaves the outbox other than by `compacted`*: there is no discard (§6.4.5 L1789: "a
+- *An item that leaves the outbox other than by `compacted`*: there is no discard (§6.4.5 L1797: "a
   committed instruction leaves the outbox only by being resolved"; §1.5: "The item itself is
-  compacted only under §6.4.1"; §2.4 L1020). The format has no record that removes an item but
+  compacted only under §6.4.1"; §2.4 L1028). The format has no record that removes an item but
   `compacted`, so a discard can show itself only as a compaction of an item not resolved.
-- *A registration of other than the complete association* (check `journal`; §6.4.1 L1596, L1598;
-  §7.6 L2659: "register the original complete association"): a `register` of a key that no
+- *A registration of other than the complete association* (check `journal`; §6.4.1 L1604, L1606;
+  §7.6 L2670: "register the original complete association"): a `register` of a key that no
   committed completion of the home holds; a call naming an effect ID of no item, or of another
   home's; and the registrations of a key judged by what the journal holds of it (below, 'Two
   effects in one request': since slice tessera-checker-v10 a `register` of another association is
   a finding only where it takes effect, in every version).
 - *An attempt the journal must not authorize* (check `journal`): an `authorized` answer for an
-  effect that no registration that took effect holds (L1602), once the effect is resolved, or under
+  effect that no registration that took effect holds (L1610), once the effect is resolved, or under
   a number at or below one the journal had given or shown (the format: "one more than the effect's
   last"); and, for a recipient without idempotency, attempt n with fewer than n − 1 reconciliations
-  allowing another before it (L1638: "durably authorize at most one outbound attempt"): a second
+  allowing another before it (L1646: "durably authorize at most one outbound attempt"): a second
   attempt while one is outstanding, or after an unknown outcome without a reconciliation.
 - *A dispatch not under the latest authorization* (check `recipient`; versions 9 to 11, whose event
   names no attempt: from version 12 a call is judged by its own, below, 'The attempt a call was sent
   under'): no answer of the journal authorized the effect before it, or its latest attempt was since
   closed by a `report` or a reconciliation that took effect, before another was authorized: a blind
-  retry (L1638: "suspends blind retry"). For a recipient without idempotency, a second dispatch
+  retry (L1646: "suspends blind retry"). For a recipient without idempotency, a second dispatch
   under one attempt after one that made an order or may have (any but `unavailable`). A call is
   noted when it reaches the recipient, so one after the latest attempt's outcome was reported
   unknown is taken for that attempt's late packet where it can be one: no call of it reached the
-  recipient before, and no reconciliation's finding covered it since (L1638: "A worker lease
-  expiring does not prove its earlier packet cannot arrive"; §6.4.1 L1620: "An attempt that an
+  recipient before, and no reconciliation's finding covered it since (L1646: "A worker lease
+  expiring does not prove its earlier packet cannot arrive"; §6.4.1 L1628: "An attempt that an
   earlier reconciliation's finding covered stays answered"). At an idempotent recipient a
   reconciliation that allows another attempt makes no such finding, nor does one that resolves the
-  item where an order was made, and the packet "can still arrive" (L1620, v1.6's ninth draft): it is
+  item where an order was made, and the packet "can still arrive" (L1628, v1.6's ninth draft): it is
   accepted. Until that draft the oracle refused it in versions 9 to 11; no fixture had one.
 - *A further attempt over an order* (check `journal`): at a recipient without idempotency, a
   `reconcile` that allows another attempt and takes effect after a call of the effect made its
   order, answered `created` or `exists`, or `lost` or `ambiguous`, which took effect (§6.4.5;
-  v1.6's fifth draft, §6.4.2 L1638: "only where reconciliation establishes that no attempt
+  v1.6's fifth draft, §6.4.2 L1646: "only where reconciliation establishes that no attempt
   authorized for the item made an order").
-- *A second order, or an order seen before it is made* (check `recipient`; §6.4.2 L1630 to L1636):
+- *A second order, or an order seen before it is made* (check `recipient`; §6.4.2 L1638 to L1644):
   from an idempotent recipient or the defect, `created` after a dispatch that made the order or may
   have (`created`, `exists`, lost, ambiguous), and `exists` for an effect ID that no earlier
-  dispatch created. The defect "seen before create" of §7.6 L2658 shows itself so: its `crashed`
+  dispatch created. The defect "seen before create" of §7.6 L2669 shows itself so: its `crashed`
   marks the ID seen and creates nothing, and the next dispatch finds it `exists`.
 - *What the profile's recipient does not have* (check `recipient`): `createIfAbsent` to a recipient
   without idempotency or `create` to another, `crashed` from any but the defect; and an
-  instruction's `[homeId, revision, ordinal]` that is not its item's (L1626).
+  instruction's `[homeId, revision, ordinal]` that is not its item's (L1634).
 - *In a run whose dispatch is `none`*, any `outboxControl`, journal call or dispatch (check
   `outbox`; the format: "no item leaves the outbox", Phase 0a).
-- *`OutboxBacklogExceeded`* (check `not-admitted`; §2.4 L1022, L1023, §7.3 items 2 and 3): to a
+- *`OutboxBacklogExceeded`* (check `not-admitted`; §2.4 L1030, L1031, §7.3 items 2 and 3): to a
   lookup or a close (retry lookups and control transitions remain eligible); to a request that
   enqueues no instruction in any state its evaluation may have read, from the state after the
   home's entries seen committed before its invocation through the log's end (`stock-1`'s sale at a
@@ -773,7 +773,7 @@ changes, `journal` for the journal's calls and answers, `recipient` for the disp
   not empty. Under Appendix A an empty outbox holds any request's items (32 MiB per home, 256 MiB
   per group; an outbox record of at most 256 KiB per request). A proposal of another home of the
   group that held quota and was then excluded from the log is not in the history, and is taken to
-  be none. That the refusal records nothing against its key is the check of every refusal (L2147).
+  be none. That the refusal records nothing against its key is the check of every refusal (L2158).
 
 **Not checked of the outbox lifecycle.**
 
@@ -788,12 +788,12 @@ changes, `journal` for the journal's calls and answers, `recipient` for the disp
 - The recipient's `rejected` (other instruction data under an ID) and the instruction data, which
   the event does not carry; a recipient without idempotency's own answers (each `create` makes an
   order; the attempts are judged instead).
-- The cause of an `unresolvedDelivery` (a crash, a timeout or an ambiguous response, L1638): it is
+- The cause of an `unresolvedDelivery` (a crash, a timeout or an ambiguous response, L1646): it is
   accepted from `dispatching` under the same attempt.
 - The content of a registration beyond its effect IDs (the binding, result evidence and
-  committed-transition evidence of L1596), the dispatch mode an item records and its never being
-  re-targeted (§6.4.5 L1778), and the fences of a restoration (§6.4.3; the format has none).
-- The quotas and each item's charge (§2.4 L1020, §7.3 item 1), beyond the empty outbox above.
+  committed-transition evidence of L1604), the dispatch mode an item records and its never being
+  re-targeted (§6.4.5 L1786), and the fences of a restoration (§6.4.3; the format has none).
+- The quotas and each item's charge (§2.4 L1028, §7.3 item 1), beyond the empty outbox above.
 - Progress: that items are registered once the journal recovers, from the item alone (§7.3 step 8),
   dispatched, resolved and compacted, and that effect-producing admission resumes (§7.3 item 4,
   §7.8 'Scoped progress'). A history ends at any point.
@@ -812,7 +812,7 @@ request in every version; the oracle refuses it before version 10 as no operatio
 Every history of versions 1 to 9 reads and is judged as before, but for what a key of several
 items adds below, which a history before version 10 cannot show.
 
-**`sellOneFor: a andOneFor: b`** (the format's `stock-1`; §7.6 L2659: "two effects in one
+**`sellOneFor: a andOneFor: b`** (the format's `stock-1`; §7.6 L2670: "two effects in one
 request"): below a count of 2, `sellOneFor:`'s application failure, rejected with reason 1 and the
 detail `[#signal, #TesseraSoldOut, 'sold out']`, nothing changed; otherwise the count falls by 2,
 `[#shipOrder, a]` and `[#shipOrder, b]` go to the outbox in that order, ordinals 1 and 2, and the
@@ -820,31 +820,31 @@ result is the count (check `outcome`, and `outbox` for the effects' ordinals). I
 in both outcomes (a dependency from version 5). As a query it fails as its request is rejected
 below 2 and otherwise stops with `MutationRequiresRequest` (§2.3), as a sale does. It allocates
 effect IDs, so `AllocationExhausted` may refuse it; and `OutboxBacklogExceeded` stands for it only
-where its evaluation may have read a count of 2 or more (§2.4 L1023, §7.3 item 3).
+where its evaluation may have read a count of 2 or more (§2.4 L1031, §7.3 item 3).
 
-**One key, several items** (`oracle/outbox.rs`; §6.4.1 L1596 to L1598, §7.6 L2659 and L2660).
+**One key, several items** (`oracle/outbox.rs`; §6.4.1 L1604 to L1606, §7.6 L2670 and L2671).
 It is the first operation whose key owns more than one item. Every rule of 'The outbox lifecycle'
 holds per item, by its effect ID: a journal's answer, a change or a dispatch of one item stands
 for no other item of its key. What the key adds rests on what the journal holds of it: the
 association of the first `register` of the key at its home that took effect (answered
-`registered`, or `lost` or `ambiguous`, while nothing of the key had taken effect before; L1598:
+`registered`, or `lost` or `ambiguous`, while nothing of the key had taken effect before; L1606:
 "The journal is keyed by the stable logical request key"). The oracle decides, from the
 specification, that a history can show these as violations:
 
-- *A first registration of other than the complete association* (check `journal`; L1596:
-  "durably register the complete association"; §7.6 L2659: "register the original **complete**
+- *A first registration of other than the complete association* (check `journal`; L1604:
+  "durably register the complete association"; §7.6 L2670: "register the original **complete**
   association"): the association that takes effect first leaves out an item of the key, names its
   effect IDs other than in ordinal order (the outbox record `requestKey → [(ordinal, effectId,
   canonicalInstruction), ...]`), or names an item of another key, or of none. The journal then
-  holds it, and quarantines the complete one (L1598), which could never be registered.
-- *Another association answered `registered`* (check `journal`; L1598: "A different binding or
+  holds it, and quarantines the complete one (L1606), which could never be registered.
+- *Another association answered `registered`* (check `journal`; L1606: "A different binding or
   effect set for that key is quarantined; it cannot authorize a second set"): a `register` of the
   key naming other effect IDs than those the journal holds. Its effect IDs, where no association
   the journal holds names them, have no registration that took effect, so an attempt of theirs
   authorized afterwards is a finding too (version 9's rule), whatever the quarantined call was
   answered.
 - *A quarantine the journal must not answer* (check `journal`): `quarantined` to a register of the
-  very association the journal holds (L1598: "Re-registration of the same association is
+  very association the journal holds (L1606: "Re-registration of the same association is
   idempotent"), or of a key it holds nothing of (the format: `quarantined` is "another association
   under a registered key").
 - *Items of one key registered apart* (check `outbox`; the format: "The items of one key are
@@ -853,24 +853,24 @@ specification, that a history can show these as violations:
 - *Either item out of its own lifecycle*: version 9's rules, per item (above): registered, each
   item dispatched under its own authorized attempt, resolved on its own `report`, reconciliation
   or lookup, compacted on its own compaction evidence, and dispatched naming its own `[homeId,
-  revision, ordinal]` (L1626), the two items of one key sharing the revision and differing in the
+  revision, ordinal]` (L1634), the two items of one key sharing the revision and differing in the
   ordinal.
 
 A `register` of another association once the journal holds the key's, answered `quarantined` or
-refused `unavailable`, is accepted: §7.6 L2660 has the gate attempt "to replace the binding or
+refused `unavailable`, is accepted: §7.6 L2671 has the gate attempt "to replace the binding or
 effect set of a journaled key", and the history writes such an attempt as a `register` call,
-which the oracle cannot tell from a leader's error; the journal's quarantine is what L1598 asks.
+which the oracle cannot tell from a leader's error; the journal's quarantine is what L1606 asks.
 Version 9's checker rejected every `register` of another association; since this slice it is a
 finding only where the journal takes it, as above (no fixture of version 9 changes its verdict).
 
 **Not checked of a key with several items.**
 
-- The binding a registration carries, and its result and committed-transition evidence (L1596):
+- The binding a registration carries, and its result and committed-transition evidence (L1604):
   the `register` event names the key and its effect IDs alone, so another binding under the same
-  effect set, which L1598 also quarantines, is not judged.
+  effect set, which L1606 also quarantines, is not judged.
 - The instructions a registration carries: the event has no instruction data, so "all
-  instructions" (L1596) is judged by the effect IDs and their order alone.
-- Who made a quarantined attempt: the leader's error and §7.6 L2660's attempt look alike.
+  instructions" (L1604) is judged by the effect IDs and their order alone.
+- Who made a quarantined attempt: the leader's error and §7.6 L2671's attempt look alike.
 - The order in which the items of one key are dispatched, resolved or compacted: none is
   guaranteed across the ordinals of one request (§6.4.1 'Dispatch order'), so each goes alone.
 - What the journal holds of a key beyond its `register` calls: a `lookup` shows an effect's state,
@@ -879,7 +879,7 @@ finding only where the journal takes it, as above (no fixture of version 9 chang
 ## A journal that does not know an item (version 11)
 
 **Version 11** (TM6's slice 6m; the format's 'What version 11 changes from version 10'; TESSERA
-v1.6's third draft, §6.4.1 L1616 to L1620) is version 10 with the `journal` event's op `forget`, the
+v1.6's third draft, §6.4.1 L1624 to L1628) is version 10 with the `journal` event's op `forget`, the
 test making the journal fail its assumption (§6.3), which names an `effectId` and no home and is
 answered `forgotten`, `unknown` (an effect the journal did not know) or a fault; and with
 `authorize`'s answer `unknown` (no registration names the effect). The reader refuses both in
@@ -896,7 +896,7 @@ has taken effect since. A `forget` takes effect where it is answered `forgotten`
 ambiguous while the journal knew the effect. From then the journal knows neither the effect nor the
 registration that named it (the format), so the association it held of the effect's key is dropped,
 until a registration of the effect takes effect again. Every later call for the effect is judged
-against that state. The oracle decides, from L1616 to L1620 and the format, that a history can show
+against that state. The oracle decides, from L1624 to L1628 and the format, that a history can show
 these as violations:
 
 - *The journal's answers for an effect it does not know* (check `journal`): after a `forget` that
@@ -910,12 +910,12 @@ these as violations:
 - *`registered` to `unresolvedDelivery` without its evidence* (check `outbox`): an item the home
   holds `registered` goes to `unresolvedDelivery` under its last attempt, 0, only after a `lookup`
   of it answered `unknown` that follows a `forget` of it that took effect, both before the change
-  (L1616: "An item enters it from `Registered` as well"; L1620: "Where a lookup finds no
+  (L1624: "An item enters it from `Registered` as well"; L1628: "Where a lookup finds no
   registration at the journal for an item that the home has recorded as `Registered` or later ... An
   item not yet `Resolved` goes to `UnresolvedDelivery`"). Versions 9 and 10 refuse the change, as
-  before: a history of theirs holds no `forget`. From `pending` it is refused as before (L1620
+  before: a history of theirs holds no `forget`. From `pending` it is refused as before (L1628
   speaks of an item `Registered` or later), and from `resolved`: a resolved item stays resolved.
-- *The item registered again* (check `journal`; L1620: "The home MUST NOT register the item again on
+- *The item registered again* (check `journal`; L1628: "The home MUST NOT register the item again on
   its own, because an attempt may have been authorized and dispatched under the registration that
   was lost"): a `register` of the home naming an effect ID the journal has forgotten while its home
   holds the item `registered` or later, whatever the call is answered. Only reconciliation could
@@ -925,19 +925,19 @@ these as violations:
   hold for a forgotten item as for any, judged against the forgotten journal's answers. An
   `unresolvedDelivery` item goes nowhere, since no reconciliation of it can take effect, and a
   `resolved` item whose record the journal forgot before it acknowledged the resolution is never
-  compacted (v1.6's sixth draft, L1622: such an item "is compacted once the journal acknowledges
+  compacted (v1.6's sixth draft, L1630: such an item "is compacted once the journal acknowledges
   it in the new registration", which the test journal does not make).
 
 **What the oracle decided, and why.**
 
 - From `dispatching` under n, `unresolvedDelivery` under n is accepted as in version 9, after a
-  `forget` or without one: the change has other causes (§6.4.2 L1638: "A crash, timeout, or
+  `forget` or without one: the change has other causes (§6.4.2 L1646: "A crash, timeout, or
   ambiguous response produces `UnresolvedDelivery(effectId)`"), which the history does not tell
   apart. The format's evidence is required where nothing else allows the change, from `registered`.
 - A `resolved` item that the journal acknowledged before it forgot the item is compacted: the home
-  holds the journal's compaction evidence (L1618), given while the journal knew the item.
+  holds the journal's compaction evidence (L1626), given while the journal knew the item.
 - An item still pending at its home when the journal forgets it is registered again as any pending
-  item is: L1620 speaks of an item "that the home has recorded as `Registered` or later", and no
+  item is: L1628 speaks of an item "that the home has recorded as `Registered` or later", and no
   attempt of an item its home holds pending has been authorized. Once registered again, the journal
   knows the effect again.
 - A change seen after a `forget` that rests on an answer given before it (an authorization, a
@@ -959,7 +959,7 @@ these as violations:
   oracle keeps the highest attempt shown before, and would refuse it.
 - Progress: that a home finds out at all that the journal does not know an item (a history ends at
   any point).
-- A new registration that a reconciliation makes after the loss (L1622): the test journal makes
+- A new registration that a reconciliation makes after the loss (L1630): the test journal makes
   none. The executable model of the outbox has one ('What the outbox model checks').
 
 ## The attempt a call was sent under (version 12)
@@ -988,7 +988,7 @@ long before.
 
 **Who knew what.** No event names the leader that made a call. Two leaders can hold authorizations
 of one item only if the item's group had two terms, and a leader commits an entry of its term before
-it serves (§2.1 L896). So where the home's change of an item was seen committed before a call was
+it serves (§2.1 L904). So where the home's change of an item was seen committed before a call was
 sent, and every entry of the group's log up to that change is of one term, the leader that sent the
 call is the one that made the change, and knew it. In any other case the sender may be a deposed
 leader that knows nothing of it, or one whose journal's answer was still on its way, and the oracle
@@ -997,45 +997,45 @@ accepts the call with a note.
 The oracle decides, from the specification, that a history can show these as violations. A call has
 at most one of them, the first in this order (check `recipient` at the call, but where said):
 
-- *Not authorized when it was sent* (§6.4.1 L1602: "durable registration of complete association →
+- *Not authorized when it was sent* (§6.4.1 L1610: "durable registration of complete association →
   authorized external dispatch"; the format: "each dispatch is under an authorized attempt"), at
   either recipient: no `authorize` answered `authorized` with the call's attempt at or before
   `sent`. Where a `lookup` had shown the attempt by then and no answer had authorized it, a
-  recipient without idempotency makes it a finding (§6.4.2 L1638: "an attempt that the journal shows
+  recipient without idempotency makes it a finding (§6.4.2 L1646: "an attempt that the journal shows
   authorized and whose outcome the home has not recorded, whoever made it ... a leader does not
-  resume it as its own"; §7.8 L2859); at an idempotent one it is accepted and noted.
-- *Sent after the registration's loss was found* (§6.4.1 L1620: "only reconciliation authorizes
+  resume it as its own"; §7.8 L2870); at an idempotent one it is accepted and noted.
+- *Sent after the registration's loss was found* (§6.4.1 L1628: "only reconciliation authorizes
   anything further for it ... Its leader gives up the attempts that it holds unsent and reports
   them"), at either recipient, a call again included: the attempt was authorized before a `forget`,
   a lookup was answered `unknown`, the home committed the item `unresolvedDelivery` after it, and
   the call was sent after that change by the leader that made it, as above. Sent after the lookup's
   answer in any other case, it is accepted and noted.
 - *Sent, though its leader held it unsent when the item became unresolved*, at either recipient
-  (§6.4.2 L1640: "An attempt that a leader holds unsent when its item enters `UnresolvedDelivery` is
-  never sent: the leader gives it up and reports it to reconciliation"; §7.8 L2862): the home
+  (§6.4.2 L1648: "An attempt that a leader holds unsent when its item enters `UnresolvedDelivery` is
+  never sent: the leader gives it up and reports it to reconciliation"; §7.8 L2873): the home
   committed the item `unresolvedDelivery` under the attempt or a later one, the leader that did so
   then sent the attempt's call, and no call of the attempt reached the recipient before it or was
   sent by then. No reconciliation releases it: not one that resolves the item on an order found, nor
   one that allows another attempt, which an idempotent recipient may have without any finding
-  (L1620). Where the group's log has several terms until then, the sender may be a deposed leader,
+  (L1628). Where the group's log has several terms until then, the sender may be a deposed leader,
   and the call is accepted and noted. Where such a call is in flight at a reconciliation that has to
   exclude it, the finding is the call's: the reconciliation relied on the leader's report.
 - *On its way, or held, when a reconciliation resolved the item stating that no order was made*
   (`notOrdered`), at either recipient, *or allowed another attempt*, at a recipient without
-  idempotency (L1638: "none that a leader or a worker holds unsent, and none in flight"; L1640: such
+  idempotency (L1646: "none that a leader or a worker holds unsent, and none in flight"; L1648: such
   a resolution "needs the finding above that a further attempt needs, since an attempt that arrived
   after it would make the order that it denies: idempotency prevents a second order, not the first";
-  §7.8 L2861): a call of an attempt authorized before such a `reconcile` took effect, handled after
+  §7.8 L2872): a call of an attempt authorized before such a `reconcile` took effect, handled after
   it. Sent at or before the reconciliation's time, it was in flight, or at an equal time held
   unsent, and the finding is the reconciliation's (check `journal`, at the `reconcile`): what it had
   to establish was not so. Sent later, it was held unsent, and the finding is the call's. The answer
   of the call and who sent it do not matter. An attempt "that an earlier reconciliation's finding
-  covered stays answered" (L1620), so of several such reconciliations the first is judged. One let
+  covered stays answered" (L1628), so of several such reconciliations the first is judged. One let
   stand as an idempotent recipient was allowed another attempt is not answered, "since it can still
   arrive, and a later finding covers it": it is judged against a later `notOrdered` as any attempt
-  authorized before it (§7.8 L2865 has the fault after a second loss; a history shows it without
+  authorized before it (§7.8 L2876 has the fault after a second loss; a history shows it without
   one).
-- *A second call under one attempt*, at a recipient without idempotency (L1638: "durably authorize
+- *A second call under one attempt*, at a recipient without idempotency (L1646: "durably authorize
   at most one outbound attempt ... suspends blind retry"), unless the one handled before was
   answered `unavailable`, which changed nothing, at or before the second was sent.
 - *After a definite outcome*, at a recipient without idempotency: a `report` of `created`, `exists`
@@ -1043,20 +1043,20 @@ at most one of them, the first in this order (check `recipient` at the call, but
   recipient.
 - *Sent again while its home holds the item unresolved*, at a recipient without idempotency: a call
   of the attempt was refused, or sent before, the home committed the item `unresolvedDelivery`, and
-  the leader that did so then sent the attempt's call again (L1638: "suspends blind retry"; L1616:
+  the leader that did so then sent the attempt's call again (L1646: "suspends blind retry"; L1624:
   "`UnresolvedDelivery` is left only by reconciliation").
 
 **What a resolution rests on, and that it stands** (check `journal`, at either recipient):
 
 - A `reconcile` with `resolve` that took effect as `ordered` where no call had made an order by then
   (`created`, `exists`, or `lost` or `ambiguous`, which took effect): there is no order to find
-  (L1640: "One that rests on an order found").
-- One that took effect as `notOrdered` where a call had made one (L1640; L1638: "that no attempt
+  (L1648: "One that rests on an order found").
+- One that took effect as `notOrdered` where a call had made one (L1648; L1646: "that no attempt
   authorized for the item made an order").
 - A further attempt allowed (a `reconcile` with `another` that took effect) or authorized after a
-  `reconcile` that resolved the item. Without a loss the item is resolved (L1607, L1616: it "either
+  `reconcile` that resolved the item. Without a loss the item is resolved (L1615, L1624: it "either
   resolves the item or authorizes one further attempt"); after a `forget`, "A resolution that an
-  earlier reconciliation made stands" (L1620), and §7.8 L2863 names the fault: "an item that an
+  earlier reconciliation made stands" (L1628), and §7.8 L2874 names the fault: "an item that an
   earlier reconciliation resolved as not ordered, opened to a further attempt". A history of version
   12 shows that fault in two ways. The journal takes an `another` or gives an authorization for an
   effect it does not know, where it is to answer `refused` or `unknown`; the finding names both
@@ -1072,23 +1072,23 @@ over an order made; the op, the item and its instruction.
 
 - At an idempotent recipient, an earlier attempt's call handled after its report, after a later
   attempt was authorized and after that attempt's own call, and a second call under one attempt:
-  §6.4.2 L1636 has lost replies "resolved by lookup or retry of the same ID", and the recipient
+  §6.4.2 L1644 has lost replies "resolved by lookup or retry of the same ID", and the recipient
   makes one order. One sent after its attempt was closed at the journal (by a report or a
   reconciliation) is noted.
 - At an idempotent recipient, a reconciliation that allows another attempt with a call in flight, or
-  over an order made: L1620 asks the finding "unless the recipient's idempotency makes a repeated
+  over an order made: L1628 asks the finding "unless the recipient's idempotency makes a repeated
   attempt safe".
 - At a recipient without idempotency, the first call of an attempt whose outcome was reported
-  unknown, no reconciliation having answered it. Sent before the report it was in flight (L1638: "A
+  unknown, no reconciliation having answered it. Sent before the report it was in flight (L1646: "A
   worker lease expiring does not prove its earlier packet cannot arrive"). Sent after it, it is
   noted: a deposed leader may have sent it.
-- A call sent in time that arrives after a resolution on an order found: L1640 asks no finding of
+- A call sent in time that arrives after a resolution on an order found: L1648 asks no finding of
   what is in flight ("at most one order can be made for the item, and that one is found"). One that
   then makes a second order is found without idempotency by the rules above (each attempt has one
   call, and a second attempt needs a reconciliation that allowed it), and at an idempotent recipient
   by its answer `created`, given twice.
 - At an idempotent recipient, a call again under an attempt sent before its item became
-  `unresolvedDelivery`, with no loss found: the attempt was not held unsent, and L1636 has lost
+  `unresolvedDelivery`, with no loss found: the attempt was not held unsent, and L1644 has lost
   replies "resolved by lookup or retry of the same ID".
 
 **`shop-2`'s three requests** (the format, 'The operation specification `shop-2`'), refused as
@@ -1114,21 +1114,21 @@ with `MutationRequiresRequest` from version 12 also at `c` = 0, where it publish
 **Not checked of a call's attempt and time.**
 
 - Which leader made a call, a report or a lookup: the events name none. So a new leader that resumes
-  its predecessor's attempt at a recipient without idempotency (L2859) is found only where no answer
+  its predecessor's attempt at a recipient without idempotency (L2870) is found only where no answer
   authorized the attempt, or where both leaders' calls arrive.
 - What a leader had learned of the journal's answers when it sent a call: only its home's committed
   changes show it, and only where the history writes them before a later event that has a time. A
   history whose entries are all at its end shows it of no call.
 - A call that never arrives, which is no event: whether the reconciliation that allowed another
   attempt, or denied an order, was right about it stays open. So does whether a leader reported the
-  attempts that it gave up (L1640), which is no event either.
-- A new registration that a reconciliation makes after a loss (L1622), which "carries each item's
+  attempts that it gave up (L1648), which is no event either.
+- A new registration that a reconciliation makes after a loss (L1630), which "carries each item's
   state as reconciliation found it": the test journal makes none. So no history shows whether it
-  opens an item that was resolved (§7.8 L2863 in the specification's own form), whether an earlier
-  resolution is recorded again in one (L1620; L1622: "records an earlier resolution again"), without
-  which the item stays unresolved for good (L2864), or a finding after a second loss that leaves out
-  an attempt let stand on idempotency alone (L2865; without a loss it is judged, above). The record
-  that reconciliation keeps "of its own findings and resolutions apart from the journal" (L1620) is
+  opens an item that was resolved (§7.8 L2874 in the specification's own form), whether an earlier
+  resolution is recorded again in one (L1628; L1630: "records an earlier resolution again"), without
+  which the item stays unresolved for good (L2875), or a finding after a second loss that leaves out
+  an attempt let stand on idempotency alone (L2876; without a loss it is judged, above). The record
+  that reconciliation keeps "of its own findings and resolutions apart from the journal" (L1628) is
   not in the format, nor whether an `another` at an idempotent recipient rested on a finding all the
   same: the oracle takes it to rest on the idempotency alone.
 - A report at an idempotent recipient against the calls that arrived (a definite outcome that no
@@ -1139,8 +1139,8 @@ with `MutationRequiresRequest` from version 12 also at `c` = 0, where it publish
 
 ## What the fixtures cover
 
-The fixtures cover L2134, L2135, L2136, L2137–L2145, L2147 and L2148, §7.2's requirements
-L2152–L2156, and these broken variants of L2451–L2478: a read evaluated too early, validation before
+The fixtures cover L2145, L2146, L2147, L2148–L2156, L2158 and L2159, §7.2's requirements
+L2163–L2167, and these broken variants of L2462–L2489: a read evaluated too early, validation before
 the inherited prefix, a transient refusal recorded, a read answered from no logged observation (0a's
 form of stale evidence), `ClosedSession` while the session is open, a status lookup that executes,
 a regressing status, the completion read again after the observation, a high-water mark of
@@ -1176,21 +1176,21 @@ fields and refusals in version 2, and of malformed `homes` and `declared`.
 For observations of publication (TM5's slice 5e1) they cover one home's observations between its
 completion and a strict read that a tick precedes, two of them in a row, the other home's
 observation beside it in the log and another after its own completion, none answering a caller;
-and the reader's refusal of the record in versions 1 and 2. For TESSERA v1.6's L955 they cover two
+and the reader's refusal of the record in versions 1 and 2. For TESSERA v1.6's L963 they cover two
 observations in a row at an idle home with a tick of the home and a completion of the other home
-between them; L2291's shape, a request reaching an idle home just after its observation began and
+between them; L2302's shape, a request reaching an idle home just after its observation began and
 answered by the next; a `noOp` of a failing query between two; and two in a row while an attempt
 that declares nothing, sent first on a channel of its own, perhaps waited (accepted, with a note);
-and these seeded defects: L2291's shape with a `noOp` between the observations that confirms no
-query, made to make room (rejected: L955 forbids it, "the leader makes no entry between them to
+and these seeded defects: L2302's shape with a `noOp` between the observations that confirms no
+query, made to make room (rejected: L963 forbids it, "the leader makes no entry between them to
 make room for it"), and two in a row while an attempt of the home was ready, its delivery sent on
 one channel before that of a key of the other home decided before the first observation.
 
 For rejections naming another home (TM5's slice 5e2) they cover a send at one home to an OID of
 the other home's block not given out, `NotYetPublished` on the other home's observation of
-publication, a retry, and a delayed delivery after the OID's publication answered alike (L2265,
-L2268); `NotYetPublished` before the other home's change of leader and `ObjectGone` after, one of
-them declared for testing alone (L2266); and both kinds on one observation beside a rejection that
+publication, a retry, and a delayed delivery after the OID's publication answered alike (L2276,
+L2279); `NotYetPublished` before the other home's change of leader and `ObjectGone` after, one of
+them declared for testing alone (L2277); and both kinds on one observation beside a rejection that
 names the home itself; and these seeded defects: a rejection resting on the other home's `noOp`,
 on an observation after it in the log, and on one seen committed before the key's delivery was
 invoked; `NotYetPublished` for an OID published at or before the observation and for one spent
@@ -1323,7 +1323,7 @@ token of it `Unrecorded`), then joined by the range `[5, 9]` once session 7's ke
 authority certifies it closed (`[7, 7]`) and its delay has passed, its run session 7 alone,
 admitted. And these seeded defects: a run holding session 7 while it is open at the home (§7.3 step
 6, "a range that includes A"); a range holding session 7, closed at its caller's request alone, that
-no certification covers, conditions 1, 2 and 4 met (L2869); a run compacted once `T_retire` is
+no certification covers, conditions 1, 2 and 4 met (L2880); a run compacted once `T_retire` is
 credited since the inclusion of the range `[5, 7]` but not of the wider `[5, 9]`, which first closed
 sessions 8 and 9; a run with a completion not retired (condition 2); `admitted` leaving out session
 6, whose key then answers `NoAdmissions` (rejected at the entry, the logged observation and the
@@ -1363,10 +1363,10 @@ For version 10 (slice tessera-checker-v10) they cover two sales in one request c
 query; a key of two items through the whole lifecycle, the journal unavailable at first, two more
 sales refused `OutboxBacklogExceeded` while the items are held, both registered in one entry, the
 first's lost reply retried under its effect ID, the second resolved first, both compacted in one
-entry, and the refused key committed then; §7.6 L2659's case, two effects in one request committed
+entry, and the refused key committed then; §7.6 L2670's case, two effects in one request committed
 with the journal unavailable, the key retired, its session closed and compacted, a further
 checkpoint and a change of leader, then the original complete association registered and both
-items through their lifecycle; L2660's attempts, the key's association registered (its answer
+items through their lifecycle; L2671's attempts, the key's association registered (its answer
 lost) and again, then quarantined with one of its items, with both the other way round and with
 another key's item beside them; and the two items of one key apart, for a recipient without
 idempotency, one unresolved (its dispatch lost on its way) and reconciled while the other is
@@ -1452,12 +1452,12 @@ reachable state, authority (no committed entry lost), no duplicate application, 
 outbox, exact responses, the status order, real time, reads and allocation; and progress (§2.5, row
 1) over the reachable graph under the published fairness assumption. Each seeded defect yields a
 counterexample naming the property it breaks, and a seeded progress defect (members received after
-an entry's evaluation left waiting, L2911) is found by the progress check alone.
+an entry's evaluation left waiting, L2922) is found by the progress check alone.
 
 ## What the staging model checks
 
 [tessera_staging_model.rs](../../crates/mt-conformance/tests/tessera_staging_model.rs) models
-§7.8's staging progress (L2806–L2827) from the specification alone, and states it in its own
+§7.8's staging progress (L2817–L2838) from the specification alone, and states it in its own
 words. One staging home A admits the attempts of a few keys through a bounded attempt queue, its
 staging places and the slot; two supplier homes B and C answer fetches from a leader replica and,
 where a case says so, a lagging follower, with closure bundles (or one member to a reply) and size
@@ -1467,37 +1467,37 @@ probes and their failure and ageing, a cache's eviction, a session's closure, a 
 leader (what is staged lost, the entry kept or excluded), a publication, a reservation and a
 caller's retries are events of their own; A's log is a single committed log. It checks, in every
 reachable state: no evaluation before the declared closure is staged as A's state reaches it, and
-no fetch of anything undeclared (L2809); `LimitExceeded(stagedBytes)` only for a binding that does
+no fetch of anything undeclared (L2820); `LimitExceeded(stagedBytes)` only for a binding that does
 not fit, and a count toward the bound that is the binding's under every order of replies and cache
-content (L2811); the line of §1.4 (L2821); outcomes against a reference written apart from the
+content (L2822); the line of §1.4 (L2832); outcomes against a reference written apart from the
 leader's evaluation (the home's own state first); that a rejection `NotYetPublished` rests on a fact
-true at its position and no older than its attempt; no evidence used past a rise (L2812); no place
-held fetching past the deadline (L2815, L2816); places in queue order and the slot to the earliest
-ready attempt (L2813, L2814); one attempt of a key at a time (L2823); one evaluation for an attempt
+true at its position and no older than its attempt; no evidence used past a rise (L2823); no place
+held fetching past the deadline (L2826, L2827); places in queue order and the slot to the earliest
+ready attempt (L2824, L2825); one attempt of a key at a time (L2834); one evaluation for an attempt
 and one completion for a key; grown closures within claim 3's bound; early shedding exactly on rule
 8's conditions; the revision a fetch names after a published answer; no run for a key whose
-session closed first (L2820); and one attempt for a key whose replies all come within the deadline
-(L2815). Progress (§2.5 row 1) is checked for each key over the graph restricted to the states in
+session closed first (L2831); and one attempt for a key whose replies all come within the deadline
+(L2826). Progress (§2.5 row 1) is checked for each key over the graph restricted to the states in
 which it is owed a decision, which is exact under weak fairness, and the same check shows that
-rises of the floor without end among other keys keep no waiting attempt from a place (L2812).
-Each staging fault of L2870–L2882 and L2894–L2898, L2857 (an answer that serves an attempt begun
-after its request), and further faults of L2908–L2949 is a switch whose run yields a counterexample
+rises of the floor without end among other keys keep no waiting attempt from a place (L2823).
+Each staging fault of L2881–L2893 and L2905–L2909, L2868 (an answer that serves an attempt begun
+after its request), and further faults of L2919–L2960 is a switch whose run yields a counterexample
 naming the property it breaks, or a fair component that the progress check finds; two variants in
 which a dependency fails (a reservation given out again, a timer that stops) show what falls with
-each (L2798). Queries with declared dependencies (L2824, L2825), home batches, and the quantities of
-observations under load (L2818: `k`, the rounds of §2.3, "within two entries") are not modelled;
+each (L2809). Queries with declared dependencies (L2835, L2836), home batches, and the quantities of
+observations under load (L2829: `k`, the rounds of §2.3, "within two entries") are not modelled;
 the file's header lists all it leaves out, and its fairness and dependency assumptions.
 
 ## What the query model checks
 
 [tessera_query_model.rs](../../crates/mt-conformance/tests/tessera_query_model.rs) models §7.8's
-queries with declared dependencies (L2824) and the joined query after a publication (L2825) from
+queries with declared dependencies (L2835) and the joined query after a publication (L2836) from
 the specification alone, and states it in its own words; it runs with `cargo test -p
 mt-conformance --test tessera_query_model`. One staging home A serves one query key, and two or
 three deliveries of the query arrive at any point, each joining the attempt in progress or
 becoming it (§6.2). The query declares an object X, of another home B or of A itself, for reading
 or for testing alone, and a second dependency at a supplier held back; it tests X's flag (§7.2
-L2332) or returns a local constant (§7.2 L2338). The start of staging, the replies to the fetches
+L2343) or returns a local constant (§7.2 L2349). The start of staging, the replies to the fetches
 (from B's leader or a follower that lags it: X's closure, its size and flag, a size that the
 staged-byte bound cannot hold, or a statement that nothing is published), A's request for an
 observation of publication, B's observation and its answer, a fetch that names the answer's
@@ -1505,27 +1505,27 @@ revision, the staging deadline where the held-back supplier may be silent, the e
 `StrictObservation` of a result or the `NoOp` of a failure and its commit, the next attempt of the
 query key staged afresh for the members an evaluation cannot serve, B's publication of X (small, or
 a root of a closure larger than the bound), the caller's learning of it, and for X of A a deposed
-leader and its stepping down (§7.2 L2319) are events of their own; A's log is a single committed
+leader and its stepping down (§7.2 L2330) are events of their own; A's log is a single committed
 log. It checks, in every reachable state: every answer ordered inside its invocation, judged
-against X's publication and B's observations (L2824); a caller that saw X published never told
-that it is not (L2899, §7.2 L2323); with healthy suppliers, every delivery invoked after the
+against X's publication and B's observations (L2835); a caller that saw X published never told
+that it is not (L2910, §7.2 L2334); with healthy suppliers, every delivery invoked after the
 publication answered as a fresh attempt answers it, `true` or the constant or
-`Unavailable(LimitExceeded(stagedBytes))` (L2825); no delivery served on a fact that nothing is
+`Unavailable(LimitExceeded(stagedBytes))` (L2836); no delivery served on a fact that nothing is
 published whose request was sent before it arrived, whether the evaluation used the fact or the
-admission rested on it (L2825, §6.2); none answered by an evaluation made before it arrived; an
+admission rested on it (L2836, §6.2); none answered by an evaluation made before it arrived; an
 evaluation answering every member that it may serve, so that a fact about X declared for testing
-alone keeps no delivery from it (§7.2 L2343); a failure that logs no observation and is answered
+alone keeps no delivery from it (§7.2 L2354); a failure that logs no observation and is answered
 only once its `NoOp` has committed (§2.3); every delivery answered by the first attempt of its
 query key whose staging began after it arrived, at the latest; every attempt staged afresh; one
-attempt of the query key at a time (L2823); and progress, every delivery answered, under weak
+attempt of the query key at a time (L2834); and progress, every delivery answered, under weak
 fairness, by the same search for fair components as the staging model's. Witnesses show each
 configuration reaching the case of §7.2 that it is for, and one test checks every combination of
-the model's switches (208 configurations). The faults of L2899, L2900 (which is §7.2 L2343's
-leader that counts only the facts that the evaluator consulted), L2898's query half, §7.2 L2323,
-L2857, L2882 and L2883 as they concern a query key, and two seeded defects of L2825's clauses are
-switches whose runs yield counterexamples naming the properties they break; L2911's, as it
+the model's switches (208 configurations). The faults of L2910, L2911 (which is §7.2 L2354's
+leader that counts only the facts that the evaluator consulted), L2909's query half, §7.2 L2334,
+L2868, L2893 and L2894 as they concern a query key, and two seeded defects of L2836's clauses are
+switches whose runs yield counterexamples naming the properties they break; L2922's, as it
 concerns a query key, is found by the progress check alone; and the variant in which machine
-trust fails (L2802: an answer taken for B's leader's that a lagging follower gave) shows a caller
+trust fails (L2813: an answer taken for B's leader's that a lagging follower gave) shows a caller
 that saw X published told that it is not. Staging places, the queue and other keys, Raft and
 sessions, the rounds of §2.3, a closure member by member, an attempt that awaits publication past
 its deadline, the floor, the cache, deletion, lookups at the identity authority, home batches and
@@ -1549,17 +1549,17 @@ stream mode sessions are issued without end above the pin and fold into their ra
 space is finite. It checks, in every reachable state: nothing retired or compacted before its delay
 of real time from inclusion; no record of dispositions dropped before its period from its commit
 unless the bound forces it; the disposition bound; every record's run retires a session, and no two
-runs overlap; the session-retirement records within L871's bound; nothing compacted while
+runs overlap; the session-retirement records within L879's bound; nothing compacted while
 incomplete, and no range holding a session open at the authority or outside coverage; closure only
 on evidence; early certification only on the count; §1.4's status order, every status true of its
 key, and no key run twice or after its session closed; under a leader that stays, reclamation within
-the lag bound and one delay (L2835). Progress (§2.5, row 5) is checked by the same search for fair
-components as the 0a model's, under churn (L2833) and late inclusion (L2835) too. For L2831 it shows
+the lag bound and one delay (L2846). Progress (§2.5, row 5) is checked by the same search for fair
+components as the 0a model's, under churn (L2844) and late inclusion (L2846) too. For L2842 it shows
 a cycle that issues sessions, records that do not grow with the run's window, and a home restricted
-to markers that does. The faults of L2843–L2853, L2859–L2869, L2875, L2888, L2956/L2965, L2961,
-L2962, L2964 and L2967, and two variants of the dependencies (a timer past its rate bound; an
+to markers that does. The faults of L2854–L2864, L2870–L2880, L2886, L2899, L2967/L2976, L2972,
+L2973, L2975 and L2978, and two variants of the dependencies (a timer past its rate bound; an
 authority that forgets an open session), each yield a counterexample naming the property they break,
-or a fair component. The claims L2884–L2887 are shown to fail. Recovery, checkpoint replacement,
+or a fair component. The claims L2895–L2898 are shown to fail. Recovery, checkpoint replacement,
 terms shorter than the tick interval, §2.4's budgets, admission and staging, and the outbox are not
 modelled; the file's header lists all it leaves out, with its fairness and dependency assumptions.
 
@@ -1590,43 +1590,43 @@ only after an acknowledged resolution; the home's changes in lifecycle order and
 journal answer; neither quota exceeded; and `OutboxBacklogExceeded` only after evaluation and only
 for items that do not fit. Progress (rows 1, 2, 3 and 5 of §2.5) is checked per obligation over the
 reachable graph, exact under weak fairness, with §7.3's drain test, two effects in one request (§7.6
-L2659), a group quota shared by two homes, and L2804's scoped progress, in which one delivery stays
+L2670), a group quota shared by two homes, and L2815's scoped progress, in which one delivery stays
 unresolved for ever while work without effects, the read, the retry and the reclamation of the
 item's own completion and session complete. A sweep runs 429 fault combinations, a
 worker of a deposed leader among the faults, and at the recipient without idempotency a timer that
 fires for an attempt still held unsent.
-L2858 and outbox items charged to the general budget are found by the progress check alone; L2876, a
+L2869 and outbox items charged to the general budget are found by the progress check alone; L2887, a
 second authorization, a dispatch before registration, compaction before acknowledgement, a blind
 retry out of `UnresolvedDelivery`, quota checks skipped at the home and at the group, a new leader
 that dispatches under an attempt it found, a reconciliation on a timeout, a partial association and
 an accepted replacement each yield a counterexample naming the properties they break. The journal
-that loses an authorization it gave (L2800, §6.3 L1542) shows an effect dispatched twice, and the
-seen-before-create recipient that crashes (§7.6 L2658) shows an effect resolved with no order.
-Reconciliation decides by one rule before a loss and after one (§6.4.2 L1638, v1.6's fifth draft).
+that loses an authorization it gave (L2811, §6.3 L1550) shows an effect dispatched twice, and the
+seen-before-create recipient that crashes (§7.6 L2669) shows an effect resolved with no order.
+Reconciliation decides by one rule before a loss and after one (§6.4.2 L1646, v1.6's fifth draft).
 It resolves an item on its order, and opens it to one further attempt only where the recipient holds
 no order and no attempt can still be dispatched or arrive: none in flight, none a leader holds
 unsent and has not reported, none a worker of a deposed leader holds (a change of leader may leave
 such a worker holding the leader's authorization, which it sends later). On the same finding it may
 resolve the item as not ordered instead; an idempotent recipient is allowed a further attempt
-whatever may still arrive, and needs the finding for that resolution as well (L1640, v1.6's eighth
+whatever may still arrive, and needs the finding for that resolution as well (L1648, v1.6's eighth
 draft). A leader whose timer fires for an attempt it holds unsent, or that finds the registration
 lost, may send it until its home holds the item `UnresolvedDelivery`; then it gives it up for good
-and reports it to reconciliation, at either kind of recipient (L1640). The journal's loss of a key's
-whole registration (§6.4.1 L1620) is an event as well. The leader notices it at a lookup that finds
+and reports it to reconciliation, at either kind of recipient (L1648). The journal's loss of a key's
+whole registration (§6.4.1 L1628) is an event as well. The leader notices it at a lookup that finds
 no registration, never registers the key again on its own, takes an item not yet `Resolved` to
 `UnresolvedDelivery`, from `Registered` or from `Dispatching`, gives up and reports what it holds
 unsent as for any item that enters that state, and compacts a `Resolved` item only on an
 acknowledgement it already held. After the loss the same finding covers what each registration that
 was lost authorized, the leader's reports part of it. Reconciliation records its decisions at the
-journal and the leader learns them by lookup (L1616, v1.6's sixth draft); after a loss the operator
+journal and the leader learns them by lookup (L1624, v1.6's sixth draft); after a loss the operator
 makes the new registration once it resolves an item of the key, records an earlier resolution again,
-or opens an item to a further attempt, and records later decisions in it (L1622, v1.6's ninth
+or opens an item to a further attempt, and records later decisions in it (L1630, v1.6's ninth
 draft). It carries the key's whole association, each item resolved, quarantined or open to one
 further attempt, and the journal authorizes nothing for an item it shows resolved or quarantined, a
 property of its own (A); a later reconciliation takes a quarantined item further (a key of two items
 shows it), and a `Resolved` item the journal had not acknowledged is compacted only once the journal
 acknowledges it in the new registration. The operator keeps a record of its own findings and
-resolutions, which no loss touches (L1620, v1.6's ninth draft): an item it had resolved it carries
+resolutions, which no loss touches (L1628, v1.6's ninth draft): an item it had resolved it carries
 resolved again, which alone has it make the new registration, and the item reaches its compaction,
 after a second loss as well. An attempt that a reconciliation's finding covered stays answered, and
 a later finding leaves it out; one let stand on the recipient's idempotency alone is not answered,
@@ -1634,23 +1634,23 @@ and a later finding covers it. So an item whose dispatch was lost is no longer q
 wherever reconciliation comes every obligation is owed, the sweep's 429 combinations included, and
 row 3 is suspended only where reconciliation never comes. Every property holds, and so do (R), a key
 whose items its home holds `Registered` or later is registered again only by reconciliation, and
-(P), no attempt is authorized before the home commits `Registered` (L1616). A registration again on
-the home's own, a compaction on no evidence, a new registration on no finding, L2860's on a finding
-of what the recipient holds and what is in flight alone, L2866's attempt authorized while the home
+(P), no attempt is authorized before the home commits `Registered` (L1624). A registration again on
+the home's own, a compaction on no evidence, a new registration on no finding, L2871's on a finding
+of what the recipient holds and what is in flight alone, L2877's attempt authorized while the home
 holds the item `Pending`, a reconciliation that overlooks an attempt a leader or a worker holds
 unsent, a new registration that does not carry what reconciliation found, and a compaction on
 evidence outside the journal, which breaks (C), each yield a counterexample naming the properties
-they break. So do L2861's resolution that no order was made on a finding of what the recipient holds
+they break. So do L2872's resolution that no order was made on a finding of what the recipient holds
 alone, which breaks (D) with the attempt in flight, held by a worker or held by the leader, and
-after a loss at each recipient; L2862's leader that sends an attempt it gave up and reported (H),
+after a loss at each recipient; L2873's leader that sends an attempt it gave up and reported (H),
 beside a further attempt (a second order without idempotency) and after a resolution that no order
-was made (D, at each recipient); L2863's operator that keeps no record and, after a loss, opens an
+was made (D, at each recipient); L2874's operator that keeps no record and, after a loss, opens an
 item it had resolved as not ordered to a further attempt, at each recipient, which breaks (A), (D)
-and (L); L2864's, that makes no new registration for an earlier resolution, so that the item stays
-`UnresolvedDelivery` for good, at each recipient, found by the progress check alone; and L2865's,
+and (L); L2875's, that makes no new registration for an earlier resolution, so that the item stays
+`UnresolvedDelivery` for good, at each recipient, found by the progress check alone; and L2876's,
 that after a second loss leaves out of its finding that no order was made an attempt let stand on
-idempotency alone, which breaks (D). A send after the loss was found is L2862's fault after a loss,
-and breaks the same (47 tests in about 30 s; slice 6n's findings against L1620's text are in the
+idempotency alone, which breaks (D). A send after the loss was found is L2873's fault after a loss,
+and breaks the same (47 tests in about 30 s; slice 6n's findings against L1628's text are in the
 design record). The checker's reading of version 11 has the journal refuse a reconciliation of a
 forgotten effect, as the implementation's test journal does (the profile's difference 30), so the
 histories show none of the reconciliation paths the model runs.
@@ -1663,7 +1663,7 @@ assumptions.
 [tessera_trust_model.rs](../../crates/mt-conformance/tests/tessera_trust_model.rs) models the rules
 of §6.5.3 for the credential floor, enrollment and key rotation, and §6.5.4's opening and ending of
 a channel, from the specification alone; it runs with `cargo test -p mt-conformance --test
-tessera_trust_model`. §7.8 assumes machine trust (L2802), so this model is the port's own addition.
+tessera_trust_model`. §7.8 assumes machine trust (L2813), so this model is the port's own addition.
 Cryptography is abstract: a key is a name, and a request names only keys that its sender holds. One
 issuer with its records, one to three machines, a network that loses, replays, holds back and
 reorders, a second party with a copied secret or private key, an operator, and crashes of the issuer
@@ -1745,7 +1745,7 @@ leaves out.
     home's first entry, is no applied state (`noCachedValue`).
   - A status lookup is a logged read, but it belongs to an identified mutating request, and so
     does a retry that a lookup's observation answers: §1.4 governs both, and one the home cannot
-    complete is answered `OutcomeUnknown` (rule 5; L763 makes `Unavailable` no substitute there).
+    complete is answered `OutcomeUnknown` (rule 5; L770 makes `Unavailable` no substitute there).
     §2.4's "use `Unavailable(resourceExhausted)` or equivalent for reads" is a strict read's. The
     administrator confirmed this reading on 2026-12-04: "reads" there meant every logged read,
     and the text is to be clarified.
@@ -1770,7 +1770,7 @@ leaves out.
     records a reservation before the home's state holds it and before the home allocates from it
     (§1.1.1). The header's first ranges carry no time: the format does not say when they were
     reserved, so the oracle takes one as shown by its home's first block, as any other.
-  - Version 3, TESSERA v1.6 §2.3 L955: the format's `connection` is "the channel the reply comes
+  - Version 3, TESSERA v1.6 §2.3 L963: the format's `connection` is "the channel the reply comes
     back on"; the checker takes it, with the invocation's `caller`, as the secure channel of
     §6.5.4, whose records arrive in order or are refused, so that a delivery invoked before
     another on it reached the leader first, and as one channel across the homes of a group, whose
@@ -1825,7 +1825,7 @@ leaves out.
     completion naming the object may name a new version; and only a completion's `changed` changes
     an object, since the format writes no other change of an object.
   - Version 5: a `version` is compared only with the versions other completions name (above); the
-    checker does not compute `C(TCE(OBJ))` (edition 16 R0, R3).
+    checker does not compute `C(TCE(OBJ))` (edition 17 R0, R3).
   - `shop-2`: a link's referent and a holder's entries are objects of their own publications,
     not of the link's or the holder's graph, and the holder's entries bind to OIDs that the
     publication of `x`'s graph published; how many objects `publishLink:holding:`,
@@ -1858,7 +1858,7 @@ leaves out.
     answers its receiver or aborts), so a refusal `AllocationExhausted` of it is a defect.
   - Version 7: a `closeRange` takes the home's slot of serialized admission, where the format's
     list ('Observations of publication') names a session's `close` alone: it is a `SessionClose` of
-    `[lo, hi]` (§1.5 L854), which version 6 wrote for one session as that session's `close`.
+    `[lo, hi]` (§1.5 L862), which version 6 wrote for one session as that session's `close`.
   - Version 7: the certified coverage is the union of the `closeRange` ranges; a `close` entry
     does not say whether it rests on a certification or on a caller's request, and is not taken as
     coverage. The coverage decides the note on a range closed again, and from version 8 whether a
@@ -1870,14 +1870,14 @@ leaves out.
     session that no certification covers is rejected (above, 'Retired ranges').
   - Version 8: the run of a `compactRange` is computed from the log before it, the format's
     definition; `admitted` is compared with the sessions of the run under which a completion
-    committed before the entry (§1.5 L838: "none committed and none was recorded as rejected").
+    committed before the entry (§1.5 L846: "none committed and none was recorded as rejected").
   - Version 8: a `compactRange` takes the home's slot of serialized admission, and a `compact`
     does not, as the format's list has them (above, 'Observations of publication'). §1.2 counts
-    retirement and session closure among the state-dependent transitions (L518), and says nothing
+    retirement and session closure among the state-dependent transitions (L525), and says nothing
     of a compaction apart; counting one more entry in the slot only breaks a run of observations
     of publication, so the oracle's findings there can only be fewer.
   - Version 8: a `compact` of a session that an earlier compaction retired has an empty run and
-    keeps no record (L846); it is accepted, its conditions checked as before, and the session keeps
+    keeps no record (L854); it is accepted, its conditions checked as before, and the session keeps
     the first record's disposition.
   - Version 9: a lookup's answer stands for the call's whose answer the leader lost: a `lookup`
     that found the effect registered or later for `registered`, one that found its last attempt n
@@ -1907,9 +1907,9 @@ leaves out.
     names that attempt.
   - Version 12: the first call of an attempt that the history shows is taken for its first. One sent
     before its item became `unresolvedDelivery` and lost on its way is no event, so a call again
-    after the change, which L1636 allows at an idempotent recipient, would be taken for an attempt
-    held unsent and rejected. L1640 has an item of such a recipient in that state after a loss,
-    where only reconciliation authorizes anything further (L1620); the oracle does not require the
+    after the change, which L1644 allows at an idempotent recipient, would be taken for an attempt
+    held unsent and rejected. L1648 has an item of such a recipient in that state after a loss,
+    where only reconciliation authorizes anything further (L1628); the oracle does not require the
     loss.
 
 ## Not yet checked
@@ -1924,8 +1924,8 @@ leaves out.
   within the bound.
 - **Retired ranges** (§1.5 'Monotonic IDs, retired ranges, and horizons'): from version 8 the
   compaction of a run is checked (above, 'Retired ranges'); not the progress obligations of a
-  history's end (L2532, L868, L871, §7.3 steps 7 and 9), nor the bound on a home's
-  session-retirement records (L871). What the history cannot show of a range closure is listed
+  history's end (L2543, L876, L879, §7.3 steps 7 and 9), nor the bound on a home's
+  session-retirement records (L879). What the history cannot show of a range closure is listed
   above ('Range closures').
 - **The evidence for a close** beyond the session record: a verified statement of issuance and the
   authority's certification are not in the format (`certified` is taken at its word), nor are
@@ -1940,7 +1940,7 @@ leaves out.
   once in each tick interval, and one for each event a delay runs from, are progress obligations;
   the header does not carry the tick interval, and the checker checks only what a tick in the log
   may credit.
-- `FencedIncomplete` (L2146) needs restoration, a separate gate (§7.1), and abandoned allocation
+- `FencedIncomplete` (L2157) needs restoration, a separate gate (§7.1), and abandoned allocation
   incarnations, which spend a range, do not appear in the format.
 - Of declared dependencies, outside `shop-2`: what one allows a turn to read and sends and queries
   to another home's objects (refused as unsupported); in every specification their staging (a
@@ -1951,13 +1951,13 @@ leaves out.
   what 'A journal that does not know an item' lists, and (version 12) what 'The attempt a call was
   sent under' lists.
 - Of observations of publication, all but their place in their home's log: their answers travel to
-  the homes that asked and are in no entry and no reply (§2.3 L957: "the leader holds them until the
+  the homes that asked and are in no entry and no reply (§2.3 L965: "the leader holds them until the
   entry is applied, as it holds a reply"), so they cannot be compared with the prefix through the
   entry that would decide them (§1.1.1 'Spent OIDs'). The requests are not in the format either,
   so none of these is checked: that an observation answers every request received before its
-  evaluation and none after (L956), within two entries of the request's arrival (L955); one
-  request at a time from a staging home, no queue position, and the rounds' bound (L947–L953).
-- Of TESSERA v1.6's L955, whether other work waited for the slot when the leader chose an
+  evaluation and none after (L964), within two entries of the request's arrival (L963); one
+  request at a time from a staging home, no queue position, and the rounds' bound (L955–L961).
+- Of TESSERA v1.6's L963, whether other work waited for the slot when the leader chose an
   observation after an observation. The format shows no delivery's arrival at the leader, no
   attempt's readiness, no transition of control work held for the slot and no moment of choice,
   and the entries' `seq` follows their commit (in a history written across processes, the end of
@@ -1967,7 +1967,7 @@ leaves out.
   by another caller; control work (a retirement, a compaction, a reservation, a checkpoint; the
   format's list of the slot's entries holds only a session's close, while §1.2 counts the home's
   control transitions among its state-dependent ones); with batches (`maxBatch` above 1), an entry
-  made to make room, since a `noOp` may confirm a batch's members; and L2290's bound, at most one
+  made to make room, since a `noOp` may confirm a batch's members; and L2301's bound, at most one
   observation for every two state-dependent entries and one more while `B`'s queue is kept full,
   beyond the cases above, since a full queue is not shown.
   A rejection that rests on one at another home is decided from the observation's entry (above,
@@ -1985,7 +1985,7 @@ leaves out.
   format. A send to an OID of no range that the binding does not declare keeps rule 7's
   `UndeclaredRead` where its upper half names another home of the history, and the turn's own
   home's rule otherwise. That an attempt which declared an OID published at
-  the other home is not rejected (L2267, L2269: the fetch names the answer's revision) is a
+  the other home is not rejected (L2278, L2280: the fetch names the answer's revision) is a
   completion of a send to another home's object, §1.1.4's, refused as unsupported.
 - Across the homes of version 3: real time between homes (an entry answers only deliveries received
   before its evaluation, §6.2, and the group's log orders the evaluations of all its homes, so a
@@ -2003,7 +2003,7 @@ leaves out.
   and `stock:count:` publish; a completion's `changed`, but for version 12's operations; what the
   format leaves to the implementing
   session (above, 'Readings the format leaves open').
-- Of version 5's dependency set (§1.3 L572), beyond what is checked above:
+- Of version 5's dependency set (§1.3 L579), beyond what is checked above:
   - that a version is the checksum `C(TCE(OBJ))` of the object as the home's prefix gave it. The
     format writes no object's class, shape version, flags, format or slots, nor the version an
     object was published with, so neither an object's first version nor a version after a change
@@ -2014,7 +2014,7 @@ leaves out.
   - objects reached through a shelf (a list's entries, a chain's links, a holder's entries, a kept
     shelf's referents), and flag tests other than those listed above.
   - that `changed` is not empty where an evaluation stored.
-  - the charge toward the transition bound (`dependencyCharge`, L572), which the format does not
+  - the charge toward the transition bound (`dependencyCharge`, L579), which the format does not
     carry.
 - Of version 6's reservations: that the events are complete (a range reserved and never written
   leaves its OIDs of no home, and a rejection naming its home is then found wrong); when a home's

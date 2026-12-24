@@ -248,7 +248,7 @@ impl Tag {
 /// object has outside its home. Its CLASS_INDEX names the remote object's own class (a subclass
 /// of `RemoteObject`), its branch is identity, its format `Bytes` and its body its own 24 bytes,
 /// the OID (16) and the timeline (8, big-endian; `crate::layout::stand_in`); its H1 holds the
-/// OID's hash (TESSERA edition 16 R5.4) and tag 1, immutable contents. The `standInNew`
+/// OID's hash (TESSERA edition 17 R5.4) and tag 1, immutable contents. The `standInNew`
 /// primitive alone sets it (`mt_heap::SharedHeap::seal_stand_in`), the collector and the image
 /// copy it with the header, and the image loader refuses it on any other shape. A send whose
 /// receiver has it looks its selector up in the stand-ins' protocol, `RemoteStandIn`'s own

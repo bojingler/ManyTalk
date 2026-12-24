@@ -1,4 +1,4 @@
-"I am a machine's request to rotate its key (TESSERA §6.5.3; edition 16 R9.6, ROTATE): beside what every request to certify a key says (TesseraKeyRequest), the certified key as the machine knows it, the new key it made, and the 16-byte identifier of the rotation order that names the machine. I keep the record's canonical bytes, tbs, which both keys sign, the old one's signature first, and the machine's enrollment secret covers."
+"I am a machine's request to rotate its key (TESSERA §6.5.3; edition 17 R9.6, ROTATE): beside what every request to certify a key says (TesseraKeyRequest), the certified key as the machine knows it, the new key it made, and the 16-byte identifier of the rotation order that names the machine. I keep the record's canonical bytes, tbs, which both keys sign, the old one's signature first, and the machine's enrollment secret covers."
 Class {
 	#name : #TesseraRotation,
 	#superclass : #TesseraKeyRequest,

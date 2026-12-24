@@ -1,4 +1,4 @@
-"TesseraSha384 against FIPS 180-4, both its digests, the kernel's primitive (digestOf:) and the computation in Smalltalk (computedDigestOf:): its literal constants are what their derivation from the primes gives; its digests of the empty message, of 'abc', and of messages that need one block, two blocks (112 bytes) and three, are those of an independent implementation (Python's hashlib, taken on 2026-11-24); and the two digests agree around every padding boundary. The digests of edition 16's TCE vectors are checked in TesseraTceTest."
+"TesseraSha384 against FIPS 180-4, both its digests, the kernel's primitive (digestOf:) and the computation in Smalltalk (computedDigestOf:): its literal constants are what their derivation from the primes gives; its digests of the empty message, of 'abc', and of messages that need one block, two blocks (112 bytes) and three, are those of an independent implementation (Python's hashlib, taken on 2026-11-24); and the two digests agree around every padding boundary. The digests of edition 17's TCE vectors are checked in TesseraTceTest."
 Class {
 	#name : #TesseraSha384Test,
 	#superclass : #TestCase,

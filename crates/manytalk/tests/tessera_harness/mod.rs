@@ -760,7 +760,7 @@ pub fn start_authority_at(
     start_at(deployed, dir, who, (&[place], &[]), &eval, lines)
 }
 
-/// Starts the non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1778), a test
+/// Starts the non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1786), a test
 /// journal and an idempotent test recipient, listening on `port`, its lines tagged `JOURNAL`; its
 /// machine renews its credential at the authority's port. Its records are in its data directory, so
 /// that a restart replays them.

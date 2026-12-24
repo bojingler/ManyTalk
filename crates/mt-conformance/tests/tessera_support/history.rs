@@ -8,7 +8,7 @@
 //! (Appendix A); the entries `retirement` (`keys`: each a `keyDigest`, the key where the log holds
 //! its completion, and a `disposition`), `sessionControl` (`close`, `compact`), `tick`,
 //! `checkpointControl` (`cut`, `inclusion`) and `rangeReservation`; and the status answers 8 and
-//! 9, `RetiredRequest` with its disposition (the port's edition MT-1, beside edition 16's R8); and
+//! 9, `RetiredRequest` with its disposition (the port's edition MT-1, beside edition 17's R8); and
 //! the invocation `close`, a request to close a session at the home (§1.4 'A caller's close', §1.5
 //! 'Closing a session'), with its reply `closed`. The responses `closedSession`, `retiredRequest`
 //! and `sessionRetired` are read in both versions, as the version 1 reader read them before version
@@ -18,11 +18,11 @@
 //! Version 3 (several homes in one group, TESSERA §1.1.2) gives the header's `homes`, each home's
 //! ID, operation specification, starting state and first reservations, in place of the header's
 //! `home`, `operations` and `initial` and the profile's `oids` and `effectIds`; an invocation's
-//! `home` (whatever its op); a binding's and a query's `declared`, edition 16's declared
+//! `home` (whatever its op); a binding's and a query's `declared`, edition 17's declared
 //! dependencies (R6, §1.2 rule 2); the entry type `placementControl` with the record
 //! `homeCreate`, a home's creation (§2.1), where versions 1 and 2 write `installation`; and (TM5's
 //! slice 5e1) the `strictObservation` record `{"observation": "publication"}`, an observation of
-//! publication, which records its revision alone (§2.1 L910, §2.3 'Observations of publication').
+//! publication, which records its revision alone (§2.1 L918, §2.3 'Observations of publication').
 //! Version 3 has no `installation`, and versions 1 and 2 have none of version 3's fields or
 //! records. Every other record, response and field means in version 3 what it means in version 2.
 //!
@@ -32,14 +32,14 @@
 //! one of the header's, whose `index` and `term` are that group's. Versions 1 to 3 know neither.
 //! Everything else is version 3's.
 //!
-//! Version 5 (TM5's slice 5q: the dependency set, TESSERA v1.6 §1.3 L572, §2.1 L912) writes
+//! Version 5 (TM5's slice 5q: the dependency set, TESSERA v1.6 §1.3 L579, §2.1 L920) writes
 //! version 4's layout for every shape, one home in one group included, and has no header's
 //! `home`, `homes`, `voters`, `operations` or `initial` and no `installation`; every
 //! `mutationCompletion` carries `dependencies`, its dependency set, each a published object of the
-//! completion's own home with the checksum `C(TCE(OBJ))` (edition 16 R0, R3) of the version its
+//! completion's own home with the checksum `C(TCE(OBJ))` (edition 17 R0, R3) of the version its
 //! evaluation read, `[]` where it read none; an observation of publication is an entry of type
-//! `publicationObservation` (L907), and a `strictObservation` is a status lookup or a read; and
-//! `notAdmitted` may carry `"LimitExceeded(dependencySet)"` (Appendix A L3299). Versions 1 to 4
+//! `publicationObservation` (L915), and a `strictObservation` is a status lookup or a read; and
+//! `notAdmitted` may carry `"LimitExceeded(dependencySet)"` (Appendix A L3323). Versions 1 to 4
 //! know none of these. Everything else is version 4's.
 //!
 //! Version 6 (slice tessera-checker-gaps) adds the event `reservation`: every range numbered 2 or
@@ -52,15 +52,15 @@
 //!
 //! Version 7 (TM6's slice 6c) adds the `sessionControl` record `{"control": "closeRange",
 //! "range": [low, high]}`, `low` ≤ `high`: the closure of a certified range of sessions (RSC;
-//! TESSERA v1.6 §1.5 'Evidence for closing a session at a home', L821, 'Monotonic IDs, retired
-//! ranges, and horizons', L854 to L856), which may follow no `close` invocation (the home asks the
-//! identity authority itself, L871). Versions 1 to 6 know no `closeRange`. Everything else is
+//! TESSERA v1.6 §1.5 'Evidence for closing a session at a home', L829, 'Monotonic IDs, retired
+//! ranges, and horizons', L862 to L864), which may follow no `close` invocation (the home asks the
+//! identity authority itself, L879). Versions 1 to 6 know no `closeRange`. Everything else is
 //! version 6's.
 //!
 //! Version 8 (TM6's slice 6d) adds the `sessionControl` record `{"control": "compactRange",
 //! "range": [low, high], "admitted": [s, ...]}`, `low` ≤ `high`: the compaction of a run of closed
 //! sessions to a retired range (SRR; TESSERA v1.6 §1.5 'The disposition of a compacted session',
-//! L846, 'Monotonic IDs, retired ranges, and horizons', L857 to L859), `admitted` naming in
+//! L854, 'Monotonic IDs, retired ranges, and horizons', L865 to L867), `admitted` naming in
 //! ascending order, each once, the sessions of its run under which a key was admitted at the home.
 //! Which sessions its run holds, and whether `admitted` names them rightly, is the oracle's to
 //! judge. Versions 1 to 7 know no `compactRange`. Everything else is version 7's.
@@ -68,17 +68,17 @@
 //! Version 9 (TM6's slice 6h: the outbox lifecycle against the test journal and the test recipient
 //! of NonProduction mode, TESSERA v1.6 §6.4.1, §6.4.2, §6.4.5) adds the profile's `dispatch`,
 //! `"none"` or `"nonProduction"`, the latter with the `recipient`'s kind (`"idempotent"`,
-//! `"nonIdempotent"` or `"seenBeforeCreate"`, the defect of §7.6 L2658); the entry type
-//! `outboxControl` (OBC, §6.4.1 L1616), at least one change `{"effectId", "state", "attempt"}`,
-//! the state one of the lifecycle's (L1607); the events `journal`, a call of a home's leader to
+//! `"nonIdempotent"` or `"seenBeforeCreate"`, the defect of §7.6 L2669); the entry type
+//! `outboxControl` (OBC, §6.4.1 L1624), at least one change `{"effectId", "state", "attempt"}`,
+//! the state one of the lifecycle's (L1615); the events `journal`, a call of a home's leader to
 //! the test journal or the test's own reconciliation, and `recipient`, a dispatch to the test
 //! recipient, each with the answer the caller got or a fault. Versions 1 to 8 know none of these.
-//! It defines the refusal `"OutboxBacklogExceeded"` (§2.4 L1022), which the reader reads in every
+//! It defines the refusal `"OutboxBacklogExceeded"` (§2.4 L1030), which the reader reads in every
 //! version as the version 1 reader read it, a refusal's reason, and the oracle judges from version
 //! 9. Whether the changes follow the lifecycle and rest on the journal's answers, and whether the
 //! profile allows the events, is the oracle's to judge. Everything else is version 8's.
 //!
-//! Version 10 (TM6's slice 6j: §7.6's outbox cases, two effects in one request, L2659) adds
+//! Version 10 (TM6's slice 6j: §7.6's outbox cases, two effects in one request, L2670) adds
 //! `stock-1`'s request `sellOneFor: a andOneFor: b`, whose completion enqueues two instructions,
 //! so that one key's association holds two items. It is an operation of the specification, not
 //! a field or a record, so the reader reads it in every version, as it reads any binding, and the
@@ -86,7 +86,7 @@
 //! `replenish:reorderingBelow:` before version 9). Everything else is version 9's.
 //!
 //! Version 11 (TM6's slice 6m: TESSERA v1.6's third draft, a journal that does not know an item,
-//! §6.4.1 L1620) adds the `journal` event's op `"forget"`: the test making the journal fail its
+//! §6.4.1 L1628) adds the `journal` event's op `"forget"`: the test making the journal fail its
 //! assumption (§6.3), with an `effectId`, no home, and the answer `"forgotten"` or `"unknown"`
 //! (an effect the journal did not know) or a fault; and `authorize`'s answer `"unknown"` (no
 //! registration names the effect). Versions 1 to 10 know neither. Whether the journal's answers
@@ -95,7 +95,7 @@
 //!
 //! Version 12 (TM6's slice 6o) adds to the event `recipient` the `attempt` its call was sent under
 //! (from 1, as the journal's `authorized` answers number them) and `sent`, the time the leader sent
-//! it, on the scale of every event's `time` and no later than the event's own (§6.4.2 L1638: "A
+//! it, on the scale of every event's `time` and no later than the event's own (§6.4.2 L1646: "A
 //! worker lease expiring does not prove its earlier packet cannot arrive"). Both are always
 //! present, and versions 9 to 11 know neither. The reader therefore keeps, from version 12, the
 //! `time` of every event but an entry, and requires it of the `journal` and `recipient` events:
@@ -240,12 +240,12 @@ pub struct Binding {
     pub selector: String,
     pub args: Vec<Value>,
     pub block: Option<String>,
-    /// Version 3: the declared dependencies, in the request's order (edition 16's `BIND`'s last
+    /// Version 3: the declared dependencies, in the request's order (edition 17's `BIND`'s last
     /// element); `None` in versions 1 and 2, whose bindings declare nothing.
     pub declared: Option<Vec<Declared>>,
 }
 
-/// Whether a declared dependency is declared for reading or for testing alone (edition 16, R6:
+/// Whether a declared dependency is declared for reading or for testing alone (edition 17, R6:
 /// kind 1 a read, 2 a test).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DeclaredKind {
@@ -253,7 +253,7 @@ pub enum DeclaredKind {
     Test,
 }
 
-/// One declared dependency (version 3; edition 16's `[kind, reference]`, §1.2 rule 2): the kind,
+/// One declared dependency (version 3; edition 17's `[kind, reference]`, §1.2 rule 2): the kind,
 /// the OID and the timeline of its reference, and for a read of a version reference the home
 /// revision it names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -271,7 +271,7 @@ pub struct Query {
     pub receiver_timeline: Option<u64>,
     pub selector: String,
     pub args: Vec<Value>,
-    /// Version 3: the declared dependencies (edition 16's `QUERY`'s last element).
+    /// Version 3: the declared dependencies (edition 17's `QUERY`'s last element).
     pub declared: Option<Vec<Declared>>,
 }
 
@@ -433,10 +433,10 @@ pub struct EffectRecord {
     pub instruction: Value,
 }
 
-/// One member of a completion's dependency set (version 5; TESSERA v1.6 §1.3 L572, §2.1 L912): a
+/// One member of a completion's dependency set (version 5; TESSERA v1.6 §1.3 L579, §2.1 L920): a
 /// published object of the completion's own home that its evaluation read, tested or stored into,
 /// and its expected version, the checksum `C(TCE(OBJ))` of the version the evaluation read
-/// (edition 16 R0: `C` is the first 16 bytes of `H`; R3).
+/// (edition 17 R0: `C` is the first 16 bytes of `H`; R3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dependency {
     pub oid: Oid,
@@ -447,7 +447,7 @@ pub struct Dependency {
 /// `Unrecorded`, 1 `Committed`, 2 `Rejected`, 3 `ClosedSession`, 4 `RetiredRequest`, 5
 /// `SessionRetired` with no disposition, 6 with `NoAdmissions`, 7 with `HadAdmissions`; and in
 /// version 2 the port's edition MT-1's 8, `RetiredRequest` with `WasCommitted`, and 9, with
-/// `WasRejected` (decision T40: edition 16's answer 4 carries no disposition).
+/// `WasRejected` (decision T40: edition 17's answer 4 carries no disposition).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StatusCode(pub u8);
 
@@ -470,11 +470,11 @@ pub enum Observation {
         result: Value,
     },
     /// Version 3 (TM5's slice 5e1): an observation of publication, the log record OBP (§2.3
-    /// 'Observations of publication', L945-L957), which records its revision alone (§2.1 L910:
+    /// 'Observations of publication', L953-L965), which records its revision alone (§2.1 L918:
     /// "An observation of publication records its revision alone"), the entry's `revision`. Its
-    /// answers travel to the homes that asked and are not in the log (§2.3 L957). Versions 3 and
+    /// answers travel to the homes that asked and are not in the log (§2.3 L965). Versions 3 and
     /// 4 write it as a `strictObservation`, version 5 as a `publicationObservation` (TESSERA v1.6
-    /// L907: the type `PublicationObservation`).
+    /// L915: the type `PublicationObservation`).
     Publication,
 }
 
@@ -540,14 +540,14 @@ pub enum Record {
         session: u64,
     },
     /// Version 7: `sessionControl` `closeRange`, the closure of a certified range of sessions
-    /// `[low, high]` (RSC; §1.5 'Evidence for closing a session at a home', L821, L854 to L856):
+    /// `[low, high]` (RSC; §1.5 'Evidence for closing a session at a home', L829, L862 to L864):
     /// it closes every session of the range that the home had neither closed nor compacted, and
     /// records the whole range as certified coverage.
     SessionCloseRange {
         range: (u64, u64),
     },
     /// Version 8: `sessionControl` `compactRange`, the compaction of a run of closed sessions to
-    /// the retired range `[low, high]` (SRR; §1.5 L846, L857 to L859): its run is the sessions of
+    /// the retired range `[low, high]` (SRR; §1.5 L854, L865 to L867): its run is the sessions of
     /// the range that no earlier compaction retired, and `admitted` names, ascending, those of
     /// the run under which a key was admitted at the home; every other session of the run has
     /// `NoAdmissions`.
@@ -584,7 +584,7 @@ pub enum Record {
         number: u64,
         range: (u64, u64),
     },
-    /// Version 9: `outboxControl` (OBC; §6.4.1 L1616, "Each home-side state change is an
+    /// Version 9: `outboxControl` (OBC; §6.4.1 L1624, "Each home-side state change is an
     /// `OutboxControl` transition and may be batched"), one change or more, in order.
     OutboxControl {
         changes: Vec<OutboxChange>,
@@ -592,7 +592,7 @@ pub enum Record {
 }
 
 /// Version 9: an outbox item's home-side state that an `outboxControl` change names (§6.4.1
-/// L1607: Pending → Registered → Dispatching → Resolved → compacted, with UnresolvedDelivery
+/// L1615: Pending → Registered → Dispatching → Resolved → compacted, with UnresolvedDelivery
 /// beside Dispatching). An item is pending from the completion that enqueued it until a change
 /// names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -630,12 +630,12 @@ pub struct OutboxChange {
 /// Version 9: the kind of the test recipient (the header's `profile.recipient`; §6.4.2, §7.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecipientKind {
-    /// It offers `createIfAbsent` (§6.4.2 L1630).
+    /// It offers `createIfAbsent` (§6.4.2 L1638).
     Idempotent,
-    /// Each call makes an order (§6.4.2 L1638).
+    /// Each call makes an order (§6.4.2 L1646).
     NonIdempotent,
-    /// The defect of §7.6 L2658: it marks an effect ID seen before it creates the order, and so
-    /// "Writing 'seen' before creating the order is not equivalent" (§6.4.2 L1636).
+    /// The defect of §7.6 L2669: it marks an effect ID seen before it creates the order, and so
+    /// "Writing 'seen' before creating the order is not equivalent" (§6.4.2 L1644).
     SeenBeforeCreate,
 }
 
@@ -670,8 +670,8 @@ pub enum Delivered {
     Unknown,
 }
 
-/// Version 9: the resolution a test's `reconcile` asks for (§6.4.2 L1638: "Reconciliation may
-/// authorize a safe next action"; §6.4.1 L1616: it "either resolves the item or authorizes one
+/// Version 9: the resolution a test's `reconcile` asks for (§6.4.2 L1646: "Reconciliation may
+/// authorize a safe next action"; §6.4.1 L1624: it "either resolves the item or authorizes one
 /// further attempt").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resolution {
@@ -679,7 +679,7 @@ pub enum Resolution {
     Another,
 }
 
-/// Version 12: what a `reconcile` that resolves an item rests on, its `finding` (§6.4.2 L1640,
+/// Version 12: what a `reconcile` that resolves an item rests on, its `finding` (§6.4.2 L1648,
 /// v1.6's eighth draft: "A resolution stating that no order was made needs the finding above that a
 /// further attempt needs ... One that rests on an order found needs none").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -712,14 +712,14 @@ pub enum JournalCall {
     Lookup {
         effect_id: Oid,
     },
-    /// The test's own reconciliation, as the operator (§6.4.5 L1785); it names no home. From
+    /// The test's own reconciliation, as the operator (§6.4.5 L1793); it names no home. From
     /// version 12 one that resolves carries its finding, `None` before and with `another`.
     Reconcile {
         effect_id: Oid,
         resolution: Resolution,
         finding: Option<RestsOn>,
     },
-    /// Version 11: the test making the journal fail its assumption (§6.3, §6.4.1 L1620): from
+    /// Version 11: the test making the journal fail its assumption (§6.3, §6.4.1 L1628): from
     /// then the journal no longer knows the effect, nor the registration that named it. It names
     /// no home.
     Forget {
@@ -813,7 +813,7 @@ pub enum RecipientAnswer {
     Fault(Fault),
 }
 
-/// Version 12: what a `recipient` event says of its call's sending (§6.4.2 L1638): the attempt it
+/// Version 12: what a `recipient` event says of its call's sending (§6.4.2 L1646): the attempt it
 /// was sent under, an `authorized` answer's that its leader held, and when, on the scale of every
 /// event's `time` and no later than the event's own, which is the time it was handled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -876,7 +876,7 @@ pub enum Body {
     },
     /// Version 9: a dispatch of a home's leader to the test recipient (§6.4.2): `createIfAbsent`
     /// (an idempotent recipient, or the defect) or `create` (one without idempotency), the effect
-    /// ID, the instruction's `[homeId, revision, ordinal]` (§6.4.1 L1626), and the answer; from
+    /// ID, the instruction's `[homeId, revision, ordinal]` (§6.4.1 L1634), and the answer; from
     /// version 12 the call's sending, `None` in versions 9 to 11.
     Recipient {
         home: u64,
@@ -1170,7 +1170,7 @@ fn key(j: &Json) -> R<Key> {
 
 /// A binding's or a query's `declared`: required in version 3 (`[]` when it declares nothing), and
 /// unknown to versions 1 and 2. Each entry is `{"mode": "read" | "test", "ref", "timeline"}`, a
-/// read of a version reference with its `"revision"` (edition 16, R6: a reference of kind 7, or
+/// read of a version reference with its `"revision"` (edition 17, R6: a reference of kind 7, or
 /// with kind 1 one of kind 8). The order and the uniqueness R6 requires are not checked here.
 fn declared(j: &Json, version: u64) -> R<Option<Vec<Declared>>> {
     match (j.get("declared"), version >= 3) {
@@ -1285,7 +1285,7 @@ fn reason_number(j: &Json, name: &str) -> R<u32> {
 }
 
 /// A status observation's answer: R8's code, or a name. Version 1 knows the codes 0 to 7 of
-/// edition 16; version 2 also 8 and 9, the port's edition MT-1's `RetiredRequest` with
+/// edition 17; version 2 also 8 and 9, the port's edition MT-1's `RetiredRequest` with
 /// `WasCommitted` and with `WasRejected`.
 fn status_code(j: &Json, version: u64) -> R<StatusCode> {
     let named = |s: &str, disposition: Option<&Json>| -> R<u8> {
@@ -1368,14 +1368,14 @@ fn response(r: &Json, version: u64) -> R<Response> {
                      know"
                 ));
             }
-            // Version 5's refusal for the bound of the dependency set (Appendix A L3299).
+            // Version 5's refusal for the bound of the dependency set (Appendix A L3323).
             if reason == DEPENDENCY_SET_REFUSAL && version < 5 {
                 return Err(format!(
                     "notAdmitted with {reason:?}, which version {version} of the format does not \
                      know (version 5)"
                 ));
             }
-            // Version 9's refusal for the outbox quota (§2.4 L1022) is read in every version, as
+            // Version 9's refusal for the outbox quota (§2.4 L1030) is read in every version, as
             // the version 1 reader read it (a fixture of version 1 holds it): the oracle judges
             // it from version 9, which defines it.
             Response::NotAdmitted { reason }
@@ -1497,24 +1497,24 @@ const V2_TYPES: &[&str] = &[
 /// `installation`, and has no `installation`.
 const V3_TYPE: &str = "placementControl";
 
-/// The entry type version 5 adds: an observation of publication (TESSERA v1.6 L907), which
+/// The entry type version 5 adds: an observation of publication (TESSERA v1.6 L915), which
 /// versions 3 and 4 write as a `strictObservation`.
 const V5_TYPE: &str = "publicationObservation";
 
-/// Version 5's refusal of a delivery whose dependency set passes its bound (Appendix A L3299),
+/// Version 5's refusal of a delivery whose dependency set passes its bound (Appendix A L3323),
 /// as the format spells it.
 pub const DEPENDENCY_SET_REFUSAL: &str = "LimitExceeded(dependencySet)";
 
-/// The entry type version 9 adds: the outbox's control transitions (OBC, §6.4.1 L1616).
+/// The entry type version 9 adds: the outbox's control transitions (OBC, §6.4.1 L1624).
 const V9_TYPE: &str = "outboxControl";
 
 /// Version 9's refusal of an effect-producing request whose items do not fit what is left of the
-/// outbox quota (§2.4 L1022), as the format spells it.
+/// outbox quota (§2.4 L1030), as the format spells it.
 pub const OUTBOX_REFUSAL: &str = "OutboxBacklogExceeded";
 
 /// Version 9's `outboxControl` record: `{"changes": [{"effectId", "state", "attempt"}, ...]}`, at
 /// least one change, the effect ID as the hex of its 16 bytes and the state one of the lifecycle's
-/// (§6.4.1 L1607). Which item a change may name and in what order is the oracle's to judge.
+/// (§6.4.1 L1615). Which item a change may name and in what order is the oracle's to judge.
 fn outbox_changes(r: &Json) -> R<Vec<OutboxChange>> {
     let Json::Arr(items) = field(r, "changes")? else {
         return Err("\"changes\" is not an array".into());
@@ -1542,7 +1542,7 @@ fn outbox_changes(r: &Json) -> R<Vec<OutboxChange>> {
                 other => {
                     return Err(at(format!(
                         "a state {other:?}, not one of the lifecycle's (registered, dispatching, \
-                         resolved, unresolvedDelivery, compacted; §6.4.1 L1607)"
+                         resolved, unresolvedDelivery, compacted; §6.4.1 L1615)"
                     )));
                 }
             };
@@ -1555,7 +1555,7 @@ fn outbox_changes(r: &Json) -> R<Vec<OutboxChange>> {
         .collect()
 }
 
-/// A completion's `dependencies` (version 5; TESSERA v1.6 §1.3 L572, §2.1 L912): always present,
+/// A completion's `dependencies` (version 5; TESSERA v1.6 §1.3 L579, §2.1 L920): always present,
 /// `[]` where the evaluation read no published object of its home; each `{"oid", "version"}`, the
 /// OID as the hex of its 16 bytes and the version as the hex of `C(TCE(OBJ))`, 16 bytes (edition
 /// 16 R0, R3). Versions 1 to 4 do not know it. The order and the uniqueness the format requires
@@ -1597,7 +1597,7 @@ fn dependencies(r: &Json, version: u64) -> R<Option<Vec<Dependency>>> {
                 oid: oid_field(d, "oid").map_err(at)?,
                 version: version.try_into().map_err(|_| {
                     at(
-                        "\"version\" is not the hex of 16 bytes, C(TCE(OBJ)) (edition 16 R0, \
+                        "\"version\" is not the hex of 16 bytes, C(TCE(OBJ)) (edition 17 R0, \
                         R3)"
                         .into(),
                     )
@@ -1681,7 +1681,7 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
                 dependencies: dependencies(r, version)?,
             }
         }
-        // Version 5 (TESSERA v1.6 L907): the record is versions 3's and 4's.
+        // Version 5 (TESSERA v1.6 L915): the record is versions 3's and 4's.
         "publicationObservation" => match string(r, "observation")?.as_str() {
             "publication" => Record::StrictObservation(Observation::Publication),
             other => {
@@ -1716,12 +1716,12 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
                         }
                     },
                 },
-                // §2.3 L957: "The entry records its revision", and nothing else of it is logged.
+                // §2.3 L965: "The entry records its revision", and nothing else of it is logged.
                 "publication" if (3..5).contains(&version) => Observation::Publication,
                 "publication" if version >= 5 => {
                     return Err(format!(
                         "an observation of publication typed strictObservation, which version \
-                         {version} of the format types publicationObservation (TESSERA v1.6 L907)"
+                         {version} of the format types publicationObservation (TESSERA v1.6 L915)"
                     ));
                 }
                 "publication" => {
@@ -2272,7 +2272,7 @@ fn journal(j: &Json, version: u64) -> R<Body> {
 }
 
 /// Version 9's event `recipient` (the format's 'Events'): `op` `createIfAbsent` or `create`, the
-/// effect ID, `order` `[homeId, revision, ordinal]` (§6.4.1 L1626) and the answer, or a fault, or
+/// effect ID, `order` `[homeId, revision, ordinal]` (§6.4.1 L1634) and the answer, or a fault, or
 /// the defect's `crashed`. Which op and answers the profile's recipient allows is the oracle's
 /// to judge. From version 12 also the call's `attempt` and `sent` ([`Sending`]), whatever the
 /// answer, `sent` no later than the event's `time`; versions 9 to 11 know neither.
@@ -2323,7 +2323,7 @@ fn recipient(j: &Json, version: u64) -> R<Body> {
         }
         _ => {
             return Err(at(
-                "\"order\" is not [homeId, revision, ordinal] (§6.4.1 L1626)".into(),
+                "\"order\" is not [homeId, revision, ordinal] (§6.4.1 L1634)".into(),
             ));
         }
     };

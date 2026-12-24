@@ -1,4 +1,4 @@
-"Spike (c) of TM0, as tests: SpikeTce against the vectors of TESSERA's reproducibility part, edition 16 (spec/TESSERA-A1-edition-16-vectors.json): TCE-01 to TCE-14 encoded byte for byte and decoded back, TCE-BAD-01 to TCE-BAD-10 rejected by the decoder, the values VAL-01 to VAL-08 written as R2's arrays of a kind and its fields, and the request key KEY-01. The hex texts are copied from the vector file; the vectors' SHA-384 digests are not checked yet, since the image has no SHA-384 (TM1)."
+"Spike (c) of TM0, as tests: SpikeTce against the vectors of TESSERA's reproducibility part, edition 17 (spec/TESSERA-A1-edition-17-vectors.json): TCE-01 to TCE-14 encoded byte for byte and decoded back, TCE-BAD-01 to TCE-BAD-10 rejected by the decoder, the values VAL-01 to VAL-08 written as R2's arrays of a kind and its fields, and the request key KEY-01. The hex texts are copied from the vector file; the vectors' SHA-384 digests are not checked yet, since the image has no SHA-384 (TM1)."
 Class {
 	#name : #SpikeTceTest,
 	#superclass : #TestCase,

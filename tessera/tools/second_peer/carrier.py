@@ -1,4 +1,4 @@
-"""The carrier of a secure channel (R9.4): TLS 1.3 over OpenSSL's libssl, as edition 16 fixes it.
+"""The carrier of a secure channel (R9.4): TLS 1.3 over OpenSSL's libssl, as edition 17 fixes it.
 
 One group, one cipher suite, one signature scheme, no ticket, no resumption, no early data. The
 initiator completes the handshake's own checks and takes nothing else from the certificate. TLS

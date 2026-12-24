@@ -148,7 +148,7 @@ TesseraAuthorityTest >> grantedOf: anAuthority at: aReading [
 
 { #category : #tests }
 TesseraAuthorityTest >> testATransitionGrantsAtMostThreeOnePerScope [
-	"§6.4.3 L1703, L1705; Appendix A: at most 3 grants in one transition; §7.6 L2712: a second request for a scope waits for the next transition."
+	"§6.4.3 L1711, L1713; Appendix A: at most 3 grants in one transition; §7.6 L2723: a second request for a scope waits for the next transition."
 	| authority |
 	authority := self authorityOn: self memoryStore incarnation: 1 machines: 5.
 	#(#(1 1) #(2 2) #(1 3) #(3 4) #(4 5)) do: [ :each | self assert: (authority requestLease: (self request: each first id: each last) at: 0) equals: #waiting ].
@@ -160,7 +160,7 @@ TesseraAuthorityTest >> testATransitionGrantsAtMostThreeOnePerScope [
 
 { #category : #tests }
 TesseraAuthorityTest >> testARequestDuringAnOutstandingTransitionWaitsForTheNext [
-	"§6.4.3 L1705, L1719; §7.6 L2711: the grants of a transition are fixed when it is proposed; a request arriving meanwhile, and a repeat of a waiting one, wait in one queue in arrival order."
+	"§6.4.3 L1713, L1727; §7.6 L2722: the grants of a transition are fixed when it is proposed; a request arriving meanwhile, and a repeat of a waiting one, wait in one queue in arrival order."
 	| authority token granted |
 	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
 	authority requestLease: (self request: 1 id: 1) at: 0.
@@ -177,7 +177,7 @@ TesseraAuthorityTest >> testARequestDuringAnOutstandingTransitionWaitsForTheNext
 
 { #category : #tests }
 TesseraAuthorityTest >> testACrashBetweenProposalAndCommitGivesNothingOut [
-	"§7.6 L2711: a transition's grants are given whole or not at all; a crash between its proposal and its commit records nothing and gives nothing, and the voter asks again."
+	"§7.6 L2722: a transition's grants are given whole or not at all; a crash between its proposal and its commit records nothing and gives nothing, and the voter asks again."
 	| store authority token again |
 	store := self memoryStore.
 	authority := self authorityOn: store incarnation: 1 machines: 3.
@@ -195,7 +195,7 @@ TesseraAuthorityTest >> testACrashBetweenProposalAndCommitGivesNothingOut [
 
 { #category : #tests }
 TesseraAuthorityTest >> testARepeatIsAnsweredWithTheRecordedGrantUntilTheGuardEnds [
-	"§6.4.3 L1706: a request already granted is answered with the recorded grant, whose duration the holder measures from its first sending; the TESSERA session's decision on 4f's Q1: a repeat after Δ_guard on the authority's clock is refused, since request IDs are unique for a holder's life."
+	"§6.4.3 L1714: a request already granted is answered with the recorded grant, whose duration the holder measures from its first sending; the TESSERA session's decision on 4f's Q1: a repeat after Δ_guard on the authority's clock is refused, since request IDs are unique for a holder's life."
 	| authority statement |
 	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
 	authority requestLease: (self request: 1 id: 1) at: 0.
@@ -209,7 +209,7 @@ TesseraAuthorityTest >> testARepeatIsAnsweredWithTheRecordedGrantUntilTheGuardEn
 
 { #category : #tests }
 TesseraAuthorityTest >> testALeaseIsAStatementOfTypeThirteenForOneHolder [
-	"Edition 16 R9.3, type 13 (TS-STMT-04's shape): subject [null, null, group], fence [7, servingEpoch], body [holder, request, duration in milliseconds], signed by the authority as role 2; one statement per holder, never a batch (L2009)."
+	"Edition 17 R9.3, type 13 (TS-STMT-04's shape): subject [null, null, group], fence [7, servingEpoch], body [holder, request, duration in milliseconds], signed by the authority as role 2; one statement per holder, never a batch (L2020)."
 	| authority granted statement |
 	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
 	authority requestLease: (self request: 1 id: 7) at: 0.
@@ -230,7 +230,7 @@ TesseraAuthorityTest >> testALeaseIsAStatementOfTypeThirteenForOneHolder [
 
 { #category : #tests }
 TesseraAuthorityTest >> testLeaseRequestsAreRefusedOutsideTheGroup [
-	"§6.4.3 L1703: a lease names one group of the lineage and its holder a voter of it (the port believes the claimed machine ID until TM7, 4f's Q8); R9.3: the request ID is 16 bytes; Appendix A, Restore fencing: the lineage records mechanisms 2 and 3 (L2551)."
+	"§6.4.3 L1711: a lease names one group of the lineage and its holder a voter of it (the port believes the claimed machine ID until TM7, 4f's Q8); R9.3: the request ID is 16 bytes; Appendix A, Restore fencing: the lineage records mechanisms 2 and 3 (L2562)."
 	| authority |
 	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
 	self should: [ authority requestLease: (self request: 4 id: 1) at: 0 ] raise: TesseraAuthorityRefused.
@@ -243,7 +243,7 @@ TesseraAuthorityTest >> testLeaseRequestsAreRefusedOutsideTheGroup [
 
 { #category : #tests }
 TesseraAuthorityTest >> testAReplayRestoresEveryAct [
-	"§7.2 L2381; L1561, L3335: every act is recorded before it is answered, so an authority restarted on its journal knows its homes, incarnations, ranges, sessions and their closures, a scaled T_session, its grants and its clock, and goes on from them; its genesis's voters and lease hold, whatever the restart passes."
+	"§7.2 L2392; L1569, L3359: every act is recorded before it is answered, so an authority restarted on its journal knows its homes, incarnations, ranges, sessions and their closures, a scaled T_session, its grants and its clock, and goes on from them; its genesis's voters and lease hold, whatever the restart passes."
 	| store authority home oids alice bob again |
 	store := self memoryStore.
 	authority := self authorityOn: store incarnation: 1 machines: 3.
@@ -296,7 +296,7 @@ TesseraAuthorityTest >> testTheClockIsRecordedOnceAMinuteAndSurvivesARestart [
 
 { #category : #tests }
 TesseraAuthorityTest >> testAJournalOfAnotherDeploymentIsRefused [
-	"Item 7, L1578: the genesis fixes the deployment; an authority started for another on that journal refuses to start."
+	"Item 7, L1586: the genesis fixes the deployment; an authority started for another on that journal refuses to start."
 	| store authority |
 	store := self memoryStore.
 	authority := self authorityOn: store incarnation: 1 machines: 3.
@@ -308,7 +308,7 @@ TesseraAuthorityTest >> testAJournalOfAnotherDeploymentIsRefused [
 
 { #category : #tests }
 TesseraAuthorityTest >> testAFileJournalCutsATornLastRecord [
-	"L1563, §7.3: the journal in files (TesseraFileStore under the prefix authority) syncs each record before the act is answered; a crash during an append leaves a torn last record, which opening cuts, and the authority goes on from the records before it."
+	"L1571, §7.3: the journal in files (TesseraFileStore under the prefix authority) syncs each record before the act is answered; a crash during an append leaves a torn last record, which opening cuts, and the authority goes on from the records before it."
 	| disk authority path again |
 	disk := TesseraMemoryDisk empty.
 	authority := TesseraAuthority new
@@ -351,7 +351,7 @@ TesseraAuthorityTest >> testTheLeaseValuesOfAppendixA [
 
 { #category : #tests }
 TesseraAuthorityTest >> testAStoppedAuthorityRefusesEveryActAndARestartReplays [
-	"TM4's slice 4f3; §7.2 L2381, L2387, §7.6 L2711: an authority stopped in place refuses every act (TesseraAuthorityUnavailable) and records nothing; restarted, it replays its journal under the writer's next incarnation and knows what it recorded, has forgotten what waited and what was outstanding, refuses a commit of a transition proposed before the crash, and never gives a token twice."
+	"TM4's slice 4f3; §7.2 L2392, L2398, §7.6 L2722: an authority stopped in place refuses every act (TesseraAuthorityUnavailable) and records nothing; restarted, it replays its journal under the writer's next incarnation and knows what it recorded, has forgotten what waited and what was outstanding, refuses a commit of a transition proposed before the crash, and never gives a token twice."
 	| store authority home oids oid alice statement token size |
 	store := self memoryStore.
 	authority := self authorityOn: store incarnation: 1 machines: 3.
@@ -377,7 +377,7 @@ TesseraAuthorityTest >> testAStoppedAuthorityRefusesEveryActAndARestartReplays [
 	self assert: (authority incarnationOf: home) equals: 1.
 	self assert: (authority homeOfOid: oid) equals: home.
 	self assert: (authority stateOfSession: alice) equals: #open.
-	self assert: (authority requestLease: (self request: 1 id: 1) at: 3000) = statement description: 'the grant is answered with its recorded statement (L1706)'.
+	self assert: (authority requestLease: (self request: 1 id: 1) at: 3000) = statement description: 'the grant is answered with its recorded statement (L1714)'.
 	self assert: authority waitingCount equals: 0.
 	self should: [ authority commitGrants: token at: 3000 ] raise: TesseraAuthorityRefused.
 	self assert: (authority requestLease: (self request: 2 id: 2) at: 3000) equals: #waiting.
@@ -497,7 +497,7 @@ TesseraAuthorityTest >> testTheDeploymentsHomesAreMadeOnceAndTravelInItsFacts [
 
 { #category : #tests }
 TesseraAuthorityTest >> testClosedRunsSplitAtAnOpenSessionAndOnlyClosedRangesAreCertified [
-	"§1.5 L821, L866, L3242 (TM6's slice 6b): the authority answers the maximal runs closed at or above an ID, each its own type-3 statement, as many as asked with whether more remain; an open session splits them, and a range that holds it, or an ID not issued, is not certified. The first run is whole where the ID lies within it (TM7's slice 7i). A close of a session already closed is answered with the certification of its run, whoever asks."
+	"§1.5 L829, L874, L3266 (TM6's slice 6b): the authority answers the maximal runs closed at or above an ID, each its own type-3 statement, as many as asked with whether more remain; an open session splits them, and a range that holds it, or an ID not issued, is not certified. The first run is whole where the ID lies within it (TM7's slice 7i). A close of a session already closed is answered with the certification of its run, whoever asks."
 	| authority ids answer bodies cut range |
 	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
 	ids := (1 to: 5) collect: [ :each | (TesseraStatement fromSigned: (authority issueSessionTo: 'caller-A' utf8Encoded)) body first ].
@@ -528,7 +528,7 @@ TesseraAuthorityTest >> testClosedRunsSplitAtAnOpenSessionAndOnlyClosedRangesAre
 
 { #category : #tests }
 TesseraAuthorityTest >> testAtItsBoundTheAuthorityIssuesNoSessionUntilOneCloses [
-	"§1.5 L813, §7.3 L2541 (the authority's half; TM6's slice 6b): with as many sessions open as its bound allows (scaled to 3 here, decision T64; ABND recorded), a request for a session is refused with LimitExceeded(openSessions) and nothing is issued or recorded; once one closes, a session is issued. The bound and the runs survive a restart."
+	"§1.5 L820, §7.3 L2552 (the authority's half; TM6's slice 6b): with as many sessions open as its bound allows (scaled to 3 here, decision T64; ABND recorded), a request for a session is refused with LimitExceeded(openSessions) and nothing is issued or recorded; once one closes, a session is issued. The bound and the runs survive a restart."
 	| store authority ids size issued |
 	store := self memoryStore.
 	authority := self authorityOn: store incarnation: 1 machines: 3.
@@ -556,7 +556,7 @@ TesseraAuthorityTest >> testAtItsBoundTheAuthorityIssuesNoSessionUntilOneCloses 
 
 { #category : #tests }
 TesseraAuthorityTest >> testAnExpiredSessionClosesBeforeTheNextActAnswers [
-	"§1.5 L812 (TM6's slice 6b): the authority closes an open session whose lifetime has ended before it answers its next act, whatever the act, so that no answer shows it open past its lifetime: here a lifetime shortened under it, which closes the session at the next act (ACLS at the clock's reading), its runs then certified; and a lease act that moves the clock closes what expired by then, which closeExpiredAt: at that reading then no longer answers. A restart replays the closures."
+	"§1.5 L819 (TM6's slice 6b): the authority closes an open session whose lifetime has ended before it answers its next act, whatever the act, so that no answer shows it open past its lifetime: here a lifetime shortened under it, which closes the session at the next act (ACLS at the clock's reading), its runs then certified; and a lease act that moves the clock closes what expired by then, which closeExpiredAt: at that reading then no longer answers. A restart replays the closures."
 	| store authority first second size closures |
 	store := self memoryStore.
 	authority := self authorityOn: store incarnation: 1 machines: 3.
@@ -584,7 +584,7 @@ TesseraAuthorityTest >> testAnExpiredSessionClosesBeforeTheNextActAnswers [
 
 { #category : #tests }
 TesseraAuthorityTest >> testTheAuthoritysRangeCertificationHasTheFormOfTSSTMT01 [
-	"Edition 16's TS-STMT-01 is the certification of the sessions 1001 to 2000 (type 3, fence [2, 2000], body [1001, 2000]); with those thousand sessions issued and closed, the authority's certification of the range has that type, fence and body (TM6's slice 6b; its deployment, signer and signature are its own, TesseraTrustTest checks the record's bytes against the vector's), and the closed runs from 1001 are that one range."
+	"Edition 17's TS-STMT-01 is the certification of the sessions 1001 to 2000 (type 3, fence [2, 2000], body [1001, 2000]); with those thousand sessions issued and closed, the authority's certification of the range has that type, fence and body (TM6's slice 6b; its deployment, signer and signature are its own, TesseraTrustTest checks the record's bytes against the vector's), and the closed runs from 1001 are that one range."
 	| authority statement runs |
 	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
 	1 to: 1000 do: [ :each | authority issueSessionTo: 'caller-A' utf8Encoded ].
@@ -601,7 +601,7 @@ TesseraAuthorityTest >> testTheAuthoritysRangeCertificationHasTheFormOfTSSTMT01 
 
 { #category : #tests }
 TesseraAuthorityTest >> testAnIdNeverIssuedIsNeverClosedNorCertified [
-	"§1.5 L821 and the decision T65 (the administrator, 2026-12-16): a close of a session already closed is answered whoever asks, but an ID never issued is never certified closed. A close of one is refused and records nothing, so the closed runs hold only IDs at or below the highest issued, a replay finds none, and the ID, issued later, opens and closes as any other (TM6's slice 6b)."
+	"§1.5 L829 and the decision T65 (the administrator, 2026-12-16): a close of a session already closed is answered whoever asks, but an ID never issued is never certified closed. A close of one is refused and records nothing, so the closed runs hold only IDs at or below the highest issued, a replay finds none, and the ID, issued later, opens and closes as any other (TM6's slice 6b)."
 	| store authority ids runs above below again next |
 	store := self memoryStore.
 	authority := self authorityOn: store incarnation: 1 machines: 3.
@@ -633,7 +633,7 @@ TesseraAuthorityTest >> testAnIdNeverIssuedIsNeverClosedNorCertified [
 
 { #category : #'gate runs' }
 TesseraAuthorityTest >> openSessionsAtTheAuthoritysCount [
-	"The run at the profile's count that decision T64 asks for, apart from the suites, whose step budget it passes (§1.5 L813, §7.3 L2541, Appendix A L3328; TM6's slice 6z): 100,000 sessions open at the identity authority under its default bound, the profile's (TesseraProfile openSessionsAtTheAuthority), the next request refused LimitExceeded(openSessions) with nothing recorded, and the same count open after a restart, which replays the journal. The journal's store holds 256 MiB here, the suites' 1 MB being too small for 100,000 records. Run apart from the suites: (TesseraAuthorityTest selector: #testAtItsBoundTheAuthorityIssuesNoSessionUntilOneCloses) setUp; openSessionsAtTheAuthoritysCount. Answers { the sessions open. the refusal's text, or nil. whether the refusal recorded nothing. the sessions open after the restart. the journal's bytes. the microseconds it took }."
+	"The run at the profile's count that decision T64 asks for, apart from the suites, whose step budget it passes (§1.5 L820, §7.3 L2552, Appendix A L3352; TM6's slice 6z): 100,000 sessions open at the identity authority under its default bound, the profile's (TesseraProfile openSessionsAtTheAuthority), the next request refused LimitExceeded(openSessions) with nothing recorded, and the same count open after a restart, which replays the journal. The journal's store holds 256 MiB here, the suites' 1 MB being too small for 100,000 records. Run apart from the suites: (TesseraAuthorityTest selector: #testAtItsBoundTheAuthorityIssuesNoSessionUntilOneCloses) setUp; openSessionsAtTheAuthoritysCount. Answers { the sessions open. the refusal's text, or nil. whether the refusal recorded nothing. the sessions open after the restart. the journal's bytes. the microseconds it took }."
 	| store authority count started size refused |
 	store := TesseraMemoryStore node: 0 quota: 256 * 1024 * 1024.
 	authority := self authorityOn: store incarnation: 1 machines: 3.

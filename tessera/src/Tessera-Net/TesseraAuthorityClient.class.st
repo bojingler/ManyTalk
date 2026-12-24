@@ -71,7 +71,7 @@ TesseraAuthorityClient >> nextWithin: someMillis [
 
 { #category : #requests }
 TesseraAuthorityClient >> close: aSession as: aCallerName [
-	"Close aSession at the authority at its caller aCallerName's request (§1.5 L823: 'close at the authority to close everywhere'; wire record 3, closeRequest:session:; TM6's slice 6k): the authority's certification of the closed run that holds it (type 3). Homes learn of it from their own requests for certification (TesseraNodeLoop askCertification:)."
+	"Close aSession at the authority at its caller aCallerName's request (§1.5 L831: 'close at the authority to close everywhere'; wire record 3, closeRequest:session:; TM6's slice 6k): the authority's certification of the closed run that holds it (type 3). Homes learn of it from their own requests for certification (TesseraNodeLoop askCertification:)."
 	^ (self expect: #closed from: (self ask: (TesseraAuthorityWire closeRequest: aCallerName session: aSession))) at: 2
 ]
 

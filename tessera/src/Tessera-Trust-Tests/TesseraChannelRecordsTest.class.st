@@ -1,4 +1,4 @@
-"The records of secure channels, enrollment and key rotation against edition 16, R9.4 to R9.6 (TM7's slice 7b): TS-CHCTX-01 and -02 with the digests that are the exporter's contexts, TS-CHPROOF-01 to -03, TS-ESEC-01 and -02 with the secrets derived from the test master, TS-ENROLL-01 and TS-ROTATE-01 with their codes under those secrets, TS-MCRED-05 and -06 and TS-FLOOR-02, which answer them, and TS-OPENLEN-01 and -02; and the port's own context vectors of edition MT-3, which name the profile version MT-P0-1-v6. The codes and the secrets are computed here from SHA-384 by RFC 2104 and RFC 5869 (hmac:of:, secretFor:), apart from the runtime's primitives, which TM7's slice 7a brings. Besides: a proof verified and refused, a request that speaks for its connection and one that does not, and malformed records of each kind."
+"The records of secure channels, enrollment and key rotation against edition 17, R9.4 to R9.6 (TM7's slice 7b): TS-CHCTX-01 and -02 with the digests that are the exporter's contexts, TS-CHPROOF-01 to -03, TS-ESEC-01 and -02 with the secrets derived from the test master, TS-ENROLL-01 and TS-ROTATE-01 with their codes under those secrets, TS-MCRED-05 and -06 and TS-FLOOR-02, which answer them, and TS-OPENLEN-01 and -02; and the port's own context vectors of edition MT-3, which name the profile version MT-P0-1-v6. The codes and the secrets are computed here from SHA-384 by RFC 2104 and RFC 5869 (hmac:of:, secretFor:), apart from the runtime's primitives, which TM7's slice 7a brings. Besides: a proof verified and refused, a request that speaks for its connection and one that does not, and malformed records of each kind."
 Class {
 	#name : #TesseraChannelRecordsTest,
 	#superclass : #TestCase,
@@ -129,15 +129,15 @@ TesseraChannelRecordsTest >> suite [
 ]
 
 { #category : #tests }
-TesseraChannelRecordsTest >> testTheContextsOfEdition16 [
+TesseraChannelRecordsTest >> testTheContextsOfEdition17 [
 	"TS-CHCTX-01 and TS-CHCTX-02, and their digests, the contexts of the exporter."
 	| channel enrollment |
-	channel := TesseraChannelContext of: (self channelUnder: 'P0-default-22').
-	self assert: (self hexOf: channel bytes) equals: '87182d014d50302d64656661756c742d32324c6465706c6f796d656e742d310182466e6f64652d3182010382466e6f64652d32820103'.
-	self assert: (self hexOf: channel exporterContext) equals: '6d12bac94497f9273e3555966363d808bc440e2f66c70669463be40615d58703e4e14cb69a9a0417fa72fa99fae9e861'.
-	enrollment := TesseraChannelContext of: (self enrollmentUnder: 'P0-default-22').
-	self assert: (self hexOf: enrollment bytes) equals: '87182d014d50302d64656661756c742d32324c6465706c6f796d656e742d310182466e6f64652d338208f6824b617574686f726974792d318202f6'.
-	self assert: (self hexOf: enrollment exporterContext) equals: 'd804eb25a25834852b479e12657c10c6da9ce2051be547fa52160fda9c5e47f7c5149996f603f76b6b1601d7ca4fc999'.
+	channel := TesseraChannelContext of: (self channelUnder: 'P0-default-23').
+	self assert: (self hexOf: channel bytes) equals: '87182d014d50302d64656661756c742d32334c6465706c6f796d656e742d310182466e6f64652d3182010382466e6f64652d32820103'.
+	self assert: (self hexOf: channel exporterContext) equals: 'ba1541789fe55088b735e500007642306b41027045bca4dd3ed3567301300afb98ace6b670b37be95cbe2cdca074395d'.
+	enrollment := TesseraChannelContext of: (self enrollmentUnder: 'P0-default-23').
+	self assert: (self hexOf: enrollment bytes) equals: '87182d014d50302d64656661756c742d32334c6465706c6f796d656e742d310182466e6f64652d338208f6824b617574686f726974792d318202f6'.
+	self assert: (self hexOf: enrollment exporterContext) equals: '218bd97f18b3d1ff86e03f10046fd37990683ff3d82846e98b803ed8a634726a38115f39561475a6fd57dfd72d4e8abe'.
 	self assert: TesseraTrustRecords exporterLabel equals: 'EXPORTER-TESSERA-TS1-channel'.
 	self assert: TesseraTrustRecords exporterLength equals: 48
 ]
@@ -158,9 +158,9 @@ TesseraChannelRecordsTest >> testTheContextsOfThePortsEdition [
 { #category : #tests }
 TesseraChannelRecordsTest >> testAContextAnswersItsParts [
 	| context enrollment |
-	context := TesseraChannelContext fromBytes: (TesseraTce encode: (self channelUnder: 'P0-default-22')).
+	context := TesseraChannelContext fromBytes: (TesseraTce encode: (self channelUnder: 'P0-default-23')).
 	self assert: context suiteNumber equals: 1.
-	self assert: context profile equals: 'P0-default-22'.
+	self assert: context profile equals: 'P0-default-23'.
 	self assert: context deployment = self deployment.
 	self assert: context lineage equals: 1.
 	self assert: context initiator utf8Decoded equals: 'node-1'.
@@ -168,7 +168,7 @@ TesseraChannelRecordsTest >> testAContextAnswersItsParts [
 	self assert: context responder utf8Decoded equals: 'node-2'.
 	self assert: context responderRole = { 1. 3 }.
 	self deny: context isEnrollment.
-	enrollment := TesseraChannelContext of: (self enrollmentUnder: 'P0-default-22').
+	enrollment := TesseraChannelContext of: (self enrollmentUnder: 'P0-default-23').
 	self assert: enrollment isEnrollment.
 	self assert: enrollment responderRole = { 2. nil }
 ]
@@ -183,22 +183,22 @@ TesseraChannelRecordsTest >> testAMalformedContextIsRefused [
 	authority := TesseraTrustRecords identityAuthority.
 	self should: [ TesseraChannelContext fromBytes: #[1 2 3] ] raise: TesseraTrustRefused.
 	self should: [ TesseraChannelContext fromBytes: nil ] raise: TesseraTrustRefused.
-	self should: [ TesseraChannelContext fromBytes: (TesseraTce encode: (self channelUnder: 'P0-default-22')) , #[0] ] raise: TesseraTrustRefused.
+	self should: [ TesseraChannelContext fromBytes: (TesseraTce encode: (self channelUnder: 'P0-default-23')) , #[0] ] raise: TesseraTrustRefused.
 	self should: [ TesseraChannelContext of: { 45. 1. self deployment. self deployment. 1. { node. replica } } ] raise: TesseraTrustRefused.
 	{ { { 1. nil }. replica }. { { 9. nil }. replica }. { replica. enrollee }. { enrollee. enrollee }. { enrollee. replica }. { { 8. 3 }. authority } } do: [ :each |
 		self
-			should: [ TesseraChannelContext of: (TesseraTrustRecords channelContextSuite: 1 profile: 'P0-default-22' deployment: self deployment lineage: 1 initiator: { node. each first } responder: { node. each last }) ]
+			should: [ TesseraChannelContext of: (TesseraTrustRecords channelContextSuite: 1 profile: 'P0-default-23' deployment: self deployment lineage: 1 initiator: { node. each first } responder: { node. each last }) ]
 			raise: TesseraTrustRefused ]
 ]
 
 { #category : #tests }
-TesseraChannelRecordsTest >> testTheProofsOfEdition16 [
+TesseraChannelRecordsTest >> testTheProofsOfEdition17 [
 	"TS-CHPROOF-01, -02 and -03."
 	| binding |
 	binding := self from: 0 size: 48.
 	self
-		assert: (self hexOf: (TesseraTce encode: (TesseraTrustRecords channelProofSide: 0 binding: binding own: self node1 identity peer: self node2 identity)))
-		equals: '85182e005830000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f58309a372bb81501024fe6fff2bbaf83ac63535203b066a9011652e74a5d00f14928b3d0dfb2881c0cd979ed8f40b7eeedf0583087ed43bbcfc48bb0f7f076b350a58a0ac43f5357323d0dd86017f31ea5cb7330222f98ae8566cafc1de50dd1b0a4304a'.
+		assert: (self hexOf: (TesseraTce encode: (TesseraTrustRecords channelProofSide: 0 binding: binding own: self node1 identity peer: nil)))
+		equals: '85182e005830000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f58309a372bb81501024fe6fff2bbaf83ac63535203b066a9011652e74a5d00f14928b3d0dfb2881c0cd979ed8f40b7eeedf0f6'.
 	self
 		assert: (self hexOf: (TesseraTce encode: (TesseraTrustRecords channelProofSide: 1 binding: binding own: self node2 identity peer: self node1 identity)))
 		equals: '85182e015830000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f583087ed43bbcfc48bb0f7f076b350a58a0ac43f5357323d0dd86017f31ea5cb7330222f98ae8566cafc1de50dd1b0a4304a58309a372bb81501024fe6fff2bbaf83ac63535203b066a9011652e74a5d00f14928b3d0dfb2881c0cd979ed8f40b7eeedf0'.
@@ -238,7 +238,7 @@ TesseraChannelRecordsTest >> testAMalformedProofIsRefused [
 ]
 
 { #category : #tests }
-TesseraChannelRecordsTest >> testTheEnrollmentSecretsOfEdition16 [
+TesseraChannelRecordsTest >> testTheEnrollmentSecretsOfEdition17 [
 	"TS-ESEC-01 and -02: the info of the secret, and the secret that HKDF derives from it, unrelated for another provisioning number."
 	self assert: (self hexOf: (TesseraTce encode: (self enrollmentSecretInfo: 1))) equals: '861830014c6465706c6f796d656e742d3101466e6f64652d3301'.
 	self assert: (self hexOf: (self secretFor: 1)) equals: '2d9ffdffbb8a03c006b8e280cf1cee271b2c7e3e3878f1f6fbf5521fdec050f57b6475c7109521ea03c60f816b769b48'.
@@ -247,7 +247,7 @@ TesseraChannelRecordsTest >> testTheEnrollmentSecretsOfEdition16 [
 ]
 
 { #category : #tests }
-TesseraChannelRecordsTest >> testTheEnrollmentOfEdition16 [
+TesseraChannelRecordsTest >> testTheEnrollmentOfEdition17 [
 	"TS-ENROLL-01 with its code, and TS-MCRED-05, the credential issued on it."
 	| request |
 	request := TesseraEnrollment of: self enroll01.
@@ -258,7 +258,7 @@ TesseraChannelRecordsTest >> testTheEnrollmentOfEdition16 [
 ]
 
 { #category : #tests }
-TesseraChannelRecordsTest >> testTheRotationOfEdition16 [
+TesseraChannelRecordsTest >> testTheRotationOfEdition17 [
 	"TS-ROTATE-01 with its code, TS-MCRED-06, the credential issued on it, and TS-FLOOR-02, the floor of the transition: TS-FLOOR-01's with TS-MCRED-05 added."
 	| request replaced revoked floor |
 	request := TesseraRotation of: self rotate01.
@@ -302,13 +302,13 @@ TesseraChannelRecordsTest >> testARequestIsToldByItsType [
 TesseraChannelRecordsTest >> testARequestSpeaksForItsConnection [
 	"Check 2 of R9.5 and of R9.6: the suite, deployment, lineage and machine of the request are the context's, and its binding is this connection's exporter. A secure channel's context serves no request. The key it names signs it, with the record's own context string."
 	| context request binding |
-	context := TesseraChannelContext of: (self enrollmentUnder: 'P0-default-22').
+	context := TesseraChannelContext of: (self enrollmentUnder: 'P0-default-23').
 	request := TesseraEnrollment of: self enroll01.
 	binding := self from: 16r30 size: 48.
 	self assert: (request speaksFor: context binding: binding).
 	self assert: ((TesseraRotation of: self rotate01) speaksFor: context binding: (self from: 16r60 size: 48)).
 	self deny: (request speaksFor: context binding: (self from: 16r60 size: 48)).
-	self deny: (request speaksFor: (TesseraChannelContext of: (self channelUnder: 'P0-default-22')) binding: binding).
+	self deny: (request speaksFor: (TesseraChannelContext of: (self channelUnder: 'P0-default-23')) binding: binding).
 	{ { 2. 2 }. { 3. 'deployment-2' utf8Encoded }. { 4. 2 }. { 5. 'node-1' utf8Encoded } } do: [ :each |
 		self deny: ((TesseraEnrollment of: (self enroll01 copy at: each first put: each last; yourself)) speaksFor: context binding: binding) ].
 	self assert: (request isSignature: (request signatureWith: self suite key: 'node-3') with: self suite by: request publicKey).

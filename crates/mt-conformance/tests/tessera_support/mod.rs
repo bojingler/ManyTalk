@@ -1,6 +1,6 @@
 //! The checker of TESSERA's gate histories, which `tessera_oracle.rs` runs (slice tessera-checker),
-//! written from the specification (`spec/TESSERA_foundation_specification.md`, edition 16's
-//! `spec/TESSERA-A1-edition-16.md`) and the history format (`tessera/docs/history-format.md`)
+//! written from the specification (`spec/TESSERA_foundation_specification.md`, edition 17's
+//! `spec/TESSERA-A1-edition-17.md`) and the history format (`tessera/docs/history-format.md`)
 //! alone, never from the implementation (the branch's decision T27; TESSERA §7.1: "a checker
 //! written independently of the implementation"). `tessera/docs/checker.md` says what it checks,
 //! on what assumptions, and how to run it on a directory of histories.
@@ -8,9 +8,9 @@
 //! - [`json`]: a JSON reader of its own (ADR-007);
 //! - [`history`]: the format's JSON Lines, versions 1 to 12, into Rust values, malformed input an
 //!   error naming the line; the operation specifications `stock-1`, `shop-1` and `shop-2`;
-//! - [`tce`]: edition 16's canonical encoding, for receipts and the digests of keys, bindings
+//! - [`tce`]: edition 17's canonical encoding, for receipts and the digests of keys, bindings
 //!   (with their declared dependencies) and queries (R1, R2, R6, R7);
-//! - [`sha384`]: edition 16's `H` (R0), for the digests of keys, bindings and queries;
+//! - [`sha384`]: edition 17's `H` (R0), for the digests of keys, bindings and queries;
 //! - [`oracle`]: the oracle of TESSERA §7.2 for one home and `stock-1` or `shop-1`, with stale
 //!   reads (§2.3) and the invocation `close` (§1.4, §1.5); in version 3 for each home of a group,
 //!   its observations of publication among its entries (§2.3), and the group's log that binds them
@@ -22,10 +22,10 @@
 //!   sessions to a retired range, with its record of dispositions (§1.5); and in version 9 the
 //!   outbox lifecycle against the test journal and the test recipient (§6.4.1, §6.4.2, §6.4.5)
 //!   and the refusal `OutboxBacklogExceeded` (§2.4); in version 10 `stock-1`'s two sales in one
-//!   request, and a key whose association holds two items through the lifecycle (§6.4.1 L1596 to
-//!   L1598); in version 11 a journal that no longer knows an item, and the home's
-//!   `UnresolvedDelivery` of it (§6.4.1 L1616, L1620); in version 12 each call to the recipient by
-//!   the attempt it was sent under and the time it was sent (§6.4.2 L1638), and `shop-2`'s
+//!   request, and a key whose association holds two items through the lifecycle (§6.4.1 L1604 to
+//!   L1606); in version 11 a journal that no longer knows an item, and the home's
+//!   `UnresolvedDelivery` of it (§6.4.1 L1624, L1628); in version 12 each call to the recipient by
+//!   the attempt it was sent under and the time it was sent (§6.4.2 L1646), and `shop-2`'s
 //!   `countOf:`, `enqueueMany:` and `keepItems:` as requests.
 
 #![allow(dead_code)]

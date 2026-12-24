@@ -1,4 +1,4 @@
-"Spike (c) of TM0: TESSERA's canonical encoding TCE-1 (edition 16, R1), a subset of CBOR in which every value has exactly one encoding, written in ManyTalk, class side only and pure. encode: takes nil, false, true, an Integer (a bignum, tag 2 or 3, beyond 64 bits), a ByteArray (a byte string), an Array, or a Dictionary whose keys are unsigned Integers (sorted ascending), with the shortest head for every length and integer. decode: is strict as R1 asks: it rejects text strings, floats and other simple values, indefinite lengths, tags other than 2 and 3, a bad or repeated map key and trailing bytes while reading, and every other non-canonical form by encoding its result again and comparing the bytes, as the reference program does. TESSERA's typed values (R2) and records (R3 to R8) are arrays of these; the extension's own encoding comes in TM1."
+"Spike (c) of TM0: TESSERA's canonical encoding TCE-1 (edition 17, R1), a subset of CBOR in which every value has exactly one encoding, written in ManyTalk, class side only and pure. encode: takes nil, false, true, an Integer (a bignum, tag 2 or 3, beyond 64 bits), a ByteArray (a byte string), an Array, or a Dictionary whose keys are unsigned Integers (sorted ascending), with the shortest head for every length and integer. decode: is strict as R1 asks: it rejects text strings, floats and other simple values, indefinite lengths, tags other than 2 and 3, a bad or repeated map key and trailing bytes while reading, and every other non-canonical form by encoding its result again and comparing the bytes, as the reference program does. TESSERA's typed values (R2) and records (R3 to R8) are arrays of these; the extension's own encoding comes in TM1."
 Class {
 	#name : #SpikeTce,
 	#superclass : #ValueObject,
@@ -40,7 +40,7 @@ SpikeTce class >> decode: aByteArray [
 
 { #category : #encoding }
 SpikeTce class >> encode: aValue [
-	"The canonical TCE-1 bytes of aValue (edition 16, R1)."
+	"The canonical TCE-1 bytes of aValue (edition 17, R1)."
 	| stream |
 	stream := WriteStream on: (ByteBuffer new: 64).
 	self put: aValue on: stream.

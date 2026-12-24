@@ -1,4 +1,4 @@
-//! Edition 16's canonical encoding `TCE-1` (R1), as far as the checker reads receipts (R7's
+//! Edition 17's canonical encoding `TCE-1` (R1), as far as the checker reads receipts (R7's
 //! `RCPT`), computes the digests of keys, bindings and queries (R6), and the model writes them: a
 //! decoder that refuses every non-canonical form, an encoder, and R2's values from the format's.
 
@@ -285,7 +285,7 @@ pub fn of_detail(reason: u32, detail: &Value) -> Tce {
     }
 }
 
-/// R6's operation: `[1, selector]` with the selector's bytes (as edition 16's `BIND-06` writes
+/// R6's operation: `[1, selector]` with the selector's bytes (as edition 17's `BIND-06` writes
 /// it), or `[2, block]` for a block request, its block `[9, codeIdentity, []]` — the format names
 /// no captured inputs.
 fn operation(selector: &str, block: Option<&str>) -> Tce {
@@ -423,11 +423,11 @@ mod tests {
         encode(t).iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// Edition 16's vectors `BIND-08` and `BIND-09` (a binding declaring a read and a test, and the
+    /// Edition 17's vectors `BIND-08` and `BIND-09` (a binding declaring a read and a test, and the
     /// same with the kinds exchanged, BIND-09 a different binding) and `QRY-02` (a strict query
     /// declaring one read): the declared dependencies of version 3 of the format, encoded by R6.
     #[test]
-    fn declared_dependencies_as_edition_16_encodes_them() {
+    fn declared_dependencies_as_edition_17_encodes_them() {
         let declared = |first: DeclaredKind, second: DeclaredKind| {
             Some(vec![
                 Declared {

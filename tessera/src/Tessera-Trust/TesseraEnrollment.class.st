@@ -1,4 +1,4 @@
-"I am a machine's request to enroll (TESSERA §6.5.3; edition 16 R9.5, ENROLL): beside what every request to certify a key says (TesseraKeyRequest), the public key of the key pair the machine made itself. I keep the record's canonical bytes, tbs, which that key signs and the machine's enrollment secret covers."
+"I am a machine's request to enroll (TESSERA §6.5.3; edition 17 R9.5, ENROLL): beside what every request to certify a key says (TesseraKeyRequest), the public key of the key pair the machine made itself. I keep the record's canonical bytes, tbs, which that key signs and the machine's enrollment secret covers."
 Class {
 	#name : #TesseraEnrollment,
 	#superclass : #TesseraKeyRequest,

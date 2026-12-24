@@ -1,4 +1,4 @@
-"A journal that does not know an item its home holds Registered or later (TESSERA §6.4.1 L1620, L1616; §6.3; TM6's slice 6m; the ground is TesseraDispatchCase's, its recipient idempotent): the journal has failed its assumption — it keeps what it registered and recorded —, and the test makes it fail so with TesseraTestJournal forget:. The home never registers the item again, since an attempt may have been authorized and dispatched under the registration that was lost; an item not yet Resolved goes to UnresolvedDelivery under its last attempt — from Registered directly, attempt 0 —, which only reconciliation leaves, and the test journal reconciles nothing it does not know (the port's profile says so). Its other keys go on: the item holds back nothing but itself."
+"A journal that does not know an item its home holds Registered or later (TESSERA §6.4.1 L1628, L1624; §6.3; TM6's slice 6m; the ground is TesseraDispatchCase's, its recipient idempotent): the journal has failed its assumption — it keeps what it registered and recorded —, and the test makes it fail so with TesseraTestJournal forget:. The home never registers the item again, since an attempt may have been authorized and dispatched under the registration that was lost; an item not yet Resolved goes to UnresolvedDelivery under its last attempt — from Registered directly, attempt 0 —, which only reconciliation leaves, and the test journal reconciles nothing it does not know (the port's profile says so). Its other keys go on: the item holds back nothing but itself."
 Class {
 	#name : #TesseraForgettingJournalTest,
 	#superclass : #TesseraDispatchCase,
@@ -7,7 +7,7 @@ Class {
 
 { #category : #helpers }
 TesseraForgettingJournalTest >> registerCallsAfterForgetOf: anEffectId [
-	"The journal events of the history after the test's forget of anEffectId that register an association naming it: none, from a correct home (L1620: it MUST NOT register the item again on its own)."
+	"The journal events of the history after the test's forget of anEffectId that register an association naming it: none, from a correct home (L1628: it MUST NOT register the item again on its own)."
 	| lines hex at |
 	lines := self historyLines.
 	hex := TesseraTce hexOf: anEffectId.
@@ -23,7 +23,7 @@ TesseraForgettingJournalTest >> stateEverywhere [
 
 { #category : #tests }
 TesseraForgettingJournalTest >> testADispatchingItemTheJournalForgotIsUnresolvedUnderItsAttempt [
-	"§6.4.1 L1620: the recipient unavailable, the item is Dispatching under some attempt n when the journal forgets it; the leader's next call finds no effect, its lookup no record, and the item goes to UnresolvedDelivery under n, the attempt of its last Dispatching change. With the recipient available again nothing more is attempted: no order is made, and no registration is sent again."
+	"§6.4.1 L1628: the recipient unavailable, the item is Dispatching under some attempt n when the journal forgets it; the leader's next call finds no effect, its lookup no record, and the item goes to UnresolvedDelivery under n, the attempt of its last Dispatching change. With the recipient available again nothing more is attempted: no order is made, and no registration is sent again."
 	| sale id changes lastDispatching |
 	self fault: #(#recipient #unavailable).
 	self assert: (self replenish: 2 token: 'r1') isCommitted.
@@ -54,7 +54,7 @@ TesseraForgettingJournalTest >> testADispatchingItemTheJournalForgotIsUnresolved
 
 { #category : #tests }
 TesseraForgettingJournalTest >> testARegisteredItemTheJournalForgotIsUnresolvedAndNeverRegisteredAgain [
-	"§6.4.1 L1620, L1616: the journal registers the sale's association and forgets it before the leader's authorization reaches it. The authorization finds no effect, the leader's lookup finds no record, and the item, Registered at the home, goes to UnresolvedDelivery under attempt 0 — from Registered directly —, with no attempt and no second registration. The journal cannot reconcile what it does not know, so the item stays; a later sale of another key is dispatched and compacted beside it."
+	"§6.4.1 L1628, L1624: the journal registers the sale's association and forgets it before the leader's authorization reaches it. The authorization finds no effect, the leader's lookup finds no record, and the item, Registered at the home, goes to UnresolvedDelivery under attempt 0 — from Registered directly —, with no attempt and no second registration. The journal cannot reconcile what it does not know, so the item stays; a later sale of another key is dispatched and compacted beside it."
 	| sale id var steps later laterId |
 	self fault: #(#journal #unavailable).
 	self assert: (self replenish: 3 token: 'r1') isCommitted.
@@ -91,7 +91,7 @@ TesseraForgettingJournalTest >> testARegisteredItemTheJournalForgotIsUnresolvedA
 
 { #category : #tests }
 TesseraForgettingJournalTest >> testAForgottenItemIsNotDeniedAnOrderWhileItsCallIsOnItsWay [
-	"§6.4.2 L1640 (v1.6's eighth draft): an item is UnresolvedDelivery at an idempotent recipient too, after the journal loses its registration, and a resolution stating that no order was made needs the finding there as well: 'idempotency prevents a second order, not the first'. The leader's call to the recipient is held on its way for 20 seconds, the journal forgets the item and the leader crashes; the new leader finds no record of it. The operator finds no order, but the call on its way, and does not resolve the item as not ordered. The call arrives and makes the one order. The journal reconciles nothing it does not know, so the item stays, and no attempt is made again."
+	"§6.4.2 L1648 (v1.6's eighth draft): an item is UnresolvedDelivery at an idempotent recipient too, after the journal loses its registration, and a resolution stating that no order was made needs the finding there as well: 'idempotency prevents a second order, not the first'. The leader's call to the recipient is held on its way for 20 seconds, the journal forgets the item and the leader crashes; the new leader finds no record of it. The operator finds no order, but the call on its way, and does not resolve the item as not ordered. The call arrives and makes the one order. The journal reconciles nothing it does not know, so the item stays, and no attempt is made again."
 	| sale id old |
 	self assert: (self replenish: 2 token: 'r1') isCommitted.
 	self fault: #(#journal #unavailable).

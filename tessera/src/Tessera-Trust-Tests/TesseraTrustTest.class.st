@@ -1,4 +1,4 @@
-"Tessera-Trust against edition 16 and under the open suite TS-0. The records: TS-ISSUER-01, TS-MCRED-01 to TS-MCRED-04 with their credential identities, TS-FLOOR-01, TS-STMT-01 to TS-STMT-04, their bytes as the vector file gives them (the public keys there are 32 placeholder bytes, and the vectors carry no signatures); malformed credentials and floors refused, and a floor with more revocations than the profile allows. The seam: a record signed and verified, a refused signer and a forged signature refused, a private key named and never given. Floors (§6.5.3): a revoked credential, an earlier epoch and a retired suite refused; the order by sequence alone; a floor that lowers the epoch or withdraws a revocation or a retired suite refused. Statements: verified into the verification record, which names the suite as well, and refused for a revoked signer, a missing role, a replica of another group, a signer of another lineage or deployment, and a credential listing the enrollee's role. The records of channels, enrollment and rotation are TesseraChannelRecordsTest's."
+"Tessera-Trust against edition 17 and under the open suite TS-0. The records: TS-ISSUER-01, TS-MCRED-01 to TS-MCRED-04 with their credential identities, TS-FLOOR-01, TS-STMT-01 to TS-STMT-04, their bytes as the vector file gives them (the public keys there are 32 placeholder bytes, and the vectors carry no signatures); malformed credentials and floors refused, and a floor with more revocations than the profile allows. The seam: a record signed and verified, a refused signer and a forged signature refused, a private key named and never given. Floors (§6.5.3): a revoked credential, an earlier epoch and a retired suite refused; the order by sequence alone; a floor that lowers the epoch or withdraws a revocation or a retired suite refused. Statements: verified into the verification record, which names the suite as well, and refused for a revoked signer, a missing role, a replica of another group, a signer of another lineage or deployment, and a credential listing the enrollee's role. The records of channels, enrollment and rotation are TesseraChannelRecordsTest's."
 Class {
 	#name : #TesseraTrustTest,
 	#superclass : #TestCase,
@@ -136,7 +136,7 @@ TesseraTrustTest >> testAnEnrolleeIsNoCredential [
 ]
 
 { #category : #tests }
-TesseraTrustTest >> testTheCredentialsOfEdition16 [
+TesseraTrustTest >> testTheCredentialsOfEdition17 [
 	self assert: (self hexOf: (TesseraTrustRecords issuerSuite: 1 deployment: self deployment lineage: 1 publicKey: self issuerKey)) equals: '851829014c6465706c6f796d656e742d31015820a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5'.
 	self assert: (self hexOf: self node1) equals: '88182a014c6465706c6f796d656e742d310104466e6f64652d318182010358205a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a'.
 	self assert: (self hexOf: self authority) equals: '88182a014c6465706c6f796d656e742d3101044b617574686f726974792d31818202f658205a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a'.
@@ -147,7 +147,7 @@ TesseraTrustTest >> testTheCredentialsOfEdition16 [
 ]
 
 { #category : #tests }
-TesseraTrustTest >> testTheFloorAndStatementsOfEdition16 [
+TesseraTrustTest >> testTheFloorAndStatementsOfEdition17 [
 	self assert: (self hexOf: self floor01) equals: '88182b014c6465706c6f796d656e742d31010c0381583087ed43bbcfc48bb0f7f076b350a58a0ac43f5357323d0dd86017f31ea5cb7330222f98ae8566cafc1de50dd1b0a4304a80'.
 	self assert: (self hexOf: self certification) equals: '89182c014c6465706c6f796d656e742d3101035830dc8fecbe5034dd164f61e2abd89acc96783ed217bbeae4b647f02f323667369bcde993d3ed36576c969f941887b5c15083f6f6f682021907d0821903e91907d0'.
 	self

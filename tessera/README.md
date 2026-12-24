@@ -4,8 +4,8 @@ An extension of ManyTalk with **remote objects**: persistent objects grouped int
 home with one serial history kept by a replicated log, requests that run at most once per key, and
 honest answers under failure. Its contract is the TESSERA specification,
 [`spec/TESSERA_foundation_specification.md`](../spec/TESSERA_foundation_specification.md) (version
-1.5), with its reproducibility part, edition 16
-([`spec/TESSERA-A1-edition-16.md`](../spec/TESSERA-A1-edition-16.md), the vectors and the reference
+1.5), with its reproducibility part, edition 17
+([`spec/TESSERA-A1-edition-17.md`](../spec/TESSERA-A1-edition-17.md), the vectors and the reference
 program beside it).
 
 TESSERA was specified as a system of its own. Here it becomes part of ManyTalk: `RemoteObject`, a
@@ -88,13 +88,13 @@ with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 
 | Package | What it holds |
 |---|---|
-| `Tessera-Encoding` | edition 16's canonical encoding `TCE-1` with the port's float type (T12), SHA-384 (the kernel's `Sha384 digest:`, a computation in Smalltalk beside it as the tests' second opinion), the values of R2, the records of R6 to R8 (`KEY`, `BIND`, `QUERY`, `SKEY`, `RES`, `REJ`, `RCPT`, `CMP`, `OBS`, `OBX`, `JREG`), the profile `P0-default-22`, the port's OIDs |
+| `Tessera-Encoding` | edition 17's canonical encoding `TCE-1` with the port's float type (T12), SHA-384 (the kernel's `Sha384 digest:`, a computation in Smalltalk beside it as the tests' second opinion), the values of R2, the records of R6 to R8 (`KEY`, `BIND`, `QUERY`, `SKEY`, `RES`, `REJ`, `RCPT`, `CMP`, `OBS`, `OBX`, `JREG`), the profile `P0-default-23`, the port's OIDs |
 | `Tessera-Trust` | the trust seam (ADR-T01 H) with the open stub suite `TS-0`: credentials, the floor, signed statements, verification records; the signed suite `TS-1` (`TesseraSignedSuite`), what one machine trusts (`TesseraMachineTrust`), what the issuer signs (`TesseraIssuer`), the floor under which nothing is accepted (`TesseraFloor`), and the opening of a secure channel apart from its socket (TM7) |
 | `Tessera-Authority` | the Phase 0 identity authority as an actor: homes, OID and effect-ID reservations, sessions; what the issuer of credentials, epochs and floors records and answers (`TesseraIssuerRecords`, `TesseraIssuerDesk`, §6.5.3); the static directory from home to group (`TesseraDirectory`) |
 | `Tessera-Log` | log entries with their checksums and a one-replica local log |
 | `Tessera-Objects` | `TesseraObject`, the application's remote objects, under the kernel's third root `RemoteObject` (hood item H1), a home's object table and allocation block with the immutable flag, the object codec of R3 and the copy of a graph |
 | `Tessera-Homes` | a home as an actor that allocates from blocks committed in its own term (§1.1.1, its readiness entry the term's first block): one keyed request as one turn that evaluates in a transaction it abandons and applies the committed transition, its operation a send or a clean block found by its code identity (`TesseraCode`, decision T22) and run after its preconditions, TESSERA §1.1.3's deeply immutable objects (`publishDeeplyImmutable`, `deeplyImmutableCopy`, `isDeeplyImmutable`; T23), recorded rejections, refusals that record nothing, sessions verified by their statement of issuance, logged status lookups and strict queries, effects as self-contained outbox items, recovery from the log |
-| `Tessera-Requests` | the caller's side: the router (stand-ins' forwarded messages as strict queries, or inside a turn decided from what was staged for it), sessions and request IDs, the façade: §1.2's block form `Tessera atomicOn:requestId:do:` (with preconditions `atomicOn:requestId:provided:do:`) and edition 16's send form `atomicOn:requestId:send:withArguments:` |
+| `Tessera-Requests` | the caller's side: the router (stand-ins' forwarded messages as strict queries, or inside a turn decided from what was staged for it), sessions and request IDs, the façade: §1.2's block form `Tessera atomicOn:requestId:do:` (with preconditions `atomicOn:requestId:provided:do:`) and edition 17's send form `atomicOn:requestId:send:withArguments:` |
 | `Tessera-Simulation` | TM2's simulated deployment, deterministic so that a schedule replays: a seeded generator that decides faults (splitmix64), the simulated time's event queue, a node's durable store (checksummed entries and vote, a quota, one writer, corruption and rebuild), Raft's voter (`TesseraRaftNode`) with its accounts of what a store may still take by class and by home (`TesseraStorageAccount`) and of the group's outboxes, and `TesseraWorld`, the actor that owns time, the network, the voters, the faults and the callers and hands the home replicas the baton one at a time; its tests include §8's decisive test |
 | `Tessera-Examples` | TESSERA §1.2's example: a stock whose last item two buyers race for, each sale with its shipment instruction in one transition, deployed in one image by `TesseraExampleDeployment`, the request in §1.2's own text; its tests are §7.2's one-home cases, with a sequential model that explains the log's history |
 | `Tessera-Net` | TM3's connections between processes: frames over loopback connections (hood item H4), each with its length and its checksum, verified on read (§7.3); channels on every one of them, on which both sides proved who they are (`TesseraChannelLink`, `TesseraConnections`; §6.5.4, TM7), one kept open to another machine and replaced before the floor ends it (`TesseraKeptLink`), and who may ask for what on each wire (`TesseraWireRoles`); a machine that stops reading holds nobody else up; the wire forms of a caller's deliveries and a home's answers; homes served to many callers in other processes (`TesseraNodeServer`, `TesseraNodeClient`); the wires to the identity authority's process and to the test journal's, and their clients (`TesseraAuthorityWire`, `TesseraAuthorityClient`; `TesseraJournalWire`, `TesseraJournalClient`) |
@@ -107,10 +107,10 @@ To walk through the example, evaluate `TesseraExampleDeployment walk` in a works
 buyers for the last item, retries both, shows a receipt and its log entry, sends §1.2's block
 request, rebuilds a replica from the log, and closes the deployment.
 
-Edition 16's vectors TCE, VAL, OBJ, KEY, BIND, QRY, SKEY, RES, REJ, RCPT, CMP, OBS, OBX, JREG, CHG
+Edition 17's vectors TCE, VAL, OBJ, KEY, BIND, QRY, SKEY, RES, REJ, RCPT, CMP, OBS, OBX, JREG, CHG
 and the trust suite's records are reproduced byte for byte, and the port's float type (T12) has
 tests of its own. A block shipped in a request has the port's code identity (T22), since turns run
-ManyTalk bytecode, not `TIS-1` (T1): edition 16's `CODE` vectors are not reproduced.
+ManyTalk bytecode, not `TIS-1` (T1): edition 17's `CODE` vectors are not reproduced.
 
 | Milestone | What it brings |
 |---|---|
@@ -138,7 +138,7 @@ ManyTalk bytecode, not `TIS-1` (T1): edition 16's `CODE` vectors are not reprodu
   survives a node's end.
 - [docs/profile.md](docs/profile.md): the port's execution profile MT-P0-1 (§1.3), every bound
   and every difference from TESSERA as written; [docs/edition.md](docs/edition.md), the port's
-  edition of the reproducibility part beside edition 16.
+  edition of the reproducibility part beside edition 17.
 - [claude-code/](claude-code/README.md): the Claude Code plugin `tessera` (the branch's decision
   T34), which needs ManyTalk's `manytalk` plugin. Its skills `requests`, `modelling`, `testing`
   and `operating` teach the pages above. Both are kept true in the same commit as the code they

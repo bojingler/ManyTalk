@@ -1,4 +1,4 @@
-"I am a machine credential of TESSERA (§6.5.3; edition 16 R9.3, MCRED): the signed object [tbs, signature] in which the issuer of a lineage certifies a machine's key, its credential epoch and its roles. I keep exactly those bytes (signed) and answer the record's parts from them; my identity is H(tbs). fromSigned: refuses what is not a well-formed MCRED; verifiedBy:issuerKey: checks the issuer's signature under a suite. Whether a floor still accepts me is the floor's question (TesseraFloor refuses:)."
+"I am a machine credential of TESSERA (§6.5.3; edition 17 R9.3, MCRED): the signed object [tbs, signature] in which the issuer of a lineage certifies a machine's key, its credential epoch and its roles. I keep exactly those bytes (signed) and answer the record's parts from them; my identity is H(tbs). fromSigned: refuses what is not a well-formed MCRED; verifiedBy:issuerKey: checks the issuer's signature under a suite. Whether a floor still accepts me is the floor's question (TesseraFloor refuses:)."
 Class {
 	#name : #TesseraCredential,
 	#superclass : #ValueObject,

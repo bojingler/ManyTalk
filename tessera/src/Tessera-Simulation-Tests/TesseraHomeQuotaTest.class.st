@@ -159,7 +159,7 @@ TesseraHomeQuotaTest >> testAHomeItsReadsFillIsReadAgain [
 
 { #category : #tests }
 TesseraHomeQuotaTest >> testAQuietNeighbourHoldsNoRoomBack [
-	"A store drops its log only through the oldest copy among its homes' (§5.1, L1004). The second home is quiet once it is checkpointed, and would cut no other copy by itself; the first home goes on writing one item anew, whose label is long, so that its log fills its quota again and again. Each refusal has the quiet home checkpoint too, so that every request commits, at the latest when it is sent again after the round."
+	"A store drops its log only through the oldest copy among its homes' (§5.1, L1012). The second home is quiet once it is checkpointed, and would cut no other copy by itself; the first home goes on writing one item anew, whose label is long, so that its log fills its quota again and again. Each refusal has the quiet home checkpoint too, so that every request commits, at the latest when it is sent again after the round."
 	| refusals |
 	refusals := OrderedCollection new.
 	self assert: (self submit: #stock:count: with: #('x' 5) token: 's2' attempt: 1 home: 2) isCommitted.

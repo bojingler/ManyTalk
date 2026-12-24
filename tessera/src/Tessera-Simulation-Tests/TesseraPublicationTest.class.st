@@ -1,4 +1,4 @@
-"Observations of publication at the object's home on a simulated group of three (TESSERA §2.3, 'Observations of publication'; §1.2 rule 5; TM5's slice 5e1), on the ground of TesseraStagingCase: a request of another home's leader (TesseraObservationRequest, requesters 7, 8 and 9 standing in for other homes' leaders until slice 5e2 sends them) is delivered to a replica of the first home, and its answer (TesseraObservationAnswer) and the home's log are examined. The leader holds the latest request of each requester without a position and answers every request held with one logged observation (OBP), read from the state at its revision; the next state-dependent entry is an observation unless the preceding one was and other work waits, and where nothing else waits an observation follows an observation with no entry between them (§2.3 L955; TESSERA v1.6, slice 5l, which dropped the port's NoOp there). The cases are §7.2 L2265 and L2266 at the object's home, L2267, L2291 (a request just after an observation began is answered by the next entry), and §2.3's 'No queue', 'Within two entries' and 'Coalesced'; the requester's side, the wait and the decision come with slices 5e2 and 5e3."
+"Observations of publication at the object's home on a simulated group of three (TESSERA §2.3, 'Observations of publication'; §1.2 rule 5; TM5's slice 5e1), on the ground of TesseraStagingCase: a request of another home's leader (TesseraObservationRequest, requesters 7, 8 and 9 standing in for other homes' leaders until slice 5e2 sends them) is delivered to a replica of the first home, and its answer (TesseraObservationAnswer) and the home's log are examined. The leader holds the latest request of each requester without a position and answers every request held with one logged observation (OBP), read from the state at its revision; the next state-dependent entry is an observation unless the preceding one was and other work waits, and where nothing else waits an observation follows an observation with no entry between them (§2.3 L963; TESSERA v1.6, slice 5l, which dropped the port's NoOp there). The cases are §7.2 L2276 and L2277 at the object's home, L2278, L2302 (a request just after an observation began is answered by the next entry), and §2.3's 'No queue', 'Within two entries' and 'Coalesced'; the requester's side, the wait and the decision come with slices 5e2 and 5e3."
 Class {
 	#name : #TesseraPublicationTest,
 	#superclass : #TesseraStagingCase,
@@ -22,7 +22,7 @@ TesseraPublicationTest >> observe: someOids for: aRequester at: aNode after: som
 
 { #category : #helpers }
 TesseraPublicationTest >> publicationEntries [
-	"The observations of publication in the first home's committed log, of log type publicationObservation (TESSERA v1.6 L907; slice 5o), each { index. revision }, in log order."
+	"The observations of publication in the first home's committed log, of log type publicationObservation (TESSERA v1.6 L915; slice 5o), each { index. revision }, in log order."
 	^ (((self ask: #committedLog) select: [ :each | each home = configuration home and: [ each type = #publicationObservation ] ])
 		collect: [ :each | { each index. (TesseraTce decode: each payload) at: 3 } ]) asArray
 ]
@@ -54,7 +54,7 @@ TesseraPublicationTest >> testAReplicaThatDoesNotLeadRedirectsARequest [
 
 { #category : #tests }
 TesseraPublicationTest >> testAnObservationAnswersFromTheStateAtItsRevision [
-	"§2.3 'Observations of publication', 'What it records'; §7.2 L2265 at the object's home: the leader answers a request with one logged observation, OBP [77, home, revision], whose revision the answer names; an OID under which an object is published is answered published, one of the leader's block that no turn took unpublished; the answer carries the home, its timeline and the answering machine's credential."
+	"§2.3 'Observations of publication', 'What it records'; §7.2 L2276 at the object's home: the leader answers a request with one logged observation, OBP [77, home, revision], whose revision the answer names; an OID under which an object is published is answered published, one of the leader's block that no turn took unpublished; the answer carries the home, its timeline and the answering machine's credential."
 	| published unused replies answer entries report |
 	published := self publish: #publishCatalogue:of: with: #(0 0) token: 'catalogue'.
 	unused := self unusedOid.
@@ -78,7 +78,7 @@ TesseraPublicationTest >> testAnObservationAnswersFromTheStateAtItsRevision [
 
 { #category : #tests }
 TesseraPublicationTest >> testAnObservationComesWithinTwoEntriesOfItsReceipt [
-	"§2.3 'Within two entries', 'Coalesced'; §7.2 L2289 and L2290 at a small scale: with six attempts ready and requests of three homes arriving among them, each request is answered, at most two state-dependent entries come between a request's receipt and its observation, no two observations follow each other while attempts wait (§2.3 L955: other work then goes first), there is at most one observation for every two entries, and one more, and the leader makes no NoOp to make room for one."
+	"§2.3 'Within two entries', 'Coalesced'; §7.2 L2300 and L2301 at a small scale: with six attempts ready and requests of three homes arriving among them, each request is answered, at most two state-dependent entries come between a request's receipt and its observation, no two observations follow each other while attempts wait (§2.3 L963: other work then goes first), there is at most one observation for every two entries, and one more, and the leader makes no NoOp to make room for one."
 	| pendings requests kinds report |
 	pendings := (1 to: 6) collect: [ :each | self busyAttempt: 'ready-' , each printString ].
 	requests := (7 to: 9) collect: [ :each | self observe: { self unusedOid } for: each at: self leader after: (each - 6) * 3 ].
@@ -96,7 +96,7 @@ TesseraPublicationTest >> testAnObservationComesWithinTwoEntriesOfItsReceipt [
 
 { #category : #tests }
 TesseraPublicationTest >> testAnObservationFollowsTheEvaluationThatHoldsTheSlot [
-	"§7.2 L2267; §2.3 'Within two entries': a request that arrives while an evaluation that publishes an object holds the slot is answered by an observation that follows that evaluation's entry, and shows the object published."
+	"§7.2 L2278; §2.3 'Within two entries': a request that arrives while an evaluation that publishes an object holds the slot is answered by an observation that follows that evaluation's entry, and shows the object published."
 	| first next pending replies response answer trn |
 	first := self publish: #publishCatalogue:of: with: #(0 0) token: 'first'.
 	next := (1 to: 8) collect: [ :each | TesseraOids oidOfHome: configuration home serial: (TesseraOids serialOf: first) + each ].
@@ -114,7 +114,7 @@ TesseraPublicationTest >> testAnObservationFollowsTheEvaluationThatHoldsTheSlot 
 
 { #category : #tests }
 TesseraPublicationTest >> testAnOidOfAnEarlierTermIsAnsweredSpent [
-	"§1.1.1 'Spent OIDs'; §7.2 L2266 at the object's home: an OID of the leader's block that no turn took is answered unpublished; once another leader is ready, in a later term, the same OID is answered spent, at a later revision."
+	"§1.1.1 'Spent OIDs'; §7.2 L2277 at the object's home: an OID of the leader's block that no turn took is answered unpublished; once another leader is ready, in a later term, the same OID is answered spent, at a later revision."
 	| unused firstReplies before oldLeader laterReplies after |
 	unused := self unusedOid.
 	firstReplies := self observe: { unused } for: 7 at: self leader after: 0.
@@ -134,7 +134,7 @@ TesseraPublicationTest >> testAnOidOfAnEarlierTermIsAnsweredSpent [
 
 { #category : #tests }
 TesseraPublicationTest >> testOneObservationAnswersEveryRequestReceivedBeforeIt [
-	"§2.3 'Coalesced': requests of two homes received while an evaluation holds the slot are answered by one observation, the entry right after the evaluation's; a later request finds the last entry an observation and nothing else waiting, so the observation that answers it follows the first at once, with no entry between them (§2.3 L955; TESSERA v1.6, slice 5l, where the port made a NoOp first until then)."
+	"§2.3 'Coalesced': requests of two homes received while an evaluation holds the slot are answered by one observation, the entry right after the evaluation's; a later request finds the last entry an observation and nothing else waiting, so the observation that answers it follows the first at once, with no entry between them (§2.3 L963; TESSERA v1.6, slice 5l, where the port made a NoOp first until then)."
 	| unused pending fromA fromC later answerA answerC answerLater kinds after report |
 	unused := self unusedOid.
 	pending := self busyAttempt: 'busy'.
@@ -192,7 +192,7 @@ TesseraPublicationTest >> unusedOid [
 
 { #category : #tests }
 TesseraPublicationTest >> testARequestJustAfterAnObservationBeganIsAnsweredByTheNext [
-	"§7.2 L2291; §2.3 L955, 'Within two entries': 'Where no other work waits, an observation follows an observation, and the leader makes no entry between them to make room for it' (TESSERA v1.6, slice 5l): with nothing queued at the first home, a request of one home reaches its leader, which begins an observation, and a request of another home arrives a tick later, while that observation's entry is unresolved. The first is answered by the first observation; the second is taken by none of it, and the home's next state-dependent entry is the observation that answers it, one revision later, with no entry before it. A leader that makes no observation after an observation until some other entry has been made would leave the second request unanswered, or answer it after a NoOp, as the port did until slice 5l."
+	"§7.2 L2302; §2.3 L963, 'Within two entries': 'Where no other work waits, an observation follows an observation, and the leader makes no entry between them to make room for it' (TESSERA v1.6, slice 5l): with nothing queued at the first home, a request of one home reaches its leader, which begins an observation, and a request of another home arrives a tick later, while that observation's entry is unresolved. The first is answered by the first observation; the second is taken by none of it, and the home's next state-dependent entry is the observation that answers it, one revision later, with no entry before it. A leader that makes no observation after an observation until some other entry has been made would leave the second request unanswered, or answer it after a NoOp, as the port did until slice 5l."
 	| unused before first second answerFirst answerSecond kinds |
 	unused := self unusedOid.
 	before := self slotKinds size.
@@ -208,5 +208,5 @@ TesseraPublicationTest >> testARequestJustAfterAnObservationBeganIsAnsweredByThe
 	self assert: #(77 77) equals: (kinds copyFrom: before + 1 to: kinds size).
 	self assert: 2 equals: self publicationEntries size.
 	self assert: { 2. 2. 0 } equals: self report.
-	Transcript show: 'a request just after an observation began, L2291: answered by the next state-dependent entry, an observation at revision ' , answerSecond revision printString , ', right after the one at ' , answerFirst revision printString; cr
+	Transcript show: 'a request just after an observation began, L2302: answered by the next state-dependent entry, an observation at revision ' , answerSecond revision printString , ', right after the one at ' , answerFirst revision printString; cr
 ]

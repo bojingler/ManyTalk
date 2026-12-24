@@ -1,5 +1,5 @@
 //! The carrier's cryptography, as rustls asks for it: one suite, one group, one signature scheme
-//! (edition 16's R9.1, R9.4), over the crates of ADR-007's amendment and the operating system's
+//! (edition 17's R9.1, R9.4), over the crates of ADR-007's amendment and the operating system's
 //! entropy.
 //!
 //! - **`TLS_AES_256_GCM_SHA384`** (0x1302; RFC 9846, SP 800-38D): AES-256-GCM for the records,

@@ -223,7 +223,7 @@ TesseraGroupCase >> storage [
 
 { #category : #running }
 TesseraGroupCase >> usesLeases [
-	"Whether the group runs under the leases of fencing mechanism 3, granted by the case's authority (TM4's slice 4f3; TesseraWorld useAuthority:seed:timing:): every group case does, as Phase 0a's gate runs (L2551: mechanism 3 from the lineage's first entry)."
+	"Whether the group runs under the leases of fencing mechanism 3, granted by the case's authority (TM4's slice 4f3; TesseraWorld useAuthority:seed:timing:): every group case does, as Phase 0a's gate runs (L2562: mechanism 3 from the lineage's first entry)."
 	^ true
 ]
 
@@ -265,7 +265,7 @@ TesseraGroupCase >> openTicks [
 
 { #category : #running }
 TesseraGroupCase >> tearDown [
-	"Every group case runs under the oracle of fencing mechanism 3 (TM4's slice 4f3; L2551, L2708, L2715, L1684): no validation outside a committed grant's guard, none under a lease of an earlier incarnation, no grant added to a transition after its proposal, no report beyond what was validated. A case that provokes violations takes them first (takeFenceViolations)."
+	"Every group case runs under the oracle of fencing mechanism 3 (TM4's slice 4f3; L2562, L2719, L2726, L1692): no validation outside a committed grant's guard, none under a lease of an earlier incarnation, no grant added to a transition after its proposal, no report beyond what was validated. A case that provokes violations takes them first (takeFenceViolations)."
 	| found |
 	found := world isNil
 		ifTrue: [ #() ]
@@ -304,7 +304,7 @@ TesseraGroupCase >> openHome: aConfiguration [
 
 { #category : #running }
 TesseraGroupCase >> groupCount [
-	"How many groups the world hosts on its three machines (TesseraWorld spawnSeed:groups:voters:timing:delays:; TM5's slice 5c, T50): one, as P0-default-22 has; a case that needs another group's homes says more."
+	"How many groups the world hosts on its three machines (TesseraWorld spawnSeed:groups:voters:timing:delays:; TM5's slice 5c, T50): one, as P0-default-23 has; a case that needs another group's homes says more."
 	^ 1
 ]
 

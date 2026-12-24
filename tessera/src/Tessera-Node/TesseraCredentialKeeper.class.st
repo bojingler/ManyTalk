@@ -156,7 +156,7 @@ TesseraCredentialKeeper >> setStore: aStore port: aPort teller: aBlock [
 
 { #category : #keeping }
 TesseraCredentialKeeper >> settle [
-	"Wait until the process may begin (isSettled): a machine that holds a credential that stands asks once, and goes on with what it holds where nothing comes of it, as while the authority is down (§7.2 L2386); one that holds none asks until it has one."
+	"Wait until the process may begin (isSettled): a machine that holds a credential that stands asks once, and goes on with what it holds where nothing comes of it, as while the authority is down (§7.2 L2397); one that holds none asks until it has one."
 	[ self step.
 	self isSettled ] whileFalse: [ self rest ]
 ]

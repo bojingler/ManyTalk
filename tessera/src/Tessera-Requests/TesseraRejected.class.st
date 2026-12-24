@@ -1,4 +1,4 @@
-"I am signalled when a request is recorded as rejected (TESSERA §1.4, ""What is recorded as Rejected""), or a strict query failed at its home: outcome is the canonical bytes of the REJ (edition 16 R7); reason and detail decode it. A recorded rejection is permanent: every retry of the key signals me again."
+"I am signalled when a request is recorded as rejected (TESSERA §1.4, ""What is recorded as Rejected""), or a strict query failed at its home: outcome is the canonical bytes of the REJ (edition 17 R7); reason and detail decode it. A recorded rejection is permanent: every retry of the key signals me again."
 Class {
 	#name : #TesseraRejected,
 	#superclass : #Error,

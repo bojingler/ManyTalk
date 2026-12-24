@@ -1,4 +1,4 @@
-"I am TS-1, TESSERA's trust suite (§6.5.2, Appendix A.2; edition 16 R9.1, R9.2), over the runtime's primitives (SystemTrust; ADR-T01 F row H8): the suite of every process of a deployment, where TesseraOpenSuite is a simulated world's.
+"I am TS-1, TESSERA's trust suite (§6.5.2, Appendix A.2; edition 17 R9.1, R9.2), over the runtime's primitives (SystemTrust; ADR-T01 F row H8): the suite of every process of a deployment, where TesseraOpenSuite is a simulated world's.
 
 The trust root signs an issuer by its own scheme, SLH-DSA-SHA2-192s, and every other record is signed by the composite of ML-DSA-65 and Ed25519, both halves of which must hold. Which of the two it is follows from the context string alone, so that no caller chooses one and a key of one scheme never speaks for the other.
 

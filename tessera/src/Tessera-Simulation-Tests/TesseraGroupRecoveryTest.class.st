@@ -1,4 +1,4 @@
-"TESSERA §7.3's application and recovery cases for one home on a simulated group of three (TesseraGroupCase, §1.2's stock): a crash at each point of an entry's life on its leader — after the versions are installed and before the completion and the outbox (§2.2's case), between the commit and the apply, between the apply and the reply — leaves the whole committed sale or nothing, the retry finds it, and the crashed replica recovers by replay to the others' state; a voter whose acknowledged entry fails its checksum stops (§2.1), the group goes on with its majority, and the voter rebuilt from its peers catches up to the same state, no result changed; a replica whose applied version of an object differs from the one a committed transition expects is quarantined by the consistency fault (§2.1), and rebuilt — also when the transition only read the object, which its dependency set records with the version read (TESSERA v1.6 §1.3 L572; slice 5q)."
+"TESSERA §7.3's application and recovery cases for one home on a simulated group of three (TesseraGroupCase, §1.2's stock): a crash at each point of an entry's life on its leader — after the versions are installed and before the completion and the outbox (§2.2's case), between the commit and the apply, between the apply and the reply — leaves the whole committed sale or nothing, the retry finds it, and the crashed replica recovers by replay to the others' state; a voter whose acknowledged entry fails its checksum stops (§2.1), the group goes on with its majority, and the voter rebuilt from its peers catches up to the same state, no result changed; a replica whose applied version of an object differs from the one a committed transition expects is quarantined by the consistency fault (§2.1), and rebuilt — also when the transition only read the object, which its dependency set records with the version read (TESSERA v1.6 §1.3 L579; slice 5q)."
 Class {
 	#name : #TesseraGroupRecoveryTest,
 	#superclass : #TesseraGroupCase,
@@ -31,7 +31,7 @@ TesseraGroupRecoveryTest >> saleCrashingAt: aPoint [
 
 { #category : #tests }
 TesseraGroupRecoveryTest >> testACorruptedEntryStopsItsVoterUntilItIsRebuiltFromItsPeers [
-	"§7.3, L2484, and §2.1: corrupt one acknowledged entry on one voter; it stops voting and serving when it reads it, never skipping or guessing; the group commits with its majority; the voter rebuilt from its peers catches up, and no result changes."
+	"§7.3, L2495, and §2.1: corrupt one acknowledged entry on one voter; it stops voting and serving when it reads it, never skipping or guessing; the group commits with its majority; the voter rebuilt from its peers catches up, and no result changes."
 	| first follower sale |
 	first := self leader.
 	follower := (#(1 2 3) reject: [ :each | each = first ]) first.
@@ -52,7 +52,7 @@ TesseraGroupRecoveryTest >> testACorruptedEntryStopsItsVoterUntilItIsRebuiltFrom
 
 { #category : #tests }
 TesseraGroupRecoveryTest >> testACrashAtEachPointOfAnEntryLeavesAllOfItOrNone [
-	"§7.3, L2482: interrupt an entry's life at each point on its leader; after the restart every replica holds the whole committed sale — one decrement, its receipt, one instruction — and none half of it (§2.2)."
+	"§7.3, L2493: interrupt an entry's life at each point on its leader; after the restart every replica holds the whole committed sale — one decrement, its receipt, one instruction — and none half of it (§2.2)."
 	| failures |
 	failures := OrderedCollection new.
 	#(#afterInstall #beforeApply #beforeReply) doWithIndex: [ :each :i |
@@ -63,7 +63,7 @@ TesseraGroupRecoveryTest >> testACrashAtEachPointOfAnEntryLeavesAllOfItOrNone [
 
 { #category : #tests }
 TesseraGroupRecoveryTest >> testAnUnexpectedVersionQuarantinesTheReplica [
-	"§2.1, L914: a follower whose applied version of the stock differs from the one a committed transition expects does not install it, nor convert it into another result: a consistency fault quarantines it; the group commits on with its majority, and the follower rebuilt from its peers holds the others' state."
+	"§2.1, L922: a follower whose applied version of the stock differs from the one a committed transition expects does not install it, nor convert it into another result: a consistency fault quarantines it; the group commits on with its majority, and the follower rebuilt from its peers holds the others' state."
 	| first follower sale |
 	first := self leader.
 	follower := (#(1 2 3) reject: [ :each | each = first ]) first.
@@ -84,7 +84,7 @@ TesseraGroupRecoveryTest >> testAnUnexpectedVersionQuarantinesTheReplica [
 
 { #category : #tests }
 TesseraGroupRecoveryTest >> testAReadOnlyDependencyAtAnotherVersionQuarantinesTheReplica [
-	"§1.3 L572, L573, §2.1 L912–914 (TESSERA v1.6; slice 5q): a sale of a sold-out stock only reads it, and is recorded rejected with its dependency set, the stock at the version it read, so a follower whose applied version of the stock differs does not install the transition, though it changes nothing: the consistency fault quarantines it, and the leader goes on. stock-1's requests alone, so that the history format's checker decides the run."
+	"§1.3 L579, L580, §2.1 L920–922 (TESSERA v1.6; slice 5q): a sale of a sold-out stock only reads it, and is recorded rejected with its dependency set, the stock at the version it read, so a follower whose applied version of the stock differs does not install the transition, though it changes nothing: the consistency fault quarantines it, and the leader goes on. stock-1's requests alone, so that the history format's checker decides the run."
 	| first follower look |
 	first := self leader.
 	follower := (#(1 2 3) reject: [ :each | each = first ]) first.

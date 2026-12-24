@@ -50,7 +50,7 @@ compaction, the ledger of elapsed time, checkpoints, further reservations; TESSE
   "homeCreate", "root", "published"}` (§1.1.2 'Creating a home'; §2.1: `HomeCreate` is a
   `PlacementControl` transition), where versions 1 and 2 write the same entry as `installation`
   with the same `root` and `published`. Version 3 has no `installation`.
-- **A binding and a query carry `declared`**, edition 16's declared dependencies (BIND's and
+- **A binding and a query carry `declared`**, edition 17's declared dependencies (BIND's and
   QUERY's last element, §1.2 rule 2), always present, `[]` when the request declares nothing.
 - **Two refusals** of a delivery (§1.2, rules 3 and 6): `notAdmitted` with `"UnstagedDependency"`
   or `"LimitExceeded(stagedBytes)"`.
@@ -81,28 +81,28 @@ one home in one group in version 2, of several homes in one group in version 3, 
 groups in version 4.
 
 **What version 5 changes from version 4** (TM5's follow-up slice 5q: the dependency set,
-TESSERA v1.6 §1.3 L572, §2.1 L912; and slice 5o's entry type, L907):
+TESSERA v1.6 §1.3 L579, §2.1 L920; and slice 5o's entry type, L915):
 
 - **The layout is version 4's, whatever the run's shape**: `"version": 5`, the header's `groups`,
   every entry naming its group. A run of one home in one group is one group of one home: version
   5 has no `home`, `homes`, `voters`, `operations` or `initial` at the header's top, and no
   `installation`.
-- **A `mutationCompletion` carries `dependencies`**, its dependency set (§1.3 L572): `[{"oid",
+- **A `mutationCompletion` carries `dependencies`**, its dependency set (§1.3 L579): `[{"oid",
   "version"}, ...]`, each published object of the completion's own home that its evaluation read,
   tested or stored into, once, in the order of their OIDs' bytes; `version` is the hex of
-  `C(TCE(OBJ))` of the version the evaluation read, the object's expected version (§2.1, L912).
+  `C(TCE(OBJ))` of the version the evaluation read, the object's expected version (§2.1, L920).
   It is always present, `[]` where the evaluation read no published object of its home. A
-  rejected request's completion carries its dependency set as a committed one's does (L573). Not
+  rejected request's completion carries its dependency set as a committed one's does (L580). Not
   in it: what the evaluation published (a completion's `published`), and objects of other homes,
   staged or not (the binding's `declared` names those it declared). Every object of `changed`
   is in it, since the evaluation stored into it. The version of an object is the one the home's
   prefix gave it: two dependencies on one object with no completion between them that changed it
   name the same `version`.
 - **A refusal**: `notAdmitted` with `"LimitExceeded(dependencySet)"`, a dependency set past its
-  bound of 10,000 objects (Appendix A L3299; the reason's spelling is the port's, as for the other
+  bound of 10,000 objects (Appendix A L3323; the reason's spelling is the port's, as for the other
   bounds), nothing recorded.
 - **An observation of publication** is an entry of type `publicationObservation` (TESSERA v1.6
-  L907: the type `PublicationObservation`), its record `{"observation": "publication"}` as in
+  L915: the type `PublicationObservation`), its record `{"observation": "publication"}` as in
   versions 3 and 4, where its type was `strictObservation`. In version 5 a `strictObservation`
   is a status lookup or a read.
 - Everything else is version 4's.
@@ -115,7 +115,7 @@ histories version 5 could not decide, tessera/ROADMAP.md 'Left open by TM5'):
   header's `oids` and `effectIds` stay a home's first (number 1). A home's OIDs and effect IDs are
   those of the ranges reserved to it, whether or not its log holds them yet:
   the authority's range reservation record is what resolves an OID to its home (§1.1.2, §1.2 rule
-  5, L445), and a home records a `rangeReservation` entry only for a range it takes. Below,
+  5, L452), and a home records a `rangeReservation` entry only for a range it takes. Below,
   'OIDs and reservations'.
 - **`shop-2` gains the request `republish: x`** (below), `publishDeeplyImmutable` sent to `x`.
 - `"version": 6`. Everything else is version 5's.
@@ -125,7 +125,7 @@ authority for the certification of closed runs of sessions, and closes them by r
 
 - **The closure of a certified range is a record of its own**: a `sessionControl` entry `{"control":
   "closeRange", "range": [low, high]}`, `low` ≤ `high` (RSC; §1.5 'Evidence for closing a session at
-  a home', L821, 'Monotonic IDs, retired ranges, and horizons', L854 to L856). At this entry the
+  a home', L829, 'Monotonic IDs, retired ranges, and horizons', L862 to L864). At this entry the
   home closes every session of `[low, high]` that it had neither closed nor compacted before, those
   it never saw among them, and records the whole range as certified coverage. A session of the range
   that the home had closed before keeps that first closure, from whose inclusion its compaction is
@@ -133,11 +133,11 @@ authority for the certification of closed runs of sessions, and closes them by r
   (the coverage changes), and the same range again is not committed. In version 6 such an entry of
   one session was written as that session's `close`, and one of more sessions could not be written.
   In version 7 every closure on the identity authority's certification is a `closeRange`, one of a
-  single session `[s, s]` (§1.5 L821: a certification of one session is a range of one); a caller's
+  single session `[s, s]` (§1.5 L829: a certification of one session is a range of one); a caller's
   close is a `close`. A range the coverage already holds whole is not committed again; one it holds
   in part is, closing the part not yet closed and covering the whole.
 - **A closure need not follow a delivery.** The home asks the identity authority itself, at an
-  interval and after a count of closures (§1.5 L871), and closes the ranges the answer certifies: a
+  interval and after a count of closures (§1.5 L879), and closes the ranges the answer certifies: a
   `closeRange` entry may have no `close` invocation before it. The certification itself is not in
   the history, as it is not for a certified `close` either.
 - `"version": 7`. Everything else is version 6's.
@@ -147,8 +147,8 @@ closed sessions to retired ranges):
 
 - **The compaction of a run of sessions is a record of its own**: a `sessionControl` entry
   `{"control": "compactRange", "range": [low, high], "admitted": [s, ...]}`, `low` ≤ `high`, the
-  `SessionRetiredRange(low, high)` of §1.5 ('Monotonic IDs, retired ranges, and horizons', L857 to
-  L859; 'The disposition of a compacted session', L846). Its **run** is the sessions of `[low,
+  `SessionRetiredRange(low, high)` of §1.5 ('Monotonic IDs, retired ranges, and horizons', L865 to
+  L867; 'The disposition of a compacted session', L854). Its **run** is the sessions of `[low,
   high]` that no earlier compaction retired — neither a `compact` nor a `compactRange` — and it
   retires them, those the home never saw among them; the earlier compactions inside the range are
   absorbed, and their sessions keep the dispositions their own records gave them. `admitted` names,
@@ -166,7 +166,7 @@ closed sessions to retired ranges):
   compacted apart (§1.5 'Pinned sessions'). A session closed by its caller and not covered is
   compacted alone, a `compact`, as in version 2. A run that retires no session (one that only
   absorbs `compact`s and ranges) is still an entry, and records no disposition: no record is kept
-  for it (L846).
+  for it (L854).
 - **Records of dispositions.** Each `compact` and each `compactRange` whose run is not empty keeps
   one record, held for at least the profile's disposition period after the entry commits and counted
   against the disposition bound as §1.5 'A bound' counts it: two units for each sub-run of its run
@@ -175,7 +175,7 @@ closed sessions to retired ranges):
   the oldest record goes first, and a record that alone passes the bound is not kept.
 - **A refusal** (TM6's slice 6e): `notAdmitted` with `"LimitExceeded(openSessions)"`, the first
   use of a session the home has not recorded while it holds as many recorded open sessions as the
-  profile allows (§1.4 L617, L1093; Appendix A L3328). It is never the answer for a recorded
+  profile allows (§1.4 L624, L1101; Appendix A L3352). It is never the answer for a recorded
   session, nor to a close, and it records nothing.
 - `"version": 8`. Everything else is version 7's. A version 7 history writes a compaction of a run
   whose range and run are one session as that session's `compact`, with its disposition, and cannot
@@ -188,14 +188,14 @@ NonProduction mode, §6.4.1, §6.4.2, §6.4.5):
 - **The header's `profile`** gains `"dispatch"`: `"none"` where no item leaves the outbox (Phase
   0a; every history before version 9 is of this kind) or `"nonProduction"` where the run has a
   test journal and recipient, and then `"recipient"`: `"idempotent"` (it offers `createIfAbsent`,
-  §6.4.2 L1630), `"nonIdempotent"` (each call makes an order, L1638) or `"seenBeforeCreate"` (the
-  defect of §7.6 L2658: it marks an effect ID seen before it creates the order).
-- **The outbox's control transitions are entries**: type `outboxControl` (OBC; §6.4.1 L1616,
+  §6.4.2 L1638), `"nonIdempotent"` (each call makes an order, L1646) or `"seenBeforeCreate"` (the
+  defect of §7.6 L2669: it marks an effect ID seen before it creates the order).
+- **The outbox's control transitions are entries**: type `outboxControl` (OBC; §6.4.1 L1624,
   'Each home-side state change is an OutboxControl transition and may be batched'), record
   `{"changes": [{"effectId": e, "state": s, "attempt": n}, ...]}`, at least one change, `e` an
   effect ID's hex, `s` one of `"registered"`, `"dispatching"`, `"resolved"`,
   `"unresolvedDelivery"`, `"compacted"`. An item is **pending** from the completion that enqueued
-  it (its `effects`, each an item) until a change names it. The lifecycle (L1607) is pending →
+  it (its `effects`, each an item) until a change names it. The lifecycle (L1615) is pending →
   registered → dispatching (attempt n) → resolved → compacted; an item dispatching under attempt n
   may be dispatching again under a later attempt, or `unresolvedDelivery` under n, which only
   reconciliation leaves: to `resolved`, or to dispatching under a later attempt (an authorization
@@ -206,36 +206,36 @@ NonProduction mode, §6.4.1, §6.4.2, §6.4.5):
   `dispatching` change under that attempt and then its `resolved` or `unresolvedDelivery`; a
   lookup's answer is the evidence for either (below, the `journal` event). The items of
   one key are registered together, in one entry. A compacted item has left the outbox: it no
-  longer counts against the outbox quota (§2.4 L1020), and no change names it again. There is no
-  discard (§6.4.5 L1789): an item leaves only by `compacted`. Each `outboxControl` entry takes the
+  longer counts against the outbox quota (§2.4 L1028), and no change names it again. There is no
+  discard (§6.4.5 L1797): an item leaves only by `compacted`. Each `outboxControl` entry takes the
   home's slot of serialized admission, as a retirement does.
 - **The leader's calls to the journal and the recipient are events**, `journal` and `recipient`
   (below, 'Events'), each with the answer the caller got: a run notes every call a home's leader
   makes, at the time the journal or the recipient handles it.
-- **A refusal**: `notAdmitted` with `"OutboxBacklogExceeded"` (§2.4 L1022): an effect-producing
+- **A refusal**: `notAdmitted` with `"OutboxBacklogExceeded"` (§2.4 L1030): an effect-producing
   request whose items do not fit what is left of the outbox quota, refused after its evaluation; it
   records nothing against its key.
 - **`stock-1` gains `replenish: n reorderingBelow: t`** (below).
 - `"version": 9`. Everything else is version 8's.
 
 **What version 10 changes from version 9** (TM6's slice 6j, 2026-12: §7.6's outbox cases, among
-them two effects in one request, L2659):
+them two effects in one request, L2670):
 
 - **`stock-1` gains `sellOneFor: a andOneFor: b`** (below): two sales in one request, whose
   completion enqueues two instructions, so that one key's association holds two items.
 - `"version": 10`. Everything else is version 9's.
 
 **What version 11 changes from version 10** (TM6's slice 6m, 2026-12: TESSERA v1.6's third draft,
-a journal that does not know an item, §6.4.1 L1620):
+a journal that does not know an item, §6.4.1 L1628):
 
 - **The test may make the journal fail its assumption** (§6.3: the journal keeps what it has
   registered and recorded): a `journal` event `forget` (below) after which the journal no longer
   knows an effect, nor the registration that named it.
 - **A home that finds the journal does not know an item** it holds `registered` or `dispatching`
   (attempt n) commits it `unresolvedDelivery`: under its last attempt, 0 for an item never
-  dispatched, which goes there from `registered` directly (§6.4.1 L1616: "An item enters it from
+  dispatched, which goes there from `registered` directly (§6.4.1 L1624: "An item enters it from
   `Registered` as well"), or under n. The change's evidence is a `lookup` of the item answered
-  `"unknown"` after a `forget` of it. The home never registers the item again (L1620: "The home
+  `"unknown"` after a `forget` of it. The home never registers the item again (L1628: "The home
   MUST NOT register the item again on its own"), and only reconciliation could take it further,
   which the test journal refuses for an effect it does not know; a `resolved` item stays resolved,
   never compacted without the acknowledgement no journal can give it.
@@ -247,10 +247,10 @@ did and version 11 could not say, and a count it had wrong):
 - **A `recipient` event names the attempt its call was sent under and the time it was sent**:
   `attempt` and `sent` (below, the `recipient` event). A call may be handled long after its
   leader sent it, by when the leader is deposed or gone, its attempt reported unknown and a later
-  attempt authorized and handled (§6.4.2 L1638: "A worker lease expiring does not prove its
+  attempt authorized and handled (§6.4.2 L1646: "A worker lease expiring does not prove its
   earlier packet cannot arrive"). In versions 9 to 11 such an event says only when it was handled.
 - **The operator's `reconcile` that resolves an item says what it rests on**: `finding`,
-  `"ordered"` or `"notOrdered"` (below, the `journal` event; §6.4.2 L1640, v1.6's eighth draft: "A
+  `"ordered"` or `"notOrdered"` (below, the `journal` event; §6.4.2 L1648, v1.6's eighth draft: "A
   resolution stating that no order was made needs the finding above that a further attempt needs",
   at either kind of recipient).
 - **`shop-2` gains three requests** (below): `enqueueMany: n`, a request with up to sixteen
@@ -290,7 +290,7 @@ entry also carries `time`, the simulated time it happened at, for the reader; th
 - `operations` names the operation specification, `stock-1` or `shop-1` (below), and `initial` its
   starting state in that specification's form: `{"count": n}` for `stock-1`, `{"items": {label:
   count, ...}}` for `shop-1` (each count a non-negative Integer; `{}` for a shop with no items). A
-  checker computes every result again from the specification (§7.2, L2130), so it refuses a history
+  checker computes every result again from the specification (§7.2, L2141), so it refuses a history
   whose `operations` it does not know as one it cannot decide, without reading its `initial`.
 - `voters` is the group's size (1 in a one-replica run); `maxBatch` the batch bound (§7.1).
 - `profile` gives the allocation values in force; a gate run may shrink them (Appendix A).
@@ -326,7 +326,7 @@ number §1.1.1's blocks and ranges count) the low 64 bits of those 128; a live r
 
 A request key is `{"caller", "session", "token"}`; the timeline is the header's, and the home the
 header's or, in version 3, that of the invocation or entry that holds the key. From version 2 it
-stands for edition 16's `KEY = [10, timelineId, homeId, callerIdentity, sessionId,
+stands for edition 17's `KEY = [10, timelineId, homeId, callerIdentity, sessionId,
 token]` (R6) with `callerIdentity` the UTF-8 bytes of `caller`, and `token` the UTF-8 bytes of a
 String token or the bytes of a ByteArray one. Its **digest** is `H(TCE(KEY))` (R0), 48 bytes,
 written as hex. A receipt's `KEY` holds the same bytes.
@@ -356,10 +356,10 @@ written as hex. A receipt's `KEY` holds the same bytes.
   identity's hex>"`.
 - Version 3: `home` (always present), the home the delivery is addressed to; a `binding` and a
   `query` carry `declared`: `[{"mode": "read" | "test", "ref": "<oid hex>", "timeline": t}, ...]`
-  in the binding's order, ascending by the references' canonical bytes (edition 16 R6), its
+  in the binding's order, ascending by the references' canonical bytes (edition 17 R6), its
   `[kind, reference]` pairs (kind 1 a read, 2 a test), a read
   of a version reference with `"revision"`, the home revision it names. Two bindings that differ in
-  `declared` alone are different bindings (edition 16's BIND-09).
+  `declared` alone are different bindings (edition 17's BIND-09).
 
 **The invocation `close`** (version 2): a request to close a session at the home.
 
@@ -406,7 +406,7 @@ answered `outcomeUnknown` (§1.4, rule 5: "`Unavailable(reason)` ... is not a su
 `OutcomeUnknown`").
 
 - `committed` and `rejected`: with `revision`, `receipt` (the canonical bytes of the RCPT,
-  edition 16 R7), and either `result` or `reason` (R7's number, 1 to 11) and `detail`. The
+  edition 17 R7), and either `result` or `reason` (R7's number, 1 to 11) and `detail`. The
   instructions a committed request enqueued are its entry's `effects`; the receipt names their
   effect IDs. A `detail` is written as a value is, except that of reasons 5, 10 and 11, which is
   the array of its elements as R7 gives them, `[reference, homeId]` or `[reference, homeId,
@@ -425,10 +425,10 @@ answered `outcomeUnknown` (§1.4, rule 5: "`Unavailable(reason)` ... is not a su
   session at a home', and for a `close`, §1.5); in version 3 also `"UnstagedDependency"` (§1.2
   rules 3 and 6: a declared dependency not staged, an attempt shed early among them) and
   `"LimitExceeded(stagedBytes)"` (§1.2 rule 6: the declared dependencies do not fit the staged-byte
-  bound); in version 5 also `"LimitExceeded(dependencySet)"` (Appendix A L3299); in version 8
-  also `"LimitExceeded(openSessions)"` (§1.4 L617, L1093; Appendix A L3328: the first use of a
+  bound); in version 5 also `"LimitExceeded(dependencySet)"` (Appendix A L3323); in version 8
+  also `"LimitExceeded(openSessions)"` (§1.4 L624, L1101; Appendix A L3352: the first use of a
   session while the home holds as many recorded open sessions as the profile allows, never for a
-  recorded session; TM6's slice 6e); in version 9 also `"OutboxBacklogExceeded"` (§2.4 L1022:
+  recorded session; TM6's slice 6e); in version 9 also `"OutboxBacklogExceeded"` (§2.4 L1030:
   an effect-producing request whose items do not fit what is left of the outbox quota, refused
   after its evaluation; TM6's slice 6h). It says that this delivery proposed nothing and will not
   execute (§1.4). A reason that §1.4 requires recorded is never a refusal.
@@ -517,13 +517,13 @@ test's own reconciliation, with the answer the caller got.
 - `op` `"lookup"`: `effectId`; `answer` the effect's state at the journal: `"registered"`,
   `"dispatching"`, `"retryable"`, `"unresolved"`, `"resolved"`, `"acknowledged"` or `"unknown"`,
   and `attempt`, its last; with `"unknown"`, no `attempt`.
-- `op` `"reconcile"` (no `home`: the test as the operator, §6.4.5 L1785): `effectId`,
+- `op` `"reconcile"` (no `home`: the test as the operator, §6.4.5 L1793): `effectId`,
   `"resolution": "resolve" | "another"`; `answer` `"resolved"`, `"retryable"` or `"refused"`.
   From version 12 a `reconcile` with `"resolution": "resolve"` also carries `finding`, whatever the
   answer: `"ordered"` where the operator resolves the item on an order that the recipient holds
   under the effect ID, `"notOrdered"` where the resolution states that no order was made (§6.4.2
-  L1640). One with `"another"` carries none: without idempotency it rests on the same finding as
-  `"notOrdered"` (L1638), and at an idempotent recipient it needs none (§6.4.1 L1620).
+  L1648). One with `"another"` carries none: without idempotency it rests on the same finding as
+  `"notOrdered"` (L1646), and at an idempotent recipient it needs none (§6.4.1 L1628).
 - `op` `"forget"` (version 11; no `home`: the test making the journal fail its assumption, §6.3):
   `effectId`; `answer` `"forgotten"` (or `"unknown"` for an effect it did not know). The journal
   forgets that effect and the registration's bytes; the other effects the registration named stay
@@ -543,7 +543,7 @@ test's own reconciliation, with the answer the caller got.
 ```
 
 - `op` `"createIfAbsent"` (an idempotent recipient, or the defect) or `"create"` (one without
-  idempotency); `order` the instruction's `[homeId, revision, ordinal]` (§6.4.1 L1626), the
+  idempotency); `order` the instruction's `[homeId, revision, ordinal]` (§6.4.1 L1634), the
   revision that of the completion that enqueued it.
 - `answer` `"created"`, `"exists"` (the same instruction under the effect ID found), `"rejected"`
   (other instruction data under the ID), or a fault as a journal call's, or `"crashed"` (the
@@ -568,9 +568,9 @@ test's own reconciliation, with the answer the caller got.
 
 **`entry`**: an entry of the group's committed log, in log order, written once it is known to be
 committed. The log is evidence where §7.2 says the oracle decides from the committed prefix (an
-OID spent at a revision, §1.1.1, L2148; the revision a status names), for checking the stock and
+OID spent at a revision, §1.1.1, L2159; the revision a status names), for checking the stock and
 the outbox, and in version 2 for the conditions of a retirement and a compaction (§1.5). It is
-never a source of expected answers (§7.2, L2130). In version 2 the entries are the home's whole
+never a source of expected answers (§7.2, L2141). In version 2 the entries are the home's whole
 committed log from its first entry: a harness whose nodes compact their log during the run
 fetches the entries during the run as well as at its end, merging them by index, so that the
 compaction loses none.
@@ -593,8 +593,8 @@ compaction loses none.
   Rejected, 3 ClosedSession, 4 RetiredRequest, 5 SessionRetired, 6 SessionRetiredNoAdmissions, 7
   SessionRetiredHadAdmissions; in version 2 also the port's edition MT-1's 8
   RetiredRequestWasCommitted and 9 RetiredRequestWasRejected (`edition.md` §2, decision T40:
-  edition 16's 4 carries no disposition). Since slice 5o the port writes 4 for a retired request
-  (TESSERA v1.6 L912: the answer names the status alone, and the disposition is the key's
+  edition 17's 4 carries no disposition). Since slice 5o the port writes 4 for a retired request
+  (TESSERA v1.6 L920: the answer names the status alone, and the disposition is the key's
   retirement, the `retirement` record that names it); a reader still reads 8 and 9 in histories
   written before. A read's `query` is the hex of `H(TCE(QUERY))`, R8's
   subject, and its `result` an outcome as a completion's is.
@@ -637,7 +637,7 @@ compaction loses none.
 - `strictObservation` in versions 3 and 4, besides a status lookup and a read, and
   `publicationObservation` from version 5: `{"observation": "publication"}` (OBP, §2.3 'Observations
   of publication'; TM5's slice 5e1), an observation of publication — since slice 5o of log type
-  `PublicationObservation` (TESSERA v1.6 L907), which versions 3 and 4 write as `strictObservation`
+  `PublicationObservation` (TESSERA v1.6 L915), which versions 3 and 4 write as `strictObservation`
   —, which records its revision alone, the entry's `revision` (§2.1). Its answers travel to the
   homes that asked and are not in the log; a reader finds them from the prefix through the entry: an
   OID is published there if the home's creation or a completion at or before the entry published it,
@@ -649,7 +649,7 @@ compaction loses none.
   An observation of publication follows another of its home's only where no other work waited for
   the slot (a ready attempt, or a transition of the home's own control work, which then goes first),
   and the home makes no entry between them to make room for it; while work waits, there is at most
-  one of them for every two of those entries, and one more (§2.3 L955 'Within two entries',
+  one of them for every two of those entries, and one more (§2.3 L963 'Within two entries',
   'Coalesced'; TESSERA v1.6). Until the port's slice 5l a home that held a request just after an
   observation, with nothing else ready, committed a `noOp` first, as the fourteenth draft of v1.5
   required; histories written since have none there.
@@ -677,12 +677,12 @@ it. Effect IDs are written the same way. The header's `oids` and `effectIds` are
 home's key. The key does not make an OID an object of that home: an OID is of the home whose
 range holds it, by the header's first reservations and the `rangeReservation` entries (§1.1.2,
 the range reservation record resolves an OID to its home), and an OID that no range holds is of
-no home (§1.2 rule 5, L445 to L448; ADR-T01 finding 10). A reader resolves an OID to its home by
+no home (§1.2 rule 5, L452 to L455; ADR-T01 finding 10). A reader resolves an OID to its home by
 those ranges; the port routes by them since its slice 5m. From version 6 the ranges are the header's
 first reservations and those of the `reservation` events, which the `rangeReservation` entries
 repeat: an OID is of the home a reservation with a smaller `seq` than the reply that
 records a decision about it reserved it to, whether or not that home's log holds the range (the
-authority's record decides, §1.2 rule 5 L445, 'Looked up at once', §7.2 L2278). The reply that
+authority's record decides, §1.2 rule 5 L452, 'Looked up at once', §7.2 L2289). The reply that
 records a decision is the first `reply` that answers the key committed or rejected; where no
 caller saw one, the completion entry that records it.
 
@@ -694,7 +694,7 @@ checks of a log, its terms and its leader are each group's. What binds them is w
 homes of one group beyond their log: a declared dependency on another home's object, staged
 from that home's replicas, and an answer about publication. A rejection or a query's failure
 `NotYetPublished` or `ObjectGone` that names a home of another group (`[reference, homeId,
-position]`, edition 16 R7) is decided from that home's entries, at its revision `position`,
+position]`, edition 17 R7) is decided from that home's entries, at its revision `position`,
 whatever group holds them; and a read of another home's object, staged deeply immutable, has the
 value its publishing completion gave it, in whichever group.
 
@@ -714,12 +714,12 @@ This is TESSERA §1.2's example, as `Tessera-Examples` runs it.
   then, only if `count < t`, the instruction `[{"sym": "shipOrder"}, "reorder"]` goes to the outbox
   in the same transition. The result is `count`. Where `count` is at least `t` it enqueues
   nothing: a mutation whose turn enqueues an effect only on a condition that it finds false (§7.3
-  L2492, the drain test's item 3).
+  L2503, the drain test's item 3).
 - **`sellOneFor: a andOneFor: b`** (from version 10; TM6's slice 6j): if `count < 2`, the
   application failure of `sellOneFor:`, with its detail; nothing changes. Otherwise
   `count := count - 2`, and the instructions `[{"sym": "shipOrder"}, a]` and
   `[{"sym": "shipOrder"}, b]` go to the outbox in the same transition, in that order, ordinals 1
-  and 2; the result is `count`. Its two items are one key's, registered together (§6.4.1 L1596;
+  and 2; the result is `count`. Its two items are one key's, registered together (§6.4.1 L1604;
   the `journal` event's association).
 - **Query `count`:** answers `count`.
 
@@ -846,13 +846,13 @@ operation of `shop-1` is one of `shop-2`, with the same results.
   the request declares for neither reading nor testing, `UndeclaredRead` (reason 9); for nothing
   published under the OID, `NotYetPublished` or `ObjectGone`.
 - **`republish: x`** (a request, never a query; version 6): sends `publishDeeplyImmutable` to `x`
-  and answers what it answers (§1.1.3, 'No in-place conversion', L316 to L317; L334; L357). `x`
+  and answers what it answers (§1.1.3, 'No in-place conversion', L323 to L324; L341; L364). `x`
   deeply immutable, of the home or staged so: `x` unchanged, and the turn commits, publishing
   nothing. `x` a published mutable object, of the home or of another home declared for reading or
-  for testing: `ImmutabilityViolation` (reason 4) naming `x`, in every home (L317: not
+  for testing: `ImmutabilityViolation` (reason 4) naming `x`, in every home (L324: not
   `CrossHomeTransaction`). `x` of another home declared for neither: `UndeclaredRead` (reason 9).
   Nothing published under `x`'s OID: `NotYetPublished` or `ObjectGone` (reasons 10, 11) naming it,
-  as for `isImmutable:` (§7.2 L2224): for another home's, at the revision of the observation the
+  as for `isImmutable:` (§7.2 L2235): for another home's, at the revision of the observation the
   attempt's request made; for the turn's own home, decided from its state.
 - **`countAt: shop of: label`** (request): `shop`'s count of `label`, `shop` another home's root,
   a mutable object: `UndeclaredRead` (reason 9) where undeclared, `CrossHomeTransaction`

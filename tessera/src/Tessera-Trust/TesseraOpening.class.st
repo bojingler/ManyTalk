@@ -1,10 +1,10 @@
-"I am one side of the opening of a secure channel (TESSERA §6.5.4; edition 16 R9.4), above a carrier whose handshake is done and apart from every socket: message answers the bytes this side sends, receive: judges the bytes the other side sent, and channel answers the open channel (TesseraChannel) once the peer's have verified. The initiator, side 0, sends first; the responder, side 1, judges what came and then sends its own.
+"I am one side of the opening of a secure channel (TESSERA §6.5.4; edition 17 R9.4), above a carrier whose handshake is done and apart from every socket: message answers the bytes this side sends, receive: judges the bytes the other side sent, and channel answers the open channel (TesseraChannel) once the peer's have verified. The initiator, side 0, sends first; the responder, side 1, judges what came and then sends its own.
 
 The initiator knows whom it opens to and in which role each speaks (initiate:role:to:role:exporter:). The responder learns it from the context it is sent, in which it must find itself, in a role it holds, and the initiator in a role that the path admits (respond:admitting:exporter:, whose block takes the context and answers a Boolean). exporter is a block that answers the carrier's exporter of 48 bytes for a context digest: the binding, which nothing but this connection has.
 
 receive: checks in this order, the cheap before the costly: five elements within the opening bound; the context; the issuer, under the trust root; the floor, installed where it is higher (TesseraMachineTrust meetFloor:issuer:); the peer's credential under the floor then held, its machine and role those of the context; the proof; and that this side's own credential still stands, since the floor may have come with the message. Any failure is TesseraTrustRefused, on which the connection is closed and nothing is sent.
 
-What the initiator's proof names as its peer's credential is the port's reading until the specification says it: the initiator proves before it has seen that credential, so its proof names none, as the responder's names none to an enrollee (credentialNamedBy:; a finding of 2026-12-24)."
+The initiator proves before it has seen the responder's credential, which changes with every renewal, so its proof names its own alone, as the responder's names none to an enrollee (credentialNamedBy:; R9.4 since edition 17)."
 Class {
 	#name : #TesseraOpening,
 	#superclass : #IdentityObject,

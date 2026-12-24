@@ -2,9 +2,9 @@
 //! branch's decision T27), beside the 0a model `tessera_model.rs`, the staging model and the query
 //! model: retirement, session lifetime and closure, the compaction delay, compaction to markers, to
 //! retired ranges and to a horizon, checkpoints with verified inclusion as an event apart from
-//! commit, and the commit of an entry as an event apart from its proposal (L2790); the cases
-//! "Bounded session-retirement records" (L2831), "Retirement under churn" (L2833) and "Late
-//! inclusion" (L2835); and the deliberate faults of L2839–L2984 that concern them. Written from the
+//! commit, and the commit of an entry as an event apart from its proposal (L2801); the cases
+//! "Bounded session-retirement records" (L2842), "Retirement under churn" (L2844) and "Late
+//! inclusion" (L2846); and the deliberate faults of L2850–L2995 that concern them. Written from the
 //! specification (v1.6) alone, never from the implementation; line numbers are the specification's.
 //!
 //! # What is modelled
@@ -13,32 +13,32 @@
 //! 'Monotonic IDs'), each to a caller the model follows (X or Y) or to one it does not, keeps a
 //! session open until its caller closes it there or its lifetime `T_session` ends on the
 //! authority's own clock (§1.5 'Session lifetime'), and certifies only runs of IDs that it has
-//! closed (L2800; Appendix A 'Identity authority'). The ID space at the home is a sequence of
+//! closed (L2811; Appendix A 'Identity authority'). The ID space at the home is a sequence of
 //! segments in ID order: a session, or a folded stretch of IDs that a retired range holds and that
 //! nothing else names (below, 'The unbounded stream'). Of a session the model keeps whether it is
 //! issued, whether it is open at the authority and for how long, whether the home's table is
 //! complete for it, whether the lineage that issued it admitted a key under it that the home does
 //! not know of, whether the home holds its session record (§1.4 'A session at a home'), the closure
-//! that first closed it at the home (L855), whether certified coverage holds it (L856), and whether
+//! that first closed it at the home (L863), whether certified coverage holds it (L864), and whether
 //! it is retired, under a marker of its own or in a retired range. The **pin without a time bound**
-//! (L870) is a session at or below the fence of a restored home, closed at the authority long ago,
+//! (L878) is a session at or below the fence of a restored home, closed at the authority long ago,
 //! whose table is incomplete and is never reconciled, and under which the fenced lineage admitted a
 //! key (§1.4 'What a restored table does not determine').
 //!
 //! **One home.** Its log is abstract Raft: one committed log; what a leader proposes is pending
 //! until a `Commit` event commits all of it at once (the commit of an entry is an event apart from
-//! its proposal, L2790); a change of leader keeps any prefix of the pending entries (those a
+//! its proposal, L2801); a change of leader keeps any prefix of the pending entries (those a
 //! majority held) and excludes the rest, and what it keeps commits only with the new leader's first
 //! entry, a tick (§2.1). The leader is ready once an entry of its term has committed, and only then
 //! proposes the home's control entries: a completion of a caller's request (§1.4), a `SessionClose`
 //! at a caller's request on the evidence of §1.5 'Evidence for closing a session at a home', the
-//! closure of certified ranges with their coverage (L854–L856), the record of a verified inclusion
+//! closure of certified ranges with their coverage (L862–L864), the record of a verified inclusion
 //! with its tick (§1.5 'Anchors'), a `Retirement` (§1.5 conditions 1–4), and a compaction to a
-//! marker or to a retired range (§1.5 conditions 1–5, L857–L859) with a tick of its own, recording
-//! its run, the sessions it retires, and those of the run under which a key was admitted (L846).
-//! The horizon is the retired range at the lowest IDs (L860). A record of dispositions is kept for
+//! marker or to a retired range (§1.5 conditions 1–5, L865–L867) with a tick of its own, recording
+//! its run, the sessions it retires, and those of the run under which a key was admitted (L854).
+//! The horizon is the retired range at the lowest IDs (L868). A record of dispositions is kept for
 //! the disposition period from its compaction's commit and dropped whole, the oldest first where
-//! the disposition bound forces it, and not kept where it alone would pass the bound (L847–L849). A
+//! the disposition bound forces it, and not kept where it alone would pass the bound (L855–L857). A
 //! caller's attempt and status lookup are answered at once from the committed request table by
 //! §1.4's outcome decision (rules 1–5), and an admitted attempt at its completion's commit.
 //!
@@ -65,7 +65,7 @@
 //! lifetime has ended, and under churn the end of a term at its longest. The leader is eager: every
 //! step it may take is due.
 //!
-//! **The unbounded stream** (L2831). In stream mode the authority issues sessions without end above
+//! **The unbounded stream** (L2842). In stream mode the authority issues sessions without end above
 //! the pin, at most one in `issue_every` units and at most `max_open` open there at once; the home
 //! never sees them. A session that a retired range holds, and that the model does not follow, loses
 //! its identity and folds into its range's segment, and touching folded segments merge. The state
@@ -79,53 +79,53 @@
 //!
 //! - **(T)** no completion retired and no session compacted before its delay of real time has
 //!   passed from the verified inclusion of the completion, or of the closure that first closed the
-//!   session, nor without that inclusion (§1.5 conditions 2–4 and condition 4 of compaction, L857,
-//!   L2833, L2835);
+//!   session, nor without that inclusion (§1.5 conditions 2–4 and condition 4 of compaction, L865,
+//!   L2844, L2846);
 //! - **(P)** no record of dispositions dropped before the disposition period of real time has
-//!   passed from its compaction's commit, unless the disposition bound forced the drop (L847, L2833
+//!   passed from its compaction's commit, unless the disposition bound forced the drop (L855, L2844
 //!   'with a delay from a commit anchored at a tick that follows the commit');
 //! - **(Q)** the records of dispositions within the disposition bound, counted as §1.5 counts them
-//!   (L848, L2831);
-//! - **(R)** every record's run retires a session, and no two records' runs overlap (L846, L2831);
+//!   (L856, L2842);
+//! - **(R)** every record's run retires a session, and no two records' runs overlap (L854, L2842);
 //! - **(B)** the home's session-retirement records — closures not yet compacted, markers, retired
 //!   ranges with the horizon, and runs of certified coverage — within the control reserve: in the
-//!   stream, L871's bound (a fixed number for the pin, for each session open at the authority, for
+//!   stream, L879's bound (a fixed number for the pin, for each session open at the authority, for
 //!   each session closed within the last certification interval, lag and delay, and a fixed number
-//!   more) (L871, L2831);
+//!   more) (L879, L2842);
 //! - **(G)** no session compacted while its table is incomplete, and no retired range holding a
-//!   session open at the authority or outside certified coverage (§1.5 condition 5, L854, L864,
-//!   L866);
+//!   session open at the authority or outside certified coverage (§1.5 condition 5, L862, L872,
+//!   L874);
 //! - **(V)** a session closed at the home only on evidence: its own caller's request, with the
 //!   evidence of its record or its statement of issuance, or the authority's certification (§1.5
-//!   'Evidence for closing a session at a home', L825);
+//!   'Evidence for closing a session at a home', L833);
 //! - **(C)** a request for certification before the interval only when more sessions than the count
-//!   have been closed at the home, outside certified coverage, since the last request (L871;
-//!   Appendix A 'Retired-range certification'; §7.3 L2535, L2539);
+//!   have been closed at the home, outside certified coverage, since the last request (L879;
+//!   Appendix A 'Retired-range certification'; §7.3 L2546, L2550);
 //! - **(S)** each key's authoritative statuses in the order of §1.4, and a disposition once given
-//!   followed by the same one or by none (L849);
+//!   followed by the same one or by none (L857);
 //! - **(K)** every authoritative status true of the key: `Unrecorded` and `ClosedSession` only of a
 //!   key that never ran in any lineage that issued its session, `SessionRetired` with
 //!   `NoAdmissions` only where no key of its session ran at the home, and with `HadAdmissions` only
-//!   where one did (§1.4, L838–L842);
+//!   where one did (§1.4, L846–L850);
 //! - **(D)** no key run twice, and none run after its session closed at the home or was retired: a
 //!   retry under a closed, retired or compacted session is answered with its durable status and
-//!   never run again (§1.4, L806, L808, L836);
+//!   never run again (§1.4, L813, L815, L844);
 //! - **(L)** under a leader that stays, with inclusion within its bound, every completion and every
 //!   session that can be compacted reclaimed within the lag bound and one delay of its commit
-//!   (L2835; Appendix A 'Session compaction delay'), checked where the configuration has no change
+//!   (L2846; Appendix A 'Session compaction delay'), checked where the configuration has no change
 //!   of leader, no outage, no late commit and no fault.
 //!
-//! And **progress** (§2.5 row 5; L2804, L2831, L2833, L2835) over the reachable graph that the same
+//! And **progress** (§2.5 row 5; L2815, L2842, L2844, L2846) over the reachable graph that the same
 //! model enumerates, by the 0a model's search for fair components: no weakly fair behaviour leaves
 //! a committed completion unretired, or an issued session other than the pin uncompacted, or in the
 //! stream the session that the model follows (chosen at its issue) uncompacted. Witnesses
 //! (`stateright`'s `sometimes`, over the state and over events the state keeps) show that each
-//! configuration reaches what it is for. For L2831 the stream's tests also assert that a cycle of
+//! configuration reaches what it is for. For L2842 the stream's tests also assert that a cycle of
 //! the graph issues sessions, that the run's window never fills, and that the most records held do
 //! not change when the window grows, while a home with markers alone holds more than that and more
 //! again in a wider window.
 //!
-//! # Fairness and dependencies, published (§7.8, L2798–L2802)
+//! # Fairness and dependencies, published (§7.8, L2809–L2813)
 //!
 //! **Fairness.** Weakly fair: the passing of time, every step of the leader (a tick, the commit of
 //! what it proposed, its learning of a commit, an inclusion, a request for certification, a
@@ -136,40 +136,40 @@
 //! at most `L_max` long, then a leaderless gap of at most `gap`), outages of the checkpoint storage
 //! and of the authority, of any length, the issue of sessions, a caller's request to close a
 //! session at the home, a lookup, and a voluntary drop of a record. Stable leadership and resources
-//! are assumed after the last of them (the point that L2798 asks to publish), except under churn,
+//! are assumed after the last of them (the point that L2809 asks to publish), except under churn,
 //! where leadership never settles and progress is asserted all the same. No premise says that a key
 //! is admitted or a session retired. The profile's delays are the configuration's, in units of the
 //! tick interval: `T_retire` (also the session compaction delay), the disposition period, the
 //! inclusion lag bound, `T_session`, the certification interval and count, and the disposition
 //! bound; the model takes none of them as an assumption about when an event happens.
 //!
-//! **Dependencies, as assumptions** (L2800, by name). The identity authority never issues an ID
+//! **Dependencies, as assumptions** (L2811, by name). The identity authority never issues an ID
 //! twice, never forgets a session or its closure, and certifies a range only if every session in it
 //! is closed there; a statement of issuance names the session's true caller; the directory names
 //! one group for the home; a voter's storage keeps what it acknowledged (no committed entry is
 //! lost); the timer stays within its rate bound; the journal plays no part (an outbox item never
 //! blocks reclamation, §1.5, and is the outbox model's); the old lineage is fenced (what it
 //! admitted under the pin is a fact that the home cannot see, and nothing of it commits at the
-//! home). Machine trust is assumed (L2802): every request, statement and certification is
+//! home). Machine trust is assumed (L2813): every request, statement and certification is
 //! attributed to its true sender and role. Two variants show what falls with an assumption: a timer
 //! that runs faster than its rate bound, (T); an authority that has forgotten a session open there
 //! and certifies it closed, (G).
 //!
 //! # Not modelled, and why
 //!
-//! Of L2790's list: recovery, from a checkpoint or by restoration with reconciliation (§6.4.4; the
+//! Of L2801's list: recovery, from a checkpoint or by restoration with reconciliation (§6.4.4; the
 //! pin is never reconciled, and restoration is §7.6's gate), checkpoint replacement and the
 //! dropping of a log prefix (the model keeps no prefix; a qualifying manifest is an event that the
 //! storage dependency allows). Of the ledger: the doubling offsets below one tick interval, and so
-//! terms shorter than the tick interval (L2833's second run: the tick interval is the model's unit
+//! terms shorter than the tick interval (L2844's second run: the tick interval is the model's unit
 //! of time); the sampled span `(L − c) / 2` as an assertion of its own; a new leader's timer
 //! started far from the last one's (readings are relative, and no reading of one leader is compared
 //! with another's by construction). The budgets of §2.4 and their refusals when late inclusion
-//! fills them (L2835: the model shows that nothing is retired or compacted early and that the
+//! fills them (L2846: the model shows that nothing is retired or compacted early and that the
 //! records grow while inclusion is withheld, and has no budget to fill). Serialized admission,
 //! staging, the attempt queue and message delays, and the status order across overtaking replies
 //! (the 0a, staging and query models'). A rejected completion (`WasRejected`) and
-//! `RequestIdConflict`. The outbox (§6.4, L2858: the outbox model's). In the stream, sessions the
+//! `RequestIdConflict`. The outbox (§6.4, L2869: the outbox model's). In the stream, sessions the
 //! home sees (all are unseen; markers arise from compacting a covered session on its own), and the
 //! compaction of a part of an eligible run (the home compacts maximal runs; a marker is a run of
 //! one).
@@ -177,28 +177,28 @@
 //! # Deliberate faults
 //!
 //! Each [`Fault`] is a switch. `every_reclamation_fault_is_found` finds a replayable counterexample
-//! with each, naming the property it breaks: L2843 (T); L2844 (K); L2845 (G, K); L2846 (P); L2847
-//! (R, K); L2848 (Q); L2849 (P); L2850 (P); L2852 (K); L2853, by retirement that keeps no per-key
-//! evidence (L806), (S, K, D); L2869, a range over the pin and a range without certification (G);
-//! L2875 (R); L2888 (T); L2956 and L2965, a fenced key answered `Unrecorded` (K); L2961 (V); L2962
-//! (V); L2964 (C); L2967 (C); and the two variants of the dependencies above, the first of which
-//! stands for L2971 too (elapsed time taken from a clock whose rate bound does not hold).
-//! `markers_only_exhaust_the_reserve` finds L2868 (B). `the_progress_faults_are_found` finds L2851
+//! with each, naming the property it breaks: L2854 (T); L2855 (K); L2856 (G, K); L2857 (P); L2858
+//! (R, K); L2859 (Q); L2860 (P); L2861 (P); L2863 (K); L2864, by retirement that keeps no per-key
+//! evidence (L813), (S, K, D); L2880, a range over the pin and a range without certification (G);
+//! L2886 (R); L2899 (T); L2967 and L2976, a fenced key answered `Unrecorded` (K); L2972 (V); L2973
+//! (V); L2975 (C); L2978 (C); and the two variants of the dependencies above, the first of which
+//! stands for L2982 too (elapsed time taken from a clock whose rate bound does not hold).
+//! `markers_only_exhaust_the_reserve` finds L2879 (B). `the_progress_faults_are_found` finds L2862
 //! (a range closure that restarts the delays of sessions already closed: the range never advances)
-//! and L2859 (an abandoned session that is never closed pins the horizon without bound) by the
+//! and L2870 (an abandoned session that is never closed pins the horizon without bound) by the
 //! progress check alone. `the_wrong_claims_fail` shows that each assertion that §7.8 forbids a
-//! model to make yields a counterexample: L2884, a commit required of a key whose session closed
-//! first; L2885, `ClosedSession` promised to every caller whose session closed first, whenever it
-//! observes; L2886, a bound in real time for an abandoned session to stop pinning the horizon (an
-//! authority that cannot be reached for a while); L2887, row 5, the bound of (L), or the record
+//! model to make yields a counterexample: L2895, a commit required of a key whose session closed
+//! first; L2896, `ClosedSession` promised to every caller whose session closed first, whenever it
+//! observes; L2897, a bound in real time for an abandoned session to stop pinning the horizon (an
+//! authority that cannot be reached for a while); L2898, row 5, the bound of (L), or the record
 //! bound asserted with no bound on the lag to verified inclusion (a home that cuts no checkpoint:
 //! nothing is reclaimed, (L) fails, and the stream's records pass the most that a home with
-//! checkpoints holds). Left out: the faults of L2839–L2984 that are not of reclamation (staging,
+//! checkpoints holds). Left out: the faults of L2850–L2995 that are not of reclamation (staging,
 //! queries, observations, allocation, admission and its statements, the status order of the 0a
-//! model, restoration and the fences of §6.4.3), which other models carry; L2858 (the outbox
-//! model's); L2889, a manifest counted as qualifying on one voter's copy (checkpoint replacement
+//! model, restoration and the fences of §6.4.3), which other models carry; L2869 (the outbox
+//! model's); L2900, a manifest counted as qualifying on one voter's copy (checkpoint replacement
 //! and the loss of a voter are not modelled; the qualifying manifest is the storage dependency);
-//! L2963, a request admitted under another caller's recorded session (admission, not reclamation).
+//! L2974, a request admitted under another caller's recorded session (admission, not reclamation).
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -248,8 +248,8 @@ const C_: &str = "(C) an early request for certification only on the count";
 const S_: &str = "(S) a key's authoritative statuses in the order of §1.4";
 const K_: &str = "(K) every authoritative status true of the key";
 const D_: &str = "(D) no key run twice, none after its session closed or was retired";
-const X_: &str = "claim L2885: ClosedSession to every caller whose session closed first";
-const W_: &str = "claim L2886: an abandoned session retired within a bound of real time";
+const X_: &str = "claim L2896: ClosedSession to every caller whose session closed first";
+const W_: &str = "claim L2897: an abandoned session retired within a bound of real time";
 const L_: &str = "(L) under a leader that stays, reclaimed within the lag bound and one delay";
 
 const W_CLOSED: &str = "witness: a key answered ClosedSession";
@@ -273,55 +273,55 @@ const W_COVER_ONLY: &str = "witness: certified coverage recorded by a closure th
 /// A seeded fault of the home (or, for [`Fault::FastTimer`], a dependency that fails).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Fault {
-    /// L2843: session compaction before the delay (condition 4 ignored).
+    /// L2854: session compaction before the delay (condition 4 ignored).
     SkipDelay,
-    /// L2844: a disposition read from a retired range: `HadAdmissions` for every session of a range
+    /// L2855: a disposition read from a retired range: `HadAdmissions` for every session of a range
     /// that holds one with admissions.
     RangeDisposition,
-    /// L2845: a session whose table is incomplete compacted, its disposition read from that table.
+    /// L2856: a session whose table is incomplete compacted, its disposition read from that table.
     IncompleteDisposition,
-    /// L2846: a record of dispositions dropped before its period while the bound is not reached.
+    /// L2857: a record of dispositions dropped before its period while the bound is not reached.
     EarlyDrop,
-    /// L2847: a compaction's run takes in sessions that an earlier compaction retired, and names
+    /// L2858: a compaction's run takes in sessions that an earlier compaction retired, and names
     /// only the sessions it retires itself as admitted.
     AbsorbedInRun,
-    /// L2848: the disposition bound counts only the sessions with admissions that records name.
+    /// L2859: the disposition bound counts only the sessions with admissions that records name.
     CountOnlyAdmitted,
-    /// L2849: the disposition period anchored at the tick proposed with the compaction.
+    /// L2860: the disposition period anchored at the tick proposed with the compaction.
     AnchorAtProposal,
-    /// L2850: a new leader's first tick taken as the anchor of a compaction that it commits.
+    /// L2861: a new leader's first tick taken as the anchor of a compaction that it commits.
     AnchorAtFirstTick,
-    /// L2851: a range closure restarts the delay of the sessions it covers that were already
+    /// L2862: a range closure restarts the delay of the sessions it covers that were already
     /// closed, and the home closes each certified run again at every request.
     RestartRange,
-    /// L2852: `ClosedSession` returned from an incomplete request table (rule 4 without its last
+    /// L2863: `ClosedSession` returned from an incomplete request table (rule 4 without its last
     /// condition).
     ClosedIncomplete,
-    /// L2956 and L2965: a key whose home's knowledge is `FencedIncomplete` answered `Unrecorded`.
+    /// L2967 and L2976: a key whose home's knowledge is `FencedIncomplete` answered `Unrecorded`.
     FencedUnrecorded,
-    /// L2853 by L806: retirement keeps no per-key evidence (a high-water mark with gaps): a retired
+    /// L2864 by L813: retirement keeps no per-key evidence (a high-water mark with gaps): a retired
     /// key reads `Unrecorded` again and runs as new.
     NoRetirementEvidence,
-    /// L2859: an abandoned session that the authority never closes.
+    /// L2870: an abandoned session that the authority never closes.
     NeverClosed,
-    /// L2868: individual markers only, above a pin without a time bound.
+    /// L2879: individual markers only, above a pin without a time bound.
     MarkersOnly,
-    /// L2869: a retired range that contains a pinned session (incomplete).
+    /// L2880: a retired range that contains a pinned session (incomplete).
     RangeOverPin,
-    /// L2869: a retired range committed without the authority's certification, which may hold a
+    /// L2880: a retired range committed without the authority's certification, which may hold a
     /// session still open at the authority.
     RangeUncertified,
-    /// L2875: a record of dispositions for a compaction that retires no session.
+    /// L2886: a record of dispositions for a compaction that retires no session.
     RecordEmptyRun,
-    /// L2888: delays measured from the commit, so a late inclusion lets them pass sooner.
+    /// L2899: delays measured from the commit, so a late inclusion lets them pass sooner.
     MeasureFromCommit,
-    /// L2961: a session closed at the home on a caller's request alone.
+    /// L2972: a session closed at the home on a caller's request alone.
     CloseOnRequest,
-    /// L2962: a session that the home cannot verify closed on a timer of the home.
+    /// L2973: a session that the home cannot verify closed on a timer of the home.
     HomeTimer,
-    /// L2964: the early-request count stands until coverage clears it, not until the request.
+    /// L2975: the early-request count stands until coverage clears it, not until the request.
     CountUntilCovered,
-    /// L2967: the count stands until coverage clears it, and coverage is recorded only for a
+    /// L2978: the count stands until coverage clears it, and coverage is recorded only for a
     /// closure that closes some session, so sessions closed one by one never clear it.
     CoverageOnlyIfClosing,
     /// The dependency variant: the leader's timer runs at twice its rate bound.
@@ -331,17 +331,17 @@ enum Fault {
     AuthorityForgets,
 }
 
-/// An assertion that §7.8 says a model must not make (L2884–L2887); with it, the model must yield
+/// An assertion that §7.8 says a model must not make (L2895–L2898); with it, the model must yield
 /// a counterexample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Claim {
-    /// L2884: a commit required of every key, whose session may have closed first.
+    /// L2895: a commit required of every key, whose session may have closed first.
     CommitOwed,
-    /// L2885: `ClosedSession` promised to every caller whose session closed first.
+    /// L2896: `ClosedSession` promised to every caller whose session closed first.
     ClosedPromised,
-    /// L2886: an abandoned session retired within this many units of real time from its issue.
+    /// L2897: an abandoned session retired within this many units of real time from its issue.
     WallBound(u8),
-    /// L2887: row 5 asserted with no bound on the lag to verified inclusion.
+    /// L2898: row 5 asserted with no bound on the lag to verified inclusion.
     NoLagBound,
 }
 
@@ -403,7 +403,7 @@ fn closed(owner: u8) -> SessCfg {
 
 /// The pin without a time bound: a session at or below the fence of a restored home, closed at
 /// the authority long ago, whose table is incomplete and is never reconciled; the fenced lineage
-/// admitted a key under it (§1.5 L870, §1.4 'What a restored table does not determine').
+/// admitted a key under it (§1.5 L878, §1.4 'What a restored table does not determine').
 fn pin(owner: u8) -> SessCfg {
     SessCfg {
         open: false,
@@ -430,7 +430,7 @@ struct Config {
     sessions: Vec<SessCfg>,
     /// Each key's session (index); its caller is the session's owner.
     keys: Vec<u8>,
-    /// Issue anonymous sessions without end above the given ones (L2831).
+    /// Issue anonymous sessions without end above the given ones (L2842).
     stream: bool,
     /// At most this many sessions open at the authority (stream).
     max_open: u8,
@@ -492,7 +492,7 @@ impl Config {
         }
     }
 
-    /// The bound of L871 for a stream, in records: a fixed number for each pinned session, each
+    /// The bound of L879 for a stream, in records: a fixed number for each pinned session, each
     /// session open at the authority, each session closed within the last certification interval,
     /// inclusion lag and delay (at most one issued in each `issue_every` units), each range closure
     /// within the last delay, and a fixed number more.
@@ -561,7 +561,7 @@ struct Sess {
     issued: bool,
     /// Open at the authority.
     open: bool,
-    /// Real time open at the authority, capped at `T_session` (under the claim L2886, since issue).
+    /// Real time open at the authority, capped at `T_session` (under the claim L2897, since issue).
     age: u8,
     incomplete: bool,
     /// The fenced lineage admitted a key under it (a fact, not the home's knowledge).
@@ -598,7 +598,7 @@ struct KeySt {
     answered: Option<St>,
 }
 
-/// A record of dispositions (L846).
+/// A record of dispositions (L854).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Record {
     delay: Delay,
@@ -970,7 +970,7 @@ impl Reclaim {
                 .any(|(k, &si)| usize::from(si) == i && s.keys[k].ran)
     }
 
-    /// The disposition the home gives for session `i` (§1.4 rule 1, L846).
+    /// The disposition the home gives for session `i` (§1.4 rule 1, L854).
     fn disposition(&self, s: &State, i: usize) -> Disp {
         if self.fault(Fault::RangeDisposition)
             && let Some(x) = Self::sess(s, i)
@@ -1344,7 +1344,7 @@ impl Reclaim {
         }
     }
 
-    /// The home's session-retirement records (L871).
+    /// The home's session-retirement records (L879).
     fn records_held(s: &State) -> usize {
         let markers = s
             .segs
@@ -1394,8 +1394,8 @@ impl Reclaim {
     }
 
     /// A leader that stays, inclusion within its bound, nothing late by the case's making: the
-    /// conditions under which L2835 bounds the wait (Appendix A 'Session compaction delay').
-    /// Under the claim L2887 the bound is asserted whatever the storage, as that claim would.
+    /// conditions under which L2846 bounds the wait (Appendix A 'Session compaction delay').
+    /// Under the claim L2898 the bound is asserted whatever the storage, as that claim would.
     fn stable(&self) -> bool {
         let c = &self.cfg;
         let no_lag = c.claim == Some(Claim::NoLagBound);
@@ -2353,7 +2353,7 @@ fn stalls(name: &str, cfg: Config) {
 const X: u8 = 0;
 const Y: u8 = 1;
 
-/// §7.3's retirement and session test in small (L2526–L2531): A abandoned and open; B with one
+/// §7.3's retirement and session test in small (L2537–L2542): A abandoned and open; B with one
 /// key; U a session the home never sees; certification, ranges, the horizon, and records.
 fn items() -> Config {
     let mut c = Config::new(vec![abandoned(X), open(X), open(NOBODY)], vec![1]);
@@ -2380,7 +2380,7 @@ fn pinned() -> Config {
     c
 }
 
-/// L2831: one pin and an unbounded stream of sessions above it.
+/// L2842: one pin and an unbounded stream of sessions above it.
 fn stream() -> Config {
     let mut c = Config::new(vec![pin(NOBODY)], vec![]);
     c.stream = true;
@@ -2392,7 +2392,7 @@ fn stream() -> Config {
 
 // ----- the cases that hold -----------------------------------------------------------------------
 
-/// L2790's items at one home: retirement on verified inclusion and `T_retire`, closure at a
+/// L2801's items at one home: retirement on verified inclusion and `T_retire`, closure at a
 /// caller's request and on certification, the compaction delay, compaction to markers and retired
 /// ranges and the horizon, records of dispositions, with lookups and attempts at any point.
 #[test]
@@ -2440,7 +2440,7 @@ fn the_reclamation_items_hold_under_faults_of_the_environment() {
 }
 
 /// A retry under a closed, retired or compacted session is answered with its durable status, and
-/// never run again (§1.4, L806), across a change of leader that keeps or excludes what was
+/// never run again (§1.4, L813), across a change of leader that keeps or excludes what was
 /// proposed.
 #[test]
 fn a_retry_is_answered_with_its_durable_status() {
@@ -2463,15 +2463,15 @@ fn a_retry_is_answered_with_its_durable_status() {
     holds("one session, commits late", c, &[W_RETIRED, W_HAD]);
 }
 
-/// L870 and L864: a pin without a time bound is never compacted, and no retired range holds it;
+/// L878 and L872: a pin without a time bound is never compacted, and no retired range holds it;
 /// the sessions above it are retired all the same; its key is never answered `ClosedSession`.
 #[test]
 fn a_pin_without_a_time_bound() {
     holds("pinned", pinned(), &[W_RANGE, W_NO]);
 }
 
-/// L2831: bounded session-retirement records with one pin and an unbounded sequence of sessions
-/// above it. The records stay within L871's bound in every state of a graph in which a cycle issues
+/// L2842: bounded session-retirement records with one pin and an unbounded sequence of sessions
+/// above it. The records stay within L879's bound in every state of a graph in which a cycle issues
 /// sessions without end; the run's window never fills, and a wider window does not change the most
 /// records held; the followed session is always compacted. And the expanding run of §7.3 step 9:
 /// range closures over a growing certified run at an interval shorter than the delay, the retired
@@ -2492,7 +2492,7 @@ fn bounded_records_above_a_pin() {
         "the run's window never limits the stream"
     );
     eprintln!(
-        "stream: at most {} session-retirement records held (L871's bound here {bound})",
+        "stream: at most {} session-retirement records held (L879's bound here {bound})",
         p.most_records
     );
     // The same maximum with a wider window: it does not grow with the sessions that ran.
@@ -2518,7 +2518,7 @@ fn bounded_records_above_a_pin() {
     );
 }
 
-/// L2868: a home restricted to individual markers above the pin exhausts the control reserve that
+/// L2879: a home restricted to individual markers above the pin exhausts the control reserve that
 /// a home with retired ranges never passes (the most records the conforming stream holds).
 #[test]
 fn markers_only_exhaust_the_reserve() {
@@ -2545,7 +2545,7 @@ fn markers_only_exhaust_the_reserve() {
     );
 }
 
-/// L2831: records of dispositions under compactions without end within one period stay within the
+/// L2842: records of dispositions under compactions without end within one period stay within the
 /// disposition bound, the oldest dropped first, and none is dropped before its period otherwise.
 #[test]
 fn the_disposition_bound_in_a_stream() {
@@ -2556,7 +2556,7 @@ fn the_disposition_bound_in_a_stream() {
     holds("stream with records", c, &[W_RECORDS, W_FORCED, W_DROP]);
 }
 
-/// L2833: leadership that changes for ever, at intervals shorter than `T_retire`, with terms longer
+/// L2844: leadership that changes for ever, at intervals shorter than `T_retire`, with terms longer
 /// than the tick interval and a leaderless gap: every completion retired, every closed session
 /// compacted, nothing early against real time.
 #[test]
@@ -2585,12 +2585,12 @@ fn retirement_under_churn() {
     let p = holds("churn, a stream above a pin", c, &[W_RANGE]);
     assert!(p.issue_cycle && p.most_segs < window && p.most_records <= bound);
     eprintln!(
-        "churn, a stream: at most {} session-retirement records held (L871's bound here {bound})",
+        "churn, a stream: at most {} session-retirement records held (L879's bound here {bound})",
         p.most_records
     );
 }
 
-/// L2835 and §7.3 'Checkpoints withheld': inclusion withheld for spans of any length; nothing
+/// L2846 and §7.3 'Checkpoints withheld': inclusion withheld for spans of any length; nothing
 /// committed since the last inclusion is retired or compacted, each waits its whole delay from its
 /// inclusion, and all is reclaimed once inclusion returns.
 #[test]
@@ -2601,7 +2601,7 @@ fn late_inclusion() {
     holds("late inclusion", c, &[W_RETIRED, W_LATE]);
 }
 
-/// L2833 and §7.3 'A delayed anchor': late commits and late knowledge of a commit, with records of
+/// L2844 and §7.3 'A delayed anchor': late commits and late knowledge of a commit, with records of
 /// dispositions and a change of leader; no record dropped before its period from the commit.
 #[test]
 fn delayed_anchors() {
@@ -2614,7 +2614,7 @@ fn delayed_anchors() {
     holds("late knowledge", c, &[W_HAD, W_DROP, W_INHERITED]);
 }
 
-/// §7.3 L2539 and step 10 (L2535): sessions closed at the home by their caller, open at the
+/// §7.3 L2550 and step 10 (L2546): sessions closed at the home by their caller, open at the
 /// authority or closed there too; the home asks once on the count and not again early.
 #[test]
 fn early_certification_on_the_count() {
@@ -2754,7 +2754,7 @@ fn every_reclamation_fault_is_found() {
     }
 }
 
-/// L2851 and L2859, found by the progress check alone: a range closure that restarts the delays of
+/// L2862 and L2870, found by the progress check alone: a range closure that restarts the delays of
 /// the sessions it covers never lets the range advance while certification recurs at an interval
 /// shorter than the delay; an abandoned session never closed pins the horizon without bound.
 #[test]
@@ -2768,22 +2768,22 @@ fn the_progress_faults_are_found() {
     stalls("NeverClosed", c);
 }
 
-/// L2884–L2887: the assertions §7.8 forbids each yield a counterexample.
+/// L2895–L2898: the assertions §7.8 forbids each yield a counterexample.
 #[test]
 fn the_wrong_claims_fail() {
     let mut c = one_session();
     c.elections = 0;
     c.claim = Some(Claim::CommitOwed);
-    stalls("L2884: a commit owed to every key", c);
+    stalls("L2895: a commit owed to every key", c);
     let mut c = one_session();
     c.elections = 0;
     c.claim = Some(Claim::ClosedPromised);
-    fails("L2885: ClosedSession promised", c, &[X_]);
+    fails("L2896: ClosedSession promised", c, &[X_]);
     let mut c = Config::new(vec![abandoned(X), open(NOBODY)], vec![]);
     c.authority = Dep::Outages(1);
     c.claim = Some(Claim::WallBound(6));
-    fails("L2886: a bound in real time", c, &[W_]);
-    // L2887 (and L2835: "A model that asserts row 5, or the record bound, with no bound on the
+    fails("L2897: a bound in real time", c, &[W_]);
+    // L2898 (and L2846: "A model that asserts row 5, or the record bound, with no bound on the
     // lag must fail. A home that never cuts a checkpoint is its counterexample."): with every
     // other dependency present and no qualifying manifest ever, nothing is reclaimed, the bound
     // of (L) fails, and the stream's records pass what a home with checkpoints ever holds.
@@ -2793,15 +2793,15 @@ fn the_wrong_claims_fail() {
     let p = progress(&Reclaim { cfg: c.clone() });
     assert!(
         !p.stuck.is_empty(),
-        "L2887: the progress check must find what is never reclaimed"
+        "L2898: the progress check must find what is never reclaimed"
     );
     eprintln!(
-        "L2887: {} fair component(s) among {} states leave reclamation undone",
+        "L2898: {} fair component(s) among {} states leave reclamation undone",
         p.stuck.len(),
         p.states
     );
     fails(
-        "L2887: reclaimed within the lag bound, no lag bound",
+        "L2898: reclaimed within the lag bound, no lag bound",
         c,
         &[L_],
     );
@@ -2811,5 +2811,5 @@ fn the_wrong_claims_fail() {
     c.claim = Some(Claim::NoLagBound);
     c.reserve = most;
     c.window = most + 6;
-    fails("L2887: the record bound, no lag bound", c, &[B_]);
+    fails("L2898: the record bound, no lag bound", c, &[B_]);
 }

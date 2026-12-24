@@ -1,5 +1,5 @@
 //! TESSERA's trust suite `TS-1`: its signatures, its codes, the private keys, and the cryptography
-//! of its TLS 1.3 carrier (TESSERA §6.5, Appendix A.1 and A.2, edition 16's R9; ADR-T01 F row H8;
+//! of its TLS 1.3 carrier (TESSERA §6.5, Appendix A.1 and A.2, edition 17's R9; ADR-T01 F row H8;
 //! on the branch TESSERA, slice tessera-hood-trust).
 //!
 //! # What is here and what is not

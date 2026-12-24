@@ -1,4 +1,4 @@
-"I am a key's completion in a home's request table (TESSERA §1.4, ""Exact recorded results""): the digest of its binding H(TCE(BIND)), its outcome (a RES or a REJ), the home revision it committed at and the canonical bytes of its receipt (RCPT, edition 16 R7). responseFor: answers a delivery of the key by what its own binding selects: the exact Committed or Rejected for the same binding, RequestIdConflict for another (§1.4, outcome decision rule 3). I belong to the home's actor."
+"I am a key's completion in a home's request table (TESSERA §1.4, ""Exact recorded results""): the digest of its binding H(TCE(BIND)), its outcome (a RES or a REJ), the home revision it committed at and the canonical bytes of its receipt (RCPT, edition 17 R7). responseFor: answers a delivery of the key by what its own binding selects: the exact Committed or Rejected for the same binding, RequestIdConflict for another (§1.4, outcome decision rule 3). I belong to the home's actor."
 Class {
 	#name : #TesseraCompletion,
 	#superclass : #IdentityObject,
@@ -56,6 +56,6 @@ TesseraCompletion >> bindingDigest [
 
 { #category : #accessing }
 TesseraCompletion >> outcome [
-	"The recorded outcome, a RES or a REJ (edition 16 R7)."
+	"The recorded outcome, a RES or a REJ (edition 17 R7)."
 	^ outcome
 ]

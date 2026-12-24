@@ -2,7 +2,7 @@
 //! callables"; branch TESSERA, ADR-T01 F row H10, the branch's decision T18; slice
 //! tessera-hood-blocks).
 //!
-//! TESSERA's block request (TESSERA §1.2, edition 16 R2 and R6: a block value
+//! TESSERA's block request (TESSERA §1.2, edition 17 R2 and R6: a block value
 //! `[9, codeIdentity, [captured inputs …]]`) needs a closure taken apart into the code it runs
 //! and the values it captured, and put together again from them in another actor. A closure is
 //! **clean** when nothing but those values ties it to its home activation: its code — the block's

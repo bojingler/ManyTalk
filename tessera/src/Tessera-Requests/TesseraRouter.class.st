@@ -55,7 +55,7 @@ TesseraRouter class >> initialize [
 
 { #category : #routing }
 TesseraRouter class >> queryOf: aSelector arguments: anArray to: aStandIn [
-	"The canonical bytes of the QUERY (edition 16 R6) of a send to aStandIn."
+	"The canonical bytes of the QUERY (edition 17 R6) of a send to aStandIn."
 	^ TesseraTce encode: (TesseraRecords queryReceiver: aStandIn operation: (TesseraRecords sendOperation: aSelector) arguments: anArray declared: #())
 ]
 

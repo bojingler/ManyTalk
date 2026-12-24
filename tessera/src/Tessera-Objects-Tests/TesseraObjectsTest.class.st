@@ -1,4 +1,4 @@
-"Tessera-Objects against edition 16 (OBJ-01 to OBJ-03) and in a round trip: a graph of remote objects of one home, with an OrderedCollection, a Dictionary, a Set, a supplier and a reference to another home, published into a table, encoded, and installed in a fresh table in reverse order, the state the same; the trace of what a turn made reachable; the allocation block; what cannot be persisted refused."
+"Tessera-Objects against edition 17 (OBJ-01 to OBJ-03) and in a round trip: a graph of remote objects of one home, with an OrderedCollection, a Dictionary, a Set, a supplier and a reference to another home, published into a table, encoded, and installed in a fresh table in reverse order, the state the same; the trace of what a turn made reachable; the allocation block; what cannot be persisted refused."
 Class {
 	#name : #TesseraObjectsTest,
 	#superclass : #TestCase,

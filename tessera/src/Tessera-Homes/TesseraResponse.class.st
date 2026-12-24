@@ -1,4 +1,4 @@
-"I am a home's answer (TESSERA §1.4, ""One meaning per response""; §2.3). The authoritative kinds: #committed and #rejected (outcome the canonical bytes of the RES or REJ record, receipt those of the RCPT, revision the home revision of the completion), #requestIdConflict, #unrecorded (to a status lookup, at the revision of its observation), #retiredRequest (the key's completion was retired, §1.5; text, and disposition, #WasCommitted or #WasRejected; revision that of its observation; TM4's slice 4c), #closedSession (§1.4 rule 4: the key's session is closed at the home and the key has no completion there, so it never ran and never will; text, and session, the session's ID; TM4's slice 4d), #closed (a request to close a session committed SessionClose, or found it committed; revision the first closure's, or for a retired session its compaction's; session its ID), #sessionRetired (§1.4 rule 1: the key's session was compacted at the home; text, and disposition, #NoAdmissions, #HadAdmissions or nil once the home dropped the record of it). The non-authoritative #notAdmitted (text the reason: SessionUnverified, AllocationExhausted, LimitExceeded(transitionBytes), …), which says that this delivery proposed nothing. Refusals before acceptance: #malformed, #unauthorized. To a strict query: #read (outcome a RES, revision that of its observation), #mutationRequiresRequest, #unavailable, #queryFailed (outcome the REJ it would have recorded). To a stale read: #stale (outcome a RES, revision the one read, text { timeline. recovery lineage }; timelineRead, lineageRead) and #noCachedValue, the others as a strict query's. A #redirect names in text the voter last heard of as leader. references names the class of every live reference of the outcome, { oid. className } (edition 16's RES carries [7, timeline, oid] alone), which the home adds from its table. result, reason and detail decode the outcome; value decodes the result as a caller uses it, each live reference as a stand-in of its object's class (ADR-T01 D.4)."
+"I am a home's answer (TESSERA §1.4, ""One meaning per response""; §2.3). The authoritative kinds: #committed and #rejected (outcome the canonical bytes of the RES or REJ record, receipt those of the RCPT, revision the home revision of the completion), #requestIdConflict, #unrecorded (to a status lookup, at the revision of its observation), #retiredRequest (the key's completion was retired, §1.5; text, and disposition, #WasCommitted or #WasRejected; revision that of its observation; TM4's slice 4c), #closedSession (§1.4 rule 4: the key's session is closed at the home and the key has no completion there, so it never ran and never will; text, and session, the session's ID; TM4's slice 4d), #closed (a request to close a session committed SessionClose, or found it committed; revision the first closure's, or for a retired session its compaction's; session its ID), #sessionRetired (§1.4 rule 1: the key's session was compacted at the home; text, and disposition, #NoAdmissions, #HadAdmissions or nil once the home dropped the record of it). The non-authoritative #notAdmitted (text the reason: SessionUnverified, AllocationExhausted, LimitExceeded(transitionBytes), …), which says that this delivery proposed nothing. Refusals before acceptance: #malformed, #unauthorized. To a strict query: #read (outcome a RES, revision that of its observation), #mutationRequiresRequest, #unavailable, #queryFailed (outcome the REJ it would have recorded). To a stale read: #stale (outcome a RES, revision the one read, text { timeline. recovery lineage }; timelineRead, lineageRead) and #noCachedValue, the others as a strict query's. A #redirect names in text the voter last heard of as leader. references names the class of every live reference of the outcome, { oid. className } (edition 17's RES carries [7, timeline, oid] alone), which the home adds from its table. result, reason and detail decode the outcome; value decodes the result as a caller uses it, each live reference as a stand-in of its object's class (ADR-T01 D.4)."
 Class {
 	#name : #TesseraResponse,
 	#superclass : #ValueObject,
@@ -123,7 +123,7 @@ TesseraResponse >> receiptRecord [
 
 { #category : #decoding }
 TesseraResponse >> result [
-	"The value of a RES (edition 16 R7): a live reference is a TesseraQualifiedReference."
+	"The value of a RES (edition 17 R7): a live reference is a TesseraQualifiedReference."
 	^ TesseraValues valueOf: (self outcomeRecord at: 4)
 ]
 
@@ -190,13 +190,13 @@ TesseraResponse >> standInOf: aStructure [
 
 { #category : #'instance creation' }
 TesseraResponse class >> outcomeUnknown [
-	"Non-authoritative (§1.4): the replica cannot say whether the attempt's entry commits — its leadership ended after it proposed (§2.5, L1058–1063: the entry commits with a later leader's own-term entry, or is excluded) or no leader is established. Never Unavailable for a mutating request (L763)."
+	"Non-authoritative (§1.4): the replica cannot say whether the attempt's entry commits — its leadership ended after it proposed (§2.5, L1066–1071: the entry commits with a later leader's own-term entry, or is excluded) or no leader is established. Never Unavailable for a mutating request (L770)."
 	^ self kind: #outcomeUnknown outcome: nil receipt: nil revision: nil text: nil
 ]
 
 { #category : #'instance creation' }
 TesseraResponse class >> redirect: aLeaderOrNil [
-	"Non-authoritative (§2.3, L977): this replica does not lead its group; text names the leader it last heard of, nil when it knows none. The delivery proposed nothing and its caller tries the leader."
+	"Non-authoritative (§2.3, L985): this replica does not lead its group; text names the leader it last heard of, nil when it knows none. The delivery proposed nothing and its caller tries the leader."
 	^ self kind: #redirect outcome: nil receipt: nil revision: nil text: aLeaderOrNil
 ]
 

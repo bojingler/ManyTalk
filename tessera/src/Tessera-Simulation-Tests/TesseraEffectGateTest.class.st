@@ -1,4 +1,4 @@
-"§7.6's outbox lifecycle cases, L2656 to L2660, in the simulated world (TM6's slice 6j; decision T63; the ground is TesseraDispatchCase's, an idempotent test recipient): a failure injected at the home's commit, the registration, the authorization, the dispatch and the order's creation, after each of which every effect is dispatched to one durable order (§6.4.2 L1636) and every item compacted, at every replica alike (assertOneOrderEach:); concurrent dispatch, several requests' items in flight at once and one effect dispatched by a deposed leader and by its successor; and an attempt to replace the binding or the effect set of a journaled key, which the journal quarantines and which authorizes nothing (L1598), beside another binding under the key at the home, RequestIdConflict. The cases of a lost reply (L1633), of a crash between Dispatching and the dispatch and of a new leader taking up an earlier attempt are TesseraDispatchTest's; the recipient without idempotency is TesseraUnresolvedDeliveryTest's, the defect that marks an effect ID seen before it creates the order TesseraSeenBeforeCreateTest's, and two effects in one request through retirement, compaction and failover TesseraTwoEffectsTest's."
+"§7.6's outbox lifecycle cases, L2667 to L2671, in the simulated world (TM6's slice 6j; decision T63; the ground is TesseraDispatchCase's, an idempotent test recipient): a failure injected at the home's commit, the registration, the authorization, the dispatch and the order's creation, after each of which every effect is dispatched to one durable order (§6.4.2 L1644) and every item compacted, at every replica alike (assertOneOrderEach:); concurrent dispatch, several requests' items in flight at once and one effect dispatched by a deposed leader and by its successor; and an attempt to replace the binding or the effect set of a journaled key, which the journal quarantines and which authorizes nothing (L1606), beside another binding under the key at the home, RequestIdConflict. The cases of a lost reply (L1641), of a crash between Dispatching and the dispatch and of a new leader taking up an earlier attempt are TesseraDispatchTest's; the recipient without idempotency is TesseraUnresolvedDeliveryTest's, the defect that marks an effect ID seen before it creates the order TesseraSeenBeforeCreateTest's, and two effects in one request through retirement, compaction and failover TesseraTwoEffectsTest's."
 Class {
 	#name : #TesseraEffectGateTest,
 	#superclass : #TesseraDispatchCase,
@@ -7,7 +7,7 @@ Class {
 
 { #category : #helpers }
 TesseraEffectGateTest >> assertOneOrderEach: someEffectIds [
-	"Every effect dispatched to one durable order at the recipient (§6.4.2 L1636), its journal record acknowledged, every item compacted at every replica, and the replicas' states alike."
+	"Every effect dispatched to one durable order at the recipient (§6.4.2 L1644), its journal record acknowledged, every item compacted at every replica, and the replicas' states alike."
 	someEffectIds do: [ :each |
 		self assert: (self ordersOf: each) size equals: 1.
 		self assert: (self journalRecordOf: each) first equals: #acknowledged ].
@@ -17,7 +17,7 @@ TesseraEffectGateTest >> assertOneOrderEach: someEffectIds [
 
 { #category : #tests }
 TesseraEffectGateTest >> testAFailureAtTheHomesCommit [
-	"L2656, at the home's commit: the leader crashes once its sale's entry is proposed and before it applies it (crash point #beforeApply). The caller retries under the same key at the new leader: the sale completes once, whether the entry committed or not, its one item is registered, dispatched and compacted, and the recipient holds one order."
+	"L2667, at the home's commit: the leader crashes once its sale's entry is proposed and before it applies it (crash point #beforeApply). The caller retries under the same key at the new leader: the sale completes once, whether the entry committed or not, its one item is registered, dispatched and compacted, and the recipient holds one order."
 	| old retry ids |
 	self assert: (self replenish: 5 token: 'r1') isCommitted.
 	old := self leader.
@@ -37,7 +37,7 @@ TesseraEffectGateTest >> testAFailureAtTheHomesCommit [
 
 { #category : #tests }
 TesseraEffectGateTest >> testAFailureAtTheRegistration [
-	"L2656, at the registration: the journal is unavailable when the leader first registers the sale's association, and then loses the reply to a registration it made. Registering the same association again is idempotent (§6.4.1 L1598): the item is registered once, dispatched to one order and compacted."
+	"L2667, at the registration: the journal is unavailable when the leader first registers the sale's association, and then loses the reply to a registration it made. Registering the same association again is idempotent (§6.4.1 L1606): the item is registered once, dispatched to one order and compacted."
 	| sale ids |
 	self assert: (self replenish: 5 token: 'r1') isCommitted.
 	self fault: #(#journal #unavailable).
@@ -53,7 +53,7 @@ TesseraEffectGateTest >> testAFailureAtTheRegistration [
 
 { #category : #tests }
 TesseraEffectGateTest >> testAFailureAtTheAuthorization [
-	"L2656, at the authorization: the reply to the first authorization is lost, which uses up its attempt's number. The leader asks again and dispatches under the attempt the journal then authorizes; the recipient holds one order, and the journal records the later attempt."
+	"L2667, at the authorization: the reply to the first authorization is lost, which uses up its attempt's number. The leader asks again and dispatches under the attempt the journal then authorizes; the recipient holds one order, and the journal records the later attempt."
 	| sale ids |
 	self assert: (self replenish: 5 token: 'r1') isCommitted.
 	self fault: #(#journal #unavailable).
@@ -70,7 +70,7 @@ TesseraEffectGateTest >> testAFailureAtTheAuthorization [
 
 { #category : #tests }
 TesseraEffectGateTest >> testAFailureAtTheDispatchAndTheOrdersCreation [
-	"L2656, at the dispatch and the order's creation: the recipient is unavailable when the authorized attempt reaches it, so no order is created, and the leader reports the attempt failed; the journal authorizes another under the same effect ID once the recipient is back, which creates the one order (§6.4.2 L1633)."
+	"L2667, at the dispatch and the order's creation: the recipient is unavailable when the authorized attempt reaches it, so no order is created, and the leader reports the attempt failed; the journal authorizes another under the same effect ID once the recipient is back, which creates the one order (§6.4.2 L1641)."
 	| sale ids |
 	self assert: (self replenish: 5 token: 'r1') isCommitted.
 	self fault: #(#journal #unavailable).
@@ -88,7 +88,7 @@ TesseraEffectGateTest >> testAFailureAtTheDispatchAndTheOrdersCreation [
 
 { #category : #tests }
 TesseraEffectGateTest >> testConcurrentDispatchOfManyRequests [
-	"L2658, concurrent dispatch: four sales delivered in one instant while the journal is unavailable, then the journal back, so that their four keys are registered, authorized and dispatched while one another's calls are on their way: every delivery reaches the recipient before the first outcome is reported. Each effect is dispatched to one order, and every item is compacted."
+	"L2669, concurrent dispatch: four sales delivered in one instant while the journal is unavailable, then the journal back, so that their four keys are registered, authorized and dispatched while one another's calls are on their way: every delivery reaches the recipient before the first outcome is reported. Each effect is dispatched to one order, and every item is compacted."
 	| responses ids calls deliveries reports |
 	self assert: (self replenish: 10 token: 'r1') isCommitted.
 	self fault: #(#journal #unavailable).
@@ -108,7 +108,7 @@ TesseraEffectGateTest >> testConcurrentDispatchOfManyRequests [
 
 { #category : #tests }
 TesseraEffectGateTest >> testADeposedLeadersPacketArrivesAfterItsSuccessors [
-	"L2658 and §6.4.2 L1638, one effect dispatched by two leaders at once: the leader's delivery is held on its way for 3 seconds, and the leader crashes before its answer. The new leader, which does not know whether the earlier attempt arrived, reports it unknown; the journal authorizes another under the same effect ID for an idempotent recipient, and the new leader's delivery creates the order. The deposed leader's packet then arrives and is recognized (#exists): one order. The history names each call's attempt and the time it was sent (the format's version 12; TM6's slice 6o): the packet handled last is the one sent first, under the earlier attempt, before the later attempt was authorized."
+	"L2669 and §6.4.2 L1646, one effect dispatched by two leaders at once: the leader's delivery is held on its way for 3 seconds, and the leader crashes before its answer. The new leader, which does not know whether the earlier attempt arrived, reports it unknown; the journal authorizes another under the same effect ID for an idempotent recipient, and the new leader's delivery creates the order. The deposed leader's packet then arrives and is recognized (#exists): one order. The history names each call's attempt and the time it was sent (the format's version 12; TM6's slice 6o): the packet handled last is the one sent first, under the earlier attempt, before the later attempt was authorized."
 	| sale ids old calls first second authorized |
 	self assert: (self replenish: 5 token: 'r1') isCommitted.
 	self fault: #(#journal #unavailable).
@@ -138,7 +138,7 @@ TesseraEffectGateTest >> testADeposedLeadersPacketArrivesAfterItsSuccessors [
 
 { #category : #tests }
 TesseraEffectGateTest >> testAnotherBindingOrEffectSetForAJournaledKeyIsQuarantined [
-	"L2660 and §6.4.1 L1598: once a key's association is registered, an attempt to register it with another binding, and one with another effect set, is quarantined and authorizes nothing; the key's item goes on under its first registration, dispatched to one order with its own instruction. At the home, the same key with another binding is RequestIdConflict."
+	"L2671 and §6.4.1 L1606: once a key's association is registered, an attempt to register it with another binding, and one with another effect set, is quarantined and authorizes nothing; the key's item goes on under its first registration, dispatched to one order with its own instruction. At the home, the same key with another binding is RequestIdConflict."
 	| sale ids replacements conflict |
 	self assert: (self replenish: 5 token: 'r1') isCommitted.
 	self fault: #(#journal #unavailable).

@@ -1,5 +1,5 @@
 //! The signatures of the trust root: SLH-DSA-SHA2-192s (FIPS 205), pure, with a context (TESSERA
-//! Appendix A.2; edition 16's R9.1).
+//! Appendix A.2; edition 17's R9.1).
 //!
 //! The scheme has no second half and rests on SHA-2 alone. Its signing is slow — it is measured in
 //! `docs/adr/ADR-T01-tessera-remote-objects.md`, slice tessera-hood-trust — and a root signs an

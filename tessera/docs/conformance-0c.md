@@ -26,8 +26,8 @@ differences the profile states, among them four that bound the claim:
   one case of each half across processes (decision T62): a session closed at the authority's
   process and its range compacted, and the drain test's item 4 against the journal's process.
 - **The test journal reconciles nothing it does not know** (difference 30): a journal that does
-  not know an item leaves it `UnresolvedDelivery` (§6.4.1 L1620), and the new registration that
-  L1622 describes is not offered.
+  not know an item leaves it `UnresolvedDelivery` (§6.4.1 L1628), and the new registration that
+  L1630 describes is not offered.
 - **Production dispatch is disabled**, as Appendix A disables it: the outbox runs in
   NonProduction mode against the test journal and the test recipient (§6.4.5).
 
@@ -35,7 +35,7 @@ Within that scope it claims what §7.1 assigns to Phase 0c: certified coverage o
 session, with the certification of a range of sessions, retired ranges, horizons, pins, and the
 bound on session-retirement records (§1.5); rows 2 and 3 of §2.5 once a quota is reached; and the
 outbox lifecycle against the non-production journal and recipient (§6.4.1, §6.4.2, §6.4.5). Its
-gate is §7.3's drain test with its repeat, §7.6's outbox lifecycle cases (L2100), and the models
+gate is §7.3's drain test with its repeat, §7.6's outbox lifecycle cases (L2111), and the models
 of §7.8 for reclamation and the outbox (below).
 
 ## The profile
@@ -55,16 +55,16 @@ one voter domain of each group of three, the identity authority a single instanc
 of its own, storage, timers and the fencing machinery of mechanism 3. What 0c adds:
 
 - **The identity authority's certifications.** A home asks the authority for the certification
-  of closed runs (§1.5 L871) and records a certified range as coverage; an outage of the
+  of closed runs (§1.5 L879) and records a certified range as coverage; an outage of the
   authority delays coverage and the compaction it allows, and nothing else
   (`TesseraCertificationTest`). Across processes the request rides the node's connection to the
   authority's process.
 - **The test journal and recipient** (§6.4.5) are the outbox's dependencies. Their unavailability
   holds items back until the outbox quota refuses new effects, and nothing else (§7.3's drain
   test); a lost or ambiguous answer is taken as a lost reply; a journal that fails its assumption
-  (§6.3) leaves its items `UnresolvedDelivery` (§6.4.1 L1620; `TesseraForgettingJournalTest`).
+  (§6.3) leaves its items `UnresolvedDelivery` (§6.4.1 L1628; `TesseraForgettingJournalTest`).
   Across processes they are a process of their own, which records every call before it answers.
-- **The operator** reconciles an `UnresolvedDelivery` item (§6.4.5 L1785); in the runs the test
+- **The operator** reconciles an `UnresolvedDelivery` item (§6.4.5 L1793); in the runs the test
   takes the operator's part.
 
 ## Clock-rate assumptions
@@ -81,33 +81,33 @@ mt-conformance` ([checker.md](checker.md)).
 - **The reclamation model of §7.8** (`tessera_reclaim_model.rs`, on `stateright`; slice 6l):
   retirement, closure at the authority and certified ranges, compaction to markers, retired
   ranges and the horizon, a pin without a time bound, retirement under churn and late inclusion
-  (L2790, L2831, L2833, L2835). Every reclamation fault of L2843 to L2967 that one home can show
+  (L2801, L2842, L2844, L2846). Every reclamation fault of L2854 to L2978 that one home can show
   is a switch whose run yields a counterexample. Its 14 tests pass in about 13 s.
 - **The outbox model of §7.8** (`tessera_outbox_model.rs`; slice 6l): an item's lifecycle against
   the test journal and recipient with their faults, reconciliation as the only way out of
-  `UnresolvedDelivery`, the home and group quotas with the drain test, and scoped progress (L2795,
-  L2800, L2804); the outbox's deliberate faults (L2858, L2876 and eleven more) each yield a
+  `UnresolvedDelivery`, the home and group quotas with the drain test, and scoped progress (L2806,
+  L2811, L2815); the outbox's deliberate faults (L2869, L2887 and eleven more) each yield a
   counterexample. Its 47 tests pass in about 30 s. It models a journal that loses an
-  authorization, and one that loses a whole registration (L1620): the leader sends nothing it
+  authorization, and one that loses a whole registration (L1628): the leader sends nothing it
   holds under the lost registration and reports it. With v1.6's fifth draft one finding decides a
-  further attempt before a loss and after one (L1638, L1620): no order at the recipient, nothing
+  further attempt before a loss and after one (L1646, L1628): no order at the recipient, nothing
   in flight, nothing held unsent by a leader or by a deposed leader's worker; a new registration
-  carries each item resolved, quarantined or open (L1622), so a lost dispatch no longer
+  carries each item resolved, quarantined or open (L1630), so a lost dispatch no longer
   quarantines an item for ever (slice 6n). With the sixth draft the leader learns reconciliation's
-  decisions by lookup at the journal (L1616), and after a loss a `Resolved` item is compacted once
-  the journal acknowledges it in the new registration (L1622). With the seventh and the eighth,
+  decisions by lookup at the journal (L1624), and after a loss a `Resolved` item is compacted once
+  the journal acknowledges it in the new registration (L1630). With the seventh and the eighth,
   reconciliation may resolve an item as not ordered on the finding a further attempt needs, after
   which no order is made, and a leader gives up for good what it holds unsent when its item becomes
-  `UnresolvedDelivery`, at either kind of recipient (L1640), two properties more; and a resolution
-  stands after a loss, recorded again from reconciliation's own record (L1620), which with the ninth
+  `UnresolvedDelivery`, at either kind of recipient (L1648), two properties more; and a resolution
+  stands after a loss, recorded again from reconciliation's own record (L1628), which with the ninth
   is of its findings and resolutions: an attempt let stand on the recipient's idempotency alone is
-  not answered. The faults of L2861 to L2863 each break them, at each recipient, L2864's leaves an
-  item unresolved for good, and L2865's shows at the idempotent recipient (slice 6o; the sweep 429
-  combinations). No attempt is authorized before the home commits `Registered` (L1616), a property
+  not answered. The faults of L2872 to L2874 each break them, at each recipient, L2875's leaves an
+  item unresolved for good, and L2876's shows at the idempotent recipient (slice 6o; the sweep 429
+  combinations). No attempt is authorized before the home commits `Registered` (L1624), a property
   of its own. Six faults of
-  those answers and of L1616 each yield a counterexample: a registration again on the home's own,
+  those answers and of L1624 each yield a counterexample: a registration again on the home's own,
   a compaction on no evidence, a send after the loss was found, a new registration on no finding
-  or on L2860's finding of the recipient and the flight alone, and L2866's attempt authorized
+  or on L2871's finding of the recipient and the flight alone, and L2877's attempt authorized
   while the item is `Pending`; two more of the fifth draft, a reconciliation over an attempt held
   unsent and a new registration without the state found, do too, and of the sixth a compaction
   on evidence outside the journal.
@@ -121,12 +121,12 @@ mt-conformance` ([checker.md](checker.md)).
   knows an item, which takes it to `UnresolvedDelivery` and is never registered again (version
   11). A call after an unknown outcome is taken for the attempt's late packet where it can be
   one, and a reconciliation that allows another attempt after an order at a recipient without
-  idempotency is rejected (L1638, v1.6's fifth draft). Since slice 6o it reads version 12: each
+  idempotency is rejected (L1646, v1.6's fifth draft). Since slice 6o it reads version 12: each
   call to the recipient is judged by the attempt it was sent under and the time it was sent, and a
   resolution by what it says it rests on; the first call of an attempt that a leader sends once its
   item is `UnresolvedDelivery`, and a resolution that denies an order while a call can still arrive,
-  are rejected at either kind of recipient (L1640, v1.6's eighth draft), and so is an attempt
-  allowed or authorized after a resolution (L1620). Its own 415 tests pass: histories accepted, and
+  are rejected at either kind of recipient (L1648, v1.6's eighth draft), and so is an attempt
+  allowed or authorized after a resolution (L1628). Its own 415 tests pass: histories accepted, and
   histories seeded with defects.
 - **0a's model, the staging and query models of 0b, and the run's fence oracle**, as before.
 
@@ -142,7 +142,7 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
   which cannot be injected into real files);
 - on simulated groups, the cases of TM6's sixteen classes: certification and coverage
   (`TesseraCertificationTest`), retired ranges and their compaction (`TesseraRetiredRangeTest`,
-  `TesseraRetirementRecordsTest`), the ledger's anchors and inclusion held back, and L2522's late
+  `TesseraRetirementRecordsTest`), the ledger's anchors and inclusion held back, and L2533's late
   commit across a change of leader with eligibility held per entry (slice 6n)
   (`TesseraDelayedAnchorTest`, `TesseraHeldInclusionTest`, `TesseraLedgerVariantTest`), terms
   shorter and longer than the tick interval, a cut that qualifies once every voter has led, and a
@@ -152,10 +152,10 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
   (`TesseraDispatchTest`, `TesseraEffectGateTest`, `TesseraGroupOutboxQuotaTest`,
   `TesseraTwoEffectsTest`), an unresolved delivery, which the test as the operator authorizes a
   further attempt of, or resolves as not ordered, only on its finding that no attempt made an order
-  and none can still arrive (§6.4.2 L1638, L1640), and the drain test's repeat
+  and none can still arrive (§6.4.2 L1646, L1648), and the drain test's repeat
   (`TesseraUnresolvedDeliveryTest`, `TesseraUnresolvedDrainTest`), the recipient that writes
-  "seen" first (`TesseraSeenBeforeCreateTest`, L2658) and a journal that does not know an item
-  (`TesseraForgettingJournalTest`, L1620);
+  "seen" first (`TesseraSeenBeforeCreateTest`, L2669) and a journal that does not know an item
+  (`TesseraForgettingJournalTest`, L1628);
 - across processes, beside 0a's and 0b's cases: a key retired and a closed session's range
   compacted across the identity authority's process (`a_key_retires_across_processes`, slice 6k1),
   and §7.3's drain test against the journal's process, killed with items pending and started
@@ -175,7 +175,7 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
   - §7.3's drain test repeated with a delivery unresolved for three `T_retire` and three
     certification intervals at `T_retire` 60 s, 190 simulated seconds
     (`TesseraUnresolvedDrainTest>>gateRunAtTheLeastRetireTime`, 1.6 s);
-  - §7.3's steps 1 to 12 under leaders that do not stay (L2510 to L2515 with L2526 to L2537;
+  - §7.3's steps 1 to 12 under leaders that do not stay (L2521 to L2526 with L2537 to L2548;
     slice 6n), the retirement and session test as one sequence while the leader is changed at
     intervals shorter than `T_retire` throughout, each new leader's timer far from the last one's,
     one fast by the rate bound and one slow, the steps asserted as the suites assert them, and at
@@ -186,14 +186,14 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
     (`gateRunUnderTermsLongerThanTheTickInterval`); terms of 1 to 4 s, shorter than it, 1,461
     changes, 595 tails (592 and 11), 22 and 69, 5,045 simulated seconds
     (`gateRunUnderTermsShorterThanTheTickInterval`). Each new leader asked for certification once
-    its term began, ready or not (L2510, v1.6's fifth draft): 224 and 1,467 leaders, each within
+    its term began, ready or not (L2521, v1.6's fifth draft): 224 and 1,467 leaders, each within
     22 ms of its election. A's record of its disposition went 82 s and
     199 s after its period of real time, the credited time lagging real time under churn; step 9's
     session-retirement records stayed between 6 and 11 over five rounds while the retired range
     advanced. The run found two faults of the port, which slice 6n fixed (ADR-T01): a checkpoint's
     content carried each voter's own allocation cursors, so that once every voter had led no cut
-    qualified (L2510), and a new leader asked for certification only once ready, which an idle
-    leader never was, so that no leader asked (L871; the profile's difference 31).
+    qualified (L2521), and a new leader asked for certification only once ready, which an idle
+    leader never was, so that no leader asked (L879; the profile's difference 31).
 
 ## The oracle over every simulated case
 
@@ -208,7 +208,7 @@ Everything Appendix A disables (migration, deletion, `ProtectedInputsOnly`, reta
 forks, production dispatch, restore activation, Appendix B); of Phase 0b, the trust layer
 (enrollment, renewal, key rotation, floor rises by statement, revocation, exclusion,
 re-attestation, the signed statements of staging); `CodeControl` and resident code; and §7.6's
-cases of old backups and fences (L2647 to L2659), which wait for restoration (decision T44).
+cases of old backups and fences (L2658 to L2670), which wait for restoration (decision T44).
 
 ## Unresolved limitations
 
@@ -216,7 +216,7 @@ The differences [profile.md](profile.md) lists, among them those above; across p
 and one case of each half. What the oracle cannot see is named in [checker.md](checker.md), 'Not
 yet checked'. The gate runs of §7.3's steps 1 to 12 under churn run in the live image, not
 across processes. The outbox model, like the simulated cases, runs a journal that loses a whole
-registration (L1620). This report's runs are those of v1.6's third to sixth drafts (2026-12-17
+registration (L1628). This report's runs are those of v1.6's third to sixth drafts (2026-12-17
 and 18), the outbox model's and the oracle's also those of the seventh
 to ninth (2026-12-23), whose line numbers it cites. The findings
 against the specification's text that the branch has sent to the administrator, and the

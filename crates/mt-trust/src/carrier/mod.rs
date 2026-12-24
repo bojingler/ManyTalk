@@ -1,4 +1,4 @@
-//! The carrier of a secure channel: TLS 1.3 with one of everything (TESSERA §6.5.4; edition 16's
+//! The carrier of a secure channel: TLS 1.3 with one of everything (TESSERA §6.5.4; edition 17's
 //! R9.4).
 //!
 //! A [`Carrier`] is one end of one connection, without the connection: bytes that arrived go in

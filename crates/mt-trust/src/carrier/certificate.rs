@@ -1,5 +1,5 @@
 //! The responder's certificate: an X.509 v3 one over an Ed25519 key made for the carrier, signed by
-//! that key (edition 16's R9.4; RFC 5280, RFC 8410), written out here in DER.
+//! that key (edition 17's R9.4; RFC 5280, RFC 8410), written out here in DER.
 //!
 //! TLS asks for it, and nothing is read from it but the key. So it says as little as RFC 5280 lets
 //! it: one name that names no one, as its issuer, its subject and its host, and a validity without

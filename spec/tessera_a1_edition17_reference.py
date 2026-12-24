@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""TESSERA reproducibility part (Appendix A.1), edition 16, published with profile P0-default-22.
+"""TESSERA reproducibility part (Appendix A.1), edition 17, published with profile P0-default-23.
 
 Reference encoder, decoder, assembler, interpreter and vector generator.
-It is the executable form of the rules in TESSERA-A1-edition-16.txt and
+It is the executable form of the rules in TESSERA-A1-edition-17.txt and
 exists so that every vector in that document can be regenerated and checked.
 
-    python3 tessera_a1_edition16_reference.py selftest
-    python3 tessera_a1_edition16_reference.py json  > vectors.json
-    python3 tessera_a1_edition16_reference.py md    > vectors.md
+    python3 tessera_a1_edition17_reference.py selftest
+    python3 tessera_a1_edition17_reference.py json  > vectors.json
+    python3 tessera_a1_edition17_reference.py md    > vectors.md
 
 Only the Python standard library is used.
 """
@@ -18,8 +18,8 @@ import sys
 
 # The profile version this edition is published with. It is the profile field of
 # the channel context (R9.4), so the TS-CHCTX-01 vector is the live context.
-EDITION = 16
-PROFILE = "P0-default-22"
+EDITION = 17
+PROFILE = "P0-default-23"
 
 # Values of that profile's sizing part which the transition charge of R5.5 uses.
 DEPENDENCY_CHARGE = 32
@@ -728,8 +728,9 @@ def build():
     cb = vec("TS-CHCTX-01", "channel context; its SHA-384 is the exporter context", chctx,
              exporter_label="EXPORTER-TESSERA-TS1-channel", exporter_length=48)
     ekm = bytes(range(48))
-    vec("TS-CHPROOF-01", "channel proof of the initiator, for an example exporter value 00..2f",
-        [T_CHPROOF, 0, ekm, H(m1), H(m2)], ctx="TESSERA-TS1:channel")
+    # the initiator sends its proof first, before it has seen the responder's credential (R9.4): it names its own alone
+    vec("TS-CHPROOF-01", "channel proof of the initiator, which has not yet seen the responder's credential, for an example exporter value 00..2f",
+        [T_CHPROOF, 0, ekm, H(m1), None], ctx="TESSERA-TS1:channel")
     vec("TS-CHPROOF-02", "channel proof of the responder", [T_CHPROOF, 1, ekm, H(m2), H(m1)], ctx="TESSERA-TS1:channel")
     # enrollment (R9.5): the context of an enrollment connection, the secret, the request and its code,
     # the issuer's proof to a machine that presents no credential, and the credential that is issued
@@ -851,6 +852,10 @@ def selftest():
     assert fl2[4] > fl1[4] and fl2[5] >= fl1[5] and set(fl1[6]) < set(fl2[6]) and fl2[6] == sorted(fl2[6])
     assert bytes.fromhex(by["TS-MCRED-05"]["credential_id"]) in fl2[6] and bytes.fromhex(by["TS-MCRED-06"]["credential_id"]) not in fl2[6]
     assert rr["ctx"] == "TESSERA-TS1:rotate" and len({v.get("ctx") for v in vs if v["id"] in ("TS-ROTATE-01", "TS-ENROLL-01")}) == 2
+    # R9.4: the initiator's proof names its own credential and no other; the responder's names both
+    pi, pr = (dec(bytes.fromhex(by[i]["hex"])) for i in ("TS-CHPROOF-01", "TS-CHPROOF-02"))
+    assert pi[1] == 0 and pi[4] is None and pi[3].hex() == by["TS-MCRED-01"]["credential_id"]
+    assert pr[1] == 1 and pr[3].hex() == by["TS-MCRED-02"]["credential_id"] and pr[4] == pi[3] and pr[2] == pi[2]
     assert len({v["id"] for v in vs}) == len(vs)
     return len(vs)
 

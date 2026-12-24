@@ -1,4 +1,4 @@
-"I am TESSERA's version reference (§1.2, Phase 2; edition 16 R2, value kind 8): a timeline, a 16-byte OID and a home revision, naming the object as it stood at that revision. Version references stay disabled until TESSERA's Phase 2; I exist so that every value of R2 has its form, and edition 16's vectors can be reproduced. My structure is [8, timeline, oid, revision]."
+"I am TESSERA's version reference (§1.2, Phase 2; edition 17 R2, value kind 8): a timeline, a 16-byte OID and a home revision, naming the object as it stood at that revision. Version references stay disabled until TESSERA's Phase 2; I exist so that every value of R2 has its form, and edition 17's vectors can be reproduced. My structure is [8, timeline, oid, revision]."
 Class {
 	#name : #TesseraVersionReference,
 	#superclass : #ValueObject,
