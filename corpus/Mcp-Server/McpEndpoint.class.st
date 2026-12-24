@@ -3991,8 +3991,10 @@ McpEndpoint >> stateOfClass: aTarget [
 	result := reply at: 'result'.
 	definition := (result at: 'definition' ifAbsent: [ nil ]) ifNil: [ '' ].
 	comment := (result at: 'comment' ifAbsent: [ nil ]) ifNil: [ '' ].
-	^ self presentState: definition asString hashing: definition asString, '
-', comment asString
+	^ (self presentState: definition asString hashing: definition asString, '
+', comment asString)
+		at: 'retired' put: (result at: 'retired' ifAbsent: [ false ]);
+		yourself
 ]
 
 { #category : #bases }
@@ -4098,8 +4100,13 @@ McpEndpoint >> refusesBase: aTokenOrNil of: aTarget for: aCall [
 		^ true ].
 	state := self stateOf: aTarget.
 	(parsed at: 'absent') ifTrue: [
+		| retired |
 		(state at: 'exists') ifFalse: [ ^ false ].
-		self fail: aCall tag: 'stale' text: what, ' exists now: read it (', (self readerOf: aTarget), ') and write on the base it answers'.
+		retired := state at: 'retired' ifAbsent: [ false ].
+		(retired and: [ aCall toolName = 'remove_class' ]) ifTrue: [ ^ false ].
+		self fail: aCall tag: 'stale' text: what, (retired
+			ifTrue: [ ' was removed, and the image still holds a version of it: read that (' ]
+			ifFalse: [ ' exists now: read it (' ]), (self readerOf: aTarget), ') and write on the base it answers'.
 		^ true ].
 	(state at: 'exists') ifFalse: [
 		self fail: aCall tag: 'stale' text: what, ' no longer exists: read again what you build on'.

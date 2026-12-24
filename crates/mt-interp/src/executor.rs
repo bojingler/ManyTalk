@@ -1738,7 +1738,9 @@ impl<'vm> Executor<'vm> {
             && !process.hosted
         {
             let report = self.fatal_report(&process, &error);
-            self.interp.host_mut().report_unhandled(&report);
+            self.interp.in_host(self.heap, &mut process, |host| {
+                host.report_unhandled(&report);
+            });
         }
         self.interp
             .end_attempt_at_settlement(self.heap, &mut process);

@@ -1408,6 +1408,39 @@ ToolSessionTest >> install: aSource in: aBehavior [
 ]
 
 { #category : #tests }
+ToolSessionTest >> testWarnsOfAMethodWhoseWholeBodyIsOneBlock [
+	"A source in a Tonel file's brackets compiles to a block nothing evaluates: code.save saves it, as
+	written, and warns; the bare body, a block that is answered or sent a message, and a body of more
+	than the block bring no warning, nor does a primitive's fallback. code.defineClass's methods go through
+	the same check, the class side named."
+	| session var name var warnings |
+	session := ToolSession on: connection.
+	self
+		assert: { 'toolSaved: the whole body is one block, which nothing evaluates, so the method answers self: write the statements without the brackets of a Tonel file' }
+		equals: (session blockBodyWarningsOf: 'toolSaved [
+	^ 42
+]' classSide: false).
+	#('toolSaved <primitive: #identityHash> [ ^ 42 ]' 'toolSaved ^ 42' 'toolSaved ^ [ 42 ]' 'toolSaved [ 42 ] value' 'toolSaved | a | a := 1. [ a ]' 'toolSaved' 'toolSaved [') do: [ :each |
+		self assert: #() equals: (session blockBodyWarningsOf: each classSide: false) ].
+	[ connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolSaved [ ^ 42 ]' category: 'checks' epoch: nil).
+	session step.
+	warnings := ((connection sentObjects at: 1) at: 'result') at: 'warnings'.
+	self assert: 1 equals: warnings size.
+	self assert: (warnings first beginsWith: 'toolSaved: the whole body is one block').
+	name := (self freshName: 'BlockBody') asString.
+	warnings := ((self ask: session op: 'code.defineClass' args: (self args: {
+		'package'. self scratchPackageIn: session.
+		'definition'. self header: name keys: ', #superclass : #IdentityObject, #category : ''Checks'''.
+		'comment'. 'Defined by ToolSessionTest.'.
+		'methods'. {
+			self args: { 'side'. 'instance'. 'source'. 'aa ^ 1'. 'category'. 'checks' }.
+			self args: { 'side'. 'class'. 'source'. 'aa [ ^ 2 ]'. 'category'. 'checks' } } })) at: 'result') at: 'warnings'.
+	self assert: 1 equals: warnings size.
+	self assert: (warnings first beginsWith: 'class >> aa: the whole body is one block') ]
+		ensure: [ self removeSelector: #toolSaved from: ToolSessionEditFixture ]
+]
+
+{ #category : #tests }
 ToolSessionTest >> testSavesAMethodThroughTheCodeModificationPath [
 	"code.save (ADR-021 D.1, C.2; section 28.3): the source compiled in the class's scope and installed through addSelector:withMethod:, the reply { selector, category, epoch, warnings } with the epoch read after the install, the method callable; code.source answers the new source with its category and an epoch of its own; a second save under the selector replaces the method, with a later epoch and no category. The method is removed again."
 	| var session var reply var source var again |
@@ -4319,7 +4352,7 @@ ToolSessionTest >> testCountsTheWorkersOfAParallelCollect [
 			[ (flag at: 1) = 0 ] whileTrue: [ ].
 			i ].
 		#collected ] future.
-	parallel := (RuntimeDiagnostics workers at: 1) == #parallel and: [ (RuntimeDiagnostics workers at: 2) >= 4 ].
+	parallel := (RuntimeDiagnostics workers at: 1) == #parallel and: [ (RuntimeDiagnostics workers at: 2) >= 2 ].
 	[ 1 to: 2000 do: [ :attempt | | result counted named |
 		result := ((self replyTo: '{"id": 1, "op": "diag.processes", "args": {}}') at: 'result') at: 'processes'.
 		own := result first.

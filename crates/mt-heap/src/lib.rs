@@ -3525,13 +3525,15 @@ impl Heap {
 
     /// A managed wait: `roots` are lent for its duration (the slot is `IDLE`, which a leader may
     /// take to `HELD` and trace), `wait` runs — it must not touch the heap —, and the worker
-    /// resumes once no leader holds it. Answers what `wait` answered.
+    /// resumes once no leader holds it. Answers what `wait` answered. A panic in `wait` goes on
+    /// after the worker took its roots back: they lie in frames the unwinding leaves, which a
+    /// leader must not trace.
     pub fn idle<R>(&mut self, roots: &mut [&mut dyn Roots], wait: impl FnOnce() -> R) -> R {
         self.publish_tlab();
         self.local_flush_tally();
         let mut several = Several(roots);
         self.slot.go_idle(&mut several, self.state.hash_state());
-        let result = wait();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(wait));
         // ADR-032 B.1: while a leader holds this worker, it takes a seat of the round's copy when
         // one is offered.
         let shared = &self.shared;
@@ -3541,7 +3543,7 @@ impl Heap {
             || shared.copy_offered(),
         );
         self.refresh();
-        result
+        result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
 
     /// Registers the calling thread as the one that waits in this handle's managed waits
@@ -3826,6 +3828,29 @@ mod tests {
         assert_eq!(worker.join().unwrap(), heap.nil());
         assert_eq!(heap.epoch(), 2);
         assert!(!heap.in_progress());
+    }
+
+    /// A panic in a managed wait goes on with the worker running again and its roots taken back:
+    /// they lay in frames the unwinding left, where a leader would trace what is there now.
+    #[test]
+    fn a_panic_in_a_managed_wait_takes_the_roots_back() {
+        let mut heap = Heap::new(HeapConfig {
+            workers: 2,
+            ..HeapConfig::default()
+        });
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut other = Arc::clone(heap.shared()).attach(WorkerId(1));
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut roots = RootSet::new();
+            let kept = heap_alloc(&mut other, &mut roots, class);
+            roots.push(kept);
+            other.idle(&mut [&mut roots], || panic!("the wait ends in a panic"));
+        }));
+        assert!(caught.is_err());
+        assert_eq!(other.slot.state(), handshake::RUNNING);
+        drop(other);
+        heap.collect(&mut [&mut RootSet::new()]);
+        assert_eq!(heap.stats().objects_copied, 0);
     }
 
     /// ADR-032 E.4, E.6: requested collections back to back never grow the threshold, and full

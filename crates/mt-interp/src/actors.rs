@@ -958,7 +958,7 @@ impl Interpreter {
         };
         let Some(reporter_aid) = reporter_aid else {
             let line = self.report_line(heap, aid, selector, kind, description);
-            self.host.transcript_write(line.as_bytes());
+            self.in_host_rooted(heap, roots, |host| host.transcript_write(line.as_bytes()));
             return Ok(());
         };
         if reporter_aid == aid {
