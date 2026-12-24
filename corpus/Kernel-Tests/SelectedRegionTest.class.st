@@ -19,7 +19,11 @@ The tests of reports hold that a handler's report runs under the program's selec
 admits allocations, and in the default domain only where it refuses them.
 
 The tests of nested selections leave an inner selection by every exit: its end, an exception and
-retry, ^, and a cancellation."
+retry, ^, and a cancellation.
+
+The tests of a selection without an evaluation hold that select:during: leaves the domain as it was
+where its block never runs: what stands in the block's place is none, the selection is refused, or a
+cancellation arrives between the selection and the block."
 Class {
 	#name : #SelectedRegionTest,
 	#superclass : #TestCase,
@@ -30,6 +34,19 @@ Class {
 SelectedRegionTest class >> outcomeOf: aBlock [
 	"#made when aBlock completes, the class's name of the error it signals otherwise."
 	^ [ aBlock value. #made ] on: Error do: [ :e | e return: e class name ]
+]
+
+{ #category : #fixture }
+SelectedRegionTest class >> noBlocks [
+	"What a program may write by mistake where a block belongs. All but nil and the number
+	understand value."
+	^ { nil. 3. 1 -> 2. DynamicBinding default: 5. [ 7 ] future. [ 7 ] asSafeCallable }
+]
+
+{ #category : #fixture }
+SelectedRegionTest class >> refusalOf: aBlock [
+	"The message that was not understood while aBlock was evaluated; nil if it ended."
+	^ [ aBlock value. nil ] on: MessageNotUnderstood do: [ :e | e return: e message selector ]
 ]
 
 { #category : #fixture }
@@ -600,4 +617,74 @@ SelectedRegionTest >> testRestoringSelectsNoRegionOfAnotherOwner [
 		ensure: [ AllocationDomain privateRestore: nil ].
 	outcomes at: 3 put: (self class outcomeOf: [ AllocationDomain privateRestore: 3 ]).
 	self assert: #(#OwnershipError #OwnershipError #OwnershipError) asArray equals: outcomes
+]
+
+{ #category : #'tests - no evaluation' }
+SelectedRegionTest >> testWhatIsNoBlockLeavesNothingSelected [
+	"§4.12.2 Exit: what is no block in the place of allocateDuring:'s block is refused, also if it
+	understands value, and the domain is the previous one after it, for an owned region, a shared one
+	and a lease. The owned region stayed selected before, so that later objects of the process were
+	its members and its transfer unit refused each of them; the lease could not be returned."
+	| leased |
+	SelectedRegionTest noBlocks do: [ :noBlock |
+		{ OwnedRegion create. SharedRegion create } do: [ :region |
+			self assert: #ensure: equals: (SelectedRegionTest refusalOf: [ region allocateDuring: noBlock ]).
+			self assert: AllocationDomain current isNil ] ].
+	leased := OwnedRegion create.
+	self assert: (TaskScope run: [ :scope |
+		(scope
+			fork: [ :authority | | lease refusals |
+				lease := authority allocationNamed: #lease.
+				refusals := SelectedRegionTest noBlocks collect: [ :noBlock |
+					SelectedRegionTest refusalOf: [ lease allocateDuring: noBlock ] ].
+				lease return.
+				AllocationDomain current isNil and: [ refusals allSatisfy: [ :each | each == #ensure: ] ] ]
+			under: (AllocationRequest into: leased named: #lease)) value ])
+]
+
+{ #category : #'tests - no evaluation' }
+SelectedRegionTest >> testASelectionWithoutAnEvaluationGivesTheOuterOneBack [
+	"Inside another selection the outer region is selected again: after nil in the block's place,
+	after a refused selection, whose handler runs under the outer region too, and after a block."
+	| outer inner log |
+	log := Array new: 5.
+	outer := OwnedRegion create.
+	inner := OwnedRegion create.
+	outer allocateDuring: [
+		[ inner allocateDuring: nil ] on: MessageNotUnderstood do: [ :e | e return: nil ].
+		log at: 1 put: AllocationDomain current == outer control.
+		[ AllocationDomain select: 3 during: [ log at: 2 put: #evaluated ] ]
+			on: OwnershipError
+			do: [ :e | log at: 2 put: AllocationDomain current == outer control. e return: nil ].
+		log at: 3 put: AllocationDomain current == outer control.
+		inner allocateDuring: [ log at: 4 put: AllocationDomain current == inner control ].
+		log at: 5 put: AllocationDomain current == outer control ].
+	self assert: #(true true true true true) asArray equals: log.
+	self assert: AllocationDomain current isNil
+]
+
+{ #category : #'tests - no evaluation' }
+SelectedRegionTest >> testACancellationBetweenTheSelectionAndTheBlockRestoresTheOuterOne [
+	"§4.12.2 Exit: a cancellation accepted when the inner region is selected and its block has not
+	begun runs the cleanup further out under the outer region. SelectionCancelledFixture is
+	AllocationDomain whose task asks for its own cancellation at that place. The task is spawned in
+	a cleanup, so that a cancellation of the test does not leave it waiting (§8.4)."
+	| log var task |
+	log := SharedStorage size: 3 initial: nil.
+	task := nil.
+	[ [] ensure: [
+		task := Task execute: [ | outer inner |
+			CleanupCancellationTest startIn: log.
+			outer := OwnedRegion create.
+			inner := OwnedRegion create.
+			outer allocateDuring: [
+				[ SelectionCancelledFixture
+					select: inner control
+					cancelling: (log at: 1)
+					during: [ log at: 2 put: #evaluated ] ]
+					ensure: [ log at: 3 put: AllocationDomain current == outer control ] ] ] ].
+	log at: 1 put: task cancellation.
+	self assert: task awaitOutcome isCancelled ] ensure: [ task ifNotNil: [ task cancel ] ].
+	self assert: (log at: 2) isNil.
+	self assert: (log at: 3)
 ]

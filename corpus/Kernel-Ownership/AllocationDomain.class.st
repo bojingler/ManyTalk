@@ -97,11 +97,13 @@ AllocationDomain class >> select: anAuthority during: aBlock [
 	"Evaluate aBlock with anAuthority (a RegionControl, an allocation lease, or nil for the
 	process's own region) as the default allocation domain. The runtime reads anAuthority in my
 	activations: an allocation lease is in use, and is not returned, while one of them holds it
-	(§4.21.9)."
+	(§4.21.9). The selection is part of what ensure: protects, so that nothing comes between the two:
+	neither an aBlock that is no block nor a cancellation leaves the domain selected (§4.12.2).
+	aBlock is sent ensure: and not value, which an Association, a future and others answer too: what
+	is no block is refused."
 	| previous |
 	previous := self current.
-	self privateSelect: anAuthority.
-	^ aBlock ensure: [ self privateRestore: previous ]
+	^ [ self privateSelect: anAuthority. aBlock ensure: [ ] ] ensure: [ self privateRestore: previous ]
 ]
 
 { #category : #private }

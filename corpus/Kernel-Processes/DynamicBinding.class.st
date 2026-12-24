@@ -55,12 +55,15 @@ DynamicBinding >> value [
 { #category : #accessing }
 DynamicBinding >> value: anObject during: aBlock [
 	"Evaluate aBlock with the receiver bound to anObject in the current process; restore the
-	previous binding on every exit."
+	previous binding on every exit. The binding is part of what ensure: protects, so that nothing
+	comes between the two: neither an aBlock that is no block nor a cancellation leaves it. aBlock
+	is sent ensure: and not value, which an Association, a future and others answer too: what is no
+	block is refused."
 	| wasBound previous |
 	wasBound := self isBound.
 	previous := wasBound ifTrue: [ self privateValue ] ifFalse: [ nil ].
-	self privateBind: anObject.
-	^ aBlock ensure: [ wasBound ifTrue: [ self privateBind: previous ] ifFalse: [ self privateUnbind ] ]
+	^ [ self privateBind: anObject. aBlock ensure: [ ] ]
+		ensure: [ wasBound ifTrue: [ self privateBind: previous ] ifFalse: [ self privateUnbind ] ]
 ]
 
 { #category : #testing }
