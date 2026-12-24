@@ -164,7 +164,7 @@ TesseraTrustSetupTest >> testWhatIsRefused [
 
 { #category : #tests }
 TesseraTrustSetupTest >> testWithTrueKeys [
-	"TS-1: seven signatures and as many public keys, over the pairs of one directory; the operator's root signs once."
+	"TS-1: seven signatures and as many public keys, over the pairs of one directory; the operator's root signs once. Afterwards each machine's process may start (TesseraTrustStore standingOn:suite:), a machine without its key or without a credential may not."
 	| names |
 	SystemTrust hasKeys ifFalse: [ ^ self skip: 'no directory of keys is granted (manytalk test grants a scratch one)' ].
 	suite := TesseraSignedSuite new.
@@ -175,7 +175,14 @@ TesseraTrustSetupTest >> testWithTrueKeys [
 	self enroll: 1; enroll: 2.
 	self checkEveryPair.
 	again := self authorityAgain.
-	self assert: (TesseraStatement fromSigned: (again issueSessionTo: 'shop' utf8Encoded)) signerIdentity equals: (self trustOn: authority) credential identity ] ensure: [ names do: [ :each | suite destroyKey: each ] ]
+	self assert: (TesseraStatement fromSigned: (again issueSessionTo: 'shop' utf8Encoded)) signerIdentity equals: (self trustOn: authority) credential identity.
+	again checkStanding.
+	nodes do: [ :each | self assert: (TesseraTrustStore standingOn: each suite: suite) isCertified ].
+	self should: [ TesseraTrustStore standingOn: root suite: suite ] raise: TesseraTrustRefused.
+	suite destroyKey: 'node-2'.
+	self should: [ TesseraTrustStore standingOn: (nodes at: 2) suite: suite ] raise: TesseraTrustRefused.
+	suite destroyKey: 'issuer'.
+	self should: [ again checkStanding ] raise: TesseraTrustRefused ] ensure: [ names do: [ :each | suite destroyKey: each ] ]
 ]
 
 { #category : #helpers }

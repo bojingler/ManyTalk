@@ -991,12 +991,14 @@ node's peers, a caller's server. A listener closed since no longer counts: anoth
 bind its port the next moment. Any other port signals `NetError` before any attempt, its text
 naming the rule; never `nil`, which means "refused or not made in time, try again" and which a
 granted port nothing listens on answers. A grant names a port, never an address. `test`, `serve`,
-`mcp` and every other command grant no port, so their images reach their own listeners alone. A
-caller of TM3's example node:
+`mcp` and every other command grant no port, so their images reach their own listeners alone. The
+caller of TESSERA's example, with the ports of the identity authority and of a node, and the
+directories that hold its trust and its key:
 
 ```
-manytalk run --project <dir> --kernel <corpus> --build-dir <caller-dir> --connect 7411 \
-    --eval 'TesseraNodeExample exchangeWithPort: 7411'
+manytalk run --project <dir> --kernel <corpus> --build-dir <caller-dir>/build \
+    --data-dir <caller-dir>/data --keys-dir <caller-dir>/keys --connect 7400 --connect 7411 \
+    --eval "TesseraNodeExample exchangeWithNode: 'node-1' port: 7411 authorityPort: 7400"
 ```
 
 #### A data directory

@@ -140,11 +140,12 @@ a log or a history knows them.
   call's arguments and answer in the journal wire's tagged form —, appended and synced before the
   call is answered and replayed in order at a start.
 - **The wires between processes** (`TesseraWire`, `TesseraPeerWire`, `TesseraAuthorityWire`,
-  `TesseraJournalWire`): a caller's deliveries and a home's answers, the voters' messages, a
-  node's requests to the identity authority, and a leader's calls to the journal's process with
-  their answers, each a frame of its length, the payload and `C`. TCE-1 has no text, so the
-  journal wire tags its values: a Symbol is `[1, its UTF-8 bytes]`, an Array `[4, its elements]`,
-  and Integers, ByteArrays, nil, true and false are written as they are.
+  `TesseraJournalWire`): a caller's deliveries and a home's answers, the voters' messages, the
+  requests of nodes and callers to the identity authority, and a leader's calls to the journal's
+  process with their answers, each a frame of its length, the payload and `C`, on an open channel
+  (§6.5.4, R9.4). The channel says who speaks, so no message introduces its sender. TCE-1 has no
+  text, so the journal wire tags its values: a Symbol is `[1, its UTF-8 bytes]`, an Array `[4, its
+  elements]`, and Integers, ByteArrays, nil, true and false are written as they are.
 
 ## 6. The profile version in a channel's context
 

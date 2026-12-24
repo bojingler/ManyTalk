@@ -930,7 +930,7 @@ version 10 since TM6's slice 6k, for the closure and compaction of a certified r
 (`noteReservationsIn:`); a range no home took holds nothing the history names. The drain case
 across processes (TM6's slice 6k2) writes version 10 too, `"dispatch": "nonProduction"` and
 `"recipient": "idempotent"` in its profile: its journal and recipient events are the calls the
-non-production journal's process noted (`TesseraNodeCaller noteJournalCallsAt:`), each with the
+non-production journal's process noted (`TesseraNodeCaller noteCallsOfJournal:at:`), each with the
 answer the journal gave and at the time it handled the call, on the caller's time line (both
 read the clock that counts through sleep, H13). A call that found the journal's process down
 reached no journal and is no event, as a delivery that finds no node is none. Where a call's

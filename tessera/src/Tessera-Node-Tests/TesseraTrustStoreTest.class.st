@@ -203,3 +203,15 @@ TesseraTrustStoreTest >> testWithTrueKeys [
 	proof := suite sign: #[1 2 3] context: 'TESSERA-TS1:channel' key: again trust keyName.
 	self assert: (suite verify: proof of: #[1 2 3] context: 'TESSERA-TS1:channel' publicKey: again trust credential publicKey) ] ensure: [ names do: [ :each | suite destroyKey: each ] ]
 ]
+
+{ #category : #tests }
+TesseraTrustStoreTest >> testAMachineWithoutACredentialStartsNoProcess [
+	"Neither one never provisioned nor one that was not enrolled yet opens a channel (checkStanding)."
+	| disk store |
+	disk := TesseraMemoryDisk empty.
+	self should: [ TesseraTrustStore standingOn: disk suite: self suite ] raise: TesseraTrustRefused.
+	store := self storeOn: disk.
+	self provision: store number: 1.
+	store makeKey.
+	self should: [ TesseraTrustStore standingOn: disk suite: self suite ] raise: TesseraTrustRefused
+]

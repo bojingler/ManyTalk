@@ -119,18 +119,18 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   their `disposition` (§1.4 rule 1);
 - scale the leader's requests for certification in `configure:` (`withCertificationEvery:count:`,
   Appendix A's 6 hours and 1,024) and report them; the leader asks once at its election, ready or
-  not (the profile's difference 31), and its record is `certificationReport` (`{ asks. count. askedAt. outstanding }`) at its replica; the
-  authority's answers are noted in `ask: #authorityLog` as `#certified` (`#certificationRefused`
-  while it is down); `keepCertificationCount: true` at the leader's replica is the broken variant of
-  §7.3 L2539, which asks again at every closure;
-- shrink each voter's store (`storeQuota`, Appendix A's Q scaled, 64 MiB by default) to reach
-  the quotas (§2.4): a home's log and what its next copy can take an eighth of Q, those of every
-  home of the group together 70%, reclamation control 10%, readiness 5%, each from its own; a home
-  at its quota is still read until its log alone fills it; past its share a write is answered `#notAdmitted`
-  (`ResourceExhausted`), a status lookup or a retry of a recorded key `#outcomeUnknown`, and a
-  query `#unavailable` (`ResourceExhausted`, as L991 spells it), and `storage` reads
-  each store's bytes by class (`{ node. normal. reclamation. readiness. used. quota }`); the
-  world's `log` notes `#exhausted` with the entry's type;
+  not (the profile's difference 31), and its record is `certificationReport` (`{ asks. count.
+  askedAt. outstanding }`) at its replica; the authority's answers are noted in `ask: #authorityLog`
+  as `#certified` (`#certificationRefused` while it is down); `keepCertificationCount: true` at the
+  leader's replica is the broken variant of §7.3 L2539, which asks again at every closure;
+- shrink each voter's store (`storeQuota`, Appendix A's Q scaled, 64 MiB by default) to reach the
+  quotas (§2.4): a home's log and what its next copy can take an eighth of Q, those of every home of
+  the group together 70%, reclamation control 10%, readiness 5%, each from its own; a home at its
+  quota is still read until its log alone fills it; past its share a write is answered
+  `#notAdmitted` (`ResourceExhausted`), a status lookup or a retry of a recorded key
+  `#outcomeUnknown`, and a query `#unavailable` (`ResourceExhausted`, as L991 spells it), and
+  `storage` reads each store's bytes by class (`{ node. normal. reclamation. readiness. used. quota
+  }`); the world's `log` notes `#exhausted` with the entry's type;
 - the group runs under the leases of fencing mechanism 3 (§6.4.3), granted by the case's identity
   authority from each voter's boot, the authority answering at once (`authorityTiming`
   `#(0 0 0 0)`), so a schedule is what it would be without leases; a lease case (as
@@ -382,27 +382,25 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   that a case's `setUp` spawns in place of `TesseraWorld`: `{ #misstate. node. home. aspect }`
   has that replica's answers with objects state another `#lineage` or `#timeline`, signed as its
   machine signs them, and `aspect` nil ends it. `TesseraMisstatedSupplierTest` is the example;
-- test the outbox against the test journal and the test recipient (§6.4.1, §6.4.2, §6.4.5;
-  TM6's slices 6h to 6m): `TesseraDispatchCase` has its home dispatch (`dispatchMode`
-  `#nonProduction`, an outbox quota of 1,000 bytes) and the world use them
-  (`useDispatch:seed:`, its recipient `#idempotent` unless `recipientMode` says
-  `#nonIdempotent`). Their faults are `{ #journal. #unavailable }`, `#available`, `#loseReply`
-  (the next call takes effect and its answer is lost) and `#ambiguous`, the same for
-  `#recipient`, and `{ #recipient. #crashBetweenSeenAndCreate }` (L2658's defect); the test
-  takes the operator's part with `reconcile: effectId as: #resolve` or `#another` (§6.4.5 L1785),
-  the world's operator authorizing a further attempt, or resolving an item as not ordered, only on
-  its finding that no attempt made an order and none can still arrive, none held unsent and none
-  in flight (§6.4.2 L1638, L1640; a resolution on an order it finds needs none), and noting what stood
-  against it otherwise (`notAuthorizedOf:` and `notResolvedOf:`: `#orderMade`, `#callInFlight`,
-  `#authorizationUnsent`), and makes the journal fail its assumption with `forget: effectId`
-  (§6.4.1 L1620). Read the
-  journal's record of an effect (`journalRecordOf:`, `{ state. attempts. resolution }`), the
-  orders the recipient made (`ordersOf:`), each replica's items (`statesAt:`, `{ effectId.
-  state. attempt }`) and the committed `OutboxControl` changes (`outboxControls`,
-  `codesOfControls`: 1 Registered, 2 Dispatching, 3 Resolved, 4 UnresolvedDelivery, 5
-  compacted). Every fault is scheduled at the present time and fires at the world's next run.
-  `TesseraDispatchTest`, `TesseraUnresolvedDeliveryTest` and `TesseraForgettingJournalTest` are
-  the examples;
+- test the outbox against the test journal and the test recipient (§6.4.1, §6.4.2, §6.4.5; TM6's
+  slices 6h to 6m): `TesseraDispatchCase` has its home dispatch (`dispatchMode` `#nonProduction`, an
+  outbox quota of 1,000 bytes) and the world use them (`useDispatch:seed:`, its recipient
+  `#idempotent` unless `recipientMode` says `#nonIdempotent`). Their faults are `{ #journal.
+  #unavailable }`, `#available`, `#loseReply` (the next call takes effect and its answer is lost)
+  and `#ambiguous`, the same for `#recipient`, and `{ #recipient. #crashBetweenSeenAndCreate }`
+  (L2658's defect); the test takes the operator's part with `reconcile: effectId as: #resolve` or
+  `#another` (§6.4.5 L1785), the world's operator authorizing a further attempt, or resolving an
+  item as not ordered, only on its finding that no attempt made an order and none can still arrive,
+  none held unsent and none in flight (§6.4.2 L1638, L1640; a resolution on an order it finds needs
+  none), and noting what stood against it otherwise (`notAuthorizedOf:` and `notResolvedOf:`:
+  `#orderMade`, `#callInFlight`, `#authorizationUnsent`), and makes the journal fail its assumption
+  with `forget: effectId` (§6.4.1 L1620). Read the journal's record of an effect
+  (`journalRecordOf:`, `{ state. attempts. resolution }`), the orders the recipient made
+  (`ordersOf:`), each replica's items (`statesAt:`, `{ effectId. state. attempt }`) and the
+  committed `OutboxControl` changes (`outboxControls`, `codesOfControls`: 1 Registered, 2
+  Dispatching, 3 Resolved, 4 UnresolvedDelivery, 5 compacted). Every fault is scheduled at the
+  present time and fires at the world's next run. `TesseraDispatchTest`,
+  `TesseraUnresolvedDeliveryTest` and `TesseraForgettingJournalTest` are the examples;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
   version 12 (each group and home named, the identity authority's further reservations, the
@@ -446,9 +444,12 @@ under leases, adding a lookup at the authority's process. Three rules:
 
 ## Processes
 
-`crates/manytalk/tests/tessera_nodes.rs` starts the identity authority and the nodes as a
-deployment does ([deploying.md](deploying.md)), with 20-second leases (decision T39), and a
-caller beside them, and kills and restarts processes. Its gate case is §8's decisive test across
+`crates/manytalk/tests/tessera_nodes.rs` starts the identity authority and the nodes as a deployment
+does ([deploying.md](deploying.md)), with 20-second leases (decision T39), and a caller beside them,
+and kills and restarts processes. Every connection between them is a channel (§6.5.4): before the
+first case the harness carries out the operator's steps, each a process on its machine's own
+directories, and every case runs over copies of what they left. Its smallest case is a deployment of
+one voter, whose caller commits once, retries and reads. Its gate case is §8's decisive test across
 processes, in two phases:
 
 1. A request commits at the leader. The harness kills the leader's process (`SIGKILL`); the
@@ -468,9 +469,9 @@ Its third case takes the authority away (§7.2): a caller commits a new request 
 asks for a session every 2 s while the harness kills the authority for 5 s (no commit stops for
 more than 3 s, a session is refused only while it is away), for 30 s (commits stop once every
 lease has ended and resume within 30 s of its return), and with every node, the nodes started
-again from the facts they keep (nothing commits until it is back). A process started again
-there loads the image its first start built (`run --image`), so that the outage stays shorter
-than the margin.
+again from the facts they keep (nothing commits until it is back). The processes load the image
+that the operator's first step built (`run --image`), so that a restart is quick and the outage
+stays shorter than the margin.
 
 Its fourth case retires a key (§1.5, §1.4 rule 2): the nodes start with scaled intervals
 (`scaled:`, [deploying.md](deploying.md): ticks every 6.4 s, `T_retire` 60 s, an inclusion lag
@@ -505,7 +506,7 @@ the leader; the retry commits once. The caller writes the history in the format'
 (`TesseraShopFixture`, `shop-1`), whose results the checker computes again.
 
 Its sixth case is §7.3's drain test across processes (L2487–L2495; TM6's slice 6k2): the nodes
-dispatch the stock's outbox (`journalPort:outboxQuota:`, [deploying.md](deploying.md)) to the
+dispatch the stock's outbox (`journal:port:outboxQuota:`, [deploying.md](deploying.md)) to the
 non-production journal's process (`TesseraJournalMain`, an idempotent test recipient) under an
 outbox quota of 420 bytes, two sales' items. The caller replenishes, sells once and waits until
 the sale's item is compacted; the harness then kills the journal's process. The caller sells

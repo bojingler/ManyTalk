@@ -58,7 +58,7 @@ TesseraWireRolesTest >> testACallerAsksTheAuthorityForItself [
 
 { #category : #tests }
 TesseraWireRolesTest >> testANodeTakesTheKeysOfItsCallerAlone [
-	"§1.4: the callerIdentity of a key is the caller's authenticated identity. The session is the identity authority's to issue, over the caller's own channel to it."
+	"§1.4: the callerIdentity of a key is the caller's authenticated identity."
 	| channel voters |
 	channel := self channelFrom: 'shop-1' role: self caller to: self voter.
 	voters := self channelFrom: 'node-1' role: self voter to: self voter.
@@ -69,7 +69,6 @@ TesseraWireRolesTest >> testANodeTakesTheKeysOfItsCallerAlone [
 	self assert: (self node: (TesseraWire submit: (TesseraAttempt key: #[255] binding: #[128] statement: nil attempt: 1)) over: channel) equals: 'a key of another caller'.
 	self assert: (self node: TesseraWire hello over: channel) isNil.
 	self assert: (self node: (TesseraWire query: #[128] references: #()) over: channel) isNil.
-	self assert: (self node: (TesseraWire session: 'shop') over: channel) equals: 'a session is asked of the identity authority'.
 	self assert: (self node: TesseraWire hello over: voters) equals: 'a delivery that only a caller makes'
 ]
 
@@ -112,13 +111,15 @@ TesseraWireRolesTest >> testEachPathAdmitsItsRoles [
 	self deny: (TesseraWireRoles admitsAtNode: toAuthority group: 3).
 	self assert: (TesseraWireRoles admitsAtJournal: (self contextFrom: 'node-1' role: self voter to: journal)).
 	self assert: (TesseraWireRoles admitsAtJournal: (self contextFrom: 'node-1' role: self voter to: recipient)).
-	self deny: (TesseraWireRoles admitsAtJournal: (self contextFrom: 'node-1' role: self caller to: journal)).
+	self assert: (TesseraWireRoles admitsAtJournal: (self contextFrom: 'node-1' role: self caller to: journal)).
+	self deny: (TesseraWireRoles admitsAtJournal: (self contextFrom: 'node-1' role: self caller to: recipient)).
+	self deny: (TesseraWireRoles admitsAtJournal: (self contextFrom: 'node-1' role: authority to: journal)).
 	self deny: (TesseraWireRoles admitsAtJournal: voters)
 ]
 
 { #category : #tests }
 TesseraWireRolesTest >> testTheJournalAndTheRecipientAreCalledApart [
-	| toJournal toRecipient acknowledge deliver |
+	| toJournal toRecipient acknowledge deliver harness |
 	toJournal := self channelFrom: 'node-1' role: self voter to: TesseraTrustRecords journal.
 	toRecipient := self channelFrom: 'node-1' role: self voter to: TesseraTrustRecords recipient.
 	acknowledge := { 5. #journal. #acknowledge:. #(1). 1 }.
@@ -127,5 +128,9 @@ TesseraWireRolesTest >> testTheJournalAndTheRecipientAreCalledApart [
 	self assert: (TesseraWireRoles refusalOfCall: deliver over: toRecipient) isNil.
 	self assert: (TesseraWireRoles refusalOfCall: deliver over: toJournal) equals: 'a call to a role that this channel was not opened to'.
 	self assert: (TesseraWireRoles refusalOfCall: acknowledge over: toRecipient) equals: 'a call to a role that this channel was not opened to'.
-	self assert: (TesseraWireRoles refusalOfCall: acknowledge over: (self channelFrom: 'shop-1' role: self caller to: TesseraTrustRecords journal)) equals: 'a call that only a replica makes'
+	harness := self channelFrom: 'shop-1' role: self caller to: TesseraTrustRecords journal.
+	self assert: (TesseraWireRoles refusalOfJournalRequest: { #call. acknowledge } over: harness) equals: 'a call that only a replica makes'.
+	self assert: (TesseraWireRoles refusalOfJournalRequest: { #notes. 1 } over: harness) isNil.
+	self assert: (TesseraWireRoles refusalOfJournalRequest: { #call. acknowledge } over: toJournal) isNil.
+	self assert: (TesseraWireRoles refusalOfJournalRequest: { #notes. 1 } over: toJournal) equals: 'the notes, which only a caller asks for'
 ]

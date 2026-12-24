@@ -445,7 +445,7 @@ TesseraWorldLeases >> lookupArrives: anEvent [
 		ifFalse: [ (world supplierCredentialOf: lookupAnswerer home: (anEvent at: 2) last) signed ].
 	lookupLog add: { world now. #lookupAnswered. (anEvent at: 2) first. request first size } asReadOnlyCopy.
 	world
-		schedule: { #lookedUp. anEvent at: 2. anEvent at: 3. TesseraLookupAnswer answers: answers credential: signer. request last } asReadOnlyCopy
+		schedule: { #lookedUp. anEvent at: 2. anEvent at: 3. TesseraLookupAnswer answers: answers peer: (TesseraCredentialRecord of: (TesseraCredential fromSigned: signer)). request last } asReadOnlyCopy
 		after: self lookupDelay.
 	self releaseHeldLookups
 ]

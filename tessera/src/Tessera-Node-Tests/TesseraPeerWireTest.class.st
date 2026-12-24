@@ -1,4 +1,4 @@
-"TesseraPeerWire: every message of the voters comes back as it went, entries verified, an append's answer with no copy, one or several, and a leader's checkpoints (#snapshot, TM4's slice 4b2; a copy per home since TM5's slice 5a1) among them; a payload that is no message — a damaged entry, an unknown code, a field of the wrong kind, an answer's copy a field short or no list of copies, a snapshot without a copy or with a C that is not 16 bytes or a content that is no bytes, bytes that do not decode — is refused as nil, never acted on (§7.3); a hello names its group and node. And TesseraFrameReader over a loopback connection in one process: a frame is taken only once it has arrived whole, a damaged one is refused (TesseraFrameError), and a connection that ends is a NetError."
+"TesseraPeerWire: every message of the voters comes back as it went, entries verified, an append's answer with no copy, one or several, and a leader's checkpoints (#snapshot, TM4's slice 4b2; a copy per home since TM5's slice 5a1) among them; a payload that is no message — a damaged entry, an unknown code, a field of the wrong kind, an answer's copy a field short or no list of copies, a snapshot without a copy or with a C that is not 16 bytes or a content that is no bytes, bytes that do not decode — is refused as nil, never acted on (§7.3). And TesseraFrameReader over a loopback connection in one process: a frame is taken only once it has arrived whole, a damaged one is refused (TesseraFrameError), and a connection that ends is a NetError."
 Class {
 	#name : #TesseraPeerWireTest,
 	#superclass : #TestCase,
@@ -46,13 +46,6 @@ TesseraPeerWireTest >> testAFrameIsTakenOnlyWhole [
 			out isNil ifFalse: [ out close ].
 			in isNil ifFalse: [ in close ].
 			listener close ]
-]
-
-{ #category : #tests }
-TesseraPeerWireTest >> testAHelloNamesItsGroupAndNode [
-	self assert: (TesseraPeerWire helloOf: (TesseraPeerWire helloBytes: 'g' utf8Encoded node: 3)) equals: { 'g' utf8Encoded. 3 }.
-	self assert: (TesseraPeerWire helloOf: (TesseraPeerWire bytesOf: #(#vote 3 2 true))) isNil.
-	self assert: (TesseraPeerWire helloOf: (TesseraTce encode: { 0. 'g' utf8Encoded. 0 })) isNil description: 'node ids begin at 1'
 ]
 
 { #category : #tests }

@@ -1,4 +1,4 @@
-"TesseraNodeLoopTest's three node loops under fencing mechanism 3 (§6.4.3; TM4's slice 4f4), every test of it run again so: setUp runs the identity authority's loop in a Task of its own (TesseraAuthorityLoop over a journal on a memory disk, leases of leaseMillis), builds the home's configuration from the facts it answers (TesseraNodeMain configurationFromFacts:root:classes:), and runs the node loops in another Task, each with its voter's lease holder (TesseraNodeMain holderFor:facts:) and the authority's port (TesseraNodeLoop lease:authorityPort:); sessions come from the authority's process (sessionFor:). Its own tests: every voter holds a lease; an outage of the authority shorter than the margin stops no commit; and when the leases end while the authority is down, commits stop and resume once it is back (§7.2 L2383, L2387). Real time throughout: skipped on manytalk test's virtual clock."
+"TesseraNodeLoopTest's three node loops under fencing mechanism 3 (§6.4.3; TM4's slice 4f4), every test of it run again so: setUp runs the identity authority's loop in a Task of its own (TesseraTestDeployment runAuthorityOf:…, leases of leaseMillis), builds the home's configuration from the facts it answers (TesseraNodeMain configurationFromFacts:index:root:classes:trust:), and runs the node loops in another Task, each with its voter's lease holder (TesseraNodeMain holderFor:facts:suite:) and the authority's machine and port (TesseraNodeLoop lease:authority:port:); each caller asks the authority's process for its own session (sessionFor:). Its own tests: every voter holds a lease; an outage of the authority shorter than the margin stops no commit; and when the leases end while the authority is down, commits stop and resume once it is back (§7.2 L2383, L2387). Real time throughout: skipped on manytalk test's virtual clock."
 Class {
 	#name : #TesseraLeasedNodeLoopTest,
 	#superclass : #TesseraNodeLoopTest,
@@ -7,23 +7,15 @@ Class {
 }
 
 { #category : #running }
-TesseraLeasedNodeLoopTest class >> runAuthorityOn: anInbox port: aCell leaseMillis: aMillis [
-	"Run the authority's loop in this process over a journal on a memory disk, listening on a port the system chooses, which goes on aCell, until it is stopped."
-	| loop |
-	loop := TesseraAuthorityLoop
-		authority: (TesseraAuthorityMain authorityOn: TesseraMemoryDisk empty deployment: 'tessera-node' utf8Encoded voters: 3 leaseMillis: aMillis)
-		home: 1
-		inbox: anInbox.
-	aCell at: 1 put: (loop listenOn: 0).
-	^ TesseraNodeLoop run: { loop }
-]
-
-{ #category : #running }
 TesseraLeasedNodeLoopTest class >> runLoopsAt: someAddresses homes: someHomes group: aGroup facts: someFacts authorityPort: aPort [
 	"Run one loop per address in this process (loopsAt:homes:group:), each holding its voter's lease from the authority on aPort, until each is stopped."
 	| loops |
 	loops := self loopsAt: someAddresses homes: someHomes group: aGroup.
-	loops do: [ :each | each lease: (TesseraNodeMain holderFor: each id facts: someFacts) authorityPort: aPort ].
+	loops do: [ :each |
+		each
+			lease: (TesseraNodeMain holderFor: each id facts: someFacts suite: TesseraTestDeployment suite)
+			authority: TesseraTestDeployment authorityMachine
+			port: aPort ].
 	^ TesseraNodeLoop run: loops
 ]
 
@@ -61,32 +53,33 @@ TesseraLeasedNodeLoopTest >> openOnLeader [
 
 { #category : #helpers }
 TesseraLeasedNodeLoopTest >> sessionFor: aCallerName [
-	"A new session of aCallerName, issued by the authority's process over the wire."
+	"A new session of aCallerName, issued to it by the authority's process over the wire."
 	| client |
-	client := TesseraAuthorityClient connectToPort: (portCell at: 1) within: 2000.
+	client := TesseraTestDeployment clientAs: aCallerName deployment: 'tessera-node' port: (portCell at: 1).
 	^ [ TesseraSession caller: aCallerName utf8Encoded statement: (client sessionFor: aCallerName) ] ensure: [ client close ]
 ]
 
 { #category : #running }
 TesseraLeasedNodeLoopTest >> setUp [
-	| theInbox theCell runner theLease thePort client facts theAddresses theHomes theGroup |
+	| theInbox theCell theLease thePort runner client facts trust theAddresses theHomes theGroup |
 	self sleepsInRealTime ifFalse: [ ^ self skip: 'a virtual clock (manytalk test''s reference executor): the authority''s and the nodes'' loops run in real time in the image and under --parallel' ].
 	theInbox := TesseraNodeAddress newInbox.
 	theCell := SharedStorage size: 1 initial: 0.
-	runner := self class.
 	theLease := self leaseMillis.
 	authorityInbox := theInbox.
 	portCell := theCell.
-	authorityTask := Task execute: [ runner runAuthorityOn: theInbox port: theCell leaseMillis: theLease ].
+	authorityTask := Task execute: [ TesseraTestDeployment runAuthorityOf: 'tessera-node' leaseMillis: theLease homes: 1 inbox: theInbox port: theCell ].
 	self assert: (self waitUntil: [ (theCell at: 1) > 0 ] millis: 5000) description: 'the authority listens'.
 	thePort := theCell at: 1.
-	client := TesseraAuthorityClient connectToPort: thePort within: 2000.
+	client := TesseraTestDeployment clientAs: 'alice' deployment: 'tessera-node' port: thePort.
 	facts := client facts.
 	client close.
-	configuration := self shrink: ((TesseraNodeMain configurationFromFacts: facts root: #TesseraStock classes: #(#TesseraStock)) withTicksOf: 640000 rateBound: 101 / 100).
+	trust := TesseraTestDeployment trustOf: 'node-1' deployment: 'tessera-node'.
+	configuration := self shrink: ((TesseraNodeMain configurationFromFacts: facts index: 1 root: #TesseraStock classes: #(#TesseraStock) trust: trust) withTicksOf: 640000 rateBound: 101 / 100).
 	theAddresses := ((1 to: 3) collect: [ :i | TesseraNodeAddress node: i inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife ]) asArray asReadOnlyCopy.
 	theHomes := (theAddresses collect: [ :each | TesseraHome spawnWith: configuration log: each ]) asArray asReadOnlyCopy.
 	theGroup := configuration group.
+	runner := self class.
 	addresses := theAddresses.
 	homes := theHomes.
 	task := Task execute: [ runner runLoopsAt: theAddresses homes: theHomes group: theGroup facts: facts authorityPort: thePort ]

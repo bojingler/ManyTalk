@@ -1,4 +1,8 @@
-"TESSERA §1.2's example across two processes (milestone TM3's first slice; decision T21's moment), class side only. One process serves the example's home: manytalk run --project tessera --no-step-limit --eval 'TesseraNodeExample serveStock: 0 port: 7411' (TesseraNodeServer, until the process is stopped). Another is its caller: manytalk run --project tessera --connect 7411 --eval 'TesseraNodeExample exchangeWithPort: 7411', which is granted the node's port (decision T32: a process connects only to its own listeners and to the ports granted when it starts) and connects, asks the node's facts and a session, replenishes the stock by two under one key, retries the key and reads the count, and answers the line 'committed 2; retry same receipt true; read 2' — the request ran once, its retry was answered from the record (§1.4), the read follows it (§2.3). TM3's harness runs the pair (decision T30)."
+"TESSERA §1.2's example across processes (milestone TM3's first slice; decision T21's moment; over channels since TM7's slice 7d), the caller's side, class side only: what an application's process does to ask a deployment. The identity authority and a node that serves the stock run in processes of their own (TesseraAuthorityMain, TesseraNodeMain); I run in a third, on a machine that is certified for the caller alice (TesseraTrustSetup, roles: { TesseraTrustRecords caller: 'alice' utf8Encoded }):
+
+	manytalk run --project tessera --kernel corpus --build-dir <b> --data-dir <d> --keys-dir <k> --connect 7400 --connect 7411 --eval 'TesseraNodeExample exchangeWithNode: ''node-1'' port: 7411 authorityPort: 7400'
+
+A process connects only to its own listeners and to the ports granted when it starts (decision T32). I ask the authority for a session and the node for the facts of its home, replenish the stock by two under one key, retry the key and read the count, and answer the line 'committed 2; retry same receipt true; read 2': the request ran once, its retry was answered from the record (§1.4), the read follows it (§2.3)."
 Class {
 	#name : #TesseraNodeExample,
 	#superclass : #IdentityObject,
@@ -6,13 +10,19 @@ Class {
 }
 
 { #category : #calling }
-TesseraNodeExample class >> exchangeWithPort: aPort [
-	"The caller's side, in another process: a line saying what the node answered."
-	| client facts statement first again read |
-	client := TesseraNodeClient connectToPort: aPort within: 20000.
-	client ifNil: [ ^ 'no connection to port ' , aPort printString ].
-	facts := client hello.
-	statement := client sessionFor: 'alice'.
+TesseraNodeExample class >> exchangeWithNode: aMachineName port: aPort authorityPort: anAuthorityPort [
+	"The exchange, with the node on the machine aMachineName: a line saying what was answered."
+	| store connections alice authority statement client facts first again read |
+	store := TesseraTrustStore standingOn: SystemData suite: TesseraSignedSuite new.
+	connections := TesseraConnections trust: store trust.
+	alice := TesseraTrustRecords caller: 'alice' utf8Encoded.
+	authority := TesseraAuthorityClient to: store issuerMachine port: anAuthorityPort role: alice over: connections within: 20000.
+	authority isNil ifTrue: [ ^ 'no channel to the authority at port ' , anAuthorityPort printString ].
+	statement := authority sessionFor: 'alice'.
+	authority close.
+	client := TesseraNodeClient to: aMachineName utf8Encoded port: aPort role: alice peerRole: (TesseraTrustRecords replicaOfGroup: 1) over: connections within: 20000.
+	client isNil ifTrue: [ ^ 'no channel to the node at port ' , aPort printString ].
+	facts := self factsFrom: client.
 	first := client submit: (TesseraNodeClient attemptFor: facts send: #replenish: with: #(2) caller: 'alice' statement: statement token: 'tm3-first' attempt: 1).
 	again := client submit: (TesseraNodeClient attemptFor: facts send: #replenish: with: #(2) caller: 'alice' statement: statement token: 'tm3-first' attempt: 2).
 	read := client query: (TesseraNodeClient queryFor: facts send: #count with: #()) references: #().
@@ -21,16 +31,13 @@ TesseraNodeExample class >> exchangeWithPort: aPort [
 	^ 'committed ' , first result printString , '; retry same receipt ' , (again receipt = first receipt) printString , '; read ' , read result printString
 ]
 
-{ #category : #serving }
-TesseraNodeExample class >> serveStock: aCount port: aPort [
-	"Deploy the example with aCount items here and serve its home on the loopback port aPort (0: one the system chooses) until the process ends; the Transcript says 'tessera node listening on <port>' once it listens, which manytalk run echoes on standard output as it is written."
-	| deployment server |
-	deployment := TesseraExampleDeployment withStock: aCount.
-	server := TesseraNodeServer
-		home: deployment home
-		authority: deployment authority
-		facts: { deployment configuration timeline. deployment configuration home. deployment stock oid }
-		port: aPort.
-	Transcript show: 'tessera node listening on ' , server port printString; cr.
-	server serveUntilStopped
+{ #category : #calling }
+TesseraNodeExample class >> factsFrom: aClient [
+	"{ timeline. homeId. rootOid } of the node's home, asked every 100 ms until the home is open and its replica holds the root."
+	| var facts |
+	facts := aClient hello.
+	[ (facts at: 3) isNil ] whileTrue: [
+		SystemClock sleepMillis: 100.
+		facts := aClient hello ].
+	^ facts
 ]

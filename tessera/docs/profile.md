@@ -21,7 +21,9 @@ remote objects; version 5 is Phase 0c's. Each says below what it changes.
 Version 6 is Phase 0's trust layer and comes with milestone TM7; until it is published, version 5
 is in force. What is fixed of it already is its name in the context of a secure channel,
 `MT-P0-1-v6`, with the port's edition MT-3 ([edition.md](edition.md), section 6), so that peers can
-be written against it.
+be written against it. What the branch runs is ahead of version 5 in this: the processes of a
+deployment already use TS-1 and speak over channels alone ([deploying.md](deploying.md)); the
+simulated world, whose recorded histories the checker judges, keeps TS-0.
 
 ## What version 5 changes
 

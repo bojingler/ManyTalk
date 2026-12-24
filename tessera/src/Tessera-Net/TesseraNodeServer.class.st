@@ -1,151 +1,154 @@
-"I serve one home to callers in other processes over loopback connections (milestone TM3's first slice): each connection carries frames (TesseraFrames), one delivery in and its answer out (TesseraWire), until the caller closes it. A delivery goes to the home's actor as a caller in the home's own image would send it — submit:, lookUp:, query:references: —, and its response goes back; hello answers the facts a caller builds its keys and bindings from, { timeline. homeId. rootOid }; session: asks the identity authority to issue a session to a caller (Phase 0's single authority, §6.4): its actor in my image (home:authority:facts:port:), or since TM4's slice 4f4 its process, on whose port I relay each session through a connection of its own (home:authorityPort:facts:port:; TesseraAuthorityClient, answerMillis), refusing it as 'the identity authority is unavailable' when no connection is made or no answer comes (§7.2 L2387); entriesFrom: answers the group's committed log as the home's replica has it, a harness's evidence for the checker (T27). Until TM7's security layer anyone may ask for either. A frame that cannot be read ends its connection; a delivery the wire does not know is answered with a refusal (answerTo:, answerFor:). serveConnections: serves that many connections one after the other; serveUntilStopped serves until the process ends. I run in the process that serves, never in the home's actor.
+"I serve the homes of one node to their callers (milestone TM3's first slice; one server for several homes since TM5's slice 5i1; over channels since TM7's slice 7d). I run in the process that serves, in a Task of my own beside the node's loop, with the connections of the node's machine (TesseraConnections), and I am a loop as the node's is: whoever runs me calls pass after pass (TesseraNodeLoop run:).
 
-A node that runs replicas of several homes of its group serves them all (TM5's slice 5i1; homes:authorityPort:port:): homes holds { replica. facts. mark } for each, in the order the homes opened, and a delivery goes to the home it names (TesseraWire delivery:toHome:), or to the first where it names none, as a caller of one home sends them; a delivery naming a home I serve no replica of is refused. A node of one home holds one.
+Who connects proves that it is a caller (TesseraWireRoles admitsAtNode:group:), and a delivery carries a key of that caller or is refused (refusalOfDelivery:over:; §1.4, 'The session's caller, and no other'). Each delivery is one frame in and its answer one frame out (TesseraWire). hello answers the facts from which a caller builds its keys and bindings, { timeline. homeId. rootOid }; submit:, lookUp: and query:references: go to the home's replica, and its response goes back. entriesFrom:, the group's committed log, is the evidence of a harness's checker (decision T27) and shows every caller's requests: I refuse it unless I was told to give it (givesEvidence:). A session is asked of the identity authority, never of me. A frame that cannot be read ends its channel; a delivery the wire does not know, one the peer may not make, and one the home fails on are answered with a refusal, and serving goes on.
 
-A replica a node's loop drives is marked #queued (homes:authorityPort:port:; TM5's slice 5i2): its turns are taken as a simulated group's are, so a request, a status lookup and a strict query without references go into its queue with a reference to a reply cell (TesseraHome worldServe:), and my task waits on the cell, at most answerMillis, for the turn that answers it — the one it arrived in, or one after a staging of its declared dependencies (strict:operation:at:); no answer within the bound is answered with a refusal. A home on a local log (home:authority:facts:port:), whose turns nothing drives, is served at once, as before."
+homes holds { replica. facts } for each home, in the order they opened; a delivery goes to the home it names (TesseraWire delivery:toHome:), or to the first where it names none. The replicas are a node loop's, which takes their turns as a simulated world does: a request, a status lookup and a strict query without references go into the home's queue with a reference to a reply cell (TesseraHome worldServe:; TM5's slice 5i2), answered by the turn they arrive in or by one after a staging of their declared dependencies; the others are requests of the replica's actor, a query with references staging nothing. I never wait for a home, whose turn may wait for the group: what a delivery waits for is kept beside its channel (waiting) and looked at in each pass, and other callers are served meanwhile. A channel has one delivery at a time; what it sends after it is read once that is answered (TesseraChannelLink pause). No answer within answerMillis is answered with a refusal.
+
+A channel on which nothing was asked for idleMillis is closed."
 Class {
 	#name : #TesseraNodeServer,
 	#superclass : #IdentityObject,
-	#instVars : [ 'homes', 'authority', 'authorityPort', 'listener' ],
+	#instVars : [ 'homes', 'group', 'connections', 'port', 'waiting', 'heard', 'sweptAt', 'answerMillis', 'idleMillis', 'givesEvidence', 'stopWhen', 'stopped' ],
 	#category : 'Tessera-Net'
 }
 
+{ #category : #bounds }
+TesseraNodeServer class >> answerMillis [
+	"How long a home's answer is waited for before the caller hears a refusal: 50 s, below a caller's own wait (TesseraNodeClient answerMillis, 60 s), so that the caller hears the refusal rather than giving up on its channel."
+	^ 50000
+]
+
 { #category : #'instance creation' }
-TesseraNodeServer class >> home: aHome authority: anAuthority facts: someFacts port: aPort [
-	"Serve aHome (an actor's reference) on the loopback port aPort, 0 for one the system chooses; someFacts are { timeline. homeId. rootOid }, rootOid nil when the home's replica is to tell it (currentFacts)."
-	^ self new setHome: aHome authority: anAuthority facts: someFacts listener: (NetListener on: aPort)
+TesseraNodeServer class >> homes: someHomes group: aGroupNumber connections: someConnections [
+	"The server of someHomes, { replica (an actor's reference). facts } each in the order they opened, facts being { timeline. homeId. rootOid }, rootOid nil where the replica is to tell it (factsOf:from:), over someConnections, whose machine is certified as a replica of the group aGroupNumber; not yet listening."
+	^ self new setHomes: someHomes group: aGroupNumber connections: someConnections
 ]
 
 { #category : #bounds }
 TesseraNodeServer class >> idleMillis [
-	"How long a connection may wait for its next delivery before it is closed."
+	"How long a channel may wait for its next delivery before it is closed."
 	^ 600000
 ]
 
-{ #category : #serving }
-TesseraNodeServer >> answerTo: somePayload [
-	"The answer's bytes to one delivery (answerFor:). A delivery the home or the authority fails on is answered as a refusal naming the failure, and serving goes on (a node in a process serves until the process ends)."
-	| delivery |
-	delivery := [ TesseraWire deliveryFrom: somePayload ] on: TesseraFrameError do: [ :e | e return: nil ].
-	delivery ifNil: [ ^ TesseraWire errorBytes: 'a delivery the wire does not know' ].
-	^ [ self answerFor: delivery ]
-		on: Error
-		do: [ :e | e return: (TesseraWire errorBytes: 'the node failed on the delivery: ' , e class name , ': ' , (e messageText ifNil: [ '' ])) ]
-]
-
-{ #category : #serving }
-TesseraNodeServer >> close [
-	listener close
-]
-
-{ #category : #accessing }
-TesseraNodeServer >> port [
-	^ listener port
-]
-
-{ #category : #serving }
-TesseraNodeServer >> serve: aSocket [
-	"Answer every delivery aSocket carries until its caller closes it, a frame cannot be read or it stays idle past idleMillis; answer how many it carried."
-	| var count |
-	count := 0.
-	[ [ true ] whileTrue: [
-		TesseraFrames write: (self answerTo: (TesseraFrames readFrom: aSocket timeout: self class idleMillis)) on: aSocket.
-		count := count + 1 ] ]
-		on: NetError, TesseraFrameError
-		do: [ :e | e return: nil ].
-	aSocket close.
-	^ count
-]
-
-{ #category : #serving }
-TesseraNodeServer >> serveConnections: aCount [
-	"Serve aCount connections one after the other, then stop listening; answer how many deliveries they carried."
-	| var served |
-	served := 0.
-	aCount timesRepeat: [ served := served + (self serve: listener accept) ].
-	listener close.
-	^ served
-]
-
-{ #category : #serving }
-TesseraNodeServer >> serveUntilStopped [
-	"Serve connection after connection until the process ends."
-	[ true ] whileTrue: [ self serve: listener accept ]
-]
-
-{ #category : #initialization }
-TesseraNodeServer >> setHome: aHome authority: anAuthority facts: someFacts listener: aListener [
-	self setHomes: { { aHome. someFacts } } authority: anAuthority authorityPort: nil listener: aListener
-]
-
-{ #category : #serving }
-TesseraNodeServer >> currentFacts [
-	"The facts of the first home I serve (currentFactsOf:)."
-	^ self currentFactsOf: homes first
-]
-
-{ #category : #serving }
-TesseraNodeServer >> answerFor: aDelivery [
-	"The answer's bytes to a delivery the wire read, { selector. its arguments } and the home it names, if any (servedFor:): the home's facts, a session's statement (sessionFor:), the committed entries (a harness's evidence, T27), or the home's response; a refusal for a home I serve no replica of. At a replica a node's loop drives (#queued), a request and a status lookup, and a strict query that names no references, go into the home's queue as a simulated caller's do and are answered on a reply cell, in whichever later turn the home answers them, after a staging of declared dependencies too (strict:operation:at:; TM5's slice 5i2); a query with references, and every delivery to a home on a local log, are served at once, staging nothing."
-	| selector arguments served |
+{ #category : #deliveries }
+TesseraNodeServer >> answer: aDelivery from: aLink [
+	"The answer's bytes to a delivery the wire read, { selector. its arguments } and the home it names, if any; nil for one whose answer the home gives later (await:thenAnswer:from:)."
+	| selector arguments served refusal |
+	refusal := TesseraWireRoles refusalOfDelivery: aDelivery over: aLink channel.
+	refusal isNil ifFalse: [ ^ TesseraWire errorBytes: refusal ].
 	selector := aDelivery first.
 	arguments := aDelivery at: 2.
 	served := self servedFor: (aDelivery size > 2 ifTrue: [ aDelivery at: 3 ] ifFalse: [ nil ]).
 	served isNil ifTrue: [ ^ TesseraWire errorBytes: 'no replica of home ' , (aDelivery at: 3) printString , ' on this node' ].
-	selector = #hello ifTrue: [ ^ TesseraWire helloBytes: (self currentFactsOf: served) ].
-	selector = #session: ifTrue: [ ^ TesseraWire sessionBytes: (self sessionFor: arguments first) ].
-	selector = #entriesFrom: ifTrue: [ ^ TesseraWire entriesBytes: (served first request: #committedEntriesFrom: with: arguments first) observation value ].
-	(served at: 3) = #queued ifTrue: [
-		(#(#submit: #lookUp:) includes: selector) ifTrue: [ ^ self responseBytesOf: (self strict: arguments first operation: selector at: served first) ].
-		(selector = #query:references: and: [ (arguments at: 2) isEmpty ]) ifTrue: [ ^ self responseBytesOf: (self strict: arguments first operation: #query: at: served first) ] ].
-	^ TesseraWire responseBytes: (served first request: selector withArguments: arguments) observation value
-]
-
-{ #category : #serving }
-TesseraNodeServer >> sessionFor: aCallerName [
-	"The statement of a session issued to aCallerName (its bytes): by the authority's actor, or relayed to the authority's process through a connection of its own; TesseraAuthorityUnavailable when no connection is made or no answer comes (§7.2 L2387), TesseraAuthorityRefused when the authority refuses."
-	| client |
-	authorityPort isNil ifTrue: [ ^ (authority request: #issueSessionTo: with: aCallerName) observation value ].
-	client := TesseraAuthorityClient connectToPort: authorityPort.
-	client isNil ifTrue: [ ^ TesseraAuthorityUnavailable new signal: 'the identity authority is unavailable' ].
-	^ [ [ client sessionFor: aCallerName ]
-			on: NetError, TesseraFrameError
-			do: [ :e | e return: (TesseraAuthorityUnavailable new signal: 'the identity authority is unavailable') ] ]
-		ensure: [ client close ]
+	selector = #hello ifTrue: [ ^ self factsOf: served from: aLink ].
+	selector = #entriesFrom: ifTrue: [
+		givesEvidence ifFalse: [ ^ TesseraWire errorBytes: 'this node gives no evidence' ].
+		^ self request: #committedEntriesFrom: with: arguments of: served first thenAnswer: [ :entries | TesseraWire entriesBytes: entries ] from: aLink ].
+	(#(#submit: #lookUp:) includes: selector) ifTrue: [ ^ self hand: arguments first operation: selector to: served first from: aLink ].
+	(arguments at: 2) isEmpty ifTrue: [ ^ self hand: arguments first operation: #query: to: served first from: aLink ].
+	^ self request: selector with: arguments of: served first thenAnswer: [ :response | TesseraWire responseBytes: response ] from: aLink
 ]
 
 { #category : #initialization }
-TesseraNodeServer >> setHome: aHome authorityPort: aPort facts: someFacts listener: aListener [
-	self setHomes: { { aHome. someFacts } } authority: nil authorityPort: aPort listener: aListener
+TesseraNodeServer >> answerMillis: anAnswerBound idleMillis: anIdleBound [
+	"Other bounds than my class's (tests)."
+	answerMillis := anAnswerBound.
+	idleMillis := anIdleBound
 ]
 
-{ #category : #'instance creation' }
-TesseraNodeServer class >> home: aHome authorityPort: anAuthorityPort facts: someFacts port: aPort [
-	"Serve aHome (an actor's reference) on the loopback port aPort, 0 for one the system chooses, relaying sessions to the identity authority's process on anAuthorityPort (TM4's slice 4f4); someFacts as home:authority:facts:port: takes them."
-	^ self new setHome: aHome authorityPort: anAuthorityPort facts: someFacts listener: (NetListener on: aPort)
+{ #category : #running }
+TesseraNodeServer >> connections [
+	"The connections of my process, for which TesseraNodeLoop run: rests between passes."
+	^ connections
 ]
 
-{ #category : #'instance creation' }
-TesseraNodeServer class >> homes: someHomes authorityPort: anAuthorityPort port: aPort [
-	"Serve the homes of someHomes, { replica (an actor's reference). facts } each in the order they opened, facts as home:authority:facts:port: takes them, on the loopback port aPort, 0 for one the system chooses, relaying sessions to the identity authority's process on anAuthorityPort (TM5's slice 5i1). The replicas are a node loop's, which takes their turns as a simulated world does, so that their strict deliveries go into their queues and are answered on a reply cell (answerFor:; TM5's slice 5i2); a home on a local log (home:authority:facts:port:) is served at once."
-	^ self new
-		setHomes: (someHomes collect: [ :each | { each first. each at: 2. #queued } asReadOnlyCopy ]) asArray
-		authority: nil
-		authorityPort: anAuthorityPort
-		listener: (NetListener on: aPort)
+{ #category : #deliveries }
+TesseraNodeServer >> deliver: aPayload from: aLink [
+	"Take one delivery, and answer it on aLink now or, where the home answers it in a later turn, then."
+	| delivery answer |
+	heard at: aLink put: self now.
+	delivery := [ TesseraWire deliveryFrom: aPayload ] on: TesseraFrameError do: [ :e | e return: nil ].
+	answer := delivery isNil
+		ifTrue: [ TesseraWire errorBytes: 'a delivery the wire does not know' ]
+		ifFalse: [ self answering: [ self answer: delivery from: aLink ] ].
+	answer isNil ifFalse: [ connections write: answer to: aLink ]
 ]
 
-{ #category : #serving }
-TesseraNodeServer >> currentFactsOf: aServed [
-	"{ timeline. homeId. rootOid } of the home aServed, { replica. facts }: the root's OID as I was given it, or, given none, as the home's replica holds it once it has applied the home's opening, nil before — a node in a process of its own learns its root from its log (slice 3c)."
-	| facts reference |
-	facts := aServed at: 2.
-	(facts at: 3) isNil ifFalse: [ ^ facts ].
-	reference := (aServed first request: #rootReference) observation value.
-	^ { facts first. facts at: 2. reference isNil ifTrue: [ nil ] ifFalse: [ reference oid ] } asReadOnlyCopy
+{ #category : #deliveries }
+TesseraNodeServer >> giveAnswers [
+	"Send the answers that the homes gave since the last pass, and a refusal for each delivery that has waited answerMillis; the channel of each is read again. An answer whose channel is gone is dropped: its caller asks again under the same key (§1.4)."
+	| now |
+	waiting isEmpty ifTrue: [ ^ self ].
+	now := self now.
+	waiting asArray do: [ :each | | link given |
+		link := each first.
+		given := (each at: 2) value.
+		(link isClosed or: [ given or: [ now > (each at: 4) ] ]) ifTrue: [
+			waiting remove: each.
+			link isClosed ifFalse: [
+				heard at: link put: now.
+				link resume.
+				connections
+					write: (given
+						ifTrue: [ self answering: (each at: 3) ]
+						ifFalse: [ TesseraWire errorBytes: 'no answer from the home within ' , answerMillis printString , ' ms' ])
+					to: link ] ] ]
 ]
 
-{ #category : #serving }
+{ #category : #initialization }
+TesseraNodeServer >> givesEvidence: aBoolean [
+	"Whether a caller is given the group's committed log, for the checker of a run (entriesFrom:; decision T27)."
+	givesEvidence := aBoolean
+]
+
+{ #category : #deliveries }
+TesseraNodeServer >> hand: aRequest operation: aSelector to: aReplica from: aLink [
+	"Hand one strict delivery to aReplica as a simulated world hands it (TesseraHome worldServe:; TM5's slice 5i2), { request. operation. a reference to a reply cell }, and answer aLink with the response the home puts on the cell."
+	| cell |
+	cell := SharedQueue new: 1.
+	aReplica send: #worldServe: withArguments: { { { aRequest. aSelector. cell reference } asReadOnlyCopy } asReadOnlyCopy }.
+	^ self await: [ cell isEmpty not ] thenAnswer: [ TesseraWire responseBytes: cell next ] from: aLink
+]
+
+{ #category : #running }
+TesseraNodeServer >> isStopped [
+	^ stopped
+]
+
+{ #category : #running }
+TesseraNodeServer >> listenOn: aPort [
+	"Listen on the loopback port aPort, 0 for one the system chooses, for callers alone; answer the port."
+	| number |
+	number := group.
+	port := connections
+		listenOn: aPort
+		admitting: [ :context | TesseraWireRoles admitsAtNode: context group: number ]
+		whenOpen: [ :link | heard at: link put: self now ].
+	^ port
+]
+
+{ #category : #private }
+TesseraNodeServer >> now [
+	^ SystemClock monotonicMillis
+]
+
+{ #category : #running }
+TesseraNodeServer >> pass [
+	"One round: the connections stepped, the homes' answers sent, every open channel's deliveries taken, idle channels closed."
+	stopped ifTrue: [ ^ self ].
+	stopWhen value ifTrue: [ ^ self stop ].
+	connections step.
+	self giveAnswers.
+	connections read: connections accepted do: [ :link :payload | self deliver: payload from: link ].
+	self sweep
+]
+
+{ #category : #accessing }
+TesseraNodeServer >> port [
+	^ port
+]
+
+{ #category : #private }
 TesseraNodeServer >> servedFor: aHomeOrNil [
 	"{ replica. facts } of the home aHomeOrNil, the first for nil; nil for a home I serve no replica of."
 	aHomeOrNil isNil ifTrue: [ ^ homes first ].
@@ -153,37 +156,95 @@ TesseraNodeServer >> servedFor: aHomeOrNil [
 ]
 
 { #category : #initialization }
-TesseraNodeServer >> setHomes: someHomes authority: anAuthority authorityPort: aPort listener: aListener [
-	"someHomes are { replica. facts } each, with #queued as a third element for a replica a node's loop drives, whose strict deliveries I hand to its queue (answerFor:; TM5's slice 5i2)."
-	homes := (someHomes collect: [ :each |
-		{ each first. (each at: 2) asReadOnlyCopy. each size > 2 ifTrue: [ each at: 3 ] ifFalse: [ nil ] } asReadOnlyCopy ]) asArray asReadOnlyCopy.
-	authority := anAuthority.
-	authorityPort := aPort.
-	listener := aListener
+TesseraNodeServer >> setHomes: someHomes group: aGroupNumber connections: someConnections [
+	homes := (someHomes collect: [ :each | { each first. (each at: 2) asReadOnlyCopy } ]) asArray.
+	group := aGroupNumber.
+	connections := someConnections.
+	port := 0.
+	waiting := OrderedCollection new.
+	heard := Dictionary new.
+	sweptAt := self now.
+	answerMillis := self class answerMillis.
+	idleMillis := self class idleMillis.
+	givesEvidence := false.
+	stopWhen := [ false ].
+	stopped := false
 ]
 
-{ #category : #serving }
-TesseraNodeServer >> strict: aRequest operation: aSelector at: aReplica [
-	"The home's response to one strict delivery (TM5's slice 5i2): handed to aReplica as a simulated world hands it (TesseraHome worldServe:), { request. operation. a reference to a reply cell }, and answered on the cell by the turn that answers it (TesseraNodeLogPort reply:delivery:) — the turn it arrived in, or one after a staging of its declared dependencies, an observation of publication or a lookup; nil where no answer comes within answerMillis, a replica gone with its loop."
-	| cell deadline |
-	cell := SharedQueue new: 1.
-	aReplica send: #worldServe: withArguments: { { { aRequest. aSelector. cell reference } asReadOnlyCopy } asReadOnlyCopy }.
-	deadline := SystemClock continuousMicros // 1000 + self class answerMillis.
-	[ cell isEmpty ] whileTrue: [
-		SystemClock continuousMicros // 1000 > deadline ifTrue: [ ^ nil ].
-		SystemClock sleepMillis: 1 ].
-	^ cell next
+{ #category : #running }
+TesseraNodeServer >> start [
+	"Nothing to begin (TesseraNodeLoop run: starts every loop)."
+	^ self
 ]
 
-{ #category : #serving }
-TesseraNodeServer >> responseBytesOf: aResponseOrNil [
-	"The wire's bytes of a home's response, or a refusal where none came (strict:operation:at:)."
-	aResponseOrNil isNil ifTrue: [ ^ TesseraWire errorBytes: 'no answer from the home within ' , self class answerMillis printString , ' ms' ].
-	^ TesseraWire responseBytes: aResponseOrNil
+{ #category : #accessing }
+TesseraNodeServer >> status [
+	"{ port. how many channels are open. how many deliveries wait for a home }, read-only."
+	^ { port. connections openCount. waiting size } asReadOnlyCopy
 ]
 
-{ #category : #bounds }
-TesseraNodeServer class >> answerMillis [
-	"How long a server's task waits for a home's answer to a strict delivery before it answers a refusal (strict:operation:at:; TM5's slice 5i2): 50 s, below a caller's own wait (TesseraNodeClient answerMillis, 60 s), so that the caller hears the refusal rather than giving up on its connection."
-	^ 50000
+{ #category : #running }
+TesseraNodeServer >> stop [
+	stopped := true.
+	waiting := OrderedCollection new.
+	heard := Dictionary new.
+	connections close
+]
+
+{ #category : #running }
+TesseraNodeServer >> stopWhen: aBlock [
+	"Stop once aBlock, asked in each pass, holds (tests; a node's server runs until its process ends)."
+	stopWhen := aBlock
+]
+
+{ #category : #running }
+TesseraNodeServer >> sweep [
+	"Once a second: close the channels idle for idleMillis, and forget the closed ones. A channel whose delivery waits for its home is not idle."
+	| now |
+	now := self now.
+	now - sweptAt < (1000 min: idleMillis) ifTrue: [ ^ self ].
+	sweptAt := now.
+	heard keys asArray do: [ :each |
+		(each isClosed not and: [ each isPaused not and: [ now - (heard at: each) >= idleMillis ] ]) ifTrue: [ connections end: each with: 'idle' ].
+		each isClosed ifTrue: [ heard removeKey: each ] ]
+]
+
+{ #category : #deliveries }
+TesseraNodeServer >> await: aBlock thenAnswer: anotherBlock from: aLink [
+	"Answer aLink's delivery with anotherBlock's bytes once aBlock, asked in each pass, holds; nothing more is read from aLink before."
+	aLink pause.
+	waiting addLast: { aLink. aBlock. anotherBlock. self now + answerMillis }.
+	^ nil
+]
+
+{ #category : #deliveries }
+TesseraNodeServer >> factsOf: aServed from: aLink [
+	"The bytes of { timeline. homeId. rootOid } of the home aServed, { replica. facts }: as I was given them, or, given no root, with the one the home's replica holds once it has applied the home's opening, nil before: a node learns its root from its log (slice 3c). A home's root never changes, so once told it is kept."
+	| facts |
+	facts := aServed at: 2.
+	(facts at: 3) isNil ifFalse: [ ^ TesseraWire helloBytes: facts ].
+	^ self
+		request: #rootReference
+		with: #()
+		of: aServed first
+		thenAnswer: [ :reference |
+			reference isNil ifFalse: [ aServed at: 2 put: { facts first. facts at: 2. reference oid } asReadOnlyCopy ].
+			TesseraWire helloBytes: (aServed at: 2) ]
+		from: aLink
+]
+
+{ #category : #deliveries }
+TesseraNodeServer >> request: aSelector with: someArguments of: aReplica thenAnswer: aBlock from: aLink [
+	"Ask aReplica outside its queue, and answer aLink with the bytes that aBlock makes of what it answers."
+	| future |
+	future := (aReplica request: aSelector withArguments: someArguments) observation.
+	^ self await: [ future isPending not ] thenAnswer: [ aBlock value: future value ] from: aLink
+]
+
+{ #category : #deliveries }
+TesseraNodeServer >> answering: aBlock [
+	"aBlock's bytes, or a refusal naming the failure on which the home, or the wire, fails: serving goes on."
+	^ aBlock
+		on: Error
+		do: [ :e | e return: (TesseraWire errorBytes: 'the node failed on the delivery: ' , e class name , ': ' , (e messageText ifNil: [ '' ])) ]
 ]

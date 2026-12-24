@@ -13,13 +13,34 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **Every process proves who it is** (slices 7d and 7e; §6.5.3, §6.5.4). The voters, the identity
+  authority, the callers and the test journal speak over channels alone: TLS 1.3 underneath, then an
+  opening in which each side proves, with its machine's own key, which machine it is and in which
+  role it speaks. There is no unprotected way in. A node, the authority and the journal do not start
+  on a machine without a credential that stands, and node `<n>` starts on the machine of voter `<n>`
+  alone. **A deployment of before must be made anew** with the operator's steps
+  ([deploying.md](docs/deploying.md)).
+  - *How a process is started changed.* `(TesseraNodeMain
+    node:peerPorts:clientPorts:authorityPort:)` is told what else it needs, `root:classes:` or
+    `homes:`, `scaled:`, `journal:port:outboxQuota:`, and then `run`; `TesseraAuthorityMain
+    runAuthority:` takes the port alone, the deployment's genesis being in its journal from the
+    operator's step. The deployment is named nowhere else: the machine's trust store knows it. `run`
+    needs `--keys-dir`.
+  - *A caller speaks for itself.* It asks the identity authority for its session on a channel of its
+    own, which no node relays any more, and a node refuses a request, a retry or a status lookup
+    under another caller's key before its home sees it (§1.4).
+  - *A node serves many callers side by side*, up to 1,024 channels, apart from the voter's loop. It
+    served one at a time before.
+  - *The group's committed log* is given to callers only by a node started with `givesEvidence:
+    true`, for a harness; before, any caller could read it.
+  - *A supplier's statement* in staging is verified under the supplier's credential, and that under
+    the issuer's key, by the home that takes it.
 - **A deployment's keys, credentials and first floor, out of band** (slice 7e; §7.1, §6.5.3).
   `TesseraTrustSetup` has the operator's steps for the trust root, the authority's machine and
   every other machine, each a process of its own, with public files carried between them
   ([deploying.md](docs/deploying.md)). `TesseraIssuingAuthority` is the identity authority that
   holds the issuer's key: it keeps the enrollment records in its journal and signs its statements
-  with its machine's own key. The nodes do not use credentials before their connections are
-  secured.
+  with its machine's own key.
 - **A machine is provisioned again once none of its credentials stands** (§6.5.3):
   `TesseraIssuerRecords provision:roles:` refuses before that, since the machine's new key would
   be refused and an honest machine marked.
@@ -28,7 +49,7 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   record takes follows from its context alone, and what this machine lacks is
   `TesseraTrustUnavailable`, never a refusal of a peer. `TesseraTrustStore` keeps a machine's
   provisioning, the names of its key pairs, its credential and its floors over its starts, each on
-  the disk before it is acted on. No process uses either yet.
+  the disk before it is acted on.
 - **A stopped store answers no entries** (§2.1). A log damaged in its first record answered an
   empty list where any later damage signalled `TesseraLogFault`, so a journal replayed from it,
   the identity authority's among them, looked empty until its first write was refused
@@ -56,21 +77,20 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   another.
 - **A verification record keeps the signer's suite**, so that a floor which retires the suite drops
   what was verified under it.
-- **The opening of a secure channel, apart from its socket** (slice 7d, first part; §6.5.4, edition 16
-  R9.4). `TesseraOpening` is one side of it: it makes this side's opening message, judges the other
-  side's, and answers the open channel (`TesseraChannel`) once the proof verifies over the
+- **The opening of a secure channel, apart from its socket** (slice 7d, first part; §6.5.4, edition
+  16 R9.4). `TesseraOpening` is one side of it: it makes this side's opening message, judges the
+  other side's, and answers the open channel (`TesseraChannel`) once the proof verifies over the
   connection's own binding. `TesseraMachineTrust` holds what one machine trusts, the root's key, its
   floor and its own credential, and judges issuers, floors and credentials in one place.
-  `TesseraChannelPools` counts the open channels in the two pools of §6.5.4. No wire uses them yet.
-- **A connection from its handshake to its end** (slice 7d): `TesseraChannelLink` steps an opening over
-  a connection without waiting, holds it to the opening bound and the opening deadline, takes and
-  returns its place in the pools, carries frames only once both proofs verified, and closes where a
-  floor refuses either credential. It runs over a stand-in until the carrier of slice 7c is there.
-- **Who may speak on each wire, and what** (slice 7d; §6.5.3, "Role confinement"): `TesseraWireRoles`
-  says which openings the voters', the authority's, the node's and the journal's path admit, and
-  holds every request against the peer's role and, where the request names a machine or a caller,
-  against the peer itself. A node will relay no question for a session any more: the caller asks
-  the identity authority on a channel of its own. The wires apply it once they run on channels.
+  `TesseraChannelPools` counts the open channels in the two pools of §6.5.4.
+- **A connection from its handshake to its end** (slice 7d): `TesseraChannelLink` steps an opening
+  over a connection without waiting, holds it to the opening bound and the opening deadline, takes
+  and returns its place in the pools, carries frames only once both proofs verified, and closes
+  where a floor refuses either credential.
+- **Who may speak on each wire, and what** (slice 7d; §6.5.3, "Role confinement"):
+  `TesseraWireRoles` says which openings the voters', the authority's, the node's and the journal's
+  path admit, and holds every request against the peer's role and, where the request names a machine
+  or a caller, against the peer itself.
 - **What the issuer records and grants** (slices 7f to 7h; §6.5.3): `TesseraIssuerRecords` keeps the
   enrollment records, the credentials that stand, the epoch, the floor with its revocations and the
   rotation orders, and judges by them: one certified key, one holder, a renewal that keeps its key,
@@ -78,8 +98,8 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   its bound. Each act is one record, durable before it is answered. The authority takes it up with
   the initialization of Phase 0a (slice 7e).
 - **An enrollment and a key rotation as one request and one answer** (slices 7f and 7h; R9.5, R9.6):
-  `TesseraKeyAsking` is the machine's side and `TesseraIssuerDesk` the issuer's, with the checks in the
-  edition's order, the code before any signature. They run without a socket until slice 7c.
+  `TesseraKeyAsking` is the machine's side and `TesseraIssuerDesk` the issuer's, with the checks in
+  the edition's order, the code before any signature. They run without a socket until slice 7c.
 - **A floor in an opening is verified whatever its sequence**, unless it is the very statement held:
   one that was not higher used to be ignored unverified.
 - **A second implementation of the machine trust** (slice 7j; §7.10, "Two independent peers"):
@@ -87,29 +107,28 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   specification alone by an author who read nothing of the port. It opens channels, enrolls and
   rotates keys, acts as an issuer, and plays 71 hostile variants. The run against the port comes
   once the port enrolls (slice 7f).
-- **Malformed signed bytes are refused as such**: a credential, a floor, a statement or a proof whose
-  signed part is no canonical encoding is a `TesseraTrustRefused`, where the decoder's own error
-  came through before.
+- **Malformed signed bytes are refused as such**: a credential, a floor, a statement or a proof
+  whose signed part is no canonical encoding is a `TesseraTrustRefused`, where the decoder's own
+  error came through before.
 - **Private keys have names.** The suite's seam is `signRecord:key:` and `sign:context:key:` with
   the name of a key, where it took the key itself; anything but a name is refused.
 
 ### Under the hood
 
 - **Connections over TLS 1.3, one wait for a thousand of them, and a bound on those that have not
-  opened** (TM7's slice 7c; hood rows H7 and H8; §6.5.4). `NetSocket >> secureAs:` carries a loopback
-  connection through the carrier of slice 7a from its first byte on; `isSecured`, `exporterFor:` and
-  `rekey` go with it. `NetSocket class >> readyAmong:timeoutMillis:` waits on one thread for up to
-  1,200 connections and listeners. `NetListener >> pendingPlaces:deadlineMillis:` bounds the
-  connections that have not opened, each closed at its deadline whatever the image does, until
-  `NetSocket >> opened`. Seven primitives; `serve` and `mcp` use none of them, and TESSERA's node
-  loops do not yet.
+  opened** (TM7's slice 7c; hood rows H7 and H8; §6.5.4). `NetSocket >> secureAs:` carries a
+  loopback connection through the carrier of slice 7a from its first byte on; `isSecured`,
+  `exporterFor:` and `rekey` go with it. `NetSocket class >> readyAmong:timeoutMillis:` waits on one
+  thread for up to 1,200 connections and listeners. `NetListener >> pendingPlaces:deadlineMillis:`
+  bounds the connections that have not opened, each closed at its deadline whatever the image does,
+  until `NetSocket >> opened`. Seven primitives; `serve` and `mcp` use none of them.
 - **Signatures, private keys by name and the cryptography of a TLS carrier** (TM7's slice 7a; T67 to
   T69; hood row H8). `manytalk run --keys-dir <dir>` and `--secrets-dir <dir>` grant a process a
   directory of key pairs and one of enrollment secrets, `manytalk test` scratch ones; an image names
   a key and never sees it. `SystemTrust` signs, checks, and makes the codes of an enrollment, over
   ten primitives: ML-DSA-65 with Ed25519 as RFC 10073's composite for machines and issuers,
-  SLH-DSA-SHA2-192s for the trust root, HKDF and HMAC over SHA-384 (§6.5; edition 16's R9). The check
-  of a signature is pure and runs inside a turn. TESSERA's own code uses none of it yet.
+  SLH-DSA-SHA2-192s for the trust root, HKDF and HMAC over SHA-384 (§6.5; edition 16's R9). The
+  check of a signature is pure and runs inside a turn. TESSERA's own code uses none of it yet.
 - **The first third-party crates of the shipped program** (T67, T68; ADR-007): RustCrypto, dalek and
   `rustls`, in the new crate `mt-trust` alone, 59 at most per platform with those the build runs.
   `THIRD-PARTY-NOTICES.txt` carries their licences, `deny.toml` the closed list, and the gate fails

@@ -161,3 +161,17 @@ TesseraIssuingAuthority >> issueSessionTo: aCallerIdentity [
 	self checkBegun.
 	^ super issueSessionTo: aCallerIdentity
 ]
+
+{ #category : #trust }
+TesseraIssuingAuthority >> trust [
+	"What this machine trusts and shows for itself, for its connections (TesseraConnections)."
+	^ store trust
+]
+
+{ #category : #issuing }
+TesseraIssuingAuthority >> checkStanding [
+	"Refuse to serve before the issuer has begun, where this machine's credential does not stand, or where the process lacks the key of either: every opening and every statement would fail."
+	self checkBegun.
+	store checkStanding.
+	(suite holdsKey: TesseraTrustSuite issuerKeyName) ifFalse: [ ^ TesseraTrustRefused new signal: 'this process does not hold the issuer''s key' ]
+]

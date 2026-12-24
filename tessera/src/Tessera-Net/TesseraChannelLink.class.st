@@ -1,15 +1,17 @@
-"I am one connection between two machines from its carrier's handshake to its end (TESSERA §6.5.4; the TESSERA session's TM7 design, slice 7d): a loop holds me in place of the bare connection, and steps me in its passes without ever waiting on me.
+"I am one connection between two machines from its carrier's handshake to its end (TESSERA §6.5.4; the TESSERA session's TM7 design, slice 7d): whoever holds me (TesseraConnections) steps me in its passes without ever waiting on me.
 
 stepAt: moves the opening on as far as the bytes that arrived allow, and answers the open channel (TesseraChannel), or nil while it is under way: first the carrier's handshake, then this side's opening message and the other side's (TesseraOpening), the initiator's before the responder's. A place in the machine's pools (TesseraChannelPools) is taken once the peer's proof has verified, and by a responder before it answers, so that a connection for which there is no place is closed in place of accepting a protocol message. Four bytes give an opening message's length, and a length beyond the opening bound ends the connection with nothing more read. An opening still under way at the deadline ends too, and so does one whose initiator sent more than its opening message before it was answered.
 
 Once I am open, nextPayload and write: carry the frames of the wire (TesseraFrames), and channel says who the peer is and in which role it speaks. Before that both refuse. meetFloor: closes me where a floor just installed refuses the peer's credential or the one this machine opened me with; what had arrived and was not read is gone with me. close gives my place back.
 
+Reading waits for nothing where somebody watches my connection with others (watched, then arrived whenever it has something): I then ask the connection for bytes only after arrived, once, and again only behind a large piece, which is seldom the last. Nobody watching, I ask each time, for a millisecond at most. openWithin: and nextPayloadWithin: wait, for a client that has nothing else to do.
+
 Every failure is a TesseraTrustRefused, a TesseraFrameError or a NetError, on which my owner closes me and sends nothing. My socket is a NetSocket, or whatever answers its messages."
 Class {
 	#name : #TesseraChannelLink,
 	#superclass : #IdentityObject,
-	#instVars : [ 'socket', 'opening', 'pools', 'deadline', 'secured', 'length', 'channel', 'reader', 'closed' ],
-	#category : 'Tessera-Node'
+	#instVars : [ 'socket', 'opening', 'pools', 'deadline', 'secured', 'length', 'channel', 'reader', 'closed', 'ready', 'whenOpen', 'rekeyedAt', 'failure', 'paused' ],
+	#category : 'Tessera-Net'
 }
 
 { #category : #'instance creation' }
@@ -85,10 +87,11 @@ TesseraChannelLink >> nextPayload [
 
 { #category : #opening }
 TesseraChannelLink >> openWith: aChannel [
-	"Take aChannel's place in the pools and give the connection's pending place back."
+	"Take aChannel's place in the pools and give the connection's pending place back. Frames may stand behind the opening message already."
 	(pools admit: aChannel) ifFalse: [ ^ TesseraTrustRefused new signal: 'no place for a further channel' ].
 	channel := aChannel.
-	reader := TesseraFrameReader on: socket.
+	reader := TesseraFrameReader on: self.
+	self lookAgain.
 	socket opened
 ]
 
@@ -96,7 +99,7 @@ TesseraChannelLink >> openWith: aChannel [
 TesseraChannelLink >> pull [
 	"One more chunk: true when bytes arrived, false when none did; NetError when the connection ended."
 	| pulled |
-	pulled := socket tesseraPull: 1.
+	pulled := self tesseraPull: 1.
 	pulled = #closed ifTrue: [ ^ NetError signal: 'the connection ended during its opening' ].
 	^ pulled = #data
 ]
@@ -107,11 +110,16 @@ TesseraChannelLink >> setSocket: aSocket opening: anOpening pools: somePools at:
 	opening := anOpening.
 	pools := somePools.
 	deadline := aReading + TesseraProfile openingDeadlineMicros.
+	rekeyedAt := aReading.
 	secured := false.
 	length := nil.
 	channel := nil.
 	reader := nil.
 	closed := false.
+	ready := nil.
+	whenOpen := nil.
+	failure := nil.
+	paused := false.
 	socket secureAs: (opening side = 0 ifTrue: [ #initiator ] ifFalse: [ #responder ])
 ]
 
@@ -126,9 +134,11 @@ TesseraChannelLink >> stepAt: aReading [
 	| body |
 	closed ifTrue: [ ^ NetError signal: 'the link is closed' ].
 	channel isNil ifFalse: [ ^ channel ].
-	aReading >= deadline ifTrue: [ ^ TesseraTrustRefused new signal: 'an opening not done at the opening deadline' ].
+	(self isLateAt: aReading) ifTrue: [ ^ TesseraTrustRefused new signal: 'an opening not done at the opening deadline' ].
 	secured ifFalse: [
-		socket isSecured ifFalse: [ ^ nil ].
+		socket isSecured ifFalse: [
+			ready isNil ifFalse: [ ready := false ].
+			^ nil ].
 		secured := true.
 		opening side = 0 ifTrue: [ socket write: opening message ] ].
 	body := self nextOpeningMessage.
@@ -137,6 +147,7 @@ TesseraChannelLink >> stepAt: aReading [
 	opening receive: body.
 	self openWith: opening channel.
 	opening side = 1 ifTrue: [ socket write: opening message ].
+	whenOpen isNil ifFalse: [ whenOpen value: self ].
 	^ channel
 ]
 
@@ -145,4 +156,139 @@ TesseraChannelLink >> write: aPayload [
 	"Send aPayload as one frame. TesseraTrustRefused while I am not open."
 	self isOpen ifFalse: [ ^ TesseraTrustRefused new signal: 'a protocol message on a link that is not open' ].
 	TesseraFrames write: aPayload on: socket
+]
+
+{ #category : #watching }
+TesseraChannelLink >> lookAgain [
+	"I may hold more than was taken from me: whoever watches is to come back without waiting."
+	ready isNil ifFalse: [ ready := true ]
+]
+
+{ #category : #testing }
+TesseraChannelLink >> isLateAt: aReading [
+	"Whether the opening is still under way at its deadline."
+	^ channel isNil and: [ aReading >= deadline ]
+]
+
+{ #category : #testing }
+TesseraChannelLink >> isInitiator [
+	"Whether this machine made the connection."
+	^ opening side = 0
+]
+
+{ #category : #watching }
+TesseraChannelLink >> watched [
+	"From now on somebody watches my connection with others, and says when it has something (arrived)."
+	ready := false
+]
+
+{ #category : #watching }
+TesseraChannelLink >> arrived [
+	"My connection has something: bytes, its end, or the end of its handshake (NetSocket class readyAmong:timeoutMillis:)."
+	ready := true
+]
+
+{ #category : #testing }
+TesseraChannelLink >> hasArrived [
+	"Whether a step or a read may find something: always where nobody watches my connection; never while I am paused."
+	^ paused not and: [ ready ~~ false ]
+]
+
+{ #category : #bytes }
+TesseraChannelLink >> available [
+	"How many bytes were read and not taken (NetSocket available)."
+	^ socket available
+]
+
+{ #category : #bytes }
+TesseraChannelLink >> take: aCount [
+	^ socket take: aCount
+]
+
+{ #category : #bytes }
+TesseraChannelLink >> tesseraPull: milliseconds [
+	"One more chunk of my connection behind the bytes it holds (NetSocket tesseraPull:). Watched, I ask it only once it is said to have something, and again only behind a piece of 4,096 bytes or more: asking a connection that has nothing costs the whole time limit."
+	| before pulled |
+	ready == false ifTrue: [ ^ #none ].
+	before := socket available.
+	pulled := socket tesseraPull: milliseconds.
+	(ready == true and: [ socket available - before < 4096 ]) ifTrue: [ ready := false ].
+	^ pulled
+]
+
+{ #category : #opening }
+TesseraChannelLink >> whenOpen: aBlock [
+	"Value aBlock with me once my channel is open, before anything is read from it."
+	whenOpen := aBlock
+]
+
+{ #category : #opening }
+TesseraChannelLink >> openWaiting [
+	"Step until my channel is open, waiting for the peer, and answer it; a failure, the opening deadline among them, closes me and is signalled. For a client with nothing else to do."
+	^ [ | var opened |
+		[ (opened := self stepAt: SystemClock monotonicMillis * 1000) isNil ] whileTrue: [
+			NetSocket readyAmong: { socket } timeoutMillis: 100 ].
+		opened ] ifCurtailed: [ self close ]
+]
+
+{ #category : #messages }
+TesseraChannelLink >> nextPayloadWithin: milliseconds [
+	"The next frame's payload, waiting for it at most milliseconds; NetError when none has arrived whole by then. For a client with nothing else to do."
+	| limit var payload |
+	limit := SystemClock monotonicMillis + milliseconds.
+	[ (payload := self nextPayload) isNil ] whileTrue: [ | left |
+		left := limit - SystemClock monotonicMillis.
+		left > 0 ifFalse: [ ^ NetError signal: 'no frame within ' , milliseconds printString , ' ms' ].
+		NetSocket readyAmong: { socket } timeoutMillis: left ].
+	^ payload
+]
+
+{ #category : #rekeying }
+TesseraChannelLink >> rekeyIfDueAt: aReading [
+	"Change the carrier's keys where the last change, or the connection's start, is an hour old (Appendix A.2, Secure channel); the carrier changes them every 2^24 records by itself. It says nothing about the credentials (§6.5.4, 'Rekeying is not renewal'). Answer whether they were changed."
+	(self isOpen and: [ aReading - rekeyedAt >= TesseraProfile rekeyIntervalMicros ]) ifFalse: [ ^ false ].
+	rekeyedAt := aReading.
+	socket rekey.
+	^ true
+]
+
+{ #category : #ending }
+TesseraChannelLink >> closeBecause: aString [
+	"Close, and keep why, for whoever looks after me (failure)."
+	closed ifTrue: [ ^ self ].
+	failure := aString.
+	self close
+]
+
+{ #category : #accessing }
+TesseraChannelLink >> failure [
+	"Why I was closed (closeBecause:), or nil."
+	^ failure
+]
+
+{ #category : #accessing }
+TesseraChannelLink >> peerMachine [
+	"The machine at the other end as the opening's context names it, closed or open, or nil before a responder was sent one. It is proved only on an open channel: for notes."
+	| context |
+	context := opening context.
+	context isNil ifTrue: [ ^ nil ].
+	^ self isInitiator ifTrue: [ context responder ] ifFalse: [ context initiator ]
+]
+
+{ #category : #testing }
+TesseraChannelLink >> isPaused [
+	^ paused
+]
+
+{ #category : #messages }
+TesseraChannelLink >> pause [
+	"Read nothing more from me until resume, for an owner that answers one request before it takes the next: what the peer sends meanwhile waits in the connection, and its bounds hold the peer back."
+	paused := true
+]
+
+{ #category : #messages }
+TesseraChannelLink >> resume [
+	"I may be read again, and may hold something."
+	paused := false.
+	self lookAgain
 ]

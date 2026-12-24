@@ -1,50 +1,26 @@
-"I am a caller of a group of TESSERA nodes, in a process of its own granted their client ports (ports, by node id), and I keep what I send and receive as the checker's history (the branch's decision T27; tessera/docs/history-format.md). Every delivery goes over a connection of its own (deliver:operation:request:to:): once a connection is made it is recorded as an invocation at that node, and the answer, when one comes, as its reply; a delivery that finds no node listening is not recorded, since nothing reached the group. factsWithin: and sessionFor: ask for the home's facts and a caller's session (not recorded; sessions holds one statement per caller's name). submit:with:token:as:within: delivers a keyed request to the nodes in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome; query:within: a strict query of the root until a node reads it; leader is the node that answered last with authority. submitWithoutReply:with:token:as: sends a request there and closes its connection without reading the answer: §8's lost reply, recorded as an invocation and a dropped reply. waitUntilGone:within: and waitUntilBack:within: note, for the reader, the end and the return of a node they see. writeHistory:configuration:entries: writes the history on the Transcript between a line '>>> tessera-history <name>' and a line '<<< tessera-history': the header from the deployment's configuration (every node builds the same, TesseraNodeMain), my events in the order I saw them, then the committed entries a node gave (entriesFrom:). A run whose nodes compact their logs collects the committed entries while it runs (collectEntriesFrom:, collected, merged by index), so that the history holds the whole log although a node's log begins after its base (TM4's slice 4g). decisiveCaseWithPorts:deployment:root:classes: is TM3's gate, the caller's side; retirementCaseWithPorts:deployment:root:classes:scaled: is TM4's: a key that completes, retires and is answered retiredRequest across processes.
+"I am a caller of a group of TESSERA nodes, in a process of its own granted their client ports (ports, by node id) and the identity authority's, and I keep what I send and receive as the checker's history (the branch's decision T27; tessera/docs/history-format.md).
 
-Several homes (TM5's slice 5i3, T52): atHome: names the home my deliveries go to from then on (TesseraNodeClient home:; home, nil for a node's first home), and my facts are then that home's, kept by home once factsWithin: has told them (homeFacts). Every invocation I record names its home, so that the run's history can be written in the format's version 3 (writeHistory:configurations:entries:). A request may declare objects of other homes for reading (submit:with:reading:token:as:within:, submitWithoutReply:with:reading:token:as:), its binding then carrying them (§1.2 rule 2); query:with:within: reads with arguments. stagingCaseWithPorts:authorityPort:deployment:homes: is TM5's staging across processes, the caller's side."
+I speak as the machine whose trust store and keys this process's directories hold (ports:authorityPort:), over channels (§6.5.4; TM7's slice 7d). The machine is certified for several callers, each a role of its own: what one caller asks goes over a channel in that caller's role, to the authority (sessionFor:, closeAtAuthority:, a channel each time) and to the nodes (clientTo:as:, a channel for each caller and node, kept until it breaks); what concerns no caller, in the role of the first (callers). The deployment's facts, asked of the authority once (deployment), name the nodes' machines and give the configuration that the nodes built (configurationOf:root:classes:).
+
+Every delivery (deliver:operation:request:to:as:) is recorded as an invocation at its node once there is a channel to it, and the answer, when one comes, as its reply; a delivery that finds no node is not recorded, since nothing reached the group. One sent on a channel whose other end had just gone stays an invocation without a reply, which the checker reads as it is: nobody knows what became of it. factsWithin: and sessionFor: ask for the home's facts and a caller's session (not recorded; sessions holds one statement per caller's name). submit:with:token:as:within: delivers a keyed request to the nodes in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome; query:within: a strict query of the root until a node reads it; leader is the node that answered last with authority. submitWithoutReply:with:token:as: sends a request there and closes its channel without reading the answer: §8's lost reply, recorded as an invocation and a dropped reply. waitUntilGone:within: and waitUntilBack:within: note, for the reader, the end and the return of a node they see. writeHistory:configuration:entries: writes the history on the Transcript between a line '>>> tessera-history <name>' and a line '<<< tessera-history': the header from the deployment's configuration, my events in the order I saw them, then the committed entries a node gave (entriesFrom:), which it gives where it was told to (TesseraNodeMain givesEvidence:). A run whose nodes compact their logs collects the committed entries while it runs (collectEntriesFrom:, collected, merged by index), so that the history holds the whole log although a node's log begins after its base (TM4's slice 4g).
+
+The gate cases are class-side, each one's harness in crates/manytalk/tests/tessera_nodes.rs: decisiveCaseWithPorts:… TM3's gate, commitsWithPorts:authorityPort: the authority's outages, retirementCaseWithPorts:… a key that completes, retires and is answered retiredRequest and a session closed at the authority, stagingCaseWithPorts:… TM5's staging, drainCaseWithPorts:… §7.3's drain test.
+
+Several homes (TM5's slice 5i3, T52): atHome: names the home my deliveries go to from then on (TesseraNodeClient home:; home, nil for a node's first home), and my facts are then that home's, kept by home once factsWithin: has told them (homeFacts). Every invocation I record names its home, so that the run's history can be written in the format's version 3 (writeHistory:configurations:entries:). A request may declare objects of other homes for reading (submit:with:reading:token:as:within:, submitWithoutReply:with:reading:token:as:), its binding then carrying them (§1.2 rule 2); query:with:within: reads with arguments."
 Class {
 	#name : #TesseraNodeCaller,
 	#superclass : #IdentityObject,
-	#instVars : [ 'ports', 'facts', 'sessions', 'leader', 'history', 'faults', 'deliveries', 'attempts', 'origin', 'collected', 'home', 'homeFacts' ],
+	#instVars : [ 'ports', 'connections', 'authorityMachine', 'authorityPort', 'deployment', 'clients', 'facts', 'sessions', 'leader', 'history', 'faults', 'deliveries', 'attempts', 'origin', 'collected', 'home', 'homeFacts' ],
 	#category : 'Tessera-Node'
 }
 
-{ #category : #'instance creation' }
-TesseraNodeCaller class >> ports: someClientPorts [
-	"A caller of the nodes whose client ports someClientPorts lists by node id."
-	^ self new setPorts: someClientPorts
-]
-
-{ #category : #'the gate' }
-TesseraNodeCaller class >> rootAtPort: aPort within: someMillis [
-	"Ask the node on aPort for its facts until its replica holds the root: a line saying whether it does within someMillis."
-	^ ((self ports: { aPort }) factsWithin: someMillis)
-		ifTrue: [ 'root known at port ' , aPort printString ]
-		ifFalse: [ 'no root at port ' , aPort printString ]
-]
-
 { #category : #delivering }
 TesseraNodeCaller >> ask: aBlock at: aNode [
-	"aBlock's answer over a connection of its own to node aNode, naming my home where I was told one (atHome:), not recorded; nil when no connection is made, it breaks, or the node refuses the delivery."
+	"aBlock's answer over a channel to node aNode in the role of my first caller, naming my home where I was told one (atHome:), not recorded; nil when no channel opens, it breaks, or the node refuses the delivery."
 	| client |
-	client := TesseraNodeClient connectToPort: (ports at: aNode).
+	client := self clientTo: aNode as: self callers first.
 	client isNil ifTrue: [ ^ nil ].
-	client home: home.
-	^ [ [ aBlock value: client ] on: NetError, TesseraFrameError do: [ :e | e return: nil ] ] ensure: [ client close ]
-]
-
-{ #category : #delivering }
-TesseraNodeCaller >> deliver: aBlock operation: aSelector request: aRequest to: aNode [
-	"aBlock's answer over a connection of its own to node aNode, naming my home where I was told one, recorded: the invocation once the connection is made (aSelector, #submit:, #lookUp: or #query:, with aRequest, an attempt or a query's bytes, and the home it goes to, homeId), then the reply when a response comes. nil when no connection is made, it breaks, or the node refuses the delivery."
-	| client id response |
-	client := TesseraNodeClient connectToPort: (ports at: aNode).
-	client isNil ifTrue: [ ^ nil ].
-	client home: home.
-	deliveries := deliveries + 1.
-	id := deliveries.
-	history add: { self now. #invoke. id. aNode. aSelector. aRequest. self homeId } asReadOnlyCopy.
-	response := [ [ aBlock value: client ] on: NetError, TesseraFrameError do: [ :e | e return: nil ] ] ensure: [ client close ].
-	response class == TesseraResponse ifTrue: [ history add: { self now. #reply. id. response } asReadOnlyCopy ].
-	^ response
+	^ self asking: client do: aBlock
 ]
 
 { #category : #history }
@@ -97,7 +73,7 @@ TesseraNodeCaller >> nodeAfter: aNode response: aResponse [
 
 { #category : #accessing }
 TesseraNodeCaller >> now [
-	"Milliseconds since I was made, the events' time, for the reader: on the continuous clock, which the non-production journal's process notes its calls by (noteJournalCallsAt:), so that the processes of one machine share one time line (hood item H13; TM6's slice 6k2)."
+	"Milliseconds since I was made, the events' time, for the reader: on the continuous clock, which the non-production journal's process notes its calls by (noteCallsOfJournal:at:), so that the processes of one machine share one time line (hood item H13; TM6's slice 6k2)."
 	^ (SystemClock continuousMicros - origin) // 1000
 ]
 
@@ -109,37 +85,24 @@ TesseraNodeCaller >> query: aSelector within: someMillis [
 
 { #category : #delivering }
 TesseraNodeCaller >> sessionFor: aCallerName [
-	"A session's statement for aCallerName from the first node that relays one from the identity authority (TM4's slice 4f4: a node answers that the authority is unavailable while it is down), kept for the caller's requests; whether one did."
-	1 to: ports size do: [ :node | | issued |
-		issued := self ask: [ :client | client sessionFor: aCallerName ] at: node.
-		issued isNil ifFalse: [
-			sessions at: aCallerName put: issued.
-			^ true ] ].
-	^ false
-]
-
-{ #category : #initialization }
-TesseraNodeCaller >> setPorts: someClientPorts [
-	ports := someClientPorts asArray asReadOnlyCopy.
-	sessions := Dictionary new.
-	history := OrderedCollection new.
-	faults := OrderedCollection new.
-	deliveries := 0.
-	attempts := 0.
-	origin := SystemClock continuousMicros.
-	collected := Dictionary new.
-	homeFacts := Dictionary new
+	"A session's statement for aCallerName, asked of the identity authority in that caller's own role and kept for its requests; whether the authority issued one, which it does not while it is down (TM4's slice 4f4)."
+	| issued |
+	issued := self askAuthority: [ :client | client sessionFor: aCallerName ] as: aCallerName.
+	issued isNil ifTrue: [ ^ false ].
+	sessions at: aCallerName put: issued.
+	^ true
 ]
 
 { #category : #delivering }
 TesseraNodeCaller >> waitUntilGone: aNode within: someMillis [
-	"Whether node aNode stops taking connections within someMillis; its end, once seen, is noted as a fault for the reader of the history."
+	"Whether node aNode stops taking connections within someMillis; its end, once seen, is noted as a fault for the reader of the history, and my channels to it are closed. A bare connection, closed as soon as it is made, says no more than that somebody listens."
 	| deadline |
 	deadline := SystemClock monotonicMillis + someMillis.
 	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | socket |
 		socket := NetSocket connectToPort: (ports at: aNode) timeoutMillis: 1000.
 		socket isNil ifTrue: [
 			faults add: { self now. #fault. #crash. aNode } asReadOnlyCopy.
+			self closeChannelsTo: aNode.
 			^ true ].
 		socket close.
 		SystemClock sleepMillis: 100 ].
@@ -153,12 +116,12 @@ TesseraNodeCaller >> writeHistory: aName configuration: aConfiguration entries: 
 ]
 
 { #category : #'the gate' }
-TesseraNodeCaller class >> decisiveCaseWithPorts: someClientPorts deployment: aName root: aRootName classes: someNames [
+TesseraNodeCaller class >> decisiveCaseWithPorts: someClientPorts authorityPort: aPort root: aRootName classes: someNames [
 	"TM3's gate, the caller's side: TESSERA §8's decisive case across processes, in two phases, the harness killing and restarting nodes on my Transcript's lines. Phase 1: replenish the stock by two under one key at the leader A ('committed at node A'); once the harness has killed A, retry the key at the nodes that remain and read the count ('phase 1: …'). Phase 2, once the harness has restarted A and its replica holds the home: sell one item to alice at the leader X and lose the reply ('sent at node X'); once the harness has killed X — before, during or after the sale's commit and application, whichever its signal meets — retry the sale under its key, sell to bob, then to carol, who finds the stock sold out, and read the count. Then write the whole run as the checker's history (T27) and answer phase 2's line."
 	| caller a first again read b x sale bobs carols final configuration entries |
-	caller := self ports: someClientPorts.
+	caller := self ports: someClientPorts authorityPort: aPort.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
-	(#('alice' 'bob' 'carol') allSatisfy: [ :each | caller sessionFor: each ]) ifFalse: [ ^ 'no node issued the sessions' ].
+	(#('alice' 'bob' 'carol') allSatisfy: [ :each | caller sessionFor: each ]) ifFalse: [ ^ 'the authority issued no sessions' ].
 	first := caller submit: #replenish: with: #(2) token: 'tm3-gate' as: 'alice' within: 60000.
 	first isNil ifTrue: [ ^ 'no node committed the request' ].
 	((first at: 2) isCommitted and: [ (first at: 2) result = 2 ]) ifFalse: [ ^ 'unexpected: ' , (first at: 2) kind ].
@@ -185,7 +148,7 @@ TesseraNodeCaller class >> decisiveCaseWithPorts: someClientPorts deployment: aN
 	carols isNil ifTrue: [ ^ 'no node answered carol' ].
 	final := caller query: #count within: 30000.
 	final isNil ifTrue: [ ^ 'no node answered the last read' ].
-	configuration := TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: aName utf8Encoded) deployment: aName utf8Encoded root: aRootName classes: someNames.
+	configuration := caller configurationOf: 1 root: aRootName classes: someNames.
 	entries := caller entriesFrom: final first.
 	entries isNil ifTrue: [ ^ 'node ' , final first printString , ' gave no entries' ].
 	caller writeHistory: 'tm3-decisive' configuration: configuration entries: entries.
@@ -232,28 +195,6 @@ TesseraNodeCaller >> waitUntilBack: aNode within: someMillis [
 	^ false
 ]
 
-{ #category : #'the authority''s outages' }
-TesseraNodeCaller class >> commitsWithPorts: someClientPorts deployment: aName root: aRootName classes: someNames [
-	"TM4's slice 4f4, the caller's side of the identity authority's outages across processes (§7.2 L2383–L2387): once a node tells the root and alice's session is issued, a new request every 100 ms — replenish the stock by one under a token of its own, its answer awaited for 2 s at most — each written as 'commit <ms>' or 'unanswered <ms>', <ms> my clock; every 2 s a new session for bob, written 'session <ms> <id>' or 'no session <ms>'. Runs until its process ends."
-	| caller var count var sessionAt |
-	caller := self ports: someClientPorts.
-	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
-	[ caller sessionFor: 'alice' ] whileFalse: [ SystemClock sleepMillis: 200 ].
-	Transcript show: 'caller ready'; cr.
-	count := 0.
-	sessionAt := caller now - 2000.
-	[ true ] whileTrue: [ | answer |
-		count := count + 1.
-		answer := caller submit: #replenish: with: #(1) token: 'outage-' , count printString as: 'alice' within: 2000.
-		Transcript show: ((answer notNil and: [ (answer at: 2) isCommitted ]) ifTrue: [ 'commit ' ] ifFalse: [ 'unanswered ' ]) , caller now printString; cr.
-		caller now - sessionAt >= 2000 ifTrue: [
-			sessionAt := caller now.
-			Transcript show: ((caller sessionFor: 'bob')
-				ifTrue: [ 'session ' , caller now printString , ' ' , (caller sessionNumberOf: 'bob') printString ]
-				ifFalse: [ 'no session ' , caller now printString ]); cr ].
-		SystemClock sleepMillis: 100 ]
-]
-
 { #category : #delivering }
 TesseraNodeCaller >> sessionNumberOf: aCallerName [
 	"The number of aCallerName's last session (sessionFor:), as its statement of issuance names it."
@@ -292,65 +233,6 @@ TesseraNodeCaller >> writeHistory: aName configuration: aConfiguration entries: 
 	^ self writeHistory: aName configuration: aConfiguration entries: someEntries version: anInteger recipient: nil
 ]
 
-{ #category : #'the retirement' }
-TesseraNodeCaller class >> retirementCaseWithPorts: someClientPorts deployment: aName root: aRootName classes: someNames scaled: someIntervals [
-	"TM4's slice 4g, the caller's side of a retirement across processes (§1.5 'Retirement', §1.4 rule 2), the nodes running a gate run's scaled intervals { tickMicros. retireMicros. inclusionLagMicros }: replenish the stock by two under one key ('committed at node N'); then retry the key every 2 s, which is answered by its recorded completion until it retires and then retiredRequest, without running, for at most four times T_retire, and between the retries keep the committed log every node gives (collectEntriesFrom:) every 100 ms, so that the prefix a qualifying checkpoint lets the nodes drop is fetched before they drop it (fetched every 2 s it was lost once, in the full check of 2026-12-04 04:30, the machine loaded); retry it once more; read the count; write the run as the checker's history in the format's version 5 (slice 5q; version 2 until then), from the log kept, which must run unbroken from the first entry to the read's (a gap otherwise); answer the line 'retirement: …', with how long after the commit the caller first saw an inclusion record cover it, to 100 ms. A key that does not retire is answered with what the log kept holds, for the reader."
-	| caller first committedAt deadline var retired var includedAt var last again read configuration entries |
-	caller := self ports: someClientPorts.
-	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
-	(caller sessionFor: 'alice') ifFalse: [ ^ 'no node issued the session' ].
-	first := caller submit: #replenish: with: #(2) token: 'tm4-retire' as: 'alice' within: 60000.
-	first isNil ifTrue: [ ^ 'no node committed the request' ].
-	(first at: 2) isCommitted ifFalse: [ ^ 'unexpected: ' , (first at: 2) kind ].
-	committedAt := caller now.
-	Transcript show: 'committed at node ' , first first printString; cr.
-	deadline := SystemClock monotonicMillis + ((someIntervals at: 2) // 1000 * 4).
-	retired := nil.
-	includedAt := nil.
-	last := nil.
-	[ retired isNil and: [ SystemClock monotonicMillis < deadline ] ] whileTrue: [ | response |
-		20 timesRepeat: [
-			SystemClock sleepMillis: 100.
-			1 to: someClientPorts size do: [ :node | caller collectEntriesFrom: node ].
-			(includedAt isNil and: [ caller includesInclusionOf: 'tm4-retire' ]) ifTrue: [ includedAt := caller now ] ].
-		response := caller submit: #replenish: with: #(2) token: 'tm4-retire' as: 'alice' within: 10000.
-		response isNil ifFalse: [ last := (response at: 2) kind ].
-		(response notNil and: [ (response at: 2) kind = #retiredRequest ]) ifTrue: [ retired := response ] ].
-	retired isNil ifTrue: [
-		^ 'the key did not retire within four times T_retire: inclusion seen ' , (includedAt isNil ifTrue: [ 'never' ] ifFalse: [ (includedAt - committedAt) printString , ' ms after the commit' ])
-			, '; the last answer ' , last printString , '; the log kept: ' , caller collectedSummary ].
-	again := caller submit: #replenish: with: #(5) token: 'tm4-retire' as: 'alice' within: 30000.
-	again isNil ifTrue: [ ^ 'no node answered the retry under another binding' ].
-	read := caller query: #count within: 30000.
-	read isNil ifTrue: [ ^ 'no node answered the read' ].
-	1 to: someClientPorts size do: [ :node | caller collectEntriesFrom: node ].
-	entries := caller collectedEntries.
-	(entries isNil or: [ entries size < (read at: 2) revision ]) ifTrue: [
-		^ 'the log kept has a gap: a compaction dropped entries before they were fetched; the log kept: ' , caller collectedSummary , ', the read at revision ' , (read at: 2) revision printString ].
-	configuration := (((TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: aName utf8Encoded) deployment: aName utf8Encoded root: aRootName classes: someNames)
-		withTicksOf: someIntervals first rateBound: TesseraProfile timerRateBound)
-		withRetirementAfter: (someIntervals at: 2) inclusionLag: (someIntervals at: 3)).
-	caller writeHistory: 'tm4-retirement' configuration: configuration entries: entries version: 5.
-	^ 'retirement: retried at node ' , retired first printString , ': ' , (retired at: 2) kind , ' ' , (retired at: 2) disposition printString
-		, '; under another binding: ' , (again at: 2) kind , ' ' , (again at: 2) disposition printString
-		, '; read ' , (read at: 2) result printString
-		, '; inclusion seen ' , (includedAt isNil ifTrue: [ 'never' ] ifFalse: [ (includedAt - committedAt) printString , ' ms' ]) , ' after the commit'
-		, '; T_retire ' , ((someIntervals at: 2) // 1000000) printString , ' s, inclusion lag bound ' , ((someIntervals at: 3) // 1000) printString , ' ms'
-]
-
-{ #category : #history }
-TesseraNodeCaller >> includesInclusionOf: aToken [
-	"Whether the entries kept so far hold the completion of the key whose token is aToken and an inclusion record (INC, 73) whose cut covers it."
-	| completion |
-	completion := collected values detect: [ :each |
-		each type = #mutationCompletion and: [ ((TesseraTce decode: each payload) at: 2) last = aToken utf8Encoded ] ] ifNone: [ nil ].
-	completion isNil ifTrue: [ ^ false ].
-	^ collected values anySatisfy: [ :each |
-		each type = #checkpointControl and: [ | record |
-			record := TesseraTce decode: each payload.
-			record first = 73 and: [ (record at: 3) >= completion index ] ] ]
-]
-
 { #category : #history }
 TesseraNodeCaller >> collectedSummary [
 	"For a reader: how many entries of each type the log kept so far holds, and its last index, as 'type count, …; last index'."
@@ -376,18 +258,17 @@ TesseraNodeCaller class >> outcomeOfPair: aPairOrNil [
 ]
 
 { #category : #'the staging' }
-TesseraNodeCaller class >> stagingCaseWithPorts: someClientPorts authorityPort: anAuthorityPort deployment: aName homes: someHomes [
-	"TM5's slice 5i3, the caller's side of staging across processes (§1.2 rules 2 to 5; T52): a group of two homes on three nodes, someHomes { rootName. classNames } each as the nodes run them (TesseraNodeMain runNode:…homes:scaled:), two shops (shop-1). At the first home alice publishes an item deeply immutable (§1.1.3); at the second, three requests that stock widgets each declare for reading an object of another home, which the leader stages before it admits them: the published item, fetched from its node's own replica of the first home; an OID of the first home's reservation under which nothing is published, observed there; an OID of a home the authority never issued, looked up at the authority's process. None sends to what it declares, so each commits (§1.1.1, 'A reference under which nothing is published'). Then bob's request declaring the item is sent to the leader and its reply lost, and the harness kills the leader on my line 'sent at node <n>', wherever its staging or its commit stands (§8); the retry commits once. The run's history goes out in the format's version 3, the header's homes built from the deployment's facts the authority's process answers."
-	| caller facts configurations first second published item unpublished unheld staged observed lookedUp x gadget gadgets widgets entries |
-	caller := self ports: someClientPorts.
-	facts := TesseraNodeMain askFactsAt: anAuthorityPort.
-	configurations := ((1 to: someHomes size) collect: [ :index | TesseraNodeMain configurationFromFacts: facts index: index root: (someHomes at: index) first classes: ((someHomes at: index) at: 2) ]) asArray.
+TesseraNodeCaller class >> stagingCaseWithPorts: someClientPorts authorityPort: aPort homes: someHomes [
+	"TM5's slice 5i3, the caller's side of staging across processes (§1.2 rules 2 to 5; T52): a group of two homes on three nodes, someHomes { rootName. classNames } each as the nodes run them (TesseraNodeMain homes:), two shops (shop-1). At the first home alice publishes an item deeply immutable (§1.1.3); at the second, three requests that stock widgets each declare for reading an object of another home, which the leader stages before it admits them: the published item, fetched from its node's own replica of the first home; an OID of the first home's reservation under which nothing is published, observed there; an OID of a home the authority never issued, looked up at the authority's process. None sends to what it declares, so each commits (§1.1.1, 'A reference under which nothing is published'). Then bob's request declaring the item is sent to the leader and its reply lost, and the harness kills the leader on my line 'sent at node <n>', wherever its staging or its commit stands (§8); the retry commits once. The run's history goes out in the format's version 3, the header's homes built from the deployment's facts the authority's process answers."
+	| caller configurations first second published item unpublished unheld staged observed lookedUp x gadget gadgets widgets entries |
+	caller := self ports: someClientPorts authorityPort: aPort.
+	configurations := ((1 to: someHomes size) collect: [ :index | caller configurationOf: index root: (someHomes at: index) first classes: ((someHomes at: index) at: 2) ]) asArray.
 	first := configurations first home.
 	second := (configurations at: 2) home.
 	configurations do: [ :each |
 		caller atHome: each home.
 		(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root of home ' , each home printString ] ].
-	(#('alice' 'bob') allSatisfy: [ :each | caller sessionFor: each ]) ifFalse: [ ^ 'no node issued the sessions' ].
+	(#('alice' 'bob') allSatisfy: [ :each | caller sessionFor: each ]) ifFalse: [ ^ 'the authority issued no sessions' ].
 	caller atHome: first.
 	published := caller submit: #publishNew:count: with: #('catalogue' 1) token: 'publish' as: 'alice' within: 60000.
 	(published notNil and: [ (published at: 2) isCommitted ]) ifFalse: [ ^ 'the publication: ' , (self outcomeOfPair: published) ].
@@ -443,7 +324,7 @@ TesseraNodeCaller >> query: aSelector with: someArguments within: someMillis [
 	node := 1.
 	deadline := SystemClock monotonicMillis + someMillis.
 	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | response |
-		response := self deliver: [ :client | client query: bytes references: #() ] operation: #query: request: bytes to: node.
+		response := self deliver: [ :client | client query: bytes references: #() ] operation: #query: request: bytes to: node as: self callers first.
 		(response notNil and: [ response kind = #read ]) ifTrue: [
 			leader := node.
 			^ { node. response } ].
@@ -460,7 +341,7 @@ TesseraNodeCaller >> submit: aSelector with: someArguments reading: someReferenc
 	deadline := SystemClock monotonicMillis + someMillis.
 	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | attempt response |
 		attempt := self attemptFor: aSelector with: someArguments reading: someReferences token: aToken as: aCallerName.
-		response := self deliver: [ :client | client submit: attempt ] operation: #submit: request: attempt to: node.
+		response := self deliver: [ :client | client submit: attempt ] operation: #submit: request: attempt to: node as: aCallerName.
 		(response notNil and: [ #(#committed #rejected #requestIdConflict #retiredRequest) includes: response kind ]) ifTrue: [
 			leader := node.
 			^ { node. response } ].
@@ -471,11 +352,11 @@ TesseraNodeCaller >> submit: aSelector with: someArguments reading: someReferenc
 
 { #category : #'the gate' }
 TesseraNodeCaller >> submitWithoutReply: aSelector with: someArguments reading: someReferences token: aToken as: aCallerName [
-	"Send a keyed request, its binding declaring someReferences for reading, to the node that answered last with authority, naming my home where I was told one, and close its connection without reading the answer: §8's lost reply. The node runs the delivery all the same. Recorded as an invocation and a dropped reply; answers the node, or nil when no connection is made."
+	"Send a keyed request, its binding declaring someReferences for reading, to the node that answered last with authority, naming my home where I was told one, and close its channel without reading the answer: §8's lost reply. The node runs the delivery all the same. Recorded as an invocation and a dropped reply; answers the node, or nil when no channel opens."
 	| node attempt client id |
 	node := leader ifNil: [ 1 ].
 	attempt := self attemptFor: aSelector with: someArguments reading: someReferences token: aToken as: aCallerName.
-	client := TesseraNodeClient connectToPort: (ports at: node).
+	client := self clientTo: node as: aCallerName.
 	client isNil ifTrue: [ ^ nil ].
 	client home: home.
 	deliveries := deliveries + 1.
@@ -492,16 +373,6 @@ TesseraNodeCaller >> writeHistory: aName configurations: someConfigurations entr
 	Transcript show: '>>> tessera-history ' , aName; cr.
 	((TesseraHistoryWriter new version: 5; yourself) linesFor: history asArray log: faults asArray entries: someEntries configurations: someConfigurations voters: ports size) do: [ :line | Transcript show: line; cr ].
 	Transcript show: '<<< tessera-history'; cr
-]
-
-{ #category : #sessions }
-TesseraNodeCaller >> closeAtAuthority: aCallerName port: aPort [
-	"Close aCallerName's session at the identity authority's process on aPort (§1.5 L823: 'close at the authority to close everywhere'; its wire's record 3; TM6's slice 6k): the authority's certification that it is closed there, or nil where the authority could not be reached or refused. The homes learn of it by their own requests for certification, not from me; the history has no event for it, as it has none for a certification (the format's version 7)."
-	| client |
-	client := TesseraAuthorityClient connectToPort: aPort within: 10000.
-	client isNil ifTrue: [ ^ nil ].
-	^ [ [ client close: (self sessionNumberOf: aCallerName) as: aCallerName ] on: Error do: [ :e | e return: nil ] ]
-		ensure: [ client close ]
 ]
 
 { #category : #history }
@@ -522,20 +393,20 @@ TesseraNodeCaller >> noteReservationsIn: someEntries [
 ]
 
 { #category : #'gate cases' }
-TesseraNodeCaller class >> retirementCaseWithPorts: someClientPorts authorityPort: anAuthorityPort deployment: aName root: aRootName classes: someNames scaled: someIntervals [
-	"TM4's slice 4g's retirement across processes (retirementCaseWithPorts:deployment:root:classes:scaled:), and with it TM6's slice 6k's session closed at the identity authority and compacted across processes (§1.5 L823, L846 to L871; ending the profile's difference 21): bob, whose session holds one completion, closes it at the authority's process on anAuthorityPort; the home's leader learns of it from its own request for certification, at the interval someIntervals' fourth names, closes the certified range (closeRange) and, once T_retire has been credited since the range's inclusion and bob's completion is retired, compacts it to a retired range (compactRange). The caller waits for both, the retired key and the retired range, for four times T_retire at most, and writes the history in the format's version 10, its reservation events from the log (noteReservationsIn:)."
+TesseraNodeCaller class >> retirementCaseWithPorts: someClientPorts authorityPort: aPort root: aRootName classes: someNames scaled: someIntervals [
+	"TM4's slice 4g's retirement across processes (§1.5 'Retirement', §1.4 rule 2): alice's request commits, its key is retried until it is answered retiredRequest, without running, and once more under another binding; the nodes run a gate run's scaled intervals { tickMicros. retireMicros. inclusionLagMicros. certificationMicros }, and the committed log every node gives is kept every 100 ms, so that the prefix a qualifying checkpoint lets the nodes drop is fetched before they drop it. With it TM6's slice 6k's session closed at the identity authority and compacted across processes (§1.5 L823, L846 to L871; ending the profile's difference 21): bob, whose session holds one completion, closes it at the authority's process on aPort; the home's leader learns of it from its own request for certification, at the interval someIntervals' fourth names, closes the certified range (closeRange) and, once T_retire has been credited since the range's inclusion and bob's completion is retired, compacts it to a retired range (compactRange). The caller waits for both, the retired key and the retired range, for four times T_retire at most, and writes the history in the format's version 10, its reservation events from the log (noteReservationsIn:)."
 	| caller first bobs bobSession closed deadline var retired var ranged var last again read configuration entries |
-	caller := self ports: someClientPorts.
+	caller := self ports: someClientPorts authorityPort: aPort.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
-	(caller sessionFor: 'alice') ifFalse: [ ^ 'no node issued the session' ].
-	(caller sessionFor: 'bob') ifFalse: [ ^ 'no node issued bob''s session' ].
+	(caller sessionFor: 'alice') ifFalse: [ ^ 'the authority issued no session' ].
+	(caller sessionFor: 'bob') ifFalse: [ ^ 'the authority issued no session to bob' ].
 	first := caller submit: #replenish: with: #(2) token: 'tm4-retire' as: 'alice' within: 60000.
 	first isNil ifTrue: [ ^ 'no node committed the request' ].
 	(first at: 2) isCommitted ifFalse: [ ^ 'unexpected: ' , (first at: 2) kind ].
 	bobs := caller submit: #replenish: with: #(1) token: 'tm6-bob' as: 'bob' within: 60000.
 	(bobs notNil and: [ (bobs at: 2) isCommitted ]) ifFalse: [ ^ 'bob''s request did not commit' ].
 	bobSession := caller sessionNumberOf: 'bob'.
-	closed := caller closeAtAuthority: 'bob' port: anAuthorityPort.
+	closed := caller closeAtAuthority: 'bob'.
 	closed isNil ifTrue: [ ^ 'the authority did not close bob''s session' ].
 	Transcript show: 'committed at node ' , first first printString , '; bob''s session ' , bobSession printString , ' closed at the authority'; cr.
 	deadline := SystemClock monotonicMillis + ((someIntervals at: 2) // 1000 * 4).
@@ -563,7 +434,7 @@ TesseraNodeCaller class >> retirementCaseWithPorts: someClientPorts authorityPor
 	entries := caller collectedEntries.
 	(entries isNil or: [ entries size < (read at: 2) revision ]) ifTrue: [
 		^ 'the log kept has a gap: a compaction dropped entries before they were fetched; the log kept: ' , caller collectedSummary , ', the read at revision ' , (read at: 2) revision printString ].
-	configuration := TesseraNodeMain scale: (TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: aName utf8Encoded) deployment: aName utf8Encoded root: aRootName classes: someNames) by: someIntervals.
+	configuration := TesseraNodeMain scale: (caller configurationOf: 1 root: aRootName classes: someNames) by: someIntervals.
 	caller noteReservationsIn: entries.
 	caller writeHistory: 'tm6-retirement' configuration: configuration entries: entries version: 10.
 	^ 'retirement: retried at node ' , retired first printString , ': ' , (retired at: 2) kind , ' ' , (retired at: 2) disposition printString
@@ -581,7 +452,7 @@ TesseraNodeCaller >> submitOrRefusal: aSelector with: someArguments token: aToke
 	deadline := SystemClock monotonicMillis + someMillis.
 	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | attempt response |
 		attempt := self attemptFor: aSelector with: someArguments reading: #() token: aToken as: aCallerName.
-		response := self deliver: [ :client | client submit: attempt ] operation: #submit: request: attempt to: node.
+		response := self deliver: [ :client | client submit: attempt ] operation: #submit: request: attempt to: node as: aCallerName.
 		(response notNil and: [ #(#committed #rejected #requestIdConflict #retiredRequest) includes: response kind ]) ifTrue: [
 			leader := node.
 			^ { node. response } ].
@@ -591,19 +462,6 @@ TesseraNodeCaller >> submitOrRefusal: aSelector with: someArguments token: aToke
 		node := self nodeAfter: node response: response.
 		SystemClock sleepMillis: 100 ].
 	^ nil
-]
-
-{ #category : #history }
-TesseraNodeCaller >> noteJournalCallsAt: aPort [
-	"The calls the non-production journal's process on aPort recorded, as the history's journal and recipient events (the format's version 9; TM6's slice 6k2), each at the time the journal handled it on my time line (now: the continuous clock); whether its notes were read. A call that found the journal's process down reached no journal and is no event, as a delivery that finds no node is none."
-	| client notes |
-	client := TesseraJournalClient connectToPort: aPort within: 10000.
-	client isNil ifTrue: [ ^ false ].
-	notes := [ [ client notes ] on: NetError, TesseraFrameError do: [ :e | e return: nil ] ] ensure: [ client close ].
-	notes isNil ifTrue: [ ^ false ].
-	notes do: [ :each |
-		faults add: { (each first - origin) // 1000 max: 0. #dispatch. each at: 2. each at: 3. each at: 4. each at: 5. each at: 6 } asReadOnlyCopy ].
-	^ true
 ]
 
 { #category : #history }
@@ -657,12 +515,12 @@ TesseraNodeCaller >> writeHistory: aName configuration: aConfiguration entries: 
 ]
 
 { #category : #'gate cases' }
-TesseraNodeCaller class >> drainCaseWithPorts: someClientPorts journalPort: aJournalPort deployment: aName root: aRootName classes: someNames quota: aByteCount [
-	"TM6's slice 6k2: §7.3's drain test across processes (L2487 to L2495), its item 4 with the journal's process killed and started again. The nodes dispatch the home's outbox to the non-production journal's process on aJournalPort under an outbox quota of aByteCount bytes for the home and its group (TesseraNodeMain dispatch:quota:). A sale's item is registered, dispatched, resolved, acknowledged and compacted; then the harness kills the journal's process (my line 'kill the journal'), and sales are admitted until one is refused NotAdmitted(OutboxBacklogExceeded), against no key (items 1 and 2), while a mutation without effects, a retry answered from its record and a strict read go on (item 3); the harness starts the journal again over its data directory (my line 'restart the journal'), which replays what it recorded; the items drain — registered, dispatched, resolved, compacted — and the refused key commits under its key (item 4). The history, in the format's version 10, holds the journal's calls as its process noted them (noteJournalCallsAt:) beside my events and the group's log."
+TesseraNodeCaller class >> drainCaseWithPorts: someClientPorts authorityPort: aPort journal: aMachineName port: aJournalPort root: aRootName classes: someNames quota: aByteCount [
+	"TM6's slice 6k2: §7.3's drain test across processes (L2487 to L2495), its item 4 with the journal's process killed and started again. The nodes dispatch the home's outbox to the non-production journal's process, on the machine aMachineName and the port aJournalPort, under an outbox quota of aByteCount bytes for the home and its group (TesseraNodeMain journal:port:outboxQuota:). A sale's item is registered, dispatched, resolved, acknowledged and compacted; then the harness kills the journal's process (my line 'kill the journal'), and sales are admitted until one is refused NotAdmitted(OutboxBacklogExceeded), against no key (items 1 and 2), while a mutation without effects, a retry answered from its record and a strict read go on (item 3); the harness starts the journal again over its data directory (my line 'restart the journal'), which replays what it recorded; the items drain — registered, dispatched, resolved, compacted — and the refused key commits under its key (item 4). The history, in the format's version 10, holds the journal's calls as its process noted them (noteCallsOfJournal:at:) beside my events and the group's log."
 	| caller stock sale var admitted var refused var count mutation retried var read again configuration entries |
-	caller := self ports: someClientPorts.
+	caller := self ports: someClientPorts authorityPort: aPort.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
-	(caller sessionFor: 'alice') ifFalse: [ ^ 'no node issued the session' ].
+	(caller sessionFor: 'alice') ifFalse: [ ^ 'the authority issued no session' ].
 	stock := caller submit: #replenish: with: #(10) token: 'tm6-drain-stock' as: 'alice' within: 60000.
 	(stock notNil and: [ stock last isCommitted ]) ifFalse: [ ^ 'the stock did not commit' ].
 	sale := caller submit: #sellOneFor: with: #(1) token: 'tm6-drain-1' as: 'alice' within: 60000.
@@ -701,12 +559,171 @@ TesseraNodeCaller class >> drainCaseWithPorts: someClientPorts journalPort: aJou
 	1 to: someClientPorts size do: [ :node | caller collectEntriesFrom: node ].
 	entries := caller collectedEntries.
 	entries isNil ifTrue: [ ^ 'the log kept has a gap: ' , caller collectedSummary ].
-	(caller noteJournalCallsAt: aJournalPort) ifFalse: [ ^ 'the journal''s notes could not be read' ].
+	(caller noteCallsOfJournal: aMachineName at: aJournalPort) ifFalse: [ ^ 'the journal''s notes could not be read' ].
 	configuration := TesseraNodeMain
-		dispatch: (TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: aName utf8Encoded) deployment: aName utf8Encoded root: aRootName classes: someNames)
+		dispatch: (caller configurationOf: 1 root: aRootName classes: someNames)
 		quota: aByteCount.
 	caller noteReservationsIn: entries.
 	caller writeHistory: 'tm6-drain' configuration: configuration entries: entries version: 10 recipient: #idempotent.
 	^ 'drain: ' , admitted printString , ' sales admitted, sale ' , refused printString , ' refused OutboxBacklogExceeded; a mutation without effects, a retry and a read went on; after the journal''s restart '
 		, (admitted + 2) printString , ' items compacted; the refused key committed; read ' , (read at: 2) result printString
+]
+
+{ #category : #'instance creation' }
+TesseraNodeCaller class >> ports: someClientPorts authorityPort: aPort [
+	"A caller of the nodes whose client ports someClientPorts lists by node id, under the identity authority on aPort, as the machine that this process's directories hold (TesseraTrustStore standingOn:suite:), under TS-1."
+	| store |
+	store := TesseraTrustStore standingOn: SystemData suite: TesseraSignedSuite new.
+	^ self new setPorts: someClientPorts connections: (TesseraConnections trust: store trust) authority: store issuerMachine port: aPort
+]
+
+{ #category : #'the gate' }
+TesseraNodeCaller class >> rootAtNode: aNode ports: someClientPorts authorityPort: aPort within: someMillis [
+	"Ask node aNode for its facts until its replica holds the root: a line saying whether it does within someMillis."
+	^ ((self ports: someClientPorts authorityPort: aPort) waitUntilBack: aNode within: someMillis)
+		ifTrue: [ 'root known at node ' , aNode printString ]
+		ifFalse: [ 'no root at node ' , aNode printString ]
+]
+
+{ #category : #initialization }
+TesseraNodeCaller >> setPorts: someClientPorts connections: someConnections authority: aMachineId port: aPort [
+	ports := someClientPorts asArray asReadOnlyCopy.
+	connections := someConnections.
+	authorityMachine := aMachineId.
+	authorityPort := aPort.
+	clients := Dictionary new.
+	sessions := Dictionary new.
+	history := OrderedCollection new.
+	faults := OrderedCollection new.
+	deliveries := 0.
+	attempts := 0.
+	origin := SystemClock continuousMicros.
+	collected := Dictionary new.
+	homeFacts := Dictionary new
+]
+
+{ #category : #channels }
+TesseraNodeCaller >> asking: aClient do: aBlock [
+	"aBlock's answer over aClient; nil when its channel breaks or the node refuses. The channel is closed then: an answer that came late would be taken for the next one's."
+	aClient home: home.
+	^ [ aBlock value: aClient ]
+		on: NetError, TesseraFrameError
+		do: [ :e |
+			aClient close.
+			e return: nil ]
+]
+
+{ #category : #channels }
+TesseraNodeCaller >> askAuthority: aBlock as: aCallerName [
+	"aBlock's answer over a channel of its own to the identity authority in the role of aCallerName; nil when no channel opens, it breaks, or the authority refuses."
+	| client |
+	client := TesseraAuthorityClient to: authorityMachine port: authorityPort role: (self roleOf: aCallerName) over: connections.
+	client isNil ifTrue: [ ^ nil ].
+	^ [ [ aBlock value: client ] on: NetError, TesseraFrameError, TesseraAuthorityRefused do: [ :e | e return: nil ] ] ensure: [ client close ]
+]
+
+{ #category : #channels }
+TesseraNodeCaller >> callers [
+	"The names of the callers for which my machine is certified, in their roles' order."
+	^ (connections trust credential roles select: [ :each | TesseraWireRoles isCaller: each ]) collect: [ :each | (each at: 2) utf8Decoded ]
+]
+
+{ #category : #channels }
+TesseraNodeCaller >> clientTo: aNode as: aCallerName [
+	"My channel to node aNode in the role of aCallerName, opened now where I hold none that is open; nil when none opens."
+	| key held client |
+	key := aNode printString , ' ' , aCallerName.
+	held := clients at: key ifAbsent: [ nil ].
+	(held notNil and: [ held isClosed not ]) ifTrue: [ ^ held ].
+	client := TesseraNodeClient
+		to: ((self deployment at: 10) at: aNode)
+		port: (ports at: aNode)
+		role: (self roleOf: aCallerName)
+		peerRole: (TesseraTrustRecords replicaOfGroup: (self deployment at: 8))
+		over: connections.
+	client isNil ifFalse: [ clients at: key put: client ].
+	^ client
+]
+
+{ #category : #history }
+TesseraNodeCaller >> configurationOf: anIndex root: aRootName classes: someNames [
+	"The configuration of the deployment's anIndex-th home as its nodes built it (TesseraNodeMain configurationFromFacts:index:root:classes:trust:), for the history's header."
+	^ TesseraNodeMain configurationFromFacts: self deployment index: anIndex root: aRootName classes: someNames trust: connections trust
+]
+
+{ #category : #accessing }
+TesseraNodeCaller >> deployment [
+	"The deployment's facts, asked of the identity authority the first time, until it answers, and judged as a node judges them (TesseraNodeMain facts:judgedBy:)."
+	deployment isNil ifTrue: [
+		deployment := TesseraNodeMain
+			facts: (TesseraNodeMain askFactsAt: authorityPort machine: authorityMachine role: (self roleOf: self callers first) over: connections)
+			judgedBy: connections trust ].
+	^ deployment
+]
+
+{ #category : #delivering }
+TesseraNodeCaller >> deliver: aBlock operation: aSelector request: aRequest to: aNode as: aCallerName [
+	"aBlock's answer over my channel to node aNode in the role of aCallerName, naming my home where I was told one, recorded: the invocation once there is a channel (aSelector, #submit:, #lookUp: or #query:, with aRequest, an attempt or a query's bytes, and the home it goes to, homeId), then the reply when a response comes. nil when no channel opens, it breaks, or the node refuses the delivery."
+	| client id response |
+	client := self clientTo: aNode as: aCallerName.
+	client isNil ifTrue: [ ^ nil ].
+	deliveries := deliveries + 1.
+	id := deliveries.
+	history add: { self now. #invoke. id. aNode. aSelector. aRequest. self homeId } asReadOnlyCopy.
+	response := self asking: client do: aBlock.
+	response class == TesseraResponse ifTrue: [ history add: { self now. #reply. id. response } asReadOnlyCopy ].
+	^ response
+]
+
+{ #category : #channels }
+TesseraNodeCaller >> roleOf: aCallerName [
+	^ TesseraTrustRecords caller: aCallerName utf8Encoded
+]
+
+{ #category : #sessions }
+TesseraNodeCaller >> closeAtAuthority: aCallerName [
+	"Close aCallerName's session at the identity authority's process (§1.5 L823: 'close at the authority to close everywhere'; its wire's record 3; TM6's slice 6k), in that caller's own role: the authority's certification that it is closed there, or nil where the authority could not be reached or refused. The homes learn of it by their own requests for certification, not from me; the history has no event for it, as it has none for a certification (the format's version 7)."
+	^ self askAuthority: [ :client | client close: (self sessionNumberOf: aCallerName) as: aCallerName ] as: aCallerName
+]
+
+{ #category : #'the authority''s outages' }
+TesseraNodeCaller class >> commitsWithPorts: someClientPorts authorityPort: aPort [
+	"TM4's slice 4f4, the caller's side of the identity authority's outages across processes (§7.2 L2383–L2387): once a node tells the root and alice's session is issued, a new request every 100 ms — replenish the stock by one under a token of its own, its answer awaited for 2 s at most — each written as 'commit <ms>' or 'unanswered <ms>', <ms> my clock; every 2 s a new session for bob, written 'session <ms> <id>' or 'no session <ms>'. Runs until its process ends."
+	| caller var count var sessionAt |
+	caller := self ports: someClientPorts authorityPort: aPort.
+	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
+	[ caller sessionFor: 'alice' ] whileFalse: [ SystemClock sleepMillis: 200 ].
+	Transcript show: 'caller ready'; cr.
+	count := 0.
+	sessionAt := caller now - 2000.
+	[ true ] whileTrue: [ | answer |
+		count := count + 1.
+		answer := caller submit: #replenish: with: #(1) token: 'outage-' , count printString as: 'alice' within: 2000.
+		Transcript show: ((answer notNil and: [ (answer at: 2) isCommitted ]) ifTrue: [ 'commit ' ] ifFalse: [ 'unanswered ' ]) , caller now printString; cr.
+		caller now - sessionAt >= 2000 ifTrue: [
+			sessionAt := caller now.
+			Transcript show: ((caller sessionFor: 'bob')
+				ifTrue: [ 'session ' , caller now printString , ' ' , (caller sessionNumberOf: 'bob') printString ]
+				ifFalse: [ 'no session ' , caller now printString ]); cr ].
+		SystemClock sleepMillis: 100 ]
+]
+
+{ #category : #history }
+TesseraNodeCaller >> noteCallsOfJournal: aMachineName at: aPort [
+	"The calls that the non-production journal's process, on the machine aMachineName and the port aPort, recorded, as the history's journal and recipient events (the format's version 9; TM6's slice 6k2), each at the time the journal handled it on my time line (now: the continuous clock); whether its notes were read. A call that found the journal's process down reached no journal and is no event, as a delivery that finds no node is none."
+	| client notes |
+	client := TesseraJournalClient to: aMachineName utf8Encoded port: aPort role: (self roleOf: self callers first) over: connections within: 10000.
+	client isNil ifTrue: [ ^ false ].
+	notes := [ [ client notes ] on: NetError, TesseraFrameError do: [ :e | e return: nil ] ] ensure: [ client close ].
+	notes isNil ifTrue: [ ^ false ].
+	notes do: [ :each |
+		faults add: { (each first - origin) // 1000 max: 0. #dispatch. each at: 2. each at: 3. each at: 4. each at: 5. each at: 6 } asReadOnlyCopy ].
+	^ true
+]
+
+{ #category : #channels }
+TesseraNodeCaller >> closeChannelsTo: aNode [
+	self callers do: [ :each | | held |
+		held := clients removeKey: aNode printString , ' ' , each ifAbsent: [ nil ].
+		held isNil ifFalse: [ held close ] ]
 ]

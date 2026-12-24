@@ -1,0 +1,291 @@
+"I hold the connections of one process of a machine (TESSERA §6.5.4; the TESSERA session's TM7 design, slice 7d): what the machine trusts and shows for itself (TesseraMachineTrust), its pools of places (TesseraChannelPools), the ports it listens on, and every link it accepted or made (TesseraChannelLink). There is no other way to a socket: whatever TESSERA's processes say to each other passes over a channel on which both sides proved who they are.
+
+A loop calls step once in each of its passes. In one look at all my connections (NetSocket class readyAmong:timeoutMillis:) I find those that have something; then I accept, at most four at a door, move on the openings that something came for or whose deadline passed, and once a second look for a channel whose keys are an hour old. Judging a peer costs signatures, so at most four openings end in one step, well or badly, and the others keep their turn. read:do: gives the loop the frames of the links it names, at most sixteen of each, and write:to: sends one. wait:millis:, on my class, lets a loop, or several of one process, rest until one of its connections has something.
+
+A link that fails is closed alone, and nothing is sent on it: my reporter hears why, the peer sees only the end. Whoever holds a link finds it closed at its next look.
+
+A client with nothing else to do takes openTo:port:role:peerRole:millis:, which waits for the open channel.
+
+I ask my trust to be told of every floor it installs, and close there, before anything more is judged or read, each channel of which the floor refuses either credential."
+Class {
+	#name : #TesseraConnections,
+	#superclass : #IdentityObject,
+	#instVars : [ 'trust', 'pools', 'doors', 'links', 'rekeyDueAt', 'reporter' ],
+	#category : 'Tessera-Net'
+}
+
+{ #category : #bounds }
+TesseraConnections class >> openingsPerStep [
+	"How many openings end in one step at most (my class comment)."
+	^ 4
+]
+
+{ #category : #'instance creation' }
+TesseraConnections class >> trust: aTrust [
+	"The connections of a process under aTrust, the pools the profile's (Appendix A, Channels and pending connections)."
+	^ self trust: aTrust pools: TesseraChannelPools new
+]
+
+{ #category : #'instance creation' }
+TesseraConnections class >> trust: aTrust pools: somePools [
+	^ self new setTrust: aTrust pools: somePools
+]
+
+{ #category : #waiting }
+TesseraConnections class >> wait: someConnections millis: milliseconds [
+	"Rest at most milliseconds, or until a connection of someConnections, a sequence of my instances in this process, has something; not at all where one holds more than was taken from it."
+	(someConnections anySatisfy: [ :each | each hasArrivals ]) ifTrue: [ ^ self ].
+	NetSocket
+		readyAmong: (someConnections inject: #() into: [ :all :each | all , each watchedPlaces ])
+		timeoutMillis: milliseconds
+]
+
+{ #category : #private }
+TesseraConnections >> acceptAt: aDoor reading: aReading [
+	"Take the connections that wait at aDoor, at most four a step; none is taken while no pending place is free. A machine without a credential that stands opens nothing: it ends them."
+	4 timesRepeat: [ | socket link |
+		socket := aDoor first acceptTimeout: 0.
+		socket isNil ifTrue: [ ^ self ].
+		link := [ TesseraChannelLink respond: socket trust: trust admitting: (aDoor at: 2) pools: pools at: aReading ]
+			on: TesseraTrustRefused, NetError
+			do: [ :e | e return: nil ].
+		link isNil
+			ifTrue: [ socket close ]
+			ifFalse: [
+				link watched.
+				link whenOpen: (aDoor at: 3).
+				links addLast: link ] ]
+]
+
+{ #category : #accessing }
+TesseraConnections >> accepted [
+	"The open links that peers made, in the order they came."
+	^ (links select: [ :each | each isOpen and: [ each isInitiator not ] ]) asArray
+]
+
+{ #category : #private }
+TesseraConnections >> advanceAt: aReading [
+	"Move on the openings that something came for, and end those whose deadline passed; those that ended, well or badly, are counted (openingsPerStep), so that a peer who sends its message byte by byte takes nobody's turn."
+	| var ended |
+	ended := 0.
+	links asArray do: [ :each |
+		(each isOpen not and: [ each isClosed not and: [ each hasArrived or: [ each isLateAt: aReading ] ] ]) ifTrue: [
+			[ each stepAt: aReading ]
+				on: NetError, TesseraFrameError, TesseraTrustRefused
+				do: [ :e | e return: (self end: each because: e) ].
+			(each isOpen or: [ each isClosed ]) ifTrue: [
+				ended := ended + 1.
+				ended >= self class openingsPerStep ifTrue: [ ^ self ] ] ] ]
+]
+
+{ #category : #ending }
+TesseraConnections >> close [
+	"Close every link and stop listening."
+	links do: [ :each | each close ].
+	doors do: [ :door | door first close ].
+	links := OrderedCollection new.
+	doors := OrderedCollection new
+]
+
+{ #category : #'making and accepting' }
+TesseraConnections >> connectTo: aMachineId port: aPort role: aRole peerRole: anotherRole millis: milliseconds [
+	"A link to aMachineId in the role anotherRole, this machine in the role aRole, over a new connection to the loopback port aPort; its channel opens in my steps. nil where nobody takes the connection within milliseconds: a peer that is down is normal. NetError for a port that was not granted; TesseraTrustRefused, and no connection is tried, where this machine holds no credential that stands (§6.5.4, 'Ending')."
+	| link |
+	link := self newLinkTo: aMachineId port: aPort role: aRole peerRole: anotherRole millis: milliseconds.
+	link isNil ifTrue: [ ^ nil ].
+	link watched.
+	^ link
+]
+
+{ #category : #ending }
+TesseraConnections >> end: aLink because: anException [
+	"Close aLink alone, and report why."
+	self end: aLink with: anException class name , ': ' , (anException messageText ifNil: [ '' ])
+]
+
+{ #category : #ending }
+TesseraConnections >> end: aLink with: aString [
+	aLink closeBecause: aString.
+	reporter isNil ifFalse: [ reporter value: aLink value: aString ]
+]
+
+{ #category : #private }
+TesseraConnections >> hasArrivals [
+	"Whether a link holds more than was taken from it."
+	^ links anySatisfy: [ :each | each isClosed not and: [ each hasArrived ] ]
+]
+
+{ #category : #'making and accepting' }
+TesseraConnections >> listenOn: aPort admitting: aBlock whenOpen: anotherBlock [
+	"Listen on the loopback port aPort, 0 for one the system chooses, and answer the port. aBlock answers whether this path admits a TesseraChannelContext (TesseraWireRoles); anotherBlock, or nil, is given each link once its channel is open. At most 64 connections of the process are pending at a time, each until its deadline (Appendix A)."
+	| listener |
+	listener := NetListener on: aPort.
+	listener pendingPlaces: TesseraProfile pendingConnectionsBound deadlineMillis: TesseraProfile openingDeadlineMicros // 1000.
+	doors addLast: { listener. aBlock. anotherBlock }.
+	^ listener port
+]
+
+{ #category : #private }
+TesseraConnections >> markArrived [
+	"Tell each link that has something, and answer the doors at which a connection waits. What readyAmong: answers stands in the order it was asked in."
+	| places found var next waiting |
+	places := self watchedPlaces.
+	places isEmpty ifTrue: [ ^ #() ].
+	found := NetSocket readyAmong: places timeoutMillis: 0.
+	next := 1.
+	waiting := OrderedCollection new.
+	doors do: [ :door |
+		(next <= found size and: [ (found at: next) == door first ]) ifTrue: [
+			waiting addLast: door.
+			next := next + 1 ] ].
+	links do: [ :each |
+		(next <= found size and: [ (found at: next) == each socket ]) ifTrue: [
+			each arrived.
+			next := next + 1 ] ].
+	^ waiting
+]
+
+{ #category : #ending }
+TesseraConnections >> meetFloor: aFloor [
+	"aFloor was just installed: end each open channel of which it refuses either credential, with whatever had arrived on it (§6.5.4, 'Ending')."
+	links asArray do: [ :each |
+		(each isOpen and: [ each channel isRefusedBy: aFloor ]) ifTrue: [ self end: each with: 'the floor refuses a credential of this channel' ] ]
+]
+
+{ #category : #private }
+TesseraConnections >> newLinkTo: aMachineId port: aPort role: aRole peerRole: anotherRole millis: milliseconds [
+	| began socket link |
+	(trust stands: trust credential) ifFalse: [ ^ TesseraTrustRefused new signal: 'this machine''s own credential does not stand' ].
+	began := self reading.
+	socket := NetSocket connectToPort: aPort timeoutMillis: milliseconds.
+	socket isNil ifTrue: [ ^ nil ].
+	link := [ TesseraChannelLink initiate: socket trust: trust role: aRole to: aMachineId role: anotherRole pools: pools at: began ]
+		ifCurtailed: [ socket close ].
+	links addLast: link.
+	^ link
+]
+
+{ #category : #accessing }
+TesseraConnections >> openCount [
+	"How many of my links are open, accepted and made."
+	^ links inject: 0 into: [ :sum :each | each isOpen ifTrue: [ sum + 1 ] ifFalse: [ sum ] ]
+]
+
+{ #category : #'making and accepting' }
+TesseraConnections >> openTo: aMachineId port: aPort role: aRole peerRole: anotherRole millis: milliseconds [
+	"The open link to aMachineId, as connectTo:port:role:peerRole:millis: names it, waiting until its channel is open: for a client with nothing else to do. nil where nobody takes the connection. A failure is signalled: a NetError where the peer ends it, as it does where it refuses this machine, whose reason it does not say; TesseraTrustRefused where this machine refuses the peer or itself."
+	| link |
+	self sweep.
+	link := self newLinkTo: aMachineId port: aPort role: aRole peerRole: anotherRole millis: milliseconds.
+	link isNil ifTrue: [ ^ nil ].
+	link openWaiting.
+	^ link
+]
+
+{ #category : #accessing }
+TesseraConnections >> openingCount [
+	"How many of my links are still opening."
+	^ links inject: 0 into: [ :sum :each | (each isOpen or: [ each isClosed ]) ifTrue: [ sum ] ifFalse: [ sum + 1 ] ]
+]
+
+{ #category : #accessing }
+TesseraConnections >> pools [
+	^ pools
+]
+
+{ #category : #messages }
+TesseraConnections >> read: someLinks do: aBlock [
+	"Value aBlock with a link and a payload for each whole frame that the open links of someLinks hold, at most sixteen of each link. A link that ended, carries a damaged frame (§7.3), or whose message aBlock refuses with a TesseraFrameError or TesseraTrustRefused, is closed alone."
+	someLinks asArray do: [ :each |
+		(each isOpen and: [ each hasArrived ]) ifTrue: [
+			[ self readFrom: each do: aBlock ]
+				on: NetError, TesseraFrameError, TesseraTrustRefused
+				do: [ :e | e return: (self end: each because: e) ] ] ]
+]
+
+{ #category : #private }
+TesseraConnections >> readFrom: aLink do: aBlock [
+	16 timesRepeat: [ | payload |
+		payload := aLink nextPayload.
+		payload isNil ifTrue: [ ^ self ].
+		aBlock value: aLink value: payload.
+		(aLink isClosed or: [ aLink isPaused ]) ifTrue: [ ^ self ] ].
+	aLink lookAgain
+]
+
+{ #category : #stepping }
+TesseraConnections >> reading [
+	"The machine's monotonic timer, in microseconds."
+	^ SystemClock monotonicMillis * 1000
+]
+
+{ #category : #private }
+TesseraConnections >> rekeyAt: aReading [
+	"Once a second: the channels whose keys are an hour old get new ones (TesseraChannelLink rekeyIfDueAt:)."
+	aReading >= rekeyDueAt ifFalse: [ ^ self ].
+	rekeyDueAt := aReading + 1000000.
+	links asArray do: [ :each |
+		[ each rekeyIfDueAt: aReading ] on: NetError do: [ :e | e return: (self end: each because: e) ] ]
+]
+
+{ #category : #initialization }
+TesseraConnections >> reporter: aBlock [
+	"Value aBlock with a link and a text whenever a link ended by a failure or a floor."
+	reporter := aBlock
+]
+
+{ #category : #initialization }
+TesseraConnections >> setTrust: aTrust pools: somePools [
+	trust := aTrust.
+	pools := somePools.
+	doors := OrderedCollection new.
+	links := OrderedCollection new.
+	rekeyDueAt := 0.
+	reporter := nil.
+	trust whenFloorRises: [ :floor | self meetFloor: floor ]
+]
+
+{ #category : #stepping }
+TesseraConnections >> step [
+	"One pass over my connections (my class comment)."
+	self stepAt: self reading
+]
+
+{ #category : #stepping }
+TesseraConnections >> stepAt: aReading [
+	| waiting |
+	self sweep.
+	waiting := self markArrived.
+	waiting do: [ :door | self acceptAt: door reading: aReading ].
+	self advanceAt: aReading.
+	self rekeyAt: aReading
+]
+
+{ #category : #private }
+TesseraConnections >> sweep [
+	"Forget the links that are closed."
+	(links anySatisfy: [ :each | each isClosed ]) ifTrue: [ links := links reject: [ :each | each isClosed ] ]
+]
+
+{ #category : #accessing }
+TesseraConnections >> trust [
+	^ trust
+]
+
+{ #category : #private }
+TesseraConnections >> watchedPlaces [
+	"My listeners, then the sockets of my links that are neither closed nor paused."
+	^ (doors collect: [ :door | door first ]) asArray , ((links reject: [ :each | each isClosed or: [ each isPaused ] ]) collect: [ :each | each socket ]) asArray
+]
+
+{ #category : #messages }
+TesseraConnections >> write: aPayload to: aLinkOrNil [
+	"Send aPayload as one frame; whether it went. It does not without an open link, and a link that fails is closed. TesseraFrameError for a payload beyond the frame bound, the link as it was."
+	(aLinkOrNil isNil or: [ aLinkOrNil isOpen not ]) ifTrue: [ ^ false ].
+	^ [ aLinkOrNil write: aPayload.
+		true ]
+		on: NetError
+		do: [ :e |
+			self end: aLinkOrNil because: e.
+			e return: false ]
+]

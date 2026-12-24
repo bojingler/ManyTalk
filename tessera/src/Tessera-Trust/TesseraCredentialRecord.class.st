@@ -63,3 +63,9 @@ TesseraCredentialRecord >> setIdentity: anIdentity suite: aNumber epoch: anEpoch
 TesseraCredentialRecord >> suiteNumber [
 	^ suite
 ]
+
+{ #category : #testing }
+TesseraCredentialRecord >> hasRole: aRole [
+	"Whether the credential holds aRole, [role, scope] (TesseraTrustRecords)."
+	^ self roles includes: aRole
+]

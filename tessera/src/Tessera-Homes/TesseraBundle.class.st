@@ -113,12 +113,8 @@ TesseraBundle >> setKind: aKind lineage: aLineage timeline: aTimeline home: aHom
 
 { #category : #statements }
 TesseraBundle >> signedBy: aCredential group: aGroupNumber suite: aSuite [
-	"A copy of this answer with its statement, signed under aSuite as the machine of aCredential, by the key that machine's name names (statementRecordBy:group:suite:; TesseraTrustSuite keyNameOfMachine:; the open suite TS-0 signs nothing and looks for no key), and with that credential's signed form, which travels with the reply (§1.2 rule 5; TM5's slice 5b3)."
-	^ self
-		basicCopyWithStatement: (aSuite
-			signRecord: (self statementRecordBy: aCredential group: aGroupNumber suite: aSuite)
-			key: (TesseraTrustSuite keyNameOfMachine: aCredential machineId))
-		credential: aCredential signed
+	"signedBy:group:suite:key: under the machine's first key pair (TesseraTrustSuite keyNameOfMachine:): for the open suite TS-0, which signs nothing and looks for no key, in a simulated world and in tests."
+	^ self signedBy: aCredential group: aGroupNumber suite: aSuite key: (TesseraTrustSuite keyNameOfMachine: aCredential machineId)
 ]
 
 { #category : #accessing }
@@ -170,4 +166,12 @@ TesseraBundle >> credential [
 { #category : #initialization }
 TesseraBundle >> setCredential: someBytes [
 	credential := someBytes
+]
+
+{ #category : #statements }
+TesseraBundle >> signedBy: aCredential group: aGroupNumber suite: aSuite key: aKeyName [
+	"A copy of this answer with its statement, signed under aSuite as the machine of aCredential by its private key named aKeyName (statementRecordBy:group:suite:), and with that credential's signed form, which travels with the reply (§1.2 rule 5; TM5's slice 5b3)."
+	^ self
+		basicCopyWithStatement: (aSuite signRecord: (self statementRecordBy: aCredential group: aGroupNumber suite: aSuite) key: aKeyName)
+		credential: aCredential signed
 ]

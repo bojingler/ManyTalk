@@ -5978,3 +5978,38 @@ them. [deploying.md](../../tessera/docs/deploying.md) has the steps.
   mistake does not make two authorities of one lineage.
 - **Issued out of band is on record as such** (`how` 5 in record 94), so that an operator can see
   later which machines never enrolled over a connection.
+
+## Implementation notes of slice 7d, second part (every process speaks over channels; TM7; 2026-12-24)
+
+The voters' wire, the authority's, the callers' and the journal's run on slice 7c's carrier, and the
+processes use the keys and credentials of slice 7e. [deploying.md](../../tessera/docs/deploying.md)
+has the operator's side.
+
+- **No unprotected way in.** Every connection of every loop and client is a `TesseraChannelLink`,
+  whatever the suite. The tests in one image run the same path with `TesseraDigestSuite`, so there is
+  no second path that a mistake could leave open.
+- **The channel says who speaks.** The voters' greeting is gone: the peer's machine says which voter
+  it is, and a message that names another voter as its sender ends the channel.
+- **A node relays no question for a session** (this replaces TM3's and TM4's notes). A channel proves
+  its peer to the machine at its other end and to nobody else, so a relayed question would be a
+  claim about a third machine without a signature. A caller has a channel to the authority.
+- **The callers' server has a Task, a trust and connections of its own.** A write to a caller that
+  reads nothing can block, and that must not stop the voter. The server never waits for a home: a
+  delivery's reply cell is looked at each pass, one delivery outstanding a channel.
+- **A second Task of a machine trusts what the first does and nothing newer.** `TesseraMachineTrust
+  facts` hands over the provisioning, the floor and the credential; the copy refuses a floor or a
+  credential it does not hold already, since it has no store to record one in first. Slice 7g brings
+  floors to it.
+- **A process refuses to start rather than run without proof**: no provisioning, no credential that
+  stands, a certified key that is not in the key directory, or a node on another voter's machine.
+- **A lookup's answer names the credential of the channel** it came on, not a signed statement: the
+  authority answered this node itself (§1.2 rule 5, 'The lookup').
+- **A supplier's credential is judged at every fetch** under the issuer's key, then its statement
+  under it. What that costs is measured with slice 7g, where a floor may change it in between.
+- **The committed log is evidence, not service.** It holds what every caller asked, so a node gives it
+  only where it was started with `givesEvidence: true`.
+- **The gate across processes runs under TS-1.** `tessera_nodes.rs` carries out the operator's steps
+  once a run and copies each machine's directories to every case; its six cases pass and the checker
+  accepts their four histories. The histories' header names no suite, and the checker judges no
+  signature: that the channels refuse is the unit tests', and from slice 7j's second peer on, the
+  two-peer run's.

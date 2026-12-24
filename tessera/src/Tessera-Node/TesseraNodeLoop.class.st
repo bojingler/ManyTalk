@@ -1,16 +1,18 @@
-"I am one TESSERA node's loop (the TESSERA session's TM3 design, slice 3c): I own everything of the node that blocks — its voter (TesseraRaftNode) over its store (a TesseraFileStore over the process's data directory), the listener its peers connect to, its connections to them and its deadlines — and I run in the one process that holds them (a connection is its process's, WS-MV3b), never in an actor, whose waiting turn would block its mailbox. Each pass (pass) answers the questions on my inbox — the home replica's port (TesseraNodeLogPort) and a controller put them there —, takes the connections peers made, reads every whole frame their connections hold (TesseraFrameReader; never waiting for one) and steps the voter on each message, fires the voter's deadlines, performs what the voter asks — a message written as a frame (TesseraPeerWire) on my connection to that peer, the home's waiting proposal answered on its reply cell once the voter committed it ({ index. term }) or left leadership first (#lost), the home told when the voter is elected (led) —, connects to every peer I hold no connection to once its backoff has passed, wakes the home where it asked to be woken (wake:) — a wake of the ledger's schedule that falls due while the home's proposal waits going on that proposal's reply cell, where the waiting turn takes it, since a tick may be proposed while an entry of the home is unresolved (wakeWaitingProposal:; §1.2; TM5's slice 5e5a) —, and tells the home to apply what the voter committed (applyThrough:, §2.2). A message to a peer I hold no connection to is lost, as Raft allows: the voter sends again; so is one beyond the frame bound, such as a checkpoint larger than a frame, which I note (#unsent). The home's ticks and inclusion records (§1.5) are appended by the voter as leader, which takes its commit index and then my monotonic clock's reading in microseconds (proposeTick:into:, proposeInclusion:into:); nobody waits for their commit, and the home is answered the position each was appended at, or nil, so that the entry it proposes next names the revision it will be applied at (TesseraHome nextRevision; TM5's slice 5e5a). The home's full checkpoints (TM4's slice 4b) go to the voter's store on its question; after an inclusion record the store drops its log's prefix through the cut (#compactThrough, TM4's slice 4b2), committed entries some of which are gone are answered #compacted, and a leader's checkpoint the voter installs in place of entries is noted (#installed). Time is milliseconds since I started; timing is the voter's { electionMin. electionMax. heartbeat. batch } in milliseconds, the batch small enough that an append of entries at the entry bound fits a frame. stop answers the waiting proposal #lost, sets the life cell to 2 — so that the home's port answers its questions itself from then on and never waits on a loop that is gone —, answers what is still on the inbox, detaches the voter from its store and closes every connection. run: runs loops pass after pass, passMillis apart at least, until each is stopped: one in a node's process, three in one process for a test in one image.
+"I am one TESSERA node's loop (the TESSERA session's TM3 design, slice 3c): I own everything of the node that blocks — its voter (TesseraRaftNode) over its store (a TesseraFileStore over the process's data directory), the connections of its machine (TesseraConnections) and its deadlines — and I run in the one process that holds them (a connection is its process's, WS-MV3b), never in an actor, whose waiting turn would block its mailbox. Each pass (pass) answers the questions on my inbox — the home replica's port (TesseraNodeLogPort) and a controller put them there —, steps the connections, reads every whole frame that the peers' channels hold and steps the voter on each message, fires the voter's deadlines, performs what the voter asks — a message written as a frame (TesseraPeerWire) on my channel to that peer, the home's waiting proposal answered on its reply cell once the voter committed it ({ index. term }) or left leadership first (#lost), the home told when the voter is elected (led) —, connects to every peer I hold no connection to once its backoff has passed, wakes the home where it asked to be woken (wake:) — a wake of the ledger's schedule that falls due while the home's proposal waits going on that proposal's reply cell, where the waiting turn takes it, since a tick may be proposed while an entry of the home is unresolved (wakeWaitingProposal:; §1.2; TM5's slice 5e5a) —, and tells the home to apply what the voter committed (applyThrough:, §2.2). A message to a peer to which no channel of mine is open is lost, as Raft allows: the voter sends again; so is one beyond the frame bound, such as a checkpoint larger than a frame, which I note (#unsent). The home's ticks and inclusion records (§1.5) are appended by the voter as leader, which takes its commit index and then my monotonic clock's reading in microseconds (proposeTick:into:, proposeInclusion:into:); nobody waits for their commit, and the home is answered the position each was appended at, or nil, so that the entry it proposes next names the revision it will be applied at (TesseraHome nextRevision; TM5's slice 5e5a). The home's full checkpoints (TM4's slice 4b) go to the voter's store on its question; after an inclusion record the store drops its log's prefix through the cut (#compactThrough, TM4's slice 4b2), committed entries some of which are gone are answered #compacted, and a leader's checkpoint the voter installs in place of entries is noted (#installed). Time is milliseconds since I started; timing is the voter's { electionMin. electionMax. heartbeat. batch } in milliseconds, the batch small enough that an append of entries at the entry bound fits a frame. stop answers the waiting proposal #lost, sets the life cell to 2 — so that the home's port answers its questions itself from then on and never waits on a loop that is gone —, answers what is still on the inbox, detaches the voter from its store and closes every connection. run: runs loops pass after pass until each is stopped, resting between two until a connection of one has something, passMillis at most: one in a node's process, three in one process for a test in one image.
 
-Under fencing mechanism 3 (§6.4.3; TM4's slice 4f4) my owner gives me, before I start, my voter's lease holder and the identity authority's port (lease:authorityPort:): the holder becomes my voter's fence and reads the clock that counts through sleep afresh whenever it is asked (TesseraLeaseHolder timer:, hood item H13; L2708). Each pass, after my peers' frames and before the voter's deadlines, I read what the authority sent on my connection to it (readAuthority): a grant the holder takes (take:) makes the voter validate what it holds durably (revalidate), so that a voter whose lease had lapsed reports again at once; a further range of the home's reservations goes to the home (rangeGranted:; TM4's slice 4f5), the answer to a request the home put on my inbox (#wantRange) that I sent on the same connection (askRange:), or lost with it; the runs closed at the authority go to the home as a simulated world gives them (worldCertified:, which ends the home's leadership where a closure's commit finds it lost; TM6's slices 6c and 6k2); a refusal is noted. After the voter's actions I take the holder's validations, which no oracle reads in a process (counted for status), and, once its due time has come, send the request the holder has due (serviceLease) — a new one, or a repeat under the same ID on Appendix A's backoff — on my connection to the authority, which I make after a backoff when I hold none; a request is asked of the holder only while I hold a connection, and one lost with its connection is repeated on the holder's backoff. Without a holder I am TM3's plain loop. status's ninth element is { live. milliseconds remaining. validations } under a holder, nil without one.
+The voters speak over channels (§6.5.4; TM7's slice 7d): my owner gives me, before I listen, the connections of my machine, which is certified as a replica of my group, and the machine identity of every voter (connections:machines:group:). I open one channel to each peer, on which I send alone, and accept one from each, on which I read alone; a new one from a voter takes the place of its older one, whose other end may have been gone for long. A peer's machine says which voter it is, and a message that names another voter as its sender ends the channel.
+
+Under fencing mechanism 3 (§6.4.3; TM4's slice 4f4) my owner gives me, before I start, my voter's lease holder and the identity authority's machine and port (lease:authority:port:): the holder becomes my voter's fence and reads the clock that counts through sleep afresh whenever it is asked (TesseraLeaseHolder timer:, hood item H13; L2708). Each pass, after my peers' frames and before the voter's deadlines, I read what the authority sent on my channel to it (readAuthority): a grant the holder takes (take:) makes the voter validate what it holds durably (revalidate), so that a voter whose lease had lapsed reports again at once; a further range of the home's reservations goes to the home (rangeGranted:; TM4's slice 4f5), the answer to a request the home put on my inbox (#wantRange) that I sent on the same channel (askRange:), or lost with it; the runs closed at the authority go to the home as a simulated world gives them (worldCertified:, which ends the home's leadership where a closure's commit finds it lost; TM6's slices 6c and 6k2); a refusal is noted. After the voter's actions I take the holder's validations, which no oracle reads in a process (counted for status), and, once its due time has come, send the request the holder has due (serviceLease) — a new one, or a repeat under the same ID on Appendix A's backoff — on my channel to the authority, which I make after a backoff when I hold none; a request is asked of the holder only while that channel is open, and one lost with it is repeated on the holder's backoff. Without a holder I am TM3's plain loop. status's ninth element is { live. milliseconds remaining. validations } under a holder, nil without one.
 
 Several homes of my group (TM5's slice 5i1): homes holds { home ID. replica } for each home whose replica runs on my node, in the order the homes opened (address:peers:group:store:homes:timing:); a node of one home holds { nil. replica }, which takes every question as its one home's (address:peers:group:store:home:timing:). Each home has at most one waiting proposal (pending, by the home its proposal names; §1.2, one unresolved entry per home), so that a proposal of one home leaves another's waiting: a commit answers each whose entry it reached, leaving leadership answers them all #lost. applyThrough: and led go to every replica; a wake to the replica whose port asked for it (TesseraNodeLogPort home), or onto that home's waiting proposal alone; a further range to the home the authority's answer names (replicaOf:). The store is told the homes (TesseraFileStore homes:), so that a compaction keeps what each of them still needs.
 
-Staging across the homes of my node (TM5's slice 5i2, T52): my replicas take their turns as a simulated group's do (TesseraHome worldServe:, worldFetched:token:, worldObserved:token:, worldLookedUp:token:, worldWake:), a home whose queue still holds ready groups asking for its next turn through its port (#serve; TesseraNodeLogPort yieldServing:), and I never wait on a replica. A stager's fetch (#fetch) goes to my replica of the fetched object's home as a delivery ({ fetch. #fetch:. { #stager. replica. token. credential. group } }), whose answer the supplier's port signs with supplier — the signed machine credential of my node as a replica of my group, and the group's number, which my owner gives me from the deployment's facts (supplierCredential:group:; TesseraNodeMain machineCredentialFrom:node:) — and sends to the stager; a request for observations of publication (#observe) goes to my replica of the observed home as a delivery, its answer carrying the same credential. A lookup (#lookUp) waits in lookups, { home. token. oids } each, until the authority answers it on my connection to it, and goes again on each new connection; its answer goes to the home it names as a TesseraLookupAnswer. #groupOf answers my group's number for a home I run a replica of, nil for any other. #rangeOf answers the record { home. low. high } of the first reservation of OIDs of a home of my deployment that holds an OID, from the records my owner gives me before I start (ranges, firstRanges:; TESSERA v1.6, slice 5m), nil for any other OID: what a replica routes a declared OID by before it looks it up at the authority (§1.2 rule 5, L445). Without supplier, fetches and observations are dropped, and a stager's deadline ends the staging.
+Staging across the homes of my node (TM5's slice 5i2, T52): my replicas take their turns as a simulated group's do (TesseraHome worldServe:, worldFetched:token:, worldObserved:token:, worldLookedUp:token:, worldWake:), a home whose queue still holds ready groups asking for its next turn through its port (#serve; TesseraNodeLogPort yieldServing:), and I never wait on a replica. A stager's fetch (#fetch) goes to my replica of the fetched object's home as a delivery ({ fetch. #fetch:. { #stager. replica. token. supplier } }), whose answer the supplier's port signs as supplier — under the credential of my machine as a replica of my group, with its key, as my connections' trust holds them now — and sends to the stager; a request for observations of publication (#observe) goes to my replica of the observed home as a delivery, its answer carrying the same credential. A lookup (#lookUp) waits in lookups, { home. token. oids } each, until the authority answers it on my channel to it, and goes again on each new one; its answer goes to the home it names as a TesseraLookupAnswer, with what the channel says of the machine that answered. #groupOf answers my group's number for a home I run a replica of, nil for any other. #rangeOf answers the record { home. low. high } of the first reservation of OIDs of a home of my deployment that holds an OID, from the records my owner gives me before I start (ranges, firstRanges:; TESSERA v1.6, slice 5m), nil for any other OID: what a replica routes a declared OID by before it looks it up at the authority (§1.2 rule 5, L445).
 
-The non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1778): where my owner gives me its port before I start (journalPort:), a home's call to the test journal or the test recipient (#wantDispatch, its port's wantDispatch:) goes on my connection to that process (TesseraJournalLink), whose answers I give each pass, after the authority's, to the home they name as a simulated world gives them (worldDispatched:). Without a journal's port, or while its process cannot be reached, every call is answered #(#unavailable) at once, and a call outstanding on a connection that ends is answered #(#lost), so that no effect stays busy at its leader."
+The non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1778): where my owner gives me its machine and port before I start (journal:port:), a home's call to the test journal or the test recipient (#wantDispatch, its port's wantDispatch:) goes on my channel to that role of the process (TesseraJournalLink), whose answers I give each pass, after the authority's, to the home they name as a simulated world gives them (worldDispatched:). Without a journal, or while its process cannot be reached, every call is answered #(#unavailable), and a call outstanding on a channel that ends is answered #(#lost), so that no effect stays busy at its leader."
 Class {
 	#name : #TesseraNodeLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'listener', 'ports', 'outgoing', 'retryAt', 'readers', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authorityPort', 'authority', 'authorityReader', 'authorityRetryAt', 'leaseDueAt', 'validations', 'supplier', 'lookups', 'ranges', 'journalLink' ],
+	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'connections', 'machines', 'groupNumber', 'ports', 'outgoing', 'retryAt', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authorityMachine', 'authorityPort', 'authority', 'authorityRetryAt', 'leaseDueAt', 'validations', 'lookups', 'ranges', 'journalLinks' ],
 	#category : 'Tessera-Node'
 }
 
@@ -46,7 +48,7 @@ TesseraNodeLoop class >> passMillis [
 
 { #category : #running }
 TesseraNodeLoop class >> run: someLoops [
-	"Start the loops, then run them pass after pass until each is stopped; answer how many passes ran. A pass shorter than passMillis is followed by a sleep for the rest, the clock read once for it: read twice, a pass that ends at its limit could ask for a sleep of no time or less, which SystemClock refuses (the gate's first full check, 2026-12-02, lost two loops so). However the run ends — a failure, a cancellation — every loop is stopped, so that no home's port waits on a loop that is gone."
+	"Start the loops, then run them pass after pass until each is stopped; answer how many passes ran. A pass shorter than passMillis is followed by a rest, which ends as soon as a connection of a loop has something, and at passMillis at the latest, when the inboxes are looked at again; the clock is read once for it: read twice, a pass that ends at its limit could ask for a rest of less than no time. However the run ends — a failure, a cancellation — every loop is stopped, so that no home's port waits on a loop that is gone."
 	| var passes |
 	passes := 0.
 	[ someLoops do: [ :each | each start ].
@@ -55,18 +57,9 @@ TesseraNodeLoop class >> run: someLoops [
 		someLoops do: [ :each | each isStopped ifFalse: [ each pass ] ].
 		passes := passes + 1.
 		rest := self passMillis - (SystemClock monotonicMillis - began).
-		rest > 0 ifTrue: [ SystemClock sleepMillis: rest ] ] ]
+		rest > 0 ifTrue: [ TesseraConnections wait: (someLoops collect: [ :each | each connections ]) millis: rest ] ] ]
 		ensure: [ someLoops do: [ :each | each isStopped ifFalse: [ each stop ] ] ].
 	^ passes
-]
-
-{ #category : #connections }
-TesseraNodeLoop >> acceptPeers [
-	"Take the connections peers made since the last pass, at most four a pass."
-	4 timesRepeat: [ | socket |
-		socket := listener acceptTimeout: 0.
-		socket isNil ifTrue: [ ^ self ].
-		readers add: (TesseraFrameReader on: socket) ]
 ]
 
 { #category : #inbox }
@@ -154,47 +147,26 @@ TesseraNodeLoop >> committed: anIndex [
 
 { #category : #connections }
 TesseraNodeLoop >> connect: aPeer [
-	"One attempt, at most connectMillis, then my hello; the next attempt after the backoff. A port not granted (T32) is a NetError, kept as an event."
-	| socket |
+	"One attempt, at most connectMillis; the channel opens in the passes that follow, and the next attempt is made after the backoff. A port not granted (T32), and a credential of mine that no longer stands, are kept as an event."
+	| link |
 	retryAt at: aPeer put: self now + self class backoffMillis.
-	socket := [ NetSocket connectToPort: (ports at: aPeer) timeoutMillis: self class connectMillis ]
-		on: NetError
-		do: [ :e | e return: (self note: { #refused. aPeer. e messageText }) ].
-	(socket isKindOf: NetSocket) ifFalse: [ ^ self ].
-	[ TesseraFrames write: (TesseraPeerWire helloBytes: group node: id) on: socket.
-	outgoing at: aPeer put: socket ]
-		on: NetError
-		do: [ :e | e return: socket close ]
+	link := [ connections connectTo: (machines at: aPeer) port: (ports at: aPeer) role: self role peerRole: self role millis: self class connectMillis ]
+		on: NetError, TesseraTrustRefused
+		do: [ :e |
+			self note: { #refused. aPeer. e messageText }.
+			e return: nil ].
+	link isNil ifFalse: [ outgoing at: aPeer put: link ]
 ]
 
 { #category : #connections }
 TesseraNodeLoop >> connectPeers [
-	"Connect to every peer I hold no connection to once its backoff has passed."
-	peers do: [ :each |
+	"Forget the connections to peers that ended, and connect to every peer I hold none to once its backoff has passed."
+	peers do: [ :each | | link |
+		link := outgoing at: each ifAbsent: [ nil ].
+		(link notNil and: [ link isClosed ]) ifTrue: [
+			outgoing removeKey: each.
+			retryAt at: each put: self now + self class backoffMillis ].
 		((outgoing includesKey: each) not and: [ self now >= (retryAt at: each ifAbsent: [ 0 ]) ]) ifTrue: [ self connect: each ] ]
-]
-
-{ #category : #connections }
-TesseraNodeLoop >> disconnect: aPeer [
-	| socket |
-	socket := outgoing removeKey: aPeer ifAbsent: [ nil ].
-	socket isNil ifFalse: [ socket close ].
-	retryAt at: aPeer put: self now + self class backoffMillis
-]
-
-{ #category : #connections }
-TesseraNodeLoop >> drop: aReader [
-	readers remove: aReader ifAbsent: [ nil ].
-	aReader close
-]
-
-{ #category : #connections }
-TesseraNodeLoop >> greet: aReader with: aPayload [
-	"A connection's first frame: a hello of a peer of my group."
-	| hello |
-	hello := TesseraPeerWire helloOf: aPayload.
-	(hello notNil and: [ hello first = group and: [ peers includes: hello last ] ]) ifFalse: [ ^ TesseraFrameError new signal: 'a connection that does not begin with a peer''s hello' ].
-	aReader peer: hello last
 ]
 
 { #category : #inbox }
@@ -215,9 +187,14 @@ TesseraNodeLoop >> isStopped [
 
 { #category : #connections }
 TesseraNodeLoop >> listenOn: aPort [
-	"Listen for my peers on the loopback port aPort, 0 for one the system chooses; answer the port."
-	listener := NetListener on: aPort.
-	^ listener port
+	"Listen on the loopback port aPort, 0 for one the system chooses, for the voters of my group and nobody else (§6.5.3, 'Role confinement'); answer the port."
+	| others number |
+	others := (peers collect: [ :each | machines at: each ]) asArray.
+	number := groupNumber.
+	^ connections
+		listenOn: aPort
+		admitting: [ :context | TesseraWireRoles admitsVoter: context group: number machines: others ]
+		whenOpen: [ :link | self voterConnected: link ]
 ]
 
 { #category : #voter }
@@ -244,12 +221,12 @@ TesseraNodeLoop >> now [
 
 { #category : #running }
 TesseraNodeLoop >> pass [
-	"One round: the inbox, new peers, the peers' frames, the authority's grants, the journal's answers, the voter's deadlines, what the voter asked for, the lease's request, the connections to peers, the home's wakes, the home's notice."
+	"One round: the inbox, the connections stepped, the peers' frames, the authority's grants, the journal's answers, the voter's deadlines, what the voter asked for, the lease's request, the connections to peers, the home's wakes, the home's notice."
 	| actions |
 	actions := OrderedCollection new.
 	self serveInboxInto: actions.
 	stopped ifTrue: [ ^ self ].
-	self acceptPeers.
+	connections step.
 	self readPeersInto: actions.
 	self readAuthority.
 	self readJournal.
@@ -298,32 +275,20 @@ TesseraNodeLoop >> raft [
 ]
 
 { #category : #connections }
-TesseraNodeLoop >> read: aReader into: someActions [
-	"At most 16 frames of one connection: its hello first, then its peer's messages, each stepped by the voter at once."
-	16 timesRepeat: [ | payload |
-		payload := aReader nextPayload.
-		payload isNil ifTrue: [ ^ self ].
-		aReader peer isNil
-			ifTrue: [ self greet: aReader with: payload ]
-			ifFalse: [ self receive: payload on: aReader into: someActions ] ]
-]
-
-{ #category : #connections }
 TesseraNodeLoop >> readPeersInto: someActions [
-	"The whole frames every peer's connection holds; a connection that ends or carries a damaged frame (§7.3), or anything but its peer's hello and messages, is closed."
-	readers copy do: [ :each |
-		[ self read: each into: someActions ]
-			on: NetError, TesseraFrameError
-			do: [ :e | e return: (self drop: each) ] ]
+	"The whole frames that every channel of a peer holds, at most sixteen of each, each stepped by the voter at once; a channel that ends, carries a damaged frame (§7.3), or anything but its peer's messages, is closed. On a channel that I made nobody else sends: it is read so that its end is noticed."
+	connections read: connections accepted do: [ :link :payload | self receive: payload on: link into: someActions ].
+	connections read: outgoing values do: [ :link :payload | TesseraFrameError new signal: 'a frame on a channel that carries only this node''s messages' ]
 ]
 
 { #category : #connections }
-TesseraNodeLoop >> receive: aPayload on: aReader into: someActions [
-	"A message of the connection's peer, stepped by the voter."
-	| message |
+TesseraNodeLoop >> receive: aPayload on: aLink into: someActions [
+	"A message of the channel's peer, stepped by the voter."
+	| message peer |
 	message := TesseraPeerWire messageOf: aPayload.
-	(message notNil and: [ (message at: 3) = aReader peer ]) ifFalse: [ ^ TesseraFrameError new signal: 'a frame that is no message of its peer' ].
-	raft receive: message from: aReader peer at: self now random: random into: someActions
+	peer := self peerOf: aLink.
+	(message notNil and: [ (message at: 3) = peer ]) ifFalse: [ ^ TesseraFrameError new signal: 'a frame that is no message of its peer' ].
+	raft receive: message from: peer at: self now random: random into: someActions
 ]
 
 { #category : #inbox }
@@ -334,15 +299,15 @@ TesseraNodeLoop >> reply: aValue to: aCellReference [
 
 { #category : #connections }
 TesseraNodeLoop >> send: aMessage to: aPeer [
-	"Write the message as one frame on my connection to aPeer; without one it is lost (the voter sends again), and a connection that fails is closed, to be made again after the backoff. A message beyond the frame bound — a checkpoint larger than a frame (TM4's slice 4b2) — is lost too, and noted ({ #unsent. name. peer })."
-	| socket |
-	socket := outgoing at: aPeer ifAbsent: [ nil ].
-	socket isNil ifTrue: [ ^ self ].
-	[ TesseraFrames write: (TesseraPeerWire bytesOf: aMessage) on: socket ]
-		on: NetError, TesseraFrameError
-		do: [ :e | e return: ((e isKindOf: TesseraFrameError)
-			ifTrue: [ self note: { #unsent. aMessage first. aPeer } ]
-			ifFalse: [ self disconnect: aPeer ]) ]
+	"Write the message as one frame on my channel to aPeer; without an open one it is lost (the voter sends again), and a channel that fails is closed, to be made again after the backoff. A message beyond the frame bound — a checkpoint larger than a frame (TM4's slice 4b2) — is lost too, and noted ({ #unsent. name. peer })."
+	| link |
+	link := outgoing at: aPeer ifAbsent: [ nil ].
+	(link isNil or: [ link isOpen not ]) ifTrue: [ ^ self ].
+	[ connections write: (TesseraPeerWire bytesOf: aMessage) to: link ]
+		on: TesseraFrameError
+		do: [ :e |
+			self note: { #unsent. aMessage first. aPeer }.
+			e return: false ]
 ]
 
 { #category : #inbox }
@@ -370,29 +335,25 @@ TesseraNodeLoop >> start [
 
 { #category : #accessing }
 TesseraNodeLoop >> status [
-	"{ id. role. term. commit index. leader. the peers I hold a connection to. the peers connected to me. the last events. the lease: { live. milliseconds remaining. validations } or nil without a holder }, read-only at every level."
+	"{ id. role. term. commit index. leader. the peers to which a channel of mine is open. the peers whose channel to me is open. the last events. the lease: { live. milliseconds remaining. validations } or nil without a holder }, read-only at every level."
 	^ { id. raft role. (self guarded: [ raft term ] otherwise: nil). raft commitIndex. raft leader.
-		(outgoing keys asArray sorted: [ :a :b | a <= b ]) asReadOnlyCopy.
-		((readers collect: [ :each | each peer ]) asArray) asReadOnlyCopy.
+		(((outgoing keys select: [ :each | (outgoing at: each) isOpen ]) asArray) sorted: [ :a :b | a <= b ]) asReadOnlyCopy.
+		((connections accepted collect: [ :each | self peerOf: each ]) asArray) asReadOnlyCopy.
 		events asArray asReadOnlyCopy.
 		holder isNil ifTrue: [ nil ] ifFalse: [ { holder isLive. holder remaining // 1000. validations } asReadOnlyCopy ] } asReadOnlyCopy
 ]
 
 { #category : #running }
 TesseraNodeLoop >> stop [
-	"Stop: the waiting proposal answered #lost, the life cell set to 2 (the home's port answers itself from now on), what is still on the inbox answered as a gone loop answers, the voter detached from its store (which keeps what it acknowledged), every connection — the authority's and the journal's too — and the listener closed."
+	"Stop: the waiting proposal answered #lost, the life cell set to 2 (the home's port answers itself from now on), what is still on the inbox answered as a gone loop answers, the voter detached from its store (which keeps what it acknowledged), every connection closed — the authority's and the journal's too — and nobody listening."
 	stopped := true.
 	self answerPendingWith: #lost.
 	life at: 1 put: 2.
 	[ inbox isEmpty ] whileFalse: [ self answerGone: inbox next ].
 	[ raft crash ] on: Error do: [ :e | e return: nil ].
-	outgoing do: [ :each | each close ].
 	outgoing := Dictionary new.
-	readers do: [ :each | each close ].
-	readers := OrderedCollection new.
-	self disconnectAuthority.
-	journalLink isNil ifFalse: [ journalLink close ].
-	listener isNil ifFalse: [ listener close ]
+	authority := nil.
+	connections close
 ]
 
 { #category : #'elapsed time' }
@@ -443,85 +404,48 @@ TesseraNodeLoop >> proposeInclusion: someFields into: someActions [
 ]
 
 { #category : #lease }
-TesseraNodeLoop >> lease: aHolder authorityPort: aPort [
-	"Before I start (TM4's slice 4f4): aHolder, my voter's lease holder, becomes its fence, reading the clock that counts through sleep afresh whenever it is asked (H13, L2708); its requests go to the identity authority listening on the loopback port aPort."
-	holder := aHolder.
-	authorityPort := aPort.
-	holder timer: [ SystemClock continuousMicros ].
-	raft fence: holder.
-	leaseDueAt := 0.
-	authorityRetryAt := 0
-]
-
-{ #category : #lease }
 TesseraNodeLoop >> readAuthority [
-	"What the authority sent on my connection to it, at most 16 answers a pass, never waiting: a grant the holder takes makes the voter validate what it holds durably (revalidate) and my next request is asked for at once; a grant it does not take (an old one, or one that fails verification) is ignored; a further range of a home's reservations goes to the replica of the home the answer names (rangeGranted:; TM4's slice 4f5; TM5's slice 5i1); the runs closed at the authority go to the replica of the home the answer names, with the token of its request, as a simulated world gives them (worldCertified:, which ends the home's leadership where the commit of a closure finds it lost; TM6's slices 6c and 6k2); a lookup's answer goes to the home it names (lookedUp:; TM5's slice 5i2); a refusal is noted. A grant the holder takes shows the authority answering again, so the lookups it refused while it could not are sent again (sendLookups). A connection that ends or carries what cannot be read is closed, to be made again after the backoff."
-	authorityReader isNil ifTrue: [ ^ self ].
-	[ 16 timesRepeat: [ | payload answer |
-		payload := authorityReader nextPayload.
-		payload isNil ifTrue: [ ^ self ].
-		answer := TesseraAuthorityWire answerFrom: payload.
-		answer first = #grant ifTrue: [
-			(holder take: (answer at: 3)) ifTrue: [
-				self guarded: [ raft revalidate ] otherwise: false.
-				leaseDueAt := 0.
-				self note: { #leased. holder remaining // 1000 }.
-				self sendLookups ] ].
-		answer first = #range ifTrue: [
-			self
-				tellHome: (answer size > 4 ifTrue: [ answer at: 5 ] ifFalse: [ nil ])
-				selector: #rangeGranted:
-				arguments: { { answer at: 2. answer at: 3. answer at: 4 } asReadOnlyCopy } ].
-		(answer first = #runs and: [ answer size = 5 ]) ifTrue: [
-			self
-				tellHome: (answer at: 4)
-				selector: #worldCertified:
-				arguments: { { answer at: 5. answer at: 2. answer at: 3 } asReadOnlyCopy } ].
-		answer first = #lookedUp ifTrue: [ self lookedUp: answer ].
-		answer first = #refused ifTrue: [ self note: { #authorityRefused. answer at: 3 } ] ] ]
-		on: NetError, TesseraFrameError
-		do: [ :e | e return: self disconnectAuthority ]
+	"What the authority sent on my channel to it, at most sixteen answers a pass, never waiting (authorityAnswered:). A channel that ends or carries what cannot be read is closed, to be made again after the backoff."
+	authority isNil ifTrue: [ ^ self ].
+	connections read: { authority } do: [ :link :payload | self authorityAnswered: (TesseraAuthorityWire answerFrom: payload) ]
 ]
 
 { #category : #lease }
 TesseraNodeLoop >> serviceLease [
-	"After the voter's actions: the holder's validations taken (counted; no oracle reads them in a process), then, once its due time has come, the request it has due sent to the authority — asked of it only while I hold a connection, which I make after the backoff when I hold none — and its next due time noted (nextDueReading)."
+	"After the voter's actions: the holder's validations taken (counted; no oracle reads them in a process), then, once its due time has come, the request it has due sent to the authority — asked of it only while my channel to it is open; I make one after the backoff when I hold none — and its next due time noted (nextDueReading)."
 	| request |
 	holder isNil ifTrue: [ ^ self ].
 	holder hasValidations ifTrue: [ validations := validations + holder takeValidations size ].
+	(authority notNil and: [ authority isClosed ]) ifTrue: [
+		authority := nil.
+		authorityRetryAt := self now + self class backoffMillis ].
 	authority isNil ifTrue: [ ^ self connectAuthority ].
+	authority isOpen ifFalse: [ ^ self ].
 	holder readTimer < leaseDueAt ifTrue: [ ^ self ].
 	request := holder requestDue.
-	request isNil ifFalse: [
-		[ TesseraFrames write: (TesseraAuthorityWire leaseRequest: request) on: authority ]
-			on: NetError
-			do: [ :e | e return: self disconnectAuthority ] ].
+	request isNil ifFalse: [ connections write: (TesseraAuthorityWire leaseRequest: request) to: authority ].
 	leaseDueAt := holder nextDueReading
 ]
 
 { #category : #lease }
 TesseraNodeLoop >> connectAuthority [
-	"One attempt to connect to the authority, at most connectMillis, once the backoff since the last has passed; my next request is asked for at once on the new connection, and every lookup not yet answered is sent on it (sendLookups; TM5's slice 5i2). A port nobody listens on, or one not granted (T32), is noted."
-	| socket |
+	"One attempt to connect to the authority, at most connectMillis, once the backoff since the last has passed; as soon as the channel is open my next request is asked for, and every lookup not yet answered is sent (sendLookups; TM5's slice 5i2). A port not granted (T32), and a credential of mine that no longer stands, are noted."
 	self now < authorityRetryAt ifTrue: [ ^ self ].
 	authorityRetryAt := self now + self class backoffMillis.
-	socket := [ NetSocket connectToPort: authorityPort timeoutMillis: self class connectMillis ]
-		on: NetError
-		do: [ :e | e return: (self note: { #refused. #authority. e messageText }) ].
-	(socket isKindOf: NetSocket) ifFalse: [ ^ self ].
-	authority := socket.
-	authorityReader := TesseraFrameReader on: socket.
-	leaseDueAt := 0.
-	self sendLookups
-]
-
-{ #category : #lease }
-TesseraNodeLoop >> disconnectAuthority [
-	"Close my connection to the authority, if I hold one; the next attempt after the backoff."
-	authorityReader isNil ifFalse: [ authorityReader close ].
-	authority := nil.
-	authorityReader := nil.
-	authorityRetryAt := self now + self class backoffMillis
+	authority := [ connections
+			connectTo: authorityMachine
+			port: authorityPort
+			role: self role
+			peerRole: TesseraTrustRecords identityAuthority
+			millis: self class connectMillis ]
+		on: NetError, TesseraTrustRefused
+		do: [ :e |
+			self note: { #refused. #authority. e messageText }.
+			e return: nil ].
+	authority isNil ifTrue: [ ^ self ].
+	authority whenOpen: [ :link |
+		leaseDueAt := 0.
+		self sendLookups ]
 ]
 
 { #category : #lease }
@@ -532,11 +456,8 @@ TesseraNodeLoop >> holder [
 
 { #category : #lease }
 TesseraNodeLoop >> askRange: aRequest [
-	"The home's request for a further range of its reservations, { home. kind. number } (TesseraHome askForFurtherRanges; TM4's slice 4f5), sent to the identity authority on my connection to it for the home's first incarnation; its answer comes back on that connection (readAuthority). Without a connection, or with one that fails, the request is lost, and the home asks again before its next turn."
-	authority isNil ifTrue: [ ^ self ].
-	[ TesseraFrames write: (TesseraAuthorityWire rangeRequest: { aRequest first. 1. aRequest at: 2. aRequest at: 3 }) on: authority ]
-		on: NetError
-		do: [ :e | e return: self disconnectAuthority ]
+	"The home's request for a further range of its reservations, { home. kind. number } (TesseraHome askForFurtherRanges; TM4's slice 4f5), sent to the identity authority on my channel to it for the home's first incarnation; its answer comes back on that channel (authorityAnswered:). Without an open one, or with one that fails, the request is lost, and the home asks again before its next turn."
+	connections write: (TesseraAuthorityWire rangeRequest: { aRequest first. 1. aRequest at: 2. aRequest at: 3 }) to: authority
 ]
 
 { #category : #'elapsed time' }
@@ -589,11 +510,12 @@ TesseraNodeLoop >> setAddress: anAddress peers: someIds group: aGroup store: aSt
 	raft := TesseraRaftNode id: id peers: peers group: aGroup store: aStore incarnation: 1 timing: anArray.
 	inbox := SharedQueue on: anAddress inbox.
 	life := anAddress life.
-	listener := nil.
+	connections := nil.
+	machines := #().
+	groupNumber := nil.
 	ports := #().
 	outgoing := Dictionary new.
 	retryAt := Dictionary new.
-	readers := OrderedCollection new.
 	random := self class newRandom.
 	origin := SystemClock monotonicMillis.
 	pending := Dictionary new.
@@ -602,13 +524,13 @@ TesseraNodeLoop >> setAddress: anAddress peers: someIds group: aGroup store: aSt
 	events := OrderedCollection new.
 	wakes := OrderedCollection new.
 	holder := nil.
+	authorityMachine := nil.
 	authorityPort := nil.
 	authority := nil.
-	authorityReader := nil.
 	authorityRetryAt := 0.
 	leaseDueAt := 0.
 	validations := 0.
-	journalLink := nil
+	journalLinks := #()
 ]
 
 { #category : #home }
@@ -656,28 +578,28 @@ TesseraNodeLoop >> wakeWaitingProposal: aToken home: aHomeOrNil [
 
 { #category : #staging }
 TesseraNodeLoop >> fetch: someArguments [
-	"A stager's fetch { fetch. home. token. stager's home } (TesseraNodeLogPort fetch:home:token:supplier:; §1.2 rule 5; TM5's slice 5i2): delivered to my replica of the fetched object's home, which answers it at once from its applied prefix (TesseraHome answerFetch:), and whose port signs the answer with my node's machine credential and sends it to the stager's replica (TesseraNodeLogPort reply:delivery:). Dropped, and noted, where I run no replica of either home or hold no credential to sign with: the stager's deadline ends its staging."
+	"A stager's fetch { fetch. home. token. stager's home } (TesseraNodeLogPort fetch:home:token:supplier:; §1.2 rule 5; TM5's slice 5i2): delivered to my replica of the fetched object's home, which answers it at once from its applied prefix (TesseraHome answerFetch:), and whose port signs the answer as my machine (supplier) and sends it to the stager's replica (TesseraNodeLogPort reply:delivery:). Dropped, and noted, where I run no replica of either home: the stager's deadline ends its staging."
 	| supplierReplica stager |
 	supplierReplica := self replicaOf: (someArguments at: 2).
 	stager := self replicaOf: (someArguments at: 4).
-	(supplier isNil or: [ supplierReplica isNil or: [ stager isNil ] ]) ifTrue: [ ^ self note: { #unstaged. #fetch. someArguments at: 2 } ].
+	(supplierReplica isNil or: [ stager isNil ]) ifTrue: [ ^ self note: { #unstaged. #fetch. someArguments at: 2 } ].
 	self
 		tell: supplierReplica
 		selector: #worldServe:
-		arguments: { { { someArguments first. #fetch:. { #stager. stager. someArguments at: 3. supplier first. supplier last } asReadOnlyCopy } asReadOnlyCopy } asReadOnlyCopy }
+		arguments: { { { someArguments first. #fetch:. { #stager. stager. someArguments at: 3. self supplier } asReadOnlyCopy } asReadOnlyCopy } asReadOnlyCopy }
 ]
 
 { #category : #staging }
 TesseraNodeLoop >> observe: someArguments [
-	"A staging leader's request for observations of publication { request. home. token. stager's home } (TesseraNodeLogPort observe:home:token:; §2.3; TM5's slice 5i2): delivered to my replica of the observed home as a strict delivery (#observePublication:), which it serves in its queue where it leads (TesseraHome holdPublicationRequest:), its answer carrying my node's machine credential to the stager's replica (TesseraNodeLogPort reply:delivery:). Dropped, and noted, where I run no replica of either home or hold no credential."
+	"A staging leader's request for observations of publication { request. home. token. stager's home } (TesseraNodeLogPort observe:home:token:; §2.3; TM5's slice 5i2): delivered to my replica of the observed home as a strict delivery (#observePublication:), which it serves in its queue where it leads (TesseraHome holdPublicationRequest:), its answer carrying my machine's credential to the stager's replica (TesseraNodeLogPort reply:delivery:). Dropped, and noted, where I run no replica of either home."
 	| supplierReplica stager |
 	supplierReplica := self replicaOf: (someArguments at: 2).
 	stager := self replicaOf: (someArguments at: 4).
-	(supplier isNil or: [ supplierReplica isNil or: [ stager isNil ] ]) ifTrue: [ ^ self note: { #unstaged. #observe. someArguments at: 2 } ].
+	(supplierReplica isNil or: [ stager isNil ]) ifTrue: [ ^ self note: { #unstaged. #observe. someArguments at: 2 } ].
 	self
 		tell: supplierReplica
 		selector: #worldServe:
-		arguments: { { { someArguments first. #observePublication:. { #observer. stager. someArguments at: 3. supplier first } asReadOnlyCopy } asReadOnlyCopy } asReadOnlyCopy }
+		arguments: { { { someArguments first. #observePublication:. { #observer. stager. someArguments at: 3. self supplier first } asReadOnlyCopy } asReadOnlyCopy } asReadOnlyCopy }
 ]
 
 { #category : #staging }
@@ -691,23 +613,20 @@ TesseraNodeLoop >> lookUp: someArguments [
 
 { #category : #staging }
 TesseraNodeLoop >> sendLookup: aLookup [
-	"Send aLookup { home. token. oids } to the authority on my connection to it, if I hold one (TesseraAuthorityWire lookUpRequest:); a connection that fails is closed, the lookup kept for the next."
-	authority isNil ifTrue: [ ^ self ].
-	[ TesseraFrames write: (TesseraAuthorityWire lookUpRequest: aLookup) on: authority ]
-		on: NetError
-		do: [ :e | e return: self disconnectAuthority ]
+	"Send aLookup { home. token. oids } to the authority on my channel to it, if one is open (TesseraAuthorityWire lookUpRequest:); it is kept for the next one until it is answered."
+	connections write: (TesseraAuthorityWire lookUpRequest: aLookup) to: authority
 ]
 
 { #category : #staging }
 TesseraNodeLoop >> lookedUp: anAnswer [
-	"The authority's answer to a lookup, { #lookedUp. home. token. pairs. credential } (TesseraAuthorityWire answerFrom:; TM5's slice 5i2): the lookup it answers leaves lookups, and the answer goes to the replica of the home it names as a TesseraLookupAnswer, which that home verifies (TesseraHome isLookupAnswer:). An answer that matches no lookup I keep — one asked again on a new connection and answered twice — goes to the home all the same, which discards what it no longer awaits."
+	"The authority's answer to a lookup, { #lookedUp. home. token. pairs } (TesseraAuthorityWire answerFrom:; TM5's slice 5i2): the lookup it answers leaves lookups, and the answer goes to the replica of the home it names as a TesseraLookupAnswer, with what the channel it came on says of the machine at its other end: 'received on a secure channel from a machine in the role of identity authority, and from no other' (§1.2 rule 5, 'The lookup'; TesseraHome isLookupAnswer:). An answer that matches no lookup I keep — one asked again on a new channel and answered twice — goes to the home all the same, which discards what it no longer awaits."
 	| kept |
 	kept := self lookups detect: [ :each | each first = (anAnswer at: 2) and: [ (each at: 2) = (anAnswer at: 3) ] ] ifNone: [ nil ].
 	kept ifNotNil: [ :each | self lookups remove: each ].
 	self
 		tellHome: (anAnswer at: 2)
 		selector: #worldLookedUp:token:
-		arguments: { TesseraLookupAnswer answers: (anAnswer at: 4) credential: (anAnswer at: 5). anAnswer at: 3 }
+		arguments: { TesseraLookupAnswer answers: (anAnswer at: 4) peer: authority channel peer. anAnswer at: 3 }
 ]
 
 { #category : #staging }
@@ -719,17 +638,10 @@ TesseraNodeLoop >> lookups [
 
 { #category : #staging }
 TesseraNodeLoop >> groupOf: aHome [
-	"The number of my group for a home I run a replica of — every home of a node's deployment is in its one group in Phase 0's run (T52) —, nil for any other home, and nil while I hold no credential to supply under (supplierCredential:group:; TM5's slice 5i2)."
-	supplier isNil ifTrue: [ ^ nil ].
+	"The number of my group for a home I run a replica of — every home of a node's deployment is in its one group in Phase 0's run (T52) —, nil for any other home."
 	^ (homes anySatisfy: [ :each | each first notNil and: [ each first = aHome ] ])
-		ifTrue: [ supplier last ]
+		ifTrue: [ groupNumber ]
 		ifFalse: [ nil ]
-]
-
-{ #category : #staging }
-TesseraNodeLoop >> supplierCredential: someCredentialBytes group: aGroupNumber [
-	"Before I start (TM5's slice 5i2): the signed machine credential of my node as a replica of group aGroupNumber, under which my replicas' answers to fetches and requests for observations are signed (TesseraNodeMain machineCredentialFrom:node:), and the group's number."
-	supplier := { someCredentialBytes. aGroupNumber } asReadOnlyCopy
 ]
 
 { #category : #staging }
@@ -756,24 +668,15 @@ TesseraNodeLoop >> rangeOf: anOid [
 
 { #category : #lease }
 TesseraNodeLoop >> askCertification: aRequest [
-	"A home's request for the runs of sessions closed at the identity authority, { home. low. limit. token } (TesseraHome askForCertificationIfDue; TM6's slice 6c), sent on my connection to the authority as record 4 with the home and token, which its answer names again (readAuthority sends it to that home's replica as certified:). Without a connection the request is lost: the home asks again at its next interval, as for a range (askRange:)."
-	authority isNil ifTrue: [ ^ self ].
-	[ TesseraFrames write: (TesseraAuthorityWire runsRequest: (aRequest at: 2) limit: (aRequest at: 3) home: aRequest first token: (aRequest at: 4)) on: authority ]
-		on: NetError
-		do: [ :e | e return: self disconnectAuthority ]
+	"A home's request for the runs of sessions closed at the identity authority, { home. low. limit. token } (TesseraHome askForCertificationIfDue; TM6's slice 6c), sent on my channel to the authority as record 4 with the home and token, which its answer names again (authorityAnswered: sends it to that home's replica). Without an open channel the request is lost: the home asks again at its next interval, as for a range (askRange:)."
+	connections write: (TesseraAuthorityWire runsRequest: (aRequest at: 2) limit: (aRequest at: 3) home: aRequest first token: (aRequest at: 4)) to: authority
 ]
 
-{ #category : #dispatch }
-TesseraNodeLoop >> journalPort: aPort [
-	"Before I start (TM6's slice 6k2): the non-production journal's process listens on the loopback port aPort, which my homes' calls to the test journal and the test recipient go to (TesseraJournalLink)."
-	journalLink := TesseraJournalLink port: aPort
-]
-
-{ #category : #dispatch }
+{ #category : #journal }
 TesseraNodeLoop >> wantDispatch: aRequest [
-	"A home's call { home. target. operation. arguments. token. attempt } to the non-production journal's process (TesseraJournalLink want:for:); answered #(#unavailable) at once where I was given no journal's port."
-	journalLink isNil ifTrue: [ ^ self dispatched: aRequest first token: (aRequest at: 5) answer: #(#unavailable) ].
-	journalLink want: aRequest for: self
+	"A home's call { home. target. operation. arguments. token. attempt } to the non-production journal's process, on the link to the role that it calls (TesseraJournalLink want:for:); answered #(#unavailable) at once where I was given no journal."
+	journalLinks isEmpty ifTrue: [ ^ self dispatched: aRequest first token: (aRequest at: 5) answer: #(#unavailable) ].
+	((aRequest at: 2) = #recipient ifTrue: [ journalLinks last ] ifFalse: [ journalLinks first ]) want: aRequest for: self
 ]
 
 { #category : #dispatch }
@@ -782,10 +685,10 @@ TesseraNodeLoop >> dispatched: aHome token: aToken answer: anAnswer [
 	^ self tellHome: aHome selector: #worldDispatched: arguments: { { aToken. anAnswer } asReadOnlyCopy }
 ]
 
-{ #category : #dispatch }
+{ #category : #journal }
 TesseraNodeLoop >> readJournal [
 	"The answers the journal's process sent since the last pass, each to the home it names (TesseraJournalLink readFor:)."
-	journalLink isNil ifFalse: [ journalLink readFor: self ]
+	journalLinks do: [ :each | each readFor: self ]
 ]
 
 { #category : #'instance creation' }
@@ -794,4 +697,94 @@ TesseraNodeLoop class >> newRandom [
 	| source |
 	source := Random new.
 	^ TesseraSeededRandom seed: (source nextWord bitShift: 32) + source nextWord
+]
+
+{ #category : #lease }
+TesseraNodeLoop >> authorityAnswered: anAnswer [
+	"One answer of the authority: a grant the holder takes makes the voter validate what it holds durably (revalidate) and my next request is asked for at once; a grant it does not take (an old one, or one that fails verification) is ignored; a further range of a home's reservations goes to the replica of the home the answer names (rangeGranted:; TM4's slice 4f5; TM5's slice 5i1); the runs closed at the authority go to the replica of the home the answer names, with the token of its request, as a simulated world gives them (worldCertified:, which ends the home's leadership where the commit of a closure finds it lost; TM6's slices 6c and 6k2); a lookup's answer goes to the home it names (lookedUp:; TM5's slice 5i2); a refusal is noted. A grant the holder takes shows the authority answering again, so the lookups it refused while it could not are sent again (sendLookups)."
+	| kind |
+	kind := anAnswer first.
+	kind = #grant ifTrue: [
+		(holder take: (anAnswer at: 3)) ifTrue: [
+			self guarded: [ raft revalidate ] otherwise: false.
+			leaseDueAt := 0.
+			self note: { #leased. holder remaining // 1000 }.
+			self sendLookups ] ].
+	kind = #range ifTrue: [
+		self
+			tellHome: (anAnswer size > 4 ifTrue: [ anAnswer at: 5 ] ifFalse: [ nil ])
+			selector: #rangeGranted:
+			arguments: { { anAnswer at: 2. anAnswer at: 3. anAnswer at: 4 } asReadOnlyCopy } ].
+	(kind = #runs and: [ anAnswer size = 5 ]) ifTrue: [
+		self
+			tellHome: (anAnswer at: 4)
+			selector: #worldCertified:
+			arguments: { { anAnswer at: 5. anAnswer at: 2. anAnswer at: 3 } asReadOnlyCopy } ].
+	kind = #lookedUp ifTrue: [ self lookedUp: anAnswer ].
+	kind = #refused ifTrue: [ self note: { #authorityRefused. anAnswer at: 3 } ]
+]
+
+{ #category : #accessing }
+TesseraNodeLoop >> connections [
+	"The connections of my machine, for which run: rests between passes."
+	^ connections
+]
+
+{ #category : #initialization }
+TesseraNodeLoop >> connections: someConnections machines: someMachineIds group: aGroupNumber [
+	"Before I listen (TM7's slice 7d): the connections of my machine (TesseraConnections), certified as a replica of group aGroupNumber, and the machine identity of every voter of the group, by node id."
+	connections := someConnections.
+	machines := someMachineIds asArray.
+	groupNumber := aGroupNumber.
+	connections reporter: [ :link :text | self note: { #ended. link peerMachine. text } ]
+]
+
+{ #category : #lease }
+TesseraNodeLoop >> lease: aHolder authority: aMachineId port: aPort [
+	"Before I start (TM4's slice 4f4): aHolder, my voter's lease holder, becomes its fence, reading the clock that counts through sleep afresh whenever it is asked (H13, L2708); its requests go to the identity authority on the machine aMachineId, listening on the loopback port aPort."
+	holder := aHolder.
+	authorityMachine := aMachineId.
+	authorityPort := aPort.
+	holder timer: [ SystemClock continuousMicros ].
+	raft fence: holder.
+	leaseDueAt := 0.
+	authorityRetryAt := 0
+]
+
+{ #category : #connections }
+TesseraNodeLoop >> peerOf: aLink [
+	"The voter at the other end of an open link that a peer made, by its machine, which the channel proved."
+	| machine |
+	machine := aLink channel peer machineId.
+	^ peers detect: [ :each | (machines at: each) = machine ]
+]
+
+{ #category : #connections }
+TesseraNodeLoop >> role [
+	"The role in which I speak to my peers and to the authority."
+	^ TesseraTrustRecords replicaOfGroup: groupNumber
+]
+
+{ #category : #connections }
+TesseraNodeLoop >> voterConnected: aLink [
+	"A voter opened a channel to me: any older one of the same voter is closed, since a machine that lost its power never ended it, and it would keep its place for ever."
+	| machine |
+	machine := aLink channel peer machineId.
+	connections accepted do: [ :each |
+		(each ~~ aLink and: [ each channel peer machineId = machine ]) ifTrue: [ connections end: each with: 'a newer channel of the same voter' ] ]
+]
+
+{ #category : #staging }
+TesseraNodeLoop >> supplier [
+	"Under what my replicas' answers to a stager are signed: { my machine's signed credential. my group's number. the suite. the name of its private key }, as my machine holds them now."
+	| trust |
+	trust := connections trust.
+	^ { trust credential signed. groupNumber. trust suite. trust keyName } asReadOnlyCopy
+]
+
+{ #category : #journal }
+TesseraNodeLoop >> journal: aMachineId port: aPort [
+	"Before I start, after I was given my connections (TM6's slice 6k2): the non-production journal's process on the machine aMachineId listens on the loopback port aPort; my homes' calls to the test journal and to the test recipient go to it, each over a channel to its role (TesseraJournalLink)."
+	journalLinks := { TesseraTrustRecords journal. TesseraTrustRecords recipient } collect: [ :each |
+		TesseraJournalLink to: aMachineId port: aPort role: self role peerRole: each over: connections ]
 ]

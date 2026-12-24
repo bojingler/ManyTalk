@@ -98,7 +98,7 @@ TesseraAuthorityWireTest >> testAFurtherRangeCrossesTheWire [
 
 { #category : #tests }
 TesseraAuthorityWireTest >> testALookupCrossesTheWire [
-	"TM5's slice 5i2: a lookup a node relays, { home. token. oids }, and its answer, { home. token. { oid. range } each. credential }, the range the record { home. low. high } of the reservation that holds the OID or nil (TESSERA v1.6, slice 5m), cross the authority's wire read-only; a lookup of no OID, an OID that is not 16 bytes and an answer whose pairs are not of their kinds — a home without its range, a range whose low lies above its high — are refused."
+	"TM5's slice 5i2: a staging leader's lookup, { home. token. oids }, and its answer, { home. token. { oid. range } each }, the range the record { home. low. high } of the reservation that holds the OID or nil (TESSERA v1.6, slice 5m), cross the authority's wire read-only; a lookup of no OID, an OID that is not 16 bytes and an answer whose pairs are not of their kinds — a home without its range, a range whose low lies above its high — are refused."
 	| oid other range request answer |
 	oid := TesseraOids oidOfHome: 2 serial: (2 raisedTo: 40) + 7.
 	other := TesseraOids oidOfHome: 9 serial: 5.
@@ -106,15 +106,15 @@ TesseraAuthorityWireTest >> testALookupCrossesTheWire [
 	request := TesseraAuthorityWire requestFrom: (TesseraAuthorityWire lookUpRequest: { 2. 17. { oid. other } }).
 	self assert: request = { #lookUp:. { { 2. 17. { oid. other } } } } description: 'the lookup as it went'.
 	self assert: request isReadOnly.
-	answer := TesseraAuthorityWire answerFrom: (TesseraAuthorityWire lookedUpBytes: 2 token: 17 answers: { { oid. range }. { other. nil } } credential: #[1 2 3]).
-	self assert: answer = { #lookedUp. 2. 17. { { oid. range }. { other. nil } }. #[1 2 3] } description: 'the answer as it went'.
+	answer := TesseraAuthorityWire answerFrom: (TesseraAuthorityWire lookedUpBytes: 2 token: 17 answers: { { oid. range }. { other. nil } }).
+	self assert: answer = { #lookedUp. 2. 17. { { oid. range }. { other. nil } } } description: 'the answer as it went'.
 	self assert: (answer at: 4) first isReadOnly.
 	self assert: ((answer at: 4) first at: 2) isReadOnly.
 	self should: [ TesseraAuthorityWire lookUpRequest: { 2. 17. #() } ] raise: TesseraFrameError.
 	self should: [ TesseraAuthorityWire lookUpRequest: { 2. 17. { #[1 2 3] } } ] raise: TesseraFrameError.
-	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 9. 2. 17. { { oid. #[7] } }. #[1] }) ] raise: TesseraFrameError.
-	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 9. 2. 17. { { oid. 2 } }. #[1] }) ] raise: TesseraFrameError.
-	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 9. 2. 17. { { oid. { 2. 9. 3 } } }. #[1] }) ] raise: TesseraFrameError
+	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 9. 2. 17. { { oid. #[7] } } }) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 9. 2. 17. { { oid. 2 } } }) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 9. 2. 17. { { oid. { 2. 9. 3 } } } }) ] raise: TesseraFrameError
 ]
 
 { #category : #tests }

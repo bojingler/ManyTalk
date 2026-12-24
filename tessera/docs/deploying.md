@@ -17,47 +17,53 @@ A node is one `manytalk run` process of the project, started by `TesseraNodeMain
 - **its replica of the home**, which applies every committed entry in order (§2.2);
 - **two loopback ports**: a *peer port* the other nodes connect to, and a *client port* callers
   connect to;
+- **its machine's trust store and keys**: which deployment it belongs to, the credential that says
+  what the machine may do, and the private key by which it proves who it is (below);
 - **its voter's lease** from the identity authority (below): without a live one the voter writes
   nothing durably and answers nothing (fencing mechanism 3, §6.4.3).
 
-One loop (`TesseraNodeLoop`) runs the voter, the peer connections, the deadlines and the lease;
-the callers are served beside it. The home is opened on whichever node leads first, and every
-node answers callers once its replica holds the home's root.
+One loop (`TesseraNodeLoop`) runs the voter, the peer connections, the deadlines and the lease; the
+callers are served beside it, so that whatever a caller does, the voter goes on. The home is opened
+on whichever node leads first, and every node answers callers once its replica holds the home's
+root.
 
 ## The identity authority
 
 Phase 0's single identity authority (§6.4.1) is a process of its own, started by
-`TesseraAuthorityMain` with a build directory, a data directory and a loopback port of its own:
+`TesseraAuthorityMain` with a build directory, a data directory, a keys directory and a loopback
+port of its own, once the deployment has its keys (below):
 
 ```sh
 manytalk run --project tessera --kernel corpus \
-    --build-dir authority/build --data-dir authority/data --no-step-limit \
-    --eval "TesseraAuthorityMain runAuthority: 7400 deployment: 'shop' \
-            voters: 3 leaseMillis: 3600000"
+    --build-dir authority/build --data-dir authority/data --keys-dir authority/keys \
+    --no-step-limit --eval "TesseraAuthorityMain runAuthority: 7400"
 ```
 
 It writes `tessera authority lease <L> ms, margin <M> ms, guard <G> ms` and then
-`tessera authority ready`. At its first start it records the deployment's genesis — the group's
-voters `node-1` to `node-<voters>`, the lease's duration — and the deployment's home with its
-first reservations; every act is recorded in its journal in its data directory before it is
-answered, and a restart replays the journal. It answers three things on its port:
+`tessera authority ready`. The deployment's genesis is in its journal already, from the operator's
+step `beginIssuer:…`: the group's voters `node-1` to `node-<voters>`, the lease's duration, the
+deployment's homes with their first reservations; every later act is recorded in its journal in its
+data directory before it is answered, and a restart replays the journal. It does not start where no
+authority was begun or where its keys are missing. It answers on its port, each asker as the role
+allows that its credential proves:
 
 - **the deployment's facts**, from which every node builds the same home configuration and its
   lease holder;
-- **sessions**, which the nodes relay for their callers;
-- **leases**: each voter asks for one, and asks again when no more than the margin is left
+- **sessions**: a caller asks for its own, and closes its own;
+- **leases**: each voter asks for its own, and asks again when no more than the margin is left
   (Appendix A: 60-minute leases, a margin of 30 minutes; a test may scale them, decision T39).
 
 ## The non-production journal
 
 A deployment whose homes dispatch their outbox (§6.4.5's NonProduction mode, L1778) runs a test
 journal and a test recipient in a process of their own, started by `TesseraJournalMain` with a
-build directory, a data directory and a loopback port of its own (TM6's slice 6k2):
+build directory, a data directory, a keys directory and a loopback port of its own (TM6's slice
+6k2), its machine admitted as journal and recipient (below):
 
 ```sh
 manytalk run --project tessera --kernel corpus \
-    --build-dir journal/build --data-dir journal/data --no-step-limit \
-    --eval "TesseraJournalMain runJournal: 7404 recipient: #idempotent"
+    --build-dir journal/build --data-dir journal/data --keys-dir journal/keys \
+    --no-step-limit --eval "TesseraJournalMain runJournal: 7404 recipient: #idempotent"
 ```
 
 It writes `tessera journal ready`. The recipient is `#idempotent` (it offers `createIfAbsent`),
@@ -69,11 +75,12 @@ is a test journal: no fault is injected into it, and a production journal is not
 
 ## Giving a deployment its keys
 
-From TM7 on every machine of a deployment has a key pair of its own and a credential for it, which
-the deployment's **issuer** signed; the issuer's key is held by the identity authority's machine
-and certified by the **trust root** (§6.5.3). An operator makes them once, out of band, before
-anything runs (§7.1), with the steps of `TesseraTrustSetup`. The nodes and the authority below do
-not use them yet: that comes with their secured connections.
+Every machine of a deployment has a key pair of its own and a credential for it, which the
+deployment's **issuer** signed; the issuer's key is held by the identity authority's machine and
+certified by the **trust root** (§6.5.3). An operator makes them once, out of band, before anything
+runs (§7.1), with the steps of `TesseraTrustSetup`. Without them nothing starts: every connection
+between TESSERA's processes is a **channel** on which each side proves which machine it is and in
+which role it speaks, and nothing is said before that (§6.5.4).
 
 Each step is a process of its own on the machine it belongs to, which ends when it is done:
 
@@ -92,6 +99,17 @@ manytalk run --project tessera --kernel corpus \
 | authority | `admit: 'node-1.req' roles: { TesseraTrustRecords replicaOfGroup: 1 }` | `node-1.cred` to the node |
 | each node | `install: 'node-1.cred'` | |
 
+The journal's machine and each caller's take the last three steps as a node does, with other roles:
+
+| Machine | `roles:` |
+|---|---|
+| a node | `{ TesseraTrustRecords replicaOfGroup: 1 }` |
+| the test journal's | `{ TesseraTrustRecords journal. TesseraTrustRecords recipient }` |
+| a caller's | `{ TesseraTrustRecords caller: 'alice' utf8Encoded }`, one for each caller it speaks for |
+
+`homes:` is the number of homes; run again with a higher one while the authority's process does not
+run, `beginIssuer:…` adds the further homes.
+
 - **Compare two digests by eye.** `makeRoot` prints the digest of the trust root's public key, and
   every step that takes `root.pub` prints it again: they must be the same, since a machine
   believes whatever root it is given. `makeIssuerFor:…` and `certifyIssuer:` both print the digest
@@ -109,65 +127,68 @@ manytalk run --project tessera --kernel corpus \
 
 ## Starting a group of three
 
-Choose seven free loopback ports: the authority's, three peer ports and three client ports,
-listed by node id. Start the authority, then the nodes. Each node gets a build directory and a
-data directory of its own, and is granted the other nodes' peer ports and the authority's port
-(a process connects only to its own listeners and to the ports named when it starts, decision
-T32):
+Choose seven free loopback ports: the authority's, three peer ports and three client ports, listed
+by node id. Start the authority, then the nodes. Each node gets a build directory, a data directory
+and a keys directory of its own, those of its operator's steps, and is granted the other nodes' peer
+ports and the authority's port (a process connects only to its own listeners and to the ports named
+when it starts, decision T32):
 
 ```sh
 manytalk run --project tessera --kernel corpus \
-    --build-dir nodes/1/build --data-dir nodes/1/data --no-step-limit \
-    --connect 7402 --connect 7403 --connect 7400 \
-    --eval "TesseraNodeMain runNode: 1 peerPorts: #(7401 7402 7403) \
-            clientPorts: #(7411 7412 7413) authorityPort: 7400 deployment: 'shop' \
-            root: #TesseraStock classes: #(#TesseraStock)"
+    --build-dir nodes/1/build --data-dir nodes/1/data --keys-dir nodes/1/keys \
+    --no-step-limit --connect 7402 --connect 7403 --connect 7400 \
+    --eval "(TesseraNodeMain node: 1 peerPorts: #(7401 7402 7403) \
+            clientPorts: #(7411 7412 7413) authorityPort: 7400) \
+            root: #TesseraStock classes: #(#TesseraStock); run"
 ```
 
 and the same for nodes 2 and 3, with their own id, directories and grants. A node writes
-`tessera node <n> ready` once its loop listens, and runs until its process is stopped.
+`tessera node <n> ready` once it listens on both ports, and runs until its process is stopped. What
+else a node is told stands before `; run`, the same for every node of the group.
 
-- **The deployment** names the group: the authority and every node of a group are started with
-  the same `deployment:`, the nodes with the same root class and classes. A node asks the
-  authority for the deployment's facts until it answers, keeps a copy in its data directory
-  (the file `deployment`), and starts again from that copy while the authority is down. A copy
-  that is damaged or of another deployment, and an authority of another deployment, are
+- **The machine** says which deployment a node belongs to. A node does not start on a machine that
+  holds no credential which stands, or whose name is not the one of voter `<n>`: node 1 runs on
+  `node-1`. It asks the authority for the deployment's facts until it answers, judges them as it
+  judges a peer, keeps a copy in its data directory (the file `deployment`), and starts again from
+  that copy while the authority is down. A copy that is damaged and facts of another deployment are
   refused: the node does not start.
 - **`--no-step-limit`** lets the node run without the evaluation's step budget.
-- **Scaled intervals** for a gate run: `runNode:…classes: #(#TesseraStock) scaled:
-  #(6400000 60000000 12800000)` starts the node with a tick interval, `T_retire` and an inclusion
-  lag bound of its own, in microseconds, in place of the profile's (60 s, 1 hour, 1 hour), so
-  that a completion is included and retired within the run. Every node of a group takes the same;
-  a run that scales them reports them (Appendix A: `T_retire` no less than 60 s). Under the
-  profile's intervals a node cuts its first checkpoint half an hour after a completion.
-- **Several homes in one group** (TM5's slice 5i1): start the authority with
-  `runAuthority: 7400 deployment: 'shop' voters: 3 leaseMillis: 3600000 homes: 2`, which makes
-  the deployment's homes 1 and 2 and their first reservations at its first start, and every node
-  with `runNode: 1 peerPorts: … clientPorts: … authorityPort: 7400 deployment: 'shop' homes:
-  #(#(#TesseraStock #(#TesseraStock)) #(#TesseraStock #(#TesseraStock))) scaled: nil`, one
-  `{ root. classes }` for each home in the deployment's order. Each node runs a replica of each
-  home on its one voter, opens each on whichever node leads, and serves callers of all of them on
-  its client port: a caller names the home in each delivery (`TesseraNodeClient home:`), and a
-  delivery that names none goes to the first home, as a caller of a one-home deployment sends it.
+- **Scaled intervals** for a gate run: `scaled: #(6400000 60000000 12800000)` starts the node with a
+  tick interval, `T_retire` and an inclusion lag bound of its own, in microseconds, in place of the
+  profile's (60 s, 1 hour, 1 hour), so that a completion is included and retired within the run.
+  Every node of a group takes the same; a run that scales them reports them (Appendix A: `T_retire`
+  no less than 60 s). Under the profile's intervals a node cuts its first checkpoint half an hour
+  after a completion.
+- **Several homes in one group** (TM5's slice 5i1): begin the authority with `homes: 2`, which makes
+  the deployment's homes 1 and 2 and their first reservations, and tell every node `homes:
+  #(#(#TesseraStock #(#TesseraStock)) #(#TesseraStock #(#TesseraStock)))` in place of
+  `root:classes:`, one `{ root. classes }` for each home in the deployment's order. Each node runs a
+  replica of each home on its one voter, opens each on whichever node leads, and serves callers of
+  all of them on its client port: a caller names the home in each delivery (`TesseraNodeClient
+  home:`), and a delivery that names none goes to the first home, as a caller of a one-home
+  deployment sends it.
 - **Staging across the homes of a node** (TM5's slice 5i2): a request or query that declares an
   object of another home of the deployment is staged on the node that leads. The node's own
-  replica of that home supplies it, and the node signs the answer with a machine credential that
-  it builds from the deployment's facts at its start. The replica also answers a request for an
+  replica of that home supplies it, and the node signs the answer with its machine's key, under its
+  credential as a replica of the group. The replica also answers a request for an
   observation of publication. A lookup of an OID that no home holds goes to the authority on
-  the node's connection to it, and goes again on each new connection until it is answered. A
+  the node's channel to it, and goes again on each new channel until it is answered. A
   node answers a request, a status lookup and a query without references once its home has
   answered them, after a staging too; it waits at most 50 s, then refuses the delivery. A
   deployment of one home stages nothing across homes, as before.
-- **Dispatching the outbox** (TM6's slice 6k2): with the journal's process on port 7404, start
-  every node with `runNode: 1 … root: #TesseraStock classes: #(#TesseraStock) scaled: nil
-  journalPort: 7404 outboxQuota: 2000000` and grant it the port (`--connect 7404`). The home's
+- **Dispatching the outbox** (TM6's slice 6k2): with the journal's process on the machine `journal`
+  and port 7404, tell every node `journal: 'journal' port: 7404 outboxQuota: 2000000` and grant it
+  the port (`--connect 7404`). The home's
   items then leave the outbox through the journal's process, under an outbox quota of that many
   bytes for the home and its group alike (Appendix A's 2 MB, or a run's scaled value, which it
   reports); `outboxQuota: nil` keeps the profile's. A call that finds the journal's process down
   is answered unavailable at once, and one whose connection ends before its answer is answered
   lost: the leader backs off and asks again, and the items wait in the outbox, a full outbox
-  refusing new effects (`NotAdmitted(OutboxBacklogExceeded)`) until they drain. Without
-  `journalPort:` a home dispatches nothing, as in Phase 0a.
+  refusing new effects (`NotAdmitted(OutboxBacklogExceeded)`) until they drain. A node that is told
+  of no journal dispatches nothing, as in Phase 0a.
+- **Evidence for a checker**: `givesEvidence: true` lets every caller read the group's committed log
+  (`entriesFrom:`), which holds what every other caller asked. It is for the runs of a harness:
+  leave it out, and the node refuses.
 - **Stopping**: `SIGTERM` or `SIGINT` ends a node; so does `SIGKILL`, which is a crash.
 - **One process per data directory**, enforced: two nodes over one directory would corrupt each
   other's log and could vote twice in a term (§2.1), so `run` locks its directory, and a second
@@ -175,16 +196,16 @@ and the same for nodes 2 and 3, with their own id, directories and grants. A nod
   The lock is the operating system's, on the file `.manytalk+lock` in the directory, which the
   image never sees; it goes with the process however the process ends, so a killed node restarts
   over its directory with nothing to clean up. Keep data directories on local disks.
-- **Keys and secrets.** From TM7 on a process signs with a private key of its own, which it uses by
-  name and never holds in its image (§6.5.3; decision T69). `run --keys-dir <dir>` grants the
-  directory of the key pairs and `--secrets-dir <dir>` that of the enrollment secrets, an issuer's
-  master secret among them; the nodes above do not need them yet. Give every process directories of
-  its own, outside its data directory, which `run` enforces. State for your deployment where the two
-  stand (§6.5.3): whoever has both a machine's key and its secret can take its identity over, so
-  keep the secrets where a disclosure of the keys does not reach them, on another disk or volume.
-  Where one disclosure may have reached both, provision the machine again; changing the key is not
-  enough. Keep the secret of an enrolled machine: it enrolls again on it when its credential has
-  fallen below the floor.
+- **Keys and secrets.** A process signs with a private key of its own, which it uses by name and
+  never holds in its image (§6.5.3; decision T69). `run --keys-dir <dir>` grants the directory of
+  the key pairs and `--secrets-dir <dir>` that of the enrollment secrets, an issuer's master secret
+  among them, which nothing above needs yet. Give every process directories of its own, outside its
+  data directory, which `run` enforces. State for your deployment where the two stand (§6.5.3):
+  whoever has both a machine's key and its secret can take its identity over, so keep the secrets
+  where a disclosure of the keys does not reach them, on another disk or volume. Where one
+  disclosure may have reached both, provision the machine again; changing the key is not enough.
+  Keep the secret of an enrolled machine: it enrolls again on it when its credential has fallen
+  below the floor.
 - **Encrypt the disk** the two directories are on. The files are readable by their user alone, and
   `run` refuses a directory others may enter, but they are not encrypted: whoever reads the disk, a
   backup or a snapshot has the keys, a destroyed one perhaps as well. Leave the directories out of
@@ -194,17 +215,25 @@ and the same for nodes 2 and 3, with their own id, directories and grants. A nod
 
 ## A caller
 
-A caller is any process granted the client ports (`run --connect`). Through `TesseraNodeClient`
-it asks a node for the home's facts (`hello`: timeline, home, root), a session (`sessionFor:`),
-and delivers requests (`submit:`), status lookups (`lookUp:`) and strict queries
-(`query:references:`); a harness may also ask for the group's committed log (`entriesFrom:`),
-the checker's evidence. A node that does not lead answers a request with a **redirect** naming
-the leader's node id; the caller sends it there, or to the next node when the hint is empty or
-gone. `TesseraNodeCaller` is such a caller, and it keeps what it sends and receives as the
-checker's history ([testing.md](testing.md)).
+A caller is a process granted the client ports and the authority's (`run --connect`), on a machine
+that the operator admitted in the role of that caller. Its machine's trust gives it connections
+(`TesseraTrustStore standingOn:suite:`, `TesseraConnections trust:`), and on these it opens a
+channel to the authority (`TesseraAuthorityClient`), of which it asks a session (`sessionFor:`), and
+one to a node (`TesseraNodeClient`), of which it asks the home's facts (`hello`: timeline, home,
+root) and to which it delivers requests (`submit:`), status lookups (`lookUp:`) and strict queries
+(`query:references:`). `TesseraNodeExample exchangeWithNode:port:authorityPort:` is a whole caller
+in one method. A machine may be admitted for several callers; each speaks over a channel in its own
+role. A node that does not lead answers a request with a **redirect** naming the leader's node id;
+the caller sends it there, or to the next node when the hint is empty or gone. `TesseraNodeCaller`
+is such a caller, and it keeps what it sends and receives as the checker's history
+([testing.md](testing.md)).
 
-- **Sessions** come from the identity authority: a node relays a caller's request for one, and
-  answers that the identity authority is unavailable while it is down.
+- **Sessions** come from the identity authority and from nobody else: it issues one to the caller
+  that asks on its own channel. While it is down there are no new sessions; those issued go on.
+- **A caller speaks for itself.** A request, a retry or a status lookup under a key of another
+  caller is refused by the node, before the home sees it (§1.4).
+- **A channel stays open** for the caller's next delivery. A node closes one on which nothing was
+  asked for ten minutes; one delivery at a time is answered on a channel.
 - **A retry** goes under the same key wherever it is sent (§1.4): the new leader answers it from
   the record, never by running it again.
 
@@ -228,14 +257,16 @@ checker's history ([testing.md](testing.md)).
 
 ## Limits on this branch
 
-- Loopback only, and no security layer until TM7: anyone on the machine may ask a node or the
-  authority for a session, and the authority for the deployment's facts or a voter's lease. The
-  authority's statements are TS-0's, signed by nothing.
+- Loopback only: a deployment's processes run on one machine until TM7's connections between
+  machines.
+- Credentials do not change while a deployment runs: enrollment over a connection, the monthly
+  change of keys and a floor that excludes a machine come with TM7's next slices. Until then the
+  credentials that the operator carried stand, and a machine is excluded by stopping everything.
 - A caller closes its session at the authority's process (its wire's record 3; §1.5 L823); the
   homes learn of it by their own requests for certification over the same wire (record 4), at the
   interval a run's fourth scaled interval gives (TM6's slice 6k).
 - Every home of a deployment is in one group (T52), a node running a replica of each.
 - Outbox items are dispatched across processes only to the non-production journal's process, a
-  test journal and recipient (TM6's slice 6k2); the gate's case runs it with one home, though
-  `runNode:…homes:…scaled:journalPort:outboxQuota:` takes several.
+  test journal and recipient (TM6's slice 6k2); the gate's case runs it with one home, though a node
+  takes several.
 - The ports are fixed when the nodes start; membership does not change.

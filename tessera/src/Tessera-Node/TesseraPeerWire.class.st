@@ -1,4 +1,4 @@
-"I am the wire form of what TESSERA's voters say to each other (TesseraRaftNode's messages; the TESSERA session's TM3 design, slice 3c), class side only: a payload is the canonical encoding (TCE-1) of the message with its name as a code — 1 requestVote, 2 vote, 3 append, 4 appended, 5 snapshot — an append's entries as their seven fields each (TesseraLogEntry fields), an append's answer with the sender's verified checkpoints as its last field, { home. cut. C } for each home of its group whose copy it holds, none or several (TM4's slice 4b; a copy per home since TM5's slice 5a1), and a snapshot — a leader's checkpoints sent in place of entries its log no longer holds — with its cut, the cut's term and its copies, one or more, { home. cut. C. content } each with C 16 bytes and the content's bytes (TM4's slice 4b2, TM5's slice 5a1; one frame carries it, so that a group's copies together are at most TesseraFrames maximumPayload). messageOf: takes a payload back and answers nil for anything that is not a message of its shape, an entry that fails its checksum included, so that nothing damaged is acted on (§2.1, §7.3); a snapshot's contents are checked against their C by the store that takes them. The first frame on a connection between two nodes is a hello, code 0 with the group and the sender's node id (helloBytes:node:, helloOf:), so that a node takes messages only from a peer of its own group. The frames around the payloads are TesseraFrames'."
+"I am the wire form of what TESSERA's voters say to each other (TesseraRaftNode's messages; the TESSERA session's TM3 design, slice 3c), class side only: a payload is the canonical encoding (TCE-1) of the message with its name as a code — 1 requestVote, 2 vote, 3 append, 4 appended, 5 snapshot — an append's entries as their seven fields each (TesseraLogEntry fields), an append's answer with the sender's verified checkpoints as its last field, { home. cut. C } for each home of its group whose copy it holds, none or several (TM4's slice 4b; a copy per home since TM5's slice 5a1), and a snapshot — a leader's checkpoints sent in place of entries its log no longer holds — with its cut, the cut's term and its copies, one or more, { home. cut. C. content } each with C 16 bytes and the content's bytes (TM4's slice 4b2, TM5's slice 5a1; one frame carries it, so that a group's copies together are at most TesseraFrames maximumPayload). messageOf: takes a payload back and answers nil for anything that is not a message of its shape, an entry that fails its checksum included, so that nothing damaged is acted on (§2.1, §7.3); a snapshot's contents are checked against their C by the store that takes them. Which voter speaks, the channel says that carries the frames (TesseraNodeLoop; TM7's slice 7d). The frames around the payloads are TesseraFrames'."
 Class {
 	#name : #TesseraPeerWire,
 	#superclass : #IdentityObject,
@@ -16,23 +16,6 @@ TesseraPeerWire class >> bytesOf: aMessage [
 	2 to: aMessage size do: [ :i | fields at: i put: (aMessage at: i) ].
 	code = 3 ifTrue: [ fields at: 6 put: ((aMessage at: 6) collect: [ :each | each fields ]) asArray ].
 	^ TesseraTce encode: fields
-]
-
-{ #category : #hello }
-TesseraPeerWire class >> helloBytes: aGroup node: anId [
-	"The first payload on a connection between two nodes: code 0, the group, the sender's node id."
-	^ TesseraTce encode: { 0. aGroup. anId }
-]
-
-{ #category : #hello }
-TesseraPeerWire class >> helloOf: someBytes [
-	"{ group. node id } of a hello, or nil when someBytes are not one."
-	| fields |
-	fields := [ TesseraTce decode: someBytes ] on: Error do: [ :e | e return: nil ].
-	((fields isKindOf: Array) and: [ fields size = 3 and: [ fields first = 0 ] ]) ifFalse: [ ^ nil ].
-	((fields at: 2) isKindOf: ByteArray) ifFalse: [ ^ nil ].
-	((fields at: 3) isInteger and: [ (fields at: 3) >= 1 ]) ifFalse: [ ^ nil ].
-	^ { fields at: 2. fields at: 3 }
 ]
 
 { #category : #codes }

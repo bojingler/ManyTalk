@@ -1,22 +1,10 @@
-"The identity authority's loop (TesseraAuthorityLoop; TM4's slice 4f4) over real loopback connections in one image: setUp runs it in a Task over a journal on a memory disk (TesseraAuthorityMain authorityOn:…), leases of 4 s, listening on a port the system chooses, which it puts on a cell; the tests reach it with TesseraAuthorityClient and raw sockets, and ask its inbox for its status, a crash and a restart. Every node is told the same facts, every session is a new one, a grant verifies as the voter's lease and a repeat of a granted request is answered with the same statement (L1706), a machine that is no voter is refused, requests that arrive together are granted in one transition, a request the wire does not read or a frame half sent troubles nobody else, and a crash keeps what was recorded. Real time throughout: skipped on manytalk test's virtual clock, as TesseraNodeLoopTest's loops are."
+"The identity authority's loop (TesseraAuthorityLoop; TM4's slice 4f4) over real loopback connections in one image: setUp runs it in a Task (TesseraTestDeployment runAuthorityOf:…), leases of 4 s, listening on a port the system chooses, which it puts on a cell; the tests reach it over channels, as clients (clientAs:) and as bare links (linkAs:) of machines each in its own role, and ask its inbox for its status, a crash and a restart. Every node is told the same facts, every session is a new one, a grant verifies as the voter's lease and a repeat of a granted request is answered with the same statement (L1706), a machine that is no voter is refused, nobody asks for another (TM7's slice 7d), requests that arrive together are granted in one transition, a request the wire does not read or a frame half sent troubles nobody else, and a crash keeps what was recorded. Real time throughout: skipped on manytalk test's virtual clock, as TesseraNodeLoopTest's loops are."
 Class {
 	#name : #TesseraAuthorityLoopTest,
 	#superclass : #TestCase,
 	#instVars : [ 'inbox', 'portCell', 'task', 'clients' ],
 	#category : 'Tessera-Node-Tests'
 }
-
-{ #category : #running }
-TesseraAuthorityLoopTest class >> runOn: anInbox port: aCell leaseMillis: aMillis [
-	"Run an authority's loop in this process over a journal on a memory disk, listening on a port the system chooses, which goes on aCell, until it is stopped."
-	| loop |
-	loop := TesseraAuthorityLoop
-		authority: (TesseraAuthorityMain authorityOn: TesseraMemoryDisk empty deployment: 'tessera-loop' utf8Encoded voters: 3 leaseMillis: aMillis)
-		home: 1
-		inbox: anInbox.
-	aCell at: 1 put: (loop listenOn: 0).
-	^ TesseraNodeLoop run: { loop }
-]
 
 { #category : #helpers }
 TesseraAuthorityLoopTest >> ask: aSelector [
@@ -29,16 +17,6 @@ TesseraAuthorityLoopTest >> ask: aSelector [
 ]
 
 { #category : #helpers }
-TesseraAuthorityLoopTest >> client [
-	"A new client of the authority, closed in tearDown."
-	| client |
-	client := TesseraAuthorityClient connectToPort: self port within: 2000.
-	self assert: client notNil description: 'a connection to the authority'.
-	clients add: client.
-	^ client
-]
-
-{ #category : #helpers }
 TesseraAuthorityLoopTest >> holder: aNumber facts: someFacts [
 	"A lease holder of node-<aNumber>, built from the facts as a node's is, its timer read now."
 	| holder |
@@ -46,7 +24,7 @@ TesseraAuthorityLoopTest >> holder: aNumber facts: someFacts [
 		machine: ('node-' , aNumber printString) utf8Encoded
 		group: (someFacts at: 8)
 		servingEpoch: (someFacts at: 9)
-		suite: TesseraOpenSuite open
+		suite: TesseraTestDeployment suite
 		credential: (someFacts at: 6)
 		floor: (someFacts at: 7)
 		bootNonce: aNumber.
@@ -61,15 +39,14 @@ TesseraAuthorityLoopTest >> port [
 
 { #category : #running }
 TesseraAuthorityLoopTest >> setUp [
-	| theInbox theCell runner |
+	| theInbox theCell |
 	self sleepsInRealTime ifFalse: [ ^ self skip: 'a virtual clock (manytalk test''s reference executor): the authority''s loop runs in real time in the image and under --parallel' ].
 	theInbox := TesseraNodeAddress newInbox.
 	theCell := SharedStorage size: 1 initial: 0.
-	runner := self class.
 	inbox := theInbox.
 	portCell := theCell.
 	clients := OrderedCollection new.
-	task := Task execute: [ runner runOn: theInbox port: theCell leaseMillis: 4000 ].
+	task := Task execute: [ TesseraTestDeployment runAuthorityOf: 'tessera-loop' leaseMillis: 4000 homes: 1 inbox: theInbox port: theCell ].
 	self assert: (self waitUntil: [ (theCell at: 1) > 0 ] millis: 5000) description: 'the authority listens'
 ]
 
@@ -93,38 +70,36 @@ TesseraAuthorityLoopTest >> tearDown [
 { #category : #tests }
 TesseraAuthorityLoopTest >> testACrashKeepsWhatWasRecorded [
 	"The authority's process ends and starts again over the same journal (L3335): nobody is answered while it is down; afterwards the sessions it issued are replayed, so that the next is a new one, and a grant it recorded is answered again to its request's repeat (L1706)."
-	| facts first request granted client |
-	facts := self client facts.
-	first := (TesseraStatement fromSigned: (self client sessionFor: 'alice')) body first.
+	| facts first request granted |
+	facts := (self clientAs: 'alice') facts.
+	first := (TesseraStatement fromSigned: ((self clientAs: 'alice') sessionFor: 'alice')) body first.
 	request := (self holder: 1 facts: facts) requestDue.
-	granted := self client lease: request within: 3000.
+	granted := (self clientAs: 'node-1') lease: request within: 3000.
 	self assert: (self ask: #crash) equals: true.
-	self assert: (TesseraAuthorityClient connectToPort: self port) isNil description: 'nobody listens while the authority is down'.
+	self assert: (TesseraTestDeployment clientAs: 'alice' deployment: 'tessera-loop' port: self port within: 0) isNil description: 'nobody listens while the authority is down'.
 	self assert: (self ask: #restart) equals: self port.
-	client := self client.
-	self assert: (TesseraStatement fromSigned: (client sessionFor: 'alice')) body first > first description: 'the sessions issued before the crash are replayed (ASES)'.
-	self assert: (client lease: request within: 3000) = granted description: 'a grant recorded before the crash is answered again (L1706)'.
-	self assert: client facts = facts
+	self assert: (TesseraStatement fromSigned: ((self clientAs: 'alice') sessionFor: 'alice')) body first > first description: 'the sessions issued before the crash are replayed (ASES)'.
+	self assert: ((self clientAs: 'node-1') lease: request within: 3000) = granted description: 'a grant recorded before the crash is answered again (L1706)'.
+	self assert: (self clientAs: 'node-1') facts = facts
 ]
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testAFrameHalfSentStallsNobody [
 	| frame half |
 	frame := TesseraFrames frameOf: TesseraAuthorityWire deploymentRequest.
-	half := NetSocket connectToPort: self port timeoutMillis: 2000.
-	half write: (frame copyFrom: 1 to: 6).
-	self assert: (self client facts at: 3) equals: 1.
-	half write: (frame copyFrom: 7 to: frame size).
-	self assert: (TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: half timeout: 3000)) first equals: #facts.
-	half close
+	half := self linkAs: 'node-2'.
+	half socket write: (frame copyFrom: 1 to: 6).
+	self assert: ((self clientAs: 'alice') facts at: 3) equals: 1.
+	half socket write: (frame copyFrom: 7 to: frame size).
+	self assert: (TesseraAuthorityWire answerFrom: (half nextPayloadWithin: 3000)) first equals: #facts
 ]
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testAGrantVerifiesAsTheVotersLease [
 	| facts holder statement |
-	facts := self client facts.
+	facts := (self clientAs: 'alice') facts.
 	holder := self holder: 2 facts: facts.
-	statement := self client lease: holder requestDue within: 3000.
+	statement := (self clientAs: 'node-2') lease: holder requestDue within: 3000.
 	self assert: (holder take: statement).
 	holder now: SystemClock continuousMicros.
 	self assert: holder isLive.
@@ -133,52 +108,52 @@ TesseraAuthorityLoopTest >> testAGrantVerifiesAsTheVotersLease [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testAMachineThatIsNoVoterIsRefused [
+	"A replica of the group that is no voter of it asks for its own lease; the channel goes on."
 	| client facts |
-	client := self client.
+	client := self clientAs: 'node-9'.
 	facts := client facts.
 	self should: [ client lease: (self holder: 9 facts: facts) requestDue within: 3000 ] raise: TesseraAuthorityRefused.
-	self assert: client facts = facts description: 'a refusal is an answer: the connection goes on'
+	self assert: client facts = facts description: 'a refusal is an answer: the channel goes on'
 ]
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testARepeatOfAGrantedRequestIsAnsweredWithItsStatement [
-	"L1706: a request already granted is answered with the recorded grant's statement."
+	"L1706: a request already granted is answered with the recorded grant's statement, on another channel of its voter too."
 	| facts request first |
-	facts := self client facts.
+	facts := (self clientAs: 'alice') facts.
 	request := (self holder: 1 facts: facts) requestDue.
-	first := self client lease: request within: 3000.
-	self assert: (self client lease: request within: 3000) equals: first
+	first := (self clientAs: 'node-1') lease: request within: 3000.
+	self assert: ((self clientAs: 'node-1') lease: request within: 3000) equals: first
 ]
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testARequestTheWireDoesNotReadEndsOnlyItsConnection [
 	| client garbage |
-	client := self client.
-	garbage := NetSocket connectToPort: self port timeoutMillis: 2000.
-	TesseraFrames write: #[1 2 3] on: garbage.
-	self should: [ TesseraFrames readFrom: garbage timeout: 3000 ] raise: NetError.
-	garbage close.
-	self assert: (self waitUntil: [ ((self ask: #status) at: 5) = 1 ] millis: 3000) description: 'the garbage''s connection is closed, the client''s kept'.
+	client := self clientAs: 'alice'.
+	garbage := self linkAs: 'node-1'.
+	garbage write: #[1 2 3].
+	self should: [ garbage nextPayloadWithin: 3000 ] raise: NetError.
+	self assert: (self waitUntil: [ ((self ask: #status) at: 5) = 1 ] millis: 3000) description: 'the garbage''s channel is closed, the client''s kept'.
 	self assert: (client facts at: 3) equals: 1
 ]
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testEveryNodeIsToldTheDeploymentsFacts [
 	| facts |
-	facts := self client facts.
+	facts := (self clientAs: 'node-1') facts.
 	self assert: facts first equals: 'tessera-loop' utf8Encoded.
 	self assert: (facts at: 3) equals: 1.
 	self assert: (facts at: 4) equals: { 1. TesseraProfile oidReservation }.
 	self assert: (facts at: 5) equals: { 1. TesseraProfile effectIdReservation }.
 	self assert: (facts at: 10) equals: (TesseraAuthority machinesOf: 3).
 	self assert: (facts at: 11) equals: 4000.
-	self assert: self client facts = facts description: 'every node is told the same facts'
+	self assert: (self clientAs: 'node-2') facts = facts description: 'every node is told the same facts'
 ]
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testEverySessionIsANewOne [
 	| client first second |
-	client := self client.
+	client := self clientAs: 'alice'.
 	first := (TesseraStatement fromSigned: (client sessionFor: 'alice')) body.
 	second := (TesseraStatement fromSigned: (client sessionFor: 'alice')) body.
 	self assert: first last equals: 'alice' utf8Encoded.
@@ -187,16 +162,29 @@ TesseraAuthorityLoopTest >> testEverySessionIsANewOne [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testRequestsThatArriveTogetherAreGrantedInOneTransition [
-	"Three voters' requests in one write: one transition grants all three (L3333: at most 3 a transition), each answered on the connection."
-	| facts socket answers status |
-	facts := self client facts.
-	socket := NetSocket connectToPort: self port timeoutMillis: 2000.
-	socket write: (((1 to: 3) collect: [ :i | TesseraFrames frameOf: (TesseraAuthorityWire leaseRequest: (self holder: i facts: facts) requestDue) ]) inject: ByteArray new into: [ :all :each | all , each ]).
-	answers := (1 to: 3) collect: [ :i | TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000) ].
-	socket close.
+	"Three voters' requests, each on its own channel, that one pass of the loop finds: one transition grants all three (L3333: at most 3 a transition), each answered on its channel. The loop is this test's own, passed by hand, so that the pass comes once all three wait."
+	| authority loop port voters links facts answers |
+	authority := TesseraTestDeployment authorityOf: 'tessera-loop' leaseMillis: 4000 homes: 1.
+	loop := TesseraAuthorityLoop authority: authority home: 1 inbox: nil connections: (TesseraConnections trust: authority trust).
+	port := loop listenOn: 0.
+	facts := authority deploymentFactsOf: 1.
+	voters := (1 to: 3) collect: [ :i | TesseraTestDeployment connectionsOf: 'node-' , i printString deployment: 'tessera-loop' ].
+	links := voters collect: [ :each |
+		each
+			connectTo: TesseraTestDeployment authorityMachine
+			port: port
+			role: (TesseraTestDeployment roleOf: 'node-1')
+			peerRole: TesseraTrustRecords identityAuthority
+			millis: 2000 ].
+	self assert: (self waitUntil: [ loop pass. voters do: [ :each | each step ]. (links allSatisfy: [ :each | each isOpen ]) and: [ loop connections accepted size = 3 ] ] millis: 5000) description: 'three channels'.
+	1 to: 3 do: [ :i | (voters at: i) write: (TesseraAuthorityWire leaseRequest: (self holder: i facts: facts) requestDue) to: (links at: i) ].
+	self assert: (self waitUntil: [ (NetSocket readyAmong: (loop connections accepted collect: [ :each | each socket ]) timeoutMillis: 5) size = 3 ] millis: 5000) description: 'three requests wait'.
+	loop pass.
+	answers := links collect: [ :each | TesseraAuthorityWire answerFrom: (each nextPayloadWithin: 3000) ].
 	self assert: (answers allSatisfy: [ :each | each first = #grant ]).
-	status := self ask: #status.
-	self assert: ((status at: 6) select: [ :each | (each at: 2) = #granted ]) asArray equals: { { ((status at: 6) detect: [ :each | (each at: 2) = #granted ]) first. #granted. 3 } }
+	self assert: ((((loop status at: 6) select: [ :each | (each at: 2) = #granted ]) collect: [ :each | each at: 3 ]) asArray) equals: #(3).
+	voters do: [ :each | each close ].
+	loop stop
 ]
 
 { #category : #helpers }
@@ -211,104 +199,173 @@ TesseraAuthorityLoopTest >> waitUntil: aBlock millis: milliseconds [
 ]
 
 { #category : #tests }
-TesseraAuthorityLoopTest >> testASessionIsRelayedToTheAuthority [
-	"A node's server relays a caller's session to the authority's process (TesseraNodeServer home:authorityPort:facts:port:), and refuses it as unavailable while the authority is down (§7.2 L2387)."
-	| authorityPort cell cellRef served client statement refusal |
-	authorityPort := self port.
-	cell := SharedQueue new: 2.
-	cellRef := cell reference.
-	served := Task execute: [ | server |
-		server := TesseraNodeServer home: nil authorityPort: authorityPort facts: #(1 1 nil) port: 0.
-		(SharedQueue on: cellRef) nextPut: server port.
-		server serveConnections: 1 ].
-	client := TesseraNodeClient connectToPort: cell next.
-	statement := client sessionFor: 'alice'.
-	self assert: (TesseraStatement fromSigned: statement) body last equals: 'alice' utf8Encoded.
-	self assert: (self ask: #crash) equals: true.
-	refusal := [ client sessionFor: 'bob'. nil ] on: TesseraFrameError do: [ :e | e return: e messageText ].
-	self assert: (refusal notNil and: [ refusal includesSubstring: 'the identity authority is unavailable' ]) description: 'refused while the authority is down'.
-	client close.
-	self assert: served value equals: 2
-]
-
-{ #category : #tests }
 TesseraAuthorityLoopTest >> testTheDeploymentsFactsAreCachedForANodesRestart [
-	"A node asks the authority's process for the deployment's facts once and caches them in its data directory (TesseraNodeMain deploymentFactsAt:deployment:disk:), so that it starts again while the authority is down (§7.2 L2386); facts of another deployment, from the authority or the cache, and a damaged cache are refused."
-	| disk facts |
+	"A node asks the authority's process for the deployment's facts once and caches them in its data directory (TesseraNodeMain deploymentFactsAt:machine:role:over:disk:), so that it starts again while the authority is down (§7.2 L2386); a cache of another deployment and a damaged one are refused."
+	| disk facts connections |
 	disk := TesseraMemoryDisk empty.
-	facts := TesseraNodeMain deploymentFactsAt: self port deployment: 'tessera-loop' utf8Encoded disk: disk.
-	self assert: facts = self client facts.
+	connections := TesseraTestDeployment connectionsOf: 'node-1' deployment: 'tessera-loop'.
+	facts := self factsOver: connections disk: disk.
+	self assert: facts = (self clientAs: 'alice') facts.
 	self assert: (disk sizeOf: TesseraNodeMain factsPath) notNil.
-	self should: [ TesseraNodeMain deploymentFactsAt: self port deployment: 'another' utf8Encoded disk: TesseraMemoryDisk empty ] raise: TesseraAuthorityRefused.
 	self assert: (self ask: #crash) equals: true.
-	self assert: (TesseraNodeMain deploymentFactsAt: self port deployment: 'tessera-loop' utf8Encoded disk: disk) = facts description: 'the cache serves while the authority is down'.
-	self should: [ TesseraNodeMain deploymentFactsAt: self port deployment: 'another' utf8Encoded disk: disk ] raise: TesseraAuthorityRefused.
+	self assert: (self factsOver: connections disk: disk) = facts description: 'the cache serves while the authority is down'.
+	self should: [ self factsOver: (TesseraTestDeployment connectionsOf: 'node-1' deployment: 'another') disk: disk ] raise: TesseraAuthorityRefused.
 	disk damage: TesseraNodeMain factsPath at: 30.
-	self should: [ TesseraNodeMain deploymentFactsAt: self port deployment: 'tessera-loop' utf8Encoded disk: disk ] raise: TesseraAuthorityRefused
+	self should: [ self factsOver: connections disk: disk ] raise: TesseraAuthorityRefused
 ]
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testAFurtherRangeIsAnsweredByItsNumber [
-	"TM4's slice 4f5: the deployment's home asks the authority's process for its next range of OIDs by its number; the answer is the range that follows the first, and asking again for that number answers the same range; a number past the next is refused, and the connection goes on."
-	| socket var answer facts |
-	facts := self client facts.
-	socket := NetSocket connectToPort: self port timeoutMillis: 2000.
-	TesseraFrames write: (TesseraAuthorityWire rangeRequest: { 1. 1. #oids. 2 }) on: socket.
-	answer := TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000).
+	"TM4's slice 4f5: the deployment's home asks the authority's process for its next range of OIDs by its number; the answer is the range that follows the first, and asking again for that number answers the same range; a number past the next is refused, and the channel goes on."
+	| link answer facts |
+	facts := (self clientAs: 'alice') facts.
+	link := self linkAs: 'node-1'.
+	answer := self ask: (TesseraAuthorityWire rangeRequest: { 1. 1. #oids. 2 }) on: link.
 	self assert: answer first equals: #range.
 	self assert: (answer at: 4) equals: { (facts at: 4) last + 1. (facts at: 4) last * 2 }.
-	TesseraFrames write: (TesseraAuthorityWire rangeRequest: { 1. 1. #oids. 2 }) on: socket.
-	self assert: (TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000)) = answer description: 'the same range again'.
-	TesseraFrames write: (TesseraAuthorityWire rangeRequest: { 1. 1. #oids. 9 }) on: socket.
-	self assert: (TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000)) first equals: #refused.
-	socket close
-]
-
-{ #category : #tests }
-TesseraAuthorityLoopTest >> testALookupIsAnsweredUnderTheAuthoritysCredential [
-	"TM5's slice 5i2 (§1.2 rule 5, 'The lookup'): a lookup a node relays for a staging leader is answered from the authority's committed state, each OID with the record { home. low. high } of the reserved range that holds it (TESSERA v1.6, slice 5m: the leader caches the range, L445) — the deployment's home and its first range for an OID of that range, nil for one past every range of it and for one of a home that does not exist —, repeating the home and token it names, under the authority's own credential in the role of identity authority (role kind 2), which a leader accepts (TesseraHome isLookupAnswer:)."
-	| facts home inRange pastRange noHome socket answer |
-	facts := self client facts.
-	home := facts at: 3.
-	inRange := TesseraOids oidOfHome: home serial: (facts at: 4) first.
-	pastRange := TesseraOids oidOfHome: home serial: (facts at: 4) last * 4.
-	noHome := TesseraOids oidOfHome: home + 100 serial: 1.
-	socket := NetSocket connectToPort: self port timeoutMillis: 2000.
-	TesseraFrames write: (TesseraAuthorityWire lookUpRequest: { home. 7. { inRange. pastRange. noHome } }) on: socket.
-	answer := TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000).
-	socket close.
-	self assert: answer first equals: #lookedUp.
-	self assert: (answer at: 2) equals: home.
-	self assert: (answer at: 3) equals: 7.
-	self assert: (answer at: 4) = { { inRange. { home. (facts at: 4) first. (facts at: 4) last } }. { pastRange. nil }. { noHome. nil } } description: 'each OID with the record of the range that holds it, or nil: ' , (answer at: 4) printString.
-	self assert: (answer at: 5) = (facts at: 6) description: 'under the authority''s own credential'.
-	self assert: ((TesseraCredential fromSigned: (answer at: 5)) hasRoleKind: 2 scope: nil) description: 'in the role of identity authority'
+	self assert: (self ask: (TesseraAuthorityWire rangeRequest: { 1. 1. #oids. 2 }) on: link) = answer description: 'the same range again'.
+	self assert: (self ask: (TesseraAuthorityWire rangeRequest: { 1. 1. #oids. 9 }) on: link) first equals: #refused
 ]
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testACloseAtTheAuthorityAndTheClosedRunsAreAnswered [
-	"TM6's slice 6b, records 3 and 4 of the authority's wire: a caller closes its session at the authority's process and is answered with its certification (type 2); another caller's close of an open session is refused; the runs closed at or above an ID come back as type-3 statements, at most the profile's count however many are asked, with whether more remain."
-	| socket var answer first second certification run |
-	socket := NetSocket connectToPort: self port timeoutMillis: 2000.
-	TesseraFrames write: (TesseraAuthorityWire sessionRequest: 'alice') on: socket.
-	first := (TesseraStatement fromSigned: (TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000)) last) body first.
-	TesseraFrames write: (TesseraAuthorityWire sessionRequest: 'alice') on: socket.
-	second := (TesseraStatement fromSigned: (TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000)) last) body first.
-	TesseraFrames write: (TesseraAuthorityWire closeRequest: 'alice' session: first) on: socket.
-	answer := TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000).
+	"TM6's slice 6b, records 3 and 4 of the authority's wire: a caller closes its session at the authority's process and is answered with its certification (type 2); another caller's close of an open session is refused, in its own name by the authority and in the owner's by the role; the runs closed at or above an ID come back to a replica as type-3 statements, at most the profile's count however many are asked, with whether more remain."
+	| alice bob var answer first second certification run |
+	alice := self linkAs: 'alice'.
+	bob := self linkAs: 'bob'.
+	first := (TesseraStatement fromSigned: (self ask: (TesseraAuthorityWire sessionRequest: 'alice') on: alice) last) body first.
+	second := (TesseraStatement fromSigned: (self ask: (TesseraAuthorityWire sessionRequest: 'alice') on: alice) last) body first.
+	answer := self ask: (TesseraAuthorityWire closeRequest: 'alice' session: first) on: alice.
 	self assert: answer first equals: #closed.
 	certification := TesseraStatement fromSigned: answer last.
 	self assert: certification statementType equals: 2.
 	self assert: certification body asArray equals: { first }.
-	TesseraFrames write: (TesseraAuthorityWire closeRequest: 'bob' session: second) on: socket.
-	self assert: (TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000)) first equals: #refused.
-	TesseraFrames write: (TesseraAuthorityWire runsRequest: first limit: 1000) on: socket.
-	answer := TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000).
+	self assert: (self ask: (TesseraAuthorityWire closeRequest: 'bob' session: second) on: bob) first equals: #refused.
+	self assert: (self ask: (TesseraAuthorityWire closeRequest: 'alice' session: second) on: bob) last equals: 'a session is closed by its own caller'.
+	answer := self ask: (TesseraAuthorityWire runsRequest: first limit: 1000) on: (self linkAs: 'node-1').
 	self assert: answer first equals: #runs.
 	self assert: (answer at: 2) size equals: 1.
 	run := TesseraStatement fromSigned: (answer at: 2) first.
 	self assert: run statementType equals: 3.
 	self assert: run body asArray equals: { first. first }.
-	self deny: (answer at: 3).
-	socket close
+	self deny: (answer at: 3)
+]
+
+{ #category : #helpers }
+TesseraAuthorityLoopTest >> clientAs: aMachine [
+	"A new client of the authority on aMachine, in its role (TesseraTestDeployment), closed in tearDown."
+	| client |
+	client := TesseraTestDeployment clientAs: aMachine deployment: 'tessera-loop' port: self port.
+	self assert: client notNil description: 'a channel to the authority'.
+	clients add: client.
+	^ client
+]
+
+{ #category : #helpers }
+TesseraAuthorityLoopTest >> linkAs: aMachine [
+	"An open link of aMachine, in its role, to the authority, closed in tearDown."
+	| link |
+	link := (TesseraTestDeployment connectionsOf: aMachine deployment: 'tessera-loop')
+		openTo: TesseraTestDeployment authorityMachine
+		port: self port
+		role: (TesseraTestDeployment roleOf: aMachine)
+		peerRole: TesseraTrustRecords identityAuthority
+		millis: 2000.
+	clients add: link.
+	^ link
+]
+
+{ #category : #helpers }
+TesseraAuthorityLoopTest >> ask: aRequest on: aLink [
+	"What the authority answers to the request's bytes on aLink (TesseraAuthorityWire answerFrom:)."
+	aLink write: aRequest.
+	^ TesseraAuthorityWire answerFrom: (aLink nextPayloadWithin: 3000)
+]
+
+{ #category : #tests }
+TesseraAuthorityLoopTest >> testNobodyAsksForAnother [
+	"§6.5.3, 'Role confinement', and §6.5.4: a channel authenticates its peer and no one else. A session goes to the caller that asks, a lease to the voter that asks, and what a home needs to a replica; every refusal is an answer, and the authority notes who asked."
+	| alice voter facts lease refused |
+	alice := self linkAs: 'alice'.
+	voter := self linkAs: 'node-1'.
+	facts := (self clientAs: 'node-2') facts.
+	lease := (self holder: 2 facts: facts) requestDue.
+	refused := {
+		self ask: (TesseraAuthorityWire sessionRequest: 'bob') on: alice.
+		self ask: (TesseraAuthorityWire leaseRequest: lease) on: alice.
+		self ask: (TesseraAuthorityWire rangeRequest: { 1. 1. #oids. 2 }) on: alice.
+		self ask: (TesseraAuthorityWire sessionRequest: 'alice') on: voter.
+		self ask: (TesseraAuthorityWire leaseRequest: lease) on: voter }.
+	self assert: (refused collect: [ :each | each first ]) asSet size equals: 1.
+	self assert: refused first first equals: #refused.
+	self assert: (refused collect: [ :each | each at: 3 ]) equals: {
+		'a session is issued to the caller that asks for it'.
+		'a request that only a replica of the group makes'.
+		'a request that only a replica of the group makes'.
+		'a session is issued to the caller that asks for it'.
+		'a lease is granted to the voter that asks for it' }.
+	self assert: (refused last at: 2) equals: (lease at: 3).
+	self assert: (self ask: (TesseraAuthorityWire sessionRequest: 'alice') on: alice) first equals: #session.
+	self assert: (((self ask: #status) at: 6) select: [ :each | (each at: 2) = #refused ]) size equals: 5
+]
+
+{ #category : #helpers }
+TesseraAuthorityLoopTest >> factsOver: someConnections disk: aDisk [
+	"The deployment's facts as node-1 takes them at its start."
+	^ TesseraNodeMain
+		deploymentFactsAt: self port
+		machine: TesseraTestDeployment authorityMachine
+		role: (TesseraTestDeployment roleOf: 'node-1')
+		over: someConnections
+		disk: aDisk
+]
+
+{ #category : #tests }
+TesseraAuthorityLoopTest >> testFactsOfAnAuthorityThatNoLongerStandsAreNotTaken [
+	"What the authority and a cache say is judged under the machine's own trust: once a floor refuses the authority's credential, its facts are not believed, those cached are asked for again, and no channel to it opens."
+	| disk connections trust facts credential |
+	disk := TesseraMemoryDisk empty.
+	connections := TesseraTestDeployment connectionsOf: 'node-1' deployment: 'tessera-loop'.
+	trust := connections trust.
+	facts := self factsOver: connections disk: disk.
+	self assert: (TesseraNodeMain cachedFactsIn: disk standingFor: trust) equals: facts.
+	credential := TesseraCredential fromSigned: (facts at: 6).
+	trust
+		meetFloor: (trust suite
+			signRecord: (TesseraTrustRecords
+				floorSuite: trust suite suiteNumber
+				deployment: trust deployment
+				lineage: trust lineage
+				sequence: trust floor sequence + 1
+				epoch: trust floor epoch
+				revoked: { credential identity }
+				retiredSuites: #())
+			key: TesseraTrustSuite issuerKeyName)
+		issuer: trust issuer.
+	self should: [ TesseraNodeMain facts: facts judgedBy: trust ] raise: TesseraTrustRefused.
+	self assert: (TesseraNodeMain cachedFactsIn: disk standingFor: trust) isNil.
+	self assert: (TesseraAuthorityClient
+			to: TesseraTestDeployment authorityMachine
+			port: self port
+			role: (TesseraTestDeployment roleOf: 'node-1')
+			over: connections) isNil
+]
+
+{ #category : #tests }
+TesseraAuthorityLoopTest >> testALookupIsAnsweredFromTheReservedRanges [
+	"TM5's slice 5i2 (§1.2 rule 5, 'The lookup'): a staging leader's lookup is answered from the authority's committed state, each OID with the record { home. low. high } of the reserved range that holds it (TESSERA v1.6, slice 5m: the leader caches the range, L445) — the deployment's home and its first range for an OID of that range, nil for one past every range of it and for one of a home that does not exist —, repeating the home and token it names. The channel says that the identity authority answered."
+	| facts home inRange pastRange noHome link answer |
+	facts := (self clientAs: 'alice') facts.
+	home := facts at: 3.
+	inRange := TesseraOids oidOfHome: home serial: (facts at: 4) first.
+	pastRange := TesseraOids oidOfHome: home serial: (facts at: 4) last * 4.
+	noHome := TesseraOids oidOfHome: home + 100 serial: 1.
+	link := self linkAs: 'node-3'.
+	answer := self ask: (TesseraAuthorityWire lookUpRequest: { home. 7. { inRange. pastRange. noHome } }) on: link.
+	self assert: answer first equals: #lookedUp.
+	self assert: (answer at: 2) equals: home.
+	self assert: (answer at: 3) equals: 7.
+	self assert: (answer at: 4) = { { inRange. { home. (facts at: 4) first. (facts at: 4) last } }. { pastRange. nil }. { noHome. nil } } description: 'each OID with the record of the range that holds it, or nil: ' , (answer at: 4) printString.
+	self assert: link channel peer identity equals: (TesseraCredential fromSigned: (facts at: 6)) identity.
+	self assert: (link channel peer hasRole: TesseraTrustRecords identityAuthority) description: 'in the role of identity authority'
 ]

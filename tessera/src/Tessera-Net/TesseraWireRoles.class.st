@@ -1,12 +1,12 @@
 "I say who may speak on each of TESSERA's wires between processes, and what (§6.5.3, 'Role confinement': a message is accepted only from a credential that holds the role the protocol requires of its sender; the TESSERA session's TM7 design, slice 7d), class side only.
 
-Two questions, asked at two moments. While a channel opens, a responder asks whether its path admits the opening's context (admitsVoter:group:machines:, admitsAtAuthority:group:, admitsAtNode:group:, admitsAtJournal:); a context names machines and roles, which the opening then holds against the credentials. On the open channel, each request is held against the one role in which the peer speaks there, and against its machine where the request names one: refusalOfAuthorityRequest:over:group:, refusalOfDelivery:over: and refusalOfCall:over: answer nil for a request the peer may make, or the words of the refusal.
+Two questions, asked at two moments. While a channel opens, a responder asks whether its path admits the opening's context (admitsVoter:group:machines:, admitsAtAuthority:group:, admitsAtNode:group:, admitsAtJournal:); a context names machines and roles, which the opening then holds against the credentials. On the open channel, each request is held against the one role in which the peer speaks there, and against its machine where the request names one: refusalOfAuthorityRequest:over:group:, refusalOfDelivery:over: and refusalOfJournalRequest:over: answer nil for a request the peer may make, or the words of the refusal.
 
 A channel authenticates its peer to the machine at its other end and to no one else (§6.5.4), so nobody asks for another: a caller asks the identity authority for its own session, and no node relays the question; a voter asks for its own lease; a key's callerIdentity is the caller's of the channel it came on (§1.4, 'The session's caller, and no other'). In Phase 0 the lineage has one group, whose replicas alone act at the authority for its homes."
 Class {
 	#name : #TesseraWireRoles,
 	#superclass : #IdentityObject,
-	#category : 'Tessera-Node'
+	#category : 'Tessera-Net'
 }
 
 { #category : #openings }
@@ -18,9 +18,10 @@ TesseraWireRoles class >> admitsAtAuthority: aContext group: aGroupNumber [
 
 { #category : #openings }
 TesseraWireRoles class >> admitsAtJournal: aContext [
-	"The journal's process: a replica of a group, to the journal or to the recipient."
-	^ (aContext responderRole = TesseraTrustRecords journal or: [ aContext responderRole = TesseraTrustRecords recipient ])
-		and: [ self isReplica: aContext initiatorRole ]
+	"The journal's process: a replica of a group, to the journal or to the recipient; and a caller, to the journal, which a harness asks for its notes (TesseraJournalClient)."
+	(self isReplica: aContext initiatorRole) ifTrue: [
+		^ aContext responderRole = TesseraTrustRecords journal or: [ aContext responderRole = TesseraTrustRecords recipient ] ].
+	^ aContext responderRole = TesseraTrustRecords journal and: [ self isCaller: aContext initiatorRole ]
 ]
 
 { #category : #openings }
@@ -81,12 +82,9 @@ TesseraWireRoles class >> refusalOfCall: aCall over: aChannel [
 
 { #category : #requests }
 TesseraWireRoles class >> refusalOfDelivery: aDelivery over: aChannel [
-	"nil where the peer of aChannel, a caller, may make aDelivery, { selector. arguments } as TesseraWire deliveryFrom: reads it, or why not: a request and a lookup carry a key, whose callerIdentity is the peer's; a session is asked of the identity authority itself."
-	| selector |
-	selector := aDelivery first.
+	"nil where the peer of aChannel, a caller, may make aDelivery, { selector. arguments } as TesseraWire deliveryFrom: reads it, or why not: a request and a lookup carry a key, whose callerIdentity is the peer's."
 	(self isCaller: aChannel peerRole) ifFalse: [ ^ 'a delivery that only a caller makes' ].
-	selector = #session: ifTrue: [ ^ 'a session is asked of the identity authority' ].
-	(#(#submit: #lookUp:) includes: selector) ifFalse: [ ^ nil ].
+	(#(#submit: #lookUp:) includes: aDelivery first) ifFalse: [ ^ nil ].
 	^ (self role: aChannel peerRole isCaller: (self callerOfKey: (aDelivery at: 2) first key))
 		ifTrue: [ nil ]
 		ifFalse: [ 'a key of another caller' ]
@@ -95,4 +93,11 @@ TesseraWireRoles class >> refusalOfDelivery: aDelivery over: aChannel [
 { #category : #roles }
 TesseraWireRoles class >> role: aRole isCaller: aCallerIdentity [
 	^ aRole = (TesseraTrustRecords caller: aCallerIdentity)
+]
+
+{ #category : #requests }
+TesseraWireRoles class >> refusalOfJournalRequest: aRequest over: aChannel [
+	"nil where the peer of aChannel may make aRequest, { #call. call } or { #notes. index } as TesseraJournalWire requestFrom: reads it, or why not: the notes are asked by a caller, a call is made by a replica (refusalOfCall:over:)."
+	aRequest first = #notes ifTrue: [ ^ (self isCaller: aChannel peerRole) ifTrue: [ nil ] ifFalse: [ 'the notes, which only a caller asks for' ] ].
+	^ self refusalOfCall: (aRequest at: 2) over: aChannel
 ]

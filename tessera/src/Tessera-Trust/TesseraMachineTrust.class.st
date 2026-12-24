@@ -152,3 +152,21 @@ TesseraMachineTrust >> recorder: aBlock [
 TesseraMachineTrust >> record: anArray [
 	recorder isNil ifFalse: [ recorder value: anArray ]
 ]
+
+{ #category : #'instance creation' }
+TesseraMachineTrust class >> suite: aSuite facts: someFacts [
+	"The trust of a further process, or Task, of the machine whose trust answered someFacts (facts), its key pair in the same directory. No trust object is shared between processes, and one alone keeps the machine's record: here a floor or a credential that is not held already is refused, since nothing may be acted on that the machine would not hold after a stop."
+	| trust |
+	trust := self suite: aSuite rootKey: someFacts first deployment: (someFacts at: 2) lineage: (someFacts at: 3) machine: (someFacts at: 4).
+	trust meetFloor: (someFacts at: 6) issuer: (trust issuerFrom: (someFacts at: 5)).
+	trust installIssuer: (someFacts at: 5) credential: (someFacts at: 7) key: (someFacts at: 8).
+	trust recorder: [ :installed | TesseraTrustRefused new signal: 'a ' , installed first , ' that this process of the machine cannot record' ].
+	^ trust
+]
+
+{ #category : #accessing }
+TesseraMachineTrust >> facts [
+	"What a further process of this machine needs to trust and show the same (suite:facts:): { rootKey. deployment. lineage. machineId. the signed issuer. the signed floor. the signed credential. the key's name }, read-only and all public; nil before the machine holds a credential."
+	credential isNil ifTrue: [ ^ nil ].
+	^ { rootKey. deployment. lineage. machineId. issuer signed. floor signed. credential signed. keyName } asReadOnlyCopy
+]

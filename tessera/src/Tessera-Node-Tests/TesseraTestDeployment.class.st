@@ -1,0 +1,121 @@
+"I make the machines of a deployment for tests of the loops and the wires (TM7's slice 7d), class side only, under TesseraDigestSuite, whose signatures are checked and whose keys are names. A machine is named by a string and has the role its name says (roleOf:): 'authority' the identity authority, 'journal' the test journal and the test recipient, 'node-1' and so on a replica of group 1, and any other name the caller of that name.
+
+Everything I answer is made anew, and of the same bytes each time, so that each Task of a test builds its own machines and no trust object crosses between processes: authorityOf:leaseMillis:homes: the identity authority over a journal on a memory disk, the issuer begun; trustOf:deployment: what a machine trusts once such an authority admitted it; connectionsOf:deployment: its connections; clientAs:deployment:port: a client of the authority's loop. runAuthorityOf:leaseMillis:homes:inbox:port: is the authority's process."
+Class {
+	#name : #TesseraTestDeployment,
+	#superclass : #IdentityObject,
+	#category : 'Tessera-Node-Tests'
+}
+
+{ #category : #machines }
+TesseraTestDeployment class >> authorityMachine [
+	^ 'authority' utf8Encoded
+]
+
+{ #category : #machines }
+TesseraTestDeployment class >> authorityOf: aDeploymentName leaseMillis: aMillis homes: aHomeCount [
+	"The identity authority of the deployment, on its own machine, with its homes and their first reservations."
+	| store authority |
+	store := TesseraTrustStore on: TesseraTrustJournal inMemory suite: self suite.
+	store
+		provisionRootKey: (self suite publicKeyOf: 'root')
+		deployment: aDeploymentName utf8Encoded
+		lineage: 1
+		machine: self authorityMachine
+		issuerMachine: self authorityMachine
+		number: 1.
+	authority := TesseraIssuingAuthority
+		store: store
+		machines: self voters
+		lease: aMillis * 1000
+		journal: (TesseraAuthorityMain journalOn: TesseraMemoryDisk empty).
+	authority beginWith: (self suite
+		signRecord: (TesseraTrustRecords issuerSuite: self suite suiteNumber deployment: aDeploymentName utf8Encoded lineage: 1 publicKey: (self suite publicKeyOf: TesseraTrustSuite issuerKeyName))
+		key: 'root').
+	authority ensureGenesisHomes: aHomeCount.
+	^ authority
+]
+
+{ #category : #connections }
+TesseraTestDeployment class >> clientAs: aMachine deployment: aDeploymentName port: aPort [
+	"A client of the authority's loop on aPort, tried again for two seconds, aMachine speaking in its role; nil where no channel opens."
+	^ self clientAs: aMachine deployment: aDeploymentName port: aPort within: 2000
+]
+
+{ #category : #connections }
+TesseraTestDeployment class >> clientAs: aMachine deployment: aDeploymentName port: aPort within: someMillis [
+	^ TesseraAuthorityClient
+		to: self authorityMachine
+		port: aPort
+		role: (self roleOf: aMachine)
+		over: (self connectionsOf: aMachine deployment: aDeploymentName)
+		within: someMillis
+]
+
+{ #category : #connections }
+TesseraTestDeployment class >> connectionsOf: aMachine deployment: aDeploymentName [
+	^ TesseraConnections trust: (self trustOf: aMachine deployment: aDeploymentName)
+]
+
+{ #category : #loops }
+TesseraTestDeployment class >> equip: aLoop deployment: aDeploymentName [
+	"Give aLoop, a node's, the connections of the machine node-<its id>, a voter of the three of group 1."
+	aLoop
+		connections: (self connectionsOf: 'node-' , aLoop id printString deployment: aDeploymentName)
+		machines: self voters
+		group: 1
+]
+
+{ #category : #machines }
+TesseraTestDeployment class >> roleOf: aMachine [
+	"The first role of aMachine."
+	^ (self rolesOf: aMachine) first
+]
+
+{ #category : #machines }
+TesseraTestDeployment class >> rolesOf: aMachine [
+	aMachine = 'authority' ifTrue: [ ^ { TesseraTrustRecords identityAuthority } ].
+	aMachine = 'journal' ifTrue: [ ^ { TesseraTrustRecords journal. TesseraTrustRecords recipient } ].
+	(aMachine size > 5 and: [ (aMachine copyFrom: 1 to: 5) = 'node-' ]) ifTrue: [ ^ { TesseraTrustRecords replicaOfGroup: 1 } ].
+	^ { TesseraTrustRecords caller: aMachine utf8Encoded }
+]
+
+{ #category : #loops }
+TesseraTestDeployment class >> runAuthorityOf: aDeploymentName leaseMillis: aMillis homes: aHomeCount inbox: anInbox port: aCell [
+	"Run the authority's loop in this process, listening on a port the system chooses, which goes on aCell, until it is stopped."
+	| authority loop |
+	authority := self authorityOf: aDeploymentName leaseMillis: aMillis homes: aHomeCount.
+	loop := TesseraAuthorityLoop authority: authority home: 1 inbox: anInbox connections: (TesseraConnections trust: authority trust).
+	aCell at: 1 put: (loop listenOn: 0).
+	^ TesseraNodeLoop run: { loop }
+]
+
+{ #category : #machines }
+TesseraTestDeployment class >> suite [
+	^ TesseraDigestSuite new
+]
+
+{ #category : #machines }
+TesseraTestDeployment class >> trustOf: aMachine deployment: aDeploymentName [
+	"What aMachine trusts and shows for itself once the authority admitted it, its private key named as it is."
+	| given trust |
+	given := (self authorityOf: aDeploymentName leaseMillis: 4000 homes: 1)
+		admit: aMachine utf8Encoded
+		over: (self suite publicKeyOf: aMachine)
+		roles: (self rolesOf: aMachine).
+	trust := TesseraMachineTrust
+		suite: self suite
+		rootKey: (self suite publicKeyOf: 'root')
+		deployment: aDeploymentName utf8Encoded
+		lineage: 1
+		machine: aMachine utf8Encoded.
+	trust meetFloor: (given at: 2) issuer: (trust issuerFrom: given first).
+	trust installIssuer: given first credential: (given at: 3) key: aMachine.
+	^ trust
+]
+
+{ #category : #machines }
+TesseraTestDeployment class >> voters [
+	"The machines of group 1's three voters, by node id."
+	^ TesseraAuthority machinesOf: 3
+]

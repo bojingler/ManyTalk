@@ -154,3 +154,18 @@ TesseraTrustStore >> setJournal: aJournal suite: aSuite [
 TesseraTrustStore >> trust [
 	^ trust
 ]
+
+{ #category : #'instance creation' }
+TesseraTrustStore class >> standingOn: aDisk suite: aSuite [
+	"The store that aDisk holds, for a process that opens channels; refused where it could open none (checkStanding)."
+	^ (self on: (TesseraTrustJournal onDisk: aDisk) suite: aSuite) checkStanding
+]
+
+{ #category : #accessing }
+TesseraTrustStore >> checkStanding [
+	"Answer myself; TesseraTrustRefused where the machine was never provisioned, holds no credential that stands at its floor (§6.5.4), or where this process lacks the private key of the credential it holds. Such a process does not start: TesseraTrustSetup gives a machine its first credential."
+	self isProvisioned ifFalse: [ ^ TesseraTrustRefused new signal: 'this machine is not provisioned' ].
+	self isCertified ifFalse: [ ^ TesseraTrustRefused new signal: 'this machine holds no credential that stands' ].
+	((suite holdsKey: trust keyName) and: [ (suite publicKeyOf: trust keyName) = trust credential publicKey ])
+		ifFalse: [ ^ TesseraTrustRefused new signal: 'this process does not hold the key of the machine''s credential' ]
+]

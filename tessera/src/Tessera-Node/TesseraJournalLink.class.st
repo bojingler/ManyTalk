@@ -1,15 +1,17 @@
-"I am a node's connection to the non-production journal's process (TesseraJournalLoop; TM6's slice 6k2), which its loop holds (TesseraNodeLoop journalPort:) and runs in its passes, never waiting. A home's call { home. target. operation. arguments. token. attempt } (TesseraHome ask:of:with:ids:attempt:, through its port's wantDispatch:) goes as a frame on my connection (TesseraJournalWire), which I make when I hold none and the backoff since the last attempt has passed; without one it is answered #(#unavailable) at once: it never left, and no journal saw it. Each pass I read the answers that came, at most 16, and give each to the home it names ({ token. answer }, as TesseraHome worldDispatched: takes it). A connection that ends, cannot be written or carries what cannot be read is closed, and every call outstanding on it is answered #(#lost): it may have taken effect at the journal, whose note says what it answered, and the leader backs off or reports the outcome unknown as it does for a lost answer (§6.4.5). So every call is answered once, and no effect stays busy at its leader. An answer a home's full mailbox refuses is kept and given again in the next pass."
+"I carry the calls of a node's homes to one role of the non-production journal's process, the test journal or the test recipient (TesseraJournalLoop; TM6's slice 6k2), over a channel to that role (§6.5.4; TM7's slice 7d); a node's loop holds one of me for each (TesseraNodeLoop journal:port:) and runs me in its passes, never waiting.
+
+A home's call { home. target. operation. arguments. token. attempt } (TesseraHome ask:of:with:ids:attempt:, through its port's wantDispatch:) goes as a frame on my channel (TesseraJournalWire). Where I hold none I make one, once the backoff since the last attempt has passed; a call made while it opens waits for it, and is answered #(#unavailable) where it never opens or nobody took the connection: the call never left, and no journal saw it. Each pass I read the answers that came, at most sixteen, and give each to the home it names ({ token. answer }, as TesseraHome worldDispatched: takes it); an answer to no call of mine ends the channel. When my channel ends, every call outstanding on it is answered #(#lost): it may have taken effect at the journal, whose note says what it answered, and the leader backs off or reports the outcome unknown as it does for a lost answer (§6.4.5). So every call is answered once, and no effect stays busy at its leader. An answer a home's full mailbox refuses is kept and given again in the next pass."
 Class {
 	#name : #TesseraJournalLink,
 	#superclass : #IdentityObject,
-	#instVars : [ 'port', 'socket', 'reader', 'retryAt', 'outstanding', 'undelivered', 'sent' ],
+	#instVars : [ 'machine', 'port', 'role', 'peerRole', 'connections', 'link', 'retryAt', 'waiting', 'outstanding', 'undelivered', 'sent' ],
 	#category : 'Tessera-Node'
 }
 
 { #category : #'instance creation' }
-TesseraJournalLink class >> port: aPort [
-	"The link to the journal's process on the loopback port aPort, not yet connected."
-	^ self new setPort: aPort
+TesseraJournalLink class >> to: aMachineId port: aPort role: aRole peerRole: anotherRole over: someConnections [
+	"The link to the machine aMachineId in the role anotherRole, listening on the loopback port aPort, this machine speaking in the role aRole over a channel of someConnections (TesseraConnections); no channel yet."
+	^ self new setMachine: aMachineId port: aPort role: aRole peerRole: anotherRole connections: someConnections
 ]
 
 { #category : #calls }
@@ -18,64 +20,90 @@ TesseraJournalLink >> answer: aTriple for: aLoop [
 	(aLoop dispatched: aTriple first token: (aTriple at: 2) answer: (aTriple at: 3)) ifFalse: [ undelivered add: aTriple ]
 ]
 
-{ #category : #connections }
-TesseraJournalLink >> close [
-	"Close my connection, if I hold one."
-	reader isNil ifFalse: [ reader close ].
-	socket := nil.
-	reader := nil
+{ #category : #calls }
+TesseraJournalLink >> answered: aPayload for: aLoop [
+	"Give one answer of the journal's process to the home whose call it answers."
+	| answer call |
+	answer := TesseraJournalWire answerFrom: aPayload.
+	call := answer first = #answered
+		ifTrue: [ outstanding detect: [ :each | each first = (answer at: 2) and: [ (each at: 2) = (answer at: 3) ] ] ifNone: [ nil ] ]
+		ifFalse: [ nil ].
+	call isNil ifTrue: [ ^ TesseraFrameError new signal: 'an answer of the journal that answers no call' ].
+	outstanding remove: call.
+	self answer: { answer at: 2. answer at: 3. answer at: 4 } for: aLoop
 ]
 
-{ #category : #connections }
+{ #category : #channel }
+TesseraJournalLink >> close [
+	"Close my channel, if I hold one."
+	link isNil ifFalse: [ link close ].
+	link := nil
+]
+
+{ #category : #channel }
 TesseraJournalLink >> connectFor: aLoop [
-	"One attempt to connect, at most the node loop's connectMillis, once the backoff since the last has passed; a port nobody listens on leaves me without a connection."
-	| made |
+	"One attempt to connect, at most the node loop's connectMillis, once the backoff since the last has passed; the calls that wait are sent as soon as the channel is open. Nobody listening, a port that was not granted, and a credential of this machine that no longer stands leave me without one."
 	aLoop now < retryAt ifTrue: [ ^ self ].
 	retryAt := aLoop now + TesseraNodeLoop backoffMillis.
-	made := [ NetSocket connectToPort: port timeoutMillis: TesseraNodeLoop connectMillis ]
-		on: NetError
+	link := [ connections connectTo: machine port: port role: role peerRole: peerRole millis: TesseraNodeLoop connectMillis ]
+		on: NetError, TesseraTrustRefused
 		do: [ :e | e return: nil ].
-	(made isKindOf: NetSocket) ifFalse: [ ^ self ].
-	socket := made.
-	reader := TesseraFrameReader on: made
+	link isNil ifFalse: [ link whenOpen: [ :its | self sendWaiting ] ]
 ]
 
-{ #category : #connections }
+{ #category : #channel }
 TesseraJournalLink >> dropFor: aLoop [
-	"Close the connection; every call outstanding on it answered #(#lost); the next connection after the backoff."
-	| gone |
+	"My channel ended: the calls that still waited for it never left and are answered #(#unavailable), those outstanding on it #(#lost); the next channel after the backoff."
+	| kept gone |
 	self close.
 	retryAt := aLoop now + TesseraNodeLoop backoffMillis.
+	kept := waiting.
 	gone := outstanding.
+	waiting := OrderedCollection new.
 	outstanding := OrderedCollection new.
-	gone do: [ :each | self answer: { each first. each at: 2. #(#lost) } for: aLoop ]
+	gone do: [ :each | self answer: { each first. each at: 2. #(#lost) } for: aLoop ].
+	kept do: [ :each | self answer: { each first. each at: 5. #(#unavailable) } for: aLoop ]
 ]
 
 { #category : #calls }
 TesseraJournalLink >> readFor: aLoop [
-	"The answers a full mailbox refused before, then those that came, at most 16, each to the home it names; a connection that ends or carries what cannot be read is dropped, its outstanding calls answered #(#lost)."
+	"The answers a full mailbox refused before, then those that came, each to the home it names; then the end of my channel, if it ended."
 	| kept |
 	kept := undelivered.
 	undelivered := OrderedCollection new.
 	kept do: [ :each | self answer: each for: aLoop ].
-	reader isNil ifTrue: [ ^ self ].
-	[ 16 timesRepeat: [ | payload answer |
-		payload := reader nextPayload.
-		payload isNil ifTrue: [ ^ self ].
-		answer := TesseraJournalWire answerFrom: payload.
-		answer first = #answered ifFalse: [ ^ TesseraFrameError new signal: 'an answer of the journal that answers no call' ].
-		outstanding := outstanding reject: [ :each | each first = (answer at: 2) and: [ (each at: 2) = (answer at: 3) ] ].
-		self answer: { answer at: 2. answer at: 3. answer at: 4 } for: aLoop ] ]
-		on: NetError, TesseraFrameError
-		do: [ :e | e return: (self dropFor: aLoop) ]
+	link isNil ifTrue: [ ^ self ].
+	connections read: { link } do: [ :its :payload | self answered: payload for: aLoop ].
+	link isClosed ifTrue: [ self dropFor: aLoop ]
+]
+
+{ #category : #calls }
+TesseraJournalLink >> send: aRequest [
+	"Send a home's call on my open channel. One that finds the channel broken is outstanding all the same: nobody knows how much of it left."
+	outstanding add: { aRequest first. aRequest at: 5 } asReadOnlyCopy.
+	sent := sent + 1.
+	connections write: (TesseraJournalWire callRequest: aRequest) to: link
+]
+
+{ #category : #calls }
+TesseraJournalLink >> sendWaiting [
+	"My channel is open: send the calls that waited for it, in their order."
+	| kept |
+	kept := waiting.
+	waiting := OrderedCollection new.
+	kept do: [ :each | self send: each ]
 ]
 
 { #category : #initialization }
-TesseraJournalLink >> setPort: aPort [
+TesseraJournalLink >> setMachine: aMachineId port: aPort role: aRole peerRole: anotherRole connections: someConnections [
+	machine := aMachineId.
 	port := aPort.
-	socket := nil.
-	reader := nil.
+	role := aRole.
+	peerRole := anotherRole.
+	connections := someConnections.
+	link := nil.
 	retryAt := 0.
+	waiting := OrderedCollection new.
 	outstanding := OrderedCollection new.
 	undelivered := OrderedCollection new.
 	sent := 0
@@ -83,18 +111,16 @@ TesseraJournalLink >> setPort: aPort [
 
 { #category : #accessing }
 TesseraJournalLink >> status [
-	"{ whether I hold a connection. how many calls are outstanding. how many I sent }, read-only."
-	^ { socket notNil. outstanding size. sent } asReadOnlyCopy
+	"{ whether my channel is open. how many calls wait for a channel. how many are outstanding. how many I sent }, read-only."
+	^ { link notNil and: [ link isOpen ]. waiting size. outstanding size. sent } asReadOnlyCopy
 ]
 
 { #category : #calls }
 TesseraJournalLink >> want: aRequest for: aLoop [
-	"Send a home's call { home. target. operation. arguments. token. attempt } on my connection, made first where I hold none; answered #(#unavailable) at once without one, #(#lost) with the others outstanding where it cannot be written."
-	socket isNil ifTrue: [ self connectFor: aLoop ].
-	socket isNil ifTrue: [ ^ self answer: { aRequest first. aRequest at: 5. #(#unavailable) } for: aLoop ].
-	outstanding add: { aRequest first. aRequest at: 5 } asReadOnlyCopy.
-	sent := sent + 1.
-	[ TesseraFrames write: (TesseraJournalWire callRequest: aRequest) on: socket ]
-		on: NetError
-		do: [ :e | e return: (self dropFor: aLoop) ]
+	"Take a home's call { home. target. operation. arguments. token. attempt }: sent now where my channel is open, kept while it opens, and answered #(#unavailable) at once where I have none and make none."
+	(link notNil and: [ link isClosed ]) ifTrue: [ self dropFor: aLoop ].
+	link isNil ifTrue: [ self connectFor: aLoop ].
+	link isNil ifTrue: [ ^ self answer: { aRequest first. aRequest at: 5. #(#unavailable) } for: aLoop ].
+	link isOpen ifTrue: [ ^ self send: aRequest ].
+	waiting add: aRequest
 ]

@@ -1,35 +1,19 @@
-"I am the loop of the non-production journal's process (TESSERA §6.4.5 L1778; §6.4.1, §6.4.2; TM6's slice 6k2): I own a test journal (TesseraTestJournal) and a test recipient (TesseraTestRecipient, of the mode my process was started with), their records (TesseraJournalRecords over the process's data directory), the listener nodes and callers connect to, and their connections, and I run in the one process that holds them, as the identity authority's loop does (TesseraNodeLoop run: runs me). Each pass takes new connections (at most four a pass) and reads the whole requests each holds (TesseraFrameReader, never waiting; at most 16 a connection), answering each on the same connection (TesseraJournalWire): a leader's call is performed on the journal or the recipient as a simulated world performs it (TesseraWorldDispatch perform:), recorded and synced before it is answered — [1, micros, home, target, operation, arguments, answer], micros the continuous clock's (hood item H13), which compares across the processes of one machine — and noted; a caller's request for the notes is answered from them, notesPerAnswer at a time. At my start the records are replayed in order on fresh doubles, each answer checked against the one recorded (a difference, or a record that does not read, stops me: TesseraLogFault), so that a journal killed and started again over its data directory holds what it registered, authorized and was reported, the recipient its orders, and both their notes, as a durable journal outside image rollback does (§6.4.1 L1594). No fault is injected here: the end of my process is the outage. A request the wire does not read, or a damaged frame (§7.3), ends its connection alone."
+"I am the loop of the non-production journal's process (TESSERA §6.4.5 L1778; §6.4.1, §6.4.2; TM6's slice 6k2): I own a test journal (TesseraTestJournal) and a test recipient (TesseraTestRecipient, of the mode my process was started with), their records (TesseraJournalRecords over the process's data directory) and the connections of their machine (TesseraConnections), and I run in the one process that holds them, as the identity authority's loop does (TesseraNodeLoop run: runs me).
+
+Whoever speaks to me proved its machine and its role (TM7's slice 7d; TesseraWireRoles admitsAtJournal:): a replica calls the journal on a channel to the journal's role and the recipient on one to the recipient's, and a call on the other's channel ends it; a caller, which only a harness is here, may ask for the notes and for nothing else.
+
+Each pass steps the connections and answers every whole request that an open channel holds, at most sixteen of each, on the same channel (TesseraJournalWire): a leader's call is performed on the journal or the recipient as a simulated world performs it (TesseraWorldDispatch perform:), recorded and synced before it is answered — [1, micros, home, target, operation, arguments, answer], micros the continuous clock's (hood item H13), which compares across the processes of one machine — and noted; the notes are answered notesPerAnswer at a time. At my start the records are replayed in order on fresh doubles, each answer checked against the one recorded (a difference, or a record that does not read, stops me: TesseraLogFault), so that a journal killed and started again over its data directory holds what it registered, authorized and was reported, the recipient its orders, and both their notes, as a durable journal outside image rollback does (§6.4.1 L1594). No fault is injected here: the end of my process is the outage. A request the wire does not read, or a damaged frame (§7.3), ends its channel alone."
 Class {
 	#name : #TesseraJournalLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'journal', 'recipient', 'records', 'notes', 'listener', 'port', 'readers', 'stopped' ],
+	#instVars : [ 'journal', 'recipient', 'records', 'notes', 'connections', 'port', 'stopped' ],
 	#category : 'Tessera-Node'
 }
-
-{ #category : #'instance creation' }
-TesseraJournalLoop class >> records: someRecords recipient: aMode [
-	"The loop over someRecords (TesseraJournalRecords), its doubles rebuilt by replaying them, the recipient of aMode (#idempotent, #nonIdempotent or #seenBeforeCreate; TesseraTestRecipient)."
-	^ self new setRecords: someRecords recipient: aMode
-]
-
-{ #category : #connections }
-TesseraJournalLoop >> acceptCallers [
-	"Take the connections made since the last pass, at most four a pass."
-	listener isNil ifTrue: [ ^ self ].
-	4 timesRepeat: [ | socket |
-		socket := listener acceptTimeout: 0.
-		socket isNil ifTrue: [ ^ self ].
-		readers add: (TesseraFrameReader on: socket) ]
-]
 
 { #category : #answering }
 TesseraJournalLoop >> answerTo: aPayload [
 	"The answer's bytes to one request: a leader's call performed (call:), or the notes from an index on (notesFrom:)."
-	| request call |
-	request := TesseraJournalWire requestFrom: aPayload.
-	request first = #notes ifTrue: [ ^ self notesFrom: (request at: 2) ].
-	call := request at: 2.
-	^ TesseraJournalWire answerBytes: (self call: call) home: call first token: (call at: 5)
+	^ self answerToRequest: (TesseraJournalWire requestFrom: aPayload)
 ]
 
 { #category : #performing }
@@ -41,20 +25,6 @@ TesseraJournalLoop >> call: aCall [
 	records append: { 1 } , (TesseraJournalWire noteStructure: note).
 	notes add: note.
 	^ note last
-]
-
-{ #category : #connections }
-TesseraJournalLoop >> closeAll [
-	readers do: [ :each | each close ].
-	readers := OrderedCollection new.
-	listener isNil ifFalse: [ listener close ].
-	listener := nil
-]
-
-{ #category : #connections }
-TesseraJournalLoop >> drop: aReader [
-	readers remove: aReader ifAbsent: [ nil ].
-	aReader close
 ]
 
 { #category : #running }
@@ -70,9 +40,8 @@ TesseraJournalLoop >> journal [
 
 { #category : #connections }
 TesseraJournalLoop >> listenOn: aPort [
-	"Listen on the loopback port aPort, 0 for one the system chooses; answer the port."
-	listener := NetListener on: aPort.
-	port := listener port.
+	"Listen on the loopback port aPort, 0 for one the system chooses, for replicas and a harness's callers (TesseraWireRoles admitsAtJournal:); answer the port."
+	port := connections listenOn: aPort admitting: [ :context | TesseraWireRoles admitsAtJournal: context ] whenOpen: nil.
 	^ port
 ]
 
@@ -94,10 +63,10 @@ TesseraJournalLoop >> notesFrom: anIndex [
 
 { #category : #running }
 TesseraJournalLoop >> pass [
-	"One round: new connections, then every connection's whole requests answered."
+	"One round: the connections stepped, then every open channel's whole requests answered."
 	stopped ifTrue: [ ^ self ].
-	self acceptCallers.
-	self readCallers
+	connections step.
+	connections read: connections accepted do: [ :link :payload | connections write: (self answerTo: payload from: link) to: link ]
 ]
 
 { #category : #performing }
@@ -120,24 +89,6 @@ TesseraJournalLoop >> port [
 	^ port
 ]
 
-{ #category : #connections }
-TesseraJournalLoop >> read: aReader [
-	"At most 16 requests of one connection, each answered on it at once."
-	16 timesRepeat: [ | payload |
-		payload := aReader nextPayload.
-		payload isNil ifTrue: [ ^ self ].
-		TesseraFrames write: (self answerTo: payload) on: aReader socket ]
-]
-
-{ #category : #connections }
-TesseraJournalLoop >> readCallers [
-	"The whole requests every connection holds, each answered on it; a connection that ends, carries a damaged frame (§7.3) or a request the wire does not read, or cannot take its answer, is closed alone."
-	readers copy do: [ :each |
-		[ self read: each ]
-			on: NetError, TesseraFrameError
-			do: [ :e | e return: (self drop: each) ] ]
-]
-
 { #category : #accessing }
 TesseraJournalLoop >> recipient [
 	"The test recipient (tests)."
@@ -156,20 +107,6 @@ TesseraJournalLoop >> replay: aRecord [
 	notes add: note
 ]
 
-{ #category : #initialization }
-TesseraJournalLoop >> setRecords: someRecords recipient: aMode [
-	(#(#idempotent #nonIdempotent #seenBeforeCreate) includes: aMode) ifFalse: [ ^ Error new signal: 'a test recipient is #idempotent, #nonIdempotent or #seenBeforeCreate' ].
-	recipient := TesseraTestRecipient perform: aMode.
-	journal := TesseraTestJournal forIdempotentRecipient: recipient isIdempotent.
-	records := someRecords.
-	notes := OrderedCollection new.
-	listener := nil.
-	port := 0.
-	readers := OrderedCollection new.
-	stopped := false.
-	records records do: [ :each | self replay: each ]
-]
-
 { #category : #running }
 TesseraJournalLoop >> start [
 	"Nothing to begin (TesseraNodeLoop run: starts every loop): the records were replayed when I was made."
@@ -178,14 +115,57 @@ TesseraJournalLoop >> start [
 
 { #category : #accessing }
 TesseraJournalLoop >> status [
-	"{ port. how many calls are noted. how many connections I hold. how many orders the recipient made }, read-only."
-	^ { port. notes size. readers size. recipient orderCount } asReadOnlyCopy
+	"{ port. how many calls are noted. how many channels are open. how many orders the recipient made }, read-only."
+	^ { port. notes size. connections openCount. recipient orderCount } asReadOnlyCopy
 ]
 
 { #category : #running }
 TesseraJournalLoop >> stop [
-	"Stop: every connection and the listener closed, the records detached (what they hold staying)."
+	"Stop: every connection closed and nobody listening, the records detached (what they hold staying)."
 	stopped := true.
-	self closeAll.
+	connections isNil ifFalse: [ connections close ].
 	records detach
+]
+
+{ #category : #'instance creation' }
+TesseraJournalLoop class >> records: someRecords recipient: aMode connections: someConnections [
+	"The loop over someRecords (TesseraJournalRecords), its doubles rebuilt by replaying them, the recipient of aMode (#idempotent, #nonIdempotent or #seenBeforeCreate; TesseraTestRecipient), over someConnections (TesseraConnections), whose machine is certified as journal and recipient; nil for a loop that is asked without a connection (tests)."
+	^ self new setRecords: someRecords recipient: aMode connections: someConnections
+]
+
+{ #category : #answering }
+TesseraJournalLoop >> answerTo: aPayload from: aLink [
+	"The answer's bytes to one request that came on aLink; one that its peer may not make (TesseraWireRoles; §6.5.3) is a TesseraFrameError, which ends the channel."
+	| request refusal |
+	request := TesseraJournalWire requestFrom: aPayload.
+	refusal := TesseraWireRoles refusalOfJournalRequest: request over: aLink channel.
+	refusal isNil ifFalse: [ ^ TesseraFrameError new signal: refusal ].
+	^ self answerToRequest: request
+]
+
+{ #category : #answering }
+TesseraJournalLoop >> answerToRequest: aRequest [
+	| call |
+	aRequest first = #notes ifTrue: [ ^ self notesFrom: (aRequest at: 2) ].
+	call := aRequest at: 2.
+	^ TesseraJournalWire answerBytes: (self call: call) home: call first token: (call at: 5)
+]
+
+{ #category : #accessing }
+TesseraJournalLoop >> connections [
+	"The connections of my process, for which TesseraNodeLoop run: rests between passes."
+	^ connections
+]
+
+{ #category : #initialization }
+TesseraJournalLoop >> setRecords: someRecords recipient: aMode connections: someConnections [
+	(#(#idempotent #nonIdempotent #seenBeforeCreate) includes: aMode) ifFalse: [ ^ Error new signal: 'a test recipient is #idempotent, #nonIdempotent or #seenBeforeCreate' ].
+	recipient := TesseraTestRecipient perform: aMode.
+	journal := TesseraTestJournal forIdempotentRecipient: recipient isIdempotent.
+	records := someRecords.
+	notes := OrderedCollection new.
+	connections := someConnections.
+	port := 0.
+	stopped := false.
+	records records do: [ :each | self replay: each ]
 ]

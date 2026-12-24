@@ -3,7 +3,7 @@ Class {
 	#name : #TesseraFrameReader,
 	#superclass : #IdentityObject,
 	#instVars : [ 'socket', 'length', 'peer' ],
-	#category : 'Tessera-Node'
+	#category : 'Tessera-Net'
 }
 
 { #category : #'instance creation' }

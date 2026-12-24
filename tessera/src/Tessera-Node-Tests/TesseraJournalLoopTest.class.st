@@ -37,12 +37,12 @@ TesseraJournalLoopTest >> testAJournalStartedAgainReplaysWhatItRecorded [
 	"§6.4.1 L1594: a durable journal outside image rollback; the process's journal killed and started again over its data directory answers on as it would have."
 	| records loop again |
 	records := TesseraJournalRecords inMemory.
-	loop := TesseraJournalLoop records: records recipient: #idempotent.
+	loop := TesseraJournalLoop records: records recipient: #idempotent connections: nil.
 	self call: #register: of: #journal with: { self registration } token: 1 on: loop.
 	self call: #authorize: of: #journal with: #(7) token: 2 on: loop.
 	self call: #deliver: of: #recipient with: { 7. self instruction: 1. #(1 5 0) } token: 3 on: loop.
 	loop stop.
-	again := TesseraJournalLoop records: records reopened recipient: #idempotent.
+	again := TesseraJournalLoop records: records reopened recipient: #idempotent connections: nil.
 	self assert: again notes equals: loop notes.
 	self assert: again recipient orderCount equals: 1.
 	self assert: (again journal lookup: 7) equals: (loop journal lookup: 7).
@@ -54,7 +54,7 @@ TesseraJournalLoopTest >> testAJournalStartedAgainReplaysWhatItRecorded [
 
 { #category : #tests }
 TesseraJournalLoopTest >> testARecipientOfAnotherModeIsRefused [
-	self should: [ TesseraJournalLoop records: TesseraJournalRecords inMemory recipient: #forgetful ] raise: Error
+	self should: [ TesseraJournalLoop records: TesseraJournalRecords inMemory recipient: #forgetful connections: nil ] raise: Error
 ]
 
 { #category : #tests }
@@ -63,11 +63,11 @@ TesseraJournalLoopTest >> testARecordThatReplaysToAnotherAnswerStopsTheJournal [
 	records := TesseraJournalRecords inMemory.
 	records append: { 1 } , (TesseraJournalWire noteStructure: { 1. 7. #journal. #authorize:. #(7). #(#authorized 1) }).
 	records detach.
-	self should: [ TesseraJournalLoop records: records reopened recipient: #idempotent ] raise: TesseraLogFault.
+	self should: [ TesseraJournalLoop records: records reopened recipient: #idempotent connections: nil ] raise: TesseraLogFault.
 	other := TesseraJournalRecords inMemory.
 	other append: #(2 3).
 	other detach.
-	self should: [ TesseraJournalLoop records: other reopened recipient: #idempotent ] raise: TesseraLogFault
+	self should: [ TesseraJournalLoop records: other reopened recipient: #idempotent connections: nil ] raise: TesseraLogFault
 ]
 
 { #category : #tests }
@@ -75,7 +75,7 @@ TesseraJournalLoopTest >> testAnItemGoesThroughTheJournalsLoop [
 	"§6.4.1 L1594 to L1626, §6.4.2 L1630, §6.4.5: a leader's calls, each recorded before it is answered and noted with its answer, in order."
 	| records loop |
 	records := TesseraJournalRecords inMemory.
-	loop := TesseraJournalLoop records: records recipient: #idempotent.
+	loop := TesseraJournalLoop records: records recipient: #idempotent connections: nil.
 	self assert: (self call: #register: of: #journal with: { self registration } token: 1 on: loop) first equals: #registered.
 	self assert: (self call: #authorize: of: #journal with: #(7) token: 2 on: loop) equals: #(#authorized 1).
 	self assert: (self call: #deliver: of: #recipient with: { 7. self instruction: 1. #(1 5 0) } token: 3 on: loop) first equals: #created.
@@ -93,7 +93,7 @@ TesseraJournalLoopTest >> testAnItemGoesThroughTheJournalsLoop [
 { #category : #tests }
 TesseraJournalLoopTest >> testTheNotesAreAnsweredAPageAtATime [
 	| loop first rest past |
-	loop := TesseraJournalLoop records: TesseraJournalRecords inMemory recipient: #idempotent.
+	loop := TesseraJournalLoop records: TesseraJournalRecords inMemory recipient: #idempotent connections: nil.
 	1 to: 70 do: [ :i | self call: #lookup: of: #journal with: { i } token: i on: loop ].
 	first := TesseraJournalWire answerFrom: (loop answerTo: (TesseraJournalWire notesRequest: 1)).
 	self assert: (first at: 2) size equals: TesseraJournalWire notesPerAnswer.

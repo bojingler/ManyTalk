@@ -1,4 +1,4 @@
-"Three node loops (TesseraNodeLoop) in one process of one image, as three node processes will run them (slice 3d): each over a file store on a memory disk (TesseraMemoryDisk), listening on a loopback port the system chooses and connected to the other two by real connections (hood item H4; the image's own listeners are granted, T32), each with its home replica's actor, which reaches its loop through a TesseraNodeAddress. setUp makes the authority, the home's configuration, the addresses and the homes, and starts the loops in a Task (runLoopsAt:homes:group:); tearDown stops them. Every wait is bounded (waitUntil:millis:), so that a failing test never leaves a home waiting on a loop."
+"Three node loops (TesseraNodeLoop) in one process of one image, as three node processes will run them (slice 3d): each over a file store on a memory disk (TesseraMemoryDisk), listening on a loopback port the system chooses and connected to the other two by channels over real connections (hood item H4; the image's own listeners are granted, T32), as a machine of its own (TesseraTestDeployment), each with its home replica's actor, which reaches its loop through a TesseraNodeAddress. setUp makes the authority, the home's configuration, the addresses and the homes, and starts the loops in a Task (runLoopsAt:homes:group:); tearDown stops them. Every wait is bounded (waitUntil:millis:), so that a failing test never leaves a home waiting on a loop."
 Class {
 	#name : #TesseraNodeLoopTest,
 	#superclass : #TestCase,
@@ -142,11 +142,13 @@ TesseraNodeLoopTest >> testTheHomeOpensOnceOnWhicheverNodeLeads [
 
 { #category : #tests }
 TesseraNodeLoopTest >> testEveryNodeBuildsTheSameConfiguration [
-	"Phase 0's authority is deterministic: two fresh ones over the same deployment give the nodes of a group, each in its own process, one configuration (TesseraNodeMain)."
-	| configurations |
-	configurations := (1 to: 2) collect: [ :i |
-		TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: 'tm3' utf8Encoded) deployment: 'tm3' utf8Encoded root: #TesseraStock classes: #(#TesseraStock) ].
-	self assert: (configurations collect: [ :each | { each home. each group. each manifest. each credential. each floor. each lowSerial. each highSerial } ]) asSet size equals: 1
+	"The nodes of a group, and a caller for its history's header, each in a process of its own, build one configuration from the facts that the identity authority answers, whichever machine asks (TesseraNodeMain)."
+	| facts configurations |
+	facts := (TesseraTestDeployment authorityOf: 'tm3' leaseMillis: 4000 homes: 1) deploymentFactsOf: 1.
+	configurations := #('node-1' 'node-2' 'alice') collect: [ :each | | trust |
+		trust := TesseraTestDeployment trustOf: each deployment: 'tm3'.
+		TesseraNodeMain configurationFromFacts: (TesseraNodeMain facts: facts judgedBy: trust) index: 1 root: #TesseraStock classes: #(#TesseraStock) trust: trust ].
+	self assert: (configurations collect: [ :each | { each home. each timeline. each group. each manifest. each credential. each floor. each lowSerial. each highSerial. each lowEffect. each highEffect. each rootClass. each classNames } ]) asSet size equals: 1
 ]
 
 { #category : #helpers }
@@ -196,7 +198,7 @@ TesseraNodeLoopTest >> testTheLeadersVoterTicksWhileItsHomeWaits [
 
 { #category : #running }
 TesseraNodeLoopTest class >> loopsAt: someAddresses homes: someHomes group: aGroup [
-	"One loop per address, each over a file store on a memory disk, listening on a port the system chooses and told its peers' ports; not yet started."
+	"One loop per address, each over a file store on a memory disk and the connections of a machine of its own (TesseraTestDeployment), listening on a port the system chooses and told its peers' ports; not yet started."
 	| loops ports |
 	loops := ((1 to: someAddresses size) collect: [ :i |
 		TesseraNodeLoop
@@ -206,6 +208,7 @@ TesseraNodeLoopTest class >> loopsAt: someAddresses homes: someHomes group: aGro
 			store: (TesseraFileStore node: i disk: TesseraMemoryDisk empty quota: 64 * 1024 * 1024)
 			home: (someHomes at: i)
 			timing: TesseraNodeLoop defaultTiming ]) asArray.
+	loops do: [ :each | TesseraTestDeployment equip: each deployment: 'tessera-node' ].
 	ports := (loops collect: [ :each | each listenOn: 0 ]) asArray.
 	loops do: [ :each | each peerPorts: ports ].
 	^ loops
@@ -218,21 +221,29 @@ TesseraNodeLoopTest >> sessionFor: aCallerName [
 ]
 
 { #category : #tests }
-TesseraNodeLoopTest >> testTheAuthoritysFactsBuildTheConfigurationEveryNodeBuilt [
-	"TM4's slice 4f4: the configuration built from the facts the identity authority's process answers (configurationFromFacts:root:classes:) is the one every node built from a fresh authority of its own (configurationFrom:…), on which a caller's history header relies (TesseraNodeCaller)."
-	| authorityOfItsOwn facts fromFacts fromAuthority |
-	authorityOfItsOwn := TesseraAuthority new setDeployment: 'tm3' utf8Encoded.
-	authorityOfItsOwn ensureGenesisHome.
-	facts := authorityOfItsOwn factsOfHome: 1.
-	fromFacts := TesseraNodeMain configurationFromFacts: facts root: #TesseraStock classes: #(#TesseraStock).
-	fromAuthority := TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: 'tm3' utf8Encoded) deployment: 'tm3' utf8Encoded root: #TesseraStock classes: #(#TesseraStock).
-	self assert: ({ fromFacts. fromAuthority } collect: [ :each | { each home. each timeline. each group. each manifest. each credential. each floor. each lowSerial. each highSerial. each lowEffect. each highEffect. each rootClass. each classNames } ]) asSet size equals: 1
-]
-
-{ #category : #tests }
 TesseraNodeLoopTest >> testLoopsMadeAtTheSameInstantDrawApart [
 	"Loops made within the same millisecond draw from generators of their own (TesseraNodeLoop newRandom): two voters with one sequence of election timeouts would split every vote. A hundred generators, made one after the other, begin with a hundred different values."
 	| firsts |
 	firsts := (1 to: 100) collect: [ :i | TesseraNodeLoop newRandom next ].
 	self assert: firsts asSet size equals: 100
+]
+
+{ #category : #tests }
+TesseraNodeLoopTest >> testANodeRunsOnlyAsItsOwnVoter [
+	"A node's process does not start where the group's voter of its number is another machine, there is no such voter, or its machine is certified as no replica of the group (TesseraNodeMain checkVoter:trust:)."
+	| facts second alice |
+	facts := (TesseraTestDeployment authorityOf: 'tm3' leaseMillis: 4000 homes: 1) deploymentFactsOf: 1.
+	second := TesseraTestDeployment trustOf: 'node-2' deployment: 'tm3'.
+	alice := TesseraTestDeployment trustOf: 'alice' deployment: 'tm3'.
+	(self nodeMain: 2) checkVoter: facts trust: second.
+	self should: [ (self nodeMain: 1) checkVoter: facts trust: second ] raise: TesseraTrustRefused.
+	self should: [ (self nodeMain: 4) checkVoter: facts trust: second ] raise: TesseraTrustRefused.
+	self assert: (TesseraNodeMain replicaRoleOf: second) equals: (TesseraTrustRecords replicaOfGroup: 1).
+	self should: [ TesseraNodeMain replicaRoleOf: alice ] raise: TesseraTrustRefused.
+	self should: [ (self nodeMain: 2) checkVoter: (((facts copyFrom: 1 to: 7) copyWith: 2) , (facts copyFrom: 9 to: facts size)) trust: second ] raise: TesseraTrustRefused
+]
+
+{ #category : #helpers }
+TesseraNodeLoopTest >> nodeMain: anId [
+	^ TesseraNodeMain node: anId peerPorts: #(1 2 3) clientPorts: #(4 5 6) authorityPort: 7
 ]

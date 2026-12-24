@@ -1,8 +1,9 @@
-"I am a connection to the identity authority's process (TesseraAuthorityLoop; TM4's slice 4f4), blocking, as a caller's TesseraNodeClient is: each request is a frame out and its answer a frame back (TesseraFrames, TesseraAuthorityWire). facts answers the deployment's eleven facts, from which a node builds its home's configuration and its lease holder; sessionFor: a session's statement issued to a caller; lease:within: a voter's lease request sent and its grant's statement awaited, for the tests (a node's loop sends its requests and reads their grants without waiting, TesseraNodeLoop). A refusal signals TesseraAuthorityRefused with the authority's reason. A connection that cannot be made answers nil from connectToPort:; one that breaks, or an answer that cannot be read, signals NetError or TesseraFrameError."
+"I am a channel to the identity authority's process (TesseraAuthorityLoop; TM4's slice 4f4), blocking, as a caller's TesseraNodeClient is: each request is a frame out and its answer a frame back (TesseraFrames, TesseraAuthorityWire). to:port:role:over: opens it in one role of this machine (§6.5.4; TM7's slice 7d), and the authority answers what that role may ask for (TesseraWireRoles): facts the deployment's eleven facts, from which a node builds its home's configuration and its lease holder; sessionFor: a session's statement issued to a caller, asked for in that caller's own role; lease:within: a voter's lease request sent and its grant's statement awaited, for the tests (a node's loop sends its requests and reads their grants without waiting, TesseraNodeLoop).
+
+A refusal signals TesseraAuthorityRefused with the authority's reason."
 Class {
 	#name : #TesseraAuthorityClient,
-	#superclass : #IdentityObject,
-	#instVars : [ 'socket' ],
+	#superclass : #TesseraWireClient,
 	#category : 'Tessera-Net'
 }
 
@@ -12,42 +13,11 @@ TesseraAuthorityClient class >> answerMillis [
 	^ 5000
 ]
 
-{ #category : #bounds }
-TesseraAuthorityClient class >> connectMillis [
-	^ 2000
-]
-
-{ #category : #'instance creation' }
-TesseraAuthorityClient class >> connectToPort: aPort [
-	"A client of the authority listening on the loopback port aPort, or nil when no connection is made (a port nobody listens on, or one not granted, T32)."
-	| connected |
-	connected := [ NetSocket connectToPort: aPort timeoutMillis: self connectMillis ] on: NetError do: [ :e | e return: nil ].
-	connected isNil ifTrue: [ ^ nil ].
-	^ self new setSocket: connected
-]
-
-{ #category : #'instance creation' }
-TesseraAuthorityClient class >> connectToPort: aPort within: someMillis [
-	"A client of the authority on aPort, trying again every 100 ms while it does not yet listen, for at most someMillis; nil when none is made."
-	| var client var waited |
-	waited := 0.
-	[ client := self connectToPort: aPort.
-	  client isNil and: [ waited < someMillis ] ] whileTrue: [
-		SystemClock sleepMillis: 100.
-		waited := waited + 100 ].
-	^ client
-]
-
 { #category : #requests }
 TesseraAuthorityClient >> ask: someBytes [
 	"Send a request and answer what its answer says (TesseraAuthorityWire answerFrom:)."
-	TesseraFrames write: someBytes on: socket.
+	self send: someBytes.
 	^ self next
-]
-
-{ #category : #requests }
-TesseraAuthorityClient >> close [
-	socket close
 ]
 
 { #category : #requests }
@@ -66,7 +36,7 @@ TesseraAuthorityClient >> facts [
 TesseraAuthorityClient >> lease: aRequest within: someMillis [
 	"Send the lease request { holder. group. request } and answer its grant's statement once the authority committed it, waiting someMillis at most for each answer (tests); answers to other requests are passed over."
 	| var answer |
-	TesseraFrames write: (TesseraAuthorityWire leaseRequest: aRequest) on: socket.
+	self send: (TesseraAuthorityWire leaseRequest: aRequest).
 	answer := self nextWithin: someMillis.
 	[ answer first = #grant and: [ (answer at: 2) = (aRequest at: 3) ] ] whileFalse: [ answer := self nextWithin: someMillis ].
 	^ answer at: 3
@@ -81,7 +51,7 @@ TesseraAuthorityClient >> next [
 { #category : #requests }
 TesseraAuthorityClient >> send: someBytes [
 	"Send a request without reading its answer."
-	TesseraFrames write: someBytes on: socket
+	link write: someBytes
 ]
 
 { #category : #requests }
@@ -90,16 +60,11 @@ TesseraAuthorityClient >> sessionFor: aCallerName [
 	^ (self expect: #session from: (self ask: (TesseraAuthorityWire sessionRequest: aCallerName))) at: 2
 ]
 
-{ #category : #initialization }
-TesseraAuthorityClient >> setSocket: aSocket [
-	socket := aSocket
-]
-
 { #category : #requests }
 TesseraAuthorityClient >> nextWithin: someMillis [
-	"The next answer on the connection, within someMillis (a NetError when none comes); a refusal signals TesseraAuthorityRefused."
+	"The next answer on the channel, within someMillis (a NetError when none comes); a refusal signals TesseraAuthorityRefused."
 	| answer |
-	answer := TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: someMillis).
+	answer := TesseraAuthorityWire answerFrom: (link nextPayloadWithin: someMillis).
 	answer first = #refused ifTrue: [ ^ TesseraAuthorityRefused new signal: (answer at: 3) ].
 	^ answer
 ]
@@ -108,4 +73,16 @@ TesseraAuthorityClient >> nextWithin: someMillis [
 TesseraAuthorityClient >> close: aSession as: aCallerName [
 	"Close aSession at the authority at its caller aCallerName's request (§1.5 L823: 'close at the authority to close everywhere'; wire record 3, closeRequest:session:; TM6's slice 6k): the authority's certification that it is closed there (type 2). Homes learn of it from their own requests for certification (TesseraNodeLoop askCertification:)."
 	^ (self expect: #closed from: (self ask: (TesseraAuthorityWire closeRequest: aCallerName session: aSession))) at: 2
+]
+
+{ #category : #'instance creation' }
+TesseraAuthorityClient class >> to: aMachineId port: aPort role: aRole over: someConnections [
+	"A client of the authority on the machine aMachineId, this machine speaking in the role aRole; nil where no channel opens."
+	^ self to: aMachineId port: aPort role: aRole peerRole: TesseraTrustRecords identityAuthority over: someConnections
+]
+
+{ #category : #'instance creation' }
+TesseraAuthorityClient class >> to: aMachineId port: aPort role: aRole over: someConnections within: someMillis [
+	"A client as to:port:role:over: makes it, tried again for at most someMillis."
+	^ self to: aMachineId port: aPort role: aRole peerRole: TesseraTrustRecords identityAuthority over: someConnections within: someMillis
 ]

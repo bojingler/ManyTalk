@@ -42,10 +42,7 @@ TesseraWireTest >> testEveryDeliveryCrossesTheWire [
 	delivery := TesseraWire deliveryFrom: (TesseraWire query: #[1 2] references: #()).
 	self assert: delivery first equals: #query:references:.
 	self assert: (delivery at: 2) equals: { #[1 2]. #() }.
-	self assert: (TesseraWire deliveryFrom: TesseraWire hello) first equals: #hello.
-	delivery := TesseraWire deliveryFrom: (TesseraWire session: 'alice').
-	self assert: delivery first equals: #session:.
-	self assert: (delivery at: 2) first equals: 'alice' utf8Encoded
+	self assert: (TesseraWire deliveryFrom: TesseraWire hello) first equals: #hello
 ]
 
 { #category : #tests }
@@ -62,7 +59,6 @@ TesseraWireTest >> testEveryKindOfAnswerCrossesTheWire [
 		self assert: (self fieldsOf: crossed) = (self fieldsOf: each) description: each kind , ' crosses unchanged'.
 		self assert: crossed text class = each text class description: 'a Symbol stays a Symbol, a String a String' ].
 	self assert: (TesseraWire answerFrom: (TesseraWire helloBytes: { 1. 2. #[3] })) equals: { 1. 2. #[3] }.
-	self assert: (TesseraWire answerFrom: (TesseraWire sessionBytes: #[4 5])) equals: #[4 5].
 	self should: [ TesseraWire answerFrom: (TesseraWire errorBytes: 'no') ] raise: TesseraFrameError
 ]
 
@@ -70,6 +66,7 @@ TesseraWireTest >> testEveryKindOfAnswerCrossesTheWire [
 TesseraWireTest >> testWhatTheWireDoesNotKnowIsRefused [
 	self should: [ TesseraWire deliveryFrom: #[255] ] raise: TesseraFrameError.
 	self should: [ TesseraWire deliveryFrom: (TesseraTce encode: { 1. 9. nil }) ] raise: TesseraFrameError.
+	self should: [ TesseraWire deliveryFrom: (TesseraTce encode: { 1. 5. 'alice' utf8Encoded }) ] raise: TesseraFrameError.
 	self should: [ TesseraWire deliveryFrom: (TesseraTce encode: { 1. 1. { 1. 2 } }) ] raise: TesseraFrameError.
 	self should: [ TesseraWire deliveryFrom: (TesseraTce encode: { 2. 1. nil }) ] raise: TesseraFrameError.
 	self should: [ TesseraWire answerFrom: (TesseraTce encode: { 9 }) ] raise: TesseraFrameError

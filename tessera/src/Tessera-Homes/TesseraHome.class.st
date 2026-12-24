@@ -1492,7 +1492,7 @@ TesseraHome >> resetState [
 	sessions := Dictionary new.
 	versionBytes := Dictionary new.
 	root := nil.
-	suite := TesseraOpenSuite open.
+	suite := configuration suite.
 	signer := TesseraCredential fromSigned: configuration credential.
 	floor := TesseraFloor fromSigned: configuration floor.
 	nextEffect := configuration lowEffect.
@@ -2075,7 +2075,7 @@ TesseraHome >> fetched: anAnswer token: aToken [
 
 { #category : #staging }
 TesseraHome >> verifiedBundle: aBundle staging: aStaging fetch: aWork [
-	"The verification record of a supplier's answer with objects to the fetch aWork (§1.2 rules 4 and 5; edition 16 R9.3, type 14), or nil where it fails. The credential that travels with the answer, verified on arrival, signed its statement, under the leader's floor, as a replica of the group the static directory places the fetched OID's home in (role [1, group]; the port's groupOf:); the statement names this replica's recovery lineage and timeline, that home and group, the answer's revision as its position, and covers the items (isStatement:of:home:group:record:); and the items and members agree (areMembersOf:staging:root:position:)."
+	"The verification record of a supplier's answer with objects to the fetch aWork (§1.2 rules 4 and 5; edition 16 R9.3, type 14), or nil where it fails. The credential that travels with the answer, verified on arrival (suppliersCredential:), signed its statement, under the leader's floor, as a replica of the group the static directory places the fetched OID's home in (role [1, group]; the port's groupOf:); the statement names this replica's recovery lineage and timeline, that home and group, the answer's revision as its position, and covers the items (isStatement:of:home:group:record:); and the items and members agree (areMembersOf:staging:root:position:)."
 	| home group |
 	home := TesseraOids homeOf: aWork first.
 	(aBundle home = home and: [ aBundle statement notNil and: [ aBundle credential notNil ] ]) ifFalse: [ ^ nil ].
@@ -2083,7 +2083,7 @@ TesseraHome >> verifiedBundle: aBundle staging: aStaging fetch: aWork [
 	group ifNil: [ ^ nil ].
 	^ [ | signed record |
 		signed := TesseraStatement fromSigned: aBundle statement.
-		record := signed verifiedWith: suite signer: (TesseraCredential fromSigned: aBundle credential) floor: floor roleKind: 1.
+		record := signed verifiedWith: suite signer: (self suppliersCredential: aBundle credential) floor: floor roleKind: 1.
 		((self isStatement: signed of: aBundle home: home group: group record: record)
 			and: [ self areMembersOf: aBundle staging: aStaging root: aWork first position: record position ])
 			ifTrue: [ record ]
@@ -2595,7 +2595,7 @@ TesseraHome >> answerStagings: anAnswer request: aToken [
 	"Give anAnswer, verified, to every staging still in progress that began before its request was sent (TesseraStaging beganBefore:; §1.2 rule 5: 'it serves no attempt that began after'), for each OID it awaits: published, the OID is fetched again at the answer's revision (TesseraStaging published:home:revision:record:); unpublished or spent, the answer is staged as a fact with aToken, its request's token, so that an evaluation of a query serves only the members that arrived before the request was sent (answered:code:home:revision:record:token:; §6.2, 'What an evaluation of a query serves'; TM5's slice 5h2). Each keeps the record of what answered, the credential identity and epoch of the home's leader's machine and the lineage, timeline and revision the answer gave, as the leader's record of its answers does (recordOfAnswer:lineage:timeline:position:; rule 5, 'Records of answers'; TM5's slice 5e4b). Then each staging that holds a place makes its next fetch, or ends #staged once it awaits nothing (fetchNextFor:), the answer's arrival noted for its deadline (answeredIn:); a parked staging that awaits nothing more comes to wait for a place again (queuedAt:; rule 8, 'The wait for a place'; TM5's slice 5e3a)."
 	| arrived record |
 	arrived := queue nextToken.
-	record := self recordOfAnswer: anAnswer credential lineage: anAnswer lineage timeline: anAnswer timeline position: anAnswer revision.
+	record := self recordOfAnswer: (TesseraCredential fromSigned: anAnswer credential) lineage: anAnswer lineage timeline: anAnswer timeline position: anAnswer revision.
 	queue requester noteAnswerFrom: anAnswer home token: aToken record: record.
 	queue groupsInOrder do: [ :each | | staging |
 		staging := each staging.
@@ -2740,16 +2740,11 @@ TesseraHome >> requestLookups [
 			each staging endWith: (TesseraResponse notAdmitted: #UnstagedDependency) at: log reading ] ]
 ]
 
-{ #category : #lookups }
+{ #category : #'awaiting publication' }
 TesseraHome >> isLookupAnswer: anAnswer [
-	"Whether anAnswer may answer a lookup (§1.2 rule 5, 'The lookup': 'received on a secure channel from a machine in the role of identity authority, and from no other'; 'A lookup that finds an OID in no reserved range': an answer from any other machine is refused, and no fact is staged from it; TM5's slice 5e4a): a TesseraLookupAnswer whose credential holds the role of identity authority (role 2, edition 16 R9.3) and is not refused by my floor."
+	"Whether anAnswer may answer a lookup (§1.2 rule 5, 'The lookup': 'received on a secure channel from a machine in the role of identity authority, and from no other'; 'A lookup that finds an OID in no reserved range': an answer from any other machine is refused, and no fact is staged from it; TM5's slice 5e4a): a TesseraLookupAnswer from a machine whose credential holds the role of identity authority (role 2, edition 16 R9.3) and is not refused by my floor."
 	(anAnswer isKindOf: TesseraLookupAnswer) ifFalse: [ ^ false ].
-	anAnswer credential ifNil: [ ^ false ].
-	^ [ | credential |
-		credential := TesseraCredential fromSigned: anAnswer credential.
-		(floor refuses: credential) not and: [ credential hasRoleKind: 2 scope: nil ] ]
-		on: TesseraTrustRefused, TesseraEncodingError
-		do: [ :e | e return: false ]
+	^ (floor refusesCredentialRecord: anAnswer peer) not and: [ anAnswer peer hasRole: TesseraTrustRecords identityAuthority ]
 ]
 
 { #category : #lookups }
@@ -2772,7 +2767,7 @@ TesseraHome >> answerLookups: anAnswer request: aToken [
 	"Give anAnswer, verified, to every staging in progress that began before its lookup was sent (§1.2 rule 5, 'The lookup': it is made after the attempt's staging began; TesseraStaging beganBefore:; TM5's slice 5e4a): each OID it names that the staging awaits is answered (TesseraStaging lookedUp:home:ownHome:record:token:), a range of another home putting it back to be fetched from that home, none staging the fact with aToken, the lookup's token (§6.2, 'What an evaluation of a query serves'; TM5's slice 5h2), with the record of what answered — the credential identity and epoch of the authority's machine, and no lineage, timeline or position, which a lookup in Phase 0 does not give —, which the leader's record of its answers keeps too (rule 5, 'Records of answers'; TM5's slice 5e4b). A range of another home is cached with that record (TesseraRangeCache; L445: 'An answer that names a home is cached and used as any other'; TESSERA v1.6, slice 5m). A range reserved to this home is nothing to fetch: its OID is staged as one in no range, for which the decision at the serialization point reads this home's state first (L448), and which this home gives out only from ranges its state holds. A staging in a place takes the answer as one of its pass (answeredIn:, so that a fetch it leads to and its deadline do not refuse it, §1.2 rule 5, 'Not a fetch, and not bounded by the deadline') and goes on fetching; a parked one that awaits nothing more waits for a place again."
 	| arrived record |
 	arrived := queue nextToken.
-	record := self recordOfAnswer: anAnswer credential lineage: nil timeline: nil position: nil.
+	record := self recordOfAnswer: anAnswer peer lineage: nil timeline: nil position: nil.
 	queue requester noteAnswerFrom: #authority token: aToken record: record.
 	anAnswer answers do: [ :pair |
 		(pair last notNil and: [ pair last first ~= configuration home ]) ifTrue: [ queue ranges add: pair last record: record ] ].
@@ -2799,11 +2794,9 @@ TesseraHome >> worldLookedUp: anAnswer token: aToken [
 ]
 
 { #category : #'awaiting publication' }
-TesseraHome >> recordOfAnswer: someCredentialBytes lineage: aLineage timeline: aTimeline position: aPosition [
-	"The record of an answer of an observation or of a lookup that verified (§1.2 rule 5, 'Records of answers'; TM5's slice 5e4b): the credential identity, suite and epoch of the machine that answered, whose signed credential someCredentialBytes are, and the lineage, timeline and position the answer gave, nil where it gives none."
-	| credential |
-	credential := TesseraCredential fromSigned: someCredentialBytes.
-	^ TesseraVerificationRecord credential: credential identity suite: credential suiteNumber epoch: credential epoch lineage: aLineage timeline: aTimeline position: aPosition
+TesseraHome >> recordOfAnswer: aCredential lineage: aLineage timeline: aTimeline position: aPosition [
+	"The record of an answer of an observation or of a lookup that verified (§1.2 rule 5, 'Records of answers'; TM5's slice 5e4b): the credential identity, suite and epoch of the machine that answered, whose credential, or the record of it, aCredential is, and the lineage, timeline and position the answer gave, nil where it gives none."
+	^ TesseraVerificationRecord credential: aCredential identity suite: aCredential suiteNumber epoch: aCredential epoch lineage: aLineage timeline: aTimeline position: aPosition
 ]
 
 { #category : #lookups }
@@ -3908,4 +3901,13 @@ TesseraHome >> roomWake [
 	[ self checkpoint ] on: TesseraLeadershipLost do: [ :e |
 		leaderTerm := nil.
 		e return: nil ]
+]
+
+{ #category : #staging }
+TesseraHome >> suppliersCredential: someBytes [
+	"The credential that travelled with a supplier's answer, verified under the issuer's key before the statement it signed (§1.2 rule 5; §6.5.5; TesseraStatement verifiedWith:signer:floor:roleKind: leaves this to its caller). Under the open suite nothing is signed, and there is no key."
+	| its |
+	its := TesseraCredential fromSigned: someBytes.
+	configuration issuerKey isNil ifTrue: [ ^ its ].
+	^ its verifiedBy: suite issuerKey: configuration issuerKey
 ]
