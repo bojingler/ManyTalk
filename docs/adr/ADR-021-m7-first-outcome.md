@@ -9550,7 +9550,7 @@ are different facts, so the statement has two lists now:
   ManyTalk a conforming implementation of the reference language.
 
 A row of these stages names in the matrix's new field `awaits` what it waits for, and the two lists
-have one entry for each name with its number of rows; 223 identifiers one by one would tell a reader
+have one entry for each name with its number of rows; 224 identifiers one by one would tell a reader
 nothing. `tools/spec_matrix.py --check` compares names and numbers, refuses a `passing` row at either
 stage, and requires the sentence. The rows that a release has to show take stage 1, so that every
 gate requires them, and no gate passes while a row has no stage.

@@ -12,13 +12,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **The Foundation Specification and the Companion of 2026-12-24.** No section is renumbered and no
   conformance ID changes its meaning. §34.3 gives each required test a class: observable by any
   program (B), of an optional feature (F), or of an implementation path that test instrumentation
-  forces (I). The conformance matrix gains 629 rows, 943 in all: 594 tests of §34.3, 29 examples of
+  forces (I). The conformance matrix gains 630 rows, 944 in all: 595 tests of §34.3, 29 examples of
   §33.6, two exhaustion rows of §27.6.10 and four hand-selected ones. 409 of the new rows are to be
   shown before the next release; 19 of them have a test already.
 - **ManyTalk no longer claims full conformance.** The new text requires what ManyTalk does not meet
   yet, finalizers, transfer arguments of messages and a layout change that reaches existing instances
   among it. The staged-conformance statement (`docs/conformance.md`) lists these **known deviations**,
-  12 names with 115 rows, apart from **what ManyTalk leaves out**, 10 names with 108 rows. It also names
+  12 names with 115 rows, apart from **what ManyTalk leaves out**, 10 names with 109 rows. It also names
   the implementation paths of §34.3 that ManyTalk uses. A program asks the image with `StagedConformance
   current paths`, `leftOut` and `deviations`; `printOn:` answers what it did.
 - **Two rows go from passing to missing**: F-34.3-198 (another process writes a captured cell between

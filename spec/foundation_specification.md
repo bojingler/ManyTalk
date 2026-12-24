@@ -6151,7 +6151,7 @@ Capability possession grants no access to:
 
 Cancellation requests remain forbidden inside transactions, including requests that would be no-ops because the target is already terminal.
 
-A corpus may let the owner of a task scope obtain a cancellation capability for one child of the scope. The minimum protocol does not require it.
+A corpus may let the owner of a task scope obtain a cancellation capability for one child of the scope. The minimum protocol does not require it. The effect of such a capability is not confined to the child. Once the cancellation of the child is established, the scope requests cancellation of its unfinished children. Unless a failure is established or the owner cancels the scope before it settles, the scope records Cancelled, and its join delivers cancellation to the owner (§§8.8, 10.5). Whoever holds the capability can end the owner in this way. An owner that is to continue cancels the scope itself.
 
 #### 8.11.5 Attenuation and delegation
 
@@ -6166,6 +6166,8 @@ The minimum task control handle may issue a cancellation capability for its task
 - is a Level 0 barrier;
 - is forbidden inside transactions;
 - establishes no partially initialized capability on failure.
+
+Where a corpus provides the operation, a task scope handle may issue a cancellation capability for one child of its scope (§8.11.4). The same conditions apply. The authorized principal is the scope owner, and after scope exit the operation signals the scope-state error of §10.9.
 
 Independent passage of owner-bound task or actor control handles is rejected. An extension may support control-handle transfer, but must separately specify principal replacement, retained aliases, revocation, acceptance, and termination races.
 
@@ -6707,13 +6709,13 @@ The owner is not cancelled. Its handlers and its restarts stay in force, and it 
 
 **Why it is contained:** A cancellation that is delivered to an execution ends that execution, and no ordinary handler stops it (§8.3). An owner cancels a scope in order to stop the remaining children and to go on, usually with a result that one of them has delivered. Delivered to the owner at the join, the cancellation would end the process that asked for it.
 
-**Why it is baseline:** Without the operation, an owner that has the result it needs could stop the remaining children only through an outcome that the scope then delivers to it. A cancellation capability for a child cancels that child, the scope records Cancelled, and the join delivers the cancellation to the owner and ends it (“What it does not contain” below). The only other outcome that stops the children is a failure, which a child or the body would have to signal for the purpose. A task scope without contained cancellation would offer no ordinary way to take a first result and go on. A staged implementation that omits the operation declares it unavailable and rejects it before effect, as for every facility that it omits, and it does not claim full baseline conformance (Conformance).
+**Why it is baseline:** Without the operation, an owner that has the result it needs could stop the remaining children only through an outcome that the scope then delivers to it. A cancellation capability for a child, where the corpus provides one, cancels that child, the scope records Cancelled, and the join delivers the cancellation to the owner and ends it (“What it does not contain” below). The only other outcome that stops the children is a failure, which a child or the body would have to signal for the purpose. A task scope without contained cancellation would offer no ordinary way to take a first result and go on. A staged implementation that omits the operation declares it unavailable and rejects it before effect, as for every facility that it omits, and it does not claim full baseline conformance (Conformance).
 
 **What it does not contain:** Three outcomes pass the scope as before:
 
 - a failure. A child whose cancellation cleanup signals an unhandled exception fails, the scope records Failed, and the join signals the scope failure to the handlers of the owner (§8.9);
 - a cancellation of the owner itself. A request against the owner that is accepted at the join, or anywhere else, is the owner’s own cancellation. Its transfer continues, the join does not return, and the owner ends as cancelled, whatever the scope records (§10.7);
-- the cancellation of a child in a scope that its owner has not cancelled, for example through a cancellation capability for that child (§8.11.4). That scope records Cancelled, and its join delivers cancellation to the owner (§8.8).
+- the cancellation of a child in a scope that its owner has not cancelled, for example, where the corpus provides one, through a cancellation capability for that child (§8.11.4). That scope records Cancelled, and its join delivers cancellation to the owner (§8.8).
 
 An owner that cancels the scope before it settles has declared that it no longer requires the remaining children. The scope then records Cancelled by its owner, whichever event cancelled a child first.
 
@@ -6830,6 +6832,7 @@ Only the scope owner may invoke application-facing scope control operations, inc
 - join;
 - answering or declining a supervised child’s restart offer (§19.12.9);
 - scope cancellation (§10.5);
+- where the corpus provides it, issuing a cancellation capability for one child (§8.11.5);
 - scope lifecycle and child-outcome inspection, including whether the scope carries a scope-cancellation condition (§10.5).
 
 A descendant does not acquire these permissions by being a scope member or by retaining the scope reference.
@@ -14044,7 +14047,7 @@ The corpus must distinguish:
 - where condition waits are provided, `orElse:`, which discards its first block on a wait request alone and lets an exception leave either block as it was signaled, versus `atomicNested:`, whose escaping exceptions discard the block and are reconstructed (§16.9.5, §20.14);
 - where condition waits are provided, a wait request in a cleanup block whose protected block has completed, which makes the transaction wait, versus the same request while the transaction is being left, which waits for nothing (§16.9.4);
 - a slot access, or an allocation into a shared region, that signals when an ordinary grant suspends it versus one that waits inside a waiting-access selection;
-- the cancellation of a scope by its owner, which ends at the scope, versus the cancellation of a child that the owner did not cancel, which is delivered to the owner at the join;
+- the cancellation of a scope by its owner, which ends at the scope, versus, where the corpus provides it, the cancellation of a single child through a capability, which is delivered to the owner at the join;
 - weak-reference reads and finalizer registration, which are transactional, versus instance enumeration, which is forbidden inside a transaction;
 - a finalizer, which runs later in a process of its own and receives nothing, versus cleanup that runs in the process that used the resource (§28.4);
 - the stored size of a value, which bounds cost, and its representation size, to which size limits apply, versus its expansion into a tree (§1.4);
@@ -15227,7 +15230,8 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **B** a cancellation request recorded for a process while a cleanup block of its normal exit waits in a waiting access: the wait lasting until the access is granted, the access performed, the cleanup block completing, and the cancellation delivered at the first cancellation point after the block (§8.4);
 - **B** a second cancellation request recorded for a process during its cancellation control transfer, while a cleanup block of the transfer waits in a waiting access: the wait lasting until the access is granted, the cleanup block and the remaining cleanup blocks running once each to completion, and the process ending as cancelled with one terminal outcome;
 - **B** an explicit cancellation check inside a cleanup block with a request pending: the check returning, the cleanup block completing, and the request delivered at the first cancellation point outside the block;
-- **B** a join inside a cleanup block of a scope whose recorded outcome is Cancelled: the cleanup block ending at the join, a cleanup block nested around the join running, and the remaining cleanup blocks running once each, with the process ending as cancelled both on a normal exit and during a cancellation control transfer that is already under way;
+- **B** a join inside a cleanup block of a scope whose recorded outcome is Cancelled, during a cancellation control transfer that is already under way: the cleanup block ending at the join, a cleanup block nested around the join running, and the remaining cleanup blocks running once each, with the process ending as cancelled;
+- **F** (cancellation of a single child) the same join on a normal exit, where a child of the scope was cancelled through a cancellation capability and the owner did not cancel the scope: the same observations, with the process ending as cancelled;
 - **B** a task scope opened inside a cleanup block during the cancellation control transfer of its process: its forks accepted without a cancellation request, its children running their bodies, and its join returning the scope;
 - **B** a cancellation request recorded while a cleanup block of a restart transfer runs: the cleanup block completing, and the cancellation accepted either between two cleanup blocks, in place of the transfer, or after the restart’s block has begun, and in neither case inside a cleanup block;
 - **B** an offer wait inside a cleanup block of a supervised child for which cancellation is then requested: the offer abandoned, a later answer not taking effect, the signal proceeding as unhandled at its signal point, the remaining cleanup blocks running once each, and the child ending as a failure;

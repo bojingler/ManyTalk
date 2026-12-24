@@ -29,11 +29,11 @@ document order between F-34.3-066 and F-34.3-067, and no other row moved. The re
 F-34.3-201: F-34.3-231 to F-34.3-233, stage 1, in `ValueEqualityTest`.
 
 The revision of 2026-12-24 marks every bullet of §34.3 with its class (B, F or I, with the feature
-or the path that an F or I test belongs to), divides the section under headings, and adds 594
-bullets: F-34.3-234 to F-34.3-827, in document order. It also adds 29 examples to §33.6 (E-33.6-31 to
-E-33.6-59) and two rows to §27.6.10 (X-27.6.10-09 and X-27.6.10-10). It withdraws F-34.3-194, "nested
-parallel collections inside a transaction", for F-34.3-380 to F-34.3-385. Eight rows have a new
-wording and keep their identifiers; `REWORDED` in `tools/spec_matrix.py` holds each with its new
+or the path that an F or I test belongs to), divides the section under headings, and adds 595
+bullets: F-34.3-234 to F-34.3-827, in document order, and F-34.3-828 after F-34.3-681. It also
+adds 29 examples to §33.6 (E-33.6-31 to E-33.6-59) and two rows to §27.6.10 (X-27.6.10-09 and
+X-27.6.10-10). It withdraws F-34.3-194, "nested parallel collections inside a transaction", for
+F-34.3-380 to F-34.3-385. Eight rows have a new wording and keep their identifiers; `REWORDED` in `tools/spec_matrix.py` holds each with its new
 text. Three of these rows lost their leg on a transaction's retry to an implementation-path row:
 F-34.3-014 to F-34.3-234, F-34.3-135 to F-34.3-626 and F-34.3-155 to F-34.3-627. Two rows, one of the
 eight among them, now ask for an extension that ManyTalk does not provide, so that their tests show
@@ -3638,8 +3638,8 @@ rows that wait for it. `docs/coverage.md` lists the rows.
   write; a boundary takes a snapshot instead
 - **borrowed lexical bindings** (§6.8.5): 1 row — a loan of the variable itself; the request is refused
   (`R-6.8.5-01`)
-- **cancellation of a single child** (§8.11.4): 1 row — a capability that cancels one child of a
-  scope; the scope is cancelled as a whole
+- **cancellation of a single child** (§8.11.4, §8.11.5): 2 rows — a capability that cancels one child
+  of a scope, and through it the scope and the owner
 - **kept waiting attempt** (§4.14.2, §34.3): 2 rows — a variant of the internal retry that ManyTalk
   does not use
 - **transactional clearing** (§28.4, §34.3): 2 rows — a variant of the collection's timing that
