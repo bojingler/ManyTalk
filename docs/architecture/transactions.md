@@ -506,7 +506,14 @@ amendment of slice NF1, ADR-040 F); only the block's value and a non-local retur
 - **At the send.** `Interpreter::extract_operand` makes the value or the replacement block fit to
   leave, for all the scopes at once: the hook `TxHooks::extract` (`mt_tx::transfer`) copies a completed
   value that one of them allocated, into the chunks of the scope that goes on or outside the attempt,
-  and refuses any other object of theirs with `TransactionBoundaryError`. Nothing has unwound then.
+  rebuilds a block that one of them made, and refuses any other object of theirs with
+  `TransactionBoundaryError`. Nothing has unwound then. It makes the final objects, so nothing is
+  allocated after the rollback, where a shortage could no longer be reported at the send.
+- **A rebuilt block** (ADR-040 F.2) has its old code. A `Context` it closes over that lies outside the
+  scopes stays, and with it the bindings, as the rollback leaves them, and the home of a `^`. One that
+  lies inside is replaced by a context with the slots that the capture manifests name, carried as an
+  operand is, and `nil` elsewhere; it denotes an activation that has ended, so a `^` to it signals
+  `CannotReturn`. One plan covers all operands: what two blocks shared they share again.
 - **At each boundary**, innermost first and after the scope's cleanups, the frame finds a pending
   transfer that abandons (`Pending::abandons`). A layer is discarded and its reads stay in the read
   set. An attempt compares its code epoch and its read set as a commit does; an invalid one retries,
@@ -517,8 +524,6 @@ amendment of slice NF1, ADR-040 F); only the block's value and a non-local retur
 - **During an exit.** A cleanup that such an unwind runs is one of the scope's abortive exit
   (`Marker::AbortCleanup`), and a completion or a forwarding inside such a cleanup takes the pending
   exit's place (§18.4).
-
-A block made inside an abandoned scope is refused until ADR-040's stage R3b rebuilds it.
 
 ### Reading what the failing execution sees
 

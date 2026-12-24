@@ -356,13 +356,22 @@ pub enum FaultOperation {
     /// `(BeforeCompoundAcceptance, Reporting, NestedEntry)`; a failure signals
     /// `ResourceExhausted` before any effect. Declared by slice M6.0; WS-T3.1 reserves under it.
     NestedEntry,
+    /// The extraction of what a handler's completion or a restart carries out of a transaction
+    /// (§18.5; ADR-040 F.1), at its send: `(BeforeCompoundAcceptance, Application,
+    /// TransferExtract)`, each allocation of it; a failure signals `ResourceExhausted` there, with
+    /// nothing unwound.
+    TransferExtract,
+    /// Any allocation of a process between the first rollback of such a transfer and the start of
+    /// what it leads to: `(DuringFailureEncoding, Application, TransferPerform)`. The transfer itself
+    /// makes none (ADR-040 F.3; F-34.3-689).
+    TransferPerform,
     /// Every operation (filter), or no specific operation (call site).
     Any,
 }
 
 impl FaultOperation {
     /// Every operation, `Any` last.
-    pub const ALL: [FaultOperation; 26] = [
+    pub const ALL: [FaultOperation; 28] = [
         FaultOperation::ChildCreate,
         FaultOperation::EndpointCreate,
         FaultOperation::EscrowPublish,
@@ -388,6 +397,8 @@ impl FaultOperation {
         FaultOperation::FailureReconstruct,
         FaultOperation::SharedRegionCreate,
         FaultOperation::NestedEntry,
+        FaultOperation::TransferExtract,
+        FaultOperation::TransferPerform,
         FaultOperation::Any,
     ];
 
@@ -420,6 +431,8 @@ impl FaultOperation {
             FaultOperation::FailureReconstruct => "failureReconstruct",
             FaultOperation::SharedRegionCreate => "sharedRegionCreate",
             FaultOperation::NestedEntry => "nestedEntry",
+            FaultOperation::TransferExtract => "transferExtract",
+            FaultOperation::TransferPerform => "transferPerform",
             FaultOperation::Any => "any",
         }
     }
@@ -547,13 +560,16 @@ mod tests {
         }
         assert!(!FaultOperation::EscrowPublish.matches(FaultOperation::ChildCreate));
         // ADR-018 A.3: the nine operations of structured execution, by their corpus symbols,
-        // ADR-019 A.3's three of transactions and ADR-020 A.4's nested entry (slice M6.0).
-        assert_eq!(FaultOperation::ALL.len(), 26);
+        // ADR-019 A.3's three of transactions, ADR-020 A.4's nested entry (slice M6.0) and
+        // ADR-040 F's two of a transfer out of a transaction.
+        assert_eq!(FaultOperation::ALL.len(), 28);
         for (symbol, operation) in [
             ("#attemptEntry", FaultOperation::AttemptEntry),
             ("#failureReconstruct", FaultOperation::FailureReconstruct),
             ("#sharedRegionCreate", FaultOperation::SharedRegionCreate),
             ("#nestedEntry", FaultOperation::NestedEntry),
+            ("#transferExtract", FaultOperation::TransferExtract),
+            ("#transferPerform", FaultOperation::TransferPerform),
         ] {
             assert_eq!(symbol.parse::<FaultOperation>(), Ok(operation));
         }

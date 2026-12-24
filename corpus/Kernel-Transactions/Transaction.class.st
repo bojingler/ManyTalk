@@ -35,12 +35,14 @@ block, abandon the transaction, and what the block wrote is gone, with no error 
 		receipt := Transaction atomic: [ self queueDebit: amount ].
 		busy return: receipt ]
 
-What such an operation carries out must be older than the transaction or a completed value; for any
-other object the send signals TransactionBoundaryError, and the block goes on. A block made inside
-the transaction is refused the same way until ADR-040's stage R3b. pass and outer of that exception
-discard the transaction before any other handler is asked; the handlers that enclose the forwarding
-one receive a reconstruction, and neither operation returns. Inside atomicNested: all this holds
-for the block, and the enclosing transaction goes on.
+What such an operation carries out must be older than the transaction, a completed value or a
+block; for any other object the send signals TransactionBoundaryError, and the block goes on. A block
+made inside, such as the argument of retryUsing:, is rebuilt: its variables of the transaction's
+block hold what they held at the send, and those from outside what the rollback leaves in them. What
+it uses must be able to leave as well. pass and outer of that exception discard the transaction
+before any other handler is asked; the handlers that enclose the forwarding one receive a
+reconstruction, and neither operation returns. Inside atomicNested: all this holds for the block,
+and the enclosing transaction goes on.
 
 A cancellation delivered inside rolls the transaction back and goes on outward; a code change by
 another process dooms it, so it never runs old code and new together (ADR-019 B.10).

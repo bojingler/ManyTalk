@@ -990,6 +990,12 @@ answers := {
 "#(#(7 7) #entry #written)"
 ```
 
+What such an operation carries must be able to leave the transaction: an object that is older, a completed
+value, or a block over such things, as in `e retryUsing: [ self fallback: mode ]`. The block keeps what a
+temporary of the `atomic:` block held at the send; a variable of the handler block has what it held before
+the transaction. For anything else the send signals `TransactionBoundaryError`, and nothing has been
+undone.
+
 A `^` out of the block commits, as reaching its end does.
 
 **Parallel collections inside a transaction.** `parallelCollect:`, `parallelDo:` and the

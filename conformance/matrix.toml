@@ -2591,8 +2591,8 @@ text = "`retryUsing:` inside such a transaction with a block literal that captur
 source = "spec/foundation_specification.md:14737"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceTransferredBlockTest>>testAReplacementBlockThatUsesItsReceiverAlone"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-394"
@@ -2601,8 +2601,8 @@ text = "the same with a block literal that reads a temporary of the block of the
 source = "spec/foundation_specification.md:14738"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceTransferredBlockTest>>testAReplacementBlockReadsWhatTheTransactionRead"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-395"
@@ -7125,9 +7125,9 @@ source = "spec/foundation_specification.md:15243"
 class = "I"
 applies_to = "resource-failure injection"
 stage = 1
-tests = []
-status = "missing"
-notes = "A fault-injection row: its test belongs in Conformance-Exhaustion, which the stage-6 gate runs in the fault-injection build in both modes and judges with stages 1 to 6."
+tests = ["Conformance-Exhaustion.ConformanceTransferExhaustionTest>>testATransferAllocatesNothingAfterItsFirstRollback", "Conformance-Exhaustion.ConformanceTransferExhaustionTest>>testEveryShortageOfAnExtractionIsReportedAtTheSend"]
+status = "planned"
+notes = "A fault-injection row: its test belongs in Conformance-Exhaustion, which the stage-6 gate runs in the fault-injection build in both modes and judges with stages 1 to 6. ManyTalk builds the operands before anything unwinds, so it does not have the path (ADR-040 F.3, question 4): the tests show that every shortage is reported at the point of call and that nothing is allocated between the first rollback and the start of the block."
 
 [[requirement]]
 id = "F-34.3-690"
@@ -9447,8 +9447,8 @@ group = "programming-model"
 text = "A handler that enters a transaction and performs `retryUsing:` with a block literal that reads a temporary of the block of the transaction, beside the same handler with that variable declared in the handler block: the replacement block evaluating with what the transaction read in the first, and with the contents from before the transaction in the second (§17.2, §18.5)"
 source = "spec/foundation_specification.md:14229"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceTransferredBlockTest>>testAReplacementBlockReadsWhatTheTransactionRead"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-58"

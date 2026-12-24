@@ -4941,9 +4941,10 @@ does (ADR-020 G.3, G.4).
 - **Counters.** `TransactionStats` counts an attempt that a completion abandons with the aborts by an
   exception.
 
-**Not built.** A block made inside a scope that the transfer abandons is refused as every other object
-of the scope is, until ADR-040's stage R3b: `retryUsing:` takes a block made before the transaction, and
-`resignalAs:`, whose block is its own, is refused inside a transaction its handler has entered.
+**Blocks.** A block made inside a scope that the transfer abandons is rebuilt (ADR-040 F.2): new
+contexts for the activations of the scope that it closes over, with the slots its manifest names. What
+those hold must be able to leave as an operand must. So `retryUsing:` takes a literal, and
+`resignalAs:`, whose block holds the replacement, a replacement made before the transaction.
 
 **What it means for a program.** A handler that enters a transaction and sends `return:` inside its block
 loses what the block wrote, and nothing says so. The transaction completes first, and the handler returns

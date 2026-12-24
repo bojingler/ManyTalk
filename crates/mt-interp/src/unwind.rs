@@ -259,7 +259,9 @@ impl Interpreter {
             process.drop_frames_above(running);
             return self.end_cleanup(heap, process);
         }
-        self.complete_unwind(heap, process, pending)
+        let step = self.complete_unwind(heap, process, pending);
+        mt_ledger::set_transferring(process.pid, false);
+        step
     }
 
     /// The cleanup the unwinder ran has ended, its `UnwindContinue` frame on top: the frame goes,

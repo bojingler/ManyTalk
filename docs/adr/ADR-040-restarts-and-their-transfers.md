@@ -210,7 +210,7 @@ the arguments are extracted for all boundaries at once.
 |---|---|
 | An immediate, or an object that is not discarded | Itself (§19.4). The transfer stays in its process, which holds the reference already |
 | A discarded completed value | A copy of the same class and representation, its components by this table, each once (§19.3) |
-| A discarded ordinary block, as an argument, a value, a replacement block, or in a binding of such a block | A new block (F.2) |
+| A discarded ordinary block, as an argument, a value, a replacement block, in a binding of such a block, or as the receiver of such a block | A new block (F.2) |
 | Any other discarded object, a block inside a value included | `TransactionBoundaryError` at the point of call; nothing has unwound |
 
 An argument is never cut. The reporting limits of failure descriptions do not apply; what bounds an
@@ -231,6 +231,14 @@ on the context tells whether the activation was entered inside an abandoned scop
   `mark_self_use`).
 - One table per extraction maps old blocks and contexts to new ones. Blocks that shared a binding
   share the new one, and a block that refers to itself does so again.
+- *As built* (`mt_tx::transfer`): one plan for all operands of a transfer. It is made before anything
+  is allocated, without recursion, and refuses there. Then every object is allocated, and then
+  blocks and contexts are filled, since they refer to one another in cycles. The plan reads the
+  manifests through `mt_interp::capture::captures`. A context met as a value, which is
+  `thisContext`, is refused like any other identity object, also where a carried block closes over
+  the same activation. So is a safe callable made inside (§6.9.2), and a block whose code the scope
+  made. A `WriteOnce` or a `SharedStorage` cannot be made inside (§16.6). The environment of a safe
+  callable's invocations is a context like the others, and stays read-only.
 - Reflection shows what was carried. In a rebuilt block, `thisContext` is the new activation of the
   block, its `receiver` is `nil` where the block does not use its receiver, and `tempNames` answers
   the captured names as before. Its `home` is the rebuilt context, which is a dead one (§28.1): it
@@ -245,7 +253,10 @@ on the context tells whether the activation was entered inside an abandoned scop
 leads to it but the transfer's, so no program can observe or change it before the restart's block
 runs, and it is fixed at the point of call. §18.5 permits this: "An implementation may secure the
 capacity that reconstruction requires during step 1." Nothing is then allocated between the rollback
-and the block, and the failure of §18.5 "Reconstruction failure" cannot arise (question 4). The
+and the block, and the failure of §18.5 "Reconstruction failure" cannot arise (question 4). Two fault
+operations of the fault-injection build show it: `#transferExtract` fails an allocation of the
+extraction, `#transferPerform` one of the process between the first rollback and the end of the
+unwinding (`mt_ledger::set_transferring`), and finds none unless a cleanup block makes it. The
 alternative, a description rebuilt after the rollback, needs a second format beside failure
 descriptions, a further reason code and a reservation for each transfer, and gains nothing a program
 can see.
@@ -304,8 +315,8 @@ image format and the runtime layout do not change through this decision.
 | R3a | F.1 without blocks, F.4 for completions, F.5, F.6, F.7 | `mt-interp` `transactions.rs`, `unwind.rs`, `primitives/exceptions.rs`; `mt-tx` | the walk of C |
 | R3b | F.2; F.4 for restarts | `mt-tx/src/transfer.rs`, `mt-interp/src/unwind.rs` | R2, R3a |
 
-Until R3b a discarded block is refused like any other discarded object, and a restart beyond an
-abort boundary is refused with `TransactionBoundaryError` at the point of call.
+F.2 is built. Until F.4 is built for restarts, a restart beyond an abort boundary is refused with
+`TransactionBoundaryError` at the point of call.
 
 **Required tests.** Each new one is run under both executors, with the JIT on and off.
 
@@ -315,7 +326,8 @@ abort boundary is refused with `TransactionBoundaryError` at the point of call.
 | R2, with the floor | 667, 674, 677 | |
 | R3a | 668 to 671 | 669's pending restart transfer with R3b |
 | R3b | 648, 649, 651 to 661, 683 | 655 to 657 order the invalidation with checkpoints |
-| R3b | 689 | recorded as a path this implementation does not have, once R3b has shown two things by fault injection (question 4); `missing` until then |
+| R3b | 393, 394 | rebuilt blocks; 396 and 397 need a restart too |
+| R3b | 689 | a path this implementation does not have; `ConformanceTransferExhaustionTest` shows question 4's two things by fault injection |
 | ADR-041 | 641, 650 | need an offer |
 
 The other rows between F-34.3-662 and F-34.3-688 are the handler floor's (662 to 666, 672, 673, 675,
@@ -350,8 +362,8 @@ Tests that assert the old rules are turned round: `TransactionTest`
 
 ## Questions on the text, and how they were settled
 
-The readings below are what is built. The first and the last go to the administrator, as wording and
-as a question of the text.
+The readings below are what is built. The first and the last go to the administrator as wording, the
+seventh as a question of the text.
 
 1. **§5.5.5, a default action that returns after a non-resumable exception was forwarded.** The text
    gives the `outer` expression that value "for a resumable exception" and is silent on the other
@@ -377,7 +389,7 @@ as a question of the text.
    event". *Settled:* the row is recorded as a path that this implementation does not have, after
    R3b has shown two things by fault injection: every shortage of an extraction is reported at the
    point of call with nothing unwound; and the transfer completes when every allocation between the
-   first rollback and the start of the restart's block would fail. Until then the row is `missing`.
+   first rollback and the start of the restart's block would fail. Both are shown (F.3).
 5. **§18.5, the receiver of a block that does not use it.** "The receiver that the block had,
    extracted as an argument is." *Settled:* only a receiver that the block or a nested block uses is
    captured (§6.8.3), so that a block without `self` is not refused for the object whose method
@@ -390,3 +402,7 @@ as a question of the text.
    asks the handlers between the first signal point and that `on:do:`, which the first search has
    passed. The text does not decide it. *Settled for 0.10.0:* unchanged. R2 pins today's behaviour
    with a test whose comment says that it is no rule of the text.
+8. **§18.5, the receiver of a carried block that is itself a block of the scope.** The table has the
+   receiver "extracted as an argument is", and the second rule below it counts a receiver that is a
+   block with what can be exported; the last rule names only "the blocks that its bindings hold".
+   *Settled:* it is rebuilt.

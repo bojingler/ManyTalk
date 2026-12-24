@@ -5,10 +5,10 @@ extracted at the send or refused there (F-34.3-392, F-34.3-395), and pass and ou
 to the handlers that enclose the forwarding one (F-34.3-398). In a cleanup block of a scope whose exit
 has begun each of them takes the exit's place (F-34.3-668, F-34.3-670).
 
-The tests without an ID show parts of rows that also need a restart or a rebuilt block
-(F-34.3-391, F-34.3-393, F-34.3-396, F-34.3-399, F-34.3-669), and what the text says beyond the rows. What
-an abandoned transaction did is discarded, so a cleanup block reports through a note:, which no
-rollback takes back."
+The tests without an ID show parts of rows that also need a restart (F-34.3-391, F-34.3-396,
+F-34.3-399, F-34.3-669), and what the text says beyond the rows. The blocks that such an operation
+carries out are ConformanceTransferredBlockTest's. What an abandoned transaction did is discarded, so a
+cleanup block reports through a note:, which no rollback takes back."
 Class {
 	#name : #ConformanceHandlerTransferTest,
 	#superclass : #ConformanceTransactionCase,

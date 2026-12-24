@@ -513,6 +513,36 @@ fn entry_names(interp: &Interpreter, heap: &Heap, closure: Oop) -> Result<Vec<Oo
         .collect())
 }
 
+/// What the code of a closure, and of the blocks nested in it, uses of its environment (§6.8.3): the
+/// facts of its capture manifest that carrying the closure to another activation needs.
+#[derive(Debug, Default)]
+pub struct Captures {
+    /// Each captured outer binding: the lexical level of its context, 1 for the closure's own outer
+    /// context, and its index among the context's named slots.
+    pub bindings: Vec<(u16, u16)>,
+    /// Whether `self`, `super` or an instance variable occurs.
+    pub uses_receiver: bool,
+}
+
+/// The [`Captures`] of `closure`, a closure the runtime made; none without a manifest. Unlike
+/// [`resolve_plan`] it asks for no policy: the closure stays in its process (§18.5).
+pub fn captures(interp: &Interpreter, heap: &Heap, closure: Oop) -> Result<Captures, VmError> {
+    let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
+    let manifest = rt_slot(heap, cb, block::MANIFEST)?;
+    if is_nil(interp, manifest) {
+        return Ok(Captures::default());
+    }
+    let mut bindings = Vec::new();
+    for part in [cm::IMMUTABLE_BINDINGS, cm::MUTABLE_CELLS] {
+        let entries = manifest_entries(interp, heap, rt_slot(heap, manifest, part)?)?;
+        bindings.extend(entries.into_iter().map(|(_, level, index)| (level, index)));
+    }
+    Ok(Captures {
+        bindings,
+        uses_receiver: rt_slot(heap, manifest, cm::REFERENCES_SELF)? == interp.true_object,
+    })
+}
+
 /// The current contents of the outer binding `level`/`index` of `closure` (a snapshot read under
 /// the creator's authority, §6.8.6).
 fn captured_value(

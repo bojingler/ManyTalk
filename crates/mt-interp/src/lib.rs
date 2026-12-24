@@ -2189,6 +2189,12 @@ impl Interpreter {
         {
             return Err(crate::runtime::AllocFault::HeapExhausted.into());
         }
+        // ADR-040 F.3 (the fault-injection build only): an allocation between the first rollback of
+        // a transfer out of a transaction and its arrival; the transfer makes none (F-34.3-689).
+        #[cfg(feature = "fault-injection")]
+        if mt_ledger::check_transferring(process.pid).is_err() {
+            return Err(crate::runtime::AllocFault::HeapExhausted.into());
+        }
         if !request.runtime {
             match process.authority.alloc_stack.last().copied() {
                 // A selected lease, or the default lease selected again with its quota (A9.4).

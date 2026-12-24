@@ -123,10 +123,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   transaction complete and return after it, `[ … ] on: LedgerBusy do: [ :e | e return: (Transaction atomic: [
   … ]) ]`. To find such places, look for `atomic:` and `atomicNested:` inside handler blocks.
 - **What such an operation carries must be able to leave the transaction** (§18.5). An object older than
-  the transaction goes as itself and a completed value as a copy; for any other object the block made, a
-  block among them, the send signals `TransactionBoundaryError` before anything unwinds, and the
-  transaction goes on. So `retryUsing:` takes a block that was made before the transaction, and
-  `resignalAs:` cannot be used there. §18.5 also lets blocks made inside leave; that is not built yet.
+  the transaction goes as itself, a completed value as a copy, and a block made inside as a new block, so
+  `e retryUsing: [ self fallback: mode ]` works there. Such a block reads a temporary of the
+  transaction's block with what it held at the send, and a variable from outside with what it holds after
+  the rollback: declare `mode` inside the `atomic:` block, not in the handler block. For any other object
+  the transaction made, also one that such a block uses, the send signals `TransactionBoundaryError`
+  before anything unwinds, and the transaction goes on. `resignalAs:` takes a replacement made before the
+  transaction.
 - **`pass` and `outer` of an exception handled outside the transaction discard it** (§18.5). They signalled
   `TransactionEffectError` inside. The handlers that enclose the forwarding one now receive a
   reconstruction after the rollback, a handler established around the transaction is not asked, and

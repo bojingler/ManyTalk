@@ -19,6 +19,8 @@
 //! (§3.3–3.4, §4.9.1) and the well-known classes 73–75, and the fault operations `AttemptEntry`,
 //! `FailureReconstruct` and `SharedRegionCreate` (§27.6.10); ADR-020 A.4 (slice M6.0) the fault
 //! operation `NestedEntry` of a nested abort boundary's reservation (§20.14, §27.6.10 row 3);
+//! ADR-040 F the fault operations `TransferExtract` and `TransferPerform` of a transfer that leaves
+//! a transaction (§18.5);
 //! ADR-021 E.4 (d) as built (slice WS-A11.2) the one helper beyond names, [`sync::lock`], the
 //! mutex acquisition that tries before it blocks, which the ledger's, the chunk table's and a
 //! family's slot stripes' hot sections take.

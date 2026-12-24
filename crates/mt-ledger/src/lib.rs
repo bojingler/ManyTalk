@@ -275,6 +275,44 @@ pub fn check(
     Ok(())
 }
 
+/// The process whose transfer has rolled a scope back and has not been performed yet
+/// ([`set_transferring`]).
+#[cfg(feature = "fault-injection")]
+static TRANSFERRING: Mutex<Option<u64>> = Mutex::new(None);
+
+/// Records that the transfer of `pid` out of a transaction has made its first rollback, or with
+/// `false` that it has arrived where it leads (§18.5; ADR-040 F.3). A no-op without the
+/// `fault-injection` feature, and with it only while a governor is installed, so that one test's
+/// transfer is followed and no other's.
+pub fn set_transferring(pid: u64, transferring: bool) {
+    #[cfg(feature = "fault-injection")]
+    {
+        let mut current = TRANSFERRING.lock().unwrap_or_else(PoisonError::into_inner);
+        if transferring && governor().is_some() {
+            *current = Some(pid);
+        } else if *current == Some(pid) {
+            *current = None;
+        }
+    }
+    #[cfg(not(feature = "fault-injection"))]
+    let _ = (pid, transferring);
+}
+
+/// Asks before an allocation of `pid`, whatever makes it, whether it falls between the two events
+/// of [`set_transferring`] and must fail there ([`FaultOperation::TransferPerform`]).
+#[cfg(feature = "fault-injection")]
+pub fn check_transferring(pid: u64) -> Result<(), InjectedFailure> {
+    let current = *TRANSFERRING.lock().unwrap_or_else(PoisonError::into_inner);
+    if current != Some(pid) {
+        return Ok(());
+    }
+    check(
+        InjectionPoint::DuringFailureEncoding,
+        AllocationClass::Application,
+        FaultOperation::TransferPerform,
+    )
+}
+
 /// Fails the `nth` matching step (1-based) of one class at one point, during one operation (or
 /// any), exactly once; counts per `(point, class, operation)` pair, so an unrelated allocation
 /// never advances the count (ADR-011 G requirement 2). [`seen`](Self::seen) and

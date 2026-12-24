@@ -124,7 +124,8 @@ Exception >> retry [
 Exception >> retryUsing: aBlock [
 	"Unwind to the on:do: activation and evaluate aBlock in place of its protected block, with
 	the handler re-established. Outside an active handler: CannotReturn, as return: says. Inside a
-	transaction that the handler has entered, aBlock is one that was made before it (§18.5)."
+	transaction that the handler has entered, the transaction is abandoned, and aBlock, which may be
+	a literal there, reads what its variables of the transaction held at the send (§18.5)."
 	<primitive: #exceptionRetryUsing>
 	^ self signalNotActive: #retryUsing:
 ]
@@ -179,8 +180,8 @@ Exception >> resignalAs: replacementException [
 	it, the one that was active included, and what its signal answers is the value of the
 	receiver's signal (or outer), whether or not the receiver is resumable. A reconstruction,
 	whose signal point is gone, is refused first, as resume: refuses it. Inside a transaction that
-	the handler has entered: TransactionBoundaryError, until a block made there can leave it
-	(§18.5; ADR-040, stage R3b)."
+	the handler has entered, which it abandons, replacementException is one made before it, else
+	TransactionBoundaryError (§18.5)."
 	self primRefuseIfReconstructed.
 	^ self primResumeEvaluating: [ replacementException signal ]
 ]

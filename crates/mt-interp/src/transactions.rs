@@ -557,9 +557,10 @@ impl Abandoned {
     }
 }
 
-/// `TxHooks::extract` (§18.5, §§19.3–19.5; ADR-040 F.1, F.7): before anything unwinds, replaces the
-/// operands of a transfer that abandons the scopes given by what may leave them — an operand that is
-/// not discarded by itself, a discarded completed value by a copy. `false` when one can do neither:
+/// `TxHooks::extract` (§18.5, §§19.3–19.5; ADR-040 F.1, F.2, F.7): before anything unwinds, replaces
+/// the operands of a transfer that abandons the scopes given by what may leave them — an operand that
+/// is not discarded by itself, a discarded completed value by a copy, a discarded block by a new one
+/// over what may leave of what it uses. `false` when one of them cannot leave:
 /// the send refuses the transfer, and nothing has happened. The operands are the argument, which the
 /// implementation roots across its allocations; a shortage is an ordinary allocation failure.
 pub type Extract =
@@ -3031,6 +3032,8 @@ impl Interpreter {
                 return self.retry_attempt_for(heap, process, RetryWait::None, conflict);
             }
             self.rollback_attempt(heap, process);
+            // For the fault-injection build alone, as in `nested_transferred` (ADR-040 F.3).
+            mt_ledger::set_transferring(process.pid, true);
             bump(
                 &self
                     .world
@@ -4163,6 +4166,7 @@ impl Interpreter {
     fn nested_transferred(&mut self, heap: &mut Heap, process: &mut Process, index: usize) -> Step {
         if layer_open_at(process, index) {
             self.discard_layer(heap, process, index);
+            mt_ledger::set_transferring(process.pid, true);
         }
         if let Some(step) = self.frame_checkpoint(heap, process, "nestedRolledBack") {
             return step;

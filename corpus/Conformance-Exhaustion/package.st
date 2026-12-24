@@ -18,6 +18,9 @@ enclosing attempt, a member's exhausted encoding leaving a minimal aggregate ent
 contribution discarded and its grant returned, and a layer's entry refused before effect without
 its reservation (#nestedEntry); WS-D6 wrote them in M6's round 1, skipping until the slices of
 ADR-020 S they named had merged — the layer legs run since WS-X2.1, the member's since WS-A10.2.
+ConformanceTransferExhaustionTest covers a transfer that leaves a transaction (F-34.3-689; §18.5;
+ADR-040 F.3): a shortage of what it carries is reported at the send, and nothing is allocated after its
+first rollback (#transferExtract, #transferPerform).
 ConformanceLevel0ExhaustionTest covers stage 8's row 6 of §27.6.10, 'After an ordinary Level 0
 effect is published' (X-27.6.10-06; ADR-028 F.2), under manytalk --level0=broad in the
 fault-injection build: the admission class failing the chain's bookkeeping after a release and
