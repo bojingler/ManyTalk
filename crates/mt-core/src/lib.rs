@@ -71,9 +71,9 @@ pub use categories::{
 };
 pub use header::{Branch, ClassIndex, Format, Header0, Header1, Tag};
 pub use ids::{
-    AccessWaitIdx, ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx,
-    INDEX_HALF_BITS, INDEX_HALF_MAX, INDEX_MAX, InvalidObjectId, LeaseIdx, ObjectId, Pid, PoolId,
-    ScopeIdx, ServiceId, WorkerId,
+    AccessWaitIdx, ActorId, AttemptId, ChannelIdx, CheckpointId, ChildIdx, Deadline, EndpointIdx,
+    INDEX_HALF_BITS, INDEX_HALF_MAX, INDEX_MAX, InvalidObjectId, LeaseIdx, ObjectId, OfferIdx, Pid,
+    PoolId, ScopeIdx, ServiceId, WorkerId,
 };
 pub use no_alloc::NoAllocZone;
 pub use oop::{Oop, OopKind};

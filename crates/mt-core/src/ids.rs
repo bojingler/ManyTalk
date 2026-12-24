@@ -377,6 +377,70 @@ impl ScopeIdx {
     }
 }
 
+/// Index of an offer channel (ADR-041 I.1; §19.12.8): the slot of the ledger's channel records plus
+/// its generation, with the shape and packing of [`ChildIdx`]. A supervised child's record names its
+/// channel; a stale index reads as a closed channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ChannelIdx {
+    /// The slab slot.
+    pub slot: u32,
+    /// The slot's generation.
+    pub generation: u32,
+}
+
+impl ChannelIdx {
+    /// The index of `slot` under generation `generation`.
+    pub const fn new(slot: u32, generation: u32) -> ChannelIdx {
+        ChannelIdx { slot, generation }
+    }
+
+    /// The SmallInteger payload, or `None` when a half exceeds [`INDEX_HALF_MAX`].
+    pub const fn pack(self) -> Option<i64> {
+        pack_index(self.slot, self.generation)
+    }
+
+    /// The index a payload written by [`pack`](Self::pack) denotes; `None` for a negative or
+    /// oversized value.
+    pub const fn unpack(packed: i64) -> Option<ChannelIdx> {
+        match unpack_index(packed) {
+            Some((slot, generation)) => Some(ChannelIdx { slot, generation }),
+            None => None,
+        }
+    }
+}
+
+/// Index of a posted offer (ADR-041 I.1; §19.12.8): the slot of the ledger's offer records plus its
+/// generation, with the shape and packing of [`ChildIdx`]. A live offer holds it packed, and
+/// `WaitReason::Offer` carries it; a stale index reads as an offer that is no longer pending.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OfferIdx {
+    /// The slab slot.
+    pub slot: u32,
+    /// The slot's generation.
+    pub generation: u32,
+}
+
+impl OfferIdx {
+    /// The index of `slot` under generation `generation`.
+    pub const fn new(slot: u32, generation: u32) -> OfferIdx {
+        OfferIdx { slot, generation }
+    }
+
+    /// The SmallInteger payload, or `None` when a half exceeds [`INDEX_HALF_MAX`].
+    pub const fn pack(self) -> Option<i64> {
+        pack_index(self.slot, self.generation)
+    }
+
+    /// The index a payload written by [`pack`](Self::pack) denotes; `None` for a negative or
+    /// oversized value.
+    pub const fn unpack(packed: i64) -> Option<OfferIdx> {
+        match unpack_index(packed) {
+            Some((slot, generation)) => Some(OfferIdx { slot, generation }),
+            None => None,
+        }
+    }
+}
+
 /// Index of an access queue (ADR-019 A.1, I.2; §4.14.2): the FIFO of the waiting accesses
 /// (`SharedReference >> awaitAt:`, `awaitAt:put:`) to one `SharedStorage` that a live ordinary
 /// grant suspends — a slot of the authority tables' queues plus the slot's generation, with the
@@ -453,6 +517,12 @@ mod tests {
             let actor = ActorId::new(slot, generation);
             assert_eq!(actor.pack(), Some(packed), "actor ids pack the same way");
             assert_eq!(ActorId::unpack(packed), Some(actor));
+            let channel = ChannelIdx::new(slot, generation);
+            assert_eq!(channel.pack(), Some(packed), "channels pack the same way");
+            assert_eq!(ChannelIdx::unpack(packed), Some(channel));
+            let offer = OfferIdx::new(slot, generation);
+            assert_eq!(offer.pack(), Some(packed), "offers pack the same way");
+            assert_eq!(OfferIdx::unpack(packed), Some(offer));
             // ADR-018 A.1: lease and scope indices too.
             let lease = LeaseIdx::new(slot, generation);
             assert_eq!(

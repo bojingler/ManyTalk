@@ -725,8 +725,8 @@ A delivered failure names the members by 1-based position and presents a minimal
 position. Each fork's settlement (`Executor::settle_from`, D.3) returns its leases, hands back an
 unspent tag credit, publishes its outcome into its `ScopedResult` and then records it in the scope.
 A failure or a cancellation sets the word before the publication (`Ledger::cancel_for_member`), so
-that an owner that has observed it forks into a cancelled scope; setting it wakes the running
-members.
+that an owner that has observed it forks into a cancelled scope; setting it ends the members'
+pending offers and wakes the running members.
 
 **The owner's join.** The owner joins in a `StructuredJoin` native frame, masked from its push to
 its pop, that accepts the owner's own cancellation as C (`Cancellation::accept_in_join`) and parks
@@ -750,6 +750,30 @@ fork's `ScopedResult` answers once that fork has settled, before or after its sc
 first four slots are a future's), and the fork's settlement — authority returned first — wakes it.
 The scope stays open meanwhile, its arbitration unchanged, so an owner consumes results while
 siblings run and forks more children with them; `state` and `isSettled` answer without waiting.
+
+### Offer channels
+
+See: ADR-041 I; spec §19.12.8 to §19.12.10.
+
+A supervised child whose failure finds no handler asks its supervising process what to do and waits.
+What the two share is in the ledger (`mt_ledger::offers`), behind one lock, the last of the lock
+order:
+
+- An `OfferChannel` names the supervising process and queues the pending offers in posting order. A
+  supervised future or task has one of its own; a scope or a parallel operation has one for all its
+  supervised members. The child's record and the scope's record name it.
+- An `OfferRecord` is one offer. It is `Pending` and then ends once, as `Answered`, `Declined`,
+  `Abandoned` or `Withdrawn`. The offering process reads the ending and frees the record.
+
+Two rules hold for everything that ends an offer:
+
+- **Whoever ends it wakes its process.** The functions of the module answer whom to wake.
+- **A request for cancellation sets the word, ends the offer, then wakes**, whatever its source
+  (`ScopeRecord::cancel_members`, `Ledger::request_cancel` and the two clean-ups of a host). Posting
+  reads the word under the offers' lock, so no answer is accepted after a request.
+
+The offering process waits on `WaitReason::Offer` (kind `#offer`). A channel goes with the child's
+record or the scope's.
 
 ### Parallel collections and reductions
 

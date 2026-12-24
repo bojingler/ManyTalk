@@ -73,6 +73,9 @@
 //!   transaction-compatible operations use: serial readiness, the owner's establishments in
 //!   logical order and the members' settlement after them (ADR-020 D, H.2–H.3, J.1). The ledger
 //!   still keeps no attempt record (ADR-019 B.3).
+//! - Offer channels (ADR-041 I, §19.12.8–19.12.10; module `offers`): the pending offers of
+//!   supervised children, their one ending and the closing of a channel, under a lock of their own
+//!   that is the last in the lock order.
 //!
 //! # Invariants maintained
 //!
@@ -92,6 +95,7 @@
 
 mod actors;
 mod leases;
+mod offers;
 mod scopes;
 
 use std::cell::Cell;
@@ -103,7 +107,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use mt_core::{ActorId, ChildIdx, EndpointIdx, ErrorCategory, ObjectId, Oop, Pid, PoolId};
 pub use mt_core::{
-    AllocationClass, FaultOperation, InjectionPoint, LeaseIdx, NoAllocZone, ScopeIdx,
+    AllocationClass, ChannelIdx, FaultOperation, InjectionPoint, LeaseIdx, NoAllocZone, OfferIdx,
+    ScopeIdx,
 };
 
 use actors::ActorTable;
@@ -115,6 +120,9 @@ pub use actors::{
 pub use leases::{
     GrantClass, Holder, Issuer, LeaseInfo, LeaseInit, LeaseKind, LeaseRecord, LeaseState,
     ReturnStep,
+};
+pub use offers::{
+    Answer, Closing, EndedOffer, EndedOffers, OfferInit, OfferState, PendingOffer, Posting,
 };
 pub use scopes::{
     AGGREGATE_ENTRIES, Aggregate, CancelInfo, CancelSource, DefaultAllocation, DerivedCancel,
@@ -912,6 +920,10 @@ pub struct ChildRecord {
     pub position: u32,
     /// The next record of a scope's fork chain (ADR-018 E.2).
     pub settle_next: Option<ChildIdx>,
+    /// The channel on which the child may offer restarts to its supervising process (§19.12.8;
+    /// ADR-041 I.1): its own for a supervised future or task, its scope's for a supervised fork,
+    /// `None` for an unsupervised child. Set by [`Ledger::supervise_child`].
+    pub channel: Option<ChannelIdx>,
     /// The actor this record is a message of (ADR-017 A.2): the init message, a one-way send
     /// or a request; `None` for an independent child.
     pub actor: Option<ActorId>,
@@ -1817,6 +1829,12 @@ pub struct Ledger {
     committed_scopes: AtomicU32,
     /// The scope records (ADR-018 E.2; module `scopes`).
     scopes: Mutex<scopes::ScopeSlab>,
+    /// The offer channels and the posted offers (ADR-041 I; module `offers`): the last lock in the
+    /// lock order.
+    offers: Mutex<offers::OfferTable>,
+    /// The supervising processes of the live channels by bucket of pids: a process that supervised
+    /// nothing terminates without the offers' lock.
+    offer_supervisors: leases::HolderFilter,
     attempts: Mutex<AttemptLog>,
     /// Whether [`Ledger::check`] logs attempts (the `fault-injection` build, or a test).
     attempt_logging: AtomicBool,
@@ -1857,6 +1875,8 @@ impl Ledger {
             committed_leases: AtomicU32::new(0),
             committed_scopes: AtomicU32::new(0),
             scopes: Mutex::new(scopes::ScopeSlab::default()),
+            offers: Mutex::new(offers::OfferTable::default()),
+            offer_supervisors: leases::HolderFilter::default(),
             attempts: Mutex::new(AttemptLog {
                 entries: Vec::with_capacity(ATTEMPT_LOG_LIMIT),
                 next: 0,
@@ -1875,6 +1895,7 @@ impl Ledger {
         drop(lock(&ledger.endpoints));
         drop(lock(&ledger.scopes));
         drop(lock(&ledger.leases));
+        drop(lock(&ledger.offers));
         drop(lock(&ledger.attempts));
         ledger
     }
@@ -2110,6 +2131,7 @@ impl Ledger {
             scope: None,
             position: 0,
             settle_next: None,
+            channel: None,
             actor: init.actor,
         };
         let shard = reservation.shard;
@@ -2233,15 +2255,37 @@ impl Ledger {
         });
     }
 
+    /// Connects child `idx`, accepted and not yet scheduled, to `channel`: it is supervised
+    /// (§19.12.8). Without effect on a stale index.
+    pub fn supervise_child(&self, idx: ChildIdx, channel: ChannelIdx) {
+        self.with_child_mut(idx, |r| r.channel = Some(channel));
+    }
+
+    /// The channel of child `idx`; `None` for an unsupervised child and a stale index.
+    pub fn channel_of(&self, idx: ChildIdx) -> Option<ChannelIdx> {
+        self.with_child(idx, |r| r.channel).flatten()
+    }
+
+    /// Records a request for the cancellation of the child of `r`, under its shard's lock, and then
+    /// ends its pending offer (ADR-041 I.3): no answer is accepted after a request. The caller
+    /// wakes the process afterwards; woken before, it would find its offer pending and park again.
+    fn request_of(&self, r: &ChildRecord) {
+        r.cancel_recorded.store(true, Ordering::Release);
+        r.requested.store(true, Ordering::Release);
+        if let Some(channel) = r.channel {
+            self.withdraw_offer_of(channel, r.pid);
+        }
+    }
+
     /// `Task >> cancel` / `CancellationCapability >> cancel` (B.4): sets the shared request
-    /// word; the caller wakes the pid so the request is delivered at its park.
+    /// word and ends the child's pending offer; the caller wakes the pid so the request is
+    /// delivered at its park.
     pub fn request_cancel(&self, idx: ChildIdx) -> CancelOutcome {
         self.with_child(idx, |r| {
             if r.state() == ChildState::Terminal {
                 return CancelOutcome::NoOpTerminal;
             }
-            r.cancel_recorded.store(true, Ordering::Release);
-            r.requested.store(true, Ordering::Release);
+            self.request_of(r);
             CancelOutcome::Requested(r.pid)
         })
         .unwrap_or(CancelOutcome::NoOpTerminal)
@@ -2256,8 +2300,7 @@ impl Ledger {
         for shard in self.children.iter() {
             lock(shard).slab.sweep(|_, _, r| {
                 if r.pid >= first && r.actor.is_none() && r.state() != ChildState::Terminal {
-                    r.cancel_recorded.store(true, Ordering::Release);
-                    r.requested.store(true, Ordering::Release);
+                    self.request_of(r);
                     pids.push(r.pid);
                 }
                 false
@@ -2283,8 +2326,7 @@ impl Ledger {
                     && r.actor.is_none()
                     && r.state() != ChildState::Terminal
                 {
-                    r.cancel_recorded.store(true, Ordering::Release);
-                    r.requested.store(true, Ordering::Release);
+                    self.request_of(r);
                     pids.push(r.pid);
                 }
                 false
@@ -2301,7 +2343,8 @@ impl Ledger {
     /// Settlement (ADR-011 C.3, §27.6.8): writes the outcome once, hands the handle, the
     /// outcome and the record's pid to `publish` (which writes `STATE`, `OUTCOME` and, for a
     /// packed minimal record, `ORIGIN` into the handle — the pid is the origin of a packed
-    /// cancellation, ADR-018 A.1), drains the waiters through `wake`, frees the record.
+    /// cancellation, ADR-018 A.1), drains the waiters through `wake`, frees the record and with it
+    /// the offer channel of a supervised future or task (§19.12.10).
     /// Allocation-free: the whole call runs inside a [`NoAllocZone`]. Answers `false` for a stale
     /// index (already settled).
     ///
@@ -2338,12 +2381,17 @@ impl Ledger {
         record.outcome.write(&outcome);
         publish(record.handle, &outcome, record.pid);
         let mut waiters = std::mem::take(&mut record.waiters);
+        // A fork's channel is its scope's, and goes with it.
+        let channel = record.channel.filter(|_| record.scope.is_none());
         record
             .state
             .store(ChildState::Terminal as u8, Ordering::Release);
         children.slab.remove(local, idx.generation);
         drop(children);
         self.committed_children.fetch_sub(1, Ordering::AcqRel);
+        if let Some(channel) = channel {
+            self.free_channel(channel);
+        }
         wake(&mut waiters);
         true
     }
@@ -2733,6 +2781,7 @@ impl Ledger {
         for record in lock(&self.leases).slab.iter_mut() {
             record.trace(visitor);
         }
+        lock(&self.offers).trace(visitor);
         self.trace_actors(visitor, ephemerons);
     }
 }
@@ -3439,6 +3488,68 @@ mod tests {
             (orphan, true),
         ] {
             assert_eq!(ledger.child(idx).unwrap().cancel_requested, requested);
+        }
+    }
+
+    #[test]
+    fn a_request_for_one_child_ends_its_offer_and_no_other() {
+        // ADR-041 I.3 (F-34.3-684, F-34.3-738): the request of a task or a capability and the two
+        // clean-ups of a host. The offer has ended when the caller learns whom to wake.
+        type Request = fn(&Ledger, ChildIdx) -> Vec<Pid>;
+        let requests: [Request; 3] = [
+            |ledger, child| match ledger.request_cancel(child) {
+                CancelOutcome::Requested(pid) => vec![pid],
+                CancelOutcome::NoOpTerminal => Vec::new(),
+            },
+            |ledger, _| ledger.request_cancel_since(Pid(5)),
+            |ledger, _| ledger.request_cancel_descendants(Pid(2)),
+        ];
+        for request in requests {
+            for (in_cleanup, state) in [
+                (false, OfferState::Withdrawn),
+                (true, OfferState::Abandoned),
+            ] {
+                let ledger = Ledger::default();
+                let mut r = ledger
+                    .reserve(Plan {
+                        children: 2,
+                        ..Plan::default()
+                    })
+                    .unwrap();
+                let post = |pid: u64, child: ChildIdx| {
+                    let channel = ledger.open_channel(Pid(1));
+                    ledger.supervise_child(child, channel);
+                    assert_eq!(ledger.channel_of(child), Some(channel));
+                    let offer = ledger.reserve_offer(channel).unwrap();
+                    let word = ledger.with_child(child, |r| Arc::clone(&r.requested));
+                    let init = OfferInit {
+                        process: Pid(pid),
+                        in_cleanup,
+                        description: Oop::NULL,
+                    };
+                    let posting = ledger.post_offer(channel, offer, init, &word.unwrap());
+                    assert_eq!(posting, Posting::Posted { wake: None });
+                    offer
+                };
+                let other = ledger.accept_child(&mut r, init(4, 40));
+                let child = ledger.accept_child(
+                    &mut r,
+                    ChildInit {
+                        origin: Pid(2),
+                        ..init(5, 50)
+                    },
+                );
+                let (others, offer) = (post(4, other), post(5, child));
+                assert_eq!(request(&ledger, child), [Pid(5)]);
+                assert_eq!(ledger.offer_state(offer), Some(state));
+                assert_eq!(ledger.offer_state(others), Some(OfferState::Pending));
+                // The child ends, and its channel with it.
+                assert!(ledger.take_ended_offer(offer).is_some());
+                let outcome = Settled::Cancelled(Oop::NULL);
+                assert!(ledger.settle_child(child, outcome, |_, _, _| {}, |_| {}));
+                assert_eq!(ledger.offer_counts(), (1, 1));
+                assert_eq!(ledger.channel_of(child), None);
+            }
         }
     }
 

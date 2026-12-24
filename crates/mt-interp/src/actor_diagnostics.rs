@@ -174,8 +174,10 @@ fn wait_edge(
         // checkpoint holds — a known edge that ends the chain, never a cycle: the attempt is a
         // scheduler entry, not a process, and depends on nothing a chain could follow.
         WaitReason::Level0(_) => edge.known = true,
-        // A lease return is followed from WS-A6 on (ADR-018 J).
+        // A lease return is followed from WS-A6 on (ADR-018 J), an offer wait to its supervising
+        // process from ADR-041's stage R8 on.
         WaitReason::Lease(_)
+        | WaitReason::Offer(_)
         | WaitReason::Checkpoint(_)
         | WaitReason::Service(_)
         | WaitReason::Sleep(_)

@@ -123,7 +123,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use mt_authority::AuthorityContext;
 use mt_core::{
     AccessWaitIdx, ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx, LeaseIdx,
-    Oop, Pid, ScopeIdx, ServiceId, Stack,
+    OfferIdx, Oop, Pid, ScopeIdx, ServiceId, Stack,
 };
 use mt_heap::{Roots, Visit};
 
@@ -264,12 +264,16 @@ pub enum WaitReason {
     /// cancellation point, kind `#lowSpace`; it waits for allocation alone, so with every process
     /// parked it is a deadlock as any wait but a service's or a sleep's.
     LowSpace,
+    /// A supervised child at its signal point, whose posted offer its supervising execution has
+    /// yet to answer (§19.12.8; ADR-041 I.2): a cancellation point, kind `#offer`. The process
+    /// keeps its frames, leases and borrows, and no worker.
+    Offer(OfferIdx),
 }
 
 impl WaitReason {
     /// The logical kind of the wait, as `diag.processes` reports it ("waiting on a future"):
     /// `future`, `claim`, `lease`, `scope`, `mailbox`, `checkpoint`, `service`, `sleep`,
-    /// `access`, `turn`, `level0` or `lowSpace`.
+    /// `access`, `turn`, `level0`, `lowSpace` or `offer`.
     pub const fn kind(self) -> &'static str {
         match self {
             WaitReason::Future(_) => "future",
@@ -284,6 +288,7 @@ impl WaitReason {
             WaitReason::Turn(_) => "turn",
             WaitReason::Level0(_) => "level0",
             WaitReason::LowSpace => "lowSpace",
+            WaitReason::Offer(_) => "offer",
         }
     }
 }
@@ -2248,6 +2253,7 @@ mod tests {
             WaitReason::Access(AccessWaitIdx::new(0, 0)),
             WaitReason::Turn(ScopeIdx::new(0, 0)),
             WaitReason::LowSpace,
+            WaitReason::Offer(OfferIdx::new(0, 0)),
         ]
         .iter()
         .map(|r| r.kind())
@@ -2265,7 +2271,8 @@ mod tests {
                 "sleep",
                 "access",
                 "turn",
-                "lowSpace"
+                "lowSpace",
+                "offer"
             ]
         );
         let mut waiters = WaitList::new();

@@ -817,7 +817,8 @@ a fork's `ChildRecord` holds the same word (`ChildInit.requested`), and no handl
 fork apart from its siblings: a request for a single fork is optional (§8.11.4) and not provided.
 The runtime sets the word when a child failure or cancellation is established, when the owner's
 cancellation is accepted, at body failure or cancellation (E.6), and on an operation-level
-failure; it then wakes every parked member (an allocation-free walk over the fork chain or the
+failure; it then ends the members' pending restart offers (since 0.10.0; ADR-041 I.3) and wakes
+every parked member (an allocation-free walk over the fork chain or the
 running positions; a wake is idempotent), and unstarted invocations settle cancelled without
 running (Companion §4.5). Nested scopes propagate level by level: a cancelled child's own scope
 exit cancels its children. Membership grants no authority to cancel (§8.6).

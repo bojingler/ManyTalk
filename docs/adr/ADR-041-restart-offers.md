@@ -440,20 +440,36 @@ keeps its frames, leases and borrows, and no worker. Woken, it reads the state: 
 answer is invoked; a decline or an abandonment goes on as unhandled with the lapsed copy of the
 description; a withdrawal is the cancellation transfer.
 
-**I.3 Whoever requests a cancellation ends the offer.** The request sets the cancellation word
-first, then takes the offers' lock and ends the pending offer: `Withdrawn`, or `Abandoned` where the
-record says that the process waits inside a cleanup block. Posting reads the word under the same
-lock. So a request finds the offer, or the posting finds the request, and no answer is accepted
-after a request (F-34.3-684, F-34.3-738). This holds for every source: a sibling's failure, the
-owner's cancellation of the scope (§10.5), an accepted enclosing cancellation, a cancellation
-capability, the clean-up of a host after a test. An abandoned endpoint does the two steps in the
-other order (section K).
+**I.3 Whoever requests a cancellation ends the offer.** A request has three steps, always in this
+order:
+
+1. It sets the cancellation word.
+2. It takes the offers' lock and ends the pending offer: `Withdrawn`, or `Abandoned` where the
+   record says that the process waits inside a cleanup block.
+3. It wakes the process.
+
+Posting reads the word under the same lock. So a request finds the offer, or the posting finds the
+request, and no answer is accepted after a request (F-34.3-684, F-34.3-738). A process woken before
+step 2 would find its offer still pending. Outside a cleanup block it would see the word. Inside one
+the request is deferred, so it would park again, and nobody would wake it.
+
+| Source | Where the steps are |
+|---|---|
+| A sibling's failure or cancellation, the owner's cancellation of the scope (§10.5), an accepted enclosing cancellation, a failure of the scope's body, the exit from a collection, a fatal end of the owner | `ScopeRecord::cancel_members`, all three for all members |
+| A task's `cancel`, a cancellation capability, an abandoned endpoint's producer | `Ledger::request_cancel`; the caller wakes |
+| The clean-up of a host after a test | `Ledger::request_cancel_since`, `request_cancel_descendants`; the caller wakes |
+
+An abandoned endpoint ends the offer before the word is set (section K).
+
+**Who wakes an offering process** is whoever ended its offer, also where no cancellation reaches it:
+who answered or declined, and who closed the channel (I.4). The functions of `offers.rs` wake nobody
+and say whom to wake. No other wake may be relied on for it.
 
 The alternative, that the waiting process ends its own offer when it next runs, leaves a gap in
 which an answer given after the request is accepted.
 
 **I.4 Closing.** `close_channel` marks the channel closed and ends each pending offer as
-`Abandoned`. Called when:
+`Abandoned`. Its caller wakes their processes. Called when:
 
 | Event | Remark |
 |---|---|
