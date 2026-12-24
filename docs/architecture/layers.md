@@ -30,7 +30,8 @@ mt-ledger         admission records (children, endpoints, actors; lease and scop
                   from M4.0), minimal failure representation, settlement walkers
 mt-values         descriptors, equality domains, completion, semantic =/hash,
                   == as representation identity, the numeric domain's total order
-                  (integers, fractions, scaled decimals, floats; §1.8.4)
+                  (integers, fractions, scaled decimals, floats; §1.8.4); comparisons
+                  bounded in time, storage and native stack (part 2)
 mt-heap           shared heap, worker handles + TLABs, chunks, moving GC, safepoint handshake,
                   IdTable, image I/O; the hashed method dictionaries (`method_dictionary`,
                   ADR-039); the parallel copy and its copy threads, the heap rule,

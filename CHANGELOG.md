@@ -11,6 +11,21 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 - **0.9.1 accepted** (D214) and released; the roadmap moves to 0.10.0.
 
+### Fixed
+
+- **Comparing values whose parts are shared or nest deeply** (§1.1, §1.7.3, §1.7.4; ADR-001's
+  amendment of slice WS-EQ). `=`, `==`, `~=` and `~~` visited a part of a value once for each path
+  to it, so that two separately built values of 40 levels, each an association of the one below with
+  itself, were not compared within 20 s; and they recursed on the native stack, so that two values
+  nested 100 000 deep ended the whole program with a stack overflow, on a worker thread already at
+  10 000 (`==`) and 20 000 (`=`) levels, no handler reached. So did what compares by `=`: `Set`,
+  `Dictionary`, `indexOf:`, `=` of Arrays. In every release so far. Each pair of parts is now looked
+  at once at most, the working storage is bounded by the size of the two values as they are stored,
+  and the native stack does not grow with the nesting. The answers are the same. Flat and small
+  values are compared as before, without working storage; where that of a large comparison cannot be
+  had, the comparison ends as a refused allocation does, with the existing out-of-memory, for a
+  child's observer `ResourceExhausted`.
+
 ## [0.9.1] - 2026-12-23
 
 ManyTalk 0.9.1, the 0.9 series' patch release (the administrator's decision D213): main since 0.9.0,

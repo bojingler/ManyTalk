@@ -577,3 +577,32 @@ then pays no lock or hash at all, where weak entries could only filter it approx
   collections, with each encoding, and the growths. `mt-interp`'s `executor.rs`:
   `a_resized_object_keeps_its_logical_length_in_the_image` (on main the reloaded Array answered 10,
   not 3). `mt-core`'s header test covers the bit's field.
+
+## Amendment (slice WS-EQ: what a comparison costs, and where it fails, 2026-12-24)
+
+No header word, format or layout changes, and no answer of `=` or `==`. To 0.9.1 both relations
+recursed over the parts of the two values, once for each path to a part: exponential in the number
+of shared levels, and a native stack as deep as the nesting, whose overflow ended the program — at
+100 000 levels on the main thread (8 MiB), at 10 000 (`==`) and 20 000 (`=`) on a worker's (2 MiB).
+
+- **The bound.** A comparison looks at fewer pairs than the two values have distinct parts, keeps
+  working storage in proportion to them, and takes a constant part of the native stack
+  (`mt_values`' module `compare`). It merges the two parts of each pair it looks at into one class
+  (a union-find) and passes over a pair whose parts are in one class already. That is right because
+  each relation is an equivalence (§1.2, §1.8.4) and so is one look at a pair, and because the graph
+  of values is acyclic (§1.4). Remembering the pairs alone would not bound it: `m` copies of a part
+  in one value against `n` copies in the other are `m·n` pairs, and at most `m + n − 1` merges.
+- **Small values.** A recursion of at most 64 levels, 1024 pairs and the content that costs as much
+  comes first and allocates nothing; the merging walk starts over where it gives up. The same word,
+  two immediates and two classes are told apart before either.
+- **Failure.** Working storage is native memory, reserved before each growth. Where it cannot be
+  had, the comparison has no answer: `mt_values::ComparisonExhausted`, of which the interpreter
+  makes `VmError::Allocation(OutOfMemory)`, at a send of `==` or `~~` that it answers itself (D190)
+  and in the primitives `identityEqual` and `semanticEqual`. So `=` and `==` can now end their
+  process out of memory, as an allocation can; before, the program ended.
+- **As before.** A comparison is one step of its process: no collection runs until it ends. An
+  exact comparison of two numbers still allocates its intermediate integers without a check.
+- **Tests.** `mt-values`' `compare_tests.rs`: both ways against the old recursion on random graphs
+  with sharing, the number of looks, 200 shared levels, a million nested ones on a thread with
+  128 KiB of stack, each growth refused in turn. `mt-interp`'s `jit.rs`: under both executors, in
+  compiled code, on pool workers, and out of memory. `ValueComparisonTest` in the image.

@@ -69,7 +69,12 @@ fn image_bytes() -> &'static [u8] {
 struct Semantics(Arc<Values>);
 
 impl ValueSemantics for Semantics {
-    fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
+    fn semantic_equal(
+        &self,
+        heap: &Heap,
+        a: Oop,
+        b: Oop,
+    ) -> Result<bool, mt_values::ComparisonExhausted> {
         self.0.semantic_equal(heap, a, b)
     }
 
@@ -346,7 +351,7 @@ fn an_abort_boundarys_export_copies_the_attempts_values_and_refuses_its_identiti
         s.values.semantic_hash(&s.heap, payload),
         s.values.semantic_hash(&s.heap, original)
     );
-    assert!(s.values.semantic_equal(&s.heap, payload, original));
+    assert!(s.values.semantic_equal(&s.heap, payload, original).unwrap());
     assert_eq!(s.text(s.heap.slot(d, fd::MESSAGE_TEXT)), "boom");
     // The violations: the field is omitted, never kept.
     assert_eq!(s.field(s.pin(embedding_d), "payload"), None);

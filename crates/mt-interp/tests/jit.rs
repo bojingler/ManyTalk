@@ -20,7 +20,7 @@ use mt_boot::{
     BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
     plan_corpus,
 };
-use mt_core::Oop;
+use mt_core::{AllocationClass, Oop};
 use mt_heap::{Heap, HeapConfig};
 use mt_interp::primitives::{PrimCall, PrimFn, PrimResult, PrimitiveEntry};
 use mt_interp::{
@@ -68,7 +68,12 @@ fn image_bytes() -> &'static [u8] {
 struct Semantics(Arc<Values>);
 
 impl ValueSemantics for Semantics {
-    fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
+    fn semantic_equal(
+        &self,
+        heap: &Heap,
+        a: Oop,
+        b: Oop,
+    ) -> Result<bool, mt_values::ComparisonExhausted> {
         self.0.semantic_equal(heap, a, b)
     }
 
@@ -501,6 +506,122 @@ fn the_jit_answers_as_the_interpreter() {
         assert_eq!(a, b, "exit stress: {doit}");
     }
     mt_interp::jit::collect_stats(false);
+}
+
+/// The two operands of a comparison, `a` and `b`, built separately, a value on 200 shared levels or
+/// one nested 100 000 deep, which overflowed the native stack of any thread to 0.9.1; and the sends
+/// of the relations between them, in a loop that runs `passes` times, long enough to compile where
+/// it is 3000.
+fn comparison(build: &str, passes: usize) -> String {
+    format!(
+        "| build a b var n | build := {build}. a := build value. b := build value. n := 0. \
+         1 to: {passes} do: [ :i | (a = b) & (a == b) & (a perform: #== with: b) & (a ~= b) not & \
+         (a ~~ b) not ifTrue: [ n := n + 1 ] ]. n"
+    )
+}
+
+const SHARED: &str = "[ | var v | v := 1 -> 2. 1 to: 200 do: [ :i | v := v -> v ]. v ]";
+const NESTED: &str = "[ | var v | v := 0. 1 to: 100000 do: [ :i | v := i -> v ]. v ]";
+
+/// §1.1, §1.7.4 (slice WS-EQ): values whose parts are shared or nest deeply compare, in
+/// interpreted and in compiled code, on the caller's thread and on a pool worker's.
+#[test]
+fn shared_and_deeply_nested_values_compare_in_compiled_code_and_on_workers() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let settings: &[u8] = if region_available() {
+        &[JIT_OFF, JIT_ON]
+    } else {
+        &[JIT_OFF]
+    };
+    let shared = comparison(SHARED, 3000);
+    let nested = comparison(NESTED, 3);
+    for mode in [Mode::Reference { seed: 1 }, Mode::Parallel { workers: 1 }] {
+        for &setting in settings {
+            let mut session = open(mode, setting);
+            assert_eq!(session.eval(&shared), "3000", "{mode:?}, JIT {setting}");
+            assert_eq!(session.eval(&nested), "3", "{mode:?}, JIT {setting}");
+        }
+    }
+    for &setting in settings {
+        let (mut session, _pool) = open_pool(4, setting, registry());
+        let spread = format!(
+            "| fs | fs := (1 to: 8) collect: [ :k | [ {} ] future ]. \
+             (fs collect: [ :f | f value ]) asSet",
+            comparison(NESTED, 1)
+        );
+        assert_eq!(session.eval(&spread), "a Set(1)", "JIT {setting}");
+    }
+}
+
+/// Working storage of a comparison that cannot be had is the existing out-of-memory (slice
+/// WS-EQ): it ends the process — an error of the run for the first one, `ResourceExhausted` at the
+/// future's observer for a child —, whichever send asks and whatever runs it, and never the
+/// program. An injected failure falls on each of the run's last allocations and growths in turn;
+/// an ordinary allocation it falls on is an `InjectedFault`, the comparison's growth
+/// `OutOfMemory`.
+#[test]
+fn a_comparisons_working_storage_that_cannot_be_had_is_the_existing_out_of_memory() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let settings: &[u8] = if region_available() {
+        &[JIT_OFF, JIT_ON]
+    } else {
+        &[JIT_OFF]
+    };
+    let compare = [
+        "a = b",
+        "a == b",
+        "a perform: #== with: b",
+        "(a ~~ b) not",
+        "Transaction atomic: [ a == b ]",
+        "[ a = b ] future value",
+        "[ [ a == b ] future value ] on: ResourceExhausted do: [ :e | e class name ]",
+    ];
+    for &setting in settings {
+        let mut session = open(Mode::Parallel { workers: 1 }, setting);
+        for asked in compare {
+            let source = format!(
+                "| build a b | build := [ | var v | v := 0. 1 to: 2000 do: [ :i | v := i -> v ]. v \
+                 ]. a := build value. b := build value. {asked}"
+            );
+            let application = AllocationClass::Application.index();
+            let count = |s: &Session| s.heap.alloc_stats().count[application];
+            assert_eq!(session.eval(&source), "true", "{asked}");
+            let before = count(&session);
+            assert_eq!(session.eval(&source), "true", "{asked}");
+            let made = count(&session) - before;
+            let mut met = 0;
+            for after in made.saturating_sub(60)..made + 60 {
+                let process = session.process(&source);
+                session
+                    .heap
+                    .inject_allocation_failure(AllocationClass::Application, after);
+                let mut executor = Executor::new(&mut session.interp, &mut session.heap);
+                let pid = executor.admit(process).expect("admitted");
+                let run = executor.run_until(pid, Some(500_000_000), None);
+                // Disarms what the run did not reach: a run's end allocates none of this class.
+                session
+                    .heap
+                    .inject_allocation_failure(AllocationClass::Settlement, u64::MAX);
+                let what = format!("JIT {setting}, {asked}, failing request {after}");
+                match session.answer(&run) {
+                    answer if answer == "true" => {}
+                    answer if answer.contains("InjectedFault") => {}
+                    answer if answer.contains("OutOfMemory") => {
+                        assert!(!asked.contains("future"), "{what}: {answer}");
+                        met += 1;
+                    }
+                    answer if answer.contains("ResourceExhausted") => {
+                        assert!(asked.contains("future"), "{what}: {answer}");
+                        met += 1;
+                    }
+                    answer => panic!("{what}: {answer}"),
+                }
+            }
+            assert!(met > 0, "JIT {setting}, {asked}: no growth failed");
+            // The session goes on.
+            assert_eq!(session.eval(&source), "true", "{asked}");
+        }
+    }
 }
 
 /// B.3: compiled code charges what it executes, so a process counts the same steps with the JIT

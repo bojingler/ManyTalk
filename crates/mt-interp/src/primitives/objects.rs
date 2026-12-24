@@ -44,7 +44,8 @@ pub fn identity_equal(
     call: &PrimCall,
 ) -> Out {
     let (a, b) = (call.receiver(process), call.arg(process, 0));
-    ret(interp.boolean(interp.identical(heap, a, b)))
+    let identical = interp.identical(heap, a, b);
+    ret(interp.boolean(identical.map_err(|e| VmError::comparison(heap, e))?))
 }
 
 /// `Object >> =`: identity equality for identity receivers, descriptor-driven equality or the
@@ -58,7 +59,10 @@ pub fn semantic_equal(
     let (a, b) = (call.receiver(process), call.arg(process, 0));
     let equal = a == b
         || ((a.is_immediate() || is_completed_value(heap, a))
-            && interp.values.semantic_equal(heap, a, b));
+            && interp
+                .values
+                .semantic_equal(heap, a, b)
+                .map_err(|e| VmError::comparison(heap, e))?);
     ret(interp.boolean(equal))
 }
 

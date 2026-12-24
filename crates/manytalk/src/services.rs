@@ -11,7 +11,7 @@ use mt_heap::{Heap, Roots};
 use mt_interp::{
     AllocContext, BigIntegerOps, CompareOp, CompletionFailure, IntegerOp, ValueSemantics,
 };
-use mt_values::{Values, integer_arithmetic, integer_compare};
+use mt_values::{ComparisonExhausted, Values, integer_arithmetic, integer_compare};
 
 /// Value semantics over `mt-values` (§1.1, §1.7–1.10).
 pub struct ValuesAdapter(pub Arc<Values>);
@@ -29,7 +29,7 @@ fn failure(error: mt_values::CompletionError) -> CompletionFailure {
 }
 
 impl ValueSemantics for ValuesAdapter {
-    fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
+    fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> Result<bool, ComparisonExhausted> {
         self.0.semantic_equal(heap, a, b)
     }
 

@@ -1712,6 +1712,14 @@ impl SharedHeap {
         self.fault_armed.store(true, Ordering::Release);
     }
 
+    /// Whether an injected failure ([`inject_allocation_failure`](Self::inject_allocation_failure))
+    /// falls on a request for native working storage of `class`, which counts as an allocation of
+    /// it: a value comparison's (`mt_values`), whose growth no other test can make fail. One
+    /// relaxed load where nothing is armed.
+    pub fn working_storage_fault(&self, class: mt_core::AllocationClass) -> bool {
+        self.fault_armed.load(Ordering::Relaxed) && self.consume_fault(class).is_err()
+    }
+
     pub(crate) fn consume_fault(&self, class: mt_core::AllocationClass) -> Result<(), AllocError> {
         let mut fault = lock(&self.fault);
         match fault.as_mut() {
