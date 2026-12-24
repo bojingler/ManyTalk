@@ -59,14 +59,21 @@ writer := [ :slot | readOnly at: slot put: 0 ] asSafeCallable.
 writer value: 1.                                                  "OwnershipError, in the invoker"
 ```
 
-The write fails in the invoking process before the cell is inspected; inside a future it fails
-the future (`IndependentFailure` at `value`). The storage outlives its creator's interest in it
-(§4.14.4): a reference a child answers reads what the child wrote.
+The write fails in the invoking process before the cell is inspected; inside a future it fails the
+future, and `value` signals the `OwnershipError` in the observer (§9.3, §19.11.8). The storage
+outlives its creator's interest in it (§4.14.4): a reference a child answers reads what the child
+wrote.
 
 ## Compound updates
 
-One cell access is atomic; a compound update over several cells is not until `atomic:` (M5).
-The kernel's `SharedDictionary` and `SharedQueue` (ADR-011 H.2) state their disciplines for M2 —
-one writer by convention, one producer and one consumer by construction — and a safe callable
-over a shared reference inherits the same rule: several invocations writing the *same* cell
-race, and the application decides the discipline.
+One cell access is atomic. An update that reads a cell and writes it, or writes several, is not:
+invocations that update the same cell race. `Transaction atomic:` makes such an update one event
+(§16.1):
+
+```smalltalk
+increment := [ Transaction atomic: [ shared at: 1 put: (shared at: 1) + 1 ] ] asSafeCallable.
+```
+
+The kernel's `SharedDictionary` updates its buckets so and takes any number of writers. A
+`SharedQueue` made with `new:` serves one producer and one consumer without a transaction; one made
+with `new:producers:consumers:` takes several on the sides it names.

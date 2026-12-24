@@ -388,6 +388,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   although what it had read was no longer current. The transaction now runs again, also when a closed
   child of it makes the access. 0.9.2's entry on storage that comes back names this case as not
   covered.
+- **The guides in `docs/programming-model/` say what the runtime does.** Corrected: what a child
+  allocates without an allocation plan (example 2), the observer that is cancelled before it has begun
+  (5), the error that a refused write in a future arrives as, and compound updates (11), and the
+  omissions of an escape schema beside a literal (17). New: where a literal crosses a boundary that an
+  Array does not (9, 18), and that a region lent as a whole is not selected around the operation.
 - **A schedule script no longer loses the cancellation of a transactional collection's owner** (§8.9). When
   the script held the owner at one of its checkpoints after the last callback had settled, a request made
   there was consumed, and the collection answered its result.

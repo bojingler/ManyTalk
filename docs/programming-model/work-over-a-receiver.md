@@ -97,6 +97,10 @@ ExampleSavings >> interestsFor: someYears under: aPlan
     ^ someYears parallelCollect: [ :years | self interestFor: years ] under: aPlan
 ```
 
+A region that is lent as a whole takes no allocation (§4.12.2). So do not select it around the
+operation: the callbacks would allocate in it by default, and the plan is refused with
+`InvalidFootprint` (§4.21.6).
+
 **Transfer the inputs** — moving owned storage into an independent future — needs an input-transfer
 facility, which §6.8.7 allows but ManyTalk does not have yet; it is deferred (decision D27,
 [decisions.md](../decisions.md)).

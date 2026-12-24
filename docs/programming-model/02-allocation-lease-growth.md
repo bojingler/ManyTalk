@@ -38,10 +38,11 @@ acceptance (§4.21.3).
 
 `authority allocationNamed: #growth` answers the child's `AllocationLease` — the child's
 `ChildAuthority` holds the leases its plan granted. `allocateDuring:` makes the lease the default
-allocation domain of the child's process for the block (§4.21.4): every object allocated there,
-by the constructor too, is *fresh* storage that belongs to the owner's region from allocation on
-(§4.21.5). While the lease lives only the child reaches it — the owner is excluded through every
-alias.
+allocation domain of the child's process for the block (§4.21.4): every object the code allocates
+there, by the constructor too, is *fresh* storage that belongs to the owner's region from allocation
+on (§4.21.5). While the lease lives only the child reaches it — the owner is excluded through every
+alias. The child's blocks and the exceptions it makes are not part of it: they stay the child's own,
+whatever is selected (§4.21.4).
 
 So the store passes: the node is an object of the slot's own domain, which is what a store under
 a lease is validated for (ADR-018 B.4 step 5). The owner's graph grows by an ordinary assignment.
@@ -97,5 +98,7 @@ allocation on (§4.21.9, §11.4).
 
 - Allocation and access are separately authorized: the borrow authorizes the slot, the lease the
   allocation. Neither implies the other, and neither is inferred from lexical nesting.
-- Removing the allocation plan sends `ExampleGraphNode payload:slots:` to the child's own region,
-  and the store is not admissible (example 1, §4.21.11's last sentence).
+- Without the explicit request the child allocates under its default allocation lease, and the store
+  still passes (example 30). With `AllocationRequest private` in its place
+  `ExampleGraphNode payload:slots:` allocates in the child's own region, and the store is not
+  admissible (example 1, §4.21.11's last sentence).

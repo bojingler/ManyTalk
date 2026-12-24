@@ -70,8 +70,10 @@ fresh storage (example 23's kind of work). A child that allocates privately has 
 `[ ... ] on: OwnershipError do: [ ... ]`. The lease is not the child's to return: that is
 `OwnershipError` too (§4.21.9).
 
-The objects the runtime creates for the child's execution — its blocks, the exceptions it creates
-or signals — are allocations of its default domain too, so a child may keep blocks and caught
-exceptions in the collections it builds. Another process evaluating such a block after the child
-ended gains no authority over the child's mutable cells (§6.8.11): it signals `OwnershipError`
-before the body begins (F-34.3-207, `ConformanceDefaultAllocationTest`).
+The objects the runtime creates for the child's execution — its blocks, the exceptions it creates or
+signals — are allocations of its default lease too, so a child may keep blocks and caught exceptions
+in the collections it builds there. Another process evaluating such a block after the child ended
+gains no authority over the child's mutable cells (§6.8.11): it signals `OwnershipError` before the
+body begins (F-34.3-207, `ConformanceDefaultAllocationTest`). A collection that the child builds
+under an explicit allocation lease takes no block at all: the store is a `BoundaryViolation`
+(§4.21.4).

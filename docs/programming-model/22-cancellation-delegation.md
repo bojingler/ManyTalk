@@ -3,8 +3,7 @@
 Spec: §33.6 item 22, §8.11.4–8.11.5, §9.8. Executable form:
 `corpus/Examples-ProgrammingModel/Example22CancellationDelegation.class.st` (matrix row
 E-33.6-22). Run it with `manytalk test --filter Example22`. Written against `Task >> cancellation`,
-`CancellationCapability >> cancel`, `isActive` and `Future >> awaitOutcome` (ADR-011 C.4), which
-land with the second facilities round (WS-F2); the example errs until then.
+`CancellationCapability >> cancel`, `isActive` and `Future >> awaitOutcome` (ADR-011 C.4).
 
 ## Authority is delegated, never implied
 

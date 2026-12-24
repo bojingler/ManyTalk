@@ -61,9 +61,9 @@ class-side `initialize`, seals the class side and rebinds the name (step 4), and
 `#classVersioned`. The old class is retired, not replaced (step 5): it stays reachable and linked,
 with its descriptor, domain, methods and values, which keep their class and hash; `PackageManager
 isRetired:` and `versionOf:` tell the versions apart. Migration stays the application's, as below.
-The class browser's **Create new version** button, which offers this workflow when a header save
-is descriptor-changing, comes with slice WS-E8.2. In 0.1 a class with subclasses gets no new
-version (the subclasses would stay under the retired class).
+The class browser offers this workflow with its **Create new version** button when a header save is
+descriptor-changing. A class with subclasses gets no new version (the subclasses would stay under
+the retired class).
 
 ## Constructing replacements (§28.6.3)
 
@@ -90,7 +90,7 @@ account balance: replacement.
 
 The account is still the same object with the same identity hash; only the contents of one field
 changed. An ordinary migration may stop half way; a migration that must be all-or-none uses a
-transaction (stage 5), with the descriptors already established outside it.
+transaction, with the descriptors already established outside it.
 
 ## What did not change
 

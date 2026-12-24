@@ -97,5 +97,11 @@ Example18DiscardedIdentityInValue >> testAReservationDescribedAtSignalTimeCrosse
 	self assert: #bolt equals: reservation sku.
 	self assert: 3 equals: reservation quantity.
 	self assert: 'an OrderedCollection(#bin1 -> 1 #bin2 -> 1)' equals: reservation picks.
-	self assert: 1 equals: (bins at: #bin1)
+	self assert: 1 equals: (bins at: #bin1).
+	"An array literal is a value too (§1.11), unlike the read-only Array."
+	self
+		assert: #(#bin1 #bin2)
+		equals: (self
+			reserveFrom: self bins
+			recording: [ :picks | (picks collect: [ :each | each key ]) asArray asLiteralArray ]) picks
 ]
