@@ -38,5 +38,7 @@ fixtures ConformanceMeasured and ConformanceMeasuredFailure; and ConformanceRest
 failure tells of the restarts that were on offer, and what the summary in it leaves out (§19.12.3,
 §19.12.11; ADR-041 H; F-34.3-641, F-34.3-650, F-34.3-690, F-34.3-695, F-34.3-696, F-34.3-698 to
 F-34.3-700, F-34.3-702, F-34.3-703, F-34.3-705 to F-34.3-707), with the fixtures
-ConformanceOfferedFailure, ConformanceOfferedCondition and ConformanceComputedCondition."
+ConformanceOfferedFailure, ConformanceOfferedCondition and ConformanceComputedCondition, and of the
+kernel's resumable exceptions ConformanceOfferedWarning, ConformanceOfferedNotification,
+ConformanceOfferedZeroDivide and ConformanceOfferedNotUnderstood."
 Package { #name : #'Conformance-Schemas', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer', #'Kernel-Structured', #'Kernel-Transactions', #'Kernel-Actors', #'Conformance-Values' ] }

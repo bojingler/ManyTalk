@@ -3,8 +3,8 @@
 //!
 //! A block that a failure can leave — the body of a process, a transaction's scope — has an offer
 //! point where a signal raised in it has found no handler and is about to end it. It lies before
-//! anything is unwound: where the default action gives up ([`Interpreter::unhandled`]), and where the
-//! handler search meets an abort boundary ([`Interpreter::abort_boundary_crossing`]). A cancellation
+//! anything is unwound: where the default action gives up (`Interpreter::unhandled`), and where the
+//! handler search meets an abort boundary (`Interpreter::abort_boundary_crossing`). A cancellation
 //! has none, nor an `Error` that leaves the body of a task scope: the `ScopeFailure` signalled for it
 //! below the scope has its own.
 //!
@@ -14,9 +14,11 @@
 //! restart, `#resume`, comes before all. It is offered when the escape schema of the exception's
 //! class declares a resumption kind; when it is not, it hides the name.
 //!
-//! **What the runtime knows of resumability.** Nothing is sent to the exception here (§19.12.3). The
-//! runtime reads the method `isResumable` of its exact class instead: one that does nothing but
-//! answer `true` or `false` tells. Where the answer is computed, `#resume` is not offered, and hides.
+//! **What the runtime knows of resumability.** Nothing is sent to the exception here (§19.12.3). A
+//! reconstruction cannot be resumed. For any other exception the runtime reads the method
+//! `isResumable` of its exact class: one that does nothing but answer `true` or `false` tells. The
+//! kernel's methods do so after the primitive that knows a reconstruction (`IS_RESUMABLE`). Where the
+//! answer is computed, `#resume` is not offered, and hides.
 //!
 //! **What is kept.** The offer lapses: the restarts are recorded in an Array before their frames go,
 //! `[cut, name, report, declaration, standard, name, …]` ([`RECORD_CUT`], [`RECORD_ROWS`],
@@ -27,7 +29,8 @@
 
 use mt_bytecode::{Instruction, layout::method};
 use mt_core::layout::{
-    class_object, exception_escape_schema as es, offered_restart, well_known_classes,
+    class_object, exception_escape_schema as es, offered_restart, primitive_declaration,
+    well_known_classes,
 };
 use mt_core::{AllocationClass, FaultOperation, InjectionPoint, Oop};
 use mt_heap::{AllocRequest, Heap};
@@ -46,6 +49,10 @@ pub const RECORD_CUT: usize = 0;
 /// The first element of an offer's record that belongs to a restart: [`offered_restart::LENGTH`]
 /// for each, in that module's order.
 pub const RECORD_ROWS: usize = 1;
+
+/// The primitive before whose failure a method `isResumable` answers for a reconstruction
+/// (`primitives::exceptions::exception_is_resumable`). Its body is read as a method without one is.
+const IS_RESUMABLE: &str = "exceptionIsResumable";
 
 /// The restarts a block offers for one signal ([`Interpreter::offered_restarts`]). The oops are
 /// valid until the next allocation.
@@ -152,8 +159,8 @@ impl Interpreter {
         Ok(crate::runtime::find_symbol(heap, self, "resume").map(|name| (name, kind)))
     }
 
-    /// What `isResumable` answers for an instance of `class`, when its method does nothing but
-    /// answer it.
+    /// What `isResumable` answers for an instance of `class` that is no reconstruction, when its
+    /// method does nothing but answer it.
     fn constant_resumability(&self, heap: &Heap, class: Oop) -> Result<Option<bool>, VmError> {
         let Some(selector) = crate::runtime::find_symbol(heap, self, "isResumable") else {
             return Ok(None);
@@ -161,8 +168,12 @@ impl Interpreter {
         let Some(found) = self.lookup_method(heap, class, selector)? else {
             return Ok(None);
         };
-        if rt_slot(heap, found, method::PRIMITIVE)? != self.nil {
-            return Ok(None);
+        let declaration = rt_slot(heap, found, method::PRIMITIVE)?;
+        if declaration != self.nil {
+            let name = rt_slot(heap, declaration, primitive_declaration::NAME)?;
+            if Some(name) != crate::runtime::find_symbol(heap, self, IS_RESUMABLE) {
+                return Ok(None);
+            }
         }
         let code = rt_bytes(heap, rt_slot(heap, found, method::BYTECODES)?)?;
         let instruction = |pc| Instruction::decode(code, pc).ok();

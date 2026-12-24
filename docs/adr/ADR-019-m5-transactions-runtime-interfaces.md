@@ -4962,6 +4962,40 @@ after it: `[ … ] on: LedgerBusy do: [ :e | e return: (Transaction atomic: [ �
 **Tests.** `ConformanceHandlerTransferTest`; `ConformanceAbortiveExitTest` for a completion that is
 pending. They take the place of `TransactionTest`'s and `NestedTransactionTest`'s tests of the old rule.
 
+## Amendment (a `TransactionFailure` at a later boundary; slice restarts, 2026-12-24)
+
+L.6 says that the schema of `TransactionFailure` lets it cross later boundaries. It did not: its
+`description`, a `#survivingReference`, lies in the chunks of the scope that received the first
+crossing, and the next boundary discards that scope. The encoder left the field out and made the
+delivery descriptive, so a second `TransactionFailure` described the first. The tag and the origin of
+the exception that had failed were lost, and a further boundary lost its name.
+
+**The description is made again.** `mt_facilities`' module `children` does so already for the
+descriptions that an aggregate retains (ADR-020's amendment of slice values); `carried_description`
+applies it to a field. It is for the two classes whose instances the runtime delivers in the place of
+another failure, `TransactionFailure` and `IndependentFailure`, by the class that the schema names, and
+for a read-only `FailureDescription` that the recipient may not have as it is. The copy belongs to the
+exporting description's payload, limits included; its references are judged for the new recipient, and
+its causes and its lapsed offer come along. A schema of the program has no such field: §19.5 refuses the
+reference to a discarded description there as to any other object (`ChildFailureExportTest`).
+The runtime nests no such description in another. A program can, and the encoder follows
+`Limits::causal_depth` of them; the last one is then truncated and omitted.
+
+**The arming.** `Export`'s `Arming` has the tag and the origin of a crossing `TransactionFailure` from
+its own fields, so that a delivery under exhaustion at a later boundary (L.7) names the exception that
+crossed first, too, and so does a descriptive one.
+
+**The offer** (§19.12.11). `lapsedOffer` of the failure is the one made at the boundary it crossed last,
+or nil. The offer made at the first crossing is in `description lapsedOffer`.
+
+No layout changes, and an exception that crosses one boundary takes no other path than before.
+
+**Tests.** `ChildFailureExportTest`'s tests of several boundaries: an `Error` and a forwarded
+`Notification` through up to three children, the failures below an aggregate, references, a future and a
+parallel callback between two boundaries, `IndependentFailure`, the limit, and every allocation for
+reporting made to fail in turn; `ConformanceRestartOfferTest >>
+testTheOfferOfADescribedFailureAtALaterBoundary`.
+
 ## Amendment (the waiting accesses' turn, 2026-12-24)
 
 I.2 let only the head of a storage's queue proceed: a return woke the head, and every other access

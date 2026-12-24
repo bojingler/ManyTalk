@@ -2,7 +2,7 @@
 while the failure summary of its lapsed offer withholds it (§19.12.3).
 
 	[ self post: 30 to: ledger ]
-		on: ExampleInsufficientFunds
+		on: ExampleUncoveredPosting
 		do: [ :failure |
 			failure ledger at: #balance put: (failure ledger at: #balance) + failure missing.
 			monitor report: failure lapsedOffer ]
@@ -26,7 +26,7 @@ Example38WithheldLedger >> post: anAmount to: aLedger [
 		balance := aLedger at: #balance.
 		aLedger at: #balance put: balance - anAmount.
 		balance < anAmount ifTrue: [
-			ExampleInsufficientFunds signalIn: aLedger missing: anAmount - balance ].
+			ExampleUncoveredPosting signalIn: aLedger missing: anAmount - balance ].
 		anAmount ]
 			withRestart: #postAvailable
 			offering: #()
@@ -51,13 +51,13 @@ Example38WithheldLedger >> testTheHandlerGetsTheLedgerAndTheSummaryDoesNot [
 	ledger := Dictionary new.
 	ledger at: #balance put: 20.
 	failure := [ self post: 30 to: ledger ]
-		on: ExampleInsufficientFunds
+		on: ExampleUncoveredPosting
 		do: [ :caught | caught return: caught ].
 	self assert: failure ledger == ledger.
 	self assert: 10 equals: failure missing.
 	self assert: 20 equals: (ledger at: #balance).
 	offer := failure lapsedOffer.
-	self assert: offer summary exceptionClass == ExampleInsufficientFunds.
+	self assert: offer summary exceptionClass == ExampleUncoveredPosting.
 	self assert: nil equals: (offer summary fieldAt: #ledger ifAbsent: [ #none ]).
 	self assert: #(#ledger) asArray equals: offer summary withheld asArray.
 	self

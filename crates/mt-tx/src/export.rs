@@ -290,17 +290,21 @@ pub fn export(
     // tag at `mark + 3`.
     interp.pinned().extend([failed.exception, failed.offer]);
     let result = (|| -> Result<Export, VmError> {
-        // L.6: a class test, no application method — `isResumable` included.
-        let origin = if interp.is_error(heap, failed.exception) {
-            "error"
+        if let Some((origin, tag)) = first_crossing(interp, heap, failed.exception) {
+            interp.pinned().extend([origin, tag]);
         } else {
-            "nonError"
-        };
-        let origin = symbol(interp, heap, process, origin);
-        interp.pinned().push(origin);
-        let exception = interp.pinned_roots()[mark];
-        let tag = failure::tag_of(interp, heap, exception)?;
-        interp.pinned().push(tag);
+            // L.6: a class test, no application method — `isResumable` included.
+            let origin = if interp.is_error(heap, failed.exception) {
+                "error"
+            } else {
+                "nonError"
+            };
+            let origin = symbol(interp, heap, process, origin);
+            interp.pinned().push(origin);
+            let exception = interp.pinned_roots()[mark];
+            let tag = failure::tag_of(interp, heap, exception)?;
+            interp.pinned().push(tag);
+        }
         let recipient = Recipient::AbortBoundary { attempt, receiving };
         let encoded = failure::encode_placed(
             interp,
@@ -334,6 +338,24 @@ pub fn export(
     })();
     interp.pinned().truncate(mark);
     result
+}
+
+/// The origin and the tag of a `TransactionFailure`, exactly that class, which it has from the
+/// exception that crossed the first boundary: a delivery under exhaustion says them at a later one as
+/// well (L.6). `None` for any other exception, and where a program has put something else there.
+fn first_crossing(interp: &Interpreter, heap: &Heap, exception: Oop) -> Option<(Oop, Oop)> {
+    let is = |oop, class| interp.is_instance_of_well_known(heap, oop, class);
+    if !is(exception, well_known_classes::TRANSACTION_FAILURE)
+        || !is_failure_record(heap, exception)
+    {
+        return None;
+    }
+    let (origin, tag) = (
+        heap.slot(exception, tf::ORIGIN),
+        heap.slot(exception, tf::TAG),
+    );
+    (is(origin, well_known_classes::SYMBOL) && is(tag, well_known_classes::SYMBOL))
+        .then_some((origin, tag))
 }
 
 /// The fault hook of the reconstruction (ADR-019 L.4; A.3's `FailureReconstruct`).
@@ -425,9 +447,9 @@ pub fn reconstruct(
 
 /// The descriptive delivery (L.6; §19.8, §19.11.7): a fresh `TransactionFailure` with the runtime
 /// tag, placed by `placement` (outside any attempt at the outer boundary, in the enclosing label
-/// at a layer's), after the fault hook, carrying the description pinned at `mark + 3`, its tag
-/// (also the `messageText`), `reason`, and the origin the export answered, pinned at `mark + 2`
-/// (ADR-020 F.5: `descriptive` takes the origin from the `Export`, never from the reservation) —
+/// at a layer's), after the fault hook, carrying the description pinned at `mark + 3`, `reason`, and
+/// the tag (also the `messageText`) and the origin the export answered, pinned at `mark + 1` and
+/// `mark + 2` (ADR-020 F.5: `descriptive` takes them from the `Export`, never from the reservation) —
 /// of the boundary kind by its class, so no record is needed. The reservation pinned at `mark`
 /// under exhaustion.
 fn descriptive(
@@ -481,11 +503,7 @@ fn descriptive(
     let origin = interp.pinned_roots()[mark + 2];
     let description = interp.pinned_roots()[mark + 3];
     let reason = interp.pinned_roots()[mark + 4];
-    let tag = if heap.len(description) > fd::TAG {
-        heap.slot(description, fd::TAG)
-    } else {
-        interp.nil()
-    };
+    let tag = interp.pinned_roots()[mark + 1];
     let origin = if origin.is_reference() && origin != interp.nil() {
         origin
     } else {

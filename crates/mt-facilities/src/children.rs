@@ -13,6 +13,12 @@
 //! (§19.11.6). The causes of a copied description follow it, each as itself or described again, and
 //! so does its lapsed offer (`offers::again`). A description that several paths reach is copied once.
 //!
+//! **In a field**, too: a `TransactionFailure` and an `IndependentFailure` stand for another failure,
+//! whose description they carry, and cross further boundaries as themselves (§19.8; ADR-019 L.6). At
+//! the second one that description belongs to the scope that is discarded, and the field has a copy
+//! ([`carried_description`]). A program's own schema has no such field: a `#survivingReference` to a
+//! description of the discarded scope is refused as to any other object of it (§19.5).
+//!
 //! **Within one payload**: the copies of an export share one pair of limits (`payload_nodes`,
 //! `payload_bytes`), in which each distinct value counts once and each copied description is a
 //! position, and there are at most [`Limits::child_failures`](crate::failure::Limits) of them. They
@@ -21,6 +27,7 @@
 //! the root when the aggregate itself retains fewer failures than there were, or one that nothing
 //! could be told of. No recursion follows the nesting.
 
+use mt_authority::boundary::Mode;
 use mt_core::layout::{
     exception_escape_schema as es, failure_description as fd, structured_failure,
     well_known_classes as w,
@@ -90,6 +97,75 @@ pub(crate) fn child_failures(
             }
         }
     }
+    attempt!(settle(interp, heap, process, pins, encoder, &mut copies));
+    Ok(Ok(cut))
+}
+
+/// The copy of the description `value`, a field of an exception of `schema` that the recipient may not
+/// have as it is, where the exception is the runtime's delivery of another failure; `None` for any
+/// other, whose field is a violation. The payload counts it as it counts a child failure, and `cut` is
+/// set where that leaves no room. A summary has none: it admits only what its schema names.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn carried_description(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    encoder: &mut Encoder<'_>,
+    schema: Oop,
+    value: Oop,
+    cut: &mut bool,
+) -> Attempt<Option<Oop>> {
+    if encoder.mode == Mode::Summary
+        || !is_well_known(interp, heap, value, w::FAILURE_DESCRIPTION)
+        || heap.tag(value) != Tag::VALUE
+        || !delivers_another(interp, heap, schema)?
+    {
+        return Ok(Ok(None));
+    }
+    // The runtime nests none in another; a program can, and this recursion follows it.
+    if encoder.nested >= usize::from(encoder.limits.causal_depth) {
+        *cut = true;
+        return Ok(Ok(None));
+    }
+    encoder.nested += 1;
+    let pins = Pins::open(interp);
+    let made = (|| -> Attempt<Option<Oop>> {
+        let mut copies = Vec::new();
+        let source = pins.hold(interp, value);
+        let kept = retained(interp, heap, process, &pins, encoder, &mut copies, source);
+        let Some(kept) = attempt!(kept) else {
+            *cut = true;
+            return Ok(Ok(None));
+        };
+        attempt!(settle(interp, heap, process, &pins, encoder, &mut copies));
+        Ok(Ok(Some(pins.get(interp, kept))))
+    })();
+    pins.release(interp);
+    encoder.nested -= 1;
+    made
+}
+
+/// Whether `schema` is that of a class whose instances the runtime delivers in the place of another
+/// failure, with its description.
+fn delivers_another(interp: &Interpreter, heap: &Heap, schema: Oop) -> Result<bool, VmError> {
+    let class = rt_slot(heap, schema, es::EXCEPTION_CLASS)?;
+    let index = interp.class_index_of_class(heap, class).ok();
+    Ok(index.is_some()
+        && [w::TRANSACTION_FAILURE, w::INDEPENDENT_FAILURE]
+            .into_iter()
+            .any(|known| interp.well_known_class(known) == index))
+}
+
+/// Gives every description of `copies` its causes, each as itself or as a further copy, which joins
+/// `copies`, and makes them read-only.
+fn settle(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    pins: &Pins,
+    encoder: &mut Encoder<'_>,
+    copies: &mut Vec<Again>,
+) -> Attempt<()> {
     let mut next = 0;
     while next < copies.len() {
         let source = copies[next].source;
@@ -98,7 +174,7 @@ pub(crate) fn child_failures(
                 break;
             };
             let cause = pins.hold(interp, rt_slot(heap, list, k)?);
-            let kept = retained(interp, heap, process, pins, encoder, &mut copies, cause);
+            let kept = retained(interp, heap, process, pins, encoder, copies, cause);
             match attempt!(kept) {
                 Some(kept) => copies[next].causes.push(kept),
                 None => {
@@ -109,10 +185,10 @@ pub(crate) fn child_failures(
         }
         next += 1;
     }
-    for again in &copies {
+    for again in copies.iter() {
         attempt!(finish(interp, heap, process, pins, encoder, again));
     }
-    Ok(Ok(cut))
+    Ok(Ok(()))
 }
 
 /// The causes of the description behind `description`.
@@ -277,6 +353,12 @@ fn fields_again(
         if let Some(kind) = kind {
             let (value, cut) = (pins.get(interp, value), &mut draft.truncated);
             field = attempt!(encoder.encode_value(interp, heap, process, value, kind, cut));
+        }
+        if field.is_none() && kind == Some(Kind::SurvivingReference) {
+            let (schema, value) = (pins.get(interp, schema), pins.get(interp, value));
+            let cut = &mut draft.truncated;
+            let made = carried_description(interp, heap, process, encoder, schema, value, cut);
+            field = attempt!(made);
         }
         if let Some(value) = field {
             encoded.push((i, name, pins.hold(interp, value)));

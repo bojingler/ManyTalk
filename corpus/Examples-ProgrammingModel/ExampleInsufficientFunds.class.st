@@ -1,31 +1,49 @@
-"The failure of Example38WithheldLedger: a posting that the ledger does not cover. My schema lets the
-ledger survive the end of a transaction, which is right for the process that owns it, and says with
-#summary what everybody else is told instead: that there was one."
+"Fixture of example 16 (§33.6 item 16): a domain exception whose escape schema (§19.11.1–19.11.4)
+asks for typed reconstruction and declares every stored field it keeps — the message text as
+#immutableText, the account as a #survivingReference, the amounts requested and available as
+#completedValue — so that across Transaction atomic: the handlers outside receive an instance of
+this class carrying them (§19.11.8). Its own methods, such as shortfall, are ordinary behaviour
+and work on the reconstruction as on the original. signalContext, a runtime exception-control
+field, is the runtime's (§19.11.1)."
 Class {
 	#name : #ExampleInsufficientFunds,
 	#superclass : #Error,
-	#instVars : [ 'ledger', 'missing' ],
-	#escapeSchema : { #tag : #InsufficientFunds, #delivery : #typed, #fields : { #messageText : #immutableText, #ledger : #survivingReference, #missing : #scalar }, #summary : { #ledger : #absent } },
+	#instVars : [ 'account', 'requested', 'available' ],
+	#escapeSchema : { #tag : #ExampleInsufficientFunds, #delivery : #typed, #fields : { #messageText : #immutableText, #account : #survivingReference, #requested : #completedValue, #available : #completedValue }, #omitting : { #signalContext : nil } },
 	#category : 'Examples-ProgrammingModel'
 }
 
-{ #category : #signalling }
-ExampleInsufficientFunds class >> signalIn: aLedger missing: anAmount [
-	^ self new setLedger: aLedger missing: anAmount; signal: 'insufficient funds'
+{ #category : #'instance creation' }
+ExampleInsufficientFunds class >> account: anAccount requested: aMoney available: anotherMoney [
+	^ self new setAccount: anAccount requested: aMoney available: anotherMoney
 ]
 
 { #category : #initialization }
-ExampleInsufficientFunds >> setLedger: aLedger missing: anAmount [
-	ledger := aLedger.
-	missing := anAmount
+ExampleInsufficientFunds >> setAccount: anAccount requested: aMoney available: anotherMoney [
+	account := anAccount.
+	requested := aMoney.
+	available := anotherMoney
 ]
 
 { #category : #accessing }
-ExampleInsufficientFunds >> ledger [
-	^ ledger
+ExampleInsufficientFunds >> account [
+	"The account that could not pay: the same object after an abort (a surviving reference,
+	§19.4), whose contents the rollback restored."
+	^ account
 ]
 
 { #category : #accessing }
-ExampleInsufficientFunds >> missing [
-	^ missing
+ExampleInsufficientFunds >> requested [
+	^ requested
+]
+
+{ #category : #accessing }
+ExampleInsufficientFunds >> available [
+	^ available
+]
+
+{ #category : #accessing }
+ExampleInsufficientFunds >> shortfall [
+	"How much was missing: ordinary behaviour over the payload (§19.11.8)."
+	^ requested - available
 ]

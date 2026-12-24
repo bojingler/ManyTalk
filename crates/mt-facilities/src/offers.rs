@@ -26,7 +26,7 @@ use mt_process::Process;
 
 use crate::carry::attempt;
 use crate::children::described_again;
-use crate::failure::{Attempt, Encoder, Exhausted, Kind, encode_one, reporting};
+use crate::failure::{Attempt, Encoder, Exhausted, Kind, encode_one, reporting, reporting_check};
 use crate::projection::Descriptions;
 use crate::support::{Pins, is_nil, is_well_known, rt_slot, small, sym, symbol_is};
 
@@ -214,6 +214,9 @@ fn build(
 ) -> Attempt<usize> {
     let identity = attempt!(read_only(interp, heap, process, pins, encoder, &[]));
     let class = interp.require_class(w::OFFER_DESCRIPTION)?;
+    if let Err(e) = reporting_check() {
+        return Ok(Err(e));
+    }
     let placement = encoder.placement();
     let request =
         AllocRequest::pointers(class, od::SLOT_COUNT).in_class(AllocationClass::Reporting);

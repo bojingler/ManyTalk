@@ -90,7 +90,10 @@ the cleanup block are offered (§18.4, §8.3).
 `#resume` is offered when the exception is resumable and its escape schema declares a resumption
 kind. The runtime may send nothing here (§19.12.3), so it cannot ask `isResumable`. It looks the
 method up from the exact class and reads its code. The kernel's methods, and most others, do nothing
-but answer a constant (`Exception`, `ZeroDivide`: true; `Error`: false):
+but answer a constant (`Exception`, `ZeroDivide`, `MessageNotUnderstood`: true; `Error`: false). Those
+that answer true name the primitive `exceptionIsResumable`, which answers false for a reconstruction
+(ADR-040 G) and else leaves the answer to the constant, so the runtime reads such a method as one without
+a primitive. A method with any other primitive counts as one that computes its answer:
 
 | The method `isResumable` of the exact class | `#resume` |
 |---|---|
@@ -371,6 +374,8 @@ what the failure carries, costs little.
   the failure says so: `isOfferOmitted` is true, on the description and on the exception, and
   `lapsedOffer` answers `nil`, as it does where nothing was offered. The packed minimal record gets a
   flag bit for it (`flags::OFFER_OMITTED`), so that it needs no allocation (F-34.3-752).
+  The fault hook of the encoder stands before each of these allocations: the record, what is copied
+  out, the rows, the failure's description, the summary, the offer and the causes.
 - **The names of a discarded transaction.** `invokeRestart:` through a failure signals
   `TransactionBoundaryError` for a name that its lapsed offer lists and that no restart of the
   receiver has (§18.5). At a process boundary the text gives no such rule: `RestartSelectionError`.

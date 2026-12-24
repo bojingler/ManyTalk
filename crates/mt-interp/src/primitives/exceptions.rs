@@ -232,6 +232,24 @@ pub fn exception_answer(
     answer_signal(interp, heap, process, call, false)
 }
 
+/// `Exception >> isResumable`, and that of the kernel's other resumable exceptions (§5.5.5): `false`
+/// for a reconstruction, which nothing can resume (§18.3). For any other exception it fails into its
+/// body, whose constant is what the class says and what an offer point reads
+/// (`Interpreter::constant_resumability`). Reads no slot of the receiver.
+pub fn exception_is_resumable(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    Ok(
+        match interp.refuses_resumption(heap, call.receiver(process)) {
+            Some(_) => PrimResult::Return(interp.boolean(false)),
+            None => PrimResult::Fail,
+        },
+    )
+}
+
 /// `Exception >> primRestarts` (§5.5.3; ADR-040 D): the restarts that the signal of the receiver
 /// sees, as a read-only Array: whether the signal can be resumed as far as the runtime knows — the
 /// receiver is no reconstruction —, then for each selectable restart, innermost first, its name,

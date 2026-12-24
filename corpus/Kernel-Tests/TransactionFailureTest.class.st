@@ -80,7 +80,8 @@ TransactionFailureTest >> assertReserved: aFailure reason: aReason tag: aTag ori
 
 { #category : #tests }
 TransactionFailureTest >> testResumingAReconstructionReportsWhereItWasReconstructed [
-	"L.5 (§18.3; F-34.3-185): Exception >> resume: asks the runtime before isResumable. An Error
+	"L.5 (§18.3; F-34.3-185): Exception >> resume: asks the runtime before isResumable, which says only
+	that the exception cannot be resumed and not why. An Error
 	reconstructed at an abort boundary and a TransactionFailure signal TransactionBoundaryError
 	when resumed; an Error reconstructed from a future's failure ProtectedSemanticsError; an Error
 	that crossed nothing is refused as before, as not resumable."
@@ -94,6 +95,28 @@ TransactionFailureTest >> testResumingAReconstructionReportsWhereItWasReconstruc
 	future := [ [ Error signal: 'in a future' ] future value ] on: Error do: [ :e | e return: e ].
 	self assert: ProtectedSemanticsError equals: (self resumptionRefusalOf: future).
 	self assert: Error equals: (self resumptionRefusalOf: (Error new messageText: 'plain'; yourself))
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testAReconstructionAnswersThatItIsNotResumable [
+	"§5.5.5, §18.3: a handler that needs to know asks isResumable. The kernel's resumable exceptions
+	answer true where they are signalled and false for a reconstruction, whether that was made at a
+	transaction's boundary, at a closed child's or from a future's failure."
+	{ Warning. Notification. ZeroDivide. MessageNotUnderstood } do: [ :type | | failing expect |
+		failing := [
+			[ type new signal: 'crossing' ] on: type do: [ :e |
+				self assert: e isResumable.
+				e pass ] ].
+		expect := [ :refusal :operation | | crossed |
+			crossed := operation on: type do: [ :e | e return: e ].
+			self assert: type equals: crossed class.
+			self deny: crossed isResumable.
+			self assert: refusal equals: (self resumptionRefusalOf: crossed) ].
+		expect value: TransactionBoundaryError value: [ Transaction atomic: failing ].
+		Transaction atomic: [
+			expect value: TransactionBoundaryError value: [ Transaction atomicNested: failing ] ].
+		(type inheritsFrom: Error) ifTrue: [
+			expect value: ProtectedSemanticsError value: [ [ type new signal: 'crossing' ] future value ] ] ]
 ]
 
 { #category : #tests }

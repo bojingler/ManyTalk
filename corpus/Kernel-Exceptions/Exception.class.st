@@ -150,7 +150,7 @@ Exception >> retryUsing: aBlock [
 { #category : #'handler control' }
 Exception >> resume: anObject [
 	"Discard the handler activation and answer anObject from the signal send. A reconstruction
-	has no signal point to resume, whatever isResumable answers, so the runtime refuses it first
+	has no signal point to resume, whatever a subclass answers to isResumable, so the runtime refuses it first
 	(primRefuseIfReconstructed): one delivered across a transaction's abort boundary signals
 	TransactionBoundaryError (§18.3), one reconstructed from a future's failure description
 	ProtectedSemanticsError (F-34.3-185). Any other exception whose signal has ended signals
@@ -478,6 +478,11 @@ Exception >> isOfferOmitted [
 
 { #category : #testing }
 Exception >> isResumable [
+	"Whether the signal that I am in can be resumed (§5.5.5). A reconstruction cannot be, whatever its
+	class: the primitive answers false for it (§18.3). For any other exception the constant below
+	answers, which an offer point reads instead of asking me (§19.12.3). A subclass that overrides me
+	names the primitive as well, or answers true for its reconstructions too."
+	<primitive: #exceptionIsResumable>
 	^ true
 ]
 

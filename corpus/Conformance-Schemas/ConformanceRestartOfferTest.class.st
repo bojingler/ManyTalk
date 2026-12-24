@@ -171,6 +171,23 @@ ConformanceRestartOfferTest >> testWhenResumeIsOffered [
 ]
 
 { #category : #'tests - what is offered' }
+ConformanceRestartOfferTest >> testTheKernelsResumableExceptionsOfferTheirResume [
+	"§19.12.2, §5.5.5: these four answer themselves that their signal can be resumed, so a subclass whose
+	schema names a kind offers #resume. Nothing resumes its reconstruction (§18.3): signalled again, that
+	one offers what the code around it has established, and no #resume."
+	{ ConformanceOfferedWarning. ConformanceOfferedNotification. ConformanceOfferedZeroDivide.
+		ConformanceOfferedNotUnderstood } do: [ :type |
+		#(#transaction #child) do: [ :way | | failing failure |
+			failing := [ :exception | [ exception signal ] on: type do: [ :e | e pass ] ].
+			self assert: { #resume -> true } equals: (self namesOffered: [ failing value: type new ] in: way).
+			failure := self failureOf: [ failing value: type new ] in: way.
+			self assert: type equals: failure class.
+			self assert: { #use -> false } equals: (self
+				namesOffered: (self class offering: [ failing value: failure ])
+				in: way) ] ]
+]
+
+{ #category : #'tests - what is offered' }
 ConformanceRestartOfferTest >> testAResumeThatIsNotOfferedHidesTheName [
 	<conforms: 'F-34.3-695'>
 	"§19.12.3: the signal's own #resume is what a handler reaches by the name, so the one that the
@@ -230,6 +247,34 @@ ConformanceRestartOfferTest >> testAFailureHasTheOfferOfItsLastBoundary [
 		in: #future.
 	self assert: 'inner' equals: forwarded messageText.
 	self assert: forwarded lapsedOffer isNil
+]
+
+{ #category : #'tests - what is offered' }
+ConformanceRestartOfferTest >> testTheOfferOfADescribedFailureAtALaterBoundary [
+	"§18.5, §19.12.11: an exception without a schema leaves a child as a TransactionFailure, and that one
+	leaves the transaction. Its offer is the one made at the transaction's boundary, or none. The offer
+	made at the child's stays with the description of the exception that failed there."
+	| inner child plain offering |
+	inner := self class offering: [ ConformanceSchemaless new signal: 'inner' ].
+	child := Transaction atomic: [
+		[ Transaction atomicNested: inner. nil ] on: TransactionFailure do: [ :e | e return: e ] ].
+	plain := self failureOf: [ Transaction atomicNested: inner ] in: #transaction.
+	offering := self
+		failureOf: [ [ Transaction atomicNested: inner ] withRestart: #outer offering: #() do: [ nil ] ]
+		in: #transaction.
+	RuntimeDiagnostics collectGarbage.
+	self assert: 1 equals: child lapsedOffer restarts size.
+	self assert: (child lapsedOffer includes: #use).
+	self assert: plain lapsedOffer isNil.
+	self deny: plain isOfferOmitted.
+	self assert: 1 equals: offering lapsedOffer restarts size.
+	self assert: (offering lapsedOffer includes: #outer).
+	{ child. plain. offering } do: [ :failure |
+		self assert: TransactionFailure equals: failure class.
+		self assert: #ConformanceSchemaless equals: failure tag.
+		self assert: 'inner' equals: failure description messageText.
+		self assert: 1 equals: failure description lapsedOffer restarts size.
+		self assert: (failure description lapsedOffer includes: #use) ]
 ]
 
 { #category : #fixtures }

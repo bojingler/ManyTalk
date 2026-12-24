@@ -304,6 +304,7 @@ receiving label and answers the final operands or the refusal. The body is `mt-t
 | `restartInvoke` | `Exception >> primInvokeRestart:withArguments:standard:` | process state |
 | `exceptionPass` | `Exception >> pass` | process state |
 | `exceptionAnswer` | `Exception >> primAnswer:`, the value of a default action after `pass` or `outer` | process state |
+| `exceptionIsResumable` | `Exception`, `ZeroDivide` and `MessageNotUnderstood >> isResumable`: false for a reconstruction, else the body's constant | immutable read |
 
 `exceptionOuter` stays and moves to `Exception >> primOuter`, which `outer` sends for a resumable
 exception.
@@ -377,6 +378,14 @@ Built: A to E, without step 3 of E. What the sections above leave open:
 - **A `Warning` or `Notification` that a handler of a transaction forwards from inside a closed child**
   crosses the transaction too when no further handler of the transaction takes it (§18.1): its
   reconstruction is a forwarded exception, not one signalled in the transaction for the first time.
+  That holds wherever in the transaction the handler was established. A handler around the child has
+  entered it, and `NativeKind::Forwarded` below the reconstruction's signal names its frame. A handler
+  within the child goes with it; ADR-019 L.1, as amended, has the test for that one.
+- **`isResumable` answers false for a reconstruction** (§5.5.5, §18.3), so that a handler that asks it
+  need not try `resume:`. The kernel's three methods that answer true do so after the primitive
+  `exceptionIsResumable`. A class of an application that overrides `isResumable` answers for itself.
+  `resume:` and `resignalAs:` ask the runtime first, as before, and so say where the exception was
+  reconstructed: `TransactionBoundaryError` or `ProtectedSemanticsError`.
 - **A running default action is recognised by its marker** where the return of an allocation lease asks
   what still uses its storage (§4.21.9; `allocation_lease_in_use`), no longer by the primitive of its
   method.

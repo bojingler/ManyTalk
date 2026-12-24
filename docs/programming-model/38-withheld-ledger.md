@@ -2,11 +2,11 @@
 
 Spec: §33.6 item 38, §19.12.3. Executable form:
 `corpus/Examples-ProgrammingModel/Example38WithheldLedger.class.st` (matrix row E-33.6-38), with the
-exception `ExampleInsufficientFunds`. Run it with `manytalk test --filter Example38`.
+exception `ExampleUncoveredPosting`. Run it with `manytalk test --filter Example38`.
 
 ```smalltalk
 #escapeSchema : {
-	#tag : #InsufficientFunds,
+	#tag : #ExampleUncoveredPosting,
 	#delivery : #typed,
 	#fields : { #messageText : #immutableText, #ledger : #survivingReference, #missing : #scalar },
 	#summary : { #ledger : #absent }
@@ -15,7 +15,7 @@ exception `ExampleInsufficientFunds`. Run it with `manytalk test --filter Exampl
 
 ```smalltalk
 [ self post: 30 to: ledger ]
-	on: ExampleInsufficientFunds
+	on: ExampleUncoveredPosting
 	do: [ :failure |
 		failure ledger at: #balance put: (failure ledger at: #balance) + failure missing.
 		monitor report: failure lapsedOffer ]
@@ -28,7 +28,7 @@ exception `ExampleInsufficientFunds`. Run it with `manytalk test --filter Exampl
 | For | the process that handles it | every process |
 | `ledger` | the ledger itself: the handler's process owns it, and it is older than the transaction | withheld |
 | `missing` | 10 | 10 |
-| Class | an `ExampleInsufficientFunds` | `summary exceptionClass` |
+| Class | an `ExampleUncoveredPosting` | `summary exceptionClass` |
 | Goes to another process | no, it has the ledger | yes |
 
 The summary keeps what tells and leaves out what permits: numbers, texts, values, classes, process

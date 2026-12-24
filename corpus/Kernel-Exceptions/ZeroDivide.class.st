@@ -36,6 +36,8 @@ ZeroDivide >> description [
 
 { #category : #testing }
 ZeroDivide >> isResumable [
-	"ANSI's <ZeroDivide> and Pharo's ArithmeticError are resumable (slice WS-L1a)."
+	"ANSI's <ZeroDivide> and Pharo's ArithmeticError are resumable (slice WS-L1a). A reconstruction is
+	not, as Exception >> isResumable says."
+	<primitive: #exceptionIsResumable>
 	^ true
 ]

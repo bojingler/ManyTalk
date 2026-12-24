@@ -13,8 +13,9 @@ TransactionFailure, allocated in the enclosing label's chunks at the layer's ent
 under exhaustion. What the failed operation retained of its own children goes with it, as the
 causes of the description (§19.11.9, §27.6.6), at a member's, a layer's and the outer boundary: the
 descriptions of the discarded children are made again outside the discarded chunks, within one
-payload's limits, and a reference in one is judged for the new recipient. The reservation's leg injects a fault and skips without the cargo feature
-fault-injection. The Rust side (crates/mt-interp/tests/transactions.rs, crates/mt-tx/tests/
+payload's limits, and a reference in one is judged for the new recipient. So is the description that a
+TransactionFailure carries, which crosses any number of boundaries as itself (ADR-019 L.6). The legs
+that inject a fault skip without the cargo feature fault-injection. The Rust side (crates/mt-interp/tests/transactions.rs, crates/mt-tx/tests/
 hooks.rs) checks the chunk labels themselves and that an export which retries leaves the
 reservation unarmed."
 Class {
@@ -191,6 +192,204 @@ ChildFailureExportTest >> testEachBoundaryKeepsTheFailuresBelow [
 	self assert: layered leadsThrough: 3 to: value.
 	self assert: #CollectionFailure equals: failure tag.
 	self assert: failure description leadsThrough: 3 to: value
+]
+
+{ #category : #fixture }
+ChildFailureExportTest class >> run: aBlock inChildren: anInteger [
+	"Evaluate aBlock in so many closed children, each in the one before."
+	^ anInteger = 0
+		ifTrue: [ aBlock value ]
+		ifFalse: [ Transaction atomicNested: [ self run: aBlock inChildren: anInteger - 1 ] ]
+]
+
+{ #category : #fixture }
+ChildFailureExportTest >> failureOf: aBlock [
+	"The TransactionFailure that the handler outside receives when a transaction evaluates aBlock."
+	^ [ Transaction atomic: aBlock. nil ] on: TransactionFailure do: [ :e | e return: e ]
+]
+
+{ #category : #fixture }
+ChildFailureExportTest class >> partsOf: aFailure [
+	"What a TransactionFailure tells of the exception that crossed first."
+	| description |
+	description := aFailure description.
+	^ {
+		aFailure tag.
+		aFailure messageText.
+		aFailure reason.
+		aFailure origin.
+		description className.
+		description messageText.
+		description isTyped.
+		description isOmitted.
+		description isTruncated }
+]
+
+{ #category : #fixture }
+ChildFailureExportTest class >> forward: aNotification [
+	"Signal aNotification and forward it."
+	^ [ aNotification signal: 'forwarded' ] on: Notification do: [ :e | e pass ]
+]
+
+{ #category : #'tests - several boundaries' }
+ChildFailureExportTest >> testATransactionFailureCrossesLaterBoundariesAsItself [
+	"§19.8, §19.9; ADR-019 L.6: what a child's boundary delivers belongs to the enclosing transaction.
+	When that is discarded as well, the handler outside is told of the exception that crossed first, in
+	the same words. A collection afterwards finds nothing of the discarded storage."
+	{ [ TransactionSchemalessErrorFixture signal: 'described' ].
+		[ ChildFailureExportTest forward: TransactionSchemalessNotificationFixture new ] } do: [ :fail |
+		| first |
+		first := self failureOf: fail.
+		self assert: 'described' equals: (self failureOf: [ TransactionSchemalessErrorFixture signal: 'described' ]) description messageText.
+		1 to: 3 do: [ :children | | failure |
+			failure := self failureOf: [ ChildFailureExportTest run: fail inChildren: children ].
+			RuntimeDiagnostics collectGarbage.
+			self
+				assert: (ChildFailureExportTest partsOf: first)
+				equals: (ChildFailureExportTest partsOf: failure) ] ]
+]
+
+{ #category : #'tests - several boundaries' }
+ChildFailureExportTest >> testAForwardedNotificationWithoutASchemaEndsNoProcess [
+	"§18.1; ADR-019 L.1, L.6: with no handler outside the transaction the default action of the delivered
+	failure answers nil, as the Notification's does, whether a child lay between or not."
+	0 to: 2 do: [ :children |
+		self assert: nil equals: (Transaction atomic: [
+			ChildFailureExportTest
+				run: [ ChildFailureExportTest forward: TransactionSchemalessNotificationFixture new ]
+				inChildren: children.
+			5 ]) ]
+]
+
+{ #category : #'tests - several boundaries' }
+ChildFailureExportTest >> testTheFailuresBelowCrossEveryBoundary [
+	"§19.11.9, §20.4: a collection's failure has no schema, so a child's boundary delivers it described.
+	The descriptions below it go on with that one."
+	| value |
+	value := ChildFailureExportTest sharingLevels: 20.
+	0 to: 2 do: [ :children | | failure |
+		failure := self failureOf: [
+			ChildFailureExportTest
+				run: [ ChildFailureExportTest failingAt: 2 with: (ChildFailureExportTest sharingLevels: 20) ]
+				inChildren: children ].
+		RuntimeDiagnostics collectGarbage.
+		self assert: #CollectionFailure equals: failure tag.
+		self assert: failure description leadsThrough: 2 to: value ]
+]
+
+{ #category : #'tests - several boundaries' }
+ChildFailureExportTest >> testAReferenceIsJudgedAtEachBoundary [
+	"§19.4, §19.5: a description is judged again with what it holds. An object from before the transaction
+	stays through every boundary. One of the enclosing transaction stays when the child is discarded and
+	not when the transaction is; the description says that it is missing."
+	| before |
+	before := Array with: #before.
+	#(#before #inside) do: [ :which | | after |
+		after := self failureOf: [ | carried |
+			carried := which == #before ifTrue: [ before ] ifFalse: [ Array with: #inside ].
+			[ Transaction atomicNested: [
+				(TransactionRegionZeroFailure new setNote: 3 reference: carried; yourself) signal: 'carries' ] ]
+				on: TransactionFailure
+				do: [ :e |
+					(e description fieldAt: #reference ifAbsent: [ #missing ]) == carried
+						ifTrue: [ Checkpoint reach: #keptInTheTransaction ].
+					e pass ] ].
+		self assert: #TransactionRegionZeroFailure equals: after tag.
+		self assert: 'carries' equals: after description messageText.
+		self assert: after description isOmitted.
+		self assert: (after description fieldAt: #reference ifAbsent: [ #missing ])
+			== (which == #before ifTrue: [ before ] ifFalse: [ #missing ]) ].
+	self assert: 2 equals: (self arrivalsAt: #keptInTheTransaction)
+]
+
+{ #category : #'tests - several boundaries' }
+ChildFailureExportTest >> testAFailureCrossesAProcessBetweenTwoTransactions [
+	"§9.5, §20.4: the failure of a future whose transaction failed is a TransactionFailure in its observer
+	too, and goes on through the observer's own transaction. A member of a collection fails in a child of
+	its own: the failure among the causes of the collection's keeps the description it carries."
+	| expected observed again collected cause |
+	expected := ChildFailureExportTest partsOf: (self failureOf: [ TransactionSchemalessErrorFixture signal: 'described' ]).
+	observed := [ [ Transaction atomic: [
+			ChildFailureExportTest run: [ TransactionSchemalessErrorFixture signal: 'described' ] inChildren: 1 ] ] future value.
+		nil ] on: TransactionFailure do: [ :e | e return: e ].
+	self assert: expected equals: (ChildFailureExportTest partsOf: observed).
+	again := self failureOf: [ ChildFailureExportTest run: [ observed signal ] inChildren: 1 ].
+	collected := self failureOf: [
+		Transaction atomicNested: [
+			#(1) parallelCollect: [ :i |
+				Transaction atomicNested: [ TransactionSchemalessErrorFixture signal: 'described' ] ] ] ].
+	RuntimeDiagnostics collectGarbage.
+	self assert: expected equals: (ChildFailureExportTest partsOf: again).
+	self assert: #CollectionFailure equals: collected tag.
+	cause := collected description causes first.
+	self assert: #TransactionFailure equals: cause className.
+	self assert: cause isTyped.
+	self assert: expected equals: (ChildFailureExportTest partsOf: cause reconstruct)
+]
+
+{ #category : #'tests - several boundaries' }
+ChildFailureExportTest >> testAnIndependentFailureKeepsTheDescriptionItCarries [
+	"§9.5, §19.8: the runtime's other delivery of a failure that it does not reconstruct. The description
+	was made in the transaction; the one that arrives is not that object, and says the same."
+	| failure |
+	failure := [ Transaction atomic: [ | description |
+			description := FailureDescription of: (TransactionSchemalessErrorFixture new messageText: 'described'; yourself).
+			(IndependentFailure on: description) signal ].
+		nil ] on: Error do: [ :e | e return: e ].
+	self assert: IndependentFailure equals: failure class.
+	self assert: #TransactionSchemalessErrorFixture equals: failure tag.
+	self assert: 'described' equals: failure failureDescription messageText
+]
+
+{ #category : #'tests - several boundaries' }
+ChildFailureExportTest >> testDescriptionsWithinDescriptionsEndAtALimit [
+	"§19.11.9: a program can put a description into the failure that the next one describes, as often as it
+	likes. The export follows sixteen, and the last one says that it is not whole."
+	| failure var description var levels |
+	failure := [ Transaction atomic: [
+			(1 to: 100) inject: (Error new messageText: 'the innermost'; yourself) into: [ :inner :each |
+				each = 100
+					ifTrue: [ inner signal ]
+					ifFalse: [ IndependentFailure on: (FailureDescription of: inner) ] ] ].
+		nil ] on: Error do: [ :e | e return: e ].
+	self assert: IndependentFailure equals: failure class.
+	description := failure failureDescription.
+	levels := 1.
+	[ (description fieldAt: #failureDescription ifAbsent: [ nil ]) isNil ] whileFalse: [
+		description := description fieldAt: #failureDescription ifAbsent: [ nil ].
+		levels := levels + 1 ].
+	self assert: 16 equals: levels.
+	self assert: description isOmitted.
+	self assert: description isTruncated
+]
+
+{ #category : #'tests - several boundaries' }
+ChildFailureExportTest >> testAnExhaustedLaterBoundaryNamesTheFirstFailure [
+	"§27.6.4; ADR-019 L.7: whichever allocation for the reporting fails at whichever boundary, what
+	arrives has the tag and the origin of the exception that crossed first."
+	self skipWithoutFaultInjection.
+	{ TransactionSchemalessErrorFixture -> #error. TransactionSchemalessNotificationFixture -> #nonError } do: [ :expected |
+		| var nth var fired reasons |
+		reasons := OrderedCollection new.
+		nth := 0.
+		fired := true.
+		[ fired ] whileTrue: [
+			nth := nth + 1.
+			fired := RuntimeFaultInjection
+				failAt: #duringFailureEncoding
+				class: #reporting
+				operation: #failureEncode
+				nth: nth
+				during: [ | failure |
+					failure := self failureOf: [
+						ChildFailureExportTest
+							run: [ [ expected key signal ] on: expected key do: [ :e | e pass ] ]
+							inChildren: 1 ].
+					self assert: { nth. expected key name. expected value } equals: { nth. failure tag. failure origin }.
+					reasons add: failure reason ] ].
+		self assert: (reasons includes: #encodingExhaustion) description: reasons printString.
+		self assert: #descriptive equals: reasons last.
+		self assert: reasons size > 5 description: reasons printString ]
 ]
 
 { #category : #fixture }

@@ -48,6 +48,7 @@ ConformanceAbortBoundaryTest >> forwardWarningWith: forwardBlock [
 			observations
 				add: e class;
 				add: e messageText;
+				add: e isResumable;
 				add: pair left;
 				add: (shared at: 1);
 				add: runs;
@@ -67,7 +68,7 @@ ConformanceAbortBoundaryTest >> assertForwardedWarning: aResult [
 	be resumed (TransactionBoundaryError), and the handler's retry ran a new transaction that
 	committed its writes."
 	self assert: #committed equals: (aResult at: 1).
-	self assert: { Warning. 'w230'. #entry. #entry. 0. #boundaryError } equals: (aResult at: 2).
+	self assert: { Warning. 'w230'. false. #entry. #entry. 0. #boundaryError } equals: (aResult at: 2).
 	self assert: #tentative equals: (aResult at: 3).
 	self assert: #tentative equals: (aResult at: 4).
 	self assert: 1 equals: (aResult at: 5)

@@ -28,7 +28,8 @@ unhandled Error's does, when my origin is #error, and answers nil when it is #no
 forwarded Notification or Warning subclass without a schema of its own crosses as me (L.1), and
 must not end a process the original, unhandled outside a transaction, would have left running.
 My typed escape schema lets me cross later boundaries as myself — a future's result, another
-transaction's abort. The accessors are corpus choices; my layout is
+transaction's abort: with the tag, the reason, the origin and the description of the first
+crossing. My lapsedOffer is that of the last one (§19.12.11). The accessors are corpus choices; my layout is
 mt_core::layout::transaction_failure.
 
 Slice M5.0 declared me (ADR-019 A.2, well-known class 73); WS-X1.1 built the export, the

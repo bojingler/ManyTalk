@@ -17,7 +17,7 @@
 //! | `#immutableText` | a completed `String` or `Symbol` | itself, or a copy cut to `text_bytes` with `TRUNCATED` |
 //! | `#immutableBytes` | a completed `ByteArray` | itself |
 //! | `#completedValue` | a completed value whose embedded identity references pass the boundary engine for the recipient; a reference-free one (ADR-016 §2, FORMAT bit 14) at once, in O(1) | itself (F-34.3-179) |
-//! | `#survivingReference` | any reference passing the boundary engine for the recipient | itself |
+//! | `#survivingReference` | any reference passing the boundary engine for the recipient | itself; the description that a `TransactionFailure` or an `IndependentFailure` carries, where it may not pass, described again (the module `children`) |
 //! | `#optional` | `nil` or any of the above | as such |
 //! | `#boundedSequence` | an array literal or a read-only Array ([`declarations::is_sequence`]) whose elements are each admissible under one of the above | a fresh read-only Array, cut to `sequence_len` with `TRUNCATED` |
 //! | `#projection`, `#described` | anything (ADR-016 §3; `#described` encodes as `#projection` while the describers of §4 do not exist) | itself when admissible as a value, else a fresh `ProjectedDescription` through the object's class's export projection, with explicit marks (the projection module of this crate) — never a violation |
@@ -56,7 +56,7 @@
 //! What the failing process or transaction offered (§19.12.11; ADR-041 H) comes with the exception
 //! ([`Failed`]) and becomes the description's `LAPSED_OFFER`. The module `offers` makes it, with a
 //! second description of the exception, the summary, encoded here under [`Mode::Summary`]
-//! ([`Summary`]).
+//! (`Summary`).
 //!
 //! Every allocation carries `AllocationClass::Reporting`; when one fails (or the fault hook
 //! `DuringFailureEncoding` fires) the result is [`Encoded::Minimal`] with reason
@@ -167,7 +167,7 @@ use mt_interp::{Interpreter, NonResumable, PrimCall, PrimResult, VmError, declar
 use mt_process::{Failed, Process, RetryWait};
 
 use crate::carry::{Excess, attempt};
-use crate::children::child_failures;
+use crate::children::{carried_description, child_failures};
 use crate::offers;
 use crate::projection::Descriptions;
 use crate::support::{
@@ -519,6 +519,8 @@ pub(crate) struct Encoder<'a> {
     /// for `Conflict::Exhausted`, a witness exhaustion ([`Encoded::Exhausted`]; ADR-020 F.6).
     /// Either way it reads nothing more.
     pub(crate) conflict: Option<Conflict>,
+    /// How many descriptions in fields of descriptions this one lies in (the module `children`).
+    pub(crate) nested: usize,
     /// Where this export's allocations go ([`Placement::of`] the recipient, unless the boundary
     /// asked for another: [`encode_placed`]).
     placement: Placement,
@@ -551,6 +553,7 @@ impl Encoder<'_> {
             limits,
             descriptions: Descriptions::default(),
             conflict: None,
+            nested: 0,
             placement,
             verdicts: std::cell::RefCell::new(Vec::new()),
         }
@@ -942,6 +945,9 @@ pub(crate) fn reporting_array(
     len: usize,
     placement: Placement,
 ) -> Attempt<Oop> {
+    if let Err(e) = reporting_check() {
+        return Ok(Err(e));
+    }
     let class = array_class(interp)?;
     let request = match placement.request(
         interp,
@@ -1507,6 +1513,15 @@ pub(crate) fn encode_one(
                 encoded =
                     attempt!(encoder.encode_value(interp, heap, process, value, kind, &mut cut));
             }
+            if encoded.is_none()
+                && kind == Some(Kind::SurvivingReference)
+                && let Some(value) = value_h
+            {
+                let (schema, value) = (pins.get(interp, schema_h), pins.get(interp, value));
+                encoded = attempt!(carried_description(
+                    interp, heap, process, encoder, schema, value, &mut cut
+                ));
+            }
             draft.truncated |= cut && (encoded.is_some() || !summary);
             if encoded.is_none() {
                 // A violation, or a value beyond the limits, counts nothing.
@@ -1635,6 +1650,9 @@ pub(crate) fn build_description(
     };
     let delivery = sym(interp, heap, process, delivery)?;
     let delivery_h = pins.hold(interp, delivery);
+    if let Err(e) = reporting_check() {
+        return Ok(Err(e));
+    }
     let request = match placement.request(
         interp,
         process,

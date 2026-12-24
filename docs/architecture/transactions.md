@@ -509,14 +509,17 @@ The export is three pieces (ADR-019 L.3–L.7; WS-X1.1):
   export, which first arms the reservation with the tag and the origin, so that a delivery under
   exhaustion only adds the reason and the packed record, inside a `NoAllocZone`, whatever phase
   failed; the reconstruction, typed through `failure::reconstruct_in` or a fresh
-  `TransactionFailure`.
+  `TransactionFailure`. A `TransactionFailure` that crosses a further boundary stays what it is: the
+  encoder makes the description it carries again for the new recipient (`children::carried_description`),
+  and the arming takes the tag and the origin from it.
 
 **Non-resumable records.** The non-resumable record keeps two weak tables, one per `NonResumable`
 kind. A typed reconstruction at a boundary takes an entry of the boundary kind, while a
 `TransactionFailure` is of that kind by its class, so the reservations take none and the delivery
 under exhaustion allocates nothing. `exceptionResume` dispatches on the kind
 (`TransactionBoundaryError` or `ProtectedSemanticsError`) and, by arity, serves
-`Exception >> resume:`'s check before `isResumable`.
+`Exception >> resume:`'s check before `isResumable`. `isResumable` of the kernel's classes answers
+false for such an exception, by the primitive `exceptionIsResumable`.
 
 ### A handler that leaves a transaction
 

@@ -95,7 +95,7 @@ answers, and what to write (§1.11; ADR-042; `ArrayLiteralTest` in `corpus/Confo
 | 31 | [A handler choosing a named restart within one process, with an `ensure:` block on the way](31-named-restart.md) | 1 | 0.10.0 | executable (`Example31NamedRestart`) |
 | 36 | [A restart beyond an abort boundary chosen from inside the transaction, abandoning its tentative work](36-restart-out-of-a-transaction.md) | 1 | 0.10.0 | executable (`Example36RestartOutOfATransaction`) |
 | 37 | [An offerable restart hidden from an offer by an inner local restart with the same name, and offered again once the inner extent has ended](37-hidden-offer.md) | 1 | 0.10.0 | executable (`Example37HiddenOffer`) |
-| 38 | [A failure whose reconstructed exception retains a process-owned reference while the failure summary of its lapsed offer withholds it](38-withheld-ledger.md) | 1 | 0.10.0 | executable (`Example38WithheldLedger`, fixture `ExampleInsufficientFunds`) |
+| 38 | [A failure whose reconstructed exception retains a process-owned reference while the failure summary of its lapsed offer withholds it](38-withheld-ledger.md) | 1 | 0.10.0 | executable (`Example38WithheldLedger`, fixture `ExampleUncoveredPosting`) |
 | 39 | [The wrapped private result: refused when returned directly, delivered and unusable when returned inside an array](39-wrapped-private-result.md) | 1 | 0.10.0 | executable (`Example39WrappedPrivateResult`) |
 | 40 | [A cleanup block that waits while cancellation is requested for its process](40-cleanup-that-waits.md) | 1 | 0.10.0 | executable (`Example40CleanupWaits`) |
 | 41 | [A handler for a scope failure, which runs for a failed child and not for a cancelled owner](41-scope-failure-handler.md) | 1 | 0.10.0 | executable (`Example41ScopeFailureHandler`) |

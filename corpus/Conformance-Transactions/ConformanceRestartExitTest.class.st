@@ -308,7 +308,7 @@ ConformanceRestartExitTest >> testARestartOfTheTransactionIsOrdinaryControlFlow 
 { #category : #'tests - transactions' }
 ConformanceRestartExitTest >> testAReconstructionSeesTheRestartsAroundItsTransaction [
 	"§18.3, §5.5.5: what crossed the boundary is signalled at the entry of the transaction. Nothing
-	resumes it, whatever its class answers, so it has no standard restart; those of the aborted scope
+	resumes it, so it has no standard restart; those of the aborted scope
 	are gone, and one around the transaction can be chosen, with no transaction left to abandon."
 	| pair result |
 	pair := ConformanceTransactionalPair left: #entry right: #entry.
@@ -321,7 +321,7 @@ ConformanceRestartExitTest >> testAReconstructionSeesTheRestartsAroundItsTransac
 			do: [ :given | given ] ]
 		on: Warning
 		do: [ :w |
-			self assert: w isResumable.
+			self deny: w isResumable.
 			self assert: 1 equals: w restarts size.
 			self assert: #outside equals: (w restarts at: 1) name.
 			self deny: (w restarts at: 1) abandonsTransaction.

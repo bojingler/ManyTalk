@@ -381,6 +381,68 @@ ConformanceHandlerTransferTest >> testAWarningForwardedOutOfAChildLeavesTheTrans
 ]
 
 { #category : #tests }
+ConformanceHandlerTransferTest >> testRestartsForAWarningThatAChildForwarded [
+	"§18.1, §18.5, §5.5.8: a handler in the child forwards the Warning. A handler outside the transaction
+	finds the restart there and no other. One in the transaction, around the child, finds that of the
+	transaction as well: with it the transaction goes on, and with the one outside it is abandoned."
+	#(#pass #outer #signal) do: [ :operation |
+		#(#(#inside #inside #parent) #(#inside #outside #entry) #(#outside #outside #entry)) do: [ :row | | pair answer choose |
+			pair := self pair.
+			choose := [ :place :w |
+				(row at: 1) == place ifTrue: [
+					self class note: (w restarts collect: [ :each | each name ]) asArray printString asSymbol.
+					w invokeRestart: (row at: 2) with: (row at: 2) ].
+				w pass ].
+			answer := [ [ Transaction atomic: [
+				pair left: #parent.
+				[ [ Transaction atomicNested: [
+						pair right: #child.
+						[ [ Warning signal: 'forwarded' ] on: Warning do: [ :w | self forward: w with: operation ] ]
+							withRestart: #inTheChild
+							do: [ :given | given ] ] ]
+					withRestart: #inside
+					do: [ :given | given ] ]
+					on: Warning
+					do: [ :w | choose value: #inside value: w ] ] ]
+				withRestart: #outside
+				do: [ :given | given ] ]
+				on: Warning
+				do: [ :w | choose value: #outside value: w ].
+			self assert: (row at: 2) equals: answer.
+			self assert: { row at: 3. #entry } equals: { pair left. pair right } ] ].
+	self assert: 6 equals: (self arrivalsAt: #(#inside #outside) asArray printString asSymbol).
+	self assert: 3 equals: (self arrivalsAt: #(#outside) asArray printString asSymbol)
+]
+
+{ #category : #tests }
+ConformanceHandlerTransferTest >> testAPlanWithoutAnAnswerLetsAForwardedWarningGo [
+	"§18.1, §19.12.6: 'otherwise the exception leaves the block as it does without me'. The plans that
+	govern the child, the transaction or both name a restart that nobody offers."
+	| plan |
+	plan := AnswerPlan onEveryExceptionChoose: #nobodyOffersIt with: #().
+	#(#pass #outer #signal) do: [ :operation |
+		#(#(true false) #(false true) #(true true)) do: [ :governed | | pair child body answer |
+			pair := self pair.
+			child := [
+				pair right: #child.
+				[ Warning signal: 'forwarded' ] on: Warning do: [ :w | self forward: w with: operation ] ].
+			body := [
+				pair left: #parent.
+				(governed at: 1)
+					ifTrue: [ Transaction atomicNested: child answering: plan ]
+					ifFalse: [ Transaction atomicNested: child ].
+				self class note: #wentOn ].
+			answer := [ (governed at: 2)
+					ifTrue: [ Transaction atomic: body answering: plan ]
+					ifFalse: [ Transaction atomic: body ] ]
+				on: Warning
+				do: [ :w | w return: w messageText ].
+			self assert: 'forwarded' equals: answer.
+			self assert: { #entry. #entry } equals: { pair left. pair right } ] ].
+	self assert: 0 equals: (self arrivalsAt: #wentOn)
+]
+
+{ #category : #tests }
 ConformanceHandlerTransferTest >> testAnExceptionForwardedOutOfAChildKeepsTheTransaction [
 	"§18.5 at a closed child's boundary: a handler of the enclosing transaction receives the
 	reconstruction, and the transaction commits what it did itself."

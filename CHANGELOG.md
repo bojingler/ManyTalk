@@ -225,6 +225,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   neither operation returns, also for a `Warning` or a `Notification`. When nobody takes one of these,
   its default action's value goes, after `pass`, to the `signal` send as without a transaction, and
   after `outer` to the `atomic:` expression, behind which the handler goes on.
+- **`isResumable` answers false for an exception that crossed a boundary** (§5.5.5, §18.3). A `Warning`,
+  a `Notification`, a `ZeroDivide` or a `MessageNotUnderstood` that a handler received from a transaction,
+  a child or a future answered true, although `resume:` refuses it. A class of your own that overrides
+  `isResumable` still answers for itself.
 - **`return:`, `retry`, `retryUsing:`, `resignalAs:`, `isNested`, `pass` and `outer` of an exception
   signal `CannotReturn` while no handler of it is running, and `resume:` once its signal has ended**
   (§5.5.5, §5.5.6, §8.3, §18.4), an `Error`. All but `pass` and `outer` signalled a plain `Error`, and
@@ -422,6 +426,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   behind. They are kept within the limits of one payload and 1024 failures, the nearest levels first;
   a description that lost some answers true to `isTruncated`. So does now the description of a
   structured failure that retains fewer failures than there were, in a process's outcome too.
+- **A failure without a schema keeps its name through every transaction it leaves** (§19.8; ADR-019 L.6).
+  An `ApplicationError` that has no escape schema arrives as a `TransactionFailure` with the tag
+  `#ApplicationError` and the description of the exception. When it left a closed child and then the
+  transaction around it, a second `TransactionFailure` came out that described the first: its tag was
+  `#TransactionFailure`, and with two children the name of the class was gone. After a forwarded
+  `Notification` its origin was `#error` instead of `#nonError`, so without a handler outside it ended the
+  process. Now the tag, the reason, the origin and the description are those of the first crossing after
+  any number of them; where the memory for reporting runs out at a later one, the tag and the origin
+  still are. An `IndependentFailure` keeps the description it carries in the same way. `lapsedOffer` is
+  the offer made at the last boundary, or nil; what the exception itself offered is in `description
+  lapsedOffer` (§19.12.11).
 - **An exception with a deeply shared value leaves a transaction as itself** (§1.4, §19.3). The export
   copied a part once for each path to it, so that a value of thirteen shared levels, built in the
   transaction, exceeded the limit and the program received a `TransactionFailure` in place of its own

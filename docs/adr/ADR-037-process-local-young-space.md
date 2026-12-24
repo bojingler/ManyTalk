@@ -229,7 +229,8 @@ diagnostics' snapshots, the host's `clockWallMillis`, `entropyBytes`, `transcrip
 `stdioWriteLine`, `fileAppend` and the journal's and sources' comparisons, `processAwaitEvent` and
 others, each in `corpus/PRIMITIVES.md` with its reason): 125 safe, 2 escapeArgs, 6 handover (126
 safe since slice WS-RG's `allocationDomainAdmits`, which only reads; 124 without `identityEqual`
-and `identityHash`, operations of the runtime since §1.7.4 of the Foundation 0.10.0); and
+and `identityHash`, operations of the runtime since §1.7.4 of the Foundation 0.10.0; 125 with
+`exceptionIsResumable`, which only reads); and
 **the native frames read per kind**: a handler's search and return, an unwind's continuation, a
 fault's completion, `allocateDuring:`'s return, a parked send reissued (whose primitive `send_at`
 routes by its own row), the fault scope's answer and a parked access re-executed move their own

@@ -262,7 +262,7 @@ ConformanceSchemasTest >> testReconstructionIsFreshAndNotResumable [
 	self deny: r identityHash = ex identityHash.
 	self assert: r signalContext isNil.
 	self assert: r messageText equals: 'r'.
-	self assert: r isResumable.
+	self deny: r isResumable.
 	"The original resumes; the reconstruction has no resumption authority."
 	resumed := [ ex signal ] on: ConformanceResumableFailure do: [ :e | e resume: 7 ].
 	self assert: resumed equals: 7.

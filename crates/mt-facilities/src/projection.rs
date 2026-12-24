@@ -825,9 +825,6 @@ impl Encoder<'_> {
         pins: &Pins,
         items: &[usize],
     ) -> Attempt<Oop> {
-        if let Err(e) = reporting_check() {
-            return Ok(Err(e));
-        }
         let array = attempt!(self.array(interp, heap, process, items.len()));
         // The array is this export's (C.11: `Placement::fill`; bookkeeping at an abort boundary).
         for (k, &h) in items.iter().enumerate() {
