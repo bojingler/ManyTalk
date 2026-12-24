@@ -152,6 +152,12 @@ Found after the release, in 0.9.2 and 0.9.1:
   still counted as waiting for the first member's grant. While that grant stands, the next members go
   before the task, although it could go on. Once that grant has ended, no further member goes before
   it; one that already did has to end first. No write is lost.
+- **A call that holds up a worker can hold up other processes with it** (§27.2). A worker looks into
+  another worker's queue only when it has nothing else to run. If one worker is held up, by output to
+  the Transcript into a pipe that nobody reads, for example, and every other worker has a process that
+  never waits, such as a loop with `Processor yield`, the processes in the queue of the first one wait
+  until its call returns. While a worker is free, it takes them over. Network calls don't hold up a
+  worker.
 - **With `--level0`, an allocation that cannot succeed ends the process although a message before it
   has signalled** (§2.6): `'abc' copyFrom: 5 to: 9. Array new: SmallInteger maxVal`, under a handler
   for `SubscriptOutOfBounds`, reaches the handler without the option, and ends with "allocation
