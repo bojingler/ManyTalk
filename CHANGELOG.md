@@ -180,11 +180,11 @@ Found after the release, in 0.9.2 and 0.9.1:
   (§27.6.3; ADR-018 C.6): under a lease made with `withQuota:`, a structured child that allocates
   without a lease of its own is not refused when the quota is spent. What the lease's holder allocates
   itself is counted, and without the option, the default, so is the child's.
-- **With `--level0`, an allocation that cannot succeed ends the process although a message before it
-  has signalled** (§2.6): `'abc' copyFrom: 5 to: 9. Array new: SmallInteger maxVal`, under a handler
-  for `SubscriptOutOfBounds`, reaches the handler without the option, and ends with "allocation
-  failed" with either form of it, since the allocation runs while the copy is still pending. The
-  option is off by default.
+- **With `--level0`, what follows a message that signals can take the program with it** (§2.6), since
+  the process goes on while that message is still pending. Under a handler for `SubscriptOutOfBounds`,
+  `'abc' copyFrom: 5 to: 9. Array new: SmallInteger maxVal` ends the process with "allocation failed",
+  with either form of the option, and `'abc' copyFrom: 5 to: 9. [ true ] whileTrue` loops for ever with
+  `--level0` alone. Without the option, the default, both reach the handler.
 
 ## [0.9.2] - 2026-12-24
 
