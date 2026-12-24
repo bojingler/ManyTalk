@@ -1,4 +1,4 @@
-"TesseraRaftNode under fencing mechanism 3 (§6.4.3; TM4's slice 4f2), each voter with a fence (TesseraFenceStub) that a test makes live or not, a restarted voter given a new one, live: every case of TesseraRaftNodeTest holds under live leases, and without a live lease a voter writes nothing and reports nothing — an append, a vote request and a message of a later term go unanswered and change nothing, a follower does not campaign, a leader proposes nothing and steps down in memory so that a leased voter is elected; the record of eligibility follows each validation and is never written without a live lease; after a restart only what the record covers is eligible, and what was durable before becomes eligible when a live lease validates it (T42), a heartbeat's acknowledgment then naming it."
+"TesseraRaftNode under fencing mechanism 3 (§6.4.3; TM4's slice 4f2), each voter with a fence (TesseraFenceStub) that a test makes live or not, a restarted voter given a new one, live: every case of TesseraRaftNodeTest holds under live leases, and without a live lease a voter writes nothing and reports nothing — an append, a vote request and a message of a later term go unanswered and change nothing, a follower does not campaign, a leader proposes nothing, sends nothing and hears nothing, goes on in its term under its next lease, and steps down in memory where that takes the shortest election timeout, so that a leased voter is elected; the record of eligibility follows each validation and is never written without a live lease; after a restart only what the record covers is eligible, and what was durable before becomes eligible when a live lease validates it (T42), a heartbeat's acknowledgment then naming it."
 Class {
 	#name : #TesseraLeasedRaftNodeTest,
 	#superclass : #TesseraRaftNodeTest,
@@ -66,14 +66,19 @@ TesseraLeasedRaftNodeTest >> testAfterARestartOnlyWhatTheRecordCoversIsEligibleU
 
 { #category : #tests }
 TesseraLeasedRaftNodeTest >> testAnUnleasedLeaderProposesNothingAndStepsDown [
-	"4f's Q3: a leader without a live lease proposes nothing and steps down in memory, so that a leased voter can be elected (L1702)."
+	"4f's Q3: a leader without a live lease proposes nothing, and steps down in memory once it was without one for the shortest election timeout, so that a leased voter can be elected (L1702)."
 	| first |
 	self elect: 1.
 	first := nodes at: 1.
 	self lapse: 1.
 	self assert: (self propose: #[1] at: 1) isNil.
-	self timeout: 1.
+	self timeout: 1 after: 60.
+	self assert: first isPaused.
+	self timeout: 1 after: 100.
+	self assert: first isLeader.
+	self timeout: 1 after: 50.
 	self deny: first isLeader.
+	self assert: (self sentBy: 1) isEmpty description: 'a leader without a lease sends nothing'.
 	self assert: (notices anySatisfy: [ :each | each first = 1 and: [ (each at: 2) = #follower ] ]).
 	self elect: 2.
 	self assert: (self propose: #[2] at: 2) notNil.
@@ -185,4 +190,54 @@ TesseraLeasedRaftNodeTest >> testADeferredValidationReportsNothingBeyondTheEligi
 	acks := OrderedCollection new.
 	second receive: { #append. second term. 1. 1. second term. #(). 0 } from: 1 at: time random: random into: acks.
 	self assert: (((acks detect: [ :each | each first = #send ]) at: 3) at: 5) equals: 1
+]
+
+{ #category : #helpers }
+TesseraLeasedRaftNodeTest >> timeout: anId after: aSpan [
+	"timeout:, the time moved on by aSpan and not by a second."
+	time := time + aSpan - 1000.
+	self timeout: anId
+]
+
+{ #category : #tests }
+TesseraLeasedRaftNodeTest >> testALeaderGoesOnInItsTermUnderItsNextLease [
+	"§6.4.3, 'A lease whose signer is refused': every voter loses its lease at once and has another a moment later. The leader neither steps down nor sends meanwhile; its next heartbeat goes out under the new lease, and it commits in the same term."
+	| first term |
+	self elect: 1.
+	first := nodes at: 1.
+	term := first term.
+	self propose: #[1] at: 1.
+	self deliverAll.
+	#(1 2 3) do: [ :each | self lapse: each ].
+	2 timesRepeat: [
+		self timeout: 1 after: 60.
+		self assert: first isPaused.
+		self assert: pending isEmpty ].
+	self assert: (self propose: #[2] at: 1) isNil.
+	#(1 2 3) do: [ :each | (fences at: each) live: true ].
+	self timeout: 1 after: 60.
+	self deny: first isPaused.
+	self deny: pending isEmpty.
+	self deliverAll.
+	self assert: (self propose: #[2] at: 1) equals: { 2. term }.
+	self deliverAll.
+	self assert: first commitIndex equals: 2.
+	self deny: (notices anySatisfy: [ :each | each first = 1 and: [ (each at: 2) = #follower ] ])
+]
+
+{ #category : #tests }
+TesseraLeasedRaftNodeTest >> testAPausedLeaderHearsTheAnswersItMissedAgain [
+	"The answers to an entry come while the leader has no lease: it takes nothing from them, and commits on those to its next heartbeat."
+	| first |
+	self elect: 1.
+	first := nodes at: 1.
+	self propose: #[1] at: 1.
+	self lapse: 1.
+	self deliverAll.
+	self assert: (nodes at: 2) store lastIndex equals: 1.
+	self assert: first commitIndex equals: 0.
+	(fences at: 1) live: true.
+	self timeout: 1 after: 60.
+	self deliverAll.
+	self assert: first commitIndex equals: 1
 ]

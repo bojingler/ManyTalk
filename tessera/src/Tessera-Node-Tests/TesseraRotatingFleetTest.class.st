@@ -1,6 +1,6 @@
 "The keys of a whole deployment are rotated while its homes commit (TESSERA §7.10, 'A rotation of the fleet'; §6.5.3, 'Key rotation'; TM7's slice 7z), on the ground of TesseraLeasedSeveralHomesNodeLoopTest: three voters with a replica of each of two homes, and the identity authority's machine, all under leases, in real time. Each voter has a directory of keys of its own (TesseraKeyRingSuite), enrolls by itself, and stays on its channel to the issuer's machine (TesseraCredentialKeeper), where it hears of the order. An operator orders one machine after the other, the authority's last: the next once both homes have committed three times since the last transition. A floor lists four revocations here, so that the rotation has epochs advanced early. A caller writes to both homes at once, without a pause.
 
-What must hold: after every transition both homes commit, each machine changed its key once, none enrolled again, and nobody is marked. The run prints the numbers of the report, and for each machine the longest time without a commit of a home. The authority's rotation always costs an election: its new floor refuses the credential that signed every lease (§6.4.3, 'A lease whose signer is refused'), the leader steps down at once, and though each voter has a new lease a moment later, the next leader comes with an election's timeout (timing). A voter's costs one only where the epoch advances again before the leases were renewed: with a bound of two each rotation advances it, and orders a second apart cost an election each or every other time (measured 2026-12-24). TesseraKeyRotationTest's testTheFleetRotates orders five machines at the same instant."
+What must hold: after every transition both homes commit, each machine changed its key once, none enrolled again, and nobody is marked. The run prints the numbers of the report, and for each machine the longest time without a commit of a home. The authority's rotation ends every lease, since its new floor refuses the credential that signed them (§6.4.3, 'A lease whose signer is refused'); the leader waits for its next one in its role (TesseraRaftNode isPaused; TesseraLeaseTest testLeasesThatEndTogetherCostNoElection has it in simulated time), so that no election follows unless the grant takes longer than the shortest election timeout. TesseraKeyRotationTest's testTheFleetRotates orders five machines at the same instant."
 Class {
 	#name : #TesseraRotatingFleetTest,
 	#superclass : #TesseraLeasedSeveralHomesNodeLoopTest,
@@ -16,7 +16,7 @@ TesseraRotatingFleetTest class >> testSelectors [
 
 { #category : #bounds }
 TesseraRotatingFleetTest class >> timing [
-	"Elections after 1 to 2 s, half the port's (TesseraNodeLoop defaultTiming): the loops cost some 23 million steps a second whatever they do, and with two workers a test has 200 million, scaled by the image's size, for all that its worker runs. Up to four elections fall into the case."
+	"Elections after 1 to 2 s, half the port's (TesseraNodeLoop defaultTiming): the loops cost some 23 million steps a second whatever they do, and with two workers a test has 200 million, scaled by the image's size, for all that its worker runs. "
 	^ #(1000 2000 100 8)
 ]
 

@@ -22,7 +22,7 @@ Leaders that do not stay (TM6's slice 6d2b; §7.3 L2510 to L2515): a voter's tim
 Class {
 	#name : #TesseraWorld,
 	#superclass : #IdentityObject,
-	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'groupNames', 'perGroup', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'configurations', 'homeOrder', 'directory', 'silent', 'slow', 'signsEach', 'fetches', 'observing', 'observationLog', 'slowAcks', 'deferred', 'heldObservations', 'heldFetches', 'dispatch', 'holds', 'lost' ],
+	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'groupNames', 'perGroup', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'configurations', 'homeOrder', 'directory', 'silent', 'slow', 'signsEach', 'fetches', 'observing', 'observationLog', 'slowAcks', 'deferred', 'heldObservations', 'heldFetches', 'dispatch', 'holds', 'lost', 'paused' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -84,6 +84,7 @@ TesseraWorld >> crash: aNode [
 	replicas do: [ :each | homes removeKey: each ifAbsent: [ nil ] ].
 	leases ifNotNil: [ leases crash: aNode ].
 	replicas do: [ :each |
+		paused removeKey: each ifAbsent: [ nil ].
 		(pending removeKey: each ifAbsent: [ nil ]) ifNotNil: [ :proposal | (SharedQueue on: (proposal at: 3)) nextPut: #crashed ].
 		self releasePutOff: each.
 		self loseInboxOf: each ].
@@ -119,7 +120,8 @@ TesseraWorld >> fire: anEvent [
 	leases ifNotNil: [ leases advance: (anEvent at: 2) ].
 	actions := OrderedCollection new.
 	node timeout: time random: random into: actions.
-	self perform: actions from: (anEvent at: 2)
+	self perform: actions from: (anEvent at: 2).
+	self proposePausedOn: (anEvent at: 2)
 ]
 
 { #category : #events }
@@ -209,6 +211,7 @@ TesseraWorld >> inject: aFault [
 	aFault first = #withholdGrant ifTrue: [ ^ leases withhold: (aFault at: 2) grants: (aFault at: 3) ].
 	aFault first = #withholdRanges ifTrue: [ ^ leases withholdRanges: (aFault at: 2) ].
 	aFault first = #refuseSigner ifTrue: [ ^ leases refuseSigner: (aFault at: 2) ].
+	aFault first = #endLeases ifTrue: [ ^ leases endLeases ].
 	aFault first = #withholdLookups ifTrue: [ ^ leases withholdLookups: (aFault at: 2) ].
 	aFault first = #lookupAnsweredBy ifTrue: [ ^ leases answerLookupsAs: (aFault at: 2) ].
 	aFault first = #renew ifTrue: [ ^ leases renew: (aFault at: 2) ].
@@ -919,7 +922,7 @@ TesseraWorld >> invoke: aRequest operation: aSelector node: aNode home: aHome at
 
 { #category : #ports }
 TesseraWorld >> propose: aType home: aHome payload: someBytes replica: aReplica incarnation: anIncarnation replyTo: aQueue [
-	"A replica's proposal: its voter appends and replicates it as leader, and the replica yields the baton until the world answers { index. term } or #lost; a voter that does not lead answers #lost at once, the replica keeping the baton; one whose store has no room for the entry's storage class answers #exhausted at once, nothing appended (§2.4; noted in the log { time. node. #exhausted. type }); a replica whose incarnation is gone is answered #crashed. A hold armed for the entry's record fires as it is appended, before any message carries it (fireHoldFor:payload:at:; TM6's slice 6d2b)."
+	"A replica's proposal: its voter appends and replicates it as leader, and the replica yields the baton until the world answers { index. term } or #lost; a voter that does not lead answers #lost at once, the replica keeping the baton; one whose store has no room for the entry's storage class answers #exhausted at once, nothing appended (§2.4; noted in the log { time. node. #exhausted. type }); a replica whose incarnation is gone is answered #crashed. A hold armed for the entry's record fires as it is appended, before any message carries it (fireHoldFor:payload:at:; TM6's slice 6d2b). While a voter that leads has no live lease the proposal waits, nothing appended (TesseraRaftNode isPaused; §6.4.3; TM7's slice 7z), among the others at an index that no commit reaches, until proposePausedOn: proposes it."
 	| node actions position |
 	node := aReplica first.
 	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ (SharedQueue on: aQueue) nextPut: #crashed ].
@@ -933,12 +936,39 @@ TesseraWorld >> propose: aType home: aHome payload: someBytes replica: aReplica 
 		on: TesseraStoreRefused
 		do: [ :e | e return: nil ].
 	position = #exhausted ifTrue: [ ^ (SharedQueue on: aQueue) nextPut: #exhausted ].
-	position ifNil: [ ^ (SharedQueue on: aQueue) nextPut: #lost ].
+	position ifNil: [
+		(nodes at: node) isPaused ifFalse: [ ^ (SharedQueue on: aQueue) nextPut: #lost ].
+		busy := nil.
+		paused at: aReplica put: { aType. aHome. someBytes }.
+		pending at: aReplica put: { SmallInteger maxVal. 0. aQueue }.
+		^ self pump ].
 	self fireHoldFor: node payload: someBytes at: position first.
 	busy := nil.
 	pending at: aReplica put: { position first. position last. aQueue }.
 	self perform: actions from: node.
 	self pump
+]
+
+{ #category : #ports }
+TesseraWorld >> proposePausedOn: aNode [
+	"Propose what the replicas on aNode wanted appended while its voter led without a live lease (propose:home:payload:replica:incarnation:replyTo:), once it waits for none any more; what was answered meanwhile, #lost as the voter stepped down, is forgotten."
+	(paused isEmpty or: [ (nodes at: aNode) isPaused ]) ifTrue: [ ^ self ].
+	(self replicasOf: aNode) do: [ :replica | | wanted proposal |
+		wanted := paused removeKey: replica ifAbsent: [ nil ].
+		proposal := pending at: replica ifAbsent: [ nil ].
+		(wanted notNil and: [ proposal notNil and: [ proposal size = 3 ] ]) ifTrue: [ | actions position |
+			actions := OrderedCollection new.
+			position := [ (nodes at: aNode) propose: wanted first home: (wanted at: 2) payload: wanted last into: actions ]
+				on: TesseraLogExhausted, TesseraStoreRefused
+				do: [ :e |
+					(e isKindOf: TesseraLogExhausted) ifTrue: [ log add: { time. aNode. #exhausted. wanted first } ].
+					e return: ((e isKindOf: TesseraLogExhausted) ifTrue: [ #exhausted ] ifFalse: [ nil ]) ].
+			(position isNil or: [ position = #exhausted ])
+				ifTrue: [ self answerProposalOf: replica with: (position ifNil: [ #lost ]) ]
+				ifFalse: [
+					self fireHoldFor: aNode payload: wanted last at: position first.
+					pending at: replica put: { position first. position last. proposal at: 3 }.
+					self perform: actions from: aNode ] ] ]
 ]
 
 { #category : #ports }
@@ -1177,6 +1207,7 @@ TesseraWorld >> setSeed: aSeed groups: aGroupCount voters: aCount timing: aTimin
 	directory := TesseraDirectory new.
 	homes := Dictionary new.
 	pending := Dictionary new.
+	paused := Dictionary new.
 	deferred := Dictionary new.
 	deliveries := Dictionary new.
 	nextDelivery := 0.
@@ -1580,11 +1611,14 @@ TesseraWorld >> anyPendingEvent: aBlock [
 
 { #category : #dispatch }
 TesseraWorld >> proposesDispatchingOf: anEffectId [
-	"Whether a replica's turn waits for the commit of an outbox entry that records Dispatching for anEffectId (OBC [93, home, changes], a change of code 2): its leader holds the journal's authorization and sends the attempt once the entry commits (TesseraHome journalAuthorized:reply:), an attempt held unsent (§6.4.2 L1638; TM6's slice 6n)."
-	pending keysAndValuesDo: [ :replica :proposal | | entry |
-		entry := [ (nodes at: replica first) store entryAt: proposal first ] on: Error do: [ :e | e return: nil ].
-		(entry notNil and: [ entry type = #outboxControl ]) ifTrue: [ | record |
-			record := [ TesseraTce decode: entry payload ] on: Error do: [ :e | e return: #(0) ].
+	"Whether a replica's turn waits for the commit of an outbox entry that records Dispatching for anEffectId (OBC [93, home, changes], a change of code 2): its leader holds the journal's authorization and sends the attempt once the entry commits (TesseraHome journalAuthorized:reply:), an attempt held unsent (§6.4.2 L1638; TM6's slice 6n); one that waits for its voter's lease with the others."
+	pending keysAndValuesDo: [ :replica :proposal | | wanted |
+		wanted := paused at: replica ifAbsent: [
+			[ | entry |
+				entry := (nodes at: replica first) store entryAt: proposal first.
+				{ entry type. nil. entry payload } ] on: Error do: [ :e | e return: nil ] ].
+		(wanted notNil and: [ wanted first = #outboxControl ]) ifTrue: [ | record |
+			record := [ TesseraTce decode: wanted last ] on: Error do: [ :e | e return: #(0) ].
 			(record first = 93 and: [ (record at: 3) anySatisfy: [ :change | change first = anEffectId and: [ (change at: 2) = 2 ] ] ]) ifTrue: [ ^ true ] ] ].
 	^ false
 ]

@@ -2598,7 +2598,8 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     alone). Without a live lease it writes nothing durably and reports nothing: an append, a
     vote request, a snapshot and any message of a later term go unanswered and change nothing, a
     follower or candidate does not campaign, a proposal answers nil, and a leader steps down in
-    memory so that a leased voter can be elected (Q3). With one, `validate` follows every
+    memory so that a leased voter can be elected (Q3; since TM7's slice 7z only after the shortest
+    election timeout without a lease, see that slice's notes). With one, `validate` follows every
     durable write and precedes every report: what is durable then — the log through its last
     entry, by index and term, the term and the vote — becomes eligible, and the store records it
     when it changed (the option "re-validate after the write is durable", L1675; the record
@@ -6255,9 +6256,8 @@ the wait before a floor rises are 7g's.
 - **Seen across processes:** three nodes, the leader among them, and the authority's machine change
   their keys under a caller that commits every 40 ms, with a bound of four revocations. Nobody
   enrolls again. The longest commit took 1.1 s while the nodes changed their keys and 2.6 s after
-  the authority had changed its own, in one run on a machine with other work. The second was not
-  traced; what is known to end then, as after a rise of the floor (7g), is every lease signed under
-  the old credential.
+  the authority had changed its own, in one run on a machine with other work. The second was an
+  election, traced in slice 7z and mended there: every lease signed under the old credential ends.
 - **Not here:** the change of the issuer's key and of the trust root's; an act that rotates a whole
   fleet at a rate; a machine without an enrollment secret, which has to be provisioned again.
 
@@ -6472,12 +6472,30 @@ earlier epoch" is therefore an opening under that credential, which the journal 
 a code publisher's statement (type 10): its manifest is a digest of its configuration. So the newest
 is refused like an older one, at each of the three places where a home takes a statement.
 
-**A pause longer than the text's.** §6.4.3 counts one round of lease requests for every home where the
-floor refuses the credential that signed the leases, as at each rotation of the authority's key. In the
-port an election comes on top: a leader without a live lease steps down at once (TM4's slice 4f), and
-its next lease, some 30 to 130 ms later, finds it a follower. Measured on 2026-12-24, on one machine:
-2.5 to 4.0 s without a commit under the port's timing (elections after 2 to 4 s), at both homes. A
-voter's rotation costs this only where the epoch advances twice within one renewal of the leases.
+**A leader waits for its next lease in its role.** §6.4.3 counts one round of lease requests for every
+home where the floor refuses the credential that signed the leases, as at each rotation of the
+authority's key, and §7.10 asks for a commit within that round. In the port an election came on top: a
+leader without a live lease stepped down at once (TM4's slice 4f, Q3), and its next lease, some 30 to
+500 ms later, found it a follower. Now it **pauses** (`TesseraRaftNode isPaused`):
+
+- It writes nothing, sends nothing and hears nothing, as a leader does that is cut off for a moment, and
+  looks for its lease with each heartbeat that would be due. The first heartbeat under the next lease
+  asks the followers again for whatever they answered meanwhile. Nothing is committed on what came
+  while it had no lease.
+- After the shortest election timeout without a lease it steps down in memory, as before. A follower
+  that heard its last heartbeat stands for election no earlier than that in any case, so that another
+  voter's election is not put off by the pause; and one that is elected meanwhile, by voters that have
+  leases, ends the pause with its first message under a lease.
+- What its homes propose meanwhile waits in the voter's owner and is appended in the same term, or is
+  answered lost where the leader steps down (`TesseraNodeLoop pause:reply:`, `TesseraWorld
+  proposePausedOn:`). A home has one unresolved entry (§1.2), so that one proposal a home waits at most.
+
+The fence is what it was: without a live lease nothing is written and nothing reported (L1709). The
+rule that changes is the port's own, not the text's. Longest time without a commit after the change of
+the authority's key, two homes, one machine, 2026-12-24, elections after 2 to 4 s: 2.5 to 4.0 s before,
+0.27 to 0.36 s in three runs after. `TesseraLeaseTest>>testLeasesThatEndTogetherCostNoElection` has it
+in simulated time, over the world's fault `#endLeases`; four variants that break the rule and three
+that break the waiting are each caught by a test.
 
 **Where memory can be read.** `RuntimeDiagnostics collections` tells the words that survived a
 collection, of the whole heap. Under the parallel executor other tests fill it at the same time, so
@@ -6489,7 +6507,10 @@ opening, and not `TesseraTrustUnavailable`, which says that the machine's own pa
 directory of keys fails. The error left the loop's pass. A machine whose pair was lost while its
 credential stood at the floor it held opened under that credential first, and did not get as far as
 enrolling; and one whose directory failed for a moment lost its loop to the next peer that called. Now
-such an opening ends alone (`testALostKeyPair`, `testAnOpeningThatNobodyCanSign`).
+such an opening ends alone (`testALostKeyPair`, `testAnOpeningThatNobodyCanSign`). At the issuer's desk
+a signature that fails changes nothing, since the issuer signs before it records. A floor or a
+statement that the authority cannot sign outside an opening still ends its process, as a journal that
+fails does.
 
 **A wait counted in rounds is no wait.** `TesseraIssuerTestCase>>stepUntil:` gives up after 2,000
 rounds of 5 ms at most. A channel that holds what nobody reads ends each of them at once, and 2,000

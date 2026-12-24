@@ -1,6 +1,6 @@
 "I am one voter of a simulated replica group, Raft as TESSERA §2.1 requires it (standard Raft per group, crash and recovery failures; the TESSERA session's TM2 world design), a plain object that the world owns and steps: every message takes the simulated time, the run's seeded generator and a collection of actions, and appends to it what the world must do — { #send. peer. message } (messages are Arrays: #requestVote, #vote, #append, #appended, #snapshot), { #timer. time }, { #leader. term } when I become leader, { #follower. term } when I leave leadership, { #committed. index } when my commit index advances, { #installed. cut } when my store takes a leader's checkpoints, { #stopped } when my store stops me. My term and vote live in my store (TesseraMemoryStore, or TesseraFileStore on a node), written before I answer anything that depends on them; my log is my store's entries, each kept with the term of the leader I accepted it from. I grant a vote once per term, to a candidate whose log is at least as up to date as mine (and never in a term whose vote my store could not verify, #abstain); a follower takes a leader's entries after the consistency check and truncates a conflicting suffix; a leader commits an entry of its own term once a majority holds it, and the entries before it with it, never an earlier term's by counting alone (§7.8's fault, L2982). Every answer to an append carries the checkpoints my store holds, verified as they are read (heldCopies: { home. cut. C } for each home of my group whose copy verifies, none when it holds none; TM4's slice 4b, a copy per home since TM5's slice 5a1), and as leader I keep each peer's (copies), so that a home can tell which voters hold a verified copy of its cut (holders, a pair { node. copy } for each copy held) without a message of its own; a new leader learns them with its first round of appends. My store's log may begin after a base, a prefix compacted through a cut that every home's qualifying checkpoint covers (TM4's slice 4b2): the consistency check reads the base's term (termAt:), an index below the base passes it and entries at or below it are skipped, my commit index starts at the base, and a peer whose next index lies below my base gets my store's checkpoints instead of entries, a copy for each home of my group, through the least of their cuts (sendSnapshotTo:into:, Raft's InstallSnapshot), which it installs together (install:from:at:random:into:) and answers as an append through the cut. A store that stops me (a checksum failure, §2.1) leaves me silent until it is rebuilt. As leader I append an entry only within what my store's quota leaves for it (§2.4; Appendix A), which the storage account I keep decides (TesseraStorageAccount, storageAccount; TM6's slice 6i2): a normal entry within its home's quota and within the normal high-water mark of my group's homes together, a reclamation control or a readiness entry within its own class's share, none spending another's; what is left of the quota is for my checkpoint copies (recovery and checkpoint staging). An entry there is no room for is refused before effect: TesseraLogExhausted, nothing appended. timing is { electionMin. electionMax. heartbeat. batch }, in simulated ticks: the port's values, which its profile states (Appendix A gives none).
 
-Under fencing mechanism 3 (§6.4.3; TM4's slice 4f2) my owner gives me a fence (fence:), the lease holder of my incarnation (TesseraLeaseHolder; nil keeps TM2's plain Raft, for the Raft tests alone). Without a live lease I write nothing durably and report nothing: an append, a vote request or a snapshot is left unanswered, a message of a later term is ignored, a follower or candidate does not campaign, and a leader steps down in memory, so that a leased voter can be elected (leadership stays Raft's, L1702; 4f's Q3), and a proposal answers nil. With one, I validate the fence after every durable write and before every report (validate): what is durable then becomes eligible — my log through its last entry, by index and term, and my term and vote — and my store records it, after the validation and never before (recordEligibility:by:, L1686). A report never names more than is eligible (L1684): an append's acknowledgment and its refusal's hint are capped at my eligible index, a vote is granted only when the eligible vote is that grant, also a repeated grant found on my disk, and as leader I count my own entries toward a quorum only through my eligible index. After a restart I start from my store's record of eligibility, nothing beyond it eligible until I validate again (L1685). Bytes written while my lease had lapsed become eligible when a later live lease validates them after they were durable (T42; 4f's Q2).
+Under fencing mechanism 3 (§6.4.3; TM4's slice 4f2) my owner gives me a fence (fence:), the lease holder of my incarnation (TesseraLeaseHolder; nil keeps TM2's plain Raft, for the Raft tests alone). Without a live lease I write nothing durably and report nothing: an append, a vote request or a snapshot is left unanswered, a message of a later term is ignored, a follower or candidate does not campaign, a proposal answers nil, and a leader pauses (isPaused): it sends nothing and hears nothing, as one that is cut off for a moment, and goes on in its term once it has a lease again. Where that takes the shortest election timeout it steps down in memory, so that a leased voter can be elected (leadership stays Raft's, L1702; 4f's Q3); the others, which hear no heartbeat meanwhile, stand for election no later than if it had stepped down at once. So a floor that refuses the leases of a whole lineage costs one round of lease requests and no election (§6.4.3, 'A lease whose signer is refused'; TM7's slice 7z). With one, I validate the fence after every durable write and before every report (validate): what is durable then becomes eligible — my log through its last entry, by index and term, and my term and vote — and my store records it, after the validation and never before (recordEligibility:by:, L1686). A report never names more than is eligible (L1684): an append's acknowledgment and its refusal's hint are capped at my eligible index, a vote is granted only when the eligible vote is that grant, also a repeated grant found on my disk, and as leader I count my own entries toward a quorum only through my eligible index. After a restart I start from my store's record of eligibility, nothing beyond it eligible until I validate again (L1685). Bytes written while my lease had lapsed become eligible when a later live lease validates them after they were durable (T42; 4f's Q2).
 
 The simulated group under leases (TM4's slice 4f3): I tell my fence of every validation with what it made eligible (the fence's validated:, { logIndex. logTerm. term. vote }), so that a world's oracle can check when each happened. A world may defer my validation (deferValidation:, its fault #stallValidation; 4f's Q10): validate then answers false and makes nothing eligible, so that what I write meanwhile is reported no further than what was eligible before — a write not acknowledged, a vote not granted, a leader's own entry not counted (L2695–L2697) — until my owner lets me validate again (deferValidation: false, revalidate). A truncation lowers what is eligible in memory as my store lowers its record (lowerEligibleTo:), so that an index whose entry has changed is never named before it is validated again. Every durable write of mine marks me unvalidated (from my boot, and at each append, truncation, term or vote written, snapshot installed), and a validation that finds nothing written since the last one makes the same eligible again without reading my store, whose reads verify checksums: a heartbeat costs no read.
 
@@ -12,7 +12,7 @@ A path between two voters may carry one way and lose the other (TM7's slice 7m; 
 Class {
 	#name : #TesseraRaftNode,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped', 'copies', 'storage', 'fence', 'eligible', 'eligibleVote', 'deferred', 'unvalidated', 'outbox', 'heldFrom', 'unanswered', 'heardAt' ],
+	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped', 'copies', 'storage', 'fence', 'eligible', 'eligibleVote', 'deferred', 'unvalidated', 'outbox', 'heldFrom', 'unanswered', 'heardAt', 'pausedAt' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -88,6 +88,7 @@ TesseraRaftNode >> advanceLeaderCommitInto: someActions [
 TesseraRaftNode >> becomeLeader: aTime into: someActions [
 	role := #leader.
 	leader := id.
+	pausedAt := nil.
 	copies := Dictionary new.
 	self outboxAccount clearReservations.
 	peers do: [ :each |
@@ -215,9 +216,9 @@ TesseraRaftNode >> propose: aType home: aHome payload: someBytes into: someActio
 
 { #category : #messages }
 TesseraRaftNode >> receive: aMessage from: aSender at: aTime random: aRandom into: someActions [
-	"A message of another voter. A request for a vote is left unread while I hear a leader (hearsLeaderAt:). One of a later term makes me a follower of that term first. Without a live lease (isUnleased) I ignore what would have me write or report: a message of a later term, a vote request, an append, a snapshot (§6.4.3)."
+	"A message of another voter. A request for a vote is left unread while I hear a leader (hearsLeaderAt:). One of a later term makes me a follower of that term first. Without a live lease (isUnleased) I hear nothing: most of what comes would have me write or report (§6.4.3), and a leader counts the answers it missed again with its next heartbeat."
 	(stopped or: [ role = #crashed ]) ifTrue: [ ^ self ].
-	[ (self isUnleased and: [ (aMessage at: 2) > self term or: [ #(#requestVote #append #snapshot) includes: aMessage first ] ]) ifTrue: [ ^ self ].
+	[ self isUnleased ifTrue: [ ^ self ].
 	(aMessage first = #requestVote and: [ self hearsLeaderAt: aTime ]) ifTrue: [ ^ self ].
 	(aMessage at: 2) > self term ifTrue: [ self stepDownTo: (aMessage at: 2) into: someActions ].
 	aMessage first = #requestVote ifTrue: [ ^ self grant: aMessage from: aSender at: aTime random: aRandom into: someActions ].
@@ -273,6 +274,7 @@ TesseraRaftNode >> setId: anId peers: someIds group: aGroup store: aStore incarn
 	copies := Dictionary new.
 	unanswered := Dictionary new.
 	heardAt := 0.
+	pausedAt := nil.
 	fence := nil.
 	eligible := nil.
 	eligibleVote := nil.
@@ -345,17 +347,41 @@ TesseraRaftNode >> shortestRounds [
 
 { #category : #running }
 TesseraRaftNode >> timeout: aTime random: aRandom into: someActions [
-	"A timer: a leader's heartbeat when due, a follower's or candidate's election once its deadline passed; a timer that no longer applies does nothing. A leader without a live lease under a fence steps down in memory instead, and stops heartbeating, so that a leased voter can be elected (4f's Q3; leadership stays Raft's, L1702); so does one that no majority has answered for quorumRounds heartbeats (slice 7m), when its next is due."
+	"A timer: a leader's heartbeat when due, a follower's or candidate's election once its deadline passed; a timer that no longer applies does nothing. A leader without a live lease under a fence pauses instead (pauseAt:random:into:); one that no majority has answered for quorumRounds heartbeats steps down when its next is due (slice 7m)."
 	(stopped or: [ role = #crashed ]) ifTrue: [ ^ self ].
-	[ (role = #leader and: [ self isUnleased or: [ aTime >= heartbeatDue and: [ (self isAnsweredWithin: self quorumRounds) not ] ] ]) ifTrue: [
-		role := #follower.
-		leader := nil.
-		someActions add: { #follower. self term }.
-		^ self resetDeadline: aTime random: aRandom into: someActions ].
+	[ self isPaused ifTrue: [ ^ self pauseAt: aTime random: aRandom into: someActions ].
+	pausedAt := nil.
+	(role = #leader and: [ aTime >= heartbeatDue and: [ (self isAnsweredWithin: self quorumRounds) not ] ]) ifTrue: [ ^ self leaveAt: aTime random: aRandom into: someActions ].
 	role = #leader
 		ifTrue: [ aTime >= heartbeatDue ifTrue: [ self heartbeat: aTime into: someActions ] ]
 		ifFalse: [ aTime >= deadline ifTrue: [ self campaign: aTime random: aRandom into: someActions ] ] ]
 		on: TesseraLogFault do: [ :e | e return: (self stopInto: someActions) ]
+]
+
+{ #category : #elections }
+TesseraRaftNode >> leaveAt: aTime random: aRandom into: someActions [
+	"As leader: step down in memory, in my term, and wait for an election deadline."
+	role := #follower.
+	leader := nil.
+	pausedAt := nil.
+	someActions add: { #follower. self term }.
+	self resetDeadline: aTime random: aRandom into: someActions
+]
+
+{ #category : #fencing }
+TesseraRaftNode >> pauseAt: aTime random: aRandom into: someActions [
+	"As leader without a live lease (§6.4.3): send nothing and look again with each heartbeat that would be due, so that the first one goes out once my lease holder took a grant. After the shortest election timeout I step down, for a leased voter to be elected: no follower that heard my last heartbeat stands before then in any case."
+	pausedAt isNil ifTrue: [ pausedAt := aTime ].
+	aTime - pausedAt >= (timing at: 1) ifTrue: [ ^ self leaveAt: aTime random: aRandom into: someActions ].
+	aTime >= heartbeatDue ifTrue: [
+		heartbeatDue := aTime + (timing at: 3).
+		someActions add: { #timer. heartbeatDue } ]
+]
+
+{ #category : #fencing }
+TesseraRaftNode >> isPaused [
+	"Whether I lead and hold no live lease: whoever proposes waits then, until I have one again or step down (pauseAt:random:into:)."
+	^ role = #leader and: [ self isUnleased ]
 ]
 
 { #category : #accessing }

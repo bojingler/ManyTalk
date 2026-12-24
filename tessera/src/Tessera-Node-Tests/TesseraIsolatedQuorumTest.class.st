@@ -69,7 +69,8 @@ TesseraIsolatedQuorumTest >> testAnIsolatedQuorumCommitsUntilItsLeasesEnd [
 		statuses := self statusesOf: quorum ].
 	ended := SystemClock monotonicMillis - began.
 	self assert: made > 3 description: made printString , ' commits of the isolated quorum'.
-	self assert: ended <= (self leaseMillis + 1000).
+	self assert: last <= (self leaseMillis + 500) description: 'the last commit after ' , last printString , ' ms'.
+	self assert: ended <= (self leaseMillis + 3000) description: 'a request sent as the lease ended waits until the leader steps down (TesseraRaftNode isPaused)'.
 
 	self assert: (self waitUntil: [ (self statusesOf: quorum) noneSatisfy: [ :each | (each at: 9) first ] ] millis: self leaseMillis * 2) description: 'both leases end'.
 	after := (self statusesOf: quorum) collect: [ :each | each at: 4 ].

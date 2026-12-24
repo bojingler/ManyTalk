@@ -36,6 +36,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   because its key pair was gone or its directory of keys failed, ended the machine's loop and not
   that opening alone. So a machine that lost its pair did not come back when it was provisioned
   again. Now the opening ends, the operator is told, and the machine enrolls.
+
+  Another was found in what the rotation of the authority's key costs, and is mended too: **a leader
+  whose lease ends waits for the next one in its role**, for at most the shortest election timeout, and
+  what its homes propose waits with it. It stepped down at once before, so that every home stood still
+  for an election, 2.5 to 4 s, where the text allows one round of lease requests (§6.4.3, §7.10). Now it
+  is about a third of a second.
 - **A silent channel is given up after ten seconds** (slice 7n; §6.5.4). Where a path forgets its
   connections, as a firewall does that starts again, or a machine loses its power, nobody is told.
   The system found that out after minutes, and until then a voter was cut off and a caller waited a

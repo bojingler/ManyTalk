@@ -14,7 +14,7 @@ The non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1778): w
 Class {
 	#name : #TesseraNodeLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'connections', 'machines', 'groupNumber', 'ports', 'outgoing', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authority', 'leaseDueAt', 'validations', 'lookups', 'ranges', 'journalLinks', 'keeper', 'sharing', 'toldTrust', 'untold' ],
+	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'connections', 'machines', 'groupNumber', 'ports', 'outgoing', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authority', 'leaseDueAt', 'validations', 'lookups', 'ranges', 'journalLinks', 'paused', 'keeper', 'sharing', 'toldTrust', 'untold' ],
 	#category : 'Tessera-Node'
 }
 
@@ -218,6 +218,7 @@ TesseraNodeLoop >> pass [
 	self readAuthority.
 	self readJournal.
 	raft timeout: self now random: random into: actions.
+	self proposePausedInto: actions.
 	self perform: actions.
 	self serviceLease.
 	self connectPeers.
@@ -249,7 +250,7 @@ TesseraNodeLoop >> perform: someActions [
 
 { #category : #proposing }
 TesseraNodeLoop >> propose: someArguments reply: aCellReference into: someActions [
-	"The home's proposal { type. home. payload }: appended and sent by the voter as leader, answered once it resolves; #lost at once when the voter does not lead or its store refuses the entry, #exhausted at once when the store has no room left for the entry's storage class (§2.4, TesseraLogExhausted), nothing appended. A home has one unresolved entry (§1.2): one of the same home still waiting is answered #lost first; another home's waits on (TM5's slice 5i1)."
+	"The home's proposal { type. home. payload }: appended and sent by the voter as leader, answered once it resolves; #lost at once when the voter does not lead or its store refuses the entry, #exhausted at once when the store has no room left for the entry's storage class (§2.4, TesseraLogExhausted), nothing appended. A home has one unresolved entry (§1.2): one of the same home still waiting is answered #lost first; another home's waits on (TM5's slice 5i1). While a voter that leads has no live lease the proposal waits (pause:reply:)."
 	| owner position |
 	owner := someArguments at: 2.
 	self answerPendingOf: owner with: #lost.
@@ -257,8 +258,27 @@ TesseraNodeLoop >> propose: someArguments reply: aCellReference into: someAction
 		on: TesseraStoreRefused, TesseraLogFault, TesseraLogExhausted
 		do: [ :e | e return: ((e isKindOf: TesseraLogExhausted) ifTrue: [ #exhausted ] ifFalse: [ nil ]) ].
 	position = #exhausted ifTrue: [ ^ self reply: #exhausted to: aCellReference ].
-	position isNil ifTrue: [ ^ self reply: #lost to: aCellReference ].
+	position isNil ifTrue: [ ^ raft isPaused ifTrue: [ self pause: someArguments reply: aCellReference ] ifFalse: [ self reply: #lost to: aCellReference ] ].
 	pending at: owner put: { position first. position last. aCellReference } asReadOnlyCopy
+]
+
+{ #category : #proposing }
+TesseraNodeLoop >> pause: someArguments reply: aCellReference [
+	"The home's proposal waits, nothing appended, while my voter leads without a live lease (TesseraRaftNode isPaused; §6.4.3; TM7's slice 7z): to its home it is an entry whose commit takes a moment, so that it keeps its term. It is proposed once the lease is there (proposePausedInto:), and answered #lost where the voter steps down first. Among the waiting proposals it stands at an index that no commit reaches."
+	| owner |
+	owner := someArguments at: 2.
+	paused at: owner put: someArguments.
+	pending at: owner put: { SmallInteger maxVal. 0. aCellReference } asReadOnlyCopy
+]
+
+{ #category : #proposing }
+TesseraNodeLoop >> proposePausedInto: someActions [
+	"Propose what waited for my voter's lease (pause:reply:), once it does not wait for one any more."
+	(paused isEmpty or: [ raft isPaused ]) ifTrue: [ ^ self ].
+	paused keys asArray do: [ :owner | | arguments waiting |
+		arguments := paused removeKey: owner.
+		waiting := pending removeKey: owner.
+		self propose: arguments reply: (waiting at: 3) into: someActions ]
 ]
 
 { #category : #accessing }
@@ -445,6 +465,7 @@ TesseraNodeLoop >> answerPendingOf: aHome with: aValue [
 	| waiting |
 	waiting := pending at: aHome ifAbsent: [ ^ self ].
 	pending removeKey: aHome.
+	paused removeKey: aHome ifAbsent: [ nil ].
 	self reply: aValue to: (waiting at: 3)
 ]
 
@@ -495,7 +516,8 @@ TesseraNodeLoop >> setAddress: anAddress peers: someIds group: aGroup store: aSt
 	untold := #().
 	leaseDueAt := 0.
 	validations := 0.
-	journalLinks := #()
+	journalLinks := #().
+	paused := Dictionary new
 ]
 
 { #category : #home }

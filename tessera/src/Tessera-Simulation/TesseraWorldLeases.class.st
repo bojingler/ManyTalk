@@ -376,6 +376,17 @@ TesseraWorldLeases >> refusingSuite [
 ]
 
 { #category : #faults }
+TesseraWorldLeases >> endLeases [
+	"Every lease in force ends at once and each voter asks for its next, as where the floor of every machine comes to refuse the credential that signed them all: a key rotation of the authority's machine (§6.4.3, 'A lease whose signer is refused'; the fault #endLeases; TM7's slice 7z). The next grants verify, since TS-0 looks for no key."
+	(holders keys asArray sorted: [ :a :b | a <= b ]) do: [ :node | | holder |
+		holder := holders at: node.
+		holder suite: self refusingSuite.
+		holder suite: TesseraOpenSuite open.
+		dues removeKey: node ifAbsent: [ nil ].
+		self service: node ]
+]
+
+{ #category : #faults }
 TesseraWorldLeases >> refuseSigner: aNode [
 	"From now on and at every boot, aNode's holders refuse the authority's key: the lease it holds ends at once (its holder re-verifies it) and no grant verifies (L2395's rule through TS-0; T38). Its due time is cleared, so that its holder asks at the next service."
 	variants at: aNode put: ((self variantsOf: aNode) copyWith: #refuseSigner).

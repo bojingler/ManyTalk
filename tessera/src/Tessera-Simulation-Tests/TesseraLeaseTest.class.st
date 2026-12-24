@@ -340,3 +340,61 @@ TesseraLeaseTest >> testAStalledValidationIsNotAcknowledged [
 	retry := self submit: (self attempt: #replenish: with: #(1) token: 'r1' session: alice attempt: 2) at: self leader.
 	self assert: retry isCommitted
 ]
+
+{ #category : #tests }
+TesseraLeaseTest >> testLeasesThatEndTogetherCostNoElection [
+	"§6.4.3, 'A lease whose signer is refused', and §7.10, 'A rotation under load', for the authority's machine: where the floor refuses the credential that signed every lease, each home commits again within one round of lease requests. The leader pauses without a lease (TesseraRaftNode isPaused), the request that comes meanwhile waits, and it leads on in its term. The authority is away for 6 seconds, so that a heartbeat falls due without a lease: a leader that stepped down then would cost an election of 15 to 30 seconds. The pause ends with the first heartbeat that is due after the grant."
+	| leaders answer |
+	leaders := self ask: #leaders.
+	self assert: leaders size equals: 1.
+	self assert: (self commits: 'r1' at: self leader).
+	self fault: #(#authority #stop).
+	self fault: #(#endLeases).
+	self runFor: 6000.
+	self assert: self leased isEmpty.
+	self fault: #(#authority #start).
+	answer := self answerTo: 'r2' at: leaders first last.
+	self assert: answer last isCommitted.
+	self assert: answer first <= 9000 description: answer first printString , ' ticks until the next commit'.
+	self assert: self leased size equals: 3.
+	self assert: ((self ask: #leaders) collect: [ :each | each asArray ]) asArray equals: (leaders collect: [ :each | each asArray ]) asArray
+]
+
+{ #category : #tests }
+TesseraLeaseTest >> testARequestWaitsNoLongerThanThePause [
+	"The same with the authority away: no lease comes, the leader steps down once the shortest election timeout has passed, and the request that waited is answered then, uncommitted and with nothing of it in the log. Under the same key it commits once the authority is back."
+	| leader answer last |
+	leader := self leader.
+	self assert: (self commits: 'r1' at: leader).
+	self fault: #(#authority #stop).
+	self fault: #(#endLeases).
+	self runFor: 1.
+	last := self commitsNoted.
+	answer := self answerTo: 'r2' at: leader.
+	self deny: answer last isCommitted.
+	self assert: (answer first between: 14000 and: 20500) description: answer first printString , ' ticks until the answer'.
+	self assert: (self ask: #leaders) isEmpty.
+	self runFor: (self minutes: 1).
+	self assert: self commitsNoted equals: last.
+	self fault: #(#authority #start).
+	self runFor: (self minutes: 2).
+	self assert: (self commits: 'r2' at: self leader)
+]
+
+{ #category : #helpers }
+TesseraLeaseTest >> commitsNoted [
+	"How often a voter noted that its commit index advanced."
+	^ (self ask: #log) count: [ :each | each size = 4 and: [ (each at: 3) = #committed ] ]
+]
+
+{ #category : #helpers }
+TesseraLeaseTest >> answerTo: aToken at: aNode [
+	"{ the ticks until the answer. the answer } to a replenishment under aToken, alice's, delivered to aNode now; the world runs in steps of 100 ticks, for a minute at most."
+	| replies began |
+	replies := SharedQueue new: 4.
+	began := self now.
+	(world request: #invoke:operation:node:at:replyTo: withArguments: { self attempt: #replenish: with: #(1) token: aToken session: alice attempt: 1. #submit:. aNode. began. replies reference } asReadOnlyCopy) observation value.
+	[ replies isEmpty and: [ self now - began < (self minutes: 1) ] ] whileTrue: [ self runFor: 100 ].
+	self deny: replies isEmpty description: 'an answer to ' , aToken.
+	^ { self now - began. replies next }
+]
