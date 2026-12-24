@@ -7,12 +7,69 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-25
+
+ManyTalk 0.9.3, the 0.9 series' third patch release (the administrator's decision D217): main since
+0.9.2, below. It fixes defects that go back to earlier releases, found by comparing the
+specification with the code and in the reviews of the fixes. **One of them can change what a program
+does:** a `^` in a nested block of a parallel task, a future or a fork ended that child as if it had
+succeeded, and a transaction committed what was written before it; now it signals `CannotReturn`, as
+the specification has it. The first entry under "Fixed" says what to write instead. Shared storage
+that a borrower lends on returns to its lender alone, where it was open to everybody afterwards.
+Accesses that wait for borrowed storage are woken when they can go on, keep their turn, and no
+longer wait for each other in a circle. A copy of a range checks the range before it allocates.
+**Images of 0.9.0 to 0.9.2 run as they are**: image format 2, bytecode 2 and runtime layout 12, as
+there; the fixes of the library's own methods come with a rebuilt image (`manytalk build`, or
+`build --project` for an application's). For macOS on Apple Silicon and Windows 11 on x86_64. Built with
+rustc 1.100.1 (20ddd0171 2026-11-25) on both platforms; the archives
+`manytalk-0.9.3-macos-arm64.tar.gz` and `manytalk-0.9.3-windows-x86_64.zip`, which replace 0.9.2's
+as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`,
+`corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents, each with its
+SHA-256 beside it.
+
 ### Changed
 
 - **0.9.2 accepted** (D216) and released; the roadmap moves to 0.10.0.
 
 ### Fixed
 
+- **A `^` in a nested block of a child signals `CannotReturn`** (§5.4, §6.8.8, §11.5, §18.4; ADR-011's
+  amendment on the home of a child's body). In
+  `[ #(1 2) do: [ :x | x > 1 ifTrue: [ ^ x ] ]. 0 ] future value` the `^` ended the future as if it had
+  answered 2. What followed it was skipped without a word, a `parallelDo:` ended normally, and a
+  transaction committed what was written before it. So it was in every kind of child — futures, tasks,
+  forks, parallel collections and reductions, inside a transaction too — wherever the `^` stood in a
+  block that the child's block makes: the block of a `do:`, the receiver or the handler of an `on:do:`,
+  the receiver or the cleanup of an `ensure:`, the block of an `atomic:`. The home of such a block is
+  the method that wrote it, in another process, so the child now signals `CannotReturn`, as it did for
+  a `^` in its own block: it handles the error or fails, and its transaction aborts. A cancelled child
+  whose cleanup performs such a `^` and doesn't handle the error ends failed, no longer cancelled. In
+  0.9.2 and before.
+  - **What to write instead.** End the child's block with the value: `detect:ifNone:` for a search,
+    `ifTrue:ifFalse:` for a choice. Or put the loop with its `^` into a method that the child calls:
+    a `^` returns from the method around it, there as everywhere. A doit, an actor's turn and a block
+    in the process of its method return as before.
+  - `Context >> home` answers `nil` for the body of a child or of a safe callable's invocation and for
+    the blocks made in it, where it answered the body's own context; `isBlockContext` answers true.
+- **A borrow of shared storage that was lent on works, and its return opens the storage to nobody
+  but its lender** (§4.15.2, §4.15.4–4.15.6, §4.16.1; ADR-018's amendment on sub-leases of a
+  storage).
+  A child that holds an exclusive borrow of a `SharedStorage` with `delegation: #partition` can lend
+  the whole storage on to a child of its own. Until now the inner child got `AccessSuspended` for its
+  own reads and writes. When it had returned the storage, everybody could read and write the cells,
+  although the outer borrow was still live. Now the innermost holder reads and writes, everybody
+  else waits or gets `AccessSuspended`, and each return gives the cells back to the next holder
+  outside. The same holds inside a transaction: a closed child that has returned such a storage no
+  longer lets others read what the transaction has not committed. A program that relied on the open
+  storage now gets `AccessSuspended`; it can use `awaitAt:` and `awaitAt:put:`, which wait until every
+  borrow that suspends the access has returned — for a stranger the outer one, too —, or wait for the
+  outer child to end.
+- **A transaction notices when storage it had lent on comes back** (§3.4.1, §16.3; the same
+  amendment). The holder of an exclusive borrow of a `SharedStorage` could read other shared storage
+  in a transaction, get the cells back from a read-only borrow it had issued, write them and commit,
+  although what it had read was no longer current. The transaction now runs again, also when a closed
+  child of it makes the access. 0.9.2's entry on storage that comes back names this case as not
+  covered.
 - **A test of the process list passes with two and three workers**: it took a parallel executor with
   fewer than four workers for the reference executor, on which no member of a collection runs while
   the test asks. The test alone was wrong.
@@ -52,25 +109,6 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   cancellation was enough too: accepted just after the selection, or the binding, it ran the cleanup
   blocks further out with the inner region still selected, or the inner value still bound. In 0.9.2
   and before.
-- **A borrow of shared storage that was lent on works, and its return opens the storage to nobody
-  but its lender** (§4.15.2, §4.15.4–4.15.6, §4.16.1; ADR-018's amendment on sub-leases of a
-  storage).
-  A child that holds an exclusive borrow of a `SharedStorage` with `delegation: #partition` can lend
-  the whole storage on to a child of its own. Until now the inner child got `AccessSuspended` for its
-  own reads and writes. When it had returned the storage, everybody could read and write the cells,
-  although the outer borrow was still live. Now the innermost holder reads and writes, everybody
-  else waits or gets `AccessSuspended`, and each return gives the cells back to the next holder
-  outside. The same holds inside a transaction: a closed child that has returned such a storage no
-  longer lets others read what the transaction has not committed. A program that relied on the open
-  storage now gets `AccessSuspended`; it can use `awaitAt:` and `awaitAt:put:`, which wait until every
-  borrow that suspends the access has returned — for a stranger the outer one, too —, or wait for the
-  outer child to end.
-- **A transaction notices when storage it had lent on comes back** (§3.4.1, §16.3; the same
-  amendment). The holder of an exclusive borrow of a `SharedStorage` could read other shared storage
-  in a transaction, get the cells back from a read-only borrow it had issued, write them and commit,
-  although what it had read was no longer current. The transaction now runs again, also when a closed
-  child of it makes the access. 0.9.2's entry on storage that comes back names this case as not
-  covered.
 - **`awaitAt:` and `awaitAt:put:` on a storage that was lent on no longer wait for each other**
   (§4.14.2; ADR-019's amendment on the waiting accesses' turn). A child that had lent its borrowed
   storage on and waited for it to come back could wait for ever: when another process had begun to
@@ -122,34 +160,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   plain `Error`. A nearer index was refused as it should be, but only after its copy had been
   allocated and charged to a lease's quota. The bounds are checked first now. A range without an
   index (`stop < start`) still answers an empty copy. In 0.9.2 and before.
-- **A `^` in a nested block of a child signals `CannotReturn`** (§5.4, §6.8.8, §11.5, §18.4; ADR-011's
-  amendment on the home of a child's body). In
-  `[ #(1 2) do: [ :x | x > 1 ifTrue: [ ^ x ] ]. 0 ] future value` the `^` ended the future as if it had
-  answered 2. What followed it was skipped without a word, a `parallelDo:` ended normally, and a
-  transaction committed what was written before it. So it was in every kind of child — futures, tasks,
-  forks, parallel collections and reductions, inside a transaction too — wherever the `^` stood in a
-  block that the child's block makes: the block of a `do:`, the receiver or the handler of an `on:do:`,
-  the receiver or the cleanup of an `ensure:`, the block of an `atomic:`. The home of such a block is
-  the method that wrote it, in another process, so the child now signals `CannotReturn`, as it did for
-  a `^` in its own block: it handles the error or fails, and its transaction aborts. A cancelled child
-  whose cleanup performs such a `^` and doesn't handle the error ends failed, no longer cancelled. In
-  0.9.2 and before.
-  - **What to write instead.** End the child's block with the value: `detect:ifNone:` for a search,
-    `ifTrue:ifFalse:` for a choice. Or put the loop with its `^` into a method that the child calls:
-    a `^` returns from the method around it, there as everywhere. A doit, an actor's turn and a block
-    in the process of its method return as before.
-  - `Context >> home` answers `nil` for the body of a child or of a safe callable's invocation and for
-    the blocks made in it, where it answered the body's own context; `isBlockContext` answers true.
 
 ### Known limits
 
-Found while 0.9.2 was being tested, in 0.9.1 as well; 0.9.2's release page names them:
+Found while 0.9.2 was being tested, in 0.9.1 as well:
 - **A process that ends without claiming a transfer result does not cancel its producer** (§4.20.2,
   §4.20.4), which runs to its end. Send the receiver `abandon` before the process ends.
 - **A failure of a parallel collection inside another one is reported without its cause** (§19.11.9):
   `causes` is empty and `isTruncated` answers `false`.
 
-Found after the release, in 0.9.2 and 0.9.1:
+Found since, in 0.9.2 as well:
+- **While a transaction that writes more than about 250 000 slots commits, others that use one of
+  these slots can fail** (ADR-019 D.6). An ordinary access gets a wrong error
+  (`SubscriptOutOfBounds`, or "Improper store into indexable object"), and a transaction that
+  commits at that moment a fatal one that ends its process. Such a commit takes seconds, which is
+  also why they fail: beyond that number its time grows with the square of the slots. Write in
+  several transactions, or let nobody else use the object meanwhile.
 - **An `Outcome` or a `FailureDescription` carries an owned object to another process** (§7.5;
   ADR-011 D.2), where an Array with the same object is refused with `BoundaryViolation`. The other
   process learns the object's class and size; every access to its contents signals `OwnershipError`.
@@ -183,8 +209,19 @@ Found after the release, in 0.9.2 and 0.9.1:
 - **With `--level0`, what follows a message that signals can take the program with it** (§2.6), since
   the process goes on while that message is still pending. Under a handler for `SubscriptOutOfBounds`,
   `'abc' copyFrom: 5 to: 9. Array new: SmallInteger maxVal` ends the process with "allocation failed",
-  with either form of the option, and `'abc' copyFrom: 5 to: 9. [ true ] whileTrue` loops for ever with
-  `--level0` alone. Without the option, the default, both reach the handler.
+  with either form of the option, and `'abc' copyFrom: 5 to: 9. [ true ] whileTrue` loops with `--level0`
+  alone until somebody cancels its task. Without the option, the default, both reach the handler.
+- **The full performance baseline was not measured again** (D207, D217): 0.8.0's stands, and the
+  next one comes with 0.10.0. The release gate runs the three scaling checks again; in 0.9.2's they
+  read 10.58 times for G.5, 9.16 for Q.2 and 3.90 for D38's row.
+- 0.9.2's other limits still hold, but for the return of a read-only borrow to a transaction, which
+  is fixed: a transaction that handles `AccessSuspended` and then repeats the access commits having
+  seen both states; a value that another process completes while a transaction holds a reference to
+  it is read as completed; a `^` out of an `ensure:` block commits a transaction that an error was
+  aborting; an owner can allocate into a region it has lent as a whole; an error whose payload
+  shares its parts more than 12 levels deep arrives as `TransactionFailure`; returning an allocation
+  lease inside a nested `select:during:` signals `OwnershipError` at the end of the inner block; and
+  0.9.1's.
 
 ## [0.9.2] - 2026-12-24
 
