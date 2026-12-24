@@ -35,8 +35,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **A `Warning` or `Notification` forwarded inside `atomicNested:` aborts the enclosing transaction**
   (§18.1; ADR-019 L.1). Forwarded with `pass`, `outer` or `signal` and accepted by no handler of the
   transaction, it left the nested block alone: the enclosing transaction ran its default action and
-  committed without the nested block's part, and a handler outside was never asked. An `Error` was
-  not concerned, nor a transaction without `atomicNested:`. In 0.9.2 and before.
+  committed without the nested block's part, and a handler outside was never asked. The member of a
+  parallel collection that forwards one in a nested block of its own fails now, as without the
+  nested block. An `Error` was not concerned, nor a subclass without an escape schema, which crosses
+  as a `TransactionFailure`, nor a transaction without `atomicNested:`. In 0.9.2 and before.
 - **A cancelled test run loses no running test.** A cancel that arrived after `TestRunner` had spawned
   a test's process and before it held the task ended the run without cancelling the test, which went
   on unnamed by the run (`stillRunning`). A cancel may be delivered at any scheduling safe point
@@ -63,6 +65,16 @@ Found after the release, in 0.9.2 and 0.9.1:
 - **A cancellation is lost where a `ScheduleScript` holds the acceptor of a transactional
   collection** at `#childEstablished` when it is requested: the process ends as succeeded. Without a
   script there is no such hold.
+- **An exception without an escape schema loses its class's name where it leaves an `atomicNested:`
+  block and the transaction around it** (§18.2, ADR-019 L.1): `tag` of the `TransactionFailure` is
+  `#TransactionFailure` instead of the name, and a `Notification` counts as an error, so that with no
+  handler outside the process ends where `atomic:` alone answers nil. Declare an escape schema.
+- **`temporaryDisjointRangesOf:specifications:` takes any object with two fields for a pair of start
+  and length** (§4.23.3): `2 to: 4` describes four slots from the second, not the second to the
+  fourth. Give Arrays of two integers.
+- **A refused `shallowCopy` stays charged to an allocation lease's quota** (§27.6.3, ADR-018 C.6):
+  the copy of an object that may not enter the region, one that holds a block say, signals
+  `BoundaryViolation` as it should, and enough of them exhaust the quota.
 
 ## [0.9.2] - 2026-12-24
 

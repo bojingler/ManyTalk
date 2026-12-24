@@ -1470,7 +1470,7 @@ decision on open question 9 added to the Foundation (roadmap D33):
   a layer is within the enclosing transaction (§18.1), so the reconstruction a layer's abort signals
   is a forwarded exception there. The test is the record of the boundary (L.5) and the abort's own
   continuation (`AfterFault`) under the running `signal` (`Interpreter::signalled_by_an_abort`); the
-  same exception signalled again by the program is not forwarded.
+  same exception signalled again by the program, once that signal has ended, is not forwarded.
 - **Every other exception crosses.** An `Error`, SUnit's `TestFailure` and `TestSkipped`, a plain
   `Exception` — any exception but a `Warning` or `Notification` — that no in-scope handler accepted
   is intercepted before any handler-selection predicate of the receiving domain runs (§18.2: "when
