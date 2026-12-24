@@ -146,10 +146,12 @@ impl Session {
         let wrapped = format!("^ [ {source} ] value printString");
         match self.eval(&wrapped) {
             Run::Done(v) => String::from_utf8_lossy(self.heap.bytes(v)).into_owned(),
-            Run::Terminated(Termination::Unhandled(exception)) => panic!(
-                "{source}: unhandled {}",
-                self.interp.class_name_of(&self.heap, exception)
-            ),
+            Run::Terminated(Termination::Unhandled(mt_process::Failed { exception, .. })) => {
+                panic!(
+                    "{source}: unhandled {}",
+                    self.interp.class_name_of(&self.heap, exception)
+                )
+            }
             other => panic!("{source}: {other:?}"),
         }
     }
@@ -272,7 +274,7 @@ fn every_process_parked_with_a_watcher_among_them_is_a_deadlock() {
             report.contains(&format!("process {} waiting for low space", s.last_pid)),
             "{report}"
         ),
-        Run::Terminated(Termination::Unhandled(exception)) => {
+        Run::Terminated(Termination::Unhandled(mt_process::Failed { exception, .. })) => {
             panic!("unhandled {}", s.interp.class_name_of(&s.heap, exception))
         }
         other => panic!("{other:?}"),

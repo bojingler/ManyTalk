@@ -208,6 +208,30 @@ pub fn declare(
     Ok(Ok(copy.filter(|&copy| is_supported(interp, heap, copy))))
 }
 
+/// The declaration of a restart that resumes a signal, as an offer lists it: one parameter `value` of
+/// `kind`, the Symbol by which an escape schema names it (§19.12.2).
+pub fn of_resumption(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    kind: Oop,
+) -> Result<Oop, VmError> {
+    let mark = interp.scratch.len();
+    interp.scratch.push(kind);
+    let built = interp.intern(heap, process, b"value").and_then(|name| {
+        let kind = std::mem::replace(&mut interp.scratch[mark], name);
+        interp.scratch.push(kind);
+        literal_of_the_last(interp, heap, process, 2)?;
+        literal_of_the_last(interp, heap, process, 1)
+    });
+    let declaration = interp.scratch[mark];
+    interp.scratch.truncate(mark);
+    match built? {
+        true => Ok(declaration),
+        false => Err(VmError::Layout("the kind of a resumption value")),
+    }
+}
+
 /// Whether the pairs of `declaration`, a completed value, have Symbols of their own as names and
 /// supported kinds.
 fn is_supported(interp: &Interpreter, heap: &Heap, declaration: Oop) -> bool {

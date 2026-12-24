@@ -264,7 +264,9 @@ impl Session {
     fn answer(&self, run: &Run) -> String {
         match run {
             Run::Done(v) if v.is_reference() => String::from_utf8_lossy(self.heap.bytes(*v)).into(),
-            Run::Terminated(Termination::Unhandled(e)) => self.unhandled(*e),
+            Run::Terminated(Termination::Unhandled(mt_process::Failed {
+                exception: e, ..
+            })) => self.unhandled(*e),
             other => format!("{other:?}"),
         }
     }
@@ -274,7 +276,9 @@ impl Session {
     fn outcome(&self, step: Step) -> String {
         match step {
             Step::Done(v) if v.is_reference() => String::from_utf8_lossy(self.heap.bytes(v)).into(),
-            Step::Terminated(Termination::Unhandled(e)) => self.unhandled(e),
+            Step::Terminated(Termination::Unhandled(mt_process::Failed {
+                exception: e, ..
+            })) => self.unhandled(e),
             other => format!("{other:?}"),
         }
     }

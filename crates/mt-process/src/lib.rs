@@ -131,9 +131,9 @@ pub use attempt::{
     Attempt, AttemptKind, ChainMarks, Labels, Layer, MemberLink, MemberMode, RetryWait,
 };
 pub use frame::{
-    AtomicPhase, ChildPhase, ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef, FrameStack,
-    Level0Phase, Marker, NativeKind, NestedPhase, Pending, ReExecuteWait, RuleScope, ScopePhase,
-    TempLocation, Termination,
+    AtomicPhase, ChildPhase, ExitTransfer, Failed, FaultCompletion, Frame, FrameKind, FrameRef,
+    FrameStack, Level0Phase, Marker, NativeKind, NestedPhase, Pending, ReExecuteWait, RuleScope,
+    ScopePhase, TempLocation, Termination,
 };
 pub use level0::{DropCause, LEVEL0_SLOTS, Level0Issue, Level0Ref, Level0State, Level0Table};
 pub use mt_authority::PendingKey;
@@ -1139,7 +1139,7 @@ impl Process {
     pub fn continue_cancellation(&mut self, failure: Oop, nil: Oop) {
         self.cancel.mask_depth += 1;
         self.push_native_fresh(
-            NativeKind::UnwindContinue(Pending::Terminate(Termination::Unhandled(failure))),
+            NativeKind::UnwindContinue(Pending::Terminate(Termination::Unhandled(failure.into()))),
             Marker::CancellationCleanup,
             nil,
         );
@@ -1556,8 +1556,8 @@ impl Process {
         if let ProcessState::Finished(v) = &mut self.state {
             visitor(v);
         }
-        if let ProcessState::Terminated(Termination::Unhandled(e)) = &mut self.state {
-            visitor(e);
+        if let ProcessState::Terminated(Termination::Unhandled(failed)) = &mut self.state {
+            failed.trace(visitor);
         }
     }
 }
@@ -1807,7 +1807,7 @@ mod tests {
         // and those a failure runs that left one; no other transfer's, a failure's inside such a
         // cleanup included.
         let cancelled = Pending::Terminate(Termination::Cancelled);
-        let unhandled = Pending::Terminate(Termination::Unhandled(int(9)));
+        let unhandled = Pending::Terminate(Termination::Unhandled(int(9).into()));
         let ensure = |p: &mut Process| {
             p.stack.extend([int(0), int(42)]);
             method_frame(p, 1, 1);
@@ -2054,7 +2054,7 @@ mod tests {
         // Slice NF1 (§18.4, §18.5): the boundary nearest below decides, for the completion of a
         // handler with the handler below it; another transfer's cleanup, and one inside a cleanup
         // of the exit, has no mark.
-        let unhandled = Pending::Terminate(Termination::Unhandled(int(9)));
+        let unhandled = Pending::Terminate(Termination::Unhandled(int(9).into()));
         let returning = Pending::Return {
             home: FrameRef {
                 index: 0,
@@ -2283,12 +2283,12 @@ mod tests {
         p.stack.push(int(0));
         method_frame(&mut p, 0, 0);
         p.alloc_authorities.push(int(8));
-        p.state = ProcessState::Terminated(Termination::Unhandled(int(9)));
+        p.state = ProcessState::Terminated(Termination::Unhandled(int(9).into()));
         let mut visited = 0;
         p.trace(Visit::Read, &mut |_| visited += 1);
         // object + 1 stack slot + 7 frame fields + 1 authority + 1 binding pair (2) + 1 local
-        // pair (2) + the terminating exception.
-        assert_eq!(visited, 1 + 1 + 7 + 1 + 2 + 2 + 1);
+        // pair (2) + the terminating exception and its offer.
+        assert_eq!(visited, 1 + 1 + 7 + 1 + 2 + 2 + 2);
         assert_eq!(Cancellation::default().mask_depth, 0);
         let word = Arc::new(AtomicBool::new(false));
         let mut shared = Cancellation::with_handle(Arc::clone(&word));
@@ -2399,9 +2399,9 @@ mod tests {
         // ids only. Neither variant grows a frame.
         let mut exit = NativeKind::AtomicBoundary {
             phase: AtomicPhase::Exit {
-                transfer: ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(int(
-                    40,
-                )))),
+                transfer: ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(
+                    int(40).into(),
+                ))),
             },
         };
         let mut committed = NativeKind::AtomicBoundary {
@@ -2442,7 +2442,7 @@ mod tests {
         for kind in [&mut exit, &mut committed, &mut retry, &mut wait] {
             kind.trace(&mut |o| seen.push(*o));
         }
-        assert_eq!(seen, [int(40), int(39), int(41)]);
+        assert_eq!(seen, [int(40), Oop::NULL, int(39), int(41)]);
         let mut body = NativeKind::AtomicBoundary {
             phase: AtomicPhase::Body,
         };

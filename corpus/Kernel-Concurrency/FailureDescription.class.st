@@ -111,7 +111,10 @@ FailureDescription >> causes [
 
 { #category : #accessing }
 FailureDescription >> reason [
-	"The §27.6.4 reason Symbol of a minimal failure, else nil."
+	"The §27.6.4 reason Symbol of a minimal failure. In the summary of an offer that has no fields the
+	first cause: #noSchema, the class of the exception declares none; #withheldField, not everybody may
+	have the value of a field and the schema names no alternative; #tooLarge, a value does not fit and
+	the schema names no alternative (§19.12.3). Else nil."
 	^ reason
 ]
 
@@ -123,8 +126,17 @@ FailureDescription >> origin [
 { #category : #accessing }
 FailureDescription >> lapsedOffer [
 	"The OfferDescription of the restarts that were on offer where the failure left its process or
-	transaction, or nil (§19.12.11)."
+	transaction (§19.12.11); nil where there was none, and where it could not be described
+	(isOfferOmitted)."
 	^ lapsedOffer == true ifTrue: [ nil ] ifFalse: [ lapsedOffer ]
+]
+
+{ #category : #testing }
+FailureDescription >> isOfferOmitted [
+	"Whether restarts were on offer and could not be described, as memory for reporting was exhausted
+	(§19.12.15, §27.6.4): lapsedOffer is nil then, and does not mean that nothing was offered. A
+	minimal failure has this from the flag OFFER_OMITTED of its record, which needs no memory."
+	^ lapsedOffer == true
 ]
 
 { #category : #accessing }

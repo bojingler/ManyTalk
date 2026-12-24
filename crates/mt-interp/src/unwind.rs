@@ -48,8 +48,8 @@ use mt_core::layout::{class_object, context, well_known_classes};
 use mt_core::{ClassIndex, Oop};
 use mt_heap::Heap;
 use mt_process::{
-    FaultCompletion, FrameKind, FrameRef, HandlerActivation, Marker, NativeKind, Pending, Process,
-    ProcessState, Termination,
+    Failed, FaultCompletion, FrameKind, FrameRef, HandlerActivation, Marker, NativeKind, Pending,
+    Process, ProcessState, Termination,
 };
 
 use crate::placeholders::{exception_object, global_names};
@@ -209,7 +209,9 @@ impl Interpreter {
                 Some(i) => i,
                 None => return Step::Error(VmError::Layout("restart frame vanished")),
             },
-            Pending::Forward { handler, .. } => match process.live_index(handler) {
+            Pending::Forward {
+                index, generation, ..
+            } => match process.live_index(FrameRef { index, generation }) {
                 Some(i) => i,
                 None => return Step::Error(VmError::Layout("handler frame vanished")),
             },
@@ -729,6 +731,7 @@ impl Interpreter {
     /// the unwind reaches the boundary frame, which exports, rolls back and signals the
     /// reconstruction below itself. With `forwarder`, a handler established below the boundary
     /// that forwards the exception from inside, the search goes on below that handler (§18.5).
+    /// Between the interception and the unwinding lies the scope's offer point (§19.12.7).
     pub(crate) fn abort_boundary_crossing(
         &mut self,
         heap: &mut Heap,
@@ -739,13 +742,13 @@ impl Interpreter {
         if let Some(step) = self.abort_intercepted(heap, process) {
             return step;
         }
+        let failed = match self.offer_point(heap, process, exception) {
+            Ok(failed) => failed,
+            Err(step) => return step,
+        };
         let pending = match forwarder {
-            Some(Forwarder { handler, pass }) => Pending::Forward {
-                handler,
-                exception,
-                pass,
-            },
-            None => Pending::Terminate(Termination::Unhandled(exception)),
+            Some(Forwarder { handler, pass }) => Pending::forward(handler, pass, failed),
+            None => Pending::Terminate(Termination::Unhandled(failed)),
         };
         self.unwind(heap, process, pending)
     }
@@ -1482,7 +1485,8 @@ impl Interpreter {
         self.alloc(heap, process, request)
     }
 
-    /// `unhandledException`: reports through the host and terminates the process after its
+    /// `unhandledException`: the offer point of the process body, or of the transaction whose code
+    /// asks for it (§19.12.4); then reports through the host and terminates the process after its
     /// cleanups (§8.3).
     pub(crate) fn unhandled(
         &mut self,
@@ -1490,19 +1494,27 @@ impl Interpreter {
         process: &mut Process,
         exception: Oop,
     ) -> Step {
-        let report = self.describe_exception(heap, process, exception);
-        // The report may wait for its reader: the exception is held in the scratch meanwhile.
+        let failed = match self.offer_point(heap, process, exception) {
+            Ok(failed) => failed,
+            Err(step) => return step,
+        };
+        let report = self.describe_exception(heap, process, failed.exception);
+        // The report may wait for its reader: the exception, and what was offered with it, are held
+        // in the scratch meanwhile.
         let mark = self.scratch.len();
-        self.scratch.push(exception);
+        self.scratch.extend([failed.exception, failed.offer]);
         self.in_host(heap, process, |host| {
             host.report_unhandled(&report);
         });
-        let exception = self.scratch[mark];
+        let failed = Failed {
+            exception: self.scratch[mark],
+            offer: self.scratch[mark + 1],
+        };
         self.scratch.truncate(mark);
         self.unwind(
             heap,
             process,
-            Pending::Terminate(Termination::Unhandled(exception)),
+            Pending::Terminate(Termination::Unhandled(failed)),
         )
     }
 

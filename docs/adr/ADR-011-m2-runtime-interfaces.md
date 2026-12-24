@@ -4765,3 +4765,12 @@ process that returns, fails or is cancelled; forty producers; a claimed result's
 `mt-ledger`, `a_termination_asks_every_producer_that_has_not_published_to_cancel`: the order of the word
 and the wake, no lock held, and who is not asked. All but the tests of who is not asked fail without
 the change.
+
+## Amendment (a failure description with the offer that lapsed, 2026-12-24)
+
+Foundation 0.10.0, §19.12; [ADR-041](ADR-041-restart-offers.md) H. The encoder of F.2 receives a `Failed`: the
+exception, and the record of the restarts that its process or transaction offered. Where there is one it
+makes an `OfferDescription` with a second description of the exception, the summary, in the same payload
+(`mt_facilities::offers`). `FailureDescription` has three slots more: `lapsedOffer`, and in a summary
+`exceptionClass` and `withheld`. `IndependentFailure` and the typed reconstruction answer `lapsedOffer`
+too. A process that offers nothing pays a walk over its frames when an exception ends it.

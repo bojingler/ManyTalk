@@ -92,6 +92,14 @@
 //! `SharedRegion` (well-known class 75) is a protocol object of the class table: it passes and
 //! stops the walk (§4.14.5).
 //!
+//! **A failure summary** (§19.12.3; ADR-041 H.2) is judged by [`Mode::Summary`], whoever receives
+//! it: what it holds may only describe. After rule 0's abort boundary, completed values, read-only
+//! objects and classes pass as above, and of the protocol objects a `Process`, which is an identity
+//! and nothing more; region, whole-region and transfer-unit descriptors are read-only objects that
+//! hold such parts only. Everything else fails: what gives access where repeated sharing admits it
+//! ([`Violation::GivesAccess`]) — a shared reference, an actor reference, a future, a safe callable,
+//! a cancellation capability, an object of the image's shared domain —, and what fails anyway.
+//!
 //! **The decider** (ADR-020 D.3, A.3; slices M6.0 and WS-A10.1): the boundary checks —
 //! [`validate`] (a shared store, a child's or an actor's arguments, an export's recipient checks),
 //! [`validate_store_into`] (a store into lent storage, ADR-018 B.4 step 5), [`validate_result`] (a
@@ -142,6 +150,7 @@ fn boundary_decider(verdict: Result<(), Violation>) -> Decided<Result<(), Violat
             | Violation::Context
             | Violation::Exception
             | Violation::TransferDescriptorOutsidePublication
+            | Violation::GivesAccess
             | Violation::TooLarge
             | Violation::PlanUnderLease,
         ) => Decider::None,
@@ -226,6 +235,9 @@ pub enum Mode {
     RepeatedSharing,
     /// The reference travels with a transfer unit: references into the unit's region pass.
     Transfer,
+    /// The reference becomes part of a failure summary, which any process may hold (§19.12.3): it
+    /// must only describe, and give nobody access to anything.
+    Summary,
 }
 
 /// Why a reference may not cross (ADR-011 D.2; the corpus signals `BoundaryViolation`).
@@ -252,6 +264,9 @@ pub enum Violation {
     Exception,
     /// A `TransferResult` outside the publication of its unit (§7.5).
     TransferDescriptorOutsidePublication,
+    /// In a failure summary ([`Mode::Summary`]), a reference that does more than describe
+    /// (§19.12.3).
+    GivesAccess,
     /// A reference into a unit in escrow (§4.19).
     Escrowed,
     /// A reference into a discarded unit (§4.20.1).
@@ -299,6 +314,9 @@ impl Violation {
             }
             Violation::TransferDescriptorOutsidePublication => {
                 "a TransferResult crosses only as the result of a transfer-mode child"
+            }
+            Violation::GivesAccess => {
+                "a failure summary cannot hold a reference that gives its holder access"
             }
             Violation::Escrowed => "a reference into a unit in escrow cannot cross the boundary",
             Violation::Discarded => "a reference into a discarded unit cannot cross the boundary",
@@ -355,6 +373,9 @@ pub struct BoundaryKinds {
     exception: Option<ClassIndex>,
     /// `TransferResult`.
     transfer_result: Option<ClassIndex>,
+    /// The classes whose instances the runtime makes and that are an identity and nothing more:
+    /// `Process` (§8.11.7) and those of `true` and `false`.
+    identities: Vec<ClassIndex>,
     /// `Metaclass`: the class of every class object's class, so that class objects are
     /// recognised structurally.
     metaclass: Option<ClassIndex>,
@@ -401,6 +422,7 @@ impl BoundaryKinds {
             context: lookup(w::CONTEXT),
             exception: lookup(w::EXCEPTION),
             transfer_result: lookup(w::TRANSFER_RESULT),
+            identities: collect(&[w::PROCESS, w::TRUE_CLASS, w::FALSE_CLASS]),
             metaclass: lookup(w::METACLASS),
             plan_elements: collect(&[w::BORROW_REQUEST, w::ALLOCATION_REQUEST]),
         }
@@ -459,6 +481,29 @@ impl BoundaryKinds {
     fn unit_member(&self, heap: &Heap, class: Option<ClassIndex>) -> Result<Next, Violation> {
         if class.is_some_and(|class| self.is_exception_class(heap, class)) {
             return Err(Violation::Exception);
+        }
+        Ok(Next::Descend)
+    }
+
+    /// The verdict for `oop` in a failure summary ([`Mode::Summary`]): completed values and
+    /// read-only identity objects by what they hold, classes, process identities, `nil` and the
+    /// booleans as they are.
+    fn described(&self, heap: &Heap, oop: Oop) -> Result<Next, Violation> {
+        let class = heap.class_index_of(oop);
+        let among = |classes: &[ClassIndex]| class.is_some_and(|class| classes.contains(&class));
+        let tag = heap.tag(oop);
+        let fixed = tag == Tag::RUNTIME || tag.0 == IMAGE_SHARED_TAG;
+        if oop == heap.nil()
+            || (fixed && among(&self.identities))
+            || self.is_class_object(heap, oop)
+        {
+            return Ok(Next::Stop);
+        }
+        let refused = among(&self.owner_bound)
+            || among(&self.reject)
+            || (class.is_some() && class == self.transfer_result);
+        if tag != Tag::VALUE || refused {
+            return Err(Violation::GivesAccess);
         }
         Ok(Next::Descend)
     }
@@ -592,6 +637,9 @@ fn classify(
         } else {
             Err(Violation::DiscardedAllocation)
         };
+    }
+    if mode == Mode::Summary {
+        return kinds.described(heap, oop);
     }
     let class = heap.class_index_of(oop);
     let tag = heap.tag(oop);
@@ -1244,6 +1292,42 @@ mod tests {
         assert_eq!(w.shared(thing_class), Ok(()), "a class object passes");
         let thing_metaclass = w.class_objects[META_OF_THING];
         assert_eq!(w.shared(thing_metaclass), Ok(()), "a metaclass passes");
+    }
+
+    #[test]
+    fn a_summary_holds_what_gives_no_access() {
+        // §19.12.3; ADR-041 H.2. Whoever receives it, the owner of the storage too.
+        let mut w = World::new();
+        let summary = |w: &World, root| w.check(root, Recipient::Repeated, Mode::Summary);
+        let refused = Err(Violation::GivesAccess);
+        let tag_a = w.tag_a();
+        let owned = w.object(THING, tag_a, &[]);
+        let process = w.object(PROCESS, Tag::RUNTIME, &[owned]);
+        let nil = w.heap.nil();
+        let class_object = w.class_objects[THING];
+        let descriptor = w.object(ARRAY, Tag::VALUE, &[class_object, nil]);
+        let value = w.value(&[process, class_object, descriptor, nil]);
+        for described in [process, class_object, descriptor, value, nil] {
+            assert_eq!(summary(&w, described), Ok(()));
+        }
+        // What repeated sharing admits and what gives access: a capability, shared storage.
+        let future = w.object(FUTURE, Tag::RUNTIME, &[]);
+        let shared = w.object(THING, Tag(IMAGE_SHARED_TAG), &[]);
+        for capability in [future, shared] {
+            assert_eq!(w.shared(capability), Ok(()));
+            let held = w.value(&[capability]);
+            assert_eq!(summary(&w, capability), refused);
+            assert_eq!(summary(&w, held), refused);
+        }
+        // What no boundary admits, the read-only descriptor of a transfer's result among it.
+        let task = w.object(TASK, Tag::RUNTIME, &[]);
+        let closure = w.object(CLOSURE, tag_a, &[]);
+        let result = w.object(RESULT, Tag::VALUE, &[]);
+        for other in [owned, task, closure, result] {
+            assert_eq!(summary(&w, other), refused);
+        }
+        let own = Recipient::Owner(Domain::Process(1));
+        assert_eq!(w.check(owned, own, Mode::Summary), refused);
     }
 
     #[test]

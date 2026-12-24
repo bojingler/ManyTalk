@@ -22,7 +22,8 @@ ConformanceTransferExhaustionTest covers a transfer that leaves a transaction (F
 ADR-040 F.3): a shortage of what it carries is reported at the send, and nothing is allocated after its
 first rollback (#transferExtract, #transferPerform). ConformanceRestartExhaustionTest covers the
 establishment of an offerable restart (§5.5.2; ADR-041 D): a shortage in the copy of its declaration
-establishes nothing (#restartDeclare).
+establishes nothing (#restartDeclare). ConformanceOfferExhaustionTest covers the offers of a failing
+block (F-34.3-752; §19.12.15; ADR-041 H.3): one that cannot be described is missing with a mark.
 ConformanceLevel0ExhaustionTest covers stage 8's row 6 of §27.6.10, 'After an ordinary Level 0
 effect is published' (X-27.6.10-06; ADR-028 F.2), under manytalk --level0=broad in the
 fault-injection build: the admission class failing the chain's bookkeeping after a release and
@@ -38,4 +39,4 @@ feature fault-injection (cargo build --release --features fault-injection -p man
 the primitive answers #notAvailable and every test skips (TestCase >> skip:, the results status
 skipped with the message 'needs feature fault-injection'), which tools/conformance_results.py
 never counts as passing."
-Package { #name : #'Conformance-Exhaustion', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transfer', #'Kernel-Ownership', #'Kernel-Structured', #'Kernel-Actors' ] }
+Package { #name : #'Conformance-Exhaustion', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transfer', #'Kernel-Ownership', #'Kernel-Structured', #'Kernel-Actors', #'Conformance-Schemas' ] }

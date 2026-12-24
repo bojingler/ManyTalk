@@ -71,6 +71,28 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   that a child may not have, such as an Array of its creator, is refused with `BoundaryViolation` before
   there is a child, for an empty collection as well. A safe callable and a generator take no plan. No
   entry is applied yet.
+- **A failure tells what was on offer: `lapsedOffer`** (§19.12.3, §19.12.11; ADR-041 H;
+  `docs/programming-model/37-hidden-offer.md`, `38-withheld-ledger.md`). When an exception leaves a
+  transaction, a closed child or a process, the restarts established there with
+  `withRestart:offering:do:` have ended. The exception that the receiver handles, and the
+  `FailureDescription` of an outcome or an aggregate, now answer an `OfferDescription`: `restarts`,
+  innermost first, with names, reports and parameters; `origin`, `position`, `disposition`; and
+  `summary`, a description of the failure for every reader. `lapsedOffer` is `nil` where nothing was
+  offered. `isOfferOmitted` is true where memory was too short to describe the offer.
+  - **`#resume` is offered** when the class's escape schema names a kind, `#resumption : #scalar`, and
+    its `isResumable` does nothing but answer `true`.
+  - **The summary gives nobody access.** Objects of a process, shared storage, actors, futures, safe
+    callables and capabilities are left out, although the failure itself may have them. The schema says
+    what stands there instead, `#summary : { #ledger : #absent, #owner : #typeTag }`, and `withheld` names
+    the fields. A field without an alternative, and a class without a schema, make a summary without
+    fields (`isFallback`), whose `reason` says why. The restarts are on offer all the same. The offer
+    crosses every boundary, also where the failure does not.
+  - **An offer cannot be answered yet.** That a plan answers one, and the offers of a waiting child,
+    follow. `answer:`, `answer:with:`, `answer:withArguments:` and `decline`, sent to a description,
+    signal `TransactionBoundaryError` for the offer of a transaction, else `OfferStateError`.
+  - **Known limit.** The specification lets a summary keep every footprint descriptor. ManyTalk keeps that
+    of a whole region. The descriptor of a range or a subregion holds the object it covers, and that of a
+    shared storage a reference to it, so these are left out like any object of a process (ADR-041 H.2).
 - **A restart outside a transaction, chosen inside it, abandons the transaction** (§18.5; ADR-040 F;
   `docs/programming-model/36-restart-out-of-a-transaction.md`). `[ Transaction atomic: [ … ] ]
   withRestart: #refuse do: [ :reason | reason ]`: when a handler in the transaction sends
@@ -118,6 +140,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **Rebuild your images.** The runtime layout is 14 and the image format 3: an image of 0.9 holds its
   literals as Arrays and is refused with the remedy, `manytalk build` (ADR-042 B). The bytecode is
   unchanged.
+- **A restart of a discarded transaction, chosen through its failure, signals
+  `TransactionBoundaryError`** (§18.3, §18.5) where the failure's offer lists the name and the receiver
+  has no restart of that name. A name that nobody offered signals `RestartSelectionError`, as before.
 - **`Exception` has a fourth instance variable, `lapsedOffer`** (§19.12.11; ADR-041 H). It belongs to
   the runtime, as `signalContext` and `cause` do: an escape schema does not list it. A subclass of
   yours that declares an instance variable of that name is refused as a duplicate; rename yours.

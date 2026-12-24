@@ -1281,7 +1281,8 @@ pub mod transaction_failure {
     pub const SIGNAL_CONTEXT: usize = super::exception_object::SIGNAL_CONTEXT;
     /// `cause`.
     pub const CAUSE: usize = super::exception_object::CAUSE;
-    /// `lapsedOffer`: `nil`; the one of the [`DESCRIPTION`] counts.
+    /// `lapsedOffer`: what the [`DESCRIPTION`] has; under exhaustion `true` where an offer was omitted
+    /// (§27.6.4), else `nil`.
     pub const LAPSED_OFFER: usize = super::exception_object::LAPSED_OFFER;
     /// The `FailureDescription` the export produced (the tag, the explicitly converted payloads,
     /// `isOmitted`, `isTruncated`, the bounded causes), or `nil` under exhaustion.
@@ -1407,7 +1408,9 @@ pub mod failure_description {
     pub const OMITTED: usize = 7;
     /// Boolean: text, a sequence or the causes were cut, or a value did not fit.
     pub const TRUNCATED: usize = 8;
-    /// Symbol: the §27.6.4 reason when the description stands for a minimal failure, else `nil`.
+    /// Symbol: the §27.6.4 reason when the description stands for a minimal failure, in the fallback
+    /// summary of an offer why it has no field (`#noSchema`, `#withheldField`, `#tooLarge`), else
+    /// `nil`.
     pub const REASON: usize = 9;
     /// SmallInteger: the origin code of the failure.
     pub const ORIGIN: usize = 10;

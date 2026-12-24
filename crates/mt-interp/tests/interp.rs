@@ -2009,7 +2009,9 @@ fn unhandled_errors_terminate_the_process_after_its_cleanups_and_are_reported() 
         &[ps(), send(0, 0), ret()],
     );
     let run = w.run("Script", "boom");
-    let Step::Terminated(Termination::Unhandled(e)) = run.step else {
+    let Step::Terminated(Termination::Unhandled(mt_process::Failed { exception: e, .. })) =
+        run.step
+    else {
         panic!("{:?}", run.step)
     };
     assert_eq!(w.class_name(e), "Error");
@@ -2034,7 +2036,9 @@ fn unhandled_errors_terminate_the_process_after_its_cleanups_and_are_reported() 
         "ensure: ran before termination"
     );
     let run = w.run("Script", "dnuUnhandled");
-    let Step::Terminated(Termination::Unhandled(e)) = run.step else {
+    let Step::Terminated(Termination::Unhandled(mt_process::Failed { exception: e, .. })) =
+        run.step
+    else {
         panic!("{:?}", run.step)
     };
     assert_eq!(w.class_name(e), "MessageNotUnderstood");

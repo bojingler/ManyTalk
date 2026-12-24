@@ -10,6 +10,11 @@ nothing, change nothing and reach nothing that the failure mentions: my summary 
 access. The pending offer and the lapsed one have a description each; isSameOfferAs: tells that they
 belong together. isTruncated says that there were more restarts than I list, or that a report was cut.
 
+What an exception may do is part of what it offers: a signal that can be resumed offers #resume, first
+of all, when the escape schema of its class names the kind of the value (#resumption) and the class
+answers isResumable with a plain true. Neither is evaluated: nothing of the program runs while I am
+made. I hold at most 32 restarts, with reports of the length that a failure's texts may have.
+
 Only the runtime makes me. I am a read-only identity object."
 Class {
 	#name : #OfferDescription,
@@ -70,6 +75,41 @@ OfferDescription >> isSameOfferAs: anOfferDescription [
 OfferDescription >> isTruncated [
 	"Whether there were more restarts than I list, or a report text was cut."
 	^ truncated
+]
+
+{ #category : #answering }
+OfferDescription >> answer: aName [
+	"I am no offer but the description of one: see refuseAnswer."
+	^ self refuseAnswer
+]
+
+{ #category : #answering }
+OfferDescription >> answer: aName with: anObject [
+	^ self refuseAnswer
+]
+
+{ #category : #answering }
+OfferDescription >> answer: aName withArguments: anArray [
+	^ self refuseAnswer
+]
+
+{ #category : #answering }
+OfferDescription >> decline [
+	^ self refuseAnswer
+]
+
+{ #category : #private }
+OfferDescription >> refuseAnswer [
+	"TransactionBoundaryError for the offer of a transaction, which has been discarded (§18.3), else
+	OfferStateError (§19.12.11)."
+	atAbortBoundary ifTrue: [ ^ TransactionBoundaryError signal: 'the offer lapsed with its transaction' ].
+	^ OfferStateError signal: 'the description of an offer cannot be answered; a pending one is answered through its LiveOffer'
+]
+
+{ #category : #private }
+OfferDescription >> endedWithTransaction: aName [
+	"Whether aName is a restart of a transaction that has been discarded."
+	^ atAbortBoundary and: [ self includes: aName ]
 ]
 
 { #category : #private }

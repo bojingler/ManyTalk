@@ -34,5 +34,9 @@ skipping until WS-C8.2 applies class definitions.
 
 Since 0.10.0: ConformanceValueSizeTest, the limits of a payload and of a projection counted by the
 representation size of values (§1.4, §19.3, §19.8, §19.11.9; F-34.3-360 to F-34.3-366), with the
-fixtures ConformanceMeasured and ConformanceMeasuredFailure."
-Package { #name : #'Conformance-Schemas', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency', #'Conformance-Values' ] }
+fixtures ConformanceMeasured and ConformanceMeasuredFailure; and ConformanceRestartOfferTest, what a
+failure tells of the restarts that were on offer, and what the summary in it leaves out (§19.12.3,
+§19.12.11; ADR-041 H; F-34.3-641, F-34.3-650, F-34.3-690, F-34.3-695, F-34.3-696, F-34.3-698 to
+F-34.3-700, F-34.3-702, F-34.3-703, F-34.3-705 to F-34.3-707), with the fixtures
+ConformanceOfferedFailure, ConformanceOfferedCondition and ConformanceComputedCondition."
+Package { #name : #'Conformance-Schemas', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer', #'Kernel-Structured', #'Kernel-Transactions', #'Kernel-Actors', #'Conformance-Values' ] }

@@ -150,7 +150,7 @@ impl Session {
     /// The class name of the unhandled exception `source` ends with.
     fn unhandled(&mut self, source: &str) -> (String, Oop) {
         match self.eval(source) {
-            Run::Terminated(Termination::Unhandled(exception)) => {
+            Run::Terminated(Termination::Unhandled(mt_process::Failed { exception, .. })) => {
                 (self.interp.class_name_of(&self.heap, exception), exception)
             }
             other => panic!("{source}: {other:?}"),

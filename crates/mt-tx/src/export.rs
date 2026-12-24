@@ -124,7 +124,8 @@ use mt_facilities::failure::{
 };
 use mt_heap::{AllocRequest, Heap};
 use mt_interp::{Arming, Export, Interpreter, NonResumable, ReservationSite, VmError};
-use mt_process::Process;
+use mt_ledger::flags;
+use mt_process::{Failed, Process};
 
 /// `Oop::small_integer` for a packed minimal record (24 bits, always a SmallInteger).
 fn small(v: i64) -> Oop {
@@ -231,7 +232,8 @@ pub fn reserve_failure(
 /// application method, `isResumable` included (L.6). **Nothing is written into a reservation**:
 /// it is armed only when it is delivered (F.5), so an export that retries leaves it unarmed. The
 /// exception, the tag and the origin are rooted across the allocations; the boundary frame's
-/// transfer holds the exception too.
+/// transfer holds the exception too. So with what the scope offered, whose description the failure's
+/// has as its lapsed offer (§19.12.11; ADR-041 H).
 ///
 /// - **The recipient** is `Recipient::AbortBoundary { attempt: the innermost open label,
 ///   receiving }`: the layer's label at a nested boundary — a reference into the layer's chunks,
@@ -252,7 +254,7 @@ pub fn export(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
-    exception: Oop,
+    failed: Failed,
 ) -> Result<Export, VmError> {
     let Some((attempt, code_epoch, member, layered)) = process.attempt.as_ref().map(|a| {
         (
@@ -284,11 +286,12 @@ pub fn export(
         Placement::OutsideAttempt
     };
     let mark = interp.pinned().len();
-    // The exception at `mark`, the origin at `mark + 1`, the tag at `mark + 2`.
-    interp.pinned().push(exception);
+    // The exception at `mark`, what the scope offered at `mark + 1`, the origin at `mark + 2`, the
+    // tag at `mark + 3`.
+    interp.pinned().extend([failed.exception, failed.offer]);
     let result = (|| -> Result<Export, VmError> {
         // L.6: a class test, no application method — `isResumable` included.
-        let origin = if interp.is_error(heap, exception) {
+        let origin = if interp.is_error(heap, failed.exception) {
             "error"
         } else {
             "nonError"
@@ -303,7 +306,10 @@ pub fn export(
             interp,
             heap,
             process,
-            exception,
+            Failed {
+                exception: interp.pinned_roots()[mark],
+                offer: interp.pinned_roots()[mark + 1],
+            },
             recipient,
             &Limits {
                 children: true,
@@ -313,8 +319,8 @@ pub fn export(
         )?;
         // Read afresh: the encoder's allocations may have moved them.
         let arming = Arming {
-            origin: interp.pinned_roots()[mark + 1],
-            tag: interp.pinned_roots()[mark + 2],
+            origin: interp.pinned_roots()[mark + 2],
+            tag: interp.pinned_roots()[mark + 3],
         };
         Ok(match encoded {
             Encoded::Description(description) => Export::Description {
@@ -391,7 +397,11 @@ pub fn reconstruct(
         let Some(description) = description else {
             return Err(VmError::Layout("an export without its description"));
         };
-        let exhausted = failure::minimal_failure(Reason::ReconstructionExhaustion, process.pid);
+        let mut exhausted = failure::minimal_failure(Reason::ReconstructionExhaustion, process.pid);
+        // §27.6.4: a delivery without the description says that its offer is missing.
+        if heap.slot(description, fd::LAPSED_OFFER) != interp.nil() {
+            exhausted = exhausted.with_flag(flags::OFFER_OMITTED);
+        }
         if !reconstruction_check(interp) {
             return deliver_reserved(interp, heap, mark, exhausted);
         }
@@ -481,8 +491,10 @@ fn descriptive(
     } else {
         find(interp, heap, "error")
     };
+    let lapsed = heap.slot(description, fd::LAPSED_OFFER);
     for (slot, value) in [
         (tf::MESSAGE_TEXT, tag),
+        (tf::LAPSED_OFFER, lapsed),
         (tf::DESCRIPTION, description),
         (tf::TAG, tag),
         (tf::REASON, reason),
@@ -498,7 +510,8 @@ fn descriptive(
 /// allocating — inside a `NoAllocZone`, whose guard panics on an allocation in debug builds —:
 /// `TAG`, `MESSAGE_TEXT`, `ORIGIN`, `REASON` and `MINIMAL` written together — the export's tag
 /// and origin pinned at `mark + 1` and `mark + 2`, the reason of `minimal` and the packed record
-/// —, its description, signal context and cause `nil`, so no rejected reference is kept;
+/// —, its description, signal context and cause `nil`, so no rejected reference is kept, and
+/// `LAPSED_OFFER` `true` when the record says that an offer was omitted (§27.6.4);
 /// answered, it is spent (its boundary forgets it). Arming at delivery is the fix of WS-X1.2's
 /// armed reservation: an export that retried left nothing in it.
 fn deliver_reserved(
@@ -523,6 +536,11 @@ fn deliver_reserved(
     let reason = minimal
         .reason()
         .map_or(nil, |reason| find(interp, heap, reason.symbol()));
+    let lapsed = if minimal.flags & flags::OFFER_OMITTED != 0 {
+        interp.true_object()
+    } else {
+        nil
+    };
     // C.11 bookkeeping: the reservation (L.7), finished after the rollback — outside any attempt
     // — or after a layer's discard — in the enclosing label's chunks, where its entry allocated
     // it (F.5) —, with direct stores inside the `NoAllocZone`.
@@ -530,6 +548,7 @@ fn deliver_reserved(
         (tf::MESSAGE_TEXT, tag),
         (tf::SIGNAL_CONTEXT, nil),
         (tf::CAUSE, nil),
+        (tf::LAPSED_OFFER, lapsed),
         (tf::DESCRIPTION, nil),
         (tf::TAG, tag),
         (tf::REASON, reason),

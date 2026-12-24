@@ -91,12 +91,6 @@ TransactionFailure >> origin [
 ]
 
 { #category : #accessing }
-TransactionFailure >> lapsedOffer [
-	"What the transaction offered when it was aborted (§19.12.11), as my description has it, or nil."
-	^ description isNil ifTrue: [ nil ] ifFalse: [ description lapsedOffer ]
-]
-
-{ #category : #accessing }
 TransactionFailure >> messageText [
 	"The tag's name, which the runtime stores; for an instance the runtime did not fill, the tag
 	or the class name. Exception >> messageText would fall back to description, which here names

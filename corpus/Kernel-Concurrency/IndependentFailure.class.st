@@ -23,7 +23,9 @@ IndependentFailure class >> on: aFailureDescription [
 
 { #category : #initialization }
 IndependentFailure >> setDescription: aFailureDescription [
+	"What the producer offered is my lapsedOffer, too."
 	failureDescription := aFailureDescription.
+	lapsedOffer := aFailureDescription isOfferOmitted or: [ aFailureDescription lapsedOffer ].
 	messageText := 'independent failure: ', aFailureDescription printString
 ]
 
@@ -42,12 +44,6 @@ IndependentFailure >> description [
 IndependentFailure >> tag [
 	"The tag name of the producer's failure."
 	^ failureDescription tag
-]
-
-{ #category : #accessing }
-IndependentFailure >> lapsedOffer [
-	"What the producer offered when it failed (§19.12.11), as my description has it, or nil."
-	^ failureDescription lapsedOffer
 ]
 
 { #category : #testing }

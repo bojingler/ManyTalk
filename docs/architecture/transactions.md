@@ -5,7 +5,8 @@
 `crates/mt-process/src/attempt.rs` · `crates/mt-process/src/family.rs` ·
 `crates/mt-authority/src/tm.rs` · `crates/mt-authority/src/orecs.rs` ·
 `crates/mt-authority/src/shared.rs` · `crates/mt-authority/src/grants/access_queues.rs` ·
-`crates/mt-facilities/src/failure.rs` · `crates/mt-facilities/src/projection.rs` ·
+`crates/mt-facilities/src/failure.rs` · `crates/mt-facilities/src/offers.rs` ·
+`crates/mt-facilities/src/projection.rs` ·
 `crates/mt-facilities/src/shared.rs` · `crates/mt-boot/src/projection.rs` ·
 `corpus/Kernel-Transactions` · `corpus/Kernel-Shared` · `corpus/System/RuntimeDiagnostics.class.st`
 
@@ -496,6 +497,14 @@ The export is three pieces (ADR-019 L.3–L.7; WS-X1.1):
   encoding process
   as its origin unless `Limits::origin` names another (slice WS-K96: the typed `ResourceExhausted`
   a creator's observation makes for a process that ran out of memory, D199).
+- **What was on offer** (§19.12.3; [ADR-041](../adr/ADR-041-restart-offers.md) H). An exception that has
+  left restarts with a declaration behind comes with a record of them (`mt_process::Failed`). The
+  encoder (`mt_facilities::offers`) makes the `OfferDescription` that the failure's description holds as
+  `lapsedOffer`: a row for each restart, and the *summary*, a second description of the exception for
+  every reader. For it the engine runs in `Mode::Summary`, which admits values, classes, process
+  identities and the descriptors that hold only such, and nothing that gives access. A field that is not
+  admitted carries the alternative its schema declares and is listed in `withheld`, or the summary has
+  no fields. All of it counts in the description's one payload.
 - **`mt_tx::export`** holds the hooks: the entry's reservation, reused per receiving domain; the
   export, which first arms the reservation with the tag and the origin, so that a delivery under
   exhaustion only adds the reason and the packed record, inside a `NoAllocZone`, whatever phase

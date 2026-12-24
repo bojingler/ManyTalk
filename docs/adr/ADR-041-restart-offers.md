@@ -298,14 +298,31 @@ description is immutable and others may hold the first. `isSameOfferAs:` compare
 an abort boundary and `OfferStateError` otherwise. For an offer that is still pending, the message
 text says that a description cannot be answered and the live offer can (question 7).
 
-**H.2 The summary** is a `FailureDescription` made by the encoder for a new recipient,
-`Recipient::Summary`. It is never reconstructable. It always carries the exact class.
+**H.2 The summary** is a `FailureDescription` made by the encoder for the recipient of the failure,
+with the boundary engine in a mode of its own, `Mode::Summary`: whatever the recipient may have,
+the engine admits only what gives no access. The recipient stays, because at an abort boundary it
+says which allocations are discarded. The summary is never reconstructable. It always carries the
+exact class.
 
 | Met in a field | In the summary |
 |---|---|
 | Scalars, texts, bytes; completed values, walked | Included |
-| A process identity; a descriptor of a region, a footprint or a transfer unit; a class | Included, if it exists outside the scope being left |
+| A process identity; a descriptor of a region, of a whole region's footprint or of a transfer unit; a class | Included, if it exists outside the scope being left |
 | A shared reference, an actor reference, a future, a task, a safe callable, a cancellation capability, a transfer receiver; every owner-bound or process-owned object | Not admissible |
+| The descriptor of a range, of a subregion or of a shared storage's footprint | Not admissible in this version, see below |
+
+The engine walks a read-only object as it walks a value: what the object holds decides. So a
+transfer unit's descriptor, which holds its region's descriptor and a number, is included.
+
+> **Known limit: some footprint descriptors stay behind.** §19.12.3 includes a footprint descriptor
+> whatever it covers, since it "identifies storage and grants nothing" (§4.11.2, §7.5). In ManyTalk
+> the descriptor of a range holds the indexed object (`TARGET`), that of a subregion its members
+> (`PARTS`), and that of a shared storage's footprint a read-only shared reference. The first two
+> hold objects of a process, the third a capability to read. Such a descriptor crosses no boundary
+> today (ADR-018, "Implementation notes (WS-D4, round 2)", F-34.3-021), and a summary treats it as
+> it treats any object that is not admissible: the schema's alternative, or the fallback. Nothing
+> crosses. To meet the text the descriptor has to name what it covers without holding it, which
+> changes its layout.
 
 For a field that is not admissible the schema decides:
 
@@ -321,26 +338,42 @@ For a field that is not admissible the schema decides:
 `#absent` and `#typeTag` put the alternative in place and name the field in `withheld`. An
 `#optional` field has `#absent` without saying so. A field without an alternative makes the
 **fallback summary**: class, tag where there is one, class name, message text, reason, no field. So
-does a class without a schema, and an encoding that passes its limits. The offer is made all the
-same.
+does a class without a schema, and an encoding that passes its limits. `reason` says which:
+`#withheldField`, `#noSchema`, `#tooLarge`. The offer is made all the same.
+
+The summary has no causes and no retained failures of children: those are the description's own. It is
+marked as truncated where the description has any.
 
 **H.3 How an offer travels to the failure.** `Termination::Unhandled` becomes
 `{ exception, offer }`; `NativeKind` keeps its 48 bytes. The offer is `nil`, the rows taken at the
 offer point before any frame goes, a description that was already posted, or a mark that it was
 omitted. The rows are made only when a restart is offered. The summary is encoded together with the
-delivered failure, at settlement or export, by the same encoder and with its limits, and each marks
-its own omissions. Inside a transaction both lie outside the attempt's chunks (ADR-019 L).
+delivered failure, at settlement or export, by the same encoder, and each marks its own omissions.
+Inside a transaction both lie outside the attempt's chunks (ADR-019 L).
+
+The offer and the failure count in one payload, each distinct value once (ADR-016's amendment "one
+size for what a description carries"). The rows come first, then the failure's fields, then the
+summary. So a large failure takes no restart off the list, and the summary, which mostly repeats
+what the failure carries, costs little.
 
 - A cleanup block that fails replaces the failure and with it the offer.
 - `FailureDescription` gains `lapsedOffer`, `exceptionClass` and `withheld`. `Exception` gains the
-  runtime's slot `lapsedOffer`, set by reconstruction alone; `IndependentFailure` and
-  `TransactionFailure` answer their description's. Each entry of an aggregate is a
-  `FailureDescription` and has its own.
+  runtime's slot `lapsedOffer`, set where a failure is delivered: by reconstruction, and in the
+  `IndependentFailure` or `TransactionFailure` that stands for one, whose description has the same.
+  Each entry of an aggregate is a `FailureDescription` and has its own. Where a closed child's
+  description is made again for another recipient (ADR-020's amendment), so is its offer, with a new
+  identity.
 - An exception that crosses a further boundary gets the offer made there or none. Its earlier one is
   not copied (§19.12.11).
+- **A copy keeps the offer.** §28.2 asks a copy for "the same fields", and `lapsedOffer` is one. It
+  describes, so nothing is duplicated that acts.
 - **Omission is explicit** (§27.6.4). If the rows, the summary or the description cannot be made,
-  the failure says `isOfferOmitted`. The packed minimal record gets a flag bit for it
-  (`flags::OFFER_OMITTED`), so that it needs no allocation (F-34.3-752).
+  the failure says so: `isOfferOmitted` is true, on the description and on the exception, and
+  `lapsedOffer` answers `nil`, as it does where nothing was offered. The packed minimal record gets a
+  flag bit for it (`flags::OFFER_OMITTED`), so that it needs no allocation (F-34.3-752).
+- **The names of a discarded transaction.** `invokeRestart:` through a failure signals
+  `TransactionBoundaryError` for a name that its lapsed offer lists and that no restart of the
+  receiver has (§18.5). At a process boundary the text gives no such rule: `RestartSelectionError`.
 
 ### I. Offer channels
 

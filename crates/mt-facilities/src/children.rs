@@ -10,8 +10,8 @@
 //! that only that process may have. The copy goes through the encoder like an exception does — each
 //! field by the kind its schema declares, a value copied out of the attempt, a reference judged for
 //! this recipient —, so that what may not cross is left out, `OMITTED`, with descriptive delivery
-//! (§19.11.6). The causes of a copied description follow it, each as itself or described again. A
-//! description that several paths reach is copied once.
+//! (§19.11.6). The causes of a copied description follow it, each as itself or described again, and
+//! so does its lapsed offer (`offers::again`). A description that several paths reach is copied once.
 //!
 //! **Within one payload**: the copies of an export share one pair of limits (`payload_nodes`,
 //! `payload_bytes`), in which each distinct value counts once and each copied description is a
@@ -31,7 +31,10 @@ use mt_interp::{Interpreter, VmError};
 use mt_process::Process;
 
 use crate::carry::attempt;
-use crate::failure::{Attempt, Draft, Encoder, Kind, build_description, reporting_array};
+use crate::failure::{
+    Attempt, Draft, Encoder, Fallback, Kind, Summary, build_description, reporting_array,
+};
+use crate::offers;
 use crate::support::{Pins, is_kind_of, is_nil, is_well_known, rt_slot, symbol_is};
 
 /// A description made again: handles of the original, of the copy and of the copy's causes.
@@ -157,8 +160,9 @@ fn retained(
     Ok(Ok(Some(copy)))
 }
 
-/// A description like the one behind `source`, for this export: unfrozen, its `CAUSES` `nil`.
-fn described_again(
+/// A description like the one behind `source`, for this export: unfrozen, its `CAUSES` `nil`. The
+/// summary of an offer is one, too (`offers::again`).
+pub(crate) fn described_again(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -184,7 +188,25 @@ fn described_again(
             fields: Vec::new(),
             omitted: slot(interp, heap, fd::OMITTED)? == interp.true_object(),
             truncated: slot(interp, heap, fd::TRUNCATED)? == interp.true_object(),
+            summary: None,
         };
+        let delivery = slot(interp, heap, fd::DELIVERY)?;
+        let whole = symbol_is(heap, delivery, b"minimal") || symbol_is(heap, delivery, b"fallback");
+        let class = slot(interp, heap, fd::EXCEPTION_CLASS)?;
+        if !is_nil(interp, class) {
+            let class = pins.hold(interp, class);
+            let names = slot(interp, heap, fd::WITHHELD)?;
+            let withheld = (0..heap.len(names))
+                .map(|k| Ok(pins.hold(interp, rt_slot(heap, names, k)?)))
+                .collect::<Result<_, VmError>>()?;
+            // The copy takes the reason of a fallback from the original, below.
+            let fallback = whole.then_some(Fallback::Withheld);
+            draft.summary = Some(Summary {
+                class,
+                withheld,
+                fallback,
+            });
+        }
         if encoder.is_text(interp, heap, text) {
             let cut = &mut draft.truncated;
             let text = attempt!(encoder.encode_text(interp, heap, process, text, cut));
@@ -197,14 +219,17 @@ fn described_again(
         let placement = encoder.placement();
         let origin = process.pid;
         let built = build_description(interp, heap, process, &pins, &draft, placement, origin);
-        let copy = attempt!(built);
-        // What the copy tells of the failure itself: the process it arose in, and a minimal one's
-        // delivery and reason.
+        let copy = pins.hold(interp, attempt!(built));
+        let offer = attempt!(offers::again(interp, heap, process, encoder, source));
+        let copy = pins.get(interp, copy);
+        placement.fill(heap, copy, fd::LAPSED_OFFER, offer)?;
+        // What the copy tells of the failure itself: the process it arose in, and the delivery and
+        // reason of one that was made without the fields.
         for index in [fd::ORIGIN, fd::REASON] {
             placement.fill(heap, copy, index, slot(interp, heap, index)?)?;
         }
-        let delivery = slot(interp, heap, fd::DELIVERY)?;
-        if symbol_is(heap, delivery, b"minimal") {
+        if whole {
+            let delivery = slot(interp, heap, fd::DELIVERY)?;
             placement.fill(heap, copy, fd::DELIVERY, delivery)?;
         }
         Ok(Ok(copy))
@@ -233,7 +258,14 @@ fn fields_again(
         for i in 0..heap.len(pairs) {
             let pair = rt_slot(heap, pairs, i)?;
             let (name, value) = (rt_slot(heap, pair, 0)?, rt_slot(heap, pair, 1)?);
-            let kind = declared_kind(interp, heap, pins.get(interp, schema), name)?;
+            // What a summary has in the place of a field is a value, whatever the field's kind.
+            let withheld = (draft.summary.iter().flat_map(|summary| &summary.withheld))
+                .any(|&withheld| pins.get(interp, withheld) == name);
+            let kind = if withheld {
+                Some(Kind::CompletedValue)
+            } else {
+                declared_kind(interp, heap, pins.get(interp, schema), name)?
+            };
             fields.push((i, pins.hold(interp, name), pins.hold(interp, value), kind));
         }
     }

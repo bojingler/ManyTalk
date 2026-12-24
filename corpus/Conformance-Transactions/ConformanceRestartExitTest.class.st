@@ -2,8 +2,8 @@
 (spec §5.5.3, §5.5.6 to §5.5.8, §8.3, §18.4; ADR-040 C to E): a restart belongs to the process that
 established it (F-34.3-643 to F-34.3-645), one that an exit has ended is not there any more
 (F-34.3-667, F-34.3-674, F-34.3-677), a cancellation waits for the cleanup blocks of a choice
-(F-34.3-683), and a retry discards what the attempt established and chose (F-34.3-647). Restarts in one
-process are ConformanceRestartTest's, choices that leave a transaction ConformanceRestartTransferTest's."
+(F-34.3-683), consults no restart and makes no offer (F-34.3-646), and a retry discards what the
+attempt established and chose (F-34.3-647). Restarts in one process are ConformanceRestartTest's, choices that leave a transaction ConformanceRestartTransferTest's."
 Class {
 	#name : #ConformanceRestartExitTest,
 	#superclass : #ConformanceBindingCase,
@@ -152,9 +152,11 @@ ConformanceRestartExitTest >> testTheRestartsOfAnotherProcessesExceptionAreNotRe
 
 { #category : #'tests - cancellation' }
 ConformanceRestartExitTest >> testACancellationConsultsNoRestart [
-	"§5.5.7: cancellation is no signal, so nobody chooses, whatever the names. The row F-34.3-646 asks
-	too that no offer is made, which waits for restart offers (§19.12.4)."
-	| task |
+	<conforms: 'F-34.3-646'>
+	"§5.5.7, §19.12.4: cancellation is no signal, so nobody chooses, whatever the names, and restarts that
+	may be offered are not: the process ends as cancelled. When a cleanup block fails on the way it ends
+	with that failure, whose signal sees no restart from before: no offer either."
+	| var task failing var outcome |
 	task := Task execute: [
 		[ [ [ ConformanceTransactionCase note: #running646.
 			ConformanceTransactionCase spinUntilCancelled ]
@@ -163,6 +165,22 @@ ConformanceRestartExitTest >> testACancellationConsultsNoRestart [
 				on: Exception
 				do: [ :e | ConformanceTransactionCase note: #handlerRan. e invokeRestart: #use with: 1 ] ].
 	self assert: (self cancel: task at: #running646) isCancelled.
+	task := Task execute: [
+		[ [ ConformanceTransactionCase note: #offering646.
+			ConformanceTransactionCase spinUntilCancelled ]
+				withRestart: #resume offering: { #given -> #scalar } do: [ :given | ConformanceTransactionCase note: #restartRan ] ]
+				withRestart: #use offering: { #given -> #scalar } do: [ :given | ConformanceTransactionCase note: #restartRan ] ].
+	outcome := self cancel: task at: #offering646.
+	self assert: outcome isCancelled.
+	self assert: outcome failureDescription isNil.
+	failing := Task execute: [
+		[ [ ConformanceTransactionCase note: #failing646.
+			ConformanceTransactionCase spinUntilCancelled ] ensure: [ Error signal: 'cleanup' ] ]
+				withRestart: #use offering: { #given -> #scalar } do: [ :given | ConformanceTransactionCase note: #restartRan ] ].
+	outcome := self cancel: failing at: #failing646.
+	self assert: outcome failureDescription retainsCancellation.
+	self assert: outcome failureDescription lapsedOffer isNil.
+	self deny: outcome failureDescription isOfferOmitted.
 	self assert: 0 equals: (self arrivalsAt: #restartRan).
 	self assert: 0 equals: (self arrivalsAt: #handlerRan)
 ]

@@ -470,7 +470,7 @@ fn a_return_through_an_activation_the_abort_discarded_is_cannot_return() {
     };
     s.interp.pinned().truncate(pin);
     match outcome {
-        Run::Terminated(Termination::Unhandled(e)) => {
+        Run::Terminated(Termination::Unhandled(mt_process::Failed { exception: e, .. })) => {
             assert_eq!(s.interp.class_name_of(&s.heap, e), "CannotReturn")
         }
         other => panic!("{other:?}\n{}", s.transcript.lock().unwrap()),

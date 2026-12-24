@@ -376,7 +376,7 @@ fn settlement_publishes_into_the_handle_without_allocating() {
     let mut s = Session::open(1, None);
     let (run, _) = s.eval("| f | f := [ Array new: 2 ] future. f value");
     match run {
-        Run::Terminated(Termination::Unhandled(exception)) => {
+        Run::Terminated(Termination::Unhandled(mt_process::Failed { exception, .. })) => {
             assert_eq!(
                 s.interp.class_name_of(&s.heap, exception),
                 "BoundaryViolation",
@@ -1945,7 +1945,7 @@ fn lease_to_a_spawned_process(stress: Option<u32>) {
     let mut executor = Executor::new(&mut s.interp, &mut s.heap);
     executor.admit(owner).unwrap();
     match executor.run_until(owner_pid, Some(10_000_000), None) {
-        Run::Terminated(Termination::Unhandled(e)) => {
+        Run::Terminated(Termination::Unhandled(mt_process::Failed { exception: e, .. })) => {
             assert_eq!(s.interp.class_name_of(&s.heap, e), "AccessSuspended")
         }
         other => panic!("the owner read through its alias: {other:?}"),

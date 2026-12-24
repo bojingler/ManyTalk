@@ -425,9 +425,10 @@ impl Interpreter {
     /// The `#minimal` `FailureDescription` of a minimal record (§27.6.4), as a `Future`'s
     /// observation materialises one (`mt_facilities::futures`, §9.8.4): `TAG` and `REASON` the
     /// reason Symbol, `DELIVERY` `#minimal`, the payload slots `nil`, `OMITTED` whether detail
-    /// was omitted, `ORIGIN` the failing process's pid. Allocated in the Reporting class. A record
-    /// of a process out of memory is a typed `ResourceExhausted` instead
-    /// ([`exhaustion_description`](Self::exhaustion_description); D199, slice WS-K96).
+    /// was omitted, `LAPSED_OFFER` `true` when an offer was, `ORIGIN` the failing process's pid.
+    /// Allocated in the Reporting class. A record of a process out of memory is a typed
+    /// `ResourceExhausted` instead ([`exhaustion_description`](Self::exhaustion_description); D199,
+    /// slice WS-K96).
     fn minimal_description(
         &mut self,
         heap: &mut Heap,
@@ -464,7 +465,13 @@ impl Interpreter {
         let nil = self.nil;
         let omitted = self.boolean(minimal.flags & flags::DETAIL_OMITTED != 0);
         let truncated = self.false_object;
+        let lapsed = if minimal.flags & flags::OFFER_OMITTED != 0 {
+            self.true_object
+        } else {
+            nil
+        };
         for (slot, value) in [
+            (failure_description::LAPSED_OFFER, lapsed),
             (failure_description::TAG, reason_symbol),
             (failure_description::SCHEMA, nil),
             (failure_description::CLASS_NAME, nil),
@@ -1558,7 +1565,7 @@ impl Interpreter {
         self.unwind(
             heap,
             process,
-            Pending::Terminate(Termination::Unhandled(exception)),
+            Pending::Terminate(Termination::Unhandled(exception.into())),
         )
     }
 
@@ -1731,7 +1738,9 @@ impl Interpreter {
         };
         let undelivered = (!delivered).then_some(recorded);
         let body_failure = match transfer {
-            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(b))) => Some(b),
+            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(failed))) => {
+                Some(failed.exception)
+            }
             _ => None,
         };
         // The owner's own cancellation is delivered whatever the scope recorded: one its owner

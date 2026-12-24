@@ -492,7 +492,7 @@ mod tests {
         let int = mt_core::Oop::small_integer(3).unwrap();
         let nil = interp.nil();
         let pinned = interp.pinned().len();
-        assert!(export::export(&mut interp, &mut heap, &mut process, int).is_err());
+        assert!(export::export(&mut interp, &mut heap, &mut process, int.into()).is_err());
         assert!(
             export::reconstruct(
                 &mut interp,

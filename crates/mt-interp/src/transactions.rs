@@ -279,8 +279,9 @@ use mt_ledger::MinimalFailure;
 use mt_process::attempt::{ChunkRanges, EntryCheckpoint, Labels, UndoEntry, Undone};
 use mt_process::family::{MemberOutcome, SlotView, TxFamily};
 use mt_process::{
-    AtomicPhase, Attempt, ChildPhase, ExitTransfer, FaultCompletion, FrameKind, Layer, Marker,
-    MemberMode, NativeKind, NestedPhase, Pending, Process, RetryWait, Termination, WaitReason,
+    AtomicPhase, Attempt, ChildPhase, ExitTransfer, Failed, FaultCompletion, FrameKind, FrameRef,
+    Layer, Marker, MemberMode, NativeKind, NestedPhase, Pending, Process, RetryWait, Termination,
+    WaitReason,
 };
 
 use crate::primitives::{PrimCall, PrimResult};
@@ -515,10 +516,11 @@ pub type ReserveFailure = fn(
 /// arming any reservation. Its allocations go outside the attempt at the outer boundary and to the
 /// worker's current allocation frame at a closed child's — the enclosing label once a layer's
 /// boundary has detached the layer's own, the report label a member's boundary opened. The
-/// exception is the argument; the implementation roots it across its allocations. The boundary
-/// frame on top of the stack holds it meanwhile.
+/// exception is the argument, with what the scope offered at its signal, whose description becomes
+/// the lapsed offer of the failure's (§19.12.11); the implementation roots both across its
+/// allocations. The boundary frame on top of the stack holds them meanwhile.
 pub type ExportFailure =
-    fn(&mut Interpreter, &mut Heap, &mut Process, Oop) -> Result<Export, VmError>;
+    fn(&mut Interpreter, &mut Heap, &mut Process, Failed) -> Result<Export, VmError>;
 
 /// `TxHooks::reconstruct` (ADR-019 L.4; §18.2 steps 5–8, §19.9; ADR-020 F.5, A.6, G.4): after the
 /// rollback, the fresh exception the `atomic:` send signals — a typed reconstruction, or a
@@ -3114,11 +3116,10 @@ impl Interpreter {
         };
         if process.attempt.is_some() {
             // Step 4: before the rollback, outside the attempt's chunks (L.3, WS-X1.1's body).
-            let mut crossing = crossing;
-            let Some(exception) = crossing.failure() else {
+            let Some(failed) = crossing.failure() else {
                 return Step::Error(VmError::Layout("a crossing without its exception"));
             };
-            let export = match (hooks.export)(self, heap, process, *exception) {
+            let export = match (hooks.export)(self, heap, process, failed) {
                 Ok(export) => export,
                 Err(e) => return Step::Error(e),
             };
@@ -3140,8 +3141,8 @@ impl Interpreter {
                     );
                 }
             };
-            *exception = held;
-            self.begin_atomic_exit(process, index, ExitTransfer::Pending(crossing));
+            let exported = ExitTransfer::Pending(crossing.exported(held));
+            self.begin_atomic_exit(process, index, exported);
             keep_arming(process, index, arming);
             // Step 5.
             self.rollback_attempt(heap, process);
@@ -3960,12 +3961,20 @@ fn boundary_transfer(process: &Process, index: usize) -> Option<Pending> {
 /// What the export left in the aborting boundary frame at `index` in the crossing exception's
 /// place, and the handler below the boundary that forwards the exception (§18.5).
 fn held_crossing(process: &Process, index: usize) -> Option<(Oop, Option<Forwarder>)> {
-    let mut pending = boundary_transfer(process, index)?;
+    let pending = boundary_transfer(process, index)?;
     let forwarder = match pending {
-        Pending::Forward { handler, pass, .. } => Some(Forwarder { handler, pass }),
+        Pending::Forward {
+            index,
+            generation,
+            pass,
+            ..
+        } => Some(Forwarder {
+            handler: FrameRef { index, generation },
+            pass,
+        }),
         _ => None,
     };
-    pending.failure().map(|held| (*held, forwarder))
+    (pending.failure()).map(|failed| (failed.exception, forwarder))
 }
 
 /// Keeps `arming` on the operand stack of the aborting boundary frame at `index` — an attempt's or
@@ -4338,11 +4347,10 @@ impl Interpreter {
             {
                 let _ = heap.end_attempt(worker, label);
             }
-            let mut crossing = crossing;
-            let Some(exception) = crossing.failure() else {
+            let Some(failed) = crossing.failure() else {
                 return Step::Error(VmError::Layout("a crossing without its exception"));
             };
-            let (held, arming) = match (hooks.export)(self, heap, process, *exception) {
+            let (held, arming) = match (hooks.export)(self, heap, process, failed) {
                 Ok(Export::Description {
                     description,
                     arming,
@@ -4361,8 +4369,8 @@ impl Interpreter {
                 }
                 Err(e) => return Step::Error(e),
             };
-            *exception = held;
-            self.begin_nested_exit(process, index, ExitTransfer::Pending(crossing));
+            let exported = ExitTransfer::Pending(crossing.exported(held));
+            self.begin_nested_exit(process, index, exported);
             keep_arming(process, index, arming);
             self.discard_layer(heap, process, index);
         }

@@ -34,8 +34,8 @@
 use std::sync::atomic::{Ordering, fence};
 
 use mt_core::layout::{
-    cancellation_description as cd, failure_description as fd, future_object as fo, outcome_object,
-    well_known_classes as w,
+    cancellation_description as cd, exception_object, failure_description as fd,
+    future_object as fo, outcome_object, well_known_classes as w,
 };
 use mt_core::{AllocationClass, ChildIdx, Oop, Pid, Tag};
 use mt_heap::{AllocRequest, Heap};
@@ -121,7 +121,8 @@ pub(crate) fn handle_state(heap: &Heap, future: Oop) -> Result<Oop, VmError> {
 
 /// Materialises the `#minimal` `FailureDescription` of a packed record (§27.6.4) in the
 /// observer's context: `TAG` and `REASON` are the reason Symbol, `DELIVERY` `#minimal`, the
-/// payload slots `nil`, `OMITTED` whether detail was omitted, `ORIGIN` the record's origin.
+/// payload slots `nil`, `OMITTED` whether detail was omitted, `ORIGIN` the record's origin,
+/// `LAPSED_OFFER` the mark `true` when an offer was.
 fn materialize_minimal(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -148,6 +149,11 @@ fn materialize_minimal(
     let nil = interp.nil();
     let omitted = interp.boolean(minimal.flags & flags::DETAIL_OMITTED != 0);
     let truncated = interp.boolean(false);
+    let lapsed = if minimal.flags & flags::OFFER_OMITTED != 0 {
+        interp.true_object()
+    } else {
+        nil
+    };
     for (slot, value) in [
         (fd::TAG, reason_symbol),
         (fd::SCHEMA, nil),
@@ -160,6 +166,7 @@ fn materialize_minimal(
         (fd::TRUNCATED, truncated),
         (fd::REASON, reason_symbol),
         (fd::ORIGIN, small(Pid(minimal.origin).as_small())),
+        (fd::LAPSED_OFFER, lapsed),
     ] {
         rt_set_slot(heap, description, slot, value)?;
     }
@@ -258,7 +265,8 @@ pub(crate) fn cancellation_payload(
 
 /// `IndependentFailure on: description`, built by the runtime: a fresh instance in the
 /// observer's region whose `failureDescription` slot (found by name, so the corpus header is
-/// the source of truth) holds `description` and whose `messageText` names the tag.
+/// the source of truth) holds `description` and whose `messageText` names the tag. What the producer
+/// offered is its lapsed offer, too.
 fn independent_failure_on(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -293,6 +301,12 @@ fn independent_failure_on(
         && slot < heap.len(exception)
     {
         rt_set_slot(heap, exception, slot, description)?;
+    }
+    if is_well_known(interp, heap, description, w::FAILURE_DESCRIPTION)
+        && heap.len(exception) > exception_object::LAPSED_OFFER
+    {
+        let lapsed = rt_slot(heap, description, fd::LAPSED_OFFER)?;
+        rt_set_slot(heap, exception, exception_object::LAPSED_OFFER, lapsed)?;
     }
     Ok(exception)
 }

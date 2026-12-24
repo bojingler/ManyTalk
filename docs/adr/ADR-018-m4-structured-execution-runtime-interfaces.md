@@ -3480,7 +3480,9 @@ F-34.3-137's.
   holds objects of its region — a range's `TARGET`, and a subregion's members, of which
   `registerSubregionContaining:` keeps a runtime copy in `PARTS` (whose layout comment names only
   a union's parts) — so it is not deeply shareable and crosses no future's result boundary
-  (`BoundaryViolation`, checked in an image); nothing in §4.13 or §7 asks it to. The row's leg is a
+  (`BoundaryViolation`, checked in an image); nothing in §4.13 or §7 asks it to. (Since the revision of
+  2026-12-24 the text does: §7.5's table and §19.12.3 pass a footprint descriptor whatever it covers.
+  ADR-041 H.2 states the known limit and what would lift it.) The row's leg is a
   non-owner issuer (§4.15.2), which a whole-region footprint of a region the future created — a
   descriptor that holds only its `RegionDescriptor` and crosses — exercises as well.
 - *F-34.3-023's overlapping footprint is the whole region.* Registration refuses a range

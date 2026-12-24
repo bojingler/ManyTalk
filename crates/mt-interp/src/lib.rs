@@ -195,6 +195,7 @@ pub use level0::Level0Form;
 pub mod local_grants;
 // ADR-037 (slice WS-Y3): the process-local young space's route, freezes, escapes and checks.
 mod local_route;
+pub mod offers;
 pub mod placeholders;
 mod plans;
 pub mod primitives;
@@ -1145,10 +1146,7 @@ impl World {
     /// so no visit rebuilds anything (ADR-034 A.5).
     pub fn trace(&self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         for step in lock(&self.outcomes).values_mut() {
-            match step {
-                Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) => visitor(v),
-                _ => {}
-            }
+            executor::trace_raw(step, visitor);
         }
         for pending in lock(&self.pending_settlements).values_mut() {
             pending.trace(visitor);

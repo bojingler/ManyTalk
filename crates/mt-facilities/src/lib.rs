@@ -67,6 +67,7 @@ mod endpoints;
 mod events;
 pub mod failure;
 mod futures;
+mod offers;
 mod projection;
 mod structured;
 mod support;

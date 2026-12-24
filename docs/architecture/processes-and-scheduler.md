@@ -5,7 +5,8 @@
 `crates/mt-interp/src/actor*.rs` · `crates/mt-interp/src/executor.rs` ·
 `crates/mt-interp/src/structured.rs` · `crates/mt-interp/src/invocations.rs` ·
 `crates/mt-interp/src/plans.rs` · `crates/mt-interp/src/declarations.rs` ·
-`crates/mt-interp/src/answer_plans.rs` · `crates/mt-interp/src/allocation.rs` ·
+`crates/mt-interp/src/answer_plans.rs` · `crates/mt-interp/src/offers.rs` ·
+`crates/mt-interp/src/allocation.rs` ·
 `crates/mt-interp/src/defaults.rs` · `crates/mt-interp/src/retirement.rs` ·
 `crates/mt-interp/src/families.rs` · `crates/mt-process/src/family.rs` ·
 `crates/mt-interp/src/primitives/concurrency.rs` · `crates/mt-interp/src/primitives/processes.rs` ·
@@ -292,6 +293,13 @@ See: ADR-011 C.3–C.4; WS-F2.
   reached from the executor through `Interpreter::set_failure_encoder`, since the encoder lives
   above `mt-interp`. `futureValue` delivers it typed or as `IndependentFailure`; it lives in
   `mt-facilities` with `futureException` and `futureAwaitOutcome`.
+- **The offer point** ([ADR-041](../adr/ADR-041-restart-offers.md) A to C, H.3; `mt_interp::offers`). Where a
+  default action gives up, and where the handler search meets an abort boundary, no frame has gone yet.
+  `Interpreter::offer_point` walks the restarts that the signal sees, up to the base of the block that the
+  failure is about to leave, and records those that were declared for the outside: the innermost of each
+  name, at most 32. `#resume` comes first when the class's `isResumable` answers a constant `true` and
+  its escape schema names a kind of value; no method is evaluated. The record goes with the exception
+  (`mt_process::Failed`) to the encoder. Without such a restart nothing is allocated.
 - **Fatal ends.** A process no host admitted that ends in a fatal VM error has it reported on the
   session's reporter as its settlement begins (`Executor::settle`; ADR-011 A.1, slice WS-K96) and
   settles the minimal `VmFault`; out of memory outside a lease settles an `ApplicationExhaustion`

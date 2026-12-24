@@ -5094,3 +5094,19 @@ woken for it. `testFreeOrdinaryStrangers` forces no schedule. In `mt-authority`
 `a_waiting_access_that_ends_fatally_passes_the_turn_on`, whose access now ends after it was woken; in
 `mt-conformance` `an_independent_authority_change_is_caught_at_revalidation` and
 `a_waiting_write_goes_on_to_wait_for_the_transaction_local_grant_that_is_left`.
+
+## Amendment (what a transaction offered leaves with its failure, 2026-12-24)
+
+Foundation 0.10.0, §19.12.3, §19.12.11; [ADR-041](ADR-041-restart-offers.md) A, H.
+
+- **Before the unwinding.** Where the handler search meets the abort boundary, the offer point records the
+  restarts on offer (`mt_interp::offers`), since their frames go with the unwinding. The record travels
+  with the exception (`mt_process::Failed`) in `Termination::Unhandled` and `Pending::Forward`, and
+  `TxHooks::export` receives both.
+- **L.3, L.4.** The export describes the offer beside the exception, outside the attempt's chunks, and the
+  description holds it (`LAPSED_OFFER`). The reconstruction, or the `TransactionFailure`, gets it from
+  there. The boundary verdicts of the summary join the witness entries as the others do.
+- **L.7.** A delivery under exhaustion has no description. The minimal record's flag `OFFER_OMITTED` says
+  that an offer is missing, and the reservation's slot `lapsedOffer` becomes `true`, with no allocation.
+- **The record is the runtime's.** It is charged to no lease and may lie in the chunks that the rollback
+  discards; the encoder copies what it holds.

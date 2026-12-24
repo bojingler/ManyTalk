@@ -149,8 +149,39 @@ pub enum FaultCompletion {
 pub enum Termination {
     /// External cancellation was delivered (§8.3).
     Cancelled,
-    /// An unhandled exception reached `defaultAction` (`unhandledException`); the exception.
-    Unhandled(Oop),
+    /// An unhandled exception reached `defaultAction` (`unhandledException`), or the exception
+    /// leaves a transaction's scope.
+    Unhandled(Failed),
+}
+
+/// An exception that leaves a governed block — a process body, a transaction's scope — as its
+/// failure, with what the block offered at the signal (§19.12.4; ADR-041 H.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Failed {
+    /// The exception; once a boundary has exported it, what the export left in its place.
+    pub exception: Oop,
+    /// `Oop::NULL` where nothing was offered. Else the record of the offered restarts, which the
+    /// offer point made before any frame went (`mt_interp::offers`), or `true` for an offer that
+    /// could not be recorded: the failure then says that one was omitted (§27.6.4).
+    pub offer: Oop,
+}
+
+impl Failed {
+    /// Visits the oops it holds.
+    pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        visitor(&mut self.exception);
+        visitor(&mut self.offer);
+    }
+}
+
+/// A failure without an offer.
+impl From<Oop> for Failed {
+    fn from(exception: Oop) -> Failed {
+        Failed {
+            exception,
+            offer: Oop::NULL,
+        }
+    }
 }
 
 /// The control transfer an unwind completes once every intervening cleanup has run. Stored in
@@ -197,12 +228,18 @@ pub enum Pending {
     /// `exceptionOuter` in a transaction or a layer that the handler of `exception` has entered
     /// (§18.5; slice NF1): the exception crosses the scope's boundary as its failure, and once it
     /// is reconstructed its search goes on below the `on:do:` frame `handler`, which forwards it.
-    /// A boundary completes it, never the unwinder.
+    /// A boundary completes it, never the unwinder. [`Pending::forward`] makes it; the handler's
+    /// [`FrameRef`] and the [`Failed`] lie in it field by field, which keeps the transfer at 32
+    /// bytes.
     Forward {
-        /// The `on:do:` frame, below the boundary.
-        handler: FrameRef,
+        /// The index of the `on:do:` frame, below the boundary.
+        index: u32,
+        /// The generation of that frame.
+        generation: u64,
         /// The exception; what its export left once the scope is discarded.
         exception: Oop,
+        /// What the scope offered: [`Failed::offer`].
+        offer: Oop,
         /// Whether the handler sent `pass`, which signals nothing: the signal it is handling goes
         /// on (§5.5.5). The signal of an `outer` was raised in the scope and ends with it.
         pass: bool,
@@ -947,14 +984,29 @@ const _: () = assert!(
 );
 
 impl Pending {
+    /// `failed` leaves a transaction or a layer because the handler of the `on:do:` frame `handler`
+    /// forwards it, with `pass` or not ([`Pending::Forward`]).
+    pub fn forward(handler: FrameRef, pass: bool, failed: Failed) -> Pending {
+        Pending::Forward {
+            index: handler.index,
+            generation: handler.generation,
+            exception: failed.exception,
+            offer: failed.offer,
+            pass,
+        }
+    }
+
     /// The frame the transfer goes to, for a forwarded exception the one below which its search
     /// goes on; `None` when the process ends.
     pub fn target(self) -> Option<FrameRef> {
         match self {
             Pending::Return { home, .. } => Some(home),
-            Pending::HandlerReturn { handler, .. }
-            | Pending::Retry { handler, .. }
-            | Pending::Forward { handler, .. } => Some(handler),
+            Pending::HandlerReturn { handler, .. } | Pending::Retry { handler, .. } => {
+                Some(handler)
+            }
+            Pending::Forward {
+                index, generation, ..
+            } => Some(FrameRef { index, generation }),
             Pending::Resume { signal, .. } => Some(signal),
             Pending::Restart { frame, .. } => Some(frame),
             Pending::Terminate(_) => None,
@@ -977,14 +1029,29 @@ impl Pending {
         }
     }
 
-    /// The failure that the transfer carries across a boundary: an exception, or what its export
-    /// left in its place.
-    pub fn failure(&mut self) -> Option<&mut Oop> {
+    /// The failure that the transfer carries across a boundary.
+    pub fn failure(self) -> Option<Failed> {
         match self {
-            Pending::Forward { exception, .. }
-            | Pending::Terminate(Termination::Unhandled(exception)) => Some(exception),
+            Pending::Forward {
+                exception, offer, ..
+            } => Some(Failed { exception, offer }),
+            Pending::Terminate(Termination::Unhandled(failed)) => Some(failed),
             _ => None,
         }
+    }
+
+    /// The transfer with `held`, what the export of its failure left, in the place of the exception
+    /// and its offer.
+    #[must_use]
+    pub fn exported(mut self, held: Oop) -> Pending {
+        match &mut self {
+            Pending::Forward {
+                exception, offer, ..
+            } => (*exception, *offer) = (held, Oop::NULL),
+            Pending::Terminate(Termination::Unhandled(failed)) => *failed = held.into(),
+            _ => {}
+        }
+        self
     }
 
     /// Visits every oop the transfer holds.
@@ -995,8 +1062,13 @@ impl Pending {
             | Pending::Resume { value, .. } => visitor(value),
             Pending::Retry { block, .. } => visitor(block),
             Pending::Restart { arguments, .. } => visitor(arguments),
-            Pending::Forward { exception, .. }
-            | Pending::Terminate(Termination::Unhandled(exception)) => visitor(exception),
+            Pending::Forward {
+                exception, offer, ..
+            } => {
+                visitor(exception);
+                visitor(offer);
+            }
+            Pending::Terminate(Termination::Unhandled(failed)) => failed.trace(visitor),
             Pending::Terminate(Termination::Cancelled) => {}
         }
     }

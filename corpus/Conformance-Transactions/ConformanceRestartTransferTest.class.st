@@ -68,6 +68,23 @@ ConformanceRestartTransferTest >> testAHandlerOutsideChoosesFromInsideATransacti
 ]
 
 { #category : #'tests - the choice' }
+ConformanceRestartTransferTest >> testWhatAChoiceCarriesOutlivesTheScope [
+	"§18.5: a cleanup block outside the scope runs between the rollback and the restart's block. It
+	collects the garbage, which takes what the scope allocated: the arguments and the list of them must
+	not be among it."
+	#(#transaction #child) do: [ :way | | text answer |
+		text := 'made '.
+		answer := [ [ self
+			run: [ [ Error signal ] on: Error do: [ :e |
+				e invokeRestart: #use withArguments: { text , 'inside'. 1 -> (text , 'beside') } ] ]
+			in: way ]
+				ensure: [ RuntimeDiagnostics collectGarbage. (Array new: 1000) at: 1 put: #another ] ]
+			withRestart: #use
+			do: [ :given :other | { given. other key. other value } ].
+		self assert: { 'made inside'. 1. 'made beside' } equals: answer ]
+]
+
+{ #category : #'tests - the choice' }
 ConformanceRestartTransferTest >> testARestartOfTheTransactionChosenInAChild [
 	<conforms: 'F-34.3-654'>
 	"§18.5, 'Nested scopes': the restart lies beyond the child's boundary and in the transaction. Its

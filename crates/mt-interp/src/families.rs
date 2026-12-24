@@ -158,8 +158,8 @@ use mt_ledger::{
 use mt_process::attempt::{EntryCheckpoint, Labels};
 use mt_process::family::{Contribution, FrozenView, MemberOutcome, Slot, TxFamily, TxRoot};
 use mt_process::{
-    Attempt, ChildPhase, ExitTransfer, FrameKind, Marker, MemberLink, MemberMode, NativeKind,
-    Pending, Process, RetryWait, Termination, WaitReason,
+    Attempt, ChildPhase, ExitTransfer, Failed, FrameKind, Marker, MemberLink, MemberMode,
+    NativeKind, Pending, Process, RetryWait, Termination, WaitReason,
 };
 
 use crate::answer_plans::{self, ChildEntry};
@@ -614,8 +614,8 @@ impl Interpreter {
         if process.frames[index].marker == Marker::AbortBoundary {
             let completed = match transfer {
                 ExitTransfer::Normal => self.complete_member_result(heap, process, index),
-                ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(exception))) => {
-                    self.complete_member_failure(heap, process, exception)
+                ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(failed))) => {
+                    self.complete_member_failure(heap, process, failed)
                 }
                 ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)) => {
                     Ok(Completed::Done(transfer))
@@ -682,7 +682,7 @@ impl Interpreter {
                 process.stack.truncate(operand_base);
                 let class = self.require_class(w::BOUNDARY_VIOLATION)?;
                 let exception = self.new_exception(heap, process, class, violation.describe())?;
-                self.complete_member_failure(heap, process, exception)
+                self.complete_member_failure(heap, process, exception.into())
             }
         }
     }
@@ -767,7 +767,7 @@ impl Interpreter {
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
-        exception: Oop,
+        failed: Failed,
     ) -> Result<Completed, VmError> {
         let Some(hooks) = self.tx_hooks else {
             return Err(VmError::Layout(
@@ -784,7 +784,7 @@ impl Interpreter {
         if let Some(attempt) = process.attempt.as_deref_mut() {
             attempt.report = Some(report);
         }
-        let exported = (hooks.export)(self, heap, process, exception);
+        let exported = (hooks.export)(self, heap, process, failed);
         let _ = heap.end_attempt(worker, report);
         // A layout error ends the member fatally, and its rollback discards the report label.
         let exported = exported?;
@@ -797,10 +797,10 @@ impl Interpreter {
         }
         Ok(match exported {
             Export::Description { description, .. } => Completed::Done(ExitTransfer::Pending(
-                Pending::Terminate(Termination::Unhandled(description)),
+                Pending::Terminate(Termination::Unhandled(description.into())),
             )),
             Export::Minimal { minimal, .. } => Completed::Done(ExitTransfer::Pending(
-                Pending::Terminate(Termination::Unhandled(small(minimal.pack()))),
+                Pending::Terminate(Termination::Unhandled(small(minimal.pack()).into())),
             )),
             Export::Retry(conflict) => Completed::Step(self.member_conflict(
                 heap,
@@ -871,7 +871,8 @@ impl Interpreter {
                 process.stack.get(operand_base).copied().unwrap_or(self.nil),
                 None,
             ),
-            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(held))) => {
+            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(failed))) => {
+                let held = failed.exception;
                 match held.small_integer_value() {
                     Some(packed) => (
                         MemberOutcome::Failed,

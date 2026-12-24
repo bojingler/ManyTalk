@@ -1602,7 +1602,10 @@ fn run_spawned(
         .is_ok_and(|outcome| at_limit(outcome, steps, limits.budget));
     let (status, message) = match outcome {
         Ok(Outcome::Step(Step::Done(_))) => (Status::Passed, String::new()),
-        Ok(Outcome::Step(Step::Terminated(Termination::Unhandled(exception)))) => {
+        Ok(Outcome::Step(Step::Terminated(Termination::Unhandled(mt_process::Failed {
+            exception,
+            ..
+        })))) => {
             if session.is_kind_of(exception, "TestSkipped") {
                 let reason = session
                     .message_text(exception)

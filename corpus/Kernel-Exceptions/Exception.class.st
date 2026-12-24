@@ -240,18 +240,24 @@ Exception >> invokeRestart: aName withArguments: anArray [
 	nothing is unwound and RestartSelectionError is signalled here, so that a handler may choose
 	otherwise. A restart outside a transaction that this point is in abandons that transaction
 	(§18.5; RestartDescription >> abandonsTransaction). The arguments must be able to leave it, as
-	the class comment of Transaction says, or TransactionBoundaryError is signalled here."
+	the class comment of Transaction says, or TransactionBoundaryError is signalled here. So it is for a
+	name that only my lapsedOffer has, when I have left the transaction whose restart it was."
 	^ self transferToRestart: aName arguments: anArray asArray
 ]
 
 { #category : #private }
 Exception >> transferToRestart: aName arguments: anArray [
-	"The primitive answers only when it found nothing to transfer to."
-	| parameterCount |
+	"The primitive answers only when it found nothing to transfer to. A restart of the transaction that
+	I left is no choice, though the offer still names it (§18.3, §18.5)."
+	| parameterCount offer |
 	parameterCount := self
 		primInvokeRestart: aName
 		withArguments: anArray
 		standard: (aName == #resume and: [ self isResumable ]).
+	offer := self lapsedOffer.
+	(parameterCount isNil and: [ offer notNil and: [ offer endedWithTransaction: aName ] ])
+		ifTrue: [ ^ TransactionBoundaryError signal: 'the restart ' , aName printString
+			, ' ended with the transaction that offered it' ].
 	^ RestartSelectionError signalFor: aName taking: parameterCount given: anArray size
 ]
 
@@ -457,8 +463,17 @@ Exception >> cause: anException [
 { #category : #accessing }
 Exception >> lapsedOffer [
 	"What the failing code offered when the failure left its process or transaction (§19.12.11), an
-	OfferDescription; nil where it offered nothing, and in an exception that crossed no boundary."
+	OfferDescription; nil where it offered nothing, in an exception that crossed no boundary, and where
+	the offer could not be described (isOfferOmitted)."
 	^ lapsedOffer == true ifTrue: [ nil ] ifFalse: [ lapsedOffer ]
+]
+
+{ #category : #testing }
+Exception >> isOfferOmitted [
+	"Whether the failing code offered restarts that could not be described, as memory for reporting was
+	exhausted (§19.12.15, §27.6.4): lapsedOffer is nil then, and does not mean that nothing was offered.
+	The failure's description says so, or the flag OFFER_OMITTED of its minimal record."
+	^ lapsedOffer == true
 ]
 
 { #category : #testing }

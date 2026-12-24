@@ -453,7 +453,10 @@ fn run_case(s: &mut Session, class: Oop, selector: &str) -> Outcome {
         match s.interp.step(&mut s.heap, &mut s.process) {
             Step::Continue => {}
             Step::Done(_) => return Outcome::Passed,
-            Step::Terminated(mt_process::Termination::Unhandled(e)) => {
+            Step::Terminated(mt_process::Termination::Unhandled(mt_process::Failed {
+                exception: e,
+                ..
+            })) => {
                 let class_name = s.interp.class_name_of(&s.heap, e);
                 let text = s
                     .heap
@@ -617,7 +620,10 @@ fn rebinding_a_global_is_code_modification() {
     let refused = s.send(smalltalk, "perform:with:with:", &[at_put, key, three]);
     s.process.txn = None;
     match refused {
-        Step::Terminated(mt_process::Termination::Unhandled(e)) => {
+        Step::Terminated(mt_process::Termination::Unhandled(mt_process::Failed {
+            exception: e,
+            ..
+        })) => {
             assert_eq!(s.interp.class_name_of(&s.heap, e), "TransactionEffectError")
         }
         other => panic!("{other:?}\n{}", s.transcript.lock().unwrap()),

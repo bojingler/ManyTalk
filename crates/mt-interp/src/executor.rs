@@ -133,8 +133,8 @@ use mt_ledger::{
     Recipient as EndpointRecipient, ResultMode, Settled, WaitList, flags as failure_flags,
 };
 use mt_process::{
-    DropCause, FrameKind, Level0Phase, Level0Ref, Level0State, Level0Table, NativeKind, Process,
-    Termination, WaitReason,
+    DropCause, Failed, FrameKind, Level0Phase, Level0Ref, Level0State, Level0Table, NativeKind,
+    Process, Termination, WaitReason,
 };
 use mt_sched::{IdleKind, IdleOutcome, IdleSetting, Reach, Scheduler, SlotState};
 
@@ -150,7 +150,9 @@ pub const DRIVER_CHUNK: usize = 16;
 /// `mt_facilities::install` (the encoder lives above this crate): answers `Some(description)`,
 /// a read-only `FailureDescription` allocated with `AllocationClass::Reporting` in the
 /// terminated producer's context, or `None` when only the minimal record can be published
-/// (§27.6.4). `Err` is a broken layout and is treated like `None`. The description names the
+/// (§27.6.4). `Err` is a broken layout and is treated like `None`. What the producer offered at the
+/// signal comes with the exception and becomes the description's lapsed offer (§19.12.11; ADR-041
+/// H.3). The description names the
 /// encoding process as its origin, or the pid given (slice WS-K96: a description made at an
 /// observation, [`Interpreter::exhaustion_description`], names the process that failed). With
 /// `true` the exception ended a process whose cancellation was under way, and the description
@@ -159,7 +161,7 @@ pub type FailureEncoder = fn(
     &mut Interpreter,
     &mut Heap,
     &mut Process,
-    Oop,
+    Failed,
     Option<u64>,
     bool,
 ) -> Result<Option<Oop>, VmError>;
@@ -193,10 +195,7 @@ pub struct PendingSettlement {
 impl PendingSettlement {
     /// Visits the oops the stashed settlement holds.
     pub(crate) fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
-        match &mut self.raw {
-            Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) => visitor(v),
-            _ => {}
-        }
+        trace_raw(&mut self.raw, visitor);
         if let SettlePhase::Record(settled) = &mut self.phase {
             let mut payload = settled.payload();
             if payload.is_reference() {
@@ -1865,9 +1864,8 @@ impl<'vm> Executor<'vm> {
         if !self.heap.low_latency() {
             return;
         }
-        if let Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) = raw {
-            self.heap.local_escape(v);
-        }
+        let mut raw = raw;
+        trace_raw(&mut raw, &mut |oop| self.heap.local_escape(*oop));
         self.interp.local_end_of(self.heap, process);
     }
 
@@ -1938,33 +1936,21 @@ impl<'vm> Executor<'vm> {
             self.sched.forget_settled(pid);
             return;
         }
-        // The raw outcome's oop is rooted across the allocations of result assembly.
+        // The raw outcome's oops are rooted across the allocations of result assembly.
+        let mut raw = raw;
         let mark = self.interp.scratch.len();
-        let rooted = match raw {
-            Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) => {
-                self.interp.scratch.push(v);
-                true
-            }
-            _ => false,
-        };
+        trace_raw(&mut raw, &mut |oop| self.interp.scratch.push(*oop));
         let assembled = match phase {
             SettlePhase::Record(settled) => Assembled::Settled(settled),
             SettlePhase::Assemble | SettlePhase::Structured => {
                 self.assemble(pid, &mut process, &raw)
             }
         };
-        let raw = if rooted {
-            let v = self.interp.scratch[mark];
-            match raw {
-                Step::Done(_) => Step::Done(v),
-                Step::Terminated(Termination::Unhandled(_)) => {
-                    Step::Terminated(Termination::Unhandled(v))
-                }
-                other => other,
-            }
-        } else {
-            raw
-        };
+        let mut rooted = mark;
+        trace_raw(&mut raw, &mut |oop| {
+            *oop = self.interp.scratch[rooted];
+            rooted += 1;
+        });
         self.interp.scratch.truncate(mark);
         let settled = match assembled {
             Assembled::Settled(settled) => settled,
@@ -2226,14 +2212,18 @@ impl<'vm> Executor<'vm> {
                 },
                 ResultMode::Transfer(ep) => self.assemble_transfer(pid, process, v, ep),
             },
-            Step::Terminated(Termination::Unhandled(exception)) => {
+            Step::Terminated(Termination::Unhandled(failed)) => {
                 let mut minimal = MinimalFailure::new(Reason::EncodingExhaustion, origin)
                     .with_flag(failure_flags::DETAIL_OMITTED);
                 // §8.9: the failure took the place of the process's cancellation and retains it.
                 if process.cancel.is_under_way() {
                     minimal = minimal.with_flag(failure_flags::CANCEL_INCORPORATED);
                 }
-                Assembled::Settled(self.encode_failure(process, exception, minimal))
+                // §27.6.4: a record without a description says that an offer is missing.
+                if !failed.offer.is_null() {
+                    minimal = minimal.with_flag(failure_flags::OFFER_OMITTED);
+                }
+                Assembled::Settled(self.encode_failure(process, failed, minimal))
             }
             Step::Terminated(Termination::Cancelled) => {
                 Assembled::Settled(self.cancellation_description(process))
@@ -2256,26 +2246,26 @@ impl<'vm> Executor<'vm> {
         }
     }
 
-    /// Encodes `exception` through the installed encoder (F.2) into `Failed(description)`;
+    /// Encodes `failed` through the installed encoder (F.2) into `Failed(description)`;
     /// `Failed(NULL, minimal)` when it cannot allocate; the exception's class object without an
     /// encoder (the slice-1 stand-in).
     fn encode_failure(
         &mut self,
         process: &mut Process,
-        exception: Oop,
+        failed: Failed,
         minimal: MinimalFailure,
     ) -> Settled {
         let cancelled = process.cancel.is_under_way();
         match self.interp.failure_encoder {
             Some(encode) => {
-                match encode(self.interp, self.heap, process, exception, None, cancelled) {
+                match encode(self.interp, self.heap, process, failed, None, cancelled) {
                     Ok(Some(description)) => Settled::Failed(description, minimal),
                     Ok(None) | Err(_) => Settled::Failed(Oop::NULL, minimal),
                 }
             }
             None => Settled::Failed(
                 self.interp
-                    .class_of(self.heap, exception)
+                    .class_of(self.heap, failed.exception)
                     .unwrap_or(Oop::NULL),
                 minimal,
             ),
@@ -2304,7 +2294,7 @@ impl<'vm> Executor<'vm> {
             .interp
             .new_exception(self.heap, process, class, message)
         {
-            Ok(exception) => self.encode_failure(process, exception, minimal),
+            Ok(exception) => self.encode_failure(process, exception.into(), minimal),
             Err(_) => Settled::Failed(self.class_object_of_well_known(position), minimal),
         }
     }
@@ -2709,20 +2699,32 @@ pub(crate) fn out_of_memory(origin: u64) -> MinimalFailure {
         .with_flag(failure_flags::OUT_OF_MEMORY)
 }
 
-/// The oop a raw outcome carries (`Oop::NULL` when none).
+/// Visits the oops a raw outcome carries, the same ones in the same order each time: the value, or
+/// the exception and what was offered at its signal.
+pub(crate) fn trace_raw(raw: &mut Step, visitor: &mut dyn FnMut(&mut Oop)) {
+    match raw {
+        Step::Done(value) => visitor(value),
+        Step::Terminated(Termination::Unhandled(failed)) => failed.trace(visitor),
+        _ => {}
+    }
+}
+
+/// The value or the exception a raw outcome carries (`Oop::NULL` when none).
 fn raw_oop(raw: &Step) -> Oop {
     match raw {
-        Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) => *v,
+        Step::Done(v) => *v,
+        Step::Terminated(Termination::Unhandled(failed)) => failed.exception,
         _ => Oop::NULL,
     }
 }
 
-/// `raw` with its oop replaced by `oop` (after a GC point relocated it).
+/// `raw` with its oop replaced by `oop` (after a GC point relocated it). An offer goes with it: the
+/// settled outcome's description has it.
 fn with_raw_oop(raw: Step, oop: Oop) -> Step {
     match raw {
         Step::Done(_) => Step::Done(oop),
         Step::Terminated(Termination::Unhandled(_)) => {
-            Step::Terminated(Termination::Unhandled(oop))
+            Step::Terminated(Termination::Unhandled(oop.into()))
         }
         other => other,
     }
@@ -2782,7 +2784,7 @@ impl Interpreter {
         };
         // The description names the process that ran out, not this one.
         let origin = (minimal.origin != 0).then_some(minimal.origin);
-        let description = match encode(self, heap, process, exception, origin, false) {
+        let description = match encode(self, heap, process, exception.into(), origin, false) {
             Ok(Some(description)) => description,
             Ok(None) | Err(VmError::Allocation(_)) => return Ok(None),
             Err(error) => return Err(error),

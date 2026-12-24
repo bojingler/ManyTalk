@@ -6626,8 +6626,8 @@ text = "an offer for that second exception neither listing nor being hidden by t
 source = "spec/foundation_specification.md:15194"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testTheOfferOfASecondSignalAndTheFirstOnesResume"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-642"
@@ -6677,8 +6677,8 @@ text = "cancellation delivery consulting no restart and making no offer"
 source = "spec/foundation_specification.md:15199"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testACancellationConsultsNoRestart"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-647"
@@ -6718,8 +6718,8 @@ text = "invocation of an aborted scope’s restart through a reconstructed failu
 source = "spec/foundation_specification.md:15203"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testARestartOfADiscardedTransactionIsNotInvoked"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-651"
@@ -7135,8 +7135,8 @@ text = "a local restart never appearing in an offer description"
 source = "spec/foundation_specification.md:15244"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testALocalRestartIsNeverOffered"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-691"
@@ -7185,8 +7185,8 @@ text = "a `#resume` restart that is not offerable hiding the name `#resume` from
 source = "spec/foundation_specification.md:15249"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testAResumeThatIsNotOfferedHidesTheName"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-696"
@@ -7195,8 +7195,8 @@ text = "invocation through a reconstructed failure selecting the receiving domai
 source = "spec/foundation_specification.md:15250"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testTheReceiversRestartIsChosenUnderAnOfferedName"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-697"
@@ -7215,8 +7215,8 @@ text = "offer-description construction invoking no application accessor, printer
 source = "spec/foundation_specification.md:15252"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testNothingOfTheProgramRunsWhileAnOfferIsMade"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-699"
@@ -7225,8 +7225,8 @@ text = "a closed child failing with a surviving reference to process-owned stora
 source = "spec/foundation_specification.md:15253"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testAChildsFailureKeepsWhatItsSummaryLeavesOut"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-700"
@@ -7235,8 +7235,8 @@ text = "that summary carrying the schema’s declared alternative with the field
 source = "spec/foundation_specification.md:15254"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testAChildsFailureKeepsWhatItsSummaryLeavesOut"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-701"
@@ -7255,8 +7255,8 @@ text = "a failure summary carrying a class reference `==` to the class of the si
 source = "spec/foundation_specification.md:15256"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testASummaryKnowsTheClass"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-703"
@@ -7265,8 +7265,8 @@ text = "an offer description crossing to another process or into a shared bindin
 source = "spec/foundation_specification.md:15257"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testAnOfferCrossesWhereItsFailureDoesNot"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-704"
@@ -7285,8 +7285,8 @@ text = "a failure summary withholding a read-write shared reference, a cancellat
 source = "spec/foundation_specification.md:15259"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testASummaryLeavesOutWhatGivesAccess"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-706"
@@ -7295,8 +7295,8 @@ text = "a failure summary including a region descriptor, a footprint descriptor,
 source = "spec/foundation_specification.md:15260"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testASummaryKeepsDescriptorsAndClasses"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-707"
@@ -7305,8 +7305,8 @@ text = "possession of an offer description permitting no write, send, cancellati
 source = "spec/foundation_specification.md:15261"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testAnOfferPermitsNothing"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-708"
@@ -7758,8 +7758,8 @@ source = "spec/foundation_specification.md:15306"
 class = "I"
 applies_to = "resource-failure injection"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceOfferExhaustionTest>>testAnOfferThatCannotBeDescribedIsNotSilentlyMissing"]
+status = "planned"
 notes = "A fault-injection row: its test belongs in Conformance-Exhaustion, which the stage-6 gate runs in the fault-injection build in both modes and judges with stages 1 to 6."
 
 [[requirement]]
@@ -9257,8 +9257,8 @@ group = "programming-model"
 text = "An offerable restart hidden from an offer by an inner local restart with the same name, and offered again once the inner extent has ended"
 source = "spec/foundation_specification.md:14209"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example37HiddenOffer>>testTheInnerRestartHidesTheName"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-38"
@@ -9266,8 +9266,8 @@ group = "programming-model"
 text = "A failure whose reconstructed exception retains a process-owned reference while the failure summary of its lapsed offer withholds it"
 source = "spec/foundation_specification.md:14210"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example38WithheldLedger>>testTheHandlerGetsTheLedgerAndTheSummaryDoesNot"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-39"

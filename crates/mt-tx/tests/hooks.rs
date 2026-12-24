@@ -29,7 +29,7 @@ use mt_interp::{
     Arming, CompletionFailure, Executor, Export, Interpreter, PrimitiveRegistry, ReservationSite,
     Run, TxHooks, ValueSemantics, VmError,
 };
-use mt_process::Process;
+use mt_process::{Failed, Process};
 use mt_sched::{Mode, Scheduler};
 use mt_tx::{export, transfer};
 use mt_values::Values;
@@ -385,7 +385,7 @@ fn retrying_export(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
-    exception: Oop,
+    failed: Failed,
 ) -> Result<Export, VmError> {
     EXPORTS.fetch_add(1, Ordering::SeqCst);
     let mut left = RETRIES_LEFT.load(Ordering::SeqCst);
@@ -395,7 +395,7 @@ fn retrying_export(
             Err(now) => left = now,
         }
     }
-    export::export(interp, heap, process, exception)
+    export::export(interp, heap, process, failed)
 }
 
 #[test]
@@ -454,9 +454,9 @@ fn unarming_export(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
-    exception: Oop,
+    failed: Failed,
 ) -> Result<Export, VmError> {
-    let answer = export::export(interp, heap, process, exception)?;
+    let answer = export::export(interp, heap, process, failed)?;
     REAL_EXPORTS.fetch_add(1, Ordering::SeqCst);
     let reserved = process.reserved_failure;
     let nil = interp.nil();
