@@ -5046,6 +5046,277 @@ mod tests {
             .unwrap();
     }
 
+    /// The tables with a region of process 1, that process's context, and a default allocation
+    /// lease of process 7 in the region, of the tables' maps or of a worker's batch.
+    fn region_with_a_default_lease(
+        stripes: usize,
+        batched: bool,
+    ) -> (
+        std::sync::Arc<SharedTables>,
+        crate::AuthorityContext,
+        crate::RegionId,
+        crate::SubdivisionId,
+    ) {
+        let tables = std::sync::Arc::new(SharedTables::new());
+        assert!(
+            tables
+                .set_stripes(StripeTable::new(stripes).unwrap())
+                .is_ok()
+        );
+        let region = tables.create_region(crate::Domain::Process(1));
+        let root = crate::SubdivisionId(tables.root_tag(region).0);
+        let owner = crate::AuthorityContext::new(1, region, root);
+        tables.reserve_tag_credits(1).unwrap();
+        let sub = if batched {
+            let batch = tables.open_batch(None, 4).unwrap();
+            batch.take(mt_core::Pid(7), region, root, true).unwrap()
+        } else {
+            tables
+                .write()
+                .create_default_from_credit(mt_core::Pid(7), region, root)
+        };
+        assert!(tables.read().add_default_leases(region, 1, false));
+        (tables, owner, region, sub)
+    }
+
+    /// A slot of a shared object that shares the stripe `stripe` of `stripes`.
+    fn neighbour(
+        heap: &mut Heap,
+        roots: &mut RootSet,
+        stripes: &StripeTable,
+        stripe: usize,
+    ) -> (Oop, usize) {
+        let object = shared_object(heap, roots, Format::Pointers, 64);
+        let hash = heap.ident_hash(object);
+        let slot = (0..64).find(|&slot| stripes.index_of(hash, slot) == stripe);
+        (
+            object,
+            slot.expect("the table has no more stripes than the object slots"),
+        )
+    }
+
+    /// Whether the location of the grants over `subject` for `op` is held.
+    fn is_held(
+        tables: &SharedTables,
+        subject: crate::grant_versions::GrantSubject,
+        op: Access,
+    ) -> bool {
+        let at = crate::grant_versions::location(tables.stripes(), subject, op);
+        matches!(at.load(), Some(Orec::TxLocked(_)))
+    }
+
+    #[test]
+    fn a_default_lease_ends_in_one_step_with_its_event() {
+        // §3.4.1, §4.14.2, ADR-019's amendment "Refusals and grants in an attempt's view": a child
+        // ends its default allocation lease under the tables' read lock, where others take verdicts.
+        // As long as a verdict finds it live, the locations are held or carry the old versions.
+        use crate::grant_versions::{GrantSubject, pauses};
+        use std::{cell::Cell, rc::Rc, sync::Arc};
+        let _clock = shared::clock_lock();
+        for batched in [false, true] {
+            let (tables, owner, region, sub) = region_with_a_default_lease(1 << 10, batched);
+            let fresh = GrantSubject::Subdivision(sub.tag());
+            let seen = Rc::new(Cell::new(None));
+            let (inside, saw) = (Arc::clone(&tables), Rc::clone(&seen));
+            pauses::next_at(pauses::Place::Held, move || {
+                saw.set(Some((
+                    inside
+                        .verdict_at(&owner, sub.tag(), Access::Read, || None)
+                        .verdict,
+                    is_held(&inside, fresh, Access::Read),
+                    is_held(&inside, fresh, Access::Write),
+                )));
+            });
+            let ended = tables.read().end_default_shared(mt_core::Pid(7), Some(sub));
+            assert_eq!(ended, Some(true), "batched {batched}");
+            assert_eq!(
+                seen.take(),
+                Some((Err(crate::AccessFault::Suspended), true, true)),
+                "batched {batched}: live, and both locations held"
+            );
+            assert!(!is_held(&tables, fresh, Access::Read));
+
+            // The same for the count that refuses a borrow of the whole region.
+            let growth = GrantSubject::Growth(tables.root_tag(region));
+            let (inside, saw) = (Arc::clone(&tables), Rc::new(Cell::new(None)));
+            let seen = Rc::clone(&saw);
+            pauses::next_at(pauses::Place::Held, move || {
+                let count = inside.read().default_lease_count(region);
+                saw.set(Some((count, is_held(&inside, growth, Access::Write))));
+            });
+            tables.read().end_default_lease_of(region, false);
+            assert_eq!(seen.take(), Some((1, true)), "batched {batched}");
+            assert_eq!(tables.read().default_lease_count(region), 0);
+        }
+    }
+
+    #[test]
+    fn an_event_gives_its_stripe_back_before_it_waits_for_a_commit() {
+        // ADR-019 D.5, D.6 and the amendment "Refusals and grants in an attempt's view". A commit
+        // takes its stripes in the order of its writes and holds them while it waits for the next.
+        // Here it has the higher stripe of a lease's subdivision for a neighbour and comes to the
+        // lower one when the event of the lease's end has met that hold. An event that kept the
+        // lower stripe would wait for the commit, and the commit for the event, whose hold it takes
+        // for one step.
+        use crate::grant_versions::{GrantSubject, location, pauses};
+        use std::sync::mpsc::channel;
+        let _clock = shared::clock_lock();
+        let (mut heap, _handles) = workers(1);
+        let mut roots = RootSet::new();
+        for batched in [false, true] {
+            let (tables, owner, _, sub) = region_with_a_default_lease(16, batched);
+            let at = |op| location(tables.stripes(), GrantSubject::Subdivision(sub.tag()), op);
+            let (reads, writes) = (at(Access::Read), at(Access::Write));
+            let (lower, upper) = match reads.stripe() < writes.stripe() {
+                true => (reads, writes),
+                false => (writes, reads),
+            };
+            let mut a = Record::new(5);
+            let mut tx = a.tx();
+            for (k, orec) in [upper, lower].into_iter().enumerate() {
+                let stripe = orec.stripe().unwrap() as usize;
+                let (object, slot) = neighbour(&mut heap, &mut roots, tables.stripes(), stripe);
+                let written = Location::Slot { object, slot };
+                tx.write(&heap, written, int(k as i64)).unwrap();
+            }
+            tx.prepare_commit(&tables);
+            tx.lock(tables.stripes(), &heap, 0).unwrap();
+            let (met, commit_goes_on) = channel();
+            let event = {
+                let tables = std::sync::Arc::clone(&tables);
+                std::thread::spawn(move || {
+                    pauses::next_at(pauses::Place::PutBack, move || met.send(()).unwrap());
+                    tables.read().end_default_shared(mt_core::Pid(7), Some(sub))
+                })
+            };
+            commit_goes_on.recv().unwrap();
+            assert_eq!(
+                tx.lock(tables.stripes(), &heap, 1),
+                Ok(()),
+                "batched {batched}: the commit goes on"
+            );
+            let old = tx.redo.entries[1].locked;
+            assert_eq!(
+                old, 0,
+                "the version is the old one: nothing has changed yet"
+            );
+            let lent = tables.verdict_at(&owner, sub.tag(), Access::Read, || None);
+            assert_eq!(lent.verdict, Err(crate::AccessFault::Suspended));
+            tx.redo.release_unchanged(&heap, tables.stripes(), 2);
+            tx.discard();
+            assert_eq!(event.join().unwrap(), Some(true), "batched {batched}");
+            for orec in [lower, upper] {
+                assert!(matches!(orec.load(), Some(Orec::Unlocked(v)) if v > 0));
+            }
+        }
+    }
+
+    #[test]
+    fn an_event_does_not_wait_for_its_own_hold() {
+        // ADR-019 D.1: in a table of 16 stripes the ends of a lease and of its region's count meet
+        // on one stripe for some tag, and the count's two locations are one for every tag. Each
+        // event ends, changes its state once and leaves its locations free, with a new version.
+        use crate::grant_versions::{GrantSubject, change, change_with, location};
+        let _clock = shared::clock_lock();
+        let stripes = StripeTable::new(StripeTable::MIN_STRIPES).unwrap();
+        let version = |subject, op| match location(&stripes, subject, op).load() {
+            Some(Orec::Unlocked(version)) => version,
+            other => panic!("{subject:?} is free, not {other:?}"),
+        };
+        let mut shared_ones = 0;
+        for tag in (100..164).map(Tag) {
+            let (lease, count) = (GrantSubject::Subdivision(tag), GrantSubject::Growth(tag));
+            let stripe = |subject, op| location(&stripes, subject, op).stripe();
+            assert_eq!(stripe(count, Access::Read), stripe(count, Access::Write));
+            for op in [Access::Read, Access::Write] {
+                shared_ones += u32::from(stripe(lease, op) == stripe(count, op));
+            }
+            for subject in [lease, count] {
+                let before = [Access::Read, Access::Write].map(|op| version(subject, op));
+                let mut effects = 0;
+                change_with(&stripes, subject, || effects += 1);
+                assert_eq!(effects, 1);
+                let between = [Access::Read, Access::Write].map(|op| version(subject, op));
+                assert!(before[0] < between[0] && before[1] < between[1]);
+                change(&stripes, subject, false);
+                let after = [Access::Read, Access::Write].map(|op| version(subject, op));
+                assert!(between[0] < after[0] && between[1] < after[1]);
+            }
+        }
+        assert!(shared_ones > 0, "a lease and a count share a stripe");
+    }
+
+    #[test]
+    fn a_refusal_that_ends_before_its_versions_are_taken_is_not_kept() {
+        // The other half: the lease ends between an attempt's verdict and the versions of what it
+        // rests on. The attempt would hold the refusal for good and the repeated access succeeding
+        // beside it, so the verdict is taken again: the access is admitted.
+        use crate::grant_versions::pauses;
+        use std::sync::Arc;
+        let _clock = shared::clock_lock();
+        let heap = heap_with(1);
+        for batched in [false, true] {
+            let (tables, owner, region, sub) = region_with_a_default_lease(1 << 10, batched);
+            let (decided, ground) =
+                tables.verdict_with_ground(&heap, &owner, sub.tag(), Access::Read, || None);
+            assert_eq!(decided.verdict, Err(crate::AccessFault::Suspended));
+            assert!(
+                !ground.entries().unwrap().is_empty(),
+                "a refusal that stands"
+            );
+            let inside = Arc::clone(&tables);
+            pauses::next_at(pauses::Place::Decided, move || {
+                let ended = inside.read().end_default_shared(mt_core::Pid(7), Some(sub));
+                assert_eq!(ended, Some(true));
+            });
+            let (decided, ground) =
+                tables.verdict_with_ground(&heap, &owner, sub.tag(), Access::Read, || None);
+            assert!(!pauses::waits(), "the lease ended after the first verdict");
+            assert!(decided.verdict.is_ok(), "batched {batched}: {decided:?}");
+            assert!(ground.entries().unwrap().is_empty());
+
+            // A plan for the whole region, refused by the count of the leases.
+            let whole = tables.write().whole_region_footprint(1, region).unwrap();
+            let mut plan = vec![crate::GrantRequest {
+                kind: mt_ledger::LeaseKind::Exclusive,
+                class: mt_ledger::GrantClass::Ordinary,
+                delegation: crate::Delegation::None,
+                footprint: whole,
+                region: Some(region),
+                coverage: crate::Coverage::Subtree(crate::SubdivisionId(tables.root_tag(region).0)),
+                holder: mt_core::Pid(9),
+                parent: None,
+                manager: false,
+            }];
+            let stripes = tables.stripes();
+            let on = |plan: &mut Vec<_>| {
+                tables
+                    .read()
+                    .validate_grants_on(stripes, &heap, &owner, plan)
+            };
+            let (decided, ground) = on(&mut plan);
+            assert_eq!(
+                decided.verdict.unwrap_err().category,
+                mt_core::ErrorCategory::BorrowConflict
+            );
+            let mut a = Record::new(1);
+            let mut tx = a.tx();
+            tx.refused_on(&tables, &heap, &ground).unwrap();
+            let inside = Arc::clone(&tables);
+            pauses::next_at(pauses::Place::Decided, move || {
+                inside.read().end_default_lease_of(region, false);
+            });
+            let (decided, ground) = on(&mut plan);
+            assert!(!pauses::waits(), "the lease ended after the first verdict");
+            assert!(decided.verdict.is_ok(), "batched {batched}: {decided:?}");
+            assert_eq!(
+                tx.refused_on(&tables, &heap, &ground),
+                Err(Conflict::ReadInvalidated),
+                "no view holds the refusal of the first plan and the second one admitted"
+            );
+        }
+    }
+
     /// The read set and the redo buffer as collector roots.
     struct Logs<'a>(&'a mut ReadSet, &'a mut RedoBuffer);
 

@@ -1105,7 +1105,7 @@ fn fork_blocks(
     // One default allocation lease per accepted fork (A9.1), each discounted when its child
     // settles.
     if let Some(lease) = child_default.lease() {
-        interp.begin_default_group(lease, n as u32);
+        interp.begin_default_group(lease, n as u32, false);
     }
     if !requests.is_empty() {
         let holders = &requests.borrow_holders;
@@ -1239,7 +1239,7 @@ impl Interpreter {
     ) {
         self.return_all(Holder::Child(idx));
         if let Some(lease) = default {
-            self.end_default_group(lease.region, lease.lease);
+            self.end_default_group(lease.region, lease.lease, false);
         }
         let ledger = Arc::clone(&self.ledger);
         let sched = Arc::clone(&self.sched);
@@ -2199,7 +2199,7 @@ impl Interpreter {
     /// lending's active grant returns and its record is freed, and the positions that never
     /// started return their leases. Idempotent; allocation-free.
     pub(crate) fn end_operation_plan(&self, scope: ScopeIdx) {
-        let Some((operation, stride, count, default)) = self.ledger.with_scope_mut(scope, |r| {
+        let ended = self.ledger.with_scope_mut(scope, |r| {
             let stride = r.lease_stride;
             r.lease_stride = 0;
             r.position_leases = Arc::default();
@@ -2208,14 +2208,17 @@ impl Interpreter {
                 stride,
                 r.count,
                 r.default_allocation.take(),
+                r.transactional,
             )
-        }) else {
+        });
+        let Some((operation, stride, count, default, transactional)) = ended else {
             return;
         };
         // The positions' default allocation leases leave their group (ADR-018 A9.1): every
         // position has settled.
         if let Some(default) = default {
-            self.end_default_group(mt_authority::RegionId(default.region), default.lease);
+            let region = mt_authority::RegionId(default.region);
+            self.end_default_group(region, default.lease, transactional);
         }
         for &lease in operation.iter() {
             self.return_lease(lease);
@@ -3382,6 +3385,7 @@ fn admit_positions(
     if heap.low_latency() {
         ledger.with_scope_mut(scope, |r| r.trace(&mut |o| heap.local_escape(*o)));
     }
+    let transactional = frozen.is_some();
     if let Some(frozen) = frozen {
         // ADR-020 J.2 (slice WS-F4.2): the session's window, 0 for a chained operation (H.5).
         let window = ledger
@@ -3392,7 +3396,7 @@ fn admit_positions(
         plans::hold_for_positions(interp, scope, &requests, &lease_indices);
     }
     if let Some(lease) = child_default.lease() {
-        interp.begin_default_group(lease, 1);
+        interp.begin_default_group(lease, 1, transactional);
         ledger.with_scope_mut(scope, |r| {
             r.default_allocation = Some(crate::defaults::to_raw(lease));
         });

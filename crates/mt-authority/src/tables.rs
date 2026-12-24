@@ -646,7 +646,8 @@ fn push_mask_runs(runs: &mut Vec<(u32, u32)>, word: u32, mut mask: u64) {
 /// destination (ADR-018 A9.1: one per fork child and one per collection or reduction, counted at
 /// acceptance and discounted when the child settles or the operation ends; atomic, so the read
 /// lock suffices). While it is positive the region neither retires, nor becomes a transfer
-/// unit, nor is lent whole.
+/// unit, nor is lent whole. Those of a transaction's own operations are counted apart, since their
+/// end is no event for the transaction ([`crate::grant_versions`]).
 ///
 /// A shared region of ordinary objects (§4.14.5; ADR-019 J.1) records its managing principal
 /// besides — the creating process, or its actor during a turn —, the one principal that holds
@@ -658,6 +659,7 @@ struct RegionEntry {
     region: Region,
     control: Oop,
     default_leases: AtomicU32,
+    local_default_leases: AtomicU32,
     manager: Option<Principal>,
 }
 
@@ -907,6 +909,7 @@ impl AuthorityTables {
                 },
                 control: Oop::NULL,
                 default_leases: AtomicU32::new(0),
+                local_default_leases: AtomicU32::new(0),
                 manager: None,
             },
         );
@@ -1136,41 +1139,57 @@ impl AuthorityTables {
     }
 
     /// Counts `n` default allocation leases whose destination is `region` (ADR-018 A9.1), at
-    /// their acceptance; `false` for a region that does not live.
-    pub fn add_default_leases(&self, region: RegionId, n: u32) -> bool {
-        match self.regions.get(&region.0) {
-            Some(entry) => {
-                entry.default_leases.fetch_add(n, Ordering::AcqRel);
-                true
-            }
-            None => false,
+    /// their acceptance, `local` for those of a transaction's own operation; `false` for a region
+    /// that does not live. No event of the grants (§3.4.1): the region's owner accepts them, or an
+    /// execution whose lease into the region refuses a borrow of the whole of it already, so no
+    /// attempt rests on there being none.
+    pub fn add_default_leases(&self, region: RegionId, n: u32, local: bool) -> bool {
+        let Some(entry) = self.regions.get(&region.0) else {
+            return false;
+        };
+        match local {
+            true => &entry.local_default_leases,
+            false => &entry.default_leases,
         }
+        .fetch_add(n, Ordering::AcqRel);
+        true
     }
 
     /// Discounts one default allocation lease of `region` (ADR-018 A9.1; allocation-free), when
-    /// its child settles or its operation ends.
-    pub fn end_default_lease_of(&self, region: RegionId) {
-        if let Some(entry) = self.regions.get(&region.0) {
-            let mut n = entry.default_leases.load(Ordering::Acquire);
-            while n > 0 {
-                match entry.default_leases.compare_exchange_weak(
-                    n,
-                    n - 1,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                ) {
-                    Ok(_) => break,
-                    Err(actual) => n = actual,
-                }
+    /// its child settles or its operation ends, `local` as at its acceptance. The end of the last
+    /// ordinary one gives the region back to a borrow of the whole of it, an event of the grants
+    /// (§3.4.1, §4.14.2; [`GrantSubject::Growth`]); the end of a transaction's own is placed by the
+    /// transaction's order (ADR-020 D.3).
+    pub fn end_default_lease_of(&self, region: RegionId, local: bool) {
+        let Some(entry) = self.regions.get(&region.0) else {
+            return;
+        };
+        let count = match local {
+            true => &entry.local_default_leases,
+            false => &entry.default_leases,
+        };
+        let mut n = count.load(Ordering::Acquire);
+        while n > 0 {
+            let end = || count.compare_exchange(n, n - 1, Ordering::AcqRel, Ordering::Acquire);
+            let ended = if n == 1 && !local {
+                let root = entry.region.root_sub.tag();
+                self.grants_change_with(GrantSubject::Growth(root), end)
+            } else {
+                end()
+            };
+            match ended {
+                Ok(_) => return,
+                Err(actual) => n = actual,
             }
         }
     }
 
     /// How many default allocation leases live with `region` as their destination (A9.1).
     pub fn default_lease_count(&self, region: RegionId) -> u32 {
-        self.regions
-            .get(&region.0)
-            .map_or(0, |entry| entry.default_leases.load(Ordering::Acquire))
+        self.regions.get(&region.0).map_or(0, |entry| {
+            entry.default_leases.load(Ordering::Acquire)
+                + entry.local_default_leases.load(Ordering::Acquire)
+        })
     }
 
     /// Retires the subdivision `sub` with every subdivision beneath it (ADR-018 A9.1, G.3): their
@@ -1273,12 +1292,27 @@ impl AuthorityTables {
     /// storage and everything beneath it ([`ReturnPositions::record`], which says when to call
     /// it), for the attempts it admits from now on, and changes the state of the grants over it,
     /// for those it refused before ([`grants_change`](Self::grants_change)); nothing for a retired
-    /// subdivision, whose storage nobody reaches.
-    pub(crate) fn record_return(&self, sub: SubdivisionId, writes_only: bool) {
+    /// subdivision, whose storage nobody reaches. Under the tables' write lock.
+    pub(crate) fn record_return(&mut self, sub: SubdivisionId, writes_only: bool) {
         if let Some(record) = self.subdivision(sub.tag()) {
             record.returned.record(writes_only);
             self.grants_change(GrantSubject::Subdivision(sub.tag()), writes_only);
         }
+    }
+
+    /// [`record_return`](Self::record_return) of reads and writes under the tables' read lock:
+    /// `effect` is the change of state that gives the storage back, made within the event
+    /// ([`grants_change_with`](Self::grants_change_with)).
+    pub(crate) fn record_return_with<T>(
+        &self,
+        sub: SubdivisionId,
+        effect: impl FnOnce() -> T,
+    ) -> T {
+        let Some(record) = self.subdivision(sub.tag()) else {
+            return effect();
+        };
+        record.returned.record(false);
+        self.grants_change_with(GrantSubject::Subdivision(sub.tag()), effect)
     }
 
     /// The newest position at which authority for `op` over storage tagged `tag` came back by an
@@ -2208,6 +2242,7 @@ impl AuthorityTables {
                     },
                     control: Oop::NULL,
                     default_leases: AtomicU32::new(0),
+                    local_default_leases: AtomicU32::new(0),
                     manager: None,
                 },
             );
@@ -4156,9 +4191,9 @@ mod reissue_tests {
         );
         // C.3 b: a structured child's default allocation lease names its destination — fresh
         // storage lent while the lease lives.
-        assert!(t.add_default_leases(other, 1));
+        assert!(t.add_default_leases(other, 1, false));
         assert_eq!(t.weak_treatment(ot, &mut none), Strong);
-        t.end_default_lease_of(other);
+        t.end_default_lease_of(other, false);
         assert_eq!(t.weak_treatment(ot, &mut none), Application);
         // A registered subregion's tag is its region's.
         let (sub, _) = t

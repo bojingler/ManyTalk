@@ -11,22 +11,31 @@
 //! `SharedStorage`, or a subdivision of a region, named by its tag. Its *read* location changes with
 //! everything that suspends or restores reads, its *write* location with everything that suspends
 //! or restores writes, which is every event of the first and the read-only grants besides. Both are
-//! orecs of the session's stripe table (ADR-019 D.1; [`crate::orecs`]), two neighbouring units of
-//! the subject's own, so they need no storage of their own, outlive collections and are never
-//! saved. A location shares its stripe with others: such a neighbour's write costs a reader a
-//! retry, never a wrong answer (§16.7.1).
+//! orecs of the session's stripe table (ADR-019 D.1; [`crate::orecs`]), two units of the subject's
+//! own, so they need no storage of their own, outlive collections and are never saved. A location
+//! shares its stripe with others: such a neighbour's write costs a reader a retry, never a wrong
+//! answer (§16.7.1). The number of default allocation leases that live with a region as their
+//! destination is a subject of its own with one location ([`GrantSubject::Growth`]): a borrow of the
+//! whole region is refused while there is one (§4.21.6).
 //!
 //! - An **event** ([`change`]) is an ordinary versioned write without contents: the orec goes above
-//!   the clock and above its old version, and the clock is not ticked (D.2). It comes before the
-//!   event takes effect for others: before a grant's marks are cleared and before the grant leaves
-//!   the tables, and inside the world stop that installs one. So whoever acts on the new state finds
-//!   the new version.
+//!   the clock and above its old version, and the clock is not ticked (D.2). It comes before a
+//!   returning grant's marks are cleared, so an access that the marks alone admit, without a lock
+//!   of the tables, finds the new version. For whoever takes a verdict from the tables it is one
+//!   step with the change of state that it stands for. Under the tables' write lock and in a world
+//!   stop that is so by itself. A default allocation lease ends under the read lock, where verdicts
+//!   are taken meanwhile: its state changes while the event holds the locations ([`change_with`]).
+//!   No event holds one location while it waits for another: a commit does (D.5).
 //! - An **access** of an attempt records the version it was decided under as a read ([`current`],
-//!   [`crate::tm::Tx::admitted_under`], [`crate::tm::Tx::refused_on`]). A refusal takes its
-//!   versions and its verdict under one lock of the tables ([`Ground`]). An event has that lock for
-//!   writing or stops the world, but for the end of a default allocation lease.
-//! - A **plan** of an attempt records its ground whether it is admitted or refused, and an
-//!   **allocation** into a shared region that of a write of the whole region (§4.12.2).
+//!   [`crate::tm::Tx::admitted_under`], [`crate::tm::Tx::refused_on`]).
+//! - A **refusal** is kept only if it was decided after its versions had been taken ([`Ground`]): the
+//!   verdict, then the versions, then the verdict again, all under one lock of the tables. An event
+//!   that such a version already contains has changed the state, so the second verdict is no refusal
+//!   on its account; one that comes later leaves the version stale. An admission takes no second
+//!   verdict, since an event under the read lock only ever gives back.
+//! - A **plan** of an attempt records its ground whether it is admitted or refused, its allocation
+//!   requests included, and an **allocation** into a shared region that of a write of the whole
+//!   region (§4.12.2).
 //!
 //! Everything else is TL2's: an extension and a commit validate these entries with the others, a
 //! family retains and folds them, and a transaction that only reads needs no validation at its end,
@@ -61,6 +70,9 @@ const STORAGE_UNIT: usize = 0x1_4D40;
 /// The first unit of a subdivision's two locations, keyed by the tag instead of a hash.
 const SUBDIVISION_UNIT: usize = 0x2_9A80;
 
+/// The unit of the one location of a region's default allocation leases, keyed by its root's tag.
+const GROWTH_UNIT: usize = 0x3_E7C0;
+
 /// How often an event looks at a held stripe before it yields its thread between two looks.
 const EVENT_SPINS: u32 = 64;
 
@@ -73,14 +85,19 @@ pub enum GrantSubject {
     Storage(u32),
     /// The objects of one subdivision of a region, by their tag.
     Subdivision(Tag),
+    /// Whether ordinary default allocation leases live with a region as their destination
+    /// (§4.21.6; ADR-018 A9.1), by the tag of its root. The same location for reads and writes: it
+    /// refuses every borrow of the whole region.
+    Growth(Tag),
 }
 
 /// The stripe that carries the state of the grants over `subject` for `op`.
 #[inline]
-fn location(stripes: &StripeTable, subject: GrantSubject, op: Access) -> OrecAt<'_> {
+pub(crate) fn location(stripes: &StripeTable, subject: GrantSubject, op: Access) -> OrecAt<'_> {
     let (key, unit) = match subject {
         GrantSubject::Storage(hash) => (hash, STORAGE_UNIT),
         GrantSubject::Subdivision(tag) => (tag.0, SUBDIVISION_UNIT),
+        GrantSubject::Growth(tag) => return stripe_at(stripes, tag.0, GROWTH_UNIT),
     };
     let of = match op {
         Access::Read => 0,
@@ -112,44 +129,151 @@ pub fn current(
 
 /// An event of the grants over `subject` (§3.4.1): its write location, and unless `writes_only` its
 /// read location, go above the clock and above their old versions, the clock not ticked (ADR-019
-/// D.2). The caller makes the event before anyone finds the state it brings: before a returning
-/// grant's marks are cleared and the grant leaves the tables, and inside the world stop that
-/// installs one. Waits for a neighbour's hold, which lasts one step and takes no lock of the
-/// tables (D.6), so the caller may hold theirs. Allocates nothing.
+/// D.2). The caller holds the tables' write lock or stops the world, and the change of state that
+/// the event stands for follows under the same lock or in the same stop, a returning grant's marks
+/// included; any other event is a [`change_with`].
 ///
-/// Each of the two holds its stripe while it reads the clock, as an ordinary write does (D.2, D.3):
-/// whoever read the old version did so before the clock was read, so the new version lies above
-/// every read version under which the old one was accepted.
+/// The locations change one after the other. Each is held while the clock is read, as an ordinary
+/// write holds its orec (D.2, D.3): whoever read the old version did so before that, so the new
+/// version lies above every read version under which the old one was accepted. Waits for a
+/// neighbour's hold, which lasts one step and takes no lock of the tables (D.6), so the caller may
+/// hold theirs; no stripe is held meanwhile. Allocates nothing.
 pub fn change(stripes: &StripeTable, subject: GrantSubject, writes_only: bool) {
-    let ops: &[Access] = match writes_only {
-        true => &[Access::Write],
-        false => &[Access::Read, Access::Write],
+    let write = location(stripes, subject, Access::Write);
+    let read = (!writes_only).then(|| location(stripes, subject, Access::Read));
+    for orec in [Some(write), read].into_iter().flatten() {
+        release(orec, hold(orec));
+    }
+}
+
+/// [`change`] of both locations with the change of state that it stands for, `effect`, made while
+/// they are held: whoever finds a new version finds the new state, and an attempt that rests on the
+/// old one passes no check from the first moment of the new one. For an event during which others
+/// take verdicts, under the tables' read lock. `effect` touches no location of its own and takes no
+/// lock.
+///
+/// The event waits with no stripe in its hands. A commit takes its stripes in the order of its
+/// writes and waits for a hold like this one while it has some of them (D.5), so if the event did the
+/// same, each could wait for the other. When the second stripe is held, the first one gets its old
+/// version back, which is right because nothing has changed yet, and the event begins again once the
+/// other hold has ended. The first is always the lower one: of several events in each other's way
+/// the one with the highest stripe goes on. Allocates nothing.
+pub fn change_with<T>(
+    stripes: &StripeTable,
+    subject: GrantSubject,
+    effect: impl FnOnce() -> T,
+) -> T {
+    let read = location(stripes, subject, Access::Read);
+    let write = location(stripes, subject, Access::Write);
+    let (first, second) = match read.stripe().cmp(&write.stripe()) {
+        std::cmp::Ordering::Less => (read, Some(write)),
+        std::cmp::Ordering::Equal => (write, None),
+        std::cmp::Ordering::Greater => (write, Some(read)),
     };
-    for &op in ops {
-        let orec = location(stripes, subject, op);
-        let mut waits = 0u32;
-        let old = loop {
-            match orec.load() {
-                Some(Orec::Unlocked(old))
-                    if orec.compare_exchange(Orec::Unlocked(old), Orec::TxLocked(0)) =>
-                {
-                    break old;
-                }
-                state => debug_assert!(
-                    matches!(state, Some(Orec::Unlocked(_) | Orec::TxLocked(_))),
-                    "a stripe is free or held"
-                ),
-            }
-            // No budget: the event has to happen, and a stripe is never saved, so a hold ends.
-            waits = waits.saturating_add(1);
-            if waits <= EVENT_SPINS {
-                std::hint::spin_loop();
-            } else {
-                std::thread::yield_now();
-            }
+    let held = loop {
+        let old = hold(first);
+        let Some(second) = second else {
+            break [Some((first, old)), None];
         };
-        let clock = GVC.load(Ordering::SeqCst);
-        orec.store(Orec::Unlocked(clock.max(old) + 1));
+        if let Some(other) = try_hold(second) {
+            break [Some((first, old)), Some((second, other))];
+        }
+        first.store(Orec::Unlocked(old));
+        #[cfg(test)]
+        pauses::at(pauses::Place::PutBack);
+        until_free(second);
+    };
+    #[cfg(test)]
+    pauses::at(pauses::Place::Held);
+    let done = effect();
+    for (orec, old) in held.into_iter().flatten() {
+        release(orec, old);
+    }
+    done
+}
+
+/// Ends an event's hold of `orec`, which carried the version `old`.
+fn release(orec: OrecAt<'_>, old: u64) {
+    let clock = GVC.load(Ordering::SeqCst);
+    orec.store(Orec::Unlocked(clock.max(old) + 1));
+}
+
+/// Takes the hold of `orec`, a stripe, for an event, and answers the version it carried; `None` if
+/// somebody else has it or was faster.
+fn try_hold(orec: OrecAt<'_>) -> Option<u64> {
+    match orec.load() {
+        Some(Orec::Unlocked(old)) => orec
+            .compare_exchange(Orec::Unlocked(old), Orec::TxLocked(0))
+            .then_some(old),
+        state => {
+            debug_assert!(
+                matches!(state, Some(Orec::TxLocked(_))),
+                "a stripe is free or held"
+            );
+            None
+        }
+    }
+}
+
+/// [`try_hold`], again after each hold of somebody else. There is no budget: the event has to
+/// happen, and a stripe is never saved, so another's hold ends.
+fn hold(orec: OrecAt<'_>) -> u64 {
+    loop {
+        if let Some(old) = try_hold(orec) {
+            return old;
+        }
+        until_free(orec);
+    }
+}
+
+/// Waits while somebody holds `orec`, for an event that holds nothing.
+fn until_free(orec: OrecAt<'_>) {
+    let mut waits = 0u32;
+    while matches!(orec.load(), Some(Orec::TxLocked(_))) {
+        waits = waits.saturating_add(1);
+        if waits <= EVENT_SPINS {
+            std::hint::spin_loop();
+        } else {
+            std::thread::yield_now();
+        }
+    }
+}
+
+/// Places at which a test runs something on its own thread in the middle of a step.
+#[cfg(test)]
+pub(crate) mod pauses {
+    use std::cell::RefCell;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum Place {
+        /// An event that holds its locations and has changed nothing yet.
+        Held,
+        /// An event that met another's hold of its second stripe and has given the first one back.
+        PutBack,
+        /// A verdict on an attempt's access or plan, before the versions it rests on are taken.
+        Decided,
+    }
+
+    type Pause = (Place, Box<dyn FnOnce()>);
+
+    thread_local! {
+        static NEXT: RefCell<Option<Pause>> = const { RefCell::new(None) };
+    }
+
+    /// Has the thread run `pause` when it next comes to `place`.
+    pub(crate) fn next_at(place: Place, pause: impl FnOnce() + 'static) {
+        NEXT.with_borrow_mut(|next| *next = Some((place, Box::new(pause))));
+    }
+
+    /// Whether what [`next_at`] asked for has not run yet.
+    pub(crate) fn waits() -> bool {
+        NEXT.with_borrow(Option::is_some)
+    }
+
+    pub(super) fn at(place: Place) {
+        if let Some((_, pause)) = NEXT.with_borrow_mut(|next| next.take_if(|n| n.0 == place)) {
+            pause();
+        }
     }
 }
 
@@ -176,6 +300,22 @@ impl Ground {
         }
     }
 
+    /// Whether it rests on nothing that an event could change.
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.missing.is_none()
+    }
+
+    /// Adds everything that `other` rests on.
+    pub fn join(&mut self, other: Ground) {
+        if self.missing.is_none() && self.entries.try_reserve(other.entries.len()).is_err() {
+            self.missing = Some(Conflict::Exhausted);
+        }
+        self.missing = self.missing.or(other.missing);
+        if self.missing.is_none() {
+            self.entries.extend(other.entries);
+        }
+    }
+
     /// Adds the state of the grants over `subject` for `op`.
     fn add(&mut self, stripes: &StripeTable, heap: &SharedHeap, subject: GrantSubject, op: Access) {
         if self.missing.is_some() {
@@ -193,11 +333,25 @@ impl Ground {
 }
 
 impl AuthorityTables {
-    /// An event of the grants over `subject` ([`change`]), while the session has a stripe table: a
-    /// session installs it before anything runs.
-    pub(crate) fn grants_change(&self, subject: GrantSubject, writes_only: bool) {
+    /// An event of the grants over `subject` under the tables' write lock or in a world stop
+    /// ([`change`]), while the session has a stripe table: a session installs it before anything
+    /// runs.
+    pub(crate) fn grants_change(&mut self, subject: GrantSubject, writes_only: bool) {
         if let Some(stripes) = self.stripes.get() {
             change(stripes, subject, writes_only);
+        }
+    }
+
+    /// An event of the grants over `subject` that gives back everything, under the tables' read
+    /// lock: `effect` is the change of state ([`change_with`]).
+    pub(crate) fn grants_change_with<T>(
+        &self,
+        subject: GrantSubject,
+        effect: impl FnOnce() -> T,
+    ) -> T {
+        match self.stripes.get() {
+            Some(stripes) => change_with(stripes, subject, effect),
+            None => effect(),
         }
     }
 
@@ -248,8 +402,9 @@ impl AuthorityTables {
 
     /// Adds what the verdict on `request`, one of a plan's, rests on: the state of the grants over
     /// everything it asks for, over what lies beneath and what lies around it, since a live grant
-    /// over any of these can refuse it (§4.15.4, §4.16.3). For a read-only request what suspends a
-    /// read, for any other what suspends a write.
+    /// over any of these can refuse it (§4.15.4, §4.16.3), and for a whole region whether default
+    /// allocation leases live in it (§4.21.6). For a read-only request what suspends a read, for any
+    /// other what suspends a write.
     fn add_request(
         &self,
         ground: &mut Ground,
@@ -261,6 +416,12 @@ impl AuthorityTables {
             LeaseKind::ReadOnly => Access::Read,
             _ => Access::Write,
         };
+        if let Some(region) = request.region
+            && self.covers_whole_region(&request.coverage, region)
+        {
+            let root = self.root_tag(region);
+            ground.add(stripes, heap, GrantSubject::Growth(root), op);
+        }
         for_each_part(&request.coverage, &mut |part| match *part {
             Coverage::SharedCells { storage } => ground.add(
                 stripes,
@@ -279,12 +440,37 @@ impl AuthorityTables {
         });
     }
 
-    /// What the verdict `decided` on a plan of `requests` rests on, for the attempt that asked
-    /// (§3.4.1, §4.14.2): everything the plan asks for when it is admitted, so that the attempt's
-    /// view contains the return that made it possible, and the refused request's part when it is
-    /// refused. Empty for a plan that waits instead of being refused (`GrantRefusal::local`) and
-    /// for one whose own form refuses it.
-    pub fn ground_of_plan(
+    /// [`validate_grants`](Self::validate_grants) for a plan of an attempt, with what the verdict
+    /// rests on (§3.4.1, §4.14.2; [`Ground`]), both under the caller's lock of the tables.
+    pub fn validate_grants_on(
+        &self,
+        stripes: &StripeTable,
+        heap: &SharedHeap,
+        issuer: &AuthorityContext,
+        requests: &mut [GrantRequest],
+    ) -> (Decided<Result<(), GrantRefusal>>, Ground) {
+        let mut decided = self.validate_grants(issuer, requests);
+        loop {
+            #[cfg(test)]
+            pauses::at(pauses::Place::Decided);
+            let ground = self.ground_of_plan(stripes, heap, requests, decided);
+            if decided.verdict.is_ok() || ground.is_empty() {
+                return (decided, ground);
+            }
+            let again = self.validate_grants(issuer, requests);
+            if again == decided {
+                return (decided, ground);
+            }
+            decided = again;
+        }
+    }
+
+    /// What the verdict `decided` on a plan of `requests` rests on, for the attempt that asked:
+    /// everything the plan asks for when it is admitted, so that the attempt's view contains the
+    /// return that made it possible, and the refused request's part when it is refused. Empty for a
+    /// plan that waits instead of being refused (`GrantRefusal::local`) and for one whose own form
+    /// refuses it.
+    fn ground_of_plan(
         &self,
         stripes: &StripeTable,
         heap: &SharedHeap,
@@ -348,8 +534,9 @@ impl AuthorityTables {
         ground
     }
 
-    /// What the verdict on the allocation request `request`, one of a plan's, rests on: the state of
-    /// the grants over the whole of its destination region, which decide its growth (§4.21.6).
+    /// What the verdict on the allocation request `request`, one of a plan's, rests on, admitted or
+    /// refused: the state of the grants over the whole of its destination region, which decide its
+    /// growth (§4.21.6).
     pub fn ground_of_allocation(
         &self,
         stripes: &StripeTable,
@@ -412,26 +599,33 @@ impl AuthorityTables {
 
 impl SharedTables {
     /// [`verdict_at`](Self::verdict_at) for an attempt's access: a refusal comes with what it rests
-    /// on, read under the same lock of the tables as the verdict: an event that has it for writing,
-    /// or stops the world, does not fall between the two.
+    /// on. The verdict is taken again after the versions, under the same lock of the tables, and
+    /// kept only if it stands ([`Ground`]): a default allocation lease may end between the two.
     pub fn verdict_with_ground(
         &self,
         heap: &SharedHeap,
         ctx: &AuthorityContext,
         tag: Tag,
         op: Access,
-        probe: impl FnOnce() -> Option<SlotProbe>,
+        probe: impl Fn() -> Option<SlotProbe>,
     ) -> (Decided<Result<Verdict, AccessFault>>, Ground) {
         let tables = self.read();
-        let decided = tables.verdict_at(ctx, tag, op, probe);
-        let ground = match (decided.verdict, decided.decider) {
-            (
-                Err(AccessFault::Suspended | AccessFault::Ownership),
-                Decider::Own | Decider::External,
-            ) => tables.ground_of_tag(self.stripes(), heap, tag, op),
-            _ => Ground::default(),
-        };
-        (decided, ground)
+        let mut decided = tables.verdict_at(ctx, tag, op, &probe);
+        while let (
+            Err(AccessFault::Suspended | AccessFault::Ownership),
+            Decider::Own | Decider::External,
+        ) = (decided.verdict, decided.decider)
+        {
+            #[cfg(test)]
+            pauses::at(pauses::Place::Decided);
+            let ground = tables.ground_of_tag(self.stripes(), heap, tag, op);
+            let again = tables.verdict_at(ctx, tag, op, &probe);
+            if again == decided {
+                return (decided, ground);
+            }
+            decided = again;
+        }
+        (decided, Ground::default())
     }
 }
 

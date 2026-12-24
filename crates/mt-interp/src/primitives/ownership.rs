@@ -2460,13 +2460,13 @@ impl Interpreter {
         }
         let (verdict, ground) = {
             let tables = self.authority.read();
-            let verdict = tables.validate_grants(issuer, &mut all);
-            // Only a transaction's refusal is placed in a view.
-            let ground = match issuer.family {
-                Some(_) => tables.ground_of_plan(self.authority.stripes(), heap, &all, verdict),
-                None => Ground::default(),
-            };
-            (verdict, ground)
+            // Only a transaction's verdict is placed in a view.
+            match issuer.family {
+                Some(_) => {
+                    tables.validate_grants_on(self.authority.stripes(), heap, issuer, &mut all)
+                }
+                None => (tables.validate_grants(issuer, &mut all), Ground::default()),
+            }
         };
         if !all.is_empty() {
             decided(&all, verdict, ground);

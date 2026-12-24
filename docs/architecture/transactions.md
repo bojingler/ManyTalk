@@ -52,8 +52,10 @@ attempt records it as a read:
 
 - with the write of a cell and with an access to a shared region's object;
 - with an allocation into a selected shared region, for the whole region;
-- with a plan of `under:` or of a borrow, for its footprints, admitted or refused;
-- with every refusal, whose versions and verdict are taken under one lock of the tables.
+- with a plan of `under:` or of a borrow, for its footprints and for the regions that its allocation
+  requests grow, admitted or refused;
+- with every refusal, which is decided again after its versions were taken and kept only if it stands:
+  a child that settles ends its default allocation lease under the read lock that both are under.
 
 So the read set holds what the grants decided about the attempt, and an extension or the commit fails
 once that no longer holds: a refusal and the same access made are never one attempt, and no

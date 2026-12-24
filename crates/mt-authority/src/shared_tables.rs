@@ -1201,7 +1201,7 @@ mod tests {
                 .collect()
         };
         // Process 5 inside an attempt and process 6's region lent: all three strong.
-        assert!(tables.read().add_default_leases(lent, 1));
+        assert!(tables.read().add_default_leases(lent, 1, false));
         let mut inside = InsideAttempt {
             pid: 5,
             roots: RootSet::new(),
@@ -1213,7 +1213,7 @@ mod tests {
         heap.collect(&mut [&mut roots]);
         assert_eq!(referents(&heap, &roots), [false, true, true]);
         // The lease returned: only the shared region holds strongly.
-        tables.read().end_default_lease_of(lent);
+        tables.read().end_default_lease_of(lent, false);
         heap.collect(&mut [&mut roots]);
         assert_eq!(referents(&heap, &roots), [false, false, true]);
         assert_eq!(heap.stats().weak_refs_cleared, 2);

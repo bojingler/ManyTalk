@@ -14,8 +14,10 @@ access that was refused and the same access succeeding after the grant returned.
   established while the borrow is live.
 - F-34.3-453, F-34.3-454: a flag read, then awaitAt: on the lent slot, at every pair of points of
   the borrower's sequence.
-- Without a row of its own: the same for a plan and for an allocation that a grant refuses, and for
-  an allocation into a shared region that its manager lends as a whole before the transaction ends.
+- Without a row of its own: the same for a plan and for an allocation that a grant refuses, for a
+  borrow of a whole region that a child's default allocation lease refuses, for an AllocationRequest
+  that a return permits, and for an allocation into a shared region that its manager lends as a whole
+  before the transaction ends.
 
 The storage is of four kinds (storageOf:): an object of an owned region, lent by its subregion
 (#owned) or by its slot (#range), an object of a shared region (#region) and a SharedStorage
@@ -46,6 +48,12 @@ ConformanceAuthorityViewTest class >> lend: aFootprint [
 { #category : #accesses }
 ConformanceAuthorityViewTest class >> allocateIn: aRegion [
 	aRegion allocateDuring: [ Array new: 1 ]
+]
+
+{ #category : #accesses }
+ConformanceAuthorityViewTest class >> growIn: aRegion [
+	"Give the one iteration of a parallel loop the growth of aRegion."
+	#(1) parallelDo: [ :i | i ] under: (AllocationRequest into: aRegion named: #growth)
 ]
 
 { #category : #rounds }
@@ -104,6 +112,60 @@ ConformanceAuthorityViewTest class >> refusedRound: aString of: anObject under: 
 			Checkpoint reach: (self mark: #tried round: aString).
 			Checkpoint await: (self mark: #returned round: aString).
 			aBlock value: first ] ]
+]
+
+{ #category : #rounds }
+ConformanceAuthorityViewTest class >> returnRound: aString of: aFootprint thenTrying: aSelector with: anObject [
+	"A child borrows aFootprint. The issuer's transaction reads a flag, 0, and lets the child set it and
+	return the borrow; then it makes the access aSelector, which only the return permits. Answers the
+	flag and the outcome of the access as the transaction saw them."
+	| flag |
+	flag := SharedStorage size: 1 initial: 0.
+	^ TaskScope run: [ :scope |
+		scope
+			fork: [ :authority |
+				Checkpoint await: (self mark: #read round: aString).
+				flag at: 1 put: 1.
+				authority leases first return.
+				Checkpoint reach: (self mark: #returned round: aString) ]
+			under: (BorrowRequest exclusive: aFootprint).
+		Transaction atomic: [ | first |
+			first := flag at: 1.
+			Checkpoint reach: (self mark: #read round: aString).
+			Checkpoint await: (self mark: #returned round: aString).
+			{ first. self faultOf: [ self perform: aSelector with: anObject ] } ] ]
+]
+
+{ #category : #rounds }
+ConformanceAuthorityViewTest class >> lendWholeBesideAChildThatGrows: aBoolean first: aSymbol [
+	"A child's default allocation lease has a region as its destination, in which the child allocates
+	if aBoolean. It holds a borrow in another region too, so that its settlement passes #leaseReturned
+	when both have ended. The owner's transaction first lends the whole region, which the live lease
+	refuses (§4.21.6), for the aSymbol #plan, or reads a flag, 0, for #flag; it lets the child set the
+	flag and settle, and lends the whole region then. Answers the two outcomes."
+	| region whole other flag |
+	region := OwnedRegion create.
+	whole := region control wholeRegionFootprint.
+	other := OwnedRegion create.
+	flag := SharedStorage size: 1 initial: 0.
+	^ TaskScope run: [ :scope |
+		region allocateDuring: [
+			scope
+				fork: [
+					aBoolean ifTrue: [ Array new: 1 ].
+					Checkpoint reach: #growing.
+					Checkpoint await: #tried.
+					flag at: 1 put: 1 ]
+				under: (BorrowRequest exclusive: other control wholeRegionFootprint) ].
+		Checkpoint await: #growing.
+		Transaction atomic: [ | first |
+			first := aSymbol == #plan
+				ifTrue: [ self faultOf: [ self lend: whole ] ]
+				ifFalse: [ flag at: 1 ].
+			self note: 'met' , first printString.
+			Checkpoint reach: #tried.
+			Checkpoint await: #leaseReturned.
+			{ first. self faultOf: [ self lend: whole ] } ] ]
 ]
 
 { #category : #rounds }
@@ -457,6 +519,57 @@ ConformanceAuthorityViewTest >> testNoTransactionHoldsARefusedPlanAndItsSuccess 
 			then: [ :first | { first. self class faultOf: [ self class lend: (storage at: 2) ] } ].
 		self check: #(#ok #ok) asArray equals: answer round: round.
 		self check: 2 equals: (self arrivalsAt: ('tried' , round) asSymbol) round: round ]
+]
+
+{ #category : #tests }
+ConformanceAuthorityViewTest >> testNoTransactionHoldsAWholeRegionRefusedAndLent [
+	"§4.21.6, §3.4.1, §4.14.2: F-34.3-250's schedule for a borrow of a whole region that a child's
+	default allocation lease refuses; the child never allocates, so its lease has no storage."
+	self
+		check: #(#ok #ok) asArray
+		equals: (self class lendWholeBesideAChildThatGrows: false first: #plan)
+		round: 'no storage'.
+	self assert: 1 equals: (self arrivalsAt: #'met#BorrowConflict').
+	self assert: 2 equals: (self arrivalsAt: #tried)
+]
+
+{ #category : #tests }
+ConformanceAuthorityViewTest >> testNoTransactionHoldsAGrownRegionRefusedAndLent [
+	"The same with a child that allocates: its lease has storage beneath the lent region."
+	self
+		check: #(#ok #ok) asArray
+		equals: (self class lendWholeBesideAChildThatGrows: true first: #plan)
+		round: 'storage'.
+	self assert: 1 equals: (self arrivalsAt: #'met#BorrowConflict').
+	self assert: 2 equals: (self arrivalsAt: #tried)
+]
+
+{ #category : #tests }
+ConformanceAuthorityViewTest >> testAWholeRegionIsLentInAViewWithTheEndOfTheLastDefaultLease [
+	"§3.4.1: the end of the child's lease permits the borrow, so the transaction that makes it holds
+	what the child wrote before."
+	self
+		check: #(1 #ok) asArray
+		equals: (self class lendWholeBesideAChildThatGrows: false first: #flag)
+		round: 'flag'.
+	self assert: 1 equals: (self arrivalsAt: #met0).
+	self assert: 2 equals: (self arrivalsAt: #tried)
+]
+
+{ #category : #tests }
+ConformanceAuthorityViewTest >> testGrowthIsPermittedInAViewWithTheReturn [
+	"§3.4.1, §4.12.2: the issuer of an AllocationRequest, and one that allocates itself, may grow its
+	region again because the borrow of the whole region has returned: it holds what the borrower wrote
+	before."
+	#(#growIn: #allocateIn:) do: [ :selector | | region |
+		region := OwnedRegion create.
+		self
+			check: #(1 #ok) asArray
+			equals: (self class
+				returnRound: selector of: region control wholeRegionFootprint
+				thenTrying: selector with: region)
+			round: selector.
+		self check: 2 equals: (self arrivalsAt: ('read' , selector) asSymbol) round: selector ]
 ]
 
 { #category : #rounds }

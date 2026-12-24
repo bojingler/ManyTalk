@@ -5166,15 +5166,28 @@ history, as shared writes are.
 of a grant, a `SharedStorage` or a subdivision, has two: its read location changes with everything
 that suspends or restores reads, its write location with everything that suspends or restores writes.
 Both are stripes of the session's orec table (D.1), at units of their own under the storage's
-identity hash or the tag. Nothing is allocated or freed for them, no object, table record, image or
-bytecode changes its layout, and they start at version 0 with the session, as all stripes do.
+identity hash or the tag. Whether default allocation leases live with a region as their destination is
+a subject too, with one location under the tag of the root (`GrantSubject::Growth`), since a borrow of
+the whole region is refused while one does (§4.21.6). Nothing is allocated or freed for them, no
+object, image or bytecode changes its layout, and they start at version 0 with the session, as all
+stripes do.
 
-- *An event* is a versioned write without contents (D.2): it holds the stripe, reads the clock and
+- *An event* is a versioned write without contents (D.2): it holds its stripes, reads the clock and
   releases above the clock and the old version, without a tick. An establishment makes it inside its
   world stop, a return under the tables' write lock before the grant leaves the tables and before a
-  storage's marks go. It may wait there for a commit that holds the stripe for a neighbour. That
-  order, lock and then orec, is safe: a commit takes no lock of the tables while it holds an orec,
-  and reaches no safepoint (D.6).
+  storage's marks go. The end of a default allocation lease has the tables' read lock alone, and the
+  lease ends while the event holds both stripes (`change_with`); under the write lock and in a world
+  stop, where nobody takes a verdict meanwhile, one stripe changes after the other (`change`). An
+  event may wait for a commit that holds a stripe for a neighbour. That order, lock and then orec, is
+  safe: a commit takes no lock of the tables while it holds an orec, and reaches no safepoint (D.6).
+- *An event waits with no stripe in its hands.* A commit takes its stripes in the order of its writes
+  and waits for an ordinary hold while it has some of them (D.5), so an event that did the same could
+  wait for the commit and the commit for it, until the commit's wait budget ended the session. If an
+  event finds its second stripe held, it gives the first one its old version back, which is right
+  because nothing has changed yet, waits until the hold has ended and begins again. So a commit finds
+  an event's hold for one step only, as D.6 has it, and the other holds end without the event: a
+  commit's by B.9 and D.6, another event's because each begins with its lower stripe, so that the one
+  with the highest goes on. Each new beginning means that somebody else got on; no budget is set.
 - *An access* records the version as a read-set entry through D.3's acceptance, the extension
   included. Nothing else validates it, retains it, folds it or compares it in an export than what
   does so for every shared read (D.5; ADR-020 C, D, F).
@@ -5186,7 +5199,8 @@ bytecode changes its layout, and they start at version 0 with the session, as al
 | an object of a shared region | the read or write location of its subdivision |
 | owner-only storage, admitted | none: WS-RA's comparison |
 | an allocation into a selected shared region, admitted | the write location of its root |
-| a plan of `under:` or of a borrow, admitted or refused | the locations of its footprints: of all requests, or of the refused one |
+| a plan of `under:` or of a borrow, admitted or refused | the locations of its footprints: of all requests, or of the refused one; for a whole region also that of its default allocation leases |
+| an `AllocationRequest` of a plan, admitted or refused | the write locations of its destination region |
 | any of them, refused by an ordinary grant or for want of authority | the location of the storage; or of the object's subdivision and each one above it |
 
 *Which entries an event reaches.* A grant over a shared region changes the locations of every
@@ -5200,12 +5214,24 @@ completion inside an attempt take authority as an access does, so they extend th
 position that WS-RA records. Without that a refused allocation and the same allocation after the
 return were one attempt.
 
-**A refusal and its versions are one observation.** `verdict_with_ground` takes the verdict and the
-versions under one read lock of the tables. An event under the write lock or in a world stop changes
-both before or after that, and the entry says what the verdict rests on: as long as the version
-stands, the same access is refused again. The end of a default allocation lease has the read lock
-alone and is not ordered that way yet. The attempt accepts the versions before the program learns of
-the refusal. If no view keeps them together with its earlier reads, it runs again.
+**A refusal and its versions are one observation.** `verdict_with_ground` takes an access's verdict,
+`validate_grants_on` a plan's, both with the versions and under one read lock of the tables. Most
+events happen under the write lock or in a world stop and so never between the two. A child that
+settles ends its default allocation lease under the read lock, though, and it may do so between a
+verdict and its versions. The refusal would then rest on the versions of after the end, stand for
+ever, and the same access would succeed beside it. Therefore a refusal is decided again after its
+versions were taken, and kept only if it is refused again. An event whose version was taken has
+changed the state already, since the two are one step; one that comes later makes the entry fail. An
+admission needs no second verdict, because an event under the read lock only gives back. So the entry
+says what the verdict rests on: as long as the version stands, the same access is refused again. The
+attempt accepts the versions before the program learns of the refusal. If no view keeps them together
+with its earlier reads, it runs again.
+
+*The count of a region's default allocation leases* refuses a borrow of the whole region and nothing
+else. Its last end, from 1 to 0, is an event. Its beginning is none: only the region's owner accepts
+such leases, or an execution whose own lease into the region refuses the borrow already. The leases
+of a transaction's own operations are counted apart and make no event, or their end would discard the
+transaction itself (ADR-020 D.3).
 
 **A transaction that wrote nothing** commits at its last read version without a validation (D.5).
 That stays right. Every entry was accepted at or below `rv`, or the view was extended to a sample at
@@ -5228,18 +5254,20 @@ Level 0's chain is ordinary execution.
   in the read set, which keeps each version once (WS-K71);
 - an allocation under a selection does the same for a shared region, and for an owned one reads the
   position of its last return under the tables' read lock;
-- a refusal takes a load and an entry for each subdivision up to the root, a plan those of its
-  footprints.
+- a refusal takes a load and an entry for each subdivision up to the root and a second verdict, a plan
+  those of its footprints and of the regions that its allocation requests grow.
 
 Every return of an ordinary grant and every end of a default lease writes one or two stripes, over a
 shared region as many for each subdivision beneath the footprint; an establishment does so for a
-storage and in a shared region only. Outside a transaction nothing else costs anything: no access to
+storage and in a shared region only. The end of a region's last default allocation lease writes one
+more, once for each time the count returns to 0. Outside a transaction nothing else costs anything: no access to
 storage, shared or not, does more than before. `RuntimeDiagnostics attempts` counts the entries with
 the read set, so it shows one read more for each storage written.
 
 *Layouts.* A live grant over a `SharedStorage` keeps the storage's identity hash
 (`Grant::storage_hash`), since its return allocates nothing and must name the subject. The authority
-tables hold the session's stripe table by reference. Neither is saved.
+tables hold the session's stripe table by reference. A region's entry in them has a second count, for
+the default allocation leases of a transaction's operations. None of them is saved.
 
 *What a program sees.* A transaction that handles `AccessSuspended` and tries the access again no
 longer succeeds in the handler after the return: it runs again from its start and does not meet the
@@ -5255,9 +5283,11 @@ store of a reference.
 
 *Tests.* `ConformanceAuthorityViewTest` orders each event by checkpoints between two steps of an
 attempt, over owned regions, ranges, shared regions and cells: what proceeded (F-34.3-245, -246, -249,
--253), what was refused and then repeated (F-34.3-250 to -252), allocations and plans, what a program
-does after a refusal (F-34.3-453) and a closed child's refusal (F-34.3-454).
+-253), what was refused and then repeated (F-34.3-250 to -252), allocations and plans, a borrow of a
+region that a default allocation lease grows, what a program does after a refusal (F-34.3-453) and a
+closed child's refusal (F-34.3-454).
 `ConformanceWaitingAttemptTest` has the waits that give an attempt up and keep what it met
 (F-34.3-448 to -452, -455, -457). In `mt-authority`: `grants::tests` for the locations that each event
 moves and leaves, `fresh::tests` for the end of a lease, `tm::tests` for what an access and a refusal
-record.
+record, and for the end of a default allocation lease between a verdict and its versions, and in the
+middle of its event.

@@ -338,26 +338,30 @@ impl Interpreter {
     }
 
     /// Counts `n` default allocation leases of `lease`'s group at their acceptance (A9.1): with
-    /// the destination region and with the explicit lease they descend from.
-    pub(crate) fn begin_default_group(&self, lease: DefaultLease, n: u32) {
+    /// the destination region and with the explicit lease they descend from. `local` for the group
+    /// of a transaction's own operation.
+    pub(crate) fn begin_default_group(&self, lease: DefaultLease, n: u32, local: bool) {
         if n == 0 {
             return;
         }
-        self.authority.read().add_default_leases(lease.region, n);
+        self.authority
+            .read()
+            .add_default_leases(lease.region, n, local);
         if let Some(parent) = lease.lease {
             self.ledger.add_default_children(parent, n);
         }
     }
 
     /// Discounts one default allocation lease of `lease`'s group (A9.1; allocation-free): its
-    /// child settled, or its operation ended. A returner of the explicit lease it descends from
-    /// is woken once nothing lives beneath it.
+    /// child settled, or its operation ended; `local` as at its beginning. A returner of the
+    /// explicit lease it descends from is woken once nothing lives beneath it.
     pub(crate) fn end_default_group(
         &self,
         region: mt_authority::RegionId,
         parent: Option<LeaseIdx>,
+        local: bool,
     ) {
-        self.authority.read().end_default_lease_of(region);
+        self.authority.read().end_default_lease_of(region, local);
         if let Some(parent) = parent {
             let sched = std::sync::Arc::clone(&self.sched);
             self.ledger

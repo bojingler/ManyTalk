@@ -786,7 +786,7 @@ impl AuthorityTables {
         if let Some(sub) = sub
             && let Some(slot) = self.batch_slot(sub.0)
             && let Some(ended) =
-                slot.end(|| self.grants_change(GrantSubject::Subdivision(sub.tag()), false))
+                slot.end(|end| self.grants_change_with(GrantSubject::Subdivision(sub.tag()), end))
         {
             if ended {
                 self.fresh.live_defaults.fetch_sub(1, Ordering::AcqRel);
@@ -802,12 +802,14 @@ impl AuthorityTables {
         if !record.live.load(Ordering::Acquire) {
             return Some(false);
         }
-        // §3.4.1, ADR-019 C.2: as in `end_default`, the position stored before `live` is cleared,
-        // so that whoever finds the storage given back finds the position.
-        if record.class == GrantClass::Ordinary {
-            self.record_return(record.sub, false);
-        }
-        if !record.live.swap(false, Ordering::AcqRel) {
+        // §3.4.1, ADR-019 C.2: as in `end_default`; `live` is cleared within the event, since others
+        // take verdicts under the read lock.
+        let end = || record.live.swap(false, Ordering::AcqRel);
+        let ended = match record.class {
+            GrantClass::Ordinary => self.record_return_with(record.sub, end),
+            _ => end(),
+        };
+        if !ended {
             return Some(false);
         }
         self.fresh.live_defaults.fetch_sub(1, Ordering::AcqRel);
@@ -2986,7 +2988,7 @@ mod tests {
                 "{kind:?} for {children:?}"
             );
         }
-        assert!(w.t.add_default_leases(w.region, 2));
+        assert!(w.t.add_default_leases(w.region, 2, false));
         assert_eq!(w.t.default_lease_count(w.region), 2);
         assert!(w.t.region_has_grants(w.region));
         let mut later = vec![borrow(LeaseKind::ReadOnly, 9)];
@@ -2998,9 +3000,9 @@ mod tests {
             ErrorCategory::BorrowConflict,
             "a whole-region borrow would cover the default leases' growth"
         );
-        w.t.end_default_lease_of(w.region);
-        w.t.end_default_lease_of(w.region);
-        w.t.end_default_lease_of(w.region);
+        w.t.end_default_lease_of(w.region, false);
+        w.t.end_default_lease_of(w.region, false);
+        w.t.end_default_lease_of(w.region, false);
         assert_eq!(w.t.default_lease_count(w.region), 0, "never below zero");
         assert!(!w.t.region_has_grants(w.region));
         let mut live = vec![borrow(LeaseKind::ReadOnly, 9)];

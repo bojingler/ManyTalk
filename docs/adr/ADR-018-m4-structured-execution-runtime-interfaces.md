@@ -4281,7 +4281,8 @@ which this change consumes into `spec/` (the edit files are gone). In the terms 
   walk from an object's subdivision to the target's chain) and `retire_defaults`, which
   `SharedTables::retire_owners` calls first; `validate_default_destination` (A9.1's growth
   rules); the region's count (`RegionEntry.default_leases`, `add_default_leases`,
-  `end_default_lease_of`, which never goes below zero), which `region_has_grants` and
+  `end_default_lease_of`, which never goes below zero; since ADR-019's amendment on refusals and
+  grants a second count for a transaction's operations), which `region_has_grants` and
   `compatible_with_live` consult. `grants::issuer_authority` lets a default lease's holder lend
   the temporaries it established; the destination's owner is `BorrowConflict`, anyone else
   `OwnershipError`. The boundary engine's `Extra::Store` and `validate_store_into` mark escapes for

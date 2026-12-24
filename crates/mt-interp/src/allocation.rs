@@ -142,8 +142,10 @@ impl Interpreter {
     }
 
     /// [`validate_allocations`](Self::validate_allocations) for a plan an execution submits: inside
-    /// a transaction `ground` takes what a refusal rests on (§4.14.2; `mt_authority::Ground`), under
-    /// the lock of the verdict.
+    /// a transaction `ground` takes what the verdict rests on (§3.4.1, §4.14.2;
+    /// `mt_authority::Ground`), under the lock of the verdict: for the refused request, and for every
+    /// one of an admitted plan, which the return of a borrow of its destination may have made
+    /// possible. The grants that decide it come and go under the write lock, so the verdict stands.
     pub(crate) fn validate_allocations_on(
         &self,
         heap: &Heap,
@@ -154,11 +156,16 @@ impl Interpreter {
     ) -> Result<(), AllocationRefusal> {
         let tables = self.authority.read();
         let validated = tables.validate_allocations(issuer, allocations, borrows);
-        if let Err(refusal) = &validated
-            && issuer.family.is_some()
-            && let Some(request) = allocations.get(refusal.request)
-        {
-            *ground = tables.ground_of_allocation(self.authority.stripes(), heap, request);
+        if issuer.family.is_some() {
+            let decided = match &validated {
+                Ok(()) => &*allocations,
+                Err(refusal) => allocations
+                    .get(refusal.request)
+                    .map_or(&[][..], std::slice::from_ref),
+            };
+            for request in decided {
+                ground.join(tables.ground_of_allocation(self.authority.stripes(), heap, request));
+            }
         }
         validated
     }

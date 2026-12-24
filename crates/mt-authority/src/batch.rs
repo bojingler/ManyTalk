@@ -157,24 +157,24 @@ impl BatchSlot {
     /// Ends the default lease (its holder settled; under the tables' read lock, allocation-free):
     /// `Some(true)` when a live one ended, `Some(false)` when it had ended, `None` when the slot no
     /// longer answers for its record (the tables' maps do). The position at which the storage
-    /// comes back (§3.4.1; ADR-019 C.2) is stored before the state says so, and `ending` runs
-    /// before that too: the caller changes the state of the grants over the storage there
-    /// ([`crate::grant_versions`]).
-    pub(crate) fn end(&self, ending: impl FnOnce()) -> Option<bool> {
+    /// comes back (§3.4.1; ADR-019 C.2) is stored before the state says so. `event` gets the change
+    /// of the state as a function, which it calls once within the event of the grants over the
+    /// storage ([`crate::grant_versions::change_with`]), and answers what that answers.
+    pub(crate) fn end(&self, event: impl FnOnce(&dyn Fn() -> bool) -> bool) -> Option<bool> {
         let state = self.state.load(Ordering::Acquire);
         if state & PHASE != ACTIVE {
             return None;
         }
-        if state & LIVE != 0
-            && let Some(record) = self.record.get()
-        {
-            record.returned.record(false);
-            ending();
+        if state & LIVE == 0 {
+            return Some(false);
         }
-        Some(
+        if let Some(record) = self.record.get() {
+            record.returned.record(false);
+        }
+        Some(event(&|| {
             self.update_active(|s| (s & LIVE != 0).then_some(s & !LIVE))
-                .is_some(),
-        )
+                .is_some()
+        }))
     }
 
     /// Marks the record escaped (under the read lock); a no-op once the slot no longer answers

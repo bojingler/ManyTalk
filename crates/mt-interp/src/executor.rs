@@ -2006,7 +2006,8 @@ impl<'vm> Executor<'vm> {
             // invoker reaches what survives once the outcome is visible.
             self.interp.end_default_lease(&process);
             if let Some(default) = process.authority.default {
-                self.interp.end_default_group(default.region, default.lease);
+                self.interp
+                    .end_default_group(default.region, default.lease, false);
             }
             self.pass_lease_returned(pid, &lease_pass);
             self.return_unspent_credit(&mut process);
