@@ -1354,17 +1354,34 @@ fn release_and_check(s: &mut Session, w1_settles: bool, expected: &str) -> Run {
 
 #[test]
 fn a_waiting_access_that_ends_fatally_passes_the_turn_on() {
-    // ADR-019 I.2, "the baton passes on every exit" — the process's fatal end: the head of the
-    // queue ends with a VM error while it waits. Settlement does not unwind it, so
-    // `Process::leave_access_waits` runs its access frame's hook from `Executor::settle`
-    // (allocation-free, as settlement is, §27.6.8; debug builds enforce it): its ticket leaves
-    // and W2, the new head, is woken — it revalidates, finds the borrow still suspending its
-    // write and waits again. At the borrow's return W2 writes; W1 wrote nothing.
+    // ADR-019 I.2, "the baton passes on every exit" — the process's fatal end: the borrow returns,
+    // which gives W1 the turn, and W1 ends with a VM error before it proceeds. Settlement does not
+    // unwind it, so `Process::leave_access_waits` runs its access frame's hook from
+    // `Executor::settle` (allocation-free, as settlement is, §27.6.8; debug builds enforce it): its
+    // ticket leaves and W2, which nothing else would wake any more, is woken and writes; W1 wrote
+    // nothing.
     let (mut s, queue, waiters) = queued_writers(11);
     let [w1, w2] = waiters[..] else {
         panic!("two tickets, W1's first: {waiters:?}")
     };
     let process = s.sched.take(w1).expect("W1 is parked");
+    let cells = *s.interp.pinned().last().expect("the cells are pinned");
+    assert_eq!(
+        eval_on(
+            &mut s,
+            cells,
+            "self at: 3 put: true. \
+             [ [ (self at: 1) at: 1 put: 0. true ] on: AccessSuspended do: [ :e | e return: false ] ] \
+                whileFalse: [ Processor yield ]. 1"
+        ),
+        Run::Done(Oop::small_integer(1).unwrap()),
+        "the borrow has returned"
+    );
+    assert_eq!(
+        s.sched.slot(w2).map(|slot| slot.state()),
+        Some(SlotState::Waiting),
+        "the turn is W1's"
+    );
     Executor::new(&mut s.interp, &mut s.heap).settle(
         w1,
         process,
@@ -1377,7 +1394,7 @@ fn a_waiting_access_that_ends_fatally_passes_the_turn_on() {
         .iter()
         .map(|t| t.pid)
         .collect();
-    assert_eq!(left, [w2], "W1's ticket left the queue, W2 heads it");
+    assert_eq!(left, [w2], "W1's ticket left the queue");
     assert_eq!(
         s.sched.slot(w2).map(|slot| slot.state()),
         Some(SlotState::Runnable),
@@ -1390,7 +1407,7 @@ fn a_waiting_access_that_ends_fatally_passes_the_turn_on() {
             "(self at: 6) == #w2 and: [ ((self at: 1) at: 1) == #w2 and: [ (self at: 4) isNil ] ]"
         ),
         Run::Done(Oop::small_integer(1).unwrap()),
-        "W2 wrote at the borrow's return; W1 wrote nothing"
+        "W2 wrote; W1 wrote nothing"
     );
     {
         let tables = s.interp.authority.read();

@@ -432,8 +432,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   else waits or gets `AccessSuspended`, and each return gives the cells back to the next holder
   outside. The same holds inside a transaction: a closed child that has returned such a storage no
   longer lets others read what the transaction has not committed. A program that relied on the open
-  storage now gets `AccessSuspended`; it can use `awaitAt:` and `awaitAt:put:`, or wait for the outer
-  child to end.
+  storage now gets `AccessSuspended`; it can use `awaitAt:` and `awaitAt:put:`, which wait until every
+  borrow that suspends the access has returned — for a stranger the outer one, too —, or wait for the
+  outer child to end.
 - **A transaction notices when storage it had lent on comes back** (§3.4.1, §16.3; the same
   amendment). The holder of an exclusive borrow of a `SharedStorage` could read other shared storage
   in a transaction, get the cells back from a read-only borrow it had issued, write them and commit,
@@ -461,6 +462,25 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **`define_class` on the base `"absent"` says that the class was removed**, where the image still
   holds a version of it; it said that the class exists, which `find_class` denied. `remove_class` on
   that base answers `notFound`.
+- **`awaitAt:` and `awaitAt:put:` on a storage that was lent on no longer wait for each other**
+  (§4.14.2; ADR-019's amendment on the waiting accesses' turn). A child that had lent its borrowed
+  storage on and waited for it to come back could wait for ever: when another process had begun to
+  wait for the same storage before it, the child stood behind that process, which itself waited for
+  the child to end. In 0.9.2 too. Now an access waits for the borrows that suspend it, and behind an
+  earlier access only when no borrow suspends that one any more. The order in which accesses began to
+  wait still holds among those that could go on; one that a borrow still suspends can be passed.
+- **A borrower no longer waits for an access that waits for the borrow** (§4.14.2, §4.16.6; the same
+  amendment). When `awaitAt:put:` had waited for a storage that another transaction had lent to a
+  closed child, and an ordinary borrow was accepted before it went on, it waited on for that borrow
+  but kept holding back every lending of the storage inside a transaction. A borrower that lent the
+  storage on inside a transaction then waited for the access, and the access for the borrower's end.
+  The access now stops holding such lendings back when it waits for an ordinary borrow. In 0.9.2 too.
+- **Nor for a transaction that waits for the borrow** (§4.14.2, §4.16.6; the same amendment). A
+  transaction that had to start again because another one had lent storage to a closed child held back
+  the lendings of that storage by younger transactions until it had committed. When its `awaitAt:` or
+  `awaitAt:put:` then waited for an ordinary borrow, and the borrower lent the storage on inside a
+  transaction of its own, the two waited for each other for ever. The transaction now stops holding
+  them back while it waits for a borrow. In 0.9.2 too.
 
 ## [0.9.2] - 2026-12-24
 

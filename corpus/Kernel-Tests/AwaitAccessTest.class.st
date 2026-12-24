@@ -6,7 +6,9 @@ validated as at: and at:put: are and performed at once when nothing suspends the
 cancelled once they have parked, the first in the queue and one behind it, leave the cell, the
 borrow and the order of the others alone; F-34.3-218's is cancelled before it parks. waitChains
 follows a waiting access to the borrower and names the cycle a borrower waiting for the waiter
-closes (I.4). Inside
+closes (I.4). An access waits for the grants that suspend it and behind an earlier access only when
+none suspends that one either (§4.14.2, 'Waiting order'), so a holder that waits for what it lent on
+never waits for a stranger. Inside
 Transaction atomic: (I.3, WS-A9.2b; §4.14.2: 'a waiting access follows the transaction's
 coordination and recovery rules'): at: and at:put: under a borrow signal AccessSuspended inside
 the attempt; the waiting forms are performed in the attempt when nothing suspends them,
@@ -146,9 +148,9 @@ AwaitAccessTest >> testTheWaitingFormsAreCheckedAndPerformedAtOnceWithoutABorrow
 { #category : #tests }
 AwaitAccessTest >> testACancelledWaiterLeavesTheCellAndTheBorrowAndPassesTheTurn [
 	"F-34.3-218 (§4.14.2: 'cancellation accepted before the access leaves it unperformed'; ADR-019
-	I.2's baton): W1 heads the queue, W2 and W3 wait behind it under a read-only borrow. W1 is
+	I.2's baton): W1, W2 and W3 wait, in this order, under a read-only borrow. W1 is
 	cancelled while it waits — its task ends cancelled, the cell is unchanged, the borrower still
-	holds, and the turn passes to W2 —; W3, cancelled behind the head, leaves the order of the
+	holds —; W3, cancelled behind W2, leaves the order of the
 	others alone. At the return W2 writes."
 	| control ref flag |
 	control := SharedStorage managedSize: 1 initial: 0.
@@ -227,6 +229,495 @@ AwaitAccessTest >> testASecondRequestDoesNotEndTheWaitOfACancellationsCleanup [
 	<conforms: 'F-34.3-679'>
 	"§8.4: the same for a second request while the transfer is under way: it changes nothing."
 	self assert: #(true #transfer 123) asArray equals: (self traceOfACleanupAwaitingAccessIn: #transfer)
+]
+
+{ #category : #rounds }
+AwaitAccessTest class >> untilParked: aNumber [
+	"Yield until so many accesses have arrived at the park of their wait."
+	[ (RuntimeDiagnostics checkpointTrace count: [ :each | each == #awaitParked ]) >= aNumber ]
+		whileFalse: [ Processor yield ]
+]
+
+{ #category : #rounds }
+AwaitAccessTest class >> lentOn: aKind strangerFirst: aBoolean [
+	"A child holds an exclusive borrow of a storage, lends it on as aKind says, and waits to write
+	until the inner child has returned it. A stranger waits to write as well, before the child when
+	aBoolean, else after it. The inner child returns the storage once both wait. Answer whether each
+	wrote, and what the cell holds."
+	| control storage log |
+	control := SharedStorage managedSize: 1 initial: 0.
+	storage := control readWrite.
+	log := SharedStorage size: 2 initial: nil.
+	Task execute: [
+		Checkpoint await: #strangerMay.
+		storage awaitAt: 1 put: #stranger.
+		log at: 1 put: #wrote.
+		Checkpoint reach: #strangerDone ].
+	TaskScope run: [ :scope |
+		scope
+			fork: [ :child |
+				TaskScope run: [ :within |
+					within
+						fork: [ :inner |
+							Checkpoint reach: #lentOn.
+							self untilParked: 1.
+							Checkpoint reach: #strangerMay.
+							self untilParked: 2.
+							inner leases first return.
+							nil ]
+						under: (BorrowRequest perform: aKind with: child leases first footprint).
+					Checkpoint await: #lentOn.
+					aBoolean ifTrue: [ Checkpoint reach: #strangerMay. self untilParked: 1 ].
+					storage awaitAt: 1 put: #holder.
+					log at: 2 put: #wrote ].
+				nil ]
+			under: (BorrowRequest exclusive: control footprint delegation: #partition) ].
+	Checkpoint await: #strangerDone.
+	^ { log at: 1. log at: 2. storage at: 1 }
+]
+
+{ #category : #rounds }
+AwaitAccessTest class >> chainWithOuterFirst: aBoolean [
+	"Three children hold an exclusive borrow of one storage, each lent on from the one outside it. The
+	outer one and the middle one wait to write until what each lent on has returned, the outer one
+	first when aBoolean, and the inner one returns the storage once both wait. Answer whether each
+	wrote, and what the cell holds."
+	| control storage log |
+	control := SharedStorage managedSize: 1 initial: 0.
+	storage := control readWrite.
+	log := SharedStorage size: 2 initial: nil.
+	TaskScope run: [ :scope |
+		scope
+			fork: [ :outer |
+				TaskScope run: [ :second |
+					second
+						fork: [ :middle |
+							TaskScope run: [ :third |
+								third
+									fork: [ :inner |
+										Checkpoint reach: #innerHas.
+										self untilParked: 2.
+										inner leases first return.
+										nil ]
+									under: (BorrowRequest exclusive: middle leases first footprint).
+								Checkpoint await: #innerHas.
+								aBoolean
+									ifTrue: [ Checkpoint reach: #outerMay. self untilParked: 1 ]
+									ifFalse: [ third fork: [ self untilParked: 1. Checkpoint reach: #outerMay. nil ] ].
+								storage awaitAt: 1 put: #middle.
+								log at: 1 put: #wrote ].
+							nil ]
+						under: (BorrowRequest exclusive: outer leases first footprint delegation: #partition).
+					Checkpoint await: #outerMay.
+					storage awaitAt: 1 put: #outer.
+					log at: 2 put: #wrote ].
+				nil ]
+			under: (BorrowRequest exclusive: control footprint delegation: #partition) ].
+	^ { log at: 1. log at: 2. storage at: 1 }
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testAHolderWaitsForWhatItLentOnAndNotForAStrangerBeforeIt [
+	"§4.14.2, Waiting order: 'An access waits for grants, never for another access.' The
+	grant that suspends the holder is the one it issued; the one that suspends the stranger is the
+	holder's own, which returns only when the holder is done. So the stranger, though it began to wait
+	first, must not hold the holder up: they would wait for each other for ever."
+	self
+		assert: { #wrote. #wrote. #stranger }
+		equals: (self class lentOn: #exclusive: strangerFirst: true)
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testAHolderWaitsForWhatItLentOnBeforeAStranger [
+	"As above, the holder having begun to wait first."
+	self
+		assert: { #wrote. #wrote. #stranger }
+		equals: (self class lentOn: #exclusive: strangerFirst: false)
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testAHolderWaitsForAReadOnlyLoanAndNotForAStrangerBeforeIt [
+	"As above, the storage lent on read-only: the holder's write waits, the stranger's first."
+	self
+		assert: { #wrote. #wrote. #stranger }
+		equals: (self class lentOn: #readOnly: strangerFirst: true)
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testAHolderWaitsForAReadOnlyLoanBeforeAStranger [
+	"As above, the storage lent on read-only, and the holder having begun to wait first."
+	self
+		assert: { #wrote. #wrote. #stranger }
+		equals: (self class lentOn: #readOnly: strangerFirst: false)
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testAMiddleHolderDoesNotWaitForTheOuterOneBeforeIt [
+	"§4.14.2, as for the stranger, without one: the outer holder waits for the middle one's return, so
+	it must not hold up the middle one, which waits for the inner one's only."
+	self
+		assert: { #wrote. #wrote. #outer }
+		equals: (self class chainWithOuterFirst: true)
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testAMiddleHolderWaitsForWhatItLentOnBeforeTheOuterOne [
+	"As above, the middle holder having begun to wait first."
+	self
+		assert: { #wrote. #wrote. #outer }
+		equals: (self class chainWithOuterFirst: false)
+]
+
+{ #category : #fixtures }
+AwaitAccessTest >> whileTurnOneIsHeld: aBlock [
+	"Two tasks wait to write under a read-only borrow, turnOne before turnTwo. The borrow returns, and
+	turnOne, woken, is held before its access; turnTwo, which nothing suspends either, looks and
+	waits behind it. Evaluate aBlock with the two tasks then; what it leaves held is released. Answer
+	the storage's reference."
+	| control ref flag script |
+	control := SharedStorage managedSize: 1 initial: 0.
+	ref := control readWrite.
+	flag := SharedStorage size: 2 initial: false.
+	script := ScheduleScript named: #turnOneHeld.
+	script checkpoint: #awaitBeforeAccess for: 'turnOne' occurrence: 1.
+	script checkpoint: #awaitParked for: 'turnTwo' occurrence: 1.
+	script checkpoint: #returned.
+	script checkpoint: #looked.
+	script order: #returned before: #awaitParked.
+	script order: #looked before: #awaitBeforeAccess.
+	self runSchedule: script during: [
+		TaskScope run: [ :scope |
+			| first second edge |
+			self holdBorrowOf: control in: scope until: flag.
+			first := Task execute: [ Processor activeProcess name: 'turnOne'. ref awaitAt: 1 put: #first ].
+			self waitUntil: [ self isProcessNamed: 'turnOne' waitingOn: #access ].
+			second := Task execute: [ Processor activeProcess name: 'turnTwo'. ref awaitAt: 1 put: #second ].
+			self waitUntil: [ self isProcessNamed: 'turnTwo' waitingOn: #checkpoint ].
+			flag at: 1 put: true.
+			scope join.
+			self waitUntil: [ self isProcessNamed: 'turnOne' waitingOn: #checkpoint ].
+			Checkpoint reach: #returned.
+			self waitUntil: [ self isProcessNamed: 'turnTwo' waitingOn: #access ].
+			edge := self edgeOf: 'turnTwo'.
+			self assert: (edge at: 7).
+			self assert: (self pidOf: 'turnOne') equals: (edge at: 6).
+			self assert: 0 equals: (ref at: 1).
+			aBlock value: first value: second.
+			Checkpoint reach: #looked.
+			self assert: #second equals: second value ] ].
+	^ ref
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testAnAdmittedWaiterWaitsBehindAnEarlierAdmittedOne [
+	"§4.14.2, Waiting order: 'a waiting access does not proceed while an access to the same slot that
+	began waiting earlier is able to proceed and has not proceeded'.
+	Nothing suspends the second write any more, and the first has not been made: the second waits, its
+	wait-chain edge the known one to the first, and follows it."
+	| ref |
+	ref := self whileTurnOneIsHeld: [ :first :second | ].
+	self assert: #second equals: (ref at: 1)
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testAWaiterCancelledAfterItsWakePassesTheTurnOn [
+	"§4.14.2: 'cancellation accepted before the access leaves it unperformed'. The first write was
+	woken for its turn and is cancelled before it proceeds. It is not made, and the second, which
+	waits behind it, is."
+	| ref |
+	ref := self whileTurnOneIsHeld: [ :first :second |
+		first cancel.
+		self assert: first awaitOutcome isCancelled.
+		self assert: #second equals: second value ].
+	self assert: #second equals: (ref at: 1)
+]
+
+{ #category : #fixtures }
+AwaitAccessTest >> whileAWriteIsSuspendedAgain: script do: aBlock [
+	"A write and two reads wait under an exclusive borrow, in this order. The borrow returns while the
+	write is held at its park, and a read-only borrow is accepted before it looks: it finds itself
+	suspended again, and the reads, which that borrow admits, are not. Evaluate aBlock with the two
+	readers while the read-only borrow lives; then the borrow returns, and the write is made. script
+	may hold the readers."
+	| control ref flag second |
+	control := SharedStorage managedSize: 1 initial: 0.
+	ref := control readWrite.
+	flag := SharedStorage size: 2 initial: false.
+	second := SharedStorage size: 2 initial: false.
+	script checkpoint: #awaitParked for: 'passedWriter' occurrence: 1.
+	script checkpoint: #lentAgain.
+	script order: #lentAgain before: #awaitParked.
+	self runSchedule: script during: [
+		TaskScope run: [ :scope |
+			| holder writer readers lent |
+			holder := self hold: (BorrowRequest exclusive: control footprint) in: scope until: flag.
+			writer := Task execute: [ Processor activeProcess name: 'passedWriter'. ref awaitAt: 1 put: #written ].
+			self waitUntil: [ self isProcessNamed: 'passedWriter' waitingOn: #checkpoint ].
+			readers := { 'readerOne'. 'readerTwo' } collect: [ :name |
+				| reader |
+				reader := Task execute: [ Processor activeProcess name: name. ref awaitAt: 1 ].
+				self waitUntil: [ self isProcessNamed: name waitingOn: #access ].
+				reader ].
+			flag at: 1 put: true.
+			self assert: #held equals: holder value.
+			lent := self hold: (BorrowRequest readOnly: control footprint) in: scope until: second.
+			Checkpoint reach: #lentAgain.
+			aBlock value: (readers at: 1) value: (readers at: 2).
+			self deny: lent isSettled.
+			self waitUntil: [ self isProcessNamed: 'passedWriter' waitingOn: #access ].
+			self assert: 0 equals: (ref at: 1).
+			second at: 1 put: true.
+			scope join.
+			self assert: #written equals: writer value ] ].
+	self assert: #written equals: (ref at: 1)
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testReadsPassAWriteThatASecondBorrowSuspends [
+	"§4.14.2, Waiting order: 'a waiting read proceeds under a read-only borrow that keeps an earlier
+	waiting write suspended'. The write was woken for its turn; it passes the turn on when it finds itself
+	suspended again. The borrower could wait for the readers, so they must not wait for its return."
+	self
+		whileAWriteIsSuspendedAgain: (ScheduleScript named: #readsPass)
+		do: [ :one :two |
+			self assert: 0 equals: one value.
+			self assert: 0 equals: two value ]
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testAReadCancelledAfterItsWakePassesTheTurnOnPastASuspendedWrite [
+	"As above, and the first read is cancelled after its wake, before it proceeds: the second one gets
+	the turn, although the write at the head of the queue still waits."
+	| script |
+	script := ScheduleScript named: #cancelledReadPasses.
+	script checkpoint: #awaitBeforeAccess for: 'readerOne' occurrence: 1.
+	script checkpoint: #cancelled.
+	script order: #cancelled before: #awaitBeforeAccess.
+	self whileAWriteIsSuspendedAgain: script do: [ :one :two |
+		self waitUntil: [ self isProcessNamed: 'readerOne' waitingOn: #checkpoint ].
+		one cancel.
+		self assert: one awaitOutcome isCancelled.
+		self assert: 0 equals: two value.
+		Checkpoint reach: #cancelled ]
+]
+
+{ #category : #rounds }
+AwaitAccessTest class >> until: aString waitsOn: aKind [
+	"Yield until a live process named aString is parked on a wait of aKind."
+	[ RuntimeDiagnostics processes anySatisfy: [ :row |
+		(row at: 2) = aString and: [ (row at: 4) == #waiting and: [ (row at: 5) == aKind ] ] ] ]
+			whileFalse: [ Processor yield ]
+]
+
+{ #category : #rounds }
+AwaitAccessTest class >> until: aNumber haveEndedIn: outcomes [
+	"Yield until so many cells of the storage outcomes hold an outcome."
+	[ ((1 to: outcomes size) count: [ :each | (outcomes at: each) notNil ]) >= aNumber ]
+		whileFalse: [ Processor yield ]
+]
+
+{ #category : #probing }
+AwaitAccessTest class >> outcomeOf: aSelector on: aReference [
+	"#ok after one access of cell 1 by aSelector, or the class name of the error it signalled."
+	^ self faultOf: [
+		aSelector == #at:
+			ifTrue: [ aReference at: 1 ]
+			ifFalse: [ aReference perform: aSelector with: 1 with: #written ] ]
+]
+
+{ #category : #fixtures }
+AwaitAccessTest >> accesses: someSelectors overtakenBy: aMode ending: aNumber lendingOn: aBoolean during: aBlock [
+	"The tasks queued1, queued2, … each access the cell by their selector while an attempt lends the
+	storage to a closed child. They wait for that transaction-local grant, in this order. The attempt
+	ends, which gives queued1 the turn; an ordinary borrow of aMode is accepted before queued1 looks.
+	The borrower waits until aNumber accesses have ended, lends the storage on inside a transaction
+	when aBoolean, and only then returns it. Evaluate aBlock with the tasks while queued1 is still
+	held. Answer the outcomes and what the cell holds."
+	| control ref whole number outcomes script last |
+	control := SharedStorage managedSize: 1 initial: 0.
+	ref := control readWrite.
+	whole := { control footprint }.
+	number := someSelectors size.
+	last := number = 1 ifTrue: [ #checkpoint ] ifFalse: [ #access ].
+	outcomes := SharedStorage size: number initial: nil.
+	script := ScheduleScript named: #overtakenByABorrow.
+	script checkpoint: #awaitParked for: 'queued1' occurrence: 1.
+	script checkpoint: #mayLook.
+	script order: #mayLook before: #awaitParked.
+	self runSchedule: script during: [
+		| tasks |
+		tasks := (1 to: number) collect: [ :index |
+			| selector kind |
+			selector := someSelectors at: index.
+			kind := index = 2 ifTrue: [ #checkpoint ] ifFalse: [ #access ].
+			Task execute: [
+				Checkpoint await: #lentInTheAttempt.
+				index > 1 ifTrue: [ AwaitAccessTest until: 'queued' , (index - 1) printString waitsOn: kind ].
+				Processor activeProcess name: 'queued' , index printString.
+				outcomes at: index put: (AwaitAccessTest outcomeOf: selector on: ref) ] ].
+		Transaction atomic: [
+			#(1)
+				parallelDo: [ :each |
+					Checkpoint reach: #lentInTheAttempt.
+					AwaitAccessTest until: 'queued' , number printString waitsOn: last ]
+				under: (BorrowRequest exclusiveEach: whole) ].
+		TaskScope run: [ :scope |
+			scope
+				fork: [ :borrower |
+					| mine |
+					mine := { borrower leases first footprint }.
+					Checkpoint reach: #borrowed.
+					AwaitAccessTest until: aNumber haveEndedIn: outcomes.
+					aBoolean ifTrue: [
+						Transaction atomic: [
+							#(1) parallelDo: [ :each | ref at: 1 put: #lentOn ] under: (BorrowRequest exclusiveEach: mine) ] ].
+					nil ]
+				under: (aMode == #exclusive
+					ifTrue: [ BorrowRequest exclusive: control footprint delegation: #partition ]
+					ifFalse: [ BorrowRequest readOnly: control footprint ]).
+			Checkpoint await: #borrowed.
+			aBlock value: tasks.
+			Checkpoint reach: #mayLook ].
+		tasks do: [ :each | each awaitOutcome ] ].
+	^ { (1 to: number) asArray collect: [ :each | outcomes at: each ]. ref at: 1 }
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testPlainWritesThatABorrowOvertakesAreAllRefused [
+	"§4.16.6: a plain access waits for a transaction-local grant, and for nothing else: 'After
+	coordination, the operation is checked against the authority and storage state then applicable. It
+	may succeed, or fail for an independently valid reason.' The grant has returned and an ordinary
+	borrow was accepted meanwhile, so each write is refused. None may wait for the borrow: the borrower
+	waits for them."
+	| answer |
+	answer := self
+		accesses: #(at:put: at:put: at:put:)
+		overtakenBy: #exclusive
+		ending: 3
+		lendingOn: false
+		during: [ :tasks | ].
+	self assert: { #AccessSuspended. #AccessSuspended. #AccessSuspended } equals: (answer at: 1).
+	self assert: 0 equals: (answer at: 2)
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testAPlainReadBetweenTwoWritesPassesTheTurnOn [
+	"As above under a read-only borrow, which suspends a write and no read: the first write is refused,
+	the read is performed, and the last write is refused too."
+	| answer |
+	answer := self
+		accesses: #(at:put: at: at:put:)
+		overtakenBy: #readOnly
+		ending: 3
+		lendingOn: false
+		during: [ :tasks | ].
+	self assert: { #AccessSuspended. #ok. #AccessSuspended } equals: (answer at: 1).
+	self assert: 0 equals: (answer at: 2)
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testAPlainWriteCancelledWithTheTurnPassesItOn [
+	"As above; the first write has the turn and is cancelled before it looks. The two behind it are
+	refused, one after the other."
+	| answer |
+	answer := self
+		accesses: #(at:put: at:put: at:put:)
+		overtakenBy: #exclusive
+		ending: 2
+		lendingOn: false
+		during: [ :tasks |
+			(tasks at: 1) cancel.
+			self assert: (tasks at: 1) awaitOutcome isCancelled ].
+	self assert: { nil. #AccessSuspended. #AccessSuspended } equals: (answer at: 1).
+	self assert: 0 equals: (answer at: 2)
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testAWaitingWriteLetsTheBorrowerLendOnInATransaction [
+	"§4.14.2: 'The wait ends when the ordinary grants that suspend the access have returned.' The write
+	waited for a transaction-local grant, which holds back others over the storage (§4.16.6,
+	'Progress'); now it waits for an ordinary borrow, whose holder needs such a grant before it
+	returns. It must not hold that one back: they would wait for each other for ever."
+	| answer |
+	answer := self
+		accesses: #(awaitAt:put:)
+		overtakenBy: #exclusive
+		ending: 0
+		lendingOn: true
+		during: [ :tasks | ].
+	self assert: { { #ok }. #written } equals: answer
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testTwoWaitingWritesLetTheBorrowerLendOnInATransaction [
+	"As above with two writes: each has to stop holding the grant back, so the first passes the turn
+	on when it waits on for the borrow."
+	| answer |
+	answer := self
+		accesses: #(awaitAt:put: awaitAt:put:)
+		overtakenBy: #exclusive
+		ending: 0
+		lendingOn: true
+		during: [ :tasks | ].
+	self assert: { { #ok. #ok }. #written } equals: answer
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testWaitingWritesPassTheTurnOnToPlainOnes [
+	"Both kinds in one queue: the waiting writes wait on for the borrow and pass the turn on, the plain
+	ones are refused at once. The borrower waits for these, then lends on, then returns the storage."
+	| answer |
+	answer := self
+		accesses: #(awaitAt:put: at:put: awaitAt:put: at:put:)
+		overtakenBy: #exclusive
+		ending: 2
+		lendingOn: true
+		during: [ :tasks | ].
+	self assert: { #ok. #AccessSuspended. #ok. #AccessSuspended } equals: (answer at: 1).
+	self assert: #written equals: (answer at: 2)
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testAPlainWritePassesTheTurnOnToAWaitingOne [
+	"As above, the plain write first: it is refused, and the waiting one behind it stops holding back
+	the borrower's lending."
+	| answer |
+	answer := self
+		accesses: #(at:put: awaitAt:put:)
+		overtakenBy: #exclusive
+		ending: 1
+		lendingOn: true
+		during: [ :tasks | ].
+	self assert: { #AccessSuspended. #ok } equals: (answer at: 1).
+	self assert: #written equals: (answer at: 2)
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testFreeOrdinaryStrangers [
+	"No schedule is forced. Strangers write with at:put: and handle AccessSuspended; the manager runs an
+	attempt that lends to a closed child, then a borrower that waits for them all to have gone on."
+	| control ref whole |
+	control := SharedStorage managedSize: 1 initial: 0.
+	ref := control readWrite.
+	whole := { control footprint }.
+	1 to: 30 do: [ :round |
+		| gone |
+		gone := SharedStorage size: 1 initial: 0.
+		1 to: 6 do: [ :n |
+			Task execute: [
+				Checkpoint await: ('in' , round printString) asSymbol.
+				[ ref at: 1 put: n ] on: AccessSuspended do: [ :e | e return: nil ].
+				Transaction atomic: [ gone at: 1 put: (gone at: 1) + 1 ] ] ].
+		Transaction atomic: [
+			#(1)
+				parallelDo: [ :i |
+					Checkpoint reach: ('in' , round printString) asSymbol.
+					1 to: 30 do: [ :k | Processor yield ] ]
+				under: (BorrowRequest exclusiveEach: whole) ].
+		TaskScope run: [ :a |
+			a
+				fork: [ [ (gone at: 1) = 6 ] whileFalse: [ Processor yield ] ]
+				under: (BorrowRequest exclusive: control footprint) ] ]
 ]
 
 { #category : #tests }
@@ -426,6 +917,47 @@ AwaitAccessTest >> testABorrowRollsTheAttemptBackToWaitAtItsRetryPointUntilTheRe
 	self assert: (after at: 2) >= ((before at: 2) + 1).
 	self assert: (after at: 4) >= ((before at: 4) + 1).
 	self assert: (after at: 1) >= ((before at: 1) + 1)
+]
+
+{ #category : #'tests - transactions' }
+AwaitAccessTest >> testATransactionThatWaitsForABorrowLetsTheBorrowerLendOn [
+	"As testAWaitingWriteLetsTheBorrowerLendOnInATransaction, the write inside a transaction. Its first
+	attempt met the transaction-local grant of another transaction, for whose footprint it is
+	registered with its age (ADR-020 I.5); its second one finds the storage borrowed and waits at its
+	retry point. The borrower's transaction is the younger one and must not wait for it."
+	| control ref whole script |
+	control := SharedStorage managedSize: 1 initial: 0.
+	ref := control readWrite.
+	whole := { control footprint }.
+	script := ScheduleScript named: #retriesUnderABorrow.
+	script checkpoint: #atomicEntered for: 'retrying' occurrence: 2.
+	script checkpoint: #borrowed.
+	script order: #borrowed before: #atomicEntered.
+	self runSchedule: script during: [
+		| writer |
+		writer := Task execute: [
+			Checkpoint await: #lentInTheAttempt.
+			Processor activeProcess name: 'retrying'.
+			Transaction atomic: [ ref awaitAt: 1 put: #written. #committed ] ].
+		Transaction atomic: [
+			#(1)
+				parallelDo: [ :each |
+					Checkpoint reach: #lentInTheAttempt.
+					AwaitAccessTest until: 'retrying' waitsOn: #access ]
+				under: (BorrowRequest exclusiveEach: whole) ].
+		TaskScope run: [ :scope |
+			scope
+				fork: [ :borrower |
+					| mine |
+					mine := { borrower leases first footprint }.
+					Checkpoint reach: #borrowed.
+					AwaitAccessTest until: 'retrying' waitsOn: #access.
+					Transaction atomic: [
+						#(1) parallelDo: [ :each | ref at: 1 put: #lentOn ] under: (BorrowRequest exclusiveEach: mine) ].
+					nil ]
+				under: (BorrowRequest exclusive: control footprint delegation: #partition) ].
+		self assert: #committed equals: writer value ].
+	self assert: #written equals: (ref at: 1)
 ]
 
 { #category : #'tests - transactions' }

@@ -3757,7 +3757,14 @@ impl Interpreter {
             RetryWait::Grants { storage, op } => {
                 if let Some(hook) = self.retry_wait {
                     match hook(self, heap, process, storage, op) {
-                        Ok(Some(reason)) => return Step::Parked(reason),
+                        // Registered among the storage's retry waiters, it keeps nobody waiting:
+                        // the holder of the ordinary grant may need a transaction-local grant
+                        // before it settles, over a footprint this transaction waited for before
+                        // (ADR-020 I.5).
+                        Ok(Some(reason)) => {
+                            self.release_pending(process);
+                            return Step::Parked(reason);
+                        }
                         Ok(None) => {}
                         Err(e) => return Step::Error(e),
                     }

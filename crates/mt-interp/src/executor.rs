@@ -1775,7 +1775,7 @@ impl<'vm> Executor<'vm> {
         }
         // A process that ends fatally while it holds a queued waiting access gives its ticket up
         // (ADR-019 I.2): settlement does not unwind it, so its access frames' hooks run here and
-        // the turn passes to the next waiter. Nothing while no access of the process ever queued.
+        // the turn passes to the next one. Nothing while no access of the process ever queued.
         process.leave_access_waits();
         self.settle_from(pid, process, raw, SettlePhase::Assemble);
     }

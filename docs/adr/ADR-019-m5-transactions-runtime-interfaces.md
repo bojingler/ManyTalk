@@ -1255,7 +1255,8 @@ primitives `sharedAwaitAt`, `sharedAwaitAtPut`):
   frame (A.4) below the `Resend` frame of ADR-011 B.2 and parks on `WaitReason::Access` — a
   managed wait and a cancellation point — after arriving at `#awaitParked`; the check of the
   grants and the enqueueing happen under the lock a return takes to wake, so no wake is lost;
-- the return of a grant over the storage wakes the queue's head only, allocation-free (the entry
+- (whom a return wakes, and who waits behind whom: as amended below, the waiting accesses' turn)
+  the return of a grant over the storage wakes the queue's head only, allocation-free (the entry
   was secured when it queued). The head re-executes its send and revalidates capability, bounds,
   the value's admissibility and the live grants (§4.16.6's list); still suspended, it stays head
   and parks again; otherwise it arrives at `#awaitBeforeAccess` and performs the access — its
@@ -3295,7 +3296,8 @@ Where the record left room:
   bound of 1024) and renders at most its `limit`, rather than asking `attempts:` for its limit, so
   that the totals and the records come from one moment; the totals stop at 1024.
 - **I.4's edge** names one process: a holder of a suspending grant (one that waits itself first)
-  or, while the access only waits for its turn, the FIFO's head (`AccessDependency::Behind`); the
+  or, while the access only waits for its turn, the FIFO's head (`AccessDependency::Behind`; since
+  the amendment on the waiting accesses' turn the first access that no grant suspends); the
   edge does not say which, so the page's sentence names both possibilities, and a transaction at
   its retry point — which `diag.attempts` lists `retrying` — is always waiting for a holder (I.3).
   A field telling the two apart, or listing every holder, would be WS-A9's (the edge's `request`
@@ -4953,3 +4955,136 @@ after it: `[ … ] on: LedgerBusy do: [ :e | e return: (Transaction atomic: [ �
 
 **Tests.** `ConformanceHandlerTransferTest`; `ConformanceAbortiveExitTest` for a completion that is
 pending. They take the place of `TransactionTest`'s and `NestedTransactionTest`'s tests of the old rule.
+
+## Amendment (the waiting accesses' turn, 2026-12-24)
+
+I.2 let only the head of a storage's queue proceed: a return woke the head, and every other access
+parked behind it, whether a grant suspended it or not. §4.14.2, "Waiting order", has it otherwise:
+"An access waits for grants, never for another access." An access that no grant suspends does not
+wait although an earlier one is still waiting, and an access does not proceed while an earlier one
+"is able to proceed and has not proceeded". A storage that is lent on has nested grants (ADR-018's
+amendment on sub-leases of a shared storage), and each suspends other accesses: the inner one
+everybody's but its holder's, the outer one not its own holder's. A holder that waits to write until
+the storage it lent on comes back waits for the inner grant. A stranger waits for the outer one too,
+which returns only when that holder has ended. With the stranger ahead in the queue the head could
+not proceed, the holder parked behind it although nothing suspended its write any more, and neither
+ever went on. The same happened to two holders of one chain when the outer one began to wait first.
+
+**The rule.** An access is woken when what it waits for is gone, and then looks again. The turn is
+the first access's in the queue whose wait has ended (`AuthorityTables::next_access_to_wake`), each
+judged by the grants its own process holds, not by those of whoever asks. Among the accesses that the
+live grants admit the order is kept: one of them parks only behind an earlier one that they admit too
+(`waits_its_turn`). A later access may pass an earlier one that a grant still suspends. The queue, its
+tickets and their order stay, one queue for each storage. The text orders the accesses to
+one slot and leaves those to different slots unordered. The queue still orders them all: two accesses
+to different slots that no grant suspends any more proceed one after the other. Neither waits for a
+grant of the other's, so this delays the second and holds up nobody.
+
+**What a ticket waits for.** One of two kinds of grant, recorded at each look (`AccessTicket::local`):
+
+- *Ordinary grants.* Only `awaitAt:` and `awaitAt:put:` wait for them. The wait has ended when no
+  ordinary grant suspends the access any more. If nothing else does, it is performed. If a
+  transaction-local grant of another transaction still does, it waits on for that one, and its ticket
+  becomes a local one.
+- *Transaction-local grants of other transactions* (F.3): a local ticket. `at:` and `at:put:` wait for
+  nothing else. The wait has ended when none of them suspends the access any more, whatever else does:
+  "After coordination, the operation is checked against the authority and storage state then
+  applicable. It may succeed, or fail for an independently valid reason" (§4.16.6). An ordinary grant
+  accepted meanwhile is such a reason: `at:` and `at:put:` signal `AccessSuspended` under it, and
+  `awaitAt:` and `awaitAt:put:` wait on for it, their tickets no longer local.
+
+So a wait may end although the live grants do not admit the access. Were only an admitted one woken, a
+plain access under a new borrow would sleep until that borrow returned, and a borrower that waits for
+the access would wait for ever.
+
+**The pending count** (ADR-020 I.5) holds a ticket's registration only while the ticket is local. When
+the access waits on for an ordinary grant, the registration is released in the step in which it looks,
+the storage's `PENDING_EXTERNAL` bit follows, and the transactions waiting for the count are woken. An
+ordinary grant returns only when its holder settles. The holder may first need a transaction-local
+grant over the same storage, which the count would hold back: the holder would wait for the access,
+and the access for the holder.
+
+**A transaction at its retry point** can close the same circle without a ticket, and did in 0.9.2:
+
+- *Who registers.* A transaction whose attempt met another transaction's transaction-local grant, by
+  any access, waits at its retry point for the grant's return and is registered with its age in the
+  pending count of the grant's footprint (`RetryWait::Lease`; ADR-020 I.5). It stayed registered until
+  it ended. Its next attempt may meet an ordinary grant in `awaitAt:` or `awaitAt:put:` and wait at the
+  retry point for that one (`RetryWait::Grants`, I.3). If the holder of that grant then began a
+  transaction that needed a transaction-local grant over a footprint in whose count the older
+  transaction was registered, the younger one waited for the older, and the older for the holder.
+- *When the registration leaves.* When the transaction ends, as before, and now also when it waits at
+  its retry point for ordinary grants: all its registrations, whatever their footprints, after it has
+  registered among the storage's retry waiters and before it parks. A return that comes in between
+  finds it there and wakes it. An attempt that meets a transaction-local grant again registers again,
+  with the same age.
+- *Who is woken.* Every transaction that waits for one of these counts. Each asks the count again and
+  goes on unless another registration holds it back.
+- *What it waits for there.* Ordinary grants only. A transaction-local grant that outlives them no
+  longer keeps it at this wait, where it would hold nobody back; the next attempt meets that grant and
+  waits for its return registered.
+
+**What can end a wait, and who wakes.** Each of these finds the access whose turn it is under the
+tables' write lock, under which an access also judges itself and queues, and wakes it after the lock
+is released:
+
+- *The return of an ordinary grant*, by its holder's settlement, an explicit `return` or an
+  operation's end: the waits for ordinary grants may end, also where a transaction-local one is left.
+- *The return of a transaction-local grant*, at a commit, an abort, a retry, the establishment of a
+  closed child or the end of an operation: the waits of local tickets may end. An attempt returns
+  its grants one by one, each lent on before the one it came from, and each return asks; the last one
+  that suspends an access ends its wait. A closed child's grants return when its result has gone to
+  its parent or was discarded. No grant passes from one transaction to another.
+- *A ticket that leaves*: the access performed, was refused, or its process was cancelled or ended
+  fatally, before or after it was woken. No wait ends by it, but the turn goes to the next access.
+- *An access that was woken and waits on*, for a grant accepted meanwhile: it records what it waits
+  for now and gives the turn on before it parks. A read may be waiting behind a write, and a read-only
+  grant suspends the write alone.
+
+These change what an access would be told, and end no wait:
+
+- *The acceptance of a grant.* It can only suspend an access more. A local ticket under a new ordinary
+  grant would now be refused, but not before the transaction-local grant has returned.
+- *An ordinary grant of the waiting execution or of a structured ancestor*, for which the waiting
+  forms signal `AccessSuspended` at once. It cannot come up during a wait: a holder has its borrow
+  from its start, so an ancestor had it before the waiting execution existed, and the access was
+  refused when it was made. A waiting execution neither receives nor returns a borrow.
+
+So at any time the access whose turn it is has been woken since it last looked, or one before it in
+the queue has, which will give the turn on. A return wakes the first; one that leaves or waits on wakes
+the next; an acceptance makes the first one later or leaves it. A wake that reaches a process on its
+way to its park is remembered by the scheduler (`wake_pending`), so none is lost between the judgement
+and the park. An access whose turn was decided goes on to its checkpoint and its access even if a
+return admits an earlier one in between; the two are concurrent. A wake too many is harmless: the
+woken access judges itself again.
+
+**Cost.** Nothing of it allocates, and an access to a storage that is not lent pays nothing. A return
+over a storage asks for each queued access up to the first whose wait has ended, and for each of them
+goes through the shared-storage grants of the whole session, not only those of the storage; so does
+each access that leaves or waits on. Nothing is kept per storage to shorten it. It is not measured.
+
+*Unchanged.* An access that nothing suspends when it is made never queues. The at-once rule. An
+attempt waits at its retry point outside the queue (I.3), where every return over the storage wakes
+it. `waitChains` names, for an access that only waits for its turn, the earlier access it waits for.
+
+*Layout.* None changes.
+
+Tests: `AwaitAccessTest`. A holder and a stranger, the storage lent on exclusively and read-only, and
+two holders of a chain, each in both orders; two accesses that nothing suspends keep their order, and
+the later one goes on when the earlier is cancelled after its wake; two reads pass a write that a
+second borrow suspends again, also when the first of them is cancelled after its wake. Of these the
+three in which the one suspended longer began to wait first deadlock without the change, and the two
+in which reads pass a write wait for a borrower that waits for them.
+
+For accesses that waited for a transaction-local grant and meet a borrow accepted meanwhile: plain
+writes are all refused, also with a read between them that the borrow admits, and when the first is
+cancelled while it has the turn; waiting writes, one, two, and mixed with plain ones, let the borrower
+lend on inside a transaction, and so does one inside a transaction. The five in which the borrower
+lends on deadlock without the change; the plain ones hold that an access that would now be refused is
+woken for it. `testFreeOrdinaryStrangers` forces no schedule. In `mt-authority`
+`a_wait_ends_with_the_grants_that_suspend_it_and_the_order_binds_the_admitted`,
+`a_wait_ends_when_the_grants_of_the_kind_it_waits_for_are_gone` and
+`a_ticket_is_in_the_pending_count_while_it_waits_for_a_transaction_local_grant`; in `mt-facilities`
+`a_waiting_access_that_ends_fatally_passes_the_turn_on`, whose access now ends after it was woken; in
+`mt-conformance` `an_independent_authority_change_is_caught_at_revalidation` and
+`a_waiting_write_goes_on_to_wait_for_the_transaction_local_grant_that_is_left`.

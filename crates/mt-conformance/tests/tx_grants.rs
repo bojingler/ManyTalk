@@ -893,12 +893,18 @@ fn open_storage_leg_then(s: &mut ExecSession, body: &str, then: &str) -> Storage
 /// `OwnershipError` it signalled (an `AccessSuspended` among them); answers its pid once the task
 /// waits on `#access` — never with an error, which would have set cell `k` first.
 fn start_writer(s: &mut ExecSession, pin: usize, name: &str, value: i64, k: usize) -> Pid {
+    start_write(s, pin, name, &format!("at: 1 put: {value}"), k)
+}
+
+/// [`start_writer`] for the write that `keywords` sends to the storage's reference, `at: 1 put: 7`
+/// or `awaitAt: 1 put: 7`.
+fn start_write(s: &mut ExecSession, pin: usize, name: &str, keywords: &str, k: usize) -> Pid {
     let answer = s.eval_on(
         pin,
         &format!(
             "| cells | cells := self. \
              Task execute: [ Processor activeProcess name: '{name}'. \
-                cells at: {k} put: ([ (cells at: 2) at: 1 put: {value} ] \
+                cells at: {k} put: ([ (cells at: 2) {keywords} ] \
                     on: OwnershipError do: [ :e | e class name asSymbol ]) ]. \
              [ (cells at: {k}) ~= 0 or: [ RuntimeDiagnostics processes anySatisfy: [ :row | \
                 (row at: 2) = '{name}' and: [ (row at: 5) == #access ] ] ] ] \
@@ -906,11 +912,7 @@ fn start_writer(s: &mut ExecSession, pin: usize, name: &str, value: i64, k: usiz
              cells at: {k}"
         ),
     );
-    assert_eq!(
-        answer,
-        int(0),
-        "{name} waits for the transaction-local grant without an error"
-    );
+    assert_eq!(answer, int(0), "{name} waits without an error");
     pid_named(s, name)
 }
 
@@ -1706,6 +1708,74 @@ fn an_independent_authority_change_is_caught_at_revalidation() {
             0,
             "{executors:?}: unchanged"
         );
+        s.interp.pinned().pop();
+    }
+}
+
+#[test]
+fn a_waiting_write_goes_on_to_wait_for_the_transaction_local_grant_that_is_left() {
+    // §4.16.6 "Progress"; ADR-019 F.3 with its amendment on the waiting accesses' turn; ADR-020 I.5:
+    // `awaitAt:put:` waits under an ordinary read-only grant and an attempt's read-only
+    // transaction-local one. While the ordinary one lives it holds nobody back: that grant returns
+    // only when its holder settles. When it has returned, the write is woken although the other
+    // grant still suspends it, and waits on for that one, registered in the storage's pending count
+    // — the storage pending external —, so that no further transaction-local grant passes it. That
+    // grant's return lets it write.
+    for executors in BOTH {
+        let mut s = ExecSession::open(executors);
+        let leg = open_storage_leg(&mut s, "#committed");
+        grant_local(
+            &mut s,
+            leg.holder,
+            Some(leg.manager),
+            LeaseKind::ReadOnly,
+            leg.pin,
+            0,
+        )
+        .expect("the grant is accepted");
+        let write = |s: &ExecSession, cell: usize| {
+            cells::write_cell(
+                &s.heap,
+                storage_of(s, s.interp.pinned_roots()[leg.pin]),
+                cell,
+                int(1),
+            )
+            .expect("the request is written")
+        };
+        // The manager lends the storage read-only: cell 6 asks for it, cell 7 says it holds, cell 8
+        // ends it.
+        write(&s, 5);
+        s.eval("Checkpoint reach: #tlManagerGo. 0");
+        await_set(&mut s, leg.pin, 6);
+        start_write(&mut s, leg.pin, "tlWriter", "awaitAt: 1 put: 7", 4);
+        let pending =
+            |s: &ExecSession| state_of(s, storage_in(s, leg.pin, 1)) & so::PENDING_EXTERNAL != 0;
+        assert!(
+            !pending(&s),
+            "{executors:?}: it waits for the ordinary grant"
+        );
+        write(&s, 7);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !pending(&s) {
+            assert!(
+                Instant::now() < deadline,
+                "{executors:?}: the write never waited on for the transaction-local grant"
+            );
+            s.eval("1 to: 50 do: [ :i | Processor yield ]. 0");
+        }
+        assert_eq!(
+            small(cell_at(&s, leg.pin, 3)),
+            0,
+            "{executors:?}: still waiting"
+        );
+        s.eval("Checkpoint reach: #tlRelease. 0");
+        assert_eq!(
+            small(await_set(&mut s, leg.pin, 3)),
+            7,
+            "{executors:?}: written"
+        );
+        await_no_registrations(&mut s);
+        assert!(!pending(&s), "{executors:?}");
         s.interp.pinned().pop();
     }
 }

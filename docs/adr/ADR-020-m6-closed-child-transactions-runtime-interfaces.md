@@ -2831,7 +2831,10 @@ TL2. `tx_grants.rs` moved to the local forms.
     primitive releases it unless it registered anew (`after_reissue`).
   - It is also released by a cancellation at the frame's safepoint, and by a fatal end
     (`leave_access_waits`).
-  - A ticket's registration is released when the ticket leaves.
+  - A ticket's registration is released when the ticket leaves. (Since ADR-019's amendment on the
+    waiting accesses' turn also when it waits on for an ordinary grant, and a doomed transaction's
+    when it waits at its retry point for ordinary grants: their holder may be the one the count
+    holds back.)
 - **Departure.** A doomed transaction's registration is released when the transaction ends, as its
   boundary frame leaves the stack. I.5 releases it when the retried attempt's access or
   establishment over the footprint has its verdict. A younger transaction may wait longer; the

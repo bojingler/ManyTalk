@@ -5111,8 +5111,10 @@ effects, in every release so far:
 
 **The access rule** is one function, `AuthorityTables::suspending_among`: which live grants suspend
 an operation by a context. `shared_access` and `shared_verdict` ask whether there is none,
-`suspending_grants` answers them, so an access that waits (ADR-019 I.2) waits exactly for what
-suspends it. What the context holds decides first: the holder of an exclusive grant is suspended only
+`suspending_grants` answers them. An access that waits (ADR-019 I.2) waits for what suspends it, and
+behind an earlier access only if nothing suspends that one either: the grants nest, and what suspends
+the earlier one may be the grant whose holder waits behind it (ADR-019's amendment on the waiting
+accesses' turn). What the context holds decides first: the holder of an exclusive grant is suspended only
 by what was lent on from it. For anyone else every exclusive grant suspends the access, the
 outermost included, and every read-only one a write; the holder of a read-only sub-lease reads.
 
@@ -5173,7 +5175,8 @@ or runtime layout changes, and no image holds a live grant.
 Tests: `BorrowTest` (three levels, every party at every step; two waiting writes; a closed child
 under a borrow; closed children nested) and `AuthorityReturnTest` (an exclusive and a read-only
 sub-lease returned in the attempt of the holder, of its closed child, and of that one's closed
-child; a read from before the lendings). In `mt-authority`
+child; a read from before the lendings); `AwaitAccessTest` for the holders that wait. In
+`mt-authority`
 `a_storage_lent_on_is_its_innermost_holders_and_waits_for_the_outermost_return`,
 `a_grant_within_a_transaction_finds_the_return_to_the_grant_it_stands_under` and
 `a_grant_lent_on_returns_the_cells_to_the_outer_one_and_keeps_its_version`; in `mt-interp`
