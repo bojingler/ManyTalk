@@ -11,6 +11,29 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### The security layer (TM7, in progress)
+
+- **The records of secure channels, enrollment and key rotation** (slice 7b; edition 16 R9.4 to
+  R9.6): `TesseraTrustRecords` builds `CHCTX`, `CHPROOF`, `ENROLL`, `ESEC` and `ROTATE`, and
+  `TesseraChannelContext`, `TesseraChannelProof`, `TesseraEnrollment` and `TesseraRotation` read
+  them and refuse a malformed one. Every `TS` vector is reproduced, the codes and the enrollment
+  secrets included, and the length before an opening message is held to its bound.
+- **The port's edition MT-3** ([docs/edition.md](docs/edition.md), section 6): the context of a
+  channel names the profile version `MT-P0-1-v6`, with two vectors.
+- **Floors are ordered by their sequence alone** (§6.5.3). Before, a higher epoch won over a higher
+  sequence. A machine now ignores a floor whose sequence is not higher and refuses one of a higher
+  sequence that lowers the epoch, withdraws a revocation at the same epoch, or accepts a retired
+  suite again (`TesseraFloor replacing:`); a malformed one, or one with more than 1,024
+  revocations, is no floor.
+- **A statement speaks for its signer's lineage alone**: one that names another suite, deployment
+  or lineage than the credential it is signed under is refused (`TesseraStatement
+  verifiedWith:signer:floor:roleKind:`), and a floor of one lineage accepts no credential of
+  another.
+- **A verification record keeps the signer's suite**, so that a floor which retires the suite drops
+  what was verified under it.
+- **Private keys have names.** The suite's seam is `signRecord:key:` and `sign:context:key:` with
+  the name of a key, where it took the key itself; anything but a name is refused.
+
 ### Under the hood
 
 - **The data directory's files are opened without following a link at any moment** (TM7's slice 7.0;

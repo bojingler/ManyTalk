@@ -1,8 +1,11 @@
-# The port's edition of the reproducibility part (edition MT-2)
+# The port's edition of the reproducibility part (edition MT-3)
 
-Edition MT-2 (2026-12-08, the profile's version 4) adds section 4, the snapshot of a copy, and
-changes no byte of MT-1. MT-1 is this document without section 4, under the SHA-384 the
-conformance reports of milestones TM4 and TM5 name for it.
+Edition MT-3 (2026-12-24, for the profile's version 6, which milestone TM7 publishes) adds section
+6, the profile version that the context of a secure channel names, with its vectors, and changes no
+byte of MT-2. Edition MT-2 (2026-12-08, the profile's version 4) added section 4, the snapshot of a
+copy, and changed no byte of MT-1. MT-2 is this document without section 6 and MT-1 without section
+4 besides, under the SHA-384 that the conformance reports of their milestones name for each: TM4's
+and TM5's for MT-1, TM6's for MT-2.
 
 TESSERA's profile has two parts (§1.3). The sizing part sets bounds; the reproducibility part
 fixes what two implementations must agree on byte for byte. The port takes edition 16 as Appendix
@@ -19,6 +22,13 @@ digest `H` (SHA-384, R0), byte for byte. The port reproduces edition 16's vector
 `OBJ`, `KEY`, `BIND`, `QRY`, `SKEY`, `RES`, `REJ`, `RCPT`, `CMP`, `OBS`, `OBX`, `JREG` and `CHG`
 and refuses `TCE-BAD-01` to `TCE-BAD-10`, each for its own reason (`TesseraTceTest`,
 `TesseraRecordsTest`, `TesseraObjectsTest`).
+
+The trust layer's records are edition 16's as well (R9), byte for byte: `ISSUER`, `MCRED`, `FLOOR`
+and `STMT`, and since TM7's slice 7b `CHCTX`, `CHPROOF`, `ENROLL`, `ESEC` and `ROTATE`, the length
+before an opening message and its bound, the context strings, and the derivation of an enrollment
+secret with the codes under it. The port reproduces every `TS` vector (`TesseraTrustTest`,
+`TesseraChannelRecordsTest`). Those vectors carry no signature; what edition 16 fixes of the
+signature scheme is checked with the suite `TS-1` itself.
 
 What is not taken: the instruction set `TIS-1` and its vectors `CODE`, `CLASS`, `MAN` and `EXE`.
 Turns run ManyTalk bytecode over the kernel's corpus (decision T1); the code identity below takes
@@ -135,3 +145,24 @@ a log or a history knows them.
   their answers, each a frame of its length, the payload and `C`. TCE-1 has no text, so the
   journal wire tags its values: a Symbol is `[1, its UTF-8 bytes]`, an Array `[4, its elements]`,
   and Integers, ByteArrays, nil, true and false are written as they are.
+
+## 6. The profile version in a channel's context
+
+The context of a secure channel, and of the connection of an enrollment or a key rotation, names
+the profile version in force as ASCII bytes (R9.4, `CHCTX`), and its digest enters the binding of
+the connection. Edition 16's `TS-CHCTX-01` and `-02` name `P0-default-22`; under another profile
+version the specification requires an edition that names it. The port's is `MT-P0-1-v6`, the ten
+ASCII bytes of the profile's name and version ([profile.md](profile.md)). A later profile version
+has another name here, a new edition and new vectors, so that two sides under different versions
+have different bindings and open no channel.
+
+The vectors are edition 16's two contexts under that name: `node-1` opens a channel to `node-2`,
+both replicas of group 3; and `node-3` enrolls at `authority-1`. The digest is the exporter's
+context.
+
+| Vector | Bytes | SHA-384 |
+|---|---|---|
+| CHCTX-MT-01 | `87182d014a4d542d50302d312d76364c6465706c6f796d656e742d310182466e6f64652d3182010382466e6f64652d32820103` | `7a2b10660c1b173a31a80faced7f058e2b21b1c72bf17b262cc28998ec0f1c33d5ef48c089a2b6c5bf36031a52bac1ff` |
+| CHCTX-MT-02 | `87182d014a4d542d50302d312d76364c6465706c6f796d656e742d310182466e6f64652d338208f6824b617574686f726974792d318202f6` | `470b291bdc4047ad13a6c0c330070127f989b00345b3fd9f9762551d82f443131ca18055b6ce70d3b86d3738c84b8599` |
+
+(`TesseraChannelRecordsTest >> testTheContextsOfThePortsEdition`.)

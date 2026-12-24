@@ -1086,7 +1086,7 @@ TesseraWorld >> supplierCredentialOf: aNode home: aHome [
 			machine: machine
 			roles: ((1 to: groupNames size) collect: [ :each | TesseraTrustRecords replicaOfGroup: each ]) asArray
 			publicKey: ('TS-0 ' , machine utf8Decoded) utf8Encoded)
-		privateKey: #[])
+		key: TesseraTrustSuite issuerKeyName)
 ]
 
 { #category : #staging }

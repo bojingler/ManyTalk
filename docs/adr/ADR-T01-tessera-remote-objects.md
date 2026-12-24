@@ -5646,3 +5646,41 @@ directory for a link in between led the operation elsewhere.
   a link after it was opened, a swap in a loop beside the opens, a pipe, and on Windows a junction
   and the held names. `mt-net`'s `tests/data.rs`: an operation stays in the directory that was
   granted when its path, or a directory of a file's path, becomes a link.
+
+## Implementation notes of slice 7b (the trust layer's records; TM7; 2026-12-24)
+
+Slice 7b completes the seam of H on the Smalltalk side while slice 7a builds the algorithms: every
+record of edition 16's R9, and four corrections found by reading the port against v1.6.
+
+- **Records.** `TesseraTrustRecords` builds types 45 to 49 beside 41 to 44. `TesseraChannelContext`
+  keeps the canonical bytes, because both sides must send the same ones and their digest is the
+  exporter's context. `TesseraEnrollment` and `TesseraRotation` are kinds of `TesseraKeyRequest`,
+  which tells them apart by the type code (R9.5) and holds the check both share, that a request
+  speaks for the connection it came on. The messages that carry them come with the slices that
+  exchange them (7d, 7f, 7h).
+- **The profile's name on the wire.** `CHCTX` takes a profile version as ASCII bytes. The port's is
+  `MT-P0-1-v6` (edition MT-3), so a peer under another version has another binding.
+- **Floors.** `supersedes:` compared the epoch first. A floor of an old sequence and a high epoch
+  would have replaced a newer one, which only a faulty issuer signs, but the rule is what makes the
+  order of arrival irrelevant. `replacing:` is now the one place that decides what a machine holds
+  after it met a floor.
+- **What two floors cannot tell.** §6.5.3 has a machine refuse a statement that omits a credential
+  which the held one revokes "at or above the new epoch". A list holds identities, digests that
+  carry no epoch. Where the epoch rises, a machine therefore cannot tell a revocation that fell
+  below the floor from one that was withdrawn, unless it knows the credential from elsewhere. The
+  port judges omissions at an unchanged epoch and takes the issuer's word at a higher one.
+- **Retired suites.** The list of refusals in §6.5.3 does not name a suite that a later floor no
+  longer retires; §6.5.6 forbids accepting it again. The port refuses such a floor. A verification
+  record of §1.2 rule 5 names the credential's identity and epoch, by which a floor that retires a
+  suite finds nothing to drop; the port's keeps the suite's number besides.
+- **Statements.** No caller compared a statement's deployment or suite with its signer's, and only
+  staging its lineage. The check is now the statement's own, before the floor's.
+- **Keys by name.** No method takes a private key any more. The names are the issuer's (`issuer`)
+  and, for a machine's first key, the machine's own; a rotation will name others (7h).
+- **Left to the slices that need the issuer's key.** A credential that travels with an answer is
+  still taken as well formed without its issuer's signature being checked, a node still writes its
+  own credential, and a floor is installed unverified: the open suite verifies nothing, and a home
+  is not given its issuer's credential yet (7e, 7g).
+- **Tests.** `TesseraTrustTest` and `TesseraChannelRecordsTest`, 27 cases. The codes and secrets of
+  the vectors are computed there from SHA-384 by RFC 2104 and RFC 5869, apart from the primitives of
+  slice 7a.

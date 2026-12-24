@@ -1,4 +1,4 @@
-"I hold the values of TESSERA's default execution profile, P0-default-22 (Appendix A, the sizing part), that the port's code uses, class side only: each method answers one value and names its row. The port's own profile, MT-P0-1 (tessera/docs/profile.md; ADR-T01 G), takes these values and states every difference, its reproducibility part edition 16 and the port's edition MT-1 (tessera/docs/edition.md). A value changes only by a new profile version, never in place (TESSERA §0.5)."
+"I hold the values of TESSERA's default execution profile, P0-default-22 (Appendix A, the sizing part), that the port's code uses, class side only: each method answers one value and names its row. The port's own profile, MT-P0-1 (tessera/docs/profile.md; ADR-T01 G), takes these values and states every difference; the page names its reproducibility part, edition 16 and the port's edition (tessera/docs/edition.md). A value changes only by a new profile version, never in place (TESSERA §0.5)."
 Class {
 	#name : #TesseraProfile,
 	#superclass : #ValueObject,
@@ -433,4 +433,22 @@ TesseraProfile class >> copyGrowthOf: aType size: aCount [
 TesseraProfile class >> controlCharge [
 	"The port's own value (Appendix A gives none), 128 bytes: what a control entry can add to its home's checkpoint copy beyond its own bytes (copyGrowthOf:size:): the row it makes — a checkpoint's capture, a retirement delay, a session's marker or record —, and the integers of the copy's head, which can grow with any entry. Every copy follows the checkpoint entry that made the one before, so each copy is given it at least once."
 	^ 128
+]
+
+{ #category : #trust }
+TesseraProfile class >> openingBound [
+	"Appendix A, Channels and pending connections: an opening message, and an enrollment's or a rotation's request and answer, of at most 131,072 bytes (128 KiB), the four bytes of its length not counted (R9.4)."
+	^ 131072
+]
+
+{ #category : #trust }
+TesseraProfile class >> revocationsBound [
+	"Appendix A, Credentials: a floor statement lists at most 1,024 revoked credentials."
+	^ 1024
+]
+
+{ #category : #identity }
+TesseraProfile class >> channelProfile [
+	"The profile version a secure channel's context names (R9.4, CHCTX; Appendix A.1: a profile version of its own needs an edition that names it), as ASCII: the port's MT-P0-1 at version 6, which milestone TM7 publishes, with the port's edition MT-3 (tessera/docs/edition.md, section 6). Two sides that name different versions have different bindings and open no channel."
+	^ 'MT-P0-1-v6'
 ]

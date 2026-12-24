@@ -517,7 +517,7 @@ TesseraWorldLeases >> authorityLookupCredential [
 			machine: first machineId
 			roles: first roles
 			publicKey: first publicKey)
-		privateKey: #[]
+		key: TesseraTrustSuite issuerKeyName
 ]
 
 { #category : #trust }
@@ -535,7 +535,7 @@ TesseraWorldLeases >> raiseFloorRevoking: someIdentities [
 			epoch: current epoch
 			revoked: (current revoked asArray , someIdentities asArray) asArray
 			retiredSuites: current retiredSuites)
-		privateKey: #[].
+		key: TesseraTrustSuite issuerKeyName.
 	^ homeFloor
 ]
 

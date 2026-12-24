@@ -16,6 +16,13 @@ remote objects; version 5 is Phase 0c's. Each says below what it changes.
 | Trust suite | TS-0, the open stub suite: it checks structure and identities and signs nothing (differences 18 and 25) |
 | Fault budget | one voter domain of each group of three voters (one group; two in one gate configuration, below); the identity authority's, for an outage longer than the leases a quorum holds (§6.4.3) |
 
+## Version 6, in preparation
+
+Version 6 is Phase 0's trust layer and comes with milestone TM7; until it is published, version 5
+is in force. What is fixed of it already is its name in the context of a secure channel,
+`MT-P0-1-v6`, with the port's edition MT-3 ([edition.md](edition.md), section 6), so that peers can
+be written against it.
+
 ## What version 5 changes
 
 Version 5 enables what Phase 0c needs (§7.1: certified coverage and retired ranges, the horizon
@@ -85,7 +92,7 @@ TM5's cases and one configuration of two groups (below).
 | Edition 16: `TCE-1`, the encodings, the vectors (`TIS-1` not used) | `spec/TESSERA-A1-edition-16.md` | `2a6cac3a2f210d2c0d003c254cb9565cfb152ac33865c5997cc4bec8c0ef1ab08f4ea9641275c2a33b593e887f10528b` |
 | Edition 16's vectors, for machines | `spec/TESSERA-A1-edition-16-vectors.json` | `69717262a3fb2e3c6aa0f0bc83ede02c49ee6b44dd409da773a5de5e4d3be02b5e4cb7c20a333cec4a41aec02eef52df` |
 | Edition 16's reference program | `spec/tessera_a1_edition16_reference.py` | `a771cfcc90aca88e1c2952d84a4af96bbfa2b17f786ab95e4d36a8c260f43492c2e119757444bb89f947954835394d57` |
-| The port's edition MT-2 (MT-1 until version 3) | `tessera/docs/edition.md` | named in the conformance report of the run that uses it |
+| The port's edition MT-2 (MT-1 until version 3; the file is MT-3 since 2026-12-24, which adds its section 6 alone) | `tessera/docs/edition.md` | named in the conformance report of the run that uses it |
 
 Edition 16's files are the ones Appendix A.1 names, under the same hashes. The port's edition
 carries the float type, the code identity of a block, the snapshot of a copy (MT-2) and the port's

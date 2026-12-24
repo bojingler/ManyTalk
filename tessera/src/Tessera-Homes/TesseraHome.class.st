@@ -2800,10 +2800,10 @@ TesseraHome >> worldLookedUp: anAnswer token: aToken [
 
 { #category : #'awaiting publication' }
 TesseraHome >> recordOfAnswer: someCredentialBytes lineage: aLineage timeline: aTimeline position: aPosition [
-	"The record of an answer of an observation or of a lookup that verified (§1.2 rule 5, 'Records of answers'; TM5's slice 5e4b): the credential identity and epoch of the machine that answered, whose signed credential someCredentialBytes are, and the lineage, timeline and position the answer gave, nil where it gives none."
+	"The record of an answer of an observation or of a lookup that verified (§1.2 rule 5, 'Records of answers'; TM5's slice 5e4b): the credential identity, suite and epoch of the machine that answered, whose signed credential someCredentialBytes are, and the lineage, timeline and position the answer gave, nil where it gives none."
 	| credential |
 	credential := TesseraCredential fromSigned: someCredentialBytes.
-	^ TesseraVerificationRecord credential: credential identity epoch: credential epoch lineage: aLineage timeline: aTimeline position: aPosition
+	^ TesseraVerificationRecord credential: credential identity suite: credential suiteNumber epoch: credential epoch lineage: aLineage timeline: aTimeline position: aPosition
 ]
 
 { #category : #lookups }
@@ -2820,10 +2820,11 @@ TesseraHome >> answerRecords [
 
 { #category : #staging }
 TesseraHome >> raiseFloor: aFloor [
-	"A rise of the floor at this replica (§6.5.3; §1.2 rule 5, 'Verification records', 'When the floor refuses one'; §7.2 L2279, L2309; TM5's slice 5e4b): aFloor, which supersedes mine, becomes the floor everything is verified under from now on. The leader's cache drops every entry whose record names a credential aFloor refuses (TesseraStagingCache dropRefusedBy:; T51; TM5's slice 5f), and its cache of ranges every range a lookup's answer under such a credential named (TesseraRangeCache dropRefusedBy:; L457: 'A lookup's answer that named a home takes with it the range that the leader cached from it'; TESSERA v1.6, slice 5m). Of the attempts in the queue that have not been evaluated — the slot takes a group out of the queue before it evaluates it (serveNext), so that no recorded outcome rests on what is staged —, one that staged a member or a fact under a supplier's credential aFloor refuses ends NotAdmitted(UnstagedDependency), though it had completed (TesseraStaging refusesSupplierUnder:, unstageAt:); otherwise every answer of an observation or a lookup whose credential aFloor refuses is dropped and asked for again, and every OID the attempt knew the home of from a range dropped is looked up again, the attempt keeping its position and holding no place for the wait (TesseraStaging dropAnswersRefusedBy:ranges:at:). The new requests and lookups go at once. Under the open suite (TS-0) the floor's signature is not checked, as the configuration's is not (TM7)."
-	| dropped |
-	(aFloor supersedes: floor) ifFalse: [ ^ self ].
-	floor := aFloor.
+	"A floor statement reaches this replica (§6.5.3; §1.2 rule 5, 'Verification records', 'When the floor refuses one'; §7.2 L2279, L2309; TM5's slice 5e4b): of a higher sequence than mine, and withdrawing nothing that mine refuses, it becomes the floor everything is verified under from now on; one of no higher sequence is ignored, and one of a higher sequence that lowers the epoch or withdraws a revocation is refused, my floor staying as it is (TesseraFloor replacing:; TM7's slice 7b). The leader's cache drops every entry whose record names a credential aFloor refuses (TesseraStagingCache dropRefusedBy:; T51; TM5's slice 5f), and its cache of ranges every range a lookup's answer under such a credential named (TesseraRangeCache dropRefusedBy:; L457: 'A lookup's answer that named a home takes with it the range that the leader cached from it'; TESSERA v1.6, slice 5m). Of the attempts in the queue that have not been evaluated — the slot takes a group out of the queue before it evaluates it (serveNext), so that no recorded outcome rests on what is staged —, one that staged a member or a fact under a supplier's credential aFloor refuses ends NotAdmitted(UnstagedDependency), though it had completed (TesseraStaging refusesSupplierUnder:, unstageAt:); otherwise every answer of an observation or a lookup whose credential aFloor refuses is dropped and asked for again, and every OID the attempt knew the home of from a range dropped is looked up again, the attempt keeping its position and holding no place for the wait (TesseraStaging dropAnswersRefusedBy:ranges:at:). The new requests and lookups go at once. Under the open suite (TS-0) the floor's signature is not checked, as the configuration's is not (TM7)."
+	| next dropped |
+	next := [ aFloor replacing: floor ] on: TesseraTrustRefused do: [ :e | e return: floor ].
+	next == floor ifTrue: [ ^ self ].
+	floor := next.
 	queue cache dropRefusedBy: floor.
 	dropped := queue ranges dropRefusedBy: floor.
 	queue groupsInOrder do: [ :each | | staging |
@@ -2839,7 +2840,7 @@ TesseraHome >> raiseFloor: aFloor [
 
 { #category : #world }
 TesseraHome >> worldRaiseFloor: someFloorBytes [
-	"A simulated world hands this replica a floor statement that the issuer signed (TesseraWorld raiseFloor:; TM5's slice 5e4b): installed where it supersedes mine (raiseFloor:); a statement that is not a floor changes nothing."
+	"A simulated world hands this replica a floor statement that the issuer signed (TesseraWorld raiseFloor:; TM5's slice 5e4b): installed where it may replace mine (raiseFloor:); a statement that is not a floor changes nothing."
 	[ | next |
 		next := [ TesseraFloor fromSigned: someFloorBytes ] on: TesseraTrustRefused, TesseraEncodingError do: [ :e | e return: nil ].
 		next ifNotNil: [ self raiseFloor: next ].

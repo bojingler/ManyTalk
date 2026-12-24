@@ -40,11 +40,6 @@ TesseraOpenSuite >> setRefusedKeys: someBytes [
 	refusedKeys := someBytes
 ]
 
-{ #category : #signatures }
-TesseraOpenSuite >> sign: aTbs context: aContextString privateKey: aPrivateKey [
-	^ self class unsignedMark
-]
-
 { #category : #identity }
 TesseraOpenSuite >> suiteNumber [
 	^ 0
@@ -53,4 +48,10 @@ TesseraOpenSuite >> suiteNumber [
 { #category : #signatures }
 TesseraOpenSuite >> verify: aSignature of: aTbs context: aContextString publicKey: aPublicKey [
 	^ aSignature = self class unsignedMark and: [ (self refusedKeyList includes: aPublicKey) not ]
+]
+
+{ #category : #signatures }
+TesseraOpenSuite >> sign: aTbs context: aContextString key: aKeyName [
+	"The fixed mark: I hold no keys, and look for none under aKeyName."
+	^ self class unsignedMark
 ]

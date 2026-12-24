@@ -48,7 +48,7 @@ TesseraSupplierTest >> replicaCredential [
 	issuer := TesseraCredential fromSigned: configuration credential.
 	^ TesseraCredential fromSigned: (TesseraOpenSuite open
 		signRecord: (TesseraTrustRecords machineCredentialSuite: issuer suiteNumber deployment: issuer deployment lineage: issuer lineage epoch: issuer epoch machine: 'node-1' utf8Encoded roles: { TesseraTrustRecords replicaOfGroup: 3 } publicKey: 'TS-0 node-1' utf8Encoded)
-		privateKey: #[])
+		key: TesseraTrustSuite issuerKeyName)
 ]
 
 { #category : #running }

@@ -10,11 +10,16 @@ Class {
 
 { #category : #'instance creation' }
 TesseraCredential class >> fromSigned: someBytes [
-	| record |
+	"The credential someBytes sign, or TesseraTrustRefused where they are not a well-formed MCRED (R9.3): the deployment and the machine byte strings, the epoch unsigned, each role one of R9.3's with its scope, none of them the enrollee's (R9.5), the roles sorted by their encoding and none twice, and a public key."
+	| record roles |
 	record := TesseraTce decode: (TesseraTrustRecords partsOfSigned: someBytes) first.
 	(record isArray and: [ record size = 8 and: [ record first = 42 ] ]) ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: not a machine credential' ].
-	((record at: 7) anySatisfy: [ :role | role first = 8 ]) ifTrue: [ ^ TesseraTrustRefused new signal: 'malformed: a credential with role 8, the enrollee' ].
-	(TesseraTrustRecords sortedByEncoding: (record at: 7)) = (record at: 7) ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: roles not sorted by their encoding' ].
+	((record at: 3) class == ByteArray and: [ (record at: 6) class == ByteArray and: [ (TesseraTrustRecords isUnsigned: (record at: 5)) and: [ TesseraTrustRecords isPublicKey: (record at: 8) ] ] ])
+		ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: a credential without a deployment, an epoch, a machine or a key' ].
+	roles := record at: 7.
+	(roles isArray and: [ roles allSatisfy: [ :each | TesseraTrustRecords isRole: each ] ]) ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: a credential with roles that are none' ].
+	(roles anySatisfy: [ :role | role first = 8 ]) ifTrue: [ ^ TesseraTrustRefused new signal: 'malformed: a credential with role 8, the enrollee' ].
+	(TesseraTrustRecords isAscending: roles) ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: roles not sorted by their encoding' ].
 	^ self basicNew setSigned: someBytes; complete
 ]
 

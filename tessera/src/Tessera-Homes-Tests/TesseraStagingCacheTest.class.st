@@ -20,7 +20,7 @@ TesseraStagingCacheTest >> memberCost [
 { #category : #helpers }
 TesseraStagingCacheTest >> recordOf: aLineage timeline: aTimeline [
 	"A verification record naming aLineage and aTimeline (TesseraVerificationRecord)."
-	^ TesseraVerificationRecord credential: 'replica' epoch: 1 lineage: aLineage timeline: aTimeline position: 5
+	^ TesseraVerificationRecord credential: 'replica' suite: 1 epoch: 1 lineage: aLineage timeline: aTimeline position: 5
 ]
 
 { #category : #tests }

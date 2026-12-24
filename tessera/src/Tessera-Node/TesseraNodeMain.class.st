@@ -174,7 +174,7 @@ TesseraNodeMain class >> machineCredentialFrom: someFacts node: anId [
 
 { #category : #running }
 TesseraNodeMain class >> machineCredentialFromIssuer: someCredentialBytes machine: aMachineId group: aGroupNumber [
-	"The signed machine credential of machine aMachineId (bytes) as a replica of group aGroupNumber (edition 16 R9.3, MCRED; TM5's slice 5i2), under which a node's replicas sign what they supply and answer to a stager (TesseraNodeLoop supplierCredential:group:): issued as the identity authority whose signed credential someCredentialBytes is would issue it, in Phase 0 by TS-0's open suite, which signs nothing — of the authority's suite, deployment, lineage and epoch, in the role [1, group] (TesseraTrustRecords replicaOfGroup:) —, as a simulated world issues its machines' (TesseraWorld supplierCredentialOf:home:)."
+	"The signed machine credential of machine aMachineId (bytes) as a replica of group aGroupNumber (edition 16 R9.3, MCRED; TM5's slice 5i2), under which a node's replicas sign what they supply and answer to a stager (TesseraNodeLoop supplierCredential:group:): issued as the identity authority whose signed credential someCredentialBytes is would issue it, in Phase 0 by TS-0's open suite, which signs nothing — of the authority's suite, deployment, lineage and epoch, in the role [1, group] (TesseraTrustRecords replicaOfGroup:) —, as a simulated world issues its machines' (TesseraWorld supplierCredentialOf:home:). A node holds no issuer's key: from TM7's slice 7e on the credential comes from the issuer."
 	| issuer |
 	issuer := TesseraCredential fromSigned: someCredentialBytes.
 	^ TesseraOpenSuite open
@@ -186,7 +186,7 @@ TesseraNodeMain class >> machineCredentialFromIssuer: someCredentialBytes machin
 			machine: aMachineId
 			roles: { TesseraTrustRecords replicaOfGroup: aGroupNumber }
 			publicKey: ('TS-0 ' , aMachineId utf8Decoded) utf8Encoded)
-		privateKey: #[]
+		key: TesseraTrustSuite issuerKeyName
 ]
 
 { #category : #configuration }

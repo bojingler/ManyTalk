@@ -62,7 +62,7 @@ TesseraAuthority >> floorBytes [
 	"The issuer's floor: epoch 1, nothing revoked, no suite retired."
 	^ suite
 		signRecord: (TesseraTrustRecords floorSuite: suite suiteNumber deployment: deployment lineage: lineage sequence: 1 epoch: 1 revoked: #() retiredSuites: #())
-		privateKey: #[]
+		key: TesseraTrustSuite issuerKeyName
 ]
 
 { #category : #reservations }
@@ -82,7 +82,7 @@ TesseraAuthority >> issueCredentialFor: aMachineId roles: someRoles publicKey: a
 	"As the issuer, out of band at initialization (Phase 0a): a machine credential of epoch 1."
 	^ suite
 		signRecord: (TesseraTrustRecords machineCredentialSuite: suite suiteNumber deployment: deployment lineage: lineage epoch: 1 machine: aMachineId roles: someRoles publicKey: aPublicKey)
-		privateKey: #[]
+		key: TesseraTrustSuite issuerKeyName
 ]
 
 { #category : #sessions }
@@ -140,9 +140,8 @@ TesseraAuthority >> stateOfSession: aSession [
 
 { #category : #trust }
 TesseraAuthority >> statementOfType: aType fence: aFence body: aBody [
-	^ suite
-		signRecord: (TesseraTrustRecords statementSuite: suite suiteNumber deployment: deployment lineage: lineage type: aType signer: credential identity subject: { timeline. nil. nil } fence: aFence body: aBody)
-		privateKey: #[]
+	"A statement I sign as the authority about my timeline and no home or group of its own (statementOfType:subject:fence:body:)."
+	^ self statementOfType: aType subject: { timeline. nil. nil } fence: aFence body: aBody
 ]
 
 { #category : #sessions }
@@ -403,10 +402,10 @@ TesseraAuthority >> statementOfGrant: aGrant [
 
 { #category : #trust }
 TesseraAuthority >> statementOfType: aType subject: aSubject fence: aFence body: aBody [
-	"A statement I sign as the authority (R9.3): subject [timelineId, homeId, group]."
+	"A statement I sign as the authority (R9.3), with my machine's key and not the issuer's: subject [timelineId, homeId, group]."
 	^ suite
 		signRecord: (TesseraTrustRecords statementSuite: suite suiteNumber deployment: deployment lineage: lineage type: aType signer: credential identity subject: aSubject fence: aFence body: aBody)
-		privateKey: #[]
+		key: (TesseraTrustSuite keyNameOfMachine: credential machineId)
 ]
 
 { #category : #leases }
