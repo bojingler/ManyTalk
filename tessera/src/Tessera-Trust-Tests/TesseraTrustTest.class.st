@@ -233,7 +233,7 @@ TesseraTrustTest >> testFloorsAreOrderedByTheirSequenceAlone [
 
 { #category : #tests }
 TesseraTrustTest >> testAFloorThatWithdrawsIsRefused [
-	"§6.5.3: of a higher sequence, but of a lower epoch, or without a credential the held floor revokes at the same epoch; the port adds a suite no longer retired (§6.5.6) and another lineage's floor. At a higher epoch the list may drop what fell below it."
+	"§6.5.3, 'Epoch and floor'; §7.10, 'Floor': of a higher sequence, but of a lower epoch, without a credential that the held floor revokes at the same epoch, or without a suite that it retires, at a higher epoch too. The port adds another lineage's floor. One that raises the epoch and no longer lists the earlier revocations is installed."
 	| held retiring |
 	held := self floor: self floor01.
 	self should: [ (self floorOf: 1 sequence: 13 epoch: 2 revoked: held revoked retired: #()) replacing: held ] raise: TesseraTrustRefused.

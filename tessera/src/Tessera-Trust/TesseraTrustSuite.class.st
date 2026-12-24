@@ -1,4 +1,4 @@
-"I am the seam of TESSERA's trust suite (§6.5.2; ADR-T01 H): what every caller signs, verifies and digests through, so that the suite can be replaced without changing them. digest: is H (SHA-384 under TS-1 and here, R0) and checksum: its first 16 bytes, C; sign:context:key: and verify:of:context:publicKey: are the suite's own, with the context string of the record's kind (R9.2), the message never hashed before it is signed; signRecord:key: answers a signed object [tbs, signature] and recordOfSigned:publicKey: the record it verifies, or TesseraTrustRefused. A private key has a name here and never a value (TM7's slice 7b): the image names the key that signs, and the key stays in the directory the runtime keeps it in, so that no log, checkpoint, dump or inspector can hold one. My class side gives the names the port uses: the issuer's key and a machine's first. So has an enrollment secret (§6.5.3; slice 7f): codeOf:secret: and isCode:of:secret:info: make and check the code of a request, and makeSecret:, deriveSecret:from:info:, holdsSecret: and destroySecret: are the operator's. My subclasses: TesseraSignedSuite (TS-1) and TesseraOpenSuite (TS-0, the stub of the simulated worlds)."
+"I am the seam of TESSERA's trust suite (§6.5.2; ADR-T01 H): what every caller signs, verifies and digests through, so that the suite can be replaced without changing them. digest: is H (SHA-384 under TS-1 and here, R0) and checksum: its first 16 bytes, C; sign:context:key: and verify:of:context:publicKey: are the suite's own, with the context string of the record's kind (R9.2), the message never hashed before it is signed; signRecord:key: answers a signed object [tbs, signature] and recordOfSigned:publicKey: the record it verifies, or TesseraTrustRefused. A private key has a name here and never a value (TM7's slice 7b): the image names the key that signs, and the key stays in the directory the runtime keeps it in, so that no log, checkpoint, dump or inspector can hold one. My class side gives the names the port uses: the issuer's key and a machine's first. So has an enrollment secret (§6.5.3; slice 7f): codeOf:secret: and isCode:of:secret:info: make and check the code of a request, and makeSecret:, deriveSecret:from:info:, keepsSecrets, holdsSecret: and destroySecret: are the operator's. My subclasses: TesseraSignedSuite (TS-1) and TesseraOpenSuite (TS-0, the stub of the simulated worlds)."
 Class {
 	#name : #TesseraTrustSuite,
 	#superclass : #ValueObject,
@@ -143,4 +143,10 @@ TesseraTrustSuite >> deriveSecret: aSecretName from: aMasterName info: someBytes
 { #category : #'enrollment codes' }
 TesseraTrustSuite >> destroySecret: aSecretName [
 	^ self subclassResponsibility
+]
+
+{ #category : #'enrollment codes' }
+TesseraTrustSuite >> keepsSecrets [
+	"Whether this process has a directory of secrets, in which one that holdsSecret: does not find is missing."
+	^ false
 ]

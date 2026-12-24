@@ -359,7 +359,7 @@ TesseraAuthorityLoop >> tellStaying [
 
 { #category : #machines }
 TesseraAuthorityLoop >> behind [
-	"The machines in reach that have not opened their channel again under the present epoch, by their identities: such a machine may not hold its new credential yet. In reach is one that stays, and one whose channel ended a moment ago, as it does when the machine changed its key (slice 7h), and that is not back. One to which the issuer issues nothing is not waited for."
+	"The machines in reach that have not opened their channel again under the present epoch, by their identities: such a machine may not hold its new credential yet. In reach is one with a channel open to the issuer, or that had one which ended less than an opening deadline ago (§6.5.3, 'The size of a floor statement'), as it does when the machine changed its key: until it is back it is waited for. One to which the issuer issues nothing is not waited for."
 	| found |
 	self dropClosed.
 	found := (staying select: [ :each | each isOpen and: [ each channel peer epoch < authority epoch ] ]) collect: [ :each | each peerMachine ].

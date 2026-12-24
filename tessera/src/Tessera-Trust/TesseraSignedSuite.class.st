@@ -119,3 +119,8 @@ TesseraSignedSuite >> deriveSecret: aSecretName from: aMasterName info: someByte
 TesseraSignedSuite >> destroySecret: aSecretName [
 	self asking: [ SystemTrust destroySecret: aSecretName ]
 ]
+
+{ #category : #'enrollment codes' }
+TesseraSignedSuite >> keepsSecrets [
+	^ SystemTrust hasSecrets
+]

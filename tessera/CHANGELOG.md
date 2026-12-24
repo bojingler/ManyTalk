@@ -13,6 +13,22 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **A new secret after a lost master secret** (slice 7o; §6.5.3, §7.10). The enrollment master secret was
+  the one thing at the authority that could not be lost without provisioning machines again.
+  `TesseraTrustSetup replaceLostMasterSecret` makes another and gives every machine that is enabled a new
+  number and a new secret, in one durable step; the machine takes them in with `takeIn:` and keeps its key
+  pair and a key rotation under way. Nothing is revoked, and renewals go on meanwhile. A master secret that
+  is there is never replaced, and `makeEnrollmentSecret` makes no second one under the old numbers
+  ([deploying.md](docs/deploying.md), "When the master secret is lost"). `<machine>.prov` has one field
+  more: write a file that was not taken in yet anew.
+- **A deployment's identity takes at most 256 bytes** (slice 7o; Appendix A): no machine is provisioned for
+  a longer one. With every name at its bound the largest opening has 95,012 bytes and the largest answer to
+  an enrollment 104,739, under the bound of 131,072.
+- **The tenth draft's cases of §7.10 for the issuer and its machines** (slice 7o): a lost master secret, with
+  a rotation under way within a period and after one, and a second party that has a copy of a new secret; an
+  excluded and a departed machine provisioned again; an old key under a new number; three epochs after an
+  early advance; a first contact and one after a renewal. The rules of the nineteen findings are cited from
+  the text now, where comments called them the port's reading.
 - **A session rate for each caller** (slice 7o; §1.5). The identity authority issues at most as many
   sessions to one caller in any minute as the deployment states (`TesseraTrustSetup sessionRate:`; 600
   until then), refuses a further request with `LimitExceeded(sessionRate)`, and signs and records

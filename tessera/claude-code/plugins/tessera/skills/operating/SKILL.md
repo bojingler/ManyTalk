@@ -85,6 +85,11 @@ each with its roles:
   other channels again before the old credentials fall.
 - **Steps may be run again**; they make no second key or credential. The authority's run while its
   process does not: a data directory has one process.
+- **A lost enrollment master secret** stops nothing that runs. If nobody else can have seen it,
+  `replaceLostMasterSecret` on the authority's machine, its process stopped, makes another and writes
+  `<machine>.prov` and a new secret for each machine: carry them, run `takeIn:` with the machine's
+  process stopped, and start it. Its key pair stays. Otherwise revoke each machine and expect it again.
+- **Names have bounds**: a machine's with its roles 4 KiB, the deployment's 256 bytes.
 - **Without secrets** a machine's request and credential are carried by hand
   (`makeMachine:deployment:issuerMachine:root:`, `admit:roles:`, `install:`); such a machine cannot
   enroll again by itself.

@@ -1,14 +1,14 @@
-"I am what the issuer of a recovery lineage has signed and decided (TESSERA §6.5.3; §6.4.1 item 8; TM7's slices 7e to 7h), kept by the identity authority: the enrollment records (TesseraEnrollmentRecord), the credentials that stand, the epoch at which credentials are issued, the newest floor statement with its revocations, the rotation orders, and the keys ever certified. I judge and sign; who asked, on which connection, with which code and signatures, is checked before I am asked (R9.5 and R9.6, checks 1, 2, 4 and 5), and the private key is one that the suite knows by keyName.
+"I am what the issuer of a recovery lineage has signed and decided (TESSERA §6.5.3; §6.4.1 item 8; TM7's slices 7e to 7h), kept by the identity authority: the enrollment records (TesseraEnrollmentRecord), the credentials that stand, the epoch at which credentials are issued, the newest floor statement with its revocations, the rotation orders, and the digest of every key ever certified. I judge and sign; who asked, on which connection, with which code and signatures, is checked before I am asked (R9.5 and R9.6, checks 1, 2, 4 and 5), and the private key is one that the suite knows by keyName.
 
-Every act is one record, given to recorder, which makes it durable, before I apply it and before anything of it is answered; replaying the records with apply: rebuilds me. A crash therefore leaves each act whole or not at all. The records, numbered on from TesseraAuthority's: AISS [91, reading, signedIssuer, signedFloor], my beginning; AENR [92, machine, roles, provisioning]; AEXC [93, machine], an exclusion; ACRE [94, machine, how, signedCredential], how 1 by enrollment, 2 by renewal, 3 after a key rotation, 4 at the issuer's own machine, 5 out of band at initialization (§7.1); AROT [95, machine, order, oldKey, newKey, signedCredential, signedFloor], the one transition of a key rotation; AREV [96, machine, identity, caller, key, signedFloor], a revocation, which disables the machine's record in the same step; AORD [97, order, machine, caller, key] and AWDR [98, order, caller, key], a rotation order placed and withdrawn; AEPO [99, epoch, reading, early], a new epoch; AFLR [100, signedFloor], a rise of the floor after a rotation period; AMRK [101, machine] and ACLR [102, machine], the contested mark set and cleared.
+Every act is one record, given to recorder, which makes it durable, before I apply it and before anything of it is answered; replaying the records with apply: rebuilds me. A crash therefore leaves each act whole or not at all. The records, numbered on from TesseraAuthority's: AISS [91, reading, signedIssuer, signedFloor], my beginning; AENR [92, machine, roles, provisioning]; AEXC [93, machine], an exclusion; ACRE [94, machine, how, signedCredential], how 1 by enrollment, 2 by renewal, 3 after a key rotation, 4 at the issuer's own machine, 5 out of band at initialization (§7.1); AROT [95, machine, order, oldKey, newKey, signedCredential, signedFloor], the one transition of a key rotation; AREV [96, machine, identity, caller, key, signedFloor], a revocation, which disables the machine's record in the same step; AORD [97, order, machine, caller, key] and AWDR [98, order, caller, key], a rotation order placed and withdrawn; AEPO [99, epoch, reading, early], a new epoch; AFLR [100, signedFloor], a rise of the floor after a rotation period; AMRK [101, machine] and ACLR [102, machine], the contested mark set and cleared; ASEC [103], new secrets after the master secret was lost, by which the number of every record that is enabled then goes up by one.
 
-The rules. One certified key: after the first enrollment under a provisioning number a request is granted over the record's key alone, and a first enrollment names a key that I never certified, for any machine (the port's reading of R9.5's check 6; plans of TM7, finding 5). One holder: while a credential of the machine stands, only its key is granted. A request refused under either sets the contested mark, once. A repeated request is answered with the credential that stands at the present epoch. A machine is provisioned again once it is excluded and none of its credentials stands. The epoch advances each rotation period, and early, once for each floor, when a floor statement lists half of bound; the floor follows a period behind, or at once to the present epoch where a revocation would pass bound, the forced rise. A key rotation revokes one credential or more, and is held to the bound as a revocation is (prepareRiseFor:; slice 7h). Epochs and periods are measured on clock, the authority's own timer in microseconds.
+The rules. One certified key: where the record holds one, a request is granted over it alone; it holds none from a provisioning to the first enrollment, and that names a key that I never certified, for this machine or another (R9.5's check 6). The provisioning number decides nothing of this: a new secret raises it and leaves the key (giveNewSecrets). One holder: while a credential of the machine stands, only its key is granted. A request refused under either sets the contested mark, once. A repeated request is answered with the credential that stands at the present epoch. A machine is provisioned again once it is excluded and none of its credentials stands. The epoch advances each rotation period, and early, once for each floor, when a floor statement lists half of bound; the floor follows a period behind, or at once to the present epoch where a revocation would pass bound, the forced rise. A key rotation revokes one credential or more, and is held to the bound as a revocation is (prepareRiseFor:; slice 7h). Epochs and periods are measured on clock, the authority's own timer in microseconds.
 
 A revocation, an order and a withdrawal are keyed requests of a caller (§6.3): the repeat of one has no further effect and the same answer. Whether the caller may make them is the authority's to decide."
 Class {
 	#name : #TesseraIssuerRecords,
 	#superclass : #IdentityObject,
-	#instVars : [ 'suite', 'deployment', 'lineage', 'keyName', 'period', 'bound', 'clock', 'recorder', 'issuer', 'floor', 'epoch', 'starts', 'early', 'records', 'standing', 'revocations', 'knownKeys', 'orders', 'acts' ],
+	#instVars : [ 'suite', 'deployment', 'lineage', 'keyName', 'period', 'bound', 'clock', 'recorder', 'issuer', 'floor', 'epoch', 'starts', 'early', 'records', 'standing', 'revocations', 'knownKeys', 'orders', 'acts', 'gaveSecrets' ],
 	#category : 'Tessera-Authority'
 }
 
@@ -41,6 +41,7 @@ TesseraIssuerRecords >> apply: aRecord [
 	number = 98 ifTrue: [ ^ self applyWithdrawal: aRecord ].
 	number = 99 ifTrue: [ epoch := aRecord at: 2. starts at: epoch put: (aRecord at: 3). early := early or: [ aRecord at: 4 ]. ^ self ].
 	number = 100 ifTrue: [ ^ self applyFloor: (aRecord at: 2) revoking: #() ].
+	number = 103 ifTrue: [ ^ self applyNewSecrets ].
 	(number = 101 or: [ number = 102 ]) ifTrue: [ ^ records at: (aRecord at: 2) put: ((records at: (aRecord at: 2)) contested: number = 101) ].
 	^ TesseraLogFault new signal: 'no record of an issuer ' , number printString
 ]
@@ -61,7 +62,8 @@ TesseraIssuerRecords >> applyCredential: signedCredential of: aMachineId how: aN
 	entry := { credential identity. credential epoch. credential publicKey. signedCredential. aNumber } asReadOnlyCopy.
 	standing at: aMachineId put: (self standingOf: aMachineId) , { entry }.
 	knownKeys add: (suite digest: credential publicKey).
-	records at: aMachineId put: ((records at: aMachineId) over: credential publicKey)
+	records at: aMachineId put: ((records at: aMachineId) over: credential publicKey).
+	aNumber = 1 ifTrue: [ gaveSecrets := true ]
 ]
 
 { #category : #journal }
@@ -231,7 +233,7 @@ TesseraIssuerRecords >> isDone: anAct caller: aCallerIdentity key: aKey [
 
 { #category : #issuing }
 TesseraIssuerRecords >> isKey: aPublicKey certifiedFor: anEnrollmentRecord [
-	"The rule of a certified key (R9.5's check 6): the record's own key, or, before the first enrollment under its number, one that I never certified, for this machine or another."
+	"The rule of a certified key (R9.5's check 6): the record's own key, or, where the record holds none yet, one that I never certified, for this machine or another."
 	^ anEnrollmentRecord certifiedKey isNil
 		ifTrue: [ (self isKnown: aPublicKey) not ]
 		ifFalse: [ anEnrollmentRecord certifiedKey = aPublicKey ]
@@ -260,7 +262,7 @@ TesseraIssuerRecords >> machineOfCredential: aCredentialIdentity [
 
 { #category : #issuing }
 TesseraIssuerRecords >> mark: anEnrollmentRecord [
-	"Set the contested mark, once (§6.5.3, 'What the issuer marks')."
+	"Set the contested mark, once (§6.5.3, 'What the issuer marks'). It tells of three things that I cannot tell apart: the machine has lost its key pair, a second party holds its secret, or a request of the machine came late, over a key that it has replaced since."
 	anEnrollmentRecord isContested ifFalse: [ self record: { 101. anEnrollmentRecord machineId } ]
 ]
 
@@ -308,7 +310,7 @@ TesseraIssuerRecords >> period: aDurationMicros bound: aCount [
 
 { #category : #provisioning }
 TesseraIssuerRecords >> provision: aMachineId roles: someRoles [
-	"Provision the machine: enable its enrollment for credentials with someRoles, and answer the provisioning number, under which its secret is derived. A machine provisioned before is excluded first, and its number is raised (§6.5.3, 'Exclusion'); and none of its credentials stands any more, each being revoked or below my floor, since the new key that it must take would be refused beside one, and the machine marked (the port's reading; plans of TM7, finding 8). An operator who will not wait for the floor revokes them. Its identity and roles take at most TesseraProfile machineBound bytes (TM7's slice 7i)."
+	"Provision the machine: enable its enrollment for credentials with someRoles, and answer the provisioning number, under which its secret is derived. A machine provisioned before is excluded first, and its number is raised; and none of its credentials stands any more, each being revoked or below my floor, since the new key that it must take would be refused beside one, and the machine marked (§6.5.3, 'Exclusion'). An operator who will not wait for the floor revokes them. Its identity and roles take at most TesseraProfile machineBound bytes (Appendix A, Credentials)."
 	| before number |
 	self checkBegun.
 	(TesseraTce encode: { aMachineId. someRoles asArray }) size <= TesseraProfile machineBound
@@ -402,6 +404,7 @@ TesseraIssuerRecords >> setSuite: aSuite deployment: aDeployment lineage: aLinea
 	period := TesseraProfile credentialRotationMicros.
 	bound := TesseraProfile revocationsBound.
 	early := false.
+	gaveSecrets := false.
 	starts := Dictionary new.
 	records := Dictionary new.
 	standing := Dictionary new.
@@ -449,7 +452,7 @@ TesseraIssuerRecords >> standingOf: aMachineId [
 
 { #category : #epochs }
 TesseraIssuerRecords >> turnEpochs [
-	"What the rotation period asks for by now, for the authority's loop to call (§6.5.3, 'Epoch and floor'): the floor rises to an epoch once a period has passed since I began to issue at it, and I begin the next epoch a period after the present one began. Answers whether anything was due."
+	"What the rotation period asks for by now, for the authority's loop to call (§6.5.3, 'Epoch and floor'): the floor rises to an epoch once a period has passed since I began to issue at it, and I begin the next epoch a period after the present one began, early or not, the floor having risen first, so that three epochs stand at most. Answers whether anything was due."
 	| now risen |
 	self checkBegun.
 	now := clock value.
@@ -541,4 +544,33 @@ TesseraIssuerRecords >> rotateHere: aMachineId from: anOldKey to: aNewKey order:
 TesseraIssuerRecords >> machineOfOrder: anOrder [
 	"The machine that the rotation order of that identifier names, or nil."
 	^ (orders at: anOrder ifAbsent: [ ^ nil ]) first
+]
+
+{ #category : #journal }
+TesseraIssuerRecords >> applyNewSecrets [
+	"The number of each record that is enabled goes up by one, and nothing else of it changes."
+	records keys do: [ :each | | machine |
+		machine := records at: each.
+		machine isEnabled ifTrue: [ records at: each put: machine withNewSecret ] ].
+	gaveSecrets := true
+]
+
+{ #category : #provisioning }
+TesseraIssuerRecords >> giveNewSecrets [
+	"The enrollment master secret was lost, and not disclosed (§6.5.3, 'A new secret'): in one record of mine the provisioning number of every enabled record is raised, so that each machine's next secret has a name that no secret under the lost master had, and what was derived from that one is void. A record keeps its roles, its certified key, its mark and its orders; credentials stand and are renewed as before; and one that is disabled keeps its number, since only provisioning the machine again enables it. The record of my own machine goes up with the others, though that machine enrolls over no connection and has no secret."
+	self checkBegun.
+	self record: { 103 }
+]
+
+{ #category : #provisioning }
+TesseraIssuerRecords >> hasGivenSecrets [
+	"Whether a machine may hold an enrollment secret that was derived from a master secret: one enrolled in band, was given a new secret, or was provisioned and has not enrolled yet. A master secret that is missing then was lost, and was not still to be made."
+	^ gaveSecrets or: [ records values anySatisfy: [ :each | each certifiedKey isNil ] ]
+]
+
+{ #category : #provisioning }
+TesseraIssuerRecords >> machinesWithNewSecrets [
+	"The enabled records whose number a new secret raised since their machine was provisioned, by the machines' names."
+	^ ((records values select: [ :each | each isEnabled and: [ each provisioning > each firstNumber ] ])
+		asSortedCollection: [ :one :other | one machineId utf8Decoded <= other machineId utf8Decoded ]) asArray
 ]

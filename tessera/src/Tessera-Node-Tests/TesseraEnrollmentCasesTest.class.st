@@ -1,6 +1,6 @@
 "Cases of TESSERA §7.10 that need the issuer, a machine, a second party and a peer in one run (§6.5.3; TM7's slice 7z), over the deployment of TesseraKeyRotationTest, node-4 being the peer that takes channels (TesseraForcedRiseTest listenAs:).
 
-The cases: a machine departs in good order, and no floor statement ever lists it; a second party with a copy of the secret asks before the machine does, which is the residual risk of §6.5.3: it holds the identity until an operator excludes the machine and provisions it again; a key and its secret in two hands, where the voter asked first and where it asked last; a key pair lost and its secret kept; an opening that a machine cannot sign; a suspected key, whose holder a peer refuses once it has the floor of the rotation; and nobody but an authorized caller revokes a credential or orders a rotation, or names either by anything but its identity, and the record of an act outlives a restart of the authority. The runs print the acts of an operator that they took, and that of the suspected key its times."
+The cases: a machine departs in good order, and no floor statement ever lists it, or it is provisioned again, once its credential is revoked; an excluded machine is refused whatever it asks and whenever, until it is provisioned again; a second party with a copy of the secret asks before the machine does, which is the residual risk of §6.5.3: it holds the identity until an operator excludes the machine and provisions it again; a key and its secret in two hands, where the voter asked first and where it asked last; a key pair lost and its secret kept; an opening that a machine cannot sign; a suspected key, whose holder a peer refuses once it has the floor of the rotation; and nobody but an authorized caller revokes a credential or orders a rotation, or names either by anything but its identity, and the record of an act outlives a restart of the authority. The runs print the acts of an operator that they took, and that of the suspected key its times."
 Class {
 	#name : #TesseraEnrollmentCasesTest,
 	#superclass : #TesseraForcedRiseTest,
@@ -10,7 +10,7 @@ Class {
 { #category : #accessing }
 TesseraEnrollmentCasesTest class >> testSelectors [
 	"My own cases alone, not those of my superclass."
-	^ #(#testADepartureInGoodOrder #testASecretTakenBeforeTheFirstEnrollment #testADisclosedSecretWhereTheVoterAskedFirst #testADisclosedSecretWhereTheVoterAskedLast #testNobodyElseRevokesOrOrders #testAnActIsOnRecordAfterARestart #testALostKeyPair #testAnOpeningThatNobodyCanSign #testASuspectedKeyAtAPeer)
+	^ #(#testADepartureInGoodOrder #testADepartedMachineIsProvisionedAgain #testAnExcludedMachineIsRefused #testASecretTakenBeforeTheFirstEnrollment #testADisclosedSecretWhereTheVoterAskedFirst #testADisclosedSecretWhereTheVoterAskedLast #testNobodyElseRevokesOrOrders #testAnActIsOnRecordAfterARestart #testALostKeyPair #testAnOpeningThatNobodyCanSign #testASuspectedKeyAtAPeer)
 ]
 
 { #category : #helpers }
@@ -374,4 +374,76 @@ TesseraEnrollmentCasesTest >> testASuspectedKeyAtAPeer [
 	self assert: (self peerTakes: voter connections).
 	self assert: self actsOfAnOperator - acts equals: 1.
 	Transcript show: 'a suspected key: ' , transition printString , ' ms from the order to the transition, ' , last printString , ' ms to the last peer''s floor; no act of an operator but the order'; cr
+]
+
+{ #category : #tests }
+TesseraEnrollmentCasesTest >> testADepartedMachineIsProvisionedAgain [
+	"§7.10, 'A departure in good order', its second half: while the credential of the disabled record stands the issuer does not provision the machine, since its new key would be refused beside it. Once the credential is revoked it does, and the machine enrolls at once over a new key, before the floor has risen, with no mark."
+	| peerKeeper leaving old count |
+	peerKeeper := self stayingKeeperOf: 'node-4'.
+	leaving := self stayingKeeperOf: 'node-5'.
+	self listenAs: peerKeeper.
+	old := leaving trust credential.
+	(self callerNamed: 'ops') close.
+	authority exclude: 'node-5' utf8Encoded caller: 'ops' utf8Encoded.
+	self away: leaving.
+	(rings at: 'node-5') remove: leaving trust keyName.
+	count := (authority journal records select: [ :each | each first = 92 ]) size.
+	self should: [ self expect: 'node-5' ] raise: TesseraAuthorityRefused.
+	self turnEpoch.
+	self should: [ self expect: 'node-5' ] raise: TesseraAuthorityRefused.
+	self assert: (authority journal records select: [ :each | each first = 92 ]) size equals: count.
+	authority revoke: old identity caller: 'ops' utf8Encoded key: old identity.
+	self assert: (self expect: 'node-5') equals: 2.
+	self provision: leaving store as: 'node-5' number: 2.
+	self back: leaving.
+	leaving renewSoon.
+	self assert: (self isBack: leaving as: 'node-5').
+	self assert: authority issuer floor epoch equals: old epoch.
+	self deny: leaving trust credential publicKey = old publicKey.
+	self assert: (self peerTakes: leaving connections).
+	self assert: (authority journal records noneSatisfy: [ :each | each first = 101 ])
+]
+
+{ #category : #tests }
+TesseraEnrollmentCasesTest >> testAnExcludedMachineIsRefused [
+	"§7.10, 'Exclusion': node-5 holds credentials of two epochs, and that of the first is revoked. The record is disabled in the very record of the journal that has the floor listing it. From then on a renewal under the other credential, which stands, and an enrollment on the secret are refused: at once, after the authority started again, and after a forced rise that dropped the credential from the list. It is not provisioned again while the other stands. Then it is: the old secret is refused, and the new one enrolls it over a new key."
+	| machine var copy first record asks |
+	machine := self stayingKeeperOf: 'node-5'.
+	first := machine trust credential.
+	self turnEpoch.
+	self stepUntil: [ machine isStaying and: [ machine trust credential epoch = 2 ] ].
+	self away: machine.
+	copy := self copyOf: machine named: 'node-5'.
+	(self callerNamed: 'ops') close.
+	authority revoke: first identity caller: 'ops' utf8Encoded key: first identity.
+	record := authority journal records detect: [ :each | each first = 96 ].
+	self assert: ((TesseraFloor fromSigned: (record at: 6)) revoked includes: first identity).
+	self assert: (self floorsOnRecord detect: [ :each | each revoked includes: first identity ]) signed equals: (record at: 6).
+	self deny: (authority issuer enrollmentOf: 'node-5' utf8Encoded) isEnabled.
+	asks := [ :opens | | link |
+		link := self openingOf: copy.
+		self assert: link isOpen equals: opens.
+		link close.
+		self deny: (self isRenewed: copy).
+		self deny: (self as: copy secret: 'node-5.p1' ask: [ :asking | asking toEnroll: copy keyName ]).
+		self deny: (self as: copy secret: 'node-5.p1' ask: [ :asking | asking toEnroll: 'theirs' ]).
+		self assert: (self credentialsOnRecordOf: 'node-5') size equals: 2 ].
+	asks value: true.
+	self should: [ self expect: 'node-5' ] raise: TesseraAuthorityRefused.
+	loop crash; restart.
+	loop enrollingWith: TesseraTrustSuite masterSecretName announcing: [ :line | lines add: line ].
+	asks value: true.
+	[ authority issuer floor epoch > 2 ] whileFalse: [ self revokeSpares: 1 ].
+	self deny: (authority issuer floor revoked includes: first identity).
+	asks value: false.
+	self assert: (self expect: 'node-5') equals: 2.
+	asks value: false.
+	self deny: (self as: copy number: 2 secret: 'node-5.p1' ask: [ :asking | asking toEnroll: 'theirs' ]).
+	self provision: machine store as: 'node-5' number: 2.
+	self back: machine.
+	machine renewSoon.
+	self assert: (self isBack: machine as: 'node-5').
+	self deny: machine trust credential publicKey = first publicKey.
+	self assert: authority contestedMachines isEmpty
 ]

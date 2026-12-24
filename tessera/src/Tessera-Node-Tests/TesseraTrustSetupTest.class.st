@@ -1,4 +1,4 @@
-"The steps by which an operator gives a deployment its keys and credentials out of band (TesseraTrustSetup; TESSERA §7.1, §6.5.3; TM7's slice 7e), each machine a disk of its own and the operator carrying the files: afterwards every machine judges every other's credential; a step run again changes nothing; a step that stopped before any change of the disk is completed by running it again, and one machine gets one credential; a damaged, foreign or exchanged file is refused; and the authority that starts again signs its statements under the machine's credential. Two cases have the machines enroll in band after the operator's steps for it (slice 7f). Two run with TS-1's true keys."
+"The steps by which an operator gives a deployment its keys and credentials out of band (TesseraTrustSetup; TESSERA §7.1, §6.5.3; TM7's slice 7e), each machine a disk of its own and the operator carrying the files: afterwards every machine judges every other's credential; a step run again changes nothing; a step that stopped before any change of the disk is completed by running it again, and one machine gets one credential; a damaged, foreign or exchanged file is refused; and the authority that starts again signs its statements under the machine's credential. Two cases have the machines enroll in band after the operator's steps for it (slice 7f); three are of an enrollment master secret that was lost and the new secrets that follow (§6.5.3, 'A new secret'; slice 7o). Some run with TS-1's true keys."
 Class {
 	#name : #TesseraTrustSetupTest,
 	#superclass : #TesseraTrustTestCase,
@@ -340,4 +340,175 @@ TesseraTrustSetupTest >> testTheOperatorStatesTheSessionRate [
 	self assert: self authorityAgain sessionRate equals: 20.
 	self should: [ (self on: authority) sessionRate: 0 ] raise: TesseraAuthorityRefused.
 	self assert: self authorityAgain sessionRate equals: 20
+]
+
+{ #category : #'tests - a new secret' }
+TesseraTrustSetupTest >> testNewSecretsAfterALoss [
+	"§6.5.3, 'A new secret': node-1 is enrolled, node-2 has its secret and has not enrolled, node-3 was excluded. A master secret that is there is never replaced, nor is one that no directory could show; and once it is missing makeEnrollmentSecret does not make another under the old numbers, nor is anybody provisioned. The act gives node-1 and node-2 a new number and secret, nothing to node-3, and nothing to the authority's own machine, which has none; it names a machine that no file can be named after. A machine that takes its file in keeps its key pair; the file of the number before is refused then, and the step run again changes nothing."
+	| secrets steps var size store key said var old |
+	secrets := self loseNothingYet.
+	steps := self on: authority.
+	self expect: 1; expect: 2.
+	key := (self enrollInBand: 1) trust credential publicKey.
+	steps expect: 'node-3' roles: self roles.
+	self authorityAgain issuer exclude: 'node-3' utf8Encoded; provision: 'node 9' utf8Encoded roles: self roles.
+	size := self authorityAgain journal size.
+	self should: [ steps replaceLostMasterSecret ] raise: TesseraAuthorityRefused.
+	self should: [ (TesseraTrustSetup disk: authority suite: TesseraOpenSuite open) replaceLostMasterSecret ] raise: TesseraAuthorityRefused.
+	self assert: steps makeEnrollmentSecret equals: 'the enrollment master secret is here'.
+	old := secrets removeKey: TesseraTrustSuite masterSecretName.
+	self should: [ steps makeEnrollmentSecret ] raise: TesseraAuthorityRefused.
+	self should: [ steps expect: 'node-4' roles: self roles ] raise: TesseraTrustRefused.
+	self deny: (secrets includesKey: TesseraTrustSuite masterSecretName).
+	self assert: self authorityAgain journal size equals: size.
+
+	said := steps replaceLostMasterSecret.
+	self assert: said equals: 'a new enrollment master secret; to carry: node-1.prov and node-1.p2, node-2.prov and node-2.p2; no files for node 9'.
+	self assert: self authorityAgain journal size equals: size + 1.
+	self deny: (secrets at: TesseraTrustSuite masterSecretName) = old.
+	self deny: (secrets at: 'node-1.p1') = (secrets at: 'node-1.p2').
+	self assert: (self authorityAgain issuer enrollmentOf: 'node-3' utf8Encoded) provisioning equals: 1.
+	self assert: (self authorityAgain issuer enrollmentOf: 'authority' utf8Encoded) provisioning equals: 2.
+	self authorityAgain checkStanding.
+	old := secrets at: TesseraTrustSuite masterSecretName.
+	self assert: steps replaceLostMasterSecret equals: said.
+	self assert: self authorityAgain journal size equals: size + 1.
+	self assert: (secrets at: TesseraTrustSuite masterSecretName) = old.
+
+	"node-2 asks with what it has, and in vain; both take their files in, twice."
+	self deny: (self enrollInBand: 2) isCertified.
+	#(1 2) do: [ :each | | file before |
+		file := (self nameOf: each) , '.prov'.
+		before := (nodes at: each) bytesOf: file.
+		self carry: file from: authority to: (nodes at: each).
+		size := (TesseraTrustJournal onDisk: (nodes at: each)) size.
+		2 timesRepeat: [
+			self assert: ((self on: (nodes at: each)) takeIn: file) equals: ((self on: root) makeRoot) , '; the secret ' , (self nameOf: each) , '.p2 is here; its key pair stays' ].
+		self assert: (TesseraTrustJournal onDisk: (nodes at: each)) size equals: size + 1.
+		(nodes at: each) replace: file bytes: before.
+		self should: [ (self on: (nodes at: each)) takeIn: file ] raise: TesseraTrustRefused ].
+	store := self enrollInBand: 1.
+	self assert: store provisioning equals: 2.
+	self assert: store trust credential publicKey equals: key.
+	self assert: (self enrollInBand: 2) isCertified.
+	self checkEveryPair.
+	self assert: (steps expect: 'node-3' roles: self roles) equals: 'provisioned node-3 under number 2, its secret node-3.p2'.
+	self assert: (steps expect: 'node-4' roles: self roles) equals: 'provisioned node-4 under number 1, its secret node-4.p1'.
+	self assert: self authorityAgain issuer contestedMachines isEmpty
+]
+
+{ #category : #'tests - a new secret' }
+TesseraTrustSetupTest >> testAStoppedReplacementIsCompleted [
+	"The step stops before each of its changes of the disk, or where the directory of secrets fails, after the numbers went up; run again it ends with every number, secret and file agreeing. The master secret is made once: a second run finds it. Afterwards both machines enroll with what they were brought."
+	| var count var stopped |
+	count := 0.
+	stopped := true.
+	[ stopped ] whileTrue: [ | secrets steps master ring issuer number |
+		self setUp.
+		secrets := self loseNothingYet.
+		steps := self on: authority.
+		self expect: 1; expect: 2.
+		self enrollInBand: 1.
+		secrets removeKey: TesseraTrustSuite masterSecretName.
+		ring := suite instVarNamed: 'ring'.
+		count = 0
+			ifTrue: [
+				ring add: #broken.
+				self should: [ steps replaceLostMasterSecret ] raise: TesseraTrustUnavailable.
+				ring remove: #broken ]
+			ifFalse: [
+				authority changesLeft: count - 1.
+				stopped := [ steps replaceLostMasterSecret. false ] on: TesseraAuthorityUnavailable do: [ :e | e return: true ].
+				authority changesLeft: nil ].
+		master := secrets at: TesseraTrustSuite masterSecretName ifAbsent: [ nil ].
+		steps replaceLostMasterSecret.
+		master isNil ifFalse: [ self assert: (secrets at: TesseraTrustSuite masterSecretName) = master ].
+		issuer := self authorityAgain issuer.
+		number := count = 0 ifTrue: [ 3 ] ifFalse: [ 2 ].
+		#(1 2) do: [ :each | | name |
+			name := self nameOf: each.
+			self assert: (issuer enrollmentOf: name utf8Encoded) provisioning equals: number.
+			self carry: name , '.prov' from: authority to: (nodes at: each).
+			self assert: (((self on: (nodes at: each)) takeIn: name , '.prov') endsWith: '.p' , number printString , ' is here; its key pair stays').
+			self assert: (self enrollInBand: each) isCertified ].
+		self checkEveryPair.
+		self assert: self authorityAgain issuer contestedMachines isEmpty.
+		count := count + 1 ].
+	self assert: count > 4
+]
+
+{ #category : #'tests - a new secret' }
+TesseraTrustSetupTest >> testANewSecretForAMachineThatMissedItsProvisioning [
+	"node-1 was excluded and provisioned again, and the master secret was lost before the operator had carried the file there. The file of the new secret says under which number the machine was provisioned last, so node-1 takes another key pair, as it must: the issuer certifies the old one no more."
+	| secrets old issuer store |
+	secrets := self loseNothingYet.
+	self expect: 1.
+	old := (self enrollInBand: 1) trust credential.
+	issuer := self authorityAgain issuer.
+	issuer revoke: old identity caller: 'ops' utf8Encoded key: #[1].
+	(self on: authority) expect: 'node-1' roles: self roles.
+	secrets removeKey: TesseraTrustSuite masterSecretName.
+	(self on: authority) replaceLostMasterSecret.
+	self carry: 'node-1.prov' from: authority to: nodes first.
+	self assert: (((self on: nodes first) takeIn: 'node-1.prov') endsWith: '; the secret node-1.p3 is here; it takes a new key pair').
+	store := self enrollInBand: 1.
+	self assert: store isCertified.
+	self assert: store provisioning equals: 3.
+	self deny: store trust credential publicKey = old publicKey.
+	self assert: self authorityAgain issuer contestedMachines isEmpty
+]
+
+{ #category : #helpers }
+TesseraTrustSetupTest >> loseNothingYet [
+	"A deployment begun with its enrollment master secret, over one directory of keys and one of secrets for all its machines, as with true keys; the secrets, by name."
+	| secrets |
+	secrets := Dictionary new.
+	suite := TesseraDirectoriesSuite keys: Set new secrets: secrets.
+	self beginAuthority.
+	(self on: authority) makeEnrollmentSecret.
+	^ secrets
+]
+
+{ #category : #'tests - a new secret' }
+TesseraTrustSetupTest >> testANewSecretWithTrueKeys [
+	"TS-1, over the pairs and secrets of one process's directories: once the master secret was lost and another made, a machine is certified on the new secret and no more on the one before, whose file is still there."
+	| names secrets var key |
+	(SystemTrust hasKeys and: [ SystemTrust hasSecrets ]) ifFalse: [ ^ self skip: 'no directories of keys and secrets are granted (manytalk test grants scratch ones)' ].
+	suite := TesseraSignedSuite new.
+	names := #('root' 'issuer' 'authority' 'node-1.1' 'node-2.1').
+	secrets := { TesseraTrustSuite masterSecretName. 'node-1.p1'. 'node-2.p1'. 'node-1.p2'. 'node-2.p2' }.
+	names do: [ :each | suite destroyKey: each ].
+	secrets do: [ :each | suite destroySecret: each ].
+	[ self beginAuthority.
+	(self on: authority) makeEnrollmentSecret.
+	self expect: 1; expect: 2.
+	key := (self enrollInBand: 1) trust credential publicKey.
+	self should: [ (self on: authority) replaceLostMasterSecret ] raise: TesseraAuthorityRefused.
+	suite destroySecret: TesseraTrustSuite masterSecretName.
+	(self on: authority) replaceLostMasterSecret.
+	self deny: (self enrollInBand: 2) isCertified.
+	#(1 2) do: [ :each | | file |
+		file := (self nameOf: each) , '.prov'.
+		self carry: file from: authority to: (nodes at: each).
+		(self on: (nodes at: each)) takeIn: file.
+		self assert: (self enrollInBand: each) isCertified ].
+	self assert: (self trustOn: nodes first) credential publicKey equals: key.
+	self checkEveryPair ] ensure: [
+		names do: [ :each | suite destroyKey: each ].
+		secrets do: [ :each | suite destroySecret: each ] ]
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testADeploymentIsMadeWithinItsBound [
+	"Appendix A, 'Credentials': a deployment begins at the authority's machine, and none begins with an identity of more than 256 bytes, counted in UTF-8: no key is made, and no file written."
+	| name |
+	(self on: root) makeRoot.
+	self carry: 'root.pub' from: root to: authority.
+	suite := TesseraDirectoriesSuite keys: Set new secrets: Dictionary new.
+	name := (String new: TesseraProfile deploymentBound - 1 withAll: $d) , 'ä'.
+	self should: [ (self on: authority) makeIssuerFor: name machine: 'authority' root: 'root.pub' ] raise: TesseraTrustRefused.
+	self assert: (suite instVarNamed: 'ring') isEmpty.
+	self assert: (authority sizeOf: 'issuer.req') isNil.
+	(self on: authority) makeIssuerFor: (name copyFrom: 1 to: TesseraProfile deploymentBound - 1) , 'd' machine: 'authority' root: 'root.pub'.
+	self assert: (authority sizeOf: 'issuer.req') notNil
 ]

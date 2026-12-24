@@ -99,3 +99,8 @@ TesseraDigestSuite >> deriveSecret: aSecretName from: aMasterName info: someByte
 TesseraDigestSuite >> destroySecret: aSecretName [
 	^ self
 ]
+
+{ #category : #'enrollment codes' }
+TesseraDigestSuite >> keepsSecrets [
+	^ true
+]

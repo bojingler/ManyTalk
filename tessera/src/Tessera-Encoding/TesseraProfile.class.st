@@ -449,7 +449,7 @@ TesseraProfile class >> openingBound [
 
 { #category : #trust }
 TesseraProfile class >> machineBound [
-	"The port's own (Appendix A bounds neither a machine's identity nor its roles, which its credential carries, and says that the largest opening message fits the opening bound): the identity and the roles of a machine, encoded together, take at most 4,096 bytes. The issuer provisions no other (TesseraIssuerRecords provision:roles:), so that whatever it certifies fits an opening and an enrollment's answer beside the largest floor (TM7's slice 7i)."
+	"Appendix A, Credentials: a machine's identity and roles take at most 4 KiB together, as their canonical encodings count them; the port counts the array of the two, whose head is among the 4,096 bytes. The issuer provisions no other (TesseraIssuerRecords provision:roles:), so that whatever it certifies fits an opening and an enrollment's answer beside the largest floor."
 	^ 4096
 ]
 
@@ -505,4 +505,10 @@ TesseraProfile class >> credentialRotationMicros [
 TesseraProfile class >> orderCheckIntervalMicros [
 	"Appendix A, Credentials: a machine asks the issuer for its rotation orders, on a secure channel, when it starts and at least once in each order check interval, 10 minutes in microseconds; the port renews its credential with the same question. Gate runs may scale it to no less than 1 second, and report the value."
 	^ 600000000
+]
+
+{ #category : #trust }
+TesseraProfile class >> deploymentBound [
+	"Appendix A, Credentials: a deployment identity takes at most 256 bytes. No machine is provisioned for a deployment of a longer one (TesseraTrustStore), the identity authority's machine among them, with which a deployment begins."
+	^ 256
 ]

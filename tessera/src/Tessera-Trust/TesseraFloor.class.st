@@ -101,7 +101,7 @@ TesseraFloor >> replacing: aFloorOrNil [
 
 { #category : #installing }
 TesseraFloor >> withdrawalFrom: aFloor [
-	"What I, of a higher sequence, would withdraw of aFloor, as words that end a refusal, or nil (§6.5.3: 'The floor only rises, and a revocation is never withdrawn'): an epoch lower than its; at the same epoch, a credential it revokes and I do not list; or a suite it retires and I do not (§6.5.6: a retired suite is not accepted again; §6.5.3's list of refusals does not name the suite). Where my epoch is the higher one, a credential I leave out may have fallen below it, as the rises of the floor intend; an identity carries no epoch, so no machine can tell one that has not from the two statements alone, and I am taken at the issuer's word."
+	"What I, of a higher sequence, would withdraw of aFloor, as words that end a refusal, or nil (§6.5.3: 'The floor only rises, and a revocation is never withdrawn'): an epoch lower than its; at the same epoch, a credential it revokes and I do not list; or, at any epoch, a suite it retires and I do not (a floor statement carries every retired suite forward; §6.5.6). Where my epoch is the higher one, a credential I leave out may have fallen below it, as the rises of the floor intend; an identity carries no epoch, so no machine can tell one that has not, and keeping it listed is the issuer's duty alone."
 	| listed |
 	self epoch < aFloor epoch ifTrue: [ ^ 'lowers the epoch' ].
 	(aFloor retiredSuites allSatisfy: [ :each | self retiredSuites includes: each ]) ifFalse: [ ^ 'accepts a retired suite again' ].

@@ -37,7 +37,7 @@ TesseraIssuerRecordsTest >> factsOf: anIssuer [
 	^ { anIssuer epoch. anIssuer floor isNil ifTrue: [ nil ] ifFalse: [ anIssuer floor signed ]. #('node-1' 'node-2' 'node-3') collect: [ :each |
 		| record |
 		record := anIssuer enrollmentOf: (self machine: each).
-		{ record isNil ifTrue: [ nil ] ifFalse: [ { record provisioning. record isEnabled. record certifiedKey. record isContested } ].
+		{ record isNil ifTrue: [ nil ] ifFalse: [ { record provisioning. record firstNumber. record isEnabled. record certifiedKey. record isContested } ].
 		(anIssuer standingOf: (self machine: each)) collect: [ :entry | entry at: 4 ].
 		anIssuer ordersOf: (self machine: each) } ] }
 ]
@@ -81,7 +81,12 @@ TesseraIssuerRecordsTest >> replayed [
 
 { #category : #helpers }
 TesseraIssuerRecordsTest >> rotationOf: aName from: anOldName to: aNewName order: anOrder [
-	^ TesseraRotation of: (TesseraTrustRecords rotationSuite: 1 deployment: self deployment lineage: 1 machine: (self machine: aName) provisioning: 1 oldKey: (self key: anOldName) newKey: (self key: aNewName) order: anOrder binding: (ByteArray new: 48))
+	^ self rotationOf: aName number: 1 from: anOldName to: aNewName order: anOrder
+]
+
+{ #category : #helpers }
+TesseraIssuerRecordsTest >> rotationOf: aName number: aNumber from: anOldName to: aNewName order: anOrder [
+	^ TesseraRotation of: (TesseraTrustRecords rotationSuite: 1 deployment: self deployment lineage: 1 machine: (self machine: aName) provisioning: aNumber oldKey: (self key: anOldName) newKey: (self key: aNewName) order: anOrder binding: (ByteArray new: 48))
 ]
 
 { #category : #'tests - restart' }
@@ -100,6 +105,7 @@ TesseraIssuerRecordsTest >> script: anIssuer [
 	anIssuer clearMarkOf: (self machine: 'node-3').
 	anIssuer revoke: identity caller: 'ops' utf8Encoded key: #[2].
 	anIssuer exclude: (self machine: 'node-3').
+	anIssuer giveNewSecrets.
 	other := anIssuer order: (self machine: 'node-1') caller: 'ops' utf8Encoded key: #[3].
 	anIssuer withdraw: other caller: 'ops' utf8Encoded key: #[4].
 	reading := 200.
@@ -285,7 +291,7 @@ TesseraIssuerRecordsTest >> testEachActIsWholeOrNotAtAll [
 	| whole |
 	self script: self begun.
 	whole := journal size.
-	self assert: (journal collect: [ :each | each first ]) asSet size equals: 12.
+	self assert: (journal collect: [ :each | each first ]) asSet size equals: 13.
 	1 to: whole do: [ :n |
 		| issuer again |
 		self setUp.
@@ -488,4 +494,148 @@ TesseraIssuerRecordsTest >> testAMachineThatRotatesInPlaceOfARenewalPutsOneOnThe
 		self assert: (issuer keep: node over: (self key: 'node-2')) isNil.
 		issuer rotate: (self rotationOf: 'node-1' from: 'node-1' to: 'node-1b' order: order).
 		self assert: issuer floor revoked size equals: (renewsBefore ifTrue: [ 2 ] ifFalse: [ 1 ]) ]
+]
+
+{ #category : #'tests - a new secret' }
+TesseraIssuerRecordsTest >> testANewSecretRaisesTheNumberAlone [
+	"§6.5.3, 'A new secret': one record of the journal raises the number of each enabled record, which keeps its roles, its certified key, its mark and its orders; one that is disabled keeps its number; nothing is revoked, and renewals go on."
+	| issuer order floor count before standing |
+	issuer := self begun.
+	#('node-1' 'node-2' 'node-3') do: [ :each | self on: issuer enrolled: each ].
+	self assert: issuer hasGivenSecrets.
+	issuer provision: (self machine: 'node-4') roles: { self voter. self caller }.
+	issuer enroll: (self machine: 'node-1') over: (self key: 'thief').
+	issuer exclude: (self machine: 'node-3').
+	order := issuer order: (self machine: 'node-1') caller: 'ops' utf8Encoded key: #[1].
+	self assert: issuer machinesWithNewSecrets isEmpty.
+	floor := issuer floor signed.
+	count := journal size.
+	before := issuer enrollmentOf: (self machine: 'node-1').
+	standing := (issuer standingOf: (self machine: 'node-1')) first at: 4.
+	issuer giveNewSecrets.
+	self assert: journal size equals: count + 1.
+	self assert: journal last = #(103).
+	{ issuer. self replayed } do: [ :each |
+		self assert: (#('node-1' 'node-2' 'node-3' 'node-4') collect: [ :name | (each enrollmentOf: (self machine: name)) provisioning ]) equals: #(2 2 1 2).
+		self assert: (#('node-1' 'node-2' 'node-3' 'node-4') collect: [ :name | (each enrollmentOf: (self machine: name)) firstNumber ]) equals: #(1 1 1 1).
+		self assert: (each machinesWithNewSecrets collect: [ :record | record machineId utf8Decoded ]) asArray equals: #('node-1' 'node-2' 'node-4').
+		self assert: ((each enrollmentOf: (self machine: 'node-1')) over: before certifiedKey) provisioning equals: 2.
+		self assert: (each enrollmentOf: (self machine: 'node-1')) certifiedKey equals: before certifiedKey.
+		self assert: (TesseraTce encode: (each enrollmentOf: (self machine: 'node-1')) roles) equals: (TesseraTce encode: before roles).
+		self assert: each contestedMachines asArray equals: { self machine: 'node-1' }.
+		self assert: (each ordersOf: (self machine: 'node-1')) equals: { order }.
+		self assert: (each enrollmentOf: (self machine: 'node-4')) certifiedKey isNil.
+		self deny: (each enrollmentOf: (self machine: 'node-3')) isEnabled.
+		self assert: each floor signed equals: floor.
+		self assert: ((each standingOf: (self machine: 'node-1')) first at: 4) equals: standing.
+		self deny: (each admits: (self machine: 'node-1') provisioning: 1).
+		self assert: (each admits: (self machine: 'node-1') provisioning: 2) ].
+	reading := 100.
+	issuer turnEpochs.
+	self assert: (TesseraCredential fromSigned: (issuer renew: (self machine: 'node-1') over: (self key: 'node-1')) first) epoch equals: 2.
+	self assert: (self keyOf: (issuer rotate: (self rotationOf: 'node-1' number: 2 from: 'node-1' to: 'node-1b' order: order))) equals: (self key: 'node-1b').
+	self assert: (issuer enroll: (self machine: 'node-4') over: (self key: 'node-4')) notNil.
+	issuer giveNewSecrets.
+	self assert: (issuer enrollmentOf: (self machine: 'node-4')) provisioning equals: 3.
+	reading := 300.
+	issuer turnEpochs; turnEpochs.
+	self assert: (issuer provision: (self machine: 'node-3') roles: { self voter }) equals: 2.
+	self assert: (issuer enrollmentOf: (self machine: 'node-3')) firstNumber equals: 2
+]
+
+{ #category : #'tests - a new secret' }
+TesseraIssuerRecordsTest >> testTheFirstEnrollmentIsOfARecordWithoutAKey [
+	"R9.5, check 6; §7.10, 'A lost master secret': who holds a copy of a new secret is refused over a key of its own, beside a credential that stands and at a lapse, over one that a rotation replaced, too, and the record is marked. An issuer that took the raised number for a new provisioning would certify the second party's key at the lapse."
+	| issuer node order |
+	issuer := self begun.
+	node := self machine: 'node-1'.
+	self on: issuer enrolled: 'node-1'.
+	order := issuer order: node caller: 'ops' utf8Encoded key: #[1].
+	issuer rotate: (self rotationOf: 'node-1' from: 'node-1' to: 'node-1b' order: order).
+	issuer giveNewSecrets.
+	#(#beside #lapsed) do: [ :when |
+		when == #lapsed ifTrue: [
+			[ (issuer standingOf: node) isEmpty ] whileFalse: [
+				reading := reading + 100.
+				issuer turnEpochs ] ].
+		#('thief' 'node-1') do: [ :each |
+			self assert: issuer contestedMachines isEmpty.
+			self assert: (issuer enroll: node over: (self key: each)) isNil.
+			self assert: issuer contestedMachines asArray equals: { node }.
+			issuer clearMarkOf: node.
+			self assert: (issuer rotate: (self rotationOf: 'node-1' number: 2 from: each to: 'thief-2' order: order)) isNil.
+			self assert: issuer contestedMachines asArray equals: { node }.
+			issuer clearMarkOf: node ] ].
+	self assert: (self keyOf: (issuer enroll: node over: (self key: 'node-1b'))) equals: (self key: 'node-1b').
+	self assert: issuer contestedMachines isEmpty
+]
+
+{ #category : #'tests - enrollment' }
+TesseraIssuerRecordsTest >> testAnOldKeyIsRefusedUnderANewNumber [
+	"§7.10, 'A renewal keeps the key': the machine is excluded, its credential revoked, and it is provisioned again. A request under the new number over the old key is refused before the floor has passed the old credential's epoch and after, and marks the record each time. The key that a rotation replaced at another machine is refused to a third machine's first enrollment. Each record holds one key, or none before its first enrollment, at every instant."
+	| issuer node order |
+	issuer := self begun.
+	node := self machine: 'node-1'.
+	issuer revoke: (self on: issuer enrolled: 'node-1') caller: 'ops' utf8Encoded key: #[1].
+	self assert: (issuer provision: node roles: { self voter }) equals: 2.
+	self assert: issuer floor epoch equals: 1.
+	self assert: issuer contestedMachines isEmpty.
+	self assert: (issuer enroll: node over: (self key: 'node-1')) isNil.
+	self assert: issuer contestedMachines asArray equals: { node }.
+	issuer clearMarkOf: node.
+	#(100 200) do: [ :each |
+		reading := each.
+		issuer turnEpochs ].
+	self assert: issuer floor epoch equals: 2.
+	self assert: issuer floor revoked isEmpty.
+	self assert: (issuer enroll: node over: (self key: 'node-1')) isNil.
+	self assert: issuer contestedMachines asArray equals: { node }.
+	issuer clearMarkOf: node.
+	self assert: (issuer enrollmentOf: node) certifiedKey isNil.
+	self assert: (self keyOf: (issuer enroll: node over: (self key: 'node-1b'))) equals: (self key: 'node-1b').
+
+	self on: issuer enrolled: 'node-2'.
+	order := issuer order: (self machine: 'node-2') caller: 'ops' utf8Encoded key: #[2].
+	self assert: (self keyOf: (issuer rotate: (self rotationOf: 'node-2' from: 'node-2' to: 'node-2b' order: order))) equals: (self key: 'node-2b').
+	issuer provision: (self machine: 'node-3') roles: { self voter }.
+	#('node-2' 'node-2b' 'node-1' 'node-1b') do: [ :each |
+		self assert: (issuer enroll: (self machine: 'node-3') over: (self key: each)) isNil.
+		self assert: issuer contestedMachines asArray equals: { self machine: 'node-3' }.
+		issuer clearMarkOf: (self machine: 'node-3') ].
+	self assert: (issuer enroll: (self machine: 'node-3') over: (self key: 'node-3')) notNil
+]
+
+{ #category : #'tests - epochs' }
+TesseraIssuerRecordsTest >> testThreeEpochsAfterAnEarlyAdvance [
+	"§7.10, 'Three epochs', with a period of 100 and a bound of 4: a regular advance at 100; half of the list at 150 brings the next epoch early, and three stand. The floor rises at 200, a period after the first of them began, without an advance; the next advance comes at 250, a period after the early one, and the floor rises before it. A credential of the first epoch is refused after 200, one issued at the second just before it ended stands until 250, and none stands for longer than two periods. The floor's epochs are read off the journal, which has its rises before the epoch that follows."
+	| issuer issued turns |
+	issuer := self begun.
+	self on: issuer enrolled: 'node-1'.
+	#('old-1' 'old-2') do: [ :each | self on: issuer enrolled: each ].
+	issued := Dictionary new.
+	issued at: 1 put: 0.
+	turns := [ :at |
+		reading := at.
+		issuer turnEpochs.
+		issued at: issuer epoch ifAbsentPut: [ at ].
+		(issuer standingOf: (self machine: 'node-1')) do: [ :each |
+			self assert: at - (issued at: (each at: 2)) < 200 ].
+		self assert: issuer epoch - issuer floor epoch <= 2.
+		issuer renew: (self machine: 'node-1') over: (self key: 'node-1').
+		{ issuer floor epoch. issuer epoch } ].
+	self assert: (turns value: 99) equals: #(1 1).
+	self assert: (turns value: 100) equals: #(1 2).
+	reading := 150.
+	#('old-1' 'old-2') do: [ :each |
+		issuer revoke: ((issuer standingOf: (self machine: each)) first first) caller: 'ops' utf8Encoded key: each utf8Encoded ].
+	issued at: 3 put: 150.
+	self assert: { issuer floor epoch. issuer epoch } equals: #(1 3).
+	self assert: (turns value: 199) equals: #(1 3).
+	self assert: (issuer standingOf: (self machine: 'node-1')) size equals: 3.
+	self assert: (turns value: 200) equals: #(2 3).
+	self assert: (turns value: 249) equals: #(2 3).
+	self assert: (turns value: 250) equals: #(3 4).
+	self assert: (turns value: 349) equals: #(3 4).
+	self assert: (turns value: 350) equals: #(4 5).
+	self assert: ((journal select: [ :each | #(99 100) includes: each first ]) collect: [ :each | each first ]) asArray equals: #(99 99 100 100 99 100 99)
 ]

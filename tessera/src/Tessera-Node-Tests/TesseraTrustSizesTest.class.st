@@ -2,11 +2,13 @@
 
 The cases: such a machine enrolls, opens its channel and renews, each message within its bound; an opening of exactly the opening bound is read and accepted, and a length one byte over it ends the connection with nothing more read; a machine or a floor one step over its bound is refused by the issuer; and the largest statement of each type that the port signs fits a control record, and the staging statement the evidence bound.
 
-An image without directories of keys and secrets, as the MCP server's, skips the cases."
+One case takes the names of a deployment and of both machines to their bounds, which a file or a runtime's secret could not have: it runs under TesseraSizedSuite, whose signatures and keys are as long as true ones.
+
+An image without directories of keys and secrets, as the MCP server's, skips the cases of true keys."
 Class {
 	#name : #TesseraTrustSizesTest,
 	#superclass : #TesseraIssuerTestCase,
-	#instVars : [ 'suite', 'signedIssuer', 'fullFloor' ],
+	#instVars : [ 'suite', 'signedIssuer', 'fullFloor', 'deploymentName' ],
 	#category : 'Tessera-Node-Tests'
 }
 
@@ -23,7 +25,7 @@ TesseraTrustSizesTest >> bodySizeFor: aTrust [
 
 { #category : #fixtures }
 TesseraTrustSizesTest >> deployment [
-	^ 'shop' utf8Encoded
+	^ deploymentName ifNil: [ 'shop' utf8Encoded ]
 ]
 
 { #category : #fixtures }
@@ -93,6 +95,9 @@ TesseraTrustSizesTest >> testTheLargestMessagesFitTheirBounds [
 	self withDeployment: [
 		| var link var payload roles store opening answer |
 		self assert: fullFloor size <= TesseraProfile controlRecordBound.
+		#('root' 'issuer' 'authority') do: [ :each | self assert: (suite publicKeyOf: each) size equals: (TesseraSizedSuite new publicKeyOf: each) size ].
+		self assert: signedIssuer size equals: (TesseraSizedSuite new signRecord: (TesseraTrustRecords issuerSuite: 1 deployment: self deployment lineage: 1 publicKey: (suite publicKeyOf: 'issuer')) key: 'root') size.
+		self assert: fullFloor size equals: (TesseraSizedSuite new signRecord: (TesseraFloor fromSigned: fullFloor) record key: 'issuer') size.
 		roles := self rolesOf: 'node-1' filling: TesseraProfile machineBound.
 		self should: [ self expect: 'node-1' roles: (self rolesOf: 'node-1' filling: TesseraProfile machineBound + 1) ] raise: TesseraAuthorityRefused.
 		self assert: (self expect: 'node-1' roles: roles) equals: 1.
@@ -177,4 +182,70 @@ TesseraTrustSizesTest >> testTheLargestStatementsFitTheirBounds [
 		self assert: (sized value: 1 value: { most. nil. nil } value: { 2. most } value: { most. ByteArray new: 1000 }) <= TesseraProfile controlRecordBound.
 		self assert: 3373 * TesseraProfile controlEntryRecords equals: 863488.
 		self assert: (self refusalOf: [ self floor: 2 epoch: 1 revoked: (self identities: TesseraProfile revocationsBound + 1) ]) equals: 'a floor with more revocations than the profile allows' ]
+]
+
+{ #category : #fixtures }
+TesseraTrustSizesTest >> nameFor: someRoles beginning: aByte [
+	"The identity of a machine that fills machineBound bytes with someRoles, as the canonical encodings count them."
+	| of least |
+	of := [ :length | (Array new: length withAll: aByte) asByteArray ].
+	least := (TesseraTce encode: { of value: 1000. someRoles }) size.
+	^ of value: 1000 + TesseraProfile machineBound - least
+]
+
+{ #category : #tests }
+TesseraTrustSizesTest >> testTheLargestMessagesWithEveryNameAtItsBound [
+	"Appendix A, 'Channels and pending connections' and 'Credentials': 'about 93 KiB with the names of the credential and the deployment at their bounds', and 'about 102 KiB' for the largest answer, both under the opening bound of 128 KiB. A deployment of 256 bytes, and the authority and a voter whose identities fill 4 KiB with their roles: the voter enrolls in band, opens its channel to the authority and renews, over the loop. A byte more is refused for each."
+	| store link var payload its names var sizes channel |
+	suite := TesseraSizedSuite new.
+	loop stop.
+	deploymentName := (Array new: TesseraProfile deploymentBound withAll: 100) asByteArray.
+	fullFloor := self floor: 1 epoch: 1 revoked: (self identities: TesseraProfile revocationsBound).
+	names := { self nameFor: { TesseraTrustRecords identityAuthority } beginning: 97. self nameFor: { self voter } beginning: 118 }.
+	its := [ :machine | | made |
+		made := TesseraTrustStore on: TesseraTrustJournal inMemory suite: suite.
+		made provisionRootKey: (suite publicKeyOf: 'root') deployment: deploymentName lineage: 1 machine: machine issuerMachine: names first number: 1.
+		made ].
+	self should: [ (TesseraTrustStore on: TesseraTrustJournal inMemory suite: suite) provisionRootKey: (suite publicKeyOf: 'root') deployment: deploymentName , #[100] lineage: 1 machine: names first issuerMachine: names first number: 1 ] raise: TesseraTrustRefused.
+	authority := TesseraIssuingAuthority store: (its value: names first) machines: TesseraTestDeployment voters lease: 4000000 journal: TesseraAuthorityJournal inMemory.
+	authority record: { 91. authority clock. self issuerSignedBy: 'root'. fullFloor }.
+	authority beginWith: (self issuerSignedBy: 'root').
+	authority ensureGenesisHomes: 1.
+	self serve: [ :each | each enrollingWith: TesseraTrustSuite masterSecretName announcing: [ :line | lines add: line ] ].
+	self should: [ authority issuer provision: (names at: 2) , #[118] roles: { self voter } ] raise: TesseraAuthorityRefused.
+	authority issuer provision: (names at: 2) roles: { self voter }.
+	store := its value: (names at: 2).
+	link := self ask: store.
+	self assert: link isDone description: link failure printString.
+	channel := (self connectionsOf: store) connectTo: names first port: port role: self voter peerRole: TesseraTrustRecords identityAuthority millis: 2000.
+	self stepUntil: [ channel isOpen or: [ channel isClosed ] ].
+	self assert: channel isOpen description: channel failure printString.
+	sizes := { store trust. authority trust } collect: [ :each | (TesseraOpening
+		initiate: each
+		role: each credential roles first
+		to: (each machineId = names first ifTrue: [ names at: 2 ] ifFalse: [ names first ])
+		role: (each machineId = names first ifTrue: [ self voter ] ifFalse: [ TesseraTrustRecords identityAuthority ])
+		exporter: [ :context | TesseraSha384 digestOf: context ]) message size - 4 ].
+	sizes := sizes , { (self answerTo: store) size - 4 }.
+	Transcript show: 'the largest messages with every name at its bound: an opening of ' , sizes first printString , ' bytes, the authority''s ' , (sizes at: 2) printString , ', the answer to an enrollment ' , (sizes at: 3) printString; cr.
+	self assert: (sizes first between: 90 * 1024 and: 96 * 1024) description: sizes printString.
+	self assert: ((sizes at: 3) between: 99 * 1024 and: 105 * 1024) description: sizes printString.
+	self assert: (sizes allSatisfy: [ :each | each < TesseraProfile openingBound ]).
+	channel write: TesseraAuthorityWire renewalRequest.
+	self stepUntil: [ (payload := channel nextPayload) notNil ].
+	self assert: payload size < TesseraFrames maximumPayload.
+	store trust takeRenewal: (TesseraAuthorityWire answerFrom: payload) last.
+	self assert: lines isEmpty
+]
+
+{ #category : #helpers }
+TesseraTrustSizesTest >> answerTo: aStore [
+	"What the authority's desk answers aStore's machine, which enrolls again over its key, with the length before it."
+	| exporter asking request |
+	exporter := [ :context | TesseraSha384 digestOf: context ].
+	asking := aStore enrollmentOver: exporter.
+	request := asking message.
+	^ (TesseraIssuerDesk trust: authority trust records: authority issuer master: TesseraTrustSuite masterSecretName)
+		answer: (request copyFrom: 5 to: request size)
+		exporter: exporter
 ]

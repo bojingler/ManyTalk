@@ -1,6 +1,6 @@
 "I am the identity authority of a deployment with keys, in a process of its own (TESSERA §6.5.3; §7.1, 'Credentials in Phase 0a'; TM7's slice 7e): a TesseraAuthority whose machine holds the issuer's key too. I sign under the suite of my machine's trust (TesseraTrustStore). My statements carry its credential, in the role of the identity authority, and its own key; the issuer's key signs credentials and floors alone.
 
-What the issuer signed and decided is kept by TesseraIssuerRecords, whose records 91 to 102 stand in my journal among my own and are replayed with them; its readings are my clock's.
+What the issuer signed and decided is kept by TesseraIssuerRecords, whose records 91 to 104 stand in my journal among my own and are replayed with them; its readings are my clock's.
 
 beginWith: takes the issuer's certificate, which the trust root signed over the key that this machine holds, and certifies this machine first. admit:over:roles: certifies another machine out of band, at initialization: the machine's record and its credential are in my journal before I answer them. Each act takes up where a stopped one left off, and a start brings this machine's trust up to what my journal holds.
 
@@ -43,7 +43,7 @@ TesseraIssuingAuthority >> admit: aMachineId over: aPublicKey roles: someRoles [
 { #category : #journal }
 TesseraIssuingAuthority >> apply: aRecord [
 	"A record of the issuer's is its own to apply. The reading at which an epoch began is a reading of my clock too (observe:), so that after a restart my clock is not behind the epoch it issues at, and that epoch's period no longer than it need be."
-	(aRecord first between: 91 and: 102) ifFalse: [ ^ super apply: aRecord ].
+	(aRecord first between: 91 and: 104) ifFalse: [ ^ super apply: aRecord ].
 	issuer apply: aRecord.
 	aRecord first = 99 ifTrue: [ self observe: (aRecord at: 3) ]
 ]

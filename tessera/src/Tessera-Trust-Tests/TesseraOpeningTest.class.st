@@ -273,3 +273,30 @@ TesseraOpeningTest >> testARoleIsHeldAndAdmitted [
 		put: (TesseraTce encode: { 45. 1. 'MT-P0-1-v6' utf8Encoded. self deployment. 1. { 'shop-1' utf8Encoded. self voter }. { 'node-2' utf8Encoded. self voter } }).
 	self assert: (self refusalOf: [ (self respond: (self voterNamed: 'node-2')) receive: forged ]) equals: 'a role that the credential does not hold'
 ]
+
+{ #category : #tests }
+TesseraOpeningTest >> testAFirstContactAndOneAfterARenewal [
+	"§7.10, 'Mutual': two machines that know nothing of each other's credential open a channel, either of them first, and again once the other has renewed, of which nobody told the first. The initiator's proof names its own credential alone: it cannot know the responder's. The responder's names both."
+	| one two before |
+	one := self voterNamed: 'node-1'.
+	two := self voterNamed: 'node-2'.
+	before := two credential identity.
+	#(4 5) do: [ :epoch |
+		epoch = 5 ifTrue: [ two installIssuer: (self issuerSignedBy: 'root') credential: (self credentialOf: 'node-2' roles: { self voter } epoch: 5 by: 'issuer') key: 'node-2' ].
+		self assert: two credential identity = before equals: epoch = 4.
+		{ { one. two }. { two. one } } do: [ :pair | | first second sent answered its theirs |
+			first := self initiate: pair first to: (pair at: 2) machineId utf8Decoded.
+			second := self respond: (pair at: 2).
+			sent := self bodyOf: first message.
+			second receive: sent.
+			answered := self bodyOf: second message.
+			first receive: answered.
+			self assert: first channel peer identity equals: (pair at: 2) credential identity.
+			self assert: second channel peer identity equals: pair first credential identity.
+			its := TesseraChannelProof fromSigned: (TesseraTce encode: ((TesseraTce decode: sent) at: 4)).
+			self assert: its ownCredential equals: pair first credential identity.
+			self assert: its peerCredential isNil.
+			theirs := TesseraChannelProof fromSigned: (TesseraTce encode: ((TesseraTce decode: answered) at: 4)).
+			self assert: theirs ownCredential equals: (pair at: 2) credential identity.
+			self assert: theirs peerCredential equals: pair first credential identity ] ]
+]

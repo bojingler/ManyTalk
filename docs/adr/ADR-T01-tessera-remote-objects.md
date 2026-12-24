@@ -6646,6 +6646,54 @@ one message, since a node reads no further delivery on a channel before it answe
 messages between replicas out while a link is crowded; the 32 MiB at which a link ends remain as the last
 stop.
 
+## Implementation notes of slice 7o, the issuer's part: a new secret (TM7; 2026-12-24)
+
+§6.5.3, "A new secret", "The enrollment record" and "Exclusion"; §7.10; Appendix A, "Credentials". The
+draft's other new rules held already (slices 7e to 7n) and are cited where comments spoke of a reading of
+the port's.
+
+**The act** (`TesseraTrustSetup replaceLostMasterSecret`) is an operator's step on the authority's
+machine while its process does not run, as `expect:roles:` is.
+
+- *One record* (`ASEC [103]`) raises the number of every enabled record. It names no machine: which records
+  were enabled follows from the records before it, so a replay raises the same ones. A disabled record
+  keeps its number; only provisioning enables it, under the next one.
+- *The numbers go up before the master secret is made.* A stop between the two leaves numbers that nobody
+  has a secret for, and the step raises them once more when it is run again. The other order would leave a
+  new master under the old numbers, and the step could not tell that anything was left to do.
+- *Where it refuses.* A master secret that is there stays: the step then writes the files again if numbers
+  were raised before, which completes one that stopped, and refuses otherwise. It refuses, too, in a
+  process without a directory of secrets, where each would seem lost (`TesseraTrustSuite keepsSecrets`).
+  `makeEnrollmentSecret` refuses once the journal shows that a secret was given out: a new master under the
+  old numbers would void secrets without a word. No other step makes one.
+- *The authority's own machine* has a record, since the issuer certifies itself by it, and that record's
+  number goes up with the others. Its trust store keeps the number that it began with, no file is written
+  for it, and it has no secret: it enrolls over no connection (`certifyMyself`).
+
+**On the machine** `takeIn:` does both, a provisioning and a new secret, since the operator does the same
+for either. The file says which it is, by a seventh field: the number under which the issuer provisioned
+the machine last (`TesseraEnrollmentRecord firstNumber`). Where the machine's own number is no lower, it has
+known that provisioning, and takes the number alone (`TNUM [118, number]`, `TesseraTrustStore
+takeNumber:of:`); where it is lower, the machine missed one, and needs a new key pair, which the issuer asks
+of it. Without that field, a machine that was provisioned again and never got the file, before the master
+secret was lost, would have kept a key that is refused for ever, and been marked for it.
+
+**The number decides nothing about keys.** The issuer looked at whether the record holds a certified key
+before, and does so now (`TesseraIssuerRecords isKey:certifiedFor:`; R9.5's check 6). A broken variant that
+takes the raised number for a new provisioning grants a second party's key at a lapse, and fails the cases.
+
+**A rotation under way.** The text lets such a machine ask for the rotation in place of renewing, so that
+its credential falls below the floor after a period without the secret. The port's machine renews over its
+old key again after a rotation that failed (slice 7h: "a machine must not lapse over it"), so in reach of
+the issuer it never lapses. The case after a period is run with the machine away for two.
+
+**The deployment's bound** is checked where a trust store is provisioned, the one place through which every
+machine of a deployment passes, the authority's first. The sizes were measured under `TesseraSizedSuite`,
+whose signatures and keys are as long as TS-1's: an opening of 95,012 bytes (92.8 KiB; the text: about 93)
+and an answer of 104,739 (102.3 KiB; about 102). The runtime derives a secret from at most 4,096 bytes of
+names (`SystemTrust class >> maxInfoSize`), so a machine whose identity alone nears 4 KiB could not enroll
+in band under TS-1. The steps give machines names of 100 bytes at most.
+
 ## Implementation notes of slice 7o, the second peer and the two-peer run (TM7; 2026-12-24)
 
 §7.10, 'Two independent peers'; edition 17, R9.4 to R9.6. The second peer's author read the text, the

@@ -1,4 +1,4 @@
-"What a machine keeps of its trust (TesseraTrustStore; TESSERA §6.5.3, §7.1; TM7's slice 7e), over a disk in memory: a machine that starts again holds the credential, the key's name and the floor it held; a stop before any record leaves what stood before it, and no floor that anyone was told of is forgotten; a damaged store and one of another root stop the start; provisioning is given once; a key pair's name is used once; a credential is taken for this machine and a key of its own alone; the authority's credentials stand until the floor passes them; two floors of one epoch end in the later one, whichever came first. One case runs with TS-1's true keys, in the scratch directory manytalk test grants."
+"What a machine keeps of its trust (TesseraTrustStore; TESSERA §6.5.3, §7.1; TM7's slice 7e), over a disk in memory: a machine that starts again holds the credential, the key's name and the floor it held; a stop before any record leaves what stood before it, and no floor that anyone was told of is forgotten; a damaged store and one of another root stop the start; provisioning is given once, for a deployment whose name is within its bound; a new secret changes the number and nothing else; a key pair's name is used once; a credential is taken for this machine and a key of its own alone; the authority's credentials stand until the floor passes them; two floors of one epoch end in the later one, whichever came first. One case runs with TS-1's true keys, in the scratch directory manytalk test grants."
 Class {
 	#name : #TesseraTrustStoreTest,
 	#superclass : #TesseraTrustTestCase,
@@ -308,4 +308,60 @@ TesseraTrustStoreTest >> testARotationIsKeptWithItsOrder [
 	self assert: again keyToEnroll equals: 'node-1.4'.
 	again := TesseraTrustStore on: journal suite: self suite.
 	self assert: { again isRotating. again isAnswered: order. again isAnswered: other } equals: #(false true true)
+]
+
+{ #category : #tests }
+TesseraTrustStoreTest >> testANewSecretChangesTheNumberAlone [
+	"§6.5.3, 'A new secret': one record, and the machine keeps its key pair, its credential and the key rotation under way, whose request names the new number and the new secret; a stop before the record leaves it under the old number. The same again is no act; a lower number is refused, and so are the facts of another root, deployment, lineage, machine or issuer's machine, and a machine that was never provisioned. A provisioning after it gives a new key again."
+	| memory journal store facts order before again |
+	memory := TesseraMemoryStore node: 0 quota: 1000000.
+	journal := TesseraTrustJournalProbe on: memory incarnation: 1.
+	store := TesseraTrustStore on: journal suite: self suite.
+	facts := { self suite publicKeyOf: 'root'. self deployment. 1. 'node-1' utf8Encoded. 'authority' utf8Encoded }.
+	self should: [ store takeNumber: 2 of: facts ] raise: TesseraTrustRefused.
+	self provision: store number: 1.
+	store makeKey.
+	store installIssuer: (self issuerSignedBy: 'root') floor: (self floor: 7 epoch: 3 revoked: #()) credential: (self credentialOfEpoch: 4).
+	order := ByteArray new: 16.
+	store beginRotation: order.
+	before := journal size.
+	{ 1 -> (self suite publicKeyOf: 'root-2'). 2 -> 'deployment-2' utf8Encoded. 3 -> 2. 4 -> 'node-2' utf8Encoded. 5 -> 'authority-2' utf8Encoded } do: [ :change | | others |
+		others := facts copy.
+		others at: change key put: change value.
+		self should: [ store takeNumber: 2 of: others ] raise: TesseraTrustRefused ].
+	store takeNumber: 1 of: facts.
+	self assert: journal size equals: before.
+	journal limit: before.
+	self should: [ store takeNumber: 3 of: facts ] raise: TesseraAuthorityUnavailable.
+	journal detach.
+	again := TesseraTrustStore on: (TesseraTrustJournal on: memory incarnation: 2) suite: self suite.
+	self assert: again provisioning equals: 1.
+	again takeNumber: 3 of: facts; takeNumber: 3 of: facts.
+	self should: [ again takeNumber: 2 of: facts ] raise: TesseraTrustRefused.
+	{ again. TesseraTrustStore on: (TesseraTrustJournal on: memory incarnation: 2) suite: self suite } do: [ :each |
+		self assert: (memory lastIndex) equals: before + 1.
+		self assert: each provisioning equals: 3.
+		self assert: each secretName equals: 'node-1.p3'.
+		self assert: each isCertified.
+		self assert: each trust credential signed equals: store trust credential signed.
+		self assert: each rotation asArray = store rotation asArray.
+		self assert: each keyNames asArray equals: store keyNames asArray.
+		self assert: each keyToEnroll equals: 'node-1' ].
+	self provision: again number: 4.
+	self assert: again provisioning equals: 4.
+	self deny: again isRotating.
+	self assert: again keyToEnroll equals: 'node-1.3'
+]
+
+{ #category : #tests }
+TesseraTrustStoreTest >> testADeploymentsIdentityHasABound [
+	"Appendix A, 'Credentials': a deployment identity takes at most 256 bytes. No machine is provisioned for one of 257, and nothing is recorded."
+	| journal store give |
+	journal := TesseraTrustJournal inMemory.
+	store := TesseraTrustStore on: journal suite: self suite.
+	give := [ :size | store provisionRootKey: (self suite publicKeyOf: 'root') deployment: (ByteArray new: size) lineage: 1 machine: 'node-1' utf8Encoded issuerMachine: 'authority' utf8Encoded number: 1 ].
+	self should: [ give value: TesseraProfile deploymentBound + 1 ] raise: TesseraTrustRefused.
+	self assert: journal size equals: 0.
+	give value: TesseraProfile deploymentBound.
+	self assert: store trust deployment size equals: 256
 ]

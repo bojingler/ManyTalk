@@ -137,11 +137,12 @@ run, `beginIssuer:…` adds the further homes.
 - **A step may be run again**, after a stop or a mistake: it makes no second key, issuer or
   credential. The authority's steps need its data directory, so they run while its process does
   not.
-- **Keep the names short.** A machine's name and its roles together take at most 4,096 bytes in
-  their encoding, the names of the callers it speaks for among them; `expect:roles:` and
-  `admit:roles:` refuse more. That is the port's own bound (`TesseraProfile machineBound`): a
-  machine's credential travels in the opening of every channel, which may have 128 KiB (Appendix A).
-  The deployment's name is not bounded, and is in every signed object: a few dozen bytes are plenty.
+- **Keep the names short.** A machine's name and its roles together take at most 4 KiB in their
+  encoding, the names of the callers it speaks for among them; `expect:roles:` and `admit:roles:`
+  refuse more (`TesseraProfile machineBound`). The deployment's name takes at most 256 bytes, an
+  umlaut counting as two; the steps that begin a machine refuse a longer one (`deploymentBound`).
+  Both bounds are Appendix A's: a machine's credential travels in the opening of every channel,
+  which may have 128 KiB, and the deployment's name is in every signed object.
 - **Back up the authority's data directory together with its keys** and its secrets. Its journal is
   the only record of which key each machine holds.
 
@@ -171,12 +172,45 @@ Every process then gets its directory of secrets as well, the authority's proces
   secret alone gains nothing: the authority certifies no second key.
 - **Watch the authority's lines.** `tessera authority: the machine node-1 is contested: …` says that
   somebody asked for that machine's credential with its secret and another key. If the machine
-  itself runs well, its secret was seen by others; if it cannot start, somebody was faster. In both
-  cases revoke the machine and provision it again ([below](#excluding-a-machine)).
+  itself runs well, its secret was seen by others; if it cannot start, somebody was faster, or it has
+  lost its key pair. In each case revoke the machine and provision it again
+  ([below](#excluding-a-machine)). One cause is harmless: the machine changed its key a moment ago,
+  and a request that it had sent before was held up on the way. You cannot tell that from the line
+  alone; where you are not sure, revoke.
 - **Keep the secret of an enrolled machine** where it is: the machine enrolls again on it, over the
   key it has.
-- **A lost master secret** stops nothing that runs. No machine can enroll until you make another
-  with `makeEnrollmentSecret` and provision the machines again that have not enrolled yet.
+- **A lost master secret** stops nothing that runs, but no machine can enroll or change its key
+  until every machine has a new secret (next section).
+
+### When the master secret is lost
+
+The enrollment master secret, `enrollment` in the authority's secrets directory, is needed whenever a
+machine enrolls or changes its key. If it is gone, and a backup of the directory does not bring it
+back, make another and give each machine a **new secret** (§6.5.3, "A new secret"; TM7's slice 7o).
+Nothing is revoked, no machine changes its key, and the machines go on renewing meanwhile. A backup of
+the old one is worth nothing afterwards: put back, it would void the secrets that you carried.
+
+**Only if nobody else can have seen it.** Whoever has the old master secret knows the secret of every
+machine. Then a new one is not enough: revoke each machine and provision it again
+([below](#excluding-a-machine)).
+
+| Machine | Step | Carry to |
+|---|---|---|
+| authority, its process stopped | `replaceLostMasterSecret` | for each machine that it names, `node-1.prov` and the secret `node-1.p2`, to the machine |
+| each machine, its process stopped | `takeIn: 'node-1.prov'` | |
+| authority | `forget: 'node-1.p2'` | |
+
+- **Start the authority again as soon as the first step is done.** The machines can wait for their
+  secrets, one after another; `takeIn:` says `its key pair stays`.
+- **First the machines that are to change their key.** One that has an order (`rotate:`) and has not
+  carried it out cannot do so before its new secret is there. Bring it within a rotation period,
+  30 days: a machine that was away for longer is refused by its peers until it has the secret. It
+  then changes its key and comes back by itself.
+- **The step replaces no master secret that is there**: it refuses. After a stop, or if you lost one
+  of the files on the way, run it again: it gives the same numbers and writes the files again.
+  `makeEnrollmentSecret`, for its part, makes no second one where machines hold secrets already.
+- **A machine that was revoked or excluded gets nothing.** `expect:roles:` brings it back, as always.
+- **An old `.prov` file is refused** by a machine that has taken a later one in.
 
 ### How a credential stays current
 
@@ -227,7 +261,9 @@ manytalk run --project tessera --kernel corpus \
 - **To bring a revoked node back**, ask for `expect:roles:`, which writes `node-3.prov` and the new
   secret, `node-3.p2`, into the directories of the authority's machine; stop the node, carry the two
   to it, run `takeIn: 'node-3.prov'` there, and start it. It makes a new key and keeps its log: it is
-  the same voter. The authority's process needs its `--secrets-dir` for this.
+  the same voter. The authority's process needs its `--secrets-dir` for this. After `exclude:` the
+  authority refuses this while a credential of the machine still stands: revoke it, or wait for the
+  floor.
 - **A revoked voter counts as one that is down**: a group of three goes on with two, and stops if
   another one ends. Bring it back soon.
 - **A restored backup or a copied disk** may hold a key that was used elsewhere: revoke the machine.

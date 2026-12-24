@@ -366,12 +366,18 @@ TesseraKeyRotationTest >> revokeSpares: aCount [
 
 { #category : #helpers }
 TesseraKeyRotationTest >> as: aTrust secret: aSecretName ask: aBlock [
-	"A party that holds what aTrust shows, and the secret of that name, asks for a key to be certified as aBlock tells the asking; whether it was answered."
+	"as:number:secret:ask: under the first number of a machine."
+	^ self as: aTrust number: 1 secret: aSecretName ask: aBlock
+]
+
+{ #category : #helpers }
+TesseraKeyRotationTest >> as: aTrust number: aNumber secret: aSecretName ask: aBlock [
+	"A party that holds what aTrust shows, and the secret of that name, asks under aNumber for a key to be certified as aBlock tells the asking; whether it was answered."
 	| made link |
 	made := TesseraConnections trust: aTrust.
 	all add: made.
 	link := made askAt: port millis: 2000 with: [ :exporter | | asking |
-		asking := TesseraKeyAsking for: aTrust provisioning: 1 secret: aSecretName at: TesseraTestDeployment authorityMachine exporter: exporter.
+		asking := TesseraKeyAsking for: aTrust provisioning: aNumber secret: aSecretName at: TesseraTestDeployment authorityMachine exporter: exporter.
 		aBlock value: asking.
 		asking ].
 	self stepUntil: [ link isClosed ].

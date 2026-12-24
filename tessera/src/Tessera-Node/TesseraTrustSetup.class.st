@@ -1,6 +1,6 @@
 "I am the steps by which an operator gives a deployment its keys, credentials and first floor out of band (TESSERA §7.1, 'Credentials in Phase 0a'; §6.5.3, 'Trust descends in three steps'; TM7's slice 7e), each run in a process of its own on the machine it belongs to: manytalk run --project tessera --kernel corpus --build-dir <b> --data-dir <d> --keys-dir <k> --eval ""TesseraTrustSetup here makeRoot"". here works on the process's directories (SystemData, SystemTrust).
 
-In their order: makeRoot on the root's machine, which need not be on any network; makeIssuerFor:machine:root: on the authority's; certifyIssuer: on the root's again; beginIssuer:voters:leaseMillis:homes: on the authority's; and for each other machine makeMachine:deployment:issuerMachine:root: there, admit:roles: on the authority's, install: there. A machine that is to enroll by itself (§6.5.3, 'Enrollment'; slice 7f) takes others in their place: makeEnrollmentSecret on the authority's machine, once; expect:roles: there, takeIn: on the machine, and forget: on the authority's; its process does the rest (TesseraCredentialKeeper). The authority's own process must not run beside its steps: a data directory has one process.
+In their order: makeRoot on the root's machine, which need not be on any network; makeIssuerFor:machine:root: on the authority's; certifyIssuer: on the root's again; beginIssuer:voters:leaseMillis:homes: on the authority's; and for each other machine makeMachine:deployment:issuerMachine:root: there, admit:roles: on the authority's, install: there. A machine that is to enroll by itself (§6.5.3, 'Enrollment'; slice 7f) takes others in their place: makeEnrollmentSecret on the authority's machine, once; expect:roles: there, takeIn: on the machine, and forget: on the authority's; its process does the rest (TesseraCredentialKeeper). replaceLostMasterSecret is for an authority that has lost its enrollment master secret: each machine is given a new secret, and takes it in by the same step. The authority's own process must not run beside its steps: a data directory has one process.
 
 Between the steps the operator carries files from one data directory to another. All but one are public, and a changed one is found: each is one record with its checksum, { kind. fields... }, and what matters in it is signed. Two things a signature cannot show, and the operator compares them by eye: the digest of the trust root's public key, which every step that takes it answers, and the digest of the issuer's request, before the root signs it. The one that is not public is a machine's enrollment secret, a file of the authority's directory of secrets (manytalk run --secrets-dir), which goes to that machine's and to nobody else.
 
@@ -187,10 +187,12 @@ TesseraTrustSetup >> write: aFileName kind: aString fields: someFields [
 
 { #category : #authority }
 TesseraTrustSetup >> makeEnrollmentSecret [
-	"On the authority's machine, once, for a deployment whose machines enroll in band (§6.5.3, 'The enrollment record'): the enrollment master secret, in the directory of secrets, which then belongs to the authority's process too. Made again after a loss it is another: every machine that has not enrolled yet is then provisioned again. Answers whether it was made or was there."
+	"On the authority's machine, once, for a deployment whose machines enroll in band (§6.5.3, 'The enrollment record'): the enrollment master secret, in the directory of secrets, which then belongs to the authority's process too. Answers whether it was made or was there. TesseraAuthorityRefused where the journal shows that one was made before and is missing: another in its place would derive other secrets than the machines hold, under the same numbers (replaceLostMasterSecret)."
 	| name |
 	name := TesseraTrustSuite masterSecretName.
 	(suite holdsSecret: name) ifTrue: [ ^ 'the enrollment master secret is here' ].
+	((TesseraAuthorityMain journalOn: disk) size > 0 and: [ (TesseraAuthorityMain issuingAuthorityOn: disk suite: suite) issuer hasGivenSecrets ])
+		ifTrue: [ ^ TesseraAuthorityRefused new signal: 'machines hold secrets of an enrollment master secret that is missing here (replaceLostMasterSecret)' ].
 	suite makeSecret: name.
 	^ 'the enrollment master secret was made'
 ]
@@ -212,13 +214,18 @@ TesseraTrustSetup >> forget: aSecretName [
 
 { #category : #machines }
 TesseraTrustSetup >> takeIn: aFileName [
-	"On a machine: provision it as aFileName says, and make its key pair. Answers the root's digest, which the operator compares, and whether the secret is here. The machine's process enrolls when it starts (TesseraCredentialKeeper)."
-	| given store |
-	given := self fieldsOf: aFileName kind: 'provisioning' count: 6.
+	"On a machine, whose process does not run: provision it as aFileName says, and make its key pair; or, where the file brings a new secret (replaceLostMasterSecret), take its number and leave the key pair and a key rotation under way as they are. Which of the two it is the file tells, by the number under which the issuer provisioned the machine last: this machine has known that provisioning where its own number is no lower. Answers the root's digest, which the operator compares, whether the secret is here, and whether the key pair stayed. The machine's process enrolls when it starts, where it has to (TesseraCredentialKeeper)."
+	| given store stays |
+	given := self fieldsOf: aFileName kind: 'provisioning' count: 7.
 	store := self store.
-	store provisionRootKey: given first deployment: (given at: 2) lineage: (given at: 3) machine: (given at: 4) issuerMachine: (given at: 5) number: (given at: 6).
+	stays := store isProvisioned and: [ (given at: 7) <= store provisioning ].
+	stays
+		ifTrue: [ store takeNumber: (given at: 6) of: (given copyFrom: 1 to: 5) ]
+		ifFalse: [ store provisionRootKey: given first deployment: (given at: 2) lineage: (given at: 3) machine: (given at: 4) issuerMachine: (given at: 5) number: (given at: 6) ].
 	store keyToEnroll.
-	^ (self rootLine: given first) , '; the secret ' , store secretName , ((suite holdsSecret: store secretName) ifTrue: [ ' is here' ] ifFalse: [ ' is still to be carried here' ])
+	^ (self rootLine: given first) , '; the secret ' , store secretName
+		, ((suite holdsSecret: store secretName) ifTrue: [ ' is here' ] ifFalse: [ ' is still to be carried here' ])
+		, ((given at: 6) > (given at: 7) ifTrue: [ stays ifTrue: [ '; its key pair stays' ] ifFalse: [ '; it takes a new key pair' ] ] ifFalse: [ '' ])
 ]
 
 { #category : #authority }
@@ -231,7 +238,7 @@ TesseraTrustSetup >> expect: aMachineName roles: someRoles by: anAuthority [
 
 { #category : #authority }
 TesseraTrustSetup >> handOver: aMachineName number: number by: anAuthority [
-	"Write what the operator carries to the machine that anAuthority provisioned under number: <machine>.prov, which is public, and in the directory of secrets its enrollment secret (§6.5.3, 'Provisioning'). The secret's file is the one thing in all the steps that nobody else may see; forget: removes it here once it was carried."
+	"Write what the operator carries to the machine that anAuthority provisioned under number: <machine>.prov, which is public, and in the directory of secrets its enrollment secret (§6.5.3, 'Provisioning'). The secret's file is the one thing in all the steps that nobody else may see; forget: removes it here once it was carried. The .prov names the number of the machine's last provisioning, too, which is lower where this is a new secret (takeIn:)."
 	| name |
 	name := TesseraTrustSuite secretNameOfMachine: aMachineName utf8Encoded provisioning: number.
 	(suite holdsSecret: name) ifFalse: [
@@ -247,7 +254,7 @@ TesseraTrustSetup >> handOver: aMachineName number: number by: anAuthority [
 	self
 		write: aMachineName , '.prov'
 		kind: 'provisioning'
-		fields: { anAuthority trust rootKey. anAuthority deployment. anAuthority lineage. aMachineName utf8Encoded. anAuthority trust machineId. number }.
+		fields: { anAuthority trust rootKey. anAuthority deployment. anAuthority lineage. aMachineName utf8Encoded. anAuthority trust machineId. number. (anAuthority issuer enrollmentOf: aMachineName utf8Encoded) firstNumber }.
 	^ 'provisioned ' , aMachineName , ' under number ' , number printString , ', its secret ' , name
 ]
 
@@ -272,4 +279,38 @@ TesseraTrustSetup class >> nameFrom: someBytes [
 				(each between: 48 and: 57) or: [ (each between: 65 and: 90) or: [ (each between: 97 and: 122) or: [ each = 45 or: [ each = 46 or: [ each = 95 ] ] ] ] ] ] ] ])
 		ifFalse: [ ^ TesseraAuthorityRefused new signal: 'a machine''s name is 1 to 100 letters, digits, dots, hyphens and underscores' ].
 	^ someBytes utf8Decoded
+]
+
+{ #category : #authority }
+TesseraTrustSetup >> replaceLostMasterSecret [
+	"On the authority's machine, whose process does not run, where the enrollment master secret is lost and was not disclosed (§6.5.3, 'A new secret'): make another in its place and give every machine whose record is enabled a new secret. The numbers are raised first, in one record of the journal (TesseraIssuerRecords giveNewSecrets), then the master secret is made, then the files are written that the operator carries to each machine, as at its provisioning (handOver:number:by:); there the step is takeIn:, and the machine keeps its key pair. Nothing is revoked, and the machines go on renewing meanwhile.
+
+	A master secret that is here is never replaced: TesseraAuthorityRefused where it is and no new secrets were given, and without a directory of secrets, in which every secret would seem lost. After a stop, or for a file that went missing, run it again: with the new master secret there it raises nothing and writes every file again; where the stop came before that was made, the numbers go up once more, which costs nothing, since nobody had a secret under them. Answers what is to be carried where; a machine that was admitted under a name that these steps cannot give to a file is named at the end."
+	| name authority given left |
+	name := TesseraTrustSuite masterSecretName.
+	suite keepsSecrets ifFalse: [ ^ TesseraAuthorityRefused new signal: 'this process has no directory of secrets' ].
+	authority := TesseraAuthorityMain issuingAuthorityOn: disk suite: suite.
+	(suite holdsSecret: name)
+		ifTrue: [ authority issuer machinesWithNewSecrets isEmpty ifTrue: [ ^ TesseraAuthorityRefused new signal: 'the enrollment master secret is here, and stays' ] ]
+		ifFalse: [
+			authority issuer giveNewSecrets.
+			suite makeSecret: name ].
+	given := OrderedCollection new.
+	left := OrderedCollection new.
+	authority issuer machinesWithNewSecrets do: [ :each |
+		each machineId = authority trust machineId ifFalse: [ | machine |
+			machine := [ self class nameFrom: each machineId ] on: TesseraAuthorityRefused do: [ :e | e return: nil ].
+			machine isNil
+				ifTrue: [ left add: each machineId utf8Decoded ]
+				ifFalse: [
+					self handOver: machine number: each provisioning by: authority.
+					given add: machine , '.prov and ' , (TesseraTrustSuite secretNameOfMachine: each machineId provisioning: each provisioning) ] ] ].
+	^ 'a new enrollment master secret; to carry: ' , (self listOf: given) , (left isEmpty ifTrue: [ '' ] ifFalse: [ '; no files for ' , (self listOf: left) ])
+]
+
+{ #category : #answers }
+TesseraTrustSetup >> listOf: someWords [
+	"someWords with commas between them, or that there are none."
+	someWords isEmpty ifTrue: [ ^ 'nothing' ].
+	^ (2 to: someWords size) inject: someWords first into: [ :line :index | line , ', ' , (someWords at: index) ]
 ]
