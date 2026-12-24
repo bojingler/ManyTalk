@@ -1246,9 +1246,11 @@ pub struct Interpreter {
     /// `step`'s `Exec::Control` arm then restores `pc` and the step count (`M::CHAIN` only).
     pub(crate) level0_chain_switch: bool,
     /// Whether the operation this interpreter is re-executing for a process registered in a
-    /// pending count waited again for a transaction-local grant (ADR-020 I.5; slice WS-A10.1):
-    /// cleared before the re-executed bytecode or primitive runs, set when it registers anew
-    /// (`local_grants`). Left clear, the operation had its verdict, and the registration goes.
+    /// pending count has to be issued again (ADR-020 I.5 and its amendment on the end of a
+    /// registration; slice WS-A10.1): cleared before the re-executed bytecode or primitive runs,
+    /// set when it registers anew for a transaction-local grant and when a primitive finds that
+    /// the grant it met has returned meanwhile (`local_grants`). Left clear, the operation had its
+    /// verdict, and the registration goes.
     pub(crate) pending_renewed: bool,
     /// Whether the primitive the `Level0Chain` mode runs now met a barrier of broader Level 0's
     /// chain inside its function (ADR-028 B.5, I.1; slice WS-L2.1): a refusal meant for a
@@ -2016,7 +2018,11 @@ impl Interpreter {
         while *left > 0 {
             *left -= 1;
             match exec::step::<M>(self, heap, process) {
-                Step::Continue => {}
+                Step::Continue => debug_assert!(
+                    Self::keeps_no_registration(process),
+                    "process {} goes on registered as a waiter (ADR-020 I.5)",
+                    process.pid
+                ),
                 other => return other,
             }
         }
