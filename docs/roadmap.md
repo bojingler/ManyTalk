@@ -35,6 +35,14 @@ runs low says so before it is full (D200). The 0.9 series is the one supported s
 - **MCP:** `manytalk mcp`, `serve --mcp`, application projects and the Claude Code plugin
   `manytalk` with its guide ([ADR-035](adr/ADR-035-claude-code-mcp.md)).
 
+**On main since 0.9.1**, without a timed run or an optimization, each slice reviewed; 0.9.2 is cut
+from it (D215):
+- **Allocation under a selected region that is sealed or was handed over is refused**, and the
+  refusal reaches the program (WS-RG; ADR-018); capabilities a program forged are refused with it.
+- **An attempt takes authority given back while it runs only under a view with the event** (WS-RA;
+  ADR-019): the return of a borrow and of an allocation lease, and an actor's acceptance of a unit.
+- **Comparing values is linear in their stored size and needs no native stack** (WS-EQ; ADR-001).
+
 **Released in 0.9.1** (the CHANGELOG's `[0.9.1]` has each), without a timed run or an optimization
 (D211), each slice reviewed:
 - **`ensure:` runs its cleanup whole** (D209; WS-EN), however its receiver ended; not timed: three
@@ -69,6 +77,9 @@ The [README](../README.md) gives the status in short, a line per release.
 ## What comes next
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
+
+**0.9.2**, the patch release of what is above (D215): both release gates on its commit, then the
+administrator's acceptance.
 
 **0.10.0**, the changes to the Foundation that the administrator announced, and with them the
 next full §34.4 baseline (D207), about 5½ hours of a quiet machine. F-34.3-194's reference and the
@@ -188,6 +199,26 @@ two sentences for §8.3 (both below) can be settled in the same revision.
 ### Smaller items
 
 Each is recorded in the documents for the stream that next works there:
+- **A lease returned inside a nested selection** (RV-RG): the end of the inner `select:during:`
+  signals `OwnershipError`, since the outer selection's lease is gone, and the inner region stays
+  selected until the outer block ends. The outer selection should be restored as a refusing one,
+  which the lease branch of the allocation path has no place for (ADR-018 C.2).
+- **A test that needs a session of its own** (RV-RG): `ToolSessionTest`'s
+  `testListsTheStreamNewestFirstWithTheVersionsOfAChange` fails with several seeds in one session,
+  in 0.9.1 too; the cause was not examined.
+- **The abort boundary's copy of a payload** (`Encoder::copy_out`, WS-EQ's probes): a shared part is
+  copied once for each path to it, so `v -> v` 13 times exceeds `payload_nodes` and the exception
+  arrives as `TransactionFailure`; a map from the original to its copy would keep the sharing.
+- **Unions of footprints nested without a bound** (WS-RG; ADR-018's amendment): the walk over a
+  union's parts recurses, so 60 000 `unionOf:` nested in each other, which take minutes to make, end
+  the native stack; 20 000 do not. An explicit stack, as WS-EQ gave the comparison of values.
+- **Two small ones beside WS-RG's repairs**: the boundary engine admits an instance of a protocol
+  class before it looks at the tag, so an imitated one crosses and is refused only by the
+  primitives; `Warning >> defaultAction` writes on the `Transcript` under the program's selection
+  and is refused in a sealed region.
+- **The failure export and a candidate's turn** (WS-RA, not examined): `Encoder::readable` takes
+  `AccessFault::Turn`, a candidate that meets a preceding position's grant, for an unreadable field,
+  without a witness entry; and the export reads an exception's cause that is still lent to a child.
 - **The browser's word of a gap after a class change** (ADR-035's notes of slice WS-MV1): a flush of
   the change notifier between a class sequence's advances of the epoch and its one record reports a
   gap first, and the page's reload takes the place of its own "Defined …". Its compare view may then

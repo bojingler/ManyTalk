@@ -7,6 +7,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-24
+
+ManyTalk 0.9.2, the 0.9 series' second patch release (the administrator's decision D215): main since
+0.9.1, below. It fixes defects that a comparison of the specification with the code found, and those
+the reviews of the fixes found beside them; its one addition is `AllocationDomain reporting:`, for a
+handler that reports a failure. A region that is sealed or was handed over takes no further
+allocation, and the refusal reaches the program, where 0.9.1 went on without end. A transaction does
+not commit what it read together with storage that came back to it later. Comparing values whose
+parts are shared or nest deeply neither stalls nor ends the program. An object that only looks like
+a region is refused. **Images of 0.9.0 and 0.9.1 run as they are**: image format 2, bytecode 2 and
+runtime layout 12, as there; the fixes of the library's own methods come with a rebuilt image
+(`manytalk build`, or `build --project` for an application's). For macOS on Apple Silicon and
+Windows 11 on x86_64. Built with rustc 1.100.1 (20ddd0171 2026-11-25) on both platforms; the
+archives `manytalk-0.9.2-macos-arm64.tar.gz` and `manytalk-0.9.2-windows-x86_64.zip`, which replace
+0.9.1's as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows),
+`kernel.mtimage`, `corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents,
+each with its SHA-256 beside it.
+
 ### Changed
 
 - **0.9.1 accepted** (D214) and released; the roadmap moves to 0.10.0.
@@ -93,6 +111,30 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **A test of a cancelled test run in the browser no longer fails on a machine under heavy load**:
   once the session had given the run up, the test asked it again and again whether it was free, and
   read every earlier answer for each question, until its step budget ended. The test alone was wrong.
+
+### Known limits
+
+- **Transactions and storage lent to others: three cases are open** (§3.4.1, §16.3; ADR-019's
+  amendment of slice WS-RA). A transaction that handles `AccessSuspended` and then makes the same
+  access again, after the borrow returned, commits having seen both. A `SharedStorage` borrowed
+  exclusively and lent on read-only can take a transaction's write that its reader did not allow
+  for. A value that another process completes while a transaction already holds a reference to it is
+  read as completed, whatever the transaction read before.
+- **A `^` out of an `ensure:` block commits a transaction that an error was aborting** (§18.2,
+  §18.4). End the block without `^`, or test for the error inside the transaction.
+- **An owner can still allocate into a region it has lent as a whole** (§4.15.4).
+- **An error whose payload shares its parts more than 12 levels deep leaves a transaction as
+  `TransactionFailure`**, not as its own type: the export copies a shared part once for each path
+  and stops at 4096.
+- **Returning an allocation lease inside a nested `select:during:`** signals `OwnershipError` at the
+  end of the inner block, and the inner region stays selected until the outer block ends.
+- **The full performance baseline was not measured again** (D207, D215): 0.8.0's stands, and the
+  next one comes with 0.10.0. The release gate runs the three scaling checks again; in 0.9.1's they
+  read 10.66 times for G.5, 8.95 for Q.2 and 3.92 for D38's row.
+- 0.9.1's limits still hold, as they were: a cleanup that never ends cannot be cancelled; a cancel
+  at the very end of a run can be answered as such while the journal says `succeeded`; the browser
+  can report a gap in the stream of changes that lost nothing; what `ensure:` costs was not timed;
+  the search for stale references is no proof; and 0.9.0's.
 
 ## [0.9.1] - 2026-12-23
 
