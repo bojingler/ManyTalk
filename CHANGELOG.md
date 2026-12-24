@@ -80,7 +80,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **ManyTalk no longer claims full conformance.** The new text requires what ManyTalk does not meet
   yet, finalizers, transfer arguments of messages and a layout change that reaches existing instances
   among it. The staged-conformance statement (`docs/conformance.md`) lists these **known deviations**,
-  12 names with 115 rows, apart from **what ManyTalk leaves out**, 10 names with 109 rows. It also names
+  12 names with 117 rows, apart from **what ManyTalk leaves out**, 11 names with 110 rows. It also names
   the implementation paths of §34.3 that ManyTalk uses. A program asks the image with `StagedConformance
   current paths`, `leftOut` and `deviations`; `printOn:` answers what it did.
 - **Two rows go from passing to missing**: F-34.3-198 (another process writes a captured cell between
@@ -364,8 +364,6 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 Found while 0.9.2 was being tested, in 0.9.1 as well; 0.9.2's release page names them:
 - **A process that ends without claiming a transfer result does not cancel its producer** (§4.20.2,
   §4.20.4), which runs to its end. Send the receiver `abandon` before the process ends.
-- **A failure of a parallel collection inside another one is reported without its cause** (§19.11.9):
-  `causes` is empty and `isTruncated` answers `false`.
 
 ## [0.9.2] - 2026-12-24
 
