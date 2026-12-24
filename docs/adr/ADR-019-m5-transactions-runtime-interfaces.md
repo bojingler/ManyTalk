@@ -5475,9 +5475,10 @@ none of these.
 
 `docs/architecture/transactions.md` publishes it.
 
-**Two stages.** A transaction counts the attempts that conflicts discarded, from its first one on.
-A wait neither counts nor resets the count. There is one *token* in a session, and it gives its
-holder a *pause* of the others (`mt_authority::precedence`):
+**Two stages.** A transaction counts the attempts that conflicts discarded, from its first one on,
+and those discarded in favour of an access that waits for a footprint (below). A wait for another
+execution's grant neither counts nor resets the count. There is one *token* in a session, and it
+gives its holder a *pause* of the others (`mt_authority::precedence`):
 
 | Discards | From the next attempt on |
 |---|---|
@@ -5499,6 +5500,48 @@ out of the retry point are the token, a cancellation and a fatal end, and the la
 place up as well. A hold at `#atomicRetrying` cannot come with a place: the arrival there is before
 the transaction asks. A cancelled wait leaves nothing in the process either: `last_wait` is cleared,
 so no commit of a cleanup passes as one that was held back.
+
+**A lending behind which an access waits** (ADR-020 I.5). A transaction that lends a storage to a
+child keeps the accesses of others to it waiting. One that waits when the child's grant returns goes
+before the next lending of the storage, a policy of ManyTalk's for the progress that §4.16.6 asks for.
+The next lending of the same transaction is refused then, under an enclosing grant too, and its
+attempt discarded. A transaction that lends a storage on twice, beside processes that keep writing
+it, lost every attempt that way, for as long as they went on. It accesses none of the cells itself
+and waits for nobody's grant, so nothing of §16.8.1's table has happened to it, and §16.8.2 holds.
+
+- Such a discard counts. It has no mark, so with the token it leads to stage 2.
+- *The holder of the token passes the ordinary accesses that began to wait after the transaction
+  began*, in the plan of a lending and at a regrant in input order
+  (`PendingRegistration::holds_back`). It lets one go first that waited before. So does a transaction
+  that asks for the token next, at its retry point after 16 discards: otherwise it would wait there
+  for accesses that others' lendings bring again and again.
+- *One clock.* The transaction began when its first attempt drew its id, which is its age (ADR-020
+  A.1); a retry changes nothing. An access began to wait when its process registered for the
+  footprint, and the registration notes the id that the next attempt would get
+  (`PendingRegistration::since`). It is kept when the access is issued again and waits on, for another
+  grant too, and it goes with the wait: a wait after a cancellation, and the next access of the same
+  process, are new ones.
+- *It passes no older transaction*, not alone either. A lending that an older one holds back is
+  discarded, and the transaction waits for it at its retry point as before.
+
+*The access gets its turn.* Only transactions that had begun when it began to wait may pass it, and
+each has one outermost transaction to end: at most as many as there were processes with one open.
+Whoever begins later goes behind it, with the token or without, however often the token changes hands.
+A policy that passed every waiting access in a pause could not say that: two transactions that take
+the token by turns would keep a third process's write waiting for as long as they go on (§4.16.6).
+
+*The transaction gets its turn too.* A process waits in one place at a time. So at most one access
+of each process waited before the transaction began, and each of them goes once. What such an access
+needs is granted without the holder: a discarded attempt has returned its grants before the
+transaction waits for anyone, and with them the token goes back, so whoever it waits for runs. At a
+regrant, inside the attempt, the holder waits as everybody does, only for an access that no live
+transaction-local grant keeps waiting (ADR-020 I.5, "The rule"); one that waits behind a second grant,
+the holder's or another's, is passed.
+
+So no circle closes. Passing somebody adds no wait, and the holder waits only where the rules without
+a token let it wait. An older transaction that needs one of the holder's grants dooms the holder's
+next lending or waits for its end; it never waits for a holder that waits for it, since the holder
+gave its grants back first.
 
 **A mark** is a stripe, a cell or a binding by its place, or the code epoch. The failing validation
 finds the entry again in the logs, on its failure path, and only for the token's holder; nothing is
@@ -5596,7 +5639,8 @@ transaction did before it does not count. That happens once to each: n members t
 | `AuthorityChanged` | needs a grant established since the write. The transaction's own returns and registrations are refused inside an attempt |
 | `CodeChanged` | every site that moves the epoch is refused inside an attempt |
 | `Doomed` by a retained read gone stale | as the first |
-| `Doomed` by a wait (I.4, I.5) | possible: a grant of a paused transaction, an outside waiter's count. The transaction then waits at its retry point and gives the token back. §16.8.1 attributes it: a process "holds a grant behind which an access must wait" |
+| `Doomed` by another execution's grant (I.4) | possible: an ordinary grant, or one of a paused transaction. The transaction then waits at its retry point and gives the token back. §16.8.1 attributes it: a process "holds a grant behind which an access of the attempt must wait" |
+| `Doomed` in favour of whoever waits for a footprint (I.5) | possible, for an access that waited before the transaction began, or for an older transaction. It then waits at its retry point and gives the token back: one of the times that the bound counts apart |
 | `Doomed` at a fatal end | the transaction ends |
 | `Exhausted` | no retry: an abort with `ResourceExhausted` |
 | a collection between or during attempts | stripes are found by identity hash and other orecs lie in the object, so no version changes |
@@ -5629,7 +5673,9 @@ need the locations before the attempt, and a lock order across user code.
 each, a borrow held by a process that is held back, closed children in each, a body longer than the
 first pause, a cancellation of the one held back, two transactions that both ask.
 `Level0ProgressTest` for speculative accesses (F-34.3-432). `TransactionPrecedenceWaitTest`: a
-storage lent once more while its transaction waits for the token, and a cancellation of that wait.
+storage lent once more while its transaction waits for the token, and a cancellation of that wait;
+who goes first where the token's holder lends a storage behind which somebody waits, an access that
+waited before, one beside two transactions that take the token by turns, and an older transaction.
 In `mt-interp` `tests/transactions.rs` the wait for another worker's long step, in `mt-sched` the
 look at whether anything can run, in `mt-authority` `precedence::tests`, in `mt-process` the
 classification of the waits.

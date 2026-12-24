@@ -269,6 +269,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use mt_authority::precedence::HOLD_AFTER;
 use mt_authority::tm::{self, Conflict, Location, Tx};
 use mt_authority::{Access, AccessFault, AccessMode, GrantSubject, ModeFault, Plain, SharedTables};
 use mt_core::layout::{
@@ -3792,13 +3793,17 @@ impl Interpreter {
             return self.abort_cancelled(heap, process, index);
         }
         // §16.8.2: a conflict's discard counts towards the bound, and its cause is read from the
-        // logs before they go (`crate::progress`). A wait's does not: what it waits for is one of
-        // §16.8.1's conditions.
-        let discards = if wait == RetryWait::None {
-            self.blame_conflict(heap, process, conflict);
-            discards.saturating_add(1)
-        } else {
-            discards
+        // logs before they go (`crate::progress`). So does one in favour of an access that waits
+        // for a footprint to be lent (ADR-020 I.5): the order is the runtime's own, and nothing of
+        // §16.8.1's table has happened. It has no mark; the token's holder passes such accesses. A
+        // discard behind another execution's grant does not count: that is in the table.
+        let discards = match wait {
+            RetryWait::None => {
+                self.blame_conflict(heap, process, conflict);
+                discards.saturating_add(1)
+            }
+            RetryWait::Pending { .. } => discards.saturating_add(1),
+            RetryWait::Lease { .. } | RetryWait::Grants { .. } => discards,
         };
         // Step 1: no cleanup of the discarded attempt runs (§16.5).
         process.drop_frames_above(index);
@@ -3932,7 +3937,8 @@ impl Interpreter {
             // registered with its age in the grant's pending count meanwhile —, or a pending count
             // to stop holding the transaction back (ADR-020 I.5, WS-A10.1).
             RetryWait::Lease { .. } | RetryWait::Pending { .. } => {
-                if let Some(reason) = self.retry_wait_local(heap, process, wait, age) {
+                let urgent = u32::from(discards) >= HOLD_AFTER;
+                if let Some(reason) = self.retry_wait_local(heap, process, wait, age, urgent) {
                     return Step::Parked(reason);
                 }
             }

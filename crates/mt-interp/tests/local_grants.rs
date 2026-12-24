@@ -22,7 +22,7 @@ use std::sync::{Arc, OnceLock};
 use mt_authority::shared as cells;
 #[cfg(debug_assertions)]
 use mt_authority::{Domain, Principal, RegionId};
-use mt_authority::{PendingKey, PendingRegistration, PendingWaiter};
+use mt_authority::{PendingKey, PendingWaiter};
 use mt_boot::{
     BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
     plan_corpus,
@@ -225,13 +225,15 @@ impl Session {
     }
 
     /// The registrations of the pending count of `key` (ADR-020 I.5).
-    fn registrations(&self, key: PendingKey) -> Vec<PendingRegistration> {
+    fn registrations(&self, key: PendingKey) -> Vec<(Pid, PendingWaiter)> {
         self.interp
             .authority
             .read()
             .access_queues()
             .pending_registrations(key)
-            .to_vec()
+            .iter()
+            .map(|r| (r.pid, r.waiter))
+            .collect()
     }
 
     /// The pending registration `Process.pending` names for `pid`, which waits in its slot.
@@ -378,10 +380,7 @@ fn a_bytecode_access_parks_under_a_reexecute_frame_and_executes_again_on_wake() 
     let key = s.key_of(lease);
     assert_eq!(
         s.registrations(key),
-        [PendingRegistration {
-            pid: owner,
-            waiter: PendingWaiter::Ordinary
-        }],
+        [(owner, PendingWaiter::Ordinary)],
         "an external waiter registers in the grant's pending count"
     );
     assert_eq!(s.pending_of(owner), Some(key), "Process.pending names it");
@@ -483,10 +482,7 @@ fn inside_an_attempt_the_access_retries_and_waits_at_the_retry_point() {
     assert!(
         matches!(
             registered.as_slice(),
-            [PendingRegistration {
-                pid,
-                waiter: PendingWaiter::Transaction { .. }
-            }] if *pid == owner
+            [(pid, PendingWaiter::Transaction { .. })] if *pid == owner
         ),
         "a doomed transaction registers with its age: {registered:?}"
     );
@@ -551,9 +547,9 @@ impl Session {
         assert!(
             registered
                 .iter()
-                .all(|r| r.waiter == PendingWaiter::Ordinary)
+                .all(|&(_, waiter)| waiter == PendingWaiter::Ordinary)
         );
-        registered.iter().map(|r| r.pid).collect()
+        registered.iter().map(|&(pid, _)| pid).collect()
     }
 
     /// Wakes `pid`, which waits, though what it waits for still stands — as a repeated

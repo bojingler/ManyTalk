@@ -614,13 +614,15 @@ fn key_of(s: &ExecSession, lease: LeaseIdx) -> PendingKey {
 }
 
 /// The registrations of the pending count of `key` (ADR-020 I.5).
-fn registered(s: &ExecSession, key: PendingKey) -> Vec<PendingRegistration> {
+fn registered(s: &ExecSession, key: PendingKey) -> Vec<(Pid, PendingWaiter)> {
     s.interp
         .authority
         .read()
         .access_queues()
         .pending_registrations(key)
-        .to_vec()
+        .iter()
+        .map(|r| (r.pid, r.waiter))
+        .collect()
 }
 
 /// Lets the session run until the tables hold no wait registration any more — no queue, ticket,
@@ -1315,10 +1317,7 @@ fn bytecode_and_primitive_accesses_to_a_test_object_wait() {
             let key = key_of(&s, lease);
             assert_eq!(
                 registered(&s, key),
-                [PendingRegistration {
-                    pid: owner,
-                    waiter: PendingWaiter::Ordinary
-                }],
+                [(owner, PendingWaiter::Ordinary)],
                 "{executors:?}"
             );
         }
@@ -1917,10 +1916,7 @@ fn the_pending_count_stops_a_re_grant() {
         await_wait(&mut s, leg.owner_one, "access");
         assert_eq!(
             registered(&s, key),
-            [PendingRegistration {
-                pid: leg.owner_one,
-                waiter: PendingWaiter::Ordinary
-            }],
+            [(leg.owner_one, PendingWaiter::Ordinary)],
             "{executors:?}: the waiter registered in the footprint's count"
         );
         let answer = s.eval(
@@ -2174,7 +2170,8 @@ fn another_attempt_meeting_a_transaction_local_grant_retries() {
                     queues.pending_registrations(key),
                     [PendingRegistration {
                         pid,
-                        waiter: PendingWaiter::Transaction { .. }
+                        waiter: PendingWaiter::Transaction { .. },
+                        ..
                     }] if *pid == other
                 ),
                 "{executors:?}: {:?}",
@@ -2397,10 +2394,7 @@ fn a_transaction_waiting_on_younger_grants_performs_at_the_next_return() {
         await_wait(&mut s, old, "access");
         assert_eq!(
             registered(&s, key(&s)),
-            [PendingRegistration {
-                pid: old,
-                waiter: PendingWaiter::Transaction { age: ages[0] }
-            }],
+            [(old, PendingWaiter::Transaction { age: ages[0] })],
             "{executors:?}: the doomed transaction registered with its age"
         );
         let refused = grant_local(&mut s, younger, Some(manager), LeaseKind::ReadOnly, pin, 0);
@@ -2525,10 +2519,7 @@ fn a_grant_over_a_shared_region_advances_the_shared_epoch() {
         let writer = pid_waiting(&mut s, "tlSharedWriter", "access");
         assert_eq!(
             registered(&s, key_of(&s, lease)),
-            [PendingRegistration {
-                pid: writer,
-                waiter: PendingWaiter::Ordinary
-            }],
+            [(writer, PendingWaiter::Ordinary)],
             "{executors:?}"
         );
         assert_eq!(small(cell_at(&s, pin, 4)), 0, "{executors:?}: unperformed");

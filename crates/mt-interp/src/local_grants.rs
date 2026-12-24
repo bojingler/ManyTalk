@@ -1046,22 +1046,25 @@ impl Interpreter {
     /// while it still holds the transaction back —, under the write lock the end of the wait
     /// takes, so no wake is lost; `None` when there is nothing left to wait for and the next
     /// attempt begins. A cancellation request wakes the parked process too: the retry point
-    /// delivers it, and the frame's drop hook leaves the registration.
+    /// delivers it, and the frame's drop hook leaves the registration. An `urgent` transaction asks
+    /// for the token next (§16.8.2) and waits only for whom it does not pass with it.
     pub(crate) fn retry_wait_local(
         &mut self,
         heap: &Heap,
         process: &mut Process,
         wait: RetryWait,
         age: AttemptId,
+        urgent: bool,
     ) -> Option<WaitReason> {
         let pid = Pid(process.pid);
         let queue = match wait {
             RetryWait::Lease { lease } => {
                 self.register_local_wait(heap, process, lease, PendingWaiter::Transaction { age })
             }
-            RetryWait::Pending { key } => {
-                self.authority.write().register_pending_wait(key, pid, age)
-            }
+            RetryWait::Pending { key } => self
+                .authority
+                .write()
+                .register_pending_wait(key, pid, age, urgent),
             RetryWait::None | RetryWait::Grants { .. } => None,
         }?;
         SessionQueues::install(self, heap, process);

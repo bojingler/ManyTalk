@@ -73,6 +73,16 @@ ConformanceProgressTest class >> passesOf: aSymbol [
 	^ RuntimeDiagnostics checkpointTrace count: [ :each | each == aSymbol ]
 ]
 
+{ #category : #notes }
+ConformanceProgressTest class >> discards [
+	"How many attempts of the running process's transaction were discarded, for a test beside others that
+	write without a pause: their passes drive the older ones out of the checkpoint trace. Nobody else
+	has the name of the process."
+	| name |
+	name := Processor activeProcess name.
+	^ (RuntimeDiagnostics attempts detect: [ :row | (row at: 2) = name ]) at: 3
+]
+
 { #category : #waiting }
 ConformanceProgressTest class >> isHeldBack: aString [
 	"Whether the process named aString waits for a transaction's pause to end."
@@ -342,15 +352,18 @@ ConformanceProgressTest >> testABorrowIsHeldBack [
 ]
 
 { #category : #tasks }
-ConformanceProgressTest class >> lendOnTwice: aFootprint beside: anotherFootprint inOrder: isInOrder [
+ConformanceProgressTest class >> lendOnTwice: aFootprint beside: anotherFootprint inOrder: isInOrder awaiting: aBoolean [
 	"Inside a transaction: lend both footprints to one member, which lends aFootprint on two times, to
 	two members one after the other, or to the first of two that anotherFootprint is lent to the
-	second of. Every member yields three times."
+	second of. If aBoolean, the members of the first of these lendings go on until a process named
+	'writer' waits for the storage."
 	#(1)
 		parallelDo: [ :each |
-			2 timesRepeat: [
+			#(true false) do: [ :isFirst |
 				#(1 2)
-					parallelDo: [ :i | 3 timesRepeat: [ Processor yield ] ]
+					parallelDo: [ :i |
+						(isFirst and: [ aBoolean ]) ifTrue: [
+							TransactionPrecedenceWaitTest until: 'writer' waitsOn: #access ] ]
 					under: (isInOrder
 						ifTrue: [ BorrowRequest sequential: aFootprint ]
 						ifFalse: [ BorrowRequest exclusiveEach: { aFootprint. anotherFootprint } ]) ] ]
@@ -366,9 +379,12 @@ ConformanceProgressTest class >> lendingOn: aFootprint [
 { #category : #rounds }
 ConformanceProgressTest >> publishesLendingOnTwiceInOrder: isInOrder [
 	"Three processes write the three cells of a storage without a pause, while a transaction lends it
-	to a member that lends it on two times. A write that waits when the first of these lendings ends
-	holds the second one back, which discards the transaction (ADR-020 I.5), and that again and again."
-	| control storage whole other done writers |
+	to a member that lends it on two times. In each of the first 16 attempts one of the writes waits
+	when the first of these lendings ends. As a rule it goes before the second, which costs the
+	attempt (ADR-020 I.5). The transaction accesses none of the cells and waits for nobody, so
+	nothing of §16.8.1 has happened to it. It passes the writes in attempt 17, which is published;
+	then they go on."
+	| control storage whole other done writers published |
 	control := SharedStorage managedSize: 3 initial: 0.
 	storage := control readWrite.
 	whole := control footprint.
@@ -376,15 +392,21 @@ ConformanceProgressTest >> publishesLendingOnTwiceInOrder: isInOrder [
 	done := self newFlag.
 	writers := (1 to: 3) collect: [ :cell |
 		self start: [
+			Processor activeProcess name: 'writer'.
 			ConformanceProgressTest writeNeighbour: storage from: cell until: done atMost: SmallInteger maxVal ] ].
 	ConformanceProgressTest waitForWritesTo: storage.
-	Transaction atomic: [
-		ConformanceProgressTest note: #attempt.
-		ConformanceProgressTest lendOnTwice: whole beside: other inOrder: isInOrder ].
+	Processor activeProcess name: 'lender'.
+	published := Transaction atomic: [ | discards |
+		discards := ConformanceProgressTest discards.
+		ConformanceProgressTest
+			lendOnTwice: whole
+			beside: other
+			inOrder: isInOrder
+			awaiting: discards < 16.
+		discards + 1 ].
 	done at: 1 put: 1.
 	writers do: [ :each | self assert: each observation value ].
-	self assert: (self arrivalsAt: #familyDoomed) > 0.
-	self assert: (self arrivalsAt: #attempt) > 1
+	self assert: 17 equals: published
 ]
 
 { #category : #waiting }

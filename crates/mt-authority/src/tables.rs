@@ -752,6 +752,10 @@ pub struct AuthorityTables {
     /// tables' lock so that a waiter's check and enqueueing and a return's wake exclude each
     /// other.
     pub(crate) access_queues: crate::grants::AccessQueues,
+    /// The session's token for a transaction that conflicts keep discarding (§16.8.2), which
+    /// [`crate::SharedTables`] holds too: its holder passes the accesses that began to wait after it
+    /// began ([`PendingRegistration::holds_back`](crate::PendingRegistration::holds_back)).
+    pub(crate) precedence: Arc<crate::precedence::Precedence>,
     next_unit: u32,
     /// The class table of the boundary engine (ADR-011 D.2), installed at start-up from the
     /// well-known classes; the barrier's shared branch (E.3) validates every region-0 store
@@ -850,6 +854,7 @@ impl AuthorityTables {
             grants: crate::grants::GrantTable::default(),
             fresh: crate::fresh::FreshTable::default(),
             access_queues: crate::grants::AccessQueues::default(),
+            precedence: Arc::default(),
             next_unit: 1,
             boundary_kinds: BoundaryKinds::default(),
             shared_tags: Arc::new(SharedTagFilter::new()),

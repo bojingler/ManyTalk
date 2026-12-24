@@ -2852,6 +2852,14 @@ TL2. `tx_grants.rs` moved to the local forms.
   recorded.
 - **The sequential regrant rule**, `pending_regrant`, answers `Proceed`, `Doom(key)` or
   `Wait(key)`. It is built in the tables for WS-F4.1 to call, and unit-tested.
+- **The holder of the session's token** (§16.8.2; ADR-019's amendment on the bound on discards) is
+  held back by an ordinary registration only when the access began to wait before the transaction's
+  first attempt began. A registration notes that moment in the clock of the ages
+  (`PendingRegistration::since`) and keeps it as long as the wait goes on, re-issued or not. Older
+  transactions hold the holder back as they do any other. An establishment and a regrant ask this
+  first (`PendingRegistration::holds_back`); a regrant asks whether a live transaction-local grant
+  keeps the waiter waiting after that, for the holder too. An establishment that a count refuses is a
+  discard that the runtime chose, and counts towards that bound.
 - The waiting forms inside an attempt (`awaitAt:`, `awaitAt:put:`) that meet another transaction's
   grant now retry with `RetryWait::Lease` and register with their age, as `at:` and `at:put:` do
   (I.4).

@@ -8,6 +8,7 @@
 //! [`AccessWaitIdx`], the access queue of a waiting shared-storage access (§4.14.2; ADR-019 I.2).
 
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A stable 64-bit object ID (§2.1, ADR-001 decision D5).
 ///
@@ -110,6 +111,31 @@ impl AttemptId {
     /// [`LIMIT`](Self::LIMIT).
     pub const fn is_valid(self) -> bool {
         self.0 >= Self::FIRST.0 && self.0 < Self::LIMIT
+    }
+}
+
+/// The session's attempt counter (ADR-019 A.1): the world draws the ids of the attempts from it, and
+/// the authority tables read it when an access begins to wait, to tell the transactions that began
+/// before from those that come after (ADR-020 I.5).
+#[derive(Debug)]
+pub struct AttemptIds(AtomicU64);
+
+impl AttemptIds {
+    /// Draws a fresh id: one atomic increment. `None` once [`AttemptId::LIMIT`] is reached.
+    pub fn draw(&self) -> Option<AttemptId> {
+        let id = AttemptId(self.0.fetch_add(1, Ordering::Relaxed));
+        id.is_valid().then_some(id)
+    }
+
+    /// The id that the next attempt gets: every attempt so far has a smaller one.
+    pub fn upcoming(&self) -> AttemptId {
+        AttemptId(self.0.load(Ordering::Relaxed))
+    }
+}
+
+impl Default for AttemptIds {
+    fn default() -> AttemptIds {
+        AttemptIds(AtomicU64::new(AttemptId::FIRST.0))
     }
 }
 

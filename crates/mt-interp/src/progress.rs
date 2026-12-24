@@ -12,6 +12,11 @@
 //! | a release of broader Level 0 | before the first lock | it answers a conflict, and the segment's writes run as ordinary code |
 //! | a change of code, an ordinary grant | the primitive's first line, its plan | as a primitive |
 //!
+//! An access that waits behind one of the transaction's own grants is held back by that grant. As a
+//! rule it goes before the next lending of the footprint, which costs the transaction its attempt
+//! (ADR-020 I.5). The token's holder passes it when it began to wait after the transaction's first
+//! attempt began ([`mt_authority::PendingRegistration::holds_back`]).
+//!
 //! Each waits before any effect, on `WaitReason::Precedence`, and passes the marks when it is
 //! issued again ([`Pass`]), whatever woke it: one pause at most delays it, and a request to cancel
 //! ends the wait.

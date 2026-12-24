@@ -3258,6 +3258,7 @@ mod tests {
     use super::*;
     use crate::tables::FootprintKind;
     use mt_core::{ActorId, Tag};
+    use std::sync::Arc;
 
     struct World {
         t: AuthorityTables,
@@ -5418,6 +5419,98 @@ mod tests {
     }
 
     #[test]
+    fn the_holder_of_the_token_passes_whoever_began_to_wait_after_it() {
+        // §16.8.2, §4.16.6 and ADR-020 I.5. Two transactions have the token, one after the other. 20
+        // began to wait between their first attempts, so the first passes it, in any attempt, and it
+        // goes before the second, for as long as its access waits on. While a grant keeps it waiting
+        // no regrant waits for it, the holder's neither. One that began to wait after the second is
+        // passed. An older transaction is passed in neither stage.
+        use crate::precedence::{ALONE_AFTER, Answer, FIRST_PAUSE, HOLD_AFTER};
+        let mut w = world();
+        let owner = w.owner.clone();
+        let ids = Arc::clone(&w.t.access_queues.attempts);
+        let begins = || ids.draw().expect("ids are left");
+        let a = Coverage::Subtree(w.a.0);
+        let lent = |w: &World, age: AttemptId| local(w, LeaseKind::ReadOnly, w.a, 7, age.0);
+        let waits = |w: &mut World, g, pid, waiter| {
+            w.t.register_local_wait(g, Pid(pid), waiter)
+                .expect("the grant lives")
+                .1
+        };
+        let returned = |w: &mut World, g| {
+            w.t.take_local_waiters(g);
+            w.t.remove_grant(g).unwrap();
+        };
+        let plan = |w: &World, age| {
+            w.t.validate_grants(&owner, &mut [lent(w, age)])
+                .verdict
+                .map_err(|r| r.local)
+        };
+        let token = Arc::clone(&w.t.precedence);
+        let (oldest, first) = (begins(), begins());
+        let grants = vec![lent(&w, first), lent(&w, first)];
+        let [met, next] = w.install(&owner, grants, 0).unwrap()[..] else {
+            panic!("two grants");
+        };
+        let _its_second_attempt = begins();
+        let key = waits(&mut w, met, 20, PendingWaiter::Ordinary);
+        returned(&mut w, met);
+        let second = begins();
+        let goes_first = |w: &World, age| {
+            assert_eq!(plan(w, age), Err(Some(LocalConflict::Pending(key))));
+            assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Wait(key));
+        };
+        let is_passed = |w: &World, age| {
+            assert_eq!(plan(w, age), Ok(()));
+            assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Proceed);
+        };
+        // At its retry point a transaction that asks for the token next waits by the same rule.
+        let waits_for_it = |w: &mut World, age, urgent| {
+            let queue = w.t.register_pending_wait(key, Pid(8), age, urgent);
+            w.t.leave_pending_wait(key, Pid(8));
+            queue.is_some()
+        };
+        for age in [first, second] {
+            goes_first(&w, age);
+            assert!(waits_for_it(&mut w, age, false));
+        }
+        assert!(!waits_for_it(&mut w, first, true));
+        assert!(waits_for_it(&mut w, second, true));
+        assert_eq!(token.ask(first, Pid(8), HOLD_AFTER), Answer::Holds);
+        is_passed(&w, first);
+        goes_first(&w, second);
+        let _ = token.end(first);
+        let _ = token.pay(FIRST_PAUSE);
+        assert_eq!(token.ask(second, Pid(9), HOLD_AFTER), Answer::Holds);
+        goes_first(&w, first);
+        goes_first(&w, second);
+        // Woken, it finds the other grant and waits on.
+        assert_eq!(waits(&mut w, next, 20, PendingWaiter::Ordinary), key);
+        assert_eq!(plan(&w, second), Err(Some(LocalConflict::Pending(key))));
+        assert_eq!(w.t.pending_regrant(&a, second), PendingRegrant::Proceed);
+        returned(&mut w, next);
+        goes_first(&w, second);
+        // Its access performed, it waits with another one.
+        w.t.release_pending_of(Pid(20)).unwrap();
+        let grants = vec![lent(&w, second), lent(&w, second)];
+        let [met, next] = w.install(&owner, grants, 10).unwrap()[..] else {
+            panic!("two grants");
+        };
+        assert_eq!(waits(&mut w, met, 20, PendingWaiter::Ordinary), key);
+        returned(&mut w, met);
+        is_passed(&w, second);
+        goes_first(&w, first);
+        let older = PendingWaiter::Transaction { age: oldest };
+        assert_eq!(waits(&mut w, next, 21, older), key);
+        returned(&mut w, next);
+        for (discards, stage) in [(HOLD_AFTER, Answer::Holds), (ALONE_AFTER, Answer::Alone)] {
+            assert_eq!(token.ask(second, Pid(9), discards), stage);
+            assert_eq!(plan(&w, second), Err(Some(LocalConflict::Pending(key))));
+            assert_eq!(w.t.pending_regrant(&a, second), PendingRegrant::Doom(key));
+        }
+    }
+
+    #[test]
     fn the_pending_count_holds_back_younger_transactions_in_age_order() {
         // ADR-020 I.5 (D35, question 5): a doomed transaction registers with its age in the
         // pending count of the footprint whose grant it waits for; an establishment over an
@@ -5461,14 +5554,14 @@ mod tests {
         // The younger transaction waits for the count, behind the registration; an older one has
         // nothing to wait for.
         let waiting =
-            w.t.register_pending_wait(key, Pid(21), mt_core::AttemptId(45))
+            w.t.register_pending_wait(key, Pid(21), mt_core::AttemptId(45), false)
                 .expect("held back");
         assert_eq!(
             w.t.access_dependency(waiting, Pid(21)),
             AccessDependency::Behind(Pid(20))
         );
         assert!(
-            w.t.register_pending_wait(key, Pid(22), mt_core::AttemptId(35))
+            w.t.register_pending_wait(key, Pid(22), mt_core::AttemptId(35), false)
                 .is_none()
         );
         // The sequential regrant (WS-F4.1 calls it): doomed by the older registration.
@@ -5493,7 +5586,7 @@ mod tests {
         };
         assert_eq!(released.waiters.as_slice(), [Pid(21)]);
         assert!(
-            w.t.register_pending_wait(key, Pid(21), mt_core::AttemptId(45))
+            w.t.register_pending_wait(key, Pid(21), mt_core::AttemptId(45), false)
                 .is_none()
         );
         assert_eq!(establish(&w, 45, w.a1), Ok(()));
@@ -5945,7 +6038,7 @@ mod tests {
             Some(LocalConflict::Pending(key))
         );
         let waiting =
-            w.t.register_pending_wait(key, Pid(20), mt_core::AttemptId(31))
+            w.t.register_pending_wait(key, Pid(20), mt_core::AttemptId(31), false)
                 .expect("held back");
         assert_eq!(
             w.t.access_dependency(waiting, Pid(20)),
@@ -5961,7 +6054,7 @@ mod tests {
         assert_eq!(released.waiters.as_slice(), [Pid(20)]);
         assert!(!w.t.access_queues().pending_external(storage));
         assert!(
-            w.t.register_pending_wait(key, Pid(20), mt_core::AttemptId(31))
+            w.t.register_pending_wait(key, Pid(20), mt_core::AttemptId(31), false)
                 .is_none(),
             "nothing pends"
         );

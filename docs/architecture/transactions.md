@@ -291,15 +291,17 @@ See: §16.8; ADR-019's amendment "A bound on the discards of a transaction"; `mt
 `mt_interp::progress`.
 
 ManyTalk may discard an attempt for causes that lie in the runtime: a neighbour in the same 64-bit
-unit of a byte object, two locations on one stripe, any change of code, an orec held for a moment.
+unit of a byte object, two locations on one stripe, any change of code, an orec held for a moment, an
+access of another process that waits for a storage the transaction lends more than once.
 **The published bound** (§16.8.2): when nothing that §16.8.1 lists happens to a transaction, at most 32
 of its attempts are discarded; one more for each doubling from 2^16 steps up to the length of its body
 with its closed children; and one more for each time it waited for another process during a pause.
 
 1. **From 16 discards on** the transaction has the session's one token. Each cause of a further discard
    is marked, 8 at most. Whoever is about to change something marked waits before any effect
-   (`#precedence`), passes when it is issued again, and so waits for one pause at most. Everybody else
-   goes on.
+   (`#precedence`), passes when it is issued again, and so waits for one pause at most. An access that
+   waits for a storage the transaction has lent goes before its next lending only if it began to
+   wait before the transaction's first attempt began. Everybody else goes on.
 2. **From 32 on**, or when a cause has no mark or no place, workers run its processes alone. The
    attempt begins when no other run is left. It has all the steps of its pause, however long that
    took; a pause that ends before is no attempt, and the next one is twice as long.

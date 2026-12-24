@@ -586,7 +586,7 @@ pub struct World {
     /// The session's attempt counter (ADR-019 A.1): every attempt of a transaction, a retry
     /// included, draws a fresh id from it, starting at `AttemptId::FIRST` (`TxLocked(0)` is the
     /// ordinary writer's pseudo-attempt). Drawn by WS-T1.1's entry and WS-T1.2's retry.
-    next_attempt: AtomicU64,
+    next_attempt: Arc<mt_core::AttemptIds>,
     /// The speculation window (ADR-020 J.2; `--speculation-window N`): how many positions past a
     /// family's frontier may run ahead as candidates — position `q` is ready once `q ≤ frontier +
     /// window` —, [`DEFAULT_SPECULATION_WINDOW`] unless the session sets it before anything runs;
@@ -818,13 +818,15 @@ impl World {
     /// A fresh world over an image without a method: Level 0's predictor tables at their floor
     /// ([`level0_predictor::Level0Sizes::FLOOR`]).
     pub fn new() -> World {
-        World::for_methods(0)
+        World::for_methods(0, Arc::default())
     }
 
     /// A fresh world over an image of `methods` methods, which `Interpreter::new` counts: Level
     /// 0's predictor tables have their sizes ([`level0_predictor::Level0Sizes::for_methods`];
     /// slice WS-K82), and the count goes on ([`image_methods`](Self::image_methods)).
-    pub(crate) fn for_methods(methods: usize) -> World {
+    /// `attempts` is the counter that the session's authority tables read
+    /// ([`SharedTables::attempts`]).
+    pub(crate) fn for_methods(methods: usize, attempts: Arc<mt_core::AttemptIds>) -> World {
         let sizes = level0_predictor::Level0Sizes::for_methods(methods);
         let world = World {
             code_epoch: AtomicU64::new(0),
@@ -840,7 +842,7 @@ impl World {
             retirement: retirement::RetirementState::default(),
             sequential: Mutex::new(HashMap::new()),
             sequential_count: AtomicUsize::new(0),
-            next_attempt: AtomicU64::new(mt_core::AttemptId::FIRST.0),
+            next_attempt: attempts,
             speculation_window: AtomicU32::new(DEFAULT_SPECULATION_WINDOW),
             families: Mutex::new(HashMap::new()),
             family_count: AtomicUsize::new(0),
@@ -870,8 +872,7 @@ impl World {
     /// starts at `AttemptId::FIRST`. `None` once `AttemptId::LIMIT`, the orec payload, is reached
     /// — after 2⁶⁰ attempts, which no session reaches; an entry then fails as an exhaustion.
     pub fn next_attempt_id(&self) -> Option<mt_core::AttemptId> {
-        let id = mt_core::AttemptId(self.next_attempt.fetch_add(1, Ordering::Relaxed));
-        id.is_valid().then_some(id)
+        self.next_attempt.draw()
     }
 
     /// The session's speculation window (ADR-020 J.2): how many positions past a family's
@@ -1329,12 +1330,14 @@ impl Interpreter {
         host: Box<dyn Host + Send>,
     ) -> Interpreter {
         let methods = level0_predictor::image_methods(heap);
+        let authority = Arc::new(SharedTables::new());
+        let attempts = authority.attempts();
         let mut interp = Interpreter::over(
             heap,
-            Arc::new(SharedTables::new()),
+            authority,
             Arc::new(Scheduler::new(Mode::Reference { seed: 1 })),
             Arc::new(Ledger::new(Capacities::default())),
-            Arc::new(World::for_methods(methods)),
+            Arc::new(World::for_methods(methods, attempts)),
             PrimitiveRegistry::default(),
             None,
             None,

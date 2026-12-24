@@ -27,6 +27,11 @@
 //! **A mark is advice, not a lock.** Who passed the test before the mark stood makes its one change,
 //! which costs one discard more. The versioned protocol alone decides what a transaction saw.
 //!
+//! **Whoever waits for a storage the transaction has lent** is held back by its grant, in either
+//! stage. An ordinary access that waits goes before the next lending of the storage (ADR-020 I.5),
+//! which costs the transaction its attempt; the holder passes those that began to wait after its
+//! first attempt began ([`crate::PendingRegistration::holds_back`]).
+//!
 //! **Who wakes whom.** Whoever could take the token has been woken since it last asked, and so has
 //! everyone held back by a mark that stands no longer: every function that changes either answers
 //! the processes to wake, found under the lock under which a process registers before it parks.

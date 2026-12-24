@@ -535,7 +535,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   amendment on the bound on discards; F-34.3-429, F-34.3-431, F-34.3-432). ManyTalk detects conflicts in
   a ByteBuffer eight bytes at a time, and every change of code counts as one. So a transaction whose own
   data nobody touched could be discarded again and again, for as long as another process wrote a
-  neighbouring byte or installed methods. Now at most 32 attempts are lost that way, and one more for
+  neighbouring byte or installed methods. So could one that lends a storage on more than once while
+  others keep writing it. Now at most 32 attempts are lost that way, and one more for
   each doubling of the block's length beyond 65 536 steps. After 16 the transaction holds back whoever
   causes it, for a moment, and everybody else goes on; after 32 it runs alone. A process held back shows
   the wait kind `#precedence` in `RuntimeDiagnostics processes`. A transaction that others really

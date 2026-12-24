@@ -118,9 +118,10 @@
 //! ([`mark_pending_external`]) by the callers under the same lock.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use mt_core::layout::shared_storage_object as so;
-use mt_core::{AccessWaitIdx, AttemptId, LeaseIdx, Oop, Pid};
+use mt_core::{AccessWaitIdx, AttemptId, AttemptIds, LeaseIdx, Oop, Pid};
 use mt_heap::SharedHeap;
 use mt_ledger::WaitList;
 
@@ -192,6 +193,23 @@ pub struct PendingRegistration {
     pub pid: Pid,
     /// Its kind: ordinary, or a transaction with its age.
     pub waiter: PendingWaiter,
+    /// When the process began to wait, in the clock of the ages: every transaction whose first
+    /// attempt began before that has a smaller age. A registration that is kept, since the access
+    /// was issued again and waits on, keeps it.
+    pub since: AttemptId,
+}
+
+impl PendingRegistration {
+    /// Whether the registration holds back an establishment by the transaction aged `age`:
+    /// [`PendingWaiter::blocks`]. An `urgent` transaction, which conflicts keep discarding (it has
+    /// the session's token, §16.8.2, or asks for it next), passes the ordinary accesses that began
+    /// to wait after its first attempt began. So it waits for one access of each process at most, and
+    /// an access waits only for transactions that had begun before it did (§4.16.6 "Progress"). No
+    /// transaction passes an older one.
+    pub fn holds_back(self, age: AttemptId, urgent: bool) -> bool {
+        let passed = urgent && self.waiter == PendingWaiter::Ordinary && age < self.since;
+        self.waiter.blocks(age) && !passed
+    }
 }
 
 /// What a sequential regrant over a footprint meets in the pending counts (ADR-020 I.5; D35,
@@ -424,9 +442,9 @@ impl AccessQueue {
     }
 
     /// Whether a count's registrations hold back an establishment by the transaction aged `age`
-    /// ([`PendingWaiter::blocks`]).
-    fn blocks(&self, age: AttemptId) -> bool {
-        self.registrations.iter().any(|r| r.waiter.blocks(age))
+    /// ([`PendingRegistration::holds_back`]).
+    fn blocks(&self, age: AttemptId, urgent: bool) -> bool {
+        self.registrations.iter().any(|r| r.holds_back(age, urgent))
     }
 
     /// Whether a count holds an ordinary waiter's registration.
@@ -456,6 +474,8 @@ pub struct AccessQueues {
     live: usize,
     /// How many pending counts live (so an establishment looks for none while nobody waits).
     counts: usize,
+    /// The session's attempt counter, the clock of [`PendingRegistration::since`].
+    pub(crate) attempts: Arc<AttemptIds>,
 }
 
 impl AccessQueues {
@@ -640,6 +660,7 @@ impl AccessQueues {
         waiter: PendingWaiter,
     ) -> AccessWaitIdx {
         let slot = self.queue_for_key(QueueKey::Count(key));
+        let since = self.attempts.upcoming();
         let entry = &mut self.slots[slot];
         let queue = entry.queue.as_mut().expect("the slot's queue lives");
         if queue.coverage.is_none() {
@@ -649,7 +670,7 @@ impl AccessQueues {
             Some(registered) => registered.waiter = waiter,
             None => queue
                 .registrations
-                .push(PendingRegistration { pid, waiter }),
+                .push(PendingRegistration { pid, waiter, since }),
         }
         AccessWaitIdx::new(slot as u32, entry.generation)
     }
@@ -737,9 +758,9 @@ impl AccessQueues {
     }
 
     /// Whether the pending count of `key` holds back an establishment by the transaction aged
-    /// `age` ([`PendingWaiter::blocks`]).
-    pub fn count_blocks(&self, key: PendingKey, age: AttemptId) -> bool {
-        self.count(key).is_some_and(|q| q.blocks(age))
+    /// `age` ([`PendingRegistration::holds_back`]).
+    pub fn count_blocks(&self, key: PendingKey, age: AttemptId, urgent: bool) -> bool {
+        self.count(key).is_some_and(|q| q.blocks(age, urgent))
     }
 
     /// Every live pending count with its key, coverage and registrations (the establishments'
@@ -1165,14 +1186,17 @@ impl AuthorityTables {
     /// the pending count of `key` (ADR-020 I.5: `RetryWait::Pending`), among the count's waiters,
     /// when the count still holds it back under this write lock: `Some(queue)` to park on, `None`
     /// when it has cleared meanwhile and the retry goes on — any waiting registration of the
-    /// process left. May allocate.
+    /// process left. An `urgent` one waits only for whom it does not pass
+    /// ([`PendingRegistration::holds_back`]): others may begin to wait again and again. May
+    /// allocate.
     pub fn register_pending_wait(
         &mut self,
         key: PendingKey,
         pid: Pid,
         age: AttemptId,
+        urgent: bool,
     ) -> Option<AccessWaitIdx> {
-        if !self.access_queues.count_blocks(key, age) {
+        if !self.access_queues.count_blocks(key, age, urgent) {
             self.access_queues.leave_count_wait(key, pid);
             return None;
         }
@@ -1203,16 +1227,17 @@ impl AuthorityTables {
     /// The pending count an establishment of a transaction-local grant over `coverage` by the
     /// transaction aged `age` meets (ADR-020 I.5; D35, question 5): a count whose coverage
     /// overlaps it and which holds an ordinary waiter or an older transaction — a younger one's
-    /// registration and the transaction's own are ignored ([`PendingWaiter::blocks`]). One load
-    /// while no count lives.
+    /// registration and the transaction's own are ignored, and what the token's holder passes
+    /// ([`PendingRegistration::holds_back`]). One load while no count lives.
     pub fn pending_conflict(&self, coverage: &Coverage, age: AttemptId) -> Option<PendingKey> {
         if self.access_queues.counts == 0 {
             return None;
         }
+        let urgent = self.precedence.has(age);
         self.access_queues
             .counts()
             .find(|(_, covered, registrations)| {
-                registrations.iter().any(|r| r.waiter.blocks(age))
+                registrations.iter().any(|r| r.holds_back(age, urgent))
                     && self.coverages_overlap(covered, coverage)
             })
             .map(|(key, _, _)| key)
@@ -1224,7 +1249,8 @@ impl AuthorityTables {
     /// regranting transaction ([`PendingRegrant::Doom`], before any ordinary waiter's count); an
     /// ordinary waiter is waited out ([`PendingRegrant::Wait`]), unless a live transaction-local
     /// grant keeps it waiting; otherwise the regrant proceeds. Its own and younger transactions'
-    /// registrations are ignored.
+    /// registrations are ignored, and what the token's holder passes, as at any other establishment
+    /// ([`PendingRegistration::holds_back`]). The rule is for the rest, the holder's too.
     ///
     /// The two kinds differ since the answer does: a doomed transaction returns every grant before
     /// it waits, so no circle closes whatever the older one still waits for; a member that waits
@@ -1233,22 +1259,21 @@ impl AuthorityTables {
         if self.access_queues.counts == 0 {
             return PendingRegrant::Proceed;
         }
+        let urgent = self.precedence.has(age);
         let mut wait = None;
         for (key, covered, registrations) in self.access_queues.counts() {
             if !self.coverages_overlap(covered, coverage) {
                 continue;
             }
-            for registration in registrations {
+            let holding = registrations.iter().filter(|r| r.holds_back(age, urgent));
+            for registration in holding {
                 match registration.waiter {
-                    PendingWaiter::Transaction { age: registered } if registered < age => {
-                        return PendingRegrant::Doom(key);
-                    }
+                    PendingWaiter::Transaction { .. } => return PendingRegrant::Doom(key),
                     PendingWaiter::Ordinary => {
                         if wait.is_none() && !self.is_held_up(key, registration.pid) {
                             wait = Some(key);
                         }
                     }
-                    PendingWaiter::Transaction { .. } => {}
                 }
             }
         }
@@ -1514,23 +1539,21 @@ mod tests {
         assert_eq!(released.cleared, None, "the second is registered still");
         assert!(t.set_access_local(queue, t1, true).is_none());
         assert_eq!(
-            t.access_queues().pending_registrations(key),
+            t.access_queues()
+                .pending_registrations(key)
+                .iter()
+                .map(|r| (r.pid, r.waiter))
+                .collect::<Vec<_>>(),
             [
-                PendingRegistration {
-                    pid: Pid(11),
-                    waiter: PendingWaiter::Ordinary
-                },
-                PendingRegistration {
-                    pid: Pid(10),
-                    waiter: PendingWaiter::Ordinary
-                }
+                (Pid(11), PendingWaiter::Ordinary),
+                (Pid(10), PendingWaiter::Ordinary)
             ]
         );
         let waiting = t
-            .register_pending_wait(key, Pid(20), AttemptId(5))
+            .register_pending_wait(key, Pid(20), AttemptId(5), false)
             .expect("an ordinary waiter holds every transaction back");
         assert_eq!(
-            t.register_pending_wait(key, Pid(20), AttemptId(5)),
+            t.register_pending_wait(key, Pid(20), AttemptId(5), false),
             Some(waiting),
             "once"
         );
@@ -1611,7 +1634,10 @@ mod tests {
         let at = q.register_count(key, &coverage, Pid(30), old);
         assert_eq!(q.register_count(key, &coverage, Pid(30), old), at, "once");
         assert_eq!(q.pending_count(key), 1);
-        assert!(q.count_blocks(key, AttemptId(9)) && !q.count_blocks(key, AttemptId(3)));
+        for urgent in [false, true] {
+            assert!(q.count_blocks(key, AttemptId(9), urgent));
+            assert!(!q.count_blocks(key, AttemptId(3), urgent));
+        }
         assert_eq!(q.register_count_wait(key, Pid(31)), Some(at));
         assert_eq!(q.count_waiting(), 1);
         assert_eq!(q.registered_key_of(Pid(30)), Some(key));

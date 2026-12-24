@@ -161,6 +161,7 @@ impl SharedTables {
         let shared_tags = Arc::clone(&tables.shared_tags);
         let live_defaults = Arc::clone(&tables.fresh.live_defaults);
         let stripes_of_tables = Arc::clone(&tables.stripes);
+        let precedence = Arc::clone(&tables.precedence);
         let shared = SharedTables {
             inner: RwLock::new(tables),
             stripes: OnceLock::new(),
@@ -169,12 +170,18 @@ impl SharedTables {
             shared_epoch: AtomicU64::new(0),
             shared_tags,
             live_defaults,
-            precedence: Arc::default(),
+            precedence,
         };
         // A std lock initialises lazily on first use; never inside a settlement.
         drop(shared.read());
         shared.precedence.warm();
         shared
+    }
+
+    /// The session's attempt counter (ADR-019 A.1), which the world draws from; the pending counts
+    /// read it (ADR-020 I.5).
+    pub fn attempts(&self) -> Arc<mt_core::AttemptIds> {
+        Arc::clone(&self.read().access_queues().attempts)
     }
 
     /// Installs the session's stripe table (`--orec-stripes`, ADR-019 D.1), which the CLI
