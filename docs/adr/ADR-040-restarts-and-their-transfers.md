@@ -234,11 +234,12 @@ on the context tells whether the activation was entered inside an abandoned scop
 - Reflection shows what was carried. In a rebuilt block, `thisContext` is the new activation of the
   block, its `receiver` is `nil` where the block does not use its receiver, and `tempNames` answers
   the captured names as before. Its `home` is the rebuilt context, which is a dead one (§28.1): it
-  identifies the same process and method. A read of its receiver, sender or variables is refused
-  once the rule for dead contexts is built; until then it answers what was carried, else `nil`. The
-  other reader of contexts is the stack that a failed evaluation of the web tools answers. It lists
-  classes and selectors, and shows `UndefinedObject` for a receiver that was not carried. There is
-  no debugger (ADR-021 D.5).
+  identifies the same process and method. In 0.10.0 a read of its receiver, sender or variables
+  answers what was carried, else `nil`. That is the state of this version and no rule: §28.1
+  refuses such reads of a dead context (F-34.3-600), which is built after 0.10.0, and no test pins
+  the answers until then. The other reader of contexts is the stack that a failed evaluation of the
+  web tools answers. It lists classes and selectors, and shows `UndefinedObject` for a receiver that
+  was not carried. There is no debugger (ADR-021 D.5).
 
 **F.3 No reconstruction after the rollback.** What F.1 builds is the final object. No reference
 leads to it but the transfer's, so no program can observe or change it before the restart's block
