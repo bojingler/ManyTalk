@@ -13,6 +13,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **A model of machine trust** (slice 7k): `tessera_trust_model.rs` explores §6.5.3's floor,
+  enrollment and key rotation and §6.5.4's ending of channels, with loss, replay, crashes and a
+  second party. The rules hold but for the number of credentials that stand, which is three and
+  not two; what depends on a choice the text leaves open is a test each
+  ([docs/checker.md](docs/checker.md)).
 - **The records of secure channels, enrollment and key rotation** (slice 7b; edition 16 R9.4 to
   R9.6): `TesseraTrustRecords` builds `CHCTX`, `CHPROOF`, `ENROLL`, `ESEC` and `ROTATE`, and
   `TesseraChannelContext`, `TesseraChannelProof`, `TesseraEnrollment` and `TesseraRotation` read

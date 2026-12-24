@@ -24,6 +24,7 @@ Smalltalk. It lives in `crates/mt-conformance`:
 | `tests/tessera_query_model.rs` | the executable model of §7.8's queries with declared dependencies and the joined query after a publication (L2824, L2825) and their faults, on `stateright` (TM5) |
 | `tests/tessera_reclaim_model.rs` | the executable model of §7.8's session reclamation (L2790, L2831, L2833, L2835) and its faults, on `stateright` (TM6) |
 | `tests/tessera_outbox_model.rs` | the executable model of §7.8's outbox items (L2795, L2800, L2804, L2858) against the test journal and recipient, and their faults, on `stateright` (TM6) |
+| `tests/tessera_trust_model.rs` | the executable model of machine trust (§6.5.3, §6.5.4): the floor, enrollment, key rotation and the ending of channels, and its faults, on `stateright` (TM7) |
 
 Scope: Phase 0a — one home in one group of three voters (or one), the operation specifications
 `stock-1` and `shop-1`, `maxBatch` a parameter (default 1); stale reads (§2.3); and from TM4, with
@@ -1656,6 +1657,39 @@ histories show none of the reconciliation paths the model runs.
 Moves, restoration, Production mode, allocation, the ledger and session records, and dispatch order
 are not modelled; the file's header lists all it leaves out, and its fairness and dependency
 assumptions.
+
+## What the trust model checks
+
+[tessera_trust_model.rs](../../crates/mt-conformance/tests/tessera_trust_model.rs) models the rules
+of §6.5.3 for the credential floor, enrollment and key rotation, and §6.5.4's opening and ending of
+a channel, from the specification alone; it runs with `cargo test -p mt-conformance --test
+tessera_trust_model`. §7.8 assumes machine trust (L2802), so this model is the port's own addition.
+Cryptography is abstract: a key is a name, and a request names only keys that its sender holds. One
+issuer with its records, one to three machines, a network that loses, replays, holds back and
+reorders, a second party with a copied secret or private key, an operator, and crashes of the issuer
+and of each machine are explored exhaustively within small bounds. It checks, in every reachable
+state: one certified key and one holder; no replaced key certified again, nor a key of an earlier
+number; floors that only rise and do not depend on the order of arrival; nothing given out that a
+crash forgets; one transition for an order, and its repeat answered; nothing for a secret alone
+after the first enrollment, and no enrollment or rotation for a key alone; no machine locked out, by
+running its own rules from every state; no channel kept, and nothing acted on, under a credential
+that the floor refuses; the contested mark set by each refusal for a key, and by no honest machine;
+nothing for an excluded machine; a transition whole or not at all; a floor list within its bound; no
+rise that refuses a machine in reach; and at most three credentials of a machine standing. Each
+broken rule is a test of its own (`fault_…`) that names the properties it must break.
+
+The tests `finding_…` and `reading_…` assert exactly what breaks where the text is open: a late
+request of an honest machine, provisioning again while a credential stands, the key of a first
+enrollment, the memory of issued keys, the number of credentials that stand (three, not two, and
+three only if an early advance begins the period anew and a due rise goes first), the loss of the
+master secret, and the omission of a revocation or of a retired suite. For the lost master secret,
+the tests `reading_a_new_secret_…` follow one repair: a record gets a higher number and keeps all
+else, and the machine keeps its keys and is given a new secret. It breaks nothing that the rules as
+written keep, a rotation under way included, if a first enrollment is that of a record without a
+certified key and the secret arrives within a rotation period. Three longer runs are ignored by
+default (`-- --include-ignored`, under half a minute). Roles, the bounds on pending connections,
+signed statements, a second lineage and fairness are not modelled; the file's header lists all it
+leaves out.
 
 ## Assumptions
 

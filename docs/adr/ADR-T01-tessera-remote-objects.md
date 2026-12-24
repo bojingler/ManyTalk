@@ -5831,3 +5831,37 @@ request: those checks (R9.5 and R9.6, 1, 2, 4 and 5) come before it. No authorit
 - **A floor that is not the held one is verified whatever its sequence** (`TesseraMachineTrust
   meetFloor:issuer:`; changed here). R9.4 lets a side accept nothing before the whole opening has
   verified, and in the steady state both sides hold the same bytes, which cost no signature.
+
+## Implementation notes of slice 7k (a model of machine trust; TM7; 2026-12-24)
+
+§7.8 leaves machine trust out of its model (L2802: it is assumed, and said to be). The branch adds a
+model of its own,
+[tessera_trust_model.rs](../../crates/mt-conformance/tests/tessera_trust_model.rs), written from
+§6.5.3 and §6.5.4 alone and apart from the port (T27), because the floor, enrollment and key
+rotation have interleavings that §7.10's cases visit one at a time.
+[checker.md](../../tessera/docs/checker.md) says what it checks.
+
+Within its bounds the rules as written keep every property checked but one: three credentials of a
+machine can stand at once, not the two of L1582 and L1936. Three is the most only if an early
+advance begins the rotation period anew and a due rise goes before anything else. The port follows
+both rules.
+
+The model also shows what depends on a choice that the text leaves open. Each is a test that asserts
+exactly what breaks, so that a decision on the text changes a test and not only a comment. All are
+with the administrator:
+
+- **When a machine may be provisioned again.** Once none of its credentials stands; else its new key
+  is refused and an honest machine is marked. The port does not check this yet (slice 7f).
+- **Which keys a first enrollment may name, and what the issuer remembers.** Only keys never
+  certified, so the issuer keeps the digest of every key that it certified, as the port does.
+- **A rotation order's identifier** must be stored with the new key pair, or a crash locks the
+  machine out (slice 7h).
+- **An omitted revocation** can be judged at an unchanged epoch, and a machine that always refuses
+  one is locked out by a correct issuer. Every later statement must carry on a retired suite.
+- **A lost master secret.** The model supports one repair, a new secret under a higher number with
+  the certified key, the mark and the orders kept. It needs L1867's "first enrollment" to mean that
+  of a record without a certified key, since by the number's words a copy of the new secret takes
+  the identity at a lapse. It also needs the secret to arrive within a rotation period, or a machine
+  with a rotation under way is refused by its peers until it does.
+- **The contested mark** can be set by an honest machine's request that a network held back past its
+  key rotation.
