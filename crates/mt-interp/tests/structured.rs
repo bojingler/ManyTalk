@@ -5,6 +5,7 @@
 //! freed, and the whole under collector stress. The image is built once per test binary.
 
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use mt_boot::{
@@ -13,17 +14,43 @@ use mt_boot::{
 };
 use mt_core::{AllocationClass, Oop, Pid};
 use mt_heap::{Heap, HeapConfig, Roots};
+use mt_interp::primitives::{PrimCall, PrimResult, PrimitiveEntry};
 use mt_interp::{
     CompileRequest, CompletionFailure, Executor, Host, HostError, Interpreter, PrimitiveRegistry,
     Run, Step, ValueSemantics, VmError,
 };
+use mt_process::{Cancellation, Process};
 use mt_sched::{Mode, Scheduler};
 use mt_values::Values;
 
 static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
 
 fn registry() -> PrimitiveRegistry {
-    PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, mt_facilities::PRIMITIVES])
+    PrimitiveRegistry::with(&[
+        mt_interp::primitives::PRIMITIVES,
+        mt_facilities::PRIMITIVES,
+        FIXTURES,
+    ])
+}
+
+/// The primitives of these tests alone.
+const FIXTURES: &[PrimitiveEntry] = &[PrimitiveEntry::new(
+    "testCancelThisForkAlone",
+    mt_bytecode::EffectCategory::ProcessState,
+    cancel_this_fork_alone,
+)];
+
+/// A cancellation request for the calling fork alone, which no protocol makes (§8.11.4 leaves it
+/// optional): the fork polls a word of its own from here on, set already, and its scope's word
+/// stays as it is.
+fn cancel_this_fork_alone(
+    _: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    process.cancel = Cancellation::sticky(Arc::new(AtomicBool::new(true)));
+    Ok(PrimResult::Return(call.receiver(process)))
 }
 
 fn image_bytes() -> &'static [u8] {
@@ -322,6 +349,39 @@ fn a_fatal_owner_settles_its_structured_children_first() {
     let counts = s.interp.ledger.counts();
     assert_eq!((counts.children, counts.scopes), (0, 0), "{counts:?}");
     assert_eq!(s.sched.live_count(), 0);
+}
+
+#[test]
+fn a_join_contains_the_cancellation_of_a_scope_its_owner_cancelled_and_no_other() {
+    // §8.8, §10.5: one fork is cancelled alone, so that its scope carries the condition without a
+    // failure and without its owner's doing. The scope records Cancelled, and the join delivers
+    // the cancellation to the owner, whose cleanup runs. The same scope cancelled by its owner
+    // before it settles, the condition established already, records that, and the join returns.
+    let mut s = Session::open(1);
+    s.install_in_array(
+        "cancelThisForkAlone",
+        "cancelThisForkAlone <primitive: #testCancelThisForkAlone> ^ self primitiveFailed",
+    );
+    let owner = |cancel: &str| {
+        format!(
+            "| log task | \
+             log := SharedStorage size: 4 initial: nil. \
+             task := Task execute: [ TaskScope run: [ :scope | | fork | \
+                 fork := scope fork: [ #() cancelThisForkAlone. [ true ] whileTrue: [ Processor yield ] ]. \
+                 log at: 1 put: fork outcome isCancelled & scope isCancelled. \
+                 {cancel} \
+                 [ scope join. log at: 2 put: #joined ] ensure: [ log at: 3 put: scope recordedOutcome ] ] ]. \
+             log at: 4 put: task observation awaitOutcome isCancelled. "
+        )
+    };
+    let answers = "((log at: 1) == true and: [ (log at: 2) isNil and: [ (log at: 3) == #cancelled \
+                    and: [ (log at: 4) == true ] ] ]) ifTrue: [ 1 ] ifFalse: [ 0 ]";
+    assert_eq!(s.int(&(owner("") + answers)), 1, "delivered at the join");
+    let answers = "((log at: 1) == true and: [ (log at: 2) == #joined and: [ (log at: 3) == #cancelledByOwner \
+                    and: [ (log at: 4) == false ] ] ]) ifTrue: [ 1 ] ifFalse: [ 0 ]";
+    assert_eq!(s.int(&(owner("scope cancel.") + answers)), 1, "contained");
+    let counts = s.interp.ledger.counts();
+    assert_eq!((counts.children, counts.scopes), (0, 0));
 }
 
 #[test]

@@ -360,6 +360,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // ADR-037 B.2, G (slice WS-Y3b): a handover — its blocks and the owner's bindings escape.
     entry("scopeFork", E::Authority, structured::SCOPE_FORK).escape(EscapeClass::Handover),
     entry("scopeJoin", E::Suspension, structured::SCOPE_JOIN),
+    // 0.10.0 (§10.5): the owner's cancellation of its own scope.
+    entry("scopeCancel", E::Authority, structured::SCOPE_CANCEL),
     // ADR-019: a lifecycle observation (H.2).
     entry_tx(
         "scopeState",
@@ -530,8 +532,8 @@ mod tests {
         // `sharedWatchCell`, `sharedUnwatchCell`, `processUnwatchAll`, `processEventCount`,
         // `processAwaitEvent`, and since slice WS-LS2 the four rows of low space (ADR-032 E.11.4
         // part 2, E.11.10): `lowSpaceAwait`, `lowSpaceWatch`, `lowSpaceUnwatch`,
-        // `lowSpaceChanges`.
-        assert_eq!(PRIMITIVES.len(), 77);
+        // `lowSpaceChanges`, and `scopeCancel`, a scope's cancellation by its owner (§10.5).
+        assert_eq!(PRIMITIVES.len(), 78);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());
@@ -553,7 +555,7 @@ mod tests {
         // first, M5.0's shared-region rows after.
         let position = |name: &str| PRIMITIVES.iter().position(|e| e.name == name).unwrap();
         let structured = &PRIMITIVES[position("scopeRun")..=position("callbackLeaseGranted")];
-        assert_eq!(structured.len(), 21);
+        assert_eq!(structured.len(), 22);
         let mut heap = mt_heap::Heap::new(mt_heap::HeapConfig::default());
         let mut interp = Interpreter::new(&heap);
         let mut process = mt_process::Process::new(

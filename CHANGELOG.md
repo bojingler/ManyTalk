@@ -7,6 +7,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Added
+
+- **The owner of a task scope cancels it and goes on: `TaskScope >> cancel`** (§10.5, §10.7, §10.8;
+  F-34.3-412 to F-34.3-415, F-34.3-417, F-34.3-418, F-34.3-420, F-34.3-421, F-34.3-425; ADR-018's
+  amendment). To take the first result and stop the rest, write `result := first value. scope
+  cancel. scope join. result`. `cancel` requests the cancellation of the unfinished children and
+  answers the scope at once. The join, or the end of the body, waits for their cleanup and returns:
+  the owner is not cancelled, and its handlers stay in force. A completed child keeps its result;
+  the `value` of a cancelled one signals `NoResult`. A child whose cleanup fails still fails the
+  scope, and a cancellation of the owner itself still ends the owner. Until now the remaining
+  children could be stopped only by a failure, or by ending the owner. After the scope's exit
+  `cancel` signals `ScopeStateError`, inside a transaction `TransactionEffectError`.
+- **`TaskScope >> isCancelled` and `recordedOutcome`** (§10.9): whether the scope carries a
+  cancellation, and what it recorded: `#successful`, `#failed`, `#cancelled` or
+  `#cancelledByOwner`, `nil` before it has settled.
+
 ### Changed
 
 - **The Foundation Specification and the Companion of 2026-12-24.** No section is renumbered and no
@@ -122,6 +138,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   was made in the invoker's home region whatever was selected. Write
   `workspace allocateDuring: [ items parallelCollectTransfer: … ]` with a region of your own, or
   `parallelCollect:` where the results are meant for the shared region or the lease's owner.
+- **A child forked into a scope that is cancelled already does not begin** (§8.2, §10.5;
+  F-34.3-411, F-34.3-420, F-34.3-422, F-34.3-423; ADR-018's amendment). The fork is accepted as
+  before, and the child settles as cancelled. In 0.9.2 it began and ended at its first send, so a
+  body without one, `[ 42 ]` or a store into a borrowed slot, ran to its end after a sibling had
+  failed, and its `value` answered. It signals `NoResult` now. A program that relied on this does
+  such work in the scope's body, or forks it before the child that may fail and reads its `value`
+  first.
 
 ### Fixed
 

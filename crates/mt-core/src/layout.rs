@@ -1036,8 +1036,8 @@ pub mod task_scope {
     pub const OWNER: usize = 1;
     /// Symbol: `#open`, `#settling`, `#settled` or `#exited`.
     pub const STATE: usize = 2;
-    /// Symbol: the recorded child settlement outcome `#successful`, `#failed` or `#cancelled`,
-    /// or `nil` before the scope has settled.
+    /// Symbol: the recorded child settlement outcome `#successful`, `#failed`, `#cancelled` or
+    /// `#cancelledByOwner` (§10.5), written at the scope's exit; `nil` until then.
     pub const RECORDED: usize = 3;
     /// The recorded failure Array, kept for repeated joins (F-34.3-074), or `nil`.
     pub const FAILURES: usize = 4;

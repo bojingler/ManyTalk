@@ -39,7 +39,9 @@ pub(crate) const SCOPE_RUN: PrimFn = structured::prim_scope_run;
 pub(crate) const SCOPE_FORK: PrimFn = structured::prim_scope_fork;
 /// `TaskScope >> join` (E.5).
 pub(crate) const SCOPE_JOIN: PrimFn = structured::prim_scope_join;
-/// `TaskScope >> state` (E.2).
+/// `TaskScope >> cancel` (§10.5; ADR-018's amendment on the owner's cancellation).
+pub(crate) const SCOPE_CANCEL: PrimFn = structured::prim_scope_cancel;
+/// `TaskScope >> state`, `isCancelled`, `recordedOutcome` (E.2).
 pub(crate) const SCOPE_STATE: PrimFn = structured::prim_scope_state;
 /// `ScopedResult >> value` (E.7).
 pub(crate) const SCOPED_RESULT_VALUE: PrimFn = scoped_result_value;

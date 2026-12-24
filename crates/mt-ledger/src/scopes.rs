@@ -18,9 +18,14 @@
 //!   arrive, the rest counted), a failure or cancellation setting the cancellation word every
 //!   member polls (E.4) — which wakes the members and settles the positions that never started
 //!   cancelled without running them (Companion §4.5) —, a consumer made ready by its last operand,
-//!   and the unsettled count, whose reaching zero in a closed scope records the outcome by §8.9's
-//!   arbitration ([`Aggregate::arbitrate`]: failure, with or without cancellation, over
-//!   cancellation over success) and wakes the owner.
+//!   and the unsettled count, whose reaching zero in a closed scope records the outcome by §10.5's
+//!   table ([`Aggregate::arbitrate`]: failure, with or without cancellation, over the owner's
+//!   cancellation of the scope over cancellation over success) and wakes the owner.
+//! - **The scope-cancellation condition** (§10.5) is the word [`ScopeRecord::cancel`], set once,
+//!   under the slab's lock, by `ScopeRecord::cancel_members`, whatever established it: a child's
+//!   failure or cancellation, or one of the sources of [`CancelSource`], the owner's own
+//!   cancellation of the scope among them. It is no [`ScopeState`]: an open scope that carries it
+//!   stays open and accepts forks (§10.2). Who established it is in [`Aggregate::cancellation`].
 //! - **Claims** ([`crate::Ledger::claim_positions`]): the ready positions, in readiness order
 //!   (ascending position for a collection), handed to the operation's drivers, which
 //!   materialise them (G.1, WS-A7's `Executor::run_driver`). Claiming allocates nothing: the
@@ -216,7 +221,8 @@ impl PositionState {
 }
 
 /// A scope's recorded child settlement outcome (§10.5, §8.9: failure, with or without
-/// cancellation, over cancellation over success; `task_scope::RECORDED`).
+/// cancellation, over the owner's cancellation of the scope over cancellation over success;
+/// `task_scope::RECORDED`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RecordedOutcome {
     /// Every member succeeded.
@@ -225,6 +231,9 @@ pub enum RecordedOutcome {
     Failed,
     /// Cancellation without a failure.
     Cancelled,
+    /// The owner of a task scope cancelled it before it settled, and nothing failed (§10.5): the
+    /// cancellation is contained in the scope, whatever its children established.
+    CancelledByOwner,
 }
 
 impl RecordedOutcome {
@@ -234,12 +243,14 @@ impl RecordedOutcome {
             RecordedOutcome::Successful => "successful",
             RecordedOutcome::Failed => "failed",
             RecordedOutcome::Cancelled => "cancelled",
+            RecordedOutcome::CancelledByOwner => "cancelledByOwner",
         }
     }
 }
 
 /// The cancellation information an aggregate incorporates (D.5): the owner's accepted request,
-/// a member's cancellation, the body's cancellation.
+/// a member's cancellation, the body's cancellation, and the owner's cancellation of the scope
+/// itself, which is the O of §8.9 and no cancellation of the owner.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct CancelInfo {
     /// The owner's cancellation was accepted (by a join or a scope's exit, E.5).
@@ -248,12 +259,15 @@ pub struct CancelInfo {
     pub child_cancelled: bool,
     /// The scope's body was cancelled (E.6).
     pub body_cancelled: bool,
+    /// The owner cancelled the task scope before it settled (§10.5; [`CancelSource::Scope`]).
+    pub scope_cancelled: bool,
 }
 
 impl CancelInfo {
-    /// Whether any cancellation was incorporated (the C of §8.9).
+    /// Whether any cancellation was incorporated, of whatever source: what a failure retains
+    /// (§8.9, §10.5).
     pub const fn any(self) -> bool {
-        self.owner_accepted || self.child_cancelled || self.body_cancelled
+        self.owner_accepted || self.child_cancelled || self.body_cancelled || self.scope_cancelled
     }
 }
 
@@ -292,7 +306,7 @@ impl FailureEntry {
 pub struct Aggregate {
     /// Whether any failure was established (the F of §8.9).
     pub failure_present: bool,
-    /// The incorporated cancellation (the C of §8.9).
+    /// The incorporated cancellation (the C and the O of §8.9).
     pub cancellation: CancelInfo,
     /// The retained child failures, sorted by position; the first `len` are in use.
     pub entries: [FailureEntry; AGGREGATE_ENTRIES],
@@ -329,6 +343,7 @@ impl Aggregate {
                 owner_accepted: false,
                 child_cancelled: false,
                 body_cancelled: false,
+                scope_cancelled: false,
             },
             entries: [FailureEntry::EMPTY; AGGREGATE_ENTRIES],
             len: 0,
@@ -386,11 +401,15 @@ impl Aggregate {
         &self.operation[..usize::from(self.operation_len).min(OPERATION_ENTRIES)]
     }
 
-    /// The outcome §8.9 arbitrates: failure (with or without cancellation) over cancellation
-    /// over success.
+    /// The outcome §10.5 records: failure (with or without cancellation) over the owner's
+    /// cancellation of the scope over cancellation over success. A cancellation of the owner itself
+    /// does not change what a scope it has cancelled records; the join and the exit deliver it all
+    /// the same (§8.9, §10.7).
     pub const fn arbitrate(&self) -> RecordedOutcome {
         if self.failure_present {
             RecordedOutcome::Failed
+        } else if self.cancellation.scope_cancelled {
+            RecordedOutcome::CancelledByOwner
         } else if self.cancellation.any() {
             RecordedOutcome::Cancelled
         } else {
@@ -884,9 +903,18 @@ impl ScopeRecord {
             .map(|p| self.member_pid(p))
     }
 
-    /// Whether the cancellation word is set.
+    /// Whether the cancellation word is set: the scope carries the scope-cancellation condition
+    /// (§10.5).
     pub fn is_cancelled(&self) -> bool {
         self.cancel.load(Ordering::Acquire)
+    }
+
+    /// Whether the owner's own cancellation was accepted by the observation that now delivers the
+    /// outcome, the first one: a join or an exit incorporates it while the scope settles
+    /// ([`CancelSource::OwnerAccepted`]). `false` once an outcome was delivered, whose repeated
+    /// observations know of a cancellation they accept themselves (§10.7).
+    pub fn observed_acceptance(&self) -> bool {
+        !self.delivered && self.aggregate.cancellation.owner_accepted
     }
 
     fn set_position(&self, position: u32, state: PositionState) {
@@ -1146,6 +1174,9 @@ pub struct Established {
 pub enum CancelSource {
     /// The owner's cancellation was accepted by a join or a scope's exit (E.5): C.
     OwnerAccepted,
+    /// The owner cancelled the task scope itself (`TaskScope >> cancel`, §10.5): O, contained in
+    /// the scope.
+    Scope,
     /// The scope's body failed or its cancellation was accepted (E.6); `cancelled` records the
     /// body's accepted cancellation as C.
     Body {
@@ -1402,9 +1433,10 @@ impl Ledger {
         .unwrap_or(false)
     }
 
-    /// Requests the cancellation of scope `idx`'s unfinished members on the runtime's behalf
-    /// (E.4, E.6, D.6, Companion §4.5): records the source — C for the owner's accepted
-    /// cancellation or the body's, an operation-level failure apart from child failures — sets
+    /// Requests the cancellation of scope `idx`'s unfinished members on the runtime's behalf, or
+    /// on the scope's owner's (E.4, E.6, D.6, §10.5, Companion §4.5): records the source — C for
+    /// the owner's accepted cancellation or the body's, O for the owner's cancellation of the
+    /// scope, an operation-level failure apart from child failures — sets
     /// the word, wakes every running member through `wake` and settles every position that has
     /// not started cancelled. When that settles a closed scope, the outcome is recorded and the
     /// owner's waiters are handed to `wake_owner`. Answers whether the source was incorporated:
@@ -1426,6 +1458,7 @@ impl Ledger {
             }
             match source {
                 CancelSource::OwnerAccepted => r.aggregate.cancellation.owner_accepted = true,
+                CancelSource::Scope => r.aggregate.cancellation.scope_cancelled = true,
                 CancelSource::Body { cancelled } => {
                     if cancelled {
                         r.aggregate.cancellation.body_cancelled = true;
@@ -1463,6 +1496,25 @@ impl Ledger {
             true
         })
         .unwrap_or(false)
+    }
+
+    /// Establishes the scope-cancellation condition of the task scope `idx` for its fork at
+    /// `position`, which failed or was cancelled, **before** that fork's outcome is published
+    /// (§10.5; ADR-018 D.3 as amended): an owner that has observed the outcome finds the scope
+    /// carrying the condition, so what it forks from then on does not begin. The other running
+    /// members are woken through `wake`. The failure or the cancellation itself is recorded by
+    /// [`settle_member`](Self::settle_member), after the publication; the scope cannot settle in
+    /// between, this fork being unsettled. Allocation-free (a [`NoAllocZone`]).
+    pub fn cancel_for_member(&self, idx: ScopeIdx, position: u32, mut wake: impl FnMut(Pid)) {
+        let _zone = NoAllocZone::enter();
+        self.with_scope_mut(idx, |r| {
+            let own = r.member_pid(position);
+            r.cancel_members(&mut |pid| {
+                if pid != own {
+                    wake(pid);
+                }
+            });
+        });
     }
 
     /// The settlement of member `position` of scope `idx` with `outcome` (ADR-018 D.3, after the
@@ -2044,11 +2096,15 @@ mod tests {
     }
 
     #[test]
-    fn arbitration_is_failure_over_cancellation_over_success() {
+    fn arbitration_is_failure_over_the_owners_over_any_cancellation_over_success() {
         let mut aggregate = Aggregate::new();
         assert_eq!(aggregate.arbitrate(), RecordedOutcome::Successful);
         aggregate.cancellation.owner_accepted = true;
         assert_eq!(aggregate.arbitrate(), RecordedOutcome::Cancelled);
+        // §10.5: the owner's cancellation of the scope is recorded whatever else was cancelled.
+        aggregate.cancellation.child_cancelled = true;
+        aggregate.cancellation.scope_cancelled = true;
+        assert_eq!(aggregate.arbitrate(), RecordedOutcome::CancelledByOwner);
         aggregate.record_operation_failure(entry(0));
         assert_eq!(aggregate.arbitrate(), RecordedOutcome::Failed);
         assert_eq!(aggregate.failures().len(), 0, "kept apart");
@@ -2531,6 +2587,127 @@ mod tests {
         );
         assert_eq!(ledger.scopes_owned_by(Pid(7)).len(), 2);
         assert_eq!(ledger.scopes_snapshot().len(), 2);
+    }
+
+    #[test]
+    fn a_forks_failure_cancels_its_scope_before_the_outcome_is_published() {
+        // §10.5, D.3 as amended: between the condition and the fork's settlement the scope is
+        // open, carries the condition and accepts forks; it records nothing, though closed.
+        let ledger = Ledger::new(Capacities::default());
+        let mut reservation = ledger
+            .reserve(Plan {
+                children: 2,
+                scopes: 1,
+                ..Plan::default()
+            })
+            .unwrap();
+        let scope = ledger.accept_scope(
+            &mut reservation,
+            init(ScopeKind::Forks, Topology::default()),
+        );
+        let mut fork = |pid: u64| {
+            let child = crate::ChildInit {
+                pid: Pid(pid),
+                handle: Oop::NULL,
+                requested: ledger.scope_word(scope).unwrap(),
+                hash: 0,
+                id: None,
+                pool: mt_core::PoolId::DEFAULT,
+                base_priority: 1,
+                control_principal: Pid(7),
+                origin: Pid(7),
+                result_mode: crate::ResultMode::Repeated,
+                parent: None,
+                actor: None,
+            };
+            ledger.accept_fork(&mut reservation, scope, child).unwrap()
+        };
+        let (_, failing) = fork(20);
+        let (_, sibling) = fork(21);
+        let mut woken = Vec::new();
+        ledger.cancel_for_member(scope, failing, |p| woken.push(p));
+        assert_eq!(woken, vec![Pid(21)], "the sibling, not the failing fork");
+        ledger.with_scope(scope, |r| {
+            assert!(r.is_cancelled());
+            assert_eq!(r.state(), ScopeState::Open);
+        });
+        assert_eq!(ledger.close_scope(scope), Some(ScopeState::Settling));
+        let failed = Settled::Failed(Oop::NULL, MinimalFailure::new(Reason::VmFault, 20));
+        ledger.settle_member(
+            scope,
+            sibling,
+            &Settled::Cancelled(Oop::NULL),
+            |_| {},
+            |_| {},
+        );
+        assert_eq!(ledger.with_scope(scope, |r| r.recorded).flatten(), None);
+        let done = ledger
+            .settle_member(scope, failing, &failed, |_| panic!("woken already"), |_| {})
+            .unwrap();
+        assert!(done.settled);
+        ledger.with_scope(scope, |r| {
+            assert_eq!(r.recorded, Some(RecordedOutcome::Failed));
+            assert_eq!(r.aggregate.failures().len(), 1);
+        });
+    }
+
+    #[test]
+    fn an_owner_cancels_its_scope_before_it_settles_and_not_after() {
+        // §10.5's table by the scope's state when the owner cancels: open, with the condition
+        // established already or not, settling, settled.
+        let ledger = Ledger::new(Capacities::default());
+        let open = || {
+            let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
+            ledger.accept_scope(
+                &mut reservation,
+                init(ScopeKind::Forks, Topology::default()),
+            )
+        };
+        let recorded = |scope| ledger.with_scope(scope, |r| r.recorded).flatten();
+        let cancel = |scope, source| ledger.cancel_scope(scope, source, |_| {}, |_| {});
+        // Open: the condition, no change of state; the owner's own later acceptance changes
+        // nothing of what is recorded, and the first observation delivers it.
+        let scope = open();
+        assert_eq!(cancel(scope, CancelSource::Scope), Some(true));
+        ledger.with_scope(scope, |r| {
+            assert!(r.is_cancelled());
+            assert_eq!((r.state(), r.recorded), (ScopeState::Open, None));
+            assert!(!r.observed_acceptance());
+        });
+        assert_eq!(cancel(scope, CancelSource::OwnerAccepted), Some(true));
+        assert_eq!(ledger.close_scope(scope), Some(ScopeState::Settled));
+        assert_eq!(recorded(scope), Some(RecordedOutcome::CancelledByOwner));
+        assert_eq!(
+            ledger.with_scope(scope, ScopeRecord::observed_acceptance),
+            Some(true)
+        );
+        ledger.with_scope_mut(scope, |r| r.delivered = true);
+        assert_eq!(
+            ledger.with_scope(scope, ScopeRecord::observed_acceptance),
+            Some(false),
+            "a repeated observation knows only what it accepts itself"
+        );
+        // The condition is established already: the owner's cancellation is recorded all the
+        // same, whichever event cancelled a child first; a failure still outranks it.
+        let scope = open();
+        ledger.with_scope_mut(scope, |r| r.aggregate.cancellation.child_cancelled = true);
+        assert_eq!(cancel(scope, CancelSource::Scope), Some(true));
+        ledger.close_scope(scope);
+        assert_eq!(recorded(scope), Some(RecordedOutcome::CancelledByOwner));
+        let scope = open();
+        cancel(scope, CancelSource::Scope);
+        ledger.with_scope_mut(scope, |r| r.aggregate.record_operation_failure(entry(0)));
+        ledger.close_scope(scope);
+        assert_eq!(recorded(scope), Some(RecordedOutcome::Failed));
+        // Settled: nothing changes, the condition included.
+        let scope = open();
+        ledger.close_scope(scope);
+        assert_eq!(cancel(scope, CancelSource::Scope), Some(false));
+        assert_eq!(recorded(scope), Some(RecordedOutcome::Successful));
+        assert_eq!(
+            ledger.with_scope(scope, ScopeRecord::is_cancelled),
+            Some(false)
+        );
     }
 
     #[test]

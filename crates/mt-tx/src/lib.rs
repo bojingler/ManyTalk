@@ -311,11 +311,13 @@ mod tests {
         // 0.10.0: `writeOnceRuleValue`, the evaluation of a
         // write-once rule, and `effectsRestricted`, whether one restricts the running code
         // (transactional).
+        // `scopeCancel` (§10.5, §10.6), a task scope's cancellation by its owner, is forbidden as
+        // the scope's other rows are.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 315);
+        assert_eq!(entries.len(), 316);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -324,7 +326,7 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 50),
-                ("forbidden", 98),
+                ("forbidden", 99),
                 ("transactional", 167),
             ])
         );

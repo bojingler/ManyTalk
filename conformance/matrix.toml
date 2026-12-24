@@ -2949,8 +2949,8 @@ text = "a fork after a sibling’s failure has been established in an open scope
 source = "spec/foundation_specification.md:14776"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testAForkAfterASiblingsFailureIsAcceptedAndDoesNotBegin"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-412"
@@ -2959,8 +2959,8 @@ text = "an owner cancelling an open scope that has no children and then joining:
 source = "spec/foundation_specification.md:14777"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testTheOwnerCancelsAScopeWithoutChildren"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-413"
@@ -2969,8 +2969,8 @@ text = "an owner cancelling a scope after its only child has settled successfull
 source = "spec/foundation_specification.md:14778"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testTheOwnerCancelsAfterItsOnlyChildSucceeded"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-414"
@@ -2979,8 +2979,8 @@ text = "an owner that observes the result of one child, cancels the scope while 
 source = "spec/foundation_specification.md:14779"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testTheOwnerTakesTheFirstResultAndCancelsTheRest"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-415"
@@ -2989,8 +2989,8 @@ text = "the same scope left by normal return and by a non-local return without a
 source = "spec/foundation_specification.md:14780"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testAScopeItsOwnerCancelledIsLeftWithoutAJoin"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-416"
@@ -3009,8 +3009,8 @@ text = "a scope that its owner has cancelled, with a child whose cancellation cl
 source = "spec/foundation_specification.md:14782"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testAFailingCleanupInAScopeItsOwnerCancelledIsSignalled"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-418"
@@ -3019,8 +3019,8 @@ text = "a cancellation of the owner accepted while it joins a scope that it has 
 source = "spec/foundation_specification.md:14783"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testTheOwnersOwnCancellationPassesAScopeItCancelled"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-419"
@@ -3041,8 +3041,8 @@ text = "a fork after scope cancellation by the owner being accepted, its child s
 source = "spec/foundation_specification.md:14785"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testAForkAfterTheOwnersCancelDoesNotBegin"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-421"
@@ -3051,8 +3051,8 @@ text = "scope cancellation by the owner after the scope has settled as Successfu
 source = "spec/foundation_specification.md:14786"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testACancelAfterTheScopeSettledChangesNothing"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-422"
@@ -3061,8 +3061,8 @@ text = "the same outcome when the owner has first observed and handled the no-re
 source = "spec/foundation_specification.md:14787"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testTheSameAfterTheOwnerHandledTheFailedChildsNoResult"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-423"
@@ -3071,8 +3071,8 @@ text = "a fork racing with the establishment of a sibling’s failure being acce
 source = "spec/foundation_specification.md:14788"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testAForkIsAcceptedAfterASiblingsFailureWasEstablishedMeanwhile", "Conformance-Structured.ConformanceScopeTest>>testAForkIsAcceptedBeforeASiblingsFailureIsEstablished"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-211"
@@ -3101,8 +3101,8 @@ text = "the same handler running, and the owner continuing with no cancellation 
 source = "spec/foundation_specification.md:14791"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testTheFailureHandlerRunsAndTheOwnerContinues"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-426"

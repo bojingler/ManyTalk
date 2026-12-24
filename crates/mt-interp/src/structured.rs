@@ -22,10 +22,15 @@
 //! - `scopeJoin` closes the scope and pushes a `NativeKind::StructuredJoin` frame, masked from
 //!   its push to its pop: it accepts the owner's cancellation as C when the owner was unmasked as
 //!   the join began, parks on `WaitReason::Scope` after `#scopeJoinParked`, and once the scope has
-//!   settled delivers the recorded outcome by §8.9 — the scope, a fresh `ScopeFailure` over the
-//!   identical failures Array (§10.7, F-34.3-074), or outcome-mediated cancellation (§8.8). A
-//!   delivered failure names its retained failures by 1-based position and presents a minimal
-//!   record (§27.6.4) as a `#minimal` `FailureDescription`, as a `Future`'s observation does.
+//!   settled delivers the recorded outcome by §8.9 — the scope, also where its owner cancelled it
+//!   (§10.7), a fresh `ScopeFailure` over the identical failures Array (§10.7, F-34.3-074), or
+//!   outcome-mediated cancellation (§8.8), as which the owner's own accepted cancellation is
+//!   delivered whatever the scope recorded but a failure. A delivered failure names its retained
+//!   failures by 1-based position and presents a minimal record (§27.6.4) as a `#minimal`
+//!   `FailureDescription`, as a `Future`'s observation does.
+//! - `scopeCancel` is the owner's cancellation of the scope itself (§10.5): it establishes the
+//!   scope-cancellation condition and answers at once, the owner going on. It is contained in the
+//!   scope: a join or an exit that finds it recorded returns.
 //! - The exit frame (E.6): a normal return, a valid non-local exit, an accepted cancellation and
 //!   a body failure all reach it — the unwinder stops there as at an `ensure:` activation, and
 //!   handler search for an `Error` stops at the boundary — and it runs the exit protocol masked:
@@ -79,8 +84,8 @@
 //! # Transactions (ADR-019 C.11; ADR-020 H)
 //!
 //! Little here runs inside a transaction's attempt, so the trusted stores keep `rt_set_slot`,
-//! whose debug check holds them to that (§16.6, §16.7.2): `scopeRun`, `scopeFork`, `scopeJoin`
-//! and the observations of scopes and scoped results are `Forbidden`, and the gate of
+//! whose debug check holds them to that (§16.6, §16.7.2): `scopeRun`, `scopeFork`, `scopeJoin`,
+//! `scopeCancel` and the observations of scopes and scoped results are `Forbidden`, and the gate of
 //! `Interpreter::send_in::<InAttempt>` refuses them before their functions run (with §10.6's
 //! reason, ADR-020 H.7), so no scope's exit frame is pushed inside an attempt. Since slice
 //! WS-F4.1 `collectionRun` and `reductionRun` are `Transactional` (ADR-020 H.1): inside an
@@ -1349,8 +1354,32 @@ fn push_join(interp: &Interpreter, process: &mut Process, call: &PrimCall, scope
     process.frames.last_mut().expect("just pushed").code = call.method(interp);
 }
 
-/// `TaskScope >> state` (`scopeState`, ADR-018 E.2, §10.9): the owner only; `#open`,
-/// `#settling`, `#settled` or `#exited`.
+/// `TaskScope >> cancel` (`scopeCancel`, §10.5; ADR-018's amendment "a scope's cancellation by its
+/// owner, and the start of a child's body"): the owner only, before the scope has exited. The scope carries the scope-cancellation
+/// condition from here on: its unfinished children are requested to cancel, a later fork is
+/// accepted and does not begin, and without a failure the scope records that its owner cancelled
+/// it. No effect once the outcome is recorded. It transfers no control and answers the scope: the
+/// owner's own cancellation state is not touched.
+pub fn prim_scope_cancel(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let scope = match checked_scope(interp, heap, process, call, "cancel")? {
+        Ok(scope) => scope,
+        Err(out) => return Ok(out),
+    };
+    interp.cancel_structured(scope, CancelSource::Scope);
+    ret(call.receiver(process))
+}
+
+/// `TaskScope >> state`, `isCancelled` and `recordedOutcome` (`scopeState`, ADR-018 E.2, §10.9):
+/// the owner only, without waiting. `state` is `#open`, `#settling`, `#settled` or `#exited`;
+/// `isCancelled` whether the scope carries the scope-cancellation condition (§10.5);
+/// `recordedOutcome` the recorded outcome's Symbol, `nil` before the scope has settled. After the
+/// exit the last two answer from the outcome the handle keeps: a scope that carried the condition
+/// recorded anything but success.
 pub fn prim_scope_state(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1370,9 +1399,36 @@ pub fn prim_scope_state(
             "only the scope's owner may inspect it (§10.9)",
         );
     }
-    let state = scope_index(heap, handle)
-        .and_then(|idx| interp.ledger.scope_state(idx))
-        .unwrap_or(ScopeState::Exited);
+    let record = scope_index(heap, handle).and_then(|idx| {
+        interp
+            .ledger
+            .with_scope(idx, |r| (r.state(), r.recorded, r.is_cancelled()))
+    });
+    let selector = call.selector(interp);
+    if symbol_is(heap, selector, b"isCancelled") {
+        let cancelled = match record {
+            Some((_, _, cancelled)) => cancelled,
+            None => {
+                let recorded = rt_slot(heap, handle, task_scope::RECORDED)?;
+                !symbol_is(
+                    heap,
+                    recorded,
+                    RecordedOutcome::Successful.symbol().as_bytes(),
+                )
+            }
+        };
+        return ret(interp.boolean(cancelled));
+    }
+    if symbol_is(heap, selector, b"recordedOutcome") {
+        return match record {
+            Some((_, Some(recorded), _)) => {
+                ret(interp.intern(heap, process, recorded.symbol().as_bytes())?)
+            }
+            Some((_, None, _)) => ret(interp.nil),
+            None => ret(rt_slot(heap, handle, task_scope::RECORDED)?),
+        };
+    }
+    let state = record.map_or(ScopeState::Exited, |(state, _, _)| state);
     ret(interp.intern(heap, process, state.symbol().as_bytes())?)
 }
 
@@ -1636,13 +1692,16 @@ impl Interpreter {
             self.scratch.truncate(mark);
             return Step::Error(VmError::Layout("a scope exit without its frame"));
         };
-        let Some((delivered, delivered_failure, aggregate_c)) = ledger.with_scope(scope, |r| {
-            (
-                r.delivered,
-                r.delivered_failure,
-                r.aggregate.cancellation.any(),
-            )
-        }) else {
+        let Some((delivered, delivered_failure, aggregate_c, accepted)) =
+            ledger.with_scope(scope, |r| {
+                (
+                    r.delivered,
+                    r.delivered_failure,
+                    r.aggregate.cancellation.any(),
+                    r.observed_acceptance(),
+                )
+            })
+        else {
             self.scratch.truncate(mark);
             return Step::Error(VmError::Layout("a scope exit without its scope"));
         };
@@ -1651,7 +1710,10 @@ impl Interpreter {
             ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(b))) => Some(b),
             _ => None,
         };
+        // The owner's own cancellation is delivered whatever the scope recorded: one its owner
+        // had cancelled contains that cancellation and no other (§10.5, §10.8).
         let cancelled = c_now
+            || accepted
             || matches!(
                 transfer,
                 ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled))
@@ -1785,11 +1847,12 @@ impl Interpreter {
     /// Delivers a settled operation's outcome from its join frame at `index` (E.5, §8.9, §10.7,
     /// §11.6, §12.7): a recorded failure as a fresh failure over the recorded entries (the
     /// cancellation incorporated), signalled to the owner's handlers unless its own cancellation is
-    /// under way ([`signal_failure`](Self::signal_failure)), a recorded cancellation — or a success
-    /// observed with a cancellation `c_now` this join accepted — as outcome-mediated cancellation
-    /// (§8.8), a success
-    /// as the operation's answer. A task scope's outcome is marked delivered and stays for
-    /// repeated joins; a collection's record is freed.
+    /// under way ([`signal_failure`](Self::signal_failure)), a recorded cancellation — or any other
+    /// outcome observed with a cancellation of the owner this join accepted — as outcome-mediated
+    /// cancellation (§8.8), a success as the operation's answer. A task scope its owner cancelled
+    /// answers as a successful one: that cancellation is contained in the scope (§8.9, §10.5,
+    /// §10.7). A task scope's outcome is marked delivered and stays for repeated joins; a
+    /// collection's record is freed.
     pub(crate) fn deliver_structured(
         &mut self,
         heap: &mut Heap,
@@ -1800,9 +1863,13 @@ impl Interpreter {
         c_now: bool,
     ) -> Step {
         let ledger = Arc::clone(&self.ledger);
-        let Some((recorded, aggregate_c)) =
-            ledger.with_scope(scope, |r| (r.recorded, r.aggregate.cancellation.any()))
-        else {
+        let Some((recorded, aggregate_c, accepted)) = ledger.with_scope(scope, |r| {
+            (
+                r.recorded,
+                r.aggregate.cancellation.any(),
+                r.observed_acceptance(),
+            )
+        }) else {
             return Step::Error(VmError::Layout("a delivery without its scope"));
         };
         let mut recorded = recorded.unwrap_or(RecordedOutcome::Failed);
@@ -1828,7 +1895,7 @@ impl Interpreter {
                 self.dispose_endpoints(heap, process, scope);
             }
         }
-        match (recorded, c_now) {
+        match (recorded, c_now || accepted) {
             (RecordedOutcome::Failed, _) => {
                 let failure = match self.structured_failure(
                     heap,
@@ -1850,14 +1917,15 @@ impl Interpreter {
                 pop_frame(process);
                 self.signal_failure(heap, process, failure)
             }
-            (RecordedOutcome::Cancelled, _) | (RecordedOutcome::Successful, true) => {
+            (RecordedOutcome::Cancelled, _)
+            | (RecordedOutcome::Successful | RecordedOutcome::CancelledByOwner, true) => {
                 ledger.with_scope_mut(scope, |r| r.delivered = true);
                 self.mark_scope_delivered(heap, scope);
                 self.release_operation(scope, kind);
                 pop_frame(process);
                 self.unwind(heap, process, Pending::Terminate(Termination::Cancelled))
             }
-            (RecordedOutcome::Successful, false) => {
+            (RecordedOutcome::Successful | RecordedOutcome::CancelledByOwner, false) => {
                 let answer = match self.successful_answer(heap, process, index, scope, kind) {
                     Ok(answer) => answer,
                     Err(e) => return Step::Error(e),

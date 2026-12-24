@@ -954,6 +954,17 @@ impl<'vm> Executor<'vm> {
         if let Some(idx) = process.child
             && !process.marked_running
         {
+            // The start of a task-scope child's body is a cancellation point (§8.2, §10.5): a fork
+            // whose scope carries the scope-cancellation condition by now settles cancelled, its
+            // body not begun. Only a fork is a child with a shared word; an independent child's
+            // first cancellation point stays its first send.
+            if process.cancel.is_sticky()
+                && let Some(step) = crate::exec::safepoint(self.interp, self.heap, &mut process)
+            {
+                self.end_run(pid, process, step);
+                self.ran = Some(pid);
+                return Progress::Ran(0);
+            }
             self.interp.ledger.mark_running(idx);
             process.marked_running = true;
         }
@@ -2020,6 +2031,16 @@ impl<'vm> Executor<'vm> {
             let interp: &Interpreter = self.interp;
             let heap: &mut Heap = self.heap;
             let sched = &self.sched;
+            if let Some((scope, position)) = fork
+                && !matches!(settled, Settled::Succeeded(_))
+            {
+                // §10.5: the scope carries the scope-cancellation condition before the outcome
+                // that establishes it becomes visible. An owner on another worker that has read
+                // the outcome forks into a cancelled scope.
+                ledger.cancel_for_member(scope, position, |pid| {
+                    sched.wake(pid);
+                });
+            }
             ledger.settle_child(
                 idx,
                 settled,

@@ -3,11 +3,12 @@ forks, the join and its delivery — the scope, a ScopeFailure by position, outc
 cancellation —, scoped results before and after settlement, the exit protocol of §10.8 — the
 children settled before run: answers, a body's Error turned into a ScopeFailure with that cause
 below the boundary, a caught join failure not signalled again, repeated joins over the identical
-failures —, the cancellation linkage of E.4 (a failure cancels the unfinished siblings, the
-owner's cancellation reaches the children before the owner settles), the scope state after exit,
-the owner-bound handle, the inherited bindings of E.9 and the injection rows 1, 2 and 7 of
-§27.6.10 (skipped without the cargo feature fault-injection). The conformance rows these shapes
-serve live in Conformance-Structured and Conformance-Exhaustion."
+failures —, the cancellation linkage of E.4 (the owner's cancellation reaches the children before
+the owner settles), the owner's cancel beside a body failure and beside its own cancellation
+(§10.8), the scope's state, condition and recorded outcome before and after exit (§10.9), the
+owner-bound handle, the inherited bindings of E.9 and the injection rows 1, 2 and 7 of §27.6.10
+(skipped without the cargo feature fault-injection). The conformance rows these shapes serve live
+in Conformance-Structured and Conformance-Exhaustion."
 Class {
 	#name : #TaskScopeTest,
 	#superclass : #TestCase,
@@ -312,23 +313,68 @@ TaskScopeTest >> testAForkBlockMayTakeItsChildAuthority [
 ]
 
 { #category : #tests }
-TaskScopeTest >> testASiblingFailureCancelsTheUnfinishedChildren [
-	"§10.5, E.4: a child failure requests the cancellation of the unfinished children; their
-	cleanups run and they settle before the join delivers; the failure keeps the cancellation."
-	| log answer |
+TaskScopeTest >> testABodyFailureAfterTheOwnersCancelIsSignalled [
+	"§10.8's table, 'Failure B, any': the owner's cancellation of its scope hides no failure of
+	the body. The scope failure's cause is the body's error; it names no child, for the
+	cancelled one is no failure, and keeps the cancellation information (§8.9)."
+	| failure |
+	failure := [ TaskScope run: [ :scope |
+			scope fork: [ 1 ].
+			scope cancel.
+			1 / 0 ] ]
+		on: ScopeFailure
+		do: [ :f | f return: f ].
+	self assert: (failure cause isKindOf: ZeroDivide).
+	self assert: failure failures isEmpty.
+	self assert: failure cancellation notNil
+]
+
+{ #category : #tests }
+TaskScopeTest >> testAnOwnerCancelledInTheBodyEndsWhateverItsScopeRecorded [
+	"§10.8's table, 'Accepted cancellation, cancelled by its owner': the owner cancels its scope
+	and is then cancelled itself, in the body. The exit settles the child and delivers the
+	owner's own cancellation."
+	| log task |
 	log := SharedStorage size: 2 initial: nil.
-	answer := TaskScope run: [ :scope |
-		| waiting failure |
-		waiting := scope fork: [
-			[ log at: 2 put: #waiting. Checkpoint await: #neverArrivesInTaskScopeTest ]
-				ensure: [ log at: 1 put: #cleanedUp ] ].
-		scope fork: [ [ (log at: 2) isNil ] whileTrue: [ Processor yield ]. 1 / 0 ].
-		failure := [ scope join. nil ] on: ScopeFailure do: [ :f | f return: f ].
-		{ failure. waiting outcome } ].
-	self assert: 1 equals: answer first failures size.
-	self assert: answer first cancellation notNil.
-	self assert: answer last isCancelled.
-	self assert: #cleanedUp equals: (log at: 1)
+	task := Task execute: [
+		TaskScope run: [ :scope |
+			scope fork: [ 1 ].
+			scope cancel.
+			log at: 1 put: #cancelledTheScope.
+			[ true ] whileTrue: [ Processor yield ] ].
+		log at: 2 put: #afterTheScope ].
+	self waitFor: log at: 1.
+	task cancel.
+	self assert: task observation awaitOutcome isCancelled.
+	self assert: (log at: 2) isNil
+]
+
+{ #category : #tests }
+TaskScopeTest >> testTheOwnerInspectsTheConditionAndTheRecordedOutcome [
+	"§10.9: whether the scope carries the scope-cancellation condition, and its recorded outcome,
+	before the scope settles, after it and after its exit. Asking delivers nothing (§10.7): the
+	failure is still signalled by the exit."
+	| var theScope failure |
+	TaskScope run: [ :scope |
+		theScope := scope.
+		scope fork: [ 1 ].
+		self deny: scope isCancelled.
+		self assert: scope recordedOutcome isNil.
+		scope join.
+		self deny: scope isCancelled.
+		self assert: #successful equals: scope recordedOutcome ].
+	self deny: theScope isCancelled.
+	self assert: #successful equals: theScope recordedOutcome.
+	failure := [ TaskScope run: [ :scope |
+			theScope := scope.
+			(scope fork: [ 1 / 0 ]) outcome.
+			self assert: scope isCancelled.
+			self assert: scope recordedOutcome isNil ] ]
+		on: ScopeFailure
+		do: [ :f | f return: f ].
+	self assert: 1 equals: failure failures size.
+	self assert: theScope isCancelled.
+	self assert: #failed equals: theScope recordedOutcome
 ]
 
 { #category : #tests }

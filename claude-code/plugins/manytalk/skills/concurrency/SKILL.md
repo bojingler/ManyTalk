@@ -124,6 +124,9 @@ TaskScope run: [ :scope |
 "=> 500542"
 ```
 
+An owner that has what it needs stops the rest with `scope cancel` and goes on: the join then
+returns once they have settled, and the owner is not cancelled.
+
 A failing child cancels its unfinished siblings (their `ensure:` blocks run) and the join signals
 a `ScopeFailure` whose `failures` describe the children's failures by position:
 

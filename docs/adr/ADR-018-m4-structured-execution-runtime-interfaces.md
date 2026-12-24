@@ -781,7 +781,8 @@ TaskScope run: [ :scope |
 is `fork:`, `fork:under:`, `forkAll:`, `forkAll:under:` (an atomic plan over an Array of blocks,
 answering an Array of `ScopedResult`s, §4.16.3), `join`, `state` and `isSettled`. A fork block
 takes no argument or one, the child's `ChildAuthority` (`allocationNamed:`, `allocations`,
-`leases`). No `cancel` is exposed (§10.9 "if exposed"; no row needs it).
+`leases`). `cancel`, `isCancelled` and `recordedOutcome` joined in 0.10.0 (the amendment "a scope's
+cancellation by its owner"); until then no `cancel` was exposed.
 
 **E.2 The scope record** (`mt-ledger`, `scopes` module): state (`Open`, `Settling`, `Settled`,
 `Exited`), kind (`Forks`, `Collect`, `Do`, `CollectTransfer`, `Fold`, `FixedTree`,
@@ -807,7 +808,7 @@ scope's cancellation word as its own request word, *sticky*: delivery records th
 accepted it instead of clearing the shared word (`Cancellation`, A.4). A structured child has no
 other source of requests — no `Task`, no capability — so the shared word costs the poll nothing;
 a fork's `ChildRecord` holds the same word (`ChildInit.requested`), and no handle can cancel one
-fork apart from its siblings.
+fork apart from its siblings: a request for a single fork is optional (§8.11.4) and not provided.
 The runtime sets the word when a child failure or cancellation is established, when the owner's
 cancellation is accepted, at body failure or cancellation (E.6), and on an operation-level
 failure; it then wakes every parked member (an allocation-free walk over the fork chain or the
@@ -1237,7 +1238,8 @@ an operation that parks its invoker `suspension`; both are Level 0 barriers.
 | `scopeRun` | `TaskScope class >> privateRun: aBlock` | E.2, E.6 | `TransactionEffectError`, `ResourceExhausted` | authority |
 | `scopeFork` | `TaskScope >> privateFork: aBlock plan: aPlanOrNil` (and `privateForkAll:plan:`) | E.3, B.3 | `OwnershipError`, `ScopeStateError`, `InvalidCapture`, `BoundaryViolation`, `InvalidFootprint`, `BorrowConflict`, `RegionSealed` (an allocation request into a sealed destination, C.1; WS-F3.6), `AllocationDelegationDepthExceeded`, `InvalidArgument`, `ResourceExhausted`, `TransactionEffectError` | authority |
 | `scopeJoin` | `TaskScope >> join` | E.5 | `OwnershipError`, `ScopeStateError` | suspension |
-| `scopeState` | `TaskScope >> state` | E.2 | `OwnershipError` | process state |
+| `scopeCancel` (0.10.0) | `TaskScope >> cancel` | E.4 as amended | `OwnershipError`, `ScopeStateError`, `TransactionEffectError` | authority |
+| `scopeState` | `TaskScope >> state`; since 0.10.0 `isCancelled` and `recordedOutcome`, told apart by the selector | E.2 | `OwnershipError` | process state |
 | `scopedResultValue`, `scopedResultOutcome` | `ScopedResult >> value`, `outcome` | E.7 | `OwnershipError`, `ScopeStateError`, `NoResult` | process state |
 | `collectionRun` | `Collection >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil` (and `ValueSequence`) | F.2–F.5 | as `scopeFork`, plus `TransferStateError` | suspension |
 | `reductionRun` | `privateReduce: aBlock initial: v structure: aSymbol plan: aPlanOrNil` | F.6 | as `collectionRun` | suspension |
@@ -4928,6 +4930,72 @@ refused as before (ADR-019 J.4).
 `ConformanceDefaultAllocationTest` (`defaultLease` under private allocation; F-34.3-550 waits for direct
 shared allocation) and `ConformanceLeaseReturnTest` (F-34.3-237 to 244, the transactions of a holder);
 `mt-interp`'s `an_allocation_lease_is_its_holders_alone`, under collector stress too.
+
+## Amendment: a scope's cancellation by its owner, and the start of a child's body (Foundation 0.10.0; slice scope, 2026-12-24)
+
+**Context.** The Foundation makes two things of a task scope baseline that E had left out or got
+wrong.
+
+- §10.5: the owner cancels its own scope, to stop the children it no longer needs, and goes on. The
+  cancellation is contained in the scope. 0.9.2 had no such operation. The only means were an
+  outcome that the join then delivered to the owner: a failure signalled for the purpose, or the
+  owner's own cancellation, which ends it.
+- §8.2, §10.5: the start of a task-scope child's body is a cancellation point, so a child forked
+  into a scope that carries the scope-cancellation condition does not begin. 0.9.2 accepted the
+  fork, as it must, and met the condition at the body's first send or backward jump. A body
+  without either (`[ 42 ]`, a store into a borrowed slot) ran to its end and settled as completed.
+
+**E.1.** `cancel` answers the scope; it requests, waits for nothing and transfers no control. For
+inspection (§10.9) `isCancelled` tells whether the scope carries the condition, whatever
+established it, and `recordedOutcome` answers the recorded outcome's Symbol, `nil` before the scope
+has settled. Neither marks the outcome delivered.
+
+**E.2.** The condition is no fifth state beside `Open`, `Settling`, `Settled` and `Exited`: an open
+scope that carries it stays open and accepts forks (§10.2). It lives where it did, in the scope's
+cancellation word (`ScopeRecord::cancel`), and its causes in the aggregate's `CancelInfo`, which
+gains the flag `scope_cancelled`, the O of §8.9. The recorded outcome gains its fourth value,
+`RecordedOutcome::CancelledByOwner`, `#cancelledByOwner` in the `TaskScope`'s slot. No object layout
+and no image format changes.
+
+A scope is *being cancelled* from the moment its word is set until it is `Settled`. The word goes
+from clear to set in one place, `ScopeRecord::cancel_members`, under the scope slab's lock, whatever
+the cause. What else must end with the children's right to go on is to be withdrawn there.
+
+**D.3 as amended.** A fork's settlement published its outcome and recorded it in the scope
+afterwards. An owner on another worker could read the failed fork's outcome in between and fork into
+a scope that did not carry the condition yet; a soak of F-34.3-411's test under the parallel
+executor met this once. The settlement of a fork that failed or was cancelled now sets the word first
+(`Ledger::cancel_for_member`), then publishes, then records and counts as before. The scope cannot
+settle in between, the fork being unsettled. A fork that succeeds takes the path it took.
+
+**E.4.** `cancel` is one more source of the condition (`CancelSource::Scope`). On a scope that
+carries it already the request wakes nobody again, and still makes the scope one its owner has
+cancelled. After the outcome is recorded it changes nothing (`Ledger::cancel_scope` answers false),
+the word included; after the exit it is `ScopeStateError`. No cancellation state of the owner is
+touched. The owner alone may ask, and not inside a transaction (§10.6, §10.9).
+
+**The start of a body.** The executor's first dispatch of a fork (`Executor::run_one`, where the
+child's record is marked running) takes the interpreter's safepoint before anything of the body
+runs. An accepted request settles the child as cancelled there: no `ensure:` of its body has been
+established, its grants return as at any settlement. It is asked once in a fork's life; no send,
+jump or allocation does more than before. A member of a collection or a reduction needs no such
+point: it enters its callback by a send. An independent child's first cancellation point stays its
+first send (§8.2 names the task scope's child alone).
+
+**E.5, E.6.** By §10.5's table the scope records failure over the owner's cancellation of the scope
+over cancellation over success. A join answers the scope for `#cancelledByOwner` as for
+`#successful`, and the exit completes the pending return. What is not contained passes as before: a
+failure, one of a child's cancellation cleanup included, and the owner's own cancellation. The
+latter can no longer be read off the recorded outcome, since a scope that its owner cancelled
+records that whatever happens to the owner. The first observation therefore asks whether the owner's
+request was accepted while the scope settled (`ScopeRecord::observed_acceptance`); a repeated one
+knows of the request it accepts itself.
+
+**Tests.** `ConformanceScopeTest` (F-34.3-411 to F-34.3-415, F-34.3-417, F-34.3-418, F-34.3-420 to
+F-34.3-423, F-34.3-425, and the handler's half of F-34.3-416), `TaskScopeTest`, `TransactionTest`,
+`mt_ledger::scopes`' unit tests, and `mt-interp/tests/structured.rs`, where a test's own primitive
+cancels one fork alone: the join delivers that scope's cancellation to the owner, and returns where
+the owner has cancelled the scope as well (§8.8, §10.5).
 
 ## Implementation notes of slice WS-K73 (what an execution holds as its own, 2026-12-08)
 

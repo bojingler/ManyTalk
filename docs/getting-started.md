@@ -698,6 +698,21 @@ So the owner may use one child's result while the others still run, and fork mor
 with it — `second value` before the join above would wait for the second child only.
 `isSettled` tells without waiting.
 
+`scope cancel` stops the children whose results are no longer needed, and the owner goes on: the
+join returns once they have settled, their `ensure:` blocks run.
+
+```smalltalk
+TaskScope run: [ :scope |
+    | quick answer |
+    quick := scope fork: [ 6 * 7 ].
+    scope fork: [ [ true ] whileTrue: [ Processor yield ] ].
+    answer := quick value.
+    scope cancel.
+    scope join.
+    answer ]
+"42"
+```
+
 A failing child cancels its unfinished siblings, and the join signals a `ScopeFailure` whose
 `failures` describe the children's failures by fork position — safe descriptions, never the
 child's exception object. The child's own unhandled-exception report goes to stderr:

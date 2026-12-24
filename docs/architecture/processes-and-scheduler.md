@@ -287,7 +287,8 @@ not (ADR-011 amendment; Foundation §8.8, §9.3 as revised on 2026-10-19; A11):
   is pending, which wins.
 - Structured joins and cancellation-only settlement keep delivering cancellation as control: a
   structured child is cancelled only through its operation's propagation, so that cancellation is
-  the invoker's own.
+  the invoker's own. The exception is a task scope that its owner cancelled: that cancellation is
+  contained in the scope (§8.9, §10.5).
 
 ## Actors
 
@@ -644,19 +645,31 @@ A structured operation is a scope record in the ledger (`mt_ledger::scopes`; WS-
 - its members by position and the unsettled count;
 - the inline aggregate: the earliest 16 failures by position whatever their arrival order, the rest
   counted, operation-level failures apart;
-- the recorded outcome of §8.9 and the owner's waiters.
+- the recorded outcome of §10.5 — failure over the owner's cancellation of the scope over
+  cancellation over success — and the owner's waiters.
+
+**The scope-cancellation condition** (§10.5; ADR-018's amendment of 0.10.0) is that word, set once,
+in `ScopeRecord::cancel_members` under the scope slab's lock: by a child's failure or cancellation,
+the owner's accepted cancellation, a failure of the body, or the owner's `cancel`. It is no state of
+the scope: an open scope that carries it stays open and accepts forks. The first dispatch of a fork
+(`Executor::run_one`) is a cancellation point, so such a fork settles cancelled without its body
+having begun. `cancel` is contained in the scope: the join answers the scope and the exit completes
+its return, unless a child failed or the owner itself was cancelled.
 
 A delivered failure names the members by 1-based position and presents a minimal record as a
 `#minimal` `FailureDescription`.
 
 **A fork's settlement.** A task scope's forks are child records that name the scope and their
 position. Each fork's settlement (`Executor::settle_from`, D.3) returns its leases, hands back an
-unspent tag credit, publishes its outcome into its `ScopedResult` and then records it in the scope;
-a failure or a cancellation sets the word, which wakes the running members.
+unspent tag credit, publishes its outcome into its `ScopedResult` and then records it in the scope.
+A failure or a cancellation sets the word before the publication (`Ledger::cancel_for_member`), so
+that an owner that has observed it forks into a cancelled scope; setting it wakes the running
+members.
 
 **The owner's join.** The owner joins in a `StructuredJoin` native frame, masked from its push to
 its pop, that accepts the owner's own cancellation as C (`Cancellation::accept_in_join`) and parks
-on `WaitReason::Scope` until the scope has settled.
+on `WaitReason::Scope` until the scope has settled. That acceptance is delivered whatever the scope
+records (`ScopeRecord::observed_acceptance`), a failure excepted.
 
 **The scope's exit.** `TaskScope run:` runs its block above a `ScopeExit` frame
 (`mt_interp::structured`):
