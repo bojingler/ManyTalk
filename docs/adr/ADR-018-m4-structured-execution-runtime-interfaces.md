@@ -658,6 +658,9 @@ answering invalid from then on (G.3).
 *Note (0.10.0; §4.11.4).* The holder reads the specifications under its own authority: what it may not
 read, the Array or a pair in it, is an `OwnershipError`, and `InvalidFootprint` says that a
 specification it can read is malformed. An unreadable pair answered `InvalidFootprint` until 0.9.2.
+The specifications, the indices and each pair are an `Array` or an array literal, asked by class, and a
+pair has exactly two elements. Until 0.9.2 any object with slots was read as one: `{ 2 to: 4 }` gave the
+range from 2 with 4 elements. A mutable Array is taken: it is read at once and not kept.
 *Note (M6; ADR-020 H.5, I.6; D35, question 8; slice WS-A10.2).* Inside a transaction temporary
 footprints are established only over an allocation lease of the current transaction — a member's
 transaction-local lease, explicit or default —, as attempt-local runtime bookkeeping: the attempt

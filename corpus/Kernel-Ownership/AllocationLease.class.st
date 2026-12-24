@@ -106,7 +106,7 @@ AllocationLease >> temporaryDisjointRangesOf: anObject specifications: specifica
 	"Establish temporary range footprints over anObject, an object of the lease's current fresh
 	storage (consolidated storage included, a live descendant's excluded), one per { first. count }
 	specification of 1-based indexed slots, all or none; answers their FootprintDescriptors
-	(§4.23.4). The holder only (OwnershipError); InvalidFootprint for an object outside the fresh
+	(§4.23.4). The specifications and each pair are Arrays or array literals. The holder only (OwnershipError); InvalidFootprint for an object outside the fresh
 	storage or malformed, out-of-range or overlapping specifications; BorrowConflict where a live
 	grant covers a slot. Describing lends nothing: borrow the descriptors through a plan. Inside a
 	transaction only over a lease of the transaction itself — a member's transaction-local or

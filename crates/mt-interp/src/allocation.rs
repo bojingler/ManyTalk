@@ -1242,7 +1242,8 @@ fn unread_specification(
 /// established all or none and answered as read-only `FootprintDescriptor`s — `#range`
 /// descriptors for `{ first. count }` specifications (1-based indexed slots), `#slot`
 /// descriptors for named reference slots (1-based, the `instVarAt:` numbering) — whose hidden
-/// `LEASE` slot names the issuing lease. The holder only, while the lease lives
+/// `LEASE` slot names the issuing lease. The specifications, and each pair, are an Array or an array
+/// literal, asked by class: an Interval or a Point has slots too. The holder only, while the lease lives
 /// (`OwnershipError`), and so is what the holder may not read of the specifications; a malformed
 /// or out-of-range specification, overlapping ones, or an object
 /// outside the lease's current fresh storage are `InvalidFootprint` (§4.23.3: a live descendant's
@@ -1300,7 +1301,7 @@ pub(crate) fn temporary_footprints(
                 "a temporary footprint describes reference slots of an object (§4.23.3)",
             ));
         }
-        if !specs.is_reference() || !heap.format(specs).holds_oops() {
+        if !interp.is_array(heap, specs) {
             return Err(invalid("the specifications are an Array"));
         }
         let fixed = heap
@@ -1314,17 +1315,22 @@ pub(crate) fn temporary_footprints(
         let mut spans = Vec::with_capacity(n);
         for element in elements {
             if ranges {
-                if !element.is_reference() || !heap.format(element).holds_oops() {
-                    return Err(invalid("a range specification is { first. count }"));
+                const PAIR: &str = "a range specification is { first. count }";
+                if !interp.is_array(heap, element) {
+                    return Err(invalid(PAIR));
                 }
-                let pair = crate::primitives::read_arguments(interp, heap, process, element, 2)
-                    .map_err(|fault| {
-                        unread_specification(fault, "a range specification is { first. count }")
-                    })?;
+                // The authority over the pair is asked before its size; a third element is one too
+                // many.
+                let n = interp.logical_len(heap, element).min(3);
+                let pair = crate::primitives::read_arguments(interp, heap, process, element, n)
+                    .map_err(|fault| unread_specification(fault, PAIR))?;
+                let &[first, count] = pair.as_slice() else {
+                    return Err(invalid(PAIR));
+                };
                 let (Some(first), Some(count)) =
-                    (pair[0].small_integer_value(), pair[1].small_integer_value())
+                    (first.small_integer_value(), count.small_integer_value())
                 else {
-                    return Err(invalid("a range specification is { first. count }"));
+                    return Err(invalid(PAIR));
                 };
                 if first < 1 || count < 0 || (first - 1 + count) as usize > indexed {
                     return Err(invalid(

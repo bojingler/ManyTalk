@@ -125,6 +125,36 @@ AllocationLeaseTest >> testAStructuredPlanNamesItsLeasesOnce [
 ]
 
 { #category : #tests }
+AllocationLeaseTest >> testSpecificationsAreArraysOfPairs [
+	"§4.23.3, §4.23.4, §4.11.4: the specifications, and each { first. count } among them, are an Array
+	or an array literal, a pair of exactly two elements. An Interval or a Point has fields and is not
+	one: InvalidFootprint, and nothing is established. The indices of named slots likewise."
+	| region seen |
+	region := OwnedRegion create.
+	seen := TaskScope run: [ :scope |
+		(scope
+			fork: [ :authority | | lease array link faultOf |
+				lease := authority allocationNamed: #growth.
+				array := lease allocateDuring: [ Array new: 8 ].
+				link := lease allocateDuring: [ OrderedCollection new ].
+				faultOf := [ :aBlock | [ aBlock value. #ok ] on: Error do: [ :e | e return: e class name asSymbol ] ].
+				({ { 2 to: 4 }. { 2 @ 3 }. { 2 -> 3 }. { #(2 3 9) }. { #(2) }. { #() }. { #(1 2). 4 to: 5 }. 1 to: 2.
+					#(2 3) -> #(5 1) } collect: [ :specifications |
+						faultOf value: [ lease temporaryDisjointRangesOf: array specifications: specifications ] ])
+				, ({ 1 to: 2. 1 @ 2. 1 -> 2 } collect: [ :indices |
+						faultOf value: [ lease temporarySlotsOf: link indices: indices ] ])
+				, { faultOf value: [ lease temporaryDisjointRangesOf: array specifications: { { 1. 2 }. #(3 2) } ].
+					faultOf value: [ lease temporaryDisjointRangesOf: array specifications: #(#(5 1) #(6 1)) ].
+					faultOf value: [ lease temporaryDisjointRangesOf: array specifications: #() ].
+					faultOf value: [ lease temporarySlotsOf: link indices: { 1. 2 } ].
+					faultOf value: [ lease temporarySlotsOf: link indices: #(1 2) ] } ]
+			under: (AllocationRequest into: region named: #growth)) value ].
+	self assert: 17 equals: seen size.
+	1 to: 12 do: [ :i | self assert: i -> #InvalidFootprint equals: i -> (seen at: i) ].
+	13 to: 17 do: [ :i | self assert: i -> #ok equals: i -> (seen at: i) ]
+]
+
+{ #category : #tests }
 AllocationLeaseTest >> testSpecificationsLentAwaySignalAccessSuspended [
 	"The holder of a lease lent the specifications, or one pair of them, to a child of its own: they
 	are suspended, not malformed, and it has authority over them (§4.15.6, §4.11.4)."

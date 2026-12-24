@@ -840,7 +840,9 @@ impl Encoder<'_> {
     /// The built-in extraction of a kernel projection (`mt_boot::KERNEL_PROJECTIONS`): the
     /// logical elements of a collection with `#size`, a dictionary's associations, a builder's
     /// `#contents`, a stream's `#collection`, `#position` and `#readLimit`. Layouts are found by
-    /// instance-variable name; a layout the encoder does not recognise lists no fields.
+    /// instance-variable name; a layout the encoder does not recognise lists no fields. The `array`
+    /// of a collection is an `Array` or an array literal: with anything else there, which only
+    /// reflection can put, the layout is not recognised.
     #[allow(clippy::too_many_arguments)]
     fn kernel_fields(
         &mut self,
@@ -897,7 +899,7 @@ impl Encoder<'_> {
                         let (Some(array), Some(first), Some(last)) = (array, first, last) else {
                             return Ok(Ok(()));
                         };
-                        if !array.is_reference() || !heap.format(array).holds_oops() {
+                        if !interp.is_array(heap, array) {
                             return Ok(Ok(()));
                         }
                         if !self.readable(interp, heap, process, array) {
@@ -913,9 +915,7 @@ impl Encoder<'_> {
                     }
                     _ => {
                         let array = slot_of(self, interp, heap, process, "array")?;
-                        let Some(array) =
-                            array.filter(|a| a.is_reference() && heap.format(*a).holds_oops())
-                        else {
+                        let Some(array) = array.filter(|a| interp.is_array(heap, *a)) else {
                             return Ok(Ok(()));
                         };
                         if !self.readable(interp, heap, process, array) {
@@ -944,9 +944,7 @@ impl Encoder<'_> {
             }
             KernelKind::Dictionary => {
                 let array = slot_of(self, interp, heap, process, "array")?;
-                let Some(array) =
-                    array.filter(|a| a.is_reference() && heap.format(*a).holds_oops())
-                else {
+                let Some(array) = array.filter(|a| interp.is_array(heap, *a)) else {
                     return Ok(Ok(()));
                 };
                 if !self.readable(interp, heap, process, array) {

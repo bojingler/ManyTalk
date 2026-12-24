@@ -352,6 +352,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   an array literal or a read-only Array: `(1 to: 5 by: 2) asArray asReadOnlyCopy`. For one value that
   is no sequence declare `#completedValue`. In an export projection the object is described as in a
   `#projection` field.
+- **The specifications of temporary footprints are Arrays** (§4.23.3, §4.23.4; ADR-018 C.7).
+  `temporaryDisjointRangesOf:specifications:` read any object with fields as a pair, and only the first
+  two of them: `{ 2 to: 4 }` gave a range of four elements from 2 on, and `{ #(2 3 9) }` passed. These
+  now signal `InvalidFootprint`, as does anything but an Array for the specifications themselves and for
+  the indices of `temporarySlotsOf:indices:`. Write `{ { 2. 3 } }` or `#(#(2 3))`.
+- **An export projection reads the elements of a collection from an Array only** (ADR-016). An ordered
+  collection, a set or a dictionary whose internal array was replaced by another object, which reflection
+  alone can do, was described with that object's fields as its elements. It is now described without
+  elements, as any layout is that the encoder does not recognise.
 - **A process that ends without claiming a transfer result cancels its producer** (§4.20.2, §4.20.4;
   ADR-011's amendment), as `TransferReceiver >> abandon` always did. The producer used to run to its
   end for a result nobody could claim, and one that waited for something that never came stayed for

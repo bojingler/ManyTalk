@@ -515,6 +515,9 @@ given.
   encoder does not run (§19.11.5).
 - **The other kinds had no such gap.** `#optional`, `#completedValue`, `#survivingReference` and the
   elements of a sequence carry a value or a reference whole.
+- **The `array` of a kernel layout is asked in the same way** (*Kernel projections*). An
+  `OrderedCollection`, a set or a dictionary has its elements in an `Array` or an array literal. With
+  anything else there the layout is one that the encoder does not recognise, and it lists no fields.
 
 ## Open questions
 

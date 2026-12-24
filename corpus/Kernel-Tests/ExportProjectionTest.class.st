@@ -319,6 +319,30 @@ ExportProjectionTest >> testOnlyAnArrayIsABoundedSequence [
 ]
 
 { #category : #tests }
+ExportProjectionTest >> testOnlyAnArrayHoldsTheElementsOfACollection [
+	"ADR-016: a kernel layout that the encoder does not recognise lists no fields. Reflection can put
+	any object where a collection has its array; an Interval there is no storage of elements, and its
+	fields are not described as such."
+	| ordered set dictionary |
+	ordered := OrderedCollection withAll: #(1 2 3).
+	set := Set withAll: #(1 2 3).
+	dictionary := Dictionary new.
+	dictionary at: 1 put: 2.
+	self assert: ((self describe: ordered) fieldAt: #elements) equals: { 1. 2. 3 }.
+	self assert: ((self describe: set) fieldAt: #size) equals: 3.
+	self assert: ((self describe: dictionary) fieldAt: #size) equals: 1.
+	ordered instVarNamed: 'firstIndex' put: 1.
+	ordered instVarNamed: 'lastIndex' put: 3.
+	{ ordered. set. dictionary } do: [ :collection | | described |
+		collection instVarNamed: 'array' put: (1 to: 5 by: 2).
+		described := self describe: collection.
+		self assert: described className == collection class name.
+		self assert: described fieldNames isEmpty ].
+	ordered instVarNamed: 'array' put: #(4 5 6).
+	self assert: ((self describe: ordered) fieldAt: #elements) equals: { 4. 5. 6 }
+]
+
+{ #category : #tests }
 ExportProjectionTest >> testNodeBudgetTruncates [
 	"ProjectionNodeBudgetFixture declares #nodes 6, counting every description and every encoded
 	value: the fixture (1), its items field (2), the collection's description (3) and three
