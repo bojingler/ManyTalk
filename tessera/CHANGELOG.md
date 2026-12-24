@@ -41,6 +41,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   a connection without waiting, holds it to the opening bound and the opening deadline, takes and
   returns its place in the pools, carries frames only once both proofs verified, and closes where a
   floor refuses either credential. It runs over a stand-in until the carrier of slice 7c is there.
+- **A second implementation of the machine trust** (slice 7j; §7.10, "Two independent peers"):
+  [tools/second_peer](tools/second_peer/README.md), in Python over OpenSSL, written from the
+  specification alone by an author who read nothing of the port. It opens channels, enrolls and
+  rotates keys, acts as an issuer, and plays 71 hostile variants. The run against the port comes
+  once the port enrolls (slice 7f).
 - **Malformed signed bytes are refused as such**: a credential, a floor, a statement or a proof whose
   signed part is no canonical encoding is a `TesseraTrustRefused`, where the decoder's own error
   came through before.

@@ -5726,3 +5726,24 @@ connections, and the node loop will pass the carrier's exporter there.
   accepting a protocol message" (§6.5.4). A responder also refuses bytes that came behind an opening
   message it has not answered. An initiator cannot tell such bytes from the first ones of an open
   channel, since the responder is done once it has answered.
+
+## Implementation notes of slice 7j (the second peer; TM7; 2026-12-24)
+
+§7.10 asks for two peers that share no code above the primitives. The second is
+`tessera/tools/second_peer`, about 3,500 lines of Python over the OpenSSL that Python is linked to,
+written from the specification and edition 16 alone: its author read neither the port nor its
+documents (T27). A change made to it only so that it agrees with the port would take the worth from
+the gate, so a disagreement is settled by the specification's text or by a finding.
+
+- **What it holds to.** Every `TS` vector of edition 16, the two contexts of edition MT-3, and cases
+  published with FIPS 204, FIPS 205 and RFC 10073, each named with its source.
+- **What it needs.** OpenSSL 3.5 or later, for ML-DSA, SLH-DSA and the hybrid key agreement. Its tests
+  skip on an older one and say which algorithm is missing, so a check on such a machine does not show
+  them.
+- **Where the two read the text apart.** Its README lists its readings. Four concern the
+  specification rather than the port and went to the administrator: what the initiator's proof names,
+  an excluded machine's old key after the epoch has advanced, the identity of the issuer's machine at
+  an enrollment, and revocations that a floor drops. The first is a difference on the wire: the port
+  names no credential there, the second peer the one it met last. The run waits for the answer.
+- **Frames.** Inside a channel the specification fixes no message, so the run uses echoed frames of a
+  length in four bytes and the bytes, which the port's side of the harness has to answer too.
