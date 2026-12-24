@@ -2,7 +2,8 @@
 ADR-019 I, P, Q.1): AccessSuspended for authority a live ordinary grant suspends, told apart from
 missing authority and received by OwnershipError handlers (F-34.3-215); waiting writes under a
 read-only borrow proceeding, revalidated, in the order they began waiting once the borrow returns
-(F-34.3-216, orders waitingWritersInOrder and waiterRevalidates); a waiting access whose
+(F-34.3-216, orders waitingWritersInOrder and waiterRevalidates), and a waiting read that does not
+wait behind them (F-34.3-435); a waiting access whose
 suspending grant its own execution or a structured ancestor holds failing at once (F-34.3-217);
 and a waiting write cancelled while queued (F-34.3-218, order cancelWaitingWrite); and the waiting
 accesses of a transaction, published with it (F-34.3-446, order waitingAccessInATransaction). The writers
@@ -28,11 +29,13 @@ ConformanceSuspendedAccessTest class >> awaitWrite: aValue into: aReference name
 { #category : #tasks }
 ConformanceSuspendedAccessTest class >> awaitWriteUnderOwnBorrowInto: aReference log: aLog [
 	"F-34.3-217's child, which holds a read-only borrow of aReference's storage: its own waiting
-	write, then its fork's, each logged as the fault it ended with."
+	write, logged as the fault it ended with, a waiting read, which its borrow does not suspend,
+	and its fork's waiting write."
 	| inner |
 	ConformanceSharedAccessCase
 		logEntry: (ConformanceSharedAccessCase faultOf: [ aReference awaitAt: 1 put: #child ])
 		in: aLog.
+	ConformanceSharedAccessCase logEntry: (aReference awaitAt: 1) in: aLog.
 	inner := TaskScope run: [ :scope |
 		| grandchild |
 		grandchild := scope fork: [ ConformanceSharedAccessCase faultOf: [ aReference awaitAt: 1 put: #grandchild ] ].
@@ -45,7 +48,7 @@ ConformanceSuspendedAccessTest class >> awaitWriteUnderOwnBorrowInto: aReference
 { #category : #tests }
 ConformanceSuspendedAccessTest >> testASuspendedAccessIsAnOwnershipErrorOfItsOwnKind [
 	<conforms: 'F-34.3-215'>
-	| region data other part log flag |
+	| region data other holder part held log flag |
 	"§34.3 'an ordinary access suspended by an ordinary grant signaling AccessSuspended,
 	distinguishable from missing authority and received by an OwnershipError handler' (§4.11.4,
 	§4.15.4, §4.15.6; ADR-019 I.1): the owner lends the subregion holding data exclusively. While
@@ -53,14 +56,17 @@ ConformanceSuspendedAccessTest >> testASuspendedAccessIsAnOwnershipErrorOfItsOwn
 	authority is present and suspended: with the grant removed the access would be admitted —,
 	which an OwnershipError handler receives. The child reaches other, an object of a subregion
 	nobody lent it, through data: its access faults with OwnershipError, authority it never had,
-	and not AccessSuspended. The owner's access to other works meanwhile, and after the child
-	settled the owner reaches data again."
+	and not AccessSuspended. So does a second child's access to data itself, which is lent, but not
+	to that child, which found it in an object it has borrowed. The owner's access to other works
+	meanwhile, and after the children settled the owner reads and writes data again."
 	region := OwnedRegion create.
 	data := region allocateDuring: [ Array new: 2 ].
 	other := region allocateDuring: [ Array new: 1 ].
 	data at: 1 put: other.
+	holder := region allocateDuring: [ Array with: data ].
 	part := region registerSubregionContaining: (Array with: data).
 	region registerSubregionContaining: (Array with: other).
+	held := region registerSubregionContaining: (Array with: holder).
 	log := self newLog.
 	flag := self newFlag.
 	TaskScope run: [ :scope |
@@ -81,11 +87,20 @@ ConformanceSuspendedAccessTest >> testASuspendedAccessIsAnOwnershipErrorOfItsOwn
 		self assert: ([ data at: 1. false ] on: OwnershipError do: [ :e | e return: (e isKindOf: OwnershipError) ]).
 		other at: 1 put: #ownerWrites.
 		self assert: #ownerWrites equals: (other at: 1).
+		scope
+			fork: [
+				ConformanceSharedAccessCase
+					logEntry: (ConformanceSharedAccessCase faultOf: [ (holder at: 1) at: 1 ])
+					in: log ]
+			under: (BorrowRequest readOnly: held).
+		self waitUntil: [ (self entriesOf: log) size = 3 ].
 		flag at: 1 put: 1.
 		scope join ].
-	self assert: { #OwnershipError. #holding } equals: (self entriesOf: log).
+	self assert: { #OwnershipError. #holding. #OwnershipError } equals: (self entriesOf: log).
 	self assert: (data at: 1) == other.
-	self assert: (data at: 2) isNil
+	self assert: (data at: 2) isNil.
+	data at: 2 put: #owner.
+	self assert: #owner equals: (data at: 2)
 ]
 
 { #category : #tests }
@@ -128,15 +143,18 @@ ConformanceSuspendedAccessTest >> testAWriteUnderAReadOnlyBorrowIsSuspended [
 { #category : #tests }
 ConformanceSuspendedAccessTest >> testWaitingWritesProceedInTheOrderTheyBeganWaiting [
 	<conforms: 'F-34.3-216'>
+	<conforms: 'F-34.3-435'>
 	| control writer log flag script var first var second |
 	"§34.3 'a waiting shared-storage write suspended by an ordinary read-only borrow proceeding,
 	revalidated, once the borrow returns, waiting writes proceeding in the order they began
 	waiting', order waitingWritersInOrder (§4.14.2; ADR-019 I.2): while a child holds a read-only
 	borrow of a storage, task W1 and then task W2 — the script lets W2 begin only after W1 has
 	queued (#awaitParked) — write the storage's cell with awaitAt:put:, and both wait (#access)
-	with the cell unchanged. The child's settlement returns the borrow (#leaseReturned): W1 is
-	woken, revalidates and writes, and its exit passes the turn to W2, which writes after it — the
-	cell ends with W2's value; each write ran once (two #awaitBeforeAccess) and nothing raised."
+	with the cell unchanged. A waiting read of the cell, which no read-only borrow suspends, is
+	performed at once though writers wait (F-34.3-435). The child's settlement returns the borrow
+	(#leaseReturned): W1 is woken, revalidates and writes, and its exit passes the turn to W2, which
+	writes after it — the cell ends with W2's value; each write ran once (two #awaitBeforeAccess)
+	and nothing raised."
 	control := SharedStorage managedSize: 1 initial: #initial.
 	writer := control readWrite.
 	log := self newLog.
@@ -162,6 +180,7 @@ ConformanceSuspendedAccessTest >> testWaitingWritesProceedInTheOrderTheyBeganWai
 				(self isProcessNamed: 'w1of216' waitingOn: #access)
 					and: [ self isProcessNamed: 'w2of216' waitingOn: #access ] ].
 			self assert: #initial equals: (writer at: 1).
+			self assert: #initial equals: (writer awaitAt: 1).
 			flag at: 1 put: 1.
 			scope join ].
 		self assert: #w1 equals: first observation value.
@@ -229,7 +248,8 @@ ConformanceSuspendedAccessTest >> testAWaiterHoldingTheSuspendingGrantFailsAtOnc
 	holding a read-only borrow of a storage writes it with awaitAt:put:, and so does a fork of the
 	child's own scope. The grant returns only when the child settles, which waits for both, so
 	each access signals AccessSuspended at once — neither waits, nothing is queued (no
-	#awaitParked) — and the cell keeps its value."
+	#awaitParked) — and the cell keeps its value. The child's waiting read is performed at once: a
+	read-only borrow suspends no read."
 	control := SharedStorage managedSize: 1 initial: #initial.
 	writer := control readWrite.
 	log := self newLog.
@@ -238,7 +258,7 @@ ConformanceSuspendedAccessTest >> testAWaiterHoldingTheSuspendingGrantFailsAtOnc
 			fork: [ ConformanceSuspendedAccessTest awaitWriteUnderOwnBorrowInto: writer log: log ]
 			under: (BorrowRequest readOnly: control footprint).
 		scope join ].
-	self assert: { #AccessSuspended. #AccessSuspended } equals: (self entriesOf: log).
+	self assert: { #AccessSuspended. #initial. #AccessSuspended } equals: (self entriesOf: log).
 	self assert: 0 equals: (self arrivalsAt: #awaitParked).
 	self assert: #initial equals: (writer at: 1)
 ]

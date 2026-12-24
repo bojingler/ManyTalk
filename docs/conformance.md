@@ -1011,7 +1011,8 @@ the matrix. The rows' tests are WS-D3's `corpus/Conformance-Actors`; example 6 i
 `Examples-ProgrammingModel.Example06ActorWaitCycle` with its narrative in
 `docs/programming-model/06-actor-wait-cycle.md`. The first versions of the row tests that WS-A4
 wrote in `Kernel-Tests.ActorTest` carry no `<conforms:>` pragma and stay there as runtime tests,
-so each row is proven once.
+so each row is proven once. Three of them checked nothing that the row's test does not, and went on
+2026-12-24.
 
 ### Vocabulary
 

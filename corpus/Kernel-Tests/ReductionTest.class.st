@@ -58,18 +58,6 @@ ReductionTest >> testAFailedNodeMakesItsDependentsUnrunnable [
 ]
 
 { #category : #tests }
-ReductionTest >> testTreeFailuresAreOrderedInPostorder [
-	"§12.7: a fixed tree's failures by left-to-right postorder, 1-based: over initial, 1, 2, 3, 4
-	the node (0 1) is position 1 and the node (2 3) position 2."
-	| failure |
-	failure := [ #(1 2 3 4) parallelReduceFixed: [ :a :b | a = 2 ifTrue: [ 1 / 0 ]. a + b ] initial: 0 ]
-		on: ReductionFailure
-		do: [ :f | f return: f ].
-	self assert: #fixedTree equals: failure kind.
-	self assert: #(2) asArray equals: failure positions
-]
-
-{ #category : #tests }
 ReductionTest >> testAnIntermediateMustCrossToItsConsumer [
 	"§12.6, F.6: an intermediate that may not cross to the node consuming it fails its node: over
 	the leaves 0, 1, 2 the node (0 1) answers a mutable OrderedCollection to the root."

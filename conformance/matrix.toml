@@ -3391,7 +3391,7 @@ text = "a waiting read proceeding under a read-only borrow that keeps an earlier
 source = "spec/foundation_specification.md:14822"
 class = "B"
 stage = 1
-tests = ["Kernel-Tests.AwaitAccessTest>>testWaitingWritersProceedInTheOrderTheyBeganWaiting"]
+tests = ["Conformance-SharedAccess.ConformanceSuspendedAccessTest>>testWaitingWritesProceedInTheOrderTheyBeganWaiting"]
 status = "planned"
 
 [[requirement]]

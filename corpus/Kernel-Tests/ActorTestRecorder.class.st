@@ -271,21 +271,6 @@ ActorTestRecorder >> buildReply [
 	^ TransferResult build: [ Array with: #builtByTheActor ]
 ]
 
-{ #category : #transfer }
-ActorTestRecorder >> coordinateTransferTo: anActorReference [
-	"F-34.3-116's retained alias: an independent coordinator created in this turn builds a unit
-	of its own and sends it to anActorReference in an envelope; afterwards the coordinator's
-	alias into the transferred unit faults — the coordinator gains no actor authority — and it
-	reports the outcome as a later message."
-	| me |
-	me := Actor current.
-	Task execute: [ | envelope outcome |
-		envelope := TransferResult build: [ Array with: #fromCoordinator ].
-		anActorReference send: #receive: with: envelope.
-		outcome := [ envelope root at: 1. #readable ] on: OwnershipError do: [ :e | e return: #ownershipError ].
-		me send: #coordinated: with: outcome ]
-]
-
 { #category : #lifecycle }
 ActorTestRecorder >> closeSelf [
 	"A turn that closes its own actor (§15.7; ADR-017 E.2): its own cancellation is requested

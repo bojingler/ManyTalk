@@ -658,34 +658,6 @@ ActorTest >> testCancellingAWaitingSenderAcceptsNothing [
 ]
 
 { #category : #tests }
-ActorTest >> testAcceptanceBeforeCancellationKeepsTheMessage [
-	"C-6-008, acceptance first (Companion §3.4): the woken sender's request is accepted and its
-	reply handle established before the pending cancellation is delivered to the sender, which
-	then unwinds; the accepted message still runs."
-	| script log flag recorder var sender |
-	script := ScheduleScript named: #acceptedFirst.
-	script checkpoint: #cancelSent.
-	script checkpoint: #actorAccepted for: 'acceptedSender'.
-	script order: #cancelSent before: #actorAccepted.
-	log := self newLog.
-	flag := SharedStorage size: 1 initial: 0.
-	recorder := (self recorderOn: log named: 'accepting' capacity: 1 admission: #wait reporter: nil) reference.
-	self runSchedule: script during: [
-		recorder send: #holdUntil: with: flag.
-		self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
-		recorder send: #note: with: #queued.
-		sender := Task execute: [ Processor activeProcess name: 'acceptedSender'. recorder request: #note: with: #accepted. #sent ].
-		self waitUntil: [ self isProcessNamed: 'acceptedSender' waitingOn: #mailbox ].
-		flag at: 1 put: 1.
-		self waitUntil: [ self isProcessNamed: 'acceptedSender' waitingOn: #checkpoint ].
-		sender cancel.
-		Checkpoint reach: #cancelSent.
-		self assert: sender awaitOutcome isCancelled ].
-	self settle: recorder.
-	self assert: #(#holdStarted #holdEnded #queued #accepted) asArray equals: (self entriesOf: log) asArray
-]
-
-{ #category : #tests }
 ActorTest >> testClosingWakesWaitingSendersAndDrainsTheMailbox [
 	"C-6-009 (without a transfer), §15.7: closing an actor whose turn runs, with a queued
 	request, a queued one-way message and two senders waiting for capacity: both senders learn
@@ -991,30 +963,6 @@ ActorTest >> testEnvelopesAreAllOrNone [
 ]
 
 { #category : #tests }
-ActorTest >> testFullMailboxRefusesAnEnvelopeWithoutTransfer [
-	"C-6-007: a full rejecting mailbox refuses a send carrying a TransferResult with
-	MailboxFull; nothing transfers — the sender still owns the region and can unseal the unit —
-	and the ledger is as it was (Companion §3.2, §3.5)."
-	| log flag actor envelope before |
-	log := self newLog.
-	flag := SharedStorage size: 1 initial: 0.
-	actor := (self recorderOn: log named: 'fullForEnvelopes' capacity: 1 admission: #reject reporter: nil) reference.
-	actor send: #holdUntil: with: flag.
-	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
-	actor send: #note: with: #queued.
-	envelope := self newEnvelope: #stays.
-	before := self quiescentLedgerCounts.
-	self should: [ actor send: #receive: with: envelope ] raise: MailboxFull.
-	self assert: before equals: RuntimeDiagnostics ledgerCounts.
-	self assert: #stays equals: (envelope root at: 1).
-	envelope unit unseal.
-	flag at: 1 put: 1.
-	self waitUntil: [ (self entriesOf: log) includes: #queued ].
-	self settle: actor.
-	self assert: #(#holdStarted #holdEnded #queued) asArray equals: (self entriesOf: log) asArray
-]
-
-{ #category : #tests }
 ActorTest >> testCancelledWaitingSenderTransfersNothing [
 	"C-6-008 (transfer leg, cancellation first): a sender waiting with an envelope and cancelled
 	before acceptance transfers nothing; the actor never receives the envelope."
@@ -1078,21 +1026,4 @@ ActorTest >> testTransferReplyMovesThroughTheReceiver [
 	self assert: task value isNil.
 	self assert: receiver isClaimed.
 	self should: [ actor request: #buildReply withArguments: #() transferTo: receiver ] raise: TransferStateError
-]
-
-{ #category : #tests }
-ActorTest >> testCoordinatorKeepsNoAuthorityOverWhatItTransferred [
-	"F-34.3-116 (retained alias): a coordinator created in a turn that sends a unit to an actor
-	keeps no authority over it — its retained alias faults with OwnershipError — and the
-	receiving actor owns the unit."
-	| log reports coordinatorHome receiving |
-	log := self newLog.
-	reports := self newLog.
-	coordinatorHome := self recorderOn: reports named: 'coordinatorHome'.
-	receiving := self recorderOn: log named: 'receivingFromCoordinator'.
-	coordinatorHome send: #coordinateTransferTo: with: receiving.
-	self waitUntil: [ (self entriesOf: reports) includes: #ownershipError ].
-	self settle: receiving.
-	self assert: #(#fromCoordinator #changedByTheActor) asArray equals: (self entriesOf: log) asArray.
-	self assert: #(#coordinated #ownershipError) asArray equals: (self entriesOf: reports) asArray
 ]

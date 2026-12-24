@@ -222,20 +222,6 @@ TransactionTest >> testInScopeCleanupsRunTentativelyAndOuterOnesSeeTheRestoredSt
 ]
 
 { #category : #tests }
-TransactionTest >> testAnErrorEscapingAnInScopeCleanupCrossesInstead [
-	"ADR-019 B.7 (§8.7's last paragraph): an Error signalled by an in-scope cleanup while the
-	first one unwinds reaches the boundary and crosses as the transaction's failure."
-	| var cell received |
-	cell := 0.
-	received := [ Transaction atomic: [
-			[ cell := 1. 1 / 0 ] ensure: [ Error signal: 'from the cleanup' ] ] ]
-		on: Error do: [ :e | e ].
-	self assert: Error equals: received class.
-	self assert: 'from the cleanup' equals: received messageText.
-	self assert: 0 equals: cell
-]
-
-{ #category : #tests }
 TransactionTest >> testReflectiveStoresAreRolledBack [
 	"F-34.3-010 (§17.4; ADR-019 C.3, C.5): instVarAt:put: on an owned object, tempAt:put: on the
 	method's context and thisContext stored into an outer cell, in an aborted transaction: all

@@ -4427,7 +4427,8 @@ result visibility itself; collections keep their ordered establishment.
 **Rows.** F-34.3-193's test expects the wait; F-34.3-166's builder consumes its descendant's
 result before its join (the lease still returns first); F-34.3-210 to F-34.3-212 are new at
 stage 4, in `ConformanceScopeTest`; `TaskScopeTest >> testAResultIsObservedOnceItsForkHasSettled`
-replaces `testAResultIsObservedOnlyAfterSettlement`.
+replaces `testAResultIsObservedOnlyAfterSettlement`, and is part of F-34.3-210's test since
+2026-12-24.
 
 ### Implementation notes (slice A10, integrator, 2026-10-19)
 

@@ -76,14 +76,14 @@ ConformanceScopeTest >> assert: anOutcome endedAsAScopeFailureOf: aString [
 ConformanceScopeTest >> ownerOfTwoChildrenLoggingInto: aLog joining: aBoolean [
 	"A Task named owner012 that runs a scope with two children: child012a, and child012b under
 	an exclusive borrow of a subregion the owner creates, holding an Array whose slot 1 the child
-	writes. Both log when they start (and reach a checkpoint of that name), then yield until they
-	are cancelled, logging their cleanup — each into a log of its own, since the two run at once
-	and an append is not atomic (see the class comment). The owner reaches #ownerForked, then
-	joins when aBoolean is true and yields until it is cancelled otherwise. Its cleanup, which
-	runs once TaskScope run: has exited, appends to aLog the entries the children had logged by
-	then (child012a's, then child012b's), then #ownerExit, whether each child ended cancelled,
-	the live leases the ledger counts, the fault of a write into the borrowed slot and that
-	slot's contents."
+	writes. Both log when they start (and reach a checkpoint of that name); then child012a parks
+	and child012b yields, until they are cancelled, logging their cleanup — each into a log of
+	its own, since the two run at once and an append is not atomic (see the class comment). The
+	owner reaches #ownerForked, then joins when aBoolean is true and yields until it is cancelled
+	otherwise. Its cleanup, which runs once TaskScope run: has exited, appends to aLog the entries
+	the children had logged by then (child012a's, then child012b's), then #ownerExit, whether each
+	child ended cancelled, the live leases the ledger counts, the fault of a write into the
+	borrowed slot and that slot's contents."
 	| logA logB |
 	logA := self newLog.
 	logB := self newLog.
@@ -98,7 +98,7 @@ ConformanceScopeTest >> ownerOfTwoChildrenLoggingInto: aLog joining: aBoolean [
 				Processor activeProcess name: 'child012a'.
 				[ ConformanceStructuredCase logEntry: #childAStarted in: logA.
 				  Checkpoint reach: #childAStarted.
-				  ConformanceStructuredCase spinUntilCancelled ]
+				  Checkpoint await: #neverArrivesInConformanceScopeTest ]
 					ensure: [ ConformanceStructuredCase logEntry: #childACleanup in: logA ] ].
 			second := scope
 				fork: [
@@ -595,7 +595,8 @@ ConformanceScopeTest >> testAResultIsObservedBeforeJoinWhileSiblingsRun [
 	2026-10-19); §10.2, §10.3; ADR-018 E.7 as amended. The owner forks a child that waits for a
 	flag and one that answers at once, reads the second's result while the first still waits —
 	the request waited for that fork alone —, forks a third child over the value it read and only
-	then releases the first; the join observes all three settled."
+	then releases the first, whose value it awaits before the join. State and outcome tell what has
+	settled without waiting; after the join the results are what they were."
 	log := self newLog.
 	flag := self newFlag.
 	TaskScope run: [ :scope |
@@ -605,14 +606,20 @@ ConformanceScopeTest >> testAResultIsObservedBeforeJoinWhileSiblingsRun [
 		answer := quick value.
 		self log: answer in: log.
 		self log: quick isSettled in: log.
+		self log: quick state in: log.
+		self log: quick outcome isSucceeded in: log.
 		self log: waiting state in: log.
 		later := scope fork: [ answer + 1 ].
 		self log: later value in: log.
 		self log: waiting isSettled in: log.
 		flag at: 1 put: 1.
+		self log: waiting value in: log.
 		scope join.
-		self log: waiting value in: log ].
-	self assert: #(42 true #pending 43 false #waited) asArray equals: (self entriesOf: log)
+		self log: quick value in: log.
+		self log: quick outcome result in: log ].
+	self
+		assert: #(42 true #completed true #pending 43 false #waited 42 42) asArray
+		equals: (self entriesOf: log)
 ]
 
 { #category : #tests }

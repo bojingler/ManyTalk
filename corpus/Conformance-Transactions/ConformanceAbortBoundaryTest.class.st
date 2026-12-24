@@ -76,28 +76,31 @@ ConformanceAbortBoundaryTest >> assertForwardedWarning: aResult [
 { #category : #tests }
 ConformanceAbortBoundaryTest >> testAnExceptionFromAnInScopeEnsureReplacesTheCrossingOne [
 	<conforms: 'F-34.3-196'>
-	| pair var outerSaw caught |
+	| pair var cell var outerSaw caught |
 	"§34.3 '`ensure:` signaling during final-abort unwinding' (§17.5, §18.2 step 2, §8.7's last
-	paragraph; ADR-019 B.7, L.2): the body writes owned state and signals E1, an Error; while the
-	in-scope unwinding runs the body's ensure: block, that block writes too and signals E2, a
-	ConformanceCleanupFailure. E2 reaches the boundary and replaces the transfer: the outside
+	paragraph; ADR-019 B.7, L.2): the body writes owned state and a temporary of this method and
+	signals E1, an Error; while the in-scope unwinding runs the body's ensure: block, that block
+	writes too and signals E2, a ConformanceCleanupFailure. E2 reaches the boundary and replaces the transfer: the outside
 	handler receives E2 reconstructed — its class and its text, never E1's —, every write is
 	discarded, and the outer ensure:, which runs after the rollback, finds the restored state."
 	pair := ConformanceTransactionalPair left: #entry right: #entry.
+	cell := #entry.
 	outerSaw := nil.
 	caught := [ [ Transaction atomic: [
 				pair left: #tentative.
+				cell := #tentative.
 				[ Error signal: 'E1' ]
 					ensure: [
 						pair right: #cleanup.
 						ConformanceCleanupFailure signal: 'E2' ] ] ]
-			ensure: [ outerSaw := { pair left. pair right } ] ]
+			ensure: [ outerSaw := { pair left. pair right. cell } ] ]
 		on: Error
 		do: [ :e | e return: { e class. e messageText } ].
 	self assert: { ConformanceCleanupFailure. 'E2' } equals: caught.
-	self assert: { #entry. #entry } equals: outerSaw.
+	self assert: { #entry. #entry. #entry } equals: outerSaw.
 	self assert: #entry equals: pair left.
-	self assert: #entry equals: pair right
+	self assert: #entry equals: pair right.
+	self assert: #entry equals: cell
 ]
 
 { #category : #tests }

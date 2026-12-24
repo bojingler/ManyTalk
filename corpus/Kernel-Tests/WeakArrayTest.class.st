@@ -12,8 +12,8 @@ copy and every referent something else reaches is kept; the store primitives ref
 header's branch, a value whose class redefines isValue included; #type #weak is admitted without
 named instance variables; and the strong holds keep what nothing else reaches — region 0
 (WeakElementFixture's boot-time array), a shared region, a region a borrow lends, a lease's fresh
-storage while the lease lives, an owner inside Transaction atomic: —, the private hold clearing
-it once the lend, the lease or the transaction has ended."
+storage while the lease lives —, the private hold clearing it once the lend or the lease has ended.
+What an owner inside Transaction atomic: holds is tested by WeakReferencesTest (R-28.4-02)."
 Class {
 	#name : #WeakArrayTest,
 	#superclass : #TestCase,
@@ -438,23 +438,6 @@ WeakArrayTest >> testALeasesFreshStorageHoldsStronglyWhileTheLeaseLives [
 		scope join.
 		grower value ].
 	self assert: (log at: 2) description: 'the lease kept the referent'.
-	RuntimeDiagnostics collectGarbage.
-	self assert: (array at: 1) isNil
-]
-
-{ #category : #tests }
-WeakArrayTest >> testAnOwnerInsideATransactionHoldsStrongly [
-	"C.3 a (ADR-023 B.2): while its owner is inside a transaction attempt, a WeakArray keeps the
-	attempt's own allocation, which only it reaches, through a forced collection, and so a referent
-	the attempt read before the collection is still there after it (§16.3); once the transaction
-	has committed, the next collection clears it."
-	| array kept |
-	array := WeakArray new: 1.
-	kept := Transaction atomic: [
-		self storeTransientAt: 1 in: array.
-		RuntimeDiagnostics collectGarbage.
-		(array at: 1) notNil ].
-	self assert: kept.
 	RuntimeDiagnostics collectGarbage.
 	self assert: (array at: 1) isNil
 ]
