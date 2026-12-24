@@ -276,8 +276,8 @@ impl WaitReason {
 /// [`NativeKind::AccessWait`] frame reaches them (ADR-019 I.2, slice WS-A9.2): the frame names its
 /// queue and ticket, and whatever ends the access pops it — the access performed, a revalidation
 /// that failed, a cancellation delivered at the `Resend` frame above it, the process's fatal end
-/// ([`Process::leave_access_waits`]) —, so its ticket leaves the queue and, when it was the head,
-/// the next waiter is woken: the baton passes on every exit. The primitive that queues the access
+/// ([`Process::leave_access_waits`]) —, so its ticket leaves the queue and the access whose turn it
+/// is then is woken: the baton passes on every exit. The primitive that queues the access
 /// installs the session's implementation in [`Process::access_exit`]; `mt-process` knows neither
 /// the tables nor the scheduler.
 ///
@@ -290,9 +290,9 @@ impl WaitReason {
 /// later for another one. The retry-wait hook that registers the process installs the session's
 /// implementation here too.
 pub trait AccessExit: Send + Sync + std::fmt::Debug {
-    /// The access `ticket` of `queue` has ended: its ticket leaves, and the queue's next head is
-    /// woken when it was the head. Idempotent; allocates nothing (§27.6.8: a fatal end's
-    /// settlement runs it).
+    /// The access `ticket` of `queue` has ended: its ticket leaves, and the first access left whose
+    /// wait has ended is woken. Idempotent; allocates nothing (§27.6.8: a fatal end's settlement
+    /// runs it).
     fn leave(&self, queue: AccessWaitIdx, ticket: u64);
 
     /// The retry wait of process `pid` over `storage` has ended (ADR-019 I.3): its registration
@@ -834,7 +834,7 @@ impl Process {
     /// cleanup the unwinder runs, a structured join or a scope's exit (ADR-018 E.5–E.6),
     /// restores the allocation domain of a native `allocateDuring:` (§4.12.2 mandatory
     /// cleanup), passes a queued waiting access's turn on (ADR-019 I.2: its ticket leaves the
-    /// queue through [`access_exit`](Self::access_exit), the next head woken), and
+    /// queue through [`access_exit`](Self::access_exit), the next whose wait has ended woken), and
     /// leaves the registration of a transaction's boundary frame that waits at its retry point
     /// for the grants over a storage (I.3, [`AccessExit::leave_retry`]), a grant's return (F.3)
     /// or a pending count (ADR-020 I.5, [`AccessExit::leave_count`]). A transaction's boundary

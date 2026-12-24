@@ -367,8 +367,9 @@ BorrowTest >> testAStorageLentOnInThreeLevelsIsReachedByItsInnermostHolderAlone 
 { #category : #tests }
 BorrowTest >> testAWaitingWriteOfAStorageLentOnWaitsForTheOuterReturn [
 	"§4.14.2, §4.15.6: a waiting access waits until no borrow suspends it. One waiter begins while the
-	sub-lease is live, another after its return; neither writes before the outer borrow returns, and
-	then they write in the order in which they began to wait."
+	sub-lease is live, another after its return, which wakes nobody, since the outer borrow suspends
+	both; neither writes before that returns, and then they write in the order in which they began to
+	wait."
 	| control storage log |
 	control := SharedStorage managedSize: 1 initial: #new.
 	storage := control readWrite.
@@ -390,9 +391,8 @@ BorrowTest >> testAWaitingWriteOfAStorageLentOnWaitsForTheOuterReturn [
 							theirs leases first return.
 							nil ]
 						under: (BorrowRequest exclusive: mine leases first footprint) ].
-				BorrowTest awaitArrivals: 2.
 				Checkpoint reach: #secondWaits.
-				BorrowTest awaitArrivals: 3.
+				BorrowTest awaitArrivals: 2.
 				seen := storage at: 1.
 				storage at: 1 put: #outer.
 				log at: 1 put: seen ]
@@ -405,8 +405,8 @@ BorrowTest >> testAWaitingWriteOfAStorageLentOnWaitsForTheOuterReturn [
 { #category : #lending }
 BorrowTest class >> awaitArrivals: aNumber [
 	"Until waiting accesses arrived aNumber times where they park, #awaitParked, or one of them has
-	written. A return wakes the first waiter, which arrives there again while another borrow
-	suspends it."
+	written. Each arrives there once: a return wakes an access only when no borrow suspends it any
+	more."
 	[ (self arrivalsAt: #awaitParked) >= aNumber or: [ (self arrivalsAt: #waiterWrote) > 0 ] ]
 		whileFalse: [ Processor yield ]
 ]

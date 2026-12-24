@@ -10,12 +10,17 @@ OwnershipError of authority present but suspended (§4.14.2, §4.15.6; ADR-019 I
 forms awaitAt: and awaitAt:put: wait instead (I.2, WS-A9.2): the waiting accesses to one storage
 queue in the order they began waiting — an access no borrow suspends never queues, so the order
 is among waiters only —, the wait is a cancellation point that leaves the access unperformed,
-and the return of a borrow wakes the first waiter, which revalidates and either performs or
-waits again; whatever ends a waiting access passes the turn to the next. The wait ends only when
-the borrows that suspend it have returned, which an ordinary borrow does when its holder
-settles: nothing preempts it, so no progress is promised against a borrower that never settles
-(§4.14.2). A waiting access whose suspending borrow is held by the waiter itself or by one of its
-structured ancestors signals AccessSuspended at once. Inside Transaction atomic: a waiting
+and the return of a borrow wakes the first waiter that no borrow left suspends, which revalidates
+and performs, or waits again under a borrow accepted meanwhile; whatever ends a waiting access
+passes the turn to the next such one. So the order holds among those whose wait can end: a holder
+waiting for the return of what it lent on is held up by no one who waits for the holder's own
+return. The wait ends only when the borrows that suspend it have returned, which an ordinary
+borrow does when its holder settles: nothing preempts it, so no progress is promised against a
+borrower that never settles (§4.14.2). A waiting access whose suspending borrow is held by the
+waiter itself or by one of its structured ancestors signals AccessSuspended at once. While only a
+borrow made inside another transaction suspends them, at: and at:put: wait too, in the same queue
+(§4.16.6): when it has returned they are performed, or signal AccessSuspended under an ordinary
+borrow accepted meanwhile; for that one they never wait. Inside Transaction atomic: a waiting
 access follows the transaction's coordination and recovery rules instead of the queue (§4.14.2;
 ADR-019 I.3, WS-A9.2b): one no borrow suspends is performed as at: and at:put: perform it there —
 read in the transaction's view, written for its commit —; under the same at-once rule it

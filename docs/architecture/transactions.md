@@ -284,8 +284,18 @@ The waiting forms queue where the grants live (ADR-019 I.2, I.4; WS-A9.2):
 
 - **Queues.** `mt_authority::AccessQueues`, a generation-checked slot table of FIFO queues keyed
   by the storage, sits behind the authority tables' lock. The decision to wait (under the write
-  lock, with the grant check) and a return's wake (`Interpreter::return_lease` reads the head under
-  the same lock and wakes it after the marks are restored) cannot interleave into a lost wake.
+  lock, with the grant check) and a return's wake (`Interpreter::return_lease` finds whose turn it
+  is under the same lock and wakes it after the marks are restored) cannot interleave into a lost
+  wake.
+- **Whose turn it is.** The first ticket's whose wait has ended
+  (`AuthorityTables::next_access_to_wake`): no grant of the kind it waits for, ordinary or
+  transaction-local (`AccessTicket::local`), suspends it any more, judged by the grants its own
+  process holds. It looks again and is performed, is refused, or waits on for a grant of the other
+  kind. The storage's grants nest when it is lent on, so an earlier access may be suspended by the
+  very grant whose holder waits behind it; the order binds only accesses that nothing suspends. An
+  access whose turn it is has been woken since it last looked, or one before it has: by a return, by a
+  ticket that left, or by an access that was woken and waits on under a grant accepted meanwhile.
+  ADR-019's amendment on the waiting accesses' turn lists what can end a wait.
 - **The at-once rule** compares the suspending grants with the waiter's structured ancestry
   (`Ledger::structured_ancestry`: scope memberships climbed to their owners), asked before the
   tables' lock is taken.
@@ -293,7 +303,7 @@ The waiting forms queue where the grants live (ADR-019 I.2, I.4; WS-A9.2):
   park. Whatever ends the access pops it — the access performed, a failed revalidation, a
   cancellation's unwind, the fatal end (`Process::leave_access_waits` in `Executor::settle`) — and
   its `RuntimeCleanup` hook (`mt_process::AccessExit`, installed by the primitive, allocation-free)
-  removes the ticket and wakes the next head.
+  removes the ticket and wakes the access whose turn it is then.
 - **Layering.** `mt-process` knows neither the tables nor the scheduler; the hook object does. The
   diagnostics follow an `#access` edge to the grants' holders
   (`AuthorityTables::access_dependency`).
@@ -307,8 +317,8 @@ Inside an attempt the waiting forms never queue (ADR-019 I.3; WS-A9.2b):
    grants and registers the process among the storage's retry waiters
    (`mt_authority::RetryWaiters`, beside the FIFO in the same `AccessQueues` entry, no ticket)
    under the tables' write lock;
-3. the return takes them whole under the lock that removes the grant and reads the FIFO's head,
-   and wakes them after the marks are restored.
+3. the return takes them whole under the lock that removes the grant and finds whose turn it is in
+   the FIFO, and wakes them after the marks are restored.
 
 The decision and the wake cannot interleave into a lost wake, and the return allocates nothing.
 The registration lives in the tables rather than on the leases' `waiters`, which a return wakes
@@ -354,7 +364,8 @@ commit returns an attempt's grants before it locks anything, and every rollback 
 (`return_local_grants`).
 
 **Fairness.** A storage's local tickets make it pending external (`PENDING_EXTERNAL` in `STATE`,
-kept until the last has performed). External waiters are counted per footprint
+kept until the last has left or waits on for an ordinary grant, whose holder it must not hold back).
+External waiters are counted per footprint
 ([below](#transaction-local-grants-in-families)). The diagnostics follow such a wait as an
 `#access` edge to the granting attempt's process, and the ordinary inspection omits the grants
 (§4.16.7). `mt-conformance/tests/tx_grants.rs` and `mt-interp/tests/local_grants.rs` drive it.

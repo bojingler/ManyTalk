@@ -459,7 +459,7 @@ impl Interpreter {
     /// successfully or delivers an outcome across its abort boundary"): each with the leases
     /// delegated beneath it, descendant-first, through `return_lease` — the grant removed and a
     /// storage's marks restored in one step under the tables' lock, the processes waiting for it
-    /// woken (its lease queue's, a storage's FIFO head and retry waiters) —, allocation-free and
+    /// woken (its lease queue's, a storage's next access and retry waiters) —, allocation-free and
     /// without a world stop, so the rollback and the commit may call it. The executions that use
     /// the grants have settled first: in M5 the attempt's own frames, which a retry and an abort
     /// drop before the rollback (M6's closed children before their parent's return). Answers how
@@ -1001,7 +1001,7 @@ fn wake_released(sched: &Scheduler, mut released: Released) {
 
 /// The session's access queues as a waiting process's frames reach them when they leave the
 /// stack (ADR-019 I.2, I.3, F.3; ADR-020 I.5; `mt_process::AccessExit`): the authority tables,
-/// whose lock the queues are behind, the scheduler that wakes the next head and the transactions
+/// whose lock the queues are behind, the scheduler that wakes the next access and the transactions
 /// waiting for a pending count, and the shared heap, whose storage `STATE` word mirrors a
 /// storage's pending state (`PENDING_EXTERNAL`). Installed in a process by the first wait that
 /// registers it — a queued access (`mt_facilities::shared`), a retry point's wait, a bytecode's
@@ -1035,9 +1035,9 @@ impl std::fmt::Debug for SessionQueues {
 impl mt_process::AccessExit for SessionQueues {
     /// The ticket leaves under the tables' write lock — a local ticket's registration in the
     /// storage's pending count with it, and when it was the storage's last ordinary waiter the
-    /// storage's `PENDING_EXTERNAL` bit clears in the same step (ADR-020 I.5) —, and the next
-    /// head, if the leaving ticket was the head, and the transactions waiting for the count are
-    /// woken after the lock is released. Allocation-free: a settlement runs it.
+    /// storage's `PENDING_EXTERNAL` bit clears in the same step (ADR-020 I.5) —, and the
+    /// access whose turn it is then and the transactions waiting for the count are woken after the
+    /// lock is released. Allocation-free: a settlement runs it.
     fn leave(&self, queue: AccessWaitIdx, ticket: u64) {
         let _zone = mt_core::NoAllocZone::enter();
         let left = {

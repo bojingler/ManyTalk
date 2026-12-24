@@ -30,14 +30,14 @@
 //! `AccessSuspended` at once; otherwise it takes a ticket in the storage's FIFO
 //! (`AuthorityTables::enqueue_access`), pushes its `NativeKind::AccessWait` frame beneath the
 //! `Resend` frame of its park, arrives at `#awaitParked` and parks on `WaitReason::Access`, a
-//! managed wait and a cancellation point. The return of a grant over the storage wakes the
-//! queue's head (`Interpreter::return_lease`); the re-issued send finds its frame, revalidates
-//! everything, waits again while a grant suspends it or another access is ahead of it, and
-//! otherwise arrives at `#awaitBeforeAccess`, performs — its linearization point — and pops the
-//! frame, whose drop hook passes the turn to the next waiter (`SessionQueues`, the process's
-//! `mt_process::AccessExit`). Every other exit pops the frame too: a failed revalidation before
-//! it signals, a cancellation delivered at the `Resend` frame's safepoint as the unwind passes
-//! it, the fatal end (`Executor::settle`).
+//! managed wait and a cancellation point. The return of a grant over the storage wakes the first
+//! access in the queue whose wait it has ended (`Interpreter::return_lease`); the re-issued send
+//! finds its frame, revalidates everything, waits again while a grant suspends it or an earlier
+//! access that none suspends has not proceeded, and otherwise arrives at `#awaitBeforeAccess`,
+//! performs — its linearization point — and pops the frame, whose drop hook passes the turn to the
+//! next one (`SessionQueues`, the process's `mt_process::AccessExit`). Every other exit
+//! pops the frame too: a failed revalidation before it signals, a cancellation delivered at the
+//! `Resend` frame's safepoint as the unwind passes it, the fatal end (`Executor::settle`).
 //!
 //! **Transaction-local grants** (ADR-019 F.3, I.5; §4.16.6; slice WS-A9.3): an access that only
 //! the transaction-local grants of other attempts exclude (`AuthorityTables::shared_verdict`
@@ -49,10 +49,12 @@
 //! under the same lock (`mt_authority::mark_pending_external`); the count stops another
 //! transaction-local grant over the storage. The re-issued access revalidates everything: an
 //! ordinary grant met then is the independent reason the ordinary form signals `AccessSuspended`
-//! for. The last local ticket's leaving clears the bit and wakes the attempts waiting for the
-//! count (`mt_interp::local_grants::SessionQueues`). Inside an attempt `at:` and `at:put:` retry
-//! instead and wait at the retry point for the grant's return (`RetryWait::Lease`, registered with
-//! the transaction's age; [`ordinary_in_attempt`]), and a grant of the attempt's own transaction
+//! for; a waiting form waits on for it, its ticket no longer local and out of the count, since the
+//! holder of that grant may be the one the count holds back (ADR-019's amendment on the waiting
+//! accesses' turn). The last local ticket's leaving clears the bit and wakes the attempts waiting
+//! for the count (`mt_interp::local_grants::SessionQueues`). Inside an attempt `at:` and `at:put:`
+//! retry instead and wait at the retry point for the grant's return (`RetryWait::Lease`, registered
+//! with the transaction's age; [`ordinary_in_attempt`]), and a grant of the attempt's own transaction
 //! is `OwnershipError` (ADR-020 I.1); a process its host steps outside the scheduler cannot wait
 //! and signals `AccessSuspended`.
 //!
@@ -657,8 +659,9 @@ enum Form {
 /// for `at:` and `at:put:`; then the grants under the lock a return takes to wake — performed at
 /// once when none suspends the access, `AccessSuspended` at once under the at-once rule, queued
 /// and parked otherwise —; a re-executed queued access revalidates everything, waits again or
-/// performs, and every exit but a park pops its frame first, which passes the turn on. Inside an
-/// attempt the in-attempt form instead ([`await_in_attempt`], I.3), which never queues.
+/// performs, and every exit but a park pops its frame first, which passes the turn on; one that
+/// finds itself suspended again passes it on before it parks. Inside an attempt the in-attempt form
+/// instead ([`await_in_attempt`], I.3), which never queues.
 pub fn await_in<M: transactions::Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -678,7 +681,10 @@ pub fn await_in<M: transactions::Mode>(
 /// storage pending external while it waits, its `PENDING_EXTERNAL` bit set in the same step).
 /// A re-executed queued access revalidates everything — an independent reason refuses it as it
 /// would have before it waited — and waits again or performs, and every exit but a park pops its
-/// frame first, which passes the turn on. Inside an attempt the forms follow the transaction's
+/// frame first, which passes the turn on. It performs once the grants admit it, unless an earlier
+/// access that they admit too has not proceeded yet: an earlier one that a grant still suspends
+/// holds it up no longer than that grant does itself (§4.14.2;
+/// `AuthorityTables::waits_its_turn`). Inside an attempt the forms follow the transaction's
 /// rules ([`ordinary_in_attempt`], [`await_in_attempt`]) and never queue.
 fn access_in<M: transactions::Mode>(
     interp: &mut Interpreter,
@@ -739,18 +745,18 @@ fn access_in<M: transactions::Mode>(
     };
     let scheduled = is_scheduled(interp, process);
     let pid = Pid(process.pid);
-    let decision = {
+    let (decision, released, turn) = {
         let mut tables = interp.authority.write();
-        let decision = match tables
+        let verdict = tables
             .shared_verdict(&process.authority, storage, op)
-            .verdict
-        {
+            .verdict;
+        let decision = match verdict {
             SharedVerdict::Admitted => match queued {
                 None => Decision::Perform,
-                Some((queue, ticket)) if tables.access_queues().is_head(queue, ticket) => {
-                    Decision::PerformQueued
+                Some((queue, ticket)) if tables.waits_its_turn(queue, ticket) => {
+                    Decision::Wait(queue, ticket)
                 }
-                Some((queue, ticket)) => Decision::Wait(queue, ticket),
+                Some(_) => Decision::PerformQueued,
             },
             SharedVerdict::Suspended => match form {
                 Form::Ordinary => Decision::Suspended,
@@ -777,12 +783,32 @@ fn access_in<M: transactions::Mode>(
             // attempt, which no ordinary execution is): `OwnershipError`, never a wait.
             SharedVerdict::Family(_) => Decision::Family,
         };
+        // An access that was woken for its turn and waits on, for a grant accepted meanwhile,
+        // records what it waits for now — under an ordinary grant it no longer holds back a
+        // transaction-local one (ADR-020 I.5) — and passes the turn on: the wait of a later one may
+        // have ended. Found under the lock of its own look, so that no return falls between.
+        let (released, turn) = match decision {
+            Decision::Wait(queue, ticket) if verdict != SharedVerdict::Admitted => {
+                let local = matches!(verdict, SharedVerdict::Coordinate(_));
+                let released = tables.set_access_local(queue, ticket, local);
+                (released, tables.next_access_to_wake(storage))
+            }
+            _ => (None, None),
+        };
         // The storage's `PENDING_EXTERNAL` bit follows its local tickets in the same step (F.3).
         if tables.access_queues().pending_external(storage) {
             mark_pending_external(heap.shared(), storage, true);
+        } else if released.as_ref().is_some_and(|r| r.cleared.is_some()) {
+            mark_pending_external(heap.shared(), storage, false);
         }
-        decision
+        (decision, released, turn)
     };
+    if let Some(next) = turn {
+        interp.sched.wake(next.pid);
+    }
+    if let Some(mut released) = released {
+        interp.sched.wake_all(&mut released.waiters);
+    }
     match decision {
         Decision::Perform => perform::<M>(interp, heap, process, call, (storage, i), op),
         Decision::Suspended => {
@@ -833,9 +859,9 @@ fn access_in<M: transactions::Mode>(
     }
 }
 
-/// Queues the access of `pid` to `storage` — or, already queued, keeps it waiting — marking its
-/// ticket `local` when it waits for a transaction-local grant (ADR-019 F.3), under the tables'
-/// write lock the caller holds.
+/// Queues the access of `pid` to `storage`, or keeps it waiting if it is queued already. A new
+/// ticket is `local` when the access waits for a transaction-local grant (ADR-019 F.3). The caller
+/// holds the tables' write lock.
 fn queue_or_wait(
     tables: &mut AuthorityTables,
     queued: Option<(AccessWaitIdx, u64)>,
@@ -845,12 +871,7 @@ fn queue_or_wait(
     local: bool,
 ) -> Decision {
     match queued {
-        Some((queue, ticket)) => {
-            if local {
-                tables.set_access_local(queue, ticket);
-            }
-            Decision::Wait(queue, ticket)
-        }
+        Some((queue, ticket)) => Decision::Wait(queue, ticket),
         None => {
             let (queue, ticket) = tables.enqueue_access(storage, pid, op, local);
             Decision::Enqueued(queue, ticket)
@@ -947,9 +968,9 @@ fn await_in_attempt<M: transactions::Mode>(
 /// attempt, each time it is stepped in its `Retry` phase, until it answers `None`.
 ///
 /// Under the tables' write lock — the lock under which a return removes a grant and takes the
-/// storage's retry waiters (`Interpreter::return_lease`) — it checks the live grants: while one
-/// suspends `op` and the at-once rule does not hold, the process is registered among the
-/// storage's retry waiters (`AuthorityTables::register_retry_wait`: beside the FIFO, with no
+/// storage's retry waiters (`Interpreter::return_lease`) — it checks the live grants: while an
+/// ordinary one suspends `op` and the at-once rule does not hold, the process is registered among
+/// the storage's retry waiters (`AuthorityTables::register_retry_wait`: beside the FIFO, with no
 /// ticket, once however often it is woken) and `Some(WaitReason::Access(queue))` parks it, a
 /// managed wait and a cancellation point, wait kind `#access`; a return then finds the
 /// registration and wakes it — or the scheduler remembers the wake for the park, should the
@@ -979,10 +1000,13 @@ pub fn retry_wait(
         SessionQueues::install(interp, heap, process);
     }
     let mut tables = interp.authority.write();
+    // A transaction-local grant alone does not hold it here: the next attempt meets it and waits
+    // for it registered in the storage's pending count (`RetryWait::Lease`; ADR-020 I.5).
     let waits = granted
         && tables
-            .shared_access(&process.authority, storage, op)
-            .is_err()
+            .shared_verdict(&process.authority, storage, op)
+            .verdict
+            == SharedVerdict::Suspended
         && !tables.suspended_by_ancestry(&process.authority, storage, op, &ancestry);
     if waits {
         let queue = tables.register_retry_wait(storage, pid, op);
@@ -1007,7 +1031,7 @@ fn queued_access(process: &Process, call: &PrimCall) -> Option<(AccessWaitIdx, u
 }
 
 /// Ends a queued access (ADR-019 I.2, "the baton passes on every exit"): pops its frame, whose
-/// drop hook removes the ticket and, for the head, wakes the next waiter. Nothing for an access
+/// drop hook removes the ticket and wakes the access whose turn it is then. Nothing for an access
 /// that never queued. The receiver and arguments stay where the frame found them.
 fn leave_queue(process: &mut Process, queued: Option<(AccessWaitIdx, u64)>) {
     if queued.is_some() {

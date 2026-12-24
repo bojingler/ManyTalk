@@ -3129,7 +3129,8 @@ ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the adminis
   re-sending, which would repeat the effect (ADR-019 P).
 - **B.2 and B.3**: a FIFO access queue's entry leaves with its `AccessWait` frame on every exit, so
   "wakers never need to remove entries" holds for `WaitList`s only; a grant's return wakes the
-  queue's head and the attempts that wait on the grant (ADR-019 I.2, I.3).
+  first access in the queue whose wait it has ended and the attempts that wait on the grant
+  (ADR-019 I.2 with its amendment on the waiting accesses' turn, I.3).
 - **"Quiescence (ADR-002)"**: for a registration or a grant over a shared region, the installation
   and the parked processes' flush run inside the round, before its release, instead of the flush
   after it (ADR-019 J.6).

@@ -268,7 +268,7 @@ pub enum NativeKind {
     /// A queued waiting access (ADR-019 A.4, I.2; §4.14.2): `awaitAt:` or `awaitAt:put:` under
     /// a suspending ordinary grant pushes it below the `Resend` frame it parks under, marked
     /// [`Marker::RuntimeCleanup`]. Whatever ends the access pops it, and its hook removes the
-    /// ticket and, for the queue's head, wakes the next one — the baton passes on every exit,
+    /// ticket and wakes the access whose turn it is then — the baton passes on every exit,
     /// allocation-free (`Process::run_drop_hook` through `Process::access_exit`, WS-A9.2). It is
     /// never on top between two steps: the re-issued send finds it there and either parks again
     /// beneath a new `Resend` frame or pops it.
