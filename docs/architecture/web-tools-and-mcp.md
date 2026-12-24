@@ -39,14 +39,21 @@ is an actor, and every connection is a task of its own
 - **No privilege.** Editing adds none: whoever holds the session token can evaluate code, which
   already grants everything (ADR-021 D.8; `SECURITY.md`).
 
-**Host services beside the server** (branch TESSERA; ADR-T01 F rows H4, H5, H8 and H13;
-ADR-008's amendment). `corpus/Web-Server` also wraps four services for TESSERA's nodes, each an
+**Host services beside the server** (branch TESSERA; ADR-T01 F rows H4, H5, H7, H8 and H13;
+ADR-008's amendments). `corpus/Web-Server` also wraps five services for TESSERA's nodes, each an
 external effect refused inside a transaction, but for the check of a signature:
 
 - `NetSocket class >> connectToPort:timeoutMillis:` connects to a port of `127.0.0.1`, the one
   address it can name, and serves the connection as an accepted one; it answers `nil` when the
   connection is refused or not made in time, and signals `NetError` for a port the process was not
   granted.
+- A connection can be secured, and one process can wait for many. `NetSocket >> secureAs:` carries it
+  through TLS 1.3 before its first byte, `isSecured` tells when the handshake is over, which no
+  process waits for, and `exporterFor:` answers what its two ends alone share, over which they prove
+  who they are: the carrier does not. `NetSocket class >> readyAmong:timeoutMillis:` waits for the
+  first of up to 1,200 sockets and listeners. `NetListener >> pendingPlaces:deadlineMillis:` bounds
+  the connections that have not opened, until `NetSocket >> opened`. The web server uses none of it:
+  its listener stays under `serve`'s admission.
 - `SystemData`'s class side reads and writes the data directory: an append with an optional sync,
   a ranged read, a size, a listing, a delete, an atomic replace and a truncate. A path of one to
   four plain names, and every number and byte argument, is checked before the host is asked, and a

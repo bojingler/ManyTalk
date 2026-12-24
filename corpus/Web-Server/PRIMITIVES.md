@@ -18,7 +18,11 @@ F row H8; slice tessera-hood-trust): the nine on a key or a secret by name — `
 `trustKeyPublic`, `trustKeyDestroy`, `trustKeyNames`, `trustSign`, `trustMac`, `trustMacMatches`,
 `trustSecretGenerate`, `trustSecretDerive` —, which the CLI's host performs on `mt-net`'s pool
 (`crates/manytalk/src/trust.rs` over `crates/mt-trust`), and `trustVerify`, a pure row of the
-interpreter whose algorithms the host lends (`mt_interp::Host::trust_verify`). Columns as in the kernel's primitive
+interpreter whose algorithms the host lends (`mt_interp::Host::trust_verify`). And there the seven
+of ADR-T01 F rows H7 and H8 (slice tessera-carrier): `netSecure`, `netCarrier`, `netExporter` and
+`netRekey` on a connection that carries its bytes through TLS 1.3, `netReady`, one wait for many
+connections, and `netPending` and `netOpened`, the places of connections that have not opened yet,
+all `mt-net`'s, the carrier lent by the CLI's host from `mt-trust`. Columns as in the kernel's primitive
 documentation: name, arguments, semantics, failure, effect category (§30.1).
 
 ## Conventions
@@ -49,7 +53,8 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   the read first, under the calling process's authority (ADR-002, the note on primitives; §4.1).
   A byte object the process may not read (another principal's, through a retained alias)
   signals `OwnershipError` before anything is read, sent, written or submitted.
-- **Suspension**: `netAccept`, `netConnect`, `netRead` and `netWrite` block in the operating system;
+- **Suspension**: `netAccept`, `netConnect`, `netRead`, `netWrite` and, on the branch TESSERA,
+  `netReady` block in the operating system;
   the interpreter submits them to the bounded blocking-service pool (§27.1) and parks the invoking
   logical process until the completion arrives (ADR-011 B.3), so the server's acceptor and every
   connection task wait without holding the interpreter. `clockSleepMillis` parks the process until a
@@ -106,6 +111,27 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   root's SLH-DSA-SHA2-192s (FIPS 205: 48 and 16 224); a **directory** is 1, the key pairs, or 2, the
   secrets. A context is at most 255 bytes, a message 1 MiB, an info 4096, each looked at before a
   byte is copied.
+- **Secured connections** (on the branch TESSERA; ADR-T01 F row H8, slice tessera-carrier; TESSERA
+  §6.5.4, edition 16's R9.4): after `netSecure` every byte of a connection goes through a TLS 1.3
+  carrier with one of everything (`mt_trust::carrier`), which proves nothing about who the peer is:
+  that is the image's to establish, over the binding `netExporter` answers. No process waits for the
+  handshake alone: it goes on with every primitive on the connection, `netReady` among them. Before
+  it is over `netRead` answers nothing, `netWrite` waits, and `netExporter` and `netRekey` fail. A
+  handshake that fails, a record that is not the peer's and an alert end the connection: the peer is
+  sent the alert, every later primitive on it fails, `netClose` alone succeeds, and what had arrived
+  and was not read is not given out any more. The peer's own word that it sends no more
+  (`close_notify`) reads as the end of file; a connection that ends without it fails, once the bytes
+  that came before are read. The last word is also `netShutdown`'s and `netClose`'s to the peer.
+  `netWrite` counts a byte once it is sealed: when its timeout passes, the system may not have
+  taken the last of those it counted, and they leave with the next primitive on the connection.
+- **Pending places** (there too; ADR-T01 F row H7; TESSERA §6.5.4): `netPending` holds a listener to
+  a rule, so many places and so many milliseconds. Each connection it accepts takes a place at its
+  acceptance and gives it back with `netOpened` or `netClose`; while none is free `netAccept` accepts
+  none, and the next connections wait in the backlog; and at its deadline the pool closes a
+  connection that has not opened, whatever the image does, so that every later primitive on it fails.
+  One rule and one count hold for the process, over all its listeners held to it; another rule is
+  refused while a listener is held to the first or a connection is pending. Set it before the
+  listener's first `netAccept`: one that waits already is not held to it.
 - **Logging**: no primitive prints or logs; error messages carry no addresses, tokens or data.
 
 ## Table
@@ -120,6 +146,13 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
 | `netWrite` | `connection`, `ByteArray`, `ms` or `nil` | Sends the bytes and answers how many were sent; fewer than the size only when the timeout passes. On Windows a send that times out fails instead and shuts the connection down, since Windows does not say how many of its bytes left, and `nil` means 30 s (ADR-024 B.12). Bytes the process may not read signal `OwnershipError` first. | Peer gone, closed handle, on Windows a send timed out → `NetError`. | external effect (suspends) |
 | `netShutdown` | `connection` | Closes the sending direction; the peer reads end of file. | Closed handle → `NetError`. | external effect |
 | `netClose` | `handle` | Releases a listener or connection and wakes any operation blocked on it (which then fails). | Unknown handle → `NetError`. | external effect |
+| `netSecure` | `connection`, `role` (`#initiator` or `#responder`, a `Symbol` or `String`) | On the branch TESSERA (ADR-T01 F row H8; slice tessera-carrier): from now on the connection carries every byte through TLS 1.3, this side its client (`#initiator`) or its server; answers `nil` at once, the handshake begun. | A byte of the connection was read or written before, or a primitive reads or writes it now; it is secured already; another role; closed handle → `NetError`. | external effect |
+| `netCarrier` | `connection` | How far the connection's carrier is, taken further by what has arrived: `nil` while the handshake runs, `1` once it is over, `0` for a connection that has none (slice tessera-carrier). | The handshake failed, or the carrier did later; closed handle → `NetError`. | external effect |
+| `netExporter` | `connection`, `context` (a `ByteArray` of 48 bytes) | The connection's binding for the context, a `ByteArray` of 48 bytes: TLS 1.3's exporter under R9.4's label, the same at both ends and at no other connection (slice tessera-carrier). Not a secret of the carrier: it opens nothing. | The handshake is not over, the carrier failed, the connection is not secured, a context of another length, closed handle → `NetError`. | external effect |
+| `netRekey` | `connection` | Changes the keys of both directions (`KeyUpdate`) and answers `nil`; the carrier does it by itself every 2^24 records. After 16 of them with nothing written in between a further one changes nothing (slice tessera-carrier). | As `netExporter`. | external effect |
+| `netReady` | `handles` (an `Array` of at most 1,200 connections and listeners), `ms` or `nil` | Waits for the first of them that has something, and answers all that have: a `ByteArray` of two bytes each, the higher first, the handle's place in the `Array` from 0, in the order of the places; empty when the timeout passes, `0` only looks (ADR-T01 F row H7; slice tessera-carrier). A connection has something when a `netRead` would answer at once: bytes, its end, or its failure; a secured one also when its handshake is over and no primitive has seen it yet, but not for part of a record. A handle that is not open has something: its end. A listener has something when a connection waits in its backlog and, under `netPending`, a place is free. One pool thread waits, whatever their number. | A handle another process holds, more than 1,200, a listener under a server's admission → `NetError`. | external effect (suspends) |
+| `netPending` | `listener`, `places` (1–1 024), `ms` (1–600 000) | Holds the connections the listener accepts from now on to the rule (above) and answers `nil`; the same rule again changes nothing (ADR-T01 F row H7; slice tessera-carrier). | Another rule stands, a number out of range, a listener under a server's admission, not an open listener → `NetError`. | external effect |
+| `netOpened` | `connection` | The connection has opened: it gives its pending place back, if it holds one, and has no deadline any more; answers `nil` (slice tessera-carrier). | The pool closed it at its deadline, closed handle → `NetError`. | external effect |
 | `netHandOver` | `handle` | Answers a fresh key — 32 hex digits of 16 bytes of operating-system entropy, a `ByteArray` — that hands the handle over to the caller that claims it; a later key replaces an earlier one (slice WS-MV3b). | Not the caller's handle → `NetError`. | external effect |
 | `netClaim` | `handle`, `ByteArray` (the key) | The caller holds the handle from now on, the key spent; the giver's use fails from then on (slice WS-MV3b). | No such key for the handle → `NetError`. | external effect |
 | `clockMonotonicMillis` | — | Milliseconds on a monotonic clock with an arbitrary origin; never decreases. It stops while the machine sleeps on macOS and Linux (Rust's `Instant`), and its origin is the process's first reading. | Unavailable → `Error`. | external effect |
@@ -161,8 +194,8 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
 
 | Class | Primitives |
 |---|---|
-| `NetListener` | `netListen`, `netLocalPort`, `netAccept`, `netClose` |
-| `NetSocket` | `netConnect` (on the branch TESSERA), `netRead`, `netWrite`, `netShutdown`, `netClose`, `netHandOver`, `netClaim` |
+| `NetListener` | `netListen`, `netLocalPort`, `netAccept`, `netClose`, `netPending` (on the branch TESSERA) |
+| `NetSocket` | `netConnect` (on the branch TESSERA), `netRead`, `netWrite`, `netShutdown`, `netClose`, `netHandOver`, `netClaim`; on the branch TESSERA `netSecure`, `netCarrier`, `netExporter`, `netRekey`, `netReady`, `netOpened` |
 | `SystemClock` | `clockMonotonicMillis`, `clockContinuousMicros` (on the branch TESSERA), `clockWallMillis`, `clockSleepMillis` |
 | `SystemChange` (`System`, slice WS-MV1) | `clockWallMillis` (a change record's time) |
 | `SystemEntropy` | `entropyBytes` |

@@ -432,6 +432,29 @@ and `fileWrite`, all external effects refused inside a transaction:
   process, is no operation of the pool: it is a pure row of the interpreter, whose algorithms the
   host lends through `Host::trust_verify`, and runs where it is sent, in a transaction too.
 
+**Secured connections, one wait for many, pending places** (branch TESSERA; ADR-T01 F rows H7 and H8,
+slice tessera-carrier; ADR-008's amendment). Seven operations more on the handle table's connections:
+
+- **The line** (`mt-net`'s `pool/secured.rs`). A connection is plain until `netSecure` gives it a
+  carrier, which it refuses once a byte was read or written or while an operation runs on it.
+  `netRead`, `netWrite`, `netShutdown` and `netClose` then go through the carrier. One lock a
+  connection covers the carrier and the socket together, so records leave in the order they were
+  sealed and a record the socket took in part is finished before the next. It is held only for
+  cryptography and for socket calls that do not block: the socket is non-blocking from `netSecure`
+  on, and an operation waits outside the lock, in slices, so that a read and a write of one
+  connection never hold each other up. Whichever operation comes takes both directions as far as
+  they go; without one, nothing moves.
+- **`netReady`** (`pool/ready.rs`) waits on one pool thread for up to 1,200 connections and
+  listeners and answers the places of those that are ready: bytes to read, an end, a failure, a
+  connection to accept, or a handshake that no operation has seen the end of. It carries running
+  handshakes on by itself, so a connection that is only part of the way wakes no process.
+- **The pending places** (`pending.rs`). `netPending` holds a listener to the process's one rule. Its
+  accepts take a place before they accept; `netOpened` and `netClose` give it back; a thread of its
+  own, there from the first rule on, closes the connection whose deadline came first, under the lock
+  that `netOpened` takes, so that a connection either opened or was closed at its deadline.
+- `netCarrier`, `netExporter` and `netRekey` look at the carrier, answer the connection's binding, and
+  change its keys.
+
 ## Structured execution
 
 [ADR-018](../adr/ADR-018-m4-structured-execution-runtime-interfaces.md) (accepted 2026-10-19) fixes

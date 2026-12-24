@@ -69,15 +69,18 @@ unsafe extern "system" {
 
 /// `WSAPOLLFD`: `SOCKET fd; SHORT events; SHORT revents;` (`SOCKET` is pointer-sized).
 #[repr(C)]
-struct PollFd {
-    fd: usize,
-    events: i16,
-    revents: i16,
+pub(crate) struct PollFd {
+    pub(crate) fd: usize,
+    pub(crate) events: i16,
+    pub(crate) revents: i16,
 }
 
 /// `POLLRDNORM`: normal data may be read without blocking. The error conditions (`POLLERR`,
 /// `POLLHUP`, `POLLNVAL`) are always reported and need not be asked for.
-const POLLRDNORM: i16 = 0x0100;
+pub(crate) const POLLRDNORM: i16 = 0x0100;
+
+/// `POLLWRNORM`: normal data may be written without blocking.
+pub(crate) const POLLWRNORM: i16 = 0x0010;
 
 const FILE_TYPE_DISK: u32 = 0x0001;
 const FILE_TYPE_CHAR: u32 = 0x0002;
@@ -166,20 +169,28 @@ pub fn wait_readable(socket: BorrowedSocket<'_>, timeout: Duration) -> io::Resul
         events: POLLRDNORM,
         revents: 0,
     };
-    // SAFETY: `entry` is one valid `WSAPOLLFD` on this stack frame and the count says one, so
-    // `WSAPoll` reads and writes that structure alone; `socket` is borrowed for the duration of
-    // the call, so the socket it names stays open meanwhile.
-    let ready = unsafe { WSAPoll(&mut entry, 1, millis) };
-    match ready {
+    match poll_sockets(std::slice::from_mut(&mut entry), millis)? {
         0 => Ok(Readiness::TimedOut),
-        n if n > 0 => Ok(Readiness::Readable),
-        _ => {
-            // SAFETY: `WSAGetLastError` takes no argument and only reads the calling thread's
-            // last Winsock error, which the failed `WSAPoll` above set.
-            let code = unsafe { WSAGetLastError() };
-            Err(io::Error::from_raw_os_error(code))
-        }
+        _ => Ok(Readiness::Readable),
     }
+}
+
+/// `WSAPoll` over `entries`, at most `millis` milliseconds: how many have `revents` set. The caller
+/// keeps every socket the entries name open for the call ([`wait_readable`] and
+/// [`crate::SocketSet`] borrow them).
+pub(crate) fn poll_sockets(entries: &mut [PollFd], millis: i32) -> io::Result<usize> {
+    let count =
+        u32::try_from(entries.len()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // SAFETY: the pointer and the count describe `entries`, a live slice of `WSAPOLLFD`s this call
+    // borrows exclusively; `WSAPoll` reads each and writes its `revents` alone, and keeps no
+    // pointer after it returns.
+    let ready = unsafe { WSAPoll(entries.as_mut_ptr(), count, millis) };
+    usize::try_from(ready).map_err(|_| {
+        // SAFETY: `WSAGetLastError` takes no argument and only reads the calling thread's last
+        // Winsock error, which the failed `WSAPoll` above set.
+        let code = unsafe { WSAGetLastError() };
+        io::Error::from_raw_os_error(code)
+    })
 }
 
 /// A range of address space reserved with `VirtualAlloc(MEM_RESERVE)` whose pages are committed

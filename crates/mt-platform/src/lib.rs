@@ -80,6 +80,9 @@
 //!   ADR-T01 F row H5, its decision T48) — `openat`, `mkdirat`, `renameat`, `unlinkat`,
 //!   `fdopendir`, `readdir` and `closedir` on macOS and 64-bit Linux; on Windows no foreign
 //!   function: directories held open so that none is renamed.
+//! - [`SocketSet`]: one wait for the first of many sockets, up to a thousand and more on one thread
+//!   (on the branch TESSERA: ADR-T01 F row H7, slice tessera-carrier) — `poll` on macOS, Linux and
+//!   the other Unixes, `WSAPoll` on Windows.
 //!
 //! On Windows (ADR-024 B; D52):
 //!
@@ -186,6 +189,10 @@ pub use clock::continuous_micros;
 // through a link, in a module of its own.
 mod dir;
 pub use dir::{Dir, DirError, EntryKind, FileAccess, Standing};
+
+// On the branch TESSERA (ADR-T01 F row H7; slice tessera-carrier): one wait for many sockets.
+mod sockets;
+pub use sockets::SocketSet;
 
 #[cfg(windows)]
 mod windows;

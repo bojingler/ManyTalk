@@ -20,6 +20,9 @@ pub enum NetErrorKind {
     TimedOut,
     /// The peer closed the connection before the operation could complete.
     ConnectionClosed,
+    /// The connection's secure carrier failed (ADR-T01 F row H8, on the branch TESSERA): its
+    /// handshake, a record that is not the peer's, or an alert of the peer.
+    Carrier,
     /// The pool refused the submission because its pending queue is full (§27.1: bounded).
     QueueFull,
     /// The pool is shutting down; the operation was not or not completely executed.

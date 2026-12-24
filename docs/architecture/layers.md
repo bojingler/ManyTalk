@@ -376,8 +376,8 @@ it did.
 ### Foreign calls
 
 Windows' foreign calls live in one crate, `mt-platform`, behind five safe
-wrappers (six on the branch TESSERA, with the continuous clock's below), so that `mt-net`,
-`mt-heap`, `mt-sched` and the CLI hold no Windows `unsafe` (ADR-007, D52):
+wrappers (seven on the branch TESSERA, with the continuous clock's and the many sockets' below), so
+that `mt-net`, `mt-heap`, `mt-sched` and the CLI hold no Windows `unsafe` (ADR-007, D52):
 
 | Wrapper for | Windows call |
 |---|---|
@@ -387,6 +387,7 @@ wrappers (six on the branch TESSERA, with the continuous clock's below), so that
 | a reservation of address space | `VirtualAlloc`, `VirtualFree` |
 | a high-resolution timer | `HighResolutionTimer`, a waitable timer and an event (ADR-026 B.4) |
 | the continuous clock (branch TESSERA) | `QueryInterruptTime`, from an api set |
+| one wait for many sockets (branch TESSERA) | `WSAPoll` |
 
 **The continuous clock** (branch TESSERA; ADR-T01 F row H13, the branch's decisions T43 and T46;
 ADR-007's amendment of 2026-12-03). `mt_platform::continuous_micros` answers microseconds since the
@@ -408,6 +409,12 @@ directory and `mt-trust`'s key directories, which also ask it whose the open dir
 may enter it (`Dir::standing`: owner and mode on Unix, by `geteuid` and `fstat`; not told on
 Windows) and for files their owner alone may read (`FileAccess::CreatePrivate`).
 
+**One wait for many sockets** (branch TESSERA; ADR-T01 F row H7; ADR-007's amendment of slice
+tessera-carrier). `mt_platform::SocketSet` borrows connections and listeners, asks the system about
+all of them in one call — `poll` on the Unixes, `WSAPoll` on Windows — and tells which can be read
+from or written to. Nothing is registered with the system, so nothing has to be kept in step with
+`mt-net`'s handle table, and the cost grows with the table, which `mt-net` bounds.
+
 **The trust suite** (branch TESSERA; ADR-T01 F row H8, the branch's decisions T67 to T69; ADR-007).
 `mt-trust` holds every algorithm of TESSERA's suite TS-1 and every private key. `verify` is a pure
 function; `keys::KeyPairs` and `keys::Secrets` are the two directories, each locked for its process,
@@ -415,6 +422,14 @@ whose keys are read for one operation and zeroized after it; `carrier::Initiator
 `carrier::Responder` make the two ends of a TLS 1.3 connection with one group, one cipher suite and
 one signature scheme, without its socket. It forbids `unsafe`, takes its entropy from `mt-net`, and
 no other crate names an algorithm.
+
+**The carrier's seam** (slice tessera-carrier). `mt-net` moves a secured connection's bytes and knows
+no TLS: its trait `Carrier` is a state machine that takes what the socket read, gives what the socket
+is to send, and holds the plain bytes between, with no I/O of its own; `Carriers` makes one for a
+role. `mt-trust` implements both (`carrier::Pair`, one initiator and one responder a process, each
+made at its first use), and the host hands the pair to the pool (`ServicePool::carry_with`), so
+`mt-net` stays without a third-party crate. What the pool does with it is [part
+4](processes-and-scheduler.md#system-services-and-the-web-listener-as-actors)'s.
 
 ### The Windows arms
 

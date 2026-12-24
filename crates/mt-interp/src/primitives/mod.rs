@@ -1487,6 +1487,16 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("netConnect", E::External, system::host_service),
     entry("netListen", E::External, system::host_operation),
     entry("netLocalPort", E::External, system::host_operation),
+    // ADR-T01 F rows H7 and H8 (slice tessera-carrier, branch TESSERA): a connection's secure
+    // carrier, one wait for many connections and listeners, and a listener's pending places; each
+    // submitted as `netConnect` is, external effects, forbidden in a transaction.
+    entry("netCarrier", E::External, system::host_service),
+    entry("netExporter", E::External, system::host_service),
+    entry("netOpened", E::External, system::host_service),
+    entry("netPending", E::External, system::host_service),
+    entry("netReady", E::External, system::host_service),
+    entry("netRekey", E::External, system::host_service),
+    entry("netSecure", E::External, system::host_service),
     entry("netRead", E::Suspension, system::host_service),
     entry("netShutdown", E::External, system::host_operation),
     entry("netWrite", E::External, system::host_service),
@@ -2620,7 +2630,10 @@ mod tests {
         // through sleep (ADR-T01 F row H13), `clockContinuousMicros`, among them too; slice
         // tessera-hood-trust's ten of the trust suite (ADR-T01 F row H8), `trustKeyGenerate`,
         // `trustKeyPublic`, `trustKeyDestroy`, `trustKeyNames`, `trustSign`, `trustMac`,
-        // `trustMacMatches`, `trustSecretGenerate`, `trustSecretDerive` and `trustVerify`.
+        // `trustMacMatches`, `trustSecretGenerate`, `trustSecretDerive` and `trustVerify`; slice
+        // tessera-carrier's seven of secured connections, of one wait for many and of pending
+        // places (ADR-T01 F rows H7 and H8), `netSecure`, `netCarrier`, `netExporter`,
+        // `netRekey`, `netReady`, `netPending` and `netOpened`, among the `Web-*` host primitives.
         const MAIN_ROWS: usize = 137
             + 20
             + 13
@@ -2657,6 +2670,7 @@ mod tests {
         const DATA_ROWS: usize = 7;
         const CLOCK_ROWS: usize = 1;
         const TRUST_ROWS: usize = 10;
+        const CARRIER_ROWS: usize = 7;
         assert_eq!(
             PRIMITIVES.len(),
             MAIN_ROWS
@@ -2669,6 +2683,7 @@ mod tests {
                 + DATA_ROWS
                 + CLOCK_ROWS
                 + TRUST_ROWS
+                + CARRIER_ROWS
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

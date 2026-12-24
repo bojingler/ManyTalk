@@ -638,7 +638,8 @@ pub trait Host {
     }
     /// Submits a blocking-service operation (`netAccept`, `netConnect`, `netRead`, `netWrite`,
     /// `fileRead`, `fileWrite`, the data directory's `dataAppend` to `dataTruncate`, the trust
-    /// suite's `trustKeyGenerate` to `trustSecretDerive`; ADR-011 B.3)
+    /// suite's `trustKeyGenerate` to `trustSecretDerive`, and `netSecure`, `netCarrier`,
+    /// `netExporter`, `netRekey`, `netReady`, `netPending` and `netOpened`; ADR-011 B.3)
     /// and answers its id at once; the primitive parks on `WaitReason::Service(id)` and the host's
     /// completion waker wakes it. The default declines, which makes the primitive fall back to
     /// [`net_operation`](Self::net_operation).

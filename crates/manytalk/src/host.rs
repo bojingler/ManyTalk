@@ -21,6 +21,13 @@
 //! | `netWrite` (submitted) | connection, bytes (ByteArray or String), ms or nil | `Operation::Write` | SmallInteger count sent |
 //! | `netShutdown` | connection | `shutdown` | `nil` |
 //! | `netClose` | handle | `close` | `nil` |
+//! | `netSecure` (submitted) | connection, role (`#initiator`, `#responder`) | `Operation::Secure` over `mt-trust`'s TLS 1.3 (ADR-T01 F row H8) | `nil` |
+//! | `netCarrier` (submitted) | connection | `Operation::Carrier` | `nil` while the handshake runs, 1 once it is over, 0 for a connection without a carrier |
+//! | `netExporter` (submitted) | connection, context (48 bytes) | `Operation::Exporter` | `ByteArray` of 48 bytes |
+//! | `netRekey` (submitted) | connection | `Operation::Rekey` | `nil` |
+//! | `netReady` (submitted) | Array of handles (at most 1,200), ms or nil | `Operation::Ready` (ADR-T01 F row H7) | `ByteArray`: two bytes, the higher first, for the place from 0 of each handle that is ready; empty when the time passed |
+//! | `netPending` (submitted) | listener, places, ms | `Operation::Pending` (ADR-T01 F row H7) | `nil` |
+//! | `netOpened` (submitted) | connection | `Operation::Opened` | `nil` |
 //! | `clockMonotonicMillis`, `clockWallMillis` | — | `monotonic_millis` / `wall_millis` | SmallInteger |
 //! | `clockContinuousMicros` | — | `continuous_micros`: microseconds since the machine's boot on a clock that counts through sleep (ADR-T01 F row H13; `mt_platform::continuous_micros`) | SmallInteger |
 //! | `clockSleepMillis` | ms | the scheduler's clock (`mt-interp`; virtual under `test`, monotonic under `run`, `serve`, `--parallel`), not the host | `nil` |
@@ -149,7 +156,8 @@ use mt_interp::{
     DefinedShape, Host, HostCaller, HostError, SchemaDefault,
 };
 use mt_net::{
-    DataKind, DataOperation, DataPath, DataRoot, Handle, Operation, OperationId, Outcome, SyncNet,
+    CarrierRole, Carrying, DataKind, DataOperation, DataPath, DataRoot, Handle, MAX_READY_HANDLES,
+    Operation, OperationId, Outcome, PendingRule, SyncNet,
 };
 use mt_platform::{DirError, FileAccess};
 use mt_sched::Scheduler;
@@ -161,6 +169,18 @@ use mt_values::Values;
 /// `netRead` poll, ADR-011 H.5), and an operation holds a thread for its whole wait, so the
 /// count bounds how many connections wait in parallel before the others queue behind them.
 const POOL_THREADS: usize = 4;
+
+/// The primitives of secured connections, of one wait for many handles and of pending places
+/// (ADR-T01 F rows H7 and H8, slice tessera-carrier, on the branch TESSERA).
+const CARRIER_OPERATIONS: [&str; 7] = [
+    "netSecure",
+    "netCarrier",
+    "netExporter",
+    "netRekey",
+    "netReady",
+    "netPending",
+    "netOpened",
+];
 
 /// A boolean the hosts of every worker and the command share (`get`/`set` as a `Cell`).
 #[derive(Debug, Default)]
@@ -733,6 +753,9 @@ impl NetPool {
                 .set_waker(Box::new(move |id: OperationId| {
                     sched.service_completed(ServiceId(id.0));
                 }));
+            // ADR-T01 F row H8 (slice tessera-carrier): what `netSecure` gives a connection.
+            net.pool()
+                .carry_with(Arc::new(mt_trust::carrier::Pair::default()));
             net
         })
     }
@@ -866,7 +889,69 @@ impl CliHost {
             op if crate::trust::is_operation(op) => {
                 Operation::Hosted(self.trust_operation(heap, op, args)?)
             }
+            op if CARRIER_OPERATIONS.contains(&op) => self.carrier_operation(heap, op, args)?,
             _ => return Err(HostError::Unsupported),
+        })
+    }
+
+    /// The operation on secured connections, on many handles or on pending places that `op`, one of
+    /// [`CARRIER_OPERATIONS`], names for `args` (ADR-T01 F rows H7 and H8, slice tessera-carrier):
+    /// every handle among them the caller's own.
+    fn carrier_operation(
+        &self,
+        heap: &Heap,
+        op: &str,
+        args: &[Oop],
+    ) -> Result<Operation, HostError> {
+        let arg = |i: usize| args.get(i).copied().ok_or(HostError::Unsupported);
+        Ok(match op {
+            "netReady" => {
+                let list = arg(1)?;
+                if !list.is_reference() || heap.format(list) != Format::Pointers {
+                    return Err(HostError::Unsupported);
+                }
+                let count = heap.logical_len(list);
+                if count > MAX_READY_HANDLES {
+                    return Err(HostError::Unsupported);
+                }
+                Operation::Ready {
+                    handles: (0..count)
+                        .map(|i| self.held(heap.slot(list, i)))
+                        .collect::<Result<_, _>>()?,
+                    timeout: timeout(heap, arg(2)?)?,
+                }
+            }
+            "netPending" => Operation::Pending {
+                listener: self.held(arg(1)?)?,
+                rule: PendingRule::new(
+                    usize::try_from(integer(arg(2)?)?).map_err(|_| HostError::Unsupported)?,
+                    Duration::from_millis(millis(arg(3)?)?),
+                )
+                .map_err(io)?,
+            },
+            _ => {
+                let connection = self.held(arg(1)?)?;
+                match op {
+                    "netSecure" => Operation::Secure {
+                        connection,
+                        role: match bytes_of(heap, arg(2)?)?.as_slice() {
+                            b"initiator" => CarrierRole::Initiator,
+                            b"responder" => CarrierRole::Responder,
+                            _ => return Err(HostError::Unsupported),
+                        },
+                    },
+                    "netCarrier" => Operation::Carrier { connection },
+                    "netExporter" => Operation::Exporter {
+                        connection,
+                        context: bytes_of(heap, arg(2)?)?
+                            .try_into()
+                            .map_err(|_| HostError::Unsupported)?,
+                    },
+                    "netRekey" => Operation::Rekey { connection },
+                    "netOpened" => Operation::Opened { connection },
+                    _ => return Err(HostError::Unsupported),
+                }
+            }
         })
     }
 
@@ -999,6 +1084,16 @@ impl CliHost {
             Outcome::HostedBytes(Some(bytes)) => self.byte_array(heap, roots, &bytes),
             Outcome::HostedBytes(None) | Outcome::HostedDone => Ok(nil),
             Outcome::HostedTruth(truth) => small(u64::from(truth)),
+            // ADR-T01 F rows H7 and H8, slice tessera-carrier.
+            Outcome::Secured | Outcome::Rekeyed | Outcome::Held | Outcome::Opened => Ok(nil),
+            Outcome::Carrying(Carrying::Handshaking) => Ok(nil),
+            Outcome::Carrying(Carrying::Secured) => small(1),
+            Outcome::Carrying(Carrying::Plain) => small(0),
+            Outcome::Binding(binding) => self.byte_array(heap, roots, &binding),
+            Outcome::Ready(places) => {
+                let places: Vec<u8> = places.into_iter().flat_map(u16::to_be_bytes).collect();
+                self.byte_array(heap, roots, &places)
+            }
         }
     }
 
@@ -1621,8 +1716,11 @@ impl Host for CliHost {
             }
             "netClose" => {
                 let handle = self.held(arg(1)?)?;
-                self.net().close(handle).map_err(io)?;
+                let closed = self.net().close(handle);
+                // Also when the pool closed the connection before, at its pending deadline
+                // (ADR-T01 F row H7): the handle is gone either way.
                 self.settings.net_owners.borrow().forget(handle);
+                closed.map_err(io)?;
                 Ok(nil)
             }
             // Slice WS-MV3b (its review's M1): a handle passed on as a capability. The holder
@@ -1714,6 +1812,12 @@ impl Host for CliHost {
             op if crate::trust::is_operation(op) => {
                 let operation = self.trust_operation(heap, op, args)?;
                 let outcome = self.net().hosted(operation).map_err(io)?;
+                self.answer(heap, roots, outcome)
+            }
+            // ADR-T01 F rows H7 and H8, slice tessera-carrier, likewise.
+            op if CARRIER_OPERATIONS.contains(&op) => {
+                let operation = self.carrier_operation(heap, op, args)?;
+                let outcome = self.net().carried(operation).map_err(io)?;
                 self.answer(heap, roots, outcome)
             }
             // ADR-035 J.3, J.4, J.7 (slice WS-RJ1): the change journal's primitives, served by

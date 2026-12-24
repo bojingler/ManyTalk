@@ -26,8 +26,10 @@ mod certificate;
 mod provider;
 
 use std::fmt;
-use std::io::{self, Read, Write};
-use std::sync::Arc;
+use std::io::{self, BufRead, Read, Write};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use mt_net::{CarrierRole, Held, NetError, NetErrorKind};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -156,7 +158,7 @@ impl Carrier {
     /// The plain bytes that arrived: [`io::ErrorKind::WouldBlock`] while there are none, `Ok(0)`
     /// once the peer closed the channel, and [`io::ErrorKind::UnexpectedEof`] when its connection
     /// ended without a word.
-    pub fn reader(&mut self) -> impl Read + '_ {
+    pub fn reader(&mut self) -> impl BufRead + '_ {
         self.0.reader()
     }
 
@@ -202,6 +204,100 @@ impl Carrier {
 impl fmt::Debug for Carrier {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Carrier")
+    }
+}
+
+fn net_error(error: TrustError) -> NetError {
+    NetError::new(NetErrorKind::Carrier, error.to_string())
+}
+
+/// A connection of `mt-net` carries its bytes through this (`netSecure`; ADR-T01 F row H8). What the
+/// pool holds to around it is `mt_net::carrier`'s.
+impl mt_net::Carrier for Carrier {
+    fn take(&mut self, from: &mut dyn Read) -> io::Result<Result<usize, NetError>> {
+        Ok(self.read_tls(from)?.map_err(net_error))
+    }
+
+    fn give(&mut self, to: &mut dyn Write) -> io::Result<usize> {
+        self.write_tls(to)
+    }
+
+    fn wants_read(&self) -> bool {
+        Carrier::wants_read(self)
+    }
+
+    fn wants_write(&self) -> bool {
+        Carrier::wants_write(self)
+    }
+
+    fn is_handshaking(&self) -> bool {
+        Carrier::is_handshaking(self)
+    }
+
+    fn held(&mut self) -> Held<'_> {
+        // An end without the peer's word is an error here and nothing there: the pool, which has
+        // the socket, sees that end itself.
+        match self.0.reader().into_first_chunk() {
+            Ok([]) => Held::Closed,
+            Ok(bytes) => Held::Bytes(bytes),
+            Err(_) => Held::Nothing,
+        }
+    }
+
+    fn consume(&mut self, count: usize) {
+        self.reader().consume(count);
+    }
+
+    fn seal(&mut self, bytes: &[u8]) -> Result<usize, NetError> {
+        self.send(bytes).map_err(net_error)
+    }
+
+    fn binding(&self, context: &[u8; BINDING_BYTES]) -> Result<[u8; BINDING_BYTES], NetError> {
+        Carrier::binding(self, context).map_err(net_error)
+    }
+
+    fn rekey(&mut self) -> Result<(), NetError> {
+        Carrier::rekey(self).map_err(net_error)
+    }
+
+    fn close(&mut self) {
+        Carrier::close(self);
+    }
+}
+
+/// The two ends of a process's secured connections, as its pool's maker of carriers
+/// (`mt_net::ServicePool::carry_with`): one [`Initiator`] and one [`Responder`], each made with the
+/// first connection that needs it, so that a process that secures none makes no certificate key.
+#[derive(Default)]
+pub struct Pair {
+    initiator: Mutex<Option<Initiator>>,
+    responder: Mutex<Option<Responder>>,
+}
+
+/// The value in `cell`, made and kept there when it is the first asked for; a failure is not kept.
+fn once<T: Clone>(
+    cell: &Mutex<Option<T>>,
+    make: impl FnOnce() -> Result<T, TrustError>,
+) -> Result<T, TrustError> {
+    let mut kept = cell.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(value) = &*kept {
+        return Ok(value.clone());
+    }
+    Ok(kept.insert(make()?).clone())
+}
+
+impl mt_net::Carriers for Pair {
+    fn carrier(&self, role: CarrierRole) -> Result<Box<dyn mt_net::Carrier>, NetError> {
+        match role {
+            CarrierRole::Initiator => {
+                once(&self.initiator, Initiator::new).and_then(|initiator| initiator.connect())
+            }
+            CarrierRole::Responder => {
+                once(&self.responder, Responder::new).and_then(|responder| responder.accept())
+            }
+        }
+        .map(|carrier| Box::new(carrier) as Box<dyn mt_net::Carrier>)
+        .map_err(net_error)
     }
 }
 
@@ -261,5 +357,7 @@ impl ResolvesServerCert for One {
     }
 }
 
+#[cfg(test)]
+mod sockets;
 #[cfg(test)]
 mod tests;

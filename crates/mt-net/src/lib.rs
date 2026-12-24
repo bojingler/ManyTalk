@@ -39,6 +39,13 @@
 //!   ([`ServicePool::admit_listens`]): their accepts answer a connection only once it sent a
 //!   request, and at most [`AdmissionRule::pending`] wait for theirs, each at most
 //!   [`AdmissionRule::first_request`] (ADR-035 C.5, D.3; slice WS-RJ3; [`admission`]).
+//! - Of the connections a listener accepts under a [`PendingRule`] (`netPending`; ADR-T01 F row H7,
+//!   slice tessera-carrier, on the branch TESSERA) at most so many have not opened yet, over all
+//!   such listeners, and the pool closes one that has not at its deadline, whatever the image does
+//!   ([`pending`]).
+//! - A secured connection (`netSecure`; ADR-T01 F row H8) carries no plain byte, gives none before
+//!   its handshake is over or after its carrier failed, and tells an end the peer spoke from a cut
+//!   ([`carrier`]).
 //! - Nothing in this crate prints or logs; error messages carry no addresses, tokens or
 //!   payload bytes (SECURITY.md).
 //! - The two file operations: [`Operation::ReadFile`] (`fileRead`) reads a whole file of at
@@ -59,12 +66,14 @@
 //!   is the host's, as every other.
 
 pub mod admission;
+pub mod carrier;
 pub mod clock;
 pub mod data;
 pub mod effect;
 pub mod entropy;
 pub mod error;
 pub mod handshake;
+pub mod pending;
 pub mod pool;
 pub mod sources;
 pub mod sync;
@@ -73,16 +82,18 @@ pub use admission::{
     Admission, AdmissionRule, Admitted, FIRST_REQUEST, MAX_HEAD, PENDING_MAX, PENDING_MIN,
     RESERVED_DESCRIPTORS, descriptor_free, descriptors_exhausted, pending_for,
 };
+pub use carrier::{BINDING_BYTES, Carrier, CarrierRole, Carriers, Held};
 pub use data::{DataKind, DataOperation, DataPath, DataRoot};
 pub use effect::{
     PRIMITIVES, PrimitiveEffect, SUSPENDING, primitive_effect, primitive_may_suspend,
 };
 pub use error::{NetError, NetErrorKind};
 pub use handshake::{HANDSHAKE_READ, Handshake, PENDING_HANDSHAKES};
+pub use pending::{MAX_PENDING_DEADLINE, MAX_PENDING_PLACES, PendingRule};
 pub use pool::{
-    ACCEPT_POLL, Completion, CompletionQueue, EXHAUSTED_BACKOFF, Handle, HostedOperation,
-    MAX_FILE_BYTES, MAX_READ_BYTES, Operation, OperationId, Outcome, ServicePool, WAIT_SLICE,
-    Waker,
+    ACCEPT_POLL, Carrying, Completion, CompletionQueue, EXHAUSTED_BACKOFF, Handle, HostedOperation,
+    MAX_FILE_BYTES, MAX_READ_BYTES, MAX_READY_HANDLES, Operation, OperationId, Outcome,
+    ServicePool, WAIT_SLICE, Waker,
 };
 pub use sources::{SourceFile, SourceFileKind, source_file};
 pub use sync::SyncNet;

@@ -71,6 +71,15 @@
 //! tessera-hood-trust, on the branch TESSERA): the trust suite's signing and its keys by name need
 //! a pool thread — a root signature takes a quarter of a second — and third-party code, which this
 //! crate has none of (ADR-007). The host hands them in as a function to run.
+//!
+//! Secured connections, one wait for many, and pending places (ADR-T01 F rows H7 and H8, slice
+//! tessera-carrier, on the branch TESSERA; TESSERA §6.5.4): a connection can carry its bytes through
+//! a [`Carrier`](crate::Carrier) the host's maker gives ([`Operation::Secure`]; the module
+//! `secured`); one operation waits for the first of up to [`MAX_READY_HANDLES`] connections and
+//! listeners ([`Operation::Ready`]; the module `ready`), where the system tells which without a
+//! turn over each; and a listener's connections that have not opened yet hold a bounded number of
+//! places, each until a deadline the pool keeps itself ([`Operation::Pending`];
+//! [`crate::pending`]).
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -86,11 +95,20 @@ use std::time::{Duration, Instant};
 use crate::admission::{
     Admission, AdmissionRule, Admitted, descriptor_free, descriptors_exhausted,
 };
+use crate::carrier::{BINDING_BYTES, CarrierRole, Carriers};
 use crate::data::DataOperation;
 use crate::effect::{PrimitiveEffect, primitive_effect, primitive_may_suspend};
 use crate::error::{NetError, NetErrorKind};
 use crate::handshake::Handshake;
+use crate::pending::{Pending, PendingRule, Place};
 use crate::{clock, entropy};
+
+mod ready;
+mod secured;
+
+pub use ready::MAX_READY_HANDLES;
+pub use secured::Carrying;
+use secured::Line;
 
 /// Longest uninterruptible wait inside a worker for reads, writes and sleeps.
 pub const WAIT_SLICE: Duration = Duration::from_millis(25);
@@ -238,6 +256,58 @@ pub enum Operation {
     /// `trustKeyGenerate` to `trustSecretDerive`, `mt-trust`'s (ADR-T01 F row H8, slice
     /// tessera-hood-trust, on the branch TESSERA).
     Hosted(HostedOperation),
+    /// `netSecure` — carry every byte of the connection from now on through a carrier of the host's
+    /// maker ([`ServicePool::carry_with`]; ADR-T01 F row H8, slice tessera-carrier, on the branch
+    /// TESSERA). It answers at once: the handshake goes on with every later operation on the
+    /// connection. Refused once a byte of the connection was read or written, and a second time.
+    Secure {
+        /// The connection.
+        connection: Handle,
+        /// Which end of it this is.
+        role: CarrierRole,
+    },
+    /// `netCarrier` — how far the connection's carrier is ([`Carrying`]); the failure of a
+    /// handshake that failed.
+    Carrier {
+        /// The connection.
+        connection: Handle,
+    },
+    /// `netExporter` — the binding of a secured connection for a context, once its handshake is
+    /// over: the same at both its ends and at no other connection.
+    Exporter {
+        /// The connection.
+        connection: Handle,
+        /// What the binding is for.
+        context: [u8; BINDING_BYTES],
+    },
+    /// `netRekey` — change the keys of a secured connection, in both directions.
+    Rekey {
+        /// The connection.
+        connection: Handle,
+    },
+    /// `netReady` — wait for the first of many connections and listeners that can be read or
+    /// accepted from, and answer all that can (ADR-T01 F row H7).
+    Ready {
+        /// The connections and listeners, at most [`MAX_READY_HANDLES`]; one that is not open is
+        /// ready, as a connection at its end is.
+        handles: Vec<Handle>,
+        /// How long to wait before answering none; zero only looks.
+        timeout: Option<Duration>,
+    },
+    /// `netPending` — hold the connections a listener accepts from now on to a rule: a bounded
+    /// number of them pending, each until [`Operation::Opened`] or [`Operation::Close`], or until a
+    /// deadline at which the pool closes it (ADR-T01 F row H7; [`crate::pending`]).
+    Pending {
+        /// The listener.
+        listener: Handle,
+        /// The rule, one for all listeners of the pool.
+        rule: PendingRule,
+    },
+    /// `netOpened` — the connection has opened, and gives back its pending place if it holds one.
+    Opened {
+        /// The connection.
+        connection: Handle,
+    },
 }
 
 /// What an [`Operation::Hosted`] runs, under the name of its primitive. Two are equal when they are
@@ -300,6 +370,13 @@ impl Operation {
             Self::WriteFile { .. } => "fileWrite",
             Self::Data(operation) => operation.primitive_name(),
             Self::Hosted(operation) => operation.name,
+            Self::Secure { .. } => "netSecure",
+            Self::Carrier { .. } => "netCarrier",
+            Self::Exporter { .. } => "netExporter",
+            Self::Rekey { .. } => "netRekey",
+            Self::Ready { .. } => "netReady",
+            Self::Pending { .. } => "netPending",
+            Self::Opened { .. } => "netOpened",
         }
     }
 
@@ -386,6 +463,21 @@ pub enum Outcome {
     HostedTruth(bool),
     /// A hosted operation is done and has nothing to answer.
     HostedDone,
+    /// The connection has a carrier, whose handshake began (`netSecure`).
+    Secured,
+    /// How far the connection's carrier is (`netCarrier`).
+    Carrying(Carrying),
+    /// The connection's binding (`netExporter`).
+    Binding([u8; BINDING_BYTES]),
+    /// The keys are changed (`netRekey`).
+    Rekeyed,
+    /// The places, from 0, of the handles that are ready, in their order; none when the time passed
+    /// (`netReady`).
+    Ready(Vec<u16>),
+    /// The listener is held to the rule (`netPending`).
+    Held,
+    /// The connection holds no pending place any more (`netOpened`).
+    Opened,
 }
 
 /// A finished operation.
@@ -564,12 +656,21 @@ enum Gate {
     /// ([`ServicePool::admit_listens`]; slice WS-RJ3): its connections admitted once they sent a
     /// request.
     Admission(Arc<Admission>),
+    /// A listener whose connections hold a pending place from their acceptance on
+    /// ([`Operation::Pending`]; ADR-T01 F row H7, slice tessera-carrier): the accept takes the place
+    /// before it accepts, and passes every connection at once.
+    Pending(Arc<Pending>),
 }
 
 impl Gate {
     /// A connection just accepted: passed at once, or kept, or closed.
     fn admit(&self, stream: TcpStream, peer: SocketAddr) -> Option<Admitted> {
         match self {
+            Gate::Pending(_) => Some(Admitted {
+                stream,
+                peer,
+                prefix: Vec::new(),
+            }),
             Gate::Handshake(handshake) => {
                 handshake
                     .admit(stream, peer)
@@ -586,6 +687,7 @@ impl Gate {
     /// The first kept connection that passed by now, if any.
     fn ready(&self) -> Option<Admitted> {
         match self {
+            Gate::Pending(_) => None,
             Gate::Handshake(handshake) => handshake.ready().map(|(stream, peer)| Admitted {
                 stream,
                 peer,
@@ -595,9 +697,19 @@ impl Gate {
         }
     }
 
-    /// Whether the listener takes another connection now ([`Admission::has_room`]).
-    fn has_room(&self) -> bool {
+    /// The place the next connection of a listener under the pending rule takes, if one is free.
+    fn place(&self) -> Option<Place<'_>> {
         match self {
+            Gate::Pending(pending) => pending.place(),
+            _ => None,
+        }
+    }
+
+    /// Whether the listener takes another connection now ([`Admission::has_room`]), `place` taken
+    /// for it under the pending rule.
+    fn has_room(&self, place: Option<&Place<'_>>) -> bool {
+        match self {
+            Gate::Pending(_) => place.is_some(),
             Gate::Handshake(_) => true,
             Gate::Admission(admission) => admission.has_room(),
         }
@@ -606,6 +718,8 @@ impl Gate {
     /// Closes the oldest kept connection, a descriptor freed: whether there was one.
     fn shed_oldest(&self) -> bool {
         match self {
+            // A pending connection has its whole deadline (TESSERA §6.5.4).
+            Gate::Pending(_) => false,
             Gate::Handshake(handshake) => handshake.shed_oldest(),
             Gate::Admission(admission) => admission.shed_oldest(),
         }
@@ -618,7 +732,12 @@ struct ConnectionEntry {
     /// What an admission read of the connection before its accept answered it, which its first
     /// reads answer before the stream's bytes (slice WS-RJ3); empty otherwise.
     prefix: Mutex<Vec<u8>>,
+    /// What its bytes go through ([`Operation::Secure`]).
+    line: Arc<Line>,
 }
+
+/// What an operation on a connection works with: its stream, its closed flag, its line.
+type OpenConnection = (Arc<TcpStream>, Arc<AtomicBool>, Arc<Line>);
 
 #[derive(Default)]
 struct HandleTable {
@@ -659,6 +778,7 @@ impl HandleTable {
             ConnectionEntry {
                 stream: Arc::new(stream),
                 closed: Arc::new(AtomicBool::new(false)),
+                line: Arc::new(Line::new(!prefix.is_empty())),
                 prefix: Mutex::new(prefix),
             },
         );
@@ -695,10 +815,16 @@ impl HandleTable {
         Some(prefix.drain(..count).collect())
     }
 
-    fn connection(&self, handle: Handle) -> Result<(Arc<TcpStream>, Arc<AtomicBool>), NetError> {
+    fn connection(&self, handle: Handle) -> Result<OpenConnection, NetError> {
         self.connections
             .get(&handle.0)
-            .map(|entry| (Arc::clone(&entry.stream), Arc::clone(&entry.closed)))
+            .map(|entry| {
+                (
+                    Arc::clone(&entry.stream),
+                    Arc::clone(&entry.closed),
+                    Arc::clone(&entry.line),
+                )
+            })
             .ok_or_else(|| NetError::invalid_handle(handle.0))
     }
 
@@ -709,6 +835,10 @@ impl HandleTable {
         }
         if let Some(entry) = self.connections.remove(&handle.0) {
             entry.closed.store(true, Ordering::Release);
+            // A secured connection's last word: what tells the peer an end from a cut.
+            if let Some(secured) = entry.line.secured() {
+                secured.end(&entry.stream);
+            }
             // Wakes a worker blocked in a read or write on a clone of the stream; a socket that
             // is already closed by the peer makes `shutdown` fail, which is of no consequence.
             let _ = entry.stream.shutdown(net::Shutdown::Both);
@@ -743,6 +873,12 @@ struct Shared {
     /// The rule every listener `netListen` binds is held to while one is set
     /// ([`ServicePool::admit_listens`]; slice WS-RJ3).
     listen_rule: Mutex<Option<AdmissionRule>>,
+    /// The host's maker of carriers ([`ServicePool::carry_with`]).
+    carriers: Mutex<Option<Arc<dyn Carriers>>>,
+    /// The pending connections ([`Operation::Pending`]).
+    places: Arc<Pending>,
+    /// The thread that closes them at their deadlines, there since the first rule.
+    deadlines: Mutex<Option<JoinHandle<()>>>,
 }
 
 /// A bounded set of OS threads executing blocking operations (§27.1 "a separately bounded
@@ -774,6 +910,9 @@ impl ServicePool {
             in_flight: AtomicUsize::new(0),
             max_pending,
             listen_rule: Mutex::new(None),
+            carriers: Mutex::new(None),
+            places: Arc::new(Pending::default()),
+            deadlines: Mutex::new(None),
         });
         let workers = (0..max_threads.max(1))
             .map(|index| {
@@ -871,6 +1010,13 @@ impl ServicePool {
         *lock(&self.shared.listen_rule) = rule;
     }
 
+    /// Makes `carriers` the maker of the carriers `netSecure` gives a connection (ADR-T01 F row H8,
+    /// slice tessera-carrier, on the branch TESSERA; [`crate::carrier`]). A pool without one
+    /// secures nothing ([`NetErrorKind::Unsupported`]).
+    pub fn carry_with(&self, carriers: Arc<dyn Carriers>) {
+        *lock(&self.shared.carriers) = Some(carriers);
+    }
+
     /// Whether a listener of this pool is bound to `addr` now: one `netListen` bound or the host
     /// adopted ([`adopt_listener`](Self::adopt_listener)), from the completion that announced it
     /// until the `Close` of it or the pool's [`shutdown`](Self::shutdown), whichever process of
@@ -931,6 +1077,11 @@ impl ServicePool {
         for worker in workers {
             let _ = worker.join();
         }
+        // After the workers, one of which may have begun it.
+        self.shared.places.stop();
+        if let Some(deadlines) = lock(&self.shared.deadlines).take() {
+            let _ = deadlines.join();
+        }
     }
 }
 
@@ -940,7 +1091,7 @@ impl Drop for ServicePool {
     }
 }
 
-fn worker_loop(shared: &Shared) {
+fn worker_loop(shared: &Arc<Shared>) {
     loop {
         let job = {
             let mut pending = lock(&shared.pending);
@@ -1124,7 +1275,7 @@ fn is_refusal(error: &io::Error) -> bool {
 }
 
 impl Shared {
-    fn execute(&self, operation: Operation) -> Result<Outcome, NetError> {
+    fn execute(self: &Arc<Self>, operation: Operation) -> Result<Outcome, NetError> {
         match operation {
             Operation::Listen { addr } => self.listen(addr),
             Operation::LocalPort { listener } => {
@@ -1143,14 +1294,11 @@ impl Shared {
                 bytes,
                 timeout,
             } => self.write(connection, &bytes, timeout),
-            Operation::Shutdown { connection } => {
-                let (stream, _) = lock(&self.handles).connection(connection)?;
-                stream.shutdown(net::Shutdown::Write)?;
-                Ok(Outcome::ShutDown)
-            }
+            Operation::Shutdown { connection } => self.shut_down(connection),
             Operation::Close { handle } => {
-                lock(&self.handles).close(handle)?;
-                Ok(Outcome::Closed)
+                let closed = lock(&self.handles).close(handle);
+                self.places.closed(handle);
+                closed.map(|()| Outcome::Closed)
             }
             Operation::MonotonicMillis => Ok(Outcome::MonotonicMillis(clock::monotonic_millis())),
             Operation::ContinuousMicros => {
@@ -1163,6 +1311,64 @@ impl Shared {
             Operation::WriteFile { path, bytes } => write_file(&path, &bytes),
             Operation::Data(operation) => crate::data::execute(&operation),
             Operation::Hosted(operation) => (operation.run)(),
+            Operation::Secure { connection, role } => self.secure(connection, role),
+            Operation::Carrier { connection } => self.carrying(connection),
+            Operation::Exporter {
+                connection,
+                context,
+            } => self.binding(connection, &context),
+            Operation::Rekey { connection } => self.rekey(connection),
+            Operation::Ready { handles, timeout } => self.ready(&handles, timeout),
+            Operation::Pending { listener, rule } => self.hold_to(listener, rule),
+            Operation::Opened { connection } => {
+                self.places.opened(connection);
+                lock(&self.handles).connection(connection)?;
+                Ok(Outcome::Opened)
+            }
+        }
+    }
+
+    /// `netPending`: holds the connections `listener` accepts from now on to `rule` (the
+    /// [`crate::pending`] module), and starts the thread that keeps the deadlines with the first
+    /// rule. An accept that runs already is not held to it, so an image sets the rule before its
+    /// first accept.
+    fn hold_to(self: &Arc<Self>, listener: Handle, rule: PendingRule) -> Result<Outcome, NetError> {
+        let mut deadlines = lock(&self.deadlines);
+        if self.stopping.load(Ordering::Acquire) {
+            return Err(pool_shut_down());
+        }
+        if deadlines.is_none() {
+            let shared = Arc::clone(self);
+            let thread = thread::Builder::new().name("mt-net-deadlines".to_string());
+            *deadlines = Some(thread.spawn(move || {
+                shared.places.run(|connection| {
+                    // Closed already when the image was quicker.
+                    let _ = lock(&shared.handles).close(connection);
+                });
+            })?);
+        }
+        drop(deadlines);
+        match lock(&self.handles).gate(listener) {
+            None | Some(Gate::Pending(_)) => {}
+            Some(Gate::Handshake(_) | Gate::Admission(_)) => {
+                return Err(NetError::new(
+                    NetErrorKind::InvalidArgument,
+                    "the listener is held to another rule",
+                ));
+            }
+        }
+        self.places.join(listener, rule)?;
+        let mut handles = lock(&self.handles);
+        match handles.listeners.get_mut(&listener.0) {
+            Some(entry) => {
+                entry.gate = Some(Gate::Pending(Arc::clone(&self.places)));
+                Ok(Outcome::Held)
+            }
+            None => {
+                drop(handles);
+                self.places.closed(listener);
+                Err(NetError::invalid_handle(listener.0))
+            }
         }
     }
 
@@ -1215,7 +1421,13 @@ impl Shared {
                 backoff = (backoff * 2).clamp(ACCEPT_POLL, EXHAUSTED_BACKOFF);
                 (ready(), Some(backoff))
             };
-            let (accepted, wait) = if gate.as_ref().is_some_and(|gate| !gate.has_room()) {
+            // Under the pending rule a place is taken before the accept, so that the count holds
+            // over every listener; the turn gives it back when it accepts none.
+            let place = gate.as_ref().and_then(Gate::place);
+            let (accepted, wait) = if gate
+                .as_ref()
+                .is_some_and(|gate| !gate.has_room(place.as_ref()))
+            {
                 (ready(), Some(ACCEPT_POLL))
             } else if !descriptor_free(&listener) {
                 exhausted()
@@ -1261,9 +1473,14 @@ impl Shared {
                 // non-blocking mode; reads and writes rely on blocking mode with timeouts.
                 stream.set_nonblocking(false)?;
                 let _ = stream.set_nodelay(true);
+                let accepted = Instant::now();
                 let connection = lock(&self.handles).insert_connection(stream, prefix);
+                if let Some(place) = place {
+                    place.hold(connection, accepted);
+                }
                 return Ok(Outcome::Accepted { connection, peer });
             }
+            drop(place);
             if let Some(wait) = wait {
                 let Some(left) = remaining(deadline) else {
                     return Ok(Outcome::AcceptTimedOut);
@@ -1347,7 +1564,14 @@ impl Shared {
                 format!("a read asks for 1 to {MAX_READ_BYTES} bytes"),
             ));
         }
-        let (stream, closed) = lock(&self.handles).connection(handle)?;
+        let (stream, closed, line) = lock(&self.handles).connection(handle)?;
+        let plain = match line.plain() {
+            Ok(plain) => plain,
+            Err(secured) => {
+                let connection = (handle, &*stream, &*closed);
+                return self.read_secured(secured, connection, max, timeout);
+            }
+        };
         // What an admission read of the connection comes first (slice WS-RJ3).
         if let Some(prefix) = lock(&self.handles).take_prefix(handle, max) {
             return Ok(Outcome::Data(prefix));
@@ -1390,6 +1614,7 @@ impl Shared {
             }
             match (&*stream).read(&mut buffer) {
                 Ok(count) => {
+                    plain.used();
                     buffer.truncate(count);
                     return Ok(Outcome::Data(buffer));
                 }
@@ -1411,7 +1636,19 @@ impl Shared {
         bytes: &[u8],
         timeout: Option<Duration>,
     ) -> Result<Outcome, NetError> {
-        let (stream, closed) = lock(&self.handles).connection(handle)?;
+        let (stream, closed, line) = lock(&self.handles).connection(handle)?;
+        let _plain = match line.plain() {
+            Ok(plain) => {
+                if !bytes.is_empty() {
+                    plain.used();
+                }
+                plain
+            }
+            Err(secured) => {
+                let connection = (handle, &*stream, &*closed);
+                return self.write_secured(secured, connection, bytes, timeout);
+            }
+        };
         let limit = timeout.map_or(WINDOWS_WRITE_LIMIT, |timeout| {
             timeout.min(WINDOWS_WRITE_LIMIT)
         });
@@ -1458,7 +1695,19 @@ impl Shared {
         bytes: &[u8],
         timeout: Option<Duration>,
     ) -> Result<Outcome, NetError> {
-        let (stream, closed) = lock(&self.handles).connection(handle)?;
+        let (stream, closed, line) = lock(&self.handles).connection(handle)?;
+        let _plain = match line.plain() {
+            Ok(plain) => {
+                if !bytes.is_empty() {
+                    plain.used();
+                }
+                plain
+            }
+            Err(secured) => {
+                let connection = (handle, &*stream, &*closed);
+                return self.write_secured(secured, connection, bytes, timeout);
+            }
+        };
         let deadline = timeout.map(|timeout| Instant::now() + timeout);
         let mut written = 0;
         while written < bytes.len() {
@@ -1598,6 +1847,34 @@ mod tests {
                     Operation::Hosted(HostedOperation::new(name, || Ok(Outcome::HostedDone)))
                 }),
             )
+            // ADR-T01 F rows H7 and H8, slice tessera-carrier.
+            .chain([
+                Operation::Secure {
+                    connection: Handle(2),
+                    role: CarrierRole::Initiator,
+                },
+                Operation::Carrier {
+                    connection: Handle(2),
+                },
+                Operation::Exporter {
+                    connection: Handle(2),
+                    context: [0; BINDING_BYTES],
+                },
+                Operation::Rekey {
+                    connection: Handle(2),
+                },
+                Operation::Ready {
+                    handles: vec![Handle(1), Handle(2)],
+                    timeout: None,
+                },
+                Operation::Pending {
+                    listener: Handle(1),
+                    rule: PendingRule::new(64, Duration::from_secs(10)).unwrap(),
+                },
+                Operation::Opened {
+                    connection: Handle(2),
+                },
+            ])
             .collect();
         assert_eq!(operations.len(), crate::PRIMITIVES.len());
         for operation in &operations {
@@ -1615,6 +1892,7 @@ mod tests {
                         | Operation::Read { .. }
                         | Operation::Write { .. }
                         | Operation::Sleep { .. }
+                        | Operation::Ready { .. }
                 )
             );
         }

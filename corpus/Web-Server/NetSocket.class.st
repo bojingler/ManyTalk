@@ -4,7 +4,11 @@ Since slice WS-MV3b (its review's M1) a handle is held by the process that opene
 
 On the branch TESSERA (ADR-T01 F row H4; slice tessera-hood-connect) connectToPort:timeoutMillis: makes an outgoing connection (netConnect), to 127.0.0.1 only: the port is the only address the image names, so no other host can be reached, under the rule that binds every listener to loopback (ADR-008). The socket it answers is the one an accepted connection is — read, written, shut down, closed, handed over alike — and the connecting process holds it. A connection refused (nothing listens on the port) or not made in time answers nil, not an error: a peer that is down is normal, and the caller tries again.
 
-A port must be granted (the branch's decision T32; slice tessera-hood-grant): the image connects to a port one of its own open listeners is bound to — whichever of its processes bound it, from netListen until close — and to the ports granted when its process started, manytalk run --connect <port> (repeatable: a node's peers, a caller's server). Every other port, another program's included, signals NetError before any attempt, naming the rule; never nil, which says try again. Other commands, manytalk test among them, grant no port."
+A port must be granted (the branch's decision T32; slice tessera-hood-grant): the image connects to a port one of its own open listeners is bound to — whichever of its processes bound it, from netListen until close — and to the ports granted when its process started, manytalk run --connect <port> (repeatable: a node's peers, a caller's server). Every other port, another program's included, signals NetError before any attempt, naming the rule; never nil, which says try again. Other commands, manytalk test among them, grant no port.
+
+There too (ADR-T01 F row H8; slice tessera-carrier; TESSERA §6.5.4) secureAs: makes a connection carry its bytes through TLS 1.3 from its first byte on: isSecured is true once the handshake is over, and from then on the socket is read and written as before. The handshake never blocks a process: it goes on with every message that reads, writes, asks isSecured or waits in readyAmong:timeoutMillis:. The carrier keeps strangers from reading and changing what passes and proves nothing about who the peer is; exporterFor: answers the 48 bytes both ends share and no other connection has, over which the peers prove themselves. A handshake that fails, a changed record or a connection that ends without the peer's word signals NetError, then and at every later message but close.
+
+And there (ADR-T01 F row H7) one process waits for many connections at once, readyAmong:timeoutMillis:, and opened gives a connection's pending place back (NetListener >> pendingPlaces:deadlineMillis:)."
 Class {
 	#name : #NetSocket,
 	#superclass : #IdentityObject,
@@ -103,6 +107,54 @@ NetSocket class >> primShutdown: aHandle [
 NetSocket class >> primClose: aHandle [
 	<primitive: #netClose>
 	^ NetError signal: 'cannot close handle ', aHandle printString
+]
+
+{ #category : #primitives }
+NetSocket class >> primSecure: aHandle as: aSymbol [
+	<primitive: #netSecure>
+	^ NetError signal: 'cannot secure connection ', aHandle printString, ' as ', aSymbol printString, ': the role is #initiator or #responder, and a connection is secured once, before a byte of it is read or written'
+]
+
+{ #category : #primitives }
+NetSocket class >> primCarrier: aHandle [
+	"nil while the handshake of the connection's carrier runs, 1 once it is over, 0 for a connection without a carrier."
+	<primitive: #netCarrier>
+	^ NetError signal: 'the secure carrier of connection ', aHandle printString, ' failed, or the connection is closed'
+]
+
+{ #category : #primitives }
+NetSocket class >> primExporter: aHandle context: aByteArray [
+	<primitive: #netExporter>
+	^ NetError signal: 'no binding of connection ', aHandle printString, ': it is not secured, its handshake is not over or its carrier failed, or the context is not 48 bytes'
+]
+
+{ #category : #primitives }
+NetSocket class >> primRekey: aHandle [
+	<primitive: #netRekey>
+	^ NetError signal: 'cannot change the keys of connection ', aHandle printString, ': it is not secured, or its handshake is not over or its carrier failed'
+]
+
+{ #category : #primitives }
+NetSocket class >> primOpened: aHandle [
+	<primitive: #netOpened>
+	^ NetError signal: 'connection ', aHandle printString, ' is closed: it did not open before its deadline'
+]
+
+{ #category : #primitives }
+NetSocket class >> primReady: anArray timeout: milliseconds [
+	"The places from 0 of the handles of anArray that have something, two bytes each, the higher first."
+	<primitive: #netReady>
+	^ NetError signal: 'cannot wait for ', anArray size printString, ' connections: at most 1200, each held by this process, for nil or a number of milliseconds'
+]
+
+{ #category : #waiting }
+NetSocket class >> readyAmong: someConnections timeoutMillis: millisecondsOrNil [
+	"Those of someConnections, a sequence of NetSockets and NetListeners, that have something now, in its order, waiting at most millisecondsOrNil (nil without limit, 0 only looks) for the first; empty when none had. A socket has something when a read would answer at once — bytes, the end, a failure — or when its handshake is over and nobody has asked isSecured since; a listener when a connection waits to be accepted and a pending place is free. What a socket has read already and keeps (available) is not looked at: use that up first. One wait, whatever the number, at most 1200 (netReady; ADR-T01 F row H7). External effect."
+	| handles places |
+	handles := Array new: someConnections size.
+	1 to: handles size do: [ :index | handles at: index put: (someConnections at: index) handle ].
+	places := self primReady: handles timeout: millisecondsOrNil.
+	^ (1 to: places size // 2) collect: [ :index | someConnections at: (places at: index * 2 - 1) * 256 + (places at: index * 2) + 1 ]
 ]
 
 { #category : #initialization }
@@ -273,6 +325,41 @@ NetSocket >> write: aByteArray [
 	aByteArray size = 0 ifTrue: [ ^ self ].
 	written := self class primWrite: handle bytes: aByteArray timeout: self class writeTimeoutMillis.
 	written = aByteArray size ifFalse: [ ^ NetError signal: 'the peer took only ', written printString, ' of ', aByteArray size printString, ' bytes' ]
+]
+
+{ #category : #securing }
+NetSocket >> secureAs: aSymbol [
+	"From now on every byte of the connection goes through TLS 1.3, this side its #initiator — the one that connected — or its #responder; answers at once, the handshake begun (netSecure; ADR-T01 F row H8). NetError once a byte was read or written, and a second time."
+	open ifFalse: [ ^ NetError signal: 'the connection is closed' ].
+	self class primSecure: handle as: aSymbol
+]
+
+{ #category : #securing }
+NetSocket >> isSecured [
+	"Whether the connection is secured and its handshake over, taking the handshake as far as what has arrived allows, without waiting; NetError when it failed."
+	open ifFalse: [ ^ NetError signal: 'the connection is closed' ].
+	^ (self class primCarrier: handle) = 1
+]
+
+{ #category : #securing }
+NetSocket >> exporterFor: aContext [
+	"The connection's binding for aContext, 48 bytes for 48 bytes: the same at both its ends, at every time, and at no other connection (netExporter; TESSERA edition 16, R9.4). NetError before the handshake is over."
+	open ifFalse: [ ^ NetError signal: 'the connection is closed' ].
+	^ self class primExporter: handle context: aContext
+]
+
+{ #category : #securing }
+NetSocket >> rekey [
+	"Change the keys of both directions, which the carrier does by itself every 2^24 records. It says nothing about who the peer is (TESSERA §6.5.4, 'Rekeying is not renewal')."
+	open ifFalse: [ ^ NetError signal: 'the connection is closed' ].
+	self class primRekey: handle
+]
+
+{ #category : #lifecycle }
+NetSocket >> opened [
+	"The connection has opened: give its pending place back, if it holds one, and with it its deadline (NetListener >> pendingPlaces:deadlineMillis:). NetError when the deadline was first."
+	open ifFalse: [ ^ NetError signal: 'the connection is closed' ].
+	self class primOpened: handle
 ]
 
 { #category : #lifecycle }

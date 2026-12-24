@@ -274,6 +274,13 @@ impl SyncNet {
         self.run(Operation::Hosted(operation))
     }
 
+    /// Executes an operation on secured connections, on many handles or on pending places
+    /// ([`Operation::Secure`] to [`Operation::Opened`]; ADR-T01 F rows H7 and H8) and answers its
+    /// outcome: a host's synchronous path for a process outside the scheduler.
+    pub fn carried(&self, operation: Operation) -> Result<Outcome, NetError> {
+        self.run(operation)
+    }
+
     /// Replaces the file at `path` with `bytes` (at most [`MAX_FILE_BYTES`](crate::MAX_FILE_BYTES);
     /// [`Operation::WriteFile`]) and answers how many bytes were written.
     pub fn write_file(&self, path: &Path, bytes: &[u8]) -> Result<usize, NetError> {

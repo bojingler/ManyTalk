@@ -114,6 +114,15 @@ pub static PRIMITIVES: &[(&str, PrimitiveEffect)] = &[
     ("trustMacMatches", PrimitiveEffect::ExternalEffect),
     ("trustSecretGenerate", PrimitiveEffect::ExternalEffect),
     ("trustSecretDerive", PrimitiveEffect::ExternalEffect),
+    // ADR-T01 F rows H8 and H7 (slice tessera-carrier, branch TESSERA): a connection's secure
+    // carrier, one wait for many connections, and the pending places of a listener.
+    ("netSecure", PrimitiveEffect::ExternalEffect),
+    ("netCarrier", PrimitiveEffect::ExternalEffect),
+    ("netExporter", PrimitiveEffect::ExternalEffect),
+    ("netRekey", PrimitiveEffect::ExternalEffect),
+    ("netReady", PrimitiveEffect::ExternalEffect),
+    ("netPending", PrimitiveEffect::ExternalEffect),
+    ("netOpened", PrimitiveEffect::ExternalEffect),
 ];
 
 /// The primitives whose completion is asynchronous: the logical process that invoked them is
@@ -124,6 +133,7 @@ pub static SUSPENDING: &[&str] = &[
     "netConnect",
     "netRead",
     "netWrite",
+    "netReady",
     "clockSleepMillis",
 ];
 
@@ -186,6 +196,11 @@ mod tests {
         );
         assert!(primitive_may_suspend("netConnect"));
         assert_eq!(
+            primitive_effect("netReady"),
+            Some(PrimitiveEffect::ExternalEffect)
+        );
+        assert!(primitive_may_suspend("netReady"));
+        assert_eq!(
             primitive_effect("clockContinuousMicros"),
             Some(PrimitiveEffect::ExternalEffect)
         );
@@ -210,6 +225,14 @@ mod tests {
             "trustMacMatches",
             "trustSecretGenerate",
             "trustSecretDerive",
+            // ADR-T01 F rows H7 and H8: what a secured connection and a listener's pending places
+            // take, each answered at once.
+            "netSecure",
+            "netCarrier",
+            "netExporter",
+            "netRekey",
+            "netPending",
+            "netOpened",
         ] {
             assert_eq!(
                 primitive_effect(name),

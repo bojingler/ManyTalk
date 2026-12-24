@@ -1,4 +1,6 @@
-"A listening TCP socket on 127.0.0.1, identified by the small integer handle mt-net hands out. The address is fixed by ADR-008: the primitive binds loopback only, and no primitive exists in the image for binding anything else. accept answers a NetSocket per connection. Every primitive is described in PRIMITIVES.md; a failed primitive falls through to the method body, which signals NetError."
+"A listening TCP socket on 127.0.0.1, identified by the small integer handle mt-net hands out. The address is fixed by ADR-008: the primitive binds loopback only, and no primitive exists in the image for binding anything else. accept answers a NetSocket per connection. Every primitive is described in PRIMITIVES.md; a failed primitive falls through to the method body, which signals NetError.
+
+On the branch TESSERA (ADR-T01 F row H7; slice tessera-carrier; TESSERA §6.5.4) pendingPlaces:deadlineMillis: bounds the connections that have not opened yet: each one I accept holds one of so many places until NetSocket >> opened or close gives it back, none is accepted while no place is free, and the pool closes one that has not opened at its deadline by itself. One rule holds for all listeners of the process that take one."
 Class {
 	#name : #NetListener,
 	#superclass : #IdentityObject,
@@ -44,6 +46,13 @@ NetListener class >> primClose: aHandle [
 	^ NetError signal: 'cannot close handle ', aHandle printString
 ]
 
+{ #category : #primitives }
+NetListener class >> primPending: aHandle places: aCount deadline: milliseconds [
+	"Hold the connections the listener accepts from now on to a number of pending places and a deadline (netPending; ADR-T01 F row H7)."
+	<primitive: #netPending>
+	^ NetError signal: 'cannot hold listener ', aHandle printString, ' to ', aCount printString, ' pending places for ', milliseconds printString, ' ms: a number is out of range (1 to 1024 places, 1 to 600000 ms), another rule stands in this process, or the listener is closed or under a server''s admission'
+]
+
 { #category : #initialization }
 NetListener >> setHandle: aHandle port: aPort [
 	handle := aHandle.
@@ -79,6 +88,13 @@ NetListener >> acceptTimeout: milliseconds [
 	connection := self class primAccept: handle timeout: milliseconds.
 	connection isNil ifTrue: [ ^ nil ].
 	^ NetSocket onHandle: connection
+]
+
+{ #category : #accepting }
+NetListener >> pendingPlaces: aCount deadlineMillis: milliseconds [
+	"Before my first accept: at most aCount connections accepted by me, and by every listener of the process that takes this rule, are pending at a time, each until it is told that it has opened (NetSocket >> opened) or is closed, and for milliseconds at most; then the pool closes it, whatever the image does. While no place is free I accept none: the next connections wait in the backlog. The rule is one for the process: another one signals NetError while a listener holds to the first or a connection is pending (ADR-T01 F row H7; TESSERA §6.5.4)."
+	handle isNil ifTrue: [ ^ NetError signal: 'the listener is closed' ].
+	self class primPending: handle places: aCount deadline: milliseconds
 ]
 
 { #category : #lifecycle }

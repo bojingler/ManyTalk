@@ -1108,9 +1108,9 @@ fn host_caller(interp: &Interpreter, process: &Process) -> crate::traits::HostCa
 }
 
 /// The blocking-service primitives (`netAccept`, `netConnect`, `netRead`, `netWrite`, `fileRead`,
-/// `fileWrite`, the data directory's seven of ADR-T01 F row H5, `dataAppend` to `dataTruncate`, and
-/// the trust suite's nine of row H8, `trustKeyGenerate` to `trustSecretDerive`; ADR-011 B.3):
-/// submitted, not performed. The first execution submits through `Host::submit`, records the service against the process and parks on `WaitReason::Service`; the
+/// `fileWrite`, the data directory's seven of ADR-T01 F row H5, `dataAppend` to `dataTruncate`, the
+/// trust suite's nine of row H8, `trustKeyGenerate` to `trustSecretDerive`, and the seven of rows H7
+/// and H8 on connections, `netSecure` to `netOpened`; ADR-011 B.3): submitted, not performed. The first execution submits through `Host::submit`, records the service against the process and parks on `WaitReason::Service`; the
 /// re-executed send finds `last_wait == Service(id)`, takes the completion and answers. A host
 /// without a pool (`submit` unsupported) and a process outside the scheduler fall back to the
 /// synchronous `net_operation`. The arguments are authorized before the first submission

@@ -43,7 +43,10 @@ fn exchange(a: &mut Carrier, b: &mut Carrier) -> Result<(), TrustError> {
     }
 }
 
-fn open(initiator: &Initiator, responder: &Responder) -> Result<(Carrier, Carrier), TrustError> {
+pub(super) fn open(
+    initiator: &Initiator,
+    responder: &Responder,
+) -> Result<(Carrier, Carrier), TrustError> {
     let (mut a, mut b) = (initiator.connect()?, responder.accept()?);
     exchange(&mut a, &mut b)?;
     assert!(!a.is_handshaking() && !b.is_handshaking());
@@ -378,7 +381,7 @@ static OTHER_SUITE: Tls13CipherSuite = {
     suite
 };
 
-fn initiator_of(change: impl FnOnce(&mut CryptoProvider)) -> Initiator {
+pub(super) fn initiator_of(change: impl FnOnce(&mut CryptoProvider)) -> Initiator {
     let mut provider = Arc::unwrap_or_clone(provider::provider(&provider::SUITE));
     change(&mut provider);
     let schemes = provider
@@ -466,7 +469,7 @@ fn an_initiator_that_offers_another_group_suite_or_scheme_is_refused() {
     );
 }
 
-fn responder_of(change: impl FnOnce(&mut CryptoProvider)) -> Responder {
+pub(super) fn responder_of(change: impl FnOnce(&mut CryptoProvider)) -> Responder {
     let mut provider = Arc::unwrap_or_clone(provider::provider(&provider::SUITE));
     change(&mut provider);
     let mut config = ServerConfig::builder_with_provider(Arc::new(provider))
