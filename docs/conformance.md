@@ -3660,8 +3660,8 @@ by a test of each: a row that turns out to be met gets its test and stage 1.
   that still runs; it dies with it, changes nothing in it and shows another process nothing of it
 - **protected runtime objects** (§28.2): 4 rows — no reflective copy, instantiation or store makes a
   second future, lease, receiver or other protected object
-- **validation of the whole transfer unit** (§4.17): 20 rows — a transfer is judged by everything in
-  its unit, whether or not a collection ran before
+- **validation of the whole transfer unit** (§4.17): 21 rows — a transfer is judged by everything in
+  its unit, whether or not a collection ran before; today by what its root reaches
 - **direct shared allocation by children** (§4.21.2): 8 rows — a structured child whose invoker
   allocates in a shared region allocates there itself
 - **waiting order for each slot** (§4.14.2): 1 row — accesses wait in order for each slot, not for each

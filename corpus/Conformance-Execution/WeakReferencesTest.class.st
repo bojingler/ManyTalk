@@ -20,6 +20,9 @@ collector's fixpoint clears since slice WS-W2.2.
   value part that reaches its own key not keeping it; a store into an ephemeron's key refuses a
   value (D47); after an attempt that stored its own allocations into one aborts or retries, it
   holds what it held before the attempt, never the discarded objects.
+- F-34.3-294: a transaction makes a weak array and reads it; what it stored is held afterwards.
+- F-34.3-810: once a collection has cleared an object's weak references, no weak structure yields it
+  again.
 
 And rows of §34.3, stage 1, of the Foundation's 0.10.0:
 
@@ -662,4 +665,88 @@ WeakReferencesTest >> testAReferentNoTransactionDeliveredIsCleared [
 		RuntimeDiagnostics collectGarbage.
 		self assert: (Transaction atomic: [ (array at: 1) isNil ]) ].
 	self assert: #(#'w35:kept' #'w35:kept') asArray equals: (self notesBeginningWith: 'w35:')
+]
+
+{ #category : #support }
+WeakReferencesTest class >> weakArrayMadeInATransactionOver: aHolder [
+	"F-34.3-294's transaction: it makes a weak array over a fresh object and over the one that slot 1
+	of aHolder holds, and stores what it reads from both into slots 2 and 3 of aHolder. Its answer is
+	the weak array."
+	^ self withoutSpeculation: [
+		Transaction atomic: [
+			| array |
+			array := WeakArray new: 2.
+			array at: 1 put: (self fresh: 1).
+			array at: 2 put: (aHolder at: 1).
+			aHolder at: 2 put: (array at: 1).
+			aHolder at: 3 put: (array at: 2).
+			aHolder at: 1 put: nil.
+			array ] ]
+]
+
+{ #category : #tests }
+WeakReferencesTest >> testAWeakReferenceIsMadeAndReadInATransaction [
+	<conforms: 'F-34.3-294'>
+	| holder array |
+	"§34.3 'creation and reading of a weak reference inside a transaction being accepted without
+	TransactionEffectError, a referent that a read yields being held after the transaction publishes'
+	(§16.6, §28.4): the transaction makes the weak array and stores what it reads into fields that it
+	publishes. A collection afterwards finds both referents held by them, and once the fields let go
+	another clears the slots."
+	holder := Array new: 3.
+	holder at: 1 put: (WeakReferencesTest fresh: 2).
+	array := WeakReferencesTest weakArrayMadeInATransactionOver: holder.
+	RuntimeDiagnostics collectGarbage.
+	self assert: 1 equals: (holder at: 2) first.
+	self assert: 2 equals: (holder at: 3) first.
+	self assert: (array at: 1) == (holder at: 2).
+	self assert: (array at: 2) == (holder at: 3).
+	holder at: 2 put: nil; at: 3 put: nil.
+	RuntimeDiagnostics collectGarbage.
+	self assert: (array at: 1) isNil.
+	self assert: (array at: 2) isNil
+]
+
+{ #category : #support }
+WeakReferencesTest class >> store: aNumber into: anArray and: aSet and: aDictionary [
+	"One fresh object into slots 1 and 2 of the WeakArray anArray, into the WeakIdentitySet aSet and as
+	a key into the WeakIdentityKeyDictionary aDictionary; nothing else reaches it once this frame has
+	returned. Its identity hash."
+	^ self withoutSpeculation: [
+		| referent |
+		referent := self fresh: aNumber.
+		anArray at: 1 put: referent; at: 2 put: referent.
+		aSet add: referent.
+		aDictionary at: referent put: aNumber.
+		referent identityHash ]
+]
+
+{ #category : #tests }
+WeakReferencesTest >> testAClearedReferentIsYieldedByNoLaterRead [
+	<conforms: 'F-34.3-810'>
+	| array set dictionary yielded |
+	"§34.3 'an allocation whose weak references a collection has cleared being yielded by no later
+	weak-reference read or instance enumeration' (§28.4, §4.12.4; there is no instance enumeration):
+	four weak references to one object, in two slots, a set and a dictionary. The collection that
+	clears one has cleared all, and none yields the object later: not directly, not inside a
+	transaction, not after another collection and not once fresh objects have been made."
+	array := WeakArray new: 2.
+	set := WeakIdentitySet new.
+	dictionary := WeakIdentityKeyDictionary new.
+	WeakReferencesTest store: 1 into: array and: set and: dictionary.
+	RuntimeDiagnostics collectGarbage.
+	yielded := [
+		| seen |
+		seen := OrderedCollection new.
+		seen add: (array at: 1); add: (array at: 2).
+		set do: [ :each | seen add: each ].
+		dictionary keysAndValuesDo: [ :key :value | seen add: key ].
+		seen reject: [ :each | each isNil ] ].
+	self assert: yielded value isEmpty.
+	self assert: (Transaction atomic: [ yielded value size ]) equals: 0.
+	(1 to: 100) do: [ :i | WeakReferencesTest fresh: i ].
+	RuntimeDiagnostics collectGarbage.
+	self assert: yielded value isEmpty.
+	self assert: set isEmpty.
+	self assert: dictionary isEmpty
 ]

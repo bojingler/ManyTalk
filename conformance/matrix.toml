@@ -610,7 +610,8 @@ group = "General combinations"
 text = "a region holding a reachable ordinary block, reified context, or exception that a settled structured child allocated under a default allocation lease into it: its transfer as a result and as an input being rejected with `BoundaryViolation` before any ownership changes, and accepted once the object is unreachable, with or without an intervening collection"
 source = "spec/foundation_specification.md:14552"
 class = "B"
-stage = 1
+stage = 10
+awaits = "validation of the whole transfer unit"
 tests = []
 status = "missing"
 
@@ -912,8 +913,8 @@ text = "creation and reading of a weak reference inside a transaction being acce
 source = "spec/foundation_specification.md:14579"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.WeakReferencesTest>>testAWeakReferenceIsMadeAndReadInATransaction"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-295"
@@ -1465,8 +1466,8 @@ text = "a `Ready` endpoint remaining claimable while its receiving domain lives,
 source = "spec/foundation_specification.md:14628"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transfer.ConformanceTransferTest>>testAReadyResultIsClaimableHoweverLate"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-033"
@@ -4620,8 +4621,8 @@ text = "a child storing a reference to a region it created into an object of its
 source = "spec/foundation_specification.md:14945"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceDefaultAllocationTest>>testACapabilityOfASettledChildGrantsItsInvokerNothing"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-532"
@@ -4774,8 +4775,8 @@ text = "the same collection under `AllocationRequest private` keeping each callb
 source = "spec/foundation_specification.md:14960"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceDefaultAllocationTest>>testPrivateAllocationUnderASharedRegionStaysPrivate"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-547"
@@ -4784,8 +4785,8 @@ text = "an explicit allocation request naming a shared region failing before acc
 source = "spec/foundation_specification.md:14961"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testAnIneligibleAllocationRequestEstablishesNothing"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-548"
@@ -8453,8 +8454,8 @@ text = "an allocation whose weak references a collection has cleared being yield
 source = "spec/foundation_specification.md:15367"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.WeakReferencesTest>>testAClearedReferentIsYieldedByNoLaterRead"]
+status = "planned"
 notes = "The clause on instance enumeration has no subject: ManyTalk provides none (§28.4 requires it only where a corpus offers it)."
 
 [[requirement]]

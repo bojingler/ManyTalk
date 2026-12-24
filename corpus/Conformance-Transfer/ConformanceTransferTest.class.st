@@ -16,9 +16,9 @@ while the producer is pending (F-34.3-031), late completion after abandonment (F
 managed discard leaving nothing claimable (F-34.3-033; since M4 also with a structured borrower
 whose alias, kept after its lease returned, revives nothing, a skeleton of WS-D4 that runs since
 WS-F3.6), no implicit claim through value or
-awaitOutcome (F-34.3-112), the receiver as a non-authorizing capture (F-34.3-146), and the
-stale shareability assessment (C-6-010, C-6-015, C-6-016). Every method cites its §34.3 or
-Companion §6 bullet.
+awaitOutcome (F-34.3-112), a late claim of a result whose producer has ended (F-34.3-337), the
+receiver as a non-authorizing capture (F-34.3-146), and the stale shareability assessment (C-6-010,
+C-6-015, C-6-016). Every method cites its §34.3 or Companion §6 bullet.
 
 Recipients are tasks, so that a receiving domain can terminate inside a test; they create their
 receiver (TransferReceiver new), spawn the producer (ADR-011 C.6) and report through
@@ -1145,4 +1145,45 @@ ConformanceTransferTest >> testDissolvedUnitFailsPublicationAfterPositiveAssessm
 	self assert: (log at: 3) == #failed.
 	self assert: (log at: 4) == #failed.
 	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: self footprint)
+]
+
+{ #category : #tests }
+ConformanceTransferTest >> testAReadyResultIsClaimableHoweverLate [
+	<conforms: 'F-34.3-337'>
+	| report recipient |
+	"§34.3 'a Ready endpoint remaining claimable while its receiving domain lives, whatever time
+	passes and although its producer has terminated, with a later claim succeeding (§4.20.6)': the
+	producer has published and ended, and a cancellation of it comes too late. The clock moves on,
+	collections run, and other results are produced and claimed; the endpoint is #ready still, and
+	its claim answers the producer's object, which the recipient writes as its owner."
+	report := SharedStorage size: 5 initial: nil.
+	recipient := Task execute: [
+		| endpoint producer start root |
+		endpoint := TransferReceiver new.
+		producer := Task
+			execute: [ TransferResult build: [ Array with: #kept337 ] ]
+			transferTo: endpoint.
+		report at: 1 put: producer observation awaitOutcome isSucceeded.
+		producer cancel.
+		start := SystemClock monotonicMillis.
+		[ SystemClock monotonicMillis - start < 2 ] whileTrue: [ Processor yield ].
+		RuntimeDiagnostics collectGarbage.
+		#(1 2 3) do: [ :i |
+			| other |
+			other := TransferReceiver new.
+			[ TransferResult build: [ Array with: i ] ] futureTransferTo: other.
+			other claim.
+			RuntimeDiagnostics collectGarbage ].
+		report at: 2 put: endpoint state.
+		root := endpoint claim.
+		report at: 3 put: (root at: 1).
+		root at: 1 put: #written.
+		report at: 4 put: (root at: 1).
+		report at: 5 put: endpoint state ].
+	recipient observation value.
+	self assert: (report at: 1).
+	self assert: #ready equals: (report at: 2).
+	self assert: #kept337 equals: (report at: 3).
+	self assert: #written equals: (report at: 4).
+	self assert: #claimed equals: (report at: 5)
 ]

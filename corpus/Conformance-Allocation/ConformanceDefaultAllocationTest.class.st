@@ -21,6 +21,10 @@ had selected when the child was accepted, excluded from everyone else until the 
   or a capability bound to the child, stays without authority for ever; storage another child still
   borrows is suspended only until that child settles; storage a child lends to its own descendant
   is no nearer to the invoker.
+- F-34.3-531: a child stores a region it created into its default storage; its invoker gets the
+  reference and no authority over the region.
+- F-34.3-546 (§4.21.2): under a selected shared region, AllocationRequest private keeps what each
+  callback allocates in its own region, and an object of the shared region refuses it.
 - F-34.3-543 (§4.21.2): a collection and a fork are accepted without a plan while a shared region is
   selected. That their children then allocate in the region itself comes with direct shared
   allocation.
@@ -199,12 +203,17 @@ ConformanceDefaultAllocationTest class >> privateObject [
 
 { #category : #children }
 ConformanceDefaultAllocationTest class >> ownHandlesWith: anAuthority [
-	"F-34.3-534's child: its lease, its default lease and a region of its own, kept in an Array of
-	its default storage, which it answers."
-	^ Array
-		with: (anAuthority allocationNamed: #growth)
-		with: AllocationDomain defaultLease
-		with: OwnedRegion create
+	"The child of F-34.3-534 and F-34.3-531: its lease, its default lease and a region it creates,
+	each stored into an Array of its default storage, which it answers. The region is its own until it
+	ends: the child allocates there."
+	| kept region |
+	kept := Array new: 4.
+	region := OwnedRegion create.
+	kept at: 1 put: (anAuthority allocationNamed: #growth).
+	kept at: 2 put: AllocationDomain defaultLease.
+	kept at: 3 put: region.
+	kept at: 4 put: (region allocateDuring: [ Array new: 1 ]) size.
+	^ kept
 ]
 
 { #category : #children }
@@ -302,13 +311,20 @@ ConformanceDefaultAllocationTest >> testAResultAnotherChildStillBorrowsIsSuspend
 { #category : #tests }
 ConformanceDefaultAllocationTest >> testACapabilityOfASettledChildGrantsItsInvokerNothing [
 	<conforms: 'F-34.3-534'>
-	| region kept |
+	<conforms: 'F-34.3-531'>
+	| region kept own |
 	"§34.3 'a lease or owner-bound capability of a settled child found in its surviving allocations
 	being unusable by the invoking execution' (§4.21.5: 'capabilities bound to it are unusable,
 	through such references as through any other'; §7.5): the child answers an Array of its default
 	storage with its explicit lease, its default lease and a region it created. The invoker reads the
 	Array, and selecting any of the three is OwnershipError; the destination region is the invoker's
-	as before."
+	as before.
+
+	And §34.3 'a child storing a reference to a region it created into an object of its default
+	allocation lease and returning that object: the store succeeding, and the invoking execution's
+	access through the reference failing with OwnershipError after settlement': allocating into the
+	region, registering a subregion of it and defining a unit over it are each refused, with an
+	OwnershipError that is no AccessSuspended."
 	region := OwnedRegion create.
 	kept := TaskScope run: [ :scope |
 		| child |
@@ -317,9 +333,14 @@ ConformanceDefaultAllocationTest >> testACapabilityOfASettledChildGrantsItsInvok
 			under: (AllocationRequest into: region named: #growth).
 		scope join.
 		child value ].
-	self assert: 3 equals: kept size.
-	kept do: [ :each |
-		self assert: #OwnershipError equals: (self class faultOf: [ each allocateDuring: [ Array new: 1 ] ]) ].
+	self assert: 4 equals: kept size.
+	self assert: 1 equals: (kept at: 4).
+	#(1 2 3) do: [ :i |
+		self assert: #OwnershipError equals: (self class faultOf: [ (kept at: i) allocateDuring: [ Array new: 1 ] ]) ].
+	own := kept at: 3.
+	self assert: (own isKindOf: OwnedRegion).
+	self assert: #OwnershipError equals: (self class faultOf: [ own registerSubregionContaining: (Array with: kept) ]).
+	self assert: #OwnershipError equals: (self class faultOf: [ TransferUnit define: own ]).
 	self assert: #ok equals: (self class faultOf: [ region allocateDuring: [ Array new: 1 ] ])
 ]
 
@@ -399,4 +420,52 @@ ConformanceDefaultAllocationTest >> testStructuredOperationsNeedNoPlanUnderAShar
 	self assert: #(#ran) asArray equals: (self entriesOf: log).
 	self assert: 6 equals: (shared allocateDuring: [ #(1 2 3) parallelReduceFixed: [ :a :b | a + b ] initial: 0 ]).
 	self assert: (shared allocateDuring: [ #() parallelCollect: [ :i | i ] ]) isEmpty
+]
+
+{ #category : #children }
+ConformanceDefaultAllocationTest class >> privateIn: shared at: anInteger log: aLog [
+	"F-34.3-546's callback: it allocates an Array without a selection, stores it into the shared
+	region's object shared and into another allocation of its own, writes it, and asks for its default
+	lease; the log gets the four outcomes. An Array that it allocates in the shared region is stored
+	there."
+	| own holder region |
+	own := Array with: anInteger.
+	holder := Array new: 1.
+	region := shared at: 4.
+	aLog at: anInteger put: {
+		(self faultOf: [ shared at: anInteger put: own ]).
+		(self faultOf: [ holder at: 1 put: own ]).
+		(self faultOf: [ own at: 1 put: anInteger * 10 ]).
+		(self faultOf: [ AllocationDomain defaultLease ]) } printString asSymbol.
+	shared at: anInteger put: (region allocateDuring: [ Array with: own first ]).
+	^ own first
+]
+
+{ #category : #tests }
+ConformanceDefaultAllocationTest >> testPrivateAllocationUnderASharedRegionStaysPrivate [
+	<conforms: 'F-34.3-546'>
+	| region shared log answers failure |
+	"§34.3 'the same collection' — invoked while a shared region is selected — 'under
+	AllocationRequest private keeping each callback's allocations in its own process-owned region, a
+	store of one into an object of the shared region failing with BoundaryViolation' (§4.21.2: 'its
+	mutable allocations can be neither stored into objects of the shared region nor returned as
+	ordinary results', §4.14.5, §11.4). A callback writes and links its allocations as their owner,
+	holds no default lease, and has what it allocates in the shared region stored there; a result
+	that it allocated privately fails it."
+	region := SharedRegion create.
+	shared := region allocateDuring: [ Array new: 4 ].
+	shared at: 4 put: region.
+	log := SharedStorage size: 3 initial: nil.
+	answers := region allocateDuring: [
+		#(1 2 3)
+			parallelCollect: [ :i | ConformanceDefaultAllocationTest privateIn: shared at: i log: log ]
+			under: AllocationRequest private ].
+	self assert: #(10 20 30) asArray equals: answers asArray.
+	1 to: 3 do: [ :i |
+		self assert: #'#(#BoundaryViolation #ok #ok #OwnershipError)' equals: (log at: i).
+		self assert: i * 10 equals: ((shared at: i) at: 1) ].
+	failure := [ region allocateDuring: [ #(1) parallelCollect: [ :i | Array with: i ] under: AllocationRequest private ] ]
+		on: CollectionFailure
+		do: [ :f | f return: f ].
+	self assert: #BoundaryViolation equals: failure failures first className
 ]

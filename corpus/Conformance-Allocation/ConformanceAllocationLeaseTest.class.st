@@ -21,8 +21,8 @@ AllocationRequest private where the child must allocate privately (privateSlotPl
 - F-34.3-096: under private allocation, a constructor that would retain a child-private
   reference in a fresh node is refused before the store, and so is a primitive fill
   (shallowCopy, ADR-018 C.3).
-- F-34.3-097: an ineligible allocation request (a duplicate name, a region the issuer does not
-  own) establishes nothing — no child, no borrow, no lease, no record — and the scope stays open;
+- F-34.3-097, F-34.3-547: an ineligible allocation request (a duplicate name, a region the issuer
+  does not own, a shared region) establishes nothing — no child, no borrow, no lease, no record — and the scope stays open;
   an atomic forkAll:under: plan accepts no child either (Companion §4.3).
 - F-34.3-098 and F-34.3-099 (interleavings ownerReadsInstalledFreshNode and
   siblingReadsInstalledFreshNode): once the child returned its slot borrow (#leaseReturned) but
@@ -429,22 +429,26 @@ ConformanceAllocationLeaseTest >> testACopyUnderALeaseIsAcceptedWholeOrNotAtAll 
 { #category : #tests }
 ConformanceAllocationLeaseTest >> testAnIneligibleAllocationRequestEstablishesNothing [
 	<conforms: 'F-34.3-097'>
-	| region parent slots footprint log foreign |
+	<conforms: 'F-34.3-547'>
+	| region parent slots footprint log foreign shared |
 	"§34.3 'allocation-lease establishment failing without partially accepting children or
 	borrows'; §4.21.2, §4.21.3 ('Failure or cancellation before acceptance establishes no child,
 	borrow, or allocation lease'); Companion §4.2; ADR-018 B.3 step 1, C.1. One plan borrows the
 	slot and asks for a lease: with two leases named #growth it is InvalidArgument, into a region
-	another process created OwnershipError (the issuer has no allocation authority there). Either
-	way the block never runs, the admission counts are unchanged, the owner still writes the slot
-	(no borrow took effect), and the scope stays open: a valid fork afterwards is accepted."
+	another process created OwnershipError (the issuer has no allocation authority there), and into a
+	shared region OwnershipError too (§34.3 'an explicit allocation request naming a shared region
+	failing before acceptance, establishing no child, borrow, or lease'; §4.21.2), selected or not.
+	Either way the block never runs, the admission counts are unchanged, the owner still writes the
+	slot (no borrow took effect), and the scope stays open: a valid fork afterwards is accepted."
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
 	slots := parent children.
 	footprint := region registerRangeOf: slots from: 1 length: 1.
 	log := self newLog.
 	foreign := [ OwnedRegion create descriptor ] future value.
+	shared := SharedRegion create.
 	TaskScope run: [ :scope |
-		| before duplicate stranger accepted |
+		| before duplicate stranger inShared selected accepted |
 		before := self admissionCounts.
 		duplicate := [
 			scope
@@ -462,8 +466,17 @@ ConformanceAllocationLeaseTest >> testAnIneligibleAllocationRequestEstablishesNo
 					borrowing: { BorrowRequest exclusive: footprint }
 					allocating: { AllocationRequest into: foreign named: #growth }).
 			#accepted ] on: OwnershipError do: [ :e | e return: #OwnershipError ].
+		inShared := [ :plan |
+			ConformanceAllocationCase faultOf: [
+				scope fork: [ :authority | ConformanceAllocationCase logEntry: #ran in: log. #ran ] under: plan ] ].
+		selected := CapturePlan
+			snapshotting: nil
+			borrowing: { BorrowRequest exclusive: footprint }
+			allocating: { AllocationRequest into: shared named: #growth }.
 		self assert: #InvalidArgument equals: duplicate.
 		self assert: #OwnershipError equals: stranger.
+		self assert: #OwnershipError equals: (inShared value: selected).
+		self assert: #OwnershipError equals: (shared allocateDuring: [ inShared value: selected ]).
 		self assert: before equals: self admissionCounts.
 		self assert: (self entriesOf: log) isEmpty.
 		slots at: 1 put: #ownerWrites.
