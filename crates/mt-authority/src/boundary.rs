@@ -44,7 +44,10 @@
 //!    [`Violation::ProcessOwned`] unless the mode is [`Mode::Transfer`] and the region is the
 //!    unit being published — an internal reference moves with the unit (§7.5) and the walk
 //!    **descends** into it, so every outgoing reference of the unit reachable from the root is
-//!    validated at publication (§4.17.2, §4.18.3); `Actor(_)` fails
+//!    validated at publication (§4.17.2, §4.18.3). An exception there fails with
+//!    [`Violation::Exception`]: inside the unit too it belongs to the execution that created it, as
+//!    a block and a `Context` do (§4.17.4). The class table's superclass chain tells it; no other
+//!    recipient asks, because an exception elsewhere is what its storage is. `Actor(_)` fails
 //!    with [`Violation::ActorOwned`] (F-34.3-146); `Escrow` and `Discarded` fail; `Shared`
 //!    passes. [`Recipient::Assessment`] answers [`Violation::Indeterminate`] for a reference
 //!    owned by another process and, in transfer mode, for the assessing process's own objects,
@@ -134,6 +137,7 @@ fn boundary_decider(verdict: Result<(), Violation>) -> Decided<Result<(), Violat
             | Violation::Runtime(_)
             | Violation::OrdinaryClosure
             | Violation::Context
+            | Violation::Exception
             | Violation::TransferDescriptorOutsidePublication
             | Violation::TooLarge
             | Violation::PlanUnderLease,
@@ -241,6 +245,8 @@ pub enum Violation {
     OrdinaryClosure,
     /// A `Context`.
     Context,
+    /// An exception in the unit being published (§4.17.4): it cannot change owner.
+    Exception,
     /// A `TransferResult` outside the publication of its unit (§7.5).
     TransferDescriptorOutsidePublication,
     /// A reference into a unit in escrow (§4.19).
@@ -285,6 +291,9 @@ impl Violation {
                 "an ordinary block cannot cross the boundary; convert it with asSafeCallable or asSafeCallableUnder:"
             }
             Violation::Context => "a Context cannot cross the boundary",
+            Violation::Exception => {
+                "an exception cannot change owner with its unit: it belongs to the execution that created it; FailureDescription of: answers a description that can cross"
+            }
             Violation::TransferDescriptorOutsidePublication => {
                 "a TransferResult crosses only as the result of a transfer-mode child"
             }
@@ -337,6 +346,8 @@ pub struct BoundaryKinds {
     closure: Option<ClassIndex>,
     /// `Context`.
     context: Option<ClassIndex>,
+    /// `Exception`, for itself and its subclasses.
+    exception: Option<ClassIndex>,
     /// `TransferResult`.
     transfer_result: Option<ClassIndex>,
     /// `Metaclass`: the class of every class object's class, so that class objects are
@@ -383,6 +394,7 @@ impl BoundaryKinds {
             reject: collect(&[w::SHARED_STORAGE, w::ACTOR_MESSAGE]),
             closure: lookup(w::BLOCK_CLOSURE),
             context: lookup(w::CONTEXT),
+            exception: lookup(w::EXCEPTION),
             transfer_result: lookup(w::TRANSFER_RESULT),
             metaclass: lookup(w::METACLASS),
             plan_elements: collect(&[w::BORROW_REQUEST, w::ALLOCATION_REQUEST]),
@@ -424,6 +436,26 @@ impl BoundaryKinds {
             && heap
                 .class_index_of(oop)
                 .is_some_and(|class| self.plan_elements.contains(&class))
+    }
+
+    /// Whether `class` is `Exception` or inherits from it, by the class table (§1.11). At most 256
+    /// steps, as `Interpreter::is_exception_class` walks.
+    fn is_exception_class(&self, heap: &Heap, class: ClassIndex) -> bool {
+        self.exception.is_some()
+            && std::iter::successors(Some(class), |&at| heap.classes().get(at)?.superclass)
+                .take(256)
+                .any(|at| Some(at) == self.exception)
+    }
+
+    /// The verdict for an object of class `class` inside the unit being published: an internal
+    /// reference moves with the unit (§7.5), and its own fields are the unit's outgoing
+    /// references, which transfer acceptance validates (§4.17.2). An exception cannot change owner
+    /// (§4.17.4); a block and a `Context` have failed by their class before.
+    fn unit_member(&self, heap: &Heap, class: Option<ClassIndex>) -> Result<Next, Violation> {
+        if class.is_some_and(|class| self.is_exception_class(heap, class)) {
+            return Err(Violation::Exception);
+        }
+        Ok(Next::Descend)
     }
 
     /// Whether `oop` is a class object: an instance of a metaclass.
@@ -631,9 +663,7 @@ fn classify(
                 && mode == Mode::Transfer
                 && region == Some(unit)
             {
-                // An internal reference moves with the unit (§7.5); its own fields are the
-                // unit's outgoing references, which transfer acceptance validates (§4.17.2).
-                return Ok(Next::Descend);
+                return kinds.unit_member(heap, class);
             }
             match recipient {
                 Recipient::Assessment { by } if owner != by.0 || mode == Mode::Transfer => {
@@ -649,7 +679,7 @@ fn classify(
                 && mode == Mode::Transfer
                 && region == Some(unit)
             {
-                return Ok(Next::Descend);
+                return kinds.unit_member(heap, class);
             }
             Err(Violation::ActorOwned)
         }
@@ -941,6 +971,8 @@ mod tests {
     const PROCESS: usize = 10;
     const ARRAY: usize = 11;
     const SHARED_STORAGE: usize = 12;
+    const EXCEPTION: usize = 13;
+    const ERROR: usize = 14;
 
     struct World {
         heap: Heap,
@@ -970,14 +1002,14 @@ mod tests {
                 ..HeapConfig::default()
             });
             let mut roots = RootSet::new();
-            for i in 0..=SHARED_STORAGE {
+            for i in 0..=ERROR {
                 let record = ClassRecord {
                     name_symbol: Oop::NULL,
                     class_object: Oop::NULL,
                     format: Format::Pointers,
                     branch: Branch::Identity,
                     instance_size: 0,
-                    superclass: None,
+                    superclass: (i == ERROR).then(|| class(EXCEPTION)),
                     descriptor: None,
                 };
                 let index = heap.classes_mut().define(record).unwrap();
@@ -985,7 +1017,7 @@ mod tests {
             }
             // Class objects: `Thing`'s class object is an instance of META_OF_THING, whose class
             // object is an instance of METACLASS.
-            let mut class_objects = vec![Oop::NULL; SHARED_STORAGE + 1];
+            let mut class_objects = vec![Oop::NULL; ERROR + 1];
             for (i, meta) in [(THING, META_OF_THING), (META_OF_THING, METACLASS)] {
                 let req = AllocRequest::pointers(class(meta), 1).with_tag(Tag::RUNTIME);
                 let oop = heap.alloc(WorkerId(0), &mut roots, req).unwrap();
@@ -1011,6 +1043,7 @@ mod tests {
                     w::TASK => Some(class(TASK)),
                     w::BLOCK_CLOSURE => Some(class(CLOSURE)),
                     w::CONTEXT => Some(class(CONTEXT)),
+                    w::EXCEPTION => Some(class(EXCEPTION)),
                     w::TRANSFER_RESULT => Some(class(RESULT)),
                     w::PROCESS => Some(class(PROCESS)),
                     w::METACLASS => Some(class(METACLASS)),
@@ -1253,6 +1286,39 @@ mod tests {
             w.check(inside, transfer, Mode::RepeatedSharing),
             Err(Violation::ProcessOwned { tag: tag_a })
         );
+    }
+
+    #[test]
+    fn what_belongs_to_an_execution_does_not_move_with_a_unit() {
+        let mut w = World::new();
+        let of_actor = w.tables.create_region(Domain::Actor(ActorId::new(2, 0)));
+        for unit in [w.a, of_actor] {
+            let tag = w.tables.root_tag(unit);
+            let transfer = Recipient::Transfer {
+                unit,
+                recipient: Domain::Process(2),
+            };
+            for (kind, violation) in [
+                (CLOSURE, Violation::OrdinaryClosure),
+                (CONTEXT, Violation::Context),
+                (EXCEPTION, Violation::Exception),
+                (ERROR, Violation::Exception),
+            ] {
+                // As the root, behind an object of the unit and in a value (§4.17.4).
+                let member = w.object(kind, tag, &[]);
+                let holder = w.object(THING, tag, &[member]);
+                let value = w.value(&[member]);
+                for root in [member, holder, value] {
+                    assert_eq!(w.check(root, transfer, Mode::Transfer), Err(violation));
+                }
+            }
+        }
+        // For another recipient an exception is what its storage is: the owner's.
+        let tag_a = w.tag_a();
+        let error = w.object(ERROR, tag_a, &[]);
+        assert_eq!(w.shared(error), Err(Violation::ProcessOwned { tag: tag_a }));
+        let owner = Recipient::Owner(Domain::Process(1));
+        assert_eq!(w.check(error, owner, Mode::RepeatedSharing), Ok(()));
     }
 
     #[test]

@@ -47,8 +47,9 @@ runs with the evaluating process's authority.
 - region state is one table entry, so transfer and discard touch no object;
 - liveness is ordinary reachability, so the collector reclaims unreachable members of a region
   or a sealed unit at any time;
-- escrow publication validates only what the root reaches, and explicit registrations are the
-  one structure that keeps members alive.
+- escrow publication validates only what the root reaches — its outgoing references, and that no
+  block, `Context` or exception which a settled child left there moves (§4.17.4) —, and explicit
+  registrations are the one structure that keeps members alive.
 
 ## The authority tables and the tag budget
 

@@ -744,6 +744,13 @@ amendment of that date): it looks at each object once, values have no limit of d
   `mode == Transfer` and the tag's region is `unit` (an internal reference moves with the unit,
   §7.5); `Actor(_)` fails (`ActorOwned`, F-34.3-146); `Escrow`/`Discarded` fail; `Runtime` is
   unreachable here.
+- *Amended 2026-12-24 (§4.17.4, "Members that cannot change owner").* An exception in the unit fails
+  with `Violation::Exception`, as a block and a `Context` do by their class: a settled child leaves
+  them there under its default allocation lease. `Exception` and what inherits from it is told by the
+  class table (`ClassRecord::superclass`), asked for the unit's own objects only: no other recipient
+  admits an exception for its class, and the one it belongs to keeps it. The walk meets what the root
+  reaches. A member that an alias alone reaches (F-34.3-267) asks for the validation of the whole
+  unit.
 
 A process-owned reference is rejected even when the recipient process owns it: a future result
 must be admissible for *repeated* sharing (§9.4), and a child's capture of an object owned by

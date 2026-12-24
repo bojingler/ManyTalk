@@ -1,5 +1,7 @@
 "I am the descriptor of a transfer unit (spec §4.17; ADR-011 C.2, C.5): a sealed owned region
-that moves between owners as a whole. TransferUnit class >> define: seals an owned, unsealed
+that moves between owners as a whole. A block, a context or an exception that a settled child left
+in it belongs to the execution that created it and cannot move: a transfer whose root reaches one
+fails with BoundaryViolation, and the unit stays with its owner (§4.17.4). TransferUnit class >> define: seals an owned, unsealed
 region that holds no incompatible borrow and no shared or runtime storage (transferUnitDefine;
 OwnershipError, RegionSealed, TransactionEffectError); unseal reverses it while the unit is
 neither in escrow nor being accepted (§4.17.3, TransferStateError). I name the region and the

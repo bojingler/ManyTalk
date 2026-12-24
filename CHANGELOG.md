@@ -285,6 +285,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `BoundaryViolation`, as any other is. So is an `Outcome` or a `FailureDescription` that the runtime
   made and that holds an object of its reader's, such as the outcome of a scoped child whose result may
   not cross itself.
+- **An exception does not change owner with a region** (§4.17.4; ADR-011's amendment). A structured
+  child allocates in the region it was given, and what it leaves there may hold a block, a context or
+  an exception of its own. A transfer of the region was refused for the first two and accepted for the
+  third, as a result and as an actor's input. It is refused with `BoundaryViolation` now, before
+  anything moves, where the transferred root reaches the exception. `FailureDescription of:` answers a
+  description that can be transferred.
 - **A range specification the holder of a lease may not read is an `OwnershipError`** (§4.11.4,
   §4.23.4), the pair `{ first. count }` like the Array of them. The pair was reported as an
   `InvalidFootprint`, as if it were malformed.

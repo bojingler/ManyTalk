@@ -8,6 +8,8 @@ of the execution are never its members.
 - F-34.3-259: under nested selections an execution-bound object belongs to neither region.
 - F-34.3-260 to F-34.3-262: a block with a mutable variable, stored in the region or not, before a
   transfer and before a borrow.
+- F-34.3-267 in part, without the ID: a block, a context or an exception that a settled child left in
+  a region and the root reaches keeps the region from a transfer (§4.17.4).
 - F-34.3-263 to F-34.3-266: a region lent as a whole refuses with AccessSuspended, an owned region
   its owner, a shared one everybody but the holder of an exclusive borrow; a read-only borrow
   excludes its holder too.
@@ -207,6 +209,56 @@ ConformanceSelectedRegionTest >> testABlockStoredInTheRegionKeepsItFromATransfer
 	counter := counter + 1.
 	self assert: 2 equals: counter.
 	self assert: (root at: 1) == block
+]
+
+{ #category : #'tests - what a child left' }
+ConformanceSelectedRegionTest class >> leave: aSymbol in: region [
+	"region, the sender's, sealed, as a TransferResult. Its root is an Array that a settled child
+	allocated there under its default allocation lease, with a block, a context or an exception of
+	that child in it."
+	| root |
+	root := region allocateDuring: [
+		TaskScope run: [ :scope |
+			| child |
+			child := scope fork: [
+				| left |
+				left := Array new: 1.
+				aSymbol == #block ifTrue: [ left at: 1 put: [ 3 ] ].
+				aSymbol == #context ifTrue: [ left at: 1 put: thisContext ].
+				aSymbol == #exception ifTrue: [ left at: 1 put: Error new ].
+				aSymbol == #handled ifTrue: [ left at: 1 put: ([ Error signal: 'left' ] on: Error do: [ :e | e return: e ]) ].
+				left ].
+			scope join.
+			child value ] ].
+	^ TransferResult root: root unit: (TransferUnit define: region)
+]
+
+{ #category : #'tests - what a child left' }
+ConformanceSelectedRegionTest >> testWhatAChildLeftOfItsOwnKeepsTheRegionFromATransfer [
+	"The part of F-34.3-267 that the result root reaches, without the ID: §34.3 'a region holding a
+	reachable ordinary block, reified context, or exception that a settled structured child allocated
+	under a default allocation lease into it: its transfer as a result and as an input being rejected
+	with BoundaryViolation before any ownership changes' (§4.17.4 'Members that cannot change owner').
+	As an input nothing has moved: the unit is sealed, the sender reads the root, dissolves the unit
+	and transfers the region once the object is out of it. The other parts of the row, an object that
+	an alias alone reaches and one that nothing reaches, ask for the validation of the whole unit."
+	#(#block #context #exception #handled) do: [ :kind |
+		| control region envelope endpoint producer |
+		region := self newRegion.
+		control := Actor spawn: ConformanceRegionReceiver with: (ActorSpec named: 'receiver267').
+		envelope := ConformanceSelectedRegionTest leave: kind in: region.
+		self assert: kind -> #BoundaryViolation equals: kind -> (self outcomeOf: [ control reference send: #dissolve: with: envelope ]) asSymbol.
+		self assert: envelope unit isSealed.
+		self assert: (envelope root at: 1) notNil.
+		envelope unit unseal.
+		envelope root at: 1 put: nil.
+		self assert: #made equals: (self outcomeOf: [
+			control reference send: #dissolve: with: (TransferResult root: envelope root unit: (TransferUnit define: region)) ]) asSymbol.
+		control close.
+		endpoint := TransferReceiver new.
+		producer := Task execute: [ ConformanceSelectedRegionTest leave: kind in: OwnedRegion create ] transferTo: endpoint.
+		self assert: kind -> #BoundaryViolation equals: kind -> (self outcomeOf: [ producer observation value ]) asSymbol.
+		self assert: kind -> #BoundaryViolation equals: kind -> (self outcomeOf: [ endpoint claim ]) asSymbol ]
 ]
 
 { #category : #'tests - blocks' }
