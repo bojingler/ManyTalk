@@ -336,12 +336,14 @@ fn in_plain_code_a_limit_reached_is_the_existing_fatal_error() {
 
 /// ADR-031 J.2 as amended: an allocation made by a bytecode, a block closure, ends the same way.
 /// The presized list leaves `add:` nothing to allocate, so the small request is the closure's:
-/// 1.5 million slots under the fixed heap, 3 million under the ceiling, whose bound C′ holds about
-/// twice as many closures under `auto` (ADR-034 C.1; slice WS-RC2).
+/// a million slots under the fixed heap, 3 million under the ceiling, whose bound C′ holds about
+/// twice as many closures under `auto` (ADR-034 C.1; slice WS-RC2). The list has to fit beside the
+/// kernel image, which grows with the corpus, and to outlast the closures: with an image of 21 MiB
+/// from 0.3 to 1.4 million slots do under the fixed heap.
 #[test]
 fn a_bytecode_allocation_at_the_limit_is_the_existing_fatal_error() {
     let Some(image) = kernel() else { return };
-    for (bound, presized) in BOUNDS.into_iter().zip([1_500_000, 3_000_000]) {
+    for (bound, presized) in BOUNDS.into_iter().zip([1_000_000, 3_000_000]) {
         let closures = format!(
             "| list | list := OrderedCollection new: {presized}. \
              [ true ] whileTrue: [ list add: [ list size ] ]. 1"

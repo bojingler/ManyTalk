@@ -2132,7 +2132,7 @@ pub enum BorrowAssignment {
     ForkAll(u32),
     /// A parallel collection or reduction of `n` positions. `Collection(0)`, an operation over
     /// empty input, lends nothing, and its requests are judged all the same, for the one holder
-    /// [`judged`](Self::judged) counts (§11.2 "Empty input").
+    /// `judged` counts (§11.2 "Empty input").
     Collection(u32),
 }
 

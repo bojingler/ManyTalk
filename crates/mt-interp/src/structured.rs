@@ -2497,6 +2497,11 @@ pub(crate) fn collection_run(
     call: &PrimCall,
     transactional: bool,
 ) -> Out {
+    // The kind is read before the receiver is looked at, so a method of another arity that names
+    // this primitive fails into its body here.
+    if call.arity != 3 {
+        return Ok(PrimResult::Fail);
+    }
     let selector = call.arg(process, 1);
     let kind = if symbol_is(heap, selector, b"collect") {
         ScopeKind::Collect
