@@ -229,9 +229,8 @@ fn a_declaration_is_copied_and_its_arguments_compared_by_position() {
     let (one, words, nil) = (int(&mut w, 1), w.string("words"), w.nil());
     let nil = w.hold_oop(nil);
     let mut process = process(&mut w);
-    let mut copy = |w: &mut World, declaration, parameters| {
-        copy(w, &mut process, declaration, parameters)
-    };
+    let mut copy =
+        |w: &mut World, declaration, parameters| copy(w, &mut process, declaration, parameters);
     assert_eq!(copy(&mut w, declaration, 1), None, "one of two");
     assert_eq!(copy(&mut w, same_names, 2), None, "one name twice");
     assert_eq!(copy(&mut w, kind, 2), None, "no Associations");
