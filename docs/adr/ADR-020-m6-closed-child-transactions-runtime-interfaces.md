@@ -5101,8 +5101,10 @@ the same process, in a cleanup block. It goes before the unwinding begins
 (`Interpreter::withdraw_wait`), and so does everything else that a cancelled wait leaves behind: an
 `ensure:` argument that is no block is sent `value` in the step that delivers the cancellation, and a
 primitive behind that may wait anew. Taken back after that, the new registration would go with the
-old one, and nothing would wake the process again. A waiter that was woken and has not looked again
-yet counts as able to go on.
+old one, and nothing would wake the process again. A transaction that is cancelled at a wait inside
+its attempt so gives its place up a little before its rollback returns its grants. That costs it its
+precedence over younger transactions and nothing else, for it ends without a commit. A waiter that was
+woken and has not looked again yet counts as able to go on.
 
 The rule rests on one invariant: *a member that waits at a regrant waits only for somebody who needs
 nothing that a live transaction-local grant withholds, so no circle can pass through a regrant.*
