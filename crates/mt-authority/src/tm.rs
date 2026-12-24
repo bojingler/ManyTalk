@@ -244,6 +244,8 @@ use mt_core::layout::{global_binding, shared_storage_object as so};
 use mt_core::{AttemptId, Oop, ScopeIdx};
 use mt_heap::SharedHeap;
 
+use crate::context::Access;
+use crate::grant_versions::{self, GrantSubject, Ground};
 use crate::mode::ModeFault;
 use crate::orecs::{StripeTable, mix};
 use crate::shared::{self, CellError, GVC, Orec};
@@ -2042,6 +2044,42 @@ impl<'a> Tx<'a> {
         }
         let sample = self.sample_past(tables, heap, position, &mut |_| {})?;
         self.raise(sample);
+        Ok(())
+    }
+
+    /// Records what an admitted access of the attempt depends on beside its location: that no
+    /// ordinary grant over `subject` suspends `op` at the point where the attempt is placed (§3.4.1,
+    /// §4.14.2; [`crate::grant_versions`]). The state of the grants is read like a shared location
+    /// (D.3): a version past `rv` extends the view, and one that no longer fits the reads retries the
+    /// attempt. One load of an orec and one lookup in the read set.
+    pub fn admitted_under(
+        &mut self,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        subject: GrantSubject,
+        op: Access,
+    ) -> Result<(), ModeFault> {
+        let entry = grant_versions::current(tables.stripes(), heap, subject, op)
+            .map_err(ModeFault::Cell)?;
+        self.accept(tables, heap, entry, |_| {})
+    }
+
+    /// Records what a refusal rests on (§4.14.2; [`Ground`]), before the program learns of it: from
+    /// then on the attempt keeps the refusal only as long as it stands. A later view that no longer
+    /// has it, and a commit after the grant's return, begin the attempt again.
+    pub fn refused_on(
+        &mut self,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        ground: &Ground,
+    ) -> Result<(), Conflict> {
+        for &entry in ground.entries()? {
+            match self.accept(tables, heap, entry, |_| {}) {
+                Ok(()) => {}
+                Err(ModeFault::Conflict(conflict)) => return Err(conflict),
+                Err(_) => return Err(Conflict::ReadInvalidated),
+            }
+        }
         Ok(())
     }
 
@@ -4894,6 +4932,118 @@ mod tests {
         assert_eq!(tx.read(&tables, &heap, cell(s, 0)), Ok(int(4)));
         assert!(tx.reads.is_empty(), "owner-only: no read-set entry");
         shared::return_exclusive(&heap, s, saved);
+    }
+
+    #[test]
+    fn the_state_of_the_grants_is_read_with_an_access_and_moves_with_an_event() {
+        // §3.4.1, §4.14.2, ADR-019's amendment "Refusals and grants in an attempt's view": an
+        // attempt that wrote a cell while no grant suspended it cannot commit once a grant came or
+        // went; one that only read ends at its read version, where what it recorded still holds.
+        use crate::grant_versions::{GrantSubject, change};
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 2);
+        let lent = GrantSubject::Storage(heap.ident_hash(s));
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        tx.write(&heap, cell(s, 0), int(1)).unwrap();
+        tx.admitted_under(&tables, &heap, lent, Access::Write)
+            .unwrap();
+        tx.admitted_under(&tables, &heap, lent, Access::Write)
+            .unwrap();
+        assert_eq!(tx.reads.len(), 1, "once, however often it writes");
+        change(tables.stripes(), lent, true);
+        assert_eq!(
+            tx.commit(&tables, &heap),
+            Err(ModeFault::Conflict(Conflict::ValidationFailed))
+        );
+        assert_eq!(value(&heap, s, 0), int(0), "nothing was published");
+
+        // A read-only grant's event leaves the read location alone: only the exclusive one's moves
+        // both.
+        let mut b = Record::new(2);
+        let mut tx = b.tx();
+        tx.admitted_under(&tables, &heap, lent, Access::Read)
+            .unwrap();
+        change(tables.stripes(), lent, true);
+        tx.admitted_under(&tables, &heap, lent, Access::Read)
+            .unwrap();
+        change(tables.stripes(), lent, false);
+        // The state after the event does not fit the state before it in one view.
+        assert_eq!(
+            tx.admitted_under(&tables, &heap, lent, Access::Read),
+            Err(ModeFault::Conflict(Conflict::ReadInvalidated))
+        );
+        // An attempt that has read nothing yet extends its view past an event, which does not tick
+        // the clock, and keeps the new state.
+        tx.begin();
+        change(tables.stripes(), lent, false);
+        let before = *tx.rv;
+        tx.admitted_under(&tables, &heap, lent, Access::Read)
+            .unwrap();
+        assert!(*tx.rv > before, "the view was extended");
+        let rv = *tx.rv;
+        change(tables.stripes(), lent, false);
+        assert_eq!(
+            tx.commit(&tables, &heap),
+            Ok(Committed::ReadOnly { rv }),
+            "placed before the last event"
+        );
+
+        // The same for a subdivision, whose locations are not the storage's.
+        let tag = Tag(77);
+        let mut c = Record::new(3);
+        let mut tx = c.tx();
+        tx.admitted_under(&tables, &heap, GrantSubject::Subdivision(tag), Access::Read)
+            .unwrap();
+        change(tables.stripes(), lent, false);
+        change(tables.stripes(), GrantSubject::Subdivision(tag), true);
+        tx.write(&heap, cell(s, 1), int(2)).unwrap();
+        assert!(tx.commit(&tables, &heap).is_ok());
+        assert_eq!(value(&heap, s, 1), int(2));
+    }
+
+    #[test]
+    fn two_subjects_on_one_stripe_cost_a_retry_and_nothing_else() {
+        // §16.7.1, ADR-019 D.1: in a table of 16 stripes two of 17 tags share the stripe of their
+        // state. The other tag's event makes the attempt run again; the second run keeps its access.
+        use crate::grant_versions::{GrantSubject, change, current};
+        let _clock = shared::clock_lock();
+        let heap = heap_with(1);
+        let tables = SharedTables::new();
+        assert!(tables.set_stripes(StripeTable::new(16).unwrap()).is_ok());
+        let stripe = |tag: u32| {
+            let subject = GrantSubject::Subdivision(Tag(tag));
+            match current(tables.stripes(), &heap, subject, Access::Write) {
+                Ok(ReadEntry::Stripe { stripe, .. }) => stripe,
+                other => panic!("{other:?}"),
+            }
+        };
+        let (mine, other) = (100..117)
+            .flat_map(|a| (a + 1..117).map(move |b| (a, b)))
+            .find(|&(a, b)| stripe(a) == stripe(b))
+            .expect("17 tags on 16 stripes");
+        let subject = GrantSubject::Subdivision(Tag(mine));
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        tx.admitted_under(&tables, &heap, subject, Access::Write)
+            .unwrap();
+        change(
+            tables.stripes(),
+            GrantSubject::Subdivision(Tag(other)),
+            true,
+        );
+        assert_eq!(
+            tx.admitted_under(&tables, &heap, subject, Access::Write),
+            Err(ModeFault::Conflict(Conflict::ReadInvalidated))
+        );
+        tx.begin();
+        tx.admitted_under(&tables, &heap, subject, Access::Write)
+            .unwrap();
+        tx.admitted_under(&tables, &heap, subject, Access::Write)
+            .unwrap();
     }
 
     /// The read set and the redo buffer as collector roots.

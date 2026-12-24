@@ -255,6 +255,7 @@ pub mod bound;
 pub mod boundary;
 mod context;
 pub mod fresh;
+pub mod grant_versions;
 pub mod grants;
 pub mod mode;
 pub mod orecs;
@@ -293,6 +294,7 @@ pub use fresh::{
     AllocationGrantRequest, AllocationLeaseRecord, AllocationRefusal, AllocationRefusalKind,
     DefaultLeaseRecord, FreshHolder, NAMED_SLOTS, NO_FOOTPRINT,
 };
+pub use grant_versions::{GrantSubject, Ground};
 pub use grants::{
     AccessDependency, AccessQueues, AccessTicket, Coverage, Delegation, Grant, GrantRefusal,
     GrantRequest, Left, Lent, LocalConflict, Locality, PendingKey, PendingRegistration,

@@ -41,8 +41,25 @@ version, bulk primitives through `resolve_object_in`, and the failure export thr
 `local_grants::view_of`. A transaction-local grant's return records nothing, since the family's
 order places it. The return of a sub-lease of a `SharedStorage` to its exclusive holder leaves its
 position in the holder's grant, since the holder's cells carry no version (ADR-018's amendment on
-sub-leases of a storage). Two cases are not covered: an attempt that handles `AccessSuspended` and
-then repeats the access, and a value another execution completes in place.
+sub-leases of a storage). One case is not covered: a value another execution completes in place while
+the attempt holds a reference to its construction storage, a known deviation from §1.3.
+
+**Refusals and grants in the view** (ADR-019's amendment of that name; `mt_authority::grant_versions`)
+place what a grant decides about an attempt. The state of the ordinary grants over a `SharedStorage` or
+a subdivision is a versioned location like a shared slot, two stripes of the orec table: one for
+reads, one for writes. The establishment and the return of a grant are versioned writes of it. An
+attempt records it as a read:
+
+- with the write of a cell and with an access to a shared region's object;
+- with an allocation into a selected shared region, for the whole region;
+- with a plan of `under:` or of a borrow, for its footprints, admitted or refused;
+- with every refusal, whose versions and verdict are taken under one lock of the tables.
+
+So the read set holds what the grants decided about the attempt, and an extension or the commit fails
+once that no longer holds: a refusal and the same access made are never one attempt, and no
+transaction is established while a borrow suspends what it did. An allocation into an owned region
+needs no entry; it extends the view past the region's last return, as an access does. Grants of the
+family's own are no events, so a transaction never discards itself.
 
 There is one TM in both executors (ADR-019). Mode-specialised dispatch (`Plain` and `InAttempt`;
 [part 3](ownership-and-authority.md#attempt-modes)) decides how a store or a conflict is treated;
@@ -280,6 +297,10 @@ and classifies a refusal of the grant table:
 - `AccessFault::Ownership` otherwise.
 
 Every refusal of a `SharedStorage`'s grants is a suspension, the reference being the authority.
+
+Inside an attempt either refusal is an entry of the read set (["What needs conflict
+detection"](#what-needs-conflict-detection)): a program that handles it and tries again after the
+return runs its transaction again from the start.
 
 ### The waiting forms
 

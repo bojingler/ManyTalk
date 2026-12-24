@@ -463,6 +463,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   copied a part once for each path to it, so that a value of thirteen shared levels, built in the
   transaction, exceeded the limit and the program received a `TransactionFailure` in place of its own
   exception.
+- **A transaction no longer holds both a refused access and the same access made** (§3.4.1, §4.14.2,
+  §16.3; ADR-019's amendment on refusals and grants; F-34.3-245, -246, -249 to -253, -453, -454). A
+  transaction that handled `AccessSuspended` and tried the access again in the same attempt succeeded
+  once the borrow had returned, and committed both. Now the return begins the transaction again, and
+  the new run does not meet the refusal. The same holds for `OwnershipError` where the authority
+  comes back, for an allocation into a lent region, for a borrow or a plan of `under:` that met
+  `BorrowConflict`, and for everything the transaction does after the refusal that places it after
+  the return. A program that waited in the handler (`e retry` after a `yield`) still ends, but its block
+  runs from the start again; `awaitAt:` and `awaitAt:put:` say directly that it waits.
+- **A transaction is not established while a borrow suspends what it read or wrote** (the same
+  sections). A transaction could read a slot of a shared region's object before another process
+  borrowed the region exclusively, read a flag that process set, and commit while the borrow was
+  live. It now runs again and meets the borrow. The same holds for a transaction that allocated into a
+  shared region before the whole region was lent.
 - **The holder of an allocation lease can signal an exception that a settled child left in the lease's
   storage** (§4.21.9; F-34.3-505). `signal` was refused with `BoundaryViolation`. Such an exception,
   and one that a process borrows exclusively, names no context: its `signalContext` is nil.

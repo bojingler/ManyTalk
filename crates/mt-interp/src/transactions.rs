@@ -270,8 +270,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use mt_authority::tm::{self, Conflict, Location, Tx};
-use mt_authority::{Access, AccessFault, AccessMode, ModeFault, Plain, SharedTables};
-use mt_core::layout::{global_binding, process_object, shared_storage_object, well_known_classes};
+use mt_authority::{Access, AccessFault, AccessMode, GrantSubject, ModeFault, Plain, SharedTables};
+use mt_core::layout::{
+    IMAGE_SHARED_TAG, global_binding, process_object, shared_storage_object, well_known_classes,
+};
 use mt_core::no_alloc::NoAllocZone;
 use mt_core::{AllocationClass, AttemptId, FaultOperation, Format, InjectionPoint, Oop, Tag};
 use mt_heap::Heap;
@@ -1017,6 +1019,67 @@ fn chain_record<const CHAIN: bool>(attempt: &Attempt) -> bool {
     CHAIN || attempt.kind == mt_process::AttemptKind::Level0Chain
 }
 
+/// Records that no ordinary grant suspends `op` at `location` where the attempt is placed (§3.4.1,
+/// §4.14.2, §16.3; ADR-019's amendment "Refusals and grants in an attempt's view"), after the
+/// access was admitted: for an object of a shared region the state of the grants over its
+/// subdivision, for the write of a `SharedStorage` cell that over the storage. A cell's read needs
+/// nothing: an exclusive grant is marked in the cell's own orec, and its return gives the cell a
+/// new version. Region 0 is lent to nobody.
+#[inline]
+fn admitted_under(
+    attempt: &mut Attempt,
+    tables: &SharedTables,
+    heap: &Heap,
+    location: Location,
+    op: Access,
+) -> Result<(), ModeFault> {
+    let subject = match location {
+        Location::Cell { storage, .. } if op == Access::Write => {
+            GrantSubject::Storage(heap.ident_hash(storage))
+        }
+        Location::Slot { object, .. } if heap.tag(object).0 != IMAGE_SHARED_TAG => {
+            GrantSubject::Subdivision(heap.tag(object))
+        }
+        _ => return Ok(()),
+    };
+    tx(attempt).admitted_under(tables, heap, subject, op)
+}
+
+/// [`admitted_under`] for an allocation into the shared region whose root carries `root`, a write
+/// of the region as a whole (§4.12.2). Nothing in broader Level 0's chain, which is ordinary
+/// execution.
+pub(crate) fn admitted_growth(
+    attempt: &mut Attempt,
+    tables: &SharedTables,
+    heap: &Heap,
+    root: Tag,
+) -> Result<(), Conflict> {
+    if attempt.kind == mt_process::AttemptKind::Level0Chain {
+        return Ok(());
+    }
+    let subject = GrantSubject::Subdivision(root);
+    match tx(attempt).admitted_under(tables, heap, subject, Access::Write) {
+        Ok(()) => Ok(()),
+        Err(ModeFault::Conflict(conflict)) => Err(conflict),
+        Err(_) => Err(Conflict::ReadInvalidated),
+    }
+}
+
+/// The attempt's view extended past `position`, at which another execution gave authority back that
+/// admitted what the attempt does now (§3.4.1; `Tx::extend_past`). Nothing in broader Level 0's
+/// chain, which is ordinary execution.
+pub(crate) fn extended_past(
+    attempt: &mut Attempt,
+    tables: &SharedTables,
+    heap: &Heap,
+    position: u64,
+) -> Result<(), Conflict> {
+    if attempt.kind == mt_process::AttemptKind::Level0Chain {
+        return Ok(());
+    }
+    tx(attempt).extend_past(tables, heap, position)
+}
+
 /// J.7's owner-only test of `object` for `attempt`'s access (ADR-019 J.7; ADR-028 C.2): any label
 /// of a transaction's record, the innermost layer's alone for broader Level 0's chain (`chain`).
 #[inline]
@@ -1298,6 +1361,9 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
         // entry (C.2). A read that cannot be made consistent answers `Conflict`: the caller
         // retries the attempt (B.6).
         let read = tx(attempt).read(tables, heap, location);
+        if !chain && read.is_ok() {
+            admitted_under(attempt, tables, heap, location, Access::Read)?;
+        }
         chain_answer(chain, attempt, read)
     }
 
@@ -1346,7 +1412,11 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
             // and class-side `var` slots (WS-T2.2) —; no orec is touched before then, so an abort
             // or a retry writes nothing here and another process's write meanwhile stands (C.3,
             // F-34.3-198). The caller validated the value and checked the authority first.
-            _ => tx(attempt).write(heap, location, value),
+            // The state of the grants that admitted it is read with it (§4.14.2).
+            _ => {
+                tx(attempt).write(heap, location, value)?;
+                admitted_under(attempt, tables, heap, location, Access::Write)
+            }
         }
     }
 
@@ -1370,6 +1440,9 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
         }
         // D.1, D.3: the unit in the attempt's view, under its stripe.
         let read = tx(attempt).read_unit(tables, heap, location);
+        if !chain && read.is_ok() {
+            admitted_under(attempt, tables, heap, location, Access::Read)?;
+        }
         chain_answer(chain, attempt, read)
     }
 
@@ -1412,7 +1485,10 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
                 chain_answer(chain, attempt, written)
             }
             // D.1, D.4: the unit read in the attempt's view and buffered whole for the commit.
-            _ => tx(attempt).write_unit(tables, heap, location, mask, bits),
+            _ => {
+                tx(attempt).write_unit(tables, heap, location, mask, bits)?;
+                admitted_under(attempt, tables, heap, location, Access::Write)
+            }
         }
     }
 
@@ -1430,6 +1506,28 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
         self.attempt
             .as_deref()
             .is_some_and(|attempt| crate::local_grants::awaits_turn(attempt, decider))
+    }
+
+    /// §4.14.2, §16.3: a transaction's refusals hold at the point where it is placed. Broader Level
+    /// 0's chain is ordinary execution, whose refusals stand by themselves.
+    fn places_refusals(&self) -> bool {
+        self.attempt
+            .as_deref()
+            .is_some_and(|attempt| !chain_record::<CHAIN>(attempt))
+    }
+
+    fn refused_on(
+        &mut self,
+        tables: &SharedTables,
+        heap: &Heap,
+        ground: &mt_authority::Ground,
+    ) -> Result<(), Conflict> {
+        match self.attempt.as_deref_mut() {
+            Some(attempt) if !chain_record::<CHAIN>(attempt) => {
+                tx(attempt).refused_on(tables, heap, ground)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// §3.4.1, ADR-019 C.2, D.3: authority over owner-only storage that an event of another

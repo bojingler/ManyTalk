@@ -67,6 +67,7 @@ use mt_heap::Heap;
 
 use crate::barrier::AccessFault;
 use crate::context::Access;
+use crate::grant_versions::Ground;
 use crate::shared::CellError;
 use crate::shared_tables::SharedTables;
 use crate::tm::{Conflict, Location, VerdictEntry};
@@ -206,6 +207,30 @@ pub trait AccessMode {
     fn awaits_turn(&self, decider: crate::tm::Decider) -> bool {
         let _ = decider;
         false
+    }
+
+    /// Whether a refusal has to come with what it rests on ([`Ground`]; §4.14.2): `true` for a
+    /// transaction's attempt, whose refusals hold at the point where it is placed
+    /// ([`refused_on`](Self::refused_on)). Asked on the slow path only. [`Plain`] answers `false` —
+    /// this default —, so ordinary execution reads no version.
+    #[inline(always)]
+    fn places_refusals(&self) -> bool {
+        false
+    }
+
+    /// The access is refused, on `ground`, and the refusal reaches the program when this answers
+    /// `Ok` (§4.14.2, §16.3; ADR-019's amendment "Refusals and grants in an attempt's view"): an
+    /// attempt's mode records it among its reads, or answers the [`Conflict`] when no view keeps
+    /// them together. Asked only where [`places_refusals`](Self::places_refusals) answers `true`.
+    #[inline(always)]
+    fn refused_on(
+        &mut self,
+        tables: &SharedTables,
+        heap: &Heap,
+        ground: &Ground,
+    ) -> Result<(), Conflict> {
+        let _ = (tables, heap, ground);
+        Ok(())
     }
 
     /// The barrier's slow path admitted `op` over owner-only storage tagged `tag`, decided by

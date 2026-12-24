@@ -20,6 +20,7 @@
 
 use mt_authority::{DefaultLease, Selection, SubdivisionId};
 use mt_core::{LeaseIdx, Pid, Tag};
+use mt_heap::Heap;
 use mt_ledger::DefaultAllocation;
 use mt_process::Process;
 
@@ -305,21 +306,35 @@ impl Interpreter {
 
     /// Step 1 of B.3 for the children's default allocation lease (ADR-018 A9.1; §4.21.2,
     /// §4.21.6), without effect: its destination, against the live grants and the operation's
-    /// own `borrows`, for the `children`.
+    /// own `borrows`, for the `children` of `process`. The verdict is placed in the view of the
+    /// attempt the process runs, if any (§3.4.1, §4.14.2; `mt_authority::Ground`).
     pub(crate) fn validate_children_default(
         &self,
+        heap: &Heap,
+        process: &mut Process,
         default: ChildDefault,
         children: &[Pid],
         borrows: &[mt_authority::GrantRequest],
-    ) -> Result<(), mt_authority::AllocationRefusal> {
-        match default {
-            ChildDefault::Private => Ok(()),
-            ChildDefault::Lease(lease) => {
-                self.authority
-                    .read()
-                    .validate_default_destination(lease.region, children, borrows)
-            }
-        }
+    ) -> Result<(), crate::plans::Refusal> {
+        let ChildDefault::Lease(lease) = default else {
+            return Ok(());
+        };
+        let (validated, ground) = {
+            let tables = self.authority.read();
+            let validated = tables.validate_default_destination(lease.region, children, borrows);
+            let ground = match process.attempt {
+                Some(_) => {
+                    let holder = Pid(process.pid);
+                    let request = mt_authority::AllocationGrantRequest::into(holder, lease.region);
+                    tables.ground_of_allocation(self.authority.stripes(), heap, &request)
+                }
+                None => mt_authority::Ground::default(),
+            };
+            (validated, ground)
+        };
+        crate::local_grants::place(self, heap, process, &ground)
+            .map_err(crate::plans::Refusal::Conflict)?;
+        validated.map_err(Into::into)
     }
 
     /// Counts `n` default allocation leases of `lease`'s group at their acceptance (A9.1): with

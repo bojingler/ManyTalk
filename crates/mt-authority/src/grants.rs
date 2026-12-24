@@ -258,6 +258,10 @@ pub struct Grant {
     /// attempt of the holder, or of a closed child it lent them to, learns of such a return here
     /// ([`AuthorityTables::storage_returned_since`]). A subdivision keeps its own positions.
     pub returned: ReturnPositions,
+    /// For a grant over a shared storage: the storage's identity hash, which its footprint names.
+    /// The state of the grants over the storage is found by it ([`crate::grant_versions`]), here
+    /// where no heap is at hand.
+    pub storage_hash: Option<u32>,
     /// The position of a transaction-compatible operation a transaction-local grant is held for
     /// (ADR-020 D.3: "position j", decided from the grant's holder): the decider of a verdict the
     /// grant gives another execution of its transaction ([`Grant::family_decider`]). `None` for an
@@ -999,7 +1003,7 @@ fn for_each_range(coverage: &Coverage, f: &mut dyn FnMut(&Coverage)) {
 }
 
 /// Calls `f` for every part of `coverage` that is not a union.
-fn for_each_part(coverage: &Coverage, f: &mut dyn FnMut(&Coverage)) {
+pub(crate) fn for_each_part(coverage: &Coverage, f: &mut dyn FnMut(&Coverage)) {
     match coverage {
         Coverage::Union(parts) => parts.iter().for_each(|p| for_each_part(p, f)),
         _ => f(coverage),
@@ -2028,6 +2032,21 @@ impl AuthorityTables {
         // region that ran in between may have taken that capacity, which this tops up.
         self.reserve_grants(requests);
         for (request, &lease) in requests.iter().zip(leases) {
+            let storage_hash = match self.footprint(request.footprint).map(|f| &f.kind) {
+                Some(&FootprintKind::SharedStorage { storage_hash }) => Some(storage_hash),
+                _ => None,
+            };
+            // §3.4.1, §4.14.2: from here on the grant suspends others, so an attempt that was
+            // admitted before is placed before this event. A transaction-local grant suspends
+            // nobody: who meets it waits for the transaction (§4.16.6). The caller has stopped the
+            // world for a grant over shared storage.
+            if request.class == GrantClass::Ordinary {
+                self.shared_grant_changes(
+                    &request.coverage,
+                    storage_hash,
+                    request.kind == LeaseKind::ReadOnly,
+                );
+            }
             let grant = Grant {
                 lease,
                 kind: request.kind,
@@ -2041,6 +2060,7 @@ impl AuthorityTables {
                 footprint: request.footprint,
                 saved_version: 0,
                 returned: ReturnPositions::default(),
+                storage_hash,
                 held_for: None,
             };
             if matches!(request.class, GrantClass::TransactionLocal(_)) {
@@ -2148,6 +2168,13 @@ impl AuthorityTables {
                 }
                 Coverage::Union(_) | Coverage::SharedCells { .. } => {}
             });
+            // And for the attempts that met the grant over shared storage, whose refusals end
+            // here: before its marks are cleared, which the caller does next.
+            self.shared_grant_changes(
+                &grant.coverage,
+                grant.storage_hash,
+                grant.kind == LeaseKind::ReadOnly,
+            );
             if let Some(outer) = self.outer_storage_grant(&grant) {
                 outer.returned.record(grant.kind == LeaseKind::ReadOnly);
             }
@@ -3598,6 +3625,99 @@ mod tests {
     }
 
     #[test]
+    fn an_event_moves_the_state_of_the_grants_it_changes_and_no_other() {
+        // §3.4.1, §4.14.2; ADR-019's amendment "Refusals and grants in an attempt's view": over
+        // shared storage an establishment and a return, over owner-only storage the return alone,
+        // since the issuer has no attempt open when it lends; for a read-only grant the write
+        // location alone; nothing for a transaction-local grant. In a shared region everything
+        // beneath the footprint moves, since an attempt records its object's subdivision alone.
+        use crate::grant_versions::{GrantSubject, versions};
+        use LeaseKind::{Exclusive, ReadOnly};
+        const NONE: [bool; 2] = [false, false];
+        const WRITES: [bool; 2] = [false, true];
+        const BOTH: [bool; 2] = [true, true];
+        /// Which locations of each subject `event` moves.
+        fn moved<const N: usize>(
+            t: &mut AuthorityTables,
+            subjects: [GrantSubject; N],
+            event: impl FnOnce(&mut AuthorityTables),
+        ) -> [[bool; 2]; N] {
+            let before = subjects.map(|s| versions(t, s));
+            event(t);
+            std::array::from_fn(|i| {
+                let after = versions(t, subjects[i]);
+                std::array::from_fn(|op| after[op] > before[i][op])
+            })
+        }
+        fn grant(t: &mut AuthorityTables, issuer: &AuthorityContext, r: GrantRequest, n: u32) {
+            let mut plan = vec![r];
+            t.reserve_grants(&plan);
+            let _zone = mt_core::NoAllocZone::enter();
+            t.install_grants(issuer, &mut plan, &[lease(n)]).unwrap();
+        }
+        let _clock = crate::shared::clock_lock();
+        let part = |(sub, _): (SubdivisionId, FootprintId)| GrantSubject::Subdivision(sub.tag());
+        let local = GrantClass::TransactionLocal(mt_core::AttemptId(5));
+        let mut w = world();
+        let stripes = crate::orecs::StripeTable::default();
+        assert!(w.t.stripes.set(stripes).is_ok());
+        let owner = w.owner.clone();
+        // An owned region.
+        let subjects = [part(w.a), part(w.a1), part(w.b)];
+        for (kind, class, back) in [
+            (Exclusive, GrantClass::Ordinary, BOTH),
+            (ReadOnly, GrantClass::Ordinary, WRITES),
+            (Exclusive, local, NONE),
+        ] {
+            let mut r = request(&w, kind, w.a, 7);
+            r.class = class;
+            let at = moved(&mut w.t, subjects, |t| grant(t, &owner, r, 0));
+            assert_eq!(at, [NONE; 3], "{kind:?} {class:?}");
+            let at = moved(&mut w.t, subjects, |t| drop(t.remove_grant(lease(0))));
+            assert_eq!(at, [back, NONE, NONE], "{kind:?} {class:?}");
+        }
+        // The cells of a storage.
+        let storage = Oop::small_integer(500).unwrap();
+        let cells = [GrantSubject::Storage(0x77), GrantSubject::Storage(0x78)];
+        for (kind, class, event) in [
+            (Exclusive, GrantClass::Ordinary, BOTH),
+            (ReadOnly, GrantClass::Ordinary, WRITES),
+            (Exclusive, local, NONE),
+        ] {
+            let mut r = cells_request(&mut w, storage, kind, 7).remove(0);
+            r.class = class;
+            let at = moved(&mut w.t, cells, |t| grant(t, &owner, r, 1));
+            assert_eq!(at, [event, NONE], "{kind:?} {class:?}");
+            let at = moved(&mut w.t, cells, |t| drop(t.remove_grant(lease(1))));
+            assert_eq!(at, [event, NONE], "{kind:?} {class:?}");
+        }
+        // A shared region, and the registration of a subregion there: its members were in the
+        // parent.
+        let region = w.t.try_create_shared_region(Principal::process(1)).unwrap();
+        let root = SubdivisionId(w.t.root_tag(region).0);
+        let a = w.t.register_subregion(1, root).unwrap();
+        let outer = GrantSubject::Subdivision(root.tag());
+        let mut within = None;
+        let at = moved(&mut w.t, [outer, part(a)], |t| {
+            within = Some(t.register_subregion(1, a.0).unwrap());
+        });
+        assert_eq!(at, [NONE, BOTH], "a registration");
+        let subjects = [outer, part(a), part(within.unwrap())];
+        for (kind, class, event) in [
+            (Exclusive, GrantClass::Ordinary, BOTH),
+            (ReadOnly, GrantClass::Ordinary, WRITES),
+            (Exclusive, local, NONE),
+        ] {
+            let mut r = request(&w, kind, a, 7);
+            (r.region, r.class) = (Some(region), class);
+            let at = moved(&mut w.t, subjects, |t| grant(t, &owner, r, 2));
+            assert_eq!(at, [NONE, event, event], "{kind:?} {class:?}");
+            let at = moved(&mut w.t, subjects, |t| drop(t.remove_grant(lease(2))));
+            assert_eq!(at, [NONE, event, event], "{kind:?} {class:?}");
+        }
+    }
+
+    #[test]
     fn an_exclusive_subtree_grant_suspends_the_owner_and_admits_the_holder() {
         // §4.15.4, B.4 step 3: the owner's retained aliases fault while the holder works — their
         // authority suspended (ADR-019 I.1: AccessSuspended), while a context without the lease
@@ -4607,6 +4727,7 @@ mod tests {
                 footprint: FootprintId(0),
                 saved_version: 0,
                 returned: ReturnPositions::default(),
+                storage_hash: None,
                 held_for: None,
             },
         );

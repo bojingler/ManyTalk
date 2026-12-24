@@ -882,9 +882,10 @@ fn fork_blocks(
     // The children's default allocation lease (§4.3, §4.21.2; ADR-018 A9.1): the owner's
     // selected allocation domain, validated with the plan's requests before any effect.
     let child_default = interp.children_default(process, requests.private)?;
-    if let Err(refusal) = interp.validate_children_default(child_default, &pids, &requests.borrows)
+    if let Err(refusal) =
+        interp.validate_children_default(heap, process, child_default, &pids, &requests.borrows)
     {
-        return plans::signal_refusal(interp, heap, process, call, refusal.into());
+        return plans::signal_refusal(interp, heap, process, call, refusal);
     }
     let roots = requests.root(interp);
     let callables = interp.scratch.len();
@@ -2610,7 +2611,7 @@ fn refuse_transfer_domain(
             Err(fault) => return Some(Err(fault.into())),
         };
         if !shared {
-            return match interp.selected_target(process, selection) {
+            return match interp.selected_target(heap, process, selection) {
                 Ok(_) => None,
                 Err(fault) => Some(Err(fault.into())),
             };
@@ -2940,8 +2941,8 @@ fn judge_operation(
         .map(|i| Pid(base.0 + u64::from(i)))
         .collect();
     interp
-        .validate_children_default(child_default, &holders, &requests.borrows)
-        .map_err(|refusal| plans::signal_refusal(interp, heap, process, call, refusal.into()))?;
+        .validate_children_default(heap, process, child_default, &holders, &requests.borrows)
+        .map_err(|refusal| plans::signal_refusal(interp, heap, process, call, refusal))?;
     let roots = requests.root(interp);
     // The common template, built once for every invocation and judged for each (F.2, B.4).
     let closure_slot = interp.scratch.len();

@@ -209,6 +209,55 @@ pub fn view_of(
     )
 }
 
+impl Interpreter {
+    /// A refusal is about to reach the program (§4.14.2, §16.3; ADR-019's amendment "Refusals and
+    /// grants in an attempt's view"): the attempt `process` runs records what it rests on, `ground`,
+    /// taken with the verdict under one lock of the tables. `None` to signal it; otherwise the
+    /// attempt's retry, when no view holds the refusal beside what the attempt has read. Nothing
+    /// outside a transaction, whose refusals stand by themselves.
+    pub fn place_refusal(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        ground: &mt_authority::Ground,
+    ) -> Option<crate::PrimResult> {
+        place(self, heap, process, ground)
+            .err()
+            .map(|conflict| self.retry_for(heap, process, conflict))
+    }
+
+    /// The retry of the attempt `process` runs, for `conflict`, as a primitive's answer.
+    pub(crate) fn retry_for(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        conflict: mt_authority::tm::Conflict,
+    ) -> crate::PrimResult {
+        crate::PrimResult::Control(self.retry_attempt_for(
+            heap,
+            process,
+            mt_process::RetryWait::None,
+            Some(conflict),
+        ))
+    }
+}
+
+/// [`Interpreter::place_refusal`] answering the conflict, for a caller that makes no answer of a
+/// primitive itself.
+pub(crate) fn place(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    ground: &mt_authority::Ground,
+) -> Result<(), mt_authority::tm::Conflict> {
+    mt_authority::AccessMode::refused_on(
+        &mut <crate::transactions::InAttempt as Mode>::access(&mut process.attempt),
+        &interp.authority,
+        heap,
+        ground,
+    )
+}
+
 /// Why [`Interpreter::establish_local_grant`] established nothing (ADR-019 F.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalGrantRefusal {

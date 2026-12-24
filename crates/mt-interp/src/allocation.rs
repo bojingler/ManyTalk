@@ -50,9 +50,9 @@
 
 use mt_authority::tm::{Decider, VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
 use mt_authority::{
-    AllocationGrantRequest, AllocationRefusal, AuthorityContext, Domain, FootprintId, FreshHolder,
-    GrantRefusal, GrantRequest, Principal, RegionId, Resolution, Selection, TagSpaceExhausted,
-    validate_store,
+    Access, AllocationGrantRequest, AllocationRefusal, AuthorityContext, Domain, FootprintId,
+    FreshHolder, GrantRefusal, GrantRequest, Ground, Principal, RegionId, Resolution, Selection,
+    TagSpaceExhausted, validate_store,
 };
 use mt_core::layout::{allocation_lease as al, well_known_classes};
 use mt_core::{LeaseIdx, Oop, Pid, Tag};
@@ -139,6 +139,28 @@ impl Interpreter {
         self.authority
             .read()
             .validate_allocations(issuer, allocations, borrows)
+    }
+
+    /// [`validate_allocations`](Self::validate_allocations) for a plan an execution submits: inside
+    /// a transaction `ground` takes what a refusal rests on (§4.14.2; `mt_authority::Ground`), under
+    /// the lock of the verdict.
+    pub(crate) fn validate_allocations_on(
+        &self,
+        heap: &Heap,
+        issuer: &AuthorityContext,
+        allocations: &mut [AllocationGrantRequest],
+        borrows: &[GrantRequest],
+        ground: &mut Ground,
+    ) -> Result<(), AllocationRefusal> {
+        let tables = self.authority.read();
+        let validated = tables.validate_allocations(issuer, allocations, borrows);
+        if let Err(refusal) = &validated
+            && issuer.family.is_some()
+            && let Some(request) = allocations.get(refusal.request)
+        {
+            *ground = tables.ground_of_allocation(self.authority.stripes(), heap, request);
+        }
+        validated
     }
 
     /// The tables' part of step 2 for allocation requests (ADR-018 B.3, D.2): a tag credit per
@@ -499,10 +521,14 @@ impl Interpreter {
 
     /// Where an allocation the program makes now goes (§4.12.2; ADR-018 A.7): `process`'s default
     /// domain without a selection, and what `selected_target` decides under one.
-    pub fn alloc_target(&self, process: &mut Process) -> Result<AllocTarget, AllocFault> {
+    pub fn alloc_target(
+        &self,
+        heap: &Heap,
+        process: &mut Process,
+    ) -> Result<AllocTarget, AllocFault> {
         match process.authority.alloc_stack.last().copied() {
             None => Ok(AllocTarget::own(self.default_tag(process)?)),
-            Some(selection) => self.selected_target(process, selection),
+            Some(selection) => self.selected_target(heap, process, selection),
         }
     }
 
@@ -531,12 +557,16 @@ impl Interpreter {
     /// [`instance_target`]: Self::instance_target
     pub(crate) fn selected_target(
         &self,
+        heap: &Heap,
         process: &mut Process,
         selection: Selection,
     ) -> Result<AllocTarget, AllocFault> {
         let (target, lent) = self.selected_domain(process, selection)?;
         if lent {
-            self.growth_admitted(process, selection.region)?;
+            self.growth_admitted(heap, process, selection.region)?;
+        }
+        if process.attempt.is_some() && selection.lease.is_none() {
+            self.growth_in_view(heap, process, target)?;
         }
         Ok(target)
     }
@@ -587,15 +617,27 @@ impl Interpreter {
     #[inline(never)]
     fn growth_admitted(
         &self,
+        heap: &Heap,
         process: &mut Process,
         region: mt_authority::RegionId,
     ) -> Result<(), AllocFault> {
         use mt_authority::AccessFault;
         use mt_authority::tm::{VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
-        let (decided, root) = {
+        let (decided, root, ground) = {
             let tables = self.authority.read();
             let decided = tables.growth_verdict(&process.authority, region);
-            (decided, tables.region(region).map(|r| r.root_sub.tag()))
+            let root = tables.region(region).map(|r| r.root_sub.tag());
+            let ground = match (decided.verdict, decided.decider, root) {
+                (
+                    Err(AccessFault::Suspended | AccessFault::Ownership),
+                    Decider::Own | Decider::External,
+                    Some(root),
+                ) if process.attempt.is_some() => {
+                    tables.ground_of_tag(self.authority.stripes(), heap, root, Access::Write)
+                }
+                _ => Ground::default(),
+            };
+            (decided, root, ground)
         };
         if crate::local_grants::process_awaits_turn(process, decided.decider) {
             return Err(AllocFault::RegionLent(AccessFault::Turn));
@@ -614,7 +656,45 @@ impl Interpreter {
                 },
             );
         }
+        // §4.14.2: a transaction's refusal holds where the transaction is placed.
+        crate::local_grants::place(self, heap, process, &ground)
+            .map_err(|conflict| AllocFault::RegionLent(AccessFault::Conflict(conflict)))?;
         decided.verdict.map_err(AllocFault::RegionLent)
+    }
+
+    /// An attempt's allocation into the selected `target` was admitted (§3.4.1, §4.12.2, §4.14.2;
+    /// ADR-019's amendment "Refusals and grants in an attempt's view").
+    ///
+    /// - Into a shared region: the object joins it when the attempt commits, so no grant over the
+    ///   whole region may exclude it there. The state of the grants over the root is read with it.
+    /// - Into an owned region: its owner alone lends it, and has no attempt open then, so only the
+    ///   return of what was lent before can have admitted it. The view is extended past that
+    ///   return, as for an access.
+    #[cold]
+    #[inline(never)]
+    fn growth_in_view(
+        &self,
+        heap: &Heap,
+        process: &mut Process,
+        target: AllocTarget,
+    ) -> Result<(), AllocFault> {
+        let returned = match target.is_shared() {
+            true => None,
+            false => Some(
+                self.authority
+                    .read()
+                    .returned_since(target.tag, Access::Write),
+            ),
+        };
+        let Some(attempt) = process.attempt.as_deref_mut() else {
+            return Ok(());
+        };
+        let tables = &self.authority;
+        match returned {
+            None => crate::transactions::admitted_growth(attempt, tables, heap, target.tag),
+            Some(position) => crate::transactions::extended_past(attempt, tables, heap, position),
+        }
+        .map_err(|conflict| AllocFault::RegionLent(mt_authority::AccessFault::Conflict(conflict)))
     }
 
     /// Where a new instance of the class object `class` the program asks for goes (`basicNew`,
@@ -646,7 +726,7 @@ impl Interpreter {
         if self.is_exception_class(heap, class) {
             return Ok(AllocTarget::own(self.runtime_tag(process)?));
         }
-        let refusal = match self.selected_target(process, selection) {
+        let refusal = match self.selected_target(heap, process, selection) {
             Ok(target) if !target.is_shared() => return Ok(target),
             admitted => admitted,
         };
@@ -666,7 +746,7 @@ impl Interpreter {
         original: Oop,
     ) -> Result<AllocTarget, VmError> {
         if !process.authority.has_selection() {
-            return Ok(self.alloc_target(process)?);
+            return Ok(self.alloc_target(heap, process)?);
         }
         let class = self.class_object(heap, heap.class_index(original))?;
         Ok(self.instance_target(heap, process, class)?)
@@ -913,6 +993,9 @@ impl Interpreter {
         match excluded {
             AccessFault::Coordinate(lease) => Some(self.park_on_local_grant(heap, process, lease)),
             AccessFault::Turn => Some(self.park_for_turn(process)),
+            // The attempt could not be given a view that holds the allocation, or its refusal,
+            // beside what it has read (§4.14.2, §16.3): it begins again.
+            AccessFault::Conflict(conflict) => Some(self.retry_for(heap, process, conflict)),
             _ => None,
         }
     }

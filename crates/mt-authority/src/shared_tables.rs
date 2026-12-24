@@ -79,6 +79,10 @@ use crate::tables::{
 pub struct SharedTables {
     inner: RwLock<AuthorityTables>,
     stripes: OnceLock<StripeTable>,
+    /// The same table as the authority tables hold it, for the events of the grants
+    /// ([`crate::grant_versions`]); `stripes` keeps its own handle, so that a shared access follows
+    /// no pointer more.
+    stripes_of_tables: Arc<OnceLock<StripeTable>>,
     shared_regions: AtomicU32,
     shared_epoch: AtomicU64,
     shared_tags: Arc<SharedTagFilter>,
@@ -152,9 +156,11 @@ impl SharedTables {
         let live = u32::from(tables.live_shared_region().is_some());
         let shared_tags = Arc::clone(&tables.shared_tags);
         let live_defaults = Arc::clone(&tables.fresh.live_defaults);
+        let stripes_of_tables = Arc::clone(&tables.stripes);
         let shared = SharedTables {
             inner: RwLock::new(tables),
             stripes: OnceLock::new(),
+            stripes_of_tables,
             shared_regions: AtomicU32::new(live),
             shared_epoch: AtomicU64::new(0),
             shared_tags,
@@ -169,6 +175,7 @@ impl SharedTables {
     /// allocates when it wires a session, before anything runs. `Err(table)` when the session
     /// has one already: the size is the session's and never changes.
     pub fn set_stripes(&self, table: StripeTable) -> Result<(), StripeTable> {
+        self.stripes_of_tables.set(table.clone())?;
         self.stripes.set(table)
     }
 
@@ -177,7 +184,11 @@ impl SharedTables {
     /// M5.0 calls it nowhere; a path that may run where nothing may allocate — a commit step,
     /// D.6 — finds the table installed by the session (or asks once before).
     pub fn stripes(&self) -> &StripeTable {
-        self.stripes.get_or_init(StripeTable::default)
+        self.stripes.get_or_init(|| {
+            self.stripes_of_tables
+                .get_or_init(StripeTable::default)
+                .clone()
+        })
     }
 
     /// The tables for reading (several readers at once; hold it briefly and never across an

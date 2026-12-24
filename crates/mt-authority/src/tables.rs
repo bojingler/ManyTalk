@@ -62,8 +62,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use mt_core::layout::IMAGE_SHARED_TAG;
 use mt_core::{ActorId, ErrorCategory, LeaseIdx, Oop, Tag};
@@ -73,6 +73,8 @@ pub use mt_ledger::LeaseKind;
 use crate::barrier::AccessFault;
 use crate::boundary::BoundaryKinds;
 use crate::context::{Access, AuthorityContext};
+use crate::grant_versions::GrantSubject;
+use crate::orecs::StripeTable;
 
 /// The ownership domain of a region (§4.2, ADR-002).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -757,6 +759,19 @@ pub struct AuthorityTables {
     /// shared with [`crate::SharedTables`], which answers `is_shared_tag` from it without the
     /// lock for every tag no shared region carries.
     pub(crate) shared_tags: Arc<SharedTagFilter>,
+    /// The session's striped orecs, whose table [`crate::SharedTables`] holds too, for the events of
+    /// the grants, which are versioned writes ([`crate::grant_versions`]). Empty until the session
+    /// installs its table, before anything runs, or someone reads a shared location first: before
+    /// that nobody has read a location an event could change.
+    pub(crate) stripes: Arc<OnceLock<StripeTable>>,
+    /// The room of a walk over the subdivisions of a shared region
+    /// ([`grants_change_beneath`](Self::grants_change_beneath)): empty between two walks, with
+    /// capacity for all of `shared_subdivisions` and a root, so that a grant's return allocates
+    /// nothing.
+    pub(crate) shared_walk: Vec<SubdivisionId>,
+    /// How many subdivisions were ever registered in shared regions of ordinary objects, which
+    /// never retire.
+    shared_subdivisions: usize,
 }
 
 /// The words of a [`SharedTagFilter`]: 256 × 64 bits.
@@ -836,6 +851,9 @@ impl AuthorityTables {
             next_unit: 1,
             boundary_kinds: BoundaryKinds::default(),
             shared_tags: Arc::new(SharedTagFilter::new()),
+            stripes: Arc::new(OnceLock::new()),
+            shared_walk: Vec::new(),
+            shared_subdivisions: 0,
         };
         let shared = tables.create_region(Domain::Shared);
         debug_assert_eq!(tables.root_tag(shared), Tag(IMAGE_SHARED_TAG));
@@ -1097,6 +1115,8 @@ impl AuthorityTables {
             // entry yet, which `try_create_shared_region` adds.
             if self.is_shared_region(region) {
                 self.shared_tags.insert(id.tag());
+                self.shared_subdivisions += 1;
+                self.shared_walk.reserve(self.shared_subdivisions + 1);
             }
         }
         id
@@ -1251,10 +1271,13 @@ impl AuthorityTables {
 
     /// Records at `sub` that an event of the running execution gives back authority over its
     /// storage and everything beneath it ([`ReturnPositions::record`], which says when to call
-    /// it); nothing for a retired subdivision, whose storage nobody reaches.
+    /// it), for the attempts it admits from now on, and changes the state of the grants over it,
+    /// for those it refused before ([`grants_change`](Self::grants_change)); nothing for a retired
+    /// subdivision, whose storage nobody reaches.
     pub(crate) fn record_return(&self, sub: SubdivisionId, writes_only: bool) {
         if let Some(record) = self.subdivision(sub.tag()) {
             record.returned.record(writes_only);
+            self.grants_change(GrantSubject::Subdivision(sub.tag()), writes_only);
         }
     }
 
@@ -2373,6 +2396,11 @@ impl AuthorityTables {
         // failure before any effect (`ResourceExhausted` to the program).
         self.take_tag()
             .map_err(|_| ErrorCategory::ResourceFailure)?;
+        // §3.4.1, §4.14.2: the members of a shared region's subregion get its tag, so what an
+        // attempt read of the grants over them under the parent's stands for them no longer.
+        if self.is_shared_region(region) {
+            self.grants_change(GrantSubject::Subdivision(parent.tag()), false);
+        }
         let sub = self.new_subdivision(region, Some(parent), SubdivisionKind::Registered);
         let id = self.add_footprint(region, FootprintKind::Subregion(sub));
         Ok((sub, id))

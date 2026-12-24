@@ -346,8 +346,8 @@ text = "an issuer whose transaction is open when an exclusive grant returns: no 
 source = "spec/foundation_specification.md:14526"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testAnExclusiveGrantReturnsUnderAnOpenTransaction"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-246"
@@ -356,8 +356,8 @@ text = "an issuer whose transaction is open when a read-only grant returns: a wr
 source = "spec/foundation_specification.md:14527"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testAReadOnlyGrantReturnsUnderAnOpenTransaction"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-247"
@@ -389,8 +389,8 @@ text = "the same for a destination owner whose transaction is open when an alloc
 source = "spec/foundation_specification.md:14530"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testAnAllocationLeaseReturnsUnderAnOpenTransaction"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-250"
@@ -399,8 +399,8 @@ text = "no established transaction containing both an access rejected for want o
 source = "spec/foundation_specification.md:14531"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testNoTransactionHoldsARefusalAndTheAccessSucceeding"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-251"
@@ -410,8 +410,8 @@ source = "spec/foundation_specification.md:14532"
 class = "I"
 applies_to = "internal retry"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testAnAttemptThatMetARefusalIsNotEstablishedAfterTheReturn"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-252"
@@ -420,8 +420,8 @@ text = "a transaction of a process that holds a writable shared reference handli
 source = "spec/foundation_specification.md:14533"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testAWriteIsNeverRefusedAndThenDoneInItsHandler"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-253"
@@ -430,8 +430,8 @@ text = "a transaction that reads a slot of shared storage, then a shared flag, a
 source = "spec/foundation_specification.md:14534"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testNoTransactionIsEstablishedWhileABorrowOfWhatItReadIsLive"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-023"
@@ -3530,8 +3530,8 @@ text = "a transaction holding a transaction-local grant on one storage and waiti
 source = "spec/foundation_specification.md:14835"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceWaitingAttemptTest>>testTheHolderReachesAStorageThatTheWaitingTransactionHeld"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-449"
@@ -3540,8 +3540,8 @@ text = "a reduction inside a transaction in which a combining invocation holds a
 source = "spec/foundation_specification.md:14836"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceWaitingAttemptTest>>testAnInvocationThatAwaitsAnOperandKeepsNoStorage"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-450"
@@ -3550,8 +3550,8 @@ text = "the same with an all-at-once disjoint plan of a parallel collection: a l
 source = "spec/foundation_specification.md:14837"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceWaitingAttemptTest>>testALaterCallbackKeepsNoStorageWhileAnEarlierOneWaits"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-451"
@@ -3560,8 +3560,8 @@ text = "a process that holds an ordinary grant on shared storage, a second proce
 source = "spec/foundation_specification.md:14838"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceWaitingAttemptTest>>testTheHolderPublishesWhileAnotherTransactionWaits"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-452"
@@ -3570,8 +3570,8 @@ text = "a transaction that has written a shared cell and then waits behind an or
 source = "spec/foundation_specification.md:14839"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceWaitingAttemptTest>>testTheHolderWritesWhatTheWaitingTransactionWrote"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-453"
@@ -3580,8 +3580,8 @@ text = "a process that takes an ordinary exclusive borrow of shared storage, wri
 source = "spec/foundation_specification.md:14840"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testAWaitingReadNeverMixesTheFlagAndTheSlotOfABorrow"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-454"
@@ -3590,8 +3590,8 @@ text = "the same with two writes of the slot under the borrow: an established tr
 source = "spec/foundation_specification.md:14841"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testAWaitingReadNeverFindsAValueReplacedUnderTheBorrow"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-455"
@@ -3600,8 +3600,8 @@ text = "a third transaction that accesses neither the borrowed storage nor a loc
 source = "spec/foundation_specification.md:14842"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceWaitingAttemptTest>>testAnUnrelatedTransactionPublishesDuringTheWait"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-456"
@@ -3623,8 +3623,8 @@ text = "the same arrangement with the ordinary grant kept by a third execution: 
 source = "spec/foundation_specification.md:14844"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceWaitingAttemptTest>>testAThirdProcessReachesTheStorageWhileTheGrantIsKept"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-458"

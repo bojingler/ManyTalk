@@ -4862,7 +4862,8 @@ Broader Level 0's chain is ordinary execution, not one view, and takes authority
 *Not covered.*
 
 - An attempt that handles `AccessSuspended` and then repeats the access in the same attempt can see
-  the refusal beside the storage given back: the refusal enters no view.
+  the refusal beside the storage given back: the refusal enters no view. (Covered since the amendment
+  "Refusals and grants in an attempt's view".)
 - The return of a read-only sub-lease of a `SharedStorage` whose cells the issuer itself holds under
   an ordinary exclusive grant (C.2). The holder's cells are `Granted`, a state without a version, so
   the return leaves nothing for the holder's attempt to compare: having read other shared storage
@@ -5145,3 +5146,118 @@ Foundation 0.10.0, §19.12.3, §19.12.11; [ADR-041](ADR-041-restart-offers.md) A
   that an offer is missing, and the reservation's slot `lapsedOffer` becomes `true`, with no allocation.
 - **The record is the runtime's.** It is charged to no lease and may lie in the chunks that the rollback
   discards; the encoder copies what it holds.
+
+## Amendment (refusals and grants in an attempt's view, 2026-12-24)
+
+Slice WS-RA placed the storage an attempt is given back; it left a refusal without a place. An
+attempt that met `AccessSuspended`, handled it and tried again succeeded once the borrow had
+returned, and committed both: an access refused and the same access made, at one point of the history
+(§3.4.1, §4.14.2, §16.3). For storage that carries versions there was a second gap. The slots of a
+shared region's object do not know who has borrowed them, so a transaction that read one before an
+exclusive borrow could be established while the borrow was live.
+
+**The rule.** An established transaction stands at one point P of the committed history, and every
+decision of an ordinary grant about its accesses holds at P: where an access proceeded, no such grant
+suspends it at P; where it was refused, the refusal stands at P. The establishment and the return of
+an ordinary grant, the end of an allocation lease and the acceptance of a unit are events of that
+history, as shared writes are.
+
+**The state of the grants is a versioned location** (`mt_authority::grant_versions`). Each *subject*
+of a grant, a `SharedStorage` or a subdivision, has two: its read location changes with everything
+that suspends or restores reads, its write location with everything that suspends or restores writes.
+Both are stripes of the session's orec table (D.1), at units of their own under the storage's
+identity hash or the tag. Nothing is allocated or freed for them, no object, table record, image or
+bytecode changes its layout, and they start at version 0 with the session, as all stripes do.
+
+- *An event* is a versioned write without contents (D.2): it holds the stripe, reads the clock and
+  releases above the clock and the old version, without a tick. An establishment makes it inside its
+  world stop, a return under the tables' write lock before the grant leaves the tables and before a
+  storage's marks go. It may wait there for a commit that holds the stripe for a neighbour. That
+  order, lock and then orec, is safe: a commit takes no lock of the tables while it holds an orec,
+  and reaches no safepoint (D.6).
+- *An access* records the version as a read-set entry through D.3's acceptance, the extension
+  included. Nothing else validates it, retains it, folds it or compares it in an export than what
+  does so for every shared read (D.5; ADR-020 C, D, F).
+
+| Access of an attempt | Entry |
+|---|---|
+| a cell, read | none: an exclusive grant marks the cell's own orec, and the return gives it a new version |
+| a cell, written | the storage's write location |
+| an object of a shared region | the read or write location of its subdivision |
+| owner-only storage, admitted | none: WS-RA's comparison |
+| an allocation into a selected shared region, admitted | the write location of its root |
+| a plan of `under:` or of a borrow, admitted or refused | the locations of its footprints: of all requests, or of the refused one |
+| any of them, refused by an ordinary grant or for want of authority | the location of the storage; or of the object's subdivision and each one above it |
+
+*Which entries an event reaches.* A grant over a shared region changes the locations of every
+subdivision it covers, because an admitted access names only its own. The registration of a
+subregion there changes its parent's two, since its members were the parent's. A refusal names the
+way to the root, so an event over owner-only storage changes only the subdivision it is about.
+
+*Owner-only storage has no event when it is lent*: its issuer has no transaction open, and nobody
+else was admitted. An allocation into a selected owned region, a structural operation and a value's
+completion inside an attempt take authority as an access does, so they extend the view past the
+position that WS-RA records. Without that a refused allocation and the same allocation after the
+return were one attempt.
+
+**A refusal and its versions are one observation.** `verdict_with_ground` takes the verdict and the
+versions under one read lock of the tables. An event under the write lock or in a world stop changes
+both before or after that, and the entry says what the verdict rests on: as long as the version
+stands, the same access is refused again. The end of a default allocation lease has the read lock
+alone and is not ordered that way yet. The attempt accepts the versions before the program learns of
+the refusal. If no view keeps them together with its earlier reads, it runs again.
+
+**A transaction that wrote nothing** commits at its last read version without a validation (D.5).
+That stays right. Every entry was accepted at or below `rv`, or the view was extended to a sample at
+which all entries were found unchanged. So each refusal stood at `rv`, and `rv` is where the
+transaction is established. The same holds for one that ends with an exception (L).
+
+**Two subjects on one stripe**, or a subject and a slot, cost a retry and nothing else (§16.7.1). A
+neighbour's write raises the version; the entry fails; the attempt runs again and accepts the new
+version. An entry never holds when its own subject changed, because every event raises its stripe.
+
+**What takes no entry.** An ordinary access outside a transaction, of any storage; a read or a write
+of unshared storage inside one; a cell's read. Decisions of transaction-local grants, which the
+family's logical order places (ADR-020 D.3): their establishment and return change no location. A
+waiting access that cannot proceed gives its attempt up (I.3), and the entry goes with it. Broader
+Level 0's chain is ordinary execution.
+
+*Cost.* Inside an attempt:
+
+- the write of a cell and an access to a shared region's object load one orec more and look once more
+  in the read set, which keeps each version once (WS-K71);
+- an allocation under a selection does the same for a shared region, and for an owned one reads the
+  position of its last return under the tables' read lock;
+- a refusal takes a load and an entry for each subdivision up to the root, a plan those of its
+  footprints.
+
+Every return of an ordinary grant and every end of a default lease writes one or two stripes, over a
+shared region as many for each subdivision beneath the footprint; an establishment does so for a
+storage and in a shared region only. Outside a transaction nothing else costs anything: no access to
+storage, shared or not, does more than before. `RuntimeDiagnostics attempts` counts the entries with
+the read set, so it shows one read more for each storage written.
+
+*Layouts.* A live grant over a `SharedStorage` keeps the storage's identity hash
+(`Grant::storage_hash`), since its return allocates nothing and must name the subject. The authority
+tables hold the session's stripe table by reference. Neither is saved.
+
+*What a program sees.* A transaction that handles `AccessSuspended` and tries the access again no
+longer succeeds in the handler after the return: it runs again from its start and does not meet the
+refusal. To wait, use `awaitAt:` and `awaitAt:put:`, or handle the exception outside `atomic:`.
+
+**A known deviation from §1.3.** "Construction references must not escape into application state",
+and a value's builder under construction is such a reference. The runtime accepts its store into
+another object. Another execution that holds the object can then read the builder's contents once
+they are completed in place, beside an older shared read: WS-RA's third case under "Not covered".
+Without the escape nobody else holds a reference before the completion, and §3.4.1's table is right
+that an immutable object needs no tracking. Refusing the store would test the stored value at every
+store of a reference.
+
+*Tests.* `ConformanceAuthorityViewTest` orders each event by checkpoints between two steps of an
+attempt, over owned regions, ranges, shared regions and cells: what proceeded (F-34.3-245, -246, -249,
+-253), what was refused and then repeated (F-34.3-250 to -252), allocations and plans, what a program
+does after a refusal (F-34.3-453) and a closed child's refusal (F-34.3-454).
+`ConformanceWaitingAttemptTest` has the waits that give an attempt up and keep what it met
+(F-34.3-448 to -452, -455, -457). In `mt-authority`: `grants::tests` for the locations that each event
+moves and leaves, `fresh::tests` for the end of a lease, `tm::tests` for what an access and a refusal
+record.

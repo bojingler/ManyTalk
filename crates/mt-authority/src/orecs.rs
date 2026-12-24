@@ -26,6 +26,7 @@
 //! `Unlocked(0)`, the word 0. The table is laid out in 128-byte lines of 16 orecs, so orec `i`
 //! lies on line `i / 16`, as in the spike.
 
+use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 /// φ · 2⁶⁴ (odd): Knuth's multiplicative-hashing constant.
@@ -68,9 +69,12 @@ impl std::fmt::Display for StripeCountError {
 
 impl std::error::Error for StripeCountError {}
 
-/// The session's striped orecs (D.1); see the module documentation.
+/// The session's striped orecs (D.1); see the module documentation. A clone is the same table: the
+/// authority tables hold one beside [`crate::SharedTables`], for the events of the grants
+/// ([`crate::grant_versions`]).
+#[derive(Clone)]
 pub struct StripeTable {
-    lines: Box<[Line]>,
+    lines: Arc<[Line]>,
     mask: usize,
 }
 

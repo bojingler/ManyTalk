@@ -52,6 +52,7 @@ use mt_heap::{ByFlag, Heap, StoreForm, TrustedSlot};
 
 use crate::boundary::{self, Mode, Recipient, Violation};
 use crate::context::{Access, AuthorityContext};
+use crate::grant_versions::Ground;
 use crate::grants::{SlotProbe, Verdict};
 use crate::mode::{AccessMode, ModeFault};
 use crate::shared_tables::SharedTables;
@@ -552,6 +553,37 @@ fn takes_owner_only(verdict: &Result<Verdict, AccessFault>) -> bool {
     )
 }
 
+/// A verdict of the slow path, and what a refusal that has to be placed rests on ([`decide`]).
+type Placed<'h> = (
+    Decided<Result<Verdict, AccessFault>>,
+    Option<(&'h Heap, Ground)>,
+);
+
+/// The slow path's verdict, and for a refusal in a mode that places its refusals
+/// ([`AccessMode::places_refusals`]: a transaction's attempt) what it rests on, taken under one lock
+/// of the tables. A check by tag alone holds no heap and answers none: no primitive of an attempt
+/// makes one ([`resolve_in`]).
+#[inline(always)]
+fn decide<'h, M: AccessMode>(
+    mode: &M,
+    tables: &SharedTables,
+    ctx: &AuthorityContext,
+    tag: Tag,
+    op: Access,
+    at: Option<At<'h>>,
+) -> Placed<'h> {
+    if mode.places_refusals()
+        && let Some(at) = at
+    {
+        let (decided, ground) =
+            tables.verdict_with_ground(at.heap, ctx, tag, op, || Some(at.probe()));
+        let refused = decided.verdict.is_err();
+        return (decided, refused.then_some((at.heap, ground)));
+    }
+    let decided = tables.verdict_at(ctx, tag, op, || at.map(At::probe));
+    (decided, None)
+}
+
 /// The slow path: one cold out-of-line call that refills the per-operation set and reports
 /// `Retry`, admits one uncached access (a write under a lease after validating what it stores,
 /// an access to range-granted storage after deciding it per slot), or a self-contained denial.
@@ -573,7 +605,7 @@ fn barrier_miss<M: AccessMode>(
     op: Access,
     at: Option<At<'_>>,
 ) -> Miss {
-    let decided = tables.verdict_at(ctx, tag, op, || at.map(At::probe));
+    let (decided, ground) = decide(mode, tables, ctx, tag, op, at);
     // ADR-020 J.3 (slice WS-F4.2): a verdict a preceding position's grant decides never reaches a
     // candidate's evaluation, nor its witness: the candidate waits for its turn.
     if mode.awaits_turn(decided.decider) {
@@ -582,6 +614,11 @@ fn barrier_miss<M: AccessMode>(
     mode.record_verdict(access_entry(tag, op, at, decided));
     if takes_owner_only(&decided.verdict)
         && let Err(conflict) = mode.takes_authority(tables, at.map(|at| at.heap), tag, op)
+    {
+        return Miss::Fault(AccessFault::Conflict(conflict));
+    }
+    if let Some((heap, ground)) = ground
+        && let Err(conflict) = mode.refused_on(tables, heap, &ground)
     {
         return Miss::Fault(AccessFault::Conflict(conflict));
     }
@@ -772,7 +809,7 @@ pub fn resolve_object_in<M: AccessMode>(
         index: None,
         value: None,
     };
-    let decided = tables.verdict_at(ctx, tag, op, || Some(at.probe()));
+    let (decided, ground) = decide(mode, tables, ctx, tag, op, Some(at));
     if mode.awaits_turn(decided.decider) {
         stat!(stats::missed(probe, Outcome::Refused));
         return Err(AccessFault::Turn);
@@ -786,6 +823,10 @@ pub fn resolve_object_in<M: AccessMode>(
     {
         stat!(stats::missed(probe, Outcome::Refused));
         return Err(AccessFault::Conflict(conflict));
+    }
+    if let Some((heap, ground)) = ground {
+        mode.refused_on(tables, heap, &ground)
+            .map_err(AccessFault::Conflict)?;
     }
     let verdict = decided.verdict?;
     match verdict {

@@ -699,10 +699,10 @@ impl Interpreter {
     /// explicit region's tag, refused while the region is sealed or no longer the process's, or an
     /// allocation lease's fresh subdivision's, whose quota [`alloc`](Self::alloc) charges (C.2,
     /// C.6, WS-A8).
-    pub fn alloc_tag(&self, process: &mut Process) -> Result<Tag, AllocFault> {
+    pub fn alloc_tag(&self, heap: &Heap, process: &mut Process) -> Result<Tag, AllocFault> {
         match process.authority.alloc_stack.last().copied() {
             None => self.default_tag(process),
-            Some(selection) => Ok(self.selected_target(process, selection)?.tag),
+            Some(selection) => Ok(self.selected_target(heap, process, selection)?.tag),
         }
     }
 
@@ -759,7 +759,7 @@ impl Interpreter {
         len: usize,
     ) -> Result<Oop, VmError> {
         let class = self.require_class(position)?;
-        let tag = self.alloc_tag(process)?;
+        let tag = self.alloc_tag(heap, process)?;
         self.alloc(
             heap,
             process,
@@ -787,7 +787,7 @@ impl Interpreter {
         len: usize,
     ) -> Result<(Oop, Resolution), VmError> {
         let class = self.require_class(well_known_classes::ARRAY)?;
-        let target = self.alloc_target(process)?;
+        let target = self.alloc_target(heap, process)?;
         let rule = self.fill_rule(target);
         let request = AllocRequest::pointers(class, len).with_tag(target.tag);
         Ok((self.alloc(heap, process, request)?, rule))

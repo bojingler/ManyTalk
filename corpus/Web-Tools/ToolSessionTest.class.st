@@ -780,7 +780,7 @@ ToolSessionTest >> edgeOfPid: aPid in: aResult [
 
 { #category : #tests }
 ToolSessionTest >> testListsProvisionalAttemptsAsDiagnostics [
-	"diag.attempts (ADR-019 N; section 31, section 4.16.7: provisional transactional state shown only as diagnostics): an attempt held at a checkpoint inside its body — TransactionTest's held attempt: two writes to an owned Array, a read of one cell and a write of another — is listed with the keys of RuntimeDiagnostics attempts and its depth in the tree (ADR-020 N.1, N.2): its pid and process name, no retry, parked on a checkpoint, one read, one buffered write and two undo entries, no transaction-local grant, no layer, no member part and no family, depth 0; the totals count it by state, no family and no member, and diag.processes marks its process inTransaction and no other. Once it has committed it is neither listed nor marked."
+	"diag.attempts (ADR-019 N; section 31, section 4.16.7: provisional transactional state shown only as diagnostics): an attempt held at a checkpoint inside its body — TransactionTest's held attempt: two writes to an owned Array, a read of one cell and a write of another — is listed with the keys of RuntimeDiagnostics attempts and its depth in the tree (ADR-020 N.1, N.2): its pid and process name, no retry, parked on a checkpoint, two reads (the cell, and the state of the grants over the storage it wrote), one buffered write and two undo entries, no transaction-local grant, no layer, no member part and no family, depth 0; the totals count it by state, no family and no member, and diag.processes marks its process inTransaction and no other. Once it has committed it is neither listed nor marked."
 	| cell other script var holder var result var rows record marked |
 	cell := SharedStorage size: 1 initial: 0.
 	other := SharedStorage size: 1 initial: 0.
@@ -811,7 +811,7 @@ ToolSessionTest >> testListsProvisionalAttemptsAsDiagnostics [
 	record := self attemptNamed: 'toolHeld' in: result.
 	self assert: record notNil.
 	self assert: 18 equals: record size.
-	self assert: { 0. 'parked'. 'checkpoint'. 1. 1. 2 }
+	self assert: { 0. 'parked'. 'checkpoint'. 2. 1. 2 }
 		equals: { record at: 'retries'. record at: 'state'. record at: 'waitKind'. record at: 'reads'. record at: 'redo'. record at: 'undo' }.
 	self assert: { 0. 0. 0 } equals: { record at: 'grants'. record at: 'layers'. record at: 'depth' }.
 	self assert: (#('parent' 'position' 'mode' 'member' 'outcome' 'reexecutions' 'family') allSatisfy: [ :key | (record at: key) isNil ]).

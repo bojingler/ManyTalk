@@ -1388,7 +1388,8 @@ TransactionTest >> testRuntimeDiagnosticsListsHeldAndRetryingAttempts [
 	self assert: #('held' 'retrier') asArray equals: (rows collect: [ :each | each at: 2 ]) asArray.
 	held := rows at: 1.
 	retrying := rows at: 2.
-	self assert: { #parked. #checkpoint. 0. 1. 1. 2 } equals: { held at: 4. held at: 5. held at: 3. held at: 6. held at: 7. held at: 8 }.
+	"Two reads: the cell, and the state of the grants over the storage it wrote (ADR-019)."
+	self assert: { #parked. #checkpoint. 0. 2. 1. 2 } equals: { held at: 4. held at: 5. held at: 3. held at: 6. held at: 7. held at: 8 }.
 	self assert: { #retrying. #checkpoint. 1. 0. 0. 0 } equals: { retrying at: 4. retrying at: 5. retrying at: 3. retrying at: 6. retrying at: 7. retrying at: 8 }.
 	self assert: ((held at: 1) > 0 and: [ (retrying at: 1) > 0 ]).
 	self assert: #('held') asArray equals: (limited collect: [ :each | each at: 2 ]) asArray.

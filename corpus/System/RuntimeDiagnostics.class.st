@@ -40,7 +40,8 @@ oldest first, at most 1024 of them (attempts: aLimit asks for fewer), one read-o
 name. retries. state. waitKind. reads. redo. undo ... } each: retries the attempts the transaction
 discarded so far, state #running, #parked, #committing (held before its commit) or #retrying (at
 its retry point between two attempts, no log), waitKind the kind of a parked process's wait or
-nil, and the sizes of the read set, the redo buffer and the undo log — counts and pids, never
+nil, and the sizes of the read set, the redo buffer and the undo log — the read set holds the state
+of the grants too, over what the attempt wrote or was refused; counts and pids, never
 contents, locations or versions. A process another worker runs at that moment (the parallel
 executor) is not listed. Built by WS-T1.3; the web tools' provisional-attempts view (WS-E6)
 reads it.

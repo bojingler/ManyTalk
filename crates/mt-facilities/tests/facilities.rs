@@ -323,7 +323,7 @@ fn the_allocation_path_dispatches_on_the_current_selection() {
     let mut s = Session::open(6);
     let mut process = s.interp.new_process(&mut s.heap).expect("a process");
     let home = process.authority.home_tag();
-    assert_eq!(s.interp.alloc_tag(&mut process), Ok(home));
+    assert_eq!(s.interp.alloc_tag(&s.heap, &mut process), Ok(home));
     assert_eq!(s.interp.home_tag(&mut process), Ok(home));
     let region = s
         .interp
@@ -333,18 +333,18 @@ fn the_allocation_path_dispatches_on_the_current_selection() {
     process
         .authority
         .push_selection(Selection::region(region, sub));
-    assert_eq!(s.interp.alloc_tag(&mut process), Ok(sub.tag()));
+    assert_eq!(s.interp.alloc_tag(&s.heap, &mut process), Ok(sub.tag()));
     process.authority.push_selection(Selection {
         lease: Some(mt_core::LeaseIdx::new(0, 0)),
         ..Selection::region(region, sub)
     });
     assert_eq!(
-        s.interp.alloc_tag(&mut process),
+        s.interp.alloc_tag(&s.heap, &mut process),
         Ok(sub.tag()),
         "the lease branch answers the selection's tag until WS-A8"
     );
     process.authority.restore_selection_depth(0);
-    assert_eq!(s.interp.alloc_tag(&mut process), Ok(home));
+    assert_eq!(s.interp.alloc_tag(&s.heap, &mut process), Ok(home));
     assert_eq!(
         s.interp
             .return_all(mt_ledger::Holder::Child(mt_core::ChildIdx::new(0, 0))),
@@ -382,8 +382,8 @@ fn a_selected_region_admits_allocations_while_it_is_held_unsealed_and_not_lent()
     let exception = class(w::OWNERSHIP_ERROR);
     let value = class(w::FRACTION);
     let ask = |process: &mut mt_process::Process, want: Result<mt_core::Tag, AllocFault>| {
-        assert_eq!(s.interp.alloc_tag(process), want);
-        assert_eq!(s.interp.alloc_target(process).map(|t| t.tag), want);
+        assert_eq!(s.interp.alloc_tag(&s.heap, process), want);
+        assert_eq!(s.interp.alloc_target(&s.heap, process).map(|t| t.tag), want);
         let instance = s.interp.instance_target(&s.heap, process, array);
         assert_eq!(instance.map(|t| t.tag), want);
         let instance = s.interp.instance_target(&s.heap, process, value);

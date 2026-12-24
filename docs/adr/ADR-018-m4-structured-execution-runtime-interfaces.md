@@ -5057,9 +5057,11 @@ excludes no allocation: it protects its own footprint alone.
 - **Children.** A structured child whose default domain would be a lent owned region is refused at
   acceptance as before (`BorrowConflict`, §4.21.6). `children_default` therefore asks for the domain
   without the grants (`selected_domain`).
-- **Open: a transaction that allocated before the grant.** An attempt that allocated into a shared
-  region, and commits after its manager has lent the whole region, is not checked again, so its
-  objects join the region during the borrow. It belongs with the waiting allocation of §4.14.5.
+- **A transaction that allocated before the grant.** An allocation into a selected shared region
+  records the state of the grants over the whole region in the attempt's view, as a write of a slot
+  does. An attempt that commits after the region was lent runs again and meets the borrow, so its
+  objects never join the region during it (ADR-019's amendment "Refusals and grants in an attempt's
+  view").
 
 **The working domain.** An exception goes to the domain the process has with nothing selected
 (`runtime_tag`), whatever is selected and whatever state the region is in. 0.9.2 did so under a

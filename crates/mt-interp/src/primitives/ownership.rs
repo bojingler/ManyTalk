@@ -34,8 +34,9 @@
 use mt_authority::shared as cells;
 use mt_authority::tm::Decided;
 use mt_authority::{
-    AccessFault, AuthorityContext, Coverage, Domain, FootprintId, FootprintKind, GrantRefusal,
-    GrantRequest, Principal, RegionId, RetryWaiters, Selection, SubdivisionId,
+    Access, AccessFault, AuthorityContext, Coverage, Domain, FootprintId, FootprintKind,
+    GrantRefusal, GrantRequest, Ground, Principal, RegionId, RetryWaiters, Selection,
+    SubdivisionId,
 };
 use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes};
 use mt_core::{
@@ -343,15 +344,26 @@ pub fn allocation_domain_current(
 /// selected region is sealed, no longer the process's, or lent as a whole. A lease's quota is no
 /// part of it. Allocates and changes nothing. For a region of the process's own the answer holds
 /// until the process's own next step: nobody else seals it, gives it away or lends it. A shared
-/// region may be lent by its manager, and that loan return, at any time.
+/// region may be lent by its manager, and that loan return, at any time; a transaction's answer
+/// holds where the transaction is placed (§4.14.2). An answer that is not the program's to see
+/// waits or begins the attempt again, as the allocation itself would
+/// (`Interpreter::allocation_waits`).
 pub fn allocation_domain_admits(
     interp: &mut Interpreter,
-    _: &mut Heap,
+    heap: &mut Heap,
     process: &mut Process,
     _: &PrimCall,
 ) -> Out {
     let selection = process.authority.alloc_stack.last().copied();
-    let admits = selection.is_none_or(|s| interp.selected_target(process, s).is_ok());
+    let admits = match selection.map(|s| interp.selected_target(heap, process, s)) {
+        None | Some(Ok(_)) => true,
+        Some(Err(
+            fault @ crate::AllocFault::RegionLent(
+                AccessFault::Conflict(_) | AccessFault::Turn | AccessFault::Coordinate(_),
+            ),
+        )) => return Err(fault.into()),
+        Some(Err(_)) => false,
+    };
     Ok(PrimResult::Return(interp.boolean(admits)))
 }
 
@@ -555,6 +567,10 @@ fn signal_borrow_conflict(
 /// could otherwise perform the operation waits for their return instead — the primitive parks
 /// before any effect and validates everything again when it is re-issued
 /// (`Interpreter::park_on_local_grant`); anyone else has no authority, an independent reason.
+///
+/// Inside a transaction the answer is placed in the attempt's view (§3.4.1, §4.14.2): a refusal
+/// with what it rests on (`Interpreter::place_refusal`), and `None` after the return that made it
+/// so (`Tx::extend_past`).
 pub(super) fn lent_storage_conflict(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -567,19 +583,37 @@ pub(super) fn lent_storage_conflict(
     }
     let tag = heap.tag(target);
     let hash = heap.ident_hash(target);
-    let (lent, entitled) = {
+    let (lent, entitled, ground, returned) = {
         let tables = interp.authority.read();
         let lent = tables.storage_lent_by(tag, target, hash, Some(&process.authority));
+        let returned = match (lent, &process.attempt) {
+            (mt_authority::Lent::No, Some(_)) => tables.returned_since(tag, Access::Write),
+            _ => 0,
+        };
         let owner = tables
             .region_of_tag(tag)
             .is_some_and(|r| tables.manages(&process.authority, r));
+        let ground = match lent {
+            mt_authority::Lent::Ordinary => {
+                tables.ground_of_tag(interp.authority.stripes(), heap, tag, Access::Write)
+            }
+            _ => Ground::default(),
+        };
         (
             lent,
             owner || tables.context_leases_cover(&process.authority, tag, target, hash),
+            ground,
+            returned,
         )
     };
     match lent {
-        mt_authority::Lent::No => return None,
+        mt_authority::Lent::No => {
+            let attempt = process.attempt.as_deref_mut()?;
+            let tables = &interp.authority;
+            return crate::transactions::extended_past(attempt, tables, heap, returned)
+                .err()
+                .map(|conflict| interp.retry_for(heap, process, conflict));
+        }
         mt_authority::Lent::Local(lease) if entitled => {
             return Some(interp.park_on_local_grant(heap, process, lease));
         }
@@ -588,6 +622,9 @@ pub(super) fn lent_storage_conflict(
             return Some(fault(interp, heap, process, call, AccessFault::Ownership));
         }
         mt_authority::Lent::Local(_) | mt_authority::Lent::Ordinary => {}
+    }
+    if let Some(retry) = interp.place_refusal(heap, process, &ground) {
+        return Some(retry);
     }
     if entitled {
         return Some(signal_borrow_conflict(
@@ -2250,12 +2287,20 @@ impl Interpreter {
         assignment: BorrowAssignment,
         holder: impl Fn(u32) -> Pid,
     ) -> Result<BorrowPlan, BorrowRefusal> {
-        self.resolve_borrows_decided(heap, issuer, requests, assignment, holder, &mut |_, _| {})
+        self.resolve_borrows_decided(
+            heap,
+            issuer,
+            requests,
+            assignment,
+            holder,
+            &mut |_, _, _| {},
+        )
     }
 
     /// [`resolve_borrows`](Self::resolve_borrows) handing the whole plan's validation, with its
     /// decider, to `decided` — the requests as validated and the verdict —, for a closed child's
-    /// witness to record (ADR-020 D.3: "a nested admission's plan checks"; slice WS-A10.2). Not
+    /// witness to record (ADR-020 D.3: "a nested admission's plan checks"; slice WS-A10.2), and
+    /// what a refusal rests on, for an attempt's view (§4.14.2; `mt_authority::Ground`). Not
     /// called when the plan fails before its validation (its form) or lends nothing.
     pub fn resolve_borrows_decided(
         &self,
@@ -2264,7 +2309,7 @@ impl Interpreter {
         requests: Oop,
         assignment: BorrowAssignment,
         holder: impl Fn(u32) -> Pid,
-        decided: &mut dyn FnMut(&[GrantRequest], PlanVerdict),
+        decided: &mut dyn FnMut(&[GrantRequest], PlanVerdict, Ground),
     ) -> Result<BorrowPlan, BorrowRefusal> {
         use mt_core::layout::borrow_request as br;
         // ADR-020 H.2: inside a transaction the plan's grants are transaction-local.
@@ -2413,9 +2458,18 @@ impl Interpreter {
         if let Some((request, _)) = &plan.sequential {
             all.push(request.clone());
         }
-        let verdict = self.authority.read().validate_grants(issuer, &mut all);
+        let (verdict, ground) = {
+            let tables = self.authority.read();
+            let verdict = tables.validate_grants(issuer, &mut all);
+            // Only a transaction's refusal is placed in a view.
+            let ground = match issuer.family {
+                Some(_) => tables.ground_of_plan(self.authority.stripes(), heap, &all, verdict),
+                None => Ground::default(),
+            };
+            (verdict, ground)
+        };
         if !all.is_empty() {
-            decided(&all, verdict);
+            decided(&all, verdict, ground);
         }
         verdict.verdict.map_err(BorrowRefusal::Grant)?;
         let mut validated = all.into_iter();

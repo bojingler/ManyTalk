@@ -401,11 +401,13 @@ fn ordinary_in_attempt<M: transactions::Mode>(
     op: Access,
 ) -> Out {
     if cells::has_grants(heap, storage) {
-        let (decided, position) = {
+        let (decided, position, ground) = {
             let tables = interp.authority.read();
+            let decided = tables.shared_verdict(&process.authority, storage, op);
             (
-                tables.shared_verdict(&process.authority, storage, op),
+                decided,
                 tables.storage_returned_since(&process.authority, storage, op),
+                ground_of_suspension(interp, &tables, heap, (storage, op), decided.verdict),
             )
         };
         if mt_interp::local_grants::process_awaits_turn(process, decided.decider) {
@@ -419,6 +421,9 @@ fn ordinary_in_attempt<M: transactions::Mode>(
                 }
             }
             SharedVerdict::Suspended => {
+                if let Some(retry) = interp.place_refusal(heap, process, &ground) {
+                    return Ok(retry);
+                }
                 return signal_well_known(
                     interp,
                     heap,
@@ -438,6 +443,23 @@ fn ordinary_in_attempt<M: transactions::Mode>(
         }
     }
     perform::<M>(interp, heap, process, call, (storage, i), op)
+}
+
+/// What the suspension of an attempt's `op` on `storage` rests on (§4.14.2;
+/// `mt_authority::Ground`), taken under the lock of the verdict; empty for every other verdict.
+fn ground_of_suspension(
+    interp: &Interpreter,
+    tables: &mt_authority::AuthorityTables,
+    heap: &Heap,
+    (storage, op): (Oop, Access),
+    verdict: SharedVerdict,
+) -> mt_authority::Ground {
+    match verdict {
+        SharedVerdict::Suspended => {
+            tables.ground_of_cells(interp.authority.stripes(), heap, storage, op)
+        }
+        _ => mt_authority::Ground::default(),
+    }
 }
 
 /// The attempt's access under a grant over cells that came back from what was lent on over them at
@@ -909,14 +931,16 @@ fn await_in_attempt<M: transactions::Mode>(
         // The ancestry first: the ledger's lock and the tables' never nest.
         let ancestry = interp.ledger.structured_ancestry(Pid(process.pid));
         let scheduled = is_scheduled(interp, process);
-        let (decided, at_once, position) = {
+        let (decided, at_once, position, ground) = {
             let tables = interp.authority.read();
             let decided = tables.shared_verdict(&process.authority, storage, op);
             let at_once = decided.verdict == SharedVerdict::Suspended
                 && (!scheduled
                     || tables.suspended_by_ancestry(&process.authority, storage, op, &ancestry));
             let position = tables.storage_returned_since(&process.authority, storage, op);
-            (decided, at_once, position)
+            let ground =
+                ground_of_suspension(interp, &tables, heap, (storage, op), decided.verdict);
+            (decided, at_once, position, ground)
         };
         // ADR-020 J.3 (slice WS-F4.2): a candidate's verdict decided by a preceding position.
         if mt_interp::local_grants::process_awaits_turn(process, decided.decider) {
@@ -941,6 +965,9 @@ fn await_in_attempt<M: transactions::Mode>(
                 }
             }
             Some(true) => {
+                if let Some(retry) = interp.place_refusal(heap, process, &ground) {
+                    return Ok(retry);
+                }
                 return signal_well_known(
                     interp,
                     heap,

@@ -42,6 +42,7 @@ use mt_ledger::{GrantClass, LeaseKind};
 
 use crate::barrier::AccessFault;
 use crate::context::AuthorityContext;
+use crate::grant_versions::GrantSubject;
 use crate::grants::{
     Consulted, Coverage, Delegation, Grant, GrantRequest, Locality, SlotProbe, Verdict,
 };
@@ -784,7 +785,8 @@ impl AuthorityTables {
     pub fn end_default_shared(&self, holder: Pid, sub: Option<SubdivisionId>) -> Option<bool> {
         if let Some(sub) = sub
             && let Some(slot) = self.batch_slot(sub.0)
-            && let Some(ended) = slot.end()
+            && let Some(ended) =
+                slot.end(|| self.grants_change(GrantSubject::Subdivision(sub.tag()), false))
         {
             if ended {
                 self.fresh.live_defaults.fetch_sub(1, Ordering::AcqRel);
@@ -1295,6 +1297,7 @@ impl AuthorityTables {
                 footprint: NO_FOOTPRINT,
                 saved_version: 0,
                 returned: crate::tables::ReturnPositions::default(),
+                storage_hash: None,
                 held_for: None,
             });
             request.fresh = Some(fresh);
@@ -2755,8 +2758,10 @@ mod tests {
     #[test]
     fn an_ended_allocation_lease_records_the_clock_position_of_its_fresh_storage() {
         // §3.4.1, ADR-019 C.2: an explicit lease's return, a default lease's end under the read
-        // lock and under the write lock each give the fresh storage back at the clock plus one; a
-        // transaction-local default lease records nothing, and a live one has no position.
+        // lock and under the write lock each give the fresh storage back at the clock plus one, and
+        // move the state of the grants over it for the attempts it refused (§4.14.2); a
+        // transaction-local default lease does neither, so that the end of a closed child never
+        // discards its own transaction's attempt, and a live one has no position.
         use crate::shared::{GVC, clock_lock};
         use std::sync::atomic::Ordering;
         let _clock = clock_lock();
@@ -2785,6 +2790,17 @@ mod tests {
         for sub in [fresh, shared, exclusive, local] {
             assert_eq!(since(&w, sub), [0, 0]);
         }
+        use crate::grant_versions::{GrantSubject, versions};
+        assert!(
+            w.t.stripes
+                .set(crate::orecs::StripeTable::default())
+                .is_ok()
+        );
+        let state = |w: &World| {
+            [fresh, shared, exclusive, local]
+                .map(|sub| versions(&w.t, GrantSubject::Subdivision(sub.tag())))
+        };
+        let before = state(&w);
         w.t.remove_grant(explicit).unwrap();
         assert_eq!(since(&w, fresh), [position; 2]);
         assert_eq!(w.t.end_default_shared(Pid(7), None), Some(true));
@@ -2793,6 +2809,11 @@ mod tests {
         assert_eq!(since(&w, exclusive), [position; 2]);
         assert_eq!(w.t.end_default_shared(Pid(9), None), Some(true));
         assert_eq!(since(&w, local), [0, 0]);
+        let after = state(&w);
+        for i in 0..3 {
+            assert!((0..2).all(|op| after[i][op] > before[i][op]), "lease {i}");
+        }
+        assert_eq!(after[3], before[3], "the transaction's own");
         assert_eq!(
             since(&w, root),
             [0, 0],

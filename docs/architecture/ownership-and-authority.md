@@ -110,6 +110,18 @@ no version. So the return of what that holder lent on records its position in th
 (`Grant::returned`; ADR-018's amendment on sub-leases of a storage), and the access mode is asked
 there as well (`AccessMode::takes_cells_back`).
 
+**The state of the grants has versions** (`grant_versions`; ADR-019's amendment "Refusals and grants in
+an attempt's view"). A `SharedStorage` and each subdivision have two locations in the session's
+stripe table, one for reads and one for writes. Whoever changes which ordinary grants suspend an
+access changes them: `install_grants` for storage that carries versions, `remove_grant` and
+`end_default_shared` for all storage, the registration of a subregion in a shared region; a
+transaction-local grant never. Over a shared region the event covers every subdivision beneath the
+footprint. An attempt's shared accessors record the location with an admitted access
+(`tm::Tx::admitted_under`). A refusal comes with the versions it rests on, taken under one lock with
+the verdict (`verdict_with_ground`), and the barrier hands both to the access mode
+(`AccessMode::refused_on`; [part 6](transactions.md#what-needs-conflict-detection)). Ordinary
+execution takes neither.
+
 **The caches** (ADR-021 E.4 a, c; WS-P1.2):
 
 - The sets are direct-mapped, a tag's way `tag & 15`. Collisions are rare: the measuring build
@@ -197,6 +209,8 @@ region already sealed may be selected.
   of the region as a whole: an exclusive borrow excludes everybody but its innermost holder, a
   read-only one everybody. That holds for a shared region too, whoever lent it. Another
   transaction's grant alone makes the allocation wait like an access (§4.16.6; `allocation_waits`).
+  Inside an attempt the answer is placed in the view, refused or not, so that no transaction is
+  established whose objects joined a region that is lent.
   Borrows of ranges and subregions exclude no allocation.
 - **Who asks.** `basicNew` and `basicNew:` (`instance_target`), `shallowCopy` (`copy_target`), the
   Arrays primitives answer (`new_array`, `new_array_to_fill`), the string builder's growth

@@ -716,7 +716,7 @@ fn append_to_builder<M: Mode>(
     if grow {
         let new_len = (capacity * 2).max(count + bytes.len()).max(16);
         let class = heap.class_index(buffer);
-        let tag = interp.alloc_tag(process)?;
+        let tag = interp.alloc_tag(heap, process)?;
         let grown = interp.alloc_as::<M::Store>(
             heap,
             process,

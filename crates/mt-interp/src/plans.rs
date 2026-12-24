@@ -53,7 +53,7 @@
 use mt_authority::boundary::CoveredFootprint;
 use mt_authority::{
     AllocationGrantRequest, AllocationRefusal, AllocationRefusalKind, AuthorityContext, Coverage,
-    GrantRefusal, GrantRequest, LocalConflict,
+    GrantRefusal, GrantRequest, Ground, LocalConflict,
 };
 use mt_core::layout::{
     allocation_lease as al, allocation_request as ar, borrow_lease as bl, borrow_request as br,
@@ -91,6 +91,10 @@ pub(crate) enum Refusal {
     /// admitting attempt, which retries and waits for the count (`RetryWait::Pending`); a member
     /// that would wait dooms its transaction instead (I.4).
     Pending(mt_authority::PendingKey),
+    /// No refusal either (§4.14.2, §16.3; ADR-019's amendment "Refusals and grants in an attempt's
+    /// view"): the admitting attempt has read something that no longer holds where the plan is
+    /// refused, and begins again.
+    Conflict(mt_authority::tm::Conflict),
 }
 
 impl From<BorrowRefusal> for Refusal {
@@ -154,6 +158,7 @@ pub(crate) fn signal_refusal(
 ) -> Result<PrimResult, VmError> {
     match refusal {
         Refusal::Coordinate(lease) => Ok(interp.park_on_local_grant(heap, process, lease)),
+        Refusal::Conflict(conflict) => Ok(interp.retry_for(heap, process, conflict)),
         // ADR-020 I.5: only a transaction-local request meets a count, and only inside an attempt,
         // which retries and waits for it — a member dooms its transaction (`retry_attempt_for`).
         Refusal::Pending(key) if process.attempt.is_some() => Ok(PrimResult::Control(
@@ -442,7 +447,8 @@ pub(crate) fn resolve_requests(
         plan,
         assignment,
         pid_of,
-        &mut |_, _| {},
+        &mut |_, _, _| {},
+        &mut Ground::default(),
     )
 }
 
@@ -450,7 +456,9 @@ pub(crate) fn resolve_requests(
 /// WS-A10.2): when it runs a closed child's attempt — a member admitting a nested operation —
 /// the validation of the plan's borrows enters its witness, one entry per admitted request or
 /// the refused request's, each with the plan's decider (`local_grants::record_plan_verdict`, as
-/// `Interpreter::validate_borrows_recorded` records an establishment's).
+/// `Interpreter::validate_borrows_recorded` records an establishment's). What an attempt's plan was
+/// decided by is placed in its view before the program learns of it (§3.4.1, §4.14.2;
+/// `mt_authority::Ground`): a refusal, and an admission that a return made possible.
 pub(crate) fn resolve_requests_of(
     interp: &Interpreter,
     heap: &Heap,
@@ -459,14 +467,13 @@ pub(crate) fn resolve_requests_of(
     assignment: BorrowAssignment,
     pid_of: impl Fn(u32) -> Pid,
 ) -> Result<Requests, Refusal> {
-    let member = process
-        .attempt
-        .as_deref()
-        .is_some_and(|attempt| attempt.member.is_some());
-    if !member {
+    let Some(attempt) = process.attempt.as_deref() else {
         return resolve_requests(interp, heap, &process.authority, plan, assignment, pid_of);
-    }
+    };
+    let member = attempt.member.is_some();
     let mut verdict: Option<(Vec<GrantRequest>, PlanVerdict)> = None;
+    let mut ground = Ground::default();
+    let mut ground_of_allocations = Ground::default();
     let resolved = resolve_requests_with(
         interp,
         heap,
@@ -474,16 +481,27 @@ pub(crate) fn resolve_requests_of(
         plan,
         assignment,
         pid_of,
-        &mut |requests, decided| verdict = Some((requests.to_vec(), decided)),
+        &mut |requests, decided, refused_on| {
+            if member {
+                verdict = Some((requests.to_vec(), decided));
+            }
+            ground = refused_on;
+        },
+        &mut ground_of_allocations,
     );
     if let Some((requests, decided)) = verdict {
         crate::local_grants::record_plan_verdict(process, &requests, decided);
+    }
+    for ground in [&ground, &ground_of_allocations] {
+        crate::local_grants::place(interp, heap, process, ground).map_err(Refusal::Conflict)?;
     }
     resolved
 }
 
 /// [`resolve_requests`] handing the borrows' validation to `decided` (see
-/// `Interpreter::resolve_borrows_decided`).
+/// `Interpreter::resolve_borrows_decided`), and what a refusal of the allocation requests rests on
+/// to `ground`.
+#[allow(clippy::too_many_arguments)]
 fn resolve_requests_with(
     interp: &Interpreter,
     heap: &Heap,
@@ -491,7 +509,8 @@ fn resolve_requests_with(
     plan: Oop,
     assignment: BorrowAssignment,
     pid_of: impl Fn(u32) -> Pid,
-    decided: &mut dyn FnMut(&[GrantRequest], PlanVerdict),
+    decided: &mut dyn FnMut(&[GrantRequest], PlanVerdict, Ground),
+    ground: &mut Ground,
 ) -> Result<Requests, Refusal> {
     let width = assignment.judged();
     let mut requests = Requests {
@@ -583,7 +602,13 @@ fn resolve_requests_with(
     if !requests.allocations.is_empty() {
         let mut borrows = requests.borrows.clone();
         borrows.extend(requests.sequential.iter().cloned());
-        interp.validate_allocations(issuer, &mut requests.allocations, &borrows)?;
+        interp.validate_allocations_on(
+            heap,
+            issuer,
+            &mut requests.allocations,
+            &borrows,
+            ground,
+        )?;
     }
     Ok(requests)
 }
