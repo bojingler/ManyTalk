@@ -1668,28 +1668,27 @@ Cryptography is abstract: a key is a name, and a request names only keys that it
 issuer with its records, one to three machines, a network that loses, replays, holds back and
 reorders, a second party with a copied secret or private key, an operator, and crashes of the issuer
 and of each machine are explored exhaustively within small bounds. It checks, in every reachable
-state: one certified key and one holder; no replaced key certified again, nor a key of an earlier
-number; floors that only rise and do not depend on the order of arrival; nothing given out that a
-crash forgets; one transition for an order, and its repeat answered; nothing for a secret alone
-after the first enrollment, and no enrollment or rotation for a key alone; no machine locked out, by
-running its own rules from every state; no channel kept, and nothing acted on, under a credential
-that the floor refuses; the contested mark set by each refusal for a key, and by no honest machine;
-nothing for an excluded machine; a transition whole or not at all; a floor list within its bound; no
-rise that refuses a machine in reach; and at most three credentials of a machine standing. Each
-broken rule is a test of its own (`fault_…`) that names the properties it must break.
+state: one certified key and one holder; no key certified twice, for one machine or two; floors that
+only rise, carry a retired suite on, and do not depend on the order of arrival; nothing given out
+that a crash forgets; one transition for an order, and its repeat answered; nothing for a secret
+alone after the first enrollment, and no enrollment or rotation for a key alone; no machine locked
+out, by running its own rules from every state; no channel kept, and nothing acted on, under a
+credential that the floor refuses, and a channel at once between two machines that it accepts; the
+contested mark set by each refusal for a key, and by no request of an honest machine but a late one
+over a replaced key; nothing for an excluded machine; a transition whole or not at all; a floor list
+within its bound; no rise that refuses a machine in reach; and at most three credentials of a
+machine standing. A new secret after a lost master secret is among the events, with a rotation under
+way too. A small model beside it counts the epochs in time: at most three stand, and no credential
+serves past two rotation periods.
 
-The tests `finding_…` and `reading_…` assert exactly what breaks where the text is open: a late
-request of an honest machine, provisioning again while a credential stands, the key of a first
-enrollment, the memory of issued keys, the number of credentials that stand (three, not two, and
-three only if an early advance begins the period anew and a due rise goes first), the loss of the
-master secret, and the omission of a revocation or of a retired suite. For the lost master secret,
-the tests `reading_a_new_secret_…` follow one repair: a record gets a higher number and keeps all
-else, and the machine keeps its keys and is given a new secret. It breaks nothing that the rules as
-written keep, a rotation under way included, if a first enrollment is that of a record without a
-certified key and the secret arrives within a rotation period. Three longer runs are ignored by
-default (`-- --include-ignored`, under half a minute). Roles, the bounds on pending connections,
-signed statements, a second lineage and fairness are not modelled; the file's header lists all it
-leaves out.
+Each broken rule is a test of its own (`fault_…`) that names the properties it must break. Of the
+variants that the tenth draft added to §7.10 (L3214 to L3222) eight are among them, and the file's
+header has the table; the ninth, a sender that waits for a peer that does not read, is
+`TesseraConnectionsTest`'s. A test `finding_…` shows what follows where the text says nothing: a
+forced rise waits for a machine in reach that has no new secret yet, and the revocation with it.
+Three longer runs are ignored by default (`-- --include-ignored`, about a minute). Roles, the bounds
+on pending connections, signed statements, a second lineage and fairness are not modelled; the
+file's header lists all it leaves out.
 
 ## Assumptions
 

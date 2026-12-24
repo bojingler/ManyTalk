@@ -6645,3 +6645,27 @@ peer that is gone takes nothing, and the stall time finds it. What a side holds 
 one message, since a node reads no further delivery on a channel before it answered the last, and leaves
 messages between replicas out while a link is crowded; the 32 MiB at which a link ends remain as the last
 stop.
+
+## Implementation notes of slice 7o, the model of machine trust (TM7; 2026-12-24)
+
+§6.5.3, §6.5.4, §7.10; edition 17, R9.4 to R9.6. The tenth draft decided what slice 7k's model had
+left open. Where
+[tessera_trust_model.rs](../../crates/mt-conformance/tests/tessera_trust_model.rs) had readings it
+now has the rules, each with a variant that breaks it. Its header maps the variants L3214 to L3222
+to their tests; L3215 is `TesseraConnectionsTest`'s and `tessera_gate.rs`'s.
+
+- **The model had been too kind to a machine with an old floor.** It let the issuer's refusal of an
+  opening bring the new floor. A refusal sends nothing, so the machine enrolls (L1865), and one that
+  waits instead is locked out in three steps.
+- **The two halves of L3222 break one bound each.** A floor that rises at an advance alone lets a
+  credential serve past two periods, and three epochs stay the most. A period counted from a regular
+  advance alone lets more than three epochs stand, and no credential serves past two periods. The
+  five epochs that slice 7k counted there came of a period of three units of time: with six units
+  there are eight, the bound of the search.
+- **The rule of one holder follows from the others** since a machine is provisioned again only once
+  none of its credentials stands (L1889). Without it nothing breaks unless that rule is broken too.
+- **Open: a forced rise waits for a machine that cannot renew.** L1845 asks for the issue at the newest
+  epoch to every machine in reach. One that asks for a rotation and has no new secret yet is in
+  reach and gets nothing, so a revocation that needs the rise waits with it. The port waits ten
+  seconds at most for the machines in reach (slice 7g), after which such a machine is refused until
+  its new secret arrives.
