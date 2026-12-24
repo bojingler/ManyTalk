@@ -3726,8 +3726,8 @@ text = "a transaction that has read a shared cell, then reads a write-once bindi
 source = "spec/foundation_specification.md:14853"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testATransactionNeverCombinesAnEarlierDatumWithTheBindingOfALaterPublication"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-463"
@@ -3736,8 +3736,8 @@ text = "an ordinary reader never observing a write-once binding bound by a trans
 source = "spec/foundation_specification.md:14854"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testAnOrdinaryReaderNeverSeesTheBindingAheadOfTheTransactionsOtherWrites"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-464"
@@ -3746,7 +3746,7 @@ text = "a tentative first store of a write-once binding, discarded with its atte
 source = "spec/foundation_specification.md:14855"
 class = "B"
 stage = 1
-tests = ["Kernel-Tests.WriteOnceTest>>testInsideATransactionTheFirstStorePublishesWithTheCommit"]
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testATentativeFirstStoreIsTheTransactionsUntilItPublishes"]
 status = "planned"
 
 [[requirement]]
@@ -3756,8 +3756,8 @@ text = "a transaction that makes a tentative first store of a write-once binding
 source = "spec/foundation_specification.md:14856"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testATentativeFirstStoreIsTheTransactionsUntilItPublishes"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-466"
@@ -3766,7 +3766,7 @@ text = "another execution finding that binding unbound until the transaction pub
 source = "spec/foundation_specification.md:14857"
 class = "B"
 stage = 1
-tests = ["Kernel-Tests.WriteOnceTest>>testInsideATransactionTheFirstStorePublishesWithTheCommit"]
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testATentativeFirstStoreIsTheTransactionsUntilItPublishes"]
 status = "planned"
 
 [[requirement]]
@@ -3776,8 +3776,8 @@ text = "a tentative first store made by a synchronous closed child whose failure
 source = "spec/foundation_specification.md:14858"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testAClosedChildsDiscardedFirstStoreLeavesTheBindingUnboundForTheParent"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-468"
@@ -3787,8 +3787,8 @@ source = "spec/foundation_specification.md:14859"
 class = "I"
 applies_to = "internal retry"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testATransactionWhoseTentativeStoreLostFailsBeforeEffectWhenItExecutesAgain"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-469"
@@ -3797,8 +3797,8 @@ text = "an initialization rule of a write-once binding failing, outside a transa
 source = "spec/foundation_specification.md:14860"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testARuleThatFailsAfterAnotherStoreWonFailsItsOwnReader"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-470"
@@ -3807,8 +3807,8 @@ text = "an initialization rule that writes a shared cell and a process-local bin
 source = "spec/foundation_specification.md:14861"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testARuleOutsideATransactionThatLostKeepsItsWritesAndLosesItsResult"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-471"
@@ -3818,8 +3818,8 @@ source = "spec/foundation_specification.md:14862"
 class = "I"
 applies_to = "internal retry"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testARuleInsideATransactionThatLostLeavesNoWrite"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-472"
@@ -3828,8 +3828,8 @@ text = "a read of an unbound write-once binding that declares no initialization 
 source = "spec/foundation_specification.md:14863"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testAReadWithoutARuleSignalsUnboundBindingAndStoresNothing"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-473"
@@ -3838,8 +3838,8 @@ text = "`nil` stored as the first binding of a write-once binding: later reads a
 source = "spec/foundation_specification.md:14864"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testNilIsAFirstBinding"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-474"
@@ -3848,7 +3848,7 @@ text = "the bound test answering false for an unbound binding without evaluating
 source = "spec/foundation_specification.md:14865"
 class = "B"
 stage = 1
-tests = ["Kernel-Tests.WriteOnceTest>>testTheRuleRunsOnceInTheReadingProcess"]
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testTheBoundTestEvaluatesNoRule"]
 status = "planned"
 
 [[requirement]]
@@ -3858,8 +3858,8 @@ text = "an initialization rule that reads its own binding while unbound receivin
 source = "spec/foundation_specification.md:14866"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testARuleThatReadsItsOwnUnboundBindingReceivesRecursiveInitialization"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-476"
@@ -3868,8 +3868,8 @@ text = "the same rule handling that signal and completing, its result becoming t
 source = "spec/foundation_specification.md:14867"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testARuleThatHandlesRecursiveInitializationBindsItsResult"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-477"
@@ -3878,8 +3878,8 @@ text = "two initialization rules that read each other’s bindings receiving `Re
 source = "spec/foundation_specification.md:14868"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testTwoRulesThatReadEachOthersBindingsReceiveItWhereTheCycleCloses"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-478"
@@ -3888,8 +3888,8 @@ text = "a structured child created by an initialization rule and reading the rul
 source = "spec/foundation_specification.md:14869"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testAStructuredChildOfTheRuleIsPartOfItsEvaluation", "Conformance-Transactions.ConformanceInitializationRuleTest>>testAnotherProcessEvaluatesTheRuleItself"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-479"
@@ -3898,8 +3898,8 @@ text = "an initialization rule that stores `10` into its own binding and answers
 source = "spec/foundation_specification.md:14870"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testARuleThatStoresIntoItsOwnBindingAnswersTheStoredValue"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-480"
@@ -3908,8 +3908,8 @@ text = "an initialization rule inside a transaction whose store of its own bindi
 source = "spec/foundation_specification.md:14871"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testAnOwnStoreDiscardedWithAClosedChildLeavesTheRulesResult"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-481"
@@ -3918,8 +3918,8 @@ text = "an initialization rule that performs external I/O, sends to an actor, cr
 source = "spec/foundation_specification.md:14872"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testARuleWithAnExternalEffectIsRefusedWhoeverReadsFirst"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-482"
@@ -3928,8 +3928,8 @@ text = "a structured child that is part of such an evaluation being refused the 
 source = "spec/foundation_specification.md:14873"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testARulesStructuredChildIsRefusedTheSameAndAHandledRefusalLetsTheResultStore"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-483"
@@ -3938,8 +3938,8 @@ text = "an initialization rule that enters a task scope or invokes `parallelColl
 source = "spec/foundation_specification.md:14874"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testATaskScopeAndATransferCollectionAreRefusedInARule"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-484"
@@ -3972,8 +3972,8 @@ text = "a write-once binding without a rule whose first store ordinary code make
 source = "spec/foundation_specification.md:14877"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testAnInitializationWithAnEffectIsAStoreOfOrdinaryCode"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-487"
@@ -3982,8 +3982,8 @@ text = "a nested read outside a transaction answering the accepted value after a
 source = "spec/foundation_specification.md:14878"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testANestedReadOutsideATransactionAnswersAnotherProcesssStore"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-488"
@@ -3992,8 +3992,8 @@ text = "a first store of another process accepted while a transaction evaluates 
 source = "spec/foundation_specification.md:14879"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testNoTransactionContinuesFromItsRuleWithAnotherProcesssStore"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-489"
@@ -4003,8 +4003,8 @@ source = "spec/foundation_specification.md:14880"
 class = "I"
 applies_to = "internal retry"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testANestedReadOfAnAttemptNeverCombinesTheAcceptedValueWithItsView"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-490"
@@ -4013,8 +4013,8 @@ text = "a transaction whose read signaled `UnboundBinding` not publishing after 
 source = "spec/foundation_specification.md:14881"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testATransactionThatSawTheBindingUnboundDoesNotPublishAfterItWasBound"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-491"

@@ -284,6 +284,7 @@ Anything else is one of four other forms, declared by a word before the name in 
 |---|---|---|---|
 | `'Limit'` | constant | read; a store fails | defaults, tables, configuration |
 | `'once Default := [ … ]'` | write-once | the first read runs the rule in the reading process; a later store fails | a shareable value computed lazily |
+| `'once Settings'` | write-once, no rule | the program makes the first store; a read before it signals `UnboundBinding` | a value whose computation has an effect |
 | `'var Hits'` | shared cell | each read and store is one shared access | a counter or flag with a named writer |
 | `'local Cache := [ Dictionary new ]'` | process-local | each process reads and stores its own value | per-process caches and settings |
 | `'dynamic Mode := #normal'` | dynamic | `Mode value: x during: [ … ]` binds it; a store is a compile error | context for the work a process starts |
@@ -296,7 +297,8 @@ to `value:`, the same code. In an application **declare the form in the header**
 the facility before the class-side `initialize` runs; building one by hand in `initialize` is
 refused, the facility being a fresh object of an ordinary process. A `once` rule answers shareable
 data, such as a value from a factory; an identity object fails at the first read
-(`BoundaryViolation`). A `var` cell takes shareable values only, and a compound update such as
+(`BoundaryViolation`); it has no external effect (`TransactionEffectError`: no file, clock, send or
+`future`), so such a value is stored by ordinary code instead. A `var` cell takes shareable values only, and a compound update such as
 `Hits := Hits + 1` is atomic only inside `Transaction atomic:`. Name the writers of a `var` in the
 class comment. State with several writers or with effects belongs to an actor reached through a
 constant (`manytalk:concurrency`). A class with every form, the demonstrations and how to choose:

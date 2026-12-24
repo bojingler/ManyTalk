@@ -117,6 +117,7 @@ Transcript := nil
 |---|---|---|---|---|---|
 | constant | `'Limit'` | a plain load | fails (`ImmutableError`) | shareable data | the same value |
 | write-once | `'once Answer := [ … ]'` | the first read evaluates the rule, later reads the value | the first store wins, later ones fail | shareable data | the same value |
+| write-once, no rule | `'once Settings'` | the value; before the first store `UnboundBinding` | as above | shareable data | the same value |
 | shared cell | `'var Hits'` | one shared access | one shared access | shareable data | the same cell |
 | process-local | `'local Unit := 1'` | this process's value | this process's value | anything the process may hold | its own value, from the rule |
 | dynamic | `'dynamic Mode := #normal'` | the innermost binding of this extent, else the default | a compile error | a value of the extent | inherits the extent |
@@ -224,7 +225,14 @@ settings answer: 7
   shareable data: a value from a factory (`'once Zero := [ self amount: 0 currency: ''EUR'' ]'`
   in a value class), a String, a number. An identity object, such as `[ self new ]` of an identity
   class, fails at the first read with `BoundaryViolation`; a value class has no `new`. If the rule
-  fails, the binding stays unbound and the reader gets the error.
+  fails, the binding stays unbound and the reader gets the error. The rule may do what a transaction
+  may do, whoever reads first: a file, a socket, the clock, a random number, an actor send, a
+  `future` or a new region in it signals `TransactionEffectError`, and so does a task scope. A
+  rule that reads its own unbound binding gets `RecursiveInitialization`.
+- **once without a rule** (`'once Settings'`): a value that needs such an effect, or that the start
+  of the program provides: ordinary code computes it and makes the first store,
+  `Settings := self readSettings`. A read before that signals `UnboundBinding`;
+  `self classVarIsBound: 'Settings'` asks without reading.
 - **var**: a small piece of shared mutable state with a named writer, written in the class comment.
   Each read or store is atomic; `Hits := Hits + 1` is a read and a store, atomic only inside
   `Transaction atomic:` (`manytalk:concurrency`). Stores accept shareable values only.

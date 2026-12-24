@@ -9,7 +9,8 @@ use mt_core::Oop;
 use mt_core::layout::{class_object, well_known_classes};
 use mt_heap::Heap;
 use mt_process::{
-    FaultCompletion, Frame, FrameKind, Marker, NativeKind, Process, RetryWait, WaitReason,
+    FaultCompletion, Frame, FrameKind, Marker, NativeKind, Process, ProcessKind, RetryWait,
+    WaitReason,
 };
 use mt_values::ComparisonExhausted;
 
@@ -794,8 +795,8 @@ impl Interpreter {
         // ADR-022 C.4 (slice WS-L1.1): `run_for`'s order. A shell's re-dispatched send — a
         // signal's `signal`, `perform:` — runs under the guards, and a continuation's under the
         // `Level0` gate, so that no primitive is reached past them.
-        if process.kind.is_shell() {
-            self.send_in::<Speculative>(heap, process, selector, arity, lookup_class)
+        if process.kind != ProcessKind::Logical {
+            self.send_unusual(heap, process, selector, arity, lookup_class)
         } else if process.txn.is_some() {
             self.send_in::<InAttempt>(heap, process, selector, arity, lookup_class)
         } else if self.world.level0() {
@@ -816,6 +817,29 @@ impl Interpreter {
             self.send_in::<PlainLowLatency>(heap, process, selector, arity, lookup_class)
         } else {
             self.send_in::<Plain>(heap, process, selector, arity, lookup_class)
+        }
+    }
+
+    /// [`send`](Self::send) of a shell or of a write-once rule's evaluation (§4.9.5), out of
+    /// line: `run_unusual`'s modes.
+    #[inline(never)]
+    fn send_unusual(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        selector: Oop,
+        arity: usize,
+        lookup_class: Option<Oop>,
+    ) -> Step {
+        use crate::rules::InRule;
+        if process.kind.is_shell() {
+            self.send_in::<Speculative>(heap, process, selector, arity, lookup_class)
+        } else if process.txn.is_some() {
+            self.send_in::<InAttempt>(heap, process, selector, arity, lookup_class)
+        } else if heap.low_latency() {
+            self.send_in::<InRule<PlainLowLatency>>(heap, process, selector, arity, lookup_class)
+        } else {
+            self.send_in::<InRule<Plain>>(heap, process, selector, arity, lookup_class)
         }
     }
 
@@ -1201,6 +1225,10 @@ impl Interpreter {
                 {
                     return self.refuse_effect(heap, process, selector, base, entry);
                 }
+                // §4.9.5: and to a write-once rule outside a transaction.
+                if M::IN_RULE && self.rule_refuses(process, entry) {
+                    return self.refuse_effect(heap, process, selector, base, entry);
+                }
                 // The primitive may allocate: the method and selector stay reachable (and
                 // current) in the scratch holder, which every collection traces, and so does a
                 // super send's class, which a park below writes into its `Resend` frame.
@@ -1224,6 +1252,8 @@ impl Interpreter {
                     // ADR-028 B.5: the chain's stores reach its access through the mode-generic
                     // `InAttempt` instantiations (ADR-019 C.4).
                     entry.fun_in_attempt.unwrap_or(entry.fun)
+                } else if M::IN_RULE {
+                    self.rule_function(entry)
                 } else {
                     entry.fun
                 };
@@ -1430,15 +1460,20 @@ impl Interpreter {
         let selector = rt_bytes(heap, selector)
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
             .unwrap_or_default();
+        let place = if process.attempt.is_some() {
+            "inside a transaction"
+        } else {
+            "inside the initialization rule of a write-once binding, which is held to a transaction's effect rules (§4.9.5)"
+        };
         let message = match entry.tx {
             TxClass::Staged => format!(
-                "#{selector} (primitive {}) inside a transaction: a structured transaction-compatible operation, available inside a transaction only through closed child transactions, which arrive with stage 6 (ADR-019 G, H.1; §4.11.5)",
+                "#{selector} (primitive {}) {place}: a structured transaction-compatible operation, available inside a transaction only through closed child transactions, which arrive with stage 6 (ADR-019 G, H.1; §4.11.5)",
                 entry.name
             ),
             // ADR-020 H.7 (§10.6; slice WS-F4.1): the task scopes' rows name why no general task
             // scope is transaction-compatible, beside the forms that are.
             _ if TASK_SCOPE_PRIMITIVES.contains(&entry.name) => format!(
-                "#{selector} (primitive {}) inside a transaction: no general task scope inside a transaction (§10.6) — an extension would have to define its ordering, joins, cycles, rollback scopes and visibility —; parallelCollect:, parallelDo: and the reductions are transaction-compatible (ADR-020 H.7)",
+                "#{selector} (primitive {}) {place}: no general task scope inside a transaction (§10.6) — an extension would have to define its ordering, joins, cycles, rollback scopes and visibility —; parallelCollect:, parallelDo: and the reductions are transaction-compatible (ADR-020 H.7)",
                 entry.name
             ),
             // §4.16.1, §4.16.5: whatever the lease — ordinary, transaction-local or returned —, and
@@ -1448,7 +1483,7 @@ impl Interpreter {
                 entry.name
             ),
             _ => format!(
-                "#{selector} (primitive {}) inside a transaction: an effect without a transactional variant, refused before effect (ADR-019 H.1; §16.6, §4.11.5)",
+                "#{selector} (primitive {}) {place}: an effect without a transactional variant, refused before effect (ADR-019 H.1; §16.6, §4.11.5)",
                 entry.name
             ),
         };

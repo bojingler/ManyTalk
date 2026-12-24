@@ -4964,3 +4964,13 @@ range grants that together cover every slot — answers false, so `deepCopy` ans
 as itself; the barrier's bulk read of the whole object (B.4 step 4's probe) refuses the same
 leases. The row stays an immutable read, transactional, and a guard under Level 0 (no
 `fun_speculative`): a speculative attempt stops at it and the send runs inline.
+
+## Amendment (E.9: a member is part of the rule that created it, 2026-12-24)
+
+A structured child of the rule of a write-once binding is part of the rule's evaluation (§4.9.4,
+§4.9.5): its read of the binding signals `RecursiveInitialization`, and it is refused what the rule
+is refused. The Array in which a scope or a collection keeps E.9's snapshot therefore carries both.
+Slot 0 is the number of binding pairs, then come the pairs, as before, then the `WriteOnce`
+facilities whose rules were being evaluated, innermost first; the member adopts them as
+`Process.rules` when it is materialised (`Process::join_rule`). A scope with neither keeps `nil`.
+Independent children take E.9's bindings alone: a rule may not create one.

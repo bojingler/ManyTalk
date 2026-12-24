@@ -3367,7 +3367,7 @@ with the entry's position):
 4. **`once` requires a block rule** (`once Default` and `once Default := 3` are refused): the rule
    is what the first reader evaluates; a rule-less write-once register, legitimate as it is, waits
    for a `WriteOnce` constructor without a rule (C8.1's choice; the generator then maps `once N`
-   onto it).
+   onto it). *Since 0.10.0 `once Default` is accepted (the amendment of 2026-12-24, item 2).*
 5. **The block rules are safe callables**: `ProcessLocal fresh: [ … ] asSafeCallable`,
    `WriteOnce rule: [ … ] asSafeCallable` — a departure from F.1's table, whose text reads
    `ProcessLocal fresh: [ Dictionary new ]`. Found when the first image booted: an ordinary block
@@ -9560,3 +9560,50 @@ The statement also names the implementation paths of §34.3 and their variants t
 (row `R-21.1-10`; `R-21.1-09` is the refusal of condition waits, still to be built). `printOn:` is as
 it was. The rows' lists of ADR-022 A.3 and ADR-028 A.4 change in this one point: "the rows of stage 9"
 are the list of what is left out.
+
+## Amendment (0.10.0: what a read and a rule of a write-once binding may do, 2026-12-24)
+
+F.1's `once` form follows the Foundation's new §4.9.3 to §4.9.5. Five points change.
+
+1. **A read without a rule gives nothing** (§4.9.4). `WriteOnce >> value` on an unbound cell without
+   a rule signals `UnboundBinding` and stores nothing; it answered `nil` and bound it. `nil` stored
+   by the program, or answered by a rule, binds as before.
+2. **`once Settings` needs no rule** (decision 4 of "Implementation notes of slice
+   B7.1" is withdrawn for it). The generator emits `Settings := WriteOnce rule: nil`,
+   which is `WriteOnce new`; the program makes the first store. A rule that is given is still a block.
+   The form is what §4.9.5 asks for where the value needs an external effect. `Class >>
+   classVarIsBound:` asks without evaluating a rule; the plain name reads `value` and cannot.
+3. **`RecursiveInitialization`** (§4.9.4), a subclass of `UnboundBinding`, is signaled at the read of
+   the binding that its own evaluation makes while the binding is unbound. "In progress" is a frame:
+   `writeOnceRuleValue`, the primitive of `WriteOnce >> valueOfRule:`, pushes
+   `NativeKind::RuleExtent { facility, scope, outer }`, marked `RuntimeCleanup`, over its send and
+   sends `value` to the rule above it. A nested read searches the process's frames for the facility
+   and fails into the body that signals. The search runs only when a rule is about to be evaluated.
+   No flag in the facility can say this: it would be shared by every process, and a retry or an
+   abort would have to clear it. A structured child of the rule is born with the evaluations in
+   progress (ADR-018's amendment).
+4. **The rule does what a transaction may do** (§4.9.5), whoever reads first. Inside a transaction
+   the effect gate says so already. Outside one the process is of kind `ProcessKind::Rule` for the
+   extent and runs in the mode `InRule` (ADR-019's amendment); no ordinary send, access or
+   allocation tests anything new.
+5. **What is not the rule's** is not held to it: a handler block and a `handles:` test of an `on:do:`
+   that encloses the read, although they run above the extent's frame; and the block of `Transaction
+   afterCommit:`, which a transaction would run after its commit and which outside one is evaluated
+   at once. `TranscriptStream` writes through `afterCommit:`, so a rule may use the `Transcript`,
+   as a transaction may. `unhandledException` is let through: a refusal would signal an `Error`
+   about the unhandled `Error` without end.
+
+*Alternatives weighed.* Running the rule in a transaction of its own would refuse the same
+operations but give its writes another meaning: outside a transaction they remain when the result is
+discarded (F-34.3-470). A test of a process flag in the gate of the `Plain` mode would cost every
+primitive send. A list of forbidden primitives beside `TxClass` would be a second one to keep.
+
+*What it costs.* An evaluation pushes one frame more and changes the mode twice. A bound read is
+unchanged. *Known limit:* `complete` of a value's construction storage that is older than the
+evaluation is refused in a transaction (ADR-019 C.11) and accepted in a rule outside one: no
+attempt's undo log says there which storage is older, and the completion is the process's own.
+
+Images: the primitive's name is new in the kernel's table; bytecode, image format and layouts are
+unchanged by this amendment. Tests: `ConformanceWriteOnceTest`, `ConformanceInitializationRuleTest`
+(F-34.3-462 to -483, -486 to -490), `ClassDefinitionTest`, `ClassDefinitionReaderTest`; in
+`mt-process` `rules::tests`.

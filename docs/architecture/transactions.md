@@ -197,7 +197,9 @@ and a region-0 exception's `signalContext` is written through the shared write.
 
 **`afterCommit:`** registrations live in the record. At the commit they move onto the boundary
 frame's operand stack, where the frame's `Committed` phase runs them one at a time as ordinary code
-after the commit point; no native frame waits across them. The `Transcript` defers through it.
+after the commit point; no native frame waits across them. The `Transcript` defers through it. In a
+write-once rule outside a transaction the block runs at once, free of the rule's restriction
+([Initialization rules](syntax-sources-image.md#initialization-rules)).
 
 ### Trusted accessors
 

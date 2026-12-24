@@ -651,6 +651,16 @@ as holds for the cleanup (`testAWaitInTheHandlerIsNoCancellationPoint`). A secon
 only to a process that handled a facility's failure and goes on (§8.9: "A distinct pending
 cancellation request remains subject to the ordinary cancellation protocol").
 
+## Amendment (0.10.0: the extent of an initialization rule, 2026-12-24)
+
+`NativeKind::RuleExtent { facility, scope, outer }`, marked `RuntimeCleanup`, is the frame of an
+initialization rule's evaluation (§4.9.4, §4.9.5; ADR-021 F.1's amendment). `scope` is
+`RuleScope::WriteOnce` or, for the block of an `afterCommit:` that such a rule runs at once,
+`Deferred`; `outer` is what the process's kind was, which the frame's drop hook restores on every
+exit. `ProcessKind` gains `Rule`: a logical process that evaluates a write-once rule, or a
+structured child of one. `Process.rules`, traced, emptied and re-armed with the record, holds the
+evaluations the process was created in. `NativeKind` stays 48 bytes.
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

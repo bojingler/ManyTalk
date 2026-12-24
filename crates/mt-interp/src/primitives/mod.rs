@@ -1650,6 +1650,18 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         ownership::allocation_domain_admits,
     )
     .safe(),
+    // The rule of a write-once binding (§4.9.4, §4.9.5; ADR-021 F.1's amendment). Last, so that no
+    // other primitive's index moves.
+    entry(
+        "writeOnceRuleValue",
+        E::ProcessState,
+        crate::rules::prim_write_once_rule_value,
+    ),
+    entry(
+        "effectsRestricted",
+        E::ProcessState,
+        crate::rules::prim_effects_restricted,
+    ),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -2499,7 +2511,8 @@ mod tests {
         // reading (ADR-019 N, ADR-036 as amended); slice WS-LS1's `lowSpaceStats`, the heap's
         // low-space levels (ADR-032 E.11); slice WS-M2's `methodCacheStats`, the method cache's
         // sets in force (ADR-039 I); slice WS-RG's `allocationDomainAdmits`, whether the selected
-        // domain admits an allocation.
+        // domain admits an allocation; and `writeOnceRuleValue` and `effectsRestricted`, the
+        // evaluation of a write-once rule and what it may do (§4.9.4, §4.9.5).
         assert_eq!(
             PRIMITIVES.len(),
             137 + 20
@@ -2528,6 +2541,7 @@ mod tests {
                 + 1
                 + 1
                 + 1
+                + 2
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

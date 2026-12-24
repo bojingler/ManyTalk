@@ -1404,8 +1404,8 @@ pub const RULE_CONVERSION: &str = " asSafeCallable";
 /// The statement that binds one declared facility (ADR-021 F.1's table): `name := ProcessLocal
 /// fresh: [ ... ] asSafeCallable` for a `local` with a block rule, `ProcessLocal default: value`
 /// for a `local` with a value rule or none (`nil`), `DynamicBinding default: value` for a
-/// `dynamic`, `WriteOnce rule: [ ... ] asSafeCallable` for a `once`; `None` for `var` and
-/// constants. The reader admits only the combinations listed ([`mt_syntax::tonel`]'s module
+/// `dynamic`, `WriteOnce rule: [ ... ] asSafeCallable` for a `once` and `WriteOnce rule: nil` for
+/// one that declares no rule (§4.9.4); `None` for `var` and constants. The reader admits only the combinations listed ([`mt_syntax::tonel`]'s module
 /// documentation).
 pub fn declared_binding_statement(
     name: &str,
@@ -1431,8 +1431,7 @@ fn declared_binding_statement_parts(
         }
         (ClassSideForm::Local | ClassSideForm::Dynamic, None) => ("default:", "nil".to_string()),
         (ClassSideForm::Once, Some(rule)) => ("rule:", format!("{}{RULE_CONVERSION}", rule.source)),
-        // The reader refuses a `once` without a rule; nothing can be generated for it.
-        (ClassSideForm::Once, None) => return None,
+        (ClassSideForm::Once, None) => ("rule:", "nil".to_string()),
         (ClassSideForm::Constant | ClassSideForm::Var, _) => return None,
     };
     let prefix = format!("{name} := {facility} {selector} ");
@@ -2899,7 +2898,10 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             statement(ClassSideForm::Once, Some(&block)).unwrap(),
             "X := WriteOnce rule: [ Dictionary new ] asSafeCallable"
         );
-        assert_eq!(statement(ClassSideForm::Once, None), None);
+        assert_eq!(
+            statement(ClassSideForm::Once, None).unwrap(),
+            "X := WriteOnce rule: nil"
+        );
         assert_eq!(statement(ClassSideForm::Var, None), None);
         assert_eq!(statement(ClassSideForm::Constant, Some(&block)), None);
         assert_eq!(declared_bindings_source(&[]), None);

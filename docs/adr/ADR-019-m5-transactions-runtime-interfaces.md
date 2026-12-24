@@ -4874,3 +4874,26 @@ that lent ones are waited for or signal `AccessSuspended`. In `mt-interp`
 `a_returned_ordinary_grant_records_the_clock_position_of_what_it_gives_back`,
 `an_ended_allocation_lease_records_the_clock_position_of_its_fresh_storage` and
 `a_slot_keeps_the_clock_position_of_its_leases_end_through_its_promotion`.
+
+## Amendment (0.10.0: the mode of a write-once rule, 2026-12-24)
+
+- **A seventh mode, `InRule<M>`** (C.1, H.1; `mt_interp::rules`). The rule of a write-once binding may
+  do what a transaction may do, outside a transaction too (§4.9.5). The process is of kind
+  `ProcessKind::Rule` for the evaluation; `run_for`, whose first test was for a shell and is now for
+  any kind but `Logical`, runs it in `InRule` over `Plain` or `PlainLowLatency`. The mode's access,
+  store form and compiled code are `M`'s. `Mode::IN_RULE` is a constant, tested in one place: the
+  gate of `send_found`, which asks `Interpreter::rule_refuses`, that is `TxClass::Forbidden` and
+  `Staged` of the row and `Process::rule_restricts`. Compiled code sends to a primitive through the
+  mode's own send, so it meets the gate. Every other mode compiles without the test.
+- **Rows an attempt refuses in part**: `leaseTemporaryFootprints`, `processName`, `processPriority`
+  and `processIsTerminated` run their `fun_in_attempt` in a rule and ask there whether the process is
+  in an attempt or `rule_restricts`. `collectTransfer` asks the same (§11.9.6). `leaseReturn` is
+  `Forbidden`, so the gate refuses it.
+- **`Transaction restrictsEffects`** (`effectsRestricted`, `E::ProcessState`, safe) answers what the
+  gate would: inside a transaction, or in a rule. Library code that refuses for the runtime, as
+  `MethodCompiler compile:in:classified:` does, asks it instead of `isActive`.
+- **`afterCommit:`** (H.4) during a rule outside a transaction evaluates its block at once and free of
+  the restriction.
+- **K.1** for an unbound cell without a rule: the read is `UnboundBinding`, and what it saw is an
+  entry of the read set like any other, so that a transaction that wrote what it concluded from the
+  signal is validated against a later first store (F-34.3-490).

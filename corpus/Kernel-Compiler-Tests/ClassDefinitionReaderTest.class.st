@@ -265,6 +265,7 @@ ClassDefinitionReaderTest >> testReadsTheFormMarkersAndTheirRules [
 		''dynamic Current := nil'',
 		''once Default := [ self new ]'',
 		''local Count'',
+		''once Settings'',
 		''local Zero := 0'',
 		''dynamic Mode := #strict'',
 		''local Table := (Dictionary new: 4)'',
@@ -275,11 +276,11 @@ ClassDefinitionReaderTest >> testReadsTheFormMarkersAndTheirRules [
 		#''once  Lazy := [ "a ] comment" self name ]'' ],
 	#classInstVars : [ ''local tally := [ 0 ]'', ''dynamic mode'', ''var hits'', ''origin'' ]
 }'.
-	self assert: definition classVariableNames equals: #(#Cache #Current #Default #Count #Zero #Mode #Table #Negative #Shape #Bytes #Text #Lazy).
+	self assert: definition classVariableNames equals: #(#Cache #Current #Default #Count #Settings #Zero #Mode #Table #Negative #Shape #Bytes #Text #Lazy).
 	self assert: definition classInstanceVariableNames equals: #(#tally #mode #hits #origin).
-	self assert: (definition classVariables collect: [ :each | each form ]) equals: #(#local #dynamic #once #local #local #dynamic #local #local #local #local #local #once).
+	self assert: (definition classVariables collect: [ :each | each form ]) equals: #(#local #dynamic #once #local #once #local #dynamic #local #local #local #local #local #once).
 	self assert: (definition classVariables collect: [ :each | each rule ])
-		equals: #('[ Dictionary new ]' 'nil' '[ self new ]' nil '0' '#strict' '(Dictionary new: 4)' '-1' '#(1 $] ''x'' (2 3))' '#[1 2 3]' '''a ] b''' '[ "a ] comment" self name ]').
+		equals: #('[ Dictionary new ]' 'nil' '[ self new ]' nil nil '0' '#strict' '(Dictionary new: 4)' '-1' '#(1 $] ''x'' (2 3))' '#[1 2 3]' '''a ] b''' '[ "a ] comment" self name ]').
 	self assert: (definition classInstanceVariables collect: [ :each | each form ]) equals: #(#local #dynamic #var #constant).
 	self assert: (definition classInstanceVariables collect: [ :each | each rule ]) equals: #('[ 0 ]' nil nil nil).
 	self assert: definition classVariables first printString equals: 'local Cache := [ Dictionary new ]'.
@@ -289,7 +290,7 @@ ClassDefinitionReaderTest >> testReadsTheFormMarkersAndTheirRules [
 	self deny: (definition declaresVar: #Cache).
 	self assert: (definition declaresVar: #hits).
 	self assert: definition classSideForms first equals: #(#Cache #local).
-	self assert: (definition classSideForms collect: [ :each | each first ]) equals: #(#Cache #Current #Default #Count #Zero #Mode #Table #Negative #Shape #Bytes #Text #Lazy #tally #mode #hits)
+	self assert: (definition classSideForms collect: [ :each | each first ]) equals: #(#Cache #Current #Default #Count #Settings #Zero #Mode #Table #Negative #Shape #Bytes #Text #Lazy #tally #mode #hits)
 ]
 
 { #category : #tests }
@@ -301,7 +302,6 @@ ClassDefinitionReaderTest >> testRefusesWhatTheFormsCannotRead [
 	#(#('''Cache := [ 1 ]''' 'a rule needs a form')
 		#('''var Hits := 0''' 'a var cell takes no rule')
 		#('''dynamic Current := [ nil ]''' 'is its default value, not a block')
-		#('''once Default''' 'a once binding declares its rule')
 		#('''once Default := 3''' 'must be a block, evaluated in the reading process')
 		#('''local Cache := Transcript''' 'parenthesised expression, found "Transcript"')
 		#('''local Cache := Transcript foo''' 'write `(Transcript foo)`')

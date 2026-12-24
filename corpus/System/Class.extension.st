@@ -9,6 +9,16 @@ Class >> classVarNamed: aString [
 ]
 
 { #category : #'*System' }
+Class >> classVarIsBound: aString [
+	"Whether the class variable aString declared by the receiver or a superclass has a value (§4.9.4):
+	false for a once variable before its first store, whose rule this does not evaluate; true for
+	every other. KeyNotFound when no such class variable is visible."
+	| facility |
+	facility := (self classVariableBindingAt: (self visibleClassVariableNamed: aString) asSymbol) at: 2.
+	^ (facility isKindOf: WriteOnce) not or: [ facility isBound ]
+]
+
+{ #category : #'*System' }
 Class >> classVarNamed: aString put: anObject [
 	"Store anObject into the class variable aString declared by the receiver or a superclass
 	(§28.1); answers anObject. Reflection does not bypass the protection of class-side state

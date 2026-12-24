@@ -462,7 +462,13 @@ ClassDefinitionTest >> testClassUpdateChangesTheHeaderInPlaceAndAddsClassVariabl
 	self should: [ class primUpdate: { #classVars -> #(#Added) } ] raise: InvalidDeclaration.
 	self should: [ class primUpdate: { #classVars -> #(#Limit) } ] raise: InvalidDeclaration.
 	self should: [ class primUpdate: { #classVars -> #(#Twice #Twice) } ] raise: InvalidDeclaration.
-	self should: [ class primUpdate: { #classVars -> #('once Later') } ] raise: InvalidDeclaration.
+	class primUpdate: { #classVars -> #('once Later') }.
+	self assert: ((class class >> #initializeDeclaredBindings) sourceCode endsWith: 'Later := WriteOnce rule: nil').
+	self should: [ class classVarNamed: 'Later' ] raise: UnboundBinding.
+	self deny: (class classVarIsBound: 'Later').
+	class classVarNamed: 'Later' put: #first.
+	self assert: (class classVarIsBound: 'Later').
+	self assert: #first equals: (class classVarNamed: 'Later').
 	self deny: (class classVariableNames anySatisfy: [ :each | each asSymbol == #Twice ]).
 	self should: [ class primUpdate: { #classInstVars -> #(#extra) } ] raise: InvalidDeclaration.
 	self should: [ class primUpdate: { #instVars -> #(#gamma) } ] raise: InvalidDeclaration.

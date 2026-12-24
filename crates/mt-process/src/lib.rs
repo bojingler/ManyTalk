@@ -106,6 +106,7 @@ pub mod attempt;
 pub mod family;
 mod frame;
 pub mod level0;
+mod rules;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -122,8 +123,8 @@ pub use attempt::{
 };
 pub use frame::{
     AtomicPhase, ChildPhase, ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef, FrameStack,
-    Level0Phase, Marker, NativeKind, NestedPhase, Pending, ReExecuteWait, ScopePhase, TempLocation,
-    Termination,
+    Level0Phase, Marker, NativeKind, NestedPhase, Pending, ReExecuteWait, RuleScope, ScopePhase,
+    TempLocation, Termination,
 };
 pub use level0::{DropCause, LEVEL0_SLOTS, Level0Issue, Level0Ref, Level0State, Level0Table};
 pub use mt_authority::PendingKey;
@@ -153,6 +154,13 @@ pub enum ProcessKind {
         /// The slot of the owner's table the attempt occupies.
         slot: u8,
     },
+    /// A logical process during the evaluation of a write-once binding's initialization rule
+    /// (§4.9.5; ADR-021 F.1's amendment), or a structured child created during one: outside a
+    /// transaction `Interpreter::run_for` runs it in the mode that refuses what a transaction
+    /// refuses ([`Process::rule_restricts`]). Set by the primitive that begins the evaluation and
+    /// restored by the drop hook of its [`NativeKind::RuleExtent`] frame, so that ordinary
+    /// execution tests nothing more than the kind it tested before.
+    Rule,
 }
 
 impl ProcessKind {
@@ -167,7 +175,7 @@ impl ProcessKind {
     pub const fn shell_slot(self) -> Option<u8> {
         match self {
             ProcessKind::Shell { slot, .. } => Some(slot),
-            ProcessKind::Logical => None,
+            ProcessKind::Logical | ProcessKind::Rule => None,
         }
     }
 }
@@ -516,6 +524,10 @@ pub struct Process {
     pub dyn_bindings: Vec<(Oop, Oop)>,
     /// Process-local storage: `(ProcessLocal object, value)` (§6.4).
     pub proc_local: Vec<(Oop, Oop)>,
+    /// The write-once facilities whose rules were being evaluated by the creator of this
+    /// structured child (§4.9.4: a rule's structured descendants are part of its evaluation), set
+    /// when the child materialises; empty for every other process.
+    pub rules: Vec<Oop>,
     /// Active handler activations, innermost last.
     pub handlers: Vec<HandlerActivation>,
     /// The id of the attempt the process runs in (`None` outside transactions): the one-load
@@ -636,6 +648,7 @@ impl Process {
             cancel: Cancellation::new(),
             dyn_bindings: Vec::new(),
             proc_local: Vec::new(),
+            rules: Vec::new(),
             handlers: Vec::new(),
             txn: None,
             attempt: None,
@@ -684,6 +697,7 @@ impl Process {
             cancel: _,
             dyn_bindings: _,
             proc_local: _,
+            rules: _,
             handlers: _,
             txn,
             attempt,
@@ -747,6 +761,7 @@ impl Process {
         self.alloc_authorities.clear();
         self.dyn_bindings.clear();
         self.proc_local.clear();
+        self.rules.clear();
         self.handlers.clear();
         self.object = Oop::NULL;
         self.reserved_exhaustion = Oop::NULL;
@@ -865,6 +880,14 @@ impl Process {
                 // it — the block's return, a non-local return, an unwind, a cancellation.
                 NativeKind::Level0Without => {
                     self.level0_off = self.level0_off.saturating_sub(1);
+                }
+                // §4.9.5: a rule's extent ends, whatever ends it, and its restriction with it.
+                NativeKind::RuleExtent { outer, .. } => {
+                    self.kind = if outer {
+                        ProcessKind::Rule
+                    } else {
+                        ProcessKind::Logical
+                    };
                 }
                 NativeKind::AccessWait { queue, ticket } => {
                     if let Some(exit) = &self.access_exit {
@@ -1286,6 +1309,7 @@ impl Process {
             visitor(k);
             visitor(v);
         }
+        self.rules.iter_mut().for_each(&mut *visitor);
         for h in &mut self.handlers {
             visitor(&mut h.exception);
         }

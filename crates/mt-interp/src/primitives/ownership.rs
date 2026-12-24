@@ -2756,6 +2756,14 @@ pub fn lease_return(
     Ok(PrimResult::Return(call.receiver(process)))
 }
 
+/// Whether the running code is a write-once rule outside a transaction whose process held its
+/// leases before the evaluation (§4.9.5): it may do with them what a transaction may. A
+/// structured child that is part of the evaluation holds leases of the evaluation instead, as a
+/// member of a transaction's family does, and uses them as outside.
+fn holds_outer_lease_in_rule(process: &Process) -> bool {
+    process.rules.is_empty() && process.rule_restricts()
+}
+
 /// `AllocationLease >> temporaryDisjointRangesOf:specifications:`, `temporarySlotsOf:indices:`
 /// inside an attempt (`leaseTemporaryFootprints`; ADR-020 H.5, O; §4.23.8: "available only as
 /// part of transaction-compatible collection authority setup"; D35, question 8; slice WS-A10.2):
@@ -2775,7 +2783,8 @@ pub fn lease_temporary_footprints_in_attempt(
     let Some(handle) = interp.allocation_lease_of(heap, call.receiver(process)) else {
         return Ok(PrimResult::Fail);
     };
-    if process.attempt.is_none() || handle.holder.0 != process.pid {
+    let in_attempt = process.attempt.is_some() || holds_outer_lease_in_rule(process);
+    if !in_attempt || handle.holder.0 != process.pid {
         return crate::allocation::temporary_footprints(interp, heap, process, call, handle);
     }
     let current = match process.authority.family {
@@ -2803,7 +2812,7 @@ pub fn lease_temporary_footprints_in_attempt(
             process,
             call,
             global_names::TRANSACTION_EFFECT_ERROR,
-            "temporary footprints over an allocation lease held from outside the transaction, inside a transaction: available only over the transaction's own leases, as part of a transaction-compatible collection's authority setup (§4.23.8; ADR-020 H.5)",
+            "temporary footprints over an allocation lease held from outside the transaction, inside a transaction or the initialization rule of a write-once binding (§4.9.5): available only over the transaction's own leases, as part of a transaction-compatible collection's authority setup (§4.23.8; ADR-020 H.5)",
         );
     }
     crate::allocation::temporary_footprints(interp, heap, process, call, handle)

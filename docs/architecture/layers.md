@@ -159,7 +159,8 @@ Code inside a transaction's attempt is compiled too (D.3; WS-J3b1 on arm64, WS-J
 - **Modes.** The mode is a compile-time parameter of the templates (`Plain`, `InAttempt`), as `M`
   is of `step::<M>`. A method is compiled once per mode it runs in, each a code-table entry of its
   own. Bit 31 of a frame's code field marks `InAttempt` code, so that no stamp a send writes or a
-  return trusts joins code of two modes.
+  return trusts joins code of two modes. A write-once rule outside a transaction (`InRule<M>`, §4.9.5)
+  runs the code of its `M`, whose primitive calls go through the mode's send and so meet its gate.
 - **Entry.** `run_for`'s attempts' arm (`run_in_attempt`) runs `run_jit::<InAttempt>`, which
   compares the attempt's code epoch inline at a cache's hit, a backward jump and a sealed
   binding's read.

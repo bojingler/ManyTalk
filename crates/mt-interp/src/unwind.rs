@@ -486,6 +486,10 @@ impl Interpreter {
             }
             // ADR-022 N.1 (slice WS-L1.2): `withoutLevelZeroDo:`'s block returned its value here.
             NativeKind::Level0Without => self.step_level0_without(process, index),
+            // §4.9.4, §4.9.5: an initialization rule answered its value here.
+            NativeKind::RuleExtent { scope, .. } => {
+                self.step_rule_extent(heap, process, index, scope)
+            }
             // ADR-022 N.2, F.4 (slice WS-L1.2): a continuation held at `#level0Issued` or
             // `#level0Rewound` arrives there again.
             NativeKind::Level0Checkpoint { checkpoint } => {

@@ -352,6 +352,32 @@ pub enum NativeKind {
         /// The checkpoint's index in `mt_interp::level0::CHECKPOINTS`.
         checkpoint: u8,
     },
+    /// The extent of an initialization rule (§4.9.4, §4.9.5; ADR-021 F.1's amendment),
+    /// marked [`Marker::RuntimeCleanup`]: pushed over the send whose primitive evaluates the rule
+    /// of `facility`, the rule above it; the rule's value returns here and the frame answers it.
+    /// While the frame is on the stack the evaluation is in progress in the process
+    /// ([`Process::evaluates`](crate::Process::evaluates)). Its drop hook restores the process's
+    /// kind on every exit, so the restriction of a write-once rule ends with it.
+    RuleExtent {
+        /// The facility whose rule is evaluated; `Oop::NULL` for [`RuleScope::Deferred`].
+        facility: Oop,
+        /// What the extent is.
+        scope: RuleScope,
+        /// Whether the process was of kind [`ProcessKind::Rule`](crate::ProcessKind::Rule) when
+        /// the extent began.
+        outer: bool,
+    },
+}
+
+/// What a [`NativeKind::RuleExtent`] frame delimits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuleScope {
+    /// The rule of a write-once binding: held to the effect rules of a transaction (§4.9.5).
+    WriteOnce,
+    /// The block of a `Transaction afterCommit:` sent during a write-once rule outside a
+    /// transaction. A transaction would defer it and then run it unrestricted, so it runs at
+    /// once and unrestricted; the send answers `nil`.
+    Deferred,
 }
 
 /// The phase of a speculative attempt's [`NativeKind::Level0Boundary`] frame (ADR-022 C.4, N.2;
@@ -774,6 +800,7 @@ impl NativeKind {
                 visitor(selector);
                 visitor(lookup_class);
             }
+            NativeKind::RuleExtent { facility, .. } => visitor(facility),
             NativeKind::ScopeExit {
                 phase:
                     ScopePhase::Exit {

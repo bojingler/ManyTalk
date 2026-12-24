@@ -32,5 +32,10 @@ Warning and Notification with the Transcript's deferral, and the forwarding) all
 Stage 6 adds one leg (ADR-020 R.3; docs/conformance.md 'Stage 6 plan'): F-34.3-090's silent
 recovery of a second transaction that meets a closed child's transaction-local grant
 (ConformanceRetryTest, order conflictRecoveryAcrossALocalGrant), which WS-D6 wrote in M6's round
-1 and which runs since WS-A10.2 (the plans' grants inside attempts) joined WS-F4.1."
-Package { #name : #'Conformance-Transactions', #requires : [ #SUnit, #'Kernel-Transactions', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer', #'Kernel-Structured' ] }
+1 and which runs since WS-A10.2 (the plans' grants inside attempts) joined WS-F4.1.
+
+0.10.0 adds the rows of class-side bindings, whose guarantees are a transaction's (§4.9.3-4.9.5):
+ConformanceWriteOnceTest the first store, its races and its reads (F-34.3-462 to -474, -486 to -490),
+ConformanceInitializationRuleTest what a rule may read and do (F-34.3-475 to -483), over the harness
+ConformanceBindingCase and the actor ConformanceRuleActor."
+Package { #name : #'Conformance-Transactions', #requires : [ #SUnit, #'Kernel-Transactions', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer', #'Kernel-Structured', #'Kernel-Actors' ] }

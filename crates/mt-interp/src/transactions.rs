@@ -656,6 +656,10 @@ pub trait Mode: Copy + 'static {
     /// `false` by default and on all four (`Plain`, [`InAttempt`], [`Level0`], [`Speculative`]);
     /// [`Level0Chain`], slice WS-L2.1's, sets it.
     const CHAIN: bool = false;
+    /// Whether this is the mode of a write-once rule outside a transaction (§4.9.5;
+    /// [`crate::rules::InRule`]): its send refuses what an attempt's gate refuses — a constant, so
+    /// that ordinary execution carries nothing of it. `false` by default.
+    const IN_RULE: bool = false;
     /// The mode compiled code runs in for it (ADR-036 D.1, D.3; slice WS-J3b1): `Plain`'s and
     /// [`InAttempt`]'s are compiled, `run_jit::<M>` running each in its own code; Level 0's
     /// modes run interpreted (D.4 (b)). `None` by default.
@@ -1702,14 +1706,17 @@ pub fn prim_transaction_is_active(
 /// fails into the method body, which checks that `aBlock` is a block of no argument
 /// (`InvalidArgument` otherwise) and evaluates it at once, so that library code needs no test.
 /// The registration inside an attempt is [`prim_after_commit_in_attempt`], the row's
-/// `fun_in_attempt` (C.1): ordinary execution tests nothing.
+/// `fun_in_attempt` (C.1). During a write-once rule outside a transaction it evaluates the block
+/// itself, free of the rule's restriction (`Interpreter::defer_in_rule`; §4.9.5).
 pub fn prim_after_commit(
-    _: &mut Interpreter,
-    _: &mut Heap,
-    _: &mut Process,
-    _: &PrimCall,
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
 ) -> Result<PrimResult, VmError> {
-    Ok(PrimResult::Fail)
+    interp
+        .defer_in_rule(heap, process, call)
+        .unwrap_or(Ok(PrimResult::Fail))
 }
 
 /// `Transaction class >> afterCommit: aBlock` inside an attempt (ADR-019 H.4; §30.3; WS-T1.3):

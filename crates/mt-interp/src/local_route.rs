@@ -129,6 +129,17 @@ impl Interpreter {
         if heap.local_attached() == Some(process.pid) && !heap.local_quiet() {
             mt_heap::local_note_native(native_kind_name(&kind));
         }
+        if process.kind == mt_process::ProcessKind::Rule {
+            // §4.9.5: the native frames' sends are the rule's mode's. A rule is no hot path: the
+            // rest of the audit is as below.
+            if read || heap.local_blocked() {
+                return self.step_native::<crate::rules::InRule<On>>(heap, process, index, kind);
+            }
+            self.local_freeze_for(heap, process, mt_heap::FreezeCause::Native);
+            let step = self.step_native::<crate::rules::InRule<On>>(heap, process, index, kind);
+            heap.local_unblock();
+            return step;
+        }
         if read || heap.local_blocked() {
             return self.step_native::<On>(heap, process, index, kind);
         }

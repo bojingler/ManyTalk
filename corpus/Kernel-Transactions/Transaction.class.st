@@ -211,11 +211,21 @@ Transaction class >> isActive [
 	^ false
 ]
 
+{ #category : #testing }
+Transaction class >> restrictsEffects [
+	"Whether the running code may only do what a transaction may do, so that a forbidden operation
+	signals TransactionEffectError: inside a transaction, and in the initialization rule of a
+	write-once binding wherever it is evaluated (§4.9.5)."
+	<primitive: #effectsRestricted>
+	^ self isActive
+]
+
 { #category : #effects }
 Transaction class >> afterCommit: aBlock [
 	"Run aBlock, a block of no argument, after the outer transaction commits, in registration
 	order and in the committing process, before atomic: answers; outside a transaction, evaluate
-	it at once, so that library code needs no test (ADR-019 H.4; §30.3). A retry or an abort
+	it at once, so that library code needs no test (ADR-019 H.4; §30.3) — in the initialization rule
+	of a write-once binding too, free of the rule's restriction (§4.9.5). A retry or an abort
 	drops the registration, so aBlock runs once, for the attempt that committed, and never for
 	an aborted transaction. Answers nil: a deferred effect has no answer inside the transaction.
 	Inside a transaction the primitive registers aBlock; outside one it fails into this body,

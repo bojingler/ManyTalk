@@ -75,7 +75,8 @@ pub fn process_name(
 /// (`Interpreter::send_in`: the rest of the step that ended the attempt, a `Process.txn` a test
 /// set by hand) — under broader Level 0's chain too, whose record is no transaction's and which
 /// never sets `Process.txn` (ADR-028 B.6; the review of slice WS-L2.1, finding 2 and its N2: the
-/// chain mode runs `processName` through this column).
+/// chain mode runs `processName` through this column). A write-once rule is held to the same
+/// outside a transaction (§4.9.5).
 fn refuse_other_process(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -84,7 +85,10 @@ fn refuse_other_process(
 ) -> Option<PrimResult> {
     let receiver = call.receiver(process);
     let in_attempt = process.txn.is_some() && process.attempt.is_some();
-    if !in_attempt || receiver == process.object || !is_process(interp, heap, receiver) {
+    if !(in_attempt || process.rule_restricts())
+        || receiver == process.object
+        || !is_process(interp, heap, receiver)
+    {
         return None;
     }
     process.stack.truncate(call.base - 1);
@@ -93,7 +97,7 @@ fn refuse_other_process(
             heap,
             process,
             crate::placeholders::global_names::TRANSACTION_EFFECT_ERROR,
-            "the name, priority or termination of another process inside a transaction: another execution's state, which joins no validation of the transaction (ADR-019 H.1)",
+            "the name, priority or termination of another process inside a transaction or the initialization rule of a write-once binding (§4.9.5): another execution's state, which joins no validation of the transaction (ADR-019 H.1)",
             mt_process::FaultCompletion::PushValue,
         ) {
             Some(step) => PrimResult::Control(step),

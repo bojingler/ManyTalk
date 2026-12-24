@@ -118,8 +118,8 @@ use mt_ledger::{
     Settled, Topology, flags,
 };
 use mt_process::{
-    Cancellation, ExitTransfer, FrameKind, Marker, NativeKind, Pending, Process, ScopePhase,
-    Termination, WaitReason,
+    Cancellation, ExitTransfer, FrameKind, Marker, NativeKind, Pending, Process, ProcessKind,
+    ScopePhase, Termination, WaitReason,
 };
 use mt_sched::Reach;
 
@@ -182,32 +182,47 @@ fn failure_class(kind: ScopeKind) -> usize {
 // ---------------------------------------------------------------------------------------------
 
 impl Interpreter {
-    /// The owner's dynamic bindings as a runtime-protected Array of key/value pairs (ADR-018
-    /// E.9: the scope snapshots them once, every child starts from the snapshot), or `nil` when
-    /// it has none.
+    /// What every structured child of the owner starts from (ADR-018 E.9: the scope snapshots it
+    /// once), as a runtime-protected Array: the number of the owner's dynamic bindings, their
+    /// key/value pairs, then the write-once facilities whose rules create the children (§4.9.4).
+    /// `nil` when there is neither.
     fn binding_snapshot(&mut self, heap: &mut Heap, process: &mut Process) -> Result<Oop, VmError> {
         let n = process.dyn_bindings.len();
-        if n == 0 {
+        let mut rules = 0;
+        if process.kind == ProcessKind::Rule {
+            process.rules_in_progress(&mut |_| rules += 1);
+        }
+        if n + rules == 0 {
             return Ok(self.nil);
         }
         let class = self.require_class(w::ARRAY)?;
         let snapshot = self.alloc(
             heap,
             process,
-            AllocRequest::pointers(class, 2 * n)
+            AllocRequest::pointers(class, 1 + 2 * n + rules)
                 .with_tag(Tag::RUNTIME)
                 .in_class(AllocationClass::Admission),
         )?;
+        rt_set_slot(heap, snapshot, 0, small(n as i64))?;
         for (i, &(key, value)) in process.dyn_bindings.iter().enumerate() {
-            rt_set_slot(heap, snapshot, 2 * i, key)?;
-            rt_set_slot(heap, snapshot, 2 * i + 1, value)?;
+            rt_set_slot(heap, snapshot, 1 + 2 * i, key)?;
+            rt_set_slot(heap, snapshot, 2 + 2 * i, value)?;
+        }
+        if rules != 0 {
+            // The allocation may have moved the facilities: read them again.
+            let mut facilities = Vec::with_capacity(rules);
+            process.rules_in_progress(&mut |facility| facilities.push(facility));
+            for (i, facility) in facilities.into_iter().enumerate() {
+                rt_set_slot(heap, snapshot, 1 + 2 * n + i, facility)?;
+            }
         }
         Ok(snapshot)
     }
 
     /// Adopts the inheritable bindings of `snapshot` for `child` (ADR-018 E.9, §6.2): a binding
     /// whose value passes the child's structured boundary rule is inherited; another is left
-    /// out, so its default shows. Allocates nothing.
+    /// out, so its default shows. The rules of the snapshot make the child part of their
+    /// evaluations (§4.9.4). Allocates nothing in the heap.
     fn inherit_bindings(
         &self,
         heap: &Heap,
@@ -218,15 +233,22 @@ impl Interpreter {
             return Ok(());
         }
         let pid = Pid(child.pid);
-        for i in 0..heap.len(snapshot) / 2 {
-            let key = rt_slot(heap, snapshot, 2 * i)?;
-            let value = rt_slot(heap, snapshot, 2 * i + 1)?;
+        let n = rt_slot(heap, snapshot, 0)?
+            .small_integer_value()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or(VmError::Layout("a binding snapshot without its count"))?;
+        for i in 0..n {
+            let key = rt_slot(heap, snapshot, 1 + 2 * i)?;
+            let value = rt_slot(heap, snapshot, 2 + 2 * i)?;
             if validate_structured(heap, &self.authority, value, pid, &[])
                 .verdict
                 .is_ok()
             {
                 child.bind(key, value);
             }
+        }
+        for i in 1 + 2 * n..heap.len(snapshot) {
+            child.join_rule(rt_slot(heap, snapshot, i)?);
         }
         Ok(())
     }
@@ -2435,7 +2457,7 @@ pub(crate) fn collection_run(
             "a parallel collection operation is #collect, #do or #collectTransfer",
         );
     };
-    if transactional && kind == ScopeKind::CollectTransfer {
+    if kind == ScopeKind::CollectTransfer && (transactional || process.rule_restricts()) {
         // ADR-020 H.7 (§11.9.6): region construction, escrow publication and handoff are no
         // closed-child merge — refused before effect, empty input included.
         return interp.signal_from_primitive(
@@ -2443,7 +2465,7 @@ pub(crate) fn collection_run(
             process,
             call,
             global_names::TRANSACTION_EFFECT_ERROR,
-            "parallelCollectTransfer: inside a transaction: region construction, escrow publication and the handoff of a transfer collection are no closed-child merge, so it is not transaction-compatible (§11.9.6; ADR-020 H.7)",
+            "parallelCollectTransfer: inside a transaction or the initialization rule of a write-once binding (§4.9.5): region construction, escrow publication and the handoff of a transfer collection are no closed-child merge, so it is not transaction-compatible (§11.9.6; ADR-020 H.7)",
         );
     }
     admit_operation(interp, heap, process, call, kind, None, 2, transactional)

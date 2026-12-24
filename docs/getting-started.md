@@ -302,6 +302,7 @@ as derived:
 | Form | Standard Smalltalk: bound in the class-side `initialize` | The shortcut: declared in the header, the plain name in methods |
 |---|---|---|
 | once | `Version := WriteOnce rule: [ StagedConformance current version ] asSafeCallable`; read `Version value` | `#classVars : [ 'once Version := [ StagedConformance current version ]' ]`; read `Version` |
+| once, no rule | `Settings := WriteOnce new`; a program's start `Settings value: aValue` | `'once Settings'`; `Settings := aValue` |
 | local | `Cache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable`; `Cache value at: #answer put: 42` | `'local Cache := [ Dictionary new ]'`; `Cache at: #answer put: 42` |
 | dynamic | `Current := DynamicBinding default: nil`; read `Current value` | `'dynamic Current := nil'`; read `Current` |
 | var | the classic class variable, a mutable cell (every plain one under a package's `#classVariables : #classic`) | `'var Hits'`; `Hits := Hits + 1` |
@@ -313,6 +314,12 @@ as derived:
   suits no class: an identity class's new instance is refused, and a value class answers `new`
   with `shouldNotImplement`; a value class's rule calls its factory (`[ self x: 0 y: 0 ]` for a
   factory `x:y:`, or `[ self new ]` where its class side defines `new` as one).
+- The rule of a `once` binding computes and nothing else: it may do what a transaction may do, and a
+  file, a socket, the clock, an actor send or a new process in it signals `TransactionEffectError`,
+  since two processes that read at the same time may both evaluate it. A value that needs such an
+  effect is declared without a rule, `once Settings`, and stored where the program starts:
+  `Settings := self readSettings`. A read before that signals `UnboundBinding`;
+  `self classVarIsBound: 'Settings'` asks without reading.
 - `var Hits` is a shared cell with a named writer (name it in the class comment); its stores accept
   shareable values only, and a compound update such as `Hits := Hits + 1` is atomic only inside
   `Transaction atomic:`.

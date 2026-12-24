@@ -327,6 +327,7 @@ instantiation — is compiled once per mode.
 | `Speculative` | a helper running a speculative attempt (M8.0) |
 | `Level0Chain` | a process with an open chain under `--level0=broad` (M9.0; ADR-028 B.5; WS-L2.1) |
 | `PlainLowLatency` | ordinary execution under `--low-latency`, `Plain`'s on twin (ADR-037 F.3; D195; WS-Y2) |
+| `InRule` of either | the rule of a write-once binding outside a transaction: that mode with the effect gate's refusals (§4.9.5; [part 7](syntax-sources-image.md#initialization-rules)) |
 
 - **Guarded access.** The barrier's `dispatch` tests the access mode's constant
   `AccessMode::GUARDED` first. It is false for `Plain` and `InAttempt`, whose instantiations the

@@ -105,8 +105,9 @@
 //! a default (`ProcessLocal default:`, as is `local Count` with `nil`); `dynamic Current := nil`
 //! is the default of the dynamic binding (`DynamicBinding default:`), so a block rule is refused
 //! there (a block would be the default itself, not evaluated); `once Default := [ self new ]` is
-//! the rule a `WriteOnce` evaluates in the reading process, so `once` requires a block rule. A
-//! rule without a form, a rule on `var` (bind a cell in the class-side `initialize`, as ADR-012
+//! the rule a `WriteOnce` evaluates in the reading process, so a `once` rule is a block; `once
+//! Settings` declares no rule, and a read before the first store signals `UnboundBinding`
+//! (§4.9.4). A rule without a form, a rule on `var` (bind a cell in the class-side `initialize`, as ADR-012
 //! refuses `| var x := 1 |`), a form or a rule on an instance variable (`#instVars`), a name
 //! declared twice and a malformed rule (one that is not one expression) are errors with the
 //! entry's file position. Conservative refusals, recorded in ADR-021's notes of slice WS-B7.1.
@@ -656,14 +657,6 @@ fn scan_declarations(text: &str) -> std::result::Result<Vec<ParsedDeclaration>, 
                     rule_offset.unwrap_or(name_token.span.start),
                     format!(
                         "the rule of the dynamic binding {name} is its default value, not a block: write a literal or a parenthesised expression (ADR-021 F.1)"
-                    ),
-                );
-            }
-            (ClassSideForm::Once, None) => {
-                return fail(
-                    name_token.span.start,
-                    format!(
-                        "a once binding declares its rule: `once {name} := [ ... ]` (ADR-021 F.1)"
                     ),
                 );
             }
@@ -3347,6 +3340,7 @@ Registry >> count [ ^ count ]
 		'dynamic Current := nil',
 		'once Default := [ self new ]',
 		'local Count',
+		'once Settings',
 		'local Zero := 0',
 		'dynamic Mode := #strict',
 		'local Table := (Dictionary new: 4)',
@@ -3362,8 +3356,8 @@ Registry >> count [ ^ count ]
         assert_eq!(
             class.class_vars,
             [
-                "Cache", "Current", "Default", "Count", "Zero", "Mode", "Table", "Negative",
-                "Shape", "Bytes", "Text", "Lazy"
+                "Cache", "Current", "Default", "Count", "Settings", "Zero", "Mode", "Table",
+                "Negative", "Shape", "Bytes", "Text", "Lazy"
             ]
         );
         assert_eq!(class.class_inst_vars, ["tally", "mode", "hits", "origin"]);
@@ -3388,6 +3382,7 @@ Registry >> count [ ^ count ]
                 ("Current", Dynamic, Some(("nil", false))),
                 ("Default", Once, Some(("[ self new ]", true))),
                 ("Count", Local, None),
+                ("Settings", Once, None),
                 ("Zero", Local, Some(("0", false))),
                 ("Mode", Dynamic, Some(("#strict", false))),
                 ("Table", Local, Some(("(Dictionary new: 4)", false))),
@@ -3411,7 +3406,7 @@ Registry >> count [ ^ count ]
             cache.content.slice(text),
             "local Cache := [ Dictionary new ]"
         );
-        let lazy = &class.class_side[11];
+        let lazy = &class.class_side[12];
         assert_eq!(lazy.marker_span().unwrap().slice(text), "once  ");
         assert_eq!(
             lazy.rule_span.unwrap().slice(text),
@@ -3438,7 +3433,6 @@ Registry >> count [ ^ count ]
                 "'dynamic Current := [ nil ]'",
                 "is its default value, not a block",
             ),
-            ("'once Default'", "a once binding declares its rule"),
             (
                 "'once Default := 3'",
                 "must be a block, evaluated in the reading process",

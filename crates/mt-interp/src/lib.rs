@@ -196,6 +196,7 @@ pub mod placeholders;
 mod plans;
 pub mod primitives;
 pub mod retirement;
+pub mod rules;
 pub mod runtime;
 pub mod send;
 pub mod structured;
@@ -213,7 +214,7 @@ use mt_core::layout::special_objects;
 use mt_core::{ClassIndex, Oop, WorkerId};
 use mt_heap::{AllocError, Heap, Roots, Visit};
 use mt_ledger::{Capacities, CountingGovernor, Ledger};
-use mt_process::{Process, Termination, WaitReason};
+use mt_process::{Process, ProcessKind, Termination, WaitReason};
 use mt_sched::{Mode, Scheduler};
 use mt_values::{KnownClasses, Values};
 
@@ -1852,8 +1853,8 @@ impl Interpreter {
             }
         }
         loop {
-            let step = if process.kind.is_shell() {
-                self.run_speculative(heap, process, &mut left)
+            let step = if process.kind != ProcessKind::Logical {
+                self.run_unusual(heap, process, &mut left)
             } else if process.txn.is_some() {
                 self.run_in_attempt(heap, process, &mut left)
             } else if self.world.level0() {
@@ -1863,7 +1864,7 @@ impl Interpreter {
                 // `--low-latency` the quantum runs `Plain`'s on twin, interpreted or compiled —
                 // one test of the heap's switch per dispatch, never one per store; out of line,
                 // so that the off twins' arms below keep their code.
-                self.run_low_latency(heap, process, &mut left)
+                self.run_low_latency::<transactions::PlainLowLatency>(heap, process, &mut left)
             } else if self.world.jit() {
                 // ADR-036 B.1, D.1 (slice WS-J1a): with the session's JIT on, the `Plain` quantum
                 // runs in `run_jit`, compiled code where it can; one test of the session's flag.
@@ -1925,16 +1926,21 @@ impl Interpreter {
     /// where the quantum ends with the process inside an attempt (an `atomic:` begun in it,
     /// interpreted or compiled), the domain freezes first (D.3; RV-Y2's condition (a)).
     #[inline(never)]
-    fn run_low_latency(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+    fn run_low_latency<M: transactions::Mode>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        left: &mut u32,
+    ) -> Step {
         LOW_LATENCY_QUANTA.fetch_add(1, Ordering::Relaxed);
         let outer = heap.local_attached();
         if outer != Some(process.pid) {
             heap.local_attach(process.pid);
         }
         let step = if self.world.jit() {
-            self.run_jit::<transactions::PlainLowLatency>(heap, process, left)
+            self.run_jit::<M>(heap, process, left)
         } else {
-            self.run_mode::<transactions::PlainLowLatency>(heap, process, left)
+            self.run_mode::<M>(heap, process, left)
         };
         if process.txn.is_some() && !heap.local_quiet() {
             self.local_collect(heap, process, Some(mt_heap::FreezeCause::Attempt));
@@ -1946,6 +1952,26 @@ impl Interpreter {
             }
         }
         step
+    }
+
+    /// The steps of a process that is not simply a logical one, out of line: a speculative
+    /// attempt's shell, or a write-once rule's evaluation (§4.9.5), in the attempt's mode inside a
+    /// transaction and in [`rules::InRule`] outside one, under Level 0 too, where it issues no
+    /// attempt: the primitive that began it is a barrier (ADR-022 E.1).
+    #[inline(never)]
+    fn run_unusual(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+        use rules::InRule;
+        if process.kind.is_shell() {
+            self.run_speculative(heap, process, left)
+        } else if process.txn.is_some() {
+            self.run_in_attempt(heap, process, left)
+        } else if heap.low_latency() {
+            self.run_low_latency::<InRule<transactions::PlainLowLatency>>(heap, process, left)
+        } else if self.world.jit() && !self.world.level0() {
+            self.run_jit::<InRule<mt_authority::Plain>>(heap, process, left)
+        } else {
+            self.run_mode::<InRule<mt_authority::Plain>>(heap, process, left)
+        }
     }
 
     /// The steps of a speculative attempt's shell (ADR-022 C.4; [`transactions::Speculative`]),
@@ -2038,6 +2064,12 @@ impl Interpreter {
                 self.local_attempt_entry(heap, process);
             }
             exec::step::<transactions::InAttempt>(self, heap, process)
+        } else if process.kind == ProcessKind::Rule {
+            if heap.low_latency() {
+                exec::step::<rules::InRule<transactions::PlainLowLatency>>(self, heap, process)
+            } else {
+                exec::step::<rules::InRule<mt_authority::Plain>>(self, heap, process)
+            }
         } else if self.world.level0() {
             // ADR-037 F.3 (WS-Y2's review, carried by slice WS-Y3): Level 0's modes have no on
             // twin, as `run_level0` asserts.

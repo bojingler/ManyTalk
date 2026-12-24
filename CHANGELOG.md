@@ -51,6 +51,29 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   a child with private allocation, and in a process that is no structured child. It answered nil;
   `AllocationDomain defaultLease isNil` becomes
   `[ AllocationDomain defaultLease. false ] on: OwnershipError do: [ :e | e return: true ]`.
+- **A write-once binding has a value only when one was given to it** (§4.9.4; ADR-021 F.1). Reading a
+  `once` binding that has no rule and no value signals **`UnboundBinding`**, an `Error`, and leaves
+  the binding unbound; it answered `nil` and bound `nil` for good. A program that wants `nil` stores
+  it (`Settings := nil`, `aWriteOnce value: nil`); one that does not know whether the value is there
+  asks `isBound`, or `classVarIsBound: 'Settings'` for a class-side name.
+- **`once Settings` may be declared without a rule** (§4.9.4, §4.9.5), for a value the program gives
+  it: the first store binds it, every later one fails with `ImmutableError`. The standard form is
+  `Settings := WriteOnce new`.
+- **An initialization rule that reads its own binding ends** (§4.9.4). While the binding is unbound,
+  the read by its own rule signals **`RecursiveInitialization`**, an `UnboundBinding`, at that read:
+  directly, through the rule of another binding, or in a callback of a parallel collection the rule
+  runs. It evaluated the rule again without end. A rule that stores into its own binding is served:
+  the store is the first one, and the read answers it.
+- **The rule of a write-once binding has no external effect, whoever reads first** (§4.9.5). What a
+  transaction refuses signals `TransactionEffectError` at the operation outside a transaction too:
+  files, sockets, the clock and entropy, a send to an actor, the creation of a region, a
+  `SharedStorage` or a future, a task scope, a transfer collection, compiling and rebinding a name.
+  Outside a transaction such a rule ran, and it could run more than once when several processes read
+  at the same time. Write the initialization as ordinary code that performs the effect and makes the
+  first store: `once Settings` with `Settings := self readSettings` where the program starts, for
+  `once Settings := [ self readSettings ]`. A rule reads and writes shared cells, runs
+  `Transaction atomic:` and parallel collections as before, and what it shows in the `Transcript` is
+  shown. `Transaction restrictsEffects` answers whether the running code is held to this.
 
 ### Fixed
 
