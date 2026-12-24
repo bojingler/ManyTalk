@@ -1989,8 +1989,11 @@ impl AuthorityTables {
         }
         // §3.4.1, ADR-019 C.2: the issuer, which may run an attempt now, gets back the right to
         // write, and to read unless the grant left it that. A transaction-local grant returns
-        // within its family, whose order covers it; shared cells carry their orecs' versions
-        // (B.5). Under the write lock, before anyone finds the grant gone.
+        // within its family, whose order covers it. A grant over shared cells records nothing: an
+        // exclusive one's return releases its cells above the clock (B.5), but a sub-lease's
+        // return to the holder of an exclusive grant does not — the holder's cells are `Granted`,
+        // which carries no version —, a case ADR-019's amendment names as not covered. Under the
+        // write lock, before anyone finds the grant gone.
         if grant.class == GrantClass::Ordinary {
             for_each_part(&grant.coverage, &mut |part| match *part {
                 Coverage::Subtree(sub) | Coverage::Fresh(sub) | Coverage::Range { sub, .. } => {

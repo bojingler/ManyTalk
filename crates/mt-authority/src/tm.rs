@@ -1572,6 +1572,15 @@ pub fn read_version() -> u64 {
     GVC.load(Ordering::SeqCst)
 }
 
+/// Raises the global clock to `position` at least, so that every later [`read_version`] contains
+/// the event that recorded it (ADR-019 C.2, D.3): for an attempt that begins again because it
+/// cannot extend its view where it learns of the event ([`Tx::extend_past`] raises the clock
+/// itself). The event did not tick: without this the next attempt could sample the clock below the
+/// position and begin again for ever.
+pub fn raise_clock(position: u64) {
+    GVC.fetch_max(position, Ordering::SeqCst);
+}
+
 /// The commit clock of a writing commit (ADR-019 D.8; ADR-006 open question 4; §16.3): where
 /// [`Tx::commit_with`] takes the write version `wv` its releases start from (D.5 steps 2 and 5).
 /// Two variants exist, [`Tick`] (the default) and [`NoTick`]; the module documentation says why

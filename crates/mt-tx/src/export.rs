@@ -92,7 +92,8 @@
 //! own redo first, a read-set entry otherwise, validated with the attempt's other reads
 //! (`mt_facilities::failure`, "Reading in the attempt's view"). A read that cannot be made
 //! consistent — a failed extension, a hold beyond the wait budget — answers `Export::Retry`, and
-//! the boundary retries the attempt (`Interpreter::retry_attempt`, `RetryWait::None`): nothing of
+//! the boundary retries the attempt for the conflict the answer carries
+//! (`Interpreter::retry_attempt_for`; `RetryWait::None`; ADR-020 E.1–E.3): nothing of
 //! it is delivered, neither a description nor the minimal record (§19.2), and the next attempt's
 //! export delivers. Nothing of the retried export stays in the reservation, which is armed only at
 //! its delivery (ADR-020 F.5; WS-X1.2 had armed it at the export, so a retried export left the
@@ -111,6 +112,7 @@
 //! enclosing label: its stores fill the fresh `TransactionFailure` or the reservation it delivers,
 //! and its reads are of the frozen description.
 
+use mt_authority::tm::Conflict;
 use mt_authority::{Principal, Recipient};
 use mt_core::layout::{failure_description as fd, transaction_failure as tf, well_known_classes};
 use mt_core::no_alloc::NoAllocZone;
@@ -266,7 +268,7 @@ pub fn export(
     // exports nothing it computed with the old code — it retries under the new code instead,
     // and the failure, if it recurs, is exported from the next attempt.
     if code_epoch != interp.code_epoch() {
-        return Ok(Export::Retry);
+        return Ok(Export::Retry(Conflict::CodeChanged));
     }
     let own = Principal::of(&process.authority).domain();
     let receiving = if member {
@@ -315,7 +317,7 @@ pub fn export(
                 arming,
             },
             Encoded::Minimal(minimal) => Export::Minimal { minimal, arming },
-            Encoded::Retry => Export::Retry,
+            Encoded::Retry(conflict) => Export::Retry(conflict),
             Encoded::Exhausted => Export::Exhausted,
         })
     })();
@@ -358,7 +360,7 @@ pub fn reconstruct(
             description,
             arming,
         } => (arming, Some(description), None),
-        Export::Retry | Export::Exhausted => {
+        Export::Retry(_) | Export::Exhausted => {
             return Err(VmError::Layout(
                 "a retried or exhausted attempt delivers no failure (ADR-019 L.3, B.6; ADR-020 F.6)",
             ));
