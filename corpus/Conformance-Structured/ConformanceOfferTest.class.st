@@ -426,10 +426,11 @@ ConformanceOfferTest >> testAnAnswerPassesACapabilityAndNothingElse [
 
 { #category : #'tests - answers' }
 ConformanceOfferTest >> testALocalInnerRestartHidesAnOfferableOuterOne [
+	<conforms: 'F-34.3-691'>
 	"§19.12.3, 'Shadowing, filtering, and binding': 'a local restart hides its name from the offer, even
 	when an outer restart with that name is offerable'; §19.12.5: 'A name the offer does not list is
 	invalid, even when a restart with that name is live in the offering process'."
-	| log future offer |
+	| log var future offer |
 	log := self newLog.
 	future := [ ConformanceOfferTest askWithin: #localInside in: log ] futureSupervised.
 	offer := future awaitOutcomeOrOffer.
@@ -438,6 +439,9 @@ ConformanceOfferTest >> testALocalInnerRestartHidesAnOfferableOuterOne [
 	self assert: #InvalidAnswer equals: (ConformanceStructuredCase faultOf: [ offer answer: #useValue with: 1 ]).
 	offer decline.
 	self assert: #declined equals: (self dispositionOf: future).
+	future := [ ConformanceOfferTest askWithin: #localInside in: log ]
+		futureAnswering: (AnswerPlan on: Error choose: #useValue with: { 1 }).
+	self assert: #unanswered equals: (self dispositionOf: future).
 	self assert: #() asArray equals: (self entriesOf: log)
 ]
 
@@ -473,15 +477,19 @@ ConformanceOfferTest >> testAnOfferableInnerRestartHidesALocalOuterOne [
 
 { #category : #'tests - answers' }
 ConformanceOfferTest >> testOfTwoOfferableRestartsTheInnerIsBound [
+	<conforms: 'F-34.3-694'>
 	"§19.12.3: 'An answer reaches that same establishment and no other.'"
-	| log future offer |
+	| log var future offer |
 	log := self newLog.
 	future := [ ConformanceOfferTest askWithin: #none in: log ] futureSupervised.
 	offer := future awaitOutcomeOrOffer.
 	self assert: #(#useValue #other) asArray equals: (self namesOf: offer).
 	offer answer: #useValue with: 1.
 	self assert: 1 equals: future value.
-	self assert: #(#inner) asArray equals: (self entriesOf: log)
+	future := [ ConformanceOfferTest askWithin: #none in: log ]
+		futureAnswering: (AnswerPlan on: Error choose: #useValue with: { 2 }).
+	self assert: 2 equals: future value.
+	self assert: #(#inner #inner) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #'tests - answers' }
@@ -540,4 +548,28 @@ ConformanceOfferTest >> testAConditionKeptBeyondItsHandlerTakesNoAnswer [
 			start value.
 			kept offer answer: #useValue with: 3.
 			self assert: 3 equals: future value ]
+]
+
+{ #category : #'tests - answers' }
+ConformanceOfferTest >> testAPlanComesBeforeTheChannel [
+	"§19.12.4, the order of the steps: an applicable plan entry is applied and nothing is posted; without one
+	the process posts its offer. The entry applies once, so the plan answers the first of two failures and
+	the creator the second. An entry for another class applies to none."
+	| log future seen |
+	log := self newLog.
+	seen := OrderedCollection new.
+	future := [ { ConformanceOfferTest askIn: log. ConformanceOfferTest askIn: log } asReadOnlyCopy ]
+		futureUnder: CapturePlan supervised , (AnswerPlan on: Error choose: #skip with: #() times: 1).
+	self
+		assert: #(#skipped 7) asArray
+		equals: ([ future value ]
+			on: RestartOffered
+			do: [ :offer |
+				seen add: (self entriesOf: log).
+				offer answer: #useValue with: 7 ]) asArray.
+	self assert: { #(#asked #unwound #asked) asArray } equals: seen asArray.
+	self assert: 8 equals: ([ ([ ConformanceOfferTest askIn: log ]
+			futureUnder: CapturePlan supervised , (AnswerPlan on: ZeroDivide choose: #skip with: #())) value ]
+				on: RestartOffered
+				do: [ :offer | offer answer: #useValue with: 8 ])
 ]

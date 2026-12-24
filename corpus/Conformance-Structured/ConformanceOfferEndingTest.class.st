@@ -1,8 +1,8 @@
 "The rows of §34.3 on how an offer ends without an answer, or with one that comes too late (§19.12.8 to
-§19.12.11; ADR-041 I.3, I.4, J.3): the child is cancelled (F-34.3-684, F-34.3-738, F-34.3-739),
-a supervised collection is left through a handler (F-34.3-685, F-34.3-686, F-34.3-736), the
-channel closes (F-34.3-737, F-34.3-740). Then what an offer has to do with transactions (F-34.3-749,
-F-34.3-750).
+§19.12.11; ADR-041 I.3, I.4, J.3): the child is cancelled (F-34.3-684, F-34.3-687, F-34.3-738,
+F-34.3-739), a supervised collection is left through a handler (F-34.3-685, F-34.3-686, F-34.3-736),
+the channel closes (F-34.3-737, F-34.3-740). Then what an offer has to do with transactions
+(F-34.3-749, F-34.3-750), and that an answered re-execution is a new one (F-34.3-751).
 
 Where an offer waits decides how a cancellation ends it. askIn: of ConformanceOfferTest waits outside every
 cleanup block, and the offer is withdrawn. cleanUpAskingIn: waits inside one, where no request is
@@ -244,17 +244,31 @@ ConformanceOfferEndingTest >> testARequestBeforeThePostingLeavesNothingToPost [
 
 { #category : #'tests - cancellation' }
 ConformanceOfferEndingTest >> testACleanupBlockOfACancelledChildMakesNoLiveOffer [
-	"§19.12.4: 'Step 2 is omitted for a process whose cancellation control transfer is under way'. The offer
-	of the cleanup block lapses as unanswered, though the channel is open."
-	| log task outcome |
-	log := self newLog.
-	task := Task executeSupervised: [ ConformanceOfferEndingTest spinThenCleanUpAskingIn: log ].
-	self waitUntil: [ (log at: 1) > 0 ].
-	task cancel.
-	outcome := task awaitOutcomeOrOffer.
-	self assert: (outcome isKindOf: Outcome).
+	<conforms: 'F-34.3-687'>
+	"§19.12.4: 'Step 2 is omitted for a process whose cancellation control transfer is under way'. Step 1 is
+	not: an applicable plan entry is applied, the cleanup goes on, and the cancellation completes. Without
+	one the offer lapses as unanswered, though the channel is open."
+	| supervised var outcome |
+	supervised := [ :plan :log |
+		| task |
+		task := Task
+			execute: [ ConformanceOfferEndingTest spinThenCleanUpAskingIn: log ]
+			under: plan.
+		self waitUntil: [ (log at: 1) > 0 ].
+		task cancel.
+		outcome := task awaitOutcomeOrOffer.
+		self assert: (outcome isKindOf: Outcome).
+		self entriesOf: log ].
+	self
+		assert: #(#running #asked #inner #outer) asArray
+		equals: (supervised value: CapturePlan supervised value: self newLog).
 	self assert: #unanswered equals: (self lapsedOfferOf: outcome) disposition.
-	self assert: #(#running #asked #inner #outer) asArray equals: (self entriesOf: log)
+	self
+		assert: #(#running #asked #skipped #inner #outer) asArray
+		equals: (supervised
+			value: CapturePlan supervised , (AnswerPlan on: Error choose: #skip with: #())
+			value: self newLog).
+	self assert: outcome isCancelled
 ]
 
 { #category : #'tests - cancellation' }
@@ -564,4 +578,41 @@ ConformanceOfferEndingTest >> testATransactionsCollectionTakesNoChannel [
 					[ each value. #allowed ] on: TransactionEffectError do: [ :e | e return: #refused ] ]) ].
 	self assert: 0 equals: (log at: 1).
 	self assert: (self childrenOf: before) equals: (self childrenOf: self ledgerFootprint)
+]
+
+{ #category : #fixtures }
+ConformanceOfferEndingTest class >> increment: aCell thenAsk: aName [
+	"A transaction's body: one more in aCell, then a failure with aName on offer."
+	aCell at: 1 put: (aCell at: 1) + 1.
+	^ [ Error signal: 'no entry' ] withRestart: aName offering: #() do: [ #skipped ]
+]
+
+{ #category : #'tests - transactions' }
+ConformanceOfferEndingTest >> testAnAnsweredReExecutionIsANewExecution [
+	<conforms: 'F-34.3-751'>
+	"§19.12.11, 'Answered re-execution': 'Re-execution is a new execution: a new transaction, a new child, or
+	a new request. ... It is not resumption (§18.3). The earlier signal point is gone'. The first child has
+	unwound before the second begins, and the first transaction's store is not there for the second."
+	| log first second cell seen |
+	log := self newLog.
+	first := [ ConformanceOfferTest askIn: log ] futureSupervised.
+	first awaitOutcomeOrOffer decline.
+	second := [ ConformanceOfferTest askIn: log ]
+		futureAnswering: ((self lapsedOfferOf: first awaitOutcome) planChoosing: #skip).
+	self assert: #skipped equals: second value.
+	self assert: first isFailed.
+	self assert: #(#asked #unwound #asked #unwound) asArray equals: (self entriesOf: log).
+	cell := SharedStorage size: 1 initial: 0.
+	seen := OrderedCollection new.
+	self
+		assert: #skipped
+		equals: ([ Transaction atomic: [ ConformanceOfferEndingTest increment: cell thenAsk: #skip ] ]
+			on: Error
+			do: [ :failure |
+				seen add: (cell at: 1).
+				failure return: (Transaction
+					atomic: [ ConformanceOfferEndingTest increment: cell thenAsk: #skip ]
+					answering: (failure lapsedOffer planChoosing: #skip)) ]).
+	self assert: { 0 } equals: seen asArray.
+	self assert: 1 equals: (cell at: 1)
 ]

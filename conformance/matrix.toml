@@ -7102,8 +7102,8 @@ text = "an offer point reached in a cleanup block during the cancellation contro
 source = "spec/foundation_specification.md:15241"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testACleanupBlockOfACancelledChildMakesNoLiveOffer"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-688"
@@ -7145,8 +7145,8 @@ text = "with an offerable outer restart and a local inner restart of the same na
 source = "spec/foundation_specification.md:15245"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferTest>>testALocalInnerRestartHidesAnOfferableOuterOne"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-692"
@@ -7175,8 +7175,8 @@ text = "with two offerable restarts of the same name, an accepted answer and an 
 source = "spec/foundation_specification.md:15248"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferTest>>testOfTwoOfferableRestartsTheInnerIsBound"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-695"
@@ -7747,8 +7747,8 @@ text = "answered re-execution creating a new transaction or child rather than re
 source = "spec/foundation_specification.md:15305"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testAnAnsweredReExecutionIsANewExecution"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-752"
