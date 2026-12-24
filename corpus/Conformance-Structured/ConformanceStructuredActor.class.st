@@ -2,11 +2,12 @@
 whose turn lends storage the actor owns to a scope child and waits for a transfer that is still
 pending, so that closing the actor meets both at once. It logs into a SharedStorage given as the
 spawn arguments (cell 1 the count), through ConformanceStructuredCase's class-side helpers, one
-writer at a time."
+writer at a time. ConformanceTransferOfferTest uses it for a supervised transfer collection of a turn
+(§11.9.8), whose roots the actor keeps."
 Class {
 	#name : #ConformanceStructuredActor,
 	#superclass : #IdentityObject,
-	#instVars : [ 'log' ],
+	#instVars : [ 'log', 'kept' ],
 	#category : 'Conformance-Structured'
 }
 
@@ -55,4 +56,35 @@ ConformanceStructuredActor >> lendUntilClosed: aFlag releasing: aRelease [
 			under: (BorrowRequest exclusive: range).
 		scope join ].
 	ConformanceStructuredCase logEntry: #afterTheJoin in: theLog
+]
+
+{ #category : #turns }
+ConformanceStructuredActor >> collectAnswering: aBoard [
+	"A supervised transfer collection of the turn, which answers its one offer with 20 (§11.9.8). Answers
+	what the roots hold; the actor keeps them."
+	kept := [ ConformanceTransferOfferTest collect: #(#build #ask #build) on: aBoard ]
+		on: RestartOffered
+		do: [ :offer | offer answer: #useItem with: 20 ].
+	^ (kept collect: [ :root | root at: 1 ]) asReadOnlyCopy
+]
+
+{ #category : #turns }
+ConformanceStructuredActor >> writeCollected: aBoard [
+	"A later turn: the units that collectAnswering: obtained are the actor's. Answers how many."
+	1 to: kept size do: [ :i |
+		(aBoard at: i) unseal.
+		(kept at: i) at: 1 put: #written ].
+	^ kept count: [ :root | (root at: 1) == #written ]
+]
+
+{ #category : #turns }
+ConformanceStructuredActor >> superviseAProducer [
+	"What happens to a turn that creates a producer with an offer channel for a receiver of its own:
+	what the turn receives is the actor's (§19.12.12)."
+	| theLog |
+	theLog := log.
+	^ ConformanceStructuredCase faultOf: [
+		[ ConformanceSupervisedProducerTest ask: 'refused743' in: theLog ]
+			futureTransferTo: TransferReceiver new
+			under: CapturePlan supervised ]
 ]

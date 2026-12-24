@@ -14,10 +14,35 @@ ConformanceOfferWakeTest class >> askWhenHeld: aString in: aLog [
 	"askIn: of ConformanceOfferTest in a process named 'asking', as soon as the process named aString is
 	held at a checkpoint."
 	Processor activeProcess name: 'asking'.
-	[ RuntimeDiagnostics processes anySatisfy: [ :row |
-		(row at: 2) = aString and: [ (row at: 4) == #waiting and: [ (row at: 5) == #checkpoint ] ] ] ]
-			whileFalse: [ Processor yield ].
+	self waitUntil: aString waitsOn: #checkpoint.
 	^ ConformanceOfferTest askIn: aLog
+]
+
+{ #category : #fixtures }
+ConformanceOfferWakeTest class >> waitUntil: aString waitsOn: aKind [
+	"Yield until the process named aString is parked on a wait of aKind."
+	[ RuntimeDiagnostics processes anySatisfy: [ :row |
+		(row at: 2) = aString and: [ (row at: 4) == #waiting and: [ (row at: 5) == aKind ] ] ] ]
+			whileFalse: [ Processor yield ]
+]
+
+{ #category : #fixtures }
+ConformanceOfferWakeTest class >> claimIn: aLog [
+	"In a process that takes the name 'owner', claim from a producer that asks once this process is parked
+	in the claim, and that builds its result, after the answer, once it is parked there again. Answer what
+	the result holds."
+	| receiver flag |
+	Processor activeProcess name: 'owner'.
+	receiver := TransferReceiver new.
+	flag := SharedStorage size: 1 initial: 0.
+	[ ConformanceOfferWakeTest waitUntil: 'owner' waitsOn: #claim.
+	  ConformanceSupervisedProducerTest ask: 'asking' in: aLog thenWaitFor: flag ]
+		futureTransferTo: receiver
+		under: CapturePlan supervised.
+	[ [ (aLog at: 4) == #ran ] whileFalse: [ Processor yield ].
+	  ConformanceOfferWakeTest waitUntil: 'owner' waitsOn: #claim.
+	  flag at: 1 put: 1 ] future.
+	^ ([ receiver claim ] on: RestartOffered do: [ :offer | offer answer: #useItem with: 20 ]) first
 ]
 
 { #category : #fixtures }
@@ -53,6 +78,15 @@ ConformanceOfferWakeTest >> testAnOfferPostedWhileTheOwnerIsHeldBeforeItParks [
 				assert: #skipped
 				equals: (Task execute: [ ConformanceOfferWakeTest ownerWaitingAt: point in: log ]) value ].
 		self assert: #(#asked #unwound) asArray equals: (self entriesOf: log) ]
+]
+
+{ #category : #tests }
+ConformanceOfferWakeTest >> testAPostingAndAPublicationWakeAClaim [
+	"The recipient waits in one claim for two things, one after the other (§19.12.12)."
+	| log |
+	log := self newLog.
+	self assert: 20 equals: (Task execute: [ ConformanceOfferWakeTest claimIn: log ]) value.
+	self assert: #(#asked #unwound #ran) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }

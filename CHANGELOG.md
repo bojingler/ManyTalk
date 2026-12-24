@@ -129,6 +129,27 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   argument that does not fit is `InvalidAnswer`, another process gets `OwnershipError`. A scope whose
   body ends without `join` asks nobody, and the waiting child fails. Without supervision nothing
   changes.
+- **The producer of a transfer result asks as well** (§19.12.12, §11.9.8; ADR-041 K). Give
+  `futureTransferTo:under:`, `Task execute:transferTo:under:` or `parallelCollectTransfer:under:` the plan
+  `CapturePlan supervised`. `claim` signals `RestartOffered` while it waits, and the restart builds the
+  result in the producer from the answer's data:
+
+  ```smalltalk
+  receiver := TransferReceiver new.
+  [ [ TransferResult build: [ self parse: file ] ]
+      withRestart: #useText
+      offering: { #text -> #completedValue }
+      do: [ :text | TransferResult build: [ self parseText: text ] ] ]
+          futureTransferTo: receiver
+          under: CapturePlan supervised.
+  tree := [ receiver claim ] on: RestartOffered do: [ :offered | offered answer: #useText with: '()' ]
+  ```
+
+  `receiver awaitOutcomeOrOffer` answers the `LiveOffer` or an `EndpointOutcome`, which says `isReady`,
+  `isClaimed`, `isAbandoned`, `isFailed` or `isCancelled` and claims nothing. `abandon` ends the offer
+  with the endpoint, and an answer after it is `OfferStateError`. The receiver must be the creating
+  process's own: another one's, and any receiver in a turn of an actor, is `InvalidArgument`. A turn uses
+  `parallelCollectTransfer:under:`, which it may supervise.
 - **`RuntimeDiagnostics ledgerCounts` has two more elements**, the offer channels and the offers
   (ADR-041 I.1), and `processes` shows the wait kind `#offer`. A program that compares the size of the
   Array writes 17.

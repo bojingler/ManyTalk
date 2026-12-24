@@ -23,8 +23,8 @@ transfer-collection rows of §34.3.
   explicit allocation lease (BoundaryViolation), not in a sealed region (RegionSealed) nor in one
   that a child has borrowed whole (AccessSuspended); a region of the invoker's own, and a child's
   default lease, hold the result collection. The test of the explicit lease carries no ID: its row,
-  F-34.3-538, asks for a child with direct shared allocation too (§4.21.2). F-34.3-542 waits for the
-  offer channels of the callbacks (§11.9.8).
+  F-34.3-538, asks for a child with direct shared allocation too (§4.21.2). F-34.3-542, whose callbacks
+  have offer channels (§11.9.8), is ConformanceTransferOfferTest's.
 
 A callback's unit is in escrow once its endpoint is ready, which the ledger counts
 (waitForReadyEndpoints:); the handoff's effects are read from the ledger's endpoint and discard

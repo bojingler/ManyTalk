@@ -59,6 +59,7 @@ use super::{PrimCall, PrimResult, authorize_reads, fault, int_arg, read_argument
 use crate::answer_plans::{self, ChildEntry};
 use crate::capture::{self, CaptureSite, PlanError, TemplateError};
 use crate::placeholders::global_names;
+use crate::plans;
 use crate::runtime::{rt_bytes, rt_int, rt_set_slot, rt_slot, small, symbol_is};
 use crate::{Interpreter, VmError};
 
@@ -1129,7 +1130,23 @@ pub fn child_create(
         {
             return Ok(PrimResult::Fail);
         }
-        if rt_int(heap, transfer, transfer_receiver::RECIPIENT)? != Pid(process.pid).as_small() {
+        let mine =
+            rt_int(heap, transfer, transfer_receiver::RECIPIENT)? == Pid(process.pid).as_small();
+        // §19.12.12: the supervising execution and the receiving domain are one process. What a turn
+        // receives is its actor's.
+        if (!mine || process.authority.actor.is_some())
+            && plans::supervises(interp, heap, call.arg(process, 0))
+        {
+            return interp.signal_from_primitive(
+                heap,
+                process,
+                call,
+                global_names::INVALID_ARGUMENT,
+                "a producer with an offer channel takes a transfer receiver of the process that \
+                 creates it, and none of an actor (§19.12.12)",
+            );
+        }
+        if !mine {
             return interp.signal_well_known_from_primitive(
                 heap,
                 process,
@@ -1227,18 +1244,7 @@ pub fn child_create(
                 );
             }
         };
-    // §19.12.12: a supervised producer in transfer-result mode offers on its transfer receiver,
-    // which no version does yet.
     let supervised = plan.supervised;
-    if supervised && endpoint.is_some() {
-        return interp.signal_from_primitive(
-            heap,
-            process,
-            call,
-            global_names::INVALID_ARGUMENT,
-            "a child in transfer-result mode is not supervised by this version (§19.12.12)",
-        );
-    }
     let built = match capture::build_template(
         interp,
         heap,
@@ -1345,7 +1351,8 @@ pub fn child_create(
         };
         interp.scratch.push(handle);
         let principal = Pid(process.pid);
-        if supervised {
+        // The offers of a transfer-result producer are delivered on its receiver alone (§19.12.12).
+        if supervised && endpoint.is_none() {
             rt_set_slot(
                 heap,
                 handle,
@@ -1385,14 +1392,20 @@ pub fn child_create(
         },
     );
     drop(reservation);
-    if supervised {
+    let channel = supervised.then(|| {
         let channel = ledger.open_channel(Pid(process.pid));
         ledger.supervise_child(idx, channel);
-    }
+        channel
+    });
     if let Some(ep) = endpoint {
         // Checked bindable above; nothing ran in between (one acceptance, ADR-011 C.6).
-        let bound = ledger.bind_producer(ep, idx);
+        let bound = ledger.bind_producer(ep, idx, channel);
         debug_assert!(bound, "the endpoint was pending and unbound a moment ago");
+        if channel.is_some() {
+            let supervisor = small(Pid(process.pid).as_small());
+            let receiver = call.arg(process, 1);
+            rt_set_slot(heap, receiver, transfer_receiver::SUPERVISOR, supervisor)?;
+        }
     }
     interp.bind_handle_child(heap, handle, idx)?;
     if controlled {

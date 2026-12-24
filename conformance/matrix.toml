@@ -1629,8 +1629,8 @@ text = "a plan argument inadmissible for the callbacks rejecting `parallelCollec
 source = "spec/foundation_specification.md:14644"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testAnAnswerSuppliesNoStorage"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-340"
@@ -1639,8 +1639,8 @@ text = "a restart of a transfer-collection callback, answered by a plan or throu
 source = "spec/foundation_specification.md:14645"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testARestartThatAnswersAnOrdinaryValueFailsTheContract"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-341"
@@ -1649,8 +1649,8 @@ text = "a supervised `parallelCollectTransfer:`: an offer delivered at the opera
 source = "spec/foundation_specification.md:14646"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testOneHandoffFollowsTheAnswer"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-342"
@@ -1659,8 +1659,8 @@ text = "a declined offer of a transfer-collection callback: the callback failing
 source = "spec/foundation_specification.md:14647"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testADeclinedOfferFailsTheCollection"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-343"
@@ -1669,8 +1669,8 @@ text = "an offer handler that returns out of `parallelCollectTransfer:`: unfinis
 source = "spec/foundation_specification.md:14648"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testAHandlerThatLeavesDiscardsEveryUnitFirst"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-344"
@@ -1679,8 +1679,8 @@ text = "a sibling failure established while a transfer-collection callback await
 source = "spec/foundation_specification.md:14649"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testASiblingsFailureWithdrawsTheOffer"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-345"
@@ -1689,8 +1689,8 @@ text = "a supervised `parallelCollectTransfer:` invoked by an actor turn being a
 source = "spec/foundation_specification.md:14650"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testATurnAnswersAnOffer"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-346"
@@ -1699,8 +1699,8 @@ text = "answered re-execution after a failed `parallelCollectTransfer:`: new cal
 source = "spec/foundation_specification.md:14651"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testTheOperationAgainUnderAPlanBuildsEveryUnitAnew"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-047"
@@ -4732,8 +4732,8 @@ text = "`parallelCollectTransfer:` under `AllocationRequest private` with offer 
 source = "spec/foundation_specification.md:14956"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testAHandlerThatSealsTheSelectedRegion"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-543"
@@ -7667,8 +7667,8 @@ text = "supervised creation of a transfer-result producer whose endpoint is not 
 source = "spec/foundation_specification.md:15297"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceSupervisedProducerTest>>testTheReceiverIsTheCreatorsOwn"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-744"
@@ -7677,8 +7677,8 @@ text = "`awaitOutcomeOrOffer` on a supervised transfer-result producer reporting
 source = "spec/foundation_specification.md:15298"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceSupervisedProducerTest>>testAReadyEndpointIsReportedWithoutItsResult"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-745"
@@ -7687,8 +7687,8 @@ text = "an offer delivered at a `claim` wait, with the endpoint remaining `Pendi
 source = "spec/foundation_specification.md:15299"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceSupervisedProducerTest>>testAnOfferIsDeliveredAtTheWaitOfClaim"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-746"
@@ -7697,8 +7697,8 @@ text = "abandonment of a `Pending` endpoint withdrawing its producer’s pending
 source = "spec/foundation_specification.md:15300"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceSupervisedProducerTest>>testAbandonmentWithdrawsTheOffer"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-747"
@@ -7707,8 +7707,8 @@ text = "an answer accepted before abandonment taking effect, the later abandonme
 source = "spec/foundation_specification.md:15301"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceSupervisedProducerTest>>testAnAnswerBeforeTheAbandonmentTakesEffect"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-748"
@@ -7717,8 +7717,8 @@ text = "a producer reaching an offer point after its `Pending` endpoint was aban
 source = "spec/foundation_specification.md:15302"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceSupervisedProducerTest>>testAfterTheAbandonmentNoOfferIsMade"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-749"

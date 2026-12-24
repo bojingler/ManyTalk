@@ -788,6 +788,9 @@ marked `Marker::Delivery`; while it is live its offer is not delivered again.
 - **A future, a task, a scoped result.** The observing primitive never parks in a process that
   supervises. It fails into its method, which loops over the primitive `offerAwait`: an offer or the
   outcome, whichever is first. `awaitOutcomeOrOffer` answers the same as data.
+- **A claim** (§19.12.12). `TransferReceiver >> claim` does the same over `endpointAwaitOffer`, which
+  parks on the endpoint. The handle names the supervising process, who must be the recipient. The
+  receiver's `awaitOutcomeOrOffer` answers the `LiveOffer` or an `EndpointOutcome`.
 - **A join, a collection, a reduction.** The `StructuredJoin` frame looks for an offer before it parks
   and sends from there (`deliver_from_join`). It gives its cancellation mask up while the handler runs
   (`JoinDelivery`) and takes it again when it is stepped next.
@@ -801,7 +804,9 @@ failed or was cancelled, and then closes the channel: their offers end as withdr
 The channel of a collection or reduction stays open until the operation has settled, so that a callback just
 before its offer point ends as cancelled too when a handler leaves.
 A process that supervised closes its channels in its settlement, before its outcome is published
-(`close_channels_of`).
+(`close_channels_of`). The endpoint of a supervised producer names the producer's channel, and the
+abandonment of a `Pending` endpoint, explicit or by the end of its recipient, closes it in the same
+event, under the endpoints' lock.
 
 ### Parallel collections and reductions
 

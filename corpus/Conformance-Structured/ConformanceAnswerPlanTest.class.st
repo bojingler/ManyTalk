@@ -687,31 +687,6 @@ ConformanceAnswerPlanTest >> testAnAnsweredCallbackHandsOverAUnit [
 	self assert: (self discardedUnitsOf: before) equals: (self discardedUnitsOf: after)
 ]
 
-{ #category : #'tests - transfer results' }
-ConformanceAnswerPlanTest >> testAnAnswerThatIsNoTransferResultFailsTheCollection [
-	"§11.9.8, the plan's half of F-34.3-340: 'whose block answers an ordinary value: the callback failing
-	its transfer-result contract, the collection failing, and the escrowed units of its siblings
-	discarded'."
-	| before target failure after |
-	before := self ledgerFootprint.
-	target := (self readyEndpointsOf: before) + 2.
-	failure := [ #(1 2 3)
-			parallelCollectTransfer: [ :each |
-				each = 2 ifTrue: [ ConformanceStructuredCase waitForReadyEndpoints: target ].
-				[ each = 2 ifTrue: [ ZeroDivide signal ].
-					TransferResult build: [ Array with: each ] ]
-						withRestart: #skip offering: #() do: [ #ordinary ] ]
-			answering: (AnswerPlan on: ZeroDivide choose: #skip with: #()).
-		nil ]
-		on: CollectionFailure
-		do: [ :signalled | signalled return: signalled ].
-	after := self ledgerFootprint.
-	self assert: 1 equals: failure failures size.
-	self assert: #(2) asArray equals: failure positions asArray.
-	self assert: (self discardedUnitsOf: before) + 2 equals: (self discardedUnitsOf: after).
-	self assert: (self endpointsOf: before) equals: (self endpointsOf: after)
-]
-
 { #category : #'tests - children' }
 ConformanceAnswerPlanTest >> testAPlanIsRefusedBeforeTheFirstOfManyChildren [
 	"§6.8.9, §19.12.6: the refusal is one of the operation's setup and comes before acceptance, so that none
@@ -737,20 +712,4 @@ ConformanceAnswerPlanTest >> testAPlanIsRefusedBeforeTheFirstOfManyChildren [
 		assert: (1 to: 8) asArray
 		equals: (run value: (AnswerPlan on: KeyNotFound choose: #use with: { 1. 2 })).
 	self assert: #(1 8 8) asArray equals: arrivals value
-]
-
-{ #category : #'tests - transfer results' }
-ConformanceAnswerPlanTest >> testATransferCollectionRefusesAPlanBeforeItStarts [
-	"§11.9.8, the plan's half of F-34.3-339: 'a plan argument inadmissible for the callbacks rejecting
-	parallelCollectTransfer: before any callback is accepted'."
-	| before |
-	before := self ledgerFootprint.
-	self assert: #BoundaryViolation equals: (ConformanceStructuredCase faultOf: [
-		#(1 2)
-			parallelCollectTransfer: [ :i |
-				Checkpoint reach: #bodyRan.
-				TransferResult build: [ Array with: i ] ]
-			answering: (AnswerPlan on: ZeroDivide choose: #use with: { Array new: 1 }) ]).
-	self assert: 0 equals: (RuntimeDiagnostics checkpointTrace count: [ :each | each == #bodyRan ]).
-	self assert: (self endpointsOf: before) equals: (self endpointsOf: self ledgerFootprint)
 ]

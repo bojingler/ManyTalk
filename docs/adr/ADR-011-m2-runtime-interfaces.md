@@ -486,7 +486,9 @@ transfer_unit            REGION (RegionDescriptor), UNIT (SmallInteger UnitId)  
 transfer_result          UNIT (transfer_unit), ROOT                                 -- tag VALUE, descriptor
 transfer_receiver        ENDPOINT (SmallInteger EndpointIdx or nil once terminal), RECIPIENT (SmallInteger pid),
                          STATE (#pending #ready #claimed #abandoned #failed #cancelled), RESULT (root oop after
-                         claim, FailureDescription, CancellationDescription or nil)
+                         claim, FailureDescription, CancellationDescription or nil), ORIGIN (ADR-018 A.1),
+                         SUPERVISOR (0.10.0, ADR-041 K: SmallInteger pid of the process that supervises the
+                         producer, or nil; written once, when the producer is accepted)
 process_object           PID, NAME (unchanged); M2 adds BAND (SmallInteger) for the own-process accessors
 ```
 
@@ -4757,6 +4759,13 @@ has a fourth parameter for that. No record changes its layout, and nothing alloc
   queue, as `Task >> cancel` would withdraw it, since that allocates; §15.6 leaves it open.
 - **The private endpoints of a transfer collection** are disposed of by their operation, which settles
   before its owner does. They are not concerned.
+
+**The offers of a supervised producer** (slice R7, ADR-041 K; §19.12.12). `EndpointRecord` has one field
+more, `channel`, the producer's offer channel, which `bind_producer` sets. An explicit abandonment and
+the sweep's first pass close it, under the endpoints' lock, in the event that makes a `Pending` endpoint
+`Abandoned`. The word and the wake follow as before. The handle has the slot `SUPERVISOR` (C.2): after
+the endpoint has settled its record is gone, and only the handle can say whether its producer was
+supervised, and by whom.
 
 **Tests.** Three had expected the producer to go on and deliver late, and are turned round: F-34.3-031's
 first order, F-34.3-197 (an actor closed while its turn waits for a transfer) and `mt-facilities`'

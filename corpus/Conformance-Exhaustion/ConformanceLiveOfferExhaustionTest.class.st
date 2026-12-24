@@ -35,7 +35,8 @@ ConformanceLiveOfferExhaustionTest >> records [
 
 { #category : #tests }
 ConformanceLiveOfferExhaustionTest >> testAnOfferThatCannotBePostedLapses [
-	"In a child of its own and in one of a scope. Nobody is asked, and no channel or offer is left."
+	"In a child of its own, in one of a scope and in the producer of a transfer result. Nobody is asked,
+	and no channel or offer is left."
 	| before |
 	before := self records.
 	self failThePostingDuring: [
@@ -57,6 +58,18 @@ ConformanceLiveOfferExhaustionTest >> testAnOfferThatCannotBePostedLapses [
 					[ scope join ] on: RestartOffered do: [ :offer | asked add: offer. offer answer: #skip ] ] ]
 			raise: ScopeFailure.
 		self assert: asked isEmpty ].
+	self failThePostingDuring: [
+		| receiver outcome |
+		receiver := TransferReceiver new.
+		[ [ Error signal: 'no entry' ]
+			withRestart: #skip
+			offering: #()
+			do: [ TransferResult build: [ Array new: 1 ] ] ]
+				futureTransferTo: receiver
+				under: CapturePlan supervised.
+		outcome := receiver awaitOutcomeOrOffer.
+		self assert: outcome isFailed.
+		self assert: outcome failureDescription isOfferOmitted ].
 	self assert: before equals: self records
 ]
 

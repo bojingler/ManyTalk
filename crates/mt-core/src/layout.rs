@@ -1661,8 +1661,12 @@ pub mod transfer_receiver {
     /// SmallInteger: the origin pid of a packed minimal record in [`RESULT`], or `nil` (layout
     /// version 5, ADR-018 A.1; see [`super::future_object::ORIGIN`]).
     pub const ORIGIN: usize = 4;
+    /// SmallInteger: the pid of the process that supervises the bound producer (§19.12.12; ADR-041
+    /// K; layout version 14), or `nil` without a producer or for an unsupervised one. Written once,
+    /// when the producer is accepted: after the endpoint has settled nothing else tells.
+    pub const SUPERVISOR: usize = 5;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 5;
+    pub const SLOT_COUNT: usize = 6;
 }
 
 /// An `ActorReference` (ADR-017 A.1; §13, §15.8): the shareable identity of one actor. Every
@@ -2071,6 +2075,7 @@ mod tests {
                 transfer_receiver::STATE,
                 transfer_receiver::RESULT,
                 transfer_receiver::ORIGIN,
+                transfer_receiver::SUPERVISOR,
             ],
             transfer_receiver::SLOT_COUNT,
         );

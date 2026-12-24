@@ -336,7 +336,7 @@ mod tests {
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 329);
+        assert_eq!(entries.len(), 330);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -345,7 +345,7 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 50),
-                ("forbidden", 102),
+                ("forbidden", 103),
                 ("transactional", 177),
             ])
         );

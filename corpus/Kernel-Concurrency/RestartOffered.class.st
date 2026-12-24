@@ -3,7 +3,7 @@ restarts (spec §19.12.9; ADR-041 J.2): a child of futureSupervised, Task class 
 TaskScope >> forkSupervised:, parallelCollectSupervised: or of a plan that is supervised. The child
 waits at the exception that nobody handled. I am signalled where the supervising process waits for it:
 in value, join, exception and awaitOutcome of a future or task, in join of a scope and in value and
-outcome of a scoped result, and around a parallel operation.
+outcome of a scoped result, in claim of a transfer receiver, and around a parallel operation.
 
 	[ scope join ]
 		on: RestartOffered

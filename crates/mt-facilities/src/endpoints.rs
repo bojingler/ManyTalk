@@ -50,10 +50,12 @@ use mt_core::layout::{transfer_receiver as tr, transfer_result, well_known_class
 use mt_core::{AllocationClass, EndpointIdx, FaultOperation, InjectionPoint, Oop, Pid, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_interp::{Interpreter, PrimCall, PrimResult, VmError};
-use mt_ledger::{CancelOutcome, EndpointInit, EndpointState, Plan, Recipient};
+use mt_ledger::{CancelOutcome, Closing, EndpointInit, EndpointState, Plan, Recipient};
 use mt_process::{Process, WaitReason};
 
-use crate::futures::{deliver_failure, failure_payload, observe_cancelled_producer};
+use crate::futures::{
+    cancellation_payload, deliver_failure, failure_payload, observe_cancelled_producer,
+};
 use crate::support::{
     Out, fail, is_scheduled, is_well_known, or_nil, ret, rt_int, rt_set_slot, rt_slot,
     signal_named, signal_well_known, small,
@@ -70,6 +72,12 @@ fn is_receiver(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
 
 fn is_recipient(heap: &Heap, receiver: Oop, process: &Process) -> bool {
     rt_int(heap, receiver, tr::RECIPIENT).is_ok_and(|p| p == mt_core::Pid(process.pid).as_small())
+}
+
+/// Whether the producer bound to `receiver` was created with an offer channel (§19.12.12), settled or
+/// not. Its supervising process is the recipient.
+fn is_supervised(heap: &Heap, receiver: Oop) -> bool {
+    rt_int(heap, receiver, tr::SUPERVISOR).is_ok()
 }
 
 /// The endpoint record index of a receiver while its record lives.
@@ -141,6 +149,7 @@ pub fn receiver_create(
     rt_set_slot(heap, handle, tr::STATE, or_nil(interp, symbols.pending))?;
     rt_set_slot(heap, handle, tr::RESULT, nil)?;
     rt_set_slot(heap, handle, tr::ORIGIN, nil)?;
+    rt_set_slot(heap, handle, tr::SUPERVISOR, nil)?;
     // Acceptance: the record exists from here and the handle points at it.
     let idx = ledger.accept_endpoint(
         &mut reservation,
@@ -189,7 +198,8 @@ fn free_if_producer_settled(
 
 /// `TransferReceiver >> privateClaim` (`transferClaim`; §4.19, ADR-011 C.4). Recipient only
 /// (the body signals `OwnershipError`); forbidden in a transaction (`TransactionEffectError`).
-/// `Pending` parks (`WaitReason::Claim`); `Ready` claims after `#claimBeforeAcceptance`;
+/// `Pending` parks (`WaitReason::Claim`), or fails into the body where the recipient supervises the
+/// producer: the body delivers its offers ([`await_offer`]); `Ready` claims after `#claimBeforeAcceptance`;
 /// `Claimed` signals `AlreadyClaimed`, `Abandoned` `TransferAbandoned`, `Failed` the producer's
 /// safe failure, `Cancelled` delivers cancellation (§4.19.3).
 pub fn claim(
@@ -213,7 +223,7 @@ pub fn claim(
             .with_endpoint(idx, |r| (r.state(), r.region, r.unit, r.root));
         match record {
             Some((EndpointState::Pending, ..)) => {
-                if !is_scheduled(interp, process) {
+                if !is_scheduled(interp, process) || is_supervised(heap, receiver) {
                     return fail();
                 }
                 if interp.ledger.push_endpoint_waiter(idx, Pid(process.pid)) {
@@ -276,6 +286,84 @@ pub fn claim(
     fail()
 }
 
+/// `TransferReceiver >> privateAwaitOffer: aBoolean` (`endpointAwaitOffer`; §19.12.12, ADR-041 K):
+/// waits until the bound producer offers restarts or its endpoint has left `Pending`, whichever is
+/// first, and answers the `LiveOffer`. With `true`, for `awaitOutcomeOrOffer`, any pending offer is
+/// answered, and at a `Failed` or `Cancelled` endpoint its description; with `false`, for the wait of
+/// `claim`, an offer whose condition the process is handling is left out. `nil` otherwise. The
+/// endpoint's state is not changed.
+///
+/// `OwnershipError`, before anything is observed, for every process but the recipient that created the
+/// producer with an offer channel, also when the producer has settled.
+pub fn await_offer(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    if call.arity != 1 || !is_receiver(interp, heap, receiver) || !is_scheduled(interp, process) {
+        return fail();
+    }
+    let as_data = call.arg(process, 0) == interp.boolean(true);
+    if !is_recipient(heap, receiver, process) || !is_supervised(heap, receiver) {
+        return signal_well_known(
+            interp,
+            heap,
+            process,
+            call,
+            w::OWNERSHIP_ERROR,
+            if as_data {
+                "only the process that created the producer with an offer channel waits for its \
+                 offers (§19.12.9)"
+            } else {
+                "only the recipient of a transfer receiver may claim its result"
+            },
+        );
+    }
+    // Read again where the endpoint leaves `Pending` between the reads (ADR-011 A.2).
+    while let Some(idx) = endpoint_of(heap, receiver) {
+        let Some((EndpointState::Pending, channel)) =
+            interp.ledger.with_endpoint(idx, |r| (r.state(), r.channel))
+        else {
+            break;
+        };
+        if let Some(channel) = channel {
+            let handled = if as_data {
+                Vec::new()
+            } else {
+                interp.handled_offers(heap, process)
+            };
+            if let Some(offer) = interp.ledger.next_offer(channel, None, &handled, true) {
+                let live = interp.new_live_offer(heap, process, offer)?;
+                return ret(live);
+            }
+        }
+        // Once: a posting wakes the process without taking it from the list.
+        if interp
+            .ledger
+            .push_endpoint_waiter_once(idx, Pid(process.pid))
+        {
+            return Ok(PrimResult::Park(WaitReason::Claim(idx)));
+        }
+    }
+    if !as_data {
+        return ret(interp.nil());
+    }
+    let symbols = interp.outcome_symbols();
+    let state = rt_slot(heap, receiver, tr::STATE)?;
+    if state == symbols.failed {
+        let description = failure_payload(interp, heap, process, receiver, tr::RESULT, tr::ORIGIN)?;
+        return ret(description);
+    }
+    if state == symbols.cancelled {
+        let description =
+            cancellation_payload(interp, heap, process, receiver, tr::RESULT, tr::ORIGIN)?;
+        return ret(description);
+    }
+    ret(interp.nil())
+}
+
 /// Claim acceptance (§4.19.2): `#claimBeforeAcceptance`, then — indivisibly — the unit leaves
 /// escrow into the recipient's domain, the caches are flushed, the record and the handle become
 /// `Claimed` with the root as `RESULT`, and the root is answered. The record is freed here, or
@@ -331,7 +419,8 @@ fn claim_ready(
 
 /// `TransferReceiver >> abandon` (`transferAbandon`; §4.20.2–4.20.3, ADR-011 C.4). Recipient
 /// only; forbidden in a transaction. After `#abandonBeforeAcceptance`: `Ready` → `Abandoned`
-/// and managed discard of the unit; `Pending` → `Abandoned` and a cancellation request to the
+/// and managed discard of the unit; `Pending` → `Abandoned`, in the same event the end of the
+/// producer's offers and of its channel (§19.12.12, ADR-041 K), and a cancellation request to the
 /// producer; `Abandoned`, `Failed`, `Cancelled` → no-op; `Claimed` → `TransferStateError`.
 pub fn abandon(
     interp: &mut Interpreter,
@@ -398,6 +487,11 @@ pub fn abandon(
                         );
                         r.root = Oop::NULL;
                         let _ = rt_set_slot(heap, receiver, tr::STATE, abandoned);
+                        // No answer is accepted from here on (§19.12.12). The request below wakes
+                        // the producer; so does another one that came before it.
+                        if let Some(channel) = r.channel {
+                            drop(interp.ledger.close_channel(channel, Closing::Withdraw));
+                        }
                         Some(Ok((was_ready, r.region, r.unit, r.producer)))
                     }
                     EndpointState::Claimed => Some(Err(())),

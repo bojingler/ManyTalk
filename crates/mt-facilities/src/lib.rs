@@ -307,6 +307,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     )
     .safe(),
     entry("transferClaim", E::Suspension, endpoints::claim),
+    entry("endpointAwaitOffer", E::Suspension, endpoints::await_offer),
     entry("transferAbandon", E::Authority, endpoints::abandon),
     // ADR-019: transfer publication (H.2, H.3).
     entry_tx(
@@ -558,7 +559,7 @@ mod tests {
         // part 2, E.11.10): `lowSpaceAwait`, `lowSpaceWatch`, `lowSpaceUnwatch`,
         // `lowSpaceChanges`, `scopeCancel`, a scope's cancellation by its owner (§10.5), and the
         // four rows of restart offers (§19.12.9).
-        assert_eq!(PRIMITIVES.len(), 82);
+        assert_eq!(PRIMITIVES.len(), 83);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());

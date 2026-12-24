@@ -1073,6 +1073,11 @@ pub struct EndpointRecord {
     /// record no longer waits for it (§4.20.4) and the side that makes the endpoint terminal
     /// frees it (slice WS-K11). `producer` stays, so the endpoint stays bound (ADR-011 C.6).
     pub producer_settled: bool,
+    /// The offer channel of a supervised producer (§19.12.12; ADR-041 K), which is the producer's
+    /// child record's: it goes with that record, and a stale index has no effect. Here, because the
+    /// abandonment of a `Pending` endpoint closes it under the endpoints' lock, before which no child
+    /// record may be read.
+    pub channel: Option<ChannelIdx>,
     /// The transfer unit in escrow (`mt_authority::UnitId` as a raw id).
     pub unit: Option<u32>,
     /// The unit's region (`mt_authority::RegionId` as a raw id).
@@ -2169,6 +2174,7 @@ impl Ledger {
             recipient: init.recipient,
             producer: None,
             producer_settled: false,
+            channel: None,
             unit: None,
             region: None,
             root: Oop::NULL,
@@ -2456,6 +2462,11 @@ impl Ledger {
                         record
                             .state
                             .store(EndpointState::Abandoned as u8, Ordering::Release);
+                        // §19.12.12: no state shows an abandoned endpoint with a pending offer. The
+                        // second pass requests the cancellation, which wakes the producer.
+                        if let Some(channel) = record.channel.filter(|_| !was_ready) {
+                            drop(self.close_channel(channel, Closing::Withdraw));
+                        }
                         abandoned += 1;
                         on_abandoned(record, was_ready);
                     }
@@ -2580,14 +2591,36 @@ impl Ledger {
         .unwrap_or(false)
     }
 
+    /// [`push_endpoint_waiter`](Self::push_endpoint_waiter) of a process that may be on the list
+    /// already: a wait that a posted offer ended leaves it there.
+    pub fn push_endpoint_waiter_once(&self, idx: EndpointIdx, pid: Pid) -> bool {
+        self.with_endpoint_mut(idx, |r| {
+            if r.state() != EndpointState::Pending {
+                return false;
+            }
+            if !r.waiters.as_slice().contains(&pid) {
+                r.waiters.push(pid);
+            }
+            true
+        })
+        .unwrap_or(false)
+    }
+
     /// Binds producer `child` to endpoint `idx` (one producer per endpoint, ADR-011 C.6): `true`
-    /// when the endpoint was `Pending` and unbound, `false` otherwise or for a stale index.
-    pub fn bind_producer(&self, idx: EndpointIdx, child: ChildIdx) -> bool {
+    /// when the endpoint was `Pending` and unbound, `false` otherwise or for a stale index. `channel`
+    /// is the offer channel of a supervised producer (§19.12.12).
+    pub fn bind_producer(
+        &self,
+        idx: EndpointIdx,
+        child: ChildIdx,
+        channel: Option<ChannelIdx>,
+    ) -> bool {
         self.with_endpoint_mut(idx, |r| {
             if r.state() != EndpointState::Pending || r.producer.is_some() {
                 return false;
             }
             r.producer = Some(child);
+            r.channel = channel;
             true
         })
         .unwrap_or(false)
@@ -3612,12 +3645,12 @@ mod tests {
         // terminal already. Both have a live producer bound, so both records stay (a late
         // offer must still find `Abandoned`); the callback sees `a` once, not ready.
         let producer = ChildIdx::new(5, 1);
-        assert!(ledger.bind_producer(a, producer));
+        assert!(ledger.bind_producer(a, producer, None));
         assert!(
-            !ledger.bind_producer(a, producer),
+            !ledger.bind_producer(a, producer, None),
             "one producer per endpoint"
         );
-        assert!(!ledger.bind_producer(b, producer), "b is not pending");
+        assert!(!ledger.bind_producer(b, producer, None), "b is not pending");
         ledger.with_endpoint_mut(b, |e| e.producer = Some(producer));
         let mut seen = Vec::new();
         assert_eq!(
@@ -3694,7 +3727,7 @@ mod tests {
                 ..init(producer.0, 1)
             },
         );
-        assert!(ledger.bind_producer(endpoint, child));
+        assert!(ledger.bind_producer(endpoint, child, None));
         (endpoint, child)
     }
 
@@ -3754,6 +3787,54 @@ mod tests {
         assert_eq!(ledger.settle_endpoint(endpoint, |_| ()), None);
         assert!(ledger.free_endpoint_once_settled(endpoint));
         assert_eq!(ledger.committed_endpoints.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn a_receiving_process_that_ends_withdraws_the_offer_with_the_endpoint_and_then_asks() {
+        // §19.12.12, ADR-041 K: the sweep's first pass ends the producer's offer in the event that
+        // abandons the endpoint; its second sets the word and wakes. Nothing is posted afterwards.
+        for (in_cleanup, ending) in [
+            (false, OfferState::Withdrawn),
+            (true, OfferState::Abandoned),
+        ] {
+            let (recipient, producer) = (Pid(2), Pid(3));
+            let ledger = Ledger::default();
+            let (endpoint, child) = bound_endpoint(&ledger, recipient, producer);
+            let channel = ledger.open_channel(recipient);
+            ledger.supervise_child(child, channel);
+            ledger.with_endpoint_mut(endpoint, |r| r.channel = Some(channel));
+            let word = ledger
+                .with_child(child, |r| Arc::clone(&r.requested))
+                .expect("the child lives");
+            let init = OfferInit {
+                process: producer,
+                in_cleanup,
+                description: Oop::NULL,
+            };
+            let offer = ledger.reserve_offer(channel).expect("the channel is open");
+            let posting = ledger.post_offer(channel, offer, init, &word);
+            assert!(matches!(posting, Posting::Posted { .. }));
+            let woken = Cell::new(None);
+            let abandoned = ledger.abandon_endpoints_of(
+                recipient,
+                |p| !ledger.child_lives(p),
+                |record, _| {
+                    assert_eq!(record.state(), EndpointState::Abandoned);
+                    assert_eq!(ledger.offer_state(offer), Some(ending), "one event");
+                    assert!(!word.load(Ordering::Acquire), "the word follows");
+                },
+                |pid| {
+                    assert!(
+                        word.load(Ordering::Acquire),
+                        "the word is there when it wakes"
+                    );
+                    woken.set(Some(pid));
+                },
+            );
+            assert_eq!((abandoned, woken.get()), (1, Some(producer)));
+            assert!(!ledger.channel_is_open(channel));
+            assert!(ledger.reserve_offer(channel).is_none());
+        }
     }
 
     #[test]

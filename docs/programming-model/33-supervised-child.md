@@ -45,3 +45,6 @@ The body of a scope that ends without a join asks nobody. A child that waits the
 The same works for a child of its own: `futureSupervised` and `Task executeSupervised:`, asked for at
 `value`, `join` or `awaitOutcome`. `awaitOutcomeOrOffer` answers the offer as an object, without a
 condition. For the callbacks of a parallel operation it is `parallelCollectSupervised:`.
+
+A child that hands its result over (`futureTransferTo:under: CapturePlan supervised`) is asked for at the
+`claim` of its receiver. The answer brings data, and the child builds the unit from it.

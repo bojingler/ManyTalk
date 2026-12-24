@@ -30,6 +30,11 @@ what its offer shows and to whom, what an answer may be, what the supervising pr
 ConformanceOfferEndingTest: how an offer ends without an answer. ConformanceOfferWakeTest: that no wake of
 the two waits is lost. ConformanceOfferFailure is the error class that the first two signal.
 
+Two more cover what hands a unit of storage over (§11.9.8, §19.12.12; ADR-041 K).
+ConformanceTransferOfferTest: a callback of parallelCollectTransfer: offers under the collection's
+channel. ConformanceSupervisedProducerTest: a producer offers on its transfer receiver, to the process
+that created it and to nobody else.
+
 ConformanceStructuredCase is the shared harness (no tests): SharedStorage logs appended through
 class-side helpers, so that a fork block or a callback never captures the test case, which is
 process-owned and crosses no boundary (ADR-018 B.4); polling waits that yield; the ledger counts

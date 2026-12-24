@@ -913,7 +913,7 @@ fn a_forged_transfer_receiver_binds_no_endpoint() {
         &rg(
             "real fake bound",
             "real := TransferReceiver new. \
-             fake := TransferReceiver basicNew: 5. fake basicAt: 2 put: me. \
+             fake := TransferReceiver basicNew: 6. fake basicAt: 2 put: me. \
              fake basicAt: 3 put: #pending. \
              bound := (0 to: 63) reject: [ :n | fake basicAt: 1 put: n. \
                  (outcome value: [ rec privateSend: #value arguments: #() asArray kind: fake ]) \

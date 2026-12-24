@@ -2,7 +2,8 @@
 TransferUnit descriptor of a sealed owned region, the TransferResult a transfer-mode child
 answers (root:unit:), the single-recipient TransferReceiver through which the unit moves from
 escrow to its recipient by a one-shot claim or goes to managed discard on abandonment, and
-TransferAbandoned. A child enters transfer-result mode through BlockClosure >> futureTransferTo:
+TransferAbandoned, and the EndpointOutcome by which a receiver tells its state to the process that
+supervises the producer (§19.12.12). A child enters transfer-result mode through BlockClosure >> futureTransferTo:
 or Task class >> execute:transferTo: (Kernel-Concurrency); its settlement publishes the unit
 into escrow, claim moves it, abandon or the recipient's termination discards it, or asks a producer
 that has not published to cancel. Endpoint records

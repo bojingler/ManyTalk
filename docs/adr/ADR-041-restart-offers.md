@@ -499,6 +499,8 @@ the state does so before it wakes.
 | Offering process held at `#offerPoint`, `#offerPosting` or `#offerPosted` | The release by the script | The script. A cancellation that can be delivered ends the hold and withdraws its entry | The same step: an offer that ended during the hold is found after it |
 | Supervising process, `WaitReason::Future` | The settlement of the producer | `settle`, through the child's waiters | `offerAwait`, from the handle |
 | The same | An offer | The posting, if the channel notes that the supervisor waits (`awaited`). The note is made in the look that finds no offer, under one lock | `offerAwait`, `next_offer` |
+| Supervising process in a claim, `WaitReason::Claim` (K) | The endpoint's leaving `Pending` | The producer's publication or endpoint step, through the endpoint's waiters | `endpointAwaitOffer`, under the endpoints' lock |
+| The same | An offer | The posting, as above | `endpointAwaitOffer`, `next_offer` |
 | Supervising process in a join, `WaitReason::Scope` | The settlement of the scope | The settlement, through the scope's waiters | `await_settled`, before the offers |
 | The same | An offer | The posting, as above | `deliver_from_join`, before every park |
 | Supervising process held at `#scopeJoinParked` or `#awaitOutcomeParked` | The release by the script | The script. A posting in the meantime spends its note and its wake on the hold | The step after the release looks for offers first |
@@ -620,11 +622,25 @@ known deviations of 0.10.0, and R6 shows its part without the ID.)
 
 - **A supervised future or task with a transfer result** is accepted only if its receiver is bound
   to the creating process, else refused before acceptance with `InvalidArgument`; an actor's
-  endpoint is refused too (F-34.3-743; question 6).
-- `claim` delivers as J.2 says. The endpoint stays `Pending` until the producer publishes.
+  endpoint is refused too (F-34.3-743; question 6). A receiver that a turn creates names the turn's
+  process, but what it receives is the actor's, so a turn's supervised creation is refused as well.
+- `claim` delivers as J.2 says. The endpoint stays `Pending` until the producer publishes. The
+  primitive fails into its method where it would park and its caller supervises, and the method loops
+  over `endpointAwaitOffer`. No other operation delivers: a task's observation of such a producer has
+  no supervising process and waits for the settlement alone.
 - `awaitOutcomeOrOffer` of the receiver answers the live offer or an `EndpointOutcome`: `ready`,
   `claimed`, `abandoned`, `failed` with the description, `cancelled` with the description. It never
   carries the result and claims nothing.
+- **Who may ask.** The receiver is a reference that crosses boundaries, so any process can hold it.
+  `awaitOutcomeOrOffer` is `OwnershipError` for every process but the recipient, before the endpoint is
+  looked at, and for the recipient too where its producer has no offer channel, as for a future. The
+  answer does not depend on when the question comes: the handle has the supervising process in
+  `transfer_receiver::SUPERVISOR`, since the endpoint's record goes when the endpoint has settled, and
+  nothing else tells then. No program can read the slot.
+- **The endpoint's record names the producer's channel** (`EndpointRecord::channel`, set by
+  `bind_producer`). The channel is the child record's and goes with it; a stale index has no effect.
+  The endpoint needs the name because its abandonment closes the channel under the endpoints' lock,
+  where the child's record must not be read.
 - **Abandonment** of a `Pending` endpoint is one event under the endpoint's lock: the state becomes
   `Abandoned`, and under the offers' lock the channel closes and the offer ends, `Withdrawn` or, in
   a cleanup block, `Abandoned`. No state shows an abandoned endpoint with a pending offer
@@ -640,12 +656,19 @@ known deviations of 0.10.0, and R6 shows its part without the ID.)
   supervised or not, with the same split and without allocating. The sweep's second pass already
   takes the records whose producer has not finished in batches, with no ledger lock held; it is the
   place for the word and the wake. *Built* as slice R7a, before the offers (ADR-011's amendment).
+  The first pass closes the channel, which ends the offer, in the event that abandons the endpoint.
+  The settlement of the process sweeps its endpoints before it closes its other channels, so such an
+  offer ends as withdrawn.
 - **The termination does not wait for the producer.** A producer cancelled by it may still run a
   cleanup block when the receiver's termination is established. The block runs once and to its end,
   and the producer settles as cancelled.
 - **`parallelCollectTransfer:`** is supervised whatever its receiving domain, an actor turn included
   (§11.9.8). Its endpoints stay private to the operation. An exit through a handler disposes of them
   and of the published units before the transfer completes.
+- **Open: whether an answer may carry a transfer-unit descriptor.** §11.9.8 says, citing §7.5, that
+  none crosses as an argument of an answer; the table of §7.5 lets it cross, since it grants nothing,
+  and keeps back the transfer-result descriptor and the transfer argument. As built, an answer
+  accepts a `TransferUnit` and refuses a `TransferResult`.
 
 ### L. Transactions, candidates, Level 0
 
@@ -674,7 +697,7 @@ It answers every holder (§19.12.9), and it is allowed inside a transaction, whe
 answered nor declined.
 
 **Everything that changes a layout comes with R4**, under runtime layout 14, which the branch shares
-with the array literals (ADR-042). The stages after it change none:
+with the array literals (ADR-042). Of the stages after it R7 adds one slot, the last row:
 
 | Layout | Change |
 |---|---|
@@ -684,13 +707,14 @@ with the array literals (ADR-042). The stages after it change none:
 | `Exception` | The runtime's slot `lapsedOffer`; the slots of its subclasses move by one |
 | `CapturePlan` | Two fields |
 | `future_object` | `SUPERVISOR` after `KIND`: the pid of the supervising process or `nil`, written at creation |
+| `transfer_receiver` | `SUPERVISOR` after `ORIGIN`, as in `future_object`: written once, when the producer is accepted (R7) |
 | `offer_description`, `live_offer`, `answer_plan` | New; a live offer holds its record, its description and the pid of its owner |
 
 Positions and slots are named through their constants only (`mt_core::layout`; the elements of the
 rows inside an offer and a plan in `offered_restart` and `answer_plan_row`). In `lapsedOffer`, of a
 description or an exception, `true` stands for an offer that could not be described (H.3), so that
 the mark needs no allocation; the accessors answer `nil` for it. A fallback summary is told by its
-delivery, `#fallback`. The two pids are there because the caller is checked before the state (J.5),
+delivery, `#fallback`. The three pids are there because the caller is checked before the state (J.5),
 and a settled producer or an ended offer has no record to ask. The errors, the condition, the entry
 and endpoint-outcome values are ordinary classes of the corpus, found by name where the runtime
 signals them. The object header and the bytecode (version 2) do not change.

@@ -2136,7 +2136,7 @@ impl Interpreter {
             let _ = self.bind_handle_child(heap, task, idx);
             if let Some(ep) = binding.endpoint {
                 // Checked bindable at step 0; only the recipient — this process — binds one.
-                let bound = ledger.bind_producer(ep, idx);
+                let bound = ledger.bind_producer(ep, idx, None);
                 debug_assert!(bound, "the endpoint was pending and unbound a moment ago");
             }
         })

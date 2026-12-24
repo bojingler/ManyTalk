@@ -868,7 +868,9 @@ ADR-041 M, under the same version, which no release has carried yet. Three well-
 `ExceptionEscapeSchema` two after `causalLimit` (`resumption`, a kind or `nil`; `summary`, read-only
 pairs), which the lowering fills from the header's `#resumption` and `#summary`, and a `CapturePlan`
 two fields after `requestKey`, `nil` and `false` in a capture-plan literal. A `Future` handle has a
-sixth slot, `future_object::SUPERVISOR`, `nil` until a producer can be supervised. Header, formats, image
+sixth slot, `future_object::SUPERVISOR`, and so has a `TransferReceiver` handle,
+`transfer_receiver::SUPERVISOR` after `ORIGIN` (slice R7): the process that supervises the producer, `nil`
+where nobody does. Header, formats, image
 format (3) and bytecode (2) are unchanged by this. A header key of a schema is checked before it is
 lowered, as the others are (`mt_boot::escape_schema_problems`): the resumption kind is one of
 `exception_escape_schema::ANSWER_KINDS`, and `#summary` gives declared fields one of
