@@ -334,7 +334,7 @@ ConformanceTransactionExportTest >> testARunTimeDeclaredSchemaIsValidatedBeforeT
 		do: [ :e | e return: e ].
 	self assert: class equals: caught class.
 	self deny: caught == failure.
-	self assert: 42 equals: (caught instVarAt: 4).
+	self assert: 42 equals: (caught instVarAt: 5).
 	self assert: 'declared at run time' equals: caught messageText.
 	self assert: schema == (ExceptionEscapeSchema for: class)
 ]
