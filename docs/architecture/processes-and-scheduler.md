@@ -154,11 +154,14 @@ See: ADR-011, "Implementation notes (M2 exit)".
   its process (`Scheduler::service_completed`; ADR-011 notes "WS-K4"). Only the operations a
   process parks on are handed over: a synchronous one, which its worker waits for itself, bypasses
   the pool's waker (ADR-011 notes "WS-K6").
-- **Cancelling a parked target** is a wake, not the attention word. A target parked at a
-  checkpoint — held there under a script, or in `Checkpoint await:` — leaves the hold list or the
-  awaiters where the cancellation is delivered, before its `ensure:` blocks run
-  (`Scheduler::withdraw_checkpoint_waits`; ADR-011's fix notes "WS-K29"); its arrival stays
-  recorded.
+- **Cancelling a parked target** is a wake, not the attention word. Where the cancellation is
+  delivered, the target gives up everything it waited in before the unwinding begins
+  (`exec::safepoint_at_wait`, `Interpreter::withdraw_wait`): its place at a checkpoint, held there
+  under a script or in `Checkpoint await:` (ADR-011's fix notes "WS-K29"; its arrival stays
+  recorded), among the senders that wait for a mailbox (ADR-017 B.5) and in the queues of the
+  transaction-local grants (ADR-020 I.5). A cleanup may wait anew in the very step in which the
+  unwinding begins, and what it registers then has to stay. The ticket of a queued access goes when
+  the unwinding drops its frame, before it runs a cleanup.
 - **A held join.** A join held at `#scopeJoinParked` whose step goes on without arriving there again
   — the owner's cancellation accepted, the scope settled — leaves the list too.
 - **A wake for nothing.** The parallel executor may wake a parked process whose wait is not over,

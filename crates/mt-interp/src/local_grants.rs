@@ -910,8 +910,6 @@ impl Interpreter {
         index: usize,
     ) -> Step {
         if let Some(step) = crate::exec::safepoint_at_wait(self, heap, process) {
-            process.last_wait = None;
-            self.release_pending(process);
             return step;
         }
         let frame = process.frames[index];

@@ -1095,10 +1095,11 @@ under each option.
   - a process its host steps outside the scheduler cannot wait for a cell (`AccessSuspended`),
     and its bytecodes and primitives park with no slot to be woken in (no such process meets a
     transaction-local grant in M5); a primitive's park cancelled at its `Resend` frame leaves its
-    lease-queue registration until the return (a spurious wake); `unregister:` checks the
-    transaction-local grants under the read lock before it unregisters, so a grant established
-    in between surfaces as `BorrowConflict`; the failure encoder and the projections read a
-    coordinated field as unreadable rather than waiting.
+    lease-queue registration as the bytecode's does, before the unwinding begins (ADR-020's
+    amendment on whom a regrant waits for); `unregister:` checks the transaction-local grants under
+    the read lock before it unregisters, so a grant established in between surfaces as
+    `BorrowConflict`; the failure encoder and the projections read a coordinated field as unreadable
+    rather than waiting.
 
 ### G. Structured and independent operations inside an attempt before M6
 

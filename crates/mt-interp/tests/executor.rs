@@ -15,14 +15,16 @@ use mt_boot::{
     plan_corpus,
 };
 use mt_core::layout::{special_objects, symbol_table, well_known_classes};
-use mt_core::{Oop, Pid, ServiceId};
+use mt_core::{ActorId, Oop, Pid, ServiceId};
 use mt_heap::symbols::SymbolCounts;
 use mt_heap::{Heap, HeapConfig, Roots};
+use mt_interp::primitives::{PrimCall, PrimResult, PrimitiveEntry};
 use mt_interp::{
     CompileRequest, CompletionFailure, Executor, Host, HostError, Interpreter, PrimitiveRegistry,
-    Run, Step, ValueSemantics,
+    Run, Step, ValueSemantics, VmError,
 };
-use mt_process::Termination;
+use mt_ledger::PendingAdmission;
+use mt_process::{Process, Termination, WaitReason};
 use mt_sched::{Clock, Mode, Scheduler, SlotState};
 use mt_values::Values;
 
@@ -654,6 +656,89 @@ fn a_since_budget_spends_none_of_an_earlier_processs_steps() {
     );
     assert_eq!(run, Run::Looped);
     assert!(steps < SINCE_BUDGET, "{steps}");
+}
+
+/// The actor whose mailbox [`waits_for_room`] waits for.
+static FULL: OnceLock<ActorId> = OnceLock::new();
+
+/// Stands for the primitive of `Future >> value`: waits for room in the mailbox of [`FULL`] as a
+/// sender does, and answers nil.
+fn waits_for_room(
+    interp: &mut Interpreter,
+    _heap: &mut Heap,
+    process: &mut Process,
+    _call: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    let actor = *FULL.get().expect("the test names the actor");
+    let sender = Pid(process.pid);
+    match interp.ledger.register_pending(actor, sender) {
+        PendingAdmission::Registered => Ok(PrimResult::Park(WaitReason::Mailbox(actor))),
+        _ => {
+            if let Some(next) = interp.ledger.release_sender(sender) {
+                interp.sched.wake(next);
+            }
+            Ok(PrimResult::Return(interp.nil()))
+        }
+    }
+}
+
+#[test]
+fn a_cancelled_sender_gives_its_place_up_before_its_cleanup_begins() {
+    // Companion §3.4, ADR-017 B.5: a sender is cancelled while it waits for room in a mailbox. Its
+    // `ensure:` argument is no block, so the unwinder sends it `value` in the step that delivers
+    // the cancellation. No primitive of the product that takes no argument waits as a sender does;
+    // one of this test does, in place of a future's. The place of the wait that has ended goes
+    // before that, and the new one stays, or no room would ever wake the process: a cancellation
+    // does not reach a cleanup.
+    let facilities: Vec<PrimitiveEntry> = mt_facilities::PRIMITIVES
+        .iter()
+        .map(|entry| PrimitiveEntry {
+            fun: if entry.name == "futureValue" {
+                waits_for_room
+            } else {
+                entry.fun
+            },
+            ..*entry
+        })
+        .collect();
+    let mut s = Session::open(3, None);
+    s.interp.set_registry(PrimitiveRegistry::with(&[
+        mt_interp::primitives::PRIMITIVES,
+        facilities.leak(),
+    ]));
+    let main = s.admit(
+        "| case log flag actor sender | case := ActorMailboxTest new. log := case newLog. \
+         flag := case newFlag. \
+         actor := (case spawn: 'full' log: log capacity: 1 admission: #wait reporter: nil) \
+            reference. \
+         actor send: #holdUntil: with: flag. \
+         case waitUntil: [ (case entriesOf: log) includes: #holdStarted ]. \
+         actor send: #note: with: #queued. \
+         sender := Task execute: [ | future | Processor activeProcess name: 'sender'. \
+            future := (Task execute: [ 0 ]) observation. \
+            [ actor send: #note: with: #late ] ensure: future ]. \
+         Checkpoint await: #cancelTheSender. sender cancel. \
+         Checkpoint await: #makeRoom. flag at: 1 put: 1. \
+         (sender awaitOutcome isCancelled and: [ ((case entriesOf: log) includes: #late) not ]) \
+            ifTrue: [ 1 ] ifFalse: [ 0 ]",
+    );
+    let parked = "| var row | [ row := RuntimeDiagnostics processes \
+            detect: [ :each | (each at: 2) = 'sender' ] ifNone: [ nil ]. \
+         row notNil and: [ (row at: 5) == #mailbox and: [ (row at: 6) > STEPS ] ] ] \
+            whileFalse: [ Processor yield ]. ";
+    let steps = s.int(&format!("{}row at: 6", parked.replace("STEPS", "0")));
+    let sender = Pid(s.int(&format!("{}row at: 1", parked.replace("STEPS", "0"))) as u64);
+    let Some(Some(WaitReason::Mailbox(actor))) = s.sched.with_process(sender, |p| p.wait_edge)
+    else {
+        panic!("the sender waits for the mailbox");
+    };
+    FULL.set(actor).expect("this test alone names it");
+    s.int("Checkpoint reach: #cancelTheSender. 0");
+    s.int(&format!("{}0", parked.replace("STEPS", &steps.to_string())));
+    s.int("Checkpoint reach: #makeRoom. 0");
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    let run = executor.run_until(main, Some(50_000_000), None);
+    assert_eq!(run, Run::Done(Oop::small_integer(1).unwrap()));
 }
 
 #[test]

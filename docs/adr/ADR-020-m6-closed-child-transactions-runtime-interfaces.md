@@ -5097,8 +5097,12 @@ access to a storage is judged by every grant over the storage, for what its own 
 (ADR-019's amendment on the waiting accesses' turn). Every other waiter waits for the return of one
 grant, and that one decides. Its registration for that return goes with the wait, however the wait
 ends (`release_pending_of`): one that a cancelled wait left behind would speak for the next wait of
-the same process, in a cleanup block. A waiter that was woken and has not looked again yet counts as
-able to go on.
+the same process, in a cleanup block. It goes before the unwinding begins
+(`Interpreter::withdraw_wait`), and so does everything else that a cancelled wait leaves behind: an
+`ensure:` argument that is no block is sent `value` in the step that delivers the cancellation, and a
+primitive behind that may wait anew. Taken back after that, the new registration would go with the
+old one, and nothing would wake the process again. A waiter that was woken and has not looked again
+yet counts as able to go on.
 
 The rule rests on one invariant: *a member that waits at a regrant waits only for somebody who needs
 nothing that a live transaction-local grant withholds, so no circle can pass through a regrant.*
@@ -5190,7 +5194,8 @@ the next transaction and the next lending of the transaction, which runs again i
 registration. In `mt-authority`,
 `a_regrant_waits_only_for_a_waiter_that_no_local_grant_keeps_waiting`,
 `a_wait_that_has_ended_keeps_nobody_waiting` and
-`a_regrant_judges_a_queued_access_by_every_grant_over_its_storage`.
+`a_regrant_judges_a_queued_access_by_every_grant_over_its_storage`. `CleanupCancellationTest` has
+the cleanups that are no block and wait for the grant that the cancelled wait was for.
 
 **When a registration ends.** The rule above is worth as much as the registrations it reads. An
 ordinary waiter's ends with the verdict of its access, performed or refused for an independent reason,
