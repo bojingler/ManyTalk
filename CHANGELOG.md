@@ -31,6 +31,32 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   parts of the new rows only.
 - **No stage gate passes while a row of the matrix has no stage** (`tools/conformance_results.py
   --stage N`).
+- **A lease is not returned where its holder still depends on it** (§4.16.1, §4.21.9; ADR-018's and
+  ADR-020's amendments; F-34.3-237 to F-34.3-244, F-34.3-503 to F-34.3-506). Three uses of
+  `return` behave differently, and a refused return changes nothing:
+  - *Inside a transaction* every return signals `TransactionEffectError`: of a borrow or an allocation
+    lease, of a lease that a parallel collection's plan granted inside the transaction, and of one that
+    was returned before. The second kind was accepted and completed when the callback ended, the third
+    did nothing. Return the lease before `atomic:` or after it; a callback's ends with the callback.
+    Outside a transaction a second return still does nothing.
+  - *An allocation lease inside its own `allocateDuring:`* signals `OwnershipError`, where it was
+    `BorrowConflict`: a handler for `BorrowConflict` around such a return names `OwnershipError` now.
+    That holds as well while an inner `allocateDuring:` selects another domain, where 0.9.2 returned
+    the lease and left the inner region selected (its known limit), and while the holder evaluates a
+    block, or signals or handles an exception, that a settled child of its own left in the lease's
+    storage. End the block first, then return the lease.
+  - *A default allocation lease* is never returned explicitly: `OwnershipError`, where it was
+    `BorrowConflict`. It returns when its child settles.
+- **`AllocationDomain defaultLease` signals `OwnershipError` where there is none** (§4.21.4): in
+  a child with private allocation, and in a process that is no structured child. It answered nil;
+  `AllocationDomain defaultLease isNil` becomes
+  `[ AllocationDomain defaultLease. false ] on: OwnershipError do: [ :e | e return: true ]`.
+
+### Fixed
+
+- **The holder of an allocation lease can signal an exception that a settled child left in the lease's
+  storage** (§4.21.9; F-34.3-505). `signal` was refused with `BoundaryViolation`. Such an exception,
+  and one that a process borrows exclusively, names no context: its `signalContext` is nil.
 
 ## [0.9.2] - 2026-12-24
 

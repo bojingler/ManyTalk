@@ -44,7 +44,7 @@ use mt_core::{
 };
 use mt_heap::{AllocRequest, Heap, SharedHeap};
 use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, LeaseKind, Reservation, ReturnStep};
-use mt_process::{FaultCompletion, Process, WaitReason};
+use mt_process::{FaultCompletion, FrameKind, NativeKind, Process, WaitReason};
 
 use super::objects::{indexed_size, instance_size};
 use super::{PrimCall, PrimResult, fault, int_arg};
@@ -52,7 +52,8 @@ use crate::placeholders::{
     footprint_descriptor_object as fd, global_names, owned_region_object,
     region_control_object as rc, region_descriptor_object,
 };
-use crate::runtime::{rt_int, rt_set_owned_slot, rt_set_slot, rt_slot, small};
+use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
+use crate::send::Resolved;
 use crate::{Interpreter, VmError};
 
 /// Sets the marks of the `SharedStorage` whose cells the installed grant of `request` covers
@@ -357,19 +358,26 @@ pub fn allocation_domain_admits(
 /// `AllocationDomain class >> defaultLease` (`allocationDomainDefaultLease`; ADR-018 A9.4,
 /// §4.21.4, §4.23.2): a handle of the active process's default allocation lease — an
 /// `AllocationLease` whose `KIND` and `NAME` are `#default`, whose `LEASE` is nil and whose
-/// holder is the process, with a new `RegionDescriptor` of its destination — or nil for a process
-/// without one (a root, an independent child, a turn, a child with private allocation). Each call
-/// makes a new handle: a handle grants nothing by possession, and only its holder may use it
+/// holder is the process, with a new `RegionDescriptor` of its destination. `OwnershipError` for a
+/// process that holds none (§4.21.4, F-34.3-550): a child with private allocation, and alike a
+/// root, an independent child and a turn, which allocate in a region of their own (§4.3). Each
+/// call makes a new handle: a handle grants nothing by possession, and only its holder may use it
 /// (§7.5).
 pub fn allocation_domain_default_lease(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
-    _: &PrimCall,
+    call: &PrimCall,
 ) -> Out {
     use mt_core::layout::allocation_lease as al;
     let Some(default) = process.authority.default else {
-        return Ok(PrimResult::Return(interp.nil));
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            well_known_classes::OWNERSHIP_ERROR,
+            "the process holds no default allocation lease: it allocates in its own region (§4.3, §4.21.4)",
+        );
     };
     let Some(descriptor_class) = interp.global_class(heap, global_names::REGION_DESCRIPTOR) else {
         return Ok(PrimResult::Fail);
@@ -2588,15 +2596,94 @@ fn holder_or_signal(
     ))))
 }
 
+/// Why the running process may not return its explicit allocation lease `lease` now: it is running
+/// on it (§4.21.9; ADR-018 B.6 as amended). `None` when the lease is not **in use**, which it is
+/// while the process has
+/// - an `allocateDuring:` body of the lease, from its entry until its binding is restored, whatever
+///   an inner binding selects meanwhile. `AuthorityContext::alloc_stack` holds the innermost
+///   selection alone — `select:during:` keeps the outer ones in its activations —, so the
+///   activations of `AllocationDomain class >> select:during:` are what is asked;
+/// - an activation of a block in the lease's fresh storage;
+/// - an active signal of an exception in it: its handler searched for or running, or its default
+///   action running in the body of `signal` or `outer`.
+///
+/// The process's own blocks lie in its default domain (C.2), so the last two arise for a settled
+/// descendant's, whose storage consolidated into the lease (§4.22.6). One walk of the frames at an
+/// explicit return of an allocation lease and nowhere else; it changes nothing.
+fn allocation_lease_in_use(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &Process,
+    lease: LeaseIdx,
+) -> Result<Option<&'static str>, VmError> {
+    const SELECTED: &str =
+        "the allocation lease is selected: an allocateDuring: of it has not ended (§4.21.9)";
+    const EVALUATING: &str = "the process evaluates a block in the lease's fresh storage (§4.21.9)";
+    const SIGNALLING: &str =
+        "the process signals or handles an exception in the lease's fresh storage (§4.21.9)";
+    let selected = process.authority.alloc_stack.last();
+    if selected.is_some_and(|s| s.lease == Some(lease)) {
+        return Ok(Some(SELECTED));
+    }
+    let domain = interp.global(heap, global_names::ALLOCATION_DOMAIN);
+    let in_fresh_storage = |object: Oop| {
+        object.is_reference()
+            && interp
+                .authority
+                .read()
+                .live_fresh_lease(SubdivisionId(heap.tag(object).0))
+                == Some(lease)
+    };
+    for (index, frame) in process.frames.iter().enumerate() {
+        match frame.kind {
+            FrameKind::Block if in_fresh_storage(frame.closure) => return Ok(Some(EVALUATING)),
+            FrameKind::Native(
+                NativeKind::HandlerSearch { exception, .. }
+                | NativeKind::HandlerRun { exception, .. },
+            ) if in_fresh_storage(exception) => return Ok(Some(SIGNALLING)),
+            FrameKind::Method if domain == Some(frame.receiver) => {
+                let selector = rt_slot(heap, frame.code, mt_bytecode::layout::method::SELECTOR)?;
+                if crate::runtime::symbol_is(heap, selector, b"select:during:") {
+                    let selected = interp.read_temp(heap, process, index, 0)?;
+                    let handle = interp.allocation_lease_of(heap, selected);
+                    if handle.is_some_and(|handle| handle.lease == Some(lease)) {
+                        return Ok(Some(SELECTED));
+                    }
+                }
+            }
+            FrameKind::Method
+                if in_fresh_storage(frame.receiver)
+                    && is_signal_body(interp, heap, frame.code)? =>
+            {
+                return Ok(Some(SIGNALLING));
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+/// Whether `method` is `Exception >> signal` or `outer`, by its primitive: an activation of its
+/// body runs the default action of its receiver, for which no handler was found.
+fn is_signal_body(interp: &Interpreter, heap: &Heap, method: Oop) -> Result<bool, VmError> {
+    let Resolved::Primitive(id) = interp.resolve_primitive(heap, method)? else {
+        return Ok(false);
+    };
+    let name = interp.registry.entry(id).name;
+    Ok(name == "exceptionSignal" || name == "exceptionOuter")
+}
+
 /// `BorrowLease >> return`, `AllocationLease >> return` (`leaseReturn`, ADR-018 B.6; §4.16.1):
 /// the holder's explicit return. The holder only (`OwnershipError`); a returned lease answers at
-/// once (a second return is a no-op). An allocation lease selected as the allocation domain is
-/// `BorrowConflict` (its binding ends first). The return waits — a managed wait on
+/// once (a second return is a no-op). A default allocation lease is never returned explicitly, and
+/// an explicit one not while its holder runs on it ([`allocation_lease_in_use`]): both signal
+/// `OwnershipError` before effect (§4.21.9). The return waits — a managed wait on
 /// `WaitReason::Lease` with the cancellation mask raised, so that cancellation cannot abandon
 /// it — while a lease issued beneath it lives; then the grant goes, the record is freed, the
 /// handle reads as returned and the holder's caches are flushed. `#leaseReturnBeforeAcceptance`
 /// before, `#leaseReturned` after (either may hold; a hold after the return re-executes into the
-/// no-op). Answers the receiver.
+/// no-op). Answers the receiver. Inside a transaction the effect gate refuses every return before
+/// this function runs, a returned lease's too (§4.16.1; `TxClass::Forbidden`).
 pub fn lease_return(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2618,13 +2705,13 @@ pub fn lease_return(
         return Ok(out);
     }
     if allocation && is_default_handle(heap, handle) {
-        return Ok(signal_borrow_conflict(
-            interp,
+        return interp.signal_well_known_from_primitive(
             heap,
             process,
             call,
-            "a default allocation lease returns at its holder's settlement (§4.21.9)",
-        ));
+            well_known_classes::OWNERSHIP_ERROR,
+            "a default allocation lease returns when its child settles, never explicitly (§4.21.9)",
+        );
     }
     let Some(lease) = rt_slot(heap, handle, lease_slot)?
         .small_integer_value()
@@ -2632,20 +2719,14 @@ pub fn lease_return(
     else {
         return Ok(PrimResult::Return(handle));
     };
-    if allocation
-        && process
-            .authority
-            .alloc_stack
-            .iter()
-            .any(|s| s.lease == Some(lease))
-    {
-        return Ok(signal_borrow_conflict(
-            interp,
+    if allocation && let Some(reason) = allocation_lease_in_use(interp, heap, process, lease)? {
+        return interp.signal_well_known_from_primitive(
             heap,
             process,
             call,
-            "the allocation lease is the selected allocation domain: its allocateDuring: ends first",
-        ));
+            well_known_classes::OWNERSHIP_ERROR,
+            reason,
+        );
     }
     if let Some(out) =
         interp.runtime_checkpoint(heap, process, call, "leaseReturnBeforeAcceptance", true)
@@ -2672,138 +2753,6 @@ pub fn lease_return(
     if let Some(out) = interp.runtime_checkpoint(heap, process, call, "leaseReturned", true) {
         return out;
     }
-    Ok(PrimResult::Return(call.receiver(process)))
-}
-
-/// `leaseReturn` inside an attempt (ADR-020 H.7, O; D35, question 9; §4.11.5: "a
-/// transaction-local lease return" is "mandatory settlement, not a forbidden external authority
-/// operation"; §16.6; slice WS-A10.2): a member's explicit return of one of its transaction-local
-/// leases is a **deferred return**. It begins at once — the lease leaves the member's
-/// `AuthorityContext`, so nothing new is delegated under it and the member's own accesses under it
-/// end (its caches flushed), and its handle reads as returned (`LEASE` nil, `STATE` `#returned`,
-/// written through the attempt's mode, so the undo log restores them) —, all of it tentative state
-/// of the member, recorded in `Attempt::deferred_returns`: a re-execution undoes it with the undo
-/// replay and gives the leases back (E.1), a discarded execution's return is dropped with it, a
-/// discarded `atomicNested:` layer's is undone at its discard. It completes at the member's
-/// establishment, when its owner returns its grants (I.6): until then the exclusion stands
-/// (§20.13.3's "authority then applicable"), so the deferred return passes
-/// `#leaseReturnBeforeAcceptance` (a hold leaves it unbegun) and not `#leaseReturned`, which the
-/// owner passes at the completion. Its verdict enters the member's witness, decided by its own
-/// authority (D.3). The holder checks and refusals are the ordinary form's (`OwnershipError`, a
-/// default lease's and a selected allocation lease's `BorrowConflict`); a second return is a
-/// no-op. Any other return inside an attempt — an ordinary lease's, held from outside the
-/// transaction, or a lease of an outer attempt — stays refused with `TransactionEffectError`
-/// before effect (ADR-019 H.3: a holder's in-place writes rely on its ordinary grant outliving
-/// the attempt). Without an attempt record the ordinary function. Answers the receiver.
-pub fn lease_return_in_attempt(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    call: &PrimCall,
-) -> Out {
-    use crate::transactions::{InAttempt, Mode};
-    use mt_authority::tm::{Decider, VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
-    if process.attempt.is_none() {
-        return lease_return(interp, heap, process, call);
-    }
-    let handle = call.receiver(process);
-    let Some((lease_slot, holder_slot, state_slot, allocation)) =
-        lease_handle_slots(interp, heap, handle)
-    else {
-        return Ok(PrimResult::Fail);
-    };
-    if let Some(out) = holder_or_signal(interp, heap, process, call, handle, holder_slot)? {
-        return Ok(out);
-    }
-    if allocation && is_default_handle(heap, handle) {
-        return Ok(signal_borrow_conflict(
-            interp,
-            heap,
-            process,
-            call,
-            "a default allocation lease returns at its holder's settlement (§4.21.9)",
-        ));
-    }
-    let Some(lease) = rt_slot(heap, handle, lease_slot)?
-        .small_integer_value()
-        .and_then(LeaseIdx::unpack)
-    else {
-        // Returned already, or its return begun (a second return is a no-op, §4.16.1).
-        return Ok(PrimResult::Return(handle));
-    };
-    let info = interp.ledger.lease(lease);
-    let deferrable = match (&info, process.invocation, process.authority.family) {
-        (Some(info), Some((scope, position)), Some(age)) => {
-            process
-                .attempt
-                .as_deref()
-                .is_some_and(|attempt| attempt.member.is_some())
-                && info.class == GrantClass::TransactionLocal(age)
-                && info.holder == Holder::Invocation(scope, position)
-                && info.state == mt_ledger::LeaseState::Active
-        }
-        _ => false,
-    };
-    if !deferrable {
-        return interp.signal_from_primitive(
-            heap,
-            process,
-            call,
-            global_names::TRANSACTION_EFFECT_ERROR,
-            "an explicit return of a lease held from outside the transaction, inside a transaction: refused before effect (ADR-019 H.3); a member's transaction-local lease returns deferred (ADR-020 H.7)",
-        );
-    }
-    if allocation
-        && process
-            .authority
-            .alloc_stack
-            .iter()
-            .any(|s| s.lease == Some(lease))
-    {
-        return Ok(signal_borrow_conflict(
-            interp,
-            heap,
-            process,
-            call,
-            "the allocation lease is the selected allocation domain: its allocateDuring: ends first",
-        ));
-    }
-    if let Some(out) =
-        interp.runtime_checkpoint(heap, process, call, "leaseReturnBeforeAcceptance", true)
-    {
-        return out;
-    }
-    // The tentative half: the handle, through the attempt's mode (its old contents undo-logged).
-    let returned = interp.intern(heap, process, b"returned")?;
-    let handle = call.receiver(process);
-    let nil = interp.nil;
-    for (slot, value) in [(lease_slot, nil), (state_slot, returned)] {
-        if let Err(fault) = rt_set_owned_slot(
-            &mut InAttempt::access(&mut process.attempt),
-            &interp.authority,
-            heap,
-            handle,
-            slot,
-            value,
-        ) {
-            return Ok(super::fault(interp, heap, process, call, fault));
-        }
-    }
-    process.authority.leases.retain(|&l| l != lease);
-    process.authority.flush();
-    if let Some(attempt) = process.attempt.as_deref_mut() {
-        attempt.deferred_returns.push(lease);
-    }
-    let footprint = info.map_or(u32::MAX, |info| info.footprint);
-    crate::local_grants::record_verdict_of(
-        process,
-        VerdictEntry {
-            subject: VerdictSubject::Footprint(FootprintId(footprint)),
-            op: VerdictOp::Lease,
-            verdict: VerdictOutcome::Admitted,
-            decider: Decider::Own,
-        },
-    );
     Ok(PrimResult::Return(call.receiver(process)))
 }
 

@@ -674,9 +674,13 @@ impl Interpreter {
         let records_context = exception.is_reference()
             && heap.format(exception).holds_oops()
             && heap.len(exception) > exception_object::PLACEHOLDER_SIGNAL_CONTEXT;
+        // An exception in another owner's storage that the process may write — a settled
+        // descendant's, consolidated into its explicit allocation lease (§4.21.9), or one it
+        // borrows exclusively — is signalled like any other, but names no context: the signalling
+        // `Context` would enter that owner's graph, which no store validated for it admits
+        // (§4.21.4, §4.21.7; ADR-018 B.4 step 5). `nil` takes its place.
+        let mut names_context = true;
         if records_context {
-            // A store under a lease would put the signalling Context into the destination's
-            // graph, which no store under a lease admits (ADR-018 B.4 step 5).
             let resolution = crate::local_grants::resolve_object_of(
                 self,
                 heap,
@@ -686,11 +690,12 @@ impl Interpreter {
             );
             let fault = match resolution {
                 Ok(mt_authority::Resolution::Plain) => None,
-                // Neither the destination of a lease nor a shared region (ADR-019 J.4) may
-                // hold a `Context`.
-                Ok(
-                    mt_authority::Resolution::ValidateStores(_) | mt_authority::Resolution::Shared,
-                ) => Some(mt_authority::AccessFault::Boundary(
+                Ok(mt_authority::Resolution::ValidateStores(_)) => {
+                    names_context = false;
+                    None
+                }
+                // A shared region (ADR-019 J.4) may not hold a `Context`.
+                Ok(mt_authority::Resolution::Shared) => Some(mt_authority::AccessFault::Boundary(
                     mt_authority::Violation::Context,
                 )),
                 Err(f) => Some(f),
@@ -708,7 +713,8 @@ impl Interpreter {
             return PrimResult::Control(Step::Error(VmError::NotRunnable));
         };
         let ctx = match self.materialise(heap, process, top) {
-            Ok(c) => c,
+            Ok(c) if names_context => c,
+            Ok(_) => self.nil,
             Err(e) => return PrimResult::Control(Step::Error(e)),
         };
         // Materialising allocated (a GC point): re-read the receiver.
@@ -744,7 +750,7 @@ impl Interpreter {
                     })
             } else {
                 // ADR-037 F.3 (slice WS-Y2): in the mode's form, its off form testing nothing.
-                crate::runtime::rt_set_owned_slot_as::<_, M::Store>(
+                crate::runtime::rt_set_owned_slot::<_, M::Store>(
                     &mut M::access(&mut process.attempt),
                     &self.authority,
                     heap,

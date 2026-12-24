@@ -180,9 +180,8 @@ ConformanceLocalGrantTest >> testAReadOnlyLocalGrantDelaysAnOrdinaryWrite [
 	— parked on #access — without OwnershipError; while it waits the member still reads the value
 	from before the write; the write lands after the member's establishment and the operation's
 	end returned the grant (#childEstablished, #leaseReturned, then the writer's performing
-	#awaitBeforeAccess: the transparent wait's arrival before its write, ADR-019 P). An explicit
-	return of the grant by the member would change nothing: it would complete only at
-	the member's establishment (D35, question 9; ADR-020 H.7)."
+	#awaitBeforeAccess: the transparent wait's arrival before its write, ADR-019 P). The member
+	cannot return the grant earlier (§4.16.1; F-34.3-239)."
 	ConformanceTransactionLocalCase named: 'manager080'.
 	control := SharedStorage managedSize: 1 initial: #before.
 	storage := control readWrite.
@@ -310,8 +309,7 @@ ConformanceLocalGrantTest >> testAWriteWaitsForTheDelegatesToSettle [
 	returns it at the member's establishment, ADR-020 I.6) come before the writer's performing
 	#awaitBeforeAccess, and the member's #childEstablished — the owner's arrival after that
 	return, the step's last effect (P), which the woken writer may overtake under the parallel
-	executor — follows. A return the member made explicitly would complete only at its
-	establishment (D35, question 9)."
+	executor — follows. The member cannot return its lease earlier (§4.16.1; F-34.3-239)."
 	ConformanceTransactionLocalCase named: 'manager083'.
 	control := SharedStorage managedSize: 1 initial: #before.
 	storage := control readWrite.

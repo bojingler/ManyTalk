@@ -70,10 +70,11 @@ borrows and allocation leases — the members' default allocation leases too —
 transaction-local grants, accepted at the admission and returned at each member's establishment,
 which exclude other executions of the transaction with OwnershipError and coordinate external ones
 (§4.16.5–4.16.7, ADR-020 I); transaction order is no authority (§20.13). Temporary footprints
-inside a transaction are made only over the transaction's own allocation leases, and a member's
-explicit return of its own lease is deferred to its establishment (ADR-020 H.5, H.7). What stays
-refused, with TransactionEffectError: parallelCollectTransfer: (§11.9.6: region construction,
-escrow and handoff are no closed-child merge) and task scopes (§10.6). Later members run ahead of
+inside a transaction are made only over the transaction's own allocation leases (ADR-020 H.5). What
+stays refused, with TransactionEffectError: parallelCollectTransfer: (§11.9.6: region construction,
+escrow and handoff are no closed-child merge), task scopes (§10.6) and the explicit return of a
+lease, whichever it is (§4.16.1): return an ordinary one before the transaction or after it, a
+member's returns at its establishment. Later members run ahead of
 their predecessors' establishment as candidates (M6b, ADR-020 J.2–J.3; up to manytalk
 --speculation-window positions, 16 by default, 0 running them one after another as M6a did):
 a candidate does not see what its unestablished predecessors wrote, is validated against their

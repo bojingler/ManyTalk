@@ -79,10 +79,9 @@
 //! - **Closed children** (ADR-020 A.2; §20, §16.7; slice M6.0 declares, the round-1 streams
 //!   build): the attempt record gains its `atomicNested:` layers ([`attempt::Layer`]), a member's
 //!   link to its family ([`attempt::MemberLink`]), the family a parent is parked in, the
-//!   transaction's root, the witness log, the layers' spare reservation, the consumed
-//!   cancellation request and a member's deferred returns, all traced; the module [`family`]
-//!   declares the family ([`family::TxFamily`]), its root, frozen view, delta, slots and
-//!   contributions. Two boundary frames, [`NativeKind::NestedBoundary`] (a layer's, WS-T3.1) and
+//!   transaction's root, the witness log, the layers' spare reservation and the consumed
+//!   cancellation request, all traced; the module [`family`] declares the family
+//!   ([`family::TxFamily`]), its root, frozen view, delta, slots and contributions. Two boundary frames, [`NativeKind::NestedBoundary`] (a layer's, WS-T3.1) and
 //!   [`NativeKind::ChildBoundary`] (a member's, WS-F4.1), marked [`Marker::AbortBoundary`] while
 //!   their body runs, and the wait [`WaitReason::Turn`] (kind `#turn`, a member waiting for its
 //!   establishment or a candidate for its turn), which a [`NativeKind::ReExecute`] frame can wait

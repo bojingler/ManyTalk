@@ -945,13 +945,15 @@ ConformanceRedelegationTest class >> refuseRedelegationFrom: growth log: aLog [
 ConformanceRedelegationTest class >> forkWhileSelecting: growth log: aLog [
 	"F-34.3-209 and F-34.3-206's holder: one child forked while growth is selected, one outside it,
 	each answering a fresh node with a children Array; the first logs whether it has a default
-	lease. Answers the two nodes, or the tag of the first failure when a child cannot hand its
+	lease (#ok, or #OwnershipError where it allocates privately, §4.21.4). Answers the two nodes, or the tag of the first failure when a child cannot hand its
 	node over."
 	^ TaskScope run: [ :scope |
 		| inside outside |
 		inside := growth allocateDuring: [
 			scope fork: [
-				ConformanceAllocationCase logEntry: AllocationDomain defaultLease notNil in: aLog.
+				ConformanceAllocationCase
+					logEntry: (ConformanceAllocationCase faultOf: [ AllocationDomain defaultLease ])
+					in: aLog.
 				ConformanceGraphNode payload: #inside children: 1 ] ].
 		outside := scope fork: [ ConformanceGraphNode payload: #outside children: 1 ].
 		[ scope join. { inside value. outside value } ]
@@ -1020,7 +1022,7 @@ ConformanceRedelegationTest >> testChildrenForkedUnderALeaseReceiveDefaultLeases
 			under: (AllocationRequest into: region named: #growth).
 		scope join.
 		holder value ].
-	self assert: #(true) equals: (self entriesOf: log).
+	self assert: #(#ok) equals: (self entriesOf: log).
 	self assert: #(#inside #outside) equals: (nodes collect: [ :each | each payload ]) asArray.
 	self shouldnt: [ region registerRangeOf: nodes first children from: 1 length: 1 ] raise: InvalidFootprint.
 	self should: [ region registerRangeOf: nodes last children from: 1 length: 1 ] raise: InvalidFootprint
@@ -1052,7 +1054,7 @@ ConformanceRedelegationTest >> testChildrenForkedUnderANondelegableLeaseAllocate
 	§4.21.2 ('When the invoking execution's selected allocation domain is a nondelegable allocation
 	lease, its children receive private allocation'), §4.22.2; ADR-018 A9.1, A9.3. The holder of
 	F-34.3-209 under a nondelegable lease: the child it forks while the lease is selected has no
-	default lease, so the node it answers is child-private, and handing it over fails the child
+	default lease (AllocationDomain defaultLease is OwnershipError there, F-34.3-550), so the node it answers is child-private, and handing it over fails the child
 	with BoundaryViolation, which the holder's join reports."
 	region := OwnedRegion create.
 	log := self newLog.
@@ -1063,6 +1065,6 @@ ConformanceRedelegationTest >> testChildrenForkedUnderANondelegableLeaseAllocate
 			under: (AllocationRequest into: region named: #growth) nondelegable.
 		scope join.
 		holder value ].
-	self assert: #(false) equals: (self entriesOf: log).
+	self assert: #(#OwnershipError) equals: (self entriesOf: log).
 	self assert: #BoundaryViolation equals: answer
 ]

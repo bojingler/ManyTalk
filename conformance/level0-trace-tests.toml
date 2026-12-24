@@ -80,7 +80,7 @@ tests = [
     "Kernel-Tests.TransactionLitmusTest>>testZombieNeverRuns",
     "Kernel-Tests.TransactionLitmusTest>>testZombieNeverRunsOverASharedRegion",
     "Kernel-Tests.TransactionLitmusTest>>testZombieNeverRunsOverRegionZero",
-    "Kernel-Tests.TransactionLocalGrantTest>>testAReexecutionUndoesADeferredReturn",
+    "Kernel-Tests.TransactionLocalGrantTest>>testAReexecutedMemberMayNotReturnItsLeaseEither",
     "Kernel-Tests.TransactionTest>>testAConflictRetriesTheTransaction",
     "Kernel-Tests.TransactionTest>>testAHoldAtTheRolledBackCheckpointPrecedesTheOuterHandler",
     "Kernel-Tests.TransactionTest>>testARegionZeroConflictRetriesTheTransaction",

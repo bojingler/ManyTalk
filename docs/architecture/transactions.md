@@ -723,15 +723,12 @@ from each re-execution. Its grants return by the owner at its establishment
 lending's member installs its grant at its start, doomed by an older transaction's pending
 registration or waiting out an ordinary waiter's.
 
-**Returns and temporaries inside an attempt.** `leaseReturn` and `leaseTemporaryFootprints` are
-transactional, with attempt functions:
-
-- a member's return of its own transaction-local lease is deferred (`Attempt::deferred_returns`,
-  its handle written under the undo log), completed at the establishment, undone by a
-  re-execution or a discarded layer;
-- temporary footprints over a lease of the transaction are recorded in the attempt
-  (`Attempt::temporaries`) and die with the execution or layer that made them;
-- over an ordinary lease both refuse with `TransactionEffectError`.
+**Returns and temporaries inside an attempt.** `leaseReturn` is forbidden: the effect gate refuses
+every explicit return, of an ordinary lease, a transaction-local one or a returned one, before the
+primitive runs (§4.16.1). `leaseTemporaryFootprints` is transactional, with an attempt function:
+temporary footprints over a lease of the transaction are recorded in the attempt
+(`Attempt::temporaries`) and die with the execution or layer that made them; over an ordinary lease it
+refuses with `TransactionEffectError`.
 
 `RuntimeDiagnostics leases` answers the class `#transactionLocal` and the transaction's age as a
 seventh field.

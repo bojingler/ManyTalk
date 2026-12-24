@@ -492,8 +492,8 @@ transaction-local grants reuse the encoding and the `PENDING_EXTERNAL` bit for t
   first waits — a managed wait on `WaitReason::Lease`, with the mask raised so cancellation cannot
   abandon it (§4.16.1) — until every lease issued beneath it has returned; their holders are
   structured descendants of the returner and settle on their own. Returning an allocation lease
-  that the caller has selected as its allocation domain fails with `BorrowConflict` (the binding
-  ends first).
+  that the caller is running on fails with `OwnershipError`, and so does returning a default one
+  (*amended for the Foundation's 0.10.0*: "Amendment: the explicit return of a lease", at the end).
 - **Mandatory**: settlement of a structured child returns every lease it still holds (its
   `holder_next` chain) through `Interpreter::return_all(holder)`, WS-A6's entry point that
   settlement calls (A.7), and an operation's settlement returns the leases of invocations that
@@ -1240,7 +1240,7 @@ an operation that parks its invoker `suspension`; both are Level 0 barriers.
 | `reductionRun` | `privateReduce: aBlock initial: v structure: aSymbol plan: aPlanOrNil` | F.6 | as `collectionRun` | suspension |
 | `childAuthorityAt` | `ChildAuthority >> allocationNamed:`, `allocations`, `leases` | E.1 | `OwnershipError`, `KeyNotFound` | process state |
 | `callbackLeaseGranted` | `SafeCallable >> privateLeaseGranted` (sent by the callback entry methods after `#callbackStarted`) | B.7, I: an invocation of an operation that lends sequentially arrives at `#leaseGranted`; every other process passes on (WS-F3.6) | never | suspension |
-| `leaseReturn` | `BorrowLease >> return`, `AllocationLease >> return` | B.6 | `OwnershipError`, `BorrowConflict` | authority |
+| `leaseReturn` | `BorrowLease >> return`, `AllocationLease >> return` | B.6 | `OwnershipError` | authority |
 | `leaseState` | `isReturned`, `footprint`, `destination`, `remainingRedelegationDepth` | B.2, C.5 | `OwnershipError` | process state |
 | `leaseTemporaryFootprints` | `AllocationLease >> temporaryDisjointRangesOf:specifications:`, `temporarySlotsOf:indices:` | C.7 | `OwnershipError`, `InvalidFootprint`, `ResourceExhausted` | authority |
 | `footprintRelease` | `FootprintDescriptor >> release` | C.7 | `BorrowConflict`, `InvalidFootprint` | authority |
@@ -4201,12 +4201,12 @@ program's allocations (A8.3's `alloc_under_lease`, the selection's quota recorde
 default).
 
 **A9.4 The corpus** (C.7, §4.23). `AllocationDomain defaultLease` answers a handle of the active
-process's default lease (`KIND` `#default`, `LEASE` nil), or nil for a process without one: its
-holder establishes temporary footprints through it as through an explicit lease
+process's default lease (`KIND` `#default`, `LEASE` nil), or signals `OwnershipError` for a process
+without one (nil until the amendment for 0.10.0): its holder establishes temporary footprints through it as through an explicit lease
 (`temporaryDisjointRangesOf:specifications:`, `temporarySlotsOf:indices:`; the tables' temporaries
 are issued by a lease or a default lease), `allocateDuring:` selects it again inside another
-selection, `destination` answers its region's descriptor, and `return` is `BorrowConflict` (it
-returns at its holder's settlement). `parallelCollect:allocatingFrom:named:` stays: it builds one
+selection, `destination` answers its region's descriptor, and `return` is `OwnershipError` (it
+returns at its holder's settlement; `BorrowConflict` until the amendment for 0.10.0). `parallelCollect:allocatingFrom:named:` stays: it builds one
 `fromLease:` request per callback. The kernel's class comments, `PRIMITIVES.md` and the examples
 follow: Example01 asks for private allocation, Example12 is §4.22.11's builder without a plan,
 Example13, Example27 and Example28 go with their requirements, and Example30 grows a borrowed
@@ -4868,6 +4868,61 @@ native stack; 20 000 do not.
 
 No layout and no image format changes. Allocation by an owner into a region it has lent as a whole
 is not part of this amendment.
+
+## Amendment: the explicit return of a lease (Foundation 0.10.0; slice leases, 2026-12-24)
+
+The Foundation's 0.10.0 says what an explicit return may not do (§4.16.1, §4.21.4, §4.21.9): "An
+execution cannot return a lease that it is running on", and "An ordinary grant does not end while a
+transaction of its holder is open". The second is ADR-020 H.7's, as amended there. This record
+changes in B.6, A9.4 and B.4 step 5.
+
+**B.6 as amended: a lease in use.** `leaseReturn` of an allocation lease signals `OwnershipError`
+before effect, where B.6 had `BorrowConflict` for the selected lease alone:
+
+- for a **default** lease always: its fresh storage is its holder's working heap, and it returns
+  when the holder settles;
+- for an **explicit** lease while its holder is running on it (§4.21.9): an `allocateDuring:` body of
+  it has not ended, whatever an inner binding selects; an activation of a block in its fresh storage
+  is live; or a signal of an exception in it is active — its handler searched for or running, or its
+  default action running.
+
+A refused return changes nothing. The holder's own blocks lie in its default domain (C.2), so the
+last two arise for a settled descendant's, whose storage consolidated into the lease (C.4).
+
+*How it is asked.* `AuthorityContext::alloc_stack` holds the innermost selection alone, and
+`AllocationDomain class >> select:during:` keeps the outer ones in its own activations. The three
+conditions are facts about the holder's activations, so `allocation_lease_in_use` reads them there:
+one walk of the frames, at an explicit return of an allocation lease and nowhere else, that neither
+allocates nor changes anything. An activation of `select:during:` whose receiver is `AllocationDomain`
+answers for the lease its first argument is a handle of; a block's activation for its closure; the
+native frames of a handler's search and run, and an activation of `Exception >> signal` or `outer` for
+which no handler was found, for their exception. Whether an object lies in the lease's fresh storage,
+consolidated storage included, is `AuthorityTables::live_fresh_lease` of its subdivision (C.4). No
+layout, no frame and no fast path changes. *Not built:* a list of the bound leases in
+`AuthorityContext`, which every selection would write and every rollback, retry and re-execution
+would have to restore.
+
+*What it settles.* 0.9.2 returned an outer lease inside a nested selection and left the inner region
+selected after the outer body had ended; the return is now refused.
+
+**A9.4 as amended.** `AllocationDomain defaultLease` signals `OwnershipError` for a process without a
+default lease, where it answered nil. §4.21.4 says so of a child with private or direct shared
+allocation; a root, an independent child and a turn, of which it says nothing, are treated alike,
+since they too allocate in a region of their own (§4.3) and hold no lease to answer.
+
+**B.4 step 5 as amended: the signal of an exception in lent storage.** §4.21.9 lets the holder of an
+explicit lease signal a settled descendant's exception that lies there. `signal` records the
+signalling `Context` in the exception, which no store validated for another owner admits, and refused
+the signal with `BoundaryViolation`. `begin_signal` now leaves the context out: the exception is
+signalled, handled, resumed and returned from like any other, and its `signalContext` is `nil`. The
+same holds of an exception the process borrows exclusively. An exception in a shared region is
+refused as before (ADR-019 J.4).
+
+**Tests.** `ConformanceAllocationLeaseReturnTest` (F-34.3-503 to 506, 510, 515),
+`ConformanceAllocationLeaseTest` (F-34.3-507 to 509, 511 to 514, 516, 517, which held before),
+`ConformanceDefaultAllocationTest` (`defaultLease` under private allocation; F-34.3-550 waits for direct
+shared allocation) and `ConformanceLeaseReturnTest` (F-34.3-237 to 244, the transactions of a holder);
+`mt-interp`'s `an_allocation_lease_is_its_holders_alone`, under collector stress too.
 
 ## Implementation notes of slice WS-K73 (what an execution holds as its own, 2026-12-08)
 

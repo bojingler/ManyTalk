@@ -2651,7 +2651,7 @@ pub enum VerdictOutcome {
 /// One authority verdict a member's evaluation depended on (ADR-020 D.3; D35, question 10),
 /// recorded in its witness where the check was made — the barrier's slow path on a miss, at a
 /// refill and for every verdict it never caches; every `SharedStorage` verdict; a nested
-/// admission's plan checks and establishments; a deferred return; the boundary checks — and
+/// admission's plan checks and establishments; the boundary checks — and
 /// checked once, at the member's establishment (D.2 item 3). Recorded from WS-A10.1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VerdictEntry {

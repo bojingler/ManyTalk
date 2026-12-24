@@ -1,12 +1,10 @@
 "The grants of plans admitted inside a transaction (spec §4.11.5–4.11.6, §4.16.1, §4.16.4–4.16.6,
 §4.21.10, §4.23.8, §16.6, §20.13; ADR-020 H.2, H.5, H.7, I.5, I.6; slice WS-A10.2) beside the
-rows of Conformance-TransactionLocal: a member's explicit return of its transaction-local lease
-is a deferred return — begun at once, its own access to the footprint refused from then on while
-the exclusion stands for everyone else, and completed at its establishment (H.7; D35, question
-9) —, which a re-execution undoes, its leases given back (E.1), and a discarded atomicNested:
-layer drops; an ordinary lease's return stays refused inside a transaction (ADR-019 H.3); an
-abandoned operation's grants return after #familyDoomed and its members' discards and before the
-owner's retry (I.6, E.3); temporary footprints over an ordinary lease, held from outside the
+rows of Conformance-TransactionLocal: a member's explicit return of its transaction-local lease is
+refused before effect (§4.16.1; ConformanceLeaseReturnTest has the row, F-34.3-239), in a
+re-execution as in the first one and in a nested layer, the grants kept (E.1); an abandoned
+operation's grants return after #familyDoomed and its members' discards and before the owner's
+retry (I.6, E.3); temporary footprints over an ordinary lease, held from outside the
 transaction, are refused before effect (D35, question 8), and specifications that another
 execution's transaction has lent are waited for (§4.16.6); and a sequential lending inside a
 transaction grants position i + 1 only once position i is established and its grant returned
@@ -72,43 +70,20 @@ TransactionLocalGrantTest class >> write: aValue into: aReference named: aString
 ]
 
 { #category : #callbacks }
-TransactionLocalGrantTest class >> returningMember: aReference authority: anAuthority [
-	"A member holding an exclusive transaction-local grant of aReference's storage: it waits for
-	the writer's park, returns its lease explicitly — a deferred return, H.7 —, notes #returnedDR,
-	and answers what its own access to the storage meets then and whether the writer still waits:
-	whether one of many looks finds it parked, since a parked process may be awake for nothing
-	during one (ADR-011 B.2)."
-	| fault var tries |
-	Processor activeProcess name: 'memberDR'.
-	self note: #memberHoldsDR.
-	self awaitAccessWaitOf: 'writerDR'.
-	anAuthority leases first return.
-	self note: #returnedDR.
-	fault := self faultOf: [ aReference at: 1 ].
-	1 to: 10 do: [ :k | Processor yield ].
-	tries := 0.
-	[ (self isProcessNamed: 'writerDR' waitingOn: #access) or: [ tries >= 10000 ] ] whileFalse: [
-		tries := tries + 1.
-		Processor yield ].
-	^ { fault. tries < 10000 }
-]
-
-{ #category : #callbacks }
 TransactionLocalGrantTest class >> reexecutedReturn: aReference cell: aCell authority: anAuthority [
-	"A member holding an exclusive transaction-local grant of aReference's storage: it notes what
-	its access to the storage meets; in its first execution it then returns its lease deferred,
-	notes what its access meets afterwards, reads aCell and arrives at #memberReadRX, where the
-	script holds it while the test writes aCell, so that its establishment finds the read stale
-	and re-executes it (ADR-020 E.1). Answers what its first access met."
+	"A member holding an exclusive transaction-local grant of aReference's storage: in each execution
+	it notes what its access to the storage meets, tries to return its lease, notes the refusal and
+	what its access meets afterwards; in its first execution it then reads aCell and arrives at
+	#memberReadRX, where the script holds it while the test writes aCell, so that its establishment
+	finds the read stale and re-executes it (ADR-020 E.1). Answers what its last access met."
 	| first fault |
 	Processor activeProcess name: 'memberRX'.
-	first := (RuntimeDiagnostics checkpointTrace includes: #returnedRX) not.
+	first := (RuntimeDiagnostics checkpointTrace includes: #memberReadRX) not.
+	self note: 'accessRX ' , (self faultOf: [ aReference at: 1 ]).
+	self note: 'returnRX ' , (self faultOf: [ anAuthority leases first return ]).
 	fault := self faultOf: [ aReference at: 1 ].
-	self note: 'accessRX ' , fault.
+	self note: 'afterReturnRX ' , fault.
 	first ifTrue: [
-		anAuthority leases first return.
-		self note: #returnedRX.
-		self note: 'afterReturnRX ' , (self faultOf: [ aReference at: 1 ]).
 		aCell at: 1.
 		Checkpoint reach: #memberReadRX ].
 	^ fault
@@ -135,10 +110,10 @@ TransactionLocalGrantTest class >> reexecutionReading: aCell log: aLog [
 { #category : #callbacks }
 TransactionLocalGrantTest class >> layerReturn: aReference authority: anAuthority [
 	"A member holding an exclusive transaction-local grant of aReference's storage: inside an
-	atomicNested: layer it returns its lease deferred, notes what its access meets there, and fails
-	the layer; handled, it answers what its access meets after the layer's discard."
+	atomicNested: layer it tries to return its lease, notes the refusal and what its access meets
+	there, and fails the layer; handled, it answers what its access meets after the layer's discard."
 	[ Transaction atomicNested: [
-		anAuthority leases first return.
+		self note: 'returnInLayer ' , (self faultOf: [ anAuthority leases first return ]).
 		self note: 'insideLayer ' , (self faultOf: [ aReference at: 1 ]).
 		Error signal: 'the layer is discarded' ] ]
 		on: Error
@@ -241,50 +216,16 @@ TransactionLocalGrantTest >> lastIndexOf: aSymbol before: anIndex [
 	^ last
 ]
 
-{ #category : #'tests - deferred returns' }
-TransactionLocalGrantTest >> testADeferredReturnCompletesAtTheEstablishment [
-	"ADR-020 H.7, I.6 (D35, question 9; §4.11.5, §4.16.1): a member returns its exclusive
-	transaction-local lease explicitly while an ordinary writer waits for it. The return begins at
-	once — the lease leaves the member's context, so its own access to the storage meets
-	OwnershipError (I.1) — and completes only at the member's establishment: until then the
-	exclusion stands, the writer still waiting; the owner returns the grant (#leaseReturned) at the
-	establishment, and only then does the write land."
-	| control storage plan log script var answer |
-	control := SharedStorage managedSize: 1 initial: #before.
-	storage := control readWrite.
-	plan := BorrowRequest exclusiveEach: { control footprint }.
-	log := SharedStorage size: 1 initial: nil.
-	script := ScheduleScript named: #deferredReturnCompletesDR.
-	script checkpoint: #memberHoldsDR for: 'memberDR' occurrence: 1.
-	script checkpoint: #writerDRBegins for: 'writerDR'.
-	script order: #memberHoldsDR before: #writerDRBegins.
-	self runSchedule: script during: [
-		| writer |
-		writer := Task execute: [ TransactionLocalGrantTest write: #after into: storage named: 'writerDR' log: log ].
-		answer := Transaction atomic: [
-			(#(1)
-				parallelCollect: [ :i :authority | TransactionLocalGrantTest returningMember: storage authority: authority ]
-				under: plan) first ].
-		self assert: #ok equals: writer observation value ].
-	self assert: #(#OwnershipError true) equals: answer.
-	self assert: #after equals: (storage at: 1).
-	self assert: #ok equals: (log at: 1).
-	self assert: (self indexOf: #returnedDR occurrence: 1) < (self indexOf: #childEstablished occurrence: 1).
-	self assert: (self indexOf: #returnedDR occurrence: 1) < (self indexOf: #leaseReturned occurrence: 1).
-	self assert: (self indexOf: #leaseReturned occurrence: 1) < (self indexOf: #writerDRWrote occurrence: 1)
-]
-
-{ #category : #'tests - deferred returns' }
-TransactionLocalGrantTest >> testAReexecutionUndoesADeferredReturn [
-	"ADR-020 E.1, H.7: a member returns its lease deferred — its access refused from then on — and
-	is then re-executed, its read gone stale: the deferred return was tentative state of the
-	discarded execution, dropped with it — its handle restored by the undo replay — and the
-	re-execution runs under the plan accepted at admission, its lease in its context again, so its
-	access is admitted."
+{ #category : #'tests - returns' }
+TransactionLocalGrantTest >> testAReexecutedMemberMayNotReturnItsLeaseEither [
+	"§4.16.1, ADR-020 E.1, I.6: a member's return of its transaction-local lease is refused before
+	effect, so its access to the storage goes on; it is then re-executed, its read gone stale, under
+	the grants accepted at admission, and the second execution meets the same: access, refusal,
+	access."
 	| cell log script |
 	cell := SharedStorage size: 1 initial: 0.
 	log := SharedStorage size: 1 initial: nil.
-	script := ScheduleScript named: #reexecutionUndoesReturnRX.
+	script := ScheduleScript named: #reexecutionKeepsGrantRX.
 	script checkpoint: #memberReadRX for: 'memberRX' occurrence: 1.
 	script checkpoint: #cellWrittenRX.
 	script order: #cellWrittenRX before: #memberReadRX.
@@ -298,16 +239,18 @@ TransactionLocalGrantTest >> testAReexecutionUndoesADeferredReturn [
 	self assert: #ok equals: (log at: 1).
 	self assert: 1 equals: (self arrivalsAt: #childInvalidated).
 	self
-		assert: #(#'accessRX ok' #'afterReturnRX OwnershipError' #'accessRX ok')
-		equals: (self trace select: [ :each | (each beginsWith: 'accessRX') or: [ each beginsWith: 'afterReturnRX' ] ]) asArray
+		assert: #(#'accessRX ok' #'returnRX TransactionEffectError' #'afterReturnRX ok'
+			#'accessRX ok' #'returnRX TransactionEffectError' #'afterReturnRX ok')
+		equals: (self trace select: [ :each |
+			(each beginsWith: 'accessRX') or: [
+				(each beginsWith: 'returnRX') or: [ each beginsWith: 'afterReturnRX' ] ] ]) asArray
 ]
 
-{ #category : #'tests - deferred returns' }
-TransactionLocalGrantTest >> testADiscardedLayerDropsItsDeferredReturn [
-	"ADR-020 H.7, B.2: inside an atomicNested: layer a member returns its lease deferred — its
-	access inside the layer refused —, and the layer fails: its discard drops the return, the
-	lease back in the member's context, so the member's access after the layer is admitted; the
-	grant returns at the establishment, after which the owner writes the storage again."
+{ #category : #'tests - returns' }
+TransactionLocalGrantTest >> testALeaseIsNotReturnedInsideANestedLayer [
+	"§4.16.1, ADR-020 B.2: inside an atomicNested: layer a member's return of its lease is refused
+	before effect: its access inside the layer and after the layer's discard is admitted; the grant
+	returns at the establishment, after which the owner writes the storage again."
 	| control storage plan answer |
 	control := SharedStorage managedSize: 1 initial: #before.
 	storage := control readWrite.
@@ -317,31 +260,10 @@ TransactionLocalGrantTest >> testADiscardedLayerDropsItsDeferredReturn [
 			parallelCollect: [ :i :authority | TransactionLocalGrantTest layerReturn: storage authority: authority ]
 			under: plan) first ].
 	self assert: #ok equals: answer.
-	self assert: #(#'insideLayer OwnershipError') equals: (self notesBeginningWith: 'insideLayer ').
+	self assert: #(#'returnInLayer TransactionEffectError') equals: (self notesBeginningWith: 'returnInLayer ').
+	self assert: #(#'insideLayer ok') equals: (self notesBeginningWith: 'insideLayer ').
 	storage at: 1 put: #owner.
 	self assert: #owner equals: (storage at: 1)
-]
-
-{ #category : #'tests - deferred returns' }
-TransactionLocalGrantTest >> testAnOrdinaryLeaseIsNotReturnedInsideATransaction [
-	"ADR-019 H.3, ADR-020 H.7: a fork holding an ordinary lease runs a transaction that returns
-	the lease explicitly: TransactionEffectError before effect — a holder's in-place writes rely on
-	its ordinary grant outliving the attempt —; the lease returns at the fork's settlement."
-	| region data footprint log |
-	region := OwnedRegion create.
-	data := region allocateDuring: [ Array new: 1 ].
-	footprint := region registerRangeOf: data from: 1 length: 1.
-	log := SharedStorage size: 1 initial: nil.
-	TaskScope run: [ :scope |
-		scope
-			fork: [ :authority |
-				log at: 1 put: (Transaction atomic: [
-					TransactionLocalGrantTest faultOf: [ authority leases first return ] ]) ]
-			under: (BorrowRequest exclusive: footprint).
-		scope join ].
-	self assert: #TransactionEffectError equals: (log at: 1).
-	data at: 1 put: #owner.
-	self assert: #owner equals: (data at: 1)
 ]
 
 { #category : #'tests - returns' }

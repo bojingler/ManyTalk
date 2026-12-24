@@ -14,6 +14,8 @@ had selected when the child was accepted, excluded from everyone else until the 
   storage and handed over with it; another process evaluating one gains no authority over the
   child's mutable cells (OwnershipError), while one over immutable bindings runs; the child's
   activations stay its own (Context >> tempAt:).
+- A child with private allocation that asks for its default lease gets OwnershipError (§4.21.4; half
+  of F-34.3-550).
 
 The children run class-side methods, so a child captures only the logs and the storage its plan
 lends it. Written with slice A9 (ADR-018 amendment)."
@@ -160,4 +162,23 @@ ConformanceDefaultAllocationTest >> testABlockOfAChildGrantsNoAuthorityOverItsCe
 	self assert: #OwnershipError equals: (self class faultOf: [ (kept at: 1) value ]).
 	self assert: 11 equals: ((kept at: 2) value: 8).
 	self assert: #OwnershipError equals: (self class faultOf: [ (kept at: 3) tempAt: 1 ])
+]
+
+{ #category : #tests }
+ConformanceDefaultAllocationTest >> testAPrivateChildHasNoDefaultLease [
+	| answers |
+	"§4.21.4 ('A child with private allocation or direct shared allocation holds no default allocation
+	lease. For such a child the request fails with OwnershipError'), for private allocation: a child
+	under AllocationRequest private is refused, one under no plan gets its lease, a default one. The
+	other half of F-34.3-550 waits for direct shared allocation, which is not built: a child forked
+	while a shared region is selected holds a default lease."
+	answers := TaskScope run: [ :scope |
+		| private leased |
+		private := scope
+			fork: [ ConformanceAllocationCase faultOf: [ AllocationDomain defaultLease ] ]
+			under: AllocationRequest private.
+		leased := scope fork: [ AllocationDomain defaultLease isDefault ].
+		scope join.
+		{ private value. leased value } ].
+	self assert: #(#OwnershipError true) equals: answers
 ]

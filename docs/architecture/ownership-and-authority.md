@@ -202,6 +202,28 @@ binding, not an authority that lasts: the block may seal the region and hand it 
   program's own `printOn:` and `messageText` run in it, and in the default domain only where the
   selection refuses them.
 
+## Returning a lease
+
+A lease ends at its holder's settlement, or before by the holder's explicit `return` (`leaseReturn`;
+§4.16.1; ADR-018 B.6). The return waits for the leases issued beneath it, then ends the grant and
+frees the record; a second one is a no-op. Three explicit returns are refused before effect:
+
+- **any inside a transaction** (`TransactionEffectError`), by the effect gate, before the primitive
+  looks at the handle: the holder's transaction relies on its ordinary grant, and a transaction-local
+  one ends at its member's establishment
+  ([ADR-020](../adr/ADR-020-m6-closed-child-transactions-runtime-interfaces.md) H.7);
+- **a default allocation lease's** (`OwnershipError`): its fresh storage is the holder's working heap
+  (§4.21.9). `AllocationDomain defaultLease` answers a handle of it, or signals `OwnershipError` for a
+  process that has none;
+- **an explicit allocation lease's while its holder runs on it** (`OwnershipError`; §4.21.9):
+  `allocation_lease_in_use` reads the holder's activations, at such a return alone, for an
+  `allocateDuring:` of the lease that has not ended, a block in its fresh storage being evaluated, and
+  an exception in it being signalled or handled. The holder's own blocks lie in its default domain, so
+  the last two are a settled descendant's.
+
+Signalling an exception that lies in storage the process writes under a lease leaves the signalling
+`Context` out of it (`signalContext` is nil), since no context enters another owner's graph.
+
 ## Closures and method installation
 
 The rule takes a closure's block and outer context each as the runtime's. What binds them as the
@@ -266,9 +288,8 @@ grants with the same compound acceptance, but its borrows and allocation leases 
   it refuses waits for its return and revalidates (§4.16.6).
 - **Return.** The family's owner returns the grants: a member's at its establishment, after the
   merge or the discard; the operation's at its end; an abandoned operation's once every member
-  has stopped. They never return at a re-execution. A member's explicit return of one is deferred
-  to its establishment, and an explicit return of an ordinary lease stays refused inside an
-  attempt.
+  has stopped. They never return at a re-execution, and no lease, theirs or an ordinary one, is
+  returned explicitly inside a transaction (§4.16.1).
 - **Inspection.** Ordinary inspection never shows them; `RuntimeDiagnostics leases` answers
   `#transactionLocal` with the transaction.
 

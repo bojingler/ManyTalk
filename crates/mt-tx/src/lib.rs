@@ -236,8 +236,9 @@ mod tests {
         // `collectionRun` and `reductionRun` declare their attempt functions; since WS-F4.1 (H.1,
         // O) they are transactional, and `callbackLeaseGranted` too, with an attempt function that
         // passes a member's start and refuses anywhere else in an attempt; since WS-A10.2 (H.5,
-        // H.7, O) `leaseReturn` and `leaseTemporaryFootprints` too — a member's deferred return,
-        // footprints over the transaction's own leases —, so no row is `Staged` any more.
+        // O) `leaseTemporaryFootprints` too — footprints over the transaction's own leases —, so
+        // no row is `Staged` any more. `leaseReturn` is forbidden, its category's class: no lease
+        // is returned inside a transaction (§4.16.1).
         // ADR-021 (slice M7.0): seventeen rows join the kernel table in their categories' classes
         // — `compilerCompile` built, and the placeholders of B.2, C.3, D.3, E.1 and E.4 (h):
         // seven reflective modifications (forbidden), seven immutable reads (transactional) and
@@ -320,8 +321,8 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 50),
-                ("forbidden", 97),
-                ("transactional", 166),
+                ("forbidden", 98),
+                ("transactional", 165),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -349,7 +350,6 @@ mod tests {
                 ("footprintUnion", F),
                 ("futureState", F),
                 ("futureWatch", F),
-                ("leaseReturn", T),
                 ("leaseState", F),
                 ("leaseTemporaryFootprints", T),
                 ("lowSpaceUnwatch", F),
@@ -447,7 +447,6 @@ mod tests {
                 "sharedAwaitAtPut",
                 "collectionRun",
                 "reductionRun",
-                "leaseReturn",
                 "leaseTemporaryFootprints",
                 "callbackLeaseGranted",
                 "afterCommit"

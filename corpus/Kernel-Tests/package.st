@@ -55,8 +55,7 @@ dropped without their cleanups, cancellation at the retry point (ADR-019 B.6, D.
 TransactionLitmusTest (Q.4's memory-model exit tests over cells: ordinary readers never seeing a
 commit in part, live attempts never seeing an inconsistent view — testZombieNeverRuns, scripted
 and unscripted —, SB, MP and IRIW with transactional writers and readers). WS-T1.3 adds to
-TransactionTest the effect gate per category, an explicit lease return and another process's
-observations refused, the
+TransactionTest the effect gate per category, another process's observations refused, the
 boundary's rule for Warning and Notification with their forwarding, a failed assertion and a
 skip inside a transaction, outer and pass from below the boundary refused, a hold at
 #atomicAbortIntercepted, afterCommit: and isActive, the Transcript's deferral to the commit,
@@ -103,10 +102,9 @@ ChildFailureExportTest with the fixture ChildFailureCarrierFixture (ADR-020 F.2,
 member's description, a layer's description and a layer's delivered reservation belong to the
 enclosing transaction, whose abort refuses them as surviving references) and to
 NestedTransactionTest outer and pass below a layer's boundary, refused inside the layer.
-WS-A10.2 adds TransactionLocalGrantTest (ADR-020 H.5, H.7, I.5, I.6: a member's deferred lease
-return completed at its establishment, undone by a re-execution, dropped with a discarded layer,
-the exclusion standing until then; an ordinary lease's return and temporary footprints over it
-refused inside a transaction; the returns at an abandonment before the retry; a sequential
+WS-A10.2 adds TransactionLocalGrantTest (ADR-020 H.5, H.7, I.5, I.6: a member's return of its
+lease refused, in a re-execution and in a nested layer too, the grant kept (§4.16.1); temporary
+footprints over an ordinary lease refused inside a transaction; the returns at an abandonment before the retry; a sequential
 lending inside a transaction, its regrant waiting out an ordinary waiter and dooming a younger
 holder), and SharedRegionTest's staged lending inside a transaction becomes a lending through a
 collection's plan, granted transaction-locally. WS-E7.1 adds FamilyDiagnosticsTest (ADR-020 N.1:

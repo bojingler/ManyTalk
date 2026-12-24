@@ -915,9 +915,10 @@ fn an_allocation_lease_is_its_holders_alone_under_collector_stress() {
     holder_scenario(Some(1));
 }
 
-/// ADR-018 B.6, C.2, A9.3 (slice A8.2; §4.16.1, §4.21.4, §4.22.2, §4.22.3; F-34.3-160): another
-/// process holding a copy of the handle can neither select, return nor inspect the lease; its
-/// holder inspects it, cannot return it while it is selected (`BorrowConflict`), returns it
+/// ADR-018 B.6, C.2, A9.3 (slice A8.2; §4.16.1, §4.21.4, §4.21.9, §4.22.2, §4.22.3; F-34.3-160,
+/// F-34.3-504): another process holding a copy of the handle can neither select, return nor
+/// inspect the lease; its holder inspects it, cannot return it while an `allocateDuring:` of it
+/// runs (`OwnershipError`, the lease untouched), returns it
 /// explicitly — after which its retained alias into its fresh storage faults, the storage being
 /// the destination owner's —, and returns it again as a no-op.
 fn holder_scenario(stress: Option<u32>) {
@@ -936,7 +937,7 @@ fn holder_scenario(stress: Option<u32>) {
            lease isReturned not. \
            lease isDelegable. \
            lease destination == (self at: 2). \
-           (lease allocateDuring: [ [ lease return. false ] on: BorrowConflict do: [ :e | e return: true ] ]). \
+           (lease allocateDuring: [ [ lease return. false ] on: OwnershipError do: [ :e | e return: true ] ]). \
            lease isReturned not. \
            lease return == lease. \
            lease isReturned. \

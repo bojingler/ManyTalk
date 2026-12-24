@@ -40,10 +40,9 @@
 //! ([`Attempt::operation`]) and the transaction's root ([`Attempt::root`]; `mt_process::family`),
 //! the witness log ([`Attempt::witness`]; D.3), the spare of an outermost layer
 //! ([`Attempt::nested_spare`]; F.5), the consumed cancellation request
-//! ([`Attempt::accepted_request`]; E.5), the failure in the place of a cancellation
-//! ([`Attempt::replaced_by`]; E.5 as amended) and a member's deferred returns
-//! ([`Attempt::deferred_returns`]; H.7), every one traced (M). [`RetryWait::Pending`] is keyed by
-//! the pending count's [`PendingKey`] (I.5), a storage's as before.
+//! ([`Attempt::accepted_request`]; E.5) and the failure in the place of a cancellation
+//! ([`Attempt::replaced_by`]; E.5 as amended), every one traced (M). [`RetryWait::Pending`] is
+//! keyed by the pending count's [`PendingKey`] (I.5), a storage's as before.
 //!
 //! **Slice WS-T3.1 opens the layers** (ADR-020 B.2, F.5; §20.14), which `mt_interp::transactions`
 //! drives: [`Attempt::push_layer`] at `atomicNested:`'s entry, with the layer's
@@ -1007,10 +1006,6 @@ pub struct LayerMarks {
     /// The number of quota-charge entries before the layer: charges coalesce only above the
     /// innermost layer's mark, so a discard refunds exactly the layer's (ADR-020 B.2).
     pub quota: u32,
-    /// The number of deferred returns before the layer ([`Attempt::deferred_returns`]; ADR-020
-    /// H.7; slice WS-A10.2): a discard undoes the layer's — their leases back in the member's
-    /// context —, a merge keeps them for the enclosing layer.
-    pub deferred: u32,
     /// The number of temporary footprints established before the layer
     /// ([`Attempt::temporaries`]; ADR-020 H.5, F-34.3-135; slice WS-A10.2): a discard
     /// invalidates the layer's.
@@ -1350,13 +1345,6 @@ pub struct Attempt {
     /// the note ends there and never names an object of a discarded chunk
     /// ([`discard_replaced_request`](Self::discard_replaced_request)).
     pub replaced_layers: usize,
-    /// A member's explicit returns of its transaction-local leases, due at its establishment
-    /// (ADR-020 H.7; slice WS-A10.2): tentative state of the member — each lease out of its
-    /// `AuthorityContext`, its handle `#returned` under the undo log —, which a re-execution or a
-    /// discard drops with the record (its leases given back by the re-execution, E.1) and a
-    /// layer's discard undoes above its mark ([`LayerMarks::deferred`]); the owner completes the
-    /// returns when it returns the member's grants at its establishment (I.6).
-    pub deferred_returns: Vec<LeaseIdx>,
     /// The temporary footprints the record established over its transaction's own allocation
     /// leases (`leaseTemporaryFootprints`; ADR-020 H.5; slice WS-A10.2): attempt-local runtime
     /// bookkeeping, invalidated at the discard of the attempt that created them — a member's
@@ -1408,7 +1396,6 @@ impl Attempt {
             accepted_request: false,
             replaced_by: Oop::NULL,
             replaced_layers: 0,
-            deferred_returns: Vec::new(),
             temporaries: Vec::new(),
             chain: ChainMarks::default(),
         }
@@ -1537,7 +1524,6 @@ impl Attempt {
             after_commit: mark(self.after_commit.len()),
             grants: mark(self.local_grants.len()),
             quota: mark(self.quota.len()),
-            deferred: mark(self.deferred_returns.len()),
             temporaries: mark(self.temporaries.len()),
         }
     }
@@ -1722,8 +1708,7 @@ mod tests {
     #[test]
     fn the_closed_childrens_fields_start_empty_and_are_traced() {
         // ADR-020 A.2, M (slice M6.0): a fresh record has no layer, member, family, root, witness
-        // entry, spare, accepted request or deferred return; a layer's checkpoint copies,
-        // reservation and spare are roots, a null one not visited; the extended marks start at
+        // entry, spare or accepted request; a layer's checkpoint copies, reservation and spare are roots, a null one not visited; the extended marks start at
         // zero; a storage's pending wait traces its storage, a footprint's none.
         let mut attempt = Attempt::new(
             AttemptId(9),
@@ -1736,7 +1721,7 @@ mod tests {
         assert!(attempt.layers.is_empty() && attempt.member.is_none());
         assert!(attempt.operation.is_none() && attempt.root.is_none());
         assert!(attempt.witness.is_empty() && attempt.nested_spare.is_null());
-        assert!(!attempt.accepted_request && attempt.deferred_returns.is_empty());
+        assert!(!attempt.accepted_request);
         assert!(attempt.replaced_by.is_null());
         // ADR-020 F.2 (slice WS-X2.1): no report label before a member's export.
         assert_eq!(attempt.report, None);
@@ -1749,7 +1734,6 @@ mod tests {
                 after_commit: 0,
                 grants: 0,
                 quota: 0,
-                deferred: 0,
                 temporaries: 0
             }
         );
@@ -1761,8 +1745,7 @@ mod tests {
                 after_commit: 4,
                 grants: 5,
                 quota: 6,
-                deferred: 7,
-                temporaries: 8,
+                temporaries: 7,
             },
             label: AttemptId(10),
             chunks: ChunkRanges::new(),
@@ -2915,7 +2898,6 @@ mod tests {
                 after_commit: 1,
                 grants: 0,
                 quota: 1,
-                deferred: 0,
                 temporaries: 0
             }
         );

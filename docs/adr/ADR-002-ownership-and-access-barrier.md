@@ -583,7 +583,8 @@ context's family** (`AuthorityContext.family`, ADR-020 I.1): a transaction-local
 holder and its delegates, answers `OwnershipError` to the rest of its transaction and `Coordinate`
 to external executions. **A transaction-local exclusive grant over a `SharedStorage`** marks its
 `STATE` and leaves its orecs `Unlocked` (I.3). **A member's explicit return** of a
-transaction-local lease completes at its establishment (H.7). **Every verdict answers its
+transaction-local lease completes at its establishment (H.7; refused since the Foundation's 0.10.0,
+ADR-020's amendment). **Every verdict answers its
 decider** — no authority, the member's own, its parent's, a preceding position's grant, or an
 external execution's —, and a member's verdicts are entries of its witness, checked at its
 establishment against those its actual entry state gives (D.3; D35, question 10).

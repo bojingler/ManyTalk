@@ -360,7 +360,7 @@ pub fn context_temp_at_put<M: Mode>(
     // Through the mode (ADR-019 C.3, C.11): with `Plain` the trusted store, inside an attempt the
     // undo entry first for a context older than the attempt.
     // ADR-037 F.3 (slice WS-Y2): the store in the mode's form, its off form testing nothing.
-    let stored = crate::runtime::rt_set_owned_slot_as::<_, M::Store>(
+    let stored = crate::runtime::rt_set_owned_slot::<_, M::Store>(
         &mut M::access(&mut process.attempt),
         &interp.authority,
         heap,

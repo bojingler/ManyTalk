@@ -87,8 +87,9 @@ AllocationLeaseTest >> testLeasesAreMadeByAnAcceptanceOnly [
 AllocationLeaseTest >> testOnlyAControlOrALeaseSelectsAnAllocationDomain [
 	self should: [ AllocationDomain select: (Array new: 1) during: [ 3 ] ] raise: OwnershipError.
 	self assert: AllocationDomain current isNil.
-	"A test runs as a root process: it allocates in its own region, under no default lease."
-	self assert: AllocationDomain defaultLease isNil
+	"A test runs as a root process: it allocates in its own region and holds no default lease, so
+	asking for one is OwnershipError, as for a child with private allocation (§4.21.4)."
+	self should: [ AllocationDomain defaultLease ] raise: OwnershipError
 ]
 
 { #category : #tests }

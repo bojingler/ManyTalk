@@ -539,7 +539,7 @@ prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled
   functions are mode-generic and store references on hot loops — `basicAt:put:` (every
   `at:put:`), `instVarAt:put:`, the string builder's `nextPut:` and `nextPutAll:` — and those
   beside them (`contextTempAt:put:`, `signal`'s `signalContext`) store in their mode's form
-  (`write_slot_as`, `write_slot_resolving_as`, `rt_set_owned_slot_as` with `M::Store`): their
+  (`write_slot_as`, `write_slot_resolving_as`, `rt_set_owned_slot` with `M::Store`): their
   `fun`, `::<Plain>`, tests nothing. The registry holds a second table of the same length, the
   on twin's (`PrimitiveRegistry::entry_low_latency`): each row the first's but where
   `LOW_LATENCY_FUNS` gives the function `::<PlainLowLatency>`, whose stores test the predicate.
@@ -587,7 +587,7 @@ prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled
   `string_builder_next_put_all::<Plain>` (221), with `context_temp_at_put::<Plain>` (185) and
   `exception_signal::<Plain>` (359). Of the 94 functions these eight call directly, 86 are main's,
   among them the off forms the slice gave names of their own (`write_slot_as::<Plain,
-  Unengaged>`, `write_slot_resolving_as`, `write_binding_as`, `rt_set_owned_slot_as`'s and the
+  Unengaged>`, `write_slot_resolving_as`, `write_binding_as`, `rt_set_owned_slot`'s and the
   trusted stores' `Unengaged` instantiations, `materialise_unengaged`, `create_block_unengaged`,
   `write_temp_unengaged`: the off forms of the last three are functions of their own, public, so
   that their calling convention stays the old functions' — as generic instantiations local to the

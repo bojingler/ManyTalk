@@ -2415,8 +2415,8 @@ ADR-020 R.1 and S marked:
 - **The administrator's decisions (D35).** Question 6: F-34.3-194 is tested unconditionally, its
   condition 'once §3.1 item 3 is resolved' naming nothing in the specification. Question 8:
   F-34.3-135's temporary footprints lie over the transaction's own lease, as
-  `leaseTemporaryFootprints` must inside a transaction. Question 9: F-34.3-080 and F-34.3-083 would
-  see a member's explicit return deferred to its establishment, so the write still lands only then.
+  `leaseTemporaryFootprints` must inside a transaction. Question 9, a member's explicit return deferred to its establishment, is withdrawn with the
+  Foundation's 0.10.0: the return is refused (§4.16.1, F-34.3-239), so the write lands only then.
   Question 10: R-20.13.2-01's denial is decided by C1's grant, active in C0's entry state, so its
   verdict entry holds; F-34.3-085's independent ordinary grant is an external verdict that holds as
   recorded (the administrator's clarification); F-34.3-078's members meet no preceding position's

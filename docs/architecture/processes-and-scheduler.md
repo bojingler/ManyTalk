@@ -907,9 +907,9 @@ step or by a member for its hand-in, so establishments stay one at a time and in
   lock), takes the role when it is free, and establishes its own contribution at the frontier and
   the complete successes after it (`accept_as_member`).
 - **What stays the owner's**, which the member wakes: a success that would touch the parent's record
-  or a grant (undo entries, `afterCommit:` blocks, quota charges, deferred returns, temporaries,
-  local grants, layers, a report label, a lease its member holds), an invalid contribution, a
-  failure, a cancellation, an exhaustion and a doom.
+  or a grant (undo entries, `afterCommit:` blocks, quota charges, temporaries, local grants, layers,
+  a report label, a lease its member holds), an invalid contribution, a failure, a cancellation, an
+  exhaustion and a doom.
 - **Leaving the role.** When the frontier's member has not completed, the holder leaves the role and
   looks at the frontier once more, so a hand-in that found the role taken is never left waiting.
 - **The owner** is woken only for what is its own, the last settlement or a frontier to pass, and

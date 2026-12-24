@@ -192,24 +192,10 @@ pub(crate) fn rt_set_bookkeeping_slot_as<F: mt_heap::StoreForm>(
 /// behalf into storage the program could write itself: an older frame's `Context`
 /// (`StoreOuterTemporary`, `contextTempAt:put:`), an exception's `signalContext` (§17.4, §19.5).
 /// With `Plain` it is [`rt_set_slot`]'s store. `Err` carries the fault for `raise_fault`
-/// (`NoSuchSlot` for a missing slot). The store's post-write half is `mt_heap::ByFlag`'s (ADR-037
-/// F.3); [`rt_set_owned_slot_as`] names another.
-#[inline(always)]
-pub(crate) fn rt_set_owned_slot<A: mt_authority::AccessMode>(
-    mode: &mut A,
-    tables: &mt_authority::SharedTables,
-    heap: &mut Heap,
-    oop: Oop,
-    index: usize,
-    value: Oop,
-) -> Result<(), AccessFault> {
-    rt_set_owned_slot_as::<A, mt_heap::ByFlag>(mode, tables, heap, oop, index, value)
-}
-
-/// [`rt_set_owned_slot`] with the store's post-write half in form `F` (ADR-037 C.3, F.3; slice
-/// WS-Y2): `StoreOuterTemporary` in its mode's form.
+/// (`NoSuchSlot` for a missing slot). The store's post-write half is in form `F` (ADR-037 C.3,
+/// F.3; slice WS-Y2): `StoreOuterTemporary` in its mode's form.
 #[inline]
-pub(crate) fn rt_set_owned_slot_as<A: mt_authority::AccessMode, F: mt_heap::StoreForm>(
+pub(crate) fn rt_set_owned_slot<A: mt_authority::AccessMode, F: mt_heap::StoreForm>(
     mode: &mut A,
     tables: &mt_authority::SharedTables,
     heap: &mut Heap,
@@ -1150,7 +1136,7 @@ mod tests {
         );
         heap.end_attempt(WorkerId(0), AttemptId(1)).unwrap();
         assert_eq!(
-            rt_set_owned_slot(
+            rt_set_owned_slot::<_, mt_heap::ByFlag>(
                 &mut mt_authority::Plain,
                 &tables,
                 &mut heap,

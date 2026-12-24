@@ -12,7 +12,9 @@ and ifCurtailed: blocks (§8.3). A language exception never undoes preceding ord
 When no handler accepts the exception, defaultAction runs in the signalling context and its
 result is the value of signal. The control transfers are primitives of the interpreter; the
 per-exception handler bookkeeping is runtime-protected state, not an instance variable.
-signalContext is the activation that sent signal. cause is the exception the receiver was
+signalContext is the activation that sent signal, or nil where the exception lies in another
+owner's storage that the signaller writes under a lease (a settled child's exception, §4.21.9): no
+context enters that owner's graph. cause is the exception the receiver was
 signalled because of (signal:cause:, cause:), nil otherwise; like signalContext it is a
 runtime-handled exception-control field (§19.11.1) that escape schemas do not declare, and the
 trusted encoder encodes the chain into a FailureDescription under the schema's causalLimit,

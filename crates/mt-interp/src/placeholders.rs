@@ -195,6 +195,8 @@ pub mod global_names {
     pub const REGION_CONTROL: &str = "RegionControl";
     /// Class of `OwnedRegion descriptor`.
     pub const REGION_DESCRIPTOR: &str = "RegionDescriptor";
+    /// The class whose class side selects allocation domains (`select:during:`; §4.12.2).
+    pub const ALLOCATION_DOMAIN: &str = "AllocationDomain";
     /// Class of the registration descriptors (§4.13).
     pub const FOOTPRINT_DESCRIPTOR: &str = "FootprintDescriptor";
     /// Value class used by `methodPragmas`.

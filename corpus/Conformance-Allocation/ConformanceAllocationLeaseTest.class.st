@@ -37,8 +37,18 @@ AllocationRequest private where the child must allocate privately (privateSlotPl
   sibling keeps its allocation lease through its ensure: block; the owner faults on the fresh
   node (AccessSuspended) until the cleanup ends and the lease returns (§4.21.3, §4.21.8,
   §4.16.2).
+- F-34.3-507 to F-34.3-509, F-34.3-511 to F-34.3-514: what the child needs in order to run stays
+  where it works (§4.21.4): a block over its mutable cell and its own storage, the exception of a
+  message not understood and one the program constructs are made in a body of the lease without a
+  rejected store, and outlast it; storing a block or a context into an allocation of the lease is
+  refused, a safe callable is stored, an exception is judged as a reference to the child's own
+  domain.
+- F-34.3-516, F-34.3-517: a reference to a default allocation is stored under an explicit lease of
+  the same ownership domain, whatever it holds, and refused under one that leads into another
+  domain.
 
-Written by WS-D4 (round 1) as skeletons; every test runs since WS-F3.6 (ADR-018 N)."
+Written by WS-D4 (round 1) as skeletons, which run since WS-F3.6 (ADR-018 N); the last two items
+with 0.10.0's specification. The explicit return is ConformanceAllocationLeaseReturnTest's."
 Class {
 	#name : #ConformanceAllocationLeaseTest,
 	#superclass : #ConformanceAllocationCase,
@@ -780,4 +790,336 @@ ConformanceAllocationLeaseTest >> testACancelledChildKeepsItsLeaseThroughItsClea
 			self assert: ([ holder value. false ] on: NoResult do: [ :e | e return: e isCancelled ]).
 			self assert: baseLeases equals: self liveLeases.
 			self assert: #fresh equals: seen payload ] ]
+]
+
+{ #category : #builders }
+ConformanceAllocationLeaseTest class >> closeOverPrivateStateUnder: growth log: aLog [
+	"F-34.3-507's child: in a body of growth create a block over a mutable cell and an Array the child
+	allocated before, and evaluate it there twice; the Array holds the count afterwards."
+	| private var count |
+	count := 0.
+	private := Array new: 1.
+	growth allocateDuring: [
+		| block |
+		block := [ count := count + 1. private at: 1 put: count. private ].
+		ConformanceAllocationCase
+			logEntry: (ConformanceAllocationCase faultOf: [ block value. block value ])
+			in: aLog ].
+	ConformanceAllocationCase logEntry: count in: aLog.
+	ConformanceAllocationCase logEntry: (private at: 1) in: aLog.
+	^ #done
+]
+
+{ #category : #builders }
+ConformanceAllocationLeaseTest class >> misunderstandUnder: growth log: aLog [
+	"F-34.3-508's child: in a body of growth send a message that a node of the child's own storage does
+	not understand, with another such node as its argument, and handle the exception there."
+	| receiver argument |
+	receiver := ConformanceGraphNode payload: #receiver.
+	argument := ConformanceGraphNode payload: #argument.
+	growth allocateDuring: [
+		ConformanceAllocationCase
+			logEntry: ([ receiver conformanceUnknown: argument ]
+				on: MessageNotUnderstood, BoundaryViolation
+				do: [ :e |
+					e return: ((e isKindOf: MessageNotUnderstood) and: [
+						e receiver == receiver and: [ e message arguments first == argument ] ]) ])
+			in: aLog ].
+	^ #done
+]
+
+{ #category : #builders }
+ConformanceAllocationLeaseTest class >> buildAnExceptionUnder: growth log: aLog [
+	"F-34.3-511's child: in a body of growth construct an exception, store a node of the child's own
+	storage into it, signal and handle it there; then a store of the same node into an allocation of
+	the lease shows whether growth's storage takes such a reference."
+	| own |
+	own := ConformanceGraphNode payload: #own.
+	growth allocateDuring: [
+		| failure built |
+		failure := ConformanceAllocationFailure new.
+		ConformanceAllocationCase
+			logEntry: (ConformanceAllocationCase faultOf: [ failure setPayload: 1 reference: own ])
+			in: aLog.
+		ConformanceAllocationCase
+			logEntry: ([ failure signal. #notHandled ]
+				on: ConformanceAllocationFailure
+				do: [ :e | e return: (e == failure and: [ e reference == own ]) ])
+			in: aLog.
+		built := ConformanceGraphNode payload: #built.
+		ConformanceAllocationCase logEntry: (ConformanceAllocationCase faultOf: [ built link: own ]) in: aLog ].
+	^ #done
+]
+
+{ #category : #builders }
+ConformanceAllocationLeaseTest class >> signalAnExceptionReturning: growth log: aLog [
+	"F-34.3-512's child: construct an exception in a body of growth, signal it after the body with a
+	handler that returns growth, and signal it again."
+	| failure |
+	failure := growth allocateDuring: [ ConformanceAllocationFailure new ].
+	ConformanceAllocationCase
+		logEntry: ([ failure signal. #notHandled ]
+			on: ConformanceAllocationFailure
+			do: [ :e | e return: (ConformanceAllocationCase faultOf: [ growth return ]) ])
+		in: aLog.
+	ConformanceAllocationCase logEntry: growth isReturned in: aLog.
+	ConformanceAllocationCase
+		logEntry: ([ failure signal. #notHandled ]
+			on: ConformanceAllocationFailure
+			do: [ :e | e return: e == failure ])
+		in: aLog.
+	^ #done
+]
+
+{ #category : #builders }
+ConformanceAllocationLeaseTest class >> storeAnExceptionUnder: growth log: aLog [
+	"F-34.3-513's child: store an exception constructed in a body of growth into a node allocated
+	there, and log what the node's link is then."
+	growth allocateDuring: [
+		| failure node |
+		failure := ConformanceAllocationFailure new.
+		node := ConformanceGraphNode payload: #built.
+		ConformanceAllocationCase logEntry: (ConformanceAllocationCase faultOf: [ node link: failure ]) in: aLog.
+		ConformanceAllocationCase logEntry: node link == failure in: aLog ].
+	^ #done
+]
+
+{ #category : #builders }
+ConformanceAllocationLeaseTest class >> failedChecksStoredInto: aNode log: aLog [
+	"F-34.3-514's probe, run with a domain selected: provoke a failed check of a primitive (a store
+	of a block into aNode, an object of that domain, which the runtime refuses) and one of Smalltalk
+	code (error:), and log for each whether it was signalled and what storing the exception into
+	aNode meets: refused, unless the exception lies in the domain. No Array holds the two: it would be
+	allocated in the domain and refuse them itself."
+	| byPrimitive byCode |
+	byPrimitive := [ aNode link: [ 1 ]. nil ] on: BoundaryViolation do: [ :e | e return: e ].
+	byCode := [ self error: 'a check of Smalltalk code fails'. nil ] on: Error do: [ :e | e return: e ].
+	ConformanceAllocationCase logEntry: byPrimitive notNil in: aLog.
+	ConformanceAllocationCase logEntry: (ConformanceAllocationCase faultOf: [ aNode link: byPrimitive ]) in: aLog.
+	ConformanceAllocationCase logEntry: byCode notNil in: aLog.
+	ConformanceAllocationCase logEntry: (ConformanceAllocationCase faultOf: [ aNode link: byCode ]) in: aLog
+]
+
+{ #category : #builders }
+ConformanceAllocationLeaseTest class >> failChecksUnder: growth log: aLog [
+	"F-34.3-514's child: failedChecksStoredInto:log: in a body of growth."
+	growth allocateDuring: [
+		self failedChecksStoredInto: (ConformanceGraphNode payload: #built) log: aLog ].
+	^ #done
+]
+
+{ #category : #builders }
+ConformanceAllocationLeaseTest class >> storeExecutableStateUnder: growth log: aLog [
+	"F-34.3-509's child: try to store a block and its own activation into a node allocated under growth,
+	inside the body and after it, the payload unchanged each time; then store a safe callable made from
+	a block over an immutable binding, and evaluate it from the node."
+	| node limit |
+	limit := 3.
+	node := growth allocateDuring: [ ConformanceGraphNode payload: #built ].
+	growth allocateDuring: [
+		ConformanceAllocationCase logEntry: (ConformanceAllocationCase faultOf: [ node payload: [ :x | x + limit ] ]) in: aLog.
+		ConformanceAllocationCase logEntry: (ConformanceAllocationCase faultOf: [ node payload: thisContext ]) in: aLog ].
+	ConformanceAllocationCase logEntry: (ConformanceAllocationCase faultOf: [ node payload: [ :x | x + limit ] ]) in: aLog.
+	ConformanceAllocationCase logEntry: node payload in: aLog.
+	ConformanceAllocationCase logEntry: (ConformanceAllocationCase faultOf: [ node payload: [ :x | x + limit ] asSafeCallable ]) in: aLog.
+	ConformanceAllocationCase logEntry: (node payload value: 4) in: aLog.
+	^ #done
+]
+
+{ #category : #builders }
+ConformanceAllocationLeaseTest class >> linkDefaultAllocationUnder: growth log: aLog [
+	"F-34.3-516's child: a node of the default lease's storage that holds a block of the child is stored
+	into a node allocated under growth. Answers the latter."
+	| default node |
+	default := ConformanceGraphNode payload: [ :x | x + 1 ].
+	node := growth allocateDuring: [ ConformanceGraphNode payload: #built ].
+	ConformanceAllocationCase logEntry: (ConformanceAllocationCase faultOf: [ node link: default ]) in: aLog.
+	ConformanceAllocationCase logEntry: node link == default in: aLog.
+	^ node
+]
+
+{ #category : #builders }
+ConformanceAllocationLeaseTest class >> forkBuilderInOwnRegionBeneath: growth log: aLog [
+	"F-34.3-517's parent, private in its allocations: with a region of its own selected it forks the
+	grandchild, whose default lease therefore leads there, under a descendant lease of growth, which
+	leads into the grandparent's region. The grandchild tries to store a reference to a default
+	allocation into a node allocated under the descendant lease."
+	| own |
+	own := OwnedRegion create.
+	own allocateDuring: [
+		TaskScope run: [ :scope |
+			scope
+				fork: [ :authority |
+					| default node |
+					default := ConformanceGraphNode payload: #default.
+					node := (authority allocationNamed: #growth) allocateDuring: [ ConformanceGraphNode payload: #built ].
+					ConformanceAllocationCase logEntry: (ConformanceAllocationCase faultOf: [ node link: default ]) in: aLog.
+					ConformanceAllocationCase logEntry: node link in: aLog.
+					ConformanceAllocationCase logEntry: (ConformanceAllocationCase faultOf: [ default link: 1 ]) in: aLog.
+					nil ]
+				under: (AllocationRequest fromLease: growth named: #growth).
+			scope join ] ].
+	^ #done
+]
+
+{ #category : #fixtures }
+ConformanceAllocationLeaseTest >> logsOf: aSelector private: aBoolean [
+	"The entries a child logs that runs the class-side method aSelector (growth:log:) with a lease
+	named #growth into a fresh region, with private allocation where aBoolean says so, else under a
+	default lease in the test process's own region."
+	| log request |
+	log := self newLog.
+	request := AllocationRequest into: OwnedRegion create named: #growth.
+	TaskScope run: [ :scope |
+		scope
+			fork: [ :authority |
+				ConformanceAllocationLeaseTest
+					perform: aSelector
+					with: (authority allocationNamed: #growth)
+					with: log ]
+			under: (aBoolean ifTrue: [ request , AllocationRequest private ] ifFalse: [ request ]).
+		scope join ].
+	^ self entriesOf: log
+]
+
+{ #category : #tests }
+ConformanceAllocationLeaseTest >> testABlockOfTheBodyClosesOverPrivateState [
+	<conforms: 'F-34.3-507'>
+	"§34.3 'a block created in an allocateDuring: body of an explicit allocation lease capturing a
+	mutable lexical cell and a reference to storage that the child owns privately, and being evaluated
+	there, without a rejected store'; §4.21.4 ('Creating an execution-bound object is not a store into
+	the storage of the lease'). For a child with private allocation and for one with a default lease."
+	#(true false) do: [ :private |
+		self
+			assert: #(#ok 2 2)
+			equals: (self logsOf: #closeOverPrivateStateUnder:log: private: private) ]
+]
+
+{ #category : #tests }
+ConformanceAllocationLeaseTest >> testAMessageNotUnderstoodInTheBodyNamesAPrivateReceiver [
+	<conforms: 'F-34.3-508'>
+	"§34.3 'a message that a receiver owned privately by the child does not understand, sent in such a
+	body: the exception that the runtime creates referring to the receiver, a handler of the child
+	receiving it, and no store being rejected'; §4.21.4. The handler finds the receiver and the
+	argument, both the child's own. For a child with private allocation and for one with a default
+	lease."
+	#(true false) do: [ :private |
+		self
+			assert: #(true)
+			equals: (self logsOf: #misunderstandUnder:log: private: private) ]
+]
+
+{ #category : #tests }
+ConformanceAllocationLeaseTest >> testAnExceptionBuiltInTheBodyIsTheChildsOwn [
+	<conforms: 'F-34.3-511'>
+	"§34.3 'an exception that application code constructs in such a body not being an allocation of the
+	lease: a store of a reference to storage that the child owns privately into one of its fields being
+	accepted, the exception being signaled and handled inside the body, and the lease's footprint not
+	containing it (§4.21.4)'. A node allocated beside it, which the lease's footprint does contain,
+	refuses the same reference (BoundaryViolation)."
+	self
+		assert: #(#ok true #BoundaryViolation)
+		equals: (self logsOf: #buildAnExceptionUnder:log: private: true)
+]
+
+{ #category : #tests }
+ConformanceAllocationLeaseTest >> testAnExceptionBuiltInTheBodyOutlastsTheLease [
+	<conforms: 'F-34.3-512'>
+	"§34.3 'such an exception being signaled after the body has exited: its handler returning the
+	lease, and a later signal on it by the child succeeding'; §4.21.9 ('Handling one does not keep the
+	lease in use'). For a child with private allocation and for one with a default lease."
+	#(true false) do: [ :private |
+		self
+			assert: #(#ok true true)
+			equals: (self logsOf: #signalAnExceptionReturning:log: private: private) ]
+]
+
+{ #category : #tests }
+ConformanceAllocationLeaseTest >> testAnExceptionIsStoredAsAReferenceToTheWorkingDomain [
+	<conforms: 'F-34.3-513'>
+	"§34.3 'a store of such an exception into an allocation of the lease being validated as a reference
+	to the child's working domain: admitted for a child whose default allocation lease has its
+	destination in the same ownership domain, and rejected for a child with private allocation';
+	§4.21.4, §4.21.7. The test process owns both destinations."
+	self
+		assert: #(#ok true)
+		equals: (self logsOf: #storeAnExceptionUnder:log: private: false).
+	self
+		assert: #(#BoundaryViolation false)
+		equals: (self logsOf: #storeAnExceptionUnder:log: private: true)
+]
+
+{ #category : #tests }
+ConformanceAllocationLeaseTest >> testFailedChecksReportFromOneDomain [
+	<conforms: 'F-34.3-514'>
+	| shared log |
+	"§34.3 'a failed check that a primitive performs and a failed check that Smalltalk code performs
+	being reported by exceptions in the same domain, under a selected shared region and under a selected
+	explicit allocation lease'; §4.14.5, §4.21.4. Both exceptions lie in the working domain: neither may
+	be stored into an object of the selected one, the shared region here, the lease of a child with
+	private allocation there."
+	shared := SharedRegion create.
+	log := self newLog.
+	shared allocateDuring: [
+		ConformanceAllocationLeaseTest
+			failedChecksStoredInto: (ConformanceGraphNode payload: #shared)
+			log: log ].
+	self assert: #(true #BoundaryViolation true #BoundaryViolation) equals: (self entriesOf: log).
+	self
+		assert: #(true #BoundaryViolation true #BoundaryViolation)
+		equals: (self logsOf: #failChecksUnder:log: private: true)
+]
+
+{ #category : #tests }
+ConformanceAllocationLeaseTest >> testExecutableStateIsNotStoredUnderTheLease [
+	<conforms: 'F-34.3-509'>
+	"§34.3 'a store of an ordinary block and of a reified context into an allocation of an explicit
+	lease being rejected before the receiving location changes, for a child with a default allocation
+	lease in the same ownership domain and for a child with private allocation, and a safe callable
+	constructed from a block whose captures are admissible for repeated sharing being stored'; §4.21.4,
+	§6.9. BoundaryViolation in the body and after it, the slot unchanged. The test process owns both
+	regions, so the default lease's destination and the explicit one's are of one ownership domain."
+	#(false true) do: [ :private |
+		self
+			assert: #(#BoundaryViolation #BoundaryViolation #BoundaryViolation #built #ok 7)
+			equals: (self logsOf: #storeExecutableStateUnder:log: private: private) ]
+]
+
+{ #category : #tests }
+ConformanceAllocationLeaseTest >> testADefaultAllocationIsLinkedUnderTheLease [
+	<conforms: 'F-34.3-516'>
+	| region log node |
+	"§34.3 'a reference to a default allocation being stored into an allocation of an explicit lease
+	where both leases have destinations in one ownership domain, whatever the default allocation
+	holds'; §4.21.5, §4.21.7. The default allocation holds a block of the child; the store of a
+	reference to it is admitted, and the owner follows the reference after the join."
+	region := OwnedRegion create.
+	log := self newLog.
+	node := TaskScope run: [ :scope |
+		| child |
+		child := scope
+			fork: [ :authority |
+				ConformanceAllocationLeaseTest
+					linkDefaultAllocationUnder: (authority allocationNamed: #growth)
+					log: log ]
+			under: (AllocationRequest into: region named: #growth).
+		scope join.
+		child value ].
+	self assert: #(#ok true) equals: (self entriesOf: log).
+	self assert: #built equals: node payload.
+	self assert: 5 equals: (node link payload value: 4)
+]
+
+{ #category : #tests }
+ConformanceAllocationLeaseTest >> testAnotherDomainsDefaultAllocationIsNotLinkedUnderTheLease [
+	<conforms: 'F-34.3-517'>
+	"§34.3 'a grandchild whose default allocation lease is in a region that its parent created and whose
+	explicit descendant lease leads into the grandparent's domain: a store of a reference to a default
+	allocation into an allocation of the explicit lease being rejected before the receiving location
+	changes'; §4.21.7, §4.22.1. BoundaryViolation, the link still nil, and the grandchild goes on
+	writing its default allocation."
+	#(false true) do: [ :private |
+		self
+			assert: #(#BoundaryViolation nil #ok)
+			equals: (self logsOf: #forkBuilderInOwnRegionBeneath:log: private: private) ]
 ]

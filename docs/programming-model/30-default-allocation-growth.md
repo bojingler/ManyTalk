@@ -64,6 +64,12 @@ the operation, or gives the children an explicit allocation lease into it (examp
   (example 2, §4.22.2).
 - A child forked while a nondelegable lease is selected allocates privately (§4.21.2).
 
+`AllocationDomain defaultLease` answers the child's default lease, for temporary footprints over its
+fresh storage (example 23's kind of work). A child that allocates privately has none, and asking is
+`OwnershipError` (§4.21.4); a program that runs in both kinds of children asks inside
+`[ ... ] on: OwnershipError do: [ ... ]`. The lease is not the child's to return: that is
+`OwnershipError` too (§4.21.9).
+
 The objects the runtime creates for the child's execution — its blocks, the exceptions it creates
 or signals — are allocations of its default domain too, so a child may keep blocks and caught
 exceptions in the collections it builds. Another process evaluating such a block after the child

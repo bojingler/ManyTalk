@@ -479,8 +479,7 @@ impl Interpreter {
     /// "child failure or cancellation returns its grants after discarding its contribution";
     /// §4.21.10; slice WS-A10.2): every lease position `position` of the transactional operation
     /// `scope` holds — its borrows, its allocation leases with their temporary footprints, a
-    /// sequential lending's grant, a lease it returned explicitly, whose deferred return completes
-    /// here —, each with the leases delegated beneath it, descendant-first, returned by the
+    /// sequential lending's grant; the member itself cannot return one (§4.16.5) —, each with the leases delegated beneath it, descendant-first, returned by the
     /// owner `owner` after the merge of a success or the discard of a failure or a cancellation
     /// and before the outcome is recorded, through `return_lease`: the grant removed and a
     /// storage's marks restored in the step, the processes waiting for it woken under the lock
@@ -677,9 +676,8 @@ impl Interpreter {
     /// The leases a member at `position` of the transactional operation `scope` holds in its
     /// `AuthorityContext` from its start (ADR-020 H.3, E.1; slice WS-A10.2): its position's by the
     /// plan's stride, a sequential lending's grant while it holds it, and the operation's own —
-    /// what its materialisation gave it, and what a re-execution gives it again, a deferred return
-    /// of the discarded execution undone with it (H.7): `EntryCheckpoint` does not hold the
-    /// context's leases.
+    /// what its materialisation gave it, and what a re-execution gives it again: `EntryCheckpoint`
+    /// does not hold the context's leases.
     pub(crate) fn member_leases(&self, scope: mt_core::ScopeIdx, position: u32) -> Vec<LeaseIdx> {
         let mut leases = Vec::new();
         let operation = self.ledger.with_scope(scope, |r| {

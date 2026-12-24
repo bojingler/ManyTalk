@@ -265,8 +265,8 @@ text = "an explicit return of an ordinary lease inside a transaction signaling `
 source = "spec/foundation_specification.md:14517"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLeaseReturnTest>>testAnOrdinaryLeaseIsNotReturnedInsideATransaction"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-238"
@@ -275,8 +275,8 @@ text = "the same signal for an explicit return, inside a transaction, of a lease
 source = "spec/foundation_specification.md:14518"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLeaseReturnTest>>testAReturnedLeaseIsRefusedInsideATransaction"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-239"
@@ -285,8 +285,8 @@ text = "an explicit return of a transaction-local lease by its callback signalin
 source = "spec/foundation_specification.md:14519"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLeaseReturnTest>>testATransactionLocalLeaseIsNotReturnedByItsCallback"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-240"
@@ -295,8 +295,8 @@ text = "an ordinary exclusive lease held across a transaction that aborts remain
 source = "spec/foundation_specification.md:14520"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLeaseReturnTest>>testAnOrdinaryLeaseOutlastsAnAbort"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-241"
@@ -306,8 +306,8 @@ source = "spec/foundation_specification.md:14521"
 class = "I"
 applies_to = "internal retry"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLeaseReturnTest>>testAnOrdinaryLeaseOutlastsAnInternalRetry"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-242"
@@ -316,8 +316,8 @@ text = "an ordinary lease held across a transaction that commits remaining in fo
 source = "spec/foundation_specification.md:14522"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLeaseReturnTest>>testAnOrdinaryLeaseOutlastsAPublication"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-243"
@@ -326,8 +326,8 @@ text = "a write to the footprint of an ordinary read-only lease staying suspende
 source = "spec/foundation_specification.md:14523"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLeaseReturnTest>>testAWriteWaitsForTheReturnOfAReadOnlyLease"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-244"
@@ -336,8 +336,8 @@ text = "an explicit return outside a transaction waiting for a descendant that u
 source = "spec/foundation_specification.md:14524"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLeaseReturnTest>>testAReturnWaitsForADescendantsTransaction"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-245"
@@ -4186,8 +4186,8 @@ text = "an explicit return of a child’s default allocation lease signaling `Ow
 source = "spec/foundation_specification.md:14901"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseReturnTest>>testADefaultLeaseIsNeverReturnedExplicitly"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-504"
@@ -4196,8 +4196,8 @@ text = "an explicit return of an explicit allocation lease inside its own `alloc
 source = "spec/foundation_specification.md:14902"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseReturnTest>>testALeaseIsNotReturnedInsideItsOwnBody"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-505"
@@ -4206,8 +4206,8 @@ text = "an explicit return of an explicit allocation lease by a child that is ev
 source = "spec/foundation_specification.md:14903"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseReturnTest>>testALeaseIsNotReturnedWhileADescendantsObjectRuns"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-506"
@@ -4216,8 +4216,8 @@ text = "an explicit return of an explicit allocation lease from inside a block t
 source = "spec/foundation_specification.md:14904"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseReturnTest>>testTheHoldersOwnBlockReturnsTheLease"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-507"
@@ -4226,8 +4226,8 @@ text = "a block created in an `allocateDuring:` body of an explicit allocation l
 source = "spec/foundation_specification.md:14905"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testABlockOfTheBodyClosesOverPrivateState"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-508"
@@ -4236,8 +4236,8 @@ text = "a message that a receiver owned privately by the child does not understa
 source = "spec/foundation_specification.md:14906"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testAMessageNotUnderstoodInTheBodyNamesAPrivateReceiver"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-509"
@@ -4246,8 +4246,8 @@ text = "a store of an ordinary block and of a reified context into an allocation
 source = "spec/foundation_specification.md:14907"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testExecutableStateIsNotStoredUnderTheLease"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-510"
@@ -4256,8 +4256,8 @@ text = "a block created in such a body being evaluated by its creator after the 
 source = "spec/foundation_specification.md:14908"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseReturnTest>>testABlockOfTheBodyRunsAfterTheReturn"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-511"
@@ -4266,8 +4266,8 @@ text = "an exception that application code constructs in such a body not being a
 source = "spec/foundation_specification.md:14909"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testAnExceptionBuiltInTheBodyIsTheChildsOwn"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-512"
@@ -4276,8 +4276,8 @@ text = "such an exception being signaled after the body has exited: its handler 
 source = "spec/foundation_specification.md:14910"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testAnExceptionBuiltInTheBodyOutlastsTheLease"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-513"
@@ -4286,8 +4286,8 @@ text = "a store of such an exception into an allocation of the lease being valid
 source = "spec/foundation_specification.md:14911"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testAnExceptionIsStoredAsAReferenceToTheWorkingDomain"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-514"
@@ -4296,8 +4296,8 @@ text = "a failed check that a primitive performs and a failed check that Smallta
 source = "spec/foundation_specification.md:14912"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testFailedChecksReportFromOneDomain"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-515"
@@ -4306,8 +4306,8 @@ text = "an explicit return of an explicit allocation lease after its `allocateDu
 source = "spec/foundation_specification.md:14913"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseReturnTest>>testTheOwnerReachesTheSurvivorsAfterTheReturn"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-516"
@@ -4316,8 +4316,8 @@ text = "a reference to a default allocation being stored into an allocation of a
 source = "spec/foundation_specification.md:14914"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testADefaultAllocationIsLinkedUnderTheLease"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-517"
@@ -4326,8 +4326,8 @@ text = "a grandchild whose default allocation lease is in a region that its pare
 source = "spec/foundation_specification.md:14915"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testAnotherDomainsDefaultAllocationIsNotLinkedUnderTheLease"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-096"

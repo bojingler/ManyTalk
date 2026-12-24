@@ -1441,6 +1441,12 @@ impl Interpreter {
                 "#{selector} (primitive {}) inside a transaction: no general task scope inside a transaction (§10.6) — an extension would have to define its ordering, joins, cycles, rollback scopes and visibility —; parallelCollect:, parallelDo: and the reductions are transaction-compatible (ADR-020 H.7)",
                 entry.name
             ),
+            // §4.16.1, §4.16.5: whatever the lease — ordinary, transaction-local or returned —, and
+            // whoever asks: the message names what returns it.
+            _ if entry.name == "leaseReturn" => format!(
+                "#{selector} (primitive {}) inside a transaction: no lease is returned there, refused before effect and its grant in force (§4.16.1) — an ordinary lease is returned outside the transaction or by its holder's settlement, a transaction-local one by its child's (§4.16.5)",
+                entry.name
+            ),
             _ => format!(
                 "#{selector} (primitive {}) inside a transaction: an effect without a transactional variant, refused before effect (ADR-019 H.1; §16.6, §4.11.5)",
                 entry.name

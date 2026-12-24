@@ -48,7 +48,7 @@ use mt_process::{FaultCompletion, FrameKind, Pending, Process, ProcessState, Ret
 
 use crate::blocks::HomeStatus;
 use crate::level0::{Resolution, SendSite};
-use crate::runtime::{declares_var, require, rt_int, rt_set_owned_slot_as, rt_slot, special};
+use crate::runtime::{declares_var, require, rt_int, rt_set_owned_slot, rt_slot, special};
 use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
 
@@ -867,7 +867,7 @@ fn exec<M: Mode>(
             // or of a block created before the attempt — is undo-logged like an object slot,
             // through the mode (ADR-019 C.11); the attempt's own contexts need nothing, since a
             // discard takes them away. With `Plain` the trusted store.
-            let stored = rt_set_owned_slot_as::<_, M::Store>(
+            let stored = rt_set_owned_slot::<_, M::Store>(
                 &mut M::access(&mut process.attempt),
                 &interp.authority,
                 heap,

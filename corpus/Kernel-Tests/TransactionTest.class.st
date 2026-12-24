@@ -24,8 +24,8 @@ tests check them (crates/mt-interp/tests/transactions.rs).
 
 Slice WS-T1.3 adds the effect gate (ADR-019 H.1-H.3: a primitive of each category without a
 transactional variant refused before effect whatever its state, a parallel collection naming its
-staging, diagnostics and the process's own state running; an explicit lease return and another
-process's name, priority and termination refused), the boundary's rule for exceptions (L.1: a Warning or Notification no
+staging, diagnostics and the process's own state running; another process's name, priority and
+termination refused — an explicit lease return is ConformanceLeaseReturnTest's —), the boundary's rule for exceptions (L.1: a Warning or Notification no
 handler inside accepts stays inside, one an inner handler forwards with outer, pass or signal
 crosses as a non-resumable reconstruction, a forwarded Notification subclass without a schema
 crosses as a TransactionFailure that answers nil unhandled, a failed assertion and a skip cross
@@ -1011,33 +1011,6 @@ TransactionTest >> testEffectsWithoutATransactionalVariantAreRefused [
 	self assert: task observation isCompleted.
 	self assert: 3 equals: done value.
 	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch
-]
-
-{ #category : #tests }
-TransactionTest >> testALeaseIsNotReturnedInsideATransaction [
-	"ADR-019 H.3 (an explicit lease return is forbidden inside a transaction; §16.6) and
-	WS-T1.2's note: a holder writes the cells it borrows exclusively in place, relying on its
-	grant outliving the attempt, so leaseReturn is refused before effect inside one — the lease
-	still active afterwards — and returns outside."
-	| region data cells answer |
-	region := OwnedRegion create.
-	data := region allocateDuring: [ Array new: 1 ].
-	cells := region registerRangeOf: data from: 1 length: 1.
-	answer := TaskScope run: [ :scope |
-		| fork |
-		fork := scope
-			fork: [ :authority |
-				| lease refused before |
-				lease := authority leases first.
-				refused := Transaction atomic: [
-					[ lease return. #returned ] on: TransactionEffectError do: [ :e | e return: #refused ] ].
-				before := lease isReturned.
-				lease return.
-				(refused -> before) -> lease isReturned ]
-			under: (BorrowRequest exclusive: cells).
-		scope join.
-		fork value ].
-	self assert: (#refused -> false) -> true equals: answer
 ]
 
 { #category : #tests }

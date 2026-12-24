@@ -2,9 +2,9 @@
 where mutable objects are allocated unless an operation selects another — the process's own region
 for a root, an independent child, a turn or a structured child with private allocation, and for
 every other structured child the fresh storage of its default allocation lease in the domain its
-invoker selected (ADR-018 A9.1), which defaultLease answers a handle of. current answers the
-selected authority (a RegionControl, or an AllocationLease its holder selected, §4.21.4) or nil for
-the default domain. select:during: makes the binding active immediately before the body begins
+invoker selected (ADR-018 A9.1), which defaultLease answers a handle of (OwnershipError for a
+process without one). current answers the selected authority (a RegionControl, or an AllocationLease
+its holder selected, §4.21.4) or nil for the default domain. select:during: makes the binding active immediately before the body begins
 and restores the previous binding on every exit (normal return, exception, non-local return,
 cancellation) through ensure:; the body may suspend; restoring never undoes completed
 allocations. Selecting requires allocation authority (the owner's control or a live lease), is
@@ -56,9 +56,11 @@ AllocationDomain class >> admitsAllocation [
 
 { #category : #accessing }
 AllocationDomain class >> defaultLease [
-	"A handle of the current process's default allocation lease (§4.21.4; ADR-018 A9.4) — through
-	which it establishes temporary footprints over its own fresh storage (§4.23.2) — or nil for a
-	process without one. Each call answers a new holder-bound handle."
+	"A handle of the current process's default allocation lease (§4.21.4; ADR-018 A9.4), through
+	which it establishes temporary footprints over its own fresh storage (§4.23.2). It confers no
+	ability to end the lease (§4.21.9). OwnershipError for a process that holds none: a child with
+	private allocation, and a root, an independent child or a turn, which allocate in a region of
+	their own (§4.3). Each call answers a new holder-bound handle."
 	<primitive: #allocationDomainDefaultLease>
 	self primitiveFailed
 ]
@@ -78,7 +80,9 @@ AllocationDomain class >> reporting: aBlock [
 { #category : #selecting }
 AllocationDomain class >> select: anAuthority during: aBlock [
 	"Evaluate aBlock with anAuthority (a RegionControl, an allocation lease, or nil for the
-	process's own region) as the default allocation domain."
+	process's own region) as the default allocation domain. The runtime reads anAuthority in my
+	activations: an allocation lease is in use, and is not returned, while one of them holds it
+	(§4.21.9)."
 	| previous |
 	previous := self current.
 	self privateSelect: anAuthority.

@@ -1159,9 +1159,9 @@ impl Interpreter {
     /// Whether a member holding the acceptor's role may establish the contribution `c` at
     /// `position` itself (slice WS-A11.2), or must leave it to the owner: a success whose
     /// establishment touches nothing of the parent's record and no grant — no undo entries,
-    /// `afterCommit:` blocks, quota charges, deferred returns or temporary footprints, no open
-    /// layer, no report label, no lease its member holds —, which the owner's establishment would
-    /// append to the parent's record or return in the owner's name (D.4, I.6, H.7).
+    /// `afterCommit:` blocks, quota charges or temporary footprints, no open layer, no report
+    /// label, no lease its member holds —, which the owner's establishment would append to the
+    /// parent's record or return in the owner's name (D.4, I.6).
     fn member_may_establish(&self, family: &TxFamily, position: u32, c: &Contribution) -> bool {
         let r = &c.record;
         c.outcome == MemberOutcome::Succeeded
@@ -1169,7 +1169,6 @@ impl Interpreter {
             && r.undo.is_empty()
             && r.after_commit.is_empty()
             && r.quota.is_empty()
-            && r.deferred_returns.is_empty()
             && r.temporaries.is_empty()
             && r.local_grants.is_empty()
             && r.layers.is_empty()
@@ -1428,9 +1427,8 @@ impl Interpreter {
         process.attempt = Some(Box::new(record));
         process.txn = Some(id);
         process.authority.flush();
-        // ADR-020 E.1, H.3, H.7 (slice WS-A10.2): the position's leases again, as its
-        // materialisation gave them — a deferred return of the discarded execution dropped with
-        // it, the grants kept —, with empty caches.
+        // ADR-020 E.1, H.3 (slice WS-A10.2): the position's leases again, as its materialisation
+        // gave them — the grants kept —, with empty caches.
         process.authority.leases = self.member_leases(scope, position);
         process.authority.enter_transaction(family.root.age);
         self.attach_attempt(heap, process);
@@ -2302,8 +2300,8 @@ impl Interpreter {
         };
         drop(record);
         // ADR-020 I.6, D.4 condition 5 (slice WS-A10.2): the member's grants return after the
-        // merge or the discard, before the outcome is recorded — a deferred return completing
-        // here (H.7) —, and its default allocation lease ends.
+        // merge or the discard, before the outcome is recorded, and its default allocation lease
+        // ends.
         self.return_member_grants(heap, process, scope, position);
         if let Some(pid) = member_pid {
             self.end_default_of(pid);
