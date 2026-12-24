@@ -2557,8 +2557,15 @@ fn both_runners_select_the_same_tests_honouring_the_class_side_overrides() {
     let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }
 
+/// The room, in KiB beyond the image file's size, of the fixed heap below. Low space ends when a
+/// collection leaves 0.6 of the bound or less (E.11.4), and the bound is what the image leaves of
+/// the heap. Under a fixed 24M the fresh image's live words came to 0.25 of it for 0.9.2 and to 0.595
+/// as the corpus grew; with the workspace's own the `normal` notice never came. With this room they
+/// are a quarter again, and the next classes of the corpus do not move that.
+const LOW_SPACE_ROOM: u64 = 4096;
+
 /// ADR-032 E.11.10 end to end (slice WS-LS4; the administrator's decision D200): under
-/// `--heap-fixed 24M` a workspace's evaluation holds an Array that brings the heap past 3/4 across
+/// `--heap-fixed` a workspace's evaluation holds an Array that brings the heap past 3/4 across
 /// a requested collection, and a reply after it heads exactly one `low` notice; the Array gone and
 /// `RuntimeDiagnostics collectGarbage` evaluated, a later reply heads exactly one `normal`. The
 /// endpoint was woken by the change (`watchLowSpace`), never by its backstop alone: no missed wake
@@ -2568,7 +2575,9 @@ fn a_low_space_entry_and_exit_head_the_workspaces_replies() {
     let Some(image) = kernel("low-space") else {
         return;
     };
-    let mut mcp = Mcp::start(&["--heap-fixed", "24M", "--image", image.to_str().unwrap()]);
+    let size = std::fs::metadata(&image).expect("the kernel image").len();
+    let bound = format!("{}K", size.div_ceil(1024) + LOW_SPACE_ROOM);
+    let mut mcp = Mcp::start(&["--heap-fixed", &bound, "--image", image.to_str().unwrap()]);
     let handle = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"low"}"#)));
     let source = |text: &str| format!(r#"{{"workspace":"{handle}","source":"{text}"}}"#);
     let reading = mcp.ask(
