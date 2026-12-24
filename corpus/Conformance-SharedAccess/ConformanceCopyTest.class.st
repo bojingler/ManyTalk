@@ -1,5 +1,5 @@
 "Copies and raw instances of ordinary identity objects (§28.2; ADR-018 C.3, ADR-019 J; rows F-34.3-606 to
-F-34.3-608, F-34.3-616, F-34.3-617, F-34.3-622, F-34.3-624 and F-34.3-625; F-34.3-609, a copy under an
+F-34.3-608, F-34.3-615 to F-34.3-617, F-34.3-622, F-34.3-624 and F-34.3-625; F-34.3-609, a copy under an
 allocation lease, is ConformanceAllocationLeaseTest's). A field-for-field copy, shallowCopy, is one
 allocation where new would allocate: accepted with its contents or not at all. copy sends the hook
 postCopy after it, and deepCopy descends.
@@ -113,6 +113,50 @@ ConformanceCopyTest >> testACopyThatFailsCreatesNoObject [
 	self assert: slots b == owned.
 	slots b: 'admitted'.
 	self assert: (ConformanceCopyTest copyOf: slots into: shared) basicIsShared
+]
+
+{ #category : #tests }
+ConformanceCopyTest >> testACopyNeverWaitsForABorrowOfItsDestination [
+	<conforms: 'F-34.3-615'>
+	"§28.2, steps 1 and 4; §4.15.6: a future copies into a shared region while its manager lends the whole
+	region exclusively. It answers a new object of the region or AccessSuspended, by who is first, and it
+	answers while the borrower, who returns only after that, still holds the region."
+	| shared source copies |
+	shared := SharedRegion create.
+	source := SharedRegion create allocateDuring: [ ConformanceRegionSlots a: 1 b: 2 ].
+	copies := OrderedCollection new.
+	20 timesRepeat: [
+		| flag copier |
+		flag := self newFlag.
+		copier := [ ConformanceCopyTest copyOf: source into: shared ] future.
+		TaskScope run: [ :scope |
+			scope
+				fork: [ ConformanceSharedAccessCase waitForFlag: flag ]
+				under: (BorrowRequest exclusive: shared control wholeRegionFootprint).
+			copies add: copier value.
+			flag at: 1 put: 1.
+			scope join ] ].
+	"Both orders, each made certain."
+	copies add: (ConformanceCopyTest copyOf: source into: shared).
+	self assert: copies last class == ConformanceRegionSlots.
+	TaskScope run: [ :scope |
+		| flag holds |
+		flag := self newFlag.
+		holds := self newFlag.
+		scope
+			fork: [ holds at: 1 put: 1. ConformanceSharedAccessCase waitForFlag: flag ]
+			under: (BorrowRequest exclusive: shared control wholeRegionFootprint).
+		self waitUntil: [ (holds at: 1) = 1 ].
+		copies add: [ ConformanceCopyTest copyOf: source into: shared ] future value.
+		flag at: 1 put: 1.
+		scope join ].
+	self assert: #AccessSuspended equals: copies last.
+	copies do: [ :copy |
+		copy == #AccessSuspended ifFalse: [
+			self deny: copy == source.
+			self assert: copy basicIsShared.
+			self assert: 1 equals: copy a.
+			self assert: 2 equals: copy b ] ]
 ]
 
 { #category : #tests }

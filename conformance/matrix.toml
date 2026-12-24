@@ -5823,8 +5823,8 @@ text = "a field-for-field copy into a selected shared region, made outside a wai
 source = "spec/foundation_specification.md:15100"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testACopyNeverWaitsForABorrowOfItsDestination"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-616"

@@ -25,6 +25,6 @@ slices it names merged: WS-A9.1 (AccessSuspended), WS-A9.2 (the waiting forms) a
 too. Since WS-A9.4 every row runs.
 
 ConformanceCopyTest covers copies and raw instances of ordinary identity objects (§28.2;
-F-34.3-606 to F-34.3-608, F-34.3-616, F-34.3-617, F-34.3-622, F-34.3-624, F-34.3-625), whose
+F-34.3-606 to F-34.3-608, F-34.3-615 to F-34.3-617, F-34.3-622, F-34.3-624, F-34.3-625), whose
 destination is often a shared region, with the fixture ConformanceCopyHook."
 Package { #name : #'Conformance-SharedAccess', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Concurrency', #'Kernel-Transactions', #'Kernel-Actors' ] }
