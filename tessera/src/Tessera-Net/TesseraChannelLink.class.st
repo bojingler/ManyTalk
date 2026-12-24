@@ -360,13 +360,13 @@ TesseraChannelLink class >> patienceMillis [
 
 { #category : #bounds }
 TesseraChannelLink class >> stallMicros [
-	"How long a peer may take nothing of what waits for it before the link ends: 10 s, as long as an opening may last."
+	"How long a peer may take nothing of what waits for it before the link ends: 10 s, the profile's stall time (§6.5.4, L1980; Appendix A)."
 	^ 10000000
 ]
 
 { #category : #bounds }
 TesseraChannelLink class >> crowdedBytes [
-	"From how many waiting bytes on a link is crowded (isCrowded): 1 MiB."
+	"From how many waiting bytes on a link is crowded (isCrowded): 1 MiB, the profile's unsent bound (§6.5.4, L1980; Appendix A)."
 	^ 1048576
 ]
 
@@ -448,7 +448,7 @@ TesseraChannelLink class >> silenceMicros [
 
 { #category : #silence }
 TesseraChannelLink >> lookAt: aReading [
-	"One look at my silence, the monotonic timer reading aReading; one that comes sooner than lookMicros after the last does nothing. Where the making side's words stand unanswered (passed:), the accepting side gives its sign at the second look that finds them so, and the making side signals a NetError once silenceMicros of looks have followed its first."
+	"One look at my silence, the monotonic timer reading aReading; one that comes sooner than lookMicros after the last does nothing. Where the making side's words stand unanswered (passed:), the accepting side gives its sign at the second look that finds them so, and the making side signals a NetError once silenceMicros of looks have followed its first. While I am crowded the making side counts none: its owner does not read then, so that a sign may lie there unread, and a peer that is gone takes nothing, which flushAt: finds."
 	(self isOpen and: [ aReading >= lookDueAt ]) ifFalse: [ ^ self ].
 	lookDueAt := aReading + self class lookMicros.
 	idle := idle + 1.
@@ -457,6 +457,7 @@ TesseraChannelLink >> lookAt: aReading [
 	self isInitiator ifFalse: [
 		looks > 1 ifTrue: [ self send: TesseraFrames sign ].
 		^ self ].
+	self isCrowded ifTrue: [ looks := 0. ^ self ].
 	looks > (self class silenceMicros // self class lookMicros) ifTrue: [ ^ NetError signal: 'the peer was silent for ' , (self class silenceMicros // 1000) printString , ' ms' ]
 ]
 

@@ -13,6 +13,17 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **A session rate for each caller** (slice 7o; §1.5). The identity authority issues at most as many
+  sessions to one caller in any minute as the deployment states (`TesseraTrustSetup sessionRate:`; 600
+  until then), refuses a further request with `LimitExceeded(sessionRate)`, and signs and records
+  nothing for it. Its process says the rate at its start.
+- **After a restart the authority's clock is not behind the epoch it issues at** (slice 7o): the reading
+  that begins an epoch counts as a reading of its clock. An epoch could last up to a minute too long.
+- **A voter that was away catches up without waiting for heartbeats** (slice 7o): the leader sends the
+  next batch of entries as soon as the last one is acknowledged. 240 entries took 5 seconds, in which
+  the voter's vote did not count.
+- **Neither side of a channel reads on while its peer does not** (slice 7o; §6.5.4's unsent bound):
+  the side that made the channel holds back too once 1 MiB waits there.
 - **TESSERA v1.6's tenth draft, with edition 17 of its reproducibility part and `P0-default-23`**
   (2026-12-24). The administrator agreed with TM7's nineteen findings; ADR-T01 lists what each became.
   The port sent edition 17's bytes already, so that its vectors changed in the tests alone. What the

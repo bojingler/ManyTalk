@@ -40,7 +40,8 @@ manytalk run --project tessera --kernel corpus \
 ```
 
 It writes `tessera authority lease <L> ms, margin <M> ms, guard <G> ms`, then
-`tessera authority rotation period <P> s, revocations <N>` and `tessera authority ready`. Started
+`tessera authority rotation period <P> s, revocations <N>`, `tessera authority session rate <R> a
+minute to one caller` and `tessera authority ready`. Started
 with `runAuthority: 7400 obeying: #('operator')`, it also carries out the acts of the operator whom
 that caller stands for ([below](#excluding-a-machine)). The deployment's genesis is in its journal already, from the operator's
 step `beginIssuer:…`: the group's voters `node-1` to `node-<voters>`, the lease's duration, the
@@ -51,7 +52,10 @@ allows that its credential proves:
 
 - **the deployment's facts**, from which every node builds the same home configuration and its
   lease holder;
-- **sessions**: a caller asks for its own, and closes its own;
+- **sessions**: a caller asks for its own, and closes its own. One caller gets at most as many in any
+  minute as the deployment's session rate says, 600 unless the deployment states another; a request
+  past it is refused with `LimitExceeded(sessionRate)`, and other callers' are not concerned. State it
+  on the authority's machine while its process does not run: `TesseraTrustSetup here sessionRate: 60`;
 - **leases**: each voter asks for its own, and asks again when no more than the margin is left
   (Appendix A: 60-minute leases, a margin of 30 minutes; a test may scale them, decision T39).
 

@@ -516,3 +516,30 @@ TesseraConnectionsTest >> testAnAcceptedChannelIdleForLongEnds [
 	self assert: two accepted first channel peer machineId equals: 'node-3' utf8Encoded.
 	self assert: links last isOpen
 ]
+
+{ #category : #tests }
+TesseraConnectionsTest >> testTheSideThatMadeAChannelHearsNoneThatDoesNotRead [
+	"§6.5.4, 'A peer that does not read' (L1980), names no side: while node-1 holds more for node-2 than the unsent bound, it does not read what node-2 writes on the channel that node-1 made, and rests all the same; once node-2 has taken it, both hear each other."
+	| one two link got began |
+	one := self voters: 'node-1'.
+	two := self voters: 'node-2'.
+	link := self link: one to: 'node-2' port: (self listen: two).
+	self stepUntil: [ link isOpen and: [ two accepted size = 1 ] ].
+	1 to: 8 do: [ :i | one write: (self bytes: 1048577 ending: i) to: link ].
+	two write: #[9] to: two accepted first.
+	got := OrderedCollection new.
+	20 timesRepeat: [
+		one step.
+		one read: { link } do: [ :from :payload | got addLast: payload ] ].
+	self assert: link isCrowded.
+	self assert: got isEmpty.
+	began := SystemClock monotonicMillis.
+	TesseraConnections wait: { one } millis: 100.
+	self assert: SystemClock monotonicMillis - began >= 90.
+	self stepUntil: [
+		self framesOf: two.
+		one read: { link } do: [ :from :payload | got addLast: payload ].
+		got notEmpty ].
+	self assert: got asArray equals: { #[9] }.
+	self assert: reports isEmpty
+]

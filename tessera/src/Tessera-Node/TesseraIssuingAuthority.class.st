@@ -42,8 +42,10 @@ TesseraIssuingAuthority >> admit: aMachineId over: aPublicKey roles: someRoles [
 
 { #category : #journal }
 TesseraIssuingAuthority >> apply: aRecord [
-	(aRecord first between: 91 and: 102) ifTrue: [ ^ issuer apply: aRecord ].
-	^ super apply: aRecord
+	"A record of the issuer's is its own to apply. The reading at which an epoch began is a reading of my clock too (observe:), so that after a restart my clock is not behind the epoch it issues at, and that epoch's period no longer than it need be."
+	(aRecord first between: 91 and: 102) ifFalse: [ ^ super apply: aRecord ].
+	issuer apply: aRecord.
+	aRecord first = 99 ifTrue: [ self observe: (aRecord at: 3) ]
 ]
 
 { #category : #issuing }

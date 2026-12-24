@@ -6,13 +6,13 @@ Nobody can make me sign at will (TM7's slice 7i; §6.3): a certification is sign
 
 I grant the leases of fencing mechanism 3 (§6.4.3; Appendix A, Leases; TM4's slice 4f1) to the voters of my lineage's one group, which my genesis numbers 1 and lists by machine ID (TS-STMT-04's form, node-1 to node-3 by default). A voter asks with requestLease:at: { holder. group. request }, its 16-byte request ID fixed at its first sending: a new request waits in one queue in arrival order (#waiting), and so does its repeat, keeping its place; a request already granted is answered with the recorded grant's statement (L1714), unless the grant is older than Δ_guard on my clock, when a repeat is refused (the TESSERA session's decision on 4f's Q1: request IDs are unique for the holder's life, from a boot nonce and a counter). proposeGrantsAt: fixes the next transition's grants — waiting requests in arrival order, at most one per scope (holder × group, L1711, L2723) and at most TesseraProfile grantsPerTransition (3, L3357) — and answers its token, or nil while none waits or one is outstanding; commitGrants:at: records them and only then answers { holder. request. statement } for each, one statement per holder, never a batch (L2020): type 13, subject [null, null, group], fence [7, servingEpoch], body [holder, request, duration in milliseconds] (R9.3). A request that arrives while a transition is outstanding waits for the next (L1713, L2722); a crash between proposal and commit gives nothing out ('whole or not at all', L2722). lastGrantReading and guardEndsAt (the last grant + Δ_guard, L1702) serve restoration and a run's oracle; lineageMechanisms: answers #(2 3) for my lineage (L2562).
 
-Every act that changes my state is one record of my journal (TesseraAuthorityJournal), appended and made durable before I answer it (L1569, L1571, L3359), and my state is what replaying the journal rebuilds (start): the genesis AGEN [80, deployment, lineage, mechanisms, servingEpoch, groupNumber, machines, leaseMillis], written at my first start, then AHOM [81, home], AINC [82, home, incarnation], ARNG [83, kind (1 OIDs, 2 effect IDs), home, incarnation, low, high, requestKey], the request key a further range's number or nil, ASES [84, session, caller, reading], ACLS [85, session, reading], AGRT [86, reading, servingEpoch, grants], each grant [holder, group, request, leaseMillis], ACLK [87, reading], written when my clock has gone a minute past its last recorded reading, ALIF [88, sessionLifetimeMicros], ARSZ [89, oidRangeSize, effectRangeSize] and ABND [90, openSessionsBound] (TM6's slice 6b). Waiting requests and an outstanding proposal are not recorded: a crash forgets them, and the voters ask again. My clock is a monotonic reading in microseconds that only grows, the readings I am given (on a simulated group the world's time; across processes the authority process's timer), and after a restart it starts from the largest reading my journal holds: time stands still while I am down, so Δ_guard then waits longer in real time, which is safe, and sessions expire later by the downtime, during which no session expiry is certified anyway (L3359). setDeployment: keeps a journal in memory of my own; setDeployment:machines:lease:journal: takes one a world or a process keeps. My lineage and timeline are 1, the production timeline of Phase 0, and my serving epoch is 1.
+Every act that changes my state is one record of my journal (TesseraAuthorityJournal), appended and made durable before I answer it (L1569, L1571, L3359), and my state is what replaying the journal rebuilds (start): the genesis AGEN [80, deployment, lineage, mechanisms, servingEpoch, groupNumber, machines, leaseMillis], written at my first start, then AHOM [81, home], AINC [82, home, incarnation], ARNG [83, kind (1 OIDs, 2 effect IDs), home, incarnation, low, high, requestKey], the request key a further range's number or nil, ASES [84, session, caller, reading], ACLS [85, session, reading], AGRT [86, reading, servingEpoch, grants], each grant [holder, group, request, leaseMillis], ACLK [87, reading], written when my clock has gone a minute past its last recorded reading, ALIF [88, sessionLifetimeMicros], ARSZ [89, oidRangeSize, effectRangeSize] and ABND [90, openSessionsBound] (TM6's slice 6b), and ARAT [105, sessionRate] (TM7's slice 7o). Waiting requests and an outstanding proposal are not recorded: a crash forgets them, and the voters ask again. My clock is a monotonic reading in microseconds that only grows, the readings I am given (on a simulated group the world's time; across processes the authority process's timer), and after a restart it starts from the largest reading my journal holds: time stands still while I am down, so Δ_guard then waits longer in real time, which is safe, and sessions expire later by the downtime, during which no session expiry is certified anyway (L3359). setDeployment: keeps a journal in memory of my own; setDeployment:machines:lease:journal: takes one a world or a process keeps. My lineage and timeline are 1, the production timeline of Phase 0, and my serving epoch is 1.
 
 A simulated world stops me and starts me again in place, so that the references to me stay good (TM4's slice 4f3; §7.2 L2398, §7.6 L2718, L2722): crash detaches my journal, what it holds staying, forgets what waits and what is outstanding, and refuses every act with TesseraAuthorityUnavailable until restart (checkAvailable), which starts me on my journal's store under its writer's next incarnation (TesseraAuthorityJournal reopened) and replays it; isStopped says which. What only inspects me (my clock, my journal, the counts, the trust and lease values a world already holds) stays answered while I am down. leaseFacts answers what a world needs of my genesis to hold my leases: { groupNumber. servingEpoch. machines. leaseDuration. leaseGuard }. addToOutstanding: is a broken variant for the tests (§7.6 L2726, its first): a request that arrives while a transition is outstanding is added to it, which the run's oracle must catch."
 Class {
 	#name : #TesseraAuthority,
 	#superclass : #IdentityObject,
-	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'openSessions', 'openOrder', 'closedSessions', 'openSessionsBound', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded', 'stopped', 'addsToOutstanding', 'rangeSizes', 'kept', 'keptUnder' ],
+	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'openSessions', 'openOrder', 'closedSessions', 'openSessionsBound', 'sessionRate', 'issuedLately', 'issuedTo', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded', 'stopped', 'addsToOutstanding', 'rangeSizes', 'kept', 'keptUnder' ],
 	#category : 'Tessera-Authority'
 }
 
@@ -90,11 +90,13 @@ TesseraAuthority >> issueCredentialFor: aMachineId roles: someRoles publicKey: a
 
 { #category : #sessions }
 TesseraAuthority >> issueSessionTo: aCallerIdentity [
-	"A new session of aCallerIdentity, by its statement of issuance (type 1): body [sessionId, callerIdentity]. It is open for T_session from now on my clock (§1.5 'Session lifetime'), recorded (ASES) before it is answered. Refused with LimitExceeded(openSessions) (TesseraOpenSessionsExceeded), nothing issued or recorded, while as many sessions are open at the authority as the bound allows (§1.5 L820, L2552; TM6's slice 6b); the sessions whose lifetime has ended are closed first (checkAvailable)."
+	"A new session of aCallerIdentity, by its statement of issuance (type 1): body [sessionId, callerIdentity]. It is open for T_session from now on my clock (§1.5 'Session lifetime'), recorded (ASES) before it is answered. Refused with LimitExceeded(openSessions) (TesseraOpenSessionsExceeded), nothing issued or recorded, while as many sessions are open at the authority as the bound allows (§1.5 L820, L2552; TM6's slice 6b); the sessions whose lifetime has ended are closed first (checkAvailable). Refused with LimitExceeded(sessionRate) (TesseraSessionRateExceeded), nothing issued or recorded either, where this caller had as many sessions as the deployment's rate allows within the last minute of my clock (sessionRate:; §1.5 L821; TM7's slice 7o)."
 	| session |
 	self checkAvailable.
 	openSessions size >= openSessionsBound ifTrue: [
 		^ TesseraOpenSessionsExceeded new signal: 'LimitExceeded(openSessions): ' , openSessionsBound printString , ' sessions are open at the authority' ].
+	(self issuedLatelyTo: aCallerIdentity) >= sessionRate ifTrue: [
+		^ TesseraSessionRateExceeded new signal: 'LimitExceeded(sessionRate): ' , sessionRate printString , ' sessions were issued to this caller within a minute' ].
 	session := nextSession.
 	self record: { 84. session. aCallerIdentity. clock }.
 	^ self issuanceOf: session to: aCallerIdentity
@@ -206,6 +208,9 @@ TesseraAuthority >> setDeployment: aDeployment machines: someMachineIds lease: a
 	openOrder := OrderedCollection new.
 	closedSessions := TesseraIdRuns empty.
 	openSessionsBound := TesseraProfile openSessionsAtTheAuthority.
+	sessionRate := TesseraProfile sessionRate.
+	issuedLately := OrderedCollection new.
+	issuedTo := Dictionary new.
 	clock := 0.
 	clockRecorded := 0.
 	sessionLifetime := TesseraProfile sessionLifetimeMicros.
@@ -258,6 +263,7 @@ TesseraAuthority >> apply: aRecord [
 	number = 88 ifTrue: [ sessionLifetime := aRecord at: 2. ^ self ].
 	number = 89 ifTrue: [ rangeSizes := { aRecord at: 2. aRecord at: 3 } asReadOnlyCopy. ^ self ].
 	number = 90 ifTrue: [ openSessionsBound := aRecord at: 2. ^ self ].
+	number = 105 ifTrue: [ sessionRate := aRecord at: 2. ^ self ].
 	^ TesseraLogFault new signal: 'no authority record ' , number printString
 ]
 
@@ -292,7 +298,10 @@ TesseraAuthority >> applySession: aRecord [
 	openSessions at: session put: { aRecord at: 3. aRecord at: 4 } asReadOnlyCopy.
 	openOrder addLast: session.
 	nextSession := nextSession max: session + 1.
-	self observe: (aRecord at: 4)
+	issuedLately addLast: { aRecord at: 3. aRecord at: 4 } asReadOnlyCopy.
+	issuedTo at: (aRecord at: 3) put: (issuedTo at: (aRecord at: 3) ifAbsent: [ 0 ]) + 1.
+	self observe: (aRecord at: 4).
+	self forgetIssuesPast
 ]
 
 { #category : #journal }
@@ -653,6 +662,37 @@ TesseraAuthority >> openSessionsBound: aCount [
 	aCount >= 1 ifFalse: [ ^ TesseraAuthorityRefused new signal: 'the bound lets at least one session be open' ].
 	self record: { 90. aCount }.
 	^ openSessionsBound
+]
+
+{ #category : #sessions }
+TesseraAuthority >> sessionRate [
+	"The most sessions I issue to one caller in any minute (sessionRate:)."
+	^ sessionRate
+]
+
+{ #category : #sessions }
+TesseraAuthority >> sessionRate: aCount [
+	"The deployment's session rate (§1.5 L821; TM7's slice 7o): at most aCount sessions to one caller in any minute of my clock, recorded (ARAT), for the requests from now on; TesseraProfile sessionRate until a deployment states its own. It bounds what one caller can make me sign and record. Answers it."
+	self checkAvailable.
+	aCount >= 1 ifFalse: [ ^ TesseraAuthorityRefused new signal: 'the session rate lets a caller have one session a minute at least' ].
+	self record: { 105. aCount }.
+	^ sessionRate
+]
+
+{ #category : #sessions }
+TesseraAuthority >> issuedLatelyTo: aCallerIdentity [
+	"How many sessions I issued to aCallerIdentity within the last minute of my clock, closed ones among them. My clock stands still while I am down, so that a restart gives nobody a fresh minute."
+	self forgetIssuesPast.
+	^ issuedTo at: aCallerIdentity ifAbsent: [ 0 ]
+]
+
+{ #category : #sessions }
+TesseraAuthority >> forgetIssuesPast [
+	"Drop the issues that a minute has passed since, oldest first: what I keep for the session rate is what I issued within one minute, whoever the callers were."
+	[ issuedLately notEmpty and: [ issuedLately first last + 60000000 <= clock ] ] whileTrue: [ | caller left |
+		caller := issuedLately removeFirst first.
+		left := (issuedTo at: caller) - 1.
+		left = 0 ifTrue: [ issuedTo removeKey: caller ] ifFalse: [ issuedTo at: caller put: left ] ]
 ]
 
 { #category : #sessions }

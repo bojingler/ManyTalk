@@ -330,3 +330,14 @@ TesseraTrustSetupTest >> testRotatingWithTrueKeys [
 		names do: [ :each | suite destroyKey: each ].
 		secrets do: [ :each | suite destroySecret: each ] ]
 ]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testTheOperatorStatesTheSessionRate [
+	"§1.5 L821 (TM7's slice 7o): the deployment states its session rate at the authority's machine, whose process does not run; the authority that starts there next keeps it, and until it is stated the profile's stands."
+	self beginAuthority.
+	self assert: self authorityAgain sessionRate equals: TesseraProfile sessionRate.
+	self assert: ((self on: authority) sessionRate: 20) equals: 'at most 20 sessions a minute to one caller'.
+	self assert: self authorityAgain sessionRate equals: 20.
+	self should: [ (self on: authority) sessionRate: 0 ] raise: TesseraAuthorityRefused.
+	self assert: self authorityAgain sessionRate equals: 20
+]

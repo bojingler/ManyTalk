@@ -112,8 +112,10 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   before any act of it answers, so a lease act that moves its clock closes them too); ask the
   authority for the certifications of the runs closed at or above an ID (`closedRunsFrom:limit:`),
   each signed once, or for that of a closed range (`certificationFrom:to:`), and scale its bound on
-  open sessions (`openSessionsBound:`, Appendix A's 100,000) and report it; a key of a closed session that never ran answers `#closedSession`
-  (§1.4 rule 4, §1.5); scale the disposition period and bound in `configure:`
+  open sessions (`openSessionsBound:`, Appendix A's 100,000) and report it; state the deployment's
+  session rate (`sessionRate:`, 600 a minute to one caller until then), which a case that asks for
+  many sessions of one caller must raise; a key of a closed session that never ran answers
+  `#closedSession` (§1.4 rule 4, §1.5); scale the disposition period and bound in `configure:`
   (`withDispositionsFor:bound:`, the period no less than 60 s) and report them: a closed session is
   compacted `T_retire` after its closure's inclusion, and its keys answer `#sessionRetired` with
   their `disposition` (§1.4 rule 1);

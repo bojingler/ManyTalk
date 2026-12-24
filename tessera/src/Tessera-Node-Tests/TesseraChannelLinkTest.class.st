@@ -392,3 +392,24 @@ TesseraChannelLinkTest >> testSignsStandBetweenFrames [
 	two socket write: #[255 255 255 254].
 	self should: [ one nextPayload ] raise: TesseraFrameError
 ]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testACrowdedLinkCountsNoSilence [
+	"While more waits on the making side's link than the unsent bound, its owner reads nothing there, a sign neither (TesseraConnections holdsBack:): that time is no silence of the peer's, which takes something each second here. The count begins once less waits, and then as ever."
+	| links one |
+	links := self openPair.
+	one := links first.
+	one socket room: 2000.
+	one write: (ByteArray new: TesseraChannelLink crowdedBytes + 700000).
+	self assert: one isCrowded.
+	2 to: 15 do: [ :second |
+		one socket room: second * 2000.
+		one flushAt: second * 1000000.
+		self assert: one isCrowded.
+		self assert: (self silenceOf: one at: second * 1000000) isNil ].
+	one socket room: 2000000.
+	one flushAt: 16000000.
+	self deny: one isCrowded.
+	16 to: 25 do: [ :second | self assert: (self silenceOf: one at: second * 1000000) isNil ].
+	self assert: (self silenceOf: one at: 26000000) equals: 'the peer was silent for 10000 ms'
+]

@@ -386,6 +386,12 @@ TesseraProfile class >> openSessionsAtTheAuthority [
 ]
 
 { #category : #sessions }
+TesseraProfile class >> sessionRate [
+	"The port's own, for a deployment that states none (§1.5 L821: the session rate is the deployment's, which states it and reports it; TM7's slice 7o): at most 600 sessions a minute to one caller at the identity authority, ten a second. A session serves many requests and stays open for days, so that a caller needs few; each costs the authority two signatures and two durable records."
+	^ 600
+]
+
+{ #category : #sessions }
 TesseraProfile class >> certificationCount [
 	"Appendix A, Retired-range certification (L3353): a home asks at once, before its interval, when more than 1,024 sessions have been closed at the home, outside certified coverage, since it last asked (§1.5 L879; TM6's slice 6c). The count runs from the last request, whatever the answer was; a session inside certified coverage is not counted. The suites scale it (decision T64)."
 	^ 1024

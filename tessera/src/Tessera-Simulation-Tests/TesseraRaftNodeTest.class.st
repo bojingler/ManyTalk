@@ -372,3 +372,25 @@ TesseraRaftNodeTest >> testAVoterThatHearsALeaderLeavesAnElectionUnread [
 	(nodes at: 2) receive: (request at: 3) from: 3 at: time random: random into: actions.
 	self assert: (nodes at: 2) term equals: 5
 ]
+
+{ #category : #tests }
+TesseraRaftNodeTest >> testAVoterThatWasAwayCatchesUpWithoutHeartbeats [
+	"A voter that missed 200 entries gets them batch after batch (64 here), each once it acknowledged the one before, within one round of the leader's: before, a batch a heartbeat, in which its vote did not count (slice 7o). The rest, less than a batch, comes with the next round. A voter that is up to date gets one message for one entry."
+	| last sent |
+	self elect: 1.
+	down add: 3.
+	1 to: 200 do: [ :each | self propose: #[ 1 2 3 ] at: 1. self deliverAll ].
+	last := (stores at: 1) lastIndex.
+	self assert: (nodes at: 1) commitIndex equals: last.
+	down remove: 3.
+	self timeout: 1; deliverAll.
+	self assert: last - (stores at: 3) lastIndex < 64.
+	self timeout: 1; deliverAll.
+	self assert: (stores at: 3) lastIndex equals: last.
+	self propose: #[ 4 ] at: 1.
+	sent := pending size.
+	self assert: sent equals: 2.
+	self deliverAll.
+	self assert: pending isEmpty.
+	self assert: (nodes at: 1) commitIndex equals: last + 1
+]

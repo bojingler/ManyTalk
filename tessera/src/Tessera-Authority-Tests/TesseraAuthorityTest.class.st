@@ -587,6 +587,7 @@ TesseraAuthorityTest >> testTheAuthoritysRangeCertificationHasTheFormOfTSSTMT01 
 	"Edition 17's TS-STMT-01 is the certification of the sessions 1001 to 2000 (type 3, fence [2, 2000], body [1001, 2000]); with those thousand sessions issued and closed, the authority's certification of the range has that type, fence and body (TM6's slice 6b; its deployment, signer and signature are its own, TesseraTrustTest checks the record's bytes against the vector's), and the closed runs from 1001 are that one range."
 	| authority statement runs |
 	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
+	authority sessionRate: 1000.
 	1 to: 1000 do: [ :each | authority issueSessionTo: 'caller-A' utf8Encoded ].
 	1001 to: 2000 do: [ :each | authority closeSession: each requestedBy: 'caller-A' utf8Encoded ].
 	statement := TesseraStatement fromSigned: (authority certificationFrom: 1001 to: 2000).
@@ -638,6 +639,7 @@ TesseraAuthorityTest >> openSessionsAtTheAuthoritysCount [
 	store := TesseraMemoryStore node: 0 quota: 256 * 1024 * 1024.
 	authority := self authorityOn: store incarnation: 1 machines: 3.
 	count := TesseraProfile openSessionsAtTheAuthority.
+	authority sessionRate: count.
 	started := SystemClock continuousMicros.
 	1 to: count do: [ :each | authority issueSessionTo: 'caller-A' utf8Encoded ].
 	size := authority journal size.
@@ -648,4 +650,37 @@ TesseraAuthorityTest >> openSessionsAtTheAuthoritysCount [
 		[ authority crash. authority restart. authority openSessionCount ] value.
 		store used.
 		SystemClock continuousMicros - started }
+]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testACallerHasSessionsAtTheSessionRate [
+	"§1.5 L821, §7.3 L2552 (TM7's slice 7o): at a rate of 3, a caller's fourth session within a minute is refused with LimitExceeded(sessionRate) and nothing is issued or recorded, whether its earlier ones are open or closed; another caller's request is granted. The minute slides: a session is issued as the first one's minute is over, and no second one beside it. The rate, and what was issued, survive a restart."
+	| store authority alice bob ids size refused |
+	store := self memoryStore.
+	authority := self authorityOn: store incarnation: 1 machines: 3.
+	alice := 'caller-A' utf8Encoded.
+	bob := 'caller-B' utf8Encoded.
+	self assert: authority sessionRate equals: TesseraProfile sessionRate.
+	self should: [ authority sessionRate: 0 ] raise: TesseraAuthorityRefused.
+	self assert: (authority sessionRate: 3) equals: 3.
+	ids := #(1000000 21000000 41000000) collect: [ :each |
+		authority advanceTo: each.
+		(TesseraStatement fromSigned: (authority issueSessionTo: alice)) body first ].
+	authority closeSession: (ids at: 2) requestedBy: alice.
+	size := authority journal size.
+	refused := [ authority issueSessionTo: alice. nil ] on: TesseraSessionRateExceeded do: [ :e | e return: e messageText ].
+	self assert: (refused beginsWith: 'LimitExceeded(sessionRate)').
+	self assert: authority journal size equals: size.
+	self assert: (TesseraStatement fromSigned: (authority issueSessionTo: bob)) body first equals: ids last + 1.
+	authority crash.
+	authority restart.
+	self assert: authority sessionRate equals: 3.
+	authority advanceTo: 60999999.
+	self should: [ authority issueSessionTo: alice ] raise: TesseraSessionRateExceeded.
+	authority advanceTo: 61000000.
+	self assert: (TesseraStatement fromSigned: (authority issueSessionTo: alice)) body first equals: ids last + 2.
+	self should: [ authority issueSessionTo: alice ] raise: TesseraSessionRateExceeded.
+	authority advanceTo: 200000000.
+	self assert: (authority issuedLatelyTo: alice) equals: 0.
+	self assert: (authority issuedLatelyTo: bob) equals: 0
 ]

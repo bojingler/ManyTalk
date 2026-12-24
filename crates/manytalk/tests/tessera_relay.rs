@@ -256,7 +256,7 @@ fn with_group_at(name: &str, address: Option<IpAddr>, case: impl Fn(Group)) {
     let deployed = Deployed::shared_with(&tessera, &corpus, &RELAYED);
     with_fresh_ports_on_a_taken_port(name, |dir| {
         case(Group::start(&deployed, dir, address));
-        let _ = std::fs::remove_dir_all(dir);
+        case_ends(&deployed, dir);
     });
 }
 
@@ -1232,7 +1232,8 @@ fn a_large_opening_in_pieces_succeeds_or_ends_at_the_deadline() {
                 "{lasted:?}"
             );
         }
-        let _ = std::fs::remove_dir_all(dir);
+        drop(processes);
+        case_ends(&deployed, dir);
     });
 }
 
@@ -1372,7 +1373,8 @@ fn a_taken_port_is_noticed_at_once() {
         let mut processes = Processes(vec![Some(child)]);
         let mut seen = Vec::new();
         wait_until_ready(&received, &mut seen, &mut processes.0, &[AUTHORITY], dir);
-        let _ = std::fs::remove_dir_all(dir);
+        drop(processes);
+        case_ends(&deployed, dir);
     });
     assert_eq!(runs.get(), 2, "a second run on another port");
     assert!(began.elapsed() < SOON, "{:?}", began.elapsed());

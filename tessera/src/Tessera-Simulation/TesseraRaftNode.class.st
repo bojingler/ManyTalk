@@ -54,14 +54,19 @@ TesseraRaftNode >> accept: aMessage from: aSender at: aTime random: aRandom into
 
 { #category : #replication }
 TesseraRaftNode >> acknowledge: aMessage from: aSender into: someActions [
+	"A peer's answer to an append. One that lacks a whole batch or more still, a peer that was away, gets the next at once and not with the next heartbeat; one that lacks less has the rest under way, or gets it with the next round."
+	| var before |
 	(role = #leader and: [ (aMessage at: 2) = self term ]) ifFalse: [ ^ self ].
 	unanswered at: aSender put: 0.
 	aMessage size >= 6 ifTrue: [ copies at: aSender put: (aMessage at: 6) ].
 	(aMessage at: 4)
 		ifTrue: [
-			matchIndex at: aSender put: ((matchIndex at: aSender) max: (aMessage at: 5)).
+			before := matchIndex at: aSender.
+			matchIndex at: aSender put: (before max: (aMessage at: 5)).
 			nextIndex at: aSender put: (matchIndex at: aSender) + 1.
-			self advanceLeaderCommitInto: someActions ]
+			self advanceLeaderCommitInto: someActions.
+			((matchIndex at: aSender) > before and: [ store lastIndex - (matchIndex at: aSender) >= (timing at: 4) ]) ifTrue: [
+				self sendAppendTo: aSender into: someActions ] ]
 		ifFalse: [
 			nextIndex at: aSender put: (((nextIndex at: aSender) - 1 min: (aMessage at: 5) + 1) max: 1).
 			self sendAppendTo: aSender into: someActions ]

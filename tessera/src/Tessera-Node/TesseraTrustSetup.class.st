@@ -252,6 +252,13 @@ TesseraTrustSetup >> handOver: aMachineName number: number by: anAuthority [
 ]
 
 { #category : #authority }
+TesseraTrustSetup >> sessionRate: aCount [
+	"On the authority's machine, whose process does not run: state the deployment's session rate, at most aCount sessions to one caller in any minute (TesseraAuthority sessionRate:; §1.5 L821). It holds until it is stated anew."
+	(TesseraAuthorityMain issuingAuthorityOn: disk suite: suite) sessionRate: aCount.
+	^ 'at most ' , aCount printString , ' sessions a minute to one caller'
+]
+
+{ #category : #authority }
 TesseraTrustSetup >> checkMasterSecret [
 	(suite holdsSecret: TesseraTrustSuite masterSecretName) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no enrollment master secret (makeEnrollmentSecret)' ]
 ]

@@ -93,3 +93,21 @@ TesseraIssuingAuthorityTest >> testNothingIsSignedBeforeTheIssuerBegan [
 	authority beginWith: (self issuerSignedBy: 'root').
 	self check: (authority issueSessionTo: 'shop' utf8Encoded) of: authority
 ]
+
+{ #category : #tests }
+TesseraIssuingAuthorityTest >> testARestartIsNotBehindItsEpoch [
+	"The authority's clock starts again at the largest reading that a record holds, the beginning of the present epoch among them: an epoch that began 40 seconds after any other record, at a period of 60, is followed by the next one a period later by the authority's clock, though it stopped in between."
+	| authority |
+	authority := self authorityOver: self storeProvisioned.
+	authority beginWith: (self issuerSignedBy: 'root').
+	authority period: 60000000 bound: 1024.
+	authority advanceTo: 60000000.
+	authority issuer turnEpochs.
+	self assert: authority issuer epoch equals: 2.
+	authority advanceTo: 100000000.
+	authority issuer period: 40000000 bound: 1024.
+	authority issuer turnEpochs.
+	self assert: authority issuer epoch equals: 3.
+	authority crash; restart.
+	self assert: authority clock equals: 100000000
+]

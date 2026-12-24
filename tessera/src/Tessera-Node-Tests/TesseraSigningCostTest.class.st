@@ -291,3 +291,22 @@ TesseraSigningCostTest >> forged: aStatement naming: aSession [
 	record at: record size put: { aSession. aSession }.
 	^ TesseraTrustRecords signed: (TesseraTce encode: record) signature: (parts at: 2)
 ]
+
+{ #category : #tests }
+TesseraSigningCostTest >> testARequestPastTheSessionRateCostsNoSignature [
+	"§1.5 L821, §7.3 L2552 (TM7's slice 7o), over true channels: the deployment's rate is one session a minute here. A caller's second request is answered with LimitExceeded(sessionRate), signs nothing and records nothing, however often it is made; another caller has its session meanwhile; a minute later the first caller has one again."
+	| shop other request refused size |
+	authority sessionRate: 1.
+	shop := self channelOf: (self enrolled: 'shop' roles: { TesseraTrustRecords caller: 'shop' utf8Encoded }).
+	other := self channelOf: (self enrolled: 'other' roles: { TesseraTrustRecords caller: 'other' utf8Encoded }).
+	request := TesseraAuthorityWire sessionRequest: 'shop'.
+	self assert: (self ask: request on: shop) first equals: #session.
+	size := authority journal size.
+	self assert: (self costOf: request on: shop answering: #refused) equals: { { 0. 0 }. { 0. 0 } }.
+	refused := self ask: request on: shop.
+	self assert: ((refused at: 3) beginsWith: 'LimitExceeded(sessionRate)').
+	self assert: authority journal size equals: size.
+	self assert: (self ask: (TesseraAuthorityWire sessionRequest: 'other') on: other) first equals: #session.
+	loop letPass: 60000000.
+	self assert: (self ask: request on: shop) first equals: #session
+]

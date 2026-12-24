@@ -244,7 +244,7 @@ TesseraConnections >> pools [
 
 { #category : #messages }
 TesseraConnections >> read: someLinks do: aBlock [
-	"Value aBlock with a link and a payload for each whole frame that the open links of someLinks hold, at most sixteen of each link. An accepted link on which much waits for its peer is not read before the peer took some of it (holdsBack:). A link that ended, carries a damaged frame (§7.3), or whose message aBlock refuses with a TesseraFrameError or TesseraTrustRefused, is closed alone."
+	"Value aBlock with a link and a payload for each whole frame that the open links of someLinks hold, at most sixteen of each link. A link on which much waits for its peer is not read before the peer took some of it (holdsBack:). A link that ended, carries a damaged frame (§7.3), or whose message aBlock refuses with a TesseraFrameError or TesseraTrustRefused, is closed alone."
 	someLinks asArray do: [ :each |
 		(each isOpen and: [ each hasArrived and: [ (self holdsBack: each) not ] ]) ifTrue: [
 			[ self readFrom: each do: aBlock ]
@@ -410,6 +410,6 @@ TesseraConnections >> flushAt: aReading [
 
 { #category : #private }
 TesseraConnections >> holdsBack: aLink [
-	"Whether the peer of aLink, which it made, is to take the answers that wait for it before it is heard again: whoever asks and does not read takes this machine's memory no further."
-	^ aLink isInitiator not and: [ aLink isCrowded ]
+	"Whether the peer of aLink is to take what waits for it before it is heard again (§6.5.4, 'A peer that does not read'; the unsent bound, TesseraChannelLink crowdedBytes): whoever asks and does not read takes this machine's memory no further. It holds on either side of a channel; of the side that made one TesseraChannelLink lookAt: then counts no silence."
+	^ aLink isCrowded
 ]

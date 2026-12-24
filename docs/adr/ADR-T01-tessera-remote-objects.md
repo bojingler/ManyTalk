@@ -6583,16 +6583,17 @@ the files of the store and the image are neither.
   sign that opening. Before the repair above, that error ended the process, under the words "cannot
   sign with the key 'node-2'".
 - *A rotation period lasts longer by other clocks where the authority crashed in it*, by the time it
-  was away and by what its clock lost: it begins again at the largest reading that a lease, a
-  session or ACLK recorded, a minute before the crash at most. The reading that begins an epoch
-  (record 99) is not among those, so the clock can stand behind the beginning of the epoch at which
-  it issues: in one run by six seconds, and a period of 12 s took 26. Nothing is refused too early for
-  it. It would cost one line to count that reading too; it was left for a decision.
+  was away and by what its clock lost: it begins again at the largest reading that a record holds, a
+  minute before the crash at most. The reading that begins an epoch (record 99) was not among those,
+  so the clock could stand behind the beginning of the epoch at which it issues: in one run by six
+  seconds, and a period of 12 s took 26. Nothing was refused too early for it. It counts since slice 7o
+  (`TesseraIssuingAuthority apply:`).
 - *A voter whose path takes connections and ends them* reads this as a refusal and asks to enroll;
   the authority away behind a relay looks like that. It enrolls once it reaches the authority, with
   nobody's help, or finds its credential good.
-- *A voter that was away for a period has to catch up before its vote counts.* The leader sends it
-  eight entries at most with each heartbeat (`TesseraNodeLoop defaultTiming`) and none on its answer:
+- *A voter that was away for a period has to catch up before its vote counts.* The leader sent it
+  eight entries at most with each heartbeat (`TesseraNodeLoop defaultTiming`) and none on its answer
+  (since slice 7o the next eight on its answer):
   240 entries took 5.2 seconds in one run, 30 rounds of 170 ms, of which the voter wrote for 60. Where
   another voter is lost in that time, a commit or a strict read waits for as long: 1.7 to 5.7 s with
   periods of 12 s, 13.7 s in the one run with 60 s, whose rounds took 0.4 s; why was not traced.
@@ -6606,5 +6607,41 @@ then nobody led, and nobody stood for election before a timeout of 2 to 4 second
 node led again 3.5 s after it had stepped down. The caller's machine adds to it: the floor passed its
 credential too, and it was enrolled anew, for about a second. Where a leader without a lease was
 left in its role for up to a second (an experiment, not kept) there was no election, and the longest
-commit there took 2.2 s, about half of it the caller's. No rule was changed: whether a leader may
-wait for its next lease in its role, writing and answering nothing, is a question of its own.
+commit there took 2.2 s, about half of it the caller's. The pause is mended since (6c8f5e8b5; the
+notes of the cases in one process): a leader without a live lease waits in its role, writing and
+answering nothing.
+
+## Implementation notes of slice 7o, what the tenth draft asks (TM7; 2026-12-24)
+
+**The session rate** (§1.5 L821, §7.3 L2552). The authority issues at most as many sessions to one
+caller in any minute as the deployment's rate says, and refuses a further request with
+`LimitExceeded(sessionRate)` (`TesseraSessionRateExceeded`), having signed and recorded nothing.
+
+- *The minute slides*, on the authority's clock: it keeps who had a session in the last sixty seconds,
+  in the order of issue, and a count for each caller, and forgets both as the minute passes. What it
+  keeps is bounded by what it issued in a minute, whoever asked. A session that was closed counts, since
+  its issue and its close are what the rate bounds.
+- *Nothing new is recorded for a session.* The records of issuance (84) carry caller and reading, and a
+  replay rebuilds the minute from them. The authority's clock stands still while it is away, so a restart
+  gives nobody a fresh minute.
+- *The rate is a fact of the deployment*, one record of the authority's journal (105), which the operator
+  states on the authority's machine (`TesseraTrustSetup sessionRate:`) and the authority's process says
+  at its start, for the report. Until it is stated 600 a minute hold, a value of the port's
+  (`TesseraProfile sessionRate`): the text leaves open whether the profile fixes one (§0.5).
+- *Requests that sign nothing are not counted*: a session stated anew, a close asked for again.
+
+**A voter that was away catches up batch after batch** (`TesseraRaftNode acknowledge:from:into:`). An
+acknowledgment that moves a peer on, and leaves it a whole batch or more behind, is answered with the
+next batch at once; before, each batch waited for a heartbeat. A peer that lacks less is served as
+before: with several homes the entries under way are such a lag, and an answer to each acknowledgment
+would send them twice.
+
+**A peer that does not read** (§6.5.4, L1980; §7.10). The bounds of slice 7g, 1 MiB and ten seconds, are
+the profile's since the tenth draft, the unsent bound and the stall time, and the rule names no side. So
+the side that made a channel does not read either while more than the unsent bound waits on it
+(`TesseraConnections holdsBack:`); slice 7g held back the accepting side alone. A sign of life may then
+lie unread, so the making side counts no silence meanwhile (`TesseraChannelLink lookAt:`, slice 7n): a
+peer that is gone takes nothing, and the stall time finds it. What a side holds is at most the bound and
+one message, since a node reads no further delivery on a channel before it answered the last, and leaves
+messages between replicas out while a link is crowded; the 32 MiB at which a link ends remain as the last
+stop.
