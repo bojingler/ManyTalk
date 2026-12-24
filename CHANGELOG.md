@@ -627,6 +627,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     in the process of its method return as before.
   - `Context >> home` answers `nil` for the body of a child or of a safe callable's invocation and for
     the blocks made in it, where it answered the body's own context; `isBlockContext` answers true.
+- **An empty description of a failure prints as any object** (§28.2).
+  `FailureDescription basicNew printString` signalled `MessageNotUnderstood`, and so did
+  `ProjectedDescription basicNew printString`: the runtime alone fills these objects, and one made by
+  `basicNew` has nil in every field. In 0.9.2 and before.
 
 ## [0.9.2] - 2026-12-24
 

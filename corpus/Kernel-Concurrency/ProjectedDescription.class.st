@@ -154,6 +154,7 @@ ProjectedDescription >> isInherited [
 
 { #category : #printing }
 ProjectedDescription >> printOn: aStream [
+	self isReadOnly ifFalse: [ ^ super printOn: aStream ].
 	aStream nextPutAll: 'a ProjectedDescription('; nextPutAll: className.
 	self marks do: [ :mark | aStream space; print: mark ].
 	truncation ifNotNil: [ :reason | aStream nextPutAll: ' by '; print: reason ].

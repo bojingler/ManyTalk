@@ -406,6 +406,40 @@ ConformanceRestartOfferTest >> testADescriptionCannotBeAnswered [
 		self assert: faults equals: ([ ConformanceRestartOfferTest faultsOfAnswering: offer ] future value) asArray ]
 ]
 
+{ #category : #fixtures }
+ConformanceRestartOfferTest >> choosingUseFor: anObject [
+	"What a handler gets that chooses #use, which nothing establishes, for an exception that reflection
+	gave anObject for its lapsed offer."
+	^ [ Error new instVarAt: 4 put: anObject; signal ]
+		on: Error
+		do: [ :e | e return: (ConformanceTransactionExportTest faultOf: [ e invokeRestart: #use with: 1 ]) ]
+]
+
+{ #category : #'tests - afterwards' }
+ConformanceRestartOfferTest >> testAnImitationDescribesNoOffer [
+	"§28.2, §19.12.11: an object that basicNew made is no offer, even when reflection gave it every field
+	of a transaction's lapsed one. It prints as any object. Whoever answers it, or asks it for restarts,
+	gets OfferStateError. In the place of a lapsed offer it changes nothing: a restart that nothing
+	establishes is no choice (§5.5.4)."
+	| offer filled |
+	offer := (self failureOf: (self class offering: [ Error signal ] in: #transaction) in: #transaction) lapsedOffer.
+	filled := OfferDescription basicNew.
+	1 to: OfferDescription instSize do: [ :i | filled instVarAt: i put: (offer instVarAt: i) ].
+	{ OfferDescription basicNew. filled } do: [ :imitation |
+		self assert: 'an OfferDescription' equals: imitation printString.
+		self
+			assert: (Array new: 4 withAll: #OfferStateError)
+			equals: (self class faultsOfAnswering: imitation) asArray.
+		{ [ imitation restarts ].
+			[ imitation includes: #use ].
+			[ imitation planChoosing: #use with: { 1 } ] } do: [ :each |
+				self assert: #OfferStateError equals: (ConformanceTransactionExportTest faultOf: each) ].
+		self assert: #RestartSelectionError equals: (self choosingUseFor: imitation) ].
+	self deny: (OfferDescription basicNew isSameOfferAs: OfferDescription basicNew).
+	self assert: #RestartSelectionError equals: (self choosingUseFor: #use).
+	self assert: #TransactionBoundaryError equals: (self choosingUseFor: offer)
+]
+
 { #category : #'tests - the summary' }
 ConformanceRestartOfferTest >> testNothingOfTheProgramRunsWhileAnOfferIsMade [
 	<conforms: 'F-34.3-698'>

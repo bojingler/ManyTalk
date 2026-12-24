@@ -520,3 +520,15 @@ ExportProjectionTest >> testASharedRegionProjectionReadACommitInvalidatedRetries
 	self assert: 1 equals: (self arrivalsAt: #delivered).
 	self assert: 'concurrent' equals: report source
 ]
+
+{ #category : #tests }
+ExportProjectionTest >> testARawDescriptionPrintsAsAnyObject [
+	"§28.2: basicNew answers an object with nil in every field, for a class that the runtime alone fills
+	as for any other. printString answers its class then."
+	{ FailureDescription -> 'a FailureDescription'.
+		ProjectedDescription -> 'a ProjectedDescription'.
+		AnswerPlanEntry -> 'an AnswerPlanEntry'.
+		CancellationDescription -> 'a CancellationDescription' } do: [ :each |
+			self assert: each value equals: each key basicNew printString ].
+	self assert: ((FailureDescription of: ZeroDivide new) printString beginsWith: 'a FailureDescription(typed #ZeroDivide')
+]

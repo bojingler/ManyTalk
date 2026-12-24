@@ -208,6 +208,8 @@ FailureDescription >> reconstruct [
 
 { #category : #printing }
 FailureDescription >> printOn: aStream [
+	"One that basicNew made prints as any object (§28.2): nothing it holds is looked at."
+	self isReadOnly ifFalse: [ ^ super printOn: aStream ].
 	aStream nextPutAll: 'a FailureDescription('; nextPutAll: delivery; space; print: tag.
 	messageText ifNotNil: [ :text | aStream nextPutAll: ': '; nextPutAll: text ].
 	aStream nextPut: $)

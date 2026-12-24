@@ -72,6 +72,7 @@ AnswerPlanEntry >> bound [
 
 { #category : #printing }
 AnswerPlanEntry >> printOn: aStream [
+	self isReadOnly ifFalse: [ ^ super printOn: aStream ].
 	aStream print: (selectorKind == #tag ifTrue: [ selector tagName ] ifFalse: [ selector ]).
 	selectorKind == #kindOf ifFalse: [ aStream space; nextPutAll: selectorKind ].
 	aStream nextPutAll: ' -> '; print: restartName.

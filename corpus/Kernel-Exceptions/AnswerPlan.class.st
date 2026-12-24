@@ -127,7 +127,9 @@ AnswerPlan >> asCapturePlan [
 
 { #category : #accessing }
 AnswerPlan >> entries [
-	"An AnswerPlanEntry for each of my entries, in the order in which they are tried."
+	"An AnswerPlanEntry for each of my entries, in the order in which they are tried. InvalidArgument
+	for an object of my class that a program made, which is no plan."
+	AnswerPlan checked: self.
 	^ (rows collect: [ :each | AnswerPlanEntry fromRow: each ]) asArray
 ]
 

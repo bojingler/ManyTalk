@@ -255,7 +255,7 @@ Exception >> transferToRestart: aName arguments: anArray [
 		withArguments: anArray
 		standard: (aName == #resume and: [ self isResumable ]).
 	offer := self lapsedOffer.
-	(parameterCount isNil and: [ offer notNil and: [ offer endedWithTransaction: aName ] ])
+	(parameterCount isNil and: [ (offer isMemberOf: OfferDescription) and: [ offer endedWithTransaction: aName ] ])
 		ifTrue: [ ^ TransactionBoundaryError signal: 'the restart ' , aName printString
 			, ' ended with the transaction that offered it' ].
 	^ RestartSelectionError signalFor: aName taking: parameterCount given: anArray size

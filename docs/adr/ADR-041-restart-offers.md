@@ -313,6 +313,11 @@ description is immutable and others may hold the first. `isSameOfferAs:` compare
 an abort boundary and `OfferStateError` otherwise. For an offer that is still pending, the message
 text says that a description cannot be answered and the live offer can (question 7).
 
+An imitation describes no offer. A program can make an object of the class with `basicNew` and fill it
+by reflection, but not one with the tag VALUE (§28.2). It prints as any object. `answer:` and its kin,
+`restarts`, `includes:` and `planChoosing:` signal `OfferStateError` for it, whatever it holds. In an
+exception's slot it counts as no offer: `invokeRestart:` signals what it signals without one.
+
 **H.2 The summary** is a `FailureDescription` made by the encoder for the recipient of the failure,
 with the boundary engine in a mode of its own, `Mode::Summary`: whatever the recipient may have,
 the engine admits only what gives no access. The recipient stays, because at an abort boundary it

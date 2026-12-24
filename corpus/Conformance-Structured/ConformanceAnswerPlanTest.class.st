@@ -270,6 +270,7 @@ ConformanceAnswerPlanTest >> testWhoTakesNoPlan [
 		"The refusal is the body's to handle; one that left it would fail the scope."
 		self assert: (TaskScope run: [ :scope |
 			self isRefused: [ scope fork: [ 1 ] answering: other ] ]) ].
+	self assert: (self isRefused: [ imitation entries ]).
 	self assert: before equals: (self childrenOf: self ledgerFootprint)
 ]
 

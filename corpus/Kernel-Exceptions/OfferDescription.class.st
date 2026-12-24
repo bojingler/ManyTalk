@@ -15,7 +15,9 @@ of all, when the escape schema of its class names the kind of the value (#resump
 answers isResumable with a plain true. Neither is evaluated: nothing of the program runs while I am
 made. I hold at most 32 restarts, with reports of the length that a failure's texts may have.
 
-Only the runtime makes me. I am a read-only identity object."
+Only the runtime makes me. I am a read-only identity object. An object of my class that basicNew
+made describes no offer, whatever it holds: it prints as any object, and whoever answers it or asks it
+for restarts gets OfferStateError."
 Class {
 	#name : #OfferDescription,
 	#superclass : #IdentityObject,
@@ -38,7 +40,7 @@ OfferDescription >> summary [
 { #category : #accessing }
 OfferDescription >> restarts [
 	"A RestartDescription for each restart on offer, innermost first."
-	^ (rows collect: [ :each | self describe: each ]) asArray
+	^ (self offeredRows collect: [ :each | self describe: each ]) asArray
 ]
 
 { #category : #accessing }
@@ -99,7 +101,7 @@ OfferDescription >> primPlanChoosing: anInteger with: anArray [
 { #category : #testing }
 OfferDescription >> includes: aName [
 	"Whether a restart named aName is on offer."
-	^ rows anySatisfy: [ :each | (each at: 1) == aName ]
+	^ self offeredRows anySatisfy: [ :each | (each at: 1) == aName ]
 ]
 
 { #category : #testing }
@@ -139,19 +141,33 @@ OfferDescription >> decline [
 OfferDescription >> refuseAnswer [
 	"TransactionBoundaryError for the offer of a transaction, which has been discarded (§18.3), else
 	OfferStateError (§19.12.11)."
-	atAbortBoundary ifTrue: [ ^ TransactionBoundaryError signal: 'the offer lapsed with its transaction' ].
+	self lapsedWithTransaction ifTrue: [ ^ TransactionBoundaryError signal: 'the offer lapsed with its transaction' ].
 	^ OfferStateError signal: 'the description of an offer cannot be answered; a pending one is answered through its LiveOffer'
 ]
 
 { #category : #private }
 OfferDescription >> endedWithTransaction: aName [
 	"Whether aName is a restart of a transaction that has been discarded."
-	^ atAbortBoundary and: [ self includes: aName ]
+	^ self lapsedWithTransaction and: [ self includes: aName ]
 ]
 
 { #category : #private }
 OfferDescription >> hasIdentity: anObject [
-	^ identity == anObject
+	^ identity == anObject and: [ identity notNil ]
+]
+
+{ #category : #private }
+OfferDescription >> lapsedWithTransaction [
+	"Whether the runtime made me, for an offer that a transaction took with it."
+	^ self isReadOnly and: [ atAbortBoundary ]
+]
+
+{ #category : #private }
+OfferDescription >> offeredRows [
+	"The rows of my restarts. An object of my class that a program made is the description of no offer
+	(§28.2), and nothing it holds is looked at."
+	self isReadOnly ifTrue: [ ^ rows ].
+	^ OfferStateError signal: 'this OfferDescription was not made by the runtime and describes no offer'
 ]
 
 { #category : #private }
@@ -168,6 +184,7 @@ OfferDescription >> describe: aRow [
 
 { #category : #printing }
 OfferDescription >> printOn: aStream [
+	self isReadOnly ifFalse: [ ^ super printOn: aStream ].
 	aStream nextPutAll: 'an OfferDescription('.
 	rows do: [ :each | aStream print: (each at: 1) ] separatedBy: [ aStream space ].
 	disposition isNil ifFalse: [ aStream nextPutAll: ', '; nextPutAll: disposition ].
