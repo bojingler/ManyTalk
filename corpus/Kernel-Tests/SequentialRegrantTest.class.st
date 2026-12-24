@@ -819,3 +819,95 @@ SequentialRegrantTest >> testAStrangerCancelledWhileTheEnclosingGrantKeepsItWait
 	self assert: 0 equals: (self arrivalsAt: #strangerDone).
 	self assert: 0 equals: (self arrivalsAt: #familyDoomed)
 ]
+
+{ #category : #lending }
+SequentialRegrantTest class >> addInOrder: aFootprint to: aReference [
+	"Inside a transaction: lend the storage of aReference to two members, one after the other. Each
+	adds its number to cell 1, the first one after it has seen the stranger wait."
+	#(1 2)
+		parallelDo: [ :i |
+			SequentialRegrantTest member: i holdingFor: (i = 1 ifTrue: [ #('stranger') ] ifFalse: [ #() ]).
+			aReference at: 1 put: (aReference at: 1) + i ]
+		under: (BorrowRequest sequential: aFootprint)
+]
+
+{ #category : #lending }
+SequentialRegrantTest class >> add: aFootprint to: aReference enclosed: isEnclosed [
+	"As addInOrder:to:, with isEnclosed by a member that was lent the storage and lends it on."
+	isEnclosed ifFalse: [ ^ self addInOrder: aFootprint to: aReference ].
+	#(1)
+		parallelDo: [ :each | SequentialRegrantTest addInOrder: aFootprint to: aReference ]
+		under: (BorrowRequest mode: #exclusive footprint: { aFootprint } delegation: #partition assignment: #each)
+]
+
+{ #category : #fixtures }
+SequentialRegrantTest >> addEnclosed: isEnclosed heldOpen: isHeldOpen [
+	"Two members add 1 and 2 to cell 1, which is 0, and a stranger that waits while the first one holds
+	the storage stores 100 there. With isHeldOpen the transaction stays open after the lending until
+	the stranger has ended; when it runs again the stranger has. Answer cell 1, everything at its end."
+	| control shared whole stranger answer |
+	control := SharedStorage managedSize: 1 initial: 0.
+	shared := control readWrite.
+	whole := control footprint.
+	stranger := self start: [
+		SequentialRegrantTest
+			stranger: 'stranger'
+			after: #one
+			do: [ shared at: 1 put: 100 ] ].
+	answer := SequentialRegrantTest party: [
+		Transaction atomic: [
+			SequentialRegrantTest add: whole to: shared enclosed: isEnclosed.
+			isHeldOpen ifTrue: [ SequentialRegrantTest awaitNote: #strangerDone ].
+			#committed ] ].
+	self assert: #committed equals: answer.
+	self assert: #ok equals: stranger value.
+	self assert: #one notedBefore: #strangerWaits1.
+	self assert: #strangerWaits1 notedBefore: #strangerDone.
+	^ shared at: 1
+]
+
+{ #category : #fixtures }
+SequentialRegrantTest >> addWhileHeldOpenEnclosed: isEnclosed [
+	"The stranger has written before the transaction commits, so what the members read first does not
+	hold any more: the transaction runs again, and they add to the 100."
+	| value |
+	value := self addEnclosed: isEnclosed heldOpen: true.
+	self assert: 103 equals: value.
+	self assert: (self arrivalsAt: #atomicRetrying) > 0
+]
+
+{ #category : #fixtures }
+SequentialRegrantTest >> addFreelyEnclosed: isEnclosed [
+	"The transaction may commit before the stranger writes, which leaves 100, or after it: 103. With
+	any other value a write was lost, or one was seen without the other."
+	| value |
+	value := self addEnclosed: isEnclosed heldOpen: false.
+	self
+		assert: (value = 100 or: [ value = 103 ])
+		description: 'cell 1 is ' , value printString , ', neither 100 nor 103: a write is lost or half seen'
+]
+
+{ #category : #'tests - members that write' }
+SequentialRegrantTest >> testMembersThatWriteBesideAStranger [
+	"§4.16.6, §16.3: neither the writes of the members nor the one of the stranger, which has its place
+	before or after the transaction, are lost."
+	self addWhileHeldOpenEnclosed: false
+]
+
+{ #category : #'tests - members that write' }
+SequentialRegrantTest >> testMembersThatWriteUnderAnEnclosingGrant [
+	"As above, the stranger passed by until the enclosing grant has returned."
+	self addWhileHeldOpenEnclosed: true
+]
+
+{ #category : #'tests - members that write' }
+SequentialRegrantTest >> testMembersThatWriteFreelyBesideAStranger [
+	"As above, the transaction committing before the stranger writes or after it."
+	self addFreelyEnclosed: false
+]
+
+{ #category : #'tests - members that write' }
+SequentialRegrantTest >> testMembersThatWriteFreelyUnderAnEnclosingGrant [
+	"As above, under an enclosing grant."
+	self addFreelyEnclosed: true
+]
