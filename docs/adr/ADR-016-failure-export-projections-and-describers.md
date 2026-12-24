@@ -450,6 +450,51 @@ line, slice B8.1); no change to describers.
 *Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):*
 `mt_bytecode::summary::candidacy`, the census's function, called by nothing.
 
+## Amendment (one size for what a description carries, 2026-12-24)
+
+The specification of 2026-12-24 says what a size limit measures (§1.4 "Shared components", §19.8): the
+**representation size** — each distinct representation among the values once, with its fields or its
+elements, however many paths reach it and however it was built; a number by its bits. Two values that
+are `==` are treated alike at every limit, a value within the limits is neither cut nor refused, and a
+number is never shortened. The implementation notes above counted otherwise. A value in a projected
+position counted one node whatever it held, a value the aborted attempt had allocated was copied once
+for each path to a part (thirteen shared levels passed the 4096 nodes, and the program's exception
+arrived as a `TransactionFailure`), and one it had not allocated was not counted at all. What replaces
+them:
+
+- **One payload.** `Limits::payload_nodes` (65 536) and `payload_bytes` (16 MiB) bound everything one
+  description carries. `projection_nodes` and `projection_bytes` are gone. A node is a field of the
+  exception, an element of a sequence, a description, or a field of a distinct value. The bytes are
+  the elements of each distinct text, byte sequence, word value, character and number: a number's bits
+  as §1.4 counts them, eight to a byte, rounded up — the unit is part of the limits' declaration, for
+  `#bytes` too. A float takes eight, a small integer between one and eight.
+- **What does not fit.** A field of the exception is omitted as a whole, with `TRUNCATED` and
+  `OMITTED` and descriptive delivery; a text is still cut to `text_bytes`, a sequence to
+  `sequence_len`. In a projected position a value is described instead, `#truncated` with `#nodes` or
+  `#bytes`: through its projection where it has one, by marks alone where not, as every number is.
+- **The order.** The `#projection` fields of an exception are encoded after the others, so that a
+  large projection leaves no other field out; the description lists them in the schema's order.
+- **A projection's own `#nodes` and `#bytes`** count what its subtree carries, each distinct value
+  once, whether or not the payload counted it before.
+- **Values described field by field** — they hold a reference that may not cross, or do not fit — are
+  described once for each depth below one object, and all occurrences there share the description: a
+  value has no identity that this could alias. An identity object is described again at each
+  occurrence, as before. A cycle is cut at the identity object it passes through, where a value on the
+  path was a place to cut too.
+- **One mechanism.** `mt_values::Representations` holds the distinct representations a description
+  carries. It finds the one of a value from its class and its content or from those of its fields, a
+  component before its container, so that no comparison descends; its walk has a stack of its own,
+  costs time and native memory in proportion to the stored size, and stops at the first limit it
+  meets. `Encoder::carry` is the one way for a value into a description. At an abort boundary it
+  copies what the walk found new, component before container, each once. The copies are roots like the
+  encoder's pins (`Interpreter::exported`).
+- **The boundary engine** judges a value whatever its size and nesting: `MAX_DEPTH` is gone, and
+  `MAX_OBJECTS` (65 536) bounds only the identity objects a walk descends into, those of a transfer
+  unit and read-only arrays (`Violation::TooLarge`, before `TooDeep`). Departure 1 and the open
+  question on a description that crosses again beyond `MAX_DEPTH` are settled by it.
+- **The cost.** A settlement's export walks each value it carries once, a reference-free one too, whose
+  admission alone stays O(1).
+
 ## Open questions
 
 - ~~The exact set of kernel projections (which streams, which views) is decided with the
@@ -458,9 +503,8 @@ line, slice B8.1); no change to describers.
   shared subobject again; revisit with real diagnostics.
 - Whether reporting limits should be adjustable per observation site (an `awaitOutcome` option,
   a transaction option) rather than only per projection and per export.
-- A `ProjectedDescription` holding another description that is no longer admissible as a value
-  (a re-crossing beyond `MAX_DEPTH`) is described `#noProjection`; a built-in projection for
-  descriptions, or a value-sequence representation that makes every description reference-free,
-  would keep its content.
+- ~~A `ProjectedDescription` holding another description that is no longer admissible as a value
+  (a re-crossing beyond `MAX_DEPTH`) is described `#noProjection`.~~ *Settled:* the nesting of a value
+  makes it no longer inadmissible (the amendment of 2026-12-24).
 - An exception inside a projected graph has a schema but no projection and is described by its
   class name only; describing it through its schema is a possible extension.

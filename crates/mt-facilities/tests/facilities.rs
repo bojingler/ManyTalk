@@ -821,9 +821,9 @@ fn projections_are_bounded_by_the_exports_limits() {
     assert_eq!(s.truncation(children).as_deref(), Some("depth"));
     assert!(s.described_fields(children).is_empty());
 
-    // Nodes 4: the report (1), its source (2), its errors field (3) and the collection's
-    // description (4); no element fits, nor the tree field.
-    let encoded = s.encode_pinned(&mut owner, failure, &limited(&|l| l.projection_nodes = 4));
+    // Nodes 6: the exception's two fields (1, 2), the report (3), its source (4), its errors field
+    // (5) and the collection's description (6); no element fits, nor the tree field.
+    let encoded = s.encode_pinned(&mut owner, failure, &limited(&|l| l.payload_nodes = 6));
     let report = s.report_of(encoded);
     assert_eq!(s.truncation(report).as_deref(), Some("nodes"));
     assert_eq!(s.described_fields(report), ["source", "errors"]);
@@ -833,7 +833,7 @@ fn projections_are_bounded_by_the_exports_limits() {
     assert!(s.elements(errors).is_empty());
 
     // Bytes 3: the source text is cut to three bytes.
-    let encoded = s.encode_pinned(&mut owner, failure, &limited(&|l| l.projection_bytes = 3));
+    let encoded = s.encode_pinned(&mut owner, failure, &limited(&|l| l.payload_bytes = 3));
     let report = s.report_of(encoded);
     assert_eq!(s.text(s.described(report, "source")), "x :");
     assert_eq!(s.truncation(report).as_deref(), Some("bytes"));
@@ -846,6 +846,54 @@ fn projections_are_bounded_by_the_exports_limits() {
     assert_eq!(s.described(errors, "size").small_integer_value(), Some(2));
     assert_eq!(s.truncation(errors).as_deref(), Some("sequenceLength"));
     assert_eq!(s.marks(report), 0, "the report itself was not cut");
+}
+
+#[test]
+fn a_payload_counts_each_distinct_value_once_and_refuses_what_does_not_fit_whole() {
+    // §1.4 and §19.8: a pair of two equal pairs, built separately, in one field and a large integer
+    // in another. The payload's limits count the equal pairs once; what does not fit is omitted as a
+    // whole, and the description says so.
+    let mut s = Session::open(43);
+    let mut owner = s.interp.new_process(&mut s.heap).expect("a process");
+    let failure = s.build_in(
+        &mut owner,
+        // 2 to the power of 100, twice, and of 200.
+        "ConformanceMeasuredFailure new \
+             setPayload: ('shared' -> 1267650600228229401496703205376) \
+                 -> ('sha' , 'red' -> 1267650600228229401496703205376) \
+             code: 1606938044258990275541962092341162602522202993782792835301376 \
+             measured: nil; \
+             yourself",
+    );
+    // The two fields, the omission and truncation marks, and the delivery.
+    let mut delivered = |nodes: usize, bytes: usize| {
+        let limits = Limits {
+            payload_nodes: nodes,
+            payload_bytes: bytes,
+            ..Limits::default()
+        };
+        let encoded = s.encode_pinned(&mut owner, failure, &limits);
+        let Encoded::Description(description) = encoded else {
+            panic!("a minimal failure where a description was expected");
+        };
+        let marked = |slot| s.heap.slot(description, slot) == s.interp.true_object();
+        (
+            ["payload", "code"].map(|name| s.field_of_description(description, name)),
+            marked(fd::OMITTED) && marked(fd::TRUNCATED),
+            s.text(s.heap.slot(description, fd::DELIVERY)),
+        )
+    };
+    // Nodes: the message text's field, the first of the two, two of the pair and two of the pair in
+    // it, and the second field.
+    // Bytes: the text's six, the 101 bits of the one integer and the 201 bits of the other.
+    let (nodes, bytes) = (1 + 1 + 2 + 2 + 1, 6 + 13 + 26);
+    let ([payload, code], incomplete, delivery) = delivered(nodes, bytes);
+    assert!(payload.is_some() && code.is_some() && !incomplete);
+    assert_eq!(delivery, "typed");
+    let descriptive = |fields| (fields, true, "descriptive".to_string());
+    assert_eq!(delivered(nodes, bytes - 1), descriptive([payload, None]));
+    // What is omitted counts nothing, so the second field fits after it.
+    assert_eq!(delivered(nodes - 2, bytes), descriptive([None, code]));
 }
 
 #[test]

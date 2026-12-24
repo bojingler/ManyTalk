@@ -61,6 +61,7 @@
 //! `Interpreter::set_failure_encoder`.
 
 mod actors;
+mod carry;
 mod endpoints;
 mod events;
 pub mod failure;

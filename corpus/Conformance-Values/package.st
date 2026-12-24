@@ -5,6 +5,7 @@ across the branches, the protected selectors, a class and an exception as identi
 (F-34.3-347 to F-34.3-357, F-34.3-377, F-34.3-378): IdentityEqualityTest with its fixtures
 ConformanceWrapper, ConformanceTaggedWrapper, ConformanceMeasure, ConformanceForwarder and
 ConformanceEcho; and array literals (§1.11; ADR-042; F-34.3-371 to F-34.3-376): ArrayLiteralTest
-with its value class ConformanceAmount and its actor ConformanceLiteralActor. A test method that
-shows a whole row carries its <conforms: 'ID'> pragma (docs/conformance.md)."
+with its value class ConformanceAmount and its actor ConformanceLiteralActor. ValueEqualityTest
+covers values whose components are shared, too (F-34.3-358, F-34.3-359, F-34.3-367). A test method
+that shows a whole row carries its <conforms: 'ID'> pragma (docs/conformance.md)."
 Package { #name : #'Conformance-Values', #requires : [ #SUnit, #System, #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transactions', #'Kernel-Actors', #'Kernel-Ownership', #'Kernel-Transfer', #'Kernel-Structured' ] }

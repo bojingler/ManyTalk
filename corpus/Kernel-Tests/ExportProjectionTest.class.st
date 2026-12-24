@@ -11,8 +11,8 @@ and one whose methods count their invocations.
 
 The tests cover the descriptor, typed and descriptive delivery through a future, inheritance,
 undeclared fields and classes without a projection, explicit truncation by bytes, sequence
-length, depth and nodes, cycles and the absence of aliasing, the absence of any message to the
-described object (as F-34.3-175 for schemas) or of any constructor at reconstruction (as
+length, depth and nodes, cycles and the absence of aliasing, a shared value described once, the
+absence of any message to the described object (as F-34.3-175 for schemas) or of any constructor at reconstruction (as
 F-34.3-176), descriptions crossing further boundaries as values, and the minimal failure on
 exhaustion in the fault-injection build. Slice WS-X1.2 (ADR-019 L.3) adds projections of shared
 storage — a region-0 object (the fixture ProjectionRegionZeroFixture) and an object of a shared
@@ -275,12 +275,13 @@ ExportProjectionTest >> testUndeclaredFieldsAndClassesWithoutProjection [
 
 { #category : #tests }
 ExportProjectionTest >> testTruncationIsExplicit [
-	"ProjectionBoundedFixture declares #depth 2, #bytes 8 and #sequenceLength 3."
+	"ProjectionBoundedFixture declares #depth 2, #bytes 11 and #sequenceLength 3."
 	| inner outer d items nested |
 	inner := ProjectionBoundedFixture text: nil items: nil next: (ProjectionBoundedFixture text: nil items: nil next: nil).
 	outer := ProjectionBoundedFixture text: 'abcdefghij' items: (OrderedCollection new add: 1; add: 2; add: 3; add: 4; add: 5; yourself) next: inner.
 	d := self describe: outer.
-	"#bytes: the text is cut and the description says so."
+	"#bytes: the three elements take a byte each (§1.4), the text is cut to the eight left, and the
+	description says so."
 	self assert: (d fieldAt: #text) equals: 'abcdefgh'.
 	self assert: d isTruncated.
 	self assert: d truncationReason == #bytes.
@@ -311,6 +312,25 @@ ExportProjectionTest >> testNodeBudgetTruncates [
 	self assert: (items fieldAt: #elements) equals: #(1 2 3) asArray.
 	self assert: items isTruncated.
 	self assert: items truncationReason == #nodes
+]
+
+{ #category : #tests }
+ExportProjectionTest >> testASharedValueIsDescribedOnce [
+	"A value of 24 levels, each of which holds the one below twice, does not cross as itself: at its
+	bottom is a collection. A value has no identity, so both occurrences share one description and it
+	counts once (§1.4); for each path there would be 16 million, far beyond the payload's nodes."
+	| class var value var d |
+	class := ValueClass named: #ProjectionSharingValue fields: #(left right) equalityKey: #(left right) constraints: nil
+		exportProjection: { #fields -> { #left -> #projection. #right -> #projection } }.
+	value := OrderedCollection new add: 1; yourself.
+	24 timesRepeat: [ value := class fromFields: { value. value } ].
+	d := self describe: value.
+	23 timesRepeat: [
+		self deny: d isTruncated.
+		self assert: (d fieldAt: #left) == (d fieldAt: #right).
+		d := d fieldAt: #right ].
+	d := d fieldAt: #right.
+	self assert: (d fieldAt: #elements) equals: #(1) asArray
 ]
 
 { #category : #tests }

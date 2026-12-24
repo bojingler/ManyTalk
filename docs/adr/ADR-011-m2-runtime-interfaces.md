@@ -719,7 +719,9 @@ pub struct BoundaryKinds { pass: Vec<ClassIndex>, owner_bound: Vec<ClassIndex>, 
 ```
 
 The walk is an explicit-stack DFS (no Rust recursion) bounded by a depth and node limit
-(`TooDeep` is a boundary failure, never a stack overflow):
+(`TooDeep` is a boundary failure, never a stack overflow). *Amended 2026-12-24 (§1.4; ADR-016's
+amendment of that date): it looks at each object once, values have no limit of depth or number, and
+`MAX_OBJECTS` bounds the identity objects it descends into (`TooLarge`).*
 
 - an immediate: pass;
 - `Tag::VALUE` (completed values, read-only identity objects): pass the object, push every

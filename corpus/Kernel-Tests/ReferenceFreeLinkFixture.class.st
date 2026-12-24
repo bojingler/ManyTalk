@@ -1,5 +1,5 @@
 "Fixture of ReferenceFreeValueTest (ADR-016 §2): a value of two fields, a payload and the next
-link (another link or nil), to build value chains deeper than the boundary walk's MAX_DEPTH (64).
+link (another link or nil), to build long value chains.
 The equality key is the payload alone, so two links that differ only in their next field are
 equal whatever their reference-free marks."
 Class {

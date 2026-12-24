@@ -339,7 +339,8 @@ collection reach the budget. Never at a store: the slow path walks or freezes, i
    WS-Y1 (its review's item 2)*: also the interpreter's `pinned` — the embedder's handles and the
    facilities' `Pins`, which hold oops across an allocation inside a primitive — and `parked`, the
    processes a host steps outside the scheduler: a local collection runs at an allocation (D.1),
-   inside a primitive too, and every oop a runtime path holds there must be a root it reads.
+   inside a primitive too, and every oop a runtime path holds there must be a root it reads. *Since
+   2026-12-24* the values of a failure export (`Interpreter::exported`; ADR-016's amendment) too.
 2. *Mark*: from each root reference into this domain's L and LX chunks, a plain object is marked
    and scanned; escaped, foreign and global objects are not entered (their referents are escaped
    or global by I1). No weak object is local (B.3), so no weak pass.

@@ -4,8 +4,10 @@ F-34.3-189, F-34.3-190, F-34.3-200 and F-34.3-201 from the specification's revis
 versus the protected semantic core, descriptor immutability, completion validation, the
 baseline numeric domain (§1.8.4) — whose equal values of different classes stay
 distinguishable and whose order is total and exact, with scaled decimals since the revision of
-2026-12-08 (F-34.3-231 to F-34.3-233; the administrator's decision D175) — and representation
-identity (§1.1-1.2). Each test names its rows with <conforms: 'ID'> pragmas."
+2026-12-08 (F-34.3-231 to F-34.3-233; the administrator's decision D175) —, representation
+identity (§1.1-1.2) and values whose components are shared (§1.4; F-34.3-358, F-34.3-359,
+F-34.3-367): compared, hashed and handed over at the cost of what is stored. Each test names
+its rows with <conforms: 'ID'> pragmas."
 Class {
 	#name : #ValueEqualityTest,
 	#superclass : #TestCase,
@@ -148,6 +150,63 @@ ValueEqualityTest >> testConstructionRejections [
 	self should: [ ValueClass named: #ConformanceBad fields: #(a) equalityKey: #(a) constraints: constraints ] raise: InvalidDeclaration.
 	self should: [ ValueClass named: #ConformanceBad fields: #(a a) equalityKey: #(a) ] raise: InvalidDeclaration.
 	self should: [ ValueClass named: #ConformanceBad fields: #(a) equalityKey: #(b) ] raise: InvalidDeclaration
+]
+
+{ #category : #tests }
+ValueEqualityTest >> testCompletionChecksFieldsOutsideTheKey [
+	<conforms: 'F-34.3-358'>
+	"§1.3: every representation field of a completed value holds a completed value or an identity
+	reference, whether or not it belongs to the key. ConformanceRecord's note does not. The refused
+	storage stays what it was, unfinished, and completes once its note is a value."
+	| unfinished record |
+	unfinished := ConformanceLink unfinishedTo: nil.
+	self should: [ ConformanceRecord key: 1 note: unfinished ] raise: ValueConstructionError.
+	record := ConformanceRecord basicNew.
+	{ unfinished. record } do: [ :construction |
+		record setKey: 1 note: construction.
+		self should: [ record complete ] raise: ValueConstructionError.
+		self deny: record isCompleted.
+		self deny: record = (ConformanceRecord key: 1 note: 'x').
+		self should: [ ConformanceLink to: record ] raise: ValueConstructionError ].
+	self deny: unfinished isCompleted.
+	record setKey: 1 note: 'x'.
+	self assert: record complete == (ConformanceRecord key: 1 note: 'x')
+]
+
+{ #category : #tests }
+ValueEqualityTest >> testSixtyFourSharedLevelsCompareAndHash [
+	<conforms: 'F-34.3-359'>
+	"§1.4: two values of sixty-four levels, each pairing the level below with itself, built one after
+	the other. Followed by path, a comparison would look at 2^64 leaves."
+	| levels first second other |
+	levels := [ :leaf | (1 to: 64) inject: leaf into: [ :below :each | ConformancePoint x: below y: below ] ].
+	first := levels value: 'leaf'.
+	second := levels value: 'leaf' reversed reversed.
+	other := levels value: 'other'.
+	self assert: first = second.
+	self assert: first == second.
+	self deny: first ~= second.
+	self deny: first ~~ second.
+	self assert: first hash = second hash.
+	self assert: first identityHash = second identityHash.
+	self deny: first = other.
+	self deny: first == other
+]
+
+{ #category : #tests }
+ValueEqualityTest >> testFortySharedLevelsAreHeld [
+	<conforms: 'F-34.3-367'>
+	"§1.4: forty completions, not the 2^40 pairs that the paths would count. The levels are all held
+	while more are built, and the last one still leads down to its leaf."
+	| levels var value |
+	levels := OrderedCollection with: 'leaf'.
+	40 timesRepeat: [ levels add: (ConformancePoint x: levels last y: levels last) ].
+	100 timesRepeat: [ self assert: ((1 to: 40) inject: 'leaf' into: [ :below :each | ConformancePoint x: below y: below ]) == levels last ].
+	value := levels last.
+	40 to: 1 by: -1 do: [ :index |
+		self assert: value == (levels at: index + 1).
+		value := index even ifTrue: [ value x ] ifFalse: [ value y ] ].
+	self assert: 'leaf' equals: value
 ]
 
 { #category : #tests }

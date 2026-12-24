@@ -184,10 +184,10 @@ TransactionFailureTest >> testUnhandledItEndsTheProcessForAnErrorAndAnswersNilOt
 TransactionFailureTest >> testValuesOfTheAttemptAreCopiedOut [
 	"L.3 (§19.3, §1.1): a value the aborted attempt built is copied out of its chunks — the payload
 	of the typed reconstruction is an equal value of the same class with the same hash, and a
-	collection leaves it whole —; a value from before the attempt is the very object; a value
-	nested more deeply than the copy's bound cannot be encoded faithfully, so the delivery is
-	descriptive with the field omitted (§19.8), never silently cut."
-	| before var caught failure |
+	collection leaves it whole —, however deep it is (§1.4); a value from before the attempt is the
+	very object; a value of more nodes than a payload may have cannot be encoded faithfully, so the
+	delivery is descriptive with the field omitted (§19.8), never silently cut."
+	| before var caught failure chain |
 	before := 3 -> 4.
 	caught := [ Transaction atomic: [ (TransactionValueFailureFixture new setPayload: 1 -> (2 -> 'two'); yourself) signal ] ]
 		on: TransactionValueFailureFixture do: [ :e | e return: e payload ].
@@ -204,15 +204,16 @@ TransactionFailureTest >> testValuesOfTheAttemptAreCopiedOut [
 		on: TransactionValueFailureFixture do: [ :e | e return: e payload ].
 	self assert: caught == { 1. 'two'. { 3 raisedTo: 90 } asLiteralArray } asLiteralArray.
 	self assert: (caught class == LiteralArray and: [ RuntimeDiagnostics isReferenceFree: caught ]).
-	failure := [ Transaction atomic: [
-			| var deep |
-			deep := 0.
-			1 to: 100 do: [ :i | deep := i -> deep ].
-			(TransactionValueFailureFixture new setPayload: deep; yourself) signal ] ]
+	chain := [ :levels | (1 to: levels) inject: 0 into: [ :deep :each | each -> deep ] ].
+	caught := [ Transaction atomic: [ (TransactionValueFailureFixture new setPayload: (chain value: 1000); yourself) signal ] ]
+		on: TransactionValueFailureFixture do: [ :e | e return: e payload ].
+	self assert: (chain value: 1000) == caught.
+	failure := [ Transaction atomic: [ (TransactionValueFailureFixture new setPayload: (chain value: 33000); yourself) signal ] ]
 		on: TransactionFailure do: [ :e | e return: e ].
 	self assert: #TransactionValueFailureFixture equals: failure tag.
 	self assert: #descriptive equals: failure reason.
 	self assert: failure description isOmitted.
+	self assert: failure description isTruncated.
 	self assert: #absent equals: (failure description fieldAt: #payload ifAbsent: [ #absent ])
 ]
 

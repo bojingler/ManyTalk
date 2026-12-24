@@ -394,8 +394,8 @@ impl Interpreter {
     }
 
     /// A local collection of the attached domain (D.2), `escape` making it a freeze by marking
-    /// (D.3): its roots the process, the worker's `scratch`, the interpreter's `pinned` and
-    /// `parked` (RV-Y1), read-only. Under the checking setting I1 is checked over the holders
+    /// (D.3): its roots the process, the worker's `scratch`, the interpreter's `pinned`,
+    /// `exported` and `parked` (RV-Y1), read-only. Under the checking setting I1 is checked over the holders
     /// outside those roots first.
     pub(crate) fn local_collect(
         &mut self,
@@ -433,12 +433,16 @@ impl Interpreter {
         let frames_read = process.frames.len() - frame;
         let scratch = &self.scratch;
         let pinned = &self.pinned;
+        let exported = &mut self.exported;
         let parked = &mut self.parked;
         let collected = heap.local_collect(
             &mut |visit: &mut dyn FnMut(Oop)| {
                 process.trace_local_roots(frame, stack, &mut |o: &mut Oop| visit(*o));
                 scratch.iter().for_each(|&o| visit(o));
                 pinned.iter().for_each(|&o| visit(o));
+                for values in [&mut exported.carried, &mut exported.described] {
+                    values.trace(&mut |o: &mut Oop| visit(*o));
+                }
                 parked
                     .iter_mut()
                     .for_each(|p| p.trace(Visit::Read, &mut |o: &mut Oop| visit(*o)));

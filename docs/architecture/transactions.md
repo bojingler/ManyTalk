@@ -480,8 +480,8 @@ The export is three pieces (ADR-019 L.3–L.7; WS-X1.1):
   marking an escape.
 - **The trusted encoder** (`mt_facilities::failure`) runs with a `Placement`: outside the
   attempt's chunks with the runtime tag, never charged to a lease. It copies out every value of the
-  attempt it would hold (`Encoder::out`: the value's class, slots copied recursively, completed
-  again; bounded by the payload budget and `MAX_DEPTH`). A description names the encoding process
+  attempt it would hold, each distinct one once (`Encoder::carry`, below). A description names the
+  encoding process
   as its origin unless `Limits::origin` names another (slice WS-K96: the typed `ResourceExhausted`
   a creator's observation makes for a process that ran out of memory, D199).
 - **`mt_tx::export`** holds the hooks: the entry's reservation, reused per receiving domain; the
@@ -573,6 +573,19 @@ encoder never runs application code.
   trees and reports can cross as data.
 - **Describers.** Application describers are an optional, off-by-default extension outside
   conformance that runs in the failing execution, contained, before the encoder.
+
+**The size of a payload** (§1.4, §19.8; ADR-016's amendment of 2026-12-24). `Encoder::carry`
+(`mt_facilities`' module `carry`) is the one way for a value into a description. It adds the value to the
+distinct representations that the description holds (`mt_values::Representations`), which counts nodes,
+the fields, and bytes, the contents of texts, byte sequences and numbers, once for each distinct
+representation and not for each path or each copy: values that are `==` meet a limit alike. A number
+counts its bits and is never shortened. What does not fit is refused as a whole, and the description
+says so. The limits are `Limits::payload_nodes` and `payload_bytes` for the payload; a projection's
+`#nodes` and `#bytes` nest within them. The walk finds a component before its container and uses no
+native stack for the nesting, and the copies out of an attempt follow the same order. The set's
+references are roots of every collection beside the pins (`Interpreter::exported`). The boundary engine
+visits each object once too, and its bound counts only the identity objects it descends into
+(`boundary::MAX_OBJECTS`).
 
 **Projections in the runtime.** `#exportProjection : { #fields : { … }, #limits : { … } }` is
 validated completely when the class is established — by the boot plan, or at run time by

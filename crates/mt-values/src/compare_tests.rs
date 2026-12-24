@@ -141,19 +141,19 @@ const WIDE: usize = 37;
 
 /// A heap that never collects (the tests keep plain references), with the privileged classes
 /// and declared ones.
-struct Fx {
-    heap: Heap,
+pub(crate) struct Fx {
+    pub(crate) heap: Heap,
     values: Values,
     roots: RootSet,
-    known: KnownClasses,
+    pub(crate) known: KnownClasses,
     /// An identity class.
     object: ClassIndex,
     /// Two fields, both in the equality key.
-    pair: ClassIndex,
+    pub(crate) pair: ClassIndex,
     /// As `pair`, another class and so another domain.
     twin: ClassIndex,
     /// Three fields, of which the key names the third and the first, in this order.
-    keyed: ClassIndex,
+    pub(crate) keyed: ClassIndex,
     /// No fields.
     empty: ClassIndex,
     /// [`WIDE`] fields, of which the key names every second, from the last on.
@@ -166,7 +166,7 @@ struct Fx {
 }
 
 impl Fx {
-    fn new(words: usize) -> Fx {
+    pub(crate) fn new(words: usize) -> Fx {
         let heap = Heap::new(HeapConfig {
             initial_words: words,
             max_words: words,
@@ -272,7 +272,7 @@ impl Fx {
     }
 
     /// A String, Symbol or ByteArray.
-    fn text(&mut self, class: ClassIndex, content: &str) -> Oop {
+    pub(crate) fn text(&mut self, class: ClassIndex, content: &str) -> Oop {
         self.values
             .alloc_byte_value(
                 &mut self.heap,
@@ -284,13 +284,13 @@ impl Fx {
             .unwrap()
     }
 
-    fn number(&mut self, number: &Number) -> Oop {
+    pub(crate) fn number(&mut self, number: &Number) -> Oop {
         self.values
             .alloc_number(&mut self.heap, W, &mut self.roots, number)
             .unwrap()
     }
 
-    fn identity(&mut self) -> Oop {
+    pub(crate) fn identity(&mut self) -> Oop {
         let request = AllocRequest::pointers(self.object, 1);
         self.heap.alloc(W, &mut self.roots, request).unwrap()
     }
@@ -306,7 +306,7 @@ impl Fx {
     }
 
     /// A completed value of `class` with these fields.
-    fn value(&mut self, class: ClassIndex, fields: &[Oop]) -> Oop {
+    pub(crate) fn value(&mut self, class: ClassIndex, fields: &[Oop]) -> Oop {
         let value = self.storage(class, fields);
         self.values.complete(&mut self.heap, value).unwrap();
         value
@@ -320,7 +320,7 @@ impl Fx {
     }
 
     /// A completed value of `words`, or of the Floats' class, past the checks.
-    fn word_value(&mut self, class: ClassIndex, content: &[u64]) -> Oop {
+    pub(crate) fn word_value(&mut self, class: ClassIndex, content: &[u64]) -> Oop {
         let request = AllocRequest::words(class, content.len()).in_branch(Branch::Value);
         let value = self.heap.alloc(W, &mut self.roots, request).unwrap();
         for (i, &word) in content.iter().enumerate() {
@@ -340,12 +340,12 @@ impl Fx {
     }
 
     /// `v -> v`, `levels` times, from `leaf`.
-    fn shared(&mut self, leaf: Oop, levels: usize) -> Oop {
+    pub(crate) fn shared(&mut self, leaf: Oop, levels: usize) -> Oop {
         (0..levels).fold(leaf, |v, _| self.value(self.pair, &[v, v]))
     }
 
     /// `i -> v` (`last`) or `v -> i`, `levels` times, from `leaf`.
-    fn nested(&mut self, leaf: Oop, levels: usize, last: bool) -> Oop {
+    pub(crate) fn nested(&mut self, leaf: Oop, levels: usize, last: bool) -> Oop {
         (0..levels).fold(leaf, |v, i| {
             let fields = if last {
                 [int(i as i64), v]
@@ -387,7 +387,7 @@ impl Fx {
     }
 }
 
-fn int(i: i64) -> Oop {
+pub(crate) fn int(i: i64) -> Oop {
     Oop::small_integer(i).unwrap()
 }
 
@@ -445,15 +445,15 @@ fn within(
 }
 
 /// splitmix64.
-struct Rng(u64);
+pub(crate) struct Rng(u64);
 
 impl Rng {
-    fn below(&mut self, n: usize) -> usize {
+    pub(crate) fn below(&mut self, n: usize) -> usize {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         (mix64(self.0) % n as u64) as usize
     }
 
-    fn pick<T: Copy>(&mut self, from: &[T]) -> T {
+    pub(crate) fn pick<T: Copy>(&mut self, from: &[T]) -> T {
         from[self.below(from.len())]
     }
 }
@@ -552,16 +552,16 @@ fn leaves(fx: &mut Fx, crafted: bool) -> Vec<Vec<Oop>> {
 }
 
 /// Random graphs of containers over the leaves, and copies of them.
-struct Graphs {
-    fx: Fx,
-    rng: Rng,
+pub(crate) struct Graphs {
+    pub(crate) fx: Fx,
+    pub(crate) rng: Rng,
     leaves: Vec<Vec<Oop>>,
     /// The containers are completed past the checks, so that they hold the crafted leaves.
     crafted: bool,
 }
 
 impl Graphs {
-    fn new(seed: u64, crafted: bool) -> Graphs {
+    pub(crate) fn new(seed: u64, crafted: bool) -> Graphs {
         let mut fx = Fx::new(1 << 22);
         let leaves = leaves(&mut fx, crafted);
         Graphs {
@@ -572,7 +572,7 @@ impl Graphs {
         }
     }
 
-    fn value(&mut self, class: ClassIndex, fields: &[Oop]) -> Oop {
+    pub(crate) fn value(&mut self, class: ClassIndex, fields: &[Oop]) -> Oop {
         if self.crafted {
             self.fx.crafted(class, fields)
         } else {
@@ -589,7 +589,7 @@ impl Graphs {
 
     /// `size` containers, each over the leaves and the last few before it; the last holds, mostly,
     /// many of the others.
-    fn graph(&mut self, size: usize) -> Vec<Oop> {
+    pub(crate) fn graph(&mut self, size: usize) -> Vec<Oop> {
         let fx = &self.fx;
         let classes = [(fx.pair, 2), (fx.twin, 2), (fx.keyed, 3), (fx.wide, WIDE)];
         let reach = 1 + self.rng.below(8);
@@ -634,7 +634,7 @@ impl Graphs {
     /// time in `keep` the container itself, of which each reference takes any; one leaf in `swap`
     /// exchanged for another of its group, often `=` and not `==` (0 for never, both); and, if
     /// `plant`, one field of one copy of one container exchanged for any leaf.
-    fn copy(&mut self, root: Oop, keep: usize, swap: usize, plant: bool) -> Oop {
+    pub(crate) fn copy(&mut self, root: Oop, keep: usize, swap: usize, plant: bool) -> Oop {
         let order = self.containers(root);
         let planted = plant.then(|| self.rng.below(order.len()));
         let mut copies: HashMap<Oop, Vec<Oop>> = HashMap::new();

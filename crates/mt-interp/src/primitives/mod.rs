@@ -405,7 +405,8 @@ pub enum EscapeClass {
     /// call in Rust memory but its own process's record — an oop kept as an untraced key, an
     /// address in a cache, counts as a kept reference —, and holds one across an allocation
     /// inside the call only in a root a local collection reads (its process, the interpreter's
-    /// `scratch`, `pinned` — the facilities' `Pins` — or `parked`; ADR-037 D.2 as amended), since
+    /// `scratch`, `pinned` — the facilities' `Pins` —, `exported` or `parked`; ADR-037 D.2 as
+    /// amended), since
     /// a local collection may run at that allocation (D.1); hands none to another process or
     /// domain but through the store site or the boundary engine (both of which escape a local
     /// value, ADR-037 C.3, C.4); and re-enters Smalltalk only by frames of its own process. Its

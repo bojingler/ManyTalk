@@ -51,6 +51,10 @@
 //!   the nesting. Flat and small values need no working storage; where a large comparison's cannot
 //!   be reserved, the answer is [`ComparisonExhausted`], not an abort.
 //!
+//! - **A size limit counts representations** (`representation`, the module): [`Representations`]
+//!   measures values under nested limits, each distinct representation once and a number by its
+//!   bits, so that two values that are `==` meet every limit alike (§1.4, §19.8).
+//!
 //! The equality and hashing paths never allocate in the heap, and the crate performs no `unsafe`
 //! operation. Allocation (descriptors, large integers, floats, fractions, scaled decimals,
 //! text) always goes through `Heap::allocator` with every oop the operation still needs
@@ -79,6 +83,7 @@ mod error;
 mod hash;
 pub mod layout;
 mod numeric;
+mod representation;
 
 pub use bigint::Integer;
 pub use compare::ComparisonExhausted;
@@ -94,6 +99,7 @@ pub use numeric::{
     float_print_string, float_truncated, ieee_equal, integer_arithmetic, integer_as_float,
     integer_compare, numeric_compare, numeric_equal, numeric_hash,
 };
+pub use representation::{Added, Mark, Refusal, Representations, number_bytes};
 
 use mt_core::{ClassIndex, Format, Oop, OopKind};
 /// The one hash of a Symbol's name (ADR-038 A), at home below this crate, where the symbol table's

@@ -346,9 +346,10 @@ fn room<T>(
     Ok(())
 }
 
-/// The hash of a word for [`Merged`]: addresses and immediates, mixed.
+/// The hash of a word for [`Merged`] and [`crate::Representations`]: addresses and immediates,
+/// mixed.
 #[derive(Default)]
-struct OopHasher(u64);
+pub(crate) struct OopHasher(u64);
 
 impl Hasher for OopHasher {
     fn write_u64(&mut self, word: u64) {
@@ -368,4 +369,4 @@ impl Hasher for OopHasher {
 
 #[cfg(test)]
 #[path = "compare_tests.rs"]
-mod tests;
+pub(crate) mod tests;

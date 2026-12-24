@@ -5,9 +5,10 @@
 //!
 //! # Encoding a value in a projected position
 //!
-//! 1. **As itself** when it is admissible as a value for the recipient: an immediate, `nil`,
-//!    `true`, `false`, a reference-free value (ADR-016 §2: O(1)), or a completed value whose
-//!    identity references pass the boundary engine. Values have no identity, so nothing aliases.
+//! 1. **As itself** when it is admissible as a value for the recipient — an immediate, `nil`,
+//!    `true`, `false`, a reference-free value (ADR-016 §2), or a completed value whose identity
+//!    references pass the boundary engine — and fits the limits. Values have no identity, so
+//!    nothing aliases.
 //! 2. **Described** otherwise, through the projection of its class — its own
 //!    (`class_object::EXPORT_PROJECTION`), the nearest superclass's (marked `#inherited`, the
 //!    subclass's own fields not read), or a kernel one (the `kernel` slot names the built-in
@@ -19,22 +20,31 @@
 //!    node bound is reached (`#truncated` with `#depth` or `#nodes`), or the failing execution
 //!    may not read it (`#unreadable`, §19.11.5: the encoder reads with the producer's authority).
 //!
+//! **A value that does not fit** the limits is described like an object, marked `#truncated` with
+//! `#nodes` or `#bytes`: field by field where its class has a projection, by marks alone where it
+//! has none — a number above all, which is replaced as a whole and never shortened (§1.4, §19.8).
+//!
 //! A declared field of kind `#projection`/`#described` is encoded by this rule; a field of
 //! another kind keeps its schema meaning (`#immutableText` cut to the byte budget and marked
 //! `#truncated` `#bytes`, `#completedValue` and `#survivingReference` admitted as such,
 //! `#boundedSequence` elements encoded by this rule and cut to the sequence bound), and a value
 //! that is not of its declared kind is described by this rule instead — explicitly, never
-//! presented as faithful (§19.11.7). No aliasing: a shared subobject is described again at each
-//! occurrence and counts against the budget each time.
+//! presented as faithful (§19.11.7). No aliasing: a shared identity object is described again at
+//! each occurrence and counts against the budget each time. A completed value described field by
+//! field — it holds a reference that may not cross, or does not fit — has no identity to alias: it
+//! is described once at each depth below one object, and its description counts once there, however
+//! many paths reach it (§1.4). A cycle always passes through an identity object, and is cut there.
 //!
 //! # Bounds
 //!
-//! The export's caps (`Limits::projection_depth`, `projection_nodes`, `projection_bytes`,
-//! `sequence_len`) bound everything; a projection's declared `#limits` narrow them for the
-//! subtree it describes (`#depth` levels from its object, `#nodes` and `#bytes` from the counts
-//! at its object, `#sequenceLength` per sequence). Nodes are descriptions plus encoded field and
-//! element values; bytes are the text and bytes copied or carried by `#immutableText`,
-//! `#immutableBytes` and a builder's contents. The recursion is native and bounded by the depth
+//! The payload's limits (`Limits::payload_nodes`, `payload_bytes`; the failure module) bound the
+//! projections with every other field, `Limits::projection_depth` and `sequence_len` their nesting
+//! and their sequences. A projection's declared `#limits` narrow them for the subtree it describes:
+//! `#depth` levels from its object, `#nodes` and `#bytes` for what the subtree carries, its own
+//! description included, `#sequenceLength` per sequence. Nodes are descriptions, encoded field and
+//! element values, and the fields of the values among them; bytes are the elements of the texts,
+//! byte sequences, characters and numbers they carry, a number by its bits (§1.4). Each distinct
+//! value counts once in the subtree. The recursion is native and bounded by the depth
 //! cap (at most 64, the plan's limit range).
 //!
 //! # Allocation and rooting
@@ -66,7 +76,7 @@
 //! The description is a fresh value, so no discarded identity survives (§19.5): every allocation
 //! of a projection at an abort boundary goes where the encoder's go — outside the aborted
 //! attempt's chunks, with the runtime tag (`Placement::OutsideAttempt`) —, a value crossing as
-//! itself that the attempt allocated is copied out (`Encoder::out`), and an identity object the
+//! itself that the attempt allocated is copied out (`Encoder::carry`), and an identity object the
 //! attempt allocated — also one read out of a shared slot, possibly out of the attempt's redo
 //! buffer — is not admissible as itself, so it is described; a projection never makes a delivery
 //! descriptive (ADR-016 §3, "Delivery"). A reference from before the attempt that a
@@ -102,6 +112,8 @@
 //! (§16.7.2), and an object the producer may not read, or whose access a grant coordinates, is
 //! described `#unreadable`. A slot that cannot be read marks the description unreadable.
 
+use std::collections::HashMap;
+
 use mt_authority::{Access, AccessFault};
 use mt_core::layout::{
     association_object, class_object, export_projection as ep, projected_description as pd,
@@ -112,17 +124,31 @@ use mt_heap::{AllocRequest, Heap};
 use mt_interp::{Interpreter, VmError};
 use mt_process::Process;
 
-use crate::failure::{Attempt, Encoder, Kind, named_slot_count, reporting, reporting_check};
+use crate::carry::{Excess, attempt};
+use crate::failure::{
+    Attempt, Encoder, Exhausted, Kind, named_slot_count, reporting, reporting_check, text_prefix,
+};
 use crate::support::{Pins, is_nil, rt_slot, slot_index_of, small, sym};
 
-/// The bounds of one description subtree: absolute caps on the export's counters, and the
-/// deepest level it may describe.
+/// The bounds of one description subtree beside its nodes and bytes, which the payload counts:
+/// the deepest level it may describe, and the length of its sequences.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Caps {
     depth: usize,
-    nodes: usize,
-    bytes: usize,
     sequence: usize,
+}
+
+/// The values an export described field by field (the module's text): `ExportedValues::described`
+/// holds them and their descriptions.
+#[derive(Debug, Default)]
+pub(crate) struct Descriptions {
+    /// The record of a description, by the record of the value, its depth and the context.
+    made: HashMap<(usize, usize, u32), usize>,
+    /// The innermost object under description that is no value or declares limits: what is
+    /// described below it at one depth meets the same limits and the same path.
+    context: u32,
+    /// How many contexts there were.
+    contexts: u32,
 }
 
 /// The built-in extraction of a kernel projection (`ExportProjection >> kernel`).
@@ -165,6 +191,18 @@ struct Draft {
 }
 
 impl Draft {
+    /// The draft of `object`'s description, with its safe class name alone.
+    fn of(interp: &mut Interpreter, heap: &Heap, pins: &Pins, object: Oop) -> Draft {
+        let class_name = safe_class_name(interp, heap, object);
+        Draft {
+            projection: None,
+            class_name: pins.hold(interp, class_name),
+            fields: Vec::new(),
+            marks: 0,
+            truncation: None,
+        }
+    }
+
     /// Marks the description `#truncated`; the first reason stays.
     fn truncate(&mut self, reason: &'static str) {
         self.marks |= pd::MARK_TRUNCATED;
@@ -183,17 +221,6 @@ fn hold_symbol(
 ) -> Result<usize, VmError> {
     let symbol = sym(interp, heap, process, name)?;
     Ok(pins.hold(interp, symbol))
-}
-
-/// `?` for an [`Attempt`]: returns `Ok(Err(Exhausted))` or `Err` from the enclosing function.
-macro_rules! attempt {
-    ($e:expr) => {
-        match $e {
-            Ok(Ok(v)) => v,
-            Ok(Err(exhausted)) => return Ok(Err(exhausted)),
-            Err(e) => return Err(e),
-        }
-    };
 }
 
 /// The slots of a hash table of `slots` slots in the order of the corpus's one walk
@@ -254,23 +281,12 @@ fn declared_limit(heap: &Heap, projection: Oop, slot: usize) -> Result<Option<us
 }
 
 impl Caps {
-    /// The caps of the subtree `projection` describes from its object at `depth`, with
-    /// `nodes` and `bytes` already used: the projection's declared limits, capped by `self`.
-    fn narrowed(
-        self,
-        heap: &Heap,
-        projection: Oop,
-        depth: usize,
-        nodes: usize,
-        bytes: usize,
-    ) -> Result<Caps, VmError> {
+    /// The caps of the subtree `projection` describes from its object at `depth`: the
+    /// projection's declared limits, capped by `self`.
+    fn narrowed(self, heap: &Heap, projection: Oop, depth: usize) -> Result<Caps, VmError> {
         Ok(Caps {
             depth: declared_limit(heap, projection, ep::DEPTH_LIMIT)?
                 .map_or(self.depth, |limit| self.depth.min(depth - 1 + limit)),
-            nodes: declared_limit(heap, projection, ep::NODE_LIMIT)?
-                .map_or(self.nodes, |limit| self.nodes.min(nodes - 1 + limit)),
-            bytes: declared_limit(heap, projection, ep::BYTE_LIMIT)?
-                .map_or(self.bytes, |limit| self.bytes.min(bytes + limit)),
             sequence: declared_limit(heap, projection, ep::SEQUENCE_LIMIT)?
                 .map_or(self.sequence, |limit| self.sequence.min(limit)),
         })
@@ -306,16 +322,31 @@ impl Encoder<'_> {
     ) -> Attempt<Oop> {
         let caps = Caps {
             depth: self.limits.projection_depth,
-            nodes: self.limits.projection_nodes,
-            bytes: self.limits.projection_bytes,
             sequence: self.limits.sequence_len,
         };
         let mut path = Vec::new();
         self.project(interp, heap, process, value, caps, 1, &mut path)
     }
 
-    /// Whether `value` crosses as itself: an immediate, `nil`, a boolean, or a completed value
-    /// admissible for the recipient (O(1) when reference-free).
+    /// The marks-only description of `value`, which `excess` keeps out of the payload.
+    pub(crate) fn left_out(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        value: Oop,
+        excess: Excess,
+    ) -> Attempt<Oop> {
+        let pins = Pins::open(interp);
+        let mut draft = Draft::of(interp, heap, &pins, value);
+        draft.truncate(excess.reason());
+        let result = self.build(interp, heap, process, &pins, &draft);
+        pins.release(interp);
+        result
+    }
+
+    /// Whether `value` crosses as itself if it fits: an immediate, `nil`, a boolean, or a completed
+    /// value admissible for the recipient (O(1) when reference-free).
     fn crosses_as_value(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
         !value.is_reference()
             || is_nil(interp, value)
@@ -342,16 +373,11 @@ impl Encoder<'_> {
         if self.crosses_as_value(interp, heap, value) {
             return self.kept(interp, heap, process, value, caps, depth, path);
         }
-        self.projection_nodes += 1;
-        let pins = Pins::open(interp);
-        let result = self.describe(interp, heap, process, &pins, value, caps, depth, path);
-        pins.release(interp);
-        result
+        self.described(interp, heap, process, value, None, caps, depth, path)
     }
 
-    /// `value`, admissible as itself, as a description holds it: itself, or copied out of the
-    /// aborted attempt's chunks at an abort boundary (ADR-019 L.3); a value too large to copy
-    /// within the reporting limits is described instead, explicitly (ADR-016 §3).
+    /// `value`, admissible as itself, as a description holds it ([`Encoder::carry`]); a value beyond
+    /// the limits is described instead, explicitly (ADR-016 §3).
     #[allow(clippy::too_many_arguments)]
     fn kept(
         &mut self,
@@ -363,21 +389,59 @@ impl Encoder<'_> {
         depth: usize,
         path: &mut Vec<usize>,
     ) -> Attempt<Oop> {
-        // A copy that gives up may have allocated: `value` stays pinned across it.
-        let pins = Pins::open(interp);
-        let value_h = pins.hold(interp, value);
-        let result = match self.out(interp, heap, process, value) {
-            Ok(Ok(Some(copy))) => Ok(Ok(copy)),
-            Ok(Ok(None)) => {
-                self.projection_nodes += 1;
-                let value = pins.get(interp, value_h);
-                self.describe(interp, heap, process, &pins, value, caps, depth, path)
-            }
-            Ok(Err(e)) => Ok(Err(e)),
-            Err(e) => Err(e),
+        match attempt!(self.carry(interp, heap, process, value)) {
+            Ok(carried) => Ok(Ok(carried)),
+            Err(excess) => self.described(
+                interp,
+                heap,
+                process,
+                value,
+                Some(excess),
+                caps,
+                depth,
+                path,
+            ),
+        }
+    }
+
+    /// The description of `object`, which does not cross as itself, for `excess` or because it may
+    /// not: a completed value's is made once in its context at `depth`.
+    #[allow(clippy::too_many_arguments)]
+    fn described(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        object: Oop,
+        excess: Option<Excess>,
+        caps: Caps,
+        depth: usize,
+        path: &mut Vec<usize>,
+    ) -> Attempt<Oop> {
+        // The set has no limits, so that it refuses a value only for want of working storage.
+        let record_of = |interp: &mut Interpreter, heap: &Heap, value: Oop| {
+            let added = interp.exported_mut().described.add(heap, value);
+            added
+                .map(|added| added.map(|added| added.root))
+                .map_err(|_| Exhausted)
         };
+        let occurrence = attempt!(Ok(record_of(interp, heap, object)))
+            .map(|record| (record, depth, self.descriptions.context));
+        if let Some(&made) = occurrence.and_then(|key| self.descriptions.made.get(&key)) {
+            return Ok(Ok(interp.exported().described.value(made)));
+        }
+        let pins = Pins::open(interp);
+        let result = self.describe(
+            interp, heap, process, &pins, object, excess, caps, depth, path,
+        );
         pins.release(interp);
-        result
+        let description = attempt!(result);
+        if let Some(key) = occurrence
+            && let Some(record) = attempt!(Ok(record_of(interp, heap, description)))
+        {
+            self.descriptions.made.insert(key, record);
+        }
+        Ok(Ok(description))
     }
 
     /// Describes `object`, an identity object or a value that does not cross as itself.
@@ -389,18 +453,16 @@ impl Encoder<'_> {
         process: &mut Process,
         pins: &Pins,
         object: Oop,
+        excess: Option<Excess>,
         caps: Caps,
         depth: usize,
         path: &mut Vec<usize>,
     ) -> Attempt<Oop> {
-        let class_name = safe_class_name(interp, heap, object);
-        let mut draft = Draft {
-            projection: None,
-            class_name: pins.hold(interp, class_name),
-            fields: Vec::new(),
-            marks: 0,
-            truncation: None,
-        };
+        let room = interp.exported_mut().carried.position();
+        let mut draft = Draft::of(interp, heap, pins, object);
+        if let Some(excess) = excess {
+            draft.truncate(excess.reason());
+        }
         // A reference back to an object on the current path: cut, never described again.
         if path.iter().any(|&h| pins.get(interp, h) == object) {
             draft.marks |= pd::MARK_CYCLE;
@@ -408,14 +470,16 @@ impl Encoder<'_> {
         }
         let class = interp.class_of(heap, object)?;
         let Some((projection, inherited)) = find_projection(interp, heap, class)? else {
-            draft.marks |= pd::MARK_NO_PROJECTION;
+            if excess.is_none() {
+                draft.marks |= pd::MARK_NO_PROJECTION;
+            }
             return self.build(interp, heap, process, pins, &draft);
         };
         if depth > caps.depth {
             draft.truncate("depth");
             return self.build(interp, heap, process, pins, &draft);
         }
-        if self.projection_nodes > caps.nodes {
+        if !room {
             draft.truncate("nodes");
             return self.build(interp, heap, process, pins, &draft);
         }
@@ -426,18 +490,31 @@ impl Encoder<'_> {
         if inherited {
             draft.marks |= pd::MARK_INHERITED;
         }
-        let caps = caps.narrowed(
-            heap,
-            projection,
-            depth,
-            self.projection_nodes,
-            self.projection_bytes,
-        )?;
+        let narrowed = caps.narrowed(heap, projection, depth)?;
+        let nodes = declared_limit(heap, projection, ep::NODE_LIMIT)?;
+        let bytes = declared_limit(heap, projection, ep::BYTE_LIMIT)?;
+        let limited = nodes.is_some() || bytes.is_some();
         // C.9: the projection's kernel kind, an immutable descriptor's slot.
         let kernel = KernelKind::of(heap, rt_slot(heap, projection, ep::KERNEL)?);
         draft.projection = Some(pins.hold(interp, projection));
         let object_h = pins.hold(interp, object);
-        path.push(object_h);
+        if limited {
+            // The description itself is the first node.
+            interp.exported_mut().carried.open(
+                nodes.map_or(usize::MAX, |nodes| nodes - 1),
+                bytes.unwrap_or(usize::MAX),
+            );
+        }
+        let is_value = heap.branch(object) == Branch::Value && heap.is_completed(object);
+        let context = self.descriptions.context;
+        if !is_value {
+            path.push(object_h);
+        }
+        if !is_value || limited || narrowed != caps {
+            self.descriptions.contexts += 1;
+            self.descriptions.context = self.descriptions.contexts;
+        }
+        let caps = narrowed;
         let filled = match kernel {
             Some(kind) => self.kernel_fields(
                 interp, heap, process, pins, &mut draft, object_h, kind, caps, depth, path,
@@ -446,7 +523,13 @@ impl Encoder<'_> {
                 interp, heap, process, pins, &mut draft, object_h, caps, depth, path,
             ),
         };
-        path.pop();
+        self.descriptions.context = context;
+        if !is_value {
+            path.pop();
+        }
+        if limited {
+            interp.exported_mut().carried.close();
+        }
         attempt!(filled);
         self.build(interp, heap, process, pins, &draft)
     }
@@ -478,11 +561,10 @@ impl Encoder<'_> {
             let Some(kind) = Kind::parse(heap, rt_slot(heap, pair, 1)?) else {
                 continue;
             };
-            if self.projection_nodes >= caps.nodes {
+            if !interp.exported_mut().carried.position() {
                 draft.truncate("nodes");
                 break;
             }
-            self.projection_nodes += 1;
             let object = pins.get(interp, object_h);
             let class = interp.class_of(heap, object)?;
             let named = named_slot_count(heap, class)?;
@@ -533,10 +615,10 @@ impl Encoder<'_> {
                 self.kept(interp, heap, process, value, caps, depth + 1, path)
             }
             Kind::ImmutableText if self.is_text(interp, heap, value) => {
-                self.carried_bytes(interp, heap, process, draft, value, caps, w::STRING)
+                self.carried_bytes(interp, heap, process, draft, value, w::STRING)
             }
             Kind::ImmutableBytes if self.is_bytes(interp, heap, value) => {
-                self.carried_bytes(interp, heap, process, draft, value, caps, w::BYTE_ARRAY)
+                self.carried_bytes(interp, heap, process, draft, value, w::BYTE_ARRAY)
             }
             Kind::CompletedValue if self.is_completed_value(interp, heap, value) => {
                 self.kept(interp, heap, process, value, caps, depth + 1, path)
@@ -566,10 +648,8 @@ impl Encoder<'_> {
         }
     }
 
-    /// A completed text or byte value carried by a description, within the byte budget: itself
-    /// when it fits, else a fresh prefix (cut on a character boundary for text) and `#truncated`
-    /// `#bytes`.
-    #[allow(clippy::too_many_arguments)]
+    /// A completed text or byte value carried by a description: itself when it fits the bytes left,
+    /// else a fresh prefix (cut on a character boundary for text) and `#truncated` `#bytes`.
     fn carried_bytes(
         &mut self,
         interp: &mut Interpreter,
@@ -577,45 +657,67 @@ impl Encoder<'_> {
         process: &mut Process,
         draft: &mut Draft,
         value: Oop,
-        caps: Caps,
         position: usize,
     ) -> Attempt<Oop> {
+        if let Ok(carried) = attempt!(self.carry(interp, heap, process, value)) {
+            return Ok(Ok(carried));
+        }
         // C.9: a completed text or byte value, immutable, read untracked.
-        let bytes = heap.bytes(value);
-        let remaining = caps.bytes.saturating_sub(self.projection_bytes);
-        if bytes.len() <= remaining {
-            self.projection_bytes += bytes.len();
-            // Copied out of an aborted attempt's chunks at an abort boundary (ADR-019 L.3), as a
-            // fresh value when the copy bound is spent.
-            let whole = bytes.to_vec();
-            return match self.out(interp, heap, process, value)? {
-                Ok(Some(value)) => Ok(Ok(value)),
-                Ok(None) => self.fresh_bytes(interp, heap, process, position, &whole),
-                Err(e) => Ok(Err(e)),
-            };
-        }
-        let mut end = remaining;
-        if position == w::STRING {
-            while end > 0 && bytes[end] & 0xC0 == 0x80 {
-                end -= 1;
-            }
-        }
-        let prefix = bytes[..end].to_vec();
-        draft.truncate("bytes");
-        self.projection_bytes += end;
-        self.fresh_bytes(interp, heap, process, position, &prefix)
+        let content = heap.bytes(value).to_vec();
+        self.prefix(interp, heap, process, draft, &content, position)
     }
 
-    /// A fresh completed byte value (Reporting, the export's placement).
-    fn fresh_bytes(
+    /// The longest prefix of `content` that fits the bytes left, as a fresh completed value of the
+    /// well-known class `position`, with `#truncated` `#bytes`.
+    fn prefix(
         &mut self,
         interp: &mut Interpreter,
         heap: &mut Heap,
         process: &mut Process,
+        draft: &mut Draft,
+        content: &[u8],
         position: usize,
-        bytes: &[u8],
     ) -> Attempt<Oop> {
-        self.fresh_byte_value(interp, heap, process, position, bytes)
+        let left = interp.exported().carried.bytes_left();
+        let prefix = if position == w::STRING {
+            text_prefix(content, left)
+        } else {
+            &content[..left.min(content.len())]
+        };
+        draft.truncate("bytes");
+        let prefix = attempt!(self.fresh_byte_value(interp, heap, process, position, prefix));
+        Ok(Ok(
+            attempt!(self.carry(interp, heap, process, prefix)).unwrap_or(prefix)
+        ))
+    }
+
+    /// `content` as a completed value of the well-known class `position`: one the description holds
+    /// already, a fresh one where it fits, or its [`prefix`](Self::prefix).
+    fn contents(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        draft: &mut Draft,
+        content: &[u8],
+        position: usize,
+    ) -> Attempt<Oop> {
+        let carried = &interp.exported().carried;
+        let whole = if content.len() <= carried.bytes_left() {
+            Some(attempt!(
+                self.fresh_byte_value(interp, heap, process, position, content)
+            ))
+        } else {
+            interp
+                .well_known_class(position)
+                .and_then(|class| carried.with_bytes(heap, class, content))
+        };
+        if let Some(whole) = whole
+            && let Ok(carried) = attempt!(self.carry(interp, heap, process, whole))
+        {
+            return Ok(Ok(carried));
+        }
+        self.prefix(interp, heap, process, draft, content, position)
     }
 
     /// The elements `indices` of the pinned `holder`, each encoded at `depth + 1`, as a fresh
@@ -641,11 +743,10 @@ impl Encoder<'_> {
                 draft.truncate("sequenceLength");
                 break;
             }
-            if self.projection_nodes >= caps.nodes {
+            if !interp.exported_mut().carried.position() {
                 draft.truncate("nodes");
                 break;
             }
-            self.projection_nodes += 1;
             // C.11, J.3, L.3 (WS-X1.2): a read-only sequence's element (untracked, C.9), or an
             // element of a projected collection's storage — through the mode, in the attempt's
             // view inside one, when it is a region-0 or shared region's object (`Encoder::field`);
@@ -870,11 +971,10 @@ impl Encoder<'_> {
                         draft.truncate("sequenceLength");
                         break;
                     }
-                    if self.projection_nodes >= caps.nodes {
+                    if !interp.exported_mut().carried.position() {
                         draft.truncate("nodes");
                         break;
                     }
-                    self.projection_nodes += 1;
                     // C.11, J.3, L.3: an entry of the table, read as `occupied` read it.
                     let Some(association) =
                         self.field(interp, heap, process, pins.get(interp, array_h), index)?
@@ -937,22 +1037,11 @@ impl Encoder<'_> {
                     let len = interp.logical_len(heap, object).min(all.len());
                     (all[..len].to_vec(), len as i64, w::BYTE_ARRAY)
                 };
-                let remaining = caps.bytes.saturating_sub(self.projection_bytes);
-                let mut end = bytes.len().min(remaining);
-                if end < bytes.len() {
-                    if position == w::STRING {
-                        while end > 0 && bytes[end] & 0xC0 == 0x80 {
-                            end -= 1;
-                        }
-                    }
-                    draft.truncate("bytes");
-                }
-                self.projection_bytes += end;
                 let size_name = hold_symbol(interp, heap, process, pins, "size")?;
                 let size_value = pins.hold(interp, small(size));
                 draft.fields.push((size_name, size_value));
                 let contents =
-                    attempt!(self.fresh_bytes(interp, heap, process, position, &bytes[..end]));
+                    attempt!(self.contents(interp, heap, process, draft, &bytes, position));
                 let contents_h = pins.hold(interp, contents);
                 let name = hold_symbol(interp, heap, process, pins, "contents")?;
                 draft.fields.push((name, contents_h));
@@ -977,19 +1066,20 @@ impl Encoder<'_> {
                     if !self.crosses_as_value(interp, heap, value) {
                         continue;
                     }
-                    let value_h = match self.out(interp, heap, process, value)? {
-                        Ok(Some(value)) => pins.hold(interp, value),
-                        Ok(None) => continue,
-                        Err(e) => return Ok(Err(e)),
+                    let value_h = match attempt!(self.carry(interp, heap, process, value)) {
+                        Ok(value) => pins.hold(interp, value),
+                        Err(excess) => {
+                            draft.truncate(excess.reason());
+                            continue;
+                        }
                     };
                     let name = hold_symbol(interp, heap, process, pins, name)?;
                     draft.fields.push((name, value_h));
                 }
-                if self.projection_nodes >= caps.nodes {
+                if !interp.exported_mut().carried.position() {
                     draft.truncate("nodes");
                     return Ok(Ok(()));
                 }
-                self.projection_nodes += 1;
                 let collection = pins.get(interp, collection_h);
                 let encoded = attempt!(self.project(
                     interp,

@@ -200,8 +200,8 @@ attempt (the process's open attempt read, not the frame's mode, C.6), no lease, 
 a weak format, `Ephemeron`, a Symbol or code, the process's own tag or a frame's `Context` under the
 runtime tag (WS-Y3b: the suite's 67 M words the tag rule kept global were these) — and runs a local
 collection when the domain's words since the last pass the budget (or the stress count,
-`MANYTALK_LOCAL_STRESS`), its roots D.2's: the process, the interpreter's scratch, pinned and
-parked. A row's `EscapeClass` decides around its call (B.2): `EscapeArgs` escapes the receiver's and
+`MANYTALK_LOCAL_STRESS`), its roots D.2's: the process, the interpreter's scratch, pinned, exported
+and parked. A row's `EscapeClass` decides around its call (B.2): `EscapeArgs` escapes the receiver's and
 arguments' closures first, `Handover` (WS-Y3b) those and the process's dynamic bindings and blocks
 local allocation while it runs, `Freeze` freezes by marking and blocks local allocation while it
 runs, as a native step of the kinds that hand something over does (a scope's exit, a structured

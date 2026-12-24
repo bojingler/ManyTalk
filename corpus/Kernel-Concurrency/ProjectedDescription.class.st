@@ -12,13 +12,14 @@ fields), and explicit marks: #truncated with its reason (#depth, #nodes, #bytes 
 not described again), #unreadable (the failing execution may not read the object), #noProjection
 (neither its class nor a superclass declares one) and #inherited (described through a
 superclass's projection; the subclass's own fields were not read). A description with one of the
-first four marks and no fields records the class name only. A shared subobject is described
+first four marks and no fields records the class name only. A shared identity object is described
 again at each occurrence: no aliasing crosses.
 
 A field value is encoded as itself when it is admissible as a value for the recipient — an
 immediate, nil, a reference-free value (ADR-016 §2), a completed value whose identity references
-pass — and is otherwise described through its own class's projection, recursively, within the
-projection's limits capped by the export's. The kernel projections list a collection's logical
+pass — and fits the projection's limits, capped by the export's. Otherwise it is described through
+its own class's projection, recursively. A number too large for the limits is replaced as a whole
+by a description #truncated with #bytes, never shortened (§1.4). The kernel projections list a collection's logical
 elements (fieldAt: #elements), a dictionary's associations (#associations, Associations of
 encoded keys and values), a builder's text or bytes (#contents) with #size, a stream's
 #collection, #position and #readLimit.

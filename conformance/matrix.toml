@@ -1889,8 +1889,8 @@ text = "completion rejecting an unfinished value or a construction reference hel
 source = "spec/foundation_specification.md:14670"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ValueEqualityTest>>testCompletionChecksFieldsOutsideTheKey"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-359"
@@ -1899,8 +1899,8 @@ text = "two separately built values of depth sixty-four, each level pairing the 
 source = "spec/foundation_specification.md:14671"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ValueEqualityTest>>testSixtyFourSharedLevelsCompareAndHash"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-360"
@@ -1909,8 +1909,8 @@ text = "such a value crossing a boundary and being exported in a failure descrip
 source = "spec/foundation_specification.md:14672"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceValueSizeTest>>testASharedValueCrossesAndIsExportedIntact"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-361"
@@ -1919,8 +1919,8 @@ text = "two values that are `==`, one built by reusing one component and one bui
 source = "spec/foundation_specification.md:14673"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceValueSizeTest>>testEqualValuesAreExportedAlikeHoweverTheyWereBuilt"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-362"
@@ -1929,8 +1929,8 @@ text = "the same two values under a declared size limit below their representati
 source = "spec/foundation_specification.md:14674"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceValueSizeTest>>testEqualValuesAreExportedAlikeHoweverTheyWereBuilt"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-363"
@@ -1939,8 +1939,8 @@ text = "a payload with two fields that hold separately built values with identic
 source = "spec/foundation_specification.md:14675"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceValueSizeTest>>testAPayloadCountsEqualComponentsOnce"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-364"
@@ -1949,8 +1949,8 @@ text = "an integer whose bits exceed a declared size limit, in a payload field o
 source = "spec/foundation_specification.md:14676"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceValueSizeTest>>testANumberCountsItsBits"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-365"
@@ -1959,8 +1959,8 @@ text = "a fraction and a scaled decimal with a small numerator and a denominator
 source = "spec/foundation_specification.md:14677"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceValueSizeTest>>testANumberCountsItsBits"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-366"
@@ -1969,8 +1969,8 @@ text = "two `==` integers that were computed in different ways, one of them thro
 source = "spec/foundation_specification.md:14678"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceValueSizeTest>>testIntegersCountAlikeHoweverTheyWereComputed"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-367"
@@ -1979,8 +1979,8 @@ text = "a value of depth forty, each level pairing the level below with itself, 
 source = "spec/foundation_specification.md:14679"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ValueEqualityTest>>testFortySharedLevelsAreHeld"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-054"

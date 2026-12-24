@@ -30,5 +30,9 @@ the class exists, its declaration refused inside a transaction, its schema immut
 and F-34.3-186's layout-change leg — a value class's #fields changed through PackageManager,
 refused as an ordinary header change (a ClassUpdate) and routed to a new class and descriptor as
 a new version (ConformanceSchemasTest >> testALayoutChangeIsRoutedToANewClassAndDescriptor),
-skipping until WS-C8.2 applies class definitions."
-Package { #name : #'Conformance-Schemas', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency' ] }
+skipping until WS-C8.2 applies class definitions.
+
+Since 0.10.0: ConformanceValueSizeTest, the limits of a payload and of a projection counted by the
+representation size of values (§1.4, §19.3, §19.8, §19.11.9; F-34.3-360 to F-34.3-366), with the
+fixtures ConformanceMeasured and ConformanceMeasuredFailure."
+Package { #name : #'Conformance-Schemas', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency', #'Conformance-Values' ] }

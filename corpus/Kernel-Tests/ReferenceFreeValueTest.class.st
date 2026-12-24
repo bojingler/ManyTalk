@@ -2,10 +2,9 @@
 completed value holds an identity reference at any depth (FORMAT bit 14), observed here through
 the §31 diagnostic RuntimeDiagnostics isReferenceFree:. The boundary engine admits a marked value
 at once for every recipient — a child's capture, a future's result for every observer, a shared
-cell — however deep it is, while MAX_DEPTH (64) and MAX_NODES keep bounding the values that embed
-identity references; the failure encoder exports a marked #completedValue as itself in O(1).
-Equality and hashing never observe the mark. The chains of ReferenceFreeLinkFixture are 1000
-levels deep, beyond the depth any walk admits. Runs under both executors and in the parallel
+cell — without a walk; it walks a value that embeds identity references, whatever its size and depth
+(§1.4). Both are exported as themselves in a #completedValue field. Equality and hashing never observe
+the mark. The chains of ReferenceFreeLinkFixture are 1000 levels deep. Runs under both executors and in the parallel
 soak."
 Class {
 	#name : #ReferenceFreeValueTest,
@@ -69,8 +68,8 @@ ReferenceFreeValueTest >> testEqualityAndHashingIgnoreTheMark [
 
 { #category : #tests }
 ReferenceFreeValueTest >> testDeepValueCrossesAFutureBoundary [
-	"A chain 1000 levels deep — beyond the walk's MAX_DEPTH — is captured by a child and answered
-	for every observer: both boundaries admit it without the walk."
+	"A chain 1000 levels deep is captured by a child and answered for every observer: both boundaries
+	admit it without the walk."
 	| chain captured built |
 	chain := ReferenceFreeLinkFixture chainOf: 1000 payload: 'link'.
 	self assert: (RuntimeDiagnostics isReferenceFree: chain).
@@ -99,27 +98,30 @@ ReferenceFreeValueTest >> testLargeValueCrossesASharedCell [
 ]
 
 { #category : #tests }
-ReferenceFreeValueTest >> testIdentityReferencesStillBoundTheWalk [
+ReferenceFreeValueTest >> testIdentityReferencesAreJudgedAtAnyDepth [
 	"A chain whose links each hold a class object — an admissible identity reference — is not
-	reference-free: the walk visits it, and beyond MAX_DEPTH it fails as before. A process-owned
-	object below any number of values is found."
+	reference-free: the walk visits it, whatever its length, and it crosses (§1.4: depth is no size).
+	A process-owned object below any number of values is found."
 	| shallow deep owned |
 	shallow := ReferenceFreeLinkFixture chainOf: 10 payload: Object.
-	deep := ReferenceFreeLinkFixture chainOf: 100 payload: Object.
+	deep := ReferenceFreeLinkFixture chainOf: 1000 payload: Object.
 	self deny: (RuntimeDiagnostics isReferenceFree: shallow).
 	self assert: [ shallow ] future value == shallow.
-	self should: [ [ deep ] future value ] raise: BoundaryViolation.
-	self should: [ (SharedStorage size: 1 initial: nil) at: 1 put: deep ] raise: BoundaryViolation.
+	self assert: [ deep ] future value == deep.
+	self shouldnt: [ (SharedStorage size: 1 initial: nil) at: 1 put: deep ] raise: BoundaryViolation.
 	owned := OrderedCollection new.
-	self should: [ (SharedStorage size: 1 initial: nil) at: 1 put: (ReferenceFreeLinkFixture chainOf: 3 payload: owned) ] raise: BoundaryViolation
+	#(3 1000) do: [ :length |
+		self
+			should: [ (SharedStorage size: 1 initial: nil) at: 1 put: (ReferenceFreeLinkFixture chainOf: length payload: owned) ]
+			raise: BoundaryViolation ]
 ]
 
 { #category : #tests }
 ReferenceFreeValueTest >> testReferenceFreeCompletedValueIsExportedAsItself [
-	"#completedValue (§19.3, F-34.3-179) admits a marked value as itself whatever its depth; the
-	same depth with an identity reference inside is inadmissible, and the export falls back to
-	descriptive delivery with the field omitted (§19.11.6)."
-	| deep d r payloadLength inadmissible |
+	"#completedValue (§19.3, F-34.3-179) admits a marked value as itself whatever its depth, and one
+	with an identity reference that may cross in every link likewise. A reference that may not cross
+	makes the export fall back to descriptive delivery with the field omitted (§19.11.6)."
+	| var deep var d r payloadLength inadmissible |
 	deep := ReferenceFreeLinkFixture chainOf: 1000 payload: 'p'.
 	d := FailureDescription of: (ReferenceFreeFailureFixture payload: deep).
 	self assert: d isTyped.
@@ -130,7 +132,11 @@ ReferenceFreeValueTest >> testReferenceFreeCompletedValueIsExportedAsItself [
 	payloadLength := [ [ (ReferenceFreeFailureFixture payload: (ReferenceFreeLinkFixture chainOf: 1000 payload: 9)) signal ] future value ]
 		on: ReferenceFreeFailureFixture do: [ :e | e payload length ].
 	self assert: payloadLength equals: 1000.
-	inadmissible := FailureDescription of: (ReferenceFreeFailureFixture payload: (ReferenceFreeLinkFixture chainOf: 100 payload: Object)).
+	deep := ReferenceFreeLinkFixture chainOf: 1000 payload: Object.
+	d := FailureDescription of: (ReferenceFreeFailureFixture payload: deep).
+	self assert: d isTyped.
+	self assert: (d fieldAt: #payload ifAbsent: [ nil ]) == deep.
+	inadmissible := FailureDescription of: (ReferenceFreeFailureFixture payload: (ReferenceFreeLinkFixture chainOf: 1000 payload: OrderedCollection new)).
 	self assert: inadmissible isDescriptive.
 	self assert: inadmissible isOmitted
 ]

@@ -3,15 +3,18 @@
 //! result that every observer may read, or along with a transfer unit.
 //!
 //! The engine is an explicit-stack depth-first walk over the object graph reachable from the
-//! validated root, bounded by [`MAX_DEPTH`] and [`MAX_NODES`] so that a hostile or merely deep
-//! value fails with [`Violation::TooDeep`] instead of exhausting the native stack. The rules,
-//! in the order they are applied to a reference (immediates always pass):
+//! validated root, which looks at each object once, however many paths reach it, and uses no native
+//! stack for the nesting (§1.4: "examines each component once"). A completed value is therefore
+//! judged whatever its size, depth and sharing; the cost is linear in its stored size. Only the
+//! identity objects a walk descends into — the objects of a transfer unit and read-only ones such
+//! as the Arrays of `asReadOnlyCopy` — are bounded, by [`MAX_OBJECTS`]: beyond them, and where the
+//! walk's native storage cannot be had, the answer is [`Violation::TooLarge`]. The rules, in the
+//! order they are applied to a reference (immediates always pass):
 //!
 //! 0. **A reference-free completed value** (FORMAT bit 14, written by completion: ADR-016 §2,
 //!    the ADR-001 amendment) holds no identity reference at any depth, so it passes at once for
 //!    every recipient and mode — as the root, in O(1) whatever its size and depth, and as a part,
-//!    without being visited, pushed or counted. The bounds therefore apply only to values that
-//!    embed identity references.
+//!    without being visited or pushed.
 //! 1. **Class rules that hold whatever the tag says** ([`BoundaryKinds`], the table of ADR-011
 //!    C.5): a protocol object (`Future`, `CancellationCapability`, `Process`,
 //!    `TransferReceiver`, `SharedReference`, `SafeCallable`, compiled code, descriptors,
@@ -129,7 +132,7 @@ fn boundary_decider(verdict: Result<(), Violation>) -> Decided<Result<(), Violat
             | Violation::OrdinaryClosure
             | Violation::Context
             | Violation::TransferDescriptorOutsidePublication
-            | Violation::TooDeep
+            | Violation::TooLarge
             | Violation::PlanUnderLease,
         ) => Decider::None,
     };
@@ -142,12 +145,10 @@ const fn boundary_free() -> Decided<Result<(), Violation>> {
     Decided::new(Ok(()), Decider::None)
 }
 
-/// The deepest nesting of value representations the walk follows before answering
-/// [`Violation::TooDeep`].
-pub const MAX_DEPTH: u32 = 64;
-
-/// The most references one validation visits before answering [`Violation::TooDeep`].
-pub const MAX_NODES: usize = 1 << 16;
+/// The most identity objects one validation descends into before answering
+/// [`Violation::TooLarge`]. The values it meets are not counted: a value has no limit here, and
+/// neither has the nesting of either (§1.4).
+pub const MAX_OBJECTS: usize = 1 << 16;
 
 /// Who receives the validated reference (ADR-011 D.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -243,8 +244,8 @@ pub enum Violation {
     Escrowed,
     /// A reference into a discarded unit (§4.20.1).
     Discarded,
-    /// The walk exceeded [`MAX_DEPTH`] or [`MAX_NODES`].
-    TooDeep,
+    /// The walk exceeded [`MAX_OBJECTS`], or its native storage could not be had.
+    TooLarge,
     /// An assessment that would need another process's authority (`#requiresValidation`).
     Indeterminate,
     /// A store under a lease ([`Recipient::Owner`]) of a plan or one of its requests
@@ -286,7 +287,7 @@ impl Violation {
             }
             Violation::Escrowed => "a reference into a unit in escrow cannot cross the boundary",
             Violation::Discarded => "a reference into a discarded unit cannot cross the boundary",
-            Violation::TooDeep => "the value is too deeply nested to validate",
+            Violation::TooLarge => "what the reference reaches is too large to validate",
             Violation::Indeterminate => "the assessment needs another process's authority",
             Violation::PlanUnderLease => {
                 "a plan's requests name the issuer's leases and storage, which a lease's destination may not hold: assemble the plan outside the lease selection — compose it with , or CapturePlan build:, which make it in the process's own region — instead of in a container allocated under the lease"
@@ -673,8 +674,9 @@ fn classify(
 
 /// Validates that `root` may cross to `recipient` in `mode` (§7; ADR-011 D.2) against the tables
 /// every worker shares (one read lock for the walk; the installed [`BoundaryKinds`] are the
-/// tables'). Allocates nothing on the heap; bounded by [`MAX_DEPTH`] and [`MAX_NODES`]. Answers
-/// the verdict with its decider (ADR-020 D.3; the module documentation).
+/// tables'). Allocates nothing on the heap; looks at each object once and descends into
+/// [`MAX_OBJECTS`] identity objects at most. Answers the verdict with its decider (ADR-020 D.3; the
+/// module documentation).
 pub fn validate(
     heap: &Heap,
     tables: &crate::shared_tables::SharedTables,
@@ -788,26 +790,21 @@ fn walk(
     if !heap.format(root).holds_oops() {
         return Ok(());
     }
-    let mut stack: Vec<(Oop, u32)> = Vec::new();
+    let mut stack: Vec<Oop> = Vec::new();
     let mut visited: HashSet<u64> = HashSet::new();
     visited.insert(root.raw());
-    let mut nodes = 1usize;
-    push_fields(heap, root, 1, &mut stack);
-    while let Some((oop, depth)) = stack.pop() {
-        if !oop.is_reference() || !visited.insert(oop.raw()) {
-            continue;
+    let mut objects = 0;
+    descend(heap, root, &mut stack, &mut objects)?;
+    while let Some(oop) = stack.pop() {
+        if visited.try_reserve(1).is_err() {
+            return Err(Violation::TooLarge);
         }
-        nodes += 1;
-        if depth > MAX_DEPTH || nodes > MAX_NODES {
-            return Err(Violation::TooDeep);
+        if !visited.insert(oop.raw()) {
+            continue;
         }
         match classify(heap, tables, kinds, oop, recipient, mode, extra)? {
             Next::Stop => {}
-            Next::Descend => {
-                if heap.format(oop).holds_oops() {
-                    push_fields(heap, oop, depth + 1, &mut stack);
-                }
-            }
+            Next::Descend => descend(heap, oop, &mut stack, &mut objects)?,
         }
     }
     Ok(())
@@ -894,16 +891,34 @@ pub fn validate_structured(
     ))
 }
 
-/// Pushes the fields of `oop` that the walk must judge. A reference-free part is admissible as
-/// a whole and costs the bounds nothing: it is never pushed, visited or counted, so `MAX_DEPTH`
-/// and `MAX_NODES` bound only the values that embed identity references (ADR-016 §2).
-fn push_fields(heap: &Heap, oop: Oop, depth: u32, stack: &mut Vec<(Oop, u32)>) {
+/// Pushes the fields of `oop` that the walk must judge, and counts it among `objects` unless it is
+/// a completed value. A reference-free part is admissible as a whole: it is never pushed (ADR-016
+/// §2).
+fn descend(
+    heap: &Heap,
+    oop: Oop,
+    stack: &mut Vec<Oop>,
+    objects: &mut usize,
+) -> Result<(), Violation> {
+    if !heap.format(oop).holds_oops() {
+        return Ok(());
+    }
+    if heap.branch(oop) != Branch::Value || !heap.is_completed(oop) {
+        *objects += 1;
+        if *objects > MAX_OBJECTS {
+            return Err(Violation::TooLarge);
+        }
+    }
     for i in 0..heap.len(oop) {
         let field = heap.slot(oop, i);
         if field.is_reference() && !heap.is_reference_free(field) {
-            stack.push((field, depth));
+            if stack.try_reserve(1).is_err() {
+                return Err(Violation::TooLarge);
+            }
+            stack.push(field);
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1296,41 +1311,61 @@ mod tests {
     }
 
     #[test]
-    fn deep_and_wide_values_with_identity_references_hit_the_limits() {
-        // Each chain embeds an identity reference (an object of the shared domain, admissible)
-        // at its bottom, so no value of it is reference-free and the walk bounds it (ADR-016 §2:
-        // `MAX_DEPTH` and `MAX_NODES` keep bounding values with identity references).
+    fn a_value_with_identity_references_has_no_limit() {
+        // §1.4: neither the nesting of a value nor the number of its parts refuses it, nor the
+        // paths that reach them; each part is looked at once (F-34.3-360). Every value here embeds
+        // an identity reference at its bottom, so that none is reference-free and the walk judges
+        // it.
         let mut w = World::with_words(1 << 22, 1 << 23);
         let shared = w.object(THING, Tag(IMAGE_SHARED_TAG), &[]);
-        let mut chain = w.value(&[shared]);
-        for _ in 0..(MAX_DEPTH + 2) {
-            chain = w.value(&[chain]);
+        let tag_a = w.tag_a();
+        let owned = w.object(THING, tag_a, &[]);
+        let refused = Err(Violation::ProcessOwned { tag: tag_a });
+        for (bottom, verdict) in [(shared, Ok(())), (owned, refused)] {
+            let mut chain = w.value(&[bottom]);
+            for _ in 0..100_000 {
+                chain = w.value(&[chain]);
+            }
+            assert!(!w.heap.is_reference_free(chain));
+            assert_eq!(w.shared(chain), verdict);
+            // 200 levels of eight parts each, every one the level below: 8^200 paths.
+            let mut level = vec![w.value(&[bottom]); 8];
+            for _ in 0..200 {
+                level = (0..8).map(|_| w.value(&level)).collect();
+            }
+            let root = w.value(&level);
+            assert_eq!(w.shared(root), verdict);
+            let wide: Vec<Oop> = (0..100)
+                .map(|_| {
+                    let row: Vec<Oop> = (0..1000).map(|_| w.value(&[bottom])).collect();
+                    w.value(&row)
+                })
+                .collect();
+            let root = w.value(&wide);
+            assert_eq!(w.shared(root), verdict);
         }
-        assert!(!w.heap.is_reference_free(chain));
-        assert_eq!(w.shared(chain), Err(Violation::TooDeep));
-        let mut shallow = w.value(&[shared]);
-        for _ in 0..(MAX_DEPTH / 2) {
-            shallow = w.value(&[shallow]);
+    }
+
+    #[test]
+    fn the_identity_objects_of_a_unit_are_bounded_not_their_nesting() {
+        let mut w = World::with_words(1 << 21, 1 << 22);
+        let tag_a = w.tag_a();
+        let transfer = Recipient::Transfer {
+            unit: w.a,
+            recipient: Domain::Process(2),
+        };
+        // A linked list of the unit's own objects, each holding the one before in a value.
+        let mut list = w.object(THING, tag_a, &[]);
+        for _ in 1..MAX_OBJECTS {
+            let link = w.value(&[list]);
+            list = w.object(THING, tag_a, &[link]);
         }
-        assert_eq!(w.shared(shallow), Ok(()));
-        // Sharing is visited once: a DAG of values is cheap and never TooDeep by node count.
-        let leaf = w.value(&[shared]);
-        let mut level = vec![leaf; 8];
-        for _ in 0..10 {
-            let next: Vec<Oop> = (0..8).map(|_| w.value(&level)).collect();
-            level = next;
-        }
-        let root = w.value(&level);
-        assert_eq!(w.shared(root), Ok(()));
-        // More distinct identity-bearing values than MAX_NODES: TooDeep by node count.
-        let wide: Vec<Oop> = (0..MAX_NODES / 1000 + 1)
-            .map(|_| {
-                let row: Vec<Oop> = (0..1000).map(|_| w.value(&[shared])).collect();
-                w.value(&row)
-            })
-            .collect();
-        let root = w.value(&wide);
-        assert_eq!(w.shared(root), Err(Violation::TooDeep));
+        assert_eq!(w.check(list, transfer, Mode::Transfer), Ok(()));
+        let longer = w.object(THING, tag_a, &[list]);
+        assert_eq!(
+            w.check(longer, transfer, Mode::Transfer),
+            Err(Violation::TooLarge)
+        );
     }
 
     #[test]
@@ -1341,7 +1376,7 @@ mod tests {
         let one = Oop::small_integer(1).unwrap();
         let nil = w.heap.nil();
         let mut deep = w.value(&[one, nil]);
-        for _ in 0..(MAX_DEPTH as usize * 100) {
+        for _ in 0..6400 {
             deep = w.value(&[deep, one]);
         }
         assert!(
@@ -1349,7 +1384,7 @@ mod tests {
             "completion marked every link"
         );
         let mut wide_parts = Vec::new();
-        for _ in 0..(MAX_NODES / 1000 + 1) {
+        for _ in 0..66 {
             let row: Vec<Oop> = (0..1000)
                 .map(|i| w.value(&[Oop::small_integer(i).unwrap()]))
                 .collect();
@@ -1378,7 +1413,7 @@ mod tests {
         }
         // As a part of a value with identity references, a reference-free value is neither
         // walked nor counted: the shallow identity-bearing root passes, its reference-free
-        // parts far beyond both bounds.
+        // parts, without being visited.
         let shared = w.object(THING, Tag(IMAGE_SHARED_TAG), &[]);
         let mixed = w.value(&[shared, deep, wide]);
         assert!(!w.heap.is_reference_free(mixed));

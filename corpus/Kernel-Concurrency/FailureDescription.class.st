@@ -10,6 +10,12 @@ was being cancelled (retainsCancellation, §8.9) —, whether a field was omitte
 a text, sequence or chain truncated (never claimed faithful, §19.8), and the §27.6.4 reason and
 origin when I stand for a minimal failure.
 
+My fields hold at most 65536 nodes and 16 MiB (§19.8). Every field and element is a node, and so is
+every field of a value among them; the bytes are the contents of texts, byte sequences and numbers,
+eight bits of a number to a byte. Each distinct value counts once, however often it occurs and
+however it was built, so that values that are == meet a limit alike (§1.4). A value that does not
+fit is left out whole, and I am then descriptive, truncated and omitted.
+
 I am a read-only identity object (tag VALUE) admissible for repeated observation (§19.11.10):
 every observer may read me and I pass every boundary. reconstruct answers a fresh, non-resumable
 exception of the declared class for a typed description (§19.11.8, F-34.3-176, F-34.3-185) and

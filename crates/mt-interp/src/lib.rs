@@ -1225,6 +1225,8 @@ pub struct Interpreter {
     pub(crate) scratch: Vec<Oop>,
     /// Oops an embedder keeps alive across runs (its handles), traced with the interpreter.
     pinned: Vec<Oop>,
+    /// The values of the failure export under way ([`Interpreter::exported`]), traced likewise.
+    exported: ExportedValues,
     /// Processes a host holds outside the scheduler (tests stepping a process themselves);
     /// traced as roots so their stacks survive collections triggered by the running process.
     parked: Vec<Process>,
@@ -1428,6 +1430,7 @@ impl Interpreter {
             well_known: Vec::new(),
             scratch: Vec::new(),
             pinned: Vec::new(),
+            exported: ExportedValues::default(),
             parked: Vec::new(),
             known: None,
             cache,
@@ -2408,6 +2411,17 @@ impl Interpreter {
         &self.pinned
     }
 
+    /// The values of the failure export under way (`mt_facilities::failure`), empty outside one: no
+    /// export runs within another, since it sends no message.
+    pub fn exported(&self) -> &ExportedValues {
+        &self.exported
+    }
+
+    /// [`exported`](Self::exported), for the export to change.
+    pub fn exported_mut(&mut self) -> &mut ExportedValues {
+        &mut self.exported
+    }
+
     /// The image's privileged value classes (`runtime::known_classes`), `None` when one is
     /// missing; `scaled_decimal` is the `ScaledDecimal` the class table declares (D175).
     pub fn known_classes(&self) -> Option<&KnownClasses> {
@@ -2679,6 +2693,18 @@ impl Interpreter {
     }
 }
 
+/// The distinct values one description of a failure export works on, each once (§1.4). They hold
+/// their values like the interpreter's pinned oops, as roots of every collection.
+#[derive(Debug, Default)]
+pub struct ExportedValues {
+    /// What the description carries, counted under its limits, with a copy in the place of a value
+    /// that the rollback discards.
+    pub carried: mt_values::Representations,
+    /// The values it describes field by field, since they do not cross as themselves, and their
+    /// descriptions.
+    pub described: mt_values::Representations,
+}
+
 impl Roots for Interpreter {
     fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         visitor(&mut self.nil);
@@ -2688,6 +2714,8 @@ impl Roots for Interpreter {
         self.selectors.trace(visitor);
         self.scratch.iter_mut().for_each(&mut *visitor);
         self.pinned.iter_mut().for_each(&mut *visitor);
+        self.exported.carried.trace(visitor);
+        self.exported.described.trace(visitor);
         self.parked.iter_mut().for_each(|p| p.trace(visit, visitor));
         let mut symbols = self.outcome_symbols;
         for slot in symbols.slots() {

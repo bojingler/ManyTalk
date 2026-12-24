@@ -3060,7 +3060,8 @@ fails with the new `Violation::DiscardedAllocation`, a completed value from the 
 into, and outside the chunks the receiving domain's own storage passes as for `Recipient::Owner`,
 without the walk descending and without marking an escape. `mt-facilities`' encoder places every
 allocation of an export outside the attempt's chunks (`Placement`), copies values the attempt
-built out of them (bounded by `payload_nodes` and `MAX_DEPTH`, descriptive past the bound), reads
+built out of them (bounded by `payload_nodes` and `MAX_DEPTH`, descriptive past the bound; since
+2026-12-24 each once, whatever its nesting, under the limits of every export: ADR-016), reads
 the fields of an exception in region 0 through the attempt's mode (`Encoded::Retry` on a
 conflict), and `reconstruct_in` tells descriptive, unsupported and exhausted deliveries apart.
 `TransactionFailure` gains its escape schema, `messageText`, `isExhaustion` and `defaultAction`

@@ -255,9 +255,31 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **A block in the storage of a returned allocation lease is refused** (§4.21.9, §6.8.11) with
   `OwnershipError`, as every other object there. A block that a settled child of the holder had left
   there still ran.
+- **A size limit counts what a value is, not how it was built** (§1.4, §19.8; ADR-016's amendment;
+  F-34.3-358 to F-34.3-367). The limits of a failure description, and the `#nodes` and `#bytes` of an
+  export projection, count each distinct value once, with its fields or its contents, however many
+  paths reach it and whether its occurrences are shared or were built separately. Two values that are
+  `==` are treated alike, and a value within the limits arrives whole. What a program sees differently:
+  - *A number counts its bits*, eight to a byte, rounded up, under a projection's `#bytes` too, where it
+    counted nothing. One that does not fit is left out or described as a whole, marked truncated, and
+    never shortened. A projection with a tight `#bytes` needs a few more.
+  - *A payload holds 65536 nodes and 16 MiB in all.* A value the program had completed before a
+    transaction was not counted at all, one the aborted attempt had completed to 4096 nodes. A
+    `#completedValue` field beyond them is omitted, and the description is descriptive, truncated and
+    omitted: export a larger value through a projection or a reference to shared storage.
+  - *A completed value described field by field* is described once at each depth below an object, and
+    its occurrences there share the description. A shared identity object is described at each
+    occurrence, as before.
+- **The depth of a value is no limit at a boundary** (§1.4). A value that holds identity references which
+  may cross was refused with `BoundaryViolation` beyond 64 levels or 65536 parts. It crosses now, however
+  deep.
 
 ### Fixed
 
+- **An exception with a deeply shared value leaves a transaction as itself** (§1.4, §19.3). The export
+  copied a part once for each path to it, so that a value of thirteen shared levels, built in the
+  transaction, exceeded the limit and the program received a `TransactionFailure` in place of its own
+  exception.
 - **The holder of an allocation lease can signal an exception that a settled child left in the lease's
   storage** (§4.21.9; F-34.3-505). `signal` was refused with `BoundaryViolation`. Such an exception,
   and one that a process borrows exclusively, names no context: its `signalContext` is nil.

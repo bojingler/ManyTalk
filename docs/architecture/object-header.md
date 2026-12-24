@@ -3,7 +3,7 @@
 **Modules:** `crates/mt-heap/src/ids.rs` · `crates/mt-core/src/header.rs` ·
 `crates/mt-core/src/oop.rs` · `crates/mt-core/src/layout.rs` · `crates/mt-core/src/ids.rs` ·
 `crates/mt-values/src/layout.rs` · `crates/mt-values/src/equality.rs` ·
-`crates/mt-values/src/compare.rs`
+`crates/mt-values/src/compare.rs` · `crates/mt-values/src/representation.rs`
 
 Every heap object starts with two 64-bit header words, which travel with it through relocation
 and image save. They hold the object's branch (identity or value), its completion state, format,
@@ -151,6 +151,10 @@ shared and may nest as deep as memory allows, so the walk goes one of two ways, 
   equivalences, so a pair whose parts are in one class already needs no look. There are no more
   looks than parts, each part counted once however many paths reach it, and working storage in
   proportion; the native stack does not grow.
+
+**The size of a value** (§1.4: its representation size) needs no pairs. `Representations`
+(`representation`, the module) gives equal records to equal parts, bottom up, and counts each record
+once; the failure encoder counts its payload with it ([part 7](transactions.md)).
 
 Working storage that cannot be reserved is an error (`ComparisonExhausted`), which the interpreter
 makes the existing out-of-memory of (`VmError::Allocation`): it ends the process, not the program. A

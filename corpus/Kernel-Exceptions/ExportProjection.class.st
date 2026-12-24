@@ -8,7 +8,10 @@ declares me as data in its header, like an escape schema (ADR-004):
 The image builder validates the declaration completely when it establishes the class: no key but
 #fields and #limits, every field an instance variable named once, every kind one of the
 representation kinds of ExceptionEscapeSchema plus #projection and #described, every limit one
-of #depth (1..64), #nodes, #bytes and #sequenceLength, named once and positive. A rejected
+of #depth (1..64), #nodes, #bytes and #sequenceLength, named once and positive. #nodes counts the
+descriptions, the encoded fields and elements and the fields of the values among them; #bytes the
+contents of the texts, byte sequences, characters and numbers, a number's bits, eight to a byte.
+Each distinct value counts once, however often it occurs and however it was built (§1.4). A rejected
 declaration establishes nothing. I am then an immutable descriptor whose identity is the
 projection's fresh nominal tag (tagIdentity): retained with my class, saved with the image, never
 changed by method replacement.
