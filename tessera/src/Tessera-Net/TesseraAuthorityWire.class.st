@@ -1,4 +1,4 @@
-"I am the wire form of what a node says to the identity authority's process and what it answers (TM4's slice 4f4; Phase 0's single authority, §6.4.1, reached across processes), class side only: canonical encodings (TCE-1) of the port's own arrays, each a frame's payload (TesseraFrames). A request is [1] for the deployment's facts, [2, caller] for a session issued to a caller (its name's UTF-8 bytes), [3, caller, session] for a close of the caller's session at the authority, [4, low, limit] for the runs of sessions closed at the authority at or above low, at most limit of them (TM6's slice 6b, §1.5), or [4, low, limit, home, token] for a home's request for them (TM6's slice 6c), [5, holder, group, request] for a voter's lease (§6.4.3; holder a machine ID, request its 16-byte request ID), [8, home, incarnation, kind, number] for a further range of a home's reservations by its number (kind 1 OIDs, 2 effect IDs; TM4's slice 4f5, §1.1.1), or [9, home, token, oids] for a staging leader's lookup (TM5's slice 5i2). An answer is [1, deployment, timeline, home, [oidLow, oidHigh], [effectLow, effectHigh], credential, floor, groupNumber, servingEpoch, machines, leaseMillis] for the facts every node of the deployment builds its home's configuration and its lease holder from; [2, statement] for a session (type 1); [3, statement] for a close, the authority's certification that the session is closed there (type 2); [4, statements, more] for the closed runs, each its own type-3 statement, in order, and whether more remain past the last, with the home and token of a home's request as fourth and fifth fields, so that a node whose homes share its one connection to the authority sends the answer to the home that asked; [6, request, statement] for a lease the authority granted (type 13), which may come on the connection long after its request, since a request waits for a transition; [8, kind, number, low, high] for a further range, with the home it is for as a sixth field where it names it (TM5's slice 5i1); [9, home, token, pairs] for a lookup; or [7, request or null, text] for a refusal, the lease request it refuses or null, and the authority's reason as UTF-8 bytes. What is decoded is read-only at every level (readOnly:), so that it crosses to an actor; a payload that is none of these, or whose fields are not of their kinds, is a TesseraFrameError."
+"I am the wire form of what a node says to the identity authority's process and what it answers (TM4's slice 4f4; Phase 0's single authority, §6.4.1, reached across processes), class side only: canonical encodings (TCE-1) of the port's own arrays, each a frame's payload (TesseraFrames). A request is [1] for the deployment's facts, [2, caller] for a session issued to a caller (its name's UTF-8 bytes), [3, caller, session] for a close of the caller's session at the authority, [4, low, limit] for the runs of sessions closed at the authority at or above low, at most limit of them (TM6's slice 6b, §1.5), or [4, low, limit, home, token] for a home's request for them (TM6's slice 6c), [5, holder, group, request] for a voter's lease (§6.4.3; holder a machine ID, request its 16-byte request ID), [8, home, incarnation, kind, number] for a further range of a home's reservations by its number (kind 1 OIDs, 2 effect IDs; TM4's slice 4f5, §1.1.1), [9, home, token, oids] for a staging leader's lookup (TM5's slice 5i2), or [10] to renew the credential of the channel (TM7's slice 7f). An answer is [1, deployment, timeline, home, [oidLow, oidHigh], [effectLow, effectHigh], credential, floor, groupNumber, servingEpoch, machines, leaseMillis] for the facts every node of the deployment builds its home's configuration and its lease holder from; [2, statement] for a session (type 1); [3, statement] for a close, the authority's certification that the session is closed there (type 2); [4, statements, more] for the closed runs, each its own type-3 statement, in order, and whether more remain past the last, with the home and token of a home's request as fourth and fifth fields, so that a node whose homes share its one connection to the authority sends the answer to the home that asked; [6, request, statement] for a lease the authority granted (type 13), which may come on the connection long after its request, since a request waits for a transition; [8, kind, number, low, high] for a further range, with the home it is for as a sixth field where it names it (TM5's slice 5i1); [9, home, token, pairs] for a lookup; [10, issuer, floor, credential, orders] for a renewal; or [7, request or null, text] for a refusal, the lease request it refuses or null, and the authority's reason as UTF-8 bytes. What is decoded is read-only at every level (readOnly:), so that it crosses to an actor; a payload that is none of these, or whose fields are not of their kinds, is a TesseraFrameError."
 Class {
 	#name : #TesseraAuthorityWire,
 	#superclass : #IdentityObject,
@@ -21,6 +21,7 @@ TesseraAuthorityWire class >> answerFrom: someBytes [
 	(structure first = 9 and: [ structure size = 4 and: [ (structure at: 2) isInteger and: [ (structure at: 3) isInteger and: [ self isLookupPairs: (structure at: 4) ] ] ] ]) ifTrue: [
 		^ self readOnly: { #lookedUp. structure at: 2. structure at: 3. structure at: 4 } ].
 	(structure first = 7 and: [ structure size = 3 and: [ ((structure at: 2) isNil or: [ (structure at: 2) class == ByteArray ]) and: [ (structure at: 3) class == ByteArray ] ] ]) ifTrue: [ ^ self readOnly: { #refused. structure at: 2. (structure at: 3) utf8Decoded } ].
+	(structure first = 10 and: [ self isRenewal: structure ]) ifTrue: [ ^ self readOnly: { #renewed. structure allButFirst } ].
 	^ self refuse: 'no answer of the authority''s wire'
 ]
 
@@ -118,6 +119,7 @@ TesseraAuthorityWire class >> requestFrom: someBytes [
 		^ self readOnly: { #range:. { { structure at: 2. structure at: 3. #(#oids #effectIds) at: (structure at: 4). structure at: 5 } } } ].
 	(structure first = 9 and: [ structure size = 4 and: [ (structure at: 2) isInteger and: [ (structure at: 3) isInteger and: [ self isOidList: (structure at: 4) ] ] ] ]) ifTrue: [
 		^ self readOnly: { #lookUp:. { { structure at: 2. structure at: 3. structure at: 4 } } } ].
+	(structure first = 10 and: [ structure size = 1 ]) ifTrue: [ ^ #(#renew #()) ].
 	^ self refuse: 'no request of the authority''s wire'
 ]
 
@@ -231,4 +233,24 @@ TesseraAuthorityWire class >> runsBytes: someStatements more: aBoolean home: aHo
 TesseraAuthorityWire class >> lookedUpBytes: aHome token: aToken answers: somePairs [
 	"The answer to a lookup (lookUpRequest:; TM5's slice 5i2): the home and token it repeats, and for each OID asked { oid. range } in the request's order, range the record of the reservation whose range holds it, { home. low. high }, or nil (TesseraAuthority rangeOfOid:; TESSERA v1.6, slice 5m). It names no machine: who answered, the channel says (§1.2 rule 5, 'The lookup')."
 	^ TesseraTce encode: { 9. aHome. aToken. (somePairs collect: [ :each | { each first. each last } ]) asArray }
+]
+
+{ #category : #requests }
+TesseraAuthorityWire class >> renewalRequest [
+	"A machine's request to renew the credential it opened the channel under, and for the rotation orders that name it (§6.5.3, 'Renewal'): [10]. It names nobody, since the channel does."
+	^ TesseraTce encode: #(10)
+]
+
+{ #category : #answers }
+TesseraAuthorityWire class >> renewalBytes: aRenewal [
+	"The answer to a renewal: [10, issuer, floor, credential, orders], the first three signed objects, the last the 16-byte identifiers of the machine's unused rotation orders (TesseraIssuingAuthority renewUnder:)."
+	^ TesseraTce encode: { 10 } , aRenewal
+]
+
+{ #category : #structures }
+TesseraAuthorityWire class >> isRenewal: aStructure [
+	^ aStructure size = 5
+		and: [ ((2 to: 4) allSatisfy: [ :i | (aStructure at: i) class == ByteArray ])
+		and: [ (aStructure at: 5) isArray
+		and: [ (aStructure at: 5) allSatisfy: [ :each | each class == ByteArray and: [ each size = 16 ] ] ] ] ]
 ]

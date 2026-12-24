@@ -1,6 +1,6 @@
 "I start one TESSERA node in a process of its own (the TESSERA session's TM3 design, slice 3c; under the identity authority's process since TM4's slice 4f4; over channels since TM7's slice 7d): manytalk run --project tessera --kernel corpus --build-dir <node>/build --data-dir <node>/data --keys-dir <node>/keys --no-step-limit --connect <the other nodes' peer ports>… --connect <the authority's port> --eval '(TesseraNodeMain node: 1 peerPorts: #(7401 7402 7403) clientPorts: #(7411 7412 7413) authorityPort: 7400) root: #TesseraStock classes: #(#TesseraStock); run', the operator's steps done first (TesseraTrustSetup). I am made with the node's id and the group's ports by node id, then told what else holds: the deployment's one home (root:classes:) or its homes (homes:), a gate run's scaled intervals (scaled:), the test journal's process that the homes dispatch to (journal:port:outboxQuota:), and whether a harness may read the group's log (givesEvidence:). Every node of a group is told the same.
 
-run opens the machine's trust store in the process's data directory (TesseraTrustStore standingOn:suite:) and does not start without a credential that stands. It asks the identity authority, on the machine that the provisioning names, for the deployment's facts until it answers, or reads them from the copy it cached, so that a node starts again while the authority is down (deploymentFactsAt:machine:role:over:disk:; §7.2 L2386), and judges them; it does not start on facts of another deployment, where its machine is not voter <n> of the group, on a damaged cache, or where the continuous clock fails (hood item H13).
+run opens the machine's trust store in the process's data directory and has the machine renew its credential, or enroll where it holds none that stands (TesseraCredentialKeeper startOn:suite:at:telling:; slice 7f, --secrets-dir <node>/secrets with the machine's enrollment secret); it does not start without one. It asks the identity authority, on the machine that the provisioning names, for the deployment's facts until it answers, or reads them from the copy it cached, so that a node starts again while the authority is down (deploymentFactsAt:machine:role:over:disk:; §7.2 L2386), and judges them; it does not start on facts of another deployment, where its machine is not voter <n> of the group, on a damaged cache, or where the continuous clock fails (hood item H13).
 
 From the facts it builds each home's configuration (configurationFromFacts:index:root:classes:trust:), which a caller's history header builds too (TesseraNodeCaller), and its voter's lease holder (holderFor:facts:suite:); it spawns the homes' replicas and starts its loop (TesseraNodeLoop) over a file store in the data directory (SystemData, hood item H5), listening on its peer port and holding its voter's lease from the authority.
 
@@ -254,12 +254,12 @@ TesseraNodeMain >> run [
 { #category : #running }
 TesseraNodeMain >> runOn: aDisk suite: aSuite [
 	"Run the node over aDisk under aSuite (my class comment)."
-	| store trust connections facts configurations named base replicas served loop |
+	| keeper trust connections facts configurations named base replicas served loop |
 	SystemClock continuousMicros.
-	store := TesseraTrustStore standingOn: aDisk suite: aSuite.
-	trust := store trust.
-	connections := TesseraConnections trust: trust.
-	facts := self class deploymentFactsAt: authorityPort machine: store issuerMachine role: (self class replicaRoleOf: trust) over: connections disk: aDisk.
+	keeper := TesseraCredentialKeeper startOn: aDisk suite: aSuite at: authorityPort telling: [ :why | Transcript show: 'tessera node ' , id printString , ': ' , why; cr ].
+	trust := keeper trust.
+	connections := keeper connections.
+	facts := self class deploymentFactsAt: authorityPort machine: keeper store issuerMachine role: (self class replicaRoleOf: trust) over: connections disk: aDisk.
 	self checkVoter: facts trust: trust.
 	configurations := self configurationsFrom: facts trust: trust.
 	named := homes size > 1.
@@ -277,7 +277,8 @@ TesseraNodeMain >> runOn: aDisk suite: aSuite [
 		homes: replicas
 		timing: TesseraNodeLoop defaultTiming.
 	loop connections: connections machines: (facts at: 10) group: (facts at: 8).
-	loop lease: (self class holderFor: id facts: facts suite: aSuite) authority: store issuerMachine port: authorityPort.
+	loop lease: (self class holderFor: id facts: facts suite: aSuite) authority: keeper store issuerMachine port: authorityPort.
+	loop keeper: keeper.
 	loop firstRanges: (configurations collect: [ :each | { each home. each lowSerial. each highSerial } ]).
 	journalPort isNil ifFalse: [ loop journal: journalMachine port: journalPort ].
 	loop listenOn: (peerPorts at: id).

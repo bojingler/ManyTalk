@@ -6,11 +6,13 @@ Once I am open, nextPayload and write: carry the frames of the wire (TesseraFram
 
 Reading waits for nothing where somebody watches my connection with others (watched, then arrived whenever it has something): I then ask the connection for bytes only after arrived, once, and again only behind a large piece, which is seldom the last. Nobody watching, I ask each time, for a millisecond at most. openWithin: and nextPayloadWithin: wait, for a client that has nothing else to do.
 
+A machine asks the issuer to certify its key on a connection of the same kind, which never opens (§6.5.3, 'Enrollment'): with a TesseraKeyAsking in the place of the opening I send its request, give it the answer and close (isDone), and at the identity authority's door a desk answers such a request in place of an opening message. Such a connection is pending for as long as it lasts, takes no place in the pools and carries nothing else.
+
 Every failure is a TesseraTrustRefused, a TesseraFrameError or a NetError, on which my owner closes me and sends nothing. My socket is a NetSocket, or whatever answers its messages."
 Class {
 	#name : #TesseraChannelLink,
 	#superclass : #IdentityObject,
-	#instVars : [ 'socket', 'opening', 'pools', 'deadline', 'secured', 'length', 'channel', 'reader', 'closed', 'ready', 'whenOpen', 'rekeyedAt', 'failure', 'paused' ],
+	#instVars : [ 'socket', 'opening', 'pools', 'deadline', 'secured', 'length', 'channel', 'reader', 'closed', 'ready', 'whenOpen', 'rekeyedAt', 'failure', 'paused', 'desk', 'done' ],
 	#category : 'Tessera-Net'
 }
 
@@ -120,6 +122,8 @@ TesseraChannelLink >> setSocket: aSocket opening: anOpening pools: somePools at:
 	whenOpen := nil.
 	failure := nil.
 	paused := false.
+	desk := nil.
+	done := false.
 	socket secureAs: (opening side = 0 ifTrue: [ #initiator ] ifFalse: [ #responder ])
 ]
 
@@ -130,7 +134,7 @@ TesseraChannelLink >> socket [
 
 { #category : #opening }
 TesseraChannelLink >> stepAt: aReading [
-	"Move the opening on, the monotonic timer reading aReading; the open channel, or nil while the opening is under way. My class comment names the failures."
+	"Move the opening on, the monotonic timer reading aReading; the open channel, or nil while the opening is under way, and after a connection on which a key was asked for has ended (isDone). My class comment names the failures."
 	| body |
 	closed ifTrue: [ ^ NetError signal: 'the link is closed' ].
 	channel isNil ifFalse: [ ^ channel ].
@@ -144,7 +148,11 @@ TesseraChannelLink >> stepAt: aReading [
 	body := self nextOpeningMessage.
 	body isNil ifTrue: [ ^ nil ].
 	(opening side = 1 and: [ socket available > 0 ]) ifTrue: [ ^ TesseraTrustRefused new signal: 'bytes behind an opening message that is not answered yet' ].
+	(desk notNil and: [ desk isRequest: body ]) ifTrue: [
+		socket write: (desk answer: body exporter: [ :context | socket exporterFor: context ]).
+		^ self finish ].
 	opening receive: body.
+	opening channel isNil ifTrue: [ ^ self finish ].
 	self openWith: opening channel.
 	opening side = 1 ifTrue: [ socket write: opening message ].
 	whenOpen isNil ifFalse: [ whenOpen value: self ].
@@ -291,4 +299,38 @@ TesseraChannelLink >> resume [
 	"I may be read again, and may hold something."
 	paused := false.
 	self lookAgain
+]
+
+{ #category : #opening }
+TesseraChannelLink >> finish [
+	"One request to certify a key and its answer have passed: that is all that such a connection carries (§6.5.3, 'What enrollment does not open')."
+	done := true.
+	self close.
+	^ nil
+]
+
+{ #category : #testing }
+TesseraChannelLink >> isDone [
+	"Whether I carried a request to certify a key and its answer, and closed for that reason and no other."
+	^ done
+]
+
+{ #category : #opening }
+TesseraChannelLink >> desk: aDesk [
+	"Who answers a request to certify a key that comes in place of an opening message (isRequest:, answer:exporter:, as TesseraIssuerDesk): on the path of the identity authority alone. Without one such a message is malformed."
+	desk := aDesk
+]
+
+{ #category : #opening }
+TesseraChannelLink >> answerWaiting [
+	"Step until the key I ask for was answered and I closed, waiting for the peer; a failure, the opening deadline among them, closes me and is signalled. For a machine with nothing else to do."
+	[
+		[ self stepAt: SystemClock monotonicMillis * 1000.
+		closed ] whileFalse: [ NetSocket readyAmong: { socket } timeoutMillis: 100 ] ] ifCurtailed: [ self close ]
+]
+
+{ #category : #'instance creation' }
+TesseraChannelLink class >> ask: aSocket with: anAsking at: aReading [
+	"The link over aSocket, which this machine just connected, on which anAsking (TesseraKeyAsking), told what to ask, asks the issuer to certify a key. It opens no channel and takes no place in the pools."
+	^ self new setSocket: aSocket opening: anAsking pools: nil at: aReading
 ]

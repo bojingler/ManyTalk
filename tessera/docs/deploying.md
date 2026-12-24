@@ -58,12 +58,14 @@ allows that its credential proves:
 A deployment whose homes dispatch their outbox (§6.4.5's NonProduction mode, L1778) runs a test
 journal and a test recipient in a process of their own, started by `TesseraJournalMain` with a
 build directory, a data directory, a keys directory and a loopback port of its own (TM6's slice
-6k2), its machine admitted as journal and recipient (below):
+6k2), its machine admitted as journal and recipient (below), and granted the authority's port, where
+the machine renews its credential:
 
 ```sh
 manytalk run --project tessera --kernel corpus \
     --build-dir journal/build --data-dir journal/data --keys-dir journal/keys \
-    --no-step-limit --eval "TesseraJournalMain runJournal: 7404 recipient: #idempotent"
+    --no-step-limit --connect 7400 \
+    --eval "TesseraJournalMain runJournal: 7404 recipient: #idempotent authorityPort: 7400"
 ```
 
 It writes `tessera journal ready`. The recipient is `#idempotent` (it offers `createIfAbsent`),
@@ -77,10 +79,17 @@ is a test journal: no fault is injected into it, and a production journal is not
 
 Every machine of a deployment has a key pair of its own and a credential for it, which the
 deployment's **issuer** signed; the issuer's key is held by the identity authority's machine and
-certified by the **trust root** (§6.5.3). An operator makes them once, out of band, before anything
-runs (§7.1), with the steps of `TesseraTrustSetup`. Without them nothing starts: every connection
-between TESSERA's processes is a **channel** on which each side proves which machine it is and in
-which role it speaks, and nothing is said before that (§6.5.4).
+certified by the **trust root** (§6.5.3). An operator begins it once, before anything runs (§7.1),
+with the steps of `TesseraTrustSetup`. Without them nothing starts: every connection between
+TESSERA's processes is a **channel** on which each side proves which machine it is and in which role
+it speaks, and nothing is said before that (§6.5.4).
+
+There are two ways to give a machine its credential. **Out of band** the operator carries a request
+from the machine and the credential back, as the table below says: three steps, and nothing in them
+is secret. Or the machine **enrolls** by itself when its process starts, on a secret that the
+operator carried to it once ([below](#letting-machines-enroll)): two steps, and the machine helps
+itself again if it was away for so long that its credential lapsed. A machine without a secret does
+not.
 
 Each step is a process of its own on the machine it belongs to, which ends when it is done:
 
@@ -122,8 +131,48 @@ run, `beginIssuer:…` adds the further homes.
 - **A step may be run again**, after a stop or a mistake: it makes no second key, issuer or
   credential. The authority's steps need its data directory, so they run while its process does
   not.
-- **Back up the authority's data directory together with its keys.** Its journal is the only
-  record of which key each machine holds.
+- **Back up the authority's data directory together with its keys** and its secrets. Its journal is
+  the only record of which key each machine holds.
+
+### Letting machines enroll
+
+A machine that holds an **enrollment secret** asks the identity authority for its credential itself
+(§6.5.3, "Enrollment"; TM7's slice 7f). The first four steps of the table stand as they are; then:
+
+| Machine | Step | Carry to |
+|---|---|---|
+| authority, once | `makeEnrollmentSecret` | |
+| authority | `expect: 'node-1' roles: { TesseraTrustRecords replicaOfGroup: 1 }` | `node-1.prov` from its data directory, and `node-1.p1` from its **secrets directory**, to the node's |
+| the node | `takeIn: 'node-1.prov'` | |
+| authority | `forget: 'node-1.p1'` | |
+
+Every process then gets its directory of secrets as well, the authority's process too:
+`--secrets-dir <secrets>`, beside `--keys-dir`. The authority derives each machine's secret from one
+**enrollment master secret** of its own, so it keeps none of them.
+
+- **The secret is the one thing you carry that nobody else may see.** Carry it over a way that you
+  trust, and remove what is left of it on the way. `takeIn:` says whether it is there.
+- **Start the machine's process soon.** Until the machine has enrolled, whoever has its secret can
+  ask first and take its identity over (§6.5.3, "What a disclosed secret can do"). Afterwards the
+  secret alone gains nothing: the authority certifies no second key.
+- **Watch the authority's lines.** `tessera authority: the machine node-1 is contested: …` says that
+  somebody asked for that machine's credential with its secret and another key. If the machine
+  itself runs well, its secret was seen by others; if it cannot start, somebody was faster. In both
+  cases the machine is to be excluded and provisioned again.
+- **Keep the secret of an enrolled machine** where it is: the machine enrolls again on it, over the
+  key it has.
+- **A lost master secret** stops nothing that runs. No machine can enroll until you make another
+  with `makeEnrollmentSecret` and provision the machines again that have not enrolled yet.
+
+### How a credential stays current
+
+Each process asks the authority for its machine's credential when it starts, and once every ten
+minutes after that (Appendix A, "Order check interval"; `TesseraCredentialKeeper`), on a channel
+that it opens for the purpose. While the authority is down it goes on with the credential it has,
+and asks again. If the authority refuses the credential, because the machine was away for longer
+than two periods of the deployment's keys, the machine enrolls again; for that it needs its secret.
+What stands in the way is on the process's standard output, once for each reason: `tessera node 1:
+the identity authority is not reached`.
 
 ## Starting a group of three
 
@@ -147,11 +196,11 @@ and the same for nodes 2 and 3, with their own id, directories and grants. A nod
 else a node is told stands before `; run`, the same for every node of the group.
 
 - **The machine** says which deployment a node belongs to. A node does not start on a machine that
-  holds no credential which stands, or whose name is not the one of voter `<n>`: node 1 runs on
-  `node-1`. It asks the authority for the deployment's facts until it answers, judges them as it
-  judges a peer, keeps a copy in its data directory (the file `deployment`), and starts again from
-  that copy while the authority is down. A copy that is damaged and facts of another deployment are
-  refused: the node does not start.
+  holds no credential which stands and cannot enroll, or whose name is not the one of voter `<n>`:
+  node 1 runs on `node-1`. It asks the authority for the deployment's facts until it answers, judges
+  them as it judges a peer, keeps a copy in its data directory (the file `deployment`), and starts
+  again from that copy while the authority is down. A copy that is damaged and facts of another
+  deployment are refused: the node does not start.
 - **`--no-step-limit`** lets the node run without the evaluation's step budget.
 - **Scaled intervals** for a gate run: `scaled: #(6400000 60000000 12800000)` starts the node with a
   tick interval, `T_retire` and an inclusion lag bound of its own, in microseconds, in place of the
@@ -199,13 +248,11 @@ else a node is told stands before `; run`, the same for every node of the group.
 - **Keys and secrets.** A process signs with a private key of its own, which it uses by name and
   never holds in its image (§6.5.3; decision T69). `run --keys-dir <dir>` grants the directory of
   the key pairs and `--secrets-dir <dir>` that of the enrollment secrets, an issuer's master secret
-  among them, which nothing above needs yet. Give every process directories of its own, outside its
+  among them. Give every process directories of its own, outside its
   data directory, which `run` enforces. State for your deployment where the two stand (§6.5.3):
   whoever has both a machine's key and its secret can take its identity over, so keep the secrets
   where a disclosure of the keys does not reach them, on another disk or volume. Where one
   disclosure may have reached both, provision the machine again; changing the key is not enough.
-  Keep the secret of an enrolled machine: it enrolls again on it when its credential has fallen
-  below the floor.
 - **Encrypt the disk** the two directories are on. The files are readable by their user alone, and
   `run` refuses a directory others may enter, but they are not encrypted: whoever reads the disk, a
   backup or a snapshot has the keys, a destroyed one perhaps as well. Leave the directories out of
@@ -216,8 +263,9 @@ else a node is told stands before `; run`, the same for every node of the group.
 ## A caller
 
 A caller is a process granted the client ports and the authority's (`run --connect`), on a machine
-that the operator admitted in the role of that caller. Its machine's trust gives it connections
-(`TesseraTrustStore standingOn:suite:`, `TesseraConnections trust:`), and on these it opens a
+that the operator admitted in the role of that caller. It begins with `TesseraCredentialKeeper
+startOn:suite:at:telling:`, which enrolls the machine or renews its credential, and has the
+connections (`connections`). On these it opens a
 channel to the authority (`TesseraAuthorityClient`), of which it asks a session (`sessionFor:`), and
 one to a node (`TesseraNodeClient`), of which it asks the home's facts (`hello`: timeline, home,
 root) and to which it delivers requests (`submit:`), status lookups (`lookUp:`) and strict queries
@@ -236,6 +284,8 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
   asked for ten minutes; one delivery at a time is answered on a channel.
 - **A retry** goes under the same key wherever it is sent (§1.4): the new leader answers it from
   the record, never by running it again.
+- **A caller that runs for days** calls the keeper's `step` from time to time, after its
+  connections' `step`: that is what renews its machine's credential.
 
 ## What survives a node's end
 
@@ -259,9 +309,10 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
 
 - Loopback only: a deployment's processes run on one machine until TM7's connections between
   machines.
-- Credentials do not change while a deployment runs: enrollment over a connection, the monthly
-  change of keys and a floor that excludes a machine come with TM7's next slices. Until then the
-  credentials that the operator carried stand, and a machine is excluded by stopping everything.
+- The deployment's keys do not change while it runs: the monthly change of credentials, the change
+  of a machine's key and a floor that excludes a machine come with TM7's next slices. Until then
+  every credential stands, a renewal answers the one the machine has, and a machine is excluded by
+  stopping everything.
 - A caller closes its session at the authority's process (its wire's record 3; §1.5 L823); the
   homes learn of it by their own requests for certification over the same wire (record 4), at the
   interval a run's fourth scaled interval gives (TM6's slice 6k).

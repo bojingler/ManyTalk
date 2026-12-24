@@ -11,9 +11,9 @@ Class {
 
 { #category : #openings }
 TesseraWireRoles class >> admitsAtAuthority: aContext group: aGroupNumber [
-	"The identity authority's wire: a replica of the lineage's one group, or a caller."
+	"The identity authority's wire: a replica of the lineage's one group, a caller, or any other machine that renews its credential there in its own role; no replica of another group."
 	^ aContext responderRole = TesseraTrustRecords identityAuthority
-		and: [ aContext initiatorRole = (TesseraTrustRecords replicaOfGroup: aGroupNumber) or: [ self isCaller: aContext initiatorRole ] ]
+		and: [ (self isReplica: aContext initiatorRole) not or: [ aContext initiatorRole = (TesseraTrustRecords replicaOfGroup: aGroupNumber) ] ]
 ]
 
 { #category : #openings }
@@ -58,10 +58,10 @@ TesseraWireRoles class >> isReplica: aRole [
 
 { #category : #requests }
 TesseraWireRoles class >> refusalOfAuthorityRequest: aRequest over: aChannel group: aGroupNumber [
-	"nil where the peer of aChannel may make aRequest, { selector. arguments } as TesseraAuthorityWire requestFrom: reads it, or why not: a session is asked for by the caller it is for and closed by the caller it belongs to; a lease by the voter that will hold it, for the group of its role; everything a home needs, by a replica of the group. Every peer may ask for the deployment's facts."
+	"nil where the peer of aChannel may make aRequest, { selector. arguments } as TesseraAuthorityWire requestFrom: reads it, or why not: a session is asked for by the caller it is for and closed by the caller it belongs to; a lease by the voter that will hold it, for the group of its role; everything a home needs, by a replica of the group. Every peer may ask for the deployment's facts, and renew the credential it opened the channel under."
 	| selector argument role |
 	selector := aRequest first.
-	selector = #deployment ifTrue: [ ^ nil ].
+	(selector = #deployment or: [ selector = #renew ]) ifTrue: [ ^ nil ].
 	argument := (aRequest at: 2) first.
 	role := aChannel peerRole.
 	selector = #session: ifTrue: [ ^ (self role: role isCaller: argument) ifTrue: [ nil ] ifFalse: [ 'a session is issued to the caller that asks for it' ] ].

@@ -1,8 +1,8 @@
 "I am the steps by which an operator gives a deployment its keys, credentials and first floor out of band (TESSERA §7.1, 'Credentials in Phase 0a'; §6.5.3, 'Trust descends in three steps'; TM7's slice 7e), each run in a process of its own on the machine it belongs to: manytalk run --project tessera --kernel corpus --build-dir <b> --data-dir <d> --keys-dir <k> --eval ""TesseraTrustSetup here makeRoot"". here works on the process's directories (SystemData, SystemTrust).
 
-In their order: makeRoot on the root's machine, which need not be on any network; makeIssuerFor:machine:root: on the authority's; certifyIssuer: on the root's again; beginIssuer:voters:leaseMillis:homes: on the authority's; and for each other machine makeMachine:deployment:issuerMachine:root: there, admit:roles: on the authority's, install: there. The authority's own process must not run beside its steps: a data directory has one process.
+In their order: makeRoot on the root's machine, which need not be on any network; makeIssuerFor:machine:root: on the authority's; certifyIssuer: on the root's again; beginIssuer:voters:leaseMillis:homes: on the authority's; and for each other machine makeMachine:deployment:issuerMachine:root: there, admit:roles: on the authority's, install: there. A machine that is to enroll by itself (§6.5.3, 'Enrollment'; slice 7f) takes others in their place: makeEnrollmentSecret on the authority's machine, once; expect:roles: there, takeIn: on the machine, and forget: on the authority's; its process does the rest (TesseraCredentialKeeper). The authority's own process must not run beside its steps: a data directory has one process.
 
-Between the steps the operator carries files from one data directory to another. All are public, and a changed one is found: each is one record with its checksum, { kind. fields... }, and what matters in it is signed. Two things a signature cannot show, and the operator compares them by eye: the digest of the trust root's public key, which every step that takes it answers, and the digest of the issuer's request, before the root signs it.
+Between the steps the operator carries files from one data directory to another. All but one are public, and a changed one is found: each is one record with its checksum, { kind. fields... }, and what matters in it is signed. Two things a signature cannot show, and the operator compares them by eye: the digest of the trust root's public key, which every step that takes it answers, and the digest of the issuer's request, before the root signs it. The one that is not public is a machine's enrollment secret, a file of the authority's directory of secrets (manytalk run --secrets-dir), which goes to that machine's and to nobody else.
 
 Each step may be run again: it makes no second key, issuer or credential, and answers the same."
 Class {
@@ -183,4 +183,58 @@ TesseraTrustSetup >> store [
 { #category : #files }
 TesseraTrustSetup >> write: aFileName kind: aString fields: someFields [
 	disk replace: aFileName bytes: (TesseraFileStore recordOf: (TesseraTce encode: { aString utf8Encoded. suite suiteNumber } , someFields))
+]
+
+{ #category : #authority }
+TesseraTrustSetup >> makeEnrollmentSecret [
+	"On the authority's machine, once, for a deployment whose machines enroll in band (§6.5.3, 'The enrollment record'): the enrollment master secret, in the directory of secrets, which then belongs to the authority's process too. Made again after a loss it is another: every machine that has not enrolled yet is then provisioned again. Answers whether it was made or was there."
+	| name |
+	name := TesseraTrustSuite masterSecretName.
+	(suite holdsSecret: name) ifTrue: [ ^ 'the enrollment master secret is here' ].
+	suite makeSecret: name.
+	^ 'the enrollment master secret was made'
+]
+
+{ #category : #authority }
+TesseraTrustSetup >> expect: aMachineName roles: someRoles [
+	"On the authority's machine: provision the machine for someRoles, and write what the operator carries to it: <machine>.prov, which is public, and in the directory of secrets its enrollment secret (§6.5.3, 'Provisioning'). The secret's file is the one thing in all the steps that nobody else may see; forget: removes it here once it was carried. Run again before the machine enrolled it answers the same."
+	| authority number name |
+	(suite holdsSecret: TesseraTrustSuite masterSecretName) ifFalse: [ ^ TesseraTrustRefused new signal: 'no enrollment master secret (makeEnrollmentSecret)' ].
+	authority := TesseraAuthorityMain issuingAuthorityOn: disk suite: suite.
+	number := authority expect: aMachineName utf8Encoded roles: someRoles.
+	name := TesseraTrustSuite secretNameOfMachine: aMachineName utf8Encoded provisioning: number.
+	(suite holdsSecret: name) ifFalse: [
+		suite
+			deriveSecret: name
+			from: TesseraTrustSuite masterSecretName
+			info: (TesseraTce encode: (TesseraTrustRecords
+				enrollmentSecretSuite: suite suiteNumber
+				deployment: authority deployment
+				lineage: authority lineage
+				machine: aMachineName utf8Encoded
+				provisioning: number)) ].
+	self
+		write: aMachineName , '.prov'
+		kind: 'provisioning'
+		fields: { authority trust rootKey. authority deployment. authority lineage. aMachineName utf8Encoded. authority trust machineId. number }.
+	^ 'provisioned ' , aMachineName , ' under number ' , number printString , ', its secret ' , name
+]
+
+{ #category : #authority }
+TesseraTrustSetup >> forget: aSecretName [
+	"On the authority's machine, once the secret was carried to its machine: remove its file here. The issuer needs none: it derives each from the master secret."
+	aSecretName = TesseraTrustSuite masterSecretName ifTrue: [ ^ TesseraTrustRefused new signal: 'the master secret stays' ].
+	suite destroySecret: aSecretName.
+	^ 'removed ' , aSecretName
+]
+
+{ #category : #machines }
+TesseraTrustSetup >> takeIn: aFileName [
+	"On a machine: provision it as aFileName says, and make its key pair. Answers the root's digest, which the operator compares, and whether the secret is here. The machine's process enrolls when it starts (TesseraCredentialKeeper)."
+	| given store |
+	given := self fieldsOf: aFileName kind: 'provisioning' count: 6.
+	store := self store.
+	store provisionRootKey: given first deployment: (given at: 2) lineage: (given at: 3) machine: (given at: 4) issuerMachine: (given at: 5) number: (given at: 6).
+	store keyToEnroll.
+	^ (self rootLine: given first) , '; the secret ' , store secretName , ((suite holdsSecret: store secretName) ifTrue: [ ' is here' ] ifFalse: [ ' is still to be carried here' ])
 ]

@@ -86,3 +86,9 @@ TesseraAuthorityClient class >> to: aMachineId port: aPort role: aRole over: som
 	"A client as to:port:role:over: makes it, tried again for at most someMillis."
 	^ self to: aMachineId port: aPort role: aRole peerRole: TesseraTrustRecords identityAuthority over: someConnections within: someMillis
 ]
+
+{ #category : #requests }
+TesseraAuthorityClient >> renewal [
+	"The issuer's answer to a renewal of the credential I opened my channel under: { the signed issuer. the newest signed floor. the signed credential. the identifiers of the rotation orders that name this machine } (TesseraMachineTrust takeRenewal:). Asked for again at the same epoch it is the same."
+	^ (self expect: #renewed from: (self ask: TesseraAuthorityWire renewalRequest)) at: 2
+]

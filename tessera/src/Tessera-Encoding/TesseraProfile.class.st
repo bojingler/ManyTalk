@@ -488,3 +488,9 @@ TesseraProfile class >> credentialRotationMicros [
 	"Appendix A, Credentials: the issuer advances the credential epoch every 30 days, and the floor follows one period behind; a gate run may scale the period to no less than 60 seconds, and reports it."
 	^ 2592000000000
 ]
+
+{ #category : #trust }
+TesseraProfile class >> orderCheckIntervalMicros [
+	"Appendix A, Credentials: a machine asks the issuer for its rotation orders, on a secure channel, when it starts and at least once in each order check interval, 10 minutes in microseconds; the port renews its credential with the same question. Gate runs may scale it to no less than 1 second, and report the value."
+	^ 600000000
+]

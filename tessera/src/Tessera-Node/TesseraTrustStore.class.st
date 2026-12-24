@@ -4,11 +4,13 @@ trust answers the machine's trust (TesseraMachineTrust), nil before the machine 
 
 provisionRootKey:deployment:lineage:machine:issuerMachine:number: is what an operator gives a machine out of band; it is given once, and again only under a higher provisioning number, everything else unchanged. makeKey makes a key pair under a name that this machine never used and records it before anything can ask for it. installIssuer:floor:credential: takes what the issuer gave out for this machine, over a key that is one of mine.
 
+enrollmentOver: is the request for this machine's credential in band (§6.5.3, 'Enrollment'; slice 7f), under the enrollment secret that the operator carried here, whose name is secretName, and over keyToEnroll: the pair of the last credential held under this provisioning number, or before the first enrollment one made for it. TesseraCredentialKeeper asks, when a process starts and as long as it runs.
+
 My records: TPRV [110, suite, rootKey, deployment, lineage, machine, issuerMachine, provisioning]; TKEY [111, keyName, publicKey]; TISS [112, signedIssuer], before the first floor or credential under another issuer than the last; TFLR [113, signedFloor]; TCRE [114, signedCredential, keyName]."
 Class {
 	#name : #TesseraTrustStore,
 	#superclass : #IdentityObject,
-	#instVars : [ 'journal', 'suite', 'facts', 'trust', 'keys', 'signedIssuer' ],
+	#instVars : [ 'journal', 'suite', 'facts', 'trust', 'keys', 'signedIssuer', 'firstKey', 'enrolledKey' ],
 	#category : 'Tessera-Node'
 }
 
@@ -27,7 +29,9 @@ TesseraTrustStore >> apply: aRecord [
 	number = 111 ifTrue: [ ^ keys addLast: { (aRecord at: 2) utf8Decoded. aRecord at: 3 } ].
 	number = 112 ifTrue: [ ^ signedIssuer := aRecord at: 2 ].
 	number = 113 ifTrue: [ ^ trust meetFloor: (aRecord at: 2) issuer: (trust issuerFrom: signedIssuer) ].
-	number = 114 ifTrue: [ ^ trust installIssuer: signedIssuer credential: (aRecord at: 2) key: (aRecord at: 3) utf8Decoded ].
+	number = 114 ifTrue: [
+		enrolledKey := (aRecord at: 3) utf8Decoded.
+		^ trust installIssuer: signedIssuer credential: (aRecord at: 2) key: (aRecord at: 3) utf8Decoded ].
 	^ TesseraLogFault new signal: 'no record of a trust store ' , number printString
 ]
 
@@ -35,6 +39,8 @@ TesseraTrustStore >> apply: aRecord [
 TesseraTrustStore >> applyProvisioning: aRecord [
 	(aRecord at: 2) = suite suiteNumber ifFalse: [ ^ TesseraTrustRefused new signal: 'a trust store of another suite' ].
 	facts := aRecord.
+	firstKey := keys size.
+	enrolledKey := nil.
 	trust isNil ifTrue: [ trust := TesseraMachineTrust suite: suite rootKey: (aRecord at: 3) deployment: (aRecord at: 4) lineage: (aRecord at: 5) machine: (aRecord at: 6) ]
 ]
 
@@ -138,7 +144,8 @@ TesseraTrustStore >> record: installed [
 		journal append: { 112. its }.
 		signedIssuer := its ].
 	installed first == #floor ifTrue: [ ^ journal append: { 113. installed at: 3 } ].
-	journal append: { 114. installed at: 3. (installed at: 4) utf8Encoded }
+	journal append: { 114. installed at: 3. (installed at: 4) utf8Encoded }.
+	enrolledKey := installed at: 4
 ]
 
 { #category : #initialization }
@@ -146,6 +153,7 @@ TesseraTrustStore >> setJournal: aJournal suite: aSuite [
 	journal := aJournal.
 	suite := aSuite.
 	keys := OrderedCollection new.
+	firstKey := 0.
 	journal records do: [ :each | self apply: each ].
 	self keepRecording
 ]
@@ -168,4 +176,26 @@ TesseraTrustStore >> checkStanding [
 	self isCertified ifFalse: [ ^ TesseraTrustRefused new signal: 'this machine holds no credential that stands' ].
 	((suite holdsKey: trust keyName) and: [ (suite publicKeyOf: trust keyName) = trust credential publicKey ])
 		ifFalse: [ ^ TesseraTrustRefused new signal: 'this process does not hold the key of the machine''s credential' ]
+]
+
+{ #category : #enrollment }
+TesseraTrustStore >> secretName [
+	"The name of this machine's enrollment secret in the runtime's directory of secrets, which the operator carried there (TesseraTrustSetup expect:roles:): the machine's identity and its provisioning number, so that a secret of an earlier provisioning is not taken for it."
+	^ TesseraTrustSuite secretNameOfMachine: trust machineId provisioning: self provisioning
+]
+
+{ #category : #enrollment }
+TesseraTrustStore >> keyToEnroll [
+	"The name of the key pair to ask for (§6.5.3, 'Enrollment', step 1): that of the last credential held under this provisioning number; before the first enrollment the last pair made for it, or one made now, on the disk before anything asks for it. TesseraTrustRefused where the pair of the last credential is gone: no other key would be certified, and the machine is provisioned again."
+	enrolledKey isNil ifTrue: [ ^ keys size > firstKey ifTrue: [ keys last first ] ifFalse: [ self makeKey ] ].
+	([ (suite publicKeyOf: enrolledKey) = (self publicKeyOf: enrolledKey) ] on: TesseraTrustUnavailable do: [ :e | e return: false ]) ifFalse: [ ^ TesseraTrustRefused new signal: 'this machine has lost the key pair of its credential, and is to be provisioned again' ].
+	^ enrolledKey
+]
+
+{ #category : #enrollment }
+TesseraTrustStore >> enrollmentOver: anExporterBlock [
+	"The request for a credential on the connection whose exporter anExporterBlock answers (TesseraConnections askAt:millis:with:); its answer is my record before the machine holds it."
+	^ (TesseraKeyAsking for: trust provisioning: self provisioning secret: self secretName at: self issuerMachine exporter: anExporterBlock)
+		toEnroll: self keyToEnroll;
+		yourself
 ]

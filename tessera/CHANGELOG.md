@@ -13,6 +13,17 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **Machines enroll and renew by themselves** (slice 7f; §6.5.3). The operator carries a machine's
+  enrollment secret to it once, with a public file; when its process starts, the machine asks the
+  identity authority for its credential on a connection of its own, and renews it at every start and
+  every ten minutes after that. A machine that was away for so long that its credential lapsed
+  enrolls again, over the key it has, without an operator. After a machine's first enrollment its
+  secret alone gains nothing: the authority refuses another key, and says on its Transcript that the
+  machine is contested. The steps are `TesseraTrustSetup makeEnrollmentSecret`, `expect:roles:`,
+  `takeIn:` and `forget:` ([deploying.md](docs/deploying.md)); a machine may still be given its
+  credential out of band. `TesseraCredentialKeeper` is what a process asks with.
+  - *The journal's process takes the authority's port*: `TesseraJournalMain
+    runJournal:recipient:authorityPort:`.
 - **Every process proves who it is** (slices 7d and 7e; §6.5.3, §6.5.4). The voters, the identity
   authority, the callers and the test journal speak over channels alone: TLS 1.3 underneath, then an
   opening in which each side proves, with its machine's own key, which machine it is and in which

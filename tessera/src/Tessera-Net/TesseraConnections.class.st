@@ -1,4 +1,4 @@
-"I hold the connections of one process of a machine (TESSERA §6.5.4; the TESSERA session's TM7 design, slice 7d): what the machine trusts and shows for itself (TesseraMachineTrust), its pools of places (TesseraChannelPools), the ports it listens on, and every link it accepted or made (TesseraChannelLink). There is no other way to a socket: whatever TESSERA's processes say to each other passes over a channel on which both sides proved who they are.
+"I hold the connections of one process of a machine (TESSERA §6.5.4; the TESSERA session's TM7 design, slice 7d): what the machine trusts and shows for itself (TesseraMachineTrust), its pools of places (TesseraChannelPools), the ports it listens on, and every link it accepted or made (TesseraChannelLink). There is no other way to a socket: whatever TESSERA's processes say to each other passes over a channel on which both sides proved who they are. The one exception opens no channel: a machine asks the issuer to certify its key (askAt:millis:with:; §6.5.3, 'Enrollment'), and the identity authority's desk answers at its port (listenOn:admitting:whenOpen:desk:).
 
 A loop calls step once in each of its passes. In one look at all my connections (NetSocket class readyAmong:timeoutMillis:) I find those that have something; then I accept, at most four at a door, move on the openings that something came for or whose deadline passed, and once a second look for a channel whose keys are an hour old. Judging a peer costs signatures, so at most four openings end in one step, well or badly, and the others keep their turn. read:do: gives the loop the frames of the links it names, at most sixteen of each, and write:to: sends one. wait:millis:, on my class, lets a loop, or several of one process, rest until one of its connections has something.
 
@@ -54,6 +54,7 @@ TesseraConnections >> acceptAt: aDoor reading: aReading [
 			ifFalse: [
 				link watched.
 				link whenOpen: (aDoor at: 3).
+				link desk: (aDoor at: 4).
 				links addLast: link ] ]
 ]
 
@@ -118,11 +119,7 @@ TesseraConnections >> hasArrivals [
 { #category : #'making and accepting' }
 TesseraConnections >> listenOn: aPort admitting: aBlock whenOpen: anotherBlock [
 	"Listen on the loopback port aPort, 0 for one the system chooses, and answer the port. aBlock answers whether this path admits a TesseraChannelContext (TesseraWireRoles); anotherBlock, or nil, is given each link once its channel is open. At most 64 connections of the process are pending at a time, each until its deadline (Appendix A)."
-	| listener |
-	listener := NetListener on: aPort.
-	listener pendingPlaces: TesseraProfile pendingConnectionsBound deadlineMillis: TesseraProfile openingDeadlineMicros // 1000.
-	doors addLast: { listener. aBlock. anotherBlock }.
-	^ listener port
+	^ self listenOn: aPort admitting: aBlock whenOpen: anotherBlock desk: nil
 ]
 
 { #category : #private }
@@ -288,4 +285,28 @@ TesseraConnections >> write: aPayload to: aLinkOrNil [
 		do: [ :e |
 			self end: aLinkOrNil because: e.
 			e return: false ]
+]
+
+{ #category : #'making and accepting' }
+TesseraConnections >> listenOn: aPort admitting: aBlock whenOpen: anotherBlock desk: aDesk [
+	"As listenOn:admitting:whenOpen:, and aDesk, where it is not nil, answers the requests to certify a key that come to this port (TesseraChannelLink desk:): the identity authority's alone has one."
+	| listener |
+	listener := NetListener on: aPort.
+	listener pendingPlaces: TesseraProfile pendingConnectionsBound deadlineMillis: TesseraProfile openingDeadlineMicros // 1000.
+	doors addLast: { listener. aBlock. anotherBlock. aDesk }.
+	^ listener port
+]
+
+{ #category : #'making and accepting' }
+TesseraConnections >> askAt: aPort millis: milliseconds with: aBlock [
+	"A link to the issuer's machine on the loopback port aPort, on which this machine asks for a key to be certified: aBlock is given the block that answers the connection's exporter for a context, and answers the asking (TesseraKeyAsking), told what to ask. My steps move it on, and it closes by itself: isDone once the credential is installed, else its failure says why. nil where nobody takes the connection within milliseconds. It needs no credential, since none is presented (§6.5.3, 'Enrollment')."
+	| began socket link |
+	began := self reading.
+	socket := NetSocket connectToPort: aPort timeoutMillis: milliseconds.
+	socket isNil ifTrue: [ ^ nil ].
+	link := [ TesseraChannelLink ask: socket with: (aBlock value: [ :context | socket exporterFor: context ]) at: began ]
+		ifCurtailed: [ socket close ].
+	link watched.
+	links addLast: link.
+	^ link
 ]

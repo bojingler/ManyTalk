@@ -1,4 +1,4 @@
-"The steps by which an operator gives a deployment its keys and credentials out of band (TesseraTrustSetup; TESSERA §7.1, §6.5.3; TM7's slice 7e), each machine a disk of its own and the operator carrying the files: afterwards every machine judges every other's credential; a step run again changes nothing; a step that stopped before any change of the disk is completed by running it again, and one machine gets one credential; a damaged, foreign or exchanged file is refused; and the authority that starts again signs its statements under the machine's credential. One case runs with TS-1's true keys."
+"The steps by which an operator gives a deployment its keys and credentials out of band (TesseraTrustSetup; TESSERA §7.1, §6.5.3; TM7's slice 7e), each machine a disk of its own and the operator carrying the files: afterwards every machine judges every other's credential; a step run again changes nothing; a step that stopped before any change of the disk is completed by running it again, and one machine gets one credential; a damaged, foreign or exchanged file is refused; and the authority that starts again signs its statements under the machine's credential. Two cases have the machines enroll in band after the operator's steps for it (slice 7f). Two run with TS-1's true keys."
 Class {
 	#name : #TesseraTrustSetupTest,
 	#superclass : #TesseraTrustTestCase,
@@ -123,12 +123,14 @@ TesseraTrustSetupTest >> testAStepThatStoppedIsCompleted [
 		| facts |
 		self setUp.
 		authority changesLeft: count.
-		stopped := [ self beginAuthority. self enroll: 1. false ] on: TesseraAuthorityUnavailable do: [ :e | e return: true ].
+		stopped := [ self beginAuthority. self enroll: 1. (self on: authority) expect: 'node-3' roles: self roles. false ] on: TesseraAuthorityUnavailable do: [ :e | e return: true ].
 		authority changesLeft: nil.
 		self beginAuthority.
 		self enroll: 1; enroll: 2.
+		(self on: authority) expect: 'node-3' roles: self roles.
 		self checkEveryPair.
 		facts := self authorityAgain.
+		self assert: (facts issuer enrollmentOf: 'node-3' utf8Encoded) provisioning equals: 1.
 		#('authority' 'node-1' 'node-2') do: [ :each | self assert: (facts issuer standingOf: each utf8Encoded) size equals: 1 ].
 		self assert: facts issuer contestedMachines isEmpty.
 		count := count + 1 ].
@@ -189,4 +191,91 @@ TesseraTrustSetupTest >> testWithTrueKeys [
 TesseraTrustSetupTest >> trustOn: aDisk [
 	"The trust of the machine of aDisk, as its next process starts with it."
 	^ (TesseraTrustStore on: (TesseraTrustJournal onDisk: aDisk) suite: self suite) trust
+]
+
+{ #category : #steps }
+TesseraTrustSetupTest >> expect: aNumber [
+	"The steps that let a machine enroll in band; what each answers."
+	| disk name expected |
+	disk := nodes at: aNumber.
+	name := self nameOf: aNumber.
+	expected := (self on: authority) expect: name roles: self roles.
+	self carry: name , '.prov' from: authority to: disk.
+	^ { expected. (self on: disk) takeIn: name , '.prov' }
+]
+
+{ #category : #steps }
+TesseraTrustSetupTest >> enrollInBand: aNumber [
+	"The authority that starts again on its disk, and the machine's process that asks it once, stepped in turn; the machine's store."
+	| served store loop connections port |
+	served := self authorityAgain.
+	loop := TesseraAuthorityLoop authority: served home: 1 inbox: nil connections: (TesseraConnections trust: served trust).
+	loop enrollingWith: TesseraTrustSuite masterSecretName announcing: [ :line | self fail: line ].
+	port := loop listenOn: 0.
+	store := TesseraTrustStore on: (TesseraTrustJournal onDisk: (nodes at: aNumber)) suite: self suite.
+	connections := TesseraConnections trust: store trust.
+	^ [ | link |
+		link := connections askAt: port millis: 2000 with: [ :exporter | store enrollmentOver: exporter ].
+		self assert: ((1 to: 2000) anySatisfy: [ :round |
+			TesseraConnections wait: { loop connections. connections } millis: 5.
+			loop pass.
+			connections step.
+			link isClosed ]) description: 'the connection ends'.
+		store ] ensure: [
+			connections close.
+			loop stop ]
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAMachineEnrollsAfterTheOperatorsSteps [
+	"§6.5.3, 'Provisioning' and 'Enrollment': the operator carries the public file and the secret, compares the root's digest, and the machine's process does the rest. A step run again changes nothing; an enrolled machine is not provisioned again; another machine's file and a damaged one are refused."
+	| first store bytes |
+	self beginAuthority.
+	(self on: authority) makeEnrollmentSecret.
+	first := self expect: 1.
+	self assert: first first equals: 'provisioned node-1 under number 1, its secret node-1.p1'.
+	self assert: (first at: 2) equals: ((self on: root) makeRoot) , '; the secret node-1.p1 is here'.
+	self assert: (self expect: 1) equals: first.
+	store := self enrollInBand: 1.
+	self assert: store isCertified.
+	self assert: store provisioning equals: 1.
+	self assert: (self authorityAgain issuer enrollmentOf: 'node-1' utf8Encoded) certifiedKey equals: store trust credential publicKey.
+	self should: [ (self on: authority) expect: 'node-1' roles: self roles ] raise: TesseraAuthorityRefused.
+	self expect: 2.
+	self enrollInBand: 2.
+	self checkEveryPair.
+	self should: [ (self on: authority) forget: TesseraTrustSuite masterSecretName ] raise: TesseraTrustRefused.
+	self carry: 'node-2.prov' from: authority to: (nodes at: 1).
+	self should: [ (self on: (nodes at: 1)) takeIn: 'node-2.prov' ] raise: TesseraTrustRefused.
+	bytes := authority bytesOf: 'node-2.prov'.
+	(nodes at: 1) replace: 'node-2.prov' bytes: (bytes copyFrom: 1 to: bytes size - 1) , #[0].
+	self should: [ (self on: (nodes at: 1)) takeIn: 'node-2.prov' ] raise: TesseraTrustRefused
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testEnrollingWithTrueKeys [
+	"TS-1, over the pairs and secrets of one process's directories: nobody is provisioned before the master secret is made; the secret that the operator carries is the one the issuer derives; a machine whose secret is another gets nothing."
+	| names secrets |
+	(SystemTrust hasKeys and: [ SystemTrust hasSecrets ]) ifFalse: [ ^ self skip: 'no directories of keys and secrets are granted (manytalk test grants scratch ones)' ].
+	suite := TesseraSignedSuite new.
+	names := #('root' 'issuer' 'authority' 'node-1.1' 'node-2.1').
+	secrets := { TesseraTrustSuite masterSecretName. 'node-1.p1'. 'node-2.p1' }.
+	names do: [ :each | suite destroyKey: each ].
+	secrets do: [ :each | suite destroySecret: each ].
+	[ self beginAuthority.
+	self should: [ (self on: authority) expect: 'node-1' roles: self roles ] raise: TesseraTrustRefused.
+	(self on: authority) makeEnrollmentSecret.
+	self expect: 1; expect: 2.
+	self assert: (self enrollInBand: 1) isCertified.
+	(self on: authority) forget: 'node-2.p1'.
+	self deny: (suite holdsSecret: 'node-2.p1').
+	self should: [ TesseraCredentialKeeper startOn: (nodes at: 2) suite: suite at: 1 telling: [ :why | self assert: (why includesSubstring: 'node-2.p1') ] ] raise: TesseraTrustRefused.
+	suite makeSecret: 'node-2.p1'.
+	self deny: (self enrollInBand: 2) isCertified.
+	(self on: authority) forget: 'node-2.p1'.
+	self expect: 2.
+	self assert: (self enrollInBand: 2) isCertified.
+	self checkEveryPair ] ensure: [
+		names do: [ :each | suite destroyKey: each ].
+		secrets do: [ :each | suite destroySecret: each ] ]
 ]

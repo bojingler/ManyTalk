@@ -170,3 +170,22 @@ TesseraMachineTrust >> facts [
 	credential isNil ifTrue: [ ^ nil ].
 	^ { rootKey. deployment. lineage. machineId. issuer signed. floor signed. credential signed. keyName } asReadOnlyCopy
 ]
+
+{ #category : #installing }
+TesseraMachineTrust >> takeRenewal: aRenewal [
+	"Install what the issuer answered to a renewal, { the signed issuer. the newest signed floor. the signed credential }, each judged as in an opening; whether a new credential came. TesseraTrustRefused for a credential over another key: a renewal keeps the key (§6.5.3, 'Renewal')."
+	| its |
+	its := self issuerFrom: aRenewal first.
+	self meetFloor: (aRenewal at: 2) issuer: its.
+	(credential notNil and: [ credential signed = (aRenewal at: 3) ]) ifTrue: [ ^ false ].
+	(credential notNil and: [ (TesseraCredential fromSigned: (aRenewal at: 3)) publicKey = credential publicKey ])
+		ifFalse: [ ^ TesseraTrustRefused new signal: 'a renewal over another key' ].
+	self installIssuer: aRenewal first credential: (aRenewal at: 3) key: keyName.
+	^ true
+]
+
+{ #category : #accessing }
+TesseraMachineTrust >> rootKey [
+	"The public key of the trust root (§6.5.3)."
+	^ rootKey
+]

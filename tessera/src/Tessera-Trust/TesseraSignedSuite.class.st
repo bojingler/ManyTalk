@@ -99,3 +99,23 @@ TesseraSignedSuite >> holdsKey: aKeyName [
 TesseraSignedSuite >> destroyKey: aKeyName [
 	self asking: [ SystemTrust destroyKey: aKeyName ]
 ]
+
+{ #category : #'enrollment codes' }
+TesseraSignedSuite >> holdsSecret: aSecretName [
+	^ self asking: [ SystemTrust hasSecrets and: [ SystemTrust secretNames includes: aSecretName ] ]
+]
+
+{ #category : #'enrollment codes' }
+TesseraSignedSuite >> makeSecret: aMasterName [
+	self asking: [ SystemTrust generateSecret: aMasterName ]
+]
+
+{ #category : #'enrollment codes' }
+TesseraSignedSuite >> deriveSecret: aSecretName from: aMasterName info: someBytes [
+	self asking: [ SystemTrust deriveSecret: aSecretName from: aMasterName info: someBytes ]
+]
+
+{ #category : #'enrollment codes' }
+TesseraSignedSuite >> destroySecret: aSecretName [
+	self asking: [ SystemTrust destroySecret: aSecretName ]
+]

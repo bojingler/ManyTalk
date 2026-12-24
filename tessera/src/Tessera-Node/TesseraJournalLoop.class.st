@@ -6,7 +6,7 @@ Each pass steps the connections and answers every whole request that an open cha
 Class {
 	#name : #TesseraJournalLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'journal', 'recipient', 'records', 'notes', 'connections', 'port', 'stopped' ],
+	#instVars : [ 'journal', 'recipient', 'records', 'notes', 'connections', 'port', 'stopped', 'keeper' ],
 	#category : 'Tessera-Node'
 }
 
@@ -30,6 +30,12 @@ TesseraJournalLoop >> call: aCall [
 { #category : #running }
 TesseraJournalLoop >> isStopped [
 	^ stopped
+]
+
+{ #category : #running }
+TesseraJournalLoop >> keeper: aKeeper [
+	"Before I start: what keeps my machine's credential current (TesseraCredentialKeeper), over my connections; I step it in each pass."
+	keeper := aKeeper
 ]
 
 { #category : #accessing }
@@ -66,6 +72,7 @@ TesseraJournalLoop >> pass [
 	"One round: the connections stepped, then every open channel's whole requests answered."
 	stopped ifTrue: [ ^ self ].
 	connections step.
+	keeper isNil ifFalse: [ keeper step ].
 	connections read: connections accepted do: [ :link :payload | connections write: (self answerTo: payload from: link) to: link ]
 ]
 

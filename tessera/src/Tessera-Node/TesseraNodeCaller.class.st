@@ -571,10 +571,10 @@ TesseraNodeCaller class >> drainCaseWithPorts: someClientPorts authorityPort: aP
 
 { #category : #'instance creation' }
 TesseraNodeCaller class >> ports: someClientPorts authorityPort: aPort [
-	"A caller of the nodes whose client ports someClientPorts lists by node id, under the identity authority on aPort, as the machine that this process's directories hold (TesseraTrustStore standingOn:suite:), under TS-1."
-	| store |
-	store := TesseraTrustStore standingOn: SystemData suite: TesseraSignedSuite new.
-	^ self new setPorts: someClientPorts connections: (TesseraConnections trust: store trust) authority: store issuerMachine port: aPort
+	"A caller of the nodes whose client ports someClientPorts lists by node id, under the identity authority on aPort, as the machine that this process's directories hold (TesseraCredentialKeeper startOn:suite:at:telling:), under TS-1."
+	| keeper |
+	keeper := TesseraCredentialKeeper startOn: SystemData suite: TesseraSignedSuite new at: aPort telling: [ :why | Transcript show: 'the caller: ' , why; cr ].
+	^ self new setPorts: someClientPorts connections: keeper connections authority: keeper store issuerMachine port: aPort
 ]
 
 { #category : #'the gate' }

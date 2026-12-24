@@ -1,6 +1,6 @@
 "I am the identity authority's loop in a process of its own (TM4's slice 4f4; Phase 0's single authority, §6.4.1, across processes): I own the authority (a TesseraAuthority over its journal in the process's data directory) and the connections of its machine (TesseraConnections), and I run in the one process that holds them, as a node's loop does (TesseraNodeLoop run: runs me).
 
-Whoever speaks to me does so over a channel on which it proved its machine and its role (TM7's slice 7d; §6.5.4): a replica of the lineage's one group, or a caller (TesseraWireRoles admitsAtAuthority:group:). A request that the peer's role or machine may not make is answered with a refusal (refusalOfAuthorityRequest:over:group:): a session is issued to the caller that asks for it, a lease to the voter that asks for it, and what a home needs goes to a replica.
+Whoever speaks to me does so over a channel on which it proved its machine and its role (TM7's slice 7d; §6.5.4): a replica of the lineage's one group, or a caller (TesseraWireRoles admitsAtAuthority:group:). A machine that asks for a key to be certified opens no channel (§6.5.3, 'Enrollment'): I am the desk of my port, and answer its one request where my owner gave me the enrollment master secret's name (enrollingWith:announcing:; slice 7f). A request that the peer's role or machine may not make is answered with a refusal (refusalOfAuthorityRequest:over:group:): a session is issued to the caller that asks for it, a lease to the voter that asks for it, and what a home needs goes to a replica.
 
 Each pass answers the questions on my inbox, steps the connections, and answers every whole request that an open channel holds, at most sixteen of each, on the same channel (TesseraAuthorityWire): the deployment's facts (TesseraAuthority factsOfHome:), a session (issueSessionTo:), a close of a caller's session at the authority (closeSession:requestedBy:) and the runs closed there at or above an ID, at most TesseraProfile certifiedRunsPerAnswer of them (closedRunsFrom:limit:; TM6's slice 6b), each of these three at my clock's reading, to which the authority's clock is moved first so that the sessions whose lifetime has ended are closed before it answers (closeExpiredAt:; §1.5 L812), a further range of a home's reservations by its number (range:of:for:incarnation:; TM4's slice 4f5), a staging leader's lookup (rangeOfOid:; TM5's slice 5i2), or a voter's lease request (requestLease:at:), which is answered at once when the authority refuses it or answers a recorded grant again (L1706), and otherwise waits for a transition, its channel noted. Then, in the same pass, the authority proposes a transition of the waiting requests and commits it (proposeGrantsAt:, commitGrants:at:: recorded before anything is given out, L1705), and each grant goes on the channel its request came on, if that is still open; a grant whose channel is gone is its voter's to ask again, under the same request ID. Once a second the authority closes the sessions whose lifetime ended (closeExpiredAt:), which also records its clock past a minute (ACLK); their certifications are not sent anywhere: a home asks for the closed runs (TM6's slice 6c). A request the wire does not read, or a damaged frame (§7.3), ends its channel alone.
 
@@ -8,7 +8,7 @@ My clock (reading) is the authority's clock as its journal's replay left it plus
 Class {
 	#name : #TesseraAuthorityLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'authority', 'home', 'inbox', 'connections', 'port', 'asked', 'origin', 'base', 'stopped', 'events', 'sweptAt' ],
+	#instVars : [ 'authority', 'home', 'inbox', 'connections', 'port', 'asked', 'origin', 'base', 'stopped', 'events', 'sweptAt', 'desk', 'told', 'announcer' ],
 	#category : 'Tessera-Node'
 }
 
@@ -36,6 +36,10 @@ TesseraAuthorityLoop >> answerTo: aPayload from: aLink [
 		self note: { #refused. aLink peerMachine. selector }.
 		^ TesseraAuthorityWire refusedBytes: (selector = #lease: ifTrue: [ (request at: 2) first at: 3 ] ifFalse: [ nil ]) text: refusal ].
 	selector = #deployment ifTrue: [ ^ self refusing: nil during: [ TesseraAuthorityWire factsBytes: (authority deploymentFactsOf: home) ] ].
+	selector = #renew ifTrue: [
+		^ self refusing: nil during: [
+			authority closeExpiredAt: self reading.
+			TesseraAuthorityWire renewalBytes: (authority renewUnder: aLink channel peer) ] ].
 	argument := (request at: 2) first.
 	(#(#session: #close: #runs:) includes: selector) ifTrue: [ self refusing: nil during: [ authority closeExpiredAt: self reading ] ].
 	selector = #session: ifTrue: [ ^ self refusing: nil during: [ TesseraAuthorityWire sessionBytes: (authority issueSessionTo: argument) ] ].
@@ -109,10 +113,12 @@ TesseraAuthorityLoop >> lease: aRequest from: aLink [
 
 { #category : #connections }
 TesseraAuthorityLoop >> listenOn: aPort [
-	"Listen on the loopback port aPort, 0 for one the system chooses, for the replicas of the group and for callers; answer the port."
-	| number |
-	number := self group.
-	port := connections listenOn: aPort admitting: [ :context | TesseraWireRoles admitsAtAuthority: context group: number ] whenOpen: nil.
+	"Listen on the loopback port aPort, 0 for one the system chooses, for the machines of the deployment, each in its role, and for those that ask for a key to be certified; answer the port."
+	port := connections
+		listenOn: aPort
+		admitting: [ :context | TesseraWireRoles admitsAtAuthority: context group: self group ]
+		whenOpen: nil
+		desk: self.
 	^ port
 ]
 
@@ -244,7 +250,47 @@ TesseraAuthorityLoop >> setAuthority: anAuthority home: aHome inbox: anInboxRefe
 	connections reporter: [ :link :text | self note: { #ended. link peerMachine. text } ].
 	port := 0.
 	asked := Dictionary new.
+	told := #().
 	stopped := false.
 	events := OrderedCollection new.
 	self startClock
+]
+
+{ #category : #enrollment }
+TesseraAuthorityLoop >> enrollingWith: aMasterName announcing: aBlock [
+	"Answer the machines that ask me to certify a key, their codes judged under the enrollment master secret named aMasterName; before I listen. aBlock is given a line for the deployment's operator whenever a machine's record is contested (§6.5.3, 'What the issuer marks'), and once for each that is so already."
+	desk := authority deskWith: aMasterName.
+	announcer := aBlock.
+	self tellContested
+]
+
+{ #category : #enrollment }
+TesseraAuthorityLoop >> isRequest: someBytes [
+	"Whether someBytes, the first message on a connection to my port, ask for a key to be certified (TesseraIssuerDesk isRequest:)."
+	^ TesseraIssuerDesk isRequest: someBytes
+]
+
+{ #category : #enrollment }
+TesseraAuthorityLoop >> answer: someBytes exporter: aBlock [
+	"The answer to a request to certify a key (TesseraIssuerDesk answer:exporter:), my clock moved on first, by which the issuer's epochs are measured. TesseraTrustRefused where the desk refuses, and where this process holds no enrollment master secret: then no code can be judged (§6.5.3, 'The enrollment record'), and what stands goes on standing."
+	| answer |
+	desk isNil ifTrue: [ ^ TesseraTrustRefused new signal: 'this process holds no enrollment master secret' ].
+	authority closeExpiredAt: self reading.
+	self tellContested.
+	answer := [ desk answer: someBytes exporter: aBlock ] ensure: [ self tellContested ].
+	self note: #(#certified).
+	^ answer
+]
+
+{ #category : #enrollment }
+TesseraAuthorityLoop >> tellContested [
+	"Say once of each contested machine that it is so, and again where it is marked anew after an operator cleared its mark (TesseraIssuerRecords clearMarkOf:): asked before and after each request."
+	| now |
+	now := authority contestedMachines.
+	now do: [ :each |
+		(told includes: each) ifFalse: [
+			self note: { #contested. each }.
+			announcer isNil ifFalse: [
+				announcer value: 'the machine ' , each utf8Decoded , ' is contested: a holder of its enrollment secret asked for a key that its record refuses' ] ] ].
+	told := now
 ]

@@ -175,3 +175,38 @@ TesseraIssuingAuthority >> checkStanding [
 	store checkStanding.
 	(suite holdsKey: TesseraTrustSuite issuerKeyName) ifFalse: [ ^ TesseraTrustRefused new signal: 'this process does not hold the issuer''s key' ]
 ]
+
+{ #category : #issuing }
+TesseraIssuingAuthority >> deskWith: aMasterName [
+	"Who answers the requests of machines to certify a key (TesseraIssuerDesk), under the enrollment master secret named aMasterName."
+	self checkBegun.
+	^ TesseraIssuerDesk trust: store trust records: issuer master: aMasterName
+]
+
+{ #category : #issuing }
+TesseraIssuingAuthority >> contestedMachines [
+	"The machines whose enrollment records are marked (§6.5.3, 'What the issuer marks')."
+	^ issuer contestedMachines
+]
+
+{ #category : #issuing }
+TesseraIssuingAuthority >> renewUnder: aCredentialRecord [
+	"The answer to a machine that renews on a channel it opened under the credential of aCredentialRecord (§6.5.3, 'Renewal'): { the signed issuer. the newest signed floor. its signed credential at the present epoch. the identifiers of the unused rotation orders that name it }. TesseraAuthorityRefused where that credential stands no more at the issuer's floor or is not over the record's certified key."
+	| answer |
+	self checkAvailable; checkBegun.
+	answer := issuer renew: aCredentialRecord machineId over: aCredentialRecord publicKey.
+	answer isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'the issuer renews no such credential' ].
+	^ { issuer signedIssuer. issuer floor signed. answer first. (answer at: 2) asArray } asReadOnlyCopy
+]
+
+{ #category : #issuing }
+TesseraIssuingAuthority >> expect: aMachineId roles: someRoles [
+	"Provision the machine for an enrollment in band (§6.5.3, 'Provisioning'), and answer its provisioning number: that of its record, where it has not enrolled yet and the roles are the same; a first or a higher one otherwise (TesseraIssuerRecords provision:roles:, which refuses a machine that is enrolled and not excluded)."
+	| machine |
+	self checkAvailable; checkBegun.
+	machine := issuer enrollmentOf: aMachineId.
+	(machine notNil and: [ machine isEnabled and: [ machine certifiedKey isNil
+		and: [ (TesseraTce encode: machine roles) = (TesseraTce encode: (TesseraTrustRecords sortedByEncoding: someRoles)) ] ] ])
+		ifTrue: [ ^ machine provisioning ].
+	^ issuer provision: aMachineId roles: someRoles
+]

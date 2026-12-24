@@ -1,4 +1,4 @@
-"I am the seam of TESSERA's trust suite (§6.5.2; ADR-T01 H): what every caller signs, verifies and digests through, so that the suite can be replaced without changing them. digest: is H (SHA-384 under TS-1 and here, R0) and checksum: its first 16 bytes, C; sign:context:key: and verify:of:context:publicKey: are the suite's own, with the context string of the record's kind (R9.2), the message never hashed before it is signed; signRecord:key: answers a signed object [tbs, signature] and recordOfSigned:publicKey: the record it verifies, or TesseraTrustRefused. A private key has a name here and never a value (TM7's slice 7b): the image names the key that signs, and the key stays in the directory the runtime keeps it in, so that no log, checkpoint, dump or inspector can hold one. My class side gives the names the port uses: the issuer's key and a machine's first. My subclasses: TesseraOpenSuite (TS-0, the stub) now, TS-1 in TM7."
+"I am the seam of TESSERA's trust suite (§6.5.2; ADR-T01 H): what every caller signs, verifies and digests through, so that the suite can be replaced without changing them. digest: is H (SHA-384 under TS-1 and here, R0) and checksum: its first 16 bytes, C; sign:context:key: and verify:of:context:publicKey: are the suite's own, with the context string of the record's kind (R9.2), the message never hashed before it is signed; signRecord:key: answers a signed object [tbs, signature] and recordOfSigned:publicKey: the record it verifies, or TesseraTrustRefused. A private key has a name here and never a value (TM7's slice 7b): the image names the key that signs, and the key stays in the directory the runtime keeps it in, so that no log, checkpoint, dump or inspector can hold one. My class side gives the names the port uses: the issuer's key and a machine's first. So has an enrollment secret (§6.5.3; slice 7f): codeOf:secret: and isCode:of:secret:info: make and check the code of a request, and makeSecret:, deriveSecret:from:info:, holdsSecret: and destroySecret: are the operator's. My subclasses: TesseraSignedSuite (TS-1) and TesseraOpenSuite (TS-0, the stub of the simulated worlds)."
 Class {
 	#name : #TesseraTrustSuite,
 	#superclass : #ValueObject,
@@ -108,4 +108,39 @@ TesseraTrustSuite >> holdsKey: aKeyName [
 { #category : #'key pairs' }
 TesseraTrustSuite >> destroyKey: aKeyName [
 	"Destroy the key pair under aKeyName for good, if there is one (§6.5.3, 'Key rotation')."
+]
+
+{ #category : #'key names' }
+TesseraTrustSuite class >> secretNameOfMachine: aMachineId provisioning: aNumber [
+	"The name of the enrollment secret of aMachineId under the provisioning number aNumber, on the issuer's machine, which derives it, and on its own."
+	^ (self keyNameOfMachine: aMachineId) , '.p' , aNumber printString
+]
+
+{ #category : #'key names' }
+TesseraTrustSuite class >> masterSecretName [
+	"The name of the enrollment master secret on the issuer's machine (§6.5.3, 'The enrollment record')."
+	^ 'enrollment'
+]
+
+{ #category : #'enrollment codes' }
+TesseraTrustSuite >> holdsSecret: aSecretName [
+	"Whether this process holds a secret of that name."
+	^ false
+]
+
+{ #category : #'enrollment codes' }
+TesseraTrustSuite >> makeSecret: aMasterName [
+	"Make a master secret under that name: 48 random bytes that stay in the runtime's directory."
+	^ self subclassResponsibility
+]
+
+{ #category : #'enrollment codes' }
+TesseraTrustSuite >> deriveSecret: aSecretName from: aMasterName info: someBytes [
+	"Derive the secret that someBytes name from the master secret aMasterName, and keep it under aSecretName for an operator to carry to its machine (R9.5)."
+	^ self subclassResponsibility
+]
+
+{ #category : #'enrollment codes' }
+TesseraTrustSuite >> destroySecret: aSecretName [
+	^ self subclassResponsibility
 ]

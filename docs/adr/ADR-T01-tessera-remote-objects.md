@@ -6013,3 +6013,42 @@ has the operator's side.
   accepts their four histories. The histories' header names no suite, and the checker judges no
   signature: that the channels refuse is the unit tests', and from slice 7j's second peer on, the
   two-peer run's.
+
+## Implementation notes of slice 7f, second part (enrollment and renewal over connections; TM7; 2026-12-24)
+
+The issuer's records and the requests' codes were slice 7b's and the first part's. This part
+brings them to the connections, the operator's steps and the processes (§6.5.3, "Enrollment",
+"Renewal", "Provisioning"; edition 16 R9.5).
+
+- **A request to certify a key takes the place of the opening.** `TesseraConnections
+  askAt:millis:with:` makes a link whose opening is a `TesseraKeyAsking`; it carries one request
+  and one answer, is pending as long as it lasts and never opens. At the identity authority's port
+  a **desk** (`TesseraAuthorityLoop`, over `TesseraIssuerDesk`) answers it. Every other port has
+  no desk, takes the request for a malformed opening and closes, which is what §6.5.4 asks of a
+  machine that does not act as the authority.
+- **A renewal is record 10 of the authority's wire**, on a channel, from any role: its answer
+  holds the issuer, the newest floor, the credential at the present epoch and the rotation orders
+  that name the machine (slice 7h's). The desk's answer and the renewal's go through one judgement
+  at the machine, `TesseraMachineTrust`.
+- **`TesseraCredentialKeeper` asks**, for every process: at its start, then once in each order
+  check interval of ten minutes (Appendix A), on a channel of its own that it closes after the
+  answer. It was in the node's loop at first, on that loop's channel to the authority. The journal
+  and the callers need the same, a key rotation (7h) will need it once more, and a channel costs
+  little every ten minutes, so it is a class of its own that a loop steps.
+- **A refused opening leads to an enrollment.** The initiator sends first, and a responder that
+  refuses it closes without a word (§6.5.4). So a machine that was away while the floor passed its
+  credential is refused and cannot learn why: by the floor it holds, its credential stands. The
+  text's "MAY also enroll when it cannot open a secure channel to the issuer" is what helps it,
+  and the keeper does so after one refused opening. An enrollment at the same epoch is answered
+  with the credential there is, so a needless one costs a verification and no record.
+- **The authority certifies only where its process holds the master secret**, and the operator
+  makes that secret by a step of its own, not `beginIssuer:…` on the way: a lost one would then be
+  replaced unseen, and every machine that had not enrolled would fail without a reason given.
+  `expect:roles:` answers the same number until the machine has enrolled, and `forget:` removes
+  the derived secret from the authority's machine once it was carried.
+- **A machine's secret has the name `<machine>.p<number>`**, so that one of an earlier
+  provisioning is not taken for the present one's.
+- **The operator hears of a contested machine once** for each time that the mark is set: the loop
+  looks before and after it answers a request.
+- **Not here:** new epochs and floors while a deployment runs, and with them a floor's way to the
+  Task that serves a node's callers (7g). That Task keeps the credential its process started with.

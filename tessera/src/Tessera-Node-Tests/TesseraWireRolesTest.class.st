@@ -87,6 +87,19 @@ TesseraWireRolesTest >> testAVoterAsksTheAuthorityForItsHomesAndItsOwnLease [
 ]
 
 { #category : #tests }
+TesseraWireRolesTest >> testAnyOtherMachineRenewsAtTheAuthorityAndNothingElse [
+	"TM7's slice 7f: the journal's machine, whose role asks the authority for nothing, renews its credential there in that role (§6.5.3, 'Renewal')."
+	| channel |
+	channel := self channelFrom: 'journal-1' role: TesseraTrustRecords journal to: TesseraTrustRecords identityAuthority.
+	self assert: (self authority: TesseraAuthorityWire renewalRequest over: channel) isNil.
+	self assert: (self authority: TesseraAuthorityWire deploymentRequest over: channel) isNil.
+	self assert: (self authority: (TesseraAuthorityWire sessionRequest: 'shop') over: channel) equals: 'a session is issued to the caller that asks for it'.
+	self assert: (self authority: (TesseraAuthorityWire closeRequest: 'shop' session: 4) over: channel) equals: 'a session is closed by its own caller'.
+	{ TesseraAuthorityWire leaseRequest: { 'journal-1' utf8Encoded. 3. ByteArray new: 16 }. TesseraAuthorityWire runsRequest: 1 limit: 8. TesseraAuthorityWire rangeRequest: { 5. 1. #oids. 2 } } do: [ :each |
+		self assert: (self authority: each over: channel) equals: 'a request that only a replica of the group makes' ]
+]
+
+{ #category : #tests }
 TesseraWireRolesTest >> testEachPathAdmitsItsRoles [
 	| voters stranger toAuthority toNode fourth authority journal recipient |
 	authority := TesseraTrustRecords identityAuthority.
@@ -104,7 +117,7 @@ TesseraWireRolesTest >> testEachPathAdmitsItsRoles [
 	self assert: (TesseraWireRoles admitsAtAuthority: toAuthority group: 3).
 	self assert: (TesseraWireRoles admitsAtAuthority: (self contextFrom: 'node-1' role: self voter to: authority) group: 3).
 	self deny: (TesseraWireRoles admitsAtAuthority: (self contextFrom: 'node-1' role: fourth to: authority) group: 3).
-	self deny: (TesseraWireRoles admitsAtAuthority: (self contextFrom: 'node-1' role: journal to: authority) group: 3).
+	self assert: (TesseraWireRoles admitsAtAuthority: (self contextFrom: 'node-1' role: journal to: authority) group: 3).
 	self deny: (TesseraWireRoles admitsAtAuthority: toNode group: 3).
 	self assert: (TesseraWireRoles admitsAtNode: toNode group: 3).
 	self deny: (TesseraWireRoles admitsAtNode: voters group: 3).

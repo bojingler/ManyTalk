@@ -2,18 +2,17 @@
 name: operating
 description: >-
   Running a TESSERA group as node processes on one machine: what a node is (TesseraNodeMain,
-  TesseraNodeLoop, TesseraFileStore over run --data-dir, its voter's lease), starting the
-  identity authority (TesseraAuthorityMain) and three nodes with manytalk run (peer ports, client
-  ports, the authority's port, --connect grants, --build-dir, --data-dir, --no-step-limit, the
-  deployment name, the ready lines), stopping and killing them, the authority's outages, a caller in
-  another process (TesseraNodeClient: hello, sessionFor:, submit:, lookUp:, query:references:,
-  following redirects, retrying under the same key), the non-production journal's process for a
-  deployment that dispatches its outbox (TesseraJournalMain, a test journal and recipient, a
-  node's journalPort:outboxQuota:), what survives a node's end (an acknowledged log, a torn tail
-  cut, replay on restart, the majority going on), damage that stops a node, and the limits of this
-  branch (loopback only, no security layer, every home of a deployment in one group, fixed
-  membership). Use when starting, stopping or restarting TESSERA nodes or the journal, writing a
-  caller of a group, closing a session at the authority's process, or reading why a node ended.
+  TesseraNodeLoop, TesseraFileStore over run --data-dir, its machine's keys and credential, its
+  voter's lease), giving a deployment its keys (TesseraTrustSetup's steps, letting machines enroll
+  on a secret, contested machines, TesseraCredentialKeeper), starting the identity authority
+  (TesseraAuthorityMain) and three nodes with manytalk run (ports, --connect grants, --data-dir,
+  --keys-dir, --secrets-dir, --no-step-limit, the ready lines), stopping and killing them, the
+  authority's outages, a caller in another process (TesseraAuthorityClient, TesseraNodeClient,
+  redirects, retries under the same key), the non-production journal's process
+  (TesseraJournalMain), what survives a node's end, damage that stops a node, and the limits of
+  this branch (loopback only, credentials that do not change yet, one group, fixed membership). Use
+  when setting up a deployment, starting, stopping or restarting TESSERA nodes or the journal,
+  writing a caller of a group, or reading why a node did not start or ended.
 ---
 
 # Running TESSERA nodes
@@ -31,6 +30,8 @@ group is `tessera:testing`; what each answer means is `tessera:requests`.
 - **Its replica of the home**, which applies every committed entry in order (§2.2).
 - **Two loopback ports**: a *peer port* the other nodes connect to, a *client port* callers
   connect to.
+- **Its machine's trust store and keys**: which deployment it belongs to, the credential that says
+  what the machine may do, and the private key by which it proves who it is.
 - **Its voter's lease** from the identity authority: without a live one the voter writes nothing
   durably and answers nothing (fencing mechanism 3, §6.4.3).
 
@@ -38,90 +39,121 @@ One loop (`TesseraNodeLoop`) runs the voter, the peer connections, the deadlines
 callers are served beside it. The home is opened on whichever node leads first; every node
 answers callers once its replica holds the root.
 
+## Giving a deployment its keys
+
+Every connection between TESSERA's processes is a **channel** on which each side proves which
+machine it is and in which role it speaks (§6.5.4). So nothing starts before the operator took the
+steps of `TesseraTrustSetup` (§7.1, §6.5.3), each a process on its machine's own directories:
+
+```sh
+manytalk run --project . --build-dir <build> --data-dir <data> \
+    --keys-dir <keys> --secrets-dir <secrets> --eval "TesseraTrustSetup here <step>"
+```
+
+| Machine | Step | Carry to |
+|---|---|---|
+| root | `makeRoot` | `root.pub` to the authority |
+| authority | `makeIssuerFor: 'shop' machine: 'authority' root: 'root.pub'` | `issuer.req` to the root |
+| root | `certifyIssuer: 'issuer.req'` | `issuer.cert` to the authority |
+| authority | `beginIssuer: 'issuer.cert' voters: 3 leaseMillis: 3600000 homes: 1` | |
+| authority | `makeEnrollmentSecret` | |
+| authority | `expect: 'node-1' roles: { TesseraTrustRecords replicaOfGroup: 1 }` | `node-1.prov`, and the secret `node-1.p1`, to the node |
+| each node | `takeIn: 'node-1.prov'` | |
+| authority | `forget: 'node-1.p1'` | |
+
+The last three are for each machine: the nodes `node-1` to `node-3`, the journal's and the callers',
+each with its roles:
+
+```smalltalk run
+{ TesseraTrustRecords replicaOfGroup: 1.
+  TesseraTrustRecords journal.
+  TesseraTrustRecords recipient.
+  (TesseraTrustRecords caller: 'alice' utf8Encoded) first }
+"=> #(#(1 1) #(4 nil) #(5 nil) 7)"
+```
+
+- **Compare the digests** that the steps print: the root's wherever `root.pub` or a `.prov` file is
+  taken in, the request's before `issuer.cert` is carried back. All files are public but one: the
+  enrollment secret, in the secrets directory, is for its machine alone.
+- **A machine enrolls when its process starts**, and renews its credential every ten minutes
+  (`TesseraCredentialKeeper`). Start it soon after its secret was carried: until then whoever has
+  the secret can ask first. `tessera authority: the machine <name> is contested: …` says that
+  somebody asked with that secret and another key.
+- **Steps may be run again**; they make no second key or credential. The authority's run while its
+  process does not: a data directory has one process.
+- **Without secrets** a machine's request and credential are carried by hand
+  (`makeMachine:deployment:issuerMachine:root:`, `admit:roles:`, `install:`); such a machine cannot
+  enroll again by itself.
+
 ## The identity authority
 
-Phase 0's one identity authority (§6.4.1) is a process of its own, with its own build directory,
-data directory and port, started before the nodes:
+Phase 0's one identity authority (§6.4.1) is a process of its own, started before the nodes:
 
 ```sh
 manytalk run --project . \
-    --build-dir authority/build --data-dir authority/data --no-step-limit \
-    --eval "TesseraAuthorityMain runAuthority: 7400 deployment: 'shop' \
-            voters: 3 leaseMillis: 3600000"
+    --build-dir authority/build --data-dir authority/data \
+    --keys-dir authority/keys --secrets-dir authority/secrets --no-step-limit \
+    --eval "TesseraAuthorityMain runAuthority: 7400"
 ```
 
 It writes `tessera authority lease <L> ms, margin <M> ms, guard <G> ms`, then
 `tessera authority ready`. It records every act in a journal in its data directory before it
-answers, and a restart replays it. It answers the deployment's facts (every node builds its home's
-configuration from them), sessions (the nodes relay them for their callers) and the voters'
-leases, which each voter renews once no more than the margin is left (Appendix A: 60-minute
-leases, a 30-minute margin).
+answers, and a restart replays it. It answers, each asker as its credential's role allows, the
+deployment's facts (every node builds its home's configuration from them), a caller's own sessions,
+credentials, and the voters' leases, which each voter renews once no more than the margin is left
+(Appendix A: 60-minute leases, a 30-minute margin).
 
 ## The non-production journal
 
 A deployment whose homes dispatch their outbox (§6.4.5's NonProduction mode) runs a test journal
-and a test recipient in a process of their own, with a build directory, a data directory and a
-loopback port of its own:
+and a test recipient in a process of their own, on a machine admitted in both roles:
 
 ```sh
-manytalk run --project tessera --kernel corpus \
-    --build-dir journal/build --data-dir journal/data --no-step-limit \
-    --eval "TesseraJournalMain runJournal: 7404 recipient: #idempotent"
+manytalk run --project . \
+    --build-dir journal/build --data-dir journal/data \
+    --keys-dir journal/keys --secrets-dir journal/secrets --no-step-limit --connect 7400 \
+    --eval "TesseraJournalMain runJournal: 7404 recipient: #idempotent authorityPort: 7400"
 ```
 
 It writes `tessera journal ready`. The recipient is `#idempotent` (`createIfAbsent`),
-`#nonIdempotent` or `#seenBeforeCreate`. Every call a home's leader makes is recorded before it
-is answered, and a restart replays the records. Nodes started with `journalPort:outboxQuota:`
-dispatch their homes' outbox to it; while it is down a call is answered `unavailable` and the
-items wait, until the outbox quota refuses new effects with `OutboxBacklogExceeded`.
+`#nonIdempotent` or `#seenBeforeCreate`. Every call a home's leader makes is recorded before it is
+answered, and a restart replays the records. Nodes told `journal:port:outboxQuota:` dispatch their
+homes' outbox to it; while it is down a call is answered `unavailable` and the items wait, until the
+outbox quota refuses new effects with `OutboxBacklogExceeded`.
 
 ## Starting a group of three
 
 Choose seven free loopback ports: the authority's, three peer ports and three client ports,
-listed by node id. Each node gets its own build directory and data directory, and is granted the
-other nodes' peer ports and the authority's port: a process connects only to its own listeners
-and to ports named when it starts.
+listed by node id. Each node gets directories of its own, those of its machine's steps, and is
+granted the other nodes' peer ports and the authority's port: a process connects only to its own
+listeners and to ports named when it starts.
 
 ```sh
 manytalk run --project . \
-    --build-dir nodes/1/build --data-dir nodes/1/data --no-step-limit \
+    --build-dir nodes/1/build --data-dir nodes/1/data \
+    --keys-dir nodes/1/keys --secrets-dir nodes/1/secrets --no-step-limit \
     --connect 7402 --connect 7403 --connect 7400 \
-    --eval "TesseraNodeMain runNode: 1 peerPorts: #(7401 7402 7403) \
-            clientPorts: #(7411 7412 7413) authorityPort: 7400 deployment: 'shop' \
-            root: #Shop classes: #(#Shop)"
+    --eval "(TesseraNodeMain node: 1 peerPorts: #(7401 7402 7403) \
+            clientPorts: #(7411 7412 7413) authorityPort: 7400) \
+            root: #Shop classes: #(#Shop); run"
 ```
 
 The same for nodes 2 and 3, with their own id, directories and grants. A node writes
-`tessera node <n> ready` once its loop listens, and runs until its process ends.
+`tessera node <n> ready` once its loop listens, and runs until its process ends. What else a node is
+told stands before `; run`, the same for every node: `homes:` for several homes, `scaled:`,
+`journal:port:outboxQuota:`, `givesEvidence:`.
 
-- **One deployment, one group.** The authority and every node of a group get the same
-  `deployment:`, the nodes the same root class and classes. Each node asks the authority for the
-  deployment's facts and builds the home's configuration from them — the configuration any
-  process builds from a fresh authority of the deployment, since Phase 0's authority is
-  deterministic:
-
-```smalltalk run
-| authority a b |
-authority := TesseraAuthority new setDeployment: 'shop' utf8Encoded.
-authority ensureGenesisHome.
-a := TesseraNodeMain configurationFromFacts: (authority factsOfHome: 1)
-    root: #TesseraStock classes: #(#TesseraStock).
-b := TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: 'shop' utf8Encoded)
-    deployment: 'shop' utf8Encoded root: #TesseraStock classes: #(#TesseraStock).
-{ a home = b home. a group = b group. a manifest = b manifest. a lowSerial = b lowSerial }
-"=> #(true true true true)"
-```
-
+- **The machine says which deployment** a node belongs to: node 1 runs on the machine `node-1`. The
+  node asks the authority for the deployment's facts and builds the home's configuration from them.
 - **The facts are kept**: a node caches them in its data directory (the file `deployment`) and
   starts again from that copy while the authority is down; a damaged copy, or one of another
   deployment, keeps it from starting.
-
 - **`--no-step-limit`**: a node runs until it is stopped, without the evaluation's step budget.
-- **Scaled intervals, for a gate run only**: `… classes: #(#Shop) scaled: #(6400000 60000000
-  12800000)` gives every node of the group a tick interval, `T_retire` and an inclusion lag bound
-  of its own, in microseconds, so that a completion retires within the run; report them, and keep
-  `T_retire` at 60 s or more. Under the profile's values (60 s, 1 hour, 1 hour) a node cuts its
-  first checkpoint half an hour after a completion.
+- **Scaled intervals, for a gate run only**: `scaled: #(6400000 60000000 12800000)` gives every node
+  of the group a tick interval, `T_retire` and an inclusion lag bound of its own, in microseconds,
+  so that a completion retires within the run; report them, and keep `T_retire` at 60 s or more.
+  Under the profile's values (60 s, 1 hour, 1 hour) a node cuts its first checkpoint half an hour
+  after a completion.
 - **Stopping**: `SIGTERM` or `SIGINT` ends a node; `SIGKILL` is a crash, which it survives.
 - **One process per data directory**, enforced: `run` locks its directory (the file
   `.manytalk+lock`), and a second `run` over it exits 1, `in use by another process`, before its
@@ -132,21 +164,25 @@ b := TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: 'shop' ut
 
 ## A caller
 
-A caller is any process granted the client ports (`run --connect`). Through `TesseraNodeClient`
-it asks a node for the home's facts (`hello`: timeline, home, root, the root `nil` until the
-node's replica holds it), a session's statement (`sessionFor:`), and delivers requests
-(`submit:`), status lookups (`lookUp:`) and strict queries (`query:references:`); a harness may
-also ask for the group's committed log (`entriesFrom:`):
+A caller is a process granted the client ports and the authority's (`run --connect`), on a machine
+admitted in the role of that caller. It asks the authority for its session and delivers requests
+(`submit:`), status lookups (`lookUp:`) and strict queries (`query:references:`) to a node:
 
 ```smalltalk
-| client facts statement attempt response |
-client := TesseraNodeClient connectToPort: 7411 within: 5000.
-facts := client hello.    "ask again while its root, facts at: 3, is nil"
-statement := client sessionFor: 'alice'.
+| keeper alice authority statement node facts attempt response |
+keeper := TesseraCredentialKeeper startOn: SystemData suite: TesseraSignedSuite new at: 7400
+    telling: [ :why | Transcript show: why; cr ].
+alice := TesseraTrustRecords caller: 'alice' utf8Encoded.
+authority := TesseraAuthorityClient to: keeper store issuerMachine port: 7400 role: alice
+    over: keeper connections.
+statement := authority sessionFor: 'alice'.
+node := TesseraNodeClient to: 'node-1' utf8Encoded port: 7411 role: alice
+    peerRole: (TesseraTrustRecords replicaOfGroup: 1) over: keeper connections within: 5000.
+facts := node hello.    "ask again while its root, facts at: 3, is nil"
 attempt := TesseraNodeClient attemptFor: facts send: #sellOneFor: with: { 'order-a' }
     caller: 'alice' statement: statement token: 'order-a' attempt: 1.
-response := client submit: attempt.
-client close.
+response := node submit: attempt.
+node close.
 response kind
 ```
 
@@ -156,8 +192,10 @@ response kind
   wherever they are sent: the new leader answers from the record, never by running it again.
   `TesseraNodeCaller` is a caller that does both, and keeps what it sends and receives as the
   checker's history (`tessera:testing`).
-- **Sessions come from the authority**: a node relays the request, and answers that the
-  identity authority is unavailable while it is down.
+- **Sessions come from the authority**, each to its own caller. While it is down there are no new
+  ones; those issued go on.
+- **A caller speaks for itself**: a node refuses a request under another caller's key before its
+  home sees it (§1.4).
 - **Bound every wait**: a connection, an answer, the loop over nodes; a caller with no answer
   retries later under the same key.
 
@@ -180,8 +218,10 @@ response kind
 
 ## Limits on this branch
 
-- Loopback only, and no security layer until TM7: anyone on the machine may ask for a session
-  or a lease; the authority's statements are TS-0's, signed by nothing.
+- Loopback only: a deployment's processes run on one machine until TM7's connections between
+  machines.
+- Every credential stands as long as the deployment runs: the monthly change of keys, a machine's
+  key rotation and a floor that excludes a machine come with TM7's next slices.
 - A caller closes its session at the authority's process (`TesseraAuthorityClient close:as:`);
   the homes learn of it by their own requests for certification over the same wire.
 - Every home of a deployment is in one group, a node running a replica of each.

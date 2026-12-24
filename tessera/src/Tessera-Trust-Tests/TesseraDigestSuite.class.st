@@ -51,7 +51,10 @@ TesseraDigestSuite >> publicKeyOf: aKeyName [
 
 { #category : #keys }
 TesseraDigestSuite class >> secretFrom: aMasterName info: someBytes [
-	"The name of the enrollment secret that someBytes derive from the master secret aMasterName, as a file that provisioning carried to a machine would have."
+	"The name of the enrollment secret that someBytes derive from the master secret aMasterName, as a file that provisioning carried to a machine would have: under the master name of the port the very name a trust store gives it."
+	aMasterName = TesseraTrustSuite masterSecretName ifTrue: [ | record |
+		record := TesseraTce decode: someBytes.
+		^ TesseraTrustSuite secretNameOfMachine: (record at: 5) provisioning: (record at: 6) ].
 	^ (TesseraSha384 digestOf: someBytes) inject: aMasterName into: [ :name :each | name , '.' , each printString ]
 ]
 
@@ -74,4 +77,25 @@ TesseraDigestSuite >> makeKey: aKeyName [
 { #category : #'key pairs' }
 TesseraDigestSuite >> makeRootKey: aKeyName [
 	^ self publicKeyOf: aKeyName
+]
+
+{ #category : #'enrollment codes' }
+TesseraDigestSuite >> holdsSecret: aSecretName [
+	"Every name is a secret here."
+	^ true
+]
+
+{ #category : #'enrollment codes' }
+TesseraDigestSuite >> makeSecret: aMasterName [
+	^ self
+]
+
+{ #category : #'enrollment codes' }
+TesseraDigestSuite >> deriveSecret: aSecretName from: aMasterName info: someBytes [
+	^ self
+]
+
+{ #category : #'enrollment codes' }
+TesseraDigestSuite >> destroySecret: aSecretName [
+	^ self
 ]

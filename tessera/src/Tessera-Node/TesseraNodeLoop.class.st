@@ -2,6 +2,8 @@
 
 The voters speak over channels (§6.5.4; TM7's slice 7d): my owner gives me, before I listen, the connections of my machine, which is certified as a replica of my group, and the machine identity of every voter (connections:machines:group:). I open one channel to each peer, on which I send alone, and accept one from each, on which I read alone; a new one from a voter takes the place of its older one, whose other end may have been gone for long. A peer's machine says which voter it is, and a message that names another voter as its sender ends the channel.
 
+What keeps my machine's credential current (keeper:, TesseraCredentialKeeper; slice 7f) uses my connections, and I step it in each pass.
+
 Under fencing mechanism 3 (§6.4.3; TM4's slice 4f4) my owner gives me, before I start, my voter's lease holder and the identity authority's machine and port (lease:authority:port:): the holder becomes my voter's fence and reads the clock that counts through sleep afresh whenever it is asked (TesseraLeaseHolder timer:, hood item H13; L2708). Each pass, after my peers' frames and before the voter's deadlines, I read what the authority sent on my channel to it (readAuthority): a grant the holder takes (take:) makes the voter validate what it holds durably (revalidate), so that a voter whose lease had lapsed reports again at once; a further range of the home's reservations goes to the home (rangeGranted:; TM4's slice 4f5), the answer to a request the home put on my inbox (#wantRange) that I sent on the same channel (askRange:), or lost with it; the runs closed at the authority go to the home as a simulated world gives them (worldCertified:, which ends the home's leadership where a closure's commit finds it lost; TM6's slices 6c and 6k2); a refusal is noted. After the voter's actions I take the holder's validations, which no oracle reads in a process (counted for status), and, once its due time has come, send the request the holder has due (serviceLease) — a new one, or a repeat under the same ID on Appendix A's backoff — on my channel to the authority, which I make after a backoff when I hold none; a request is asked of the holder only while that channel is open, and one lost with it is repeated on the holder's backoff. Without a holder I am TM3's plain loop. status's ninth element is { live. milliseconds remaining. validations } under a holder, nil without one.
 
 Several homes of my group (TM5's slice 5i1): homes holds { home ID. replica } for each home whose replica runs on my node, in the order the homes opened (address:peers:group:store:homes:timing:); a node of one home holds { nil. replica }, which takes every question as its one home's (address:peers:group:store:home:timing:). Each home has at most one waiting proposal (pending, by the home its proposal names; §1.2, one unresolved entry per home), so that a proposal of one home leaves another's waiting: a commit answers each whose entry it reached, leaving leadership answers them all #lost. applyThrough: and led go to every replica; a wake to the replica whose port asked for it (TesseraNodeLogPort home), or onto that home's waiting proposal alone; a further range to the home the authority's answer names (replicaOf:). The store is told the homes (TesseraFileStore homes:), so that a compaction keeps what each of them still needs.
@@ -12,7 +14,7 @@ The non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1778): w
 Class {
 	#name : #TesseraNodeLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'connections', 'machines', 'groupNumber', 'ports', 'outgoing', 'retryAt', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authorityMachine', 'authorityPort', 'authority', 'authorityRetryAt', 'leaseDueAt', 'validations', 'lookups', 'ranges', 'journalLinks' ],
+	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'connections', 'machines', 'groupNumber', 'ports', 'outgoing', 'retryAt', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authorityMachine', 'authorityPort', 'authority', 'authorityRetryAt', 'leaseDueAt', 'validations', 'lookups', 'ranges', 'journalLinks', 'keeper' ],
 	#category : 'Tessera-Node'
 }
 
@@ -233,6 +235,7 @@ TesseraNodeLoop >> pass [
 	raft timeout: self now random: random into: actions.
 	self perform: actions.
 	self serviceLease.
+	keeper isNil ifFalse: [ keeper step ].
 	self connectPeers.
 	self fireWakes.
 	self notifyHome
@@ -757,6 +760,12 @@ TesseraNodeLoop >> peerOf: aLink [
 	| machine |
 	machine := aLink channel peer machineId.
 	^ peers detect: [ :each | (machines at: each) = machine ]
+]
+
+{ #category : #connections }
+TesseraNodeLoop >> keeper: aKeeper [
+	"Before I start (TM7's slice 7f): what keeps my machine's credential current (TesseraCredentialKeeper), over the connections that I step; I step it in each pass. Without one my machine's credential lapses."
+	keeper := aKeeper
 ]
 
 { #category : #connections }

@@ -14,7 +14,10 @@
 //! `run --connect <port>` (decision T32), asks the authority for a session and the node for its
 //! home's facts, replenishes the stock under one key, retries the key and reads the count: the
 //! request runs once, its retry is answered from the record with the same receipt (§1.4), the read
-//! follows it (§2.3). The node is stopped by `SIGTERM`.
+//! follows it (§2.3). The node is stopped by `SIGTERM`. Its two machines enroll over a connection
+//! when their processes start (§6.5.3; TM7's slice 7f): the operator carries to each a public file
+//! and an enrollment secret, and no credential; a party that took a copy of the caller's secret and
+//! asks after the caller did gets nothing, and the authority says so.
 //!
 //! The second case is TM3's gate, TESSERA §8's decisive case across processes. Three node
 //! processes (`TesseraNodeMain`, slice 3c), each over a data directory of its own (H5), elect a
@@ -84,6 +87,9 @@ const LEASE_MILLIS: u64 = 20_000;
 /// The tag of the non-production journal's lines (TM6's slice 6k2).
 const JOURNAL: usize = 5;
 
+/// The tag of the lines of a party that asks for the caller's credential with a copy of its secret.
+const THIEF: usize = 6;
+
 /// The outbox quota of the drain case, in bytes, for the home and its group alike: a sale's item
 /// is charged 168 bytes, so two pending items fit and a third is refused (TM6's slice 6k2).
 const DRAIN_QUOTA: u64 = 420;
@@ -152,8 +158,9 @@ const MACHINES: [(&str, &str); 5] = [
 
 /// A deployment to which the operator's steps gave its keys and credentials, in a directory of its
 /// own: the image that every step ran from, and for every machine `<machine>-data`, its data
-/// directory, and `<machine>-keys`, that of its private keys. Removed when the last case that uses
-/// it has ended.
+/// directory, `<machine>-keys`, that of its private keys, and `<machine>-secrets`, that of its
+/// enrollment secrets, empty but where machines enroll. Removed when the last case that uses it has
+/// ended.
 struct Deployed {
     dir: PathBuf,
 }
@@ -177,16 +184,10 @@ impl Deployed {
         deployed
     }
 
-    /// The steps in the order of `TesseraTrustSetup`'s class comment, for a group of `voters`: the
-    /// first builds the image, and what one machine does not depend on another for runs side by
-    /// side. The operator compares two digests by eye, and so does the harness.
-    fn new(
-        tessera: &Path,
-        corpus: &Path,
-        name: &str,
-        voters: usize,
-        machines: &[(&str, &str)],
-    ) -> Deployed {
+    /// The root's first step, which builds the image, and the authority's: the deployment, and the
+    /// digest of the root's public key, which the operator compares by eye wherever it is carried,
+    /// and so does the harness; and that of the issuer's request.
+    fn begin(tessera: &Path, corpus: &Path, name: &str) -> (Deployed, String, String) {
         let deployed = Deployed { dir: scratch(name) };
         let dir = deployed.dir.as_path();
         let (data, keys) = directories(dir, "root");
@@ -216,6 +217,82 @@ impl Deployed {
         let (seen, request) = begun.split_once("; ").expect("two digests");
         assert_eq!(seen, root, "the trust root's digest at the authority");
         carry(dir, "issuer.req", "authority", "root");
+        let request = request.to_string();
+        (deployed, root, request)
+    }
+
+    /// A deployment whose machines enroll in band (§6.5.3, 'Provisioning'; TM7's slice 7f): the
+    /// authority's process holds the enrollment master secret, and the operator carries to each
+    /// machine its provisioning, which is public, and its secret, which is not, and which leaves the
+    /// authority's directory then. No machine holds a credential before its process starts.
+    fn enrolling(
+        tessera: &Path,
+        corpus: &Path,
+        name: &str,
+        voters: usize,
+        machines: &[(&str, &str)],
+    ) -> Deployed {
+        let (deployed, root, request) = Deployed::begin(tessera, corpus, name);
+        let dir = deployed.dir.as_path();
+        let certified = deployed.step(
+            dir,
+            "root",
+            "TesseraTrustSetup here certifyIssuer: 'issuer.req'",
+        );
+        assert_eq!(certified, request, "the request's digest");
+        carry(dir, "issuer.cert", "root", "authority");
+        let expected: String = machines
+            .iter()
+            .map(|(machine, roles)| format!("; expect: '{machine}' roles: {roles}"))
+            .collect();
+        deployed.step(
+            dir,
+            "authority",
+            &format!(
+                "{}; makeEnrollmentSecret{expected}",
+                begin_issuer(voters, 1)
+            ),
+        );
+        std::thread::scope(|scope| {
+            for (machine, _) in machines {
+                let (steps, root) = (&deployed, &root);
+                scope.spawn(move || {
+                    carry(dir, &format!("{machine}.prov"), "authority", machine);
+                    carry_secret(dir, &format!("{machine}.p1"), machine);
+                    let taken = steps.step(
+                        dir,
+                        machine,
+                        &format!("TesseraTrustSetup here takeIn: '{machine}.prov'"),
+                    );
+                    let wanted = format!("{root}; the secret {machine}.p1 is here");
+                    assert_eq!(taken, wanted, "the provisioning at {machine}");
+                });
+            }
+        });
+        let forgotten: Vec<String> = machines
+            .iter()
+            .map(|(machine, _)| format!("forget: '{machine}.p1'"))
+            .collect();
+        deployed.step(
+            dir,
+            "authority",
+            &format!("TesseraTrustSetup here {}", forgotten.join("; ")),
+        );
+        deployed
+    }
+
+    /// The steps in the order of `TesseraTrustSetup`'s class comment, for a group of `voters`, every
+    /// credential given out of band; what one machine does not depend on another for runs side by
+    /// side.
+    fn new(
+        tessera: &Path,
+        corpus: &Path,
+        name: &str,
+        voters: usize,
+        machines: &[(&str, &str)],
+    ) -> Deployed {
+        let (deployed, root, request) = Deployed::begin(tessera, corpus, name);
+        let dir = deployed.dir.as_path();
         let steps = &deployed;
         std::thread::scope(|scope| {
             let certified = scope.spawn(|| {
@@ -281,6 +358,7 @@ impl Deployed {
             .args(["run", "--image", self.image().to_str().unwrap()])
             .args(["--no-step-limit", "--data-dir", data.to_str().unwrap()])
             .args(["--keys-dir", keys.to_str().unwrap()])
+            .args(["--secrets-dir", secrets(dir, machine).to_str().unwrap()])
             .args(more);
         command
     }
@@ -318,6 +396,25 @@ fn directories(dir: &Path, machine: &str) -> (PathBuf, PathBuf) {
         dir.join(format!("{machine}-data")),
         dir.join(format!("{machine}-keys")),
     )
+}
+
+/// The directory of enrollment secrets of `machine` under `dir`.
+fn secrets(dir: &Path, machine: &str) -> PathBuf {
+    dir.join(format!("{machine}-secrets"))
+}
+
+/// The operator carries the enrollment secret `name` from the authority's machine to `machine`, into
+/// a directory of its user's alone: `run` refuses any other.
+fn carry_secret(dir: &Path, name: &str, machine: &str) {
+    use std::os::unix::fs::DirBuilderExt;
+    let to = secrets(dir, machine);
+    if !to.is_dir() {
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&to)
+            .expect("a directory of secrets");
+    }
+    std::fs::copy(secrets(dir, "authority").join(name), to.join(name)).expect("a secret to carry");
 }
 
 /// The authority's step that begins its journal, with the genesis of a group of `voters` and of
@@ -392,7 +489,8 @@ fn stop(mut child: Child) -> std::process::ExitStatus {
 
 /// Decision T21's moment: a caller in one process and a home served by a node in another exchange a
 /// request, its retry and a read over a channel. The deployment has one voter; the node and the
-/// caller are built from the project where they run, as an operator starts them.
+/// caller are built from the project where they run, as an operator starts them, and enroll as they
+/// start. Then a third party asks with a copy of the caller's secret and a key of its own.
 #[test]
 fn two_processes_exchange_a_request() {
     use std::os::unix::process::ExitStatusExt;
@@ -401,7 +499,7 @@ fn two_processes_exchange_a_request() {
     };
     let alice = "{ TesseraTrustRecords caller: 'alice' utf8Encoded }";
     let machines = [("node-1", REPLICA), ("caller", alice)];
-    let deployed = Deployed::new(&tessera, &corpus, "exchange-deployment", 1, &machines);
+    let deployed = Deployed::enrolling(&tessera, &corpus, "exchange-deployment", 1, &machines);
     with_fresh_ports_on_a_taken_port("exchange", |dir| {
         let dir = dir.to_path_buf();
         deployed.equip(&dir);
@@ -423,6 +521,7 @@ fn two_processes_exchange_a_request() {
             );
             command
                 .args(["--keys-dir", keys.to_str().unwrap()])
+                .args(["--secrets-dir", secrets(&dir, machine).to_str().unwrap()])
                 .args(more);
             command
         };
@@ -476,6 +575,50 @@ fn two_processes_exchange_a_request() {
             errors(&dir)
         );
         assert_eq!(status.signal(), Some(15), "the node: {status:?}");
+        assert!(
+            !seen.iter().any(|line| line.contains("contested")),
+            "nobody was refused yet: {seen:#?}"
+        );
+        // §6.5.3, 'What a disclosed secret can do': after the first enrollment, nothing.
+        std::fs::create_dir_all(directories(&dir, "thief").0).expect("a data directory");
+        copy_directory(&secrets(&dir, "caller"), &secrets(&dir, "thief"));
+        std::fs::copy(
+            directories(&dir, "caller").0.join("caller.prov"),
+            directories(&dir, "thief").0.join("caller.prov"),
+        )
+        .expect("the public file");
+        deployed.step(
+            &dir,
+            "thief",
+            "TesseraTrustSetup here takeIn: 'caller.prov'",
+        );
+        processes.0.push(Some(start(
+            &deployed,
+            &dir,
+            ("thief", THIEF),
+            &[authority.parse().unwrap()],
+            &exchange,
+            &lines,
+        )));
+        for (tag, said) in [
+            (
+                AUTHORITY,
+                "tessera authority: the machine caller is contested",
+            ),
+            (THIEF, "no credential was issued"),
+        ] {
+            assert!(
+                wait_for_line(
+                    &received,
+                    Duration::from_secs(20),
+                    &mut seen,
+                    |from, line| from == tag && line.contains(said)
+                )
+                .is_some(),
+                "{said}: {seen:#?}\n{}",
+                errors(&dir)
+            );
+        }
         for name in ["node-1", "caller"] {
             assert!(
                 dir.join(name).join("Tessera.mtimage").is_file(),
@@ -671,16 +814,26 @@ fn start_authority(
 }
 
 /// Starts the non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1778), a test
-/// journal and an idempotent test recipient, listening on `port`, its lines tagged `JOURNAL`. Its
-/// records are in its data directory, so that a restart replays them.
+/// journal and an idempotent test recipient, listening on `port`, its lines tagged `JOURNAL`; its
+/// machine renews its credential at the authority's port. Its records are in its data directory, so
+/// that a restart replays them.
 fn start_journal(
     deployed: &Deployed,
     dir: &Path,
-    port: u16,
+    (port, authority): (u16, u16),
     lines: &Sender<(usize, String)>,
 ) -> Child {
-    let eval = format!("TesseraJournalMain runJournal: {port} recipient: #idempotent");
-    start(deployed, dir, ("journal", JOURNAL), &[], &eval, lines)
+    let eval = format!(
+        "TesseraJournalMain runJournal: {port} recipient: #idempotent authorityPort: {authority}"
+    );
+    start(
+        deployed,
+        dir,
+        ("journal", JOURNAL),
+        &[authority],
+        &eval,
+        lines,
+    )
 }
 
 /// Starts node `id` (1 to 3) of the group, granted the other nodes' peer ports and the identity
@@ -1730,7 +1883,7 @@ fn start_drain_group(deployed: &Deployed, dir: &Path) -> DrainGroup {
             }
             let child = start_authority(deployed, dir, authority, &lines);
             processes.0.push(Some(child));
-            let child = start_journal(deployed, dir, journal, &lines);
+            let child = start_journal(deployed, dir, (journal, authority), &lines);
             processes.0.push(Some(child));
         }
         let deadline = Instant::now() + Duration::from_secs(300);
@@ -1842,7 +1995,7 @@ fn the_outbox_drains_across_the_journals_restart() {
                 errors(&dir)
             ),
         }
-        processes.0[4] = Some(start_journal(&deployed, &dir, journal, &lines));
+        processes.0[4] = Some(start_journal(&deployed, &dir, (journal, authority), &lines));
         let Some((_, answer)) = wait_for_line(
             &received,
             Duration::from_secs(600),

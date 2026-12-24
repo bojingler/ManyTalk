@@ -12,11 +12,11 @@ Class {
 { #category : #calling }
 TesseraNodeExample class >> exchangeWithNode: aMachineName port: aPort authorityPort: anAuthorityPort [
 	"The exchange, with the node on the machine aMachineName: a line saying what was answered."
-	| store connections alice authority statement client facts first again read |
-	store := TesseraTrustStore standingOn: SystemData suite: TesseraSignedSuite new.
-	connections := TesseraConnections trust: store trust.
+	| keeper connections alice authority statement client facts first again read |
+	keeper := TesseraCredentialKeeper startOn: SystemData suite: TesseraSignedSuite new at: anAuthorityPort telling: [ :why | Transcript show: why; cr ].
+	connections := keeper connections.
 	alice := TesseraTrustRecords caller: 'alice' utf8Encoded.
-	authority := TesseraAuthorityClient to: store issuerMachine port: anAuthorityPort role: alice over: connections within: 20000.
+	authority := TesseraAuthorityClient to: keeper store issuerMachine port: anAuthorityPort role: alice over: connections within: 20000.
 	authority isNil ifTrue: [ ^ 'no channel to the authority at port ' , anAuthorityPort printString ].
 	statement := authority sessionFor: 'alice'.
 	authority close.

@@ -144,25 +144,25 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
 - **Retirement**: `withRetirementAfter: micros inclusionLag: micros` in `configure:` scales
   `T_retire` (at least 60 s) and the inclusion lag bound; a completion then retires on its own and
   answers `#retiredRequest`; `ask: #inclusionLags` is the lag measured.
-- **Sessions**: `close: aSessionClose at: node` delivers a request to close a session — a
-  caller's, or the authority's certification relayed (requester `nil`); the authority's
-  `sessionLifetime:` scales `T_session` (at least 60 s) and `closeExpiredAt:` reads its clock
-  from the world's time (`self now * 1000`) and answers the certifications of the sessions it
-  closed (the authority also closes an expired session before any other act of it answers);
-  `closedRunsFrom:limit:` answers the runs closed at or above an ID, `certificationFrom:to:` a
-  closed range's certification, and `openSessionsBound:` scales Appendix A's 100,000; the leader
-  asks for certification itself (`withCertificationEvery:count:` in `configure:` scales it;
-  `certificationReport` at its replica, `#certified` in `ask: #authorityLog`); a key of a closed session answers `#closedSession`, and after its compaction
-  (`T_retire` after the closure's inclusion) `#sessionRetired` with a `disposition`;
-  `withDispositionsFor:bound:` in `configure:` scales the disposition period (at least 60 s)
-  and bound.
+- **Sessions**: `close: aSessionClose at: node` delivers a request to close a session — a caller's,
+  or the authority's certification relayed (requester `nil`); the authority's `sessionLifetime:`
+  scales `T_session` (at least 60 s) and `closeExpiredAt:` reads its clock from the world's time
+  (`self now * 1000`) and answers the certifications of the sessions it closed (the authority also
+  closes an expired session before any other act of it answers); `closedRunsFrom:limit:` answers the
+  runs closed at or above an ID, `certificationFrom:to:` a closed range's certification, and
+  `openSessionsBound:` scales Appendix A's 100,000; the leader asks for certification itself
+  (`withCertificationEvery:count:` in `configure:` scales it; `certificationReport` at its replica,
+  `#certified` in `ask: #authorityLog`); a key of a closed session answers `#closedSession`, and
+  after its compaction (`T_retire` after the closure's inclusion) `#sessionRetired` with a
+  `disposition`; `withDispositionsFor:bound:` in `configure:` scales the disposition period (at
+  least 60 s) and bound.
 - **Storage**: `storeQuota` (a subclass's, Appendix A's Q scaled) shrinks each voter's store, so
   that the quotas fill (§2.4): a home's log and what its next copy can take an eighth of Q, the
   group's homes together 70%, reclamation control 10%, readiness 5%, each from its own; a home at
-  its quota is still read until its log alone fills it; past its share a write answers `#notAdmitted`
-  (`ResourceExhausted`), a lookup or a retry of a recorded key `#outcomeUnknown`, a query
-  `#unavailable` (`resourceExhausted`); `storage` reads each
-  store's bytes by class, and the world's log notes `#exhausted`.
+  its quota is still read until its log alone fills it; past its share a write answers
+  `#notAdmitted` (`ResourceExhausted`), a lookup or a retry of a recorded key `#outcomeUnknown`, a
+  query `#unavailable` (`resourceExhausted`); `storage` reads each store's bytes by class, and the
+  world's log notes `#exhausted`.
 - **Several homes** (§1.1.2): `newHomeConfiguration` has the case's authority issue a further
   home and its ranges, `openHome:` records it in the world's static directory (`ask:
   #directory`) and opens it in the same group, answering its root or a refusal (`#alreadyOpen`,
@@ -325,11 +325,12 @@ a kill at any moment is a crash at whatever point the node had reached; to choos
 a simulated group (`arm:at:`). The harness and the caller keep step through the caller's
 Transcript lines. The caller, `TesseraNodeCaller`, keeps every delivery it makes, every reply it
 gets and every fault it sees, and at the end the group's committed log (`entriesFrom:`), as the
-checker's history; the checker written apart from the implementation must accept it. Each
-process builds its own image, so a run takes about three minutes; a failure prints every node's
-standard error, where a node that ended says why.
+checker's history; the checker written apart from the implementation must accept it. The harness
+first takes the operator's steps, so that every process has keys and a credential of its own
+(`tessera:operating`); all processes run from the one image that the first step built. A failure
+prints every node's standard error, where a node that ended says why.
 
-A case of retirement starts the nodes with scaled intervals (`runNode:…scaled: #(6400000
+A case of retirement starts the nodes with scaled intervals (`scaled: #(6400000
 60000000 12800000)`: ticks, `T_retire`, the inclusion lag bound, in microseconds; report them),
 retries a committed key every 2 s until it is answered `retiredRequest` with its disposition,
 and reads that it ran once. Nodes drop the log's prefix a qualifying checkpoint covers, so its
@@ -339,7 +340,7 @@ caller that waits minutes runs with `--no-step-limit`. The checker judges the hi
 version 2): a retirement stands only after verified inclusion and `T_retire` by the ledger.
 
 A case of staging across homes (`staging_across_homes`) starts the authority with `homes: 2`
-and each node with a replica of each home (`runNode:…homes:scaled:`, `{ rootName. classNames }`
+and each node with a replica of each home (`homes:`, `{ rootName. classNames }`
 each). Its caller names the home of every delivery (`TesseraNodeCaller atHome:`), declares reads
 (`submit:with:reading:token:as:within:`) and writes the history in version 3
 (`writeHistory:configurations:entries:`). Use roots whose operation specification the checker
