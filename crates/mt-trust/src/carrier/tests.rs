@@ -454,19 +454,30 @@ fn an_initiator_that_offers_another_group_suite_or_scheme_is_refused() {
     });
     let why = refused(open(&initiator, &responder));
     assert!(why.contains("NoSignatureSchemesInCommon"), "{why}");
-    // An initiator that offers more is served with the one of each.
-    let initiator = initiator_of(|provider| {
-        provider.kx_groups = vec![&provider::X25519MlKem768, &X25519_ALONE];
-        provider.cipher_suites = vec![
-            SupportedCipherSuite::Tls13(&OTHER_SUITE),
-            SupportedCipherSuite::Tls13(&provider::SUITE),
-        ];
-    });
-    let (a, _) = open(&initiator, &responder).unwrap();
-    assert_eq!(
-        a.0.negotiated_key_exchange_group().unwrap().name(),
-        NamedGroup::X25519MLKEM768
-    );
+    // One that offers the right ones and another beside them is refused too.
+    let beside: [fn(&mut CryptoProvider); 3] = [
+        |provider| provider.kx_groups = vec![&provider::X25519MlKem768, &X25519_ALONE],
+        |provider| {
+            provider.cipher_suites = vec![
+                SupportedCipherSuite::Tls13(&provider::SUITE),
+                SupportedCipherSuite::Tls13(&OTHER_SUITE),
+            ];
+        },
+        |provider| {
+            let algorithms = &mut provider.signature_verification_algorithms;
+            algorithms.mapping = Box::leak(Box::new([
+                (SignatureScheme::ED25519, algorithms.all),
+                (SignatureScheme::ECDSA_NISTP256_SHA256, algorithms.all),
+            ]));
+        },
+    ];
+    for more in beside {
+        let why = refused(open(&initiator_of(more), &responder));
+        assert!(
+            why.contains("no server certificate chain resolved"),
+            "{why}"
+        );
+    }
 }
 
 pub(super) fn responder_of(change: impl FnOnce(&mut CryptoProvider)) -> Responder {

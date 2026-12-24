@@ -420,8 +420,9 @@ from or written to. Nothing is registered with the system, so nothing has to be 
 function; `keys::KeyPairs` and `keys::Secrets` are the two directories, each locked for its process,
 whose keys are read for one operation and zeroized after it; `carrier::Initiator` and
 `carrier::Responder` make the two ends of a TLS 1.3 connection with one group, one cipher suite and
-one signature scheme, without its socket. It forbids `unsafe`, takes its entropy from `mt-net`, and
-no other crate names an algorithm.
+one signature scheme, without its socket, and the responder refuses an initiator that offers another
+beside them. It forbids `unsafe`, takes its entropy from `mt-net`, and no other crate names an
+algorithm.
 
 **The carrier's seam** (slice tessera-carrier). `mt-net` moves a secured connection's bytes and knows
 no TLS: its trait `Carrier` is a state machine that takes what the socket read, gives what the socket

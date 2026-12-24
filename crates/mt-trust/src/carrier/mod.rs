@@ -8,7 +8,7 @@
 //! | R9.4 | Here |
 //! |---|---|
 //! | TLS 1.3 alone | the library is built without TLS 1.2, and both ends name the one version |
-//! | group `X25519MLKEM768`, suite `TLS_AES_256_GCM_SHA384` | the provider holds nothing else |
+//! | group `X25519MLKEM768`, suite `TLS_AES_256_GCM_SHA384` | the provider holds nothing else, and the responder refuses an initiator that offers anything beside them |
 //! | signature scheme `ed25519` | the only one signed with, offered and accepted |
 //! | no early data, no pre-shared key, no resumption | the initiator keeps no session; the responder gives no ticket, keeps no session and accepts no early data |
 //! | the responder's certificate is self-signed over a key made for the carrier | made with the [`Responder`], from fresh entropy, and in no key directory, so it is no credential's |
@@ -36,8 +36,8 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 use rustls::{
-    ClientConfig, ClientConnection, Connection, DigitallySignedStruct, Error, ServerConfig,
-    ServerConnection, SignatureScheme, Tls13CipherSuite,
+    ClientConfig, ClientConnection, Connection, DigitallySignedStruct, Error, NamedGroup,
+    ServerConfig, ServerConnection, SignatureScheme, Tls13CipherSuite,
 };
 
 use crate::TrustError;
@@ -347,14 +347,28 @@ impl ServerCertVerifier for NoEvidence {
     }
 }
 
-/// The responder's one certificate, whatever the initiator says.
+/// The responder's one certificate, for an initiator that offers nothing beside the suite.
+///
+/// The library refuses one that offers no algorithm of the suite, and would serve one that offers
+/// another beside it. That one is refused here: §7.10 ("Suite conformance") wants a peer refused
+/// that offers an algorithm outside the suite, and R9.4 has both sides offer the one group and the
+/// one cipher suite only.
 #[derive(Debug)]
 struct One(Arc<CertifiedKey>);
 
 impl ResolvesServerCert for One {
-    fn resolve(&self, _: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        Some(Arc::clone(&self.0))
+    fn resolve(&self, hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        let groups = hello.named_groups().unwrap_or_default();
+        let more = offers_beside(groups, &NamedGroup::X25519MLKEM768)
+            || offers_beside(hello.cipher_suites(), &provider::SUITE.common.suite)
+            || offers_beside(hello.signature_schemes(), &SignatureScheme::ED25519);
+        (!more).then(|| Arc::clone(&self.0))
     }
+}
+
+/// Whether `offered` holds `ours` and something beside it.
+fn offers_beside<T: PartialEq>(offered: &[T], ours: &T) -> bool {
+    offered.len() > 1 && offered.contains(ours)
 }
 
 #[cfg(test)]
