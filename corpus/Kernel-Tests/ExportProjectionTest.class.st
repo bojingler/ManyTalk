@@ -343,6 +343,24 @@ ExportProjectionTest >> testOnlyAnArrayHoldsTheElementsOfACollection [
 ]
 
 { #category : #tests }
+ExportProjectionTest >> testABoundedSequenceFieldTakesAnArrayAlone [
+	"A projection's #boundedSequence field lists a read-only Array element by element; any other
+	object is described by the projection's own rule, as itself where it may cross and otherwise
+	explicitly — never as an Array of its slots (an Interval's first, last and step)."
+	| class items |
+	class := ValueClass named: #ProjectionSequenceValue fields: #(held items) equalityKey: #(items) constraints: nil
+		exportProjection: { #fields -> { #items -> #boundedSequence } }.
+	items := [ :anObject | (self describe: (class fromFields: { OrderedCollection new. anObject })) fieldAt: #items ].
+	self assert: (items value: #(1 2 3)) equals: { 1. 2. 3 }.
+	{ 1 to: 5 by: 2. 3 @ 4. 1 / 2. #key -> 7 } do: [ :each |
+		self assert: (items value: each) class == each class description: each printString.
+		self assert: (items value: each) equals: each ].
+	self assert: (items value: (Array with: 5 with: 6)) className == #Array.
+	self assert: (items value: #key -> (OrderedCollection with: 4)) className == #Association.
+	self assert: (items value: #key -> (OrderedCollection with: 4)) hasNoProjection
+]
+
+{ #category : #tests }
 ExportProjectionTest >> testNodeBudgetTruncates [
 	"ProjectionNodeBudgetFixture declares #nodes 6, counting every description and every encoded
 	value: the fixture (1), its items field (2), the collection's description (3) and three

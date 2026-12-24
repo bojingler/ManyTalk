@@ -490,6 +490,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `awaitAt:put:` then waited for an ordinary borrow, and the borrower lent the storage on inside a
   transaction of its own, the two waited for each other for ever. The transaction now stops holding
   them back while it waits for a borrow. In 0.9.2 too.
+- **A `Warning` or `Notification` forwarded inside `atomicNested:` aborts the enclosing transaction**
+  (§18.1; ADR-019 L.1). Forwarded with `pass`, `outer` or `signal` and accepted by no handler of the
+  transaction, it left the nested block alone: the enclosing transaction ran its default action and
+  committed without the nested block's part, and a handler outside was never asked. An `Error` was
+  not concerned, nor a transaction without `atomicNested:`. In 0.9.2 and before.
+- **A cancelled test run loses no running test.** A cancel that arrived after `TestRunner` had spawned
+  a test's process and before it held the task ended the run without cancelling the test, which went
+  on unnamed by the run (`stillRunning`). A cancel may be delivered at any scheduling safe point
+  (§8.2); in a cleanup it waits (§8.4), so the runner spawns there. In 0.9.2 and before. A program
+  that must not lose a task does the same (since 0.9.1), within the block whose cleanup cancels the
+  task: `[ [] ensure: [ task := Task execute: [ … ] ]. … ] ensure: [ task ifNotNil: [ task cancel ] ]`.
 
 ## [0.9.2] - 2026-12-24
 

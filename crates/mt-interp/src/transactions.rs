@@ -286,7 +286,7 @@ use mt_process::{
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{rt_set_bookkeeping_slot, rt_slot, small};
 use crate::unwind::Forwarder;
-use crate::{Interpreter, Step, VmError};
+use crate::{Interpreter, NonResumable, Step, VmError};
 
 /// The session's transaction totals as one worker counts them (slice WS-E11; ADR-019 N as
 /// amended; §31: "attempts and retries; conflict metadata"): relaxed, an implementation
@@ -2774,6 +2774,9 @@ impl Interpreter {
     /// not forwarded either. `pass` and `outer` of that one do not come here: they cross (§18.5).
     /// What crossed a layer in this way was forwarded by a handler of the attempt, whose search
     /// goes on in it with the reconstruction (`NativeKind::Forwarded`): that one crosses too.
+    /// The abort of an `atomicNested:` block takes the forwarding handler's activation with it, and
+    /// its reconstruction is still the forwarded exception for the attempt around it: it crosses
+    /// that one's boundary too ([`signalled_by_an_abort`](Self::signalled_by_an_abort)).
     pub(crate) fn stays_inside_attempt(
         &self,
         heap: &Heap,
@@ -2786,15 +2789,31 @@ impl Interpreter {
         {
             return false;
         }
-        let forwarded = |frame: &mt_process::Frame| {
+        let crossed_a_layer = |frame: &mt_process::Frame| {
             matches!(frame.kind, FrameKind::Native(NativeKind::Forwarded { exception: crossed, .. })
                 if crossed == exception)
         };
-        !process.frames[boundary..].iter().any(forwarded)
-            && !process
+        let forwarded = process.frames[boundary..].iter().any(crossed_a_layer)
+            || process
                 .find_handler(exception)
                 .and_then(|activation| process.live_index(activation.handler))
-                .is_some_and(|handler| handler > boundary)
+                .is_some_and(|handler| handler > boundary);
+        !forwarded && !self.signalled_by_an_abort(process, exception, boundary)
+    }
+
+    /// Whether the abort of a nested attempt above the boundary frame at `boundary` signalled
+    /// `exception`, its reconstruction, at the `atomicNested:` send, and that signal still runs:
+    /// the exception is recorded as reconstructed at an abort boundary, and its `signal` stands on
+    /// the continuation [`signal_existing`](Self::signal_existing) pushed. The same exception
+    /// signalled again by the program stands on the program's own frame.
+    fn signalled_by_an_abort(&self, process: &Process, exception: Oop, boundary: usize) -> bool {
+        self.non_resumable_kind(exception) == Some(NonResumable::Boundary)
+            && process.frames[boundary + 1..].windows(2).any(|pair| {
+                matches!(
+                    pair[0].kind,
+                    FrameKind::Native(NativeKind::AfterFault(FaultCompletion::PushValue))
+                ) && pair[1].receiver == exception
+            })
     }
 
     /// The arrival at `#atomicAbortIntercepted` (ADR-019 P, L.1; WS-T1.3): an exception crossing

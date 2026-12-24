@@ -444,6 +444,32 @@ TestRunnerTest >> testACancelledRunLeavesATestWhoseCleanupNeverEnds [
 ]
 
 { #category : #'tests - tools' }
+TestRunnerTest >> testACancelBetweenTheSpawnAndItsAnswerLosesNoTest [
+	"A run cancelled when its test runs already and the runner does not hold the test's task yet (a scheduling safe point, §8.2): the cancel waits until it does, so the run ends with the test cancelled and, its cleanup held, in stillRunning, where the test went on unknown to the run."
+	| gate ended var task var outcome |
+	gate := SharedStorage size: 2 initial: nil.
+	ended := SharedStorage size: 1 initial: nil.
+	outcome := nil.
+	LastingCleanupFixture hold: #waiting.
+	[ task := Task execute: [ | runner |
+		runner := TestRunnerSpawnProbe isolated beHygienic limitMillis: LastingCleanupFixture parkMillis * 2 clock: SystemClock; graceMillis: 0; gate: gate; yourself.
+		[ runner runCases: { LastingCleanupFixture selector: #testParksAndCleansUpWhenHeld } ]
+			ensure: [ ended at: 1 put: runner stillRunning size ].
+		true ].
+	[ (gate at: 1) notNil and: [ LastingCleanupFixture bodyRuns ] ] whileFalse: [ Processor yield ].
+	task cancel.
+	gate at: 2 put: true.
+	outcome := task awaitOutcome ]
+		ensure: [
+			"The runner looks for it in a cleanup, which nothing else ends."
+			gate at: 2 put: true.
+			LastingCleanupFixture release ].
+	self assert: outcome isCancelled.
+	self assert: 1 equals: (ended at: 1).
+	self awaitNoLastingCleanup
+]
+
+{ #category : #'tests - tools' }
 TestRunnerTest >> testATestWithoutANameIsLeftOnceItsProcessIsShown [
 	"Slice WS-LIM: a test the runner leaves whose process has no name, as most have none, waiting and computing alike: the first look that shows the process ends the looks — a missing name used to read as a process not shown, for all thousand of them —, and stillRunning lists its pid under its owner's name."
 	LastingCleanupFixture kinds do: [ :kind | | runner var result item |

@@ -1466,7 +1466,13 @@ decision on open question 9 added to the Foundation (roadmap D33):
   marker. That is the test, and the boundary begins the final abort as for an `Error` below. A new
   exception signalled inside a handler block is not forwarded: it is treated like any other
   exception signalled inside the attempt, so a handler that reports a warning and carries on does
-  not abort its transaction.
+  not abort its transaction. *Amended after 0.9.2:* the abort of an `atomicNested:` block takes the
+  forwarding handler's activation with it, and its reconstruction crossed no further boundary: the
+  enclosing transaction ran the default action and committed without the layer's part. A handler in
+  a layer is within the enclosing transaction (§18.1), so the reconstruction a layer's abort signals
+  is a forwarded exception there. The test is the record of the boundary (L.5) and the abort's own
+  continuation (`AfterFault`) under the running `signal` (`Interpreter::signalled_by_an_abort`); the
+  same exception signalled again by the program is not forwarded.
 - **Every other exception crosses.** An `Error`, SUnit's `TestFailure` and `TestSkipped`, a plain
   `Exception` — any exception but a `Warning` or `Notification` — that no in-scope handler accepted
   is intercepted before any handler-selection predicate of the receiving domain runs (§18.2: "when

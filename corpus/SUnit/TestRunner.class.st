@@ -447,7 +447,8 @@ TestRunner >> runCaseIsolated: aTestCase named: aQualifiedName [
 	outcome := nil.
 	passedLimit := false.
 	left := nil.
-	[ task := self spawnCase: aTestCase class selector: aTestCase selector stackInto: cell named: (self processNameFor: aQualifiedName).
+	[ "In a cleanup, where a cancel waits (§8.4): one delivered between the spawn and the assignment, a scheduling safe point (§8.2), would lose the running test."
+	  [] ensure: [ task := self spawnCase: aTestCase class selector: aTestCase selector stackInto: cell named: (self processNameFor: aQualifiedName) ].
 	  passedLimit := limitMillis notNil and: [ clock notNil and: [ (self hasSettled: task observation within: limitMillis) not ] ].
 	  passedLimit ifFalse: [ outcome := task observation awaitOutcome ] ]
 		ensure: [
@@ -498,15 +499,19 @@ TestRunner >> spawnCase: testClass selector: aSymbol stackInto: aCellOrNil named
 { #category : #limits }
 TestRunner >> hasSettled: aFuture within: milliseconds [
 	"Wait until aFuture has settled, at most milliseconds on my clock (the scheduler's without one); answer whether it has (slice WS-LIM). I wait for a Task that waits for aFuture, and a watchdog Task cancels that one once the time passed: a Task may be cancelled while my own process may not, in a cleanup of mine, where the wait is no cancellation point (§8.4). Both have ended when I answer."
-	| waiter var watchdog |
+	| var waiter var watchdog |
 	aFuture isPending ifFalse: [ ^ true ].
-	waiter := TestRunner awaitSettlementOf: aFuture.
+	waiter := nil.
 	watchdog := nil.
-	[ watchdog := TestRunner cancel: waiter cancellation after: milliseconds on: clock named: self watchdogName.
+	[ "Spawned in a cleanup, so that no cancel comes between a spawn and its assignment (runCaseIsolated:named:)."
+	  [] ensure: [
+		waiter := TestRunner awaitSettlementOf: aFuture.
+		watchdog := TestRunner cancel: waiter cancellation after: milliseconds on: clock named: self watchdogName ].
 	  waiter observation awaitOutcome ]
 		ensure: [
-			waiter cancel.
-			waiter observation awaitOutcome.
+			waiter isNil ifFalse: [
+				waiter cancel.
+				waiter observation awaitOutcome ].
 			watchdog isNil ifFalse: [
 				watchdog cancel.
 				watchdog observation awaitOutcome ] ].

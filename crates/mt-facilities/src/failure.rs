@@ -855,14 +855,17 @@ impl Encoder<'_> {
         Ok(Ok(attempt!(self.carry(interp, heap, process, cut)).ok()))
     }
 
-    /// Whether `value` is a `#boundedSequence` (§19.11.4): what it is for a restart's declaration.
+    /// Whether `value` is what a `#boundedSequence` declares (§19.11.4), as for a restart's
+    /// declaration: an array literal or a read-only Array. Any other object with pointer slots — an
+    /// Interval, a Point, an Association, a transfer unit — is no sequence of its slots, and
+    /// exporting them as one would present a wrong value as faithful (§19.11.7).
     pub(crate) fn is_sequence(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
         declarations::is_sequence(interp, heap, value)
     }
 
-    /// A read-only sequence of admissible elements: a fresh read-only Array of at most
-    /// `sequence_len` of them, each copied out of an aborted attempt's chunks at an abort
-    /// boundary.
+    /// A sequence of admissible elements ([`is_sequence`](Self::is_sequence)): a fresh
+    /// read-only Array of at most `sequence_len` of them, each copied out of an aborted attempt's
+    /// chunks at an abort boundary.
     fn encode_sequence(
         &mut self,
         interp: &mut Interpreter,

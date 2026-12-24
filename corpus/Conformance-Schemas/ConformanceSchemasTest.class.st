@@ -183,7 +183,16 @@ ConformanceSchemasTest >> testValuePayloadSurvivesWithNonKeyField [
 	self assert: d isOmitted.
 	d := FailureDescription of: (ConformancePayloadFailure new setPayload: 1 -> 2 reference: nil items: (Array new: 2); yourself).
 	self assert: d isDescriptive.
-	self assert: d isOmitted
+	self assert: d isOmitted.
+	"A sequence is an Array: another completed value is none, whose slots would arrive as its
+	elements — an Interval's first, last and step."
+	{ 1 to: 5 by: 2. 3 @ 4. 1 / 2. #key -> 7. 'text'. 7 } do: [ :each |
+		d := FailureDescription of: (ConformancePayloadFailure new setPayload: 1 -> 2 reference: nil items: each; yourself).
+		self assert: d isDescriptive description: each printString.
+		self assert: #none equals: (d fieldAt: #items ifAbsent: [ #none ]) ].
+	d := FailureDescription of: (ConformancePayloadFailure new setPayload: 1 -> 2 reference: nil items: (1 to: 5 by: 2) asArray asReadOnlyCopy; yourself).
+	self assert: d isTyped.
+	self assert: { 1. 3. 5 } equals: (d fieldAt: #items ifAbsent: [ nil ])
 ]
 
 { #category : #tests }
