@@ -455,5 +455,14 @@ class Texts(unittest.TestCase):
             runs.answer_of("no string")
 
 
+class TheImagesCompared(unittest.TestCase):
+    def test_an_image_is_compared_by_what_it_says_and_not_by_its_path(self):
+        says = "\nformat version:   2\ncorpus hash:      ab12\n  'Transcript' accepting, 1 region\n"
+        one = runs.described_in("/home/one/tessera.mtimage:" + says)
+        self.assertEqual(one, {"format version": "2", "corpus hash": "ab12"})
+        self.assertEqual(one, runs.described_in("C:/runs/two/tessera.mtimage:" + says))
+        self.assertNotEqual(one, runs.described_in("/x:" + says.replace("ab12", "cd34")))
+
+
 if __name__ == "__main__":
     unittest.main()

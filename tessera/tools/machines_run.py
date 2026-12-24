@@ -866,11 +866,18 @@ class SecondPeer:
 CHECKPOINTS = "#(6400000 60000000 40000000)"  # a tick, T_retire, twice the time to a checkpoint
 
 
+def described_in(text: str) -> dict[str, str]:
+    """What `manytalk inspect` says of an image, by its names, without the first line: that is the
+    image's path, which every machine has its own of."""
+    pairs = (line.split(":", 1) for line in text.splitlines()[1:] if ":" in line)
+    return {name.strip(): value.strip() for name, value in pairs}
+
+
 def images(fleet: Fleet) -> dict:
     def described(machine: Machine) -> dict:
-        text = machine.run([machine.manytalk, "inspect", machine.image], "describe the image")
-        pairs = (line.split(":", 1) for line in text.splitlines() if ":" in line)
-        return {name.strip(): value.strip() for name, value in pairs if name.strip() != "image"}
+        return described_in(
+            machine.run([machine.manytalk, "inspect", machine.image], "describe the image")
+        )
 
     first, *others = fleet.each(described)
     for number, other in enumerate(others, 2):
