@@ -1,0 +1,553 @@
+# ADR-041: Restart offers — one offer point in three steps, answer plans as marked activations, live offers in a table of the ledger
+
+Status: **Proposed**
+Date: 2026-12-24
+Spec: §19.12 (all of it), §11.9.8, §5.5.2, §8.4, §8.11.2, §18.2, §18.5, §19.11.2, §27.6.4, §4.18.4,
+§4.20.2, §4.20.4; Companion §1.1; the required tests F-34.3-641, F-34.3-650, F-34.3-684 to
+F-34.3-687 and F-34.3-690 to F-34.3-752, and the rows named under Stages. Rests on ADR-040 (the
+restart stack, the signal of an exception, restart transfers). Amends, with the code: ADR-011 (D,
+failure descriptions, endpoints), ADR-013 (the plan value), ADR-016 (schemas), ADR-018 (E, join and
+exit; the records), ADR-019 L (export), ADR-020 (closed children).
+
+This record settles the building stages R4 to R7 far enough that each can be cut as a slice of its
+own. Function names of the runtime are proposals; the order of the steps, the owners of the state
+and the lock order are not.
+
+## Context
+
+**What is new.** ADR-040 gives a handler the choice among restarts of its own process and
+transaction. At a process or abort boundary that choice ends today: the child or the transaction
+has gone when the outside handler runs. §19.12 lets the choice cross as data, in three forms:
+
+| Form | Who decides | When |
+|---|---|---|
+| Answer plan | Data supplied with the operation | At the signal point, without running any code of the supplier |
+| Live offer | A handler of the supervising process | While the child waits at its signal point |
+| Lapsed offer | The receiver of the failure | Afterwards, by executing again under a plan |
+
+**What the runtime has today** (0.9.2) that this can use:
+
+- An unhandled exception ends in one primitive, `unhandledException` (`Interpreter::unhandled`),
+  which the default action reaches. It reports to the host and begins
+  `Pending::Terminate(Termination::Unhandled(exception))`.
+- An exception that finds no handler in a transaction is intercepted at the abort boundary before
+  anything unwinds (`abort_boundary_crossing`).
+- One encoder builds every `FailureDescription` from raw slots under the class's escape schema
+  (`mt-facilities/src/failure.rs`), with limits and marks for what it cut.
+- One optional argument, `under:`, carries the plan of an operation that creates children
+  (ADR-013).
+- Children, scopes and endpoints have records in slabs of the ledger, each with a cancellation word
+  or a state under a lock.
+
+## Decision
+
+### A. The offer point
+
+One function of the interpreter, `offer_point`, runs the steps of §19.12.4: the plan, the live
+offer, the lapse. It is called at three places:
+
+| Governed block | Called | Steps |
+|---|---|---|
+| Body of a process | In `Interpreter::unhandled`, before the report to the host and before the unwinding | Plan, live offer, lapse |
+| Transaction, layer, closed child | Where the search meets the abort boundary, before the in-scope unwinding | Plan, lapse |
+| Flattened `atomic:` with a plan | Where the search meets the plan's activation (section E) | Plan |
+
+- **In a process body the default action has run first.** A signal reaches the offer point if it
+  "would otherwise end a process body as a failure". Only the default action knows that: a
+  `Warning`, a `Notification` and a plain `Exception` answer from it, and an application may
+  override it. So the offer point is where the default action gives up (question 2). At an abort
+  boundary no default action runs, today as before.
+- **What stays inside a transaction reaches no offer point there**: an unforwarded `Warning` or
+  `Notification` (`stays_inside_attempt`, §18.1). The same test decides at a flattened block
+  (question 4).
+- **Which signal.** The offer point is that of `signal_of(e)` (ADR-040 B). The block has one only if
+  that signal's frame lies above the block's base. A `pass` from inside of a signal raised outside
+  therefore has none, and an `outer` has one (§18.5, F-34.3-400 to F-34.3-403). The base is the
+  abort boundary, the plan's activation, or the bottom of the stack.
+- **The body of a task scope is no governed block.** Its error becomes a `ScopeFailure`, signalled
+  below the scope (§10.8), and that signal has the offer point of the process.
+- An applied entry or an accepted answer makes no unhandled report. A lapse goes on as today.
+
+### B. The offered restarts
+
+One walk computes them for every use: the plan, the description, the check of an answer.
+
+1. From the signal's frame, innermost first, over the live `Marker::Restart` frames (ADR-040 C).
+2. The first frame of each name stands for the name; later ones are dropped.
+3. Of those, the ones with a declaration whose frame lies above the block's base are offered.
+
+At most 32 are offered; the outermost are cut and the description says so. A plan sees the same
+list.
+
+> **The binding needs no state.** Between the offer point and the answer nothing unwinds. An answer
+> is stored as the number of the entry in the list, and the same walk finds the same establishment.
+
+In a cleanup block during an exit, the walk ends or jumps as ADR-040 C says, so only the restarts of
+the cleanup block are offered (§18.4, §8.3).
+
+### C. The standard restart
+
+`#resume` is offered when the exception is resumable and its escape schema declares a resumption
+kind. The runtime may send nothing here (§19.12.3), so it cannot ask `isResumable`. It looks the
+method up from the exact class and reads its code. The kernel's methods, and most others, do nothing
+but answer a constant (`Exception`, `ZeroDivide`: true; `Error`: false):
+
+| The method `isResumable` of the exact class | `#resume` |
+|---|---|
+| Answers the constant `true` | Offered with a resumption kind; else hidden (F-34.3-695) |
+| Answers the constant `false` | There is none; an application's `#resume` is a restart like others |
+| Computes its answer | As the first row (question 3) |
+| Any, for a reconstruction | There is none |
+
+An answer to `#resume` is `resume: value` (ADR-040 B).
+
+### D. Declarations
+
+```smalltalk
+aBlock withRestart: aName offering: aDeclaration do: restartBlock
+aBlock withRestart: aName offering: aDeclaration report: aText do: restartBlock
+```
+
+They are keyword messages over ordinary objects, with no new syntax (D6). A declaration is an Array
+of Associations from a parameter's name to its kind, as in §19.12.2:
+`{ #replacement -> #completedValue }`. `#()` declares a restart without parameters.
+
+| Kind | Accepts |
+|---|---|
+| `#scalar`, `#immutableText`, `#immutableBytes`, `#completedValue` | As in an escape schema (ADR-016) |
+| `#admissibleReference` | A reference that may be passed to the offering process as a child's capture may (§7) |
+| `{ #optional. aKind }` | `nil`, or an instance of the kind |
+| `{ #boundedSequence. aKind. n }` | A completed sequence of at most *n* elements of the kind |
+
+`#optional` and `#boundedSequence` alone mean "of any kind above but a reference" and the encoder's
+limit. The primitive `restartDeclaration` checks the Array, copies it into a read-only Array of
+rows, and refuses anything else with `InvalidArgument` before the protected block runs. An answer is
+never cut to fit: a sequence that is too long does not satisfy the declaration.
+
+A restart's report text is kept whole for `restarts`. A description cuts it at the encoder's text
+limit and marks that.
+
+### E. An answer plan governs through a marked activation
+
+A plan "acts as an outermost handler of its block that runs no application code" (§19.12.6). So it
+is found where a handler is found: in a marked activation.
+
+```smalltalk
+privateGovernedBy: aPlan [
+	| counts |
+	<primitive: #planMarker>
+	^ self value
+]
+```
+
+`planMarker` never succeeds. It stamps the activation with `Marker::Governed { body: false }`. The
+plan is the argument, `counts` an Array of small integers, one for each entry, made on entry in the
+process's default allocation domain.
+
+- **The counts live and die with the activation.** A retry, a rollback and a second evaluation
+  begin with new ones (§16.2, F-34.3-711, F-34.3-723). Neither checkpoint changes. The array exists
+  before it is needed, so applying an entry allocates nothing for it.
+- **A plan does not end with an exit.** The live-frames walk skips handlers and restarts of an
+  execution that is exiting. It must not skip plans: in a cleanup block an applicable entry is still
+  applied (§8.4, §19.12.7, F-34.3-687). The walk therefore yields a `Governed` activation from an
+  ended range too, and what can be chosen there is limited by section B alone.
+- **`body: true`** marks the activation around a process body. The search passes over it, because
+  the default action comes first (section A), and `unhandled` consults it. Every other one is
+  consulted by the search.
+- **Forwarding from inside** (ADR-040 F.6) skips the handlers between the forwarding handler and the
+  boundary, but no plan.
+
+| Operation | Becomes |
+|---|---|
+| `Transaction atomic: b answering: p`, no transaction open | `self atomic: [ b privateGovernedBy: p ]` |
+| the same, inside a transaction | `b privateGovernedBy: p` |
+| `Transaction atomicNested: b answering: p` | `self atomicNested: [ b privateGovernedBy: p ]` |
+| A child with a plan | Its entry is a kernel method on its safe callable, `privateGoverned: arguments by: aPlan`, marked `body: true`, or `body: false` for a closed child, whose base is an abort boundary |
+
+**Rejected: a field of the process.** A process can be governed by several plans at once, one for
+each nested block, and each belongs to an extent. It would be the vector that ADR-040 A rejected.
+
+### F. The plan object
+
+`AnswerPlan` is a read-only object of the runtime (tag VALUE), made by the primitive
+`answerPlanMake` and by nothing else. It holds rows: kind of selector, selector, restart name,
+read-only Array of arguments, bound.
+
+```smalltalk
+AnswerPlan on: ParseError choose: #skip with: { }
+AnswerPlan on: UnexpectedToken, InvalidNumber choose: #skip with: { } times: 3
+AnswerPlan onExactly: ParseError choose: #skip with: { }
+AnswerPlan onTagOf: ParseError choose: #skip with: { }
+AnswerPlan onEveryExceptionChoose: #skip with: { }
+aPlan , anotherPlan
+```
+
+- **Construction** refuses, with `InvalidArgument`, a selector that is no exception class or set of
+  them, a tag of a class without an established schema, a name that is no Symbol, and a bound that
+  is no integer of at least 1. A set is read once and not kept. `entries` answers the rows as
+  `AnswerPlanEntry` values for inspection.
+- **Matching** follows the superclass slots of the class objects from the exact class of the
+  exception. It sends nothing (F-34.3-720). A change of the hierarchy between two offer points is
+  seen; inside a transaction the code epoch covers it, as it covers method lookup (§28.3).
+- **Applying.** The first entry whose selector matches, whose name is in the list of section B,
+  whose arguments satisfy the declaration and are admissible for the offering process, and whose
+  count is below its bound. Its count is raised and `Pending::Restart` begins (ADR-040 E), or
+  `resume:` for the standard restart. The arguments are immediates, completed values and admissible
+  references; none has an identity that a copy would have to renew, so they are handed over as they
+  are (§1.1).
+- **Passage.** The boundary walk gives the class a rule of its own: it descends into the arguments
+  and validates each for the recipient, and lets the class references pass. So a plan with a
+  process-owned argument can be built, and is refused where it is passed (F-34.3-709). At a
+  transaction, which it does not cross to reach, its entry does not apply.
+- `planChoosing:` and `planChoosing:with:` of a lapsed offer make a plan of one entry: the tag of
+  the summary's class where it has a schema, else the exact class. They refuse a name the offer
+  does not list and arguments that do not fit.
+
+### G. How an operation takes a plan or a channel
+
+ADR-013 gives each operation one optional argument, `under:`. It stays the one: `CapturePlan` gains
+two facets, `answering` (an `AnswerPlan` or `nil`) and `supervised` (a Boolean), both part of its
+equality. An `AnswerPlan` answers `asCapturePlan`, so plans compose with `,` as before:
+
+```smalltalk
+items parallelCollect: aBlock under: (BorrowRequest exclusiveEach: ranges) , plan
+```
+
+| Short form | Means |
+|---|---|
+| `parallelCollect:answering:` and the same for `parallelDo:`, `parallelCollectTransfer:`, the reductions | `… under: plan asCapturePlan` |
+| `futureAnswering:`, `Task execute:answering:`, `scope fork:answering:` | the same |
+| `futureSupervised`, `Task executeSupervised:`, `scope forkSupervised:`, `parallelCollectSupervised:` | `… under: CapturePlan supervised` |
+
+- Safe callables and generators refuse both facets with `InvalidCapture`. An actor request takes
+  neither in 0.10.0.
+- Both facets are checked in the boundary setup, before acceptance: the plan's arguments for the
+  children, also over an empty collection (F-34.3-339, F-34.3-409); a channel inside a transaction
+  with `TransactionEffectError` (F-34.3-750). Where an operation is forbidden inside a transaction,
+  that comes first (§11.9.8).
+- A transaction-compatible collection reads the plan where it reads its other facets: in the
+  parent's setup.
+
+### H. Descriptions, summaries, lapsed offers
+
+**H.1 `OfferDescription`** is a read-only object of the runtime (tag VALUE) that passes every
+boundary. Its slots: the identity (a fresh object that nothing else holds), the summary, the rows of
+the restarts (name, text, declaration, whether standard), the origin (process identity, logical
+position or `nil`), the disposition (`nil` while pending, `#unanswered`, `#declined`, `#abandoned`),
+whether it lapsed at an abort boundary, and whether something was cut.
+
+A pending offer and the lapsed offer it becomes are two objects with one identity object, because a
+description is immutable and others may hold the first. `isSameOfferAs:` compares it.
+
+`answer:` and its kin, sent to a description, signal `TransactionBoundaryError` where it lapsed at
+an abort boundary and `OfferStateError` otherwise.
+
+**H.2 The summary** is a `FailureDescription` made by the encoder for a new recipient,
+`Recipient::Summary`. It is never reconstructable. It always carries the exact class.
+
+| Met in a field | In the summary |
+|---|---|
+| Scalars, texts, bytes; completed values, walked | Included |
+| A process identity; a descriptor of a region, a footprint or a transfer unit; a class | Included, if it exists outside the scope being left |
+| A shared reference, an actor reference, a future, a task, a safe callable, a cancellation capability, a transfer receiver; every owner-bound or process-owned object | Not admissible |
+
+For a field that is not admissible the schema decides:
+
+```smalltalk
+#escape : {
+	#tag : #InsufficientFunds,
+	#resumption : #scalar,
+	#fields : { #ledger : #survivingReference, #owner : #survivingReference },
+	#summary : { #ledger : #absent, #owner : #typeTag }
+}
+```
+
+`#absent` and `#typeTag` put the alternative in place and name the field in `withheld`. An
+`#optional` field has `#absent` without saying so. A field without an alternative makes the
+**fallback summary**: class, tag where there is one, class name, message text, reason, no field. So
+does a class without a schema, and an encoding that passes its limits. The offer is made all the
+same.
+
+**H.3 How an offer travels to the failure.** `Termination::Unhandled` becomes
+`{ exception, offer }`; `NativeKind` keeps its 48 bytes. The offer is `nil`, the rows taken at the
+offer point before any frame goes, a description that was already posted, or a mark that it was
+omitted. The rows are made only when a restart is offered. The summary is encoded together with the
+delivered failure, at settlement or export, by the same encoder and with its limits, and each marks
+its own omissions. Inside a transaction both lie outside the attempt's chunks (ADR-019 L).
+
+- A cleanup block that fails replaces the failure and with it the offer.
+- `FailureDescription` gains `lapsedOffer`, `exceptionClass` and `withheld`. `Exception` gains the
+  runtime's slot `lapsedOffer`, set by reconstruction alone; `IndependentFailure` and
+  `TransactionFailure` answer their description's. Each entry of an aggregate is a
+  `FailureDescription` and has its own.
+- An exception that crosses a further boundary gets the offer made there or none. Its earlier one is
+  not copied (§19.12.11).
+- **Omission is explicit** (§27.6.4). If the rows, the summary or the description cannot be made,
+  the failure says `isOfferOmitted`. The packed minimal record gets a flag bit for it
+  (`flags::OFFER_OMITTED`), so that it needs no allocation (F-34.3-752).
+
+### I. Offer channels
+
+**I.1 Records.** A new module `mt-ledger/src/offers.rs` with two slabs under one lock:
+
+| Record | Holds |
+|---|---|
+| `OfferChannel` | The supervising process, open or closed, the queue of its pending offers in posting order, whether the supervisor is waiting |
+| `OfferRecord` | The channel, the offering process, whether it waits inside a cleanup block, the state, the description, the answer (number of the restart, arguments) |
+
+The states are `Pending`, then exactly one of `Answered`, `Declined`, `Abandoned`, `Withdrawn`. The
+description and the arguments are roots of the collector until the offering process has read them
+(§4.12.4). A child's record names its channel; a scope, a collection or a reduction has one channel
+for all its supervised children; an independent future or task has its own.
+
+> **Lock order:** actor, scope, child, lease, endpoint, offers. The offers' lock is the last and
+> nothing is called under it. Every linearization point of §19.12.8 to §19.12.10 is a change of
+> state under this lock.
+
+**I.2 Posting** (§19.12.8):
+
+1. At a process body with an open channel, a restart on offer, and no cancellation under way or
+   deferred in a cleanup block (§8.4). Else the step is left out.
+2. Level 0 settles what is speculative.
+3. The description is built and a record reserved. A failure of either is a lapse with the omission
+   marked.
+4. Under the lock: the channel is open, no cancellation of this process is requested, the record
+   becomes `Pending`, the supervisor is woken if it waits.
+
+The process then waits in `NativeKind::OfferWait { offer, exception }` with `WaitReason::Offer`. It
+keeps its frames, leases and borrows, and no worker. Woken, it reads the state: the restart of an
+answer is invoked; a decline or an abandonment goes on as unhandled with the lapsed copy of the
+description; a withdrawal is the cancellation transfer.
+
+**I.3 Whoever requests a cancellation ends the offer.** The request sets the cancellation word
+first, then takes the offers' lock and ends the pending offer: `Withdrawn`, or `Abandoned` where the
+record says that the process waits inside a cleanup block. Posting reads the word under the same
+lock. So a request finds the offer, or the posting finds the request, and no answer is accepted
+after a request (F-34.3-684, F-34.3-738). This holds for every source: a sibling's failure, the
+owner's cancellation of the scope (§10.5), an accepted enclosing cancellation, a cancellation
+capability, an abandoned endpoint.
+
+The alternative, that the waiting process ends its own offer when it next runs, leaves a gap in
+which an answer given after the request is accepted.
+
+**I.4 Closing.** `close_channel` marks the channel closed and ends each pending offer as
+`Abandoned`. Called when:
+
+| Event | Remark |
+|---|---|
+| The body of the scope exits | A failure or a cancellation of the body requests the children's cancellation **before** it closes, so their offers end as withdrawn (question 1). `begin_scope_exit` closes first today and is turned round |
+| The operation settles, the child ends | Nothing can be pending |
+| The supervising process terminates | In settlement, after its unclaimed endpoints are abandoned and before its outcome is published (Companion §1.1). A process that supervised is marked so; any other pays one test |
+| A `Pending` endpoint is abandoned | Section K |
+
+### J. Delivery
+
+**J.1 Where.** The wait of a supervised child's observation: `value`, `join` and `awaitOutcome` of
+a future or task by its creator; `join` of a scope and `value` of a scoped result by the owner, for
+all supervised children of the scope; the settlement wait of a collection or reduction by its
+invoker; `claim` (section K). The exit of a scope without `join` delivers nothing.
+
+**J.2 How.** The condition must be an ordinary signal in the supervising process. For a wait that is
+a primitive, the primitive fails when it would park, the caller supervises, and an offer is
+deliverable; the method's body then loops:
+
+```smalltalk
+value [
+	<primitive: #futureValue>
+	^ self privateDeliverOffers value
+]
+
+privateDeliverOffers [
+	| offer |
+	[ (offer := self primAwaitOffer) isNil ] whileFalse: [ offer privateDeliver ]
+]
+```
+
+`primAwaitOffer` waits for an offer or the terminal outcome and answers `nil` for the latter. A
+settled or unsupervised observation takes the path of today. The frame of a scope's join and of a
+collection sends `privateDeliver` above itself. The handler runs under the cancellation mask that
+the wait was entered with.
+
+```smalltalk
+LiveOffer >> privateDeliver [
+	<primitive: #deliveryMarker>
+	(RestartOffered on: self) signal.
+	self privateDecline
+]
+```
+
+- An offer is **being handled** while such an activation for it is on the supervisor's stack.
+  Delivery takes the earliest pending offer that is not. A handler that leaves needs no undo: its
+  activation goes and the offer is deliverable again (F-34.3-735).
+- `privateDecline` has no effect unless the offer is still pending. So a resumption without an
+  answer and an absent handler decline (F-34.3-734).
+- `RestartOffered` is a resumable direct subclass of `Exception`, whose default action answers
+  `nil`. It is no `Notification`: a handler for progress messages would otherwise end the
+  observation. A handler for `Exception` does receive it, as it receives every condition.
+- `answer:`, `answer:with:`, `answer:withArguments:` and `decline` of the condition act on the live
+  offer and resume the condition. If the offer has ended meanwhile, they only resume.
+
+**J.3 Leaving through a handler.** A transfer out of a future's or a scope's observation ends the
+observation and nothing else. The frame of a collection or reduction stops the unwinding, as the
+exit frame of a scope does: it turns into that frame (`ScopeExit`, with the transfer), which
+requests the cancellation, settles every invocation, disposes of the endpoints and then lets the
+transfer continue or signals the failure that was established (F-34.3-685, F-34.3-686, F-34.3-736).
+
+**J.4 As data.** `awaitOutcomeOrOffer` of a supervised future or task waits in the same way and
+answers the live offer or the `Outcome`. It signals neither.
+
+**J.5 A live offer** is a runtime object bound to the supervising process, refused at every
+boundary as the other owner-bound handles are. It holds the packed index of the record, whose
+generation makes a stale one harmless, and the description. The checks, in this order, before any
+effect:
+
+| Check | Error |
+|---|---|
+| Inside a transaction | `TransactionEffectError` |
+| The caller supervises | `OwnershipError` |
+| The offer is pending | `OfferStateError`, or no effect through the condition |
+| The name is listed, the arguments fit the declaration | `InvalidAnswer` |
+| Each argument is admissible for the offering process | `BoundaryViolation` |
+
+The state is tested again under the lock when the answer is installed. A copy or a reflective
+instance answers nothing. (F-34.3-618 and F-34.3-619 ask that of every one-shot object; they are
+known deviations of 0.10.0, and R6 shows its part without the ID.)
+
+### K. Transfer results
+
+- **A supervised future or task with a transfer result** is accepted only if its receiver is bound
+  to the creating process, else refused before acceptance with `InvalidArgument`; an actor's
+  endpoint is refused too (F-34.3-743; question 6).
+- `claim` delivers as J.2 says. The endpoint stays `Pending` until the producer publishes.
+- `awaitOutcomeOrOffer` of the receiver answers the live offer or an `EndpointOutcome`: `ready`,
+  `claimed`, `abandoned`, `failed` with the description, `cancelled` with the description. It never
+  carries the result and claims nothing.
+- **Abandonment** of a `Pending` endpoint sets it `Abandoned`, requests the producer's cancellation,
+  closes the channel and ends the offer by I.3 while the endpoint's lock is held. No state shows an
+  abandoned endpoint with a pending offer (F-34.3-746).
+- **Termination of the receiving process** has the same effects (§4.20.4). Today's sweep
+  (`Ledger::abandon_endpoints_of`) abandons and does not request the cancellation. That is to be
+  added for every producer, supervised or not.
+- **`parallelCollectTransfer:`** is supervised whatever its receiving domain, an actor turn included
+  (§11.9.8). Its endpoints stay private to the operation. An exit through a handler disposes of them
+  and of the published units before the transfer completes.
+
+### L. Transactions, candidates, Level 0
+
+- Creating a supervised child, answering, declining and waiting for an offer are forbidden in a
+  transaction and signal before any effect (F-34.3-749). Making a plan and reading a description are
+  ordinary allocation and reads.
+- An applied entry inside a transaction is a step of it. The reads of its witness are those that the
+  signal depended on; the plan is immutable. A retry begins with new counts.
+- A candidate of a transaction-compatible collection applies its plan provisionally, in its own
+  frames, and the application vanishes with them (F-34.3-730). Its lapsed offer is built when its
+  failure is exported, which happens only once it is established (§20.5).
+- For Level 0, posting, delivering, answering, declining and waiting are barriers. A speculative
+  execution that reaches an offer point with a channel stops there.
+
+### M. Primitives, layouts, versions
+
+| Primitive | Of | Stage |
+|---|---|---|
+| `restartDeclaration` | the check and copy of a declaration | R4 |
+| `planMarker`, `answerPlanMake`, `offerPlanFor` | the plan's activation, `AnswerPlan class`, `OfferDescription` | R5 |
+| `offerAwait`, `offerAnswer`, `offerDecline`, `deliveryMarker` | futures, tasks, scopes, `LiveOffer` | R6 |
+| `endpointAwaitOffer` | `TransferReceiver` | R7 |
+
+**Everything that changes a layout comes with R4**, under runtime layout 14, which the branch shares
+with the array literals (ADR-042). The stages after it change none:
+
+| Layout | Change |
+|---|---|
+| Well-known classes | `OFFER_DESCRIPTION`, `LIVE_OFFER`, `ANSWER_PLAN` at the next free positions, from 77 |
+| `failure_description` | Three slots after `ORIGIN` |
+| `exception_escape_schema` | Two slots after `CAUSAL_LIMIT`: resumption kind, summary alternatives |
+| `Exception` | The runtime's slot `lapsedOffer`; the slots of its subclasses move by one |
+| `CapturePlan` | Two fields |
+| `offer_description`, `live_offer`, `answer_plan` | New |
+
+Positions and slots are named through their constants only. The errors, the condition, the entry and
+endpoint-outcome values are ordinary classes of the corpus, found by name where the runtime signals
+them. The object header, the bytecode (version 2) and the sizes of `Frame`, `Marker` and
+`NativeKind` do not change.
+
+## Stages
+
+R4 comes first and carries the shared parts. R5 and R6 can then be built at the same time: R5 fills
+the first step of `offer_point`, R6 the second. R7 comes last. Every new test runs under both
+executors, with the JIT on and off.
+
+| Stage | Builds | Files | Needs |
+|---|---|---|---|
+| **R4** Offerable restarts and descriptions | B, C, D, H; `offer_point` with the lapse; M's layouts; the two facets of G, refused with `InvalidCapture` until R5 and R6 | `mt-core/src/layout.rs`; `mt-syntax/src/tonel.rs`, `mt-boot/src/lower.rs`, `live.rs` (schema header, plan literal); `mt-authority/src/boundary.rs`; `mt-facilities/src/failure.rs`; `mt-tx/src/export.rs`; `mt-process/src/frame.rs`; `mt-interp/src/unwind.rs`, `transactions.rs`, `executor.rs`, `capture.rs`, `plans.rs`, new `offers.rs`; `mt-ledger/src/lib.rs` (the flag); corpus `Kernel-Exceptions`, `Kernel-Concurrency`, `Kernel-Closures` | R2 (restarts), R3a (forwarding from inside), array literals (layout 14) |
+| **R5** Answer plans | E, F, G for plans | `mt-process/src/frame.rs` (marker); `mt-interp/src/offers.rs`, `unwind.rs`, `send.rs`, `structured.rs`, `families.rs`, `invocations.rs`; `mt-authority/src/boundary.rs`; corpus `Kernel-Exceptions`, `Kernel-Transactions`, `Kernel-Structured`, `Kernel-Concurrency` | R4; nothing of R3b |
+| **R6** Offer channels | I, J, G for channels | new `mt-ledger/src/offers.rs`, `scopes.rs`, `lib.rs`; `mt-process/src/lib.rs` (`WaitReason`), `frame.rs`; `mt-facilities/src/futures.rs`, `tasks.rs`; `mt-interp/src/structured.rs`, `executor.rs`, `offers.rs`; corpus `Kernel-Concurrency`, `Kernel-Structured` | R4; scope cancellation (R1) |
+| **R7** Transfer results | K | `mt-facilities/src/endpoints.rs`, `transfer.rs`; `mt-ledger/src/lib.rs` (the sweep); `mt-interp/src/structured.rs`; corpus `Kernel-Transfer`, `Kernel-Structured` | R6; R5 for the plan form |
+| **R8** Compiled code, Level 0, diagnostics | L; wait chains: the kind `offer`, a known edge to the supervisor and whether it is at a delivery point (§31); the guide | `mt-jit`, `mt-interp/src/level0*.rs`, `actor_diagnostics.rs`; `docs/programming-model/`, `docs/cli.md`, the web tools' help | R5 to R7 |
+
+**Required tests** (F-34.3-):
+
+| Stage | Rows |
+|---|---|
+| R4 | 641, 646 (offers), 650, 690, 695 to 703, 705 to 707, 752 |
+| R5 | 338, 687, 691 to 694 (plan), 709 to 730, 400 to 403, 409, 328 (plan); 339 and 340 (plan) |
+| R6 | 684 to 686, 691 to 694 (answer), 704, 708, 731 to 742, 749 to 751 |
+| R7 | 339 and 340 (answer), 341 to 346, 542, 743 to 748 |
+| R8 | None of its own: the rows of R5 to R7 again, where speculation and compiled code can reach them |
+
+A row in two stages gets its ID in the second: a test carries an ID only if it shows all of the row.
+Races (684, 738, 746, 747) are ordered with checkpoints and `ScheduleScript`. The tests of R4 read
+the lapsed offer; that a listed restart can be chosen (701) is completed by R5.
+
+What a stage hands to the next one: R4 the list of section B as one function, the description and
+`offer_point`; R5 nothing that R6 needs; R6 the two functions that end the offer of a process and
+close a channel, which R7 calls under the endpoint's lock.
+
+## Consequences
+
+- A program that declares no offerable restart, supplies no plan and asks for no channel runs as
+  before. It pays one walk of the frames when an exception leaves a process or a transaction, and
+  one test when a process terminates.
+- A supervised child holds its leases while it waits, without a limit in time. A supervisor that
+  never reaches a delivery point leaves it waiting (§19.12.10). So can a handler that itself waits
+  for the child it is asked about. Both show in the wait chains.
+- An application's exception that overrides `defaultAction` runs that method before its process's
+  plan is asked. At a transaction the plan is asked at once.
+- The slots of application exceptions move by one. Images are rebuilt with layout 14 anyway.
+- `begin_scope_exit` requests the cancellation before it closes the scope. By reading, no program
+  without offers can tell the difference; R6 is to show it with the tests of a scope's exit.
+- Not built in 0.10.0, as the text allows: plans and channels for actor requests, a timed
+  abandonment, live offers across an abort boundary, restarts that a facility establishes of its own
+  accord.
+
+## Questions on the text, with proposals
+
+1. **§19.12.10, a pending offer when the scope's body fails.** The section says both that a failure
+   of the owning scope's body cancels a waiting child "and withdraws its offer", and that the
+   channel closes when the body exits, which abandons a pending offer "unless cancellation delivery
+   withdraws it first". *Proposed:* withdrawn. The failure of the body is the reason for both, and
+   the cancellation comes first; a normal exit abandons (F-34.3-737).
+2. **§19.12.4, the offer point of a process body and the default action.** The text does not say
+   that the default action has run when the offer point arises. *Proposed:* it has. Whether a signal
+   ends the process is known only then. Proposed wording: "In a process body, the default action
+   runs first; the offer point arises where it would end the process." "The exception's unhandled
+   behavior runs" (§19.12.10, after a decline) then means the report and the termination, and the
+   default action does not run twice.
+3. **§19.12.2 and §19.12.3, `#resume` for a class whose `isResumable` computes its answer.**
+   Building an offer runs no application code, so the runtime cannot ask. *Proposed:* such a class
+   counts as resumable for the offer: `#resume` is offered if its schema declares a resumption kind,
+   and otherwise hides an application's `#resume`. An answer to `#resume` can then meet an exception
+   that says no at that moment; it fails there with the error of `resume:`, an ordinary signal of
+   the child. The alternative, to count it as not resumable, would offer an application's `#resume`
+   that a handler at the same place might not reach.
+4. **§19.12.6, a `Warning` or `Notification` that leaves a flattened block governed by a plan.** Its
+   handler search goes on in the enclosing transaction, which §19.12.4 calls an offer point; the
+   same section says that one whose default action continues reaches none. *Proposed:* the second:
+   the plan is not asked, as at an abort boundary (§18.1). A forwarded one is asked in both places.
+5. **§19.12.3, more restarts than the limit.** *Proposed reading:* what the description does not
+   list is not on offer, for a plan either. The limit is 32, innermost first, and the cut is marked.
+6. **§19.12.12, the error of a supervised transfer producer with a foreign receiver.** The text
+   names none. *Proposed:* `InvalidArgument`.
+7. **§19.12.11, answering a description of an offer that is still pending**, taken from a live
+   offer. The text speaks of lapsed ones. *Proposed:* `OfferStateError` too: a description is never
+   the endpoint.
