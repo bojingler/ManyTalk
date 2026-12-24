@@ -905,6 +905,74 @@ SequentialRegrantTest >> testAStrangerCancelledWhileTheEnclosingGrantKeepsItWait
 	self assert: 0 equals: (self arrivalsAt: #familyDoomed)
 ]
 
+{ #category : #tasks }
+SequentialRegrantTest class >> keepingAnArrayIn: exchange [
+	"The process of another transaction that lends an array of a shared region, put into exchange, until
+	the stranger has ended."
+	| region array whole |
+	region := SharedRegion create.
+	array := region allocateDuring: [ Array with: 0 ].
+	whole := region registerSubregionContaining: { array }.
+	exchange at: 1 put: array.
+	self party: [
+		Transaction atomic: [
+			#(1)
+				parallelDo: [ :i |
+					SequentialRegrantTest note: #kept.
+					SequentialRegrantTest awaitNote: #strangerDone ]
+				under: (BorrowRequest readOnly: whole) ] ].
+	^ #ok
+]
+
+{ #category : #tasks }
+SequentialRegrantTest class >> writing: anArray inTheCleanupAfterWaitingIn: exchange [
+	"The process 'stranger': it waits to write the array in exchange, is cancelled there, and writes
+	anArray in the cleanup block, once the first member of the lending holds that."
+	Processor activeProcess name: 'stranger'.
+	[ self awaitNote: #kept. (exchange at: 1) at: 1 put: #stranger ] ensure: [
+		self awaitNote: #one.
+		self note: #strangerBegins.
+		anArray at: 1 put: #stranger.
+		self note: #strangerDone ]
+]
+
+{ #category : #'tests - a stranger that can go on' }
+SequentialRegrantTest >> testAStrangerInTheCleanupOfACancelledWait [
+	"ADR-020 I.5: the stranger was cancelled while it waited for another transaction's grant, which
+	still stands. In its cleanup it waits for the first member's grant alone, so the second member
+	waits for it. Nothing of the wait that has ended says otherwise. The members note what they read,
+	since the note of a run that is discarded stays."
+	| exchange region array whole keeper stranger answer |
+	exchange := SharedStorage size: 1 initial: nil.
+	region := SharedRegion create.
+	array := region allocateDuring: [ Array with: 0 ].
+	whole := region registerSubregionContaining: { array }.
+	keeper := self start: [ SequentialRegrantTest keepingAnArrayIn: exchange ].
+	stranger := self start: [ SequentialRegrantTest writing: array inTheCleanupAfterWaitingIn: exchange ].
+	SequentialRegrantTest waitUntil: [ SequentialRegrantTest isWaiting: 'stranger' ].
+	self assert: 1 equals: (self arrivalsAt: #kept).
+	stranger cancel.
+	answer := SequentialRegrantTest party: [
+		Transaction atomic: [
+			#(1 2 3)
+				parallelCollect: [ :i |
+					i = 1
+						ifTrue: [
+							SequentialRegrantTest note: #one; awaitNote: #strangerBegins.
+							SequentialRegrantTest member: i sees: #('stranger').
+							#none ]
+						ifFalse: [
+							SequentialRegrantTest member: i sees: #().
+							SequentialRegrantTest note: ('read ' , (array at: 1) printString) asSymbol.
+							array at: 1 ] ]
+				under: (BorrowRequest sequential: whole) ] ].
+	self assert: { #none. #stranger. #stranger } equals: answer.
+	self assert: 0 equals: (self arrivalsAt: #'read 0').
+	self assert: #strangerWaits1 notedBefore: #strangerDone.
+	self assert: stranger awaitOutcome isCancelled.
+	self assert: #ok equals: keeper value
+]
+
 { #category : #lending }
 SequentialRegrantTest class >> addInOrder: aFootprint to: aReference [
 	"Inside a transaction: lend the storage of aReference to two members, one after the other. Each

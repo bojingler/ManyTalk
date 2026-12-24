@@ -102,6 +102,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   Now the next member waits for another process's access only if no lending inside a transaction keeps
   that access waiting. An access that is passed by goes before the next lending of the storage or
   object, and before the next member as soon as nothing else keeps it waiting.
+  What counts is what the access itself waits for, not what its process waited for before, in a wait
+  that was cancelled.
 - **An access that waits for a member of such a lending keeps its place when it is woken early**
   (§4.16.6; the same amendment, "When a registration ends"). With several workers a process that waited
   to write what a member had been lent could be woken while the member still held it, by a second

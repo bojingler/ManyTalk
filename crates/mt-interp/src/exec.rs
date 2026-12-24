@@ -262,20 +262,17 @@ pub(crate) fn safepoint(
 
 /// The safepoint where a wait resumes — a `Resend`, `ReExecute` or `Level0Checkpoint` frame on
 /// top (ADR-011 B.2, B.4): a cancellation delivered here leaves the wait unperformed, so the
-/// process first withdraws from the checkpoints it waits at, its hold-list entry and its
-/// registration among the awaiters (`Scheduler::withdraw_checkpoint_waits`; slice WS-K29), before
-/// the unwinding runs its `ensure:` blocks. Without a cancellation it is [`safepoint`]; the
-/// withdrawal takes the checkpoints' lock while a script is installed or any process awaits a
-/// checkpoint, and is two loads otherwise.
+/// process first withdraws from everything it waited in ([`Interpreter::withdraw_wait`]), and then
+/// the unwinding begins. It runs the first cleanup in this very step: an `ensure:` argument that is
+/// no block is sent `value` there, and a primitive behind that may wait anew. Without a
+/// cancellation it is [`safepoint`].
 pub(crate) fn safepoint_at_wait(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
 ) -> Option<Step> {
     if process.accept_cancellation() {
-        interp
-            .sched
-            .withdraw_checkpoint_waits(mt_core::Pid(process.pid));
+        interp.withdraw_wait(process);
         return Some(interp.unwind(
             heap,
             process,

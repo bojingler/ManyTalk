@@ -5048,6 +5048,34 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_that_has_ended_keeps_nobody_waiting() {
+        // ADR-020 I.5: 20 waited for a grant of transaction 60 and was cancelled. In its cleanup it
+        // waits for one that transaction 50 lends in input order. Once that has returned nothing
+        // keeps it waiting, though 60's grant still lives: 50's next member waits for it.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let age = mt_core::AttemptId(50);
+        let grants = vec![
+            local(&w, LeaseKind::Exclusive, w.b, 9, 60),
+            local(&w, LeaseKind::Exclusive, w.a, 7, 50),
+        ];
+        let [foreign, passed] = w.install(&owner, grants, 0).unwrap()[..] else {
+            panic!("two grants");
+        };
+        let ordinary = PendingWaiter::Ordinary;
+        w.t.register_local_wait(foreign, Pid(20), ordinary).unwrap();
+        w.t.release_pending_of(Pid(20)).unwrap();
+        assert!(w.t.release_pending_of(Pid(20)).is_none());
+        let (_, key) = w.t.register_local_wait(passed, Pid(20), ordinary).unwrap();
+        assert_eq!(w.t.take_local_waiters(passed).as_slice(), [Pid(20)]);
+        w.t.remove_grant(passed).unwrap();
+        let a = Coverage::Subtree(w.a.0);
+        assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Wait(key));
+        // Nobody is left in the queue of the grant that stands.
+        assert!(w.t.take_local_waiters(foreign).is_empty());
+    }
+
+    #[test]
     fn a_regrant_waits_only_for_a_waiter_that_no_local_grant_keeps_waiting() {
         // ADR-020 I.5 with its amendment on whom a regrant waits for (§4.16.6): 20 waits for a
         // grant that transaction 50 lends in input order. It looks again after each return and

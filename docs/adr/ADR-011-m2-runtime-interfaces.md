@@ -3963,7 +3963,10 @@ join that abandons after a doom — ends the hold without a re-arrival, its entr
   count by the entries it took. The interpreter calls it where a wait resumes and the
   cancellation is delivered — the `Resend`, `ReExecute` and `Level0Checkpoint` frames, through
   `exec::safepoint_at_wait` — before the unwinding runs any `ensure:` block. A process is listed
-  for the one wait it parked at, so every entry naming it is that wait's.
+  for the one wait it parked at, so every entry naming it is that wait's. *Since then
+  `Interpreter::withdraw_wait` takes back in the same place whatever else a cancelled wait leaves
+  behind: a sender's place at a mailbox (ADR-017 B.5), the registrations for a transaction-local
+  grant (ADR-020 I.5) and the reason of the wait.*
 - **The re-arrival.** The arrival and the name's holder stay recorded: a process that arrives at
   the name again from an `ensure:` block is the holder's re-arrival, as before, held until the
   release, and `reach` now lists it again when its entry was withdrawn (a re-arrival used to find

@@ -1601,6 +1601,70 @@ CleanupCancellationTest >> testACallbacksCancellationOutlivesAHandlerInATransact
 	self assert: (log at: 3) isNil
 ]
 
+{ #category : #fixture }
+CleanupCancellationTest class >> lendingIn: anExchange [
+	"A transaction that lends an array and a PrimitiveValueFixture of a shared region, handed over in
+	anExchange, to one member until the cleanup of another process waits for the fixture."
+	| region whole |
+	region := SharedRegion create.
+	anExchange at: 1 put: (region allocateDuring: [ Array with: 0 ]).
+	anExchange at: 2 put: (region allocateDuring: [ PrimitiveValueFixture new ]).
+	whole := region registerSubregionContaining: { anExchange at: 1. anExchange at: 2 }.
+	Transaction atomic: [
+		#(1)
+			parallelDo: [ :i |
+				Checkpoint reach: #lent.
+				SequentialRegrantTest awaitNote: #cleanupWaits ]
+			under: (BorrowRequest exclusiveEach: { whole }) ].
+	^ #returned
+]
+
+{ #category : #fixture }
+CleanupCancellationTest class >> waitFor: aSymbol in: anExchange [
+	"In the process 'waiter': wait for what the transaction has lent, in a primitive or in a bytecode
+	that reads an instance variable, and once more in a cleanup that is no block."
+	Processor activeProcess name: 'waiter'.
+	SequentialRegrantTest awaitNote: #lent.
+	[ aSymbol == #primitive
+		ifTrue: [ (anExchange at: 1) at: 1 put: 1 ]
+		ifFalse: [ (anExchange at: 2) held ] ]
+		ensure: (anExchange at: 2)
+]
+
+{ #category : #fixture }
+CleanupCancellationTest >> waitAgainInACleanupAfter: aSymbol [
+	"A process is cancelled while it waits for a transaction's grant. Its cleanup is no block and waits
+	for the same grant, in the step that delivers the cancellation: the process parks once more. The
+	grant's return wakes it, or nothing would any more, for a cancellation does not reach a cleanup."
+	| exchange lender waiter row steps |
+	exchange := SharedStorage size: 2 initial: nil.
+	row := [ RuntimeDiagnostics processes detect: [ :each | (each at: 2) = 'waiter' ] ].
+	lender := Task execute: [ CleanupCancellationTest lendingIn: exchange ].
+	waiter := Task execute: [ CleanupCancellationTest waitFor: aSymbol in: exchange ].
+	SequentialRegrantTest waitUntil: [ SequentialRegrantTest isWaiting: 'waiter' ].
+	steps := row value at: 6.
+	waiter cancel.
+	SequentialRegrantTest waitUntil: [
+		(SequentialRegrantTest isWaiting: 'waiter') and: [ (row value at: 6) > steps ] ].
+	Checkpoint reach: #cleanupWaits.
+	self assert: #returned equals: lender value.
+	self assert: waiter awaitOutcome isCancelled
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testACleanupThatWaitsForTheGrantAPrimitiveWaitedFor [
+	"§4.16.6, §8.3; ADR-020 I.5: what the cancelled wait had registered goes before the cleanup
+	begins, and what the cleanup's wait registers stays. The wait is a primitive's."
+	self waitAgainInACleanupAfter: #primitive
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testACleanupThatWaitsForTheGrantABytecodeWaitedFor [
+	"As above; the cancelled wait is that of an instance variable's read, whose bytecode is executed
+	again."
+	self waitAgainInACleanupAfter: #bytecode
+]
+
 { #category : #'tests - accepted' }
 CleanupCancellationTest >> testAnActorsTurnsCancellationOutlivesAHandler [
 	"§15.6: the turn is cancelled, the actor serves its next message."

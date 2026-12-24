@@ -110,6 +110,31 @@ impl Interpreter {
         }
     }
 
+    /// Withdraws `process` from everything that its cancelled wait leaves behind, before the
+    /// unwinding begins ([`safepoint_at_wait`](crate::exec::safepoint_at_wait)):
+    ///
+    /// - its hold and its place among the awaiters of a checkpoint
+    ///   (`Scheduler::withdraw_checkpoint_waits`; slice WS-K29), which takes the checkpoints' lock
+    ///   while a script is installed or any process awaits a checkpoint and is two loads otherwise;
+    /// - its place among the senders that wait for an actor's mailbox, and a slot handed to it,
+    ///   which passes to the next of them (Companion §3.4; ADR-017 B.5): one load while no sender
+    ///   waits;
+    /// - its registrations in the pending counts and in the queues of the transaction-local grants
+    ///   (ADR-020 I.5): nothing while it has none;
+    /// - the reason of the wait, which a re-issued primitive reads as its own.
+    ///
+    /// The ticket of a queued access goes with its `AccessWait` frame, which the unwinding drops
+    /// before it runs a cleanup.
+    pub(crate) fn withdraw_wait(&self, process: &mut Process) {
+        let pid = mt_core::Pid(process.pid);
+        self.sched.withdraw_checkpoint_waits(pid);
+        if let Some(next) = self.ledger.release_sender(pid) {
+            self.sched.wake(next);
+        }
+        self.release_pending(process);
+        process.last_wait = None;
+    }
+
     /// Starts or continues the unwind of `pending`: runs the innermost pending cleanup above the
     /// transfer's floor (one per call, through an `UnwindContinue` frame), or completes the
     /// transfer when none is left. A transfer that would leave the cleanup of an accepted
@@ -402,20 +427,10 @@ impl Interpreter {
                 lookup_class,
             } => {
                 // ADR-011 B.2/B.4: (a) the safepoint delivers a cancellation requested while the
-                // process waited (the wait is left unperformed, and a checkpoint's hold or await
-                // withdrawn, slice WS-K29); (b) the frame goes without truncating the stack,
-                // receiver and arguments are still in place; (c) the send is reissued, so the
-                // primitive re-validates its condition.
+                // process waited (the wait is left unperformed and withdrawn); (b) the frame goes
+                // without truncating the stack, receiver and arguments are still in place; (c) the
+                // send is reissued, so the primitive re-validates its condition.
                 if let Some(step) = crate::exec::safepoint_at_wait(self, heap, process) {
-                    process.last_wait = None;
-                    // A sender cancelled while it waited for mailbox capacity gives its place
-                    // up, and a slot handed to it passes to the next waiting sender (Companion
-                    // §3.4; ADR-017 B.5). One atomic load while no sender waits anywhere.
-                    if let Some(next) = self.ledger.release_sender(mt_core::Pid(process.pid)) {
-                        self.sched.wake(next);
-                    }
-                    // ADR-020 I.5: a cancelled waiter's pending registration goes with its wait.
-                    self.release_pending(process);
                     return step;
                 }
                 if process.pop_frame().is_none() {

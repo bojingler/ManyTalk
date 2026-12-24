@@ -912,8 +912,6 @@ impl Interpreter {
         index: usize,
     ) -> Step {
         if let Some(step) = crate::exec::safepoint_at_wait(self, heap, process) {
-            process.last_wait = None;
-            self.release_pending(process);
             return step;
         }
         let frame = process.frames[index];
@@ -961,8 +959,7 @@ impl Interpreter {
     /// registration goes once the re-issued send has its verdict
     /// ([`after_reissue`](Self::after_reissue)). When the grant returned meanwhile the process
     /// wakes itself before it parks, so the re-issue follows at once. A cancellation delivered at
-    /// the `Resend` frame leaves the lease-queue registration behind until the grant's return
-    /// takes it, a harmless spurious wake (ADR-011 B.2), and releases the pending one.
+    /// the `Resend` frame releases both registrations ([`release_pending`](Self::release_pending)).
     #[cold]
     #[inline(never)]
     pub(crate) fn park_on_local_grant(

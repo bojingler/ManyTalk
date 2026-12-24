@@ -2603,7 +2603,6 @@ impl Interpreter {
         checkpoint: u8,
     ) -> Step {
         if let Some(step) = crate::exec::safepoint_at_wait(self, heap, process) {
-            process.last_wait = None;
             return step;
         }
         let name = CHECKPOINTS[usize::from(checkpoint) % CHECKPOINTS.len()];
