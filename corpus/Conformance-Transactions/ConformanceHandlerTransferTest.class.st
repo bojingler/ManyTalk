@@ -130,7 +130,7 @@ ConformanceHandlerTransferTest >> testRetryAndResumeInsideATransactionAbandonIt 
 							self class note: #wentOn ]
 						in: way.
 					self class note: #wentOn ].
-			(answer isKindOf: Association) ifTrue: [ answer := { answer key. answer value } ].
+			(answer isKindOf: Association) ifTrue: [ answer := { answer key. answer value } asLiteralArray ].
 			self assert: row last equals: answer.
 			self assert: (row first == #retry ifTrue: [ 2 ] ifFalse: [ 1 ]) equals: runs.
 			self assert: #entry equals: pair left ] ].
@@ -437,7 +437,7 @@ ConformanceHandlerTransferTest >> testEveryCompletionInACleanupReplacesTheExit [
 				replacement := [ #replaced ].
 				answer := [ [
 						runs := runs + 1.
-						runs = 1 ifTrue: [ Array with: (Warning signal: 'outside') ] ifFalse: [ #again ] ]
+						runs = 1 ifTrue: [ { Warning signal: 'outside' } asLiteralArray ] ifFalse: [ #again ] ]
 					on: Warning
 					do: [ :w |
 						self
