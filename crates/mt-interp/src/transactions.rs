@@ -2807,7 +2807,8 @@ impl Interpreter {
     /// `exception`, its reconstruction, at the `atomicNested:` send, and that signal still runs:
     /// the exception is recorded as reconstructed at an abort boundary, and its `signal` stands on
     /// the continuation [`signal_existing`](Self::signal_existing) pushed. The same exception
-    /// signalled again by the program stands on the program's own frame.
+    /// signalled again by the program stands on the program's own frame, unless it is signalled
+    /// again while that first signal still runs (by a handler's selection predicate, say).
     fn signalled_by_an_abort(&self, process: &Process, exception: Oop, boundary: usize) -> bool {
         self.non_resumable_kind(exception) == Some(NonResumable::Boundary)
             && process.frames[boundary + 1..].windows(2).any(|pair| {

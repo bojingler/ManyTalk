@@ -141,10 +141,24 @@ SequenceableCollection >> isSequenceable [
 
 { #category : #copying }
 SequenceableCollection >> copyFrom: start to: stop [
+	"A collection of my species with my elements from start to stop, none when stop < start.
+	SubscriptOutOfBounds for the first index of that range that I do not have (ANSI), before the
+	copy is allocated: a wrong index can ask for more slots than an object can have."
 	| result |
+	(self firstMissingFrom: start to: stop) ifNotNil: [ :index | ^ SubscriptOutOfBounds signalFor: index ].
 	result := self species new: (stop - start + 1 max: 0).
 	result replaceFrom: 1 to: result size with: self startingAt: start.
 	^ result
+]
+
+{ #category : #private }
+SequenceableCollection >> firstMissingFrom: start to: stop [
+	"The first index from start to stop that I do not have, nil when I have them all or there is
+	none. Nil for a bound that is no Integer too: it is refused where it is used."
+	(start isInteger and: [ stop isInteger ]) ifFalse: [ ^ nil ].
+	stop < start ifTrue: [ ^ nil ].
+	(start between: 1 and: self size) ifFalse: [ ^ start ].
+	^ stop > self size ifTrue: [ self size + 1 ] ifFalse: [ nil ]
 ]
 
 { #category : #copying }

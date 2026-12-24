@@ -552,7 +552,8 @@ McpEndpointTest >> testLegacySessionsKeepTheirRequestIdsApart [
 McpEndpointTest >> testATimeoutCancelsTheEvaluationAndProgressIsReported [
 	"evaluate's timeoutSeconds (E.4): an evaluation held past its limit is cancelled through the session's own request and answered with a tool error naming the limit; meanwhile a request that carried a progressToken got notifications/progress, increasing; the workspace goes on."
 	| handle reply progress |
-	endpoint millisPerSecond: 20; progressIntervalMillis: 30.
+	"The limit comes long after the first progress is due, so that a late round of the endpoint still reports it first."
+	endpoint millisPerSecond: 100; progressIntervalMillis: 30.
 	handle := self open: 'timeout'.
 	self runSchedule: (self holding: #mcpTimeoutHeld until: #mcpTimeoutReleased) during: [
 		self request: 'tools/call' params: (Dictionary new

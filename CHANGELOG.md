@@ -555,8 +555,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **A `Warning` or `Notification` forwarded inside `atomicNested:` aborts the enclosing transaction**
   (§18.1; ADR-019 L.1). Forwarded with `pass`, `outer` or `signal` and accepted by no handler of the
   transaction, it left the nested block alone: the enclosing transaction ran its default action and
-  committed without the nested block's part, and a handler outside was never asked. An `Error` was
-  not concerned, nor a transaction without `atomicNested:`. In 0.9.2 and before.
+  committed without the nested block's part, and a handler outside was never asked. The member of a
+  parallel collection that forwards one in a nested block of its own fails now, as without the
+  nested block. An `Error` was not concerned, nor a subclass without an escape schema, which crosses
+  as a `TransactionFailure`, nor a transaction without `atomicNested:`. In 0.9.2 and before.
 - **A cancelled test run loses no running test.** A cancel that arrived after `TestRunner` had spawned
   a test's process and before it held the task ended the run without cancelling the test, which went
   on unnamed by the run (`stillRunning`). A cancel may be delivered at any scheduling safe point
@@ -594,6 +596,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   (§27.6.8; ADR-018 B.7). Granting the lease to the next member could enlarge a table of the runtime.
   A debug build stops there with a panic, seen with five transactions of 40 members each; a release
   build enlarges the table and goes on, so that a program sees nothing of it. In 0.9.2 and before.
+- **A copy of a range that a sequence does not have signals `SubscriptOutOfBounds`, however far the
+  range reaches** (ANSI `copyFrom:to:`; `first:`, `last:`, `allButFirst:` and `allButLast:` are made
+  with it). An Array, an OrderedCollection, a WeakArray and a ByteBuffer allocated the copy before
+  they looked at an index: `{ 1. 2. 3 } copyFrom: 1 to: SmallInteger maxVal` and `first: SmallInteger
+  maxVal` ended the process, where no handler of it can help, and a start as far below 1 signalled a
+  plain `Error`. A nearer index was refused as it should be, but only after its copy had been
+  allocated and charged to a lease's quota. The bounds are checked first now. A range without an
+  index (`stop < start`) still answers an empty copy. In 0.9.2 and before.
 - **With `--low-latency` a child's allocations charge the quota above it** (§27.6.3, §4.22.2;
   ADR-037 B.1, ADR-018 A9.3). A child of a lease's holder allocates in a default lease beneath that
   lease and charges its quota. With `--low-latency` its objects up to 8 KiB were placed in the
@@ -631,6 +641,21 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `FailureDescription basicNew printString` signalled `MessageNotUnderstood`, and so did
   `ProjectedDescription basicNew printString`: the runtime alone fills these objects, and one made by
   `basicNew` has nil in every field. In 0.9.2 and before.
+
+### Known limits
+
+In 0.9.2 and before too:
+- **A call that holds up a worker can hold up other processes with it** (§27.2). A worker looks into
+  another worker's queue only when it has nothing else to run. If one worker is held up, by output to
+  the Transcript into a pipe that nobody reads, for example, and every other worker has a process that
+  never waits, such as a loop with `Processor yield`, the processes in the queue of the first one wait
+  until its call returns. While a worker is free, it takes them over. Network calls don't hold up a
+  worker.
+- **With `--level0`, what follows a message that signals can take the program with it** (§2.6), since
+  the process goes on while that message is still pending. Under a handler for `SubscriptOutOfBounds`,
+  `'abc' copyFrom: 5 to: 9. Array new: SmallInteger maxVal` ends the process with "allocation failed",
+  with either form of the option, and `'abc' copyFrom: 5 to: 9. [ true ] whileTrue` loops for ever with
+  `--level0` alone. Without the option, the default, both reach the handler.
 
 ## [0.9.2] - 2026-12-24
 
