@@ -481,3 +481,9 @@ TesseraLookupTest >> testAnOidOfARangeNoRecordHoldsIsLookedUpAtOnceAndAwaitsItsH
 	self assert: (self askSecondGroupHome: second home selector: #requesterReport) first >= 2 description: 'B was not asked for the second key'.
 	self assert: (self historyLines anySatisfy: [ :each | each includesSubstring: '"kind":"reservation","home":' , home printString , ',"what":"oids","number":2,"range":[' , further first printString , ',' , further last printString , ']' ]) description: 'the further range is in no reservation event'
 ]
+
+{ #category : #running }
+TesseraLookupTest >> timing [
+	"Cases of mine slow every acknowledgment by seconds, and the group's leader must stay (patientTiming)."
+	^ self patientTiming
+]

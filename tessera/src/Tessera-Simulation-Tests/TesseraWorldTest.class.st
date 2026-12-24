@@ -1,4 +1,4 @@
-"TesseraWorld's voters over its simulated network, scripted faults and seeded delays (the TESSERA session's TM2 world design; TESSERA §2.1, §2.5): one leader emerges and keeps its term while nothing fails; a crashed leader is replaced in a later term and rejoins as a follower; a leader cut off from the majority is deposed when the partition heals; a run is a function of its seed and script."
+"TesseraWorld's voters over its simulated network, scripted faults and seeded delays (the TESSERA session's TM2 world design; TESSERA §2.1, §2.5): one leader emerges and keeps its term while nothing fails; a crashed leader is replaced in a later term and rejoins as a follower; a leader cut off from the majority steps down, and rejoins when the partition heals; so does one whose messages, or whose peers' messages to it, are lost one way alone, and the one that hears nobody then ends no later term (TM7's slice 7m); a run is a function of its seed and script."
 Class {
 	#name : #TesseraWorldTest,
 	#superclass : #TestCase,
@@ -42,7 +42,8 @@ TesseraWorldTest >> testACrashedLeaderIsReplacedAndRejoinsAsAFollower [
 ]
 
 { #category : #tests }
-TesseraWorldTest >> testAPartitionedLeaderIsDeposedWhenThePartitionHeals [
+TesseraWorldTest >> testAPartitionedLeaderStepsDownAndRejoinsAsAFollower [
+	"The leader is cut off from the others: it steps down in its term, for want of an answer from a majority (TM7's slice 7m), and the others elect one of them. It campaigns alone meanwhile, so that its term is the later one when the partition heals, and one leader follows all the same."
 	| world old others cut healed |
 	world := self worldSeed: 3.
 	self run: world until: 2000.
@@ -51,12 +52,12 @@ TesseraWorldTest >> testAPartitionedLeaderIsDeposedWhenThePartitionHeals [
 	self fault: { #partition. { { old } asReadOnlyCopy. others asReadOnlyCopy } asReadOnlyCopy } asReadOnlyCopy at: 2001 in: world.
 	self run: world until: 4000.
 	cut := self ask: world to: #leaders.
-	self assert: cut size = 2 description: 'the old leader in its term, a new one in a later term'.
+	self assert: cut size equals: 1.
+	self deny: cut first first = old.
 	self fault: #(#heal) at: 4001 in: world.
 	self run: world until: 6000.
 	healed := self ask: world to: #leaders.
-	self assert: healed size equals: 1.
-	self deny: healed first first = old
+	self assert: healed size equals: 1
 ]
 
 { #category : #tests }
@@ -89,4 +90,41 @@ TesseraWorldTest >> worldSeed: aSeed [
 	world := TesseraWorld spawnSeed: aSeed voters: 3.
 	(world request: #start) observation value.
 	^ world
+]
+
+{ #category : #tests }
+TesseraWorldTest >> testALeaderThatHearsNobodyGivesWay [
+	"TM7's slice 7m: what the leader is sent is lost, and the others hear it. It steps down, one of them leads, and it stays the leader in its term, although the voter that hears nobody asks for votes in one later term after another. The path whole again, the group has one leader."
+	| world old others next |
+	world := self worldSeed: 3.
+	self run: world until: 2000.
+	old := (self ask: world to: #leaders) first first.
+	others := (#(1 2 3) reject: [ :each | each = old ]) asArray.
+	others do: [ :each | self fault: { #lose. each. old } asReadOnlyCopy at: 2001 in: world ].
+	self run: world until: 5000.
+	next := self ask: world to: #leaders.
+	self assert: next size equals: 1.
+	self deny: next first first = old.
+	self run: world until: 20000.
+	self assert: (self ask: world to: #leaders) equals: next.
+	self fault: #(#heal) at: 20001 in: world.
+	self run: world until: 23000.
+	self assert: (self ask: world to: #leaders) size equals: 1
+]
+
+{ #category : #tests }
+TesseraWorldTest >> testALeaderThatIsNotHeardGivesWay [
+	"TM7's slice 7m: what the leader sends is lost, and it hears the others. They elect one of them, and it follows."
+	| world old others next |
+	world := self worldSeed: 3.
+	self run: world until: 2000.
+	old := (self ask: world to: #leaders) first first.
+	others := (#(1 2 3) reject: [ :each | each = old ]) asArray.
+	others do: [ :each | self fault: { #lose. old. each } asReadOnlyCopy at: 2001 in: world ].
+	self run: world until: 5000.
+	next := self ask: world to: #leaders.
+	self assert: next size equals: 1.
+	self deny: next first first = old.
+	self run: world until: 20000.
+	self assert: (self ask: world to: #leaders) equals: next
 ]

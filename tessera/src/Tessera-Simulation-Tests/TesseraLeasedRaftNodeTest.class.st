@@ -176,6 +176,7 @@ TesseraLeasedRaftNodeTest >> testADeferredValidationReportsNothingBeyondTheEligi
 	second receive: { #append. second term. 1. 1. second term. #(). 0 } from: 1 at: time random: random into: acks.
 	self assert: (((acks detect: [ :each | each first = #send ]) at: 3) at: 5) equals: 0.
 	votes := OrderedCollection new.
+	time := time + 1000.
 	third receive: { #requestVote. third term + 1. 2. 1. second term } from: 2 at: time random: random into: votes.
 	self deny: (((votes detect: [ :each | each first = #send ]) at: 3) at: 4) description: 'no vote is granted while it cannot be validated'.
 	second deferValidation: false.

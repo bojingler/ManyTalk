@@ -123,3 +123,9 @@ TesseraDeposedLeaderQueryTest >> rootClass [
 TesseraDeposedLeaderQueryTest >> classNames [
 	^ #(#TesseraShopFixture #TesseraItemFixture #TesseraShelfFixture)
 ]
+
+{ #category : #running }
+TesseraDeposedLeaderQueryTest >> timing [
+	"The leader is cut off from the others and must lead still when the queries reach it (patientTiming)."
+	^ self patientTiming
+]

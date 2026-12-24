@@ -6260,3 +6260,29 @@ the wait before a floor rises are 7g's.
   the old credential.
 - **Not here:** the change of the issuer's key and of the trust root's; an act that rotates a whole
   fleet at a rate; a machine without an enrollment secret, which has to be provisioned again.
+
+## Implementation notes of slice 7m (a leader that hears nobody steps down; TM7; 2026-12-24)
+
+§2.1's elections, on a path that carries one way and loses the other, which slice 7l's relay showed
+between processes: a leader that its followers heard, and that heard none of them, stayed. It
+committed nothing, and its heartbeats kept the others from an election. Both rules are standard
+Raft's; nothing durable and no message changes.
+
+- **A leader steps down for want of answers** (`TesseraRaftNode isAnsweredWithin:`, `quorumRounds`),
+  in memory and in its term, as one without a lease does: once it has sent as many heartbeats as the
+  longest election timeout has, and one more, and no majority answered one of them; under the node's
+  timing 41, in about four seconds. It counts heartbeats and not time, so that a process that stood
+  still judges by what it sent since.
+- **A voter that hears a leader leaves a request for a vote unread**, whatever its term
+  (`hearsLeaderAt:`), and so does a leader whom a majority answers. Without this the first rule does
+  harm: the voter that hears nobody campaigns in one term after another, and each ended the term of
+  the leader that the others had elected. When the path is whole again its later term still ends
+  the leader's, once.
+- **Patience is part of a group's timing**, its fifth element. Two cases of the specification want a
+  leader that no majority answers for longer than an election timeout: §7.3's late knowledge of a
+  commit (every answer held back for 65 seconds) and §7.2's failure from a deposed leader (cut off,
+  and asked by a caller after another leader committed). They, and the cases that slow every answer
+  by seconds, run with 200 or 2,000 unanswered heartbeats (`TesseraGroupCase patientTiming`); every
+  other case runs with the port's default.
+- **Seen in the simulated group** (`TesseraWorldTest`; the world's fault `#lose`): under the loss of
+  either way the group has one new leader, which keeps its term while the path stays broken.

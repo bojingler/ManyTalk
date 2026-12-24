@@ -23,8 +23,8 @@ TesseraHeldInclusionTest >> isCounterexample [
 
 { #category : #running }
 TesseraHeldInclusionTest >> timing [
-	"Raft × 10: elections after 1.5 to 3 seconds, heartbeats every half second; a stalled or slowed follower still hears the leader's heartbeats, so no election follows."
-	^ #(1500 3000 500 64)
+	"Raft × 10: elections after 1.5 to 3 seconds, heartbeats every half second; a stalled or slowed follower still hears the leader's heartbeats, so no election follows, and a leader stays for 100 seconds without an answer, since §7.3's cases hold every answer back for 65 (TesseraRaftNode quorumRounds; slice 7m)."
+	^ #(1500 3000 500 64 200)
 ]
 
 { #category : #running }

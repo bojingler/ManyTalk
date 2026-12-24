@@ -6,11 +6,13 @@ The simulated group under leases (TM4's slice 4f3): I tell my fence of every val
 
 A world may also hold my eligibility from one entry on (holdEligibilityFrom:, its hold #eligibility armed for a proposal; §7.3 L2522, TM6's slice 6n): while the hold stands, a validation makes my log eligible no further than the entry before the held index (heldFrom), and my term and vote eligible as ever, so that I vote, campaign and lead while no report of mine names the held entry or any after it — an entry of mine durable, and not eligible, as a stalled storage write leaves one. What was eligible before the hold stays eligible. My owner lifts the hold with nil and lets me validate again (revalidate).
 
-The group's outbox account (TM6's slice 6i; §2.4 L1020 to L1022): as leader memory, as the storage account is, I keep a TesseraOutboxAccount (outboxAccount) of what each home's replica on me has applied of outbox items and of the charge each home reserved for an effectful transition before proposing it; the replicas report to me and reserve through their ports. Its reservations are cleared as I become leader (becomeLeader:into:), so that none of an earlier term stands; the reports stand, since they are of applied state. The storage account counts what each home's outbox takes from it."
+The group's outbox account (TM6's slice 6i; §2.4 L1020 to L1022): as leader memory, as the storage account is, I keep a TesseraOutboxAccount (outboxAccount) of what each home's replica on me has applied of outbox items and of the charge each home reserved for an effectful transition before proposing it; the replicas report to me and reserve through their ports. Its reservations are cleared as I become leader (becomeLeader:into:), so that none of an earlier term stands; the reports stand, since they are of applied state. The storage account counts what each home's outbox takes from it.
+
+A path between two voters may carry one way and lose the other (TM7's slice 7m; the elections of standard Raft, which §2.1 asks for). A leader that has sent quorumRounds heartbeats without an answer from a majority steps down in memory, in its term: it can commit nothing, and its heartbeats would keep the others from an election. quorumRounds is timing's fifth element, or else as many rounds as the longest election timeout has; I count rounds and not time, so that a process that stood still for a while judges by what it sent since. A voter that hears a leader, and a leader that hears a majority, leave a request for a vote unread, whatever its term (hearsLeaderAt:): a voter that hears nobody would otherwise end the others' terms again and again."
 Class {
 	#name : #TesseraRaftNode,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped', 'copies', 'storage', 'fence', 'eligible', 'eligibleVote', 'deferred', 'unvalidated', 'outbox', 'heldFrom' ],
+	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped', 'copies', 'storage', 'fence', 'eligible', 'eligibleVote', 'deferred', 'unvalidated', 'outbox', 'heldFrom', 'unanswered', 'heardAt' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -27,6 +29,7 @@ TesseraRaftNode >> accept: aMessage from: aSender at: aTime random: aRandom into
 	(aMessage at: 2) < term ifTrue: [ ^ someActions add: { #send. aSender. { #appended. term. id. false. 0. self heldCopies } } ].
 	role := #follower.
 	leader := aMessage at: 3.
+	heardAt := aTime.
 	self resetDeadline: aTime random: aRandom into: someActions.
 	prevIndex := aMessage at: 4.
 	ok := prevIndex < store base or: [ store lastIndex >= prevIndex and: [ (store termAt: prevIndex) = (aMessage at: 5) ] ].
@@ -52,6 +55,7 @@ TesseraRaftNode >> accept: aMessage from: aSender at: aTime random: aRandom into
 { #category : #replication }
 TesseraRaftNode >> acknowledge: aMessage from: aSender into: someActions [
 	(role = #leader and: [ (aMessage at: 2) = self term ]) ifFalse: [ ^ self ].
+	unanswered at: aSender put: 0.
 	aMessage size >= 6 ifTrue: [ copies at: aSender put: (aMessage at: 6) ].
 	(aMessage at: 4)
 		ifTrue: [
@@ -88,7 +92,8 @@ TesseraRaftNode >> becomeLeader: aTime into: someActions [
 	self outboxAccount clearReservations.
 	peers do: [ :each |
 		nextIndex at: each put: store lastIndex + 1.
-		matchIndex at: each put: 0 ].
+		matchIndex at: each put: 0.
+		unanswered at: each put: 0 ].
 	someActions add: { #leader. self term }.
 	self heartbeat: aTime into: someActions
 ]
@@ -152,7 +157,9 @@ TesseraRaftNode >> grant: aMessage from: aSender at: aTime random: aRandom into:
 
 { #category : #replication }
 TesseraRaftNode >> heartbeat: aTime into: someActions [
-	peers do: [ :each | self sendAppendTo: each into: someActions ].
+	peers do: [ :each |
+		unanswered at: each put: (unanswered at: each) + 1.
+		self sendAppendTo: each into: someActions ].
 	heartbeatDue := aTime + (timing at: 3).
 	someActions add: { #timer. heartbeatDue }
 ]
@@ -208,9 +215,10 @@ TesseraRaftNode >> propose: aType home: aHome payload: someBytes into: someActio
 
 { #category : #messages }
 TesseraRaftNode >> receive: aMessage from: aSender at: aTime random: aRandom into: someActions [
-	"A message of another voter. One of a later term makes me a follower of that term first. Without a live lease (isUnleased) I ignore what would have me write or report: a message of a later term, a vote request, an append, a snapshot (§6.4.3)."
+	"A message of another voter. A request for a vote is left unread while I hear a leader (hearsLeaderAt:). One of a later term makes me a follower of that term first. Without a live lease (isUnleased) I ignore what would have me write or report: a message of a later term, a vote request, an append, a snapshot (§6.4.3)."
 	(stopped or: [ role = #crashed ]) ifTrue: [ ^ self ].
 	[ (self isUnleased and: [ (aMessage at: 2) > self term or: [ #(#requestVote #append #snapshot) includes: aMessage first ] ]) ifTrue: [ ^ self ].
+	(aMessage first = #requestVote and: [ self hearsLeaderAt: aTime ]) ifTrue: [ ^ self ].
 	(aMessage at: 2) > self term ifTrue: [ self stepDownTo: (aMessage at: 2) into: someActions ].
 	aMessage first = #requestVote ifTrue: [ ^ self grant: aMessage from: aSender at: aTime random: aRandom into: someActions ].
 	aMessage first = #vote ifTrue: [ ^ self count: aMessage at: aTime into: someActions ].
@@ -263,6 +271,8 @@ TesseraRaftNode >> setId: anId peers: someIds group: aGroup store: aStore incarn
 	leader := nil.
 	stopped := false.
 	copies := Dictionary new.
+	unanswered := Dictionary new.
+	heardAt := 0.
 	fence := nil.
 	eligible := nil.
 	eligibleVote := nil.
@@ -308,11 +318,36 @@ TesseraRaftNode >> term [
 	^ store termAndVote first
 ]
 
+{ #category : #elections }
+TesseraRaftNode >> isAnsweredWithin: aCount [
+	"As leader: whether a majority, myself in it, has answered one of the last aCount heartbeats."
+	^ (peers count: [ :each | (unanswered at: each) < aCount ]) + 1 >= self majority
+]
+
+{ #category : #elections }
+TesseraRaftNode >> hearsLeaderAt: aTime [
+	"Whether this voter hears a leader, so that no election is wanted: as a follower, one that it heard within the shortest election timeout; as leader itself, one whom a majority answers within that time."
+	role = #leader ifTrue: [ ^ self isAnsweredWithin: self shortestRounds ].
+	^ role = #follower and: [ leader notNil and: [ aTime - heardAt < (timing at: 1) ] ]
+]
+
+{ #category : #elections }
+TesseraRaftNode >> quorumRounds [
+	"How many heartbeats a leader sends without an answer from a majority before it steps down: timing's fifth element, or as many as the longest election timeout has."
+	^ timing size > 4 ifTrue: [ timing at: 5 ] ifFalse: [ ((timing at: 2) // (timing at: 3) max: 1) + 1 ]
+]
+
+{ #category : #elections }
+TesseraRaftNode >> shortestRounds [
+	"How many heartbeats the shortest election timeout has, the one that is under way with them."
+	^ ((timing at: 1) // (timing at: 3) max: 1) + 1
+]
+
 { #category : #running }
 TesseraRaftNode >> timeout: aTime random: aRandom into: someActions [
-	"A timer: a leader's heartbeat when due, a follower's or candidate's election once its deadline passed; a timer that no longer applies does nothing. A leader without a live lease under a fence steps down in memory instead, and stops heartbeating, so that a leased voter can be elected (4f's Q3; leadership stays Raft's, L1702)."
+	"A timer: a leader's heartbeat when due, a follower's or candidate's election once its deadline passed; a timer that no longer applies does nothing. A leader without a live lease under a fence steps down in memory instead, and stops heartbeating, so that a leased voter can be elected (4f's Q3; leadership stays Raft's, L1702); so does one that no majority has answered for quorumRounds heartbeats (slice 7m), when its next is due."
 	(stopped or: [ role = #crashed ]) ifTrue: [ ^ self ].
-	[ (role = #leader and: [ self isUnleased ]) ifTrue: [
+	[ (role = #leader and: [ self isUnleased or: [ aTime >= heartbeatDue and: [ (self isAnsweredWithin: self quorumRounds) not ] ] ]) ifTrue: [
 		role := #follower.
 		leader := nil.
 		someActions add: { #follower. self term }.
@@ -356,6 +391,7 @@ TesseraRaftNode >> install: aMessage from: aSender at: aTime random: aRandom int
 	(aMessage at: 2) < term ifTrue: [ ^ someActions add: { #send. aSender. { #appended. term. id. false. 0. self heldCopies } } ].
 	role := #follower.
 	leader := aMessage at: 3.
+	heardAt := aTime.
 	self resetDeadline: aTime random: aRandom into: someActions.
 	cut := aMessage at: 4.
 	cut > commitIndex ifTrue: [

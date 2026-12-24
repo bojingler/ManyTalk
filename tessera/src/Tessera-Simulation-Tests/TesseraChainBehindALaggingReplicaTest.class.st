@@ -61,3 +61,9 @@ TesseraChainBehindALaggingReplicaTest >> testAChainBehindALaggingReplicaAwaitsTh
 	self assert: 8 * 2 + 1 = ofB size description: 'fetches of B, { time. member. supplier. least revision } each, lagging ' , lagging printString , ': ' , (ofB collect: [ :each | { each first. order indexOf: (each at: 5). (each at: 4) first. each at: 7 } ]) asArray printString.
 	Transcript show: 'a chain behind a lagging replica, L2301: B awaited once (1 request); while parked the key kept at most ' , (memory inject: 0 into: [ :most :each | most max: (each at: 2) ]) printString , ' revision and ' , (memory inject: 0 into: [ :most :each | most max: (each at: 3) ]) printString , ' OID awaited (' , memory size printString , ' samples); ' , (ofB size - 1) printString , ' fetches of B''s 8 members named the answer''s revision ' , revision printString , ', each declined by the lagging replica and answered by another; committed ' , response result printString; cr
 ]
+
+{ #category : #running }
+TesseraChainBehindALaggingReplicaTest >> timing [
+	"Cases of mine slow every acknowledgment by seconds, and the group's leader must stay (patientTiming)."
+	^ self patientTiming
+]

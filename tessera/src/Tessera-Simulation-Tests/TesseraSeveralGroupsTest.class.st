@@ -314,3 +314,9 @@ TesseraSeveralGroupsTest >> testTheHistoryOfVersionFourNamesEveryGroup [
 	self assert: ((self historyLinesOfVersion: 3) first includesSubstring: '"version":3').
 	self deny: ((self historyLinesOfVersion: 3) anySatisfy: [ :each | each includesSubstring: '"group":' ]) description: 'version 3 as before'
 ]
+
+{ #category : #running }
+TesseraSeveralGroupsTest >> timing [
+	"Cases of mine slow every acknowledgment by seconds, and the group's leader must stay (patientTiming)."
+	^ self patientTiming
+]

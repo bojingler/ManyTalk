@@ -13,6 +13,10 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **A leader that no majority answers steps down** (slice 7m; §2.1), after about four seconds, and a
+  voter that hears a leader leaves other requests for its vote unread. A network that loses one
+  direction alone no longer stops a group. A group's timing takes a fifth element, the heartbeats
+  that a leader sends without an answer before it steps down.
 - **A machine changes its key pair while it runs** (slice 7h; §6.5.3, "Key rotation"). An operator
   orders it with `TesseraAdministrator rotate:`; the machine hears of the order on the channel where
   it stays, or at its next start or renewal, makes a new pair, and has it certified on a connection

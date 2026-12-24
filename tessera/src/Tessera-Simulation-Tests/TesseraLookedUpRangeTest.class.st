@@ -158,3 +158,9 @@ TesseraLookedUpRangeTest >> recordBobsSessionAtA [
 	response := replies next.
 	self assert: (response notNil and: [ response isCommitted ]) description: 'Bob''s first request at A did not commit: ' , response printString
 ]
+
+{ #category : #running }
+TesseraLookedUpRangeTest >> timing [
+	"Cases of mine slow every acknowledgment by seconds, and the group's leader must stay (patientTiming)."
+	^ self patientTiming
+]

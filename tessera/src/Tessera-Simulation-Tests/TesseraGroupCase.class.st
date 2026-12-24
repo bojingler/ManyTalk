@@ -229,8 +229,14 @@ TesseraGroupCase >> usesLeases [
 
 { #category : #running }
 TesseraGroupCase >> timing [
-	"The group's Raft timing { electionMin. electionMax. heartbeat. batch } in ticks: the port's default (TesseraWorld spawnSeed:voters:); the lease cases take it × 100."
+	"The group's Raft timing { electionMin. electionMax. heartbeat. batch } in ticks: the port's default (TesseraWorld spawnSeed:voters:); the lease cases take it × 100. A fifth element says after how many unanswered heartbeats a leader steps down (TesseraRaftNode quorumRounds)."
 	^ #(150 300 50 64)
+]
+
+{ #category : #running }
+TesseraGroupCase >> patientTiming [
+	"timing for a case that needs a leader to stay although no follower answers it for seconds or minutes, because it slows the answers or cuts the leader off: 2,000 unanswered heartbeats, where the port's default is 7 (TM7's slice 7m)."
+	^ #(150 300 50 64 2000)
 ]
 
 { #category : #running }

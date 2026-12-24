@@ -2,16 +2,16 @@
 Class {
 	#name : #TesseraRaftNodeTest,
 	#superclass : #TestCase,
-	#instVars : [ 'stores', 'nodes', 'pending', 'notices', 'random', 'time', 'down' ],
+	#instVars : [ 'stores', 'nodes', 'pending', 'notices', 'random', 'time', 'down', 'deaf' ],
 	#category : 'Tessera-Simulation-Tests'
 }
 
 { #category : #helpers }
 TesseraRaftNodeTest >> deliverAll [
-	"Deliver every pending message, and what it causes, in order; a message to or from a node that is down is lost."
+	"Deliver every pending message, and what it causes, in order; a message to or from a node that is down is lost, and one to a node that is deaf."
 	[ pending isEmpty ] whileFalse: [ | message |
 		message := pending removeFirst.
-		((down includes: message first) or: [ down includes: (message at: 2) ]) ifFalse: [ | actions |
+		((down includes: message first) or: [ (down includes: (message at: 2)) or: [ deaf includes: (message at: 2) ] ]) ifFalse: [ | actions |
 			actions := OrderedCollection new.
 			(nodes at: (message at: 2)) receive: (message at: 3) from: message first at: time random: random into: actions.
 			self dispatch: actions from: (message at: 2) ] ]
@@ -65,7 +65,8 @@ TesseraRaftNodeTest >> setUp [
 	notices := OrderedCollection new.
 	random := TesseraSeededRandom seed: 7.
 	time := 0.
-	down := Set new
+	down := Set new.
+	deaf := Set new
 ]
 
 { #category : #tests }
@@ -302,15 +303,72 @@ TesseraRaftNodeTest >> testARebuiltVoterKeepsItsVoteAndGrantsNoSecondInItsTerm [
 
 { #category : #tests }
 TesseraRaftNodeTest >> testAVoterWhoseVoteRecordFailsIsNotRebuiltAndVotesNoMore [
-	"§7.3 L2484, §2.1 L893 (TESSERA v1.6, slice 5p): node 2 votes for node 3 in term 2 (voteOfTwoForThreeInTermTwo); then the record of its term and vote is damaged. Its rebuild is refused (TesseraStoreRefused), its store staying stopped: it may have cast a vote it no longer knows of, so it votes no more under its membership and rejoins only as a new voter, by a change of configuration, which Phase 0 leaves to its operator. Nodes 1 and 3 elect a leader without it and commit."
+	"§7.3 L2484, §2.1 L893 (TESSERA v1.6, slice 5p): node 2 votes for node 3 in term 2 (voteOfTwoForThreeInTermTwo); then the record of its term and vote is damaged. Its rebuild is refused (TesseraStoreRefused), its store staying stopped: it may have cast a vote it no longer knows of, so it votes no more under its membership and rejoins only as a new voter, by a change of configuration, which Phase 0 leaves to its operator. Node 1 learns of the later term from node 3's refusal, and the two elect a leader without node 2 and commit."
 	| position |
 	self voteOfTwoForThreeInTermTwo.
 	self damageVoteOf: 2.
 	self should: [ self rebuild: 2 ] raise: TesseraStoreRefused.
 	self assert: (stores at: 2) isStopped.
 	down add: 2.
+	self timeout: 1.
+	self deliverAll.
 	self elect: 3.
 	position := self propose: #[2] at: 3.
 	self deliverAll.
 	self assert: (nodes at: 3) commitIndex equals: position first
+]
+
+{ #category : #tests }
+TesseraRaftNodeTest >> testALeaderThatHearsNobodyStepsDown [
+	"TM7's slice 7m: node 1 leads, and what it is sent is lost while the others hear its heartbeats, which keep them from an election. It steps down in its own term once it has sent the heartbeats of the longest election timeout and one more, and none was answered; the others elect one of them, which commits. One answer in time counts for all that were lost before it."
+	| first rounds |
+	self elect: 1.
+	first := nodes at: 1.
+	rounds := first quorumRounds.
+	self assert: rounds equals: 7.
+	deaf add: 1.
+	rounds - 2 timesRepeat: [ self timeout: 1. self deliverAll ].
+	self assert: first isLeader.
+	deaf remove: 1.
+	self timeout: 1.
+	self deliverAll.
+	deaf add: 1.
+	rounds timesRepeat: [ self timeout: 1. self deliverAll ].
+	self assert: first isLeader description: 'as many heartbeats as it may send are out, and it judges when the next is due'.
+	self timeout: 1.
+	self deliverAll.
+	self deny: first isLeader.
+	self assert: first term equals: 1.
+	self assert: (notices includes: #(1 #follower 1)).
+	self elect: 2.
+	self propose: #[7] at: 2.
+	self deliverAll.
+	self assert: (nodes at: 2) commitIndex equals: 1
+]
+
+{ #category : #tests }
+TesseraRaftNodeTest >> testAVoterThatHearsALeaderLeavesAnElectionUnread [
+	"TM7's slice 7m: node 3 hears nobody and campaigns, term after term, 100 ticks after each heartbeat. Neither the leader, which a majority answers, nor node 2, which hears it, reads the request: their term stays, and the leader commits. Once node 2 has heard no leader for the shortest election timeout it votes."
+	| actions request |
+	self elect: 1.
+	deaf add: 3.
+	3 timesRepeat: [
+		self timeout: 1.
+		self deliverAll.
+		time := time - 900.
+		self timeout: 3.
+		self deliverAll ].
+	self assert: (nodes at: 3) term equals: 4.
+	self assert: { (nodes at: 1) term. (nodes at: 2) term } equals: #(1 1).
+	self assert: (nodes at: 1) isLeader.
+	self propose: #[7] at: 1.
+	self deliverAll.
+	self assert: (nodes at: 1) commitIndex equals: 1.
+	time := time + 10000.
+	self timeout: 3.
+	request := pending detect: [ :each | (each at: 2) = 2 ].
+	pending removeAll.
+	actions := OrderedCollection new.
+	(nodes at: 2) receive: (request at: 3) from: 3 at: time random: random into: actions.
+	self assert: (nodes at: 2) term equals: 5
 ]

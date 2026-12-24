@@ -13,8 +13,8 @@ TesseraWaitingTailTest >> configure: aConfiguration [
 
 { #category : #running }
 TesseraWaitingTailTest >> timing [
-	"Elections after 0.5 to 1 second, heartbeats every 0.2 seconds (TesseraLeadersThatDoNotStayTest's)."
-	^ #(500 1000 200 64)
+	"Elections after 0.5 to 1 second, heartbeats every 0.2 seconds (TesseraLeadersThatDoNotStayTest's); a leader stays for 400 seconds without an answer, since a tail of minutes is a term in which none arrives (TesseraRaftNode quorumRounds; slice 7m)."
+	^ #(500 1000 200 64 2000)
 ]
 
 { #category : #running }
