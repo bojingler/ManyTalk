@@ -1,0 +1,135 @@
+"I am what one machine trusts and what it shows for itself (TESSERA §6.5.3, §6.5.4). Provisioning gives me the trust root's public key, the deployment, the lineage and the machine's own identity (suite:rootKey:deployment:lineage:machine:); from then on I hold the floor of highest sequence that I have met and verified, and the machine's own credential, with its issuer's and the name of its private key, once one is installed (installIssuer:credential:key:).
+
+Whatever a peer or a store presents is judged here and nowhere else. issuerFrom: verifies an issuer under the trust root, for my deployment and lineage; meetFloor:issuer: installs a floor of higher sequence whole, or refuses it, and ignores any other; judge:issuer: verifies a machine credential under the issuer's key and the floor I then hold. Each signals TesseraTrustRefused, and I keep what I held.
+
+A floor changes what stands, so whoever keeps channels, staged evidence or leases asks to be told of every one I install (whenFloorRises:), before anything more is judged. I am one process's, never shared, and hold no private key: a key has a name (TesseraTrustSuite)."
+Class {
+	#name : #TesseraMachineTrust,
+	#superclass : #IdentityObject,
+	#instVars : [ 'suite', 'rootKey', 'deployment', 'lineage', 'machineId', 'issuer', 'credential', 'keyName', 'floor', 'watchers' ],
+	#category : 'Tessera-Trust'
+}
+
+{ #category : #'instance creation' }
+TesseraMachineTrust class >> suite: aSuite rootKey: aPublicKey deployment: aDeployment lineage: aLineage machine: aMachineId [
+	"The trust of a machine as provisioning leaves it (§6.5.3, 'Provisioning'): no floor, and no credential."
+	^ self new setSuite: aSuite rootKey: aPublicKey deployment: aDeployment lineage: aLineage machine: aMachineId
+]
+
+{ #category : #accessing }
+TesseraMachineTrust >> credential [
+	"The machine's own credential, or nil before its first enrollment."
+	^ credential
+]
+
+{ #category : #accessing }
+TesseraMachineTrust >> deployment [
+	^ deployment
+]
+
+{ #category : #accessing }
+TesseraMachineTrust >> floor [
+	"The floor I hold, or nil before the first (§6.5.3, 'starting floor')."
+	^ floor
+]
+
+{ #category : #'own credential' }
+TesseraMachineTrust >> installIssuer: signedIssuer credential: signedCredential key: aKeyName [
+	"Take the credential that signedCredential is as the machine's own, its private key named aKeyName and its issuer certified by signedIssuer, once it verifies as a peer's would and names this machine; TesseraTrustRefused otherwise, and I keep the one I hold. A channel open under the earlier one stays bound to it (§6.5.4, 'Rekeying is not renewal')."
+	| itsIssuer its |
+	itsIssuer := self issuerFrom: signedIssuer.
+	its := self judge: signedCredential issuer: itsIssuer.
+	its machineId = machineId ifFalse: [ ^ TesseraTrustRefused new signal: 'a credential of another machine' ].
+	issuer := itsIssuer.
+	credential := its.
+	keyName := aKeyName
+]
+
+{ #category : #accessing }
+TesseraMachineTrust >> issuer [
+	"The issuer of the credential I hold, or nil."
+	^ issuer
+]
+
+{ #category : #judging }
+TesseraMachineTrust >> issuerFrom: someBytes [
+	"The issuer that the signed object someBytes certifies, verified under the trust root (§6.5.3, 'Trust descends in three steps'); TesseraTrustRefused otherwise. The bytes of the issuer whose credential I hold were verified when I took it and are not verified again: the trust root's signature is the slowest of all to check, and every opening carries it (R9.4)."
+	| their |
+	(issuer notNil and: [ issuer signed = someBytes ]) ifTrue: [ ^ issuer ].
+	their := TesseraIssuer fromSigned: someBytes.
+	self requireMine: their naming: 'an issuer'.
+	^ their verifiedBy: suite rootKey: rootKey
+]
+
+{ #category : #judging }
+TesseraMachineTrust >> judge: someBytes issuer: anIssuer [
+	"The machine credential that the signed object someBytes is, once anIssuer's key verifies it and the floor I hold accepts it; TesseraTrustRefused otherwise. A floor that came with it is met first (meetFloor:issuer:; R9.4, 'Order of checks')."
+	| its |
+	its := TesseraCredential fromSigned: someBytes.
+	self requireMine: its naming: 'a credential'.
+	(self stands: its) ifFalse: [ ^ TesseraTrustRefused new signal: 'a credential that the floor refuses' ].
+	^ its verifiedBy: suite issuerKey: anIssuer publicKey
+]
+
+{ #category : #accessing }
+TesseraMachineTrust >> keyName [
+	"The name of the private key of the credential I hold, or nil."
+	^ keyName
+]
+
+{ #category : #accessing }
+TesseraMachineTrust >> lineage [
+	^ lineage
+]
+
+{ #category : #accessing }
+TesseraMachineTrust >> machineId [
+	^ machineId
+]
+
+{ #category : #floor }
+TesseraMachineTrust >> meetFloor: someBytes issuer: anIssuer [
+	"A floor statement reached this machine, from whatever source (§6.5.3, 'Epoch and floor'): one whose sequence is not higher than the held one's is ignored, unverified; one of a higher sequence is verified under anIssuer's key and installed whole, those who watch told before I answer; TesseraTrustRefused, and I keep what I hold, where it is malformed, not mine, does not verify, or withdraws what the held one refuses (TesseraFloor replacing:). Answer the floor I then hold."
+	| met |
+	met := TesseraFloor fromSigned: someBytes.
+	self requireMine: met naming: 'a floor'.
+	(floor notNil and: [ (met supersedes: floor) not ]) ifTrue: [ ^ floor ].
+	met verifiedBy: suite issuerKey: anIssuer publicKey.
+	floor := met replacing: floor.
+	watchers do: [ :each | each value: floor ].
+	^ floor
+]
+
+{ #category : #judging }
+TesseraMachineTrust >> requireMine: anObject naming: aString [
+	"Refuse an issuer, a floor, a credential or a context, named aString, of another suite, deployment or lineage than mine (§6.5.3: an issuer signs for one lineage and for no other)."
+	(anObject suiteNumber = suite suiteNumber and: [ anObject deployment = deployment and: [ anObject lineage = lineage ] ])
+		ifFalse: [ ^ TesseraTrustRefused new signal: aString , ' of another suite, deployment or lineage' ]
+]
+
+{ #category : #initialization }
+TesseraMachineTrust >> setSuite: aSuite rootKey: aPublicKey deployment: aDeployment lineage: aLineage machine: aMachineId [
+	suite := aSuite.
+	rootKey := aPublicKey.
+	deployment := aDeployment.
+	lineage := aLineage.
+	machineId := aMachineId.
+	watchers := OrderedCollection new
+]
+
+{ #category : #judging }
+TesseraMachineTrust >> stands: aCredential [
+	"Whether aCredential, verified before, stands at the floor I hold; without a floor none does."
+	^ aCredential notNil and: [ floor notNil and: [ (floor refuses: aCredential) not ] ]
+]
+
+{ #category : #accessing }
+TesseraMachineTrust >> suite [
+	^ suite
+]
+
+{ #category : #floor }
+TesseraMachineTrust >> whenFloorRises: aBlock [
+	"Value aBlock with every floor I install from now on, before anything is judged under it: whoever holds channels, staged evidence or leases drops there what the floor refuses (§6.5.4, 'Ending')."
+	watchers addLast: aBlock
+]

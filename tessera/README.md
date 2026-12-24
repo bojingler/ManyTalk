@@ -89,7 +89,7 @@ with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 | Package | What it holds |
 |---|---|
 | `Tessera-Encoding` | edition 16's canonical encoding `TCE-1` with the port's float type (T12), SHA-384 (the kernel's `Sha384 digest:`, a computation in Smalltalk beside it as the tests' second opinion), the values of R2, the records of R6 to R8 (`KEY`, `BIND`, `QUERY`, `SKEY`, `RES`, `REJ`, `RCPT`, `CMP`, `OBS`, `OBX`, `JREG`), the profile `P0-default-22`, the port's OIDs |
-| `Tessera-Trust` | the trust seam (ADR-T01 H) with the open stub suite `TS-0`: credentials, the floor, signed statements, verification records |
+| `Tessera-Trust` | the trust seam (ADR-T01 H) with the open stub suite `TS-0`: credentials, the floor, signed statements, verification records; what one machine trusts, and the opening of a secure channel apart from its socket (TM7, in progress) |
 | `Tessera-Authority` | the Phase 0 identity authority as an actor: homes, OID and effect-ID reservations, sessions; the static directory from home to group (`TesseraDirectory`) |
 | `Tessera-Log` | log entries with their checksums and a one-replica local log |
 | `Tessera-Objects` | `TesseraObject`, the application's remote objects, under the kernel's third root `RemoteObject` (hood item H1), a home's object table and allocation block with the immutable flag, the object codec of R3 and the copy of a graph |

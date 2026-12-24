@@ -452,3 +452,33 @@ TesseraProfile class >> channelProfile [
 	"The profile version a secure channel's context names (R9.4, CHCTX; Appendix A.1: a profile version of its own needs an edition that names it), as ASCII: the port's MT-P0-1 at version 6, which milestone TM7 publishes, with the port's edition MT-3 (tessera/docs/edition.md, section 6). Two sides that name different versions have different bindings and open no channel."
 	^ 'MT-P0-1-v6'
 ]
+
+{ #category : #trust }
+TesseraProfile class >> callerChannelsBound [
+	"Appendix A, Channels and pending connections: at one machine at one time at most 1,024 secure channels open with callers (§6.5.4, 'Open channels'). Gate runs may scale it and report the value."
+	^ 1024
+]
+
+{ #category : #trust }
+TesseraProfile class >> otherChannelsBound [
+	"Appendix A, Channels and pending connections: at one machine at one time at most 32 secure channels open with machines in other roles than a caller's, in a pool of their own. Gate runs may scale it and report the value."
+	^ 32
+]
+
+{ #category : #trust }
+TesseraProfile class >> pendingConnectionsBound [
+	"Appendix A, Channels and pending connections: at most 64 accepted carrier connections on which both proofs have not yet verified, an enrollment's among them (§6.5.4). Gate runs may scale it and report the value."
+	^ 64
+]
+
+{ #category : #trust }
+TesseraProfile class >> openingDeadlineMicros [
+	"Appendix A, Channels and pending connections: the opening deadline, 10 seconds in microseconds on the machine's monotonic timer, from the acceptance of a connection or this side's own attempt to connect, by which both proofs have verified or the connection is closed (§6.5.4). Gate runs may scale it and report the value."
+	^ 10000000
+]
+
+{ #category : #trust }
+TesseraProfile class >> rekeyIntervalMicros [
+	"Appendix A.2, Secure channel: a channel is rekeyed at least every hour, in microseconds, and every 2^24 records, which the carrier counts by itself. A rekey verifies no credential (§6.5.4)."
+	^ 3600000000
+]

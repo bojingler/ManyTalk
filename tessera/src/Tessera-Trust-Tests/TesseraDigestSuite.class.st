@@ -1,0 +1,45 @@
+"I stand in for TS-1 in tests of what is built on a trust suite, under its number, 1. My signature is a digest over the public key, the context string and the signed bytes, so that a changed byte, another context or another key is refused as a true signature's would be, which TesseraOpenSuite's fixed mark cannot show. Anyone can make one: I secure nothing and belong to tests alone. A key pair has a name and no private half; its public key is a digest of the name (publicKeyOf:)."
+Class {
+	#name : #TesseraDigestSuite,
+	#superclass : #TesseraTrustSuite,
+	#kind : #value,
+	#fields : [ #number ],
+	#equalityKey : [ #number ],
+	#category : 'Tessera-Trust-Tests'
+}
+
+{ #category : #'instance creation' }
+TesseraDigestSuite class >> new [
+	^ self basicNew setNumber: 1; complete
+]
+
+{ #category : #keys }
+TesseraDigestSuite class >> publicKeyOf: aKeyName [
+	"The public key of the key pair named aKeyName."
+	^ TesseraSha384 digestOf: ('public key of ' , aKeyName) utf8Encoded
+]
+
+{ #category : #private }
+TesseraDigestSuite >> markOf: aTbs context: aContextString publicKey: aPublicKey [
+	^ self digest: (TesseraTce encode: { aPublicKey. aContextString utf8Encoded. aTbs })
+]
+
+{ #category : #initialization }
+TesseraDigestSuite >> setNumber: aNumber [
+	number := aNumber
+]
+
+{ #category : #signatures }
+TesseraDigestSuite >> sign: aTbs context: aContextString key: aKeyName [
+	^ self markOf: aTbs context: aContextString publicKey: (self class publicKeyOf: aKeyName)
+]
+
+{ #category : #identity }
+TesseraDigestSuite >> suiteNumber [
+	^ number
+]
+
+{ #category : #signatures }
+TesseraDigestSuite >> verify: aSignature of: aTbs context: aContextString publicKey: aPublicKey [
+	^ aSignature = (self markOf: aTbs context: aContextString publicKey: aPublicKey)
+]

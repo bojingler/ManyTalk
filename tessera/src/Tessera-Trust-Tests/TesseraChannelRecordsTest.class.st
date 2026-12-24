@@ -227,12 +227,13 @@ TesseraChannelRecordsTest >> testAProofIsVerifiedForItsConnection [
 
 { #category : #tests }
 TesseraChannelRecordsTest >> testAMalformedProofIsRefused [
-	"A third side, a binding or a credential of another length, and an initiator's proof without the responder's credential; the responder's to an enrollee has none (R9.5)."
+	"A third side, a binding or a credential of another length, a peer's credential that is no identity, an element missing, a signed text that is no record. A proof may name no credential of its peer (nil); the side that receives it judges whether it had to."
 	| binding identity |
 	binding := self from: 0 size: 48.
 	identity := self node1 identity.
-	{ { 46. 2. binding. identity. identity }. { 46. 0. (self from: 0 size: 32). identity. identity }. { 46. 0. binding. #[1]. identity }. { 46. 0. binding. identity. nil }. { 46. 0. binding. identity } } do: [ :each |
+	{ { 46. 2. binding. identity. identity }. { 46. 0. (self from: 0 size: 32). identity. identity }. { 46. 0. binding. #[1]. identity }. { 46. 0. binding. identity. #[1] }. { 46. 0. binding. identity } } do: [ :each |
 		self should: [ TesseraChannelProof fromSigned: (self suite signRecord: each key: 'node-1') ] raise: TesseraTrustRefused ].
+	self should: [ TesseraChannelProof fromSigned: (TesseraTrustRecords signed: #[255 1 2] signature: #[]) ] raise: TesseraTrustRefused.
 	self assert: (TesseraChannelProof fromSigned: (self suite signRecord: { 46. 1. binding. identity. nil } key: 'node-1')) peerCredential isNil
 ]
 

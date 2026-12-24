@@ -229,3 +229,13 @@ TesseraTrustRecords class >> isAscending: someStructures [
 		previous := bytes ].
 	^ true
 ]
+
+{ #category : #'signed objects' }
+TesseraTrustRecords class >> recordOfType: aCode size: aCount inSigned: someBytes [
+	"The record of type aCode and of aCount elements that the signed object someBytes carries, its signature not looked at, or TesseraTrustRefused where they carry none: bytes a peer sent are refused, and never an error of the decoder (TM7's slice 7d)."
+	| record |
+	record := [ TesseraTce decode: (self partsOfSigned: someBytes) first ] on: TesseraEncodingError do: [ :e | e return: nil ].
+	(record isArray and: [ record size = aCount and: [ record first = aCode ] ])
+		ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: no signed record of type ' , aCode printString ].
+	^ record
+]

@@ -5684,3 +5684,38 @@ record of edition 16's R9, and four corrections found by reading the port agains
 - **Tests.** `TesseraTrustTest` and `TesseraChannelRecordsTest`, 27 cases. The codes and secrets of
   the vectors are computed there from SHA-384 by RFC 2104 and RFC 5869, apart from the primitives of
   slice 7a.
+
+## Implementation notes of slice 7d, first part (the opening apart from its socket; TM7; 2026-12-24)
+
+The opening of a channel is written before the carrier of slice 7c, as an object that takes bytes and
+answers bytes. The connection's binding comes from a block, so a test can play a relay between two
+connections, and the node loop will pass the carrier's exporter there.
+
+- **One place judges.** `TesseraMachineTrust` is what a machine holds after provisioning: the root's
+  key, the deployment, the lineage, its identity, then a floor and its own credential. Issuers, floors
+  and credentials are verified by it alone, whether they come in an opening message, with an answer
+  or from a file. It tells those who watch of every floor it installs before anything more is judged,
+  so that channels, staged evidence and leases fall in the same step (§6.5.4, "Ending").
+- **Order.** R9.4 has the floor installed before the peer's credential is judged. The port checks
+  besides what is cheap first: size, form and context come before any signature. A floor that verified
+  stays installed when the opening that carried it is then refused; it is the issuer's word, whoever
+  brought it.
+- **The issuer's bytes are verified once.** Every opening carries the ISSUER, whose signature is
+  SLH-DSA, the slowest to check. A machine that finds the very bytes of the issuer of its own
+  credential takes the one it verified then. Any other bytes are verified.
+- **What the initiator's proof names.** The initiator sends first and cannot know the responder's
+  credential, which its `CHPROOF` is to name by R9.4 as written. The port's initiator names none
+  (null), as the responder does to an enrollee; the binding still ties the proof to the connection and,
+  through the context, to the responder's identity and role. The reading is one method,
+  `TesseraOpening credentialNamedBy:`, and goes to the administrator as a finding.
+- **Roles.** Four checks: a side opens only in a role that its own credential holds, the responder is
+  asked in one that it holds, the path admits the initiator's role (a block the path gives), and the
+  peer's credential holds the role the context claims for it.
+- **This side's own credential** is judged again after the peer's floor is installed, and before a
+  message is made: a machine learns of its own revocation from a peer, and then sends nothing.
+- **Credential records** (§6.5.4) keep the suite's number besides the fields named there, for the
+  reason given for verification records in slice 7b's notes.
+- **Tests.** `TesseraOpeningTest`, 13 cases, under `TesseraDigestSuite`, a suite of the tests whose
+  signature is a digest over key, context and bytes: under the open suite's fixed mark an altered byte
+  or a wrong key would pass. One case changes a bit at every third byte of an opening message. The
+  sizes and costs of real signatures come with slice 7a.

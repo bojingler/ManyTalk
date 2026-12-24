@@ -12,8 +12,7 @@ Class {
 TesseraCredential class >> fromSigned: someBytes [
 	"The credential someBytes sign, or TesseraTrustRefused where they are not a well-formed MCRED (R9.3): the deployment and the machine byte strings, the epoch unsigned, each role one of R9.3's with its scope, none of them the enrollee's (R9.5), the roles sorted by their encoding and none twice, and a public key."
 	| record roles |
-	record := TesseraTce decode: (TesseraTrustRecords partsOfSigned: someBytes) first.
-	(record isArray and: [ record size = 8 and: [ record first = 42 ] ]) ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: not a machine credential' ].
+	record := TesseraTrustRecords recordOfType: 42 size: 8 inSigned: someBytes.
 	((record at: 3) class == ByteArray and: [ (record at: 6) class == ByteArray and: [ (TesseraTrustRecords isUnsigned: (record at: 5)) and: [ TesseraTrustRecords isPublicKey: (record at: 8) ] ] ])
 		ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: a credential without a deployment, an epoch, a machine or a key' ].
 	roles := record at: 7.

@@ -10,9 +10,8 @@ Class {
 
 { #category : #'instance creation' }
 TesseraStatement class >> fromSigned: someBytes [
-	| record |
-	record := TesseraTce decode: (TesseraTrustRecords partsOfSigned: someBytes) first.
-	(record isArray and: [ record size = 9 and: [ record first = 44 ] ]) ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: not a signed statement' ].
+	"The statement someBytes sign, or TesseraTrustRefused where they carry no STMT (R9.3)."
+	TesseraTrustRecords recordOfType: 44 size: 9 inSigned: someBytes.
 	^ self basicNew setSigned: someBytes; complete
 ]
 

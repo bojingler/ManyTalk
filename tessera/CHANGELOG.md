@@ -31,6 +31,15 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   another.
 - **A verification record keeps the signer's suite**, so that a floor which retires the suite drops
   what was verified under it.
+- **The opening of a secure channel, apart from its socket** (slice 7d, first part; §6.5.4, edition 16
+  R9.4). `TesseraOpening` is one side of it: it makes this side's opening message, judges the other
+  side's, and answers the open channel (`TesseraChannel`) once the proof verifies over the
+  connection's own binding. `TesseraMachineTrust` holds what one machine trusts, the root's key, its
+  floor and its own credential, and judges issuers, floors and credentials in one place.
+  `TesseraChannelPools` counts the open channels in the two pools of §6.5.4. No wire uses them yet.
+- **Malformed signed bytes are refused as such**: a credential, a floor, a statement or a proof whose
+  signed part is no canonical encoding is a `TesseraTrustRefused`, where the decoder's own error
+  came through before.
 - **Private keys have names.** The suite's seam is `signRecord:key:` and `sign:context:key:` with
   the name of a key, where it took the key itself; anything but a name is refused.
 

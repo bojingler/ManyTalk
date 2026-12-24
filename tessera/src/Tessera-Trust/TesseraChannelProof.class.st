@@ -1,4 +1,4 @@
-"I am one side's proof on a connection (TESSERA §6.5.4; edition 16 R9.4, CHPROOF): signed by the side's machine, it names the side, 0 the initiator and 1 the responder, the connection's binding, the credential the side presents and the one it was presented. I keep the signed object's bytes. verifiedWith:side:binding:credential:peer: is the check of the side that receives me: I am the other side's, of this very connection, over the credential given and the one I presented myself, and that credential's key signed me. The peer's credential is nil only in the responder's proof to an enrollee, which presents none (R9.5)."
+"I am one side's proof on a connection (TESSERA §6.5.4; edition 16 R9.4, CHPROOF): signed by the side's machine, it names the side, 0 the initiator and 1 the responder, the connection's binding, the credential the side presents and the one it was presented, or nil where it was presented none. I keep the signed object's bytes. verifiedWith:side:binding:credential:peer: is the check of the side that receives me: I am the other side's, of this very connection, over the credential given, naming the peer's credential the caller expects, and that credential's key signed me. The responder's proof to an enrollee names none (R9.5); what the initiator's proof names is TesseraOpening's to say (credentialNamedBy:)."
 Class {
 	#name : #TesseraChannelProof,
 	#superclass : #ValueObject,
@@ -10,15 +10,14 @@ Class {
 
 { #category : #'instance creation' }
 TesseraChannelProof class >> fromSigned: someBytes [
-	"The proof someBytes sign, or TesseraTrustRefused where they are not a well-formed CHPROOF."
+	"The proof someBytes sign, or TesseraTrustRefused where they are not a well-formed CHPROOF. Whether it names a credential of the peer, or nil, is for the side that receives it to judge (verifiedWith:side:binding:credential:peer:)."
 	| record |
-	record := TesseraTce decode: (TesseraTrustRecords partsOfSigned: someBytes) first.
-	(record isArray and: [ record size = 5 and: [ record first = 46 ] ]) ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: not a channel proof' ].
+	record := TesseraTrustRecords recordOfType: 46 size: 5 inSigned: someBytes.
 	((record at: 2) = 0 or: [ (record at: 2) = 1 ]) ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: a proof of neither side' ].
 	((TesseraTrustRecords isIdentity: (record at: 3)) and: [ TesseraTrustRecords isIdentity: (record at: 4) ])
 		ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: a proof without a binding or a credential' ].
-	((TesseraTrustRecords isIdentity: (record at: 5)) or: [ (record at: 5) isNil and: [ (record at: 2) = 1 ] ])
-		ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: a proof without the peer''s credential' ].
+	((record at: 5) isNil or: [ TesseraTrustRecords isIdentity: (record at: 5) ])
+		ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: a proof whose peer''s credential is none' ].
 	^ self basicNew setSigned: someBytes; complete
 ]
 
