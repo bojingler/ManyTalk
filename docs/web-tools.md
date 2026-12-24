@@ -2300,7 +2300,7 @@ for a package the registry holds without a class.
 instanceVariableNames, classVariableNames, classInstanceVariableNames, definition, retired, version
 }` (`identityHash` for a retired class) plus `fields`, `equalityKey`, `constraints` (field →
 constraint, declared ones only) and `domain` (`numeric`, `text`, …, or `nominal`) for a value class
-with a descriptor, and `escapeSchema` `{ tag, delivery, version, fields, omissions, causalLimit }`
+with a descriptor, and `escapeSchema` `{ tag, delivery, version, fields, omissions, causalLimit, resumption, summary }`
 for an exception class with one.
 
 `definition` is the Tonel class header as `code.export` renders it from the image — since slice

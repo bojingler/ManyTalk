@@ -901,6 +901,12 @@ pub struct EscapeSchema {
     pub omitting: Vec<(String, StonValue)>,
     /// `#causalLimit`.
     pub causal_limit: Option<u32>,
+    /// `#resumption`: the representation kind of the resumption value (§19.11.2, §19.12.2), which
+    /// lets the standard restart `#resume` be offered beyond the process.
+    pub resumption: Option<String>,
+    /// `#summary`: payload field → what the failure summary of an offer carries instead of a value
+    /// that it may not (§19.12.3).
+    pub summary: Vec<(String, String)>,
     /// Keys this reader does not interpret.
     pub extra: Vec<(String, StonValue)>,
 }
@@ -2074,7 +2080,15 @@ fn check_distinct(header: &Header<'_>, key: &str, names: &[String]) -> Result<()
     Ok(())
 }
 
-const SCHEMA_KEYS: [&str; 5] = ["tag", "delivery", "fields", "omitting", "causalLimit"];
+const SCHEMA_KEYS: [&str; 7] = [
+    "tag",
+    "delivery",
+    "fields",
+    "omitting",
+    "causalLimit",
+    "resumption",
+    "summary",
+];
 
 fn escape_schema(outer: &Header<'_>, value: &StonValue) -> Result<EscapeSchema> {
     let schema = Header::new(outer.path, outer.text, outer.pos, value.clone())
@@ -2093,6 +2107,8 @@ fn escape_schema(outer: &Header<'_>, value: &StonValue) -> Result<EscapeSchema> 
         fields: schema.name_pairs("fields")?,
         omitting: schema.pair_list("omitting")?,
         causal_limit,
+        resumption: schema.optional_name("resumption")?,
+        summary: schema.name_pairs("summary")?,
         extra: schema.unknown(&SCHEMA_KEYS),
     })
 }
@@ -3112,6 +3128,8 @@ Registry >> count [ ^ count ]
 		#fields : { #code : #completedValue, #fieldName : #immutableText },
 		#omitting : { #workingObject : nil },
 		#causalLimit : 16,
+		#resumption : #scalar,
+		#summary : { #code : #typeTag },
 		#note : 'kept'
 	}
 }"#,
@@ -3131,6 +3149,11 @@ Registry >> count [ ^ count ]
             [("workingObject".to_string(), StonValue::Nil)]
         );
         assert_eq!(schema.causal_limit, Some(16));
+        assert_eq!(schema.resumption.as_deref(), Some("scalar"));
+        assert_eq!(
+            schema.summary,
+            [("code".to_string(), "typeTag".to_string())]
+        );
         assert_eq!(
             schema.extra,
             [("note".to_string(), StonValue::String("kept".into()))]
@@ -3816,7 +3839,7 @@ Registry >> count [ ^ count ]
 
     #[test]
     fn header_errors_name_file_line_and_column() {
-        let cases: [(&str, &str); 27] = [
+        let cases: [(&str, &str); 29] = [
             ("Class { #superclass : nil }", "missing header key #name"),
             ("Class { #name : #A }", "missing header key #superclass"),
             (
@@ -3898,6 +3921,14 @@ Registry >> count [ ^ count ]
             (
                 "Class { #name : #A, #superclass : nil, #escapeSchema : { #tag : #T, #causalLimit : #x } }",
                 "#causalLimit must be an integer",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #escapeSchema : { #tag : #T, #resumption : 3 } }",
+                "#resumption must be a symbol or string",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #escapeSchema : { #tag : #T, #summary : { #code : 3 } } }",
+                "#summary values must be symbols",
             ),
             (
                 "Class { #name : #A, #superclass : nil, #exportProjection : 3 }",

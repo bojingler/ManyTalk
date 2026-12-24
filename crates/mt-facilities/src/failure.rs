@@ -1342,7 +1342,7 @@ fn encode_one(
             for i in 0..heap.len(omissions) {
                 let pair = rt_slot(heap, omissions, i)?;
                 let name = rt_slot(heap, pair, 0)?;
-                if !(symbol_is(heap, name, b"signalContext") || symbol_is(heap, name, b"cause")) {
+                if !runtime_handled(heap, name) {
                     draft.omitted = true;
                 }
             }
@@ -1527,6 +1527,9 @@ pub(crate) fn build_description(
     fill(heap, fd::TRUNCATED, interp.boolean(draft.truncated))?;
     fill(heap, fd::REASON, nil)?;
     fill(heap, fd::ORIGIN, small(mt_core::Pid(origin).as_small()))?;
+    for slot in [fd::LAPSED_OFFER, fd::EXCEPTION_CLASS, fd::WITHHELD] {
+        fill(heap, slot, nil)?;
+    }
     Ok(Ok(description))
 }
 
@@ -1661,7 +1664,7 @@ pub fn reconstruct_in(
             }
         }
     }
-    // Omission defaults by position; `signalContext` and `cause` stay nil (§19.11.1).
+    // Omission defaults by position; the runtime-handled fields stay nil (§19.11.1).
     let schema = rt_slot(heap, description, fd::SCHEMA)?;
     let omissions = rt_slot(heap, schema, es::OMISSIONS)?;
     if !is_nil(interp, omissions) {
@@ -1669,7 +1672,7 @@ pub fn reconstruct_in(
             let pair = rt_slot(heap, omissions, i)?;
             let name = rt_slot(heap, pair, 0)?;
             let default = rt_slot(heap, pair, 1)?;
-            if symbol_is(heap, name, b"signalContext") || symbol_is(heap, name, b"cause") {
+            if runtime_handled(heap, name) {
                 continue;
             }
             if let Some(slot) = slot_index_of(interp, heap, class, name)?
@@ -1691,6 +1694,12 @@ pub fn reconstruct_in(
         Err(VmError::Allocation(_) | VmError::AllocFault(_)) => Ok(Rebuilt::Exhausted),
         Err(e) => Err(e),
     }
+}
+
+/// Whether `name` is a field of `Exception` that the runtime alone handles (§19.11.1): no payload,
+/// and no omission when a schema lists it.
+fn runtime_handled(heap: &Heap, name: Oop) -> bool {
+    (exception_object::RUNTIME_HANDLED.iter()).any(|field| symbol_is(heap, name, field.as_bytes()))
 }
 
 /// `FailureDescription class >> of: anException` (`failureEncode`): the description the trusted

@@ -36,7 +36,9 @@ context enters that owner's graph. A copy of a signalled exception is unsignaled
 signalled because of (signal:cause:, cause:), nil otherwise; like signalContext it is a
 runtime-handled exception-control field (§19.11.1) that escape schemas do not declare, and the
 trusted encoder encodes the chain into a FailureDescription under the schema's causalLimit,
-cutting cycles by identity (ADR-011 F.2, F-34.3-183).
+cutting cycles by identity (ADR-011 F.2, F-34.3-183). lapsedOffer, the third such field, is the
+runtime's: an exception that was reconstructed beyond a boundary answers the offer that lapsed there
+(OfferDescription, §19.12.11).
 
 Since slice WS-L1a also ANSI's tag (tag: sets it; else messageText), kept in a table of the current
 process's beside the exception rather than in a slot, so that the layout and the escape schemas
@@ -59,7 +61,7 @@ established schemas."
 Class {
 	#name : #Exception,
 	#superclass : #IdentityObject,
-	#instVars : [ 'messageText', 'signalContext', 'cause' ],
+	#instVars : [ 'messageText', 'signalContext', 'cause', 'lapsedOffer' ],
 	#classVars : [ 'local Tags := [ WeakIdentityKeyDictionary new ]' ],
 	#escapeSchema : { #tag : #Exception, #delivery : #descriptive, #fields : { #messageText : #immutableText }, #omitting : { #signalContext : nil }, #causalLimit : 16 },
 	#category : 'Kernel-Exceptions'
@@ -450,6 +452,13 @@ Exception >> cause [
 Exception >> cause: anException [
 	"Record anException as the receiver's cause; usually through signal:cause:."
 	cause := anException
+]
+
+{ #category : #accessing }
+Exception >> lapsedOffer [
+	"What the failing code offered when the failure left its process or transaction (§19.12.11), an
+	OfferDescription; nil where it offered nothing, and in an exception that crossed no boundary."
+	^ lapsedOffer == true ifTrue: [ nil ] ifFalse: [ lapsedOffer ]
 ]
 
 { #category : #testing }

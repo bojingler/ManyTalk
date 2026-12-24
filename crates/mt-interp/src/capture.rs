@@ -121,6 +121,9 @@ pub enum PlanError {
     Borrowing,
     /// The plan allocates under a lease (M4).
     Allocating,
+    /// The plan answers the child's offers or asks to supervise it, which no operation takes yet
+    /// (§19.12.6, §19.12.8; ADR-041 G).
+    Offers,
     /// The plan is neither `nil`, an Array of Symbols nor a `CapturePlan`.
     NotAPlan,
     /// The block is not a closure over the runtime's code and context
@@ -228,6 +231,9 @@ pub fn plan_failure_text(heap: &Heap, site: CaptureSite, error: PlanError) -> St
         PlanError::Borrowing | PlanError::Allocating => {
             format!("{prefix}: borrow and allocation requests are for structured operations")
         }
+        PlanError::Offers => {
+            format!("{prefix}: no operation takes an answer plan or supervises a child yet")
+        }
         PlanError::NotAPlan => {
             format!("{prefix}: the plan is neither nil, an Array of Symbols nor a CapturePlan")
         }
@@ -300,12 +306,16 @@ pub struct BuiltTemplate {
 }
 
 /// Fields of the corpus value class `CapturePlan` (`#fields : [ #snapshotting, #borrowing,
-/// #allocating, #snapshotKey ]`; the fourth is the plan's derived equality key, ADR-013, which
-/// the resolver does not read).
+/// #allocating, #snapshotKey, #requestKey, #answering, #supervised ]`; the two keys are the plan's
+/// derived equality key, ADR-013, which the resolver does not read).
 pub(crate) mod capture_plan {
     pub const SNAPSHOTTING: usize = 0;
     pub const BORROWING: usize = 1;
     pub const ALLOCATING: usize = 2;
+    /// The `AnswerPlan` that governs the child, or `nil` (§19.12.6; ADR-041 G).
+    pub const ANSWERING: usize = 5;
+    /// Boolean: the creator supervises the child (§19.12.8).
+    pub const SUPERVISED: usize = 6;
 }
 
 fn is_nil(interp: &Interpreter, oop: Oop) -> bool {
@@ -428,9 +438,14 @@ fn resolve(
             };
             if heap.class_index_of(plan) != Some(plan_class)
                 || !heap.format(plan).holds_oops()
-                || heap.len(plan) <= capture_plan::ALLOCATING
+                || heap.len(plan) <= capture_plan::SUPERVISED
             {
                 return Ok(Err(PlanError::NotAPlan));
+            }
+            if !is_nil(interp, rt_slot(heap, plan, capture_plan::ANSWERING)?)
+                || rt_slot(heap, plan, capture_plan::SUPERVISED)? == interp.true_object()
+            {
+                return Ok(Err(PlanError::Offers));
             }
             if !structured && requests(interp, heap, rt_slot(heap, plan, capture_plan::BORROWING)?)
             {

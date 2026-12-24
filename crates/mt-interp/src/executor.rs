@@ -2812,6 +2812,7 @@ impl Interpreter {
             symbols.future
         };
         rt_set_slot(heap, handle, future_object::KIND, or_nil(kind))?;
+        rt_set_slot(heap, handle, future_object::SUPERVISOR, nil)?;
         Ok(handle)
     }
 

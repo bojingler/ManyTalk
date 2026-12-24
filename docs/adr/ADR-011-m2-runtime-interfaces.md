@@ -901,6 +901,11 @@ validator exempts it, and the encoder encodes the chain into `CAUSES` under the 
 `causalLimit` (depth; each cause through its own schema or descriptively), cutting cycles by
 identity and setting `TRUNCATED`. M5's abort boundaries produce the same chains.
 
+*Amended for restart offers (ADR-041 H and M, 2026-12-24):* `Exception` has a third such field,
+`lapsedOffer`, set by reconstruction alone (`exception_object::RUNTIME_HANDLED` names all three); a
+`FailureDescription` has the slots `LAPSED_OFFER`, `EXCEPTION_CLASS` and `WITHHELD`, and an escape
+schema `RESUMPTION` and `SUMMARY`.
+
 **Schema-changing edits** (F-34.3-186). M2 has no redefinition protocol for identity classes
 (M7's §28.3 code-modification and §28.6.1 classification); the testable legs now are: the
 descriptor is frozen (`instVarAt:put:` → `ImmutableError`), `behaviorInstallMethod` and

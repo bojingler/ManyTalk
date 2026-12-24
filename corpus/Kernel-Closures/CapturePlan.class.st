@@ -3,13 +3,17 @@ combined interface of §4.21.11; ADR-013): what enters a child or a safe callabl
 immutable bindings, passed as the one under: argument of the operation — futureUnder:,
 futureTransferTo:under:, Task execute:under:, execute:transferTo:under:, asSafeCallableUnder:,
 Generator on:under:; from M4 fork:under: and the parallel collection operations. I am a value
-with three Array fields, each empty when its facet is absent:
+with three Array facets, each empty when absent, and two for the restarts that a child offers:
 
 - snapshotting: the names (Symbols) of the mutable cells (| var x |, ADR-012) whose current
   contents become invocation-private bindings at boundary setup (§6.8.5 snapshot policy,
   §6.9.4); an immutable binding needs no entry, it is imported by copy;
 - borrowing: the borrow requests (BorrowRequest, M4);
-- allocating: the allocation requests (AllocationRequest, M4).
+- allocating: the allocation requests (AllocationRequest, M4);
+- answering: the AnswerPlan that governs the child, or nil (§19.12.6; ADR-041 G);
+- supervised: whether the creator answers the child's offers while the child waits (§19.12.8).
+
+No operation takes the last two yet: InvalidCapture, before acceptance.
 
 Construction and composition. The standard form names the cells: [ ... ] futureUnder:
 (CapturePlan snapshotting: #(total)) runs under the plan that snapshots total. An Array of
@@ -26,12 +30,14 @@ policy of §6.8.6), and the requests concatenated; other is anything that answer
 Array on the left of , is the Array's own concatenation, so a composition starts from a plan
 (#(a) asCapturePlan , other). CapturePlan build: [ :plan | plan snapshot: #total ] is the
 cascade form over a CapturePlanBuilder; the two forms answer equal plans.
-snapshotting:borrowing:allocating: sets the three facets directly (nil for an empty one). A
-name that is not a Symbol is InvalidArgument.
+snapshotting:borrowing:allocating: sets the three Array facets directly (nil for an empty one),
+snapshotting:borrowing:allocating:answering:supervised: all five. A name that is not a Symbol is
+InvalidArgument.
 
 Equality. My equality key is the set of my snapshot names (snapshotKey: the distinct names in
 ascending order, a String value) and my requests in plan order (requestKey: a chain of
-Association values, request -> rest, nil at the end; ADR-018 B.1): plans naming the same cells
+Association values, request -> rest, nil at the end; ADR-018 B.1; before them the answer plan, by its
+identity, and the mark of supervision): plans naming the same cells
 are equal whatever the order or repetition of the names, and plans holding equal requests —
 BorrowRequests and AllocationRequests are values whose fields are their keys, a descriptor
 contributing its identity (§1.4) — are equal and print alike. printOn: lists the elements,
@@ -70,7 +76,7 @@ Class {
 	#name : #CapturePlan,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #snapshotting, #borrowing, #allocating, #snapshotKey, #requestKey ],
+	#fields : [ #snapshotting, #borrowing, #allocating, #snapshotKey, #requestKey, #answering, #supervised ],
 	#equalityKey : [ #snapshotKey, #requestKey ],
 	#category : 'Kernel-Closures'
 }
@@ -93,10 +99,34 @@ CapturePlan class >> snapshotting: cellNames borrowing: borrowRequests allocatin
 	requests are: a plan is the runtime's input to its operation, never storage of a lease's
 	destination, so a builder composes its descendants' plans while it allocates under its lease
 	(spec §4.22.11, §4.23.9)."
+	^ self snapshotting: cellNames borrowing: borrowRequests allocating: allocationRequests answering: nil supervised: false
+]
+
+{ #category : #'instance creation' }
+CapturePlan class >> answering: anAnswerPlan [
+	"The plan that governs a child by anAnswerPlan and requests nothing else (§19.12.6)."
+	^ self snapshotting: nil borrowing: nil allocating: nil answering: anAnswerPlan supervised: false
+]
+
+{ #category : #'instance creation' }
+CapturePlan class >> supervised [
+	"The plan under which the creator answers the offers of a child (§19.12.8), and which requests
+	nothing else."
+	^ self snapshotting: nil borrowing: nil allocating: nil answering: nil supervised: true
+]
+
+{ #category : #'instance creation' }
+CapturePlan class >> snapshotting: cellNames borrowing: borrowRequests allocating: allocationRequests answering: anAnswerPlan supervised: aBoolean [
+	"The plan with all its facets: the Array facets as snapshotting:borrowing:allocating: takes them,
+	an AnswerPlan or nil, and a Boolean."
 	| names borrows allocations |
 	AllocationDomain current isNil ifFalse: [
 		^ AllocationDomain select: nil during: [
-			self snapshotting: cellNames borrowing: borrowRequests allocating: allocationRequests ] ].
+			self snapshotting: cellNames borrowing: borrowRequests allocating: allocationRequests answering: anAnswerPlan supervised: aBoolean ] ].
+	(anAnswerPlan isNil or: [ anAnswerPlan isKindOf: AnswerPlan ]) ifFalse: [
+		^ InvalidArgument signal: 'a capture plan answers with an AnswerPlan, not ', anAnswerPlan printString ].
+	(aBoolean == true or: [ aBoolean == false ]) ifFalse: [
+		^ InvalidArgument signal: 'whether a capture plan supervises is a Boolean, not ', aBoolean printString ].
 	names := self namesFrom: cellNames.
 	borrows := self requestsFrom: borrowRequests.
 	allocations := self requestsFrom: allocationRequests.
@@ -104,8 +134,10 @@ CapturePlan class >> snapshotting: cellNames borrowing: borrowRequests allocatin
 		setSnapshotting: names
 			borrowing: borrows
 			allocating: allocations
+			answering: anAnswerPlan
+			supervised: aBoolean
 			key: (self keyOf: names)
-			requestKey: (self requestKeyOf: borrows , allocations);
+			requestKey: (self requestKeyOf: borrows , allocations answering: anAnswerPlan supervised: aBoolean);
 		complete
 ]
 
@@ -173,18 +205,24 @@ CapturePlan class >> keyOf: names [
 ]
 
 { #category : #private }
-CapturePlan class >> requestKeyOf: requests [
-	"The equality key of the request facets (ADR-018 B.1): the requests in plan order as a chain
+CapturePlan class >> requestKeyOf: requests answering: anAnswerPlan supervised: aBoolean [
+	"The equality key of all facets but the first (ADR-018 B.1): the requests in plan order as a chain
 	of Association values (request -> rest, nil at the end), so that plans holding equal
-	requests are equal; nil for none."
-	^ requests reversed inject: nil into: [ :rest :each | Association key: each value: rest ]
+	requests are equal; before them the answer plan and the mark of supervision, where there are any.
+	nil exactly when the plan has snapshot names only."
+	| requested answered |
+	requested := requests reversed inject: nil into: [ :rest :each | Association key: each value: rest ].
+	answered := anAnswerPlan isNil ifTrue: [ requested ] ifFalse: [ Association key: anAnswerPlan value: requested ].
+	^ aBoolean ifTrue: [ Association key: #supervised value: answered ] ifFalse: [ answered ]
 ]
 
 { #category : #initialization }
-CapturePlan >> setSnapshotting: names borrowing: borrowRequests allocating: allocationRequests key: aString requestKey: aChain [
+CapturePlan >> setSnapshotting: names borrowing: borrowRequests allocating: allocationRequests answering: anAnswerPlan supervised: aBoolean key: aString requestKey: aChain [
 	snapshotting := names.
 	borrowing := borrowRequests.
 	allocating := allocationRequests.
+	answering := anAnswerPlan.
+	supervised := aBoolean.
 	snapshotKey := aString.
 	requestKey := aChain
 ]
@@ -208,6 +246,12 @@ CapturePlan >> allocating [
 	^ self exposed: allocating
 ]
 
+{ #category : #accessing }
+CapturePlan >> answering [
+	"The AnswerPlan that governs the child (§19.12.6), or nil."
+	^ answering
+]
+
 { #category : #private }
 CapturePlan >> exposed: anArray [
 	"anArray itself when it is read-only — every facet is since WS-C5 (ADR-018 F.7) —,
@@ -225,10 +269,14 @@ CapturePlan >> isEmpty [
 { #category : #testing }
 CapturePlan >> hasRequests [
 	"Whether I hold borrow or allocation requests, which only structured operations accept
-	(§4.21.2, §4.21.3). My request key is nil exactly when both request facets are empty
-	(requestKeyOf:), so the test reads one field and sends nothing (slice WS-B8.1: the under:
-	façades test every plan they take)."
-	^ requestKey ~~ nil
+	(§4.21.2, §4.21.3)."
+	^ borrowing notEmpty or: [ allocating notEmpty ]
+]
+
+{ #category : #testing }
+CapturePlan >> isSupervised [
+	"Whether the creator answers the child's offers while the child waits (§19.12.8)."
+	^ supervised
 ]
 
 { #category : #converting }
@@ -246,8 +294,10 @@ CapturePlan >> asIndependentPlan [
 	allocation request is InvalidCapture, signalled before acceptance and before any effect:
 	allocation leases go to structured children only (§4.21.2), a planned future join does not
 	authorize borrowing (§6.8.7), a safe callable rejects borrowed bindings and leases (§6.9.3;
-	ADR-013 §3). The test is hasRequests' field read, inline (slice WS-B8.1)."
+	ADR-013 §3). My request key is nil exactly when I have snapshot names only, so that a plan of
+	names costs one read of a field here (slice WS-B8.1)."
 	requestKey == nil ifTrue: [ ^ self ].
+	self hasRequests ifFalse: [ ^ self withoutOffers ].
 	^ InvalidCapture signal: 'borrow and allocation requests are accepted only by structured operations (TaskScope fork:under:, the parallel collection operations; spec §4.21.2-4.21.3): an independent future, task or generator and a safe callable take snapshot entries only, not ', self printString
 ]
 
@@ -270,6 +320,7 @@ CapturePlan >> asStructuredPlanFor: anOperation [
 	(anOperation == #fork or: [ anOperation == #forkAll or: [ anOperation == #collection ] ]) ifFalse: [
 		^ InvalidArgument signal: 'a structured operation is #fork, #forkAll or #collection, not ', anOperation printString ].
 	requestKey == nil ifTrue: [ ^ self ].
+	self withoutOffers.
 	borrowing do: [ :each |
 		(self namesABinding: each) ifTrue: [
 			^ InvalidCapture signal: 'borrowed bindings of lexical cells are an extension ManyTalk does not provide (spec §6.8.5, ADR-018 B.9): hold the state in an object of a registered region and borrow its footprint, or snapshot the cell; not ', each printString ].
@@ -296,6 +347,14 @@ CapturePlan >> asStructuredPlanFor: anOperation [
 ]
 
 { #category : #private }
+CapturePlan >> withoutOffers [
+	"Myself, or InvalidCapture for a plan that answers or supervises: no operation takes one yet
+	(ADR-041 G)."
+	(answering isNil and: [ supervised not ]) ifTrue: [ ^ self ].
+	^ InvalidCapture signal: 'no operation takes an answer plan or supervises a child yet (spec §19.12.6, §19.12.8): not ', self printString
+]
+
+{ #category : #private }
 CapturePlan >> namesABinding: aBorrowingEntry [
 	"Whether aBorrowingEntry names a lexical cell rather than storage (ADR-018 B.9): a Symbol, or
 	a BorrowRequest whose footprint is a Symbol or an Array holding one."
@@ -310,8 +369,8 @@ CapturePlan >> namesABinding: aBorrowingEntry [
 { #category : #composing }
 CapturePlan >> , aPlanOrElement [
 	"A new plan with my elements followed by those of aPlanOrElement (anything that answers
-	asCapturePlan): the snapshot names merged, first occurrence kept, and the request facets
-	concatenated (ADR-013 §2). Composing reads, grants and creates nothing. The composition is
+	asCapturePlan): the snapshot names merged, first occurrence kept, the request facets concatenated,
+	and so the answer plans (ADR-013 §2, ADR-041 G); it supervises when either does. Composing reads, grants and creates nothing. The composition is
 	made in the process's own region whatever allocation domain is selected, as every plan is
 	(snapshotting:borrowing:allocating:)."
 	| other |
@@ -321,17 +380,29 @@ CapturePlan >> , aPlanOrElement [
 		snapshotting: snapshotting , other snapshotting
 		borrowing: borrowing , other borrowing
 		allocating: allocating , other allocating
+		answering: (self answeringWith: other answering)
+		supervised: (supervised or: [ other isSupervised ])
+]
+
+{ #category : #private }
+CapturePlan >> answeringWith: anAnswerPlan [
+	"My answer plan followed by anAnswerPlan; either may be nil."
+	answering isNil ifTrue: [ ^ anAnswerPlan ].
+	^ anAnswerPlan isNil ifTrue: [ answering ] ifFalse: [ answering , anAnswerPlan ]
 ]
 
 { #category : #printing }
 CapturePlan >> printOn: aStream [
-	"CapturePlan(#counter #total): the snapshot names, then each non-empty request facet after
+	"CapturePlan(#counter #total): the snapshot names, then every other facet that is there after
 	its keyword — CapturePlan(#counter borrowing: #(...))."
+	| parts |
+	parts := OrderedCollection new.
+	snapshotting do: [ :name | parts add: name printString ].
+	borrowing isEmpty ifFalse: [ parts add: 'borrowing: ' , borrowing printString ].
+	allocating isEmpty ifFalse: [ parts add: 'allocating: ' , allocating printString ].
+	answering isNil ifFalse: [ parts add: 'answering: ' , answering printString ].
+	supervised ifTrue: [ parts add: 'supervised' ].
 	aStream nextPutAll: 'CapturePlan('.
-	snapshotting do: [ :name | aStream print: name ] separatedBy: [ aStream space ].
-	(snapshotting notEmpty and: [ self hasRequests ]) ifTrue: [ aStream space ].
-	borrowing isEmpty ifFalse: [ aStream nextPutAll: 'borrowing: '; print: borrowing ].
-	(borrowing notEmpty and: [ allocating notEmpty ]) ifTrue: [ aStream space ].
-	allocating isEmpty ifFalse: [ aStream nextPutAll: 'allocating: '; print: allocating ].
+	parts do: [ :each | aStream nextPutAll: each ] separatedBy: [ aStream space ].
 	aStream nextPut: $)
 ]

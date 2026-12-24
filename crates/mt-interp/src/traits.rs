@@ -374,6 +374,10 @@ pub struct EscapeSchemaSpec {
     pub omitting: Vec<(String, SchemaDefault)>,
     /// `#causalLimit`.
     pub causal_limit: Option<i64>,
+    /// `#resumption`: the kind of the resumption value (§19.12.2), or `None`.
+    pub resumption: Option<String>,
+    /// `#summary`: payload field → alternative in the summary of an offer (§19.12.3).
+    pub summary: Vec<(String, String)>,
 }
 
 /// An export projection declared with a class defined at run time (ADR-016 §3): what

@@ -240,17 +240,20 @@ CorpusParseTest >> constraintsOfClass: aClass [
 
 { #category : #helpers }
 CorpusParseTest >> schemaOf: aDefinition [
-	"The escape schema a header declares, as { tag. delivery. fields. omissions. causal limit } with
-	{ name. kind } and { name. default } pairs, or nil."
+	"The escape schema a header declares, as { tag. delivery. fields. omissions. causal limit.
+	resumption kind. summary } with { name. kind }, { name. default } and { name. alternative } pairs,
+	or nil."
 	| schema |
 	schema := aDefinition escapeSchema.
 	schema isNil ifTrue: [ ^ nil ].
-	^ Array
-		with: schema tag asSymbol
-		with: (schema delivery isNil ifTrue: [ nil ] ifFalse: [ schema delivery asSymbol ])
-		with: (schema fields collect: [ :each | Array with: each key asSymbol with: each value asSymbol ]) asArray
-		with: (schema omitting collect: [ :each | Array with: each key asSymbol with: each value ]) asArray
-		with: schema causalLimit
+	^ {
+		schema tag asSymbol.
+		schema delivery isNil ifTrue: [ nil ] ifFalse: [ schema delivery asSymbol ].
+		(schema fields collect: [ :each | Array with: each key asSymbol with: each value asSymbol ]) asArray.
+		(schema omitting collect: [ :each | Array with: each key asSymbol with: each value ]) asArray.
+		schema causalLimit.
+		schema resumption isNil ifTrue: [ nil ] ifFalse: [ schema resumption asSymbol ].
+		(schema summary collect: [ :each | Array with: each key asSymbol with: each value asSymbol ]) asArray }
 ]
 
 { #category : #helpers }
@@ -259,12 +262,14 @@ CorpusParseTest >> schemaOfClass: aClass [
 	| schema |
 	schema := ExceptionEscapeSchema for: aClass.
 	schema isNil ifTrue: [ ^ nil ].
-	^ Array
-		with: schema tagName asSymbol
-		with: (schema delivery isNil ifTrue: [ nil ] ifFalse: [ schema delivery asSymbol ])
-		with: (schema fields collect: [ :each | Array with: (each at: 1) asSymbol with: (each at: 2) asSymbol ]) asArray
-		with: (schema omissions collect: [ :each | Array with: (each at: 1) asSymbol with: (each at: 2) ]) asArray
-		with: schema causalLimit
+	^ {
+		schema tagName asSymbol.
+		schema delivery isNil ifTrue: [ nil ] ifFalse: [ schema delivery asSymbol ].
+		(schema fields collect: [ :each | Array with: (each at: 1) asSymbol with: (each at: 2) asSymbol ]) asArray.
+		(schema omissions collect: [ :each | Array with: (each at: 1) asSymbol with: (each at: 2) ]) asArray.
+		schema causalLimit.
+		schema resumption.
+		(schema summary collect: [ :each | Array with: (each at: 1) with: (each at: 2) ]) asArray }
 ]
 
 { #category : #helpers }

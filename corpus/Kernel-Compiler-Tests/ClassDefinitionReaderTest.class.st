@@ -184,6 +184,8 @@ ClassDefinitionReaderTest >> testReadsRootAbstractAndExceptionClasses [
 		#fields : { #code : #completedValue, #fieldName : #immutableText },
 		#omitting : { #workingObject : nil },
 		#causalLimit : 16,
+		#resumption : #scalar,
+		#summary : { #code : #typeTag },
 		#note : ''kept''
 	}
 }'.
@@ -195,6 +197,8 @@ ClassDefinitionReaderTest >> testReadsRootAbstractAndExceptionClasses [
 	self assert: (schema kindOf: #code) equals: #completedValue.
 	self assert: schema omitting equals: (Array with: #workingObject -> nil).
 	self assert: schema causalLimit equals: 16.
+	self assert: schema resumption equals: #scalar.
+	self assert: schema summary equals: (Array with: #code -> #typeTag).
 	self assert: schema extra equals: (Array with: #note -> 'kept').
 	self assert: exception exportProjection isNil.
 	self assert: schema isValue.

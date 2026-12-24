@@ -9,7 +9,13 @@ where a failure leaves a transaction or a callback in one also the child failure
 failure (§19.11.9), and the cancellation of a process that failed while it was being cancelled
 (retainsCancellation, §8.9) —, whether a field was omitted or a text, a sequence or the causes were
 truncated (never claimed faithful, §19.8), and the §27.6.4 reason and
-origin when I stand for a minimal failure.
+origin when I stand for a minimal failure. lapsedOffer describes the restarts that were on offer
+where the failure left its process or transaction (OfferDescription, §19.12.11).
+
+The summary of such an offer is one of us as well. It is made for every process, so it shows less: a
+field whose value not everybody may have carries what the schema declares instead and is named in
+withheld, and where the schema declares nothing the summary has no fields at all (isFallback). It
+always knows the exceptionClass (§19.12.3).
 
 My fields hold at most 65536 nodes and 16 MiB (§19.8). Every field and element is a node, and so is
 every field of a value among them; the bytes are the contents of texts, byte sequences and numbers,
@@ -27,7 +33,7 @@ and for the construction of Outcomes; at a child's settlement the runtime runs i
 Class {
 	#name : #FailureDescription,
 	#superclass : #IdentityObject,
-	#instVars : [ 'tag', 'schema', 'className', 'delivery', 'messageText', 'fields', 'causes', 'omitted', 'truncated', 'reason', 'origin' ],
+	#instVars : [ 'tag', 'schema', 'className', 'delivery', 'messageText', 'fields', 'causes', 'omitted', 'truncated', 'reason', 'origin', 'lapsedOffer', 'exceptionClass', 'withheld' ],
 	#category : 'Kernel-Concurrency'
 }
 
@@ -67,7 +73,7 @@ FailureDescription >> className [
 
 { #category : #accessing }
 FailureDescription >> delivery [
-	"#typed, #descriptive or #minimal."
+	"#typed, #descriptive or #minimal; #fallback in the summary of an offer that has no fields."
 	^ delivery
 ]
 
@@ -114,6 +120,27 @@ FailureDescription >> origin [
 	^ origin
 ]
 
+{ #category : #accessing }
+FailureDescription >> lapsedOffer [
+	"The OfferDescription of the restarts that were on offer where the failure left its process or
+	transaction, or nil (§19.12.11)."
+	^ lapsedOffer == true ifTrue: [ nil ] ifFalse: [ lapsedOffer ]
+]
+
+{ #category : #accessing }
+FailureDescription >> exceptionClass [
+	"In the summary of an offer the exact class of the exception (§19.12.3); nil in every other
+	description, which names the class (className)."
+	^ exceptionClass
+]
+
+{ #category : #accessing }
+FailureDescription >> withheld [
+	"The names of the fields that carry an alternative instead of their value, because I am the summary
+	of an offer and not everybody may have the value (§19.12.3)."
+	^ withheld ifNil: [ Array new: 0 ]
+]
+
 { #category : #testing }
 FailureDescription >> retainsCancellation [
 	"Whether I describe the failure of a process whose own cancellation was under way: the failure
@@ -135,6 +162,13 @@ FailureDescription >> isDescriptive [
 { #category : #testing }
 FailureDescription >> isMinimal [
 	^ delivery == #minimal
+]
+
+{ #category : #testing }
+FailureDescription >> isFallback [
+	"Whether I am the summary of an offer without any field: the exception has no schema, or a field
+	that not everybody may have and for which the schema declares no alternative (§19.12.3)."
+	^ delivery == #fallback
 ]
 
 { #category : #testing }

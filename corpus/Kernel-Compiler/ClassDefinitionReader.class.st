@@ -55,7 +55,7 @@ ClassDefinitionReader class >> classKeys [
 
 { #category : #constants }
 ClassDefinitionReader class >> schemaKeys [
-	^ #(#tag #delivery #fields #omitting #causalLimit)
+	^ #(#tag #delivery #fields #omitting #causalLimit #resumption #summary)
 ]
 
 { #category : #constants }
@@ -954,6 +954,8 @@ ClassDefinitionReader >> escapeSchemaFrom: pairs [
 		fields: (self pairs: schemaPairs namePairs: #fields)
 		omitting: ((self pairs: schemaPairs pairList: #omitting) collect: [ :each | each key -> (self datumOf: each value) ])
 		causalLimit: causalLimit
+		resumption: (self pairs: schemaPairs optionalName: #resumption)
+		summary: (self pairs: schemaPairs namePairs: #summary)
 		extra: (self pairs: schemaPairs unknownKeysBut: self class schemaKeys)
 ]
 

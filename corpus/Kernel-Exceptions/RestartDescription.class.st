@@ -30,6 +30,19 @@ RestartDescription class >> standard [
 ]
 
 { #category : #'instance creation' }
+RestartDescription class >> standardTaking: aDeclaration [
+	"The standard restart as an offer lists it, with the kind of the resumption value (§19.12.2)."
+	^ self basicNew
+		setName: #resume
+			reportText: nil
+			parameterCount: 1
+			parameters: aDeclaration
+			isStandard: true
+			abandonsTransaction: false;
+		complete
+]
+
+{ #category : #'instance creation' }
 RestartDescription class >> name: aSymbol reportText: aText parameterCount: anInteger parameters: aDeclaration abandonsTransaction: aBoolean [
 	^ self basicNew
 		setName: aSymbol

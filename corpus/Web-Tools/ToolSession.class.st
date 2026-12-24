@@ -2162,12 +2162,14 @@ ToolSession >> describeValue: aDescriptor into: aDictionary [
 
 { #category : #'operations - browsing' }
 ToolSession >> describeSchema: aSchema [
-	"The escapeSchema summary of code.class: tag, delivery, version, fields (field -> representation kind), omissions (field -> default printString) and causalLimit."
-	| fields omissions |
+	"The escapeSchema summary of code.class: tag, delivery, version, fields (field -> representation kind), omissions (field -> default printString), causalLimit, resumption (a kind, or nil) and summary (field -> alternative)."
+	| fields omissions summary |
 	fields := Dictionary new.
 	aSchema fields do: [ :pair | fields at: (pair at: 1) asString put: (pair at: 2) asString ].
 	omissions := Dictionary new.
 	aSchema omissions do: [ :pair | omissions at: (pair at: 1) asString put: (pair at: 2) printString ].
+	summary := Dictionary new.
+	aSchema summary do: [ :pair | summary at: (pair at: 1) asString put: (pair at: 2) asString ].
 	^ Dictionary new
 		at: 'tag' put: aSchema tagName asString;
 		at: 'delivery' put: (aSchema delivery ifNil: [ nil ] ifNotNil: [ :delivery | delivery asString ]);
@@ -2175,6 +2177,8 @@ ToolSession >> describeSchema: aSchema [
 		at: 'fields' put: fields;
 		at: 'omissions' put: omissions;
 		at: 'causalLimit' put: aSchema causalLimit;
+		at: 'resumption' put: (aSchema resumption ifNil: [ nil ] ifNotNil: [ :kind | kind asString ]);
+		at: 'summary' put: summary;
 		yourself
 ]
 
@@ -2317,12 +2321,7 @@ ToolSession >> schemaKeysOf: aSchema on: out [
 	"The #escapeSchema line of an exception class header."
 	out nextPut: $,; lf; tab; nextPutAll: '#escapeSchema : { #tag : #'; nextPutAll: aSchema tagName asString.
 	aSchema delivery ifNotNil: [ :delivery | out nextPutAll: ', #delivery : #'; nextPutAll: delivery asString ].
-	aSchema fields isEmpty ifFalse: [
-		out nextPutAll: ', #fields : { '.
-		aSchema fields
-			do: [ :pair | out nextPutAll: '#'; nextPutAll: (pair at: 1) asString; nextPutAll: ' : #'; nextPutAll: (pair at: 2) asString ]
-			separatedBy: [ out nextPutAll: ', ' ].
-		out nextPutAll: ' }' ].
+	self symbolPairs: aSchema fields key: '#fields' on: out.
 	aSchema omissions isEmpty ifFalse: [
 		out nextPutAll: ', #omitting : { '.
 		aSchema omissions
@@ -2330,6 +2329,19 @@ ToolSession >> schemaKeysOf: aSchema on: out [
 			separatedBy: [ out nextPutAll: ', ' ].
 		out nextPutAll: ' }' ].
 	aSchema causalLimit ifNotNil: [ :limit | out nextPutAll: ', #causalLimit : '; print: limit ].
+	aSchema resumption ifNotNil: [ :kind | out nextPutAll: ', #resumption : #'; nextPutAll: kind asString ].
+	self symbolPairs: aSchema summary key: '#summary' on: out.
+	out nextPutAll: ' }'
+]
+
+{ #category : #'operations - browsing' }
+ToolSession >> symbolPairs: pairs key: aKey on: out [
+	"The entry aKey of a schema that maps names to names; nothing when there are none."
+	pairs isEmpty ifTrue: [ ^ self ].
+	out nextPutAll: ', '; nextPutAll: aKey; nextPutAll: ' : { '.
+	pairs
+		do: [ :pair | out nextPutAll: '#'; nextPutAll: (pair at: 1) asString; nextPutAll: ' : #'; nextPutAll: (pair at: 2) asString ]
+		separatedBy: [ out nextPutAll: ', ' ].
 	out nextPutAll: ' }'
 ]
 

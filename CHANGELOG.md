@@ -91,6 +91,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **Rebuild your images.** The runtime layout is 14 and the image format 3: an image of 0.9 holds its
   literals as Arrays and is refused with the remedy, `manytalk build` (ADR-042 B). The bytecode is
   unchanged.
+- **`Exception` has a fourth instance variable, `lapsedOffer`** (§19.12.11; ADR-041 H). It belongs to
+  the runtime, as `signalContext` and `cause` do: an escape schema does not list it. A subclass of
+  yours that declares an instance variable of that name is refused as a duplicate; rename yours.
 - **`pass` hands an exception on for good** (§5.5.5; ADR-040 B). The handler that sends it does not go
   on. For an exception that is not resumable, where no further handler accepted it and its default
   action returned, `pass` answered that value and the statements after it ran. Now the value is that of

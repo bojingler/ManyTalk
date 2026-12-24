@@ -188,7 +188,7 @@ pub(crate) fn request_facets(interp: &Interpreter, heap: &Heap, plan: Oop) -> (O
     };
     if !plan.is_reference()
         || heap.class_index_of(plan) != Some(class)
-        || heap.len(plan) <= crate::capture::capture_plan::ALLOCATING
+        || heap.len(plan) <= crate::capture::capture_plan::SUPERVISED
     {
         return (nil, nil);
     }

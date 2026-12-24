@@ -303,3 +303,27 @@ CapturePlanTest >> testIndependentOperationsTakeSnapshotEntriesOnly [
 	self assert: 2 equals: ([ counter + 1 ] asSafeCallableUnder: #(counter) asCapturePlan) value.
 	self assert: 2 equals: ((Generator on: [ :yielder | yielder yield: counter + 1 ] under: #(counter)) inject: 0 into: [ :sum :each | sum + each ])
 ]
+
+{ #category : #tests }
+CapturePlanTest >> testTheFacetsForRestartOffers [
+	"ADR-041 G: supervision is a facet like the others. It counts for equality, a composition keeps it,
+	and until an operation takes it, every one refuses it before it accepts anything (§6.8.6)."
+	| supervised names |
+	names := #(total) asCapturePlan.
+	supervised := CapturePlan supervised.
+	self assert: supervised isSupervised.
+	self deny: supervised isEmpty.
+	self deny: supervised hasRequests.
+	self assert: supervised answering isNil.
+	self deny: names isSupervised.
+	self assert: supervised equals: CapturePlan supervised.
+	self deny: names , supervised = names.
+	self assert: names , supervised equals: supervised , names.
+	self assert: (names , supervised) printString equals: 'CapturePlan(#total supervised)'.
+	self should: [ [ 1 ] futureUnder: supervised ] raise: InvalidCapture.
+	self should: [ Task execute: [ 1 ] under: supervised ] raise: InvalidCapture.
+	self should: [ [ 1 ] asSafeCallableUnder: supervised ] raise: InvalidCapture.
+	self should: [ #(1 2) parallelCollect: [ :each | each ] under: supervised ] raise: InvalidCapture.
+	TaskScope run: [ :scope | self should: [ scope fork: [ 1 ] under: supervised ] raise: InvalidCapture ].
+	self should: [ CapturePlan answering: #skip ] raise: InvalidArgument
+]

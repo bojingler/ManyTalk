@@ -572,6 +572,9 @@ pub mod flags {
     /// first observation materialises as a typed `ResourceExhausted` description, in the
     /// observer's context (`Interpreter::exhaustion_description`).
     pub const OUT_OF_MEMORY: u8 = 8;
+    /// The failing process or transaction offered restarts, and the offer could not be described
+    /// (§19.12.15, §27.6.4; ADR-041 H.3): the record says that it is missing.
+    pub const OFFER_OMITTED: u8 = 16;
 }
 
 /// The no-allocation failure record of §27.6.4 (ADR-011 C.3): 24 bytes, no references.

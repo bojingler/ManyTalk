@@ -17,11 +17,11 @@ pub mod exception_object {
 }
 
 /// `IndependentFailure` instances (`corpus/Kernel-Concurrency/IndependentFailure.class.st`:
-/// `Exception`'s three slots then `failureDescription`). **Interface request.**
+/// `Exception`'s slots then `failureDescription`). **Interface request.**
 pub mod independent_failure {
     /// `failureDescription`: the `FailureDescription` (or the slice-1 stand-in, the failing
     /// exception's class object).
-    pub const PLACEHOLDER_FAILURE_DESCRIPTION: usize = super::layout::exception_object::CAUSE + 1;
+    pub const PLACEHOLDER_FAILURE_DESCRIPTION: usize = super::layout::exception_object::SLOT_COUNT;
 }
 
 /// `Message` instances (`corpus/Kernel-Objects/Message.class.st`).

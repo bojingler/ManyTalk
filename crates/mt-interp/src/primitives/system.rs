@@ -1514,7 +1514,8 @@ fn symbol_pairs(
 }
 
 /// The `#escapeSchema` of a definition (§19.11.1): `{ #tag -> Symbol. #delivery -> Symbol.
-/// #fields -> pairs. #omitting -> pairs. #causalLimit -> Integer }`.
+/// #fields -> pairs. #omitting -> pairs. #causalLimit -> Integer. #resumption -> Symbol.
+/// #summary -> pairs }`.
 fn escape_schema_of(
     interp: &Interpreter,
     heap: &Heap,
@@ -1527,6 +1528,17 @@ fn escape_schema_of(
         fields: Vec::new(),
         omitting: Vec::new(),
         causal_limit: None,
+        resumption: None,
+        summary: Vec::new(),
+    };
+    let optional_symbol = |value: Oop, key: &str| {
+        if value == interp.nil {
+            return Ok(None);
+        }
+        text_of(interp, heap, value)
+            .filter(|_| is_symbol(interp, heap, value))
+            .map(Some)
+            .ok_or_else(|| format!("escapeSchema: #{key} is not a Symbol"))
     };
     for (key, value) in pairs_of(interp, heap, oop, what)? {
         match key.as_str() {
@@ -1535,18 +1547,12 @@ fn escape_schema_of(
                     .filter(|_| is_symbol(interp, heap, value))
                     .ok_or("escapeSchema: #tag is not a Symbol")?;
             }
-            "delivery" => {
-                schema.delivery = if value == interp.nil {
-                    None
-                } else {
-                    Some(
-                        text_of(interp, heap, value)
-                            .filter(|_| is_symbol(interp, heap, value))
-                            .ok_or("escapeSchema: #delivery is not a Symbol")?,
-                    )
-                };
-            }
+            "delivery" => schema.delivery = optional_symbol(value, "delivery")?,
             "fields" => schema.fields = symbol_pairs(interp, heap, value, "escapeSchema fields")?,
+            "resumption" => schema.resumption = optional_symbol(value, "resumption")?,
+            "summary" => {
+                schema.summary = symbol_pairs(interp, heap, value, "escapeSchema summary")?;
+            }
             "omitting" => {
                 schema.omitting = pairs_of(interp, heap, value, "escapeSchema omitting")?
                     .into_iter()

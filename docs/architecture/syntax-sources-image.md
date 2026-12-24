@@ -99,6 +99,8 @@ from M4 `fork:under:` and the parallel collection operations. The corpus passes 
   as it is. No plan is built at the establishment (ADR-022 J row 3; WS-B8.1).
 - **Properties.** A plan is inert, validated whole before acceptance, determines the ledger
   reservation, and is never read from a scope or a process.
+- **Restart offers** (§19.12; ADR-041 G) add two facets: `answering`, the `AnswerPlan` that governs a
+  child, and `supervised`. No operation takes them yet: `InvalidCapture`, before acceptance.
 - **Independent operations** take snapshot names only (since M2): futures, tasks, generators and
   safe callables reject borrow and allocation requests with `InvalidCapture` before acceptance
   (§4.21.2). The runtime resolves the `CapturePlan` value itself
@@ -265,7 +267,9 @@ Beside the manager, `Kernel-Shared` holds the facilities of D19's forms (ADR-021
 - **The boot planner's refusals.** It refuses a third direct subclass of `Object`
   (`BootErrorKind::Branch`, F.7) and a second class without a superclass (WS-K10).
 - **Declarations** (value classes, escape schemas) are data in the Tonel class header, loaded
-  through privileged primitives.
+  through privileged primitives. An escape schema says two things for restart offers (§19.12; ADR-041):
+  `#resumption`, the kind of the value that the exception is resumed with, and `#summary`, what an
+  offer shows of a field that not everybody may have.
 
 The image format carries:
 
@@ -277,7 +281,8 @@ The image format carries:
 
 **Image format 3**, with runtime layout 14 (ADR-042 B), is format 2 with other literals: an array
 literal, a capture plan's names and an array literal among a pragma's arguments are completed
-`LiteralArray`s (§1.11), where format 2 has read-only Arrays.
+`LiteralArray`s (§1.11), where format 2 has read-only Arrays. The same layout has the slots and the
+three well-known classes of the restart offers (ADR-041 M).
 
 **Image format 2** (ADR-038, ADR-039 G; the administrator's decision D201; WS-S1) is the hashed
 symbol table and the hashed method dictionaries, with runtime layout 12. The builder places the

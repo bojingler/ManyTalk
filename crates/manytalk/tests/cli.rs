@@ -89,9 +89,10 @@ fn build_inspect_verify_the_corpus() {
     // version 10 (ADR-023 B.2, D.2, slice WS-W2.1): the weak format under the weak policy;
     // version 11 (D205, slice WS-PF6): H0 bit 7, RESIZED;
     // version 12 (ADR-038 B, slice WS-S1): the symbol table hashed, its tombstones counted;
-    // version 14, with image format 3 (ADR-042 B): LiteralArray, the class of array literals.
+    // version 14, with image format 3 (ADR-042 B): LiteralArray, the class of array literals, and
+    // the three classes of the restart offers (ADR-041 M).
     assert!(
-        out.contains("well-known classes: 77 of 77 present"),
+        out.contains("well-known classes: 80 of 80 present"),
         "{out}"
     );
     assert!(out.contains("layout version:   14"), "{out}");

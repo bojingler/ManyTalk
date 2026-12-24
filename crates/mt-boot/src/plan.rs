@@ -19,6 +19,7 @@ use mt_syntax::tonel::{
 use mt_syntax::{Span, line_columns};
 
 use mt_core::layout::class_object;
+use mt_core::layout::exception_escape_schema::{ANSWER_KINDS, SUMMARY_ALTERNATIVES};
 
 use crate::sha256::{Sha256, hex};
 
@@ -275,15 +276,17 @@ pub enum BootErrorKind {
 /// exception_object`): handled by the runtime alone, never declared as schema payload, and not
 /// required among a schema's omissions (ADR-011 F.2). Listing one under `#omitting` is accepted
 /// and redundant.
-pub const RUNTIME_HANDLED_EXCEPTION_FIELDS: [&str; 2] = ["signalContext", "cause"];
+pub const RUNTIME_HANDLED_EXCEPTION_FIELDS: [&str; 3] =
+    mt_core::layout::exception_object::RUNTIME_HANDLED;
 
 /// The problems of the escape schema `schema` of the class `class_name`, whose instances store
 /// the named slots `layout` (inherited first); empty when the schema may be established
 /// (`BootErrorKind::Schema`'s rules, §19.11.1, §19.11.4; ADR-011 F.2): every declared field and
 /// omission names a stored instance variable, no runtime-handled field
 /// ([`RUNTIME_HANDLED_EXCEPTION_FIELDS`]) is payload, nothing is both a field and an omission,
-/// every other stored variable is a field or an explicit omission, and every field's kind is one
-/// of the representation kinds. The boot planner applies them to every header; `classDefine`
+/// every other stored variable is a field or an explicit omission, every field's kind is one of the
+/// representation kinds, and what it says for restart offers is in their vocabulary
+/// ([`offer_problems`]). The boot planner applies them to every header; `classDefine`
 /// applies them to a class defined at run time (ADR-021 C.3, `crate::live::define_class`).
 pub fn escape_schema_problems(
     class_name: &str,
@@ -330,6 +333,40 @@ pub fn escape_schema_problems(
         name,
         &schema.fields,
     ));
+    problems.extend(offer_problems(name, schema));
+    problems
+}
+
+/// The problems of what `schema` says for the offers of `class_name` (§19.11.2, §19.12.3; ADR-041
+/// H.2): the resumption kind is one that an answer may have, and `#summary` gives an alternative of
+/// the fixed vocabulary to fields that the schema declares.
+fn offer_problems(class_name: &str, schema: &EscapeSchema) -> Vec<String> {
+    let one_of = |names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|name| format!("#{name}")).collect();
+        names.join(" ")
+    };
+    let mut problems = Vec::new();
+    if let Some(kind) = &schema.resumption
+        && !ANSWER_KINDS.contains(&kind.as_str())
+    {
+        problems.push(format!(
+            "escape schema of {class_name} declares the unsupported resumption kind #{kind} (one of {})",
+            one_of(&ANSWER_KINDS)
+        ));
+    }
+    for (field, alternative) in &schema.summary {
+        if !schema.fields.iter().any(|(declared, _)| declared == field) {
+            problems.push(format!(
+                "escape schema of {class_name} gives an alternative for a summary to {field}, which is not among its #fields"
+            ));
+        }
+        if !SUMMARY_ALTERNATIVES.contains(&alternative.as_str()) {
+            problems.push(format!(
+                "escape schema of {class_name} gives {field} the unsupported alternative #{alternative} (one of {})",
+                one_of(&SUMMARY_ALTERNATIVES)
+            ));
+        }
+    }
     problems
 }
 
@@ -2381,7 +2418,54 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         }
         assert_eq!(schema_errors.len(), 5, "{messages:#?}");
         assert!(plan.classes.iter().any(|c| c.name == "Complete"));
-        assert_eq!(RUNTIME_HANDLED_EXCEPTION_FIELDS, ["signalContext", "cause"]);
+        assert_eq!(
+            RUNTIME_HANDLED_EXCEPTION_FIELDS,
+            ["signalContext", "cause", "lapsedOffer"]
+        );
+    }
+
+    #[test]
+    fn a_schema_says_for_offers_what_their_vocabulary_has() {
+        // §19.11.2, §19.12.2, §19.12.3; ADR-041 H.2.
+        let schema = |resumption: Option<&str>, summary: &[(&str, &str)]| EscapeSchema {
+            tag: "Short".into(),
+            delivery: Some("typed".into()),
+            fields: vec![
+                ("messageText".into(), "immutableText".into()),
+                ("ledger".into(), "survivingReference".into()),
+            ],
+            omitting: Vec::new(),
+            causal_limit: None,
+            resumption: resumption.map(str::to_string),
+            summary: (summary.iter())
+                .map(|(field, alternative)| (field.to_string(), alternative.to_string()))
+                .collect(),
+            extra: Vec::new(),
+        };
+        let layout: Vec<String> = [
+            "messageText",
+            "signalContext",
+            "cause",
+            "lapsedOffer",
+            "ledger",
+        ]
+        .map(String::from)
+        .to_vec();
+        let problems = |schema| escape_schema_problems("Short", &layout, &schema);
+        for (resumption, summary) in [
+            (None, &[][..]),
+            (Some("scalar"), &[("ledger", "absent")]),
+            (Some("admissibleReference"), &[("ledger", "typeTag")]),
+        ] {
+            assert_eq!(problems(schema(resumption, summary)), Vec::<String>::new());
+        }
+        // A reference that survives an abort is not what an answer carries (§19.12.2).
+        let refused = problems(schema(Some("survivingReference"), &[]));
+        assert!(refused[0].contains("the unsupported resumption kind #survivingReference"));
+        let refused = problems(schema(None, &[("ledger", "printString")]));
+        assert!(refused[0].contains("gives ledger the unsupported alternative #printString"));
+        let refused = problems(schema(None, &[("cause", "absent")]));
+        assert!(refused[0].contains("to cause, which is not among its #fields"));
     }
 
     #[test]

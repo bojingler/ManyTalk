@@ -307,8 +307,9 @@ fn an_abort_boundarys_export_copies_the_attempts_values_and_refuses_its_identiti
         s.pin(before),
         s.pin(reference_free),
     );
-    s.heap.set_slot(exception, 4, before_oop);
-    s.heap.set_slot(exception, 3, free);
+    let payload = exception_object::SLOT_COUNT;
+    s.heap.set_slot(exception, payload + 1, before_oop);
+    s.heap.set_slot(exception, payload, free);
     for handle in [typed, embedding, inside_reference] {
         assert_eq!(
             s.heap.attempt_of(s.pin(handle)),
@@ -344,8 +345,8 @@ fn an_abort_boundarys_export_copies_the_attempts_values_and_refuses_its_identiti
     let inner = s.heap.slot(payload, 1);
     assert_eq!(s.class_name(inner), "Association");
     assert_eq!(s.text(s.heap.slot(inner, 1)), "two");
-    // The fixture's `payload`, after `messageText`, `signalContext` and `cause`.
-    let original = s.heap.slot(s.pin(typed), 3);
+    // The fixture's `payload`, after the slots of `Exception`.
+    let original = s.heap.slot(s.pin(typed), exception_object::SLOT_COUNT);
     assert_eq!(s.heap.attempt_of(original), Some(attempt));
     assert_eq!(
         s.values.semantic_hash(&s.heap, payload),
@@ -404,8 +405,8 @@ fn a_projection_of_the_attempts_graph_is_described_outside_its_chunks() {
 // WS-X1.2: the export's reads in the attempt's view (ADR-019 L.3, D.3)
 // ---------------------------------------------------------------------------------------------
 
-/// `ProjectionFailureFixture`'s `report`, after `messageText`, `signalContext` and `cause`.
-const REPORT: usize = 3;
+/// `ProjectionFailureFixture`'s `report`, after the slots of `Exception`.
+const REPORT: usize = exception_object::SLOT_COUNT;
 /// `ProjectionReportFixture`'s `source` and `errors`.
 const SOURCE: usize = 0;
 const ERRORS: usize = 1;

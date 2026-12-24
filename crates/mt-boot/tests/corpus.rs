@@ -203,7 +203,8 @@ fn repository_corpus_plans_and_builds() {
     assert!(speculable > 0 && speculable < plan.summary.methods);
     // ADR-022 J row 3 (slice WS-B8.1): every capture-plan literal of a method's frame is the
     // completed CapturePlan value its standard form `CapturePlan snapshotting: #(…)` answers —
-    // the names, one empty Array for the empty facets, the sorted key, no request key.
+    // the names, one empty Array for the empty facets, the sorted key, no request key, and the two
+    // facets of restart offers (ADR-041 G): no answer plan, not supervised.
     let plan_class = view.class_named("CapturePlan").unwrap();
     let mut plans = 0;
     for planned in &plan.methods {
@@ -224,7 +225,7 @@ fn repository_corpus_plans_and_builds() {
             assert_eq!(loaded.heap.tag(value), Tag::VALUE, "{label}");
             assert!(loaded.heap.header0(value).completed(), "{label}");
             let fields = view.slots(value);
-            assert_eq!(fields.len(), 5, "{label}");
+            assert_eq!(fields.len(), 7, "{label}");
             let texts = |array| -> Vec<String> {
                 view.slots(array)
                     .into_iter()
@@ -244,6 +245,12 @@ fn repository_corpus_plans_and_builds() {
             sorted.sort();
             assert_eq!(view.text(fields[3]), Some(sorted.join(" ")), "{label}");
             assert_eq!(fields[4], view.nil(), "{label}");
+            assert_eq!(fields[5], view.nil(), "{label}: no answer plan");
+            assert_eq!(
+                fields[6],
+                view.special(special_objects::FALSE),
+                "{label}: not supervised"
+            );
             plans += 1;
         }
     }

@@ -63,7 +63,8 @@ corpus/Kernel-Values/Point.class.st
 
 Exception classes add `#escapeSchema : { #tag : #ValidationFailure, #delivery : #typed,
 #fields : { #code : #completedValue, #fieldName : #immutableText }, #omitting : { #workingObject
-: nil }, #causalLimit : 16 }` (§19.11.1). `ValueClass named:fields:equalityKey:` exists only as a
+: nil }, #causalLimit : 16 }` (§19.11.1); for restart offers also `#resumption : #scalar` and
+`#summary : { #ledger : #absent }` (§19.11.2, §19.12.3; ADR-041 H.2). `ValueClass named:fields:equalityKey:` exists only as a
 workspace façade over the same privileged primitive. Extension methods live in
 `*.extension.st`. Parcels (later) are packages plus precompiled bytecode plus sources.
 

@@ -858,3 +858,18 @@ array literals, a capture plan's names and an array literal among a pragma's arg
 `manytalk build`, as every format before; a binary that reads format 2 refuses format 3 by the same
 field. The bytecode version stays 2: no instruction, operand or kind of literal is new.
 `manytalk version` prints `(image format 3, bytecode 2, runtime layout 14)`.
+
+## Note (runtime layout version 14: what restart offers need; slice R4, 2026-12-24)
+
+ADR-041 M, under the same version, which no release has carried yet. Three well-known classes more,
+`OfferDescription`, `LiveOffer` and `AnswerPlan`, after `LiteralArray`. `Exception` has a fourth slot,
+`lapsedOffer`, so that the slots of its subclasses move by one (`structured_failure`,
+`transaction_failure`, `IndependentFailure`). `FailureDescription` has three slots after `origin`, an
+`ExceptionEscapeSchema` two after `causalLimit` (`resumption`, a kind or `nil`; `summary`, read-only
+pairs), which the lowering fills from the header's `#resumption` and `#summary`, and a `CapturePlan`
+two fields after `requestKey`, `nil` and `false` in a capture-plan literal. A `Future` handle has a
+sixth slot, `future_object::SUPERVISOR`, `nil` until a producer can be supervised. Header, formats, image
+format (3) and bytecode (2) are unchanged by this. A header key of a schema is checked before it is
+lowered, as the others are (`mt_boot::escape_schema_problems`): the resumption kind is one of
+`exception_escape_schema::ANSWER_KINDS`, and `#summary` gives declared fields one of
+`SUMMARY_ALTERNATIVES`.

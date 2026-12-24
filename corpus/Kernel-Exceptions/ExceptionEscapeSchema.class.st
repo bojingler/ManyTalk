@@ -5,14 +5,21 @@ reconstruction or #descriptive conversion), the payload fields with their repres
 #optional, #boundedSequence; and ADR-016 §3's #projection, which sends the field's object
 through its class's ExportProjection into a ProjectedDescription, and #described, which encodes
 the same while describers do not exist), the explicit omissions with their reconstruction
-defaults, and the causal limit. The image builder rejects any other kind. Schemas are declared as data in the exception class header (#escapeSchema) and
+defaults, and the causal limit. The image builder rejects any other kind.
+
+Two more parts serve restart offers (§19.12). resumption is the kind of the value that resume: takes:
+with it the restart #resume of a resumable exception can be offered beyond the process, without it
+(nil) it cannot. summary says what an offer's failure summary, which any process may read, carries for
+a field it may not show: #absent (nothing) or #typeTag (the name of the object's class).
+
+Schemas are declared as data in the exception class header (#escapeSchema) and
 validated and installed by the runtime when the class is loaded; I only describe the result and
 can neither create nor change a schema. ExceptionEscapeSchema for: anExceptionClass answers the
 description or nil. I am an immutable-content identity object."
 Class {
 	#name : #ExceptionEscapeSchema,
 	#superclass : #IdentityObject,
-	#instVars : [ 'exceptionClass', 'tagName', 'version', 'delivery', 'fields', 'omissions', 'causalLimit' ],
+	#instVars : [ 'exceptionClass', 'tagName', 'version', 'delivery', 'fields', 'omissions', 'causalLimit', 'resumption', 'summary' ],
 	#category : 'Kernel-Exceptions'
 }
 
@@ -66,6 +73,19 @@ ExceptionEscapeSchema >> omissions [
 { #category : #accessing }
 ExceptionEscapeSchema >> causalLimit [
 	^ causalLimit
+]
+
+{ #category : #accessing }
+ExceptionEscapeSchema >> resumption [
+	"The representation kind of the resumption value (§19.12.2), or nil: #resume is not offered."
+	^ resumption
+]
+
+{ #category : #accessing }
+ExceptionEscapeSchema >> summary [
+	"The alternatives in the summary of an offer (§19.12.3) as a read-only Array of (field Symbol,
+	#absent or #typeTag) pairs in header order."
+	^ summary
 ]
 
 { #category : #accessing }

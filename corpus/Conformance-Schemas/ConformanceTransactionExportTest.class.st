@@ -328,7 +328,7 @@ ConformanceTransactionExportTest >> testARunTimeDeclaredSchemaIsValidatedBeforeT
 	self assert: version equals: schema version.
 	self assert: #Conformance187 == schema tagName.
 	failure := class new.
-	failure instVarAt: 4 put: 42.
+	failure instVarAt: 5 put: 42.
 	caught := [ Transaction atomic: [ failure signal: 'declared at run time' ] ]
 		on: class
 		do: [ :e | e return: e ].

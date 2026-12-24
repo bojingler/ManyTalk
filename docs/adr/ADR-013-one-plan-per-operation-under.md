@@ -519,6 +519,13 @@ façades' behaviour is unchanged; a method of the program's own that takes an `u
 receives the plan, not the Array, for a literal there (ADR-013 §1: `under:` is the plan's keyword).
 The bootstrap fixpoint compares the two compilers' plans field by field (`Recompiler`).
 
+*Restart offers (ADR-041 G, 2026-12-24).* The plan stays the one argument of an operation: it has two
+more facets, `answering`, an `AnswerPlan` or `nil`, and `supervised`, a Boolean. They compose with `,`
+as the others do and count for equality, through the chain in `requestKey`; `hasRequests` asks for
+borrow and allocation requests alone. Until the stages that take them are built, every operation
+refuses both with `InvalidCapture` before acceptance (`CapturePlan >> withoutOffers`, and
+`PlanError::Offers` in the runtime).
+
 ## Open questions
 
 - The read-only borrow constructor's name and the allocation limits' names (M4's record).

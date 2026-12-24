@@ -162,14 +162,18 @@
 //! 2-slot Arrays `[field Symbol, reconstruction default]` where the default is the lowered
 //! STON literal (`nil`, `true`, `false`, SmallInteger, String value, Symbol, Array of
 //! lowered items, or an Array of 2-slot `[key, value]` Arrays for a dictionary);
-//! `causalLimit` = SmallInteger or `nil`. The instance and every Array are read-only (tag 1,
+//! `causalLimit` = SmallInteger or `nil`; `resumption` = a kind of
+//! `mt_core::layout::exception_escape_schema::ANSWER_KINDS` as a Symbol, or `nil`; `summary` =
+//! Array of 2-slot Arrays `[field Symbol, alternative Symbol]` in header order (`#resumption` and
+//! `#summary`, §19.12.2, §19.12.3; ADR-041 H.2). The instance and every Array are read-only (tag 1,
 //! `freeze`). Only the class's own header is lowered — a subclass without `#escapeSchema` has
 //! `DESCRIPTOR` `nil` (§19.11.2: schemas are not inherited). The plan validates the header
 //! before lowering (`BootPlan`, `BootErrorKind::Schema`; §19.11.1, ADR-011 F.2): every field
-//! and omission names a stored instance variable, the runtime-handled `signalContext` and
-//! `cause` are never payload and need no omission, every other stored variable is a field
-//! or an explicit omission, and every kind is one of
-//! `mt_core::layout::exception_escape_schema::REPRESENTATION_KINDS` (§19.11.4).
+//! and omission names a stored instance variable, the runtime-handled `signalContext`, `cause`
+//! and `lapsedOffer` are never payload and need no omission, every other stored variable is a
+//! field or an explicit omission, every kind is one of
+//! `mt_core::layout::exception_escape_schema::REPRESENTATION_KINDS` (§19.11.4), and `#summary`
+//! gives declared fields one of its `SUMMARY_ALTERNATIVES`.
 //!
 //! # Export projections (ADR-016 §3)
 //!
@@ -322,17 +326,19 @@ pub const CAPTURE_MANIFEST_SLOTS: [&str; 6] = [
 /// The fields of the corpus value class `CapturePlan` (`Kernel-Closures`; ADR-013) a
 /// capture-plan literal fills, by name (ADR-022 J row 3): the class's whole layout, so a plan
 /// literal sets every slot.
-pub const CAPTURE_PLAN_SLOTS: [&str; 5] = [
+pub const CAPTURE_PLAN_SLOTS: [&str; 7] = [
     "snapshotting",
     "borrowing",
     "allocating",
     "snapshotKey",
     "requestKey",
+    "answering",
+    "supervised",
 ];
 
 /// The instance variables of the corpus class `ExceptionEscapeSchema` whose slots a lowered
 /// `#escapeSchema` fills.
-pub const ESCAPE_SCHEMA_SLOTS: [&str; 7] = [
+pub const ESCAPE_SCHEMA_SLOTS: [&str; 9] = [
     "exceptionClass",
     "tagName",
     "version",
@@ -340,6 +346,8 @@ pub const ESCAPE_SCHEMA_SLOTS: [&str; 7] = [
     "fields",
     "omissions",
     "causalLimit",
+    "resumption",
+    "summary",
 ];
 
 /// The schema version written into every lowered escape schema (§19.11.2).
@@ -378,6 +386,10 @@ pub struct EscapeSchemaSlots {
     pub omissions: usize,
     /// `causalLimit`.
     pub causal_limit: usize,
+    /// `resumption`.
+    pub resumption: usize,
+    /// `summary`.
+    pub summary: usize,
 }
 
 impl EscapeSchemaSlots {
@@ -394,6 +406,8 @@ impl EscapeSchemaSlots {
             fields: index(ESCAPE_SCHEMA_SLOTS[4])?,
             omissions: index(ESCAPE_SCHEMA_SLOTS[5])?,
             causal_limit: index(ESCAPE_SCHEMA_SLOTS[6])?,
+            resumption: index(ESCAPE_SCHEMA_SLOTS[7])?,
+            summary: index(ESCAPE_SCHEMA_SLOTS[8])?,
         })
     }
 }
@@ -964,6 +978,10 @@ pub struct CapturePlanSlots {
     pub snapshot_key: usize,
     /// `requestKey`: `nil`.
     pub request_key: usize,
+    /// `answering`: `nil`.
+    pub answering: usize,
+    /// `supervised`: `false`.
+    pub supervised: usize,
 }
 
 /// Why a `CapturePlan` class's layout cannot hold a capture-plan literal
@@ -978,7 +996,7 @@ pub enum PlanLayoutError {
 
 impl CapturePlanSlots {
     /// The slots of a `CapturePlan` class whose whole instance layout is `layout`, which must be
-    /// exactly the five fields of [`CAPTURE_PLAN_SLOTS`] in some order — a plan literal sets
+    /// exactly the fields of [`CAPTURE_PLAN_SLOTS`] in some order — a plan literal sets
     /// every slot of its value; the error names the first field the layout lacks, or the first
     /// it has beyond them.
     pub fn from_layout(layout: &[String]) -> Result<CapturePlanSlots, PlanLayoutError> {
@@ -1000,6 +1018,8 @@ impl CapturePlanSlots {
             allocating: index(CAPTURE_PLAN_SLOTS[2])?,
             snapshot_key: index(CAPTURE_PLAN_SLOTS[3])?,
             request_key: index(CAPTURE_PLAN_SLOTS[4])?,
+            answering: index(CAPTURE_PLAN_SLOTS[5])?,
+            supervised: index(CAPTURE_PLAN_SLOTS[6])?,
         })
     }
 }
@@ -1479,13 +1499,7 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             None => self.nil(),
         };
         self.set(object, slots.delivery, value)?;
-        let mut fields = Vec::with_capacity(schema.fields.len());
-        for (name, kind) in &schema.fields {
-            let name = self.sym(name)?;
-            let kind = self.sym(kind)?;
-            fields.push(self.frozen_array_of(&[name, kind])?);
-        }
-        let value = self.frozen_array_of(&fields)?;
+        let value = self.symbol_pairs(&schema.fields)?;
         self.set(object, slots.fields, value)?;
         let mut omissions = Vec::with_capacity(schema.omitting.len());
         for (name, default) in &schema.omitting {
@@ -1500,9 +1514,27 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             None => self.nil(),
         };
         self.set(object, slots.causal_limit, value)?;
+        let value = match &schema.resumption {
+            Some(kind) => self.sym(kind)?,
+            None => self.nil(),
+        };
+        self.set(object, slots.resumption, value)?;
+        let value = self.symbol_pairs(&schema.summary)?;
+        self.set(object, slots.summary, value)?;
         self.b.freeze(object)?;
         self.stats.escape_schemas += 1;
         Ok(object)
+    }
+
+    /// A read-only Array of read-only pairs of Symbols.
+    fn symbol_pairs(&mut self, pairs: &[(String, String)]) -> Res<B::Handle, B> {
+        let mut lowered = Vec::with_capacity(pairs.len());
+        for (name, value) in pairs {
+            let name = self.sym(name)?;
+            let value = self.sym(value)?;
+            lowered.push(self.frozen_array_of(&[name, value])?);
+        }
+        self.frozen_array_of(&lowered)
     }
 
     /// The `ExportProjection` of a class (ADR-016 §3; see the module doc): a declared one from
@@ -2170,8 +2202,8 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
     /// A capture-plan literal (ADR-022 J row 3; slice WS-B8.1): the completed `CapturePlan`
     /// value `CapturePlan snapshotting: names` answers for a literal `names` — the LiteralArray of
     /// the name Symbols, one empty LiteralArray for the empty facets (the snapshot facet too when
-    /// `names` is empty; ADR-042 D), the key String of the sorted names, no request key —, built once,
-    /// here (see the module documentation, "Compiled code").
+    /// `names` is empty; ADR-042 D), the key String of the sorted names, no request key, no answer
+    /// plan, not supervised —, built once, here (see the module documentation, "Compiled code").
     fn capture_plan(&mut self, names: &[String]) -> Res<B::Handle, B> {
         let (class, slots) = self
             .classes
@@ -2203,6 +2235,8 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
         self.set(plan, slots.snapshot_key, key)?;
         let nil = self.nil();
         self.set(plan, slots.request_key, nil)?;
+        self.set(plan, slots.answering, nil)?;
+        self.set(plan, slots.supervised, self.boolean(false))?;
         self.b.complete_pointer_value(plan)?;
         self.stats.capture_plans += 1;
         Ok(plan)

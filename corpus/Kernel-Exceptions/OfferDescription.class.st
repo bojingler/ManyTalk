@@ -1,0 +1,98 @@
+"I describe the restarts that a failing process or transaction offers to the outside (spec §19.12.3,
+§19.12.11): summary says what failed, restarts what may be chosen, innermost first. When the failure
+leaves without an answer the offer has lapsed; its description stays with the failure (Exception >>
+lapsedOffer, FailureDescription >> lapsedOffer), and disposition says how it ended: #unanswered,
+#declined or #abandoned, nil while the offer is pending. origin is the id of the offering process,
+position the place of its invocation in a parallel operation, or nil.
+
+I am information and nothing else (§19.12.14). I pass every boundary, and whoever holds me can answer
+nothing, change nothing and reach nothing that the failure mentions: my summary leaves out what gives
+access. The pending offer and the lapsed one have a description each; isSameOfferAs: tells that they
+belong together. isTruncated says that there were more restarts than I list, or that a report was cut.
+
+Only the runtime makes me. I am a read-only identity object."
+Class {
+	#name : #OfferDescription,
+	#superclass : #IdentityObject,
+	#instVars : [ 'identity', 'summary', 'rows', 'origin', 'position', 'disposition', 'atAbortBoundary', 'truncated' ],
+	#category : 'Kernel-Exceptions'
+}
+
+{ #category : #'instance creation' }
+OfferDescription class >> new [
+	"Offers are described by the runtime, where a failure leaves its process or transaction."
+	^ self shouldNotImplement
+]
+
+{ #category : #accessing }
+OfferDescription >> summary [
+	"The FailureDescription of the exception, made for every reader (§19.12.3)."
+	^ summary
+]
+
+{ #category : #accessing }
+OfferDescription >> restarts [
+	"A RestartDescription for each restart on offer, innermost first."
+	^ (rows collect: [ :each | self describe: each ]) asArray
+]
+
+{ #category : #accessing }
+OfferDescription >> origin [
+	"The id of the offering process."
+	^ origin
+]
+
+{ #category : #accessing }
+OfferDescription >> position [
+	"The logical position of the offering invocation in its parallel operation, or nil."
+	^ position
+]
+
+{ #category : #accessing }
+OfferDescription >> disposition [
+	"How the offer ended: #unanswered, #declined or #abandoned (§19.12.11); nil while it is pending."
+	^ disposition
+]
+
+{ #category : #testing }
+OfferDescription >> includes: aName [
+	"Whether a restart named aName is on offer."
+	^ rows anySatisfy: [ :each | (each at: 1) == aName ]
+]
+
+{ #category : #testing }
+OfferDescription >> isSameOfferAs: anOfferDescription [
+	"Whether both describe one offer, the one perhaps while it was pending."
+	^ (anOfferDescription isKindOf: OfferDescription) and: [ anOfferDescription hasIdentity: identity ]
+]
+
+{ #category : #testing }
+OfferDescription >> isTruncated [
+	"Whether there were more restarts than I list, or a report text was cut."
+	^ truncated
+]
+
+{ #category : #private }
+OfferDescription >> hasIdentity: anObject [
+	^ identity == anObject
+]
+
+{ #category : #private }
+OfferDescription >> describe: aRow [
+	"The RestartDescription for a row { name. report. declaration. whether standard }."
+	(aRow at: 4) ifTrue: [ ^ RestartDescription standardTaking: (aRow at: 3) ].
+	^ RestartDescription
+		name: (aRow at: 1)
+		reportText: (aRow at: 2)
+		parameterCount: (aRow at: 3) size
+		parameters: (aRow at: 3)
+		abandonsTransaction: false
+]
+
+{ #category : #printing }
+OfferDescription >> printOn: aStream [
+	aStream nextPutAll: 'an OfferDescription('.
+	rows do: [ :each | aStream print: (each at: 1) ] separatedBy: [ aStream space ].
+	disposition isNil ifFalse: [ aStream nextPutAll: ', '; nextPutAll: disposition ].
+	aStream nextPut: $)
+]

@@ -44,6 +44,12 @@ IndependentFailure >> tag [
 	^ failureDescription tag
 ]
 
+{ #category : #accessing }
+IndependentFailure >> lapsedOffer [
+	"What the producer offered when it failed (§19.12.11), as my description has it, or nil."
+	^ failureDescription lapsedOffer
+]
+
 { #category : #testing }
 IndependentFailure >> isDescriptive [
 	"Whether the producer's failure was delivered descriptively (no typed reconstruction)."

@@ -122,8 +122,10 @@ of Associations from a parameter's name to its kind, as in §19.12.2:
 | `{ #boundedSequence. aKind. n }` | A completed sequence of at most *n* elements of the kind |
 
 `#optional` and `#boundedSequence` alone mean "of any kind above but a reference" and the encoder's
-limit. The primitive `restartDeclaration` checks the Array, copies it into a read-only Array of
-rows, and refuses anything else with `InvalidArgument` before the protected block runs. An answer is
+limit. The primitive `restartDeclaration` checks the Array, copies it into an array literal of pairs
+(`#((replacement completedValue))`, a compound kind being a literal too), and refuses anything else
+with `InvalidArgument` before the protected block runs. The copy is a value (ADR-042): it passes
+every boundary as itself, and `RestartDescription`s with the same declaration are equal. An answer is
 never cut to fit: a sequence that is too long does not satisfy the declaration.
 
 A restart's report text is kept whole for `restarts`. A description cuts it at the encoder's text
@@ -212,7 +214,9 @@ aPlan , anotherPlan
 
 ADR-013 gives each operation one optional argument, `under:`. It stays the one: `CapturePlan` gains
 two facets, `answering` (an `AnswerPlan` or `nil`) and `supervised` (a Boolean), both part of its
-equality. An `AnswerPlan` answers `asCapturePlan`, so plans compose with `,` as before:
+equality: they stand before the requests in the chain that is its `requestKey` (ADR-018 B.1), which
+stays `nil` exactly for a plan of snapshot names, so that such a plan costs an operation one read of a
+field, as before. An `AnswerPlan` answers `asCapturePlan`, so plans compose with `,` as before:
 
 ```smalltalk
 items parallelCollect: aBlock under: (BorrowRequest exclusiveEach: ranges) , plan
@@ -491,11 +495,17 @@ with the array literals (ADR-042). The stages after it change none:
 | `exception_escape_schema` | Two slots after `CAUSAL_LIMIT`: resumption kind, summary alternatives |
 | `Exception` | The runtime's slot `lapsedOffer`; the slots of its subclasses move by one |
 | `CapturePlan` | Two fields |
-| `offer_description`, `live_offer`, `answer_plan` | New |
+| `future_object` | `SUPERVISOR` after `KIND`: the pid of the supervising process or `nil`, written at creation |
+| `offer_description`, `live_offer`, `answer_plan` | New; a live offer holds its record, its description and the pid of its owner |
 
-Positions and slots are named through their constants only. The errors, the condition, the entry and
-endpoint-outcome values are ordinary classes of the corpus, found by name where the runtime signals
-them. The object header and the bytecode (version 2) do not change.
+Positions and slots are named through their constants only (`mt_core::layout`; the elements of the
+rows inside an offer and a plan in `offered_restart` and `answer_plan_row`). In `lapsedOffer`, of a
+description or an exception, `true` stands for an offer that could not be described (H.3), so that
+the mark needs no allocation; the accessors answer `nil` for it. A fallback summary is told by its
+delivery, `#fallback`. The two pids are there because the caller is checked before the state (J.5),
+and a settled producer or an ended offer has no record to ask. The errors, the condition, the entry
+and endpoint-outcome values are ordinary classes of the corpus, found by name where the runtime
+signals them. The object header and the bytecode (version 2) do not change.
 
 **Sizes.** `NativeKind` stays at 48 bytes and `Pending` at 32. That was measured on a copy of the
 definitions of `frame.rs` with this record's and ADR-040's additions (`Termination::Unhandled` with
