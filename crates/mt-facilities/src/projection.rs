@@ -549,11 +549,7 @@ impl Encoder<'_> {
             Kind::Optional if self.is_any(interp, heap, value) => {
                 self.kept(interp, heap, process, value, caps, depth + 1, path)
             }
-            Kind::BoundedSequence
-                if value.is_reference()
-                    && heap.format(value).holds_oops()
-                    && heap.tag(value) == Tag::VALUE =>
-            {
+            Kind::BoundedSequence if Self::is_sequence(interp, heap, value) => {
                 let holder = pins.hold(interp, value);
                 let len = interp.logical_len(heap, value);
                 let indices: Vec<usize> = (0..len).collect();

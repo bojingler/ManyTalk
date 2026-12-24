@@ -19,7 +19,7 @@
 //! | `#completedValue` | a completed value whose embedded identity references pass the boundary engine for the recipient; a reference-free one (ADR-016 §2, FORMAT bit 14) at once, in O(1) | itself (F-34.3-179) |
 //! | `#survivingReference` | any reference passing the boundary engine for the recipient | itself |
 //! | `#optional` | `nil` or any of the above | as such |
-//! | `#boundedSequence` | a read-only Array or value sequence whose elements are each admissible under one of the above | a fresh read-only Array, cut to `sequence_len` with `TRUNCATED` |
+//! | `#boundedSequence` | a read-only Array whose elements are each admissible under one of the above | a fresh read-only Array, cut to `sequence_len` with `TRUNCATED` |
 //! | `#projection`, `#described` | anything (ADR-016 §3; `#described` encodes as `#projection` while the describers of §4 do not exist) | itself when admissible as a value, else a fresh `ProjectedDescription` through the object's class's export projection, with explicit marks (the projection module of this crate) — never a violation |
 //!
 //! `nil` — an unset field — is a completed value and admissible under every kind.
@@ -970,9 +970,18 @@ impl Encoder<'_> {
             .map(|r| r.map(Some))
     }
 
-    /// A read-only sequence of admissible elements: a fresh read-only Array of at most
-    /// `sequence_len` of them, each copied out of an aborted attempt's chunks at an abort
-    /// boundary.
+    /// Whether `value` is what a `#boundedSequence` declares: a read-only Array. Any other object
+    /// with pointer slots — an Interval, a Point, an Association, a transfer unit — is no sequence
+    /// of its slots, and exporting them as one would present a wrong value as faithful (§19.11.7).
+    pub(crate) fn is_sequence(interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
+        value.is_reference()
+            && interp.is_instance_of_well_known(heap, value, w::ARRAY)
+            && heap.tag(value) == Tag::VALUE
+    }
+
+    /// A read-only Array of admissible elements ([`is_sequence`](Self::is_sequence)): a fresh
+    /// read-only Array of at most `sequence_len` of them, each copied out of an aborted attempt's
+    /// chunks at an abort boundary.
     fn encode_sequence(
         &mut self,
         interp: &mut Interpreter,
@@ -981,11 +990,7 @@ impl Encoder<'_> {
         sequence: Oop,
         truncated: &mut bool,
     ) -> Attempt<Option<Oop>> {
-        // A read-only identity Array or a completed pointer value: never a mutable collection.
-        if !sequence.is_reference()
-            || !heap.format(sequence).holds_oops()
-            || heap.tag(sequence) != Tag::VALUE
-        {
+        if !Self::is_sequence(interp, heap, sequence) {
             return Ok(Ok(None));
         }
         let len = heap.len(sequence);

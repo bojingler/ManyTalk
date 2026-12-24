@@ -26,6 +26,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **`define_class` on the base `"absent"` says that the class was removed**, where the image still
   holds a version of it; it said that the class exists, which `find_class` denied. `remove_class` on
   that base answers `notFound`.
+- **A `#boundedSequence` field takes a read-only Array alone** (ADR-011 F). In an escape schema or
+  an export projection it took any other value with fields for a sequence of them: `1 to: 5 by: 2`
+  arrived as `#(1 5 2)`, `3 @ 4` as `#(3 4)`, without a mark. In a schema such a value now violates
+  the declared kind (§19.11.6: descriptive delivery, the field omitted); in a projection it is
+  described by the projection's own rule, as itself where it may cross. In 0.9.2 and before; to pass
+  an Interval's elements, store `asArray asReadOnlyCopy`.
 
 ### Known limits
 
