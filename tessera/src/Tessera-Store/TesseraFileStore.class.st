@@ -151,7 +151,8 @@ TesseraFileStore >> drop: aPath [
 
 { #category : #log }
 TesseraFileStore >> entriesFrom: anIndex [
-	"The entries from anIndex on, each verified as it is read; from at or below my base they are gone (TesseraLogCompacted)."
+	"The entries from anIndex on, each verified as it is read; from at or below my base they are gone (TesseraLogCompacted). Once stopped I answer none, and do not say that there are none: a journal damaged in its first record is not an empty one."
+	self checkReadable.
 	^ ((anIndex to: self lastIndex) collect: [ :i | self entryAt: i ]) asArray
 ]
 

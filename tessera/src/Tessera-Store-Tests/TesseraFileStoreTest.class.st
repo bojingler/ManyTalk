@@ -608,3 +608,17 @@ TesseraFileStoreTest >> testTheCopiesSizesAreKnownWithoutReading [
 	self assert: (sizes value: store) equals: #(#(1 3 4) #(2 2 5)).
 	self assert: (sizes value: self store) equals: #(#(1 3 4) #(2 2 5))
 ]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testDamageInTheFirstEntryIsNoEmptyLog [
+	"A store that stopped before its first entry says so to whoever asks for its entries: a journal replayed from it (TesseraAuthorityJournal) must not begin anew."
+	| store |
+	store := self fill: self store count: 3.
+	#(2 30) do: [ :offset | | again |
+		disk damage: store segmentPaths first at: offset.
+		again := self store.
+		self assert: again isStopped.
+		self should: [ again entriesFrom: 1 ] raise: TesseraLogFault.
+		disk damage: store segmentPaths first at: offset ].
+	self assert: (self store entriesFrom: 1) size equals: 3
+]

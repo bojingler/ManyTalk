@@ -60,7 +60,8 @@ TesseraMemoryStore >> detach: anIncarnation [
 
 { #category : #log }
 TesseraMemoryStore >> entriesFrom: anIndex [
-	"The entries from anIndex on, each verified as it is read; from at or below my base they are gone (TesseraLogCompacted)."
+	"The entries from anIndex on, each verified as it is read; from at or below my base they are gone (TesseraLogCompacted). Once stopped I answer none, as a store in files does."
+	stopped ifTrue: [ ^ TesseraLogFault new signal: 'node ' , node printString , ' has stopped after a checksum failure' ].
 	^ ((anIndex to: self lastIndex) collect: [ :i | self entryAt: i ]) asArray
 ]
 
