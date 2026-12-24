@@ -6458,9 +6458,31 @@ assert these at the record, the count or the bytes, and not by the absence of an
   credentials by revoking them at one epoch, since its credentials know no second one; over channels
   the epoch turns twice.
 
+- `TesseraIsolatedQuorumTest` and `TesseraRotatingFleetTest`, on node loops in real time, with
+  `TesseraOperatedAuthorityLoop`, the authority's loop for a test in another Task that places orders,
+  reads the issuer's records, or has it revoke everything. The isolated voters are cut off by the
+  authority's closing its connections before it revokes, and by the third voter's stopping: a third
+  voter that had heard of the floor would carry it to them in its next opening.
+- `TesseraSupersededStatementTest`: statements of types 1, 10 and 14 after their identifier was
+  superseded, judged by the home's state digest and by what a staging holds.
+
 **What the port's form of a case differs in.** A registration at the journal carries no signature of
 its own: the channel says which replica offers it. "The same association under a credential of the
-earlier epoch" is therefore an opening under that credential, which the journal refuses.
+earlier epoch" is therefore an opening under that credential, which the journal refuses. No home takes
+a code publisher's statement (type 10): its manifest is a digest of its configuration. So the newest
+is refused like an older one, at each of the three places where a home takes a statement.
+
+**A pause longer than the text's.** §6.4.3 counts one round of lease requests for every home where the
+floor refuses the credential that signed the leases, as at each rotation of the authority's key. In the
+port an election comes on top: a leader without a live lease steps down at once (TM4's slice 4f), and
+its next lease, some 30 to 130 ms later, finds it a follower. Measured on 2026-12-24, on one machine:
+2.5 to 4.0 s without a commit under the port's timing (elections after 2 to 4 s), at both homes. A
+voter's rotation costs this only where the epoch advances twice within one renewal of the leases.
+
+**Where memory can be read.** `RuntimeDiagnostics collections` tells the words that survived a
+collection, of the whole heap. Under the parallel executor other tests fill it at the same time, so
+that `testMemoryDoesNotGrowWithTheConnectionsTried` reads it under the reference executor alone and is
+skipped elsewhere.
 
 **Found, and mended.** `TesseraConnections advanceAt:` took a refusal and a network error of an
 opening, and not `TesseraTrustUnavailable`, which says that the machine's own pair is gone or its

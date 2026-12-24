@@ -23,7 +23,7 @@ TesseraLeasedSeveralHomesNodeLoopTest >> setUp [
 	theCell := SharedStorage size: 1 initial: 0.
 	authorityInbox := theInbox.
 	portCell := theCell.
-	authorityTask := Task execute: [ TesseraTestDeployment runAuthorityOf: 'tessera-node' leaseMillis: 4000 homes: 2 inbox: theInbox port: theCell ].
+	authorityTask := self startAuthority: theInbox cell: theCell.
 	self assert: (self waitUntil: [ (theCell at: 1) > 0 ] millis: 5000) description: 'the authority listens'.
 	thePort := theCell at: 1.
 	client := TesseraTestDeployment clientAs: 'alice' deployment: 'tessera-node' port: thePort.
@@ -77,4 +77,10 @@ TesseraLeasedSeveralHomesNodeLoopTest class >> runLoopsAt: someAddresses homes: 
 			authority: TesseraTestDeployment authorityMachine
 			port: aPort ].
 	^ TesseraNodeLoop run: loops
+]
+
+{ #category : #running }
+TesseraLeasedSeveralHomesNodeLoopTest >> startAuthority: anInbox cell: aCell [
+	"The authority's loop in a Task of its own, its port on aCell once it listens."
+	^ Task execute: [ TesseraTestDeployment runAuthorityOf: 'tessera-node' leaseMillis: 4000 homes: 2 inbox: anInbox port: aCell ]
 ]

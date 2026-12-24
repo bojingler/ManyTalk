@@ -26,6 +26,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   - *Keys and secrets in two hands*, a lost pair, a departure in good order, and acts by anybody but
     an authorized caller, each as one run with the issuer, the machine, the second party and a peer.
   - *What speaks for the identity authority carries its signature*, on its own channel too.
+  - *Revocation is not a fence, the lease is*: two voters that hear nobody go on committing after
+    every credential of the lineage was revoked, and stop when their leases end.
+  - *Two homes commit while every key of the deployment is rotated*, the identity authority's too.
+  - *A signed statement whose session closed, or whose home went on*, changes nothing when it is
+    presented again.
 
   One case found a defect, which is mended: **an opening that the machine itself could not sign**,
   because its key pair was gone or its directory of keys failed, ended the machine's loop and not

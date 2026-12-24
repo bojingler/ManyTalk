@@ -1,6 +1,6 @@
 "What a connection may do that is not an open channel (TESSERA §7.10, 'Nothing else on the connection', 'An opening that is too long' and 'No order, no rotation'; §6.5.3, 'What enrollment does not open'; §6.5.4; TM7's slice 7z), beside TesseraChannelLinkTest and TesseraEnrollmentTest. The machine asked is the identity authority's, whose loop runs over loopback connections with 4 pending places (TesseraFewPlaces); the asker is the test itself, which writes and reads the bytes of its connection (rawConnection, messageOn:).
 
-The cases: a protocol message behind the answer to an enrollment is not delivered and ends the connection; enrollments that were answered and not ended hold pending places and none in the pools; a connection ends at the opening deadline whatever has come on it; a length beyond the opening bound is read no further, and one at the bound waits for the deadline; a request for a rotation, sent on an open channel, moves nothing."
+The cases: a protocol message behind the answer to an enrollment is not delivered and ends the connection; enrollments that were answered and not ended hold pending places and none in the pools; a connection ends at the opening deadline whatever has come on it; a length beyond the opening bound is read no further, and one at the bound waits for the deadline; hundreds of both leave the heap as it was; a request for a rotation, sent on an open channel, moves nothing."
 Class {
 	#name : #TesseraPendingConnectionTest,
 	#superclass : #TesseraKeyRotationTest,
@@ -11,7 +11,7 @@ Class {
 { #category : #accessing }
 TesseraPendingConnectionTest class >> testSelectors [
 	"My own cases alone, not those of my superclass."
-	^ #(#testNothingIsDeliveredBehindTheAnswer #testAnsweredEnrollmentsHoldPendingPlaces #testEveryStateEndsAtTheDeadline #testALengthOverTheBoundIsReadNoFurther #testARotationAskedForOnAChannelMovesNothing)
+	^ #(#testNothingIsDeliveredBehindTheAnswer #testAnsweredEnrollmentsHoldPendingPlaces #testEveryStateEndsAtTheDeadline #testALengthOverTheBoundIsReadNoFurther #testMemoryDoesNotGrowWithTheConnectionsTried #testARotationAskedForOnAChannelMovesNothing)
 ]
 
 { #category : #running }
@@ -196,4 +196,44 @@ TesseraPendingConnectionTest >> testARotationAskedForOnAChannelMovesNothing [
 	self assert: authority contestedMachines isEmpty.
 	self assert: (self as: keeper trust secret: 'node-4.p1' ask: [ :asking | asking toRotateFrom: keeper trust keyName to: 'other' order: order ]).
 	self assert: self rotations equals: 1
+]
+
+{ #category : #helpers }
+TesseraPendingConnectionTest >> liveWordsAfter: aCount [
+	"The words alive on the heap, after a collection, once aCount connections were tried and are gone: by turns one that states a length over the opening bound, and one at the bound that sends a kilobyte and leaves."
+	| bound tooLong cutShort |
+	bound := TesseraProfile openingBound.
+	tooLong := (self lengthBytes: bound + 1) , (ByteArray new: 1024).
+	cutShort := (self lengthBytes: bound) , (ByteArray new: 1024).
+	1 to: aCount do: [ :each | | socket |
+		socket := self rawConnection.
+		socket write: (each odd ifTrue: [ tooLong ] ifFalse: [ cutShort ]).
+		each odd ifFalse: [
+			self rounds: 1.
+			socket close ].
+		self stepUntil: [ loop connections openingCount = 0 ].
+		socket close.
+		sockets removeLast ].
+	self rounds: 2.
+	RuntimeDiagnostics collectGarbage.
+	^ RuntimeDiagnostics collections at: 4
+]
+
+{ #category : #helpers }
+TesseraPendingConnectionTest >> lengthBytes: aLength [
+	"The four bytes before an opening message that state its length."
+	^ ByteArray withAll: { 0. aLength // 65536. aLength // 256 \\ 256. aLength \\ 256 }
+]
+
+{ #category : #tests }
+TesseraPendingConnectionTest >> testMemoryDoesNotGrowWithTheConnectionsTried [
+	"§7.10, 'An opening that is too long': 'memory use must not grow with the number of connections tried'. The heap is one for the process, and under the parallel executor other tests fill it at the same time: it is read only under the reference executor, where this one runs alone, and which is known by its virtual clock."
+	| began before after |
+	began := SystemClock monotonicMillis.
+	SystemClock sleepMillis: 50.
+	SystemClock monotonicMillis - began >= 40 ifTrue: [ ^ self skip: 'other tests share the heap: it is read under the reference executor' ].
+	before := self liveWordsAfter: 50.
+	after := self liveWordsAfter: 300.
+	Transcript show: '300 connections with an opening too long or cut short: ' , (after - before) printString , ' words more alive on the heap than after 50'; cr.
+	self assert: after - before < 300 description: (after - before) printString , ' words'
 ]
