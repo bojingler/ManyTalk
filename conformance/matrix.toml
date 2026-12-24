@@ -5179,8 +5179,8 @@ text = "a request that carries an accepted transfer being cancelled before its t
 source = "spec/foundation_specification.md:15004"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Actors.ActorMailboxTest>>testCancellingAQueuedRequestLeavesItsUnitWithTheActor"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-571"
@@ -5255,8 +5255,8 @@ text = "actor creation by construction: the initializer running as the first tur
 source = "spec/foundation_specification.md:15011"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Actors.ActorCreationTest>>testTheInitializerIsTheFirstTurnAndMessagesWaitBehindIt"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-578"
@@ -5298,8 +5298,8 @@ text = "actor creation inside a transaction signaling `TransactionEffectError` b
 source = "spec/foundation_specification.md:15015"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Actors.ActorCreationTest>>testCreationInsideATransactionHasNoEffect"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-582"
@@ -5318,8 +5318,8 @@ text = "an actor outliving its creator: termination or cancellation of the creat
 source = "spec/foundation_specification.md:15017"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Actors.ActorCreationTest>>testAnActorOutlivesACancelledCreator", "Conformance-Actors.ActorCreationTest>>testAnActorOutlivesACreatorThatEnds"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-584"

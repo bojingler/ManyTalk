@@ -23,6 +23,11 @@ the unit with the sender, acceptance moves it into the actor.
   active turn is cancelled and the actor terminates. A companion closes from the actor's own
   turn while both senders are parked.
 
+- F-34.3-570 ('a request that carries an accepted transfer being cancelled before its turn
+  starts'; §15.6, §15.11.5): the queued request is withdrawn, but its unit stays the actor's. The
+  unit is one the actor handed out before, keeping an alias to its root: the alias faults while
+  the sender owns the unit, and serves the actor's turns again after the withdrawal.
+
 A mailbox spawned without a capacity declaration is bounded by the published default capacity
 (Actor defaultMailboxCapacity) and admits by rejecting; #unbounded declares a mailbox bounded by
 the runtime's admission capacity alone (Foundation §15.10, Companion §3.1; slice A14).
@@ -202,6 +207,54 @@ ActorMailboxTest >> testAcceptanceBeforeCancellationKeepsTheAcceptedMessage [
 	self settle: actor.
 	self assert: #(#holdStarted #holdEnded #queued #keptBySender #changedByTheActor) asArray equals: (self entriesOf: log).
 	self waitUntil: [ self childCount = base ]
+]
+
+{ #category : #support }
+ActorMailboxTest >> assertNoAccessTo: aRoot of: aUnit [
+	"The running process neither reads nor writes aRoot, and can neither dissolve aUnit nor offer
+	it again."
+	self should: [ aRoot at: 1 ] raise: OwnershipError.
+	self should: [ aRoot at: 1 put: #changedByTheSender ] raise: OwnershipError.
+	self should: [ aUnit unseal ] raise: OwnershipError.
+	self should: [ TransferResult root: aRoot unit: aUnit ] raise: OwnershipError
+]
+
+{ #category : #tests }
+ActorMailboxTest >> testCancellingAQueuedRequestLeavesItsUnitWithTheActor [
+	<conforms: 'F-34.3-570'>
+	| log flag actor receiver task root unit withdrawn |
+	"§15.6, §15.11.5: the test claims a unit the actor built, and offers it back in a request that
+	is accepted behind a running turn: from the acceptance on the sender has no access. Cancelled
+	before its turn starts, the request is withdrawn — the queue is empty, no turn receives the
+	envelope — and the transfer stands: the sender is still without access, and later turns of the
+	actor read the root through the alias they kept, dissolve the unit and change it."
+	log := self newLog.
+	flag := self newFlag.
+	actor := self spawn: 'withdrawn570' log: log.
+	receiver := TransferReceiver new.
+	task := actor request: #handOutNotingItsUnit withArguments: #() transferTo: receiver.
+	root := receiver claim.
+	task value.
+	unit := (self entriesOf: log) first.
+	self assert: #builtByTheActor equals: (root at: 1).
+	self assert: #ownershipError equals: (actor request: #touchRetained) value.
+	actor send: #holdUntil: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	withdrawn := actor request: #receive: with: (TransferResult root: root unit: unit).
+	self assert: 1 equals: ((self rowOf: actor) at: 4).
+	self assertNoAccessTo: root of: unit.
+	withdrawn cancel.
+	self assert: withdrawn awaitOutcome isCancelled.
+	self assert: 0 equals: ((self rowOf: actor) at: 4).
+	self assertNoAccessTo: root of: unit.
+	flag at: 1 put: 1.
+	self settle: actor.
+	self assert: { unit. #holdStarted. #holdEnded } equals: (self entriesOf: log).
+	self assert: unit isSealed.
+	self assert: #readable equals: (actor request: #touchRetained) value.
+	self assert: #changedByTheActor equals: (actor request: #dissolveRetained: with: unit) value.
+	self deny: unit isSealed.
+	self should: [ root at: 1 ] raise: OwnershipError
 ]
 
 { #category : #tests }

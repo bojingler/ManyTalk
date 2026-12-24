@@ -958,7 +958,10 @@ impl AuthorityTables {
     /// exclusive to another holder. A narrower grant excludes nobody: a new object lies outside
     /// every registered subregion. For the holder of a lease that is not yet accepted, of which
     /// there is a pid alone; an execution's own allocation asks
-    /// [`growth_verdict`](Self::growth_verdict).
+    /// [`growth_verdict`](Self::growth_verdict). That a pid cannot tell the innermost holder of a
+    /// delegated borrow decides nothing: whoever delegates the region and redelegates a lease into
+    /// it holds that lease still, so `compatible_with_live` refuses the delegated borrow by itself
+    /// (§4.21.6: a grant to another execution that conflicts with the holder's allocation).
     fn growth_excluded(&self, region: RegionId, by: Pid) -> bool {
         // A whole-region grant is in the region's list (ADR-022 J row 4).
         self.grants.subtrees_of(region).iter().any(|&lease| {

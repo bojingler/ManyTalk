@@ -11,10 +11,13 @@ authority, the independent coordinator of §15.9.3 (F-34.3-116) — and the acto
 F-34.3-146 (safe callables). ActorDiagnosticsTest covers the wait chains of §31.1 with cycles and
 known and unknown edges (F-34.3-117). ActorMailboxTest covers rejecting and waiting admission
 with transfer envelopes: mailbox-full rejection (C-6-007), cancellation racing a waiting send's
-acceptance in both orders (C-6-008) and closing while senders await capacity (C-6-009).
+acceptance in both orders (C-6-008) and closing while senders await capacity (C-6-009), and a
+queued request withdrawn after its transfer took effect (F-34.3-570). ActorCreationTest covers
+creation by construction (§15.12): the initializer as the first turn (F-34.3-577), the refusal
+inside a transaction (F-34.3-581) and an actor that outlives its creator (F-34.3-583).
 
 ConformanceActorCase is the shared harness (logs, spawning, diagnostics lookups); the behaviours
-are ConformanceActorProbe and, for §15.9.2, ConformanceCorrelatingActor and
+are ConformanceActorProbe, its subclass ConformanceCreationProbe and, for §15.9.2, ConformanceCorrelatingActor and
 ConformanceCorrelationWorker. The interleavings use ScheduleScripts over the runtime-internal
 checkpoints #actorSendBeforeAcceptance, #actorAccepted, #actorTurnStarted, #actorTurnEnded and
 #actorClosing (ADR-017 G) — and, since M4, #actorClosed after the closing transition, C-6-009's

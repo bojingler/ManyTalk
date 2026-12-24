@@ -285,6 +285,25 @@ ConformanceActorProbe >> touchRetained [
 	^ [ retained at: 1. #readable ] on: OwnershipError do: [ :e | e return: #ownershipError ]
 ]
 
+{ #category : #transfer }
+ConformanceActorProbe >> handOutNotingItsUnit [
+	"handOutRetaining, with the descriptor of the unit in the log: it names the unit and grants
+	nothing (§4.11.2), so the claimant can send the same unit on (F-34.3-570)."
+	| result |
+	result := self handOutRetaining.
+	self note: result unit.
+	^ result
+]
+
+{ #category : #transfer }
+ConformanceActorProbe >> dissolveRetained: aUnit [
+	"A later turn, the owner of aUnit again: it dissolves the unit and changes its root through the
+	alias that handOutRetaining kept."
+	aUnit unseal.
+	retained at: 1 put: #changedByTheActor.
+	^ retained at: 1
+]
+
 { #category : #coordination }
 ConformanceActorProbe >> coordinateWith: anActorReference until: aFlag [
 	"The independent coordinator of §15.9.3 (F-34.3-116): this turn hands an independent Task
