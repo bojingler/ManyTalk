@@ -142,6 +142,10 @@ Found after the release, in 0.9.2 and 0.9.1:
 - **A refused `shallowCopy` stays charged to an allocation lease's quota** (§27.6.3, ADR-018 C.6):
   the copy of an object that may not enter the region, one that holds a block say, signals
   `BoundaryViolation` as it should, and enough of them exhaust the quota.
+- **A failure in a cancelled task's cleanup can be recorded as a cancellation** (§8.5). An error the
+  cleanup leaves unhandled runs the inner `ensure:` blocks on its way out; where one of them signals
+  an exception that a handler still inside the cleanup ends with `return:`, the outcome is cancelled
+  instead of failed. The error is reported all the same. Handle the error itself in the cleanup.
 
 ## [0.9.2] - 2026-12-24
 
