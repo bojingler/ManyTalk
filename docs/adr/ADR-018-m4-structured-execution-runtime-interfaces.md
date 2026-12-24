@@ -4969,7 +4969,14 @@ afterwards. An owner on another worker could read the failed fork's outcome in b
 a scope that did not carry the condition yet; a soak of F-34.3-411's test under the parallel
 executor met this once. The settlement of a fork that failed or was cancelled now sets the word first
 (`Ledger::cancel_for_member`), then publishes, then records and counts as before. The scope cannot
-settle in between, the fork being unsettled. A fork that succeeds takes the path it took.
+settle in between, the fork being unsettled. A fork that succeeds takes the path it took. The window
+is too narrow for a soak to find reliably, so `Ledger::settle_child` asserts the order in builds with
+debug assertions, at every settlement of a fork that did not succeed, one that could not start
+included. It reads the word through the child's record, which shares it (E.4), and so takes no lock
+of the scope's (D.1). A member of a collection or a reduction needs no such order: its outcome and
+the word become visible in one step under the scope slab's lock (`Ledger::settle_member`,
+`Ledger::establish_position`), and its owner, inside the operation, evaluates nothing until it has
+settled.
 
 **E.4.** `cancel` is one more source of the condition (`CancelSource::Scope`). On a scope that
 carries it already the request wakes nobody again, and still makes the scope one its owner has

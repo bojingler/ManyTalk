@@ -1207,9 +1207,10 @@ fn fork_blocks(
 }
 
 impl Interpreter {
-    /// Settles an accepted fork that never ran (row 2 of §27.6.10, §27.6.7): its record with
-    /// `outcome` into its `ScopedResult`, then its membership of the scope (D.3); its default
-    /// allocation lease, never materialised, leaves its group (A9.1).
+    /// Settles an accepted fork that never ran (row 2 of §27.6.10, §27.6.7) with `outcome`, a
+    /// failure: the scope's condition first, as for a fork that ran (§10.5), then its record into
+    /// its `ScopedResult`, then its membership of the scope (D.3); its default allocation lease,
+    /// never materialised, leaves its group (A9.1).
     fn settle_fork_without_running(
         &mut self,
         heap: &mut Heap,
@@ -1226,6 +1227,9 @@ impl Interpreter {
         let ledger = Arc::clone(&self.ledger);
         let sched = Arc::clone(&self.sched);
         let this: &Interpreter = self;
+        ledger.cancel_for_member(scope, position, |pid| {
+            sched.wake(pid);
+        });
         ledger.settle_child(
             idx,
             outcome,

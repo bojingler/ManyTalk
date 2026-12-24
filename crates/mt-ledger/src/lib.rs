@@ -2263,6 +2263,13 @@ impl Ledger {
     /// cancellation, ADR-018 A.1), drains the waiters through `wake`, frees the record.
     /// Allocation-free: the whole call runs inside a [`NoAllocZone`]. Answers `false` for a stale
     /// index (already settled).
+    ///
+    /// A task scope's fork that failed or was cancelled is published only once its scope carries
+    /// the scope-cancellation condition (§10.5; ADR-018 D.3 as amended;
+    /// [`cancel_for_member`](Self::cancel_for_member)): asserted here, in builds with debug
+    /// assertions, for every such settlement. The record shares the scope's word
+    /// ([`accept_fork`](Self::accept_fork)), so the look takes no lock of the scope's, which comes
+    /// before this shard's (D.1).
     pub fn settle_child(
         &self,
         idx: ChildIdx,
@@ -2270,6 +2277,15 @@ impl Ledger {
         publish: impl FnOnce(Oop, &Settled, Pid),
         wake: impl FnOnce(&mut WaitList),
     ) -> bool {
+        // Before the zone and the shard's lock: a panic allocates its message.
+        debug_assert!(
+            matches!(outcome, Settled::Succeeded(_))
+                || self.with_child(idx, |r| {
+                    r.scope.is_none() || r.requested.load(Ordering::Acquire)
+                }) != Some(false),
+            "the outcome of a fork that did not succeed is published before its scope carries the \
+             scope-cancellation condition (§10.5; ADR-018 D.3)"
+        );
         let _zone = NoAllocZone::enter();
         let (mut children, local) = self.child_shard(idx.slot);
         let Some(record) = children.slab.get_mut(local, idx.generation) else {

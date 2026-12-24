@@ -1341,6 +1341,10 @@ impl Ledger {
         if record.state() != ScopeState::Open {
             return None;
         }
+        debug_assert!(
+            Arc::ptr_eq(&init.requested, &record.cancel),
+            "a fork's record shares its scope's cancellation word (ADR-018 E.4)"
+        );
         let position = record.members.len() as u32;
         let pid = init.pid;
         let idx = self.accept_child(reservation, init);
@@ -2589,11 +2593,8 @@ mod tests {
         assert_eq!(ledger.scopes_snapshot().len(), 2);
     }
 
-    #[test]
-    fn a_forks_failure_cancels_its_scope_before_the_outcome_is_published() {
-        // §10.5, D.3 as amended: between the condition and the fork's settlement the scope is
-        // open, carries the condition and accepts forks; it records nothing, though closed.
-        let ledger = Ledger::new(Capacities::default());
+    /// An open task scope of process 7 with the forks 20 and 21, both running.
+    fn scope_of_two_forks(ledger: &Ledger) -> (ScopeIdx, [(ChildIdx, u32); 2]) {
         let mut reservation = ledger
             .reserve(Plan {
                 children: 2,
@@ -2605,7 +2606,7 @@ mod tests {
             &mut reservation,
             init(ScopeKind::Forks, Topology::default()),
         );
-        let mut fork = |pid: u64| {
+        let forks = [20, 21].map(|pid| {
             let child = crate::ChildInit {
                 pid: Pid(pid),
                 handle: Oop::NULL,
@@ -2621,9 +2622,39 @@ mod tests {
                 actor: None,
             };
             ledger.accept_fork(&mut reservation, scope, child).unwrap()
-        };
-        let (_, failing) = fork(20);
-        let (_, sibling) = fork(21);
+        });
+        (scope, forks)
+    }
+
+    #[test]
+    fn a_forks_success_is_published_in_a_scope_without_the_condition() {
+        let ledger = Ledger::new(Capacities::default());
+        let (scope, [(child, _), _]) = scope_of_two_forks(&ledger);
+        let done = Settled::Succeeded(Oop::NULL);
+        assert!(ledger.settle_child(child, done, |_, _, _| {}, |_| {}));
+        assert_eq!(
+            ledger.with_scope(scope, ScopeRecord::is_cancelled),
+            Some(false)
+        );
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "before its scope carries the scope-cancellation condition")]
+    fn a_forks_failure_is_not_published_before_the_condition() {
+        // §10.5, D.3 as amended: the order an owner on another worker relies on.
+        let ledger = Ledger::new(Capacities::default());
+        let (_, [(child, _), _]) = scope_of_two_forks(&ledger);
+        let failed = Settled::Failed(Oop::NULL, MinimalFailure::new(Reason::VmFault, 20));
+        ledger.settle_child(child, failed, |_, _, _| {}, |_| {});
+    }
+
+    #[test]
+    fn a_forks_failure_cancels_its_scope_before_the_outcome_is_published() {
+        // §10.5, D.3 as amended: between the condition and the fork's settlement the scope is
+        // open, carries the condition and accepts forks; it records nothing, though closed.
+        let ledger = Ledger::new(Capacities::default());
+        let (scope, [(child, failing), (_, sibling)]) = scope_of_two_forks(&ledger);
         let mut woken = Vec::new();
         ledger.cancel_for_member(scope, failing, |p| woken.push(p));
         assert_eq!(woken, vec![Pid(21)], "the sibling, not the failing fork");
@@ -2633,6 +2664,7 @@ mod tests {
         });
         assert_eq!(ledger.close_scope(scope), Some(ScopeState::Settling));
         let failed = Settled::Failed(Oop::NULL, MinimalFailure::new(Reason::VmFault, 20));
+        assert!(ledger.settle_child(child, failed, |_, _, _| {}, |_| {}));
         ledger.settle_member(
             scope,
             sibling,
