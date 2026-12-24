@@ -4775,16 +4775,17 @@ abort by exhaustion, no retry).
 ## Amendment (slice WS-RA: authority that comes back during an attempt, 2026-12-24)
 
 B.9 said that owner-only storage needs nothing. That holds for storage the attempt could reach when
-it began. Three events of another execution can give an attempt such storage later: the return of
-an ordinary grant (§4.16.1), which gives the issuer back its right to read and write, or after a
-read-only grant its right to write; the return of an allocation lease, explicit or a child's default
-one (§4.21.9); and the acceptance of a message whose unit becomes the property of the actor whose
-turn runs the attempt (§15.2). The storage then holds what the other execution wrote until the
-event. An attempt that had read shared storage before the event combined the two into a state that
-never existed, and committed it (§16.3), as 0.9.1 does.
+it began. An event of another execution can give an attempt such storage later. This amendment
+treats three: the return of an ordinary grant (§4.16.1), which gives the issuer back its right to
+read and write, or after a read-only grant its right to write; the return of an allocation lease,
+explicit or a child's default one (§4.21.9); and the acceptance of a message whose unit becomes the
+property of the actor whose turn runs the attempt (§15.2). They are not all there are: "Not covered"
+below names those known. The storage then holds what the other execution wrote until the event. An
+attempt that had read shared storage before the event combined the two into a state that never
+existed, and committed it (§16.3), as 0.9.1 does.
 
 **The rule.** An attempt takes authority over owner-only storage only under a view that contains the
-last event that gave it back.
+last of these events that gave it back.
 
 - *The position.* The event records `GVC + 1`, a SeqCst load without a tick, in the record of every
   subdivision it gives back (`ReturnPositions` in `Subdivision`): a grant's subtree, each range's
@@ -4792,9 +4793,8 @@ last event that gave it back.
   so after the last access under the authority that ends and before the new authority is usable:
   before the grant is removed, the default lease's `live` cleared or the region's domain changed.
   There are two positions, for reads and for writes; a read-only grant's return raises the second
-  alone. The
-  plus one is an ordinary write's (D.3): the event's shared writes and its position may carry the
-  clock value the attempt sampled.
+  alone. The plus one is an ordinary write's (D.3): the event's shared writes and its position may
+  carry the clock value the attempt sampled.
 - *Where they live.* Two 64-bit words in a record that exists anyway, a worker's batch slot
   included; a promotion takes them along. Nothing is listed or freed: they go with the subdivision's
   record. They do not wrap, and the image does not hold them, since no attempt spans a save.
@@ -4822,22 +4822,43 @@ the default lease's `live`, as before.
 builders pass `resolve_object_in`. The failure export reads an exception's and a cause's fields by
 trusted access, so it asks first (`local_grants::view_of`); there and in the projections a conflict
 marks the export a retry (L.3), never an unreadable object, and `FailureDescription of:` retries the
-attempt.
+attempt. A check by tag alone (`resolve_in`), which no primitive of an attempt makes today, has no
+heap to revalidate in: it raises the clock to the position and begins the transaction again.
+
+*The export's conflict travels.* `Encoded::Retry` and `Export::Retry` carry the conflict the export
+met, and each boundary — the outer one, a layer's, a member's — and `FailureDescription of:` retry
+for it. Before, a conflict other than an exhaustion became a retry without a kind. A family member
+whose export met a read its parent's view holds and that had gone stale (`Conflict::Doomed`) then
+ran again alone, met the same read and never ended; the transaction must begin again instead
+(ADR-020 E.1–E.3). 0.9.1 has this defect where a projection reads a shared object.
 
 *What records nothing.* A transaction-local grant and default lease, whose return the family's order
-places (ADR-020 I); a grant over a `SharedStorage`, whose cells carry versions (D.3). A shared
-region's subdivision records its position, but nothing compares it, since its slots carry versions.
+places (ADR-020 I); a grant over a `SharedStorage`. An exclusive one's return releases the cells
+above the clock (D.3), so an attempt of anyone who reads them by version meets it; the case where
+they carry no version is named below. A shared region's subdivision records its position, but
+nothing compares it, since its slots carry versions.
 Broader Level 0's chain is ordinary execution, not one view, and takes authority as `Plain` does.
 
-*Not covered.* An attempt that handles `AccessSuspended` and then repeats the access in the same
-attempt can see the refusal beside the storage given back: the refusal enters no view.
+*Not covered.*
+
+- An attempt that handles `AccessSuspended` and then repeats the access in the same attempt can see
+  the refusal beside the storage given back: the refusal enters no view.
+- The return of a read-only sub-lease of a `SharedStorage` whose cells the issuer itself holds under
+  an ordinary exclusive grant (C.2). The holder's cells are `Granted`, a state without a version, so
+  the return leaves nothing for the holder's attempt to compare: having read other shared storage
+  before the return, it can write the cells after it and commit a write skew.
+- A value another execution completes in place while the attempt holds a reference to it. The
+  completion turns owner-only storage into immutable storage, which every execution may read, and
+  records no position: the attempt can combine an older shared read with the completed contents.
 
 An extension may be needless, as after an ordinary write under the lazy clock; it fails only when a
 shared read is stale.
 
-Tests: `AuthorityReturnTest`, a schedule ordered by checkpoints for each event and each way to the
-storage (12 of its 13 fail without the change; the other one holds that an attempt whose reads still
-hold goes on without a retry); in `mt-authority`
+Tests: `AuthorityReturnTest`, schedules ordered by checkpoints for each event, each way to the
+storage and several ways it comes back (18 of its 19 fail in 0.9.1; the other one holds that an
+attempt whose reads still hold goes on without a retry). Two of them hold that the export of a
+closed child, or of a layer in one, ends; without the conflict it does not. In `mt-interp`
+`a_check_by_tag_begins_the_transaction_again_past_the_event`; in `mt-authority`
 `a_view_extends_past_an_events_position_or_the_attempt_retries`,
 `the_slow_path_takes_owner_only_authority_through_the_mode_before_it_caches`,
 `a_returned_ordinary_grant_records_the_clock_position_of_what_it_gives_back`,

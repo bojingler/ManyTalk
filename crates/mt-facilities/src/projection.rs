@@ -668,7 +668,8 @@ impl Encoder<'_> {
     /// data (§16.7.2), and an object a grant coordinates or suspends for the producer reads as
     /// unreadable rather than waiting (ADR-019 F.3, I.1). Authority that came back during the
     /// attempt and that no consistent view of it can take (§3.4.1; ADR-019 C.2) marks the export a
-    /// retry, as a read that cannot be made consistent does, never an unreadable object.
+    /// retry, as a read that cannot be made consistent does, never an unreadable object; an export
+    /// that met a conflict before asks for nothing more.
     fn readable(
         &mut self,
         interp: &Interpreter,
@@ -676,6 +677,9 @@ impl Encoder<'_> {
         process: &mut Process,
         object: Oop,
     ) -> bool {
+        if self.conflict.is_some() {
+            return false;
+        }
         match mt_interp::local_grants::resolve_object_of(
             interp,
             heap,

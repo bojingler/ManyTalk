@@ -1,12 +1,12 @@
 "Authority that comes back while a transaction's attempt runs (spec §3.4.1, §16.3, §16.4; ADR-019
 C.2, D.3; ADR-018 B.6). Owner-only storage carries no versions: an attempt reads and writes it
-plainly, because nobody else can reach it. Three events of another execution can give an attempt
-such storage after it began: the return of a borrow, the return of an allocation lease, explicit or
-a child's default one, and the acceptance of a message whose unit becomes the property of the
-actor whose turn runs the attempt. What the storage then holds is newer than the attempt's first
-shared reads may be, so the attempt uses the authority only under a view that contains the event: it
-extends its read version past the event, which revalidates its shared reads, and retries when one is
-stale.
+plainly, because nobody else can reach it. An event of another execution can give an attempt such
+storage after it began. The tests cover three: the return of a borrow, the return of an allocation
+lease, explicit or a child's default one, and the acceptance of a message whose unit becomes the
+property of the actor whose turn runs the attempt. What the storage then holds is newer than the
+attempt's first shared reads may be, so the attempt uses the authority only under a view that
+contains the event: it extends its read version past the event, which revalidates its shared reads,
+and retries when one is stale.
 
 Every schedule has one form. The attempt reads a shared flag, 0, and lets the other execution go on;
 that one sets the flag to 1, writes the owner-only storage and gives it back; then the attempt
@@ -14,7 +14,11 @@ reaches the storage. No serialization has the flag's 0 beside the storage's new 
 attempt must run again and answer #(1 1), having begun twice. Where the other execution leaves the
 flag alone, the extension succeeds and the attempt begins once. The orders are made with
 checkpoints, whose arrivals no rollback undoes: Checkpoint await: answers at once in the second
-attempt. Each round names its checkpoints apart, so that a test makes several rounds."
+attempt. Each round names its checkpoints apart, so that a test makes several rounds.
+
+A closed child runs again alone after a conflict of its own, but not after one its parent's reads
+have: then the whole transaction runs again. Two tests hold this for the export of a failure, one of
+them with a shared region's object, where nothing comes back."
 Class {
 	#name : #AuthorityReturnTest,
 	#superclass : #TestCase,
@@ -157,6 +161,71 @@ AuthorityReturnTest class >> readDescriptionOfCause: anException [
 	^ (FailureDescription of: outer) causes first messageText = 'changed'
 		ifTrue: [ 1 ]
 		ifFalse: [ 0 ]
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> causedBy: anException [
+	"A failure of the running execution's own with anException as its cause."
+	^ Error new messageText: 'outer'; cause: anException; yourself
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> textOfCauseIn: aFailure [
+	"1 when the first cause of aFailure, a description, has the changed text."
+	^ aFailure causes first messageText = 'changed' ifTrue: [ 1 ] ifFalse: [ 0 ]
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> memberFailsWith: anException footprint: aFootprint [
+	"A closed child fails with anException as the cause: its boundary's export alone reads it."
+	^ [ #(1)
+			parallelCollect: [ :i | (self causedBy: anException) signal. i ]
+			under: (BorrowRequest readOnly: aFootprint).
+		0 ]
+		on: CollectionFailure
+		do: [ :e | e return: (self textOfCauseIn: (e failures at: 1)) ]
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> memberDescribes: anException footprint: aFootprint [
+	"A closed child describes a failure of its own with anException as the cause."
+	^ (#(1)
+		parallelCollect: [ :i |
+			self textOfCauseIn: (FailureDescription of: (self causedBy: anException)) ]
+		under: (BorrowRequest readOnly: aFootprint)) first
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> sourceOf: aProjectedReport [
+	"1 when the description of a report holds the changed source."
+	^ (aProjectedReport fieldAt: #source) = 'changed' ifTrue: [ 1 ] ifFalse: [ 0 ]
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> memberDescribesReport: aReport [
+	"A closed child describes a failure whose #projection field holds aReport."
+	^ (#(1) parallelCollect: [ :i | | description |
+		description := FailureDescription of: (ProjectionFailureFixture report: aReport).
+		self sourceOf: (description fieldAt: #report ifAbsent: [ nil ]) ]) first
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> memberFailsWithReport: aReport [
+	"A closed child fails with aReport in the failure's #projection field."
+	^ [ #(1) parallelCollect: [ :i | (ProjectionFailureFixture report: aReport) signal. i ]. 0 ]
+		on: CollectionFailure
+		do: [ :e |
+			e return: (self sourceOf: ((e failures at: 1) fieldAt: #report ifAbsent: [ nil ])) ]
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> memberLayerFailsWithReport: aReport [
+	"A layer of a closed child fails so: the layer's boundary exports the failure, and the child
+	handles its reconstruction."
+	^ (#(1) parallelCollect: [ :i |
+		[ Transaction atomicNested: [ (ProjectionFailureFixture report: aReport) signal. 0 ] ]
+			on: ProjectionFailureFixture
+			do: [ :e | e return: (self sourceOf: e report) ] ]) first
 ]
 
 { #category : #accesses }
@@ -458,6 +527,156 @@ AuthorityReturnTest >> testAFailureLeavesTheAttemptWithOneView [
 				do: [ :e | e return: { e messageText. e report fieldAt: #source } ] ].
 	self assert: #('1' 'changed') equals: seen.
 	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'failure')
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testAClosedChildsExportOfAReturnedCauseRetriesTheTransaction [
+	"A closed child's failure, or its description of one, has a cause that came back after the
+	parent read the flag. The stale read is the parent's, so the child running again alone would
+	meet it for ever: the conflict travels with the export and the whole transaction runs again
+	(ADR-020 E.1-E.3)."
+	#(#memberFailsWith:footprint: #memberDescribes:footprint:) do: [ :reading |
+		| round region exception footprint |
+		round := reading asString.
+		region := OwnedRegion create.
+		exception := region allocateDuring: [ Error new messageText: 'entry'; yourself ].
+		footprint := region registerSubregionContaining: (Array with: exception).
+		self assert: #(1 1) equals: (AuthorityReturnTest
+			borrowRound: round of: exception footprint: footprint setting: 1 changing: #changeText:
+			readingWith: [
+				AuthorityReturnTest perform: reading with: exception with: footprint ]).
+		self assert: 2 equals: (self arrivalsAt: #attemptRead round: round) ]
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testAClosedChildsExportOfAChangedSharedObjectRetriesTheTransaction [
+	"No storage comes back here: an export of a closed child, or of a layer of one, reads a shared
+	region's object that another transaction changed together with the flag the parent had read.
+	The conflict is the same, and so is its end."
+	#(#memberDescribesReport: #memberFailsWithReport: #memberLayerFailsWithReport:) do: [ :reading |
+		| round flag report seen |
+		round := reading asString.
+		flag := SharedStorage size: 1 initial: 0.
+		report := SharedRegion create
+			allocateDuring: [ ProjectionReportFixture source: 'entry' errors: nil tree: nil ].
+		seen := TaskScope run: [ :scope |
+			scope fork: [
+				Checkpoint await: (AuthorityReturnTest mark: #attemptRead round: round).
+				Transaction atomic: [
+					flag at: 1 put: 1.
+					AuthorityReturnTest changeReport: report ].
+				Checkpoint reach: (AuthorityReturnTest mark: #givenBack round: round) ].
+			AuthorityReturnTest
+				attemptRound: round
+				flag: flag
+				reading: [ AuthorityReturnTest perform: reading with: report ] ].
+		self assert: #(1 1) equals: seen.
+		self assert: 2 equals: (self arrivalsAt: #attemptRead round: round) ]
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testAWriteAfterTheReturnIsRolledBackToWhatCameBack [
+	"The attempt writes what came back. Its access retries it before anything is logged, so the next
+	attempt adds to the borrower's 1, once."
+	| region array footprint |
+	region := OwnedRegion create.
+	array := region allocateDuring: [ (Array new: 2) at: 1 put: 0; yourself ].
+	footprint := region registerSubregionContaining: (Array with: array).
+	self assert: #(1 102) equals: (AuthorityReturnTest
+		borrowRound: 'write' of: array footprint: footprint setting: 1 changing: #writeSlot:
+		attempting: [ :flag |
+			Transaction atomic: [ | first |
+				first := flag at: 1.
+				Checkpoint reach: #attemptReadwrite.
+				Checkpoint await: #givenBackwrite.
+				array at: 1 put: (array at: 1) + 1 + (first * 100).
+				{ first. array at: 1 } ] ]).
+	self assert: 102 equals: (array at: 1).
+	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'write')
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testAChildThatFailsGivesItsBorrowBack [
+	"The return is the failing child's settlement, not a send of return."
+	| flag region array footprint var seen |
+	flag := SharedStorage size: 1 initial: 0.
+	region := OwnedRegion create.
+	array := region allocateDuring: [ (Array new: 1) at: 1 put: 0; yourself ].
+	footprint := region registerSubregionContaining: (Array with: array).
+	[ TaskScope run: [ :scope |
+		scope
+			fork: [
+				Checkpoint await: #attemptReadfailing.
+				flag at: 1 put: 1.
+				array at: 1 put: 1.
+				Error signal: 'child' ]
+			under: (BorrowRequest exclusive: footprint).
+		seen := Transaction atomic: [ | first |
+			first := flag at: 1.
+			Checkpoint reach: #attemptReadfailing.
+			AuthorityReturnTest awaitLeaseReturns: 1.
+			{ first. array at: 1 } ] ] ]
+		on: ScopeFailure
+		do: [ :e | e return: nil ].
+	self assert: #(1 1) equals: seen.
+	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'failing')
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testACancelledChildsCleanupWritesBeforeItsBorrowComesBack [
+	"A sibling's failure cancels the holder, whose cleanup writes the flag and the storage; its
+	settlement returns the borrow."
+	| flag region array footprint var seen |
+	flag := SharedStorage size: 1 initial: 0.
+	region := OwnedRegion create.
+	array := region allocateDuring: [ (Array new: 1) at: 1 put: 0; yourself ].
+	footprint := region registerSubregionContaining: (Array with: array).
+	[ TaskScope run: [ :scope |
+		scope
+			fork: [
+				[ Checkpoint reach: #holderWaits. Checkpoint await: #never ]
+					ensure: [ flag at: 1 put: 1. array at: 1 put: 1 ] ]
+			under: (BorrowRequest exclusive: footprint).
+		scope fork: [ Checkpoint await: #attemptReadcancelled. Error signal: 'sibling' ].
+		Checkpoint await: #holderWaits.
+		seen := Transaction atomic: [ | first |
+			first := flag at: 1.
+			Checkpoint reach: #attemptReadcancelled.
+			AuthorityReturnTest awaitLeaseReturns: 1.
+			{ first. array at: 1 } ] ] ]
+		on: ScopeFailure
+		do: [ :e | e return: nil ].
+	self assert: #(1 1) equals: seen
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testALeaseTreeReturnedInAnAttempt [
+	"The holder lent its borrow on: the grandchild writes, and both leases return, the inner one
+	first, by settlement."
+	| flag region array footprint seen |
+	flag := SharedStorage size: 1 initial: 0.
+	region := OwnedRegion create.
+	array := region allocateDuring: [ (Array new: 1) at: 1 put: 0; yourself ].
+	footprint := region registerSubregionContaining: (Array with: array).
+	seen := TaskScope run: [ :outer |
+		outer
+			fork: [ :mine |
+				TaskScope run: [ :inner |
+					inner
+						fork: [
+							Checkpoint await: #attemptReadtree.
+							flag at: 1 put: 1.
+							array at: 1 put: 1 ]
+						under: (BorrowRequest exclusive: mine leases first footprint) ].
+				nil ]
+			under: (BorrowRequest exclusive: footprint delegation: #partition).
+		Transaction atomic: [ | first |
+			first := flag at: 1.
+			Checkpoint reach: #attemptReadtree.
+			AuthorityReturnTest awaitLeaseReturns: 2.
+			{ first. array at: 1 } ] ].
+	self assert: #(1 1) equals: seen.
+	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'tree')
 ]
 
 { #category : #tests }

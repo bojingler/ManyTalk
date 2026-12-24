@@ -17,13 +17,21 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   (§3.4.1, §16.3, §16.4; ADR-019's amendment of slice WS-RA). A transaction that had read shared
   storage and then used storage that another execution gave back while it ran could see, and commit,
   a combination of states that never existed: an old counter beside the new contents of a buffer
-  that a child had filled and returned. Three events give storage back so: the return of a borrow,
-  the return of an allocation lease (a structured child's default one included), and an actor's
-  acceptance of a message with a transfer unit. The transaction now moves its view past the event
-  before it uses the storage, and runs again from its start where something it read has changed
-  since. This holds for reads, writes, copies and other bulk operations, for closed children, and
-  for the description of a failure. A transaction that handles `AccessSuspended` and then repeats
-  the access in the same attempt is not covered yet.
+  that a child had filled and returned. Three events that give storage back so are treated now: the
+  return of a borrow, the return of an allocation lease (a structured child's default one included),
+  and an actor's acceptance of a message with a transfer unit. The transaction moves its view past
+  the event before it uses the storage, and runs again from its start where something it read has
+  changed since. This holds for reads, writes, copies and other bulk operations, for closed
+  children, and for the description of a failure. Three cases are known and not covered yet: a
+  transaction that handles `AccessSuspended` and then repeats the access in the same attempt; the
+  return of a read-only borrow of a `SharedStorage` to a transaction that itself holds the storage
+  under an exclusive borrow; and a value that another execution completes while the transaction
+  holds a reference to it.
+- **A closed child's failure no longer keeps its transaction running for ever** (§16.5, §19.2,
+  §20.13; ADR-019's amendment of slice WS-RA). Where a closed child failed, or described a failure
+  with `FailureDescription of:`, and the description read a shared object that had changed together
+  with something its parent had read before, the child ran again without end instead of the whole
+  transaction. 0.9.1 has this defect as well. The transaction now runs again from its start.
 
 ## [0.9.1] - 2026-12-23
 

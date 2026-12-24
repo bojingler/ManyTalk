@@ -97,6 +97,10 @@ slow path asks the access mode before it admits owner-only storage (`AccessMode:
 ordinary execution goes on without a look, and a transaction's attempt extends its view past the
 position or retries ([part 6](transactions.md#what-needs-conflict-detection)). A hit asks nothing,
 because no cache keeps a tag from before the event.
+A grant over a `SharedStorage` records no position: the return of an exclusive one releases its
+cells with a version above the clock. The cells of an exclusive holder are `Granted` and carry no
+version, so the return of a read-only sub-lease to that holder is a case the amendment names as not
+covered.
 
 **The caches** (ADR-021 E.4 a, c; WS-P1.2):
 

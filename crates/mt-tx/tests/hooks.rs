@@ -16,6 +16,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use mt_authority::tm::Conflict;
 use mt_boot::{
     BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
     plan_corpus,
@@ -385,7 +386,7 @@ fn retrying_export(
     let mut left = RETRIES_LEFT.load(Ordering::SeqCst);
     while left > 0 {
         match RETRIES_LEFT.compare_exchange(left, left - 1, Ordering::SeqCst, Ordering::SeqCst) {
-            Ok(_) => return Ok(Export::Retry),
+            Ok(_) => return Ok(Export::Retry(Conflict::ReadInvalidated)),
             Err(now) => left = now,
         }
     }
@@ -474,7 +475,7 @@ fn unarming_export(
             Ordering::SeqCst,
             Ordering::SeqCst,
         ) {
-            Ok(_) => return Ok(Export::Retry),
+            Ok(_) => return Ok(Export::Retry(Conflict::ReadInvalidated)),
             Err(now) => left = now,
         }
     }
