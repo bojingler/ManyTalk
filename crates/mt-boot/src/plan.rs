@@ -285,9 +285,9 @@ pub const RUNTIME_HANDLED_EXCEPTION_FIELDS: [&str; 3] =
 /// omission names a stored instance variable, no runtime-handled field
 /// ([`RUNTIME_HANDLED_EXCEPTION_FIELDS`]) is payload, nothing is both a field and an omission,
 /// every other stored variable is a field or an explicit omission, every field's kind is one of the
-/// representation kinds, and what it says for restart offers is in their vocabulary
-/// ([`offer_problems`]). The boot planner applies them to every header; `classDefine`
-/// applies them to a class defined at run time (ADR-021 C.3, `crate::live::define_class`).
+/// representation kinds, and what it says for restart offers is in their vocabulary (ADR-041 H.2).
+/// The boot planner applies them to every header; `classDefine` applies them to a class defined at
+/// run time (ADR-021 C.3, `crate::live::define_class`).
 pub fn escape_schema_problems(
     class_name: &str,
     layout: &[String],
