@@ -2191,7 +2191,10 @@ departures are listed per slice.
   (`Reservation::lease_idx(i)`): the tables install the grants under those indices, and
   `Ledger::accept_lease` fills the records in the same order afterwards, which cannot fail. A
   reservation dropped unaccepted hands the slots back. The slab and the holders' chain heads grow
-  at reservation, never at acceptance or return.
+  at reservation, never at acceptance or return. The map of the heads keeps room for twice the live
+  and reserved leases (`HEADS_ROOM`): an entry that was removed holds its place until the map is
+  tidied, which happens in place only while at most half of the room is in use, and the regrants of a
+  sequential lending (B.7) remove and enter heads any number of times.
 - *The holder chain is headed by the holder's pid*, which is known before acceptance (a fork's pid
   is drawn first, an invocation's is `base + i`), whereas a fork's `ChildIdx` exists only after its
   record is accepted. `Interpreter::return_all(Holder::Child(idx))` reads the pid from the child

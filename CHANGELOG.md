@@ -577,6 +577,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   request to cancel its task, for example. If the member ended in the very moment in which the process
   looked again, its place was lost: the next member went first, once, and did not see the write. The
   write itself was never lost. In 0.9.2 and before.
+- **A lending in input order to many members no longer allocates where nothing may be allocated**
+  (§27.6.8; ADR-018 B.7). Granting the lease to the next member could enlarge a table of the runtime.
+  A debug build stops there with a panic, seen with five transactions of 40 members each; a release
+  build enlarges the table and goes on, so that a program sees nothing of it. In 0.9.2 and before.
 
 ## [0.9.2] - 2026-12-24
 

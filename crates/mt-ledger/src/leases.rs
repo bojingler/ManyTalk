@@ -348,6 +348,13 @@ impl HolderFilter {
     }
 }
 
+/// How many entries the map of the chains' heads has room for, for each live or reserved lease. A
+/// removed entry keeps its place until the map is tidied. An insertion that finds no free place
+/// tidies the map where it is while at most half of the room is in use, and allocates a larger one
+/// otherwise. With twice the room it never allocates, however often the heads change: every regrant
+/// in input order removes one and inserts another.
+const HEADS_ROOM: usize = 2;
+
 /// The lease records (ADR-018 B.2, D.1): the slab, the slots reservations took and have not
 /// filled, and the head of each holder's chain by pid. Behind the ledger's lease lock.
 #[derive(Debug, Default)]
@@ -356,7 +363,8 @@ pub(crate) struct LeaseTable {
     /// Slots taken by reservations and not yet filled.
     pub(crate) reserved: u32,
     /// The first lease of each holder (by pid), the head of its `holder_next` chain. Its
-    /// capacity covers every live and reserved lease, so acceptance never grows it.
+    /// capacity is twice the number of the live and reserved leases ([`HEADS_ROOM`]), so
+    /// acceptance never grows it.
     heads: HashMap<u64, LeaseIdx>,
     /// The holders' pids by bucket, shared with the ledger for lock-free negative answers.
     holders: Arc<HolderFilter>,
@@ -488,7 +496,9 @@ impl Ledger {
         table.slab.ensure_capacity(total);
         table.reserved += n;
         let heads = table.heads.len();
-        table.heads.reserve(total.saturating_sub(heads));
+        table
+            .heads
+            .reserve((HEADS_ROOM * total).saturating_sub(heads));
         for _ in 0..n {
             let (slot, generation) = table
                 .slab
@@ -1089,6 +1099,37 @@ mod tests {
             assert_eq!(ledger.leases_of(Pid(30)), rest);
         }
         assert_eq!(ledger.first_lease_of(Pid(30)), None);
+    }
+
+    #[test]
+    fn regrants_to_ever_new_holders_allocate_nothing() {
+        // ADR-018 B.7, §27.6.8: each return removes a holder from the map of the chains' heads and
+        // each regrant enters another, beside those that stay. The map never has more room than at
+        // the reservation: it did not grow.
+        for standing in [1, 6, 13, 27, 55, 111] {
+            let ledger = Ledger::default();
+            let mut r = ledger.reserve(plan(standing + 1)).unwrap();
+            let mut lease = ledger.accept_lease(
+                &mut r,
+                LeaseInit {
+                    sequential: true,
+                    ..init(1, None)
+                },
+            );
+            for pid in 0..u64::from(standing) {
+                ledger.accept_lease(&mut r, init(1_000_000 + pid, None));
+            }
+            drop(r);
+            let room = || lock(&ledger.leases).heads.capacity();
+            let reserved = room();
+            for pid in 2..5_000 {
+                let holder = Holder::Child(ChildIdx::new(pid as u32, 0));
+                lease = ledger.regrant_lease(lease, holder, Pid(pid)).unwrap();
+                assert!(room() <= reserved, "beside {standing}, at {pid}");
+                assert_eq!(ledger.begin_lease_return(lease), ReturnStep::Ready);
+                assert!(ledger.finish_lease_return(lease, |_| {}));
+            }
+        }
     }
 
     #[test]
