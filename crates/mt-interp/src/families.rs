@@ -855,8 +855,10 @@ impl Interpreter {
     /// discards it. A minimal record and a retry keep nothing in it, which is discarded at once.
     /// A member has no reservation of its own: under exhaustion its export answers the minimal
     /// record its aggregate entry carries (F.5's last paragraph, F.6). A read the export could not
-    /// make consistent recovers the member as any conflict of its own does, and one that could
-    /// not join its read set hands in an exhaustion (F.6).
+    /// make consistent recovers the member as the same conflict of its own does — a stale read of
+    /// its own runs it again, one its parent's view holds (`Conflict::Doomed`) abandons it and
+    /// retries the transaction (E.1–E.3) —, and one that could not join its read set hands in an
+    /// exhaustion (F.6).
     ///
     /// [`member_receiving_domain`]: Interpreter::member_receiving_domain
     fn complete_member_failure(
@@ -898,9 +900,12 @@ impl Interpreter {
             Export::Minimal { minimal, .. } => Completed::Done(ExitTransfer::Pending(
                 Pending::Terminate(Termination::Unhandled(small(minimal.pack()))),
             )),
-            Export::Retry => {
-                Completed::Step(self.member_conflict(heap, process, RetryWait::None, None))
-            }
+            Export::Retry(conflict) => Completed::Step(self.member_conflict(
+                heap,
+                process,
+                RetryWait::None,
+                Some(conflict),
+            )),
             Export::Exhausted => Completed::Step(self.member_conflict(
                 heap,
                 process,

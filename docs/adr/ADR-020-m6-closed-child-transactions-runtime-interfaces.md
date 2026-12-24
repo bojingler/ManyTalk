@@ -284,7 +284,9 @@ layer's mark (B.2).
   *Amended by WS-F4.2 (J.3):* `AccessMode::awaits_turn(decider)` — `Plain` answers `false`, an
   attempt's mode `true` for a candidate and a decider that is a preceding position's grant —, asked
   on the slow path before the verdict is recorded, which then answers `AccessFault::Turn`
-  (`Denied::Turn` to a bytecode) instead of the verdict.
+  (`Denied::Turn` to a bytecode) instead of the verdict. *Amended by slice WS-RA:*
+  `AccessMode::takes_authority` is asked after it is recorded, before owner-only storage is admitted
+  (ADR-019's amendment); a member extends its view as C.4 says.
 - `cells::grant_exclusive_local` and `return_exclusive_local` (I.3); the per-footprint pending count
   of `AccessQueues`, keyed by a storage or a region footprint (`PendingKey`), its registrations
   carrying the waiter's kind and a transaction's age, and `RetryWait::Pending` keyed by it (I.5).

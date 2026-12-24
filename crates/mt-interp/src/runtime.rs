@@ -13,10 +13,10 @@
 //! itself, through the mode's `write_owned`.
 
 use mt_authority::{
-    AccessFault, Selection, Trusted, bytes_trusted, read_slot_trusted, write_slot_trusted_as,
+    AccessFault, Resolution, Trusted, bytes_trusted, read_slot_trusted, write_slot_trusted_as,
 };
 use mt_core::layout::{class_object, globals_table, special_objects, well_known_classes};
-use mt_core::{Branch, ClassIndex, LeaseIdx, Oop, Tag};
+use mt_core::{Branch, ClassIndex, Oop, Tag};
 use mt_heap::symbols::Insertion;
 use mt_heap::{AllocRequest, Heap};
 use mt_process::Process;
@@ -27,14 +27,23 @@ use crate::{Interpreter, VmError};
 pub(crate) const T: Trusted = Trusted::primitive();
 
 /// Why the allocation path refused an allocation ([`Interpreter::alloc_tag`],
-/// [`Interpreter::alloc`]; ADR-018 A.7, C.6, G.3): a lease tree's spent quota, the heap's
-/// refusal under a lease, or a spent tag budget, which only a process without a tag credit whose
-/// region does not exist yet can meet (a child holds a credit, a host's process and a turn have
-/// their regions; WS-A7). It reaches the allocating primitive's caller as
-/// [`VmError::AllocFault`], which the send signals as `ResourceExhausted` in the allocating
-/// process (`Interpreter::primitive_error`, WS-A8) — an exception, never a fatal error.
+/// [`Interpreter::alloc`]; ADR-018 A.7, C.6, G.3): the selected region is sealed or no longer the
+/// execution's (§4.12.2, §4.17.1), a lease tree's spent quota, the heap's refusal under a lease, or
+/// a spent tag budget, which only a process without a tag credit whose region does not exist yet
+/// can meet (a child holds a credit, a host's process and a turn have their regions; WS-A7). It
+/// reaches the allocating primitive's caller as [`VmError::AllocFault`], which the send signals in
+/// the allocating process (`Interpreter::primitive_error`, WS-A8) — `RegionSealed`,
+/// `OwnershipError`, or `ResourceExhausted` for the others —: an exception, never a fatal error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AllocFault {
+    /// A transfer unit seals the selected region (§4.12.2: "allocation into a sealed region is
+    /// rejected before allocation"; §4.17.1). The selection stays in force, and the allocation
+    /// succeeds again once the owner dissolved the unit (§4.17.3).
+    RegionSealed,
+    /// The selected region is no longer the execution's: its unit was transferred, or is on its
+    /// way (§4.12.2: "the caller must hold the region's allocation authority"). The selection
+    /// stays in force.
+    RegionNotHeld,
     /// The selected allocation lease's tree has spent its quota (C.6, WS-A8): nothing was
     /// charged and nothing allocated.
     QuotaExceeded,
@@ -48,9 +57,30 @@ pub enum AllocFault {
     TagSpaceExhausted,
 }
 
+impl AllocFault {
+    /// The `messageText` of the exception a send signals for it (`Interpreter::primitive_error`).
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            AllocFault::RegionSealed => {
+                "a transfer unit seals the selected region: no allocation into it until unseal (§4.12.2)"
+            }
+            AllocFault::RegionNotHeld => {
+                "the selected region is no longer this execution's: no allocation into it (§4.12.2)"
+            }
+            AllocFault::QuotaExceeded => "the allocation lease tree's quota is spent (ADR-018 C.6)",
+            AllocFault::HeapExhausted => {
+                "the heap refused an allocation under an allocation lease (ADR-018 C.6)"
+            }
+            AllocFault::TagSpaceExhausted => "the tag space is exhausted (ADR-018 G.3)",
+        }
+    }
+}
+
 impl std::fmt::Display for AllocFault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            AllocFault::RegionSealed => "a transfer unit seals the selected region",
+            AllocFault::RegionNotHeld => "the selected region is no longer the execution's",
             AllocFault::QuotaExceeded => "the allocation lease's quota is spent",
             AllocFault::HeapExhausted => "the heap refused an allocation under an allocation lease",
             AllocFault::TagSpaceExhausted => "the tag space is exhausted",
@@ -645,18 +675,14 @@ impl Interpreter {
     /// The tag fresh application allocations of `process` receive right now (ADR-018 A.7): a
     /// dispatch on the current selection — the default domain to
     /// [`default_tag`](Self::default_tag), a structured child's default allocation lease or the
-    /// home region, either created lazily (A9.1, G.3, WS-A7), an explicit region to its
-    /// subdivision's tag, an allocation lease to the lease branch, the fresh subdivision's tag,
-    /// whose quota [`alloc`](Self::alloc) charges (C.2, C.6, WS-A8).
+    /// home region, either created lazily (A9.1, G.3, WS-A7), a selection to `selected_target`: an
+    /// explicit region's tag, refused while the region is sealed or no longer the process's, or an
+    /// allocation lease's fresh subdivision's, whose quota [`alloc`](Self::alloc) charges (C.2,
+    /// C.6, WS-A8).
     pub fn alloc_tag(&self, process: &mut Process) -> Result<Tag, AllocFault> {
         match process.authority.alloc_stack.last().copied() {
             None => self.default_tag(process),
-            Some(selection @ Selection { lease: None, .. }) => Ok(selection.tag()),
-            Some(
-                selection @ Selection {
-                    lease: Some(lease), ..
-                },
-            ) => self.lease_alloc_tag(process, selection, lease),
+            Some(selection) => Ok(self.selected_target(process, selection)?.tag),
         }
     }
 
@@ -703,20 +729,6 @@ impl Interpreter {
         Ok(tag)
     }
 
-    /// The lease branch of the allocation path (ADR-018 C.2, C.6): the fresh subdivision's tag
-    /// of the selected allocation lease — one branch, the selection being validated when it was
-    /// made (`AllocationDomain select:during:`; a selected lease cannot return, B.6). The quota is
-    /// charged where the size is known, in [`Interpreter::alloc`].
-    fn lease_alloc_tag(
-        &self,
-        process: &mut Process,
-        selection: Selection,
-        lease: LeaseIdx,
-    ) -> Result<Tag, AllocFault> {
-        let _ = (process, lease);
-        Ok(selection.tag())
-    }
-
     /// Allocates a pointer object of well-known class `position` with `len` slots in the
     /// process's allocation domain.
     pub fn new_object(
@@ -743,6 +755,22 @@ impl Interpreter {
         len: usize,
     ) -> Result<Oop, VmError> {
         self.new_object(heap, process, well_known_classes::ARRAY, len)
+    }
+
+    /// As [`new_array`](Self::new_array), with the rule by which the primitive stores references
+    /// it read elsewhere into the array ([`fill_slot`](Self::fill_slot); ADR-018 C.3): the
+    /// allocation's one look at the selection answers both.
+    pub fn new_array_to_fill(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        len: usize,
+    ) -> Result<(Oop, Resolution), VmError> {
+        let class = self.require_class(well_known_classes::ARRAY)?;
+        let target = self.alloc_target(process)?;
+        let rule = self.fill_rule(target);
+        let request = AllocRequest::pointers(class, len).with_tag(target.tag);
+        Ok((self.alloc(heap, process, request)?, rule))
     }
 
     /// As [`new_object`](Self::new_object) for an object the runtime creates for the execution
@@ -1010,11 +1038,10 @@ impl Interpreter {
         array: Oop,
         len: usize,
     ) -> Result<Oop, VmError> {
-        let rule = self.fill_rule(process);
         self.scratch.push(array);
-        let copy = self.new_array(heap, process, len);
+        let copy = self.new_array_to_fill(heap, process, len);
         let array = self.scratch.pop().expect("pushed above");
-        let copy = copy?;
+        let (copy, rule) = copy?;
         for i in 0..len {
             let v = rt_slot(heap, array, i)?;
             self.fill_slot(heap, rule, copy, i, v)?;

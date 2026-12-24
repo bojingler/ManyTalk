@@ -1592,15 +1592,15 @@ ToolSession >> journalFilesOfResult: aResult change: aCodeChangeResult [
 
 { #category : #operations }
 ToolSession >> evaluationFailure: anException warnings: someWarnings [
-	"The error evaluationFailed { text, stack, warnings? } (ADR-021 D.5) of an evaluation's reply: the exception's text (failureText:), its logical stack (stackOf:) and the compiler's warnings when there are any. Made in the handler, while the signal's activations are still on the stack."
-	| error |
-	error := Dictionary new
-		at: 'tag' put: 'evaluationFailed';
-		at: 'text' put: (self failureText: anException);
-		at: 'stack' put: (self stackOf: anException);
-		yourself.
-	someWarnings isEmpty ifFalse: [ error at: 'warnings' put: someWarnings ].
-	^ error
+	"The error evaluationFailed { text, stack, warnings? } (ADR-021 D.5) of an evaluation's reply: the exception's text (failureText:), its logical stack (stackOf:) and the compiler's warnings when there are any. Made in the handler, while the signal's activations are still on the stack, and so under the allocation domain the evaluation selected, or in the evaluator's default domain where that one refuses (AllocationDomain reporting:)."
+	^ AllocationDomain reporting: [ | error |
+		error := Dictionary new
+			at: 'tag' put: 'evaluationFailed';
+			at: 'text' put: (self failureText: anException);
+			at: 'stack' put: (self stackOf: anException);
+			yourself.
+		someWarnings isEmpty ifFalse: [ error at: 'warnings' put: someWarnings ].
+		error ]
 ]
 
 { #category : #operations }
@@ -1645,19 +1645,21 @@ ToolSession >> selectorOfFrame: aContext [
 ToolSession >> failureText: anException [
 	"The exception's class name and its message text, which names what failed and what to do
 	(slice A13: a capture refusal says which binding and the fix); its description when it has
-	no message of its own."
-	| raw text description |
-	"Since slice WS-MV6 (the audit's group 4) both texts are Strings told by their class, or a
-	String saying what was answered instead, and the class is read without a message to the
-	exception, which may be of a program's own class."
-	description := SystemChange plainText: anException description what: 'the exception''s description'.
-	raw := anException messageText.
-	text := raw == nil ifTrue: [ description ] ifFalse: [ SystemChange plainText: raw what: 'the exception''s messageText' ].
-	"Slice WS-L1a: description answers the signaller's text too, so a text of the exception's own
-	is asked of signalerText."
-	^ (anException signalerText isNil and: [ text = description ])
-		ifTrue: [ text ]
-		ifFalse: [ (Behavior nameOf: (Behavior classOf: anException)) asString , ': ' , text ]
+	no message of its own. Handlers around a program's code ask it, so it is built with
+	AllocationDomain reporting: (slice WS-RG)."
+	^ AllocationDomain reporting: [
+		| raw text description |
+		"Since slice WS-MV6 (the audit's group 4) both texts are Strings told by their class, or a
+		String saying what was answered instead, and the class is read without a message to the
+		exception, which may be of a program's own class."
+		description := SystemChange plainText: anException description what: 'the exception''s description'.
+		raw := anException messageText.
+		text := raw == nil ifTrue: [ description ] ifFalse: [ SystemChange plainText: raw what: 'the exception''s messageText' ].
+		"Slice WS-L1a: description answers the signaller's text too, so a text of the exception's own
+		is asked of signalerText."
+		(anException signalerText isNil and: [ text = description ])
+			ifTrue: [ text ]
+			ifFalse: [ (Behavior nameOf: (Behavior classOf: anException)) asString , ': ' , text ] ]
 ]
 
 { #category : #operations }
@@ -5212,7 +5214,7 @@ ToolSession >> replyNotReadable: id object: anObject failure: anOwnershipError [
 ToolSession >> printStringOf: anObject [
 	"anObject's printString as this session's task computes it, cut at inspectedTextLimit characters: printOn: runs under the task's authority (section 28.2); when it signals an error — it reads an object the task may not read, or printOn: fails — the text names the error in angle brackets, so that the inspector still shows the object."
 	| text limit |
-	text := [ SystemChange plainText: anObject printString what: 'printString' ] on: Error do: [ :e | e return: '<printString failed: ' , (self failureText: e) , '>' ].
+	text := [ SystemChange plainText: anObject printString what: 'printString' ] on: Error do: [ :e | e return: (AllocationDomain reporting: [ '<printString failed: ' , (self failureText: e) , '>' ]) ].
 	limit := self class inspectedTextLimit.
 	^ text size > limit
 		ifTrue: [ (text copyFrom: 1 to: limit) , '...' ]

@@ -46,10 +46,7 @@
 use std::sync::Arc;
 
 use mt_authority::{Domain, Principal, RegionId, UnitId};
-use mt_core::layout::{
-    region_descriptor_object, transfer_receiver as tr, transfer_result, transfer_unit as tu,
-    well_known_classes as w,
-};
+use mt_core::layout::{transfer_receiver as tr, transfer_result, well_known_classes as w};
 use mt_core::{AllocationClass, EndpointIdx, FaultOperation, InjectionPoint, Oop, Pid, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_interp::{Interpreter, PrimCall, PrimResult, VmError};
@@ -58,7 +55,7 @@ use mt_process::{Process, WaitReason};
 
 use crate::futures::{deliver_failure, failure_payload, observe_cancelled_producer};
 use crate::support::{
-    Out, fail, is_nil, is_scheduled, is_well_known, or_nil, ret, rt_int, rt_set_slot, rt_slot,
+    Out, fail, is_scheduled, is_well_known, or_nil, ret, rt_int, rt_set_slot, rt_slot,
     signal_named, signal_well_known, small,
 };
 
@@ -80,31 +77,6 @@ fn endpoint_of(heap: &Heap, receiver: Oop) -> Option<EndpointIdx> {
     rt_int(heap, receiver, tr::ENDPOINT)
         .ok()
         .and_then(EndpointIdx::unpack)
-}
-
-/// The region and unit id a `TransferUnit` descriptor names.
-fn unit_parts(
-    interp: &Interpreter,
-    heap: &Heap,
-    unit: Oop,
-) -> Result<Option<(RegionId, UnitId)>, VmError> {
-    if !is_well_known(interp, heap, unit, w::TRANSFER_UNIT) || heap.len(unit) < tu::SLOT_COUNT {
-        return Ok(None);
-    }
-    let descriptor = rt_slot(heap, unit, tu::REGION)?;
-    if is_nil(interp, descriptor)
-        || !descriptor.is_reference()
-        || !heap.format(descriptor).holds_oops()
-        || heap.len(descriptor) < region_descriptor_object::REGION_ID + 1
-    {
-        return Ok(None);
-    }
-    let region = rt_int(heap, descriptor, region_descriptor_object::REGION_ID)?;
-    let unit_id = rt_int(heap, unit, tu::UNIT)?;
-    Ok(match (u32::try_from(region), u32::try_from(unit_id)) {
-        (Ok(region), Ok(unit_id)) => Some((RegionId(region), UnitId(unit_id))),
-        _ => None,
-    })
 }
 
 /// `TransferReceiver class >> new` (`transferReceiverCreate`; §4.18.1, ADR-011 C.4): a
@@ -477,7 +449,7 @@ pub fn result_create(
     if process.txn.is_some() {
         return fail();
     }
-    let Some((region, unit)) = unit_parts(interp, heap, unit_object)? else {
+    let Some((region, unit)) = interp.transfer_unit_parts(heap, unit_object) else {
         return fail();
     };
     let Some(record) = interp.authority.region(region) else {

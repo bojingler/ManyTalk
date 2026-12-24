@@ -57,6 +57,14 @@
 //! receiver-variable store reaches one: a closure is bound to the block, context and receiver the
 //! runtime made it over, and its copy to the same ones. Each attack is a doit of its own, which
 //! failed before the slice; the doits run under both executors and both Level 0 forms.
+//!
+//! WS-RG (§4.17.1, §4.11.2, §28.2): the primitives that take a capability or a descriptor the
+//! runtime made — of regions, transfer units and results, footprints, receivers, actors, messages,
+//! children and processes — and asked only for its class. Each takes the runtime's own object now: a
+//! runtime-protected one, or a read-only descriptor of one of the runtime's classes, neither of
+//! which a program can make. An `OwnedRegion` is its owner's own object, so `define:` decides by
+//! the control the handle holds and by that control's descriptor. The first test's doit ended the
+//! run with a stack overflow, others with a fatal error or a panic.
 
 mod common;
 
@@ -787,5 +795,306 @@ fn ordinary_closures_their_copies_non_local_return_and_ensure_are_unchanged() {
            c numArgs. c compiledBlock == b compiledBlock. [ :p | p ] copy numArgs }",
         "#(39 5 50 #returned #curtailed #(#ensured #unwound #body #after) #caught 3 1 true 1)",
         "closures, their copies, non-local returns and unwind blocks behave as before",
+    );
+}
+
+/// A WS-RG doit: `body` after a prelude that declares `temporaries` and binds `region`, a region of
+/// the process, `id` its number, `fd` a forged descriptor naming it, `me` the process's own packed
+/// pid, `rec` an actor's reference and `outcome`, which answers a block's value or the name of the
+/// error it signals.
+fn rg(temporaries: &str, body: &str) -> String {
+    format!(
+        "| region id fd me rec outcome {temporaries} | region := OwnedRegion create. \
+         id := region descriptor instVarAt: 1. \
+         fd := RegionDescriptor basicNew. fd instVarAt: 1 put: id. \
+         me := (RuntimeDiagnostics ownerOf: (Array new: 1)) at: 2. \
+         rec := (Actor spawn: ActorTestRecorder with: (ActorSpec build: [ :spec | \
+             spec name: 'r1'; arguments: (SharedStorage size: 64 initial: 0) ])) reference. \
+         outcome := [ :block | block on: Error do: [ :e | e return: e class name ] ]. {body}"
+    )
+}
+
+/// The outcome, in a WS-RG doit, of `block` evaluated by a structured child under `request`.
+fn child_under(request: &str, block: &str) -> String {
+    format!(
+        "(outcome value: [ TaskScope run: [ :scope | (scope fork: {block} under: ({request})) \
+         value ] ])"
+    )
+}
+
+#[test]
+fn a_forged_owned_region_defines_no_transfer_unit() {
+    // Every region number up to the region's own, the process's home region among them, in a
+    // handle without a control; the region's own descriptor without its control; its control with
+    // another descriptor; a control made by `basicNew:`; a shared region's control. The region
+    // itself is sealed as ever.
+    check_everywhere(
+        &rg(
+            "o others shared",
+            "o := OwnedRegion basicNew. o instVarAt: 1 put: fd. \
+             others := (1 to: id) reject: [ :n | fd instVarAt: 1 put: n. \
+                 (outcome value: [ TransferUnit define: o ]) == #OwnershipError ]. \
+             shared := SharedRegion create. \
+             { [ others size ]. \
+                [ o instVarAt: 1 put: region descriptor. TransferUnit define: o ]. \
+                [ o instVarAt: 1 put: fd. o instVarAt: 2 put: region control. \
+                  TransferUnit define: o ]. \
+                [ o instVarAt: 1 put: region descriptor. \
+                  o instVarAt: 2 put: (RegionControl basicNew: region control basicSize). \
+                  TransferUnit define: o ]. \
+                [ o instVarAt: 1 put: shared descriptor. o instVarAt: 2 put: shared control. \
+                  TransferUnit define: o ]. \
+                [ TransferUnit define: OwnedRegion basicNew ]. \
+                [ region descriptor isSealed ]. \
+                [ (TransferUnit define: region) class name ]. \
+                [ region descriptor isSealed ]. \
+                [ (Array new: 2) size ] } collect: [ :each | outcome value: each ]",
+        ),
+        "#(0 #OwnershipError #OwnershipError #OwnershipError #OwnershipError #OwnershipError \
+         false #TransferUnit true 2)",
+        "a unit is defined over the region whose control the handle holds, and no other",
+    );
+}
+
+#[test]
+fn a_forged_region_descriptor_hands_no_home_region_over() {
+    // A unit over the sender's home region was sent; the sender's next error was built there and
+    // refused, the refusal's error as well, and so on until the native stack ended.
+    check_everywhere(
+        &rg(
+            "o later sent",
+            "later := Array new: 2. \
+             o := OwnedRegion basicNew. o instVarAt: 1 put: fd. \
+             sent := (1 to: id - 1) reject: [ :n | fd instVarAt: 1 put: n. \
+                 (outcome value: [ | args | args := Array with: \
+                     (TransferResult root: later unit: (TransferUnit define: o)). \
+                     rec send: #receive: withArguments: args ]) == #OwnershipError ]. \
+             { sent size. outcome value: [ later at: 5 ] }",
+        ),
+        "#(0 #SubscriptOutOfBounds)",
+        "no region leaves the process by a forged handle, and it signals errors as ever",
+    );
+}
+
+#[test]
+fn a_forged_transfer_unit_or_result_transfers_nothing() {
+    // `fu` names the real unit's region and number, `bad` a control and a Symbol, which ended the
+    // run with a fatal error; `fr` is a forged result over the real unit.
+    check_everywhere(
+        &rg(
+            "root u fu bad fr",
+            "\
+             root := region allocateDuring: [ Array new: 2 ]. u := TransferUnit define: region. \
+             fu := TransferUnit basicNew. fu instVarAt: 1 put: region descriptor. \
+             fu instVarAt: 2 put: (u instVarAt: 2). \
+             bad := TransferUnit basicNew. bad instVarAt: 1 put: region control. \
+             bad instVarAt: 2 put: #x. \
+             fr := TransferResult basicNew. fr instVarAt: 1 put: u. fr instVarAt: 2 put: root. \
+             { [ fu unseal. #unsealed ]. [ bad unseal. #unsealed ]. \
+                [ TransferResult root: 3 unit: bad. #made ]. \
+                [ TransferResult root: root unit: fu. #made ]. \
+                [ rec send: #receive: with: fr. #sent ]. \
+                [ region descriptor isSealed ]. \
+                [ (TransferResult root: root unit: u) class name ]. \
+                [ u unseal. region descriptor isSealed ] } \
+                 collect: [ :each | | r | r := outcome value: each. \
+                     (#(#unsealed #made #sent true false #TransferResult) includes: r) \
+                         ifTrue: [ r ] ifFalse: [ #refused ] ]",
+        ),
+        "#(#refused #refused #refused #refused #refused true #TransferResult false)",
+        "a unit or a result the program made transfers and unseals nothing",
+    );
+}
+
+#[test]
+fn a_forged_transfer_receiver_binds_no_endpoint() {
+    // A receiver of the process's own whose number the forged one meets among the first 64.
+    check_everywhere(
+        &rg(
+            "real fake bound",
+            "real := TransferReceiver new. \
+             fake := TransferReceiver basicNew: 5. fake basicAt: 2 put: me. \
+             fake basicAt: 3 put: #pending. \
+             bound := (0 to: 63) reject: [ :n | fake basicAt: 1 put: n. \
+                 (outcome value: [ rec privateSend: #value arguments: #() asArray kind: fake ]) \
+                     == #InvalidArgument ]. \
+             { bound size. real state }",
+        ),
+        "#(0 #pending)",
+        "a request names a receiver the runtime made",
+    );
+}
+
+#[test]
+fn a_forged_actor_message_runs_nothing() {
+    // The slots of a real control as the arguments of a perform; one argument too few, a fatal
+    // error; a SmallInteger as the argument Array, a panic.
+    check_everywhere(
+        &rg(
+            "message",
+            "message := [ :selector :arguments | | m | \
+                 m := ActorMessage basicNew: 4. m basicAt: 1 put: selector. \
+                 m basicAt: 2 put: arguments. m ]. \
+             { [ (message value: #with:with:with:with: value: region control) \
+                      privateRunOn: Array ]. \
+                [ (message value: #at: value: (Array new: 0)) privateRunOn: (Array with: 5) ]. \
+                [ (message value: #yourself value: 7) privateRunOn: 3 ]. \
+                [ (message value: #yourself value: Array new) selector ] } \
+                 collect: [ :each | outcome value: each ]",
+        ),
+        "#(#Error #Error #Error #Error)",
+        "a turn runs a message the runtime made",
+    );
+}
+
+#[test]
+fn a_forged_actor_control_reaches_no_actor() {
+    check_everywhere(
+        &rg(
+            "real fake",
+            "\
+             real := Actor spawn: ActorTestRecorder with: (ActorSpec build: [ :spec | \
+                 spec name: 'r2'; arguments: (SharedStorage size: 64 initial: 0) ]). \
+             fake := ActorControl basicNew: 3. fake basicAt: 2 put: me. \
+             fake basicAt: 3 put: real. \
+             { [ ((0 to: 63) select: [ :n | fake basicAt: 1 put: n. \
+                      (outcome value: [ fake state ]) isSymbol and: [ \
+                          #(#accepting #closing #terminated) includes: \
+                              (outcome value: [ fake state ]) ] ]) size ]. \
+                [ fake reference. #answered ]. [ fake close. #closed ]. [ real state ] } \
+                 collect: [ :each | outcome value: each ]",
+        ),
+        "#(0 #OwnershipError #OwnershipError #accepting)",
+        "an actor's control is the one its spawn answered",
+    );
+}
+
+#[test]
+fn a_forged_child_authority_answers_no_protected_slot() {
+    check_everywhere(
+        &rg(
+            "fake",
+            "fake := ChildAuthority basicNew: 4. fake basicAt: 1 put: me. \
+             fake basicAt: 3 put: region control. fake basicAt: 4 put: region control. \
+             { [ fake allocations size ]. [ fake leases first ] } \
+                 collect: [ :each | outcome value: each ]",
+        ),
+        "#(#Error #Error)",
+        "a child's authority is the one its acceptance made",
+    );
+}
+
+#[test]
+fn a_forged_footprint_descriptor_describes_nothing() {
+    // `fake` copies every slot of a registration's descriptor; `union` those of a union of the
+    // process's own footprints, its parts replaced by another region's footprint, which was lent.
+    let lend = child_under("BorrowRequest exclusive: union", "[ #lent ]");
+    let lend_real = child_under("BorrowRequest exclusive: real", "[ #lent ]");
+    check_everywhere(
+        &rg(
+            "data real fake other both union copy",
+            &format!(
+                "\
+             data := region allocateDuring: [ Array new: 6 ]. \
+             real := region control registerRangeOf: data from: 1 length: 2. \
+             other := region control registerRangeOf: data from: 3 length: 2. \
+             copy := [ :from | | to | to := FootprintDescriptor basicNew: from basicSize. \
+                 1 to: 6 do: [ :i | to instVarAt: i put: (from instVarAt: i) ]. \
+                 1 to: from basicSize do: [ :i | to basicAt: i put: (from basicAt: i) ]. to ]. \
+             fake := copy value: real. \
+             both := FootprintDescriptor unionOf: (Array with: real with: other). \
+             union := copy value: both. \
+             union instVarAt: 6 put: (Array with: \
+                 OwnedRegion create control wholeRegionFootprint). \
+             {{ [ fake isValid ]. [ union isValid ]. \
+                [ FootprintDescriptor unionOf: (Array with: fake). #united ]. \
+                [ {lend} ]. [ region control unregister: fake. #unregistered ]. \
+                [ real isValid ]. [ {lend_real} ] }} collect: [ :each | outcome value: each ]"
+            ),
+        ),
+        "#(#Error #Error #InvalidFootprint #ScopeFailure #InvalidFootprint true #lent)",
+        "a footprint is described by a descriptor the runtime made",
+    );
+}
+
+#[test]
+fn an_allocation_request_names_a_region_the_runtime_described() {
+    // A forged descriptor of the home region gave a lease of it; a control was read as a
+    // descriptor; an Integer ended the run with a panic, without anything forged.
+    let into = |destination: &str| {
+        child_under(
+            &format!("AllocationRequest into: {destination} named: #x"),
+            "[ (Array new: 2) size ]",
+        )
+    };
+    let (forged, integer, control, real, described) = (
+        into("fd"),
+        into("5"),
+        into("region control"),
+        into("region"),
+        into("OwnedRegion create descriptor"),
+    );
+    check_everywhere(
+        &rg(
+            "",
+            &format!(
+                "fd instVarAt: 1 put: id - 1. \
+             {{ {forged}. {integer}. {control}. {real}. {described} }}"
+            ),
+        ),
+        "#(#ScopeFailure #ScopeFailure #ScopeFailure 2 2)",
+        "an allocation lease names a region by the runtime's descriptor",
+    );
+}
+
+#[test]
+fn an_allocation_request_for_a_shared_region_is_refused_as_not_owned() {
+    // A `SharedRegion` and its descriptor name a region that is nobody's to lease: the acceptance
+    // answers `OwnershipError`. A forged one, or no region at all, is no destination.
+    check_everywhere(
+        "| into | into := [ :destination | [ TaskScope run: [ :scope | \
+             (scope fork: [ 1 ] under: (AllocationRequest into: destination named: #x)) value ] ] \
+             on: Error do: [ :e | e return: (e messageText substrings: ' ') last ] ]. \
+         (OrderedCollection new) add: (into value: SharedRegion create); \
+             add: (into value: SharedRegion create descriptor); \
+             add: (into value: (SharedRegion basicNew: 8)); add: (into value: 5); asArray",
+        "#('OwnershipError' 'OwnershipError' 'InvalidArgument' 'InvalidArgument')",
+        "a lease of a shared region is refused for its ownership",
+    );
+}
+
+#[test]
+fn a_forged_process_answers_no_name() {
+    // The boundary engine admits a `Process` by its class (ADR-018 I.1), so a `Process basicNew:`
+    // crosses into a future; there `name` answered the object its maker kept in the slot, which
+    // the future's process does not own. The runtime's own processes answer, across futures too.
+    check_everywhere(
+        "| fake kept outcome | fake := Process basicNew: 16. kept := Array with: 42. \
+         1 to: 16 do: [ :i | fake basicAt: i put: kept ]. \
+         outcome := [ :block | block on: Error do: [ :e | e return: e class name ] ]. \
+         { outcome value: [ [ fake name ] future value ]. outcome value: [ fake name ]. \
+           outcome value: [ Process basicNew name ]. \
+           outcome value: [ [ fake name: 'x' ] future value ]. \
+           outcome value: [ [ Processor activeProcess name: 'x'. \
+               Processor activeProcess name ] future value ]. \
+           outcome value: [ [ Processor activeProcess name: 'y'. \
+               Processor activeProcess ] future value name ] }",
+        "#(#Error #Error #Error #OwnershipError 'x' 'y')",
+        "a name is read of the runtime's own process objects",
+    );
+}
+
+#[test]
+fn a_forged_region_descriptor_answers_no_seal() {
+    // A descriptor without its number ended the run with a fatal error, as did a handle's.
+    check_everywhere(
+        &rg(
+            "",
+            "TransferUnit define: region. \
+             { [ fd isSealed ]. [ RegionDescriptor basicNew isSealed ]. \
+                [ region descriptor isSealed ] } collect: [ :each | outcome value: each ]",
+        ),
+        "#(#Error #Error true)",
+        "a region's state is asked of the runtime's descriptor",
     );
 }

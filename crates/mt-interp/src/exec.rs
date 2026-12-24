@@ -1113,11 +1113,12 @@ fn exec<M: Mode>(
             ) && !(M::IN_ATTEMPT && interp.code_changed(process))
             {
                 let (a, b) = (process.stack[n - 2], process.stack[n - 1]);
-                if let Some(v) =
-                    interp.identity_answer(heap, a, b, s == SpecialSelector::NotIdentical)
+                if let Some(v) = interp
+                    .identity_answer(heap, a, b, s == SpecialSelector::NotIdentical)
+                    .map_err(|e| VmError::comparison(heap, e))?
                 {
                     process.stack.truncate(n - 2);
-                    process.stack.push(v);
+                    process.stack.push(interp.boolean(v));
                     return Ok(Exec::Next);
                 }
             }

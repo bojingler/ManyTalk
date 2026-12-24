@@ -186,15 +186,18 @@ TestRunner class >> runCase: testClass selector: aSymbol stackInto: aCellOrNil [
 	error's logical stack in the first, as text — and the case returns, its tearDown run on the
 	way: the fork ends as it would have, its failure recorded the same, without the report of an
 	unhandled exception (§8.3), which a served image writes on the Transcript of every session.
-	Without a cell the exception stays unhandled and the fork fails with it."
+	Without a cell the exception stays unhandled and the fork fails with it. The handler runs on
+	the test's stack, under the region the test selected; where that refuses every allocation
+	(§4.12.2), the record is made in the fork's default domain (AllocationDomain reporting:)."
 	| case |
 	case := testClass selector: aSymbol.
 	aCellOrNil isNil ifTrue: [ ^ case runCase ].
 	^ [ case runCase ]
 		on: TestSkipped, TestFailure, Error
 		do: [ :exception |
-			(exception isKindOf: TestSkipped) ifFalse: [ aCellOrNil at: 1 put: (self stackTextOf: exception in: case) ].
-			aCellOrNil at: 3 put: (FailureDescription of: exception).
+			AllocationDomain reporting: [
+				(exception isKindOf: TestSkipped) ifFalse: [ aCellOrNil at: 1 put: (self stackTextOf: exception in: case) ].
+				aCellOrNil at: 3 put: (FailureDescription of: exception) ].
 			exception return: nil ]
 ]
 

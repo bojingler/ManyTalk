@@ -57,7 +57,12 @@ fn image_bytes() -> &'static [u8] {
 struct Semantics(Arc<Values>);
 
 impl ValueSemantics for Semantics {
-    fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
+    fn semantic_equal(
+        &self,
+        heap: &Heap,
+        a: Oop,
+        b: Oop,
+    ) -> Result<bool, mt_values::ComparisonExhausted> {
         self.0.semantic_equal(heap, a, b)
     }
 
@@ -138,6 +143,8 @@ impl Session {
             true,
         )
         .unwrap_or_else(|e| panic!("{source}: {e}"));
+        // Read again: the compiler allocates in the heap, and a collection there moves `nil`.
+        let nil = self.interp.nil();
         self.interp
             .spawn(&mut self.heap, nil, method, &[])
             .expect("spawn")

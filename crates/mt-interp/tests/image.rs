@@ -52,7 +52,12 @@ fn image_bytes() -> &'static [u8] {
 struct Semantics(Values);
 
 impl ValueSemantics for Semantics {
-    fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
+    fn semantic_equal(
+        &self,
+        heap: &Heap,
+        a: Oop,
+        b: Oop,
+    ) -> Result<bool, mt_values::ComparisonExhausted> {
         self.0.semantic_equal(heap, a, b)
     }
 

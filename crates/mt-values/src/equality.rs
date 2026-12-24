@@ -5,8 +5,10 @@ use mt_core::{Branch, ClassIndex, Format, Oop, OopKind};
 use mt_heap::Heap;
 
 use crate::bigint::Integer;
+use crate::compare::{ComparisonExhausted, Look, Parts, Relation, compare};
 use crate::domain::{DomainId, PrivilegedDomain};
 use crate::hash::Mixer;
+use crate::layout::value_descriptor;
 use crate::numeric::{Number, Rational, numeric_equal, numeric_hash};
 use crate::{Ctx, Values};
 
@@ -55,8 +57,8 @@ pub(crate) enum Repr {
 /// representations equal element for element (a Float's bits, so `0.0` and `-0.0` differ and the
 /// canonical NaN equals itself), and pointer fields pairwise the same identity object or
 /// identical values, every field, not only the equality key. §1.4's acyclicity makes the
-/// recursion terminate. Two different immediates are never identical: an immediate's encoding is
-/// its representation. Defined by representations, never by allocations, so a value and any copy
+/// comparison well-founded. Two different immediates are never identical: an immediate's encoding
+/// is its representation. Defined by representations, never by allocations, so a value and any copy
 /// the runtime makes of it are identical. Construction storage is identical only to itself.
 ///
 /// **Stand-ins** (ADR-T01 D.4; the decision T10; slice tessera-hood-standin): two objects with
@@ -64,36 +66,74 @@ pub(crate) enum Repr {
 /// ([`stand_ins_identical`]), whatever their words, so that a value whose field holds a stand-in
 /// is identical to one holding another stand-in of the same remote object; a stand-in is never
 /// identical to anything else.
-pub fn representation_identical(heap: &Heap, a: Oop, b: Oop) -> bool {
-    if a == b {
-        return true;
-    }
-    if !(a.is_reference() && b.is_reference()) {
-        return false;
-    }
-    let (ha, hb) = (heap.header0(a), heap.header0(b));
-    if ha.remote() || hb.remote() {
-        return ha.remote() && hb.remote() && same_body(heap, a, b);
-    }
-    let is_value = |h: mt_core::Header0| h.branch() == Branch::Value && h.completed();
-    if !is_value(ha) || !is_value(hb) || ha.class_index() != hb.class_index() {
-        return false;
-    }
-    let format = heap.format(a);
-    if format != heap.format(b) {
-        return false;
-    }
-    match format {
-        Format::Bytes => heap.bytes(a) == heap.bytes(b),
-        Format::Words => {
-            heap.len(a) == heap.len(b)
-                && (0..heap.len(a)).all(|i| heap.word(a, i) == heap.word(b, i))
+///
+/// Time, but for the lookups in its working storage, and working storage are linear in the
+/// operands' stored size, each shared part counted once; no native stack grows with their nesting
+/// (`compare`, the module).
+///
+/// # Errors
+///
+/// [`ComparisonExhausted`] when the working storage of a large comparison cannot be reserved. Flat
+/// and small values need none.
+// Out of line, so that a caller decides the same word without a frame.
+#[inline(never)]
+pub fn representation_identical(heap: &Heap, a: Oop, b: Oop) -> Result<bool, ComparisonExhausted> {
+    compare(Identical, heap, a, b)
+}
+
+/// `==`, one pair at a time.
+#[derive(Clone, Copy)]
+pub(crate) struct Identical;
+
+impl Relation for Identical {
+    #[inline(always)]
+    fn look(self, heap: &Heap, a: Oop, b: Oop) -> Look {
+        if a == b {
+            return Look::Same { words: 0 };
         }
-        _ => {
-            heap.len(a) == heap.len(b)
-                && (0..heap.len(a))
-                    .all(|i| representation_identical(heap, heap.slot(a, i), heap.slot(b, i)))
+        if !(a.is_reference() && b.is_reference()) {
+            return Look::Different;
         }
+        let is_value = |o: Oop| heap.branch(o) == Branch::Value && heap.is_completed(o);
+        if !is_value(a) || !is_value(b) {
+            // ADR-T01 D.4: a stand-in's branch is identity.
+            return stand_ins_look(heap, a, b);
+        }
+        if heap.class_index(a) != heap.class_index(b) {
+            return Look::Different;
+        }
+        let format = heap.format(a);
+        if format != heap.format(b) {
+            return Look::Different;
+        }
+        match format {
+            Format::Bytes | Format::Words => same_content(heap, format, a, b),
+            _ if heap.len(a) == heap.len(b) => Look::Parts(Parts::fields(heap, a, b)),
+            _ => Look::Different,
+        }
+    }
+}
+
+/// The look at two byte or two word representations: equal element for element.
+fn same_content(heap: &Heap, format: Format, a: Oop, b: Oop) -> Look {
+    if format == Format::Bytes {
+        let (a, b) = (heap.bytes(a), heap.bytes(b));
+        Look::content(a == b, a.len() / 8)
+    } else {
+        let len = heap.len(a);
+        let equal = len == heap.len(b) && (0..len).all(|i| heap.word(a, i) == heap.word(b, i));
+        Look::content(equal, len)
+    }
+}
+
+/// `=`, one pair at a time.
+#[derive(Clone, Copy)]
+pub(crate) struct Semantic(pub(crate) Ctx);
+
+impl Relation for Semantic {
+    #[inline(always)]
+    fn look(self, heap: &Heap, a: Oop, b: Oop) -> Look {
+        self.0.semantic_look(heap, a, b)
     }
 }
 
@@ -103,6 +143,16 @@ pub fn representation_identical(heap: &Heap, a: Oop, b: Oop) -> bool {
 /// never its allocation's.
 pub fn stand_ins_identical(heap: &Heap, a: Oop, b: Oop) -> bool {
     heap.is_remote(a) && heap.is_remote(b) && same_body(heap, a, b)
+}
+
+/// The look, of either relation, at two different words of which one at least is an identity
+/// object: alike exactly when they are two stand-ins of one remote object. The equality of their
+/// bodies is an equivalence, as the walk needs it (`compare`, the module).
+fn stand_ins_look(heap: &Heap, a: Oop, b: Oop) -> Look {
+    Look::content(
+        stand_ins_identical(heap, a, b),
+        mt_core::layout::stand_in::SIZE / 8,
+    )
 }
 
 /// Whether two stand-ins' byte bodies are equal (the heap verifier and the image loader keep
@@ -120,7 +170,14 @@ impl Values {
     /// semantic equality, identity components by identity, immediates by value); numbers by
     /// exact value; text, symbols and bytes by content; characters by scalar. Construction
     /// storage equals only itself.
-    pub fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
+    ///
+    /// Bounded as [`representation_identical`] is.
+    ///
+    /// # Errors
+    ///
+    /// [`ComparisonExhausted`] when the working storage of a large comparison cannot be reserved.
+    /// Flat and small values need none.
+    pub fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> Result<bool, ComparisonExhausted> {
         self.ctx().semantic_equal(heap, a, b)
     }
 
@@ -213,7 +270,7 @@ impl Ctx {
         }
     }
 
-    fn is_number(m: Member) -> bool {
+    pub(crate) fn is_number(m: Member) -> bool {
         matches!(
             m,
             Member::SmallInteger
@@ -292,15 +349,30 @@ impl Ctx {
         }
     }
 
-    pub(crate) fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
+    #[inline(never)]
+    pub(crate) fn semantic_equal(
+        &self,
+        heap: &Heap,
+        a: Oop,
+        b: Oop,
+    ) -> Result<bool, ComparisonExhausted> {
+        compare(Semantic(*self), heap, a, b)
+    }
+
+    /// `=` of `a` and `b` but for the parts that their equality key names (§1.7.3).
+    #[inline(always)]
+    fn semantic_look(&self, heap: &Heap, a: Oop, b: Oop) -> Look {
         if a == b {
-            return true;
+            return Look::Same { words: 0 };
         }
         let (ma, mb) = (self.classify(heap, a), self.classify(heap, b));
         if Self::is_number(ma) && Self::is_number(mb) {
             return match (self.number_of(heap, a), self.number_of(heap, b)) {
-                (Some(x), Some(y)) => numeric_equal(&x, &y),
-                _ => false,
+                (Some(x), Some(y)) => Look::content(
+                    numeric_equal(&x, &y),
+                    number_words(heap, a) + number_words(heap, b),
+                ),
+                _ => Look::Different,
             };
         }
         match (ma, mb) {
@@ -318,37 +390,34 @@ impl Ctx {
             ) => match (ra, rb) {
                 (Repr::String, Repr::String)
                 | (Repr::Symbol, Repr::Symbol)
-                | (Repr::ByteArray, Repr::ByteArray) => heap.bytes(a) == heap.bytes(b),
+                | (Repr::ByteArray, Repr::ByteArray) => same_content(heap, Format::Bytes, a, b),
                 (Repr::Nominal(da), Repr::Nominal(db)) if da == db && ca == cb => {
                     match heap.format(a) {
-                        Format::Bytes => heap.bytes(a) == heap.bytes(b),
-                        Format::Words => {
-                            heap.len(a) == heap.len(b)
-                                && (0..heap.len(a)).all(|i| heap.word(a, i) == heap.word(b, i))
+                        format @ (Format::Bytes | Format::Words) => {
+                            same_content(heap, format, a, b)
                         }
-                        _ => self.key_fields_equal(heap, ca, a, b),
+                        _ => self.key_parts(heap, ca, a, b),
                     }
                 }
-                _ => false,
+                _ => Look::Different,
             },
             // ADR-T01 D.4: two stand-ins of one remote object are identical, so equal (`==`
             // implies `=`), as an identity component of a value's key too.
-            (Member::Identity, Member::Identity) => stand_ins_identical(heap, a, b),
-            _ => false,
+            (Member::Identity, Member::Identity) => stand_ins_look(heap, a, b),
+            _ => Look::Different,
         }
     }
 
-    fn key_fields_equal(&self, heap: &Heap, class: ClassIndex, a: Oop, b: Oop) -> bool {
+    /// The parts of two values of `class` that its equality key names.
+    fn key_parts(&self, heap: &Heap, class: ClassIndex, a: Oop, b: Oop) -> Look {
         let Some(descriptor) = heap.classes().get(class).and_then(|r| r.descriptor) else {
-            return false;
+            return Look::Different;
         };
-        let n = heap.len(a);
-        if n != heap.len(b) {
-            return false;
+        if heap.len(a) != heap.len(b) {
+            return Look::Different;
         }
-        self.descriptor_key(heap, descriptor)
-            .into_iter()
-            .all(|i| i < n && self.semantic_equal(heap, heap.slot(a, i), heap.slot(b, i)))
+        let key = heap.slot(descriptor, value_descriptor::EQUALITY_KEY);
+        Look::Parts(Parts::key(heap, key, a, b))
     }
 
     pub(crate) fn semantic_hash(&self, heap: &Heap, oop: Oop) -> u32 {
@@ -367,5 +436,22 @@ impl Ctx {
             OopKind::Reference => heap.ident_hash(oop),
             OopKind::Null | OopKind::Deferred | OopKind::SmallFloat => 0,
         }
+    }
+}
+
+/// The words that hold the magnitudes of a number, which a comparison of it reads.
+fn number_words(heap: &Heap, number: Oop) -> usize {
+    if !number.is_reference() {
+        return 0;
+    }
+    match heap.format(number) {
+        Format::Bytes => heap.len(number) / 8,
+        Format::Words => heap.len(number),
+        // A Fraction or a ScaledDecimal: its integers.
+        _ => (0..heap.len(number))
+            .map(|i| heap.slot(number, i))
+            .filter(|part| part.is_reference())
+            .map(|integer| heap.len(integer) / 8)
+            .sum(),
     }
 }

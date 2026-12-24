@@ -1987,6 +1987,21 @@ impl AuthorityTables {
         {
             self.grants.blocks.swap_remove(at);
         }
+        // §3.4.1, ADR-019 C.2: the issuer, which may run an attempt now, gets back the right to
+        // write, and to read unless the grant left it that. A transaction-local grant returns
+        // within its family, whose order covers it. A grant over shared cells records nothing: an
+        // exclusive one's return releases its cells above the clock (B.5), but a sub-lease's
+        // return to the holder of an exclusive grant does not — the holder's cells are `Granted`,
+        // which carries no version —, a case ADR-019's amendment names as not covered. Under the
+        // write lock, before anyone finds the grant gone.
+        if grant.class == GrantClass::Ordinary {
+            for_each_part(&grant.coverage, &mut |part| match *part {
+                Coverage::Subtree(sub) | Coverage::Fresh(sub) | Coverage::Range { sub, .. } => {
+                    self.record_return(sub, grant.kind == LeaseKind::ReadOnly);
+                }
+                Coverage::Union(_) | Coverage::SharedCells { .. } => {}
+            });
+        }
         let mut part_no = 0;
         for_each_range(&grant.coverage, &mut |part| {
             if let Coverage::Range {
@@ -2961,6 +2976,84 @@ mod tests {
             self.t.install_grants(issuer, &mut requests, &leases)?;
             Ok(leases)
         }
+    }
+
+    #[test]
+    fn a_returned_ordinary_grant_records_the_clock_position_of_what_it_gives_back() {
+        // §3.4.1, ADR-019 C.2: the return records, on every subdivision the grant covered, the
+        // clock plus one — for writes, and for reads unless the grant left the issuer the right
+        // to read — and an access asks its subdivision and the ones above it. Nothing before the
+        // return, nothing beside or above what was lent, nothing for a transaction-local grant.
+        use crate::shared::{GVC, clock_lock};
+        use std::sync::atomic::Ordering;
+        let _clock = clock_lock();
+        let clock = || GVC.load(Ordering::SeqCst);
+        let since = |w: &World, sub: SubdivisionId| {
+            (
+                w.t.returned_since(sub.tag(), Access::Read),
+                w.t.returned_since(sub.tag(), Access::Write),
+            )
+        };
+        let mut w = world();
+        let owner = w.owner.clone();
+        GVC.fetch_add(3, Ordering::SeqCst);
+        let r = request(&w, LeaseKind::ReadOnly, w.a, 7);
+        w.install(&owner, vec![r], 0).unwrap();
+        assert_eq!(since(&w, w.a.0), (0, 0), "an acceptance gives nothing back");
+        w.t.remove_grant(lease(0)).unwrap();
+        let read_only = clock() + 1;
+        assert_eq!(since(&w, w.a.0), (0, read_only), "the right to write alone");
+        GVC.fetch_add(1, Ordering::SeqCst);
+        let r = request(&w, LeaseKind::Exclusive, w.a, 7);
+        w.install(&owner, vec![r], 1).unwrap();
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            w.t.remove_grant(lease(1)).unwrap();
+        }
+        let exclusive = clock() + 1;
+        assert!(exclusive > read_only);
+        assert_eq!(since(&w, w.a.0), (exclusive, exclusive));
+        assert_eq!(since(&w, w.a1.0), (exclusive, exclusive), "all beneath it");
+        assert_eq!(since(&w, w.root), (0, 0), "nothing above it");
+        assert_eq!(since(&w, w.b.0), (0, 0), "nothing beside it");
+        assert_eq!(clock() + 1, exclusive, "no tick");
+        // A range and a subtree in one union: each part's subdivision.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let mut r = request(&w, LeaseKind::Exclusive, w.b, 7);
+        r.coverage = Coverage::Union(vec![
+            Coverage::Subtree(w.a1.0),
+            Coverage::Range {
+                target: Oop::from_raw(0x4000),
+                hash: 0x11,
+                first: 0,
+                len: 1,
+                layout: 0,
+                sub: w.b.0,
+            },
+        ]);
+        // (Installed outside `World::install`'s allocation guard: a union's copy allocates.)
+        let mut plan = vec![r];
+        w.t.reserve_grants(&plan);
+        w.t.install_grants(&owner, &mut plan, &[lease(0)]).unwrap();
+        w.t.remove_grant(lease(0)).unwrap();
+        let union = clock() + 1;
+        assert_eq!(since(&w, w.a1.0), (union, union));
+        assert_eq!(since(&w, w.b.0), (union, union));
+        assert_eq!(since(&w, w.a.0), (0, 0));
+        // A transaction-local grant returns within its family.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let mut r = request(&w, LeaseKind::Exclusive, w.a, 7);
+        r.class = GrantClass::TransactionLocal(mt_core::AttemptId(5));
+        w.install(&owner, vec![r], 0).unwrap();
+        w.t.remove_grant(lease(0)).unwrap();
+        assert_eq!(since(&w, w.a.0), (0, 0));
+        assert_eq!(
+            w.t.returned_since(Tag::VALUE, Access::Write),
+            0,
+            "no subdivision"
+        );
     }
 
     #[test]

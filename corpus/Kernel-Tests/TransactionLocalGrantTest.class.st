@@ -7,7 +7,8 @@ the exclusion stands for everyone else, and completed at its establishment (H.7;
 layer drops; an ordinary lease's return stays refused inside a transaction (ADR-019 H.3); an
 abandoned operation's grants return after #familyDoomed and its members' discards and before the
 owner's retry (I.6, E.3); temporary footprints over an ordinary lease, held from outside the
-transaction, are refused before effect (D35, question 8); and a sequential lending inside a
+transaction, are refused before effect (D35, question 8), and specifications that another
+execution's transaction has lent are waited for (§4.16.6); and a sequential lending inside a
 transaction grants position i + 1 only once position i is established and its grant returned
 (§4.16.5's sixth rule), its regrant waiting out an ordinary waiter's pending count and dooming a
 younger holder at an older transaction's registration (I.5; D35, question 5). Callbacks and tasks
@@ -173,6 +174,31 @@ TransactionLocalGrantTest class >> olderWriting: aReference log: aLog [
 	self note: #olderCommittedSD.
 	aLog at: 1 put: outcome.
 	^ outcome
+]
+
+{ #category : #callbacks }
+TransactionLocalGrantTest class >> holdSpecificationsUntilAsked: aString [
+	"A member holding the specifications of the round aString: it lets the reader go and keeps the
+	grant until the reader is parked on its access, or has its answer without waiting."
+	self note: 'held' , aString.
+	[ (self isProcessNamed: 'reader' , aString waitingOn: #access) or: [
+		RuntimeDiagnostics checkpointTrace includes: ('answered' , aString) asSymbol ] ]
+		whileFalse: [ Processor yield ]
+]
+
+{ #category : #tasks }
+TransactionLocalGrantTest class >> describeRangesBy: specifications lease: aLease round: aString [
+	"Once the specifications are lent, describe the range of a fresh Array they name: the range's
+	length, or the class name of the fault met."
+	| array answer |
+	Processor activeProcess name: 'reader' , aString.
+	array := aLease allocateDuring: [ Array new: 4 ].
+	self awaitNote: ('held' , aString) asSymbol.
+	answer := [ (aLease temporaryDisjointRangesOf: array specifications: specifications) first length ]
+		on: OwnershipError, InvalidFootprint
+		do: [ :e | e return: e class name asSymbol ].
+	self note: 'answered' , aString.
+	^ answer
 ]
 
 { #category : #notes }
@@ -393,6 +419,37 @@ TransactionLocalGrantTest >> testTemporaryFootprintsOverAnOrdinaryLeaseAreRefuse
 		scope join ].
 	self assert: #TransactionEffectError equals: (log at: 1).
 	self assert: before equals: (log at: 2)
+]
+
+{ #category : #'tests - temporary footprints' }
+TransactionLocalGrantTest >> testSpecificationsLentByAnotherTransactionAreWaitedFor [
+	"The specifications of temporary footprints, or one pair { first. count } of them, lie in a
+	shared region, and another execution's transaction has lent them to its member. The holder of
+	the allocation lease is otherwise authorized to read them: it waits for the grant's return and
+	then describes the range; no OwnershipError or InvalidFootprint (§4.16.6)."
+	| seen |
+	seen := #('Specs' 'Pair') collect: [ :round | | shared pair specifications lent footprint region |
+		shared := SharedRegion create.
+		pair := shared allocateDuring: [ Array with: 1 with: 1 ].
+		specifications := shared allocateDuring: [ Array with: pair ].
+		lent := round = 'Pair' ifTrue: [ pair ] ifFalse: [ specifications ].
+		footprint := shared registerSubregionContaining: { lent }.
+		region := OwnedRegion create.
+		TaskScope run: [ :scope | | reader |
+			reader := scope
+				fork: [ :authority |
+					TransactionLocalGrantTest
+						describeRangesBy: specifications
+						lease: (authority allocationNamed: #growth)
+						round: round ]
+				under: (AllocationRequest into: region named: #growth).
+			Transaction atomic: [
+				#(1)
+					parallelCollect: [ :i |
+						TransactionLocalGrantTest holdSpecificationsUntilAsked: round ]
+					under: (BorrowRequest exclusiveEach: { footprint }) ].
+			reader value ] ].
+	self assert: #(1 1) equals: seen
 ]
 
 { #category : #'tests - sequential lending' }

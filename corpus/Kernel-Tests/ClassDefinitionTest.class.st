@@ -1250,6 +1250,30 @@ ClassDefinitionTest >> testRefusedHeaderChangesLeaveTheClassAsItWas [
 ]
 
 { #category : #'tests - definition' }
+ClassDefinitionTest >> testADefinitionAbandonedInsideARefusingRegionTellsWhy [
+	"§4.12.2: a class-side initialize that fails inside allocateDuring: with a region it sealed
+	abandons its definition like any other failure: the refusal of the change carries the failure's
+	own text, though the manager's handler runs under that selection, and the manager goes on."
+	| package name refusal |
+	package := self scratchPackage.
+	name := self freshName: 'RgSealed'.
+	refusal := self refusalOf: (self
+		save: (self header: name keys: ', #superclass : #IdentityObject')
+		in: package
+		methods: { { #class.
+			'initialize | region | region := OwnedRegion create. region allocateDuring: [ TransferUnit define: region. #(1 2) at: 7 ]'.
+			#'class initialization' } }).
+	self assert: #refused equals: refusal tag.
+	self assert: #SubscriptOutOfBounds equals: refusal reason.
+	self assert: (refusal text includesSubstring: 'subscript out of bounds: 7').
+	self deny: (Smalltalk includesKey: name).
+	self assert: #classDefined equals: (PackageManager apply: (self
+		save: (self header: name keys: ', #superclass : #IdentityObject')
+		in: package
+		methods: { { #class. 'table ^ 3'. #accessing } })) kind
+]
+
+{ #category : #'tests - definition' }
 ClassDefinitionTest >> testAnAbandonedDefinitionAnswersTheRunTimeClassSideText [
 	"C.3, C.8 (the owner's decision D37 question 16, a′): a class-side initialize that stores a fresh
 	identity object into a class variable is refused by ADR-011 E.3 when it runs, so the definition

@@ -212,7 +212,7 @@ TestCase >> assert: expected equals: actual [
 	more than comparing it, and a passing assertion never shows the text (ADR-017, owner
 	question 2 of the WS-K2 fix notes)."
 	expected = actual ifFalse: [
-		self signalFailure: 'Expected ', expected printString, ' but was ', actual printString ]
+		self signalFailure: (AllocationDomain reporting: [ 'Expected ', expected printString, ' but was ', actual printString ]) ]
 ]
 
 { #category : #asserting }
@@ -239,14 +239,14 @@ TestCase >> shouldnt: aBlock [
 TestCase >> should: aBlock raise: anExceptionSelector [
 	self
 		assert: (self executeShould: aBlock inScopeOf: anExceptionSelector)
-		description: 'Expected ', anExceptionSelector printString, ' to be signalled'
+		description: (AllocationDomain reporting: [ 'Expected ', anExceptionSelector printString, ' to be signalled' ])
 ]
 
 { #category : #asserting }
 TestCase >> shouldnt: aBlock raise: anExceptionSelector [
 	self
 		deny: (self executeShould: aBlock inScopeOf: anExceptionSelector)
-		description: 'Did not expect ', anExceptionSelector printString, ' to be signalled'
+		description: (AllocationDomain reporting: [ 'Did not expect ', anExceptionSelector printString, ' to be signalled' ])
 ]
 
 { #category : #asserting }

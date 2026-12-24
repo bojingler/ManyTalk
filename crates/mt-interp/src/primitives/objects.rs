@@ -47,7 +47,8 @@ pub fn identity_equal(
     call: &PrimCall,
 ) -> Out {
     let (a, b) = (call.receiver(process), call.arg(process, 0));
-    ret(interp.boolean(interp.identical(heap, a, b)))
+    let identical = interp.identical(heap, a, b);
+    ret(interp.boolean(identical.map_err(|e| VmError::comparison(heap, e))?))
 }
 
 /// `Object >> =`: identity equality for identity receivers, descriptor-driven equality or the
@@ -61,7 +62,10 @@ pub fn semantic_equal(
     let (a, b) = (call.receiver(process), call.arg(process, 0));
     let equal = a == b
         || ((a.is_immediate() || is_completed_value(heap, a))
-            && interp.values.semantic_equal(heap, a, b));
+            && interp
+                .values
+                .semantic_equal(heap, a, b)
+                .map_err(|e| VmError::comparison(heap, e))?);
     ret(interp.boolean(equal))
 }
 
@@ -529,10 +533,12 @@ pub fn basic_size(
     ))
 }
 
-/// `Object >> shallowCopy`: a writable copy in the current allocation domain; values and
-/// immediates answer themselves. Under a selected allocation lease the copy is fresh storage the
-/// destination owns from allocation on, so each reference copied into it must pass
-/// `Recipient::Owner` of the destination's domain (ADR-018 C.3): a child-private object, or any
+/// `Object >> shallowCopy`: a writable copy where a new instance of its class would go
+/// ([`Interpreter::copy_target`]): in the current allocation domain, refused before allocation when
+/// the selected region is sealed or no longer the process's (§4.12.2), an exception's in the
+/// default domain then; values and immediates answer themselves. Under a selected allocation lease
+/// the copy is fresh storage the destination owns from allocation on, so each reference copied into
+/// it must pass `Recipient::Owner` of the destination's domain (ADR-018 C.3): a child-private object, or any
 /// other the destination's graph may not hold, ends the copy with `BoundaryViolation` before the
 /// store (§4.21.7; F-34.3-096) — otherwise the copy would launder it into fresh storage, which
 /// store validation then admits unwalked.
@@ -568,10 +574,11 @@ pub fn shallow_copy<M: Mode>(
         return Ok(fault(interp, heap, process, call, f));
     }
     let len = interp.logical_len(heap, receiver);
-    let rule = interp.fill_rule(process);
+    let target = interp.copy_target(heap, process, receiver)?;
+    let rule = interp.fill_rule(target);
     let request = AllocRequest::new(heap.class_index(receiver), heap.format(receiver), len)
         .in_branch(heap.branch(receiver))
-        .with_tag(interp.alloc_tag(process)?);
+        .with_tag(target.tag);
     let copy = interp.alloc_as::<M::Store>(heap, process, request)?;
     let receiver = call.receiver(process);
     // ADR-019 C.11: the copy is the current frame's allocation — inside an attempt its own —, so
@@ -766,12 +773,10 @@ fn new_instance<M: Mode>(
     {
         return Ok(PrimResult::Fail);
     }
-    let tag = interp.instance_tag(heap, process, class)?;
-    // A live lease's fresh storage is never sealed (ADR-018 C.8, A9.1): no lookup, which would
-    // take the tables' read lock on every instantiation (A9.6).
-    if !process.authority.holds_fresh_tag(tag) && interp.authority.is_sealed(tag) {
-        return Ok(PrimResult::Fail);
-    }
+    // A selected region that is sealed or no longer the process's refuses here, before the
+    // allocation (§4.12.2), all but exceptions and construction storage; the default domain and a
+    // lease's fresh storage are looked up nowhere.
+    let tag = interp.instance_target(heap, process, class)?.tag;
     let object = interp.alloc_instance_as::<M::Store>(heap, process, index, indexed, tag)?;
     ret(object)
 }
@@ -1784,8 +1789,7 @@ pub fn class_side_declarations(
     } else {
         heap.len(record)
     };
-    let rule = interp.fill_rule(process);
-    let result = interp.new_array(heap, process, count)?;
+    let (result, rule) = interp.new_array_to_fill(heap, process, count)?;
     let mark = interp.scratch.len();
     interp.scratch.push(result);
     for i in 0..count {
@@ -1889,7 +1893,7 @@ pub fn value_complete(
     }
     // Construction storage in a shared region of ordinary objects — which the kernel's protocols
     // never make: a value class's instances are allocated in the home region under a shared
-    // selection (`Interpreter::instance_tag`) and `ValueObject >> shallowCopy` answers the
+    // selection (`Interpreter::instance_target`) and `ValueObject >> shallowCopy` answers the
     // receiver, so only the `shallowCopy` primitive sent past that override could — may be
     // written by any holder of a reference while the completion reads its fields and rewrites its
     // header (ADR-019 J.3). Defensively, outside an attempt it completes with the world stopped,
@@ -2354,8 +2358,7 @@ pub fn methods_holding_bindings_named(
         }
     }
     let count = interp.scratch.len() - mark;
-    let rule = interp.fill_rule(process);
-    let result = match interp.new_array(heap, process, count) {
+    let (result, rule) = match interp.new_array_to_fill(heap, process, count) {
         Ok(result) => result,
         Err(e) => {
             interp.scratch.truncate(mark);
@@ -2738,8 +2741,7 @@ pub fn method_literals(
         return Ok(PrimResult::Fail);
     }
     let count = heap.len(code).saturating_sub(method::LITERALS_START);
-    let rule = interp.fill_rule(process);
-    let result = interp.new_array(heap, process, count)?;
+    let (result, rule) = interp.new_array_to_fill(heap, process, count)?;
     let mark = interp.scratch.len();
     interp.scratch.push(result);
     for i in 0..count {
@@ -2774,8 +2776,7 @@ pub fn method_header(
     // The Array first: its allocation may collect, and the primitive's name and the category
     // are Symbols, heap objects a collection moves — so the fields are read from the receiver
     // as it is after the allocation (filling allocates nothing).
-    let rule = interp.fill_rule(process);
-    let result = interp.new_array(heap, process, 5)?;
+    let (result, rule) = interp.new_array_to_fill(heap, process, 5)?;
     let code = call.receiver(process);
     let mut fields = [
         rt_slot(heap, code, method::NUM_ARGS)?,
@@ -2825,8 +2826,7 @@ pub fn method_temps(
     } else {
         heap.len(temps)
     };
-    let rule = interp.fill_rule(process);
-    let result = interp.new_array(heap, process, count)?;
+    let (result, rule) = interp.new_array_to_fill(heap, process, count)?;
     let mark = interp.scratch.len();
     interp.scratch.push(result);
     for i in 0..count {

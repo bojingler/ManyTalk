@@ -8,16 +8,16 @@
 //!
 //! **Transactions** (ADR-019 C.11). Inside an attempt only the readers run (H.2):
 //! `regionControlDescriptor`, `regionIsSealed`, `regionRegisteredFootprints`,
-//! `footprintIsValid`, `allocationDomainCurrent`, `allocationDomainSelect`,
-//! `allocationDomainDefaultLease`, `sharedRegionControl` and the diagnostic `leasesSnapshot` —
-//! trusted loads of runtime-protected controls, read-only descriptors and lease handles, and
-//! stores into the fresh Arrays, descriptors and handles they answer, which the attempt
-//! allocated. Region creation, the registrations, `footprintUnion`, `basicResize`, the leases'
-//! returns and observations, the whole-region and shared-storage footprints, `regionGrants` and
-//! `sharedRegionCreate` are refused by the gate before their functions run (`Forbidden` or
-//! `Staged`), and the acceptance and return of grants run only outside an attempt (structured
-//! admission, settlement, `leaseReturn`), so their stores keep `rt_set_slot`, which a debug
-//! build holds to that.
+//! `footprintIsValid`, `allocationDomainCurrent`, `allocationDomainAdmits`,
+//! `allocationDomainSelect`, `allocationDomainDefaultLease`, `sharedRegionControl` and the
+//! diagnostic `leasesSnapshot` — trusted loads of runtime-protected controls, read-only
+//! descriptors and lease handles, and stores into the fresh Arrays, descriptors and handles they
+//! answer, which the attempt allocated. Region creation, the registrations, `footprintUnion`,
+//! `basicResize`, the leases' returns and observations, the whole-region and shared-storage
+//! footprints, `regionGrants` and `sharedRegionCreate` are refused by the gate before their
+//! functions run (`Forbidden` or `Staged`), and the acceptance and return of grants run only
+//! outside an attempt (structured admission, settlement, `leaseReturn`), so their stores keep
+//! `rt_set_slot`, which a debug build holds to that.
 //!
 //! **Shared regions of ordinary objects** (ADR-019 J; §4.14.5; slice WS-A9.4). `sharedRegionCreate`
 //! creates an empty region of `Domain::Shared` whose record names the creating principal — the
@@ -34,7 +34,7 @@
 use mt_authority::shared as cells;
 use mt_authority::tm::Decided;
 use mt_authority::{
-    AccessFault, AuthorityContext, Coverage, FootprintId, FootprintKind, GrantRefusal,
+    AccessFault, AuthorityContext, Coverage, Domain, FootprintId, FootprintKind, GrantRefusal,
     GrantRequest, Principal, RegionId, RetryWaiters, Selection, SubdivisionId,
 };
 use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes};
@@ -242,6 +242,49 @@ fn control_region(
     Ok(u32::try_from(id).ok().map(RegionId))
 }
 
+impl Interpreter {
+    /// The region a `RegionDescriptor` the runtime made names, `None` for anything else (slice
+    /// WS-RG; §28.2). Its constructors leave a descriptor read-only (`Tag::VALUE`), which no
+    /// program can give an instance of the class: a `RegionDescriptor basicNew` whose id its maker
+    /// wrote — another region's, the home region's — is none.
+    pub fn region_of_descriptor(&self, heap: &Heap, descriptor: Oop) -> Option<RegionId> {
+        if !descriptor.is_reference()
+            || heap.tag(descriptor) != Tag::VALUE
+            || self.global_class(heap, global_names::REGION_DESCRIPTOR)
+                != heap.class_index_of(descriptor)
+            || heap.len(descriptor) < region_descriptor_object::PLACEHOLDER_REGION_ID + 1
+        {
+            return None;
+        }
+        let id = rt_int(
+            heap,
+            descriptor,
+            region_descriptor_object::PLACEHOLDER_REGION_ID,
+        );
+        u32::try_from(id.ok()?).ok().map(RegionId)
+    }
+
+    /// The region an `OwnedRegion` stands for and its `RegionDescriptor`, both from the
+    /// `RegionControl` it holds, `None` unless the runtime made that control and the descriptor
+    /// beside it is the control's own (slice WS-RG; §4.17.1, §28.2). The handle itself is an
+    /// ordinary object of its owner, whose slots the owner may write, so what it names is decided
+    /// by the runtime-protected control (`control_region`): a handle made by `basicNew`, or a
+    /// real one given another descriptor, names no region its control does not.
+    pub fn owned_region_parts(&self, heap: &Heap, owned: Oop) -> Option<(RegionId, Oop)> {
+        if !self.is_instance_of_well_known(heap, owned, well_known_classes::OWNED_REGION)
+            || heap.len(owned) <= owned_region_object::PLACEHOLDER_CONTROL
+        {
+            return None;
+        }
+        let slot = |object, index| rt_slot(heap, object, index).ok();
+        let control = slot(owned, owned_region_object::PLACEHOLDER_CONTROL)?;
+        let region = control_region(self, heap, control).ok()??;
+        let descriptor = slot(control, rc::PLACEHOLDER_DESCRIPTOR)?;
+        (slot(owned, owned_region_object::PLACEHOLDER_DESCRIPTOR)? == descriptor)
+            .then_some((region, descriptor))
+    }
+}
+
 /// `RegionControl >> descriptor`.
 pub fn region_control_descriptor(
     interp: &mut Interpreter,
@@ -267,17 +310,7 @@ pub fn region_is_sealed(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let descriptor = call.receiver(process);
-    if interp.global_class(heap, global_names::REGION_DESCRIPTOR) != heap.class_index_of(descriptor)
-    {
-        return Ok(PrimResult::Fail);
-    }
-    let id = rt_int(
-        heap,
-        descriptor,
-        region_descriptor_object::PLACEHOLDER_REGION_ID,
-    )?;
-    let Some(id) = u32::try_from(id).ok().map(RegionId) else {
+    let Some(id) = interp.region_of_descriptor(heap, call.receiver(process)) else {
         return Ok(PrimResult::Fail);
     };
     // A retired region (ADR-018 G.3) answers what it answered when it retired — sealed or not
@@ -302,6 +335,23 @@ pub fn allocation_domain_current(
             .copied()
             .unwrap_or(interp.nil),
     ))
+}
+
+/// `AllocationDomain class >> admitsAllocation` (`allocationDomainAdmits`; slice WS-RG): whether
+/// an allocation the program made now would be admitted (§4.12.2), by the decision each allocation
+/// takes ([`Interpreter::selected_target`]): `true` without a selection, `false` while the
+/// selected region is sealed or no longer the process's. A lease's quota is no part of it.
+/// Allocates and changes nothing. The answer holds until the process's own next step: nobody else
+/// seals its region or gives it away.
+pub fn allocation_domain_admits(
+    interp: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let selection = process.authority.alloc_stack.last().copied();
+    let admits = selection.is_none_or(|s| interp.selected_target(process, s).is_ok());
+    Ok(PrimResult::Return(interp.boolean(admits)))
 }
 
 /// `AllocationDomain class >> defaultLease` (`allocationDomainDefaultLease`; ADR-018 A9.4,
@@ -387,6 +437,12 @@ fn is_default_handle(heap: &Heap, handle: Oop) -> bool {
 /// C.2, §4.21.4; WS-A8): every allocation the program makes then carries the lease's fresh tag,
 /// `OwnershipError` for anyone else and for a returned lease, `RegionSealed` for a sealed
 /// destination. Other authorities fail into `OwnershipError`.
+///
+/// `privateRestore:`, the same primitive in `select:during:`'s cleanup, takes a region back that
+/// was selected before, whatever became of it in the block (§4.12.2 "Exit": every exit restores
+/// the previous domain; slice WS-RG): a region sealed or handed over meanwhile is selected again,
+/// and each allocation into it is refused (`Interpreter::selected_target`), as it is when nothing
+/// was selected in between. A control that names no region of the process gains nothing by it.
 pub fn allocation_domain_select(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -409,13 +465,20 @@ pub fn allocation_domain_select(
     let Some(region) = control_region(interp, heap, authority)? else {
         return Ok(PrimResult::Fail);
     };
-    let Some(record) = interp.authority.region(region) else {
-        return Ok(PrimResult::Fail);
+    let restores = crate::runtime::symbol_is(heap, call.selector(interp), b"privateRestore:");
+    let root = match interp.authority.region(region) {
+        Some(record)
+            if (restores && record.domain != Domain::Shared)
+                || (Principal::of(&process.authority).holds(record.domain)
+                    && record.sealed.is_none()) =>
+        {
+            record.root_sub
+        }
+        // The region retired with its new owner: a selection that admits no allocation.
+        None if restores => SubdivisionId(Tag::RUNTIME.0),
+        _ => return Ok(PrimResult::Fail),
     };
-    if !Principal::of(&process.authority).holds(record.domain) || record.sealed.is_some() {
-        return Ok(PrimResult::Fail);
-    }
-    let selection = Selection::region(region, SubdivisionId(interp.authority.root_tag(region).0));
+    let selection = Selection::region(region, root);
     process.authority.set_selection(Some(selection));
     match process.alloc_authorities.last_mut() {
         Some(top) => *top = authority,
@@ -560,8 +623,12 @@ fn unsealed_or_signal(
 }
 
 /// The footprint id a `FootprintDescriptor` carries, `None` for anything else.
+///
+/// Slice WS-RG: a descriptor the runtime made. Every constructor leaves it read-only
+/// (`Tag::VALUE`), so a `FootprintDescriptor basicNew:` naming a real footprint's id beside a
+/// target, a region or parts of its maker's choice describes nothing (§4.11.2, §28.2).
 fn footprint_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<FootprintId> {
-    if !oop.is_reference() {
+    if !oop.is_reference() || heap.tag(oop) != Tag::VALUE {
         return None;
     }
     let class = interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)?;
@@ -3375,7 +3442,7 @@ pub fn shared_region_create(
 /// Slice WS-K34 (M4): the capability the runtime made — `shared_region_create` allocates it
 /// runtime-protected —, never a `SharedRegion basicNew:` naming a region's id, which
 /// `allocationDomainSelect` would otherwise take for the region's capability (§4.14.5, J.1–J.2).
-fn shared_region_of(
+pub(crate) fn shared_region_of(
     interp: &Interpreter,
     heap: &Heap,
     shared: Oop,
@@ -3430,7 +3497,7 @@ pub fn shared_region_control(
 /// allocate into the region — and every allocation of the selecting execution, a constructor's
 /// included, belongs to the region from allocation on, but for the objects the runtime creates
 /// for the execution, an exception's and a value's construction storage
-/// (`Interpreter::instance_tag`). No existing object is converted (§4.5). Transactional (H.2):
+/// (`Interpreter::instance_target`). No existing object is converted (§4.5). Transactional (H.2):
 /// inside an attempt the allocations are tentative, in the attempt's chunks under the region's
 /// tag (J.7). A shared region is never sealed.
 fn select_shared_region(

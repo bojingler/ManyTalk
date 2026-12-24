@@ -23,7 +23,7 @@ use std::sync::{Arc, OnceLock};
 
 use mt_authority::Domain;
 use mt_authority::boundary::Recipient;
-use mt_authority::tm::{Location, read_version};
+use mt_authority::tm::{Conflict, Location, read_version};
 use mt_authority::{AccessMode, shared};
 use mt_boot::{
     BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
@@ -69,7 +69,12 @@ fn image_bytes() -> &'static [u8] {
 struct Semantics(Arc<Values>);
 
 impl ValueSemantics for Semantics {
-    fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
+    fn semantic_equal(
+        &self,
+        heap: &Heap,
+        a: Oop,
+        b: Oop,
+    ) -> Result<bool, mt_values::ComparisonExhausted> {
         self.0.semantic_equal(heap, a, b)
     }
 
@@ -346,7 +351,7 @@ fn an_abort_boundarys_export_copies_the_attempts_values_and_refuses_its_identiti
         s.values.semantic_hash(&s.heap, payload),
         s.values.semantic_hash(&s.heap, original)
     );
-    assert!(s.values.semantic_equal(&s.heap, payload, original));
+    assert!(s.values.semantic_equal(&s.heap, payload, original).unwrap());
     assert_eq!(s.text(s.heap.slot(d, fd::MESSAGE_TEXT)), "boom");
     // The violations: the field is omitted, never kept.
     assert_eq!(s.field(s.pin(embedding_d), "payload"), None);
@@ -601,12 +606,12 @@ fn a_read_the_attempt_cannot_keep_makes_the_export_a_retry() {
     let at_boundary = Recipient::AbortBoundary { attempt, receiving };
     assert_eq!(
         s.encode_for(&mut owner, failure, at_boundary),
-        Err(Encoded::Retry),
+        Err(Encoded::Retry(Conflict::ReadInvalidated)),
         "the projection's read at the abort boundary"
     );
     assert_eq!(
         s.encode_for(&mut owner, failure, Recipient::Repeated),
-        Err(Encoded::Retry),
+        Err(Encoded::Retry(Conflict::ReadInvalidated)),
         "the projection's read in a FailureDescription of: the attempt runs"
     );
     // The export read nothing after the read it could not keep: the read set holds the record's
@@ -636,7 +641,7 @@ fn a_read_the_attempt_cannot_keep_makes_the_export_a_retry() {
             failure,
             Recipient::AbortBoundary { attempt, receiving }
         ),
-        Err(Encoded::Retry),
+        Err(Encoded::Retry(Conflict::ReadInvalidated)),
         "the exception's own region-0 field"
     );
     let census = Session::census(&owner);
@@ -713,7 +718,7 @@ fn a_projections_bytes_are_read_unit_by_unit_in_the_attempts_view() {
             failure,
             Recipient::AbortBoundary { attempt, receiving }
         ),
-        Err(Encoded::Retry)
+        Err(Encoded::Retry(Conflict::ReadInvalidated))
     );
 }
 
@@ -812,7 +817,7 @@ fn the_export_reads_nothing_after_a_read_it_cannot_keep() {
             failure,
             Recipient::AbortBoundary { attempt, receiving }
         ),
-        Err(Encoded::Retry)
+        Err(Encoded::Retry(Conflict::ReadInvalidated))
     );
     let census = Session::census(&owner);
     assert_eq!(

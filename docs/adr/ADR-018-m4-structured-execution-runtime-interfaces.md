@@ -508,6 +508,9 @@ transaction-local grants reuse the encoding and the `PENDING_EXTERNAL` bit for t
   the world: a return only *restores* authority, and a restored verdict was never cached as a
   denial; the returning holder flushes its own caches. The borrower's writes are ordered before
   the issuer's next access by the tables' lock and the issuer's wake at join (ADR-015 H3).
+  *Amended by slice WS-RA:* removing an ordinary grant, or ending a default allocation lease (A9.1),
+  first records the global clock's position on each subdivision it gives back, so that an attempt
+  of the issuer's takes the authority under a view that contains the return (ADR-019's amendment).
 
 #### B.7 Disjoint plans and sequential lending (§4.16.3–4.16.4, §14.2)
 
@@ -665,7 +668,8 @@ the transaction, `leaseTemporaryFootprints` signals `TransactionEffectError` bef
 registration, `unregister:` of a registration a live lease depends on, `basicResize:` of an object
 with a lent range and any other layout change of borrowed storage fail with `BorrowConflict` before
 effect while a grant or an allocation lease covers the storage (B.4 step 4); lease holders have no
-structural authority; allocation into a sealed region is refused at selection (F-34.3-172).
+structural authority; allocation into a sealed region is refused at selection (F-34.3-172) and, as
+amended by slice WS-RG, at each allocation of a region sealed while it is selected.
 
 ### D. The full ledger and compound acceptance (§27.6)
 
@@ -2503,7 +2507,8 @@ departures are listed per slice.
   integers, `fromFields:`). As C.2 says, this holds under any selection, an `OwnedRegion
   allocateDuring:` included; no test of earlier stages depended on it. **Departure**: every
   *exception* the program instantiates while a lease is selected also takes the home region
-  (`Interpreter::instance_tag`, used by `basicNew` and `basicNew:`). Signalling records the
+  (`Interpreter::instance_tag`, used by `basicNew` and `basicNew:`; `instance_target` since slice
+  WS-RG). Signalling records the
   signalling `Context` in the exception (§19.11.1), which WS-A6's `exceptionSignal` refuses for
   storage under a lease (a `Context` never enters the destination's graph), so an exception
   created inside `allocateDuring:` could not otherwise be signalled; an exception holds
@@ -4750,6 +4755,119 @@ when the `ensure:` activation runs it after its receiver completed. A join, a sc
 structured operation there therefore begins with `accepts` false on both paths: the request stays
 pending, is not counted as C and cancels no child of the scope, and the owner's first cancellation
 point after the cleanup delivers it. E.5 and E.6 are unchanged.
+
+## Amendment (allocation under a region sealed or handed over; slice WS-RG, 2026-12-24)
+
+**The defect.** `AllocationDomain privateSelect:` checked the owner and the seal once, and
+`alloc_tag` answered the selected region's tag from then on. §4.12.2 asks for both at the
+allocation: "The caller must hold the region's allocation authority" and "Allocation into a sealed
+region is rejected before allocation". In 0.9.1 a block of `allocateDuring:` that sealed its region
+with `TransferUnit define:`
+
+- never ended at its next instantiation. `basicNew` alone looked at the seal and failed into its
+  method body, `self error: 'cannot instantiate ', self name`, whose `Error new` and whose
+  concatenation were refused in the same region and failed into the same body;
+- allocated copies (`shallowCopy`), the Arrays that primitives answer and the string builder's
+  growth in the sealed region;
+- and, once the unit was sent, allocated everything in the new owner's region, instantiation
+  included, where the sender could not read it; the children of a structured operation did as well.
+
+**A.7, C.2 as amended.** Under a selection every allocation the program makes is decided in one
+place, `Interpreter::selected_target`, with one look at the tables: a selected owned region admits
+it only while the process, or its actor during a turn, holds the region
+(`AllocFault::RegionNotHeld`, `OwnershipError`) and no unit seals it (`AllocFault::RegionSealed`,
+`RegionSealed`), in that order. The selection stays in force; after `unseal` the next allocation
+succeeds. `alloc_tag`, `alloc_target`, `instance_target` and `copy_target` ask it, and A9.1's
+`children_default`, before a child is accepted. A shared region, a selected lease and the holder's
+own default lease selected again are decided as before, the last two without a look (A9.6); without
+a selection nothing is asked, and `basicNew` no longer looks for a seal there. A primitive that
+fills what it allocates takes the rule of C.3 from the same answer (`new_array_to_fill`), so the
+look is not made twice.
+
+**The refusal is signalled at the send**, by `primitive_error`, as C.6's exhaustion is; the
+primitive's body does not run.
+
+**Exceptions and values.** While the region accepts allocations an exception made there is its
+member, and so is a value's construction storage until it is completed, as before. Where the region
+refuses, both go to the process's default domain (`refused_instance`), as they do under a selected
+shared region (ADR-019 J.2): the binding does not override value-construction rules (§4.12.2), a
+completed value is no member of a region, and a refusal could not be reported if its exception were
+refused as well. The class is looked at on that path alone. What reports an outcome follows the
+same rule (`reporting_tag`: a future's `Outcome`, the descriptions, a typed failure rebuilt): it is
+made by the runtime, charged to a selected lease as before, and completed at once but for the
+exception.
+
+**The restore.** `select:during:` restored the previous domain with `privateSelect:`, which refuses
+a sealed region: a region sealed, or handed over, inside a nested selection was not selected again,
+and the refusal left the block. Its cleanup now sends `privateRestore:`, the same primitive, which
+takes a region back whatever became of it (§4.12.2 "Exit"); each allocation asks. A region already
+retired with its new owner is selected as a region that admits nothing.
+
+**What stays refused.** Smalltalk code that allocates for its caller allocates under the caller's
+selection: a concatenation's and `printString`'s builder, and the argument Array of `send:with:`.
+An error whose message is built that way in such a region is therefore reported as the refusal.
+
+**Reports from a handler (the review of the slice).** A handler runs on the signaller's stack,
+before the selection is left, so in such a region its own allocations are refused, and one that
+reported a failure lost it: `TestResult >> runCase:` let the refusal out of the run, an evaluation
+answered `RegionSealed` in place of the failure. The code that reports on a program's code now
+builds the report inside `AllocationDomain reporting: [ … ]`, around the report alone, never around
+the program's code, its handlers or its cleanups. `reporting:` evaluates its block once: under the
+selection where that admits allocations, exactly as before, and in the process's default domain only
+where it refuses them. It asks first, with the primitive `allocationDomainAdmits`
+(`AllocationDomain admitsAllocation`), which answers by the decision each allocation takes
+(`Interpreter::selected_target`) and adds nothing to the path of an allocation. The condition
+matters because a report prints the program's objects, and a `printOn:` may keep a collection it
+makes in its receiver: made at home while the region admits allocations, as the slice's first form
+did, that collection made the region's unit impossible to send (`BoundaryViolation`). In a sealed
+region this remains: the collection cannot be made in the region, the owner may still store it
+there, and the unit is refused with `BoundaryViolation` while the slot holds it; 0.9.1 did not
+finish such a report. `reporting:` is used by `TestResult >> runCase:`,
+`TestRunner class >> runCase:selector:stackInto:`, the texts of `assert:equals:`, `should:raise:`
+and `shouldnt:raise:`, `ToolSession`'s `evaluationFailure:warnings:`, `failureText:` and
+`printStringOf:`, and `PackageManager`'s report on a class-side `initialize` that failed. The
+failure an actor's turn, a task or a structured child reports is encoded by the runtime and was
+kept already. A program's own handler uses `reporting:` the same way, and it makes an exception set
+before the block, since `,` allocates it. `Warning >> defaultAction` writes
+on the `Transcript` under the program's selection and is refused there.
+
+**The runtime's own objects (§4.17.1, §4.11.2, §28.2; the same review).** `transferUnitDefine` read
+the region from the descriptor in the handle's slot, asking for the classes alone. An `OwnedRegion`
+and a `RegionDescriptor` made by `basicNew` and filled by `instVarAt:put:` therefore sealed the
+process's home region, and sending the unit handed it to an actor. The sender's next exception lay
+in a region the sender could not write, so `begin_signal` was refused; `fault` built that refusal in
+the same region and signalled it in the same native call, and so on until the native stack ended. No
+way to that recursion was found without a forged object: a program holds no handle, control or
+descriptor of its home region, and an exception it made in a region it gave away is refused once,
+the refusal being made at home. `define:` now takes the region from the control the handle holds,
+which must be runtime-protected, and requires the descriptor to be that control's own
+(`Interpreter::owned_region_parts`). The same question was asked of every primitive that takes an
+object the runtime made; these had omitted it and ask now, each with one comparison of the tag, for
+`Tag::RUNTIME` on a handle and `Tag::VALUE` on a read-only descriptor:
+
+- `transferUnitUnseal`, the unit of `transferResultCreate`, and a `TransferResult` in an envelope or
+  at a settlement (`transfer_unit_parts`, `transfer_result_parts`);
+- the `TransferReceiver` of `actorSend`; `actorMessageSelector` and `actorMessageRun`; `actorClose`,
+  `actorState` and `actorControlReference` for an `ActorControl`; `childAuthorityAt`;
+- every use of a `FootprintDescriptor` (`footprint_of`, `footprintRelease`) and `regionIsSealed`;
+- `processName`, which the boundary engine's admission of a `Process basicNew:` by its class let
+  read in another process what its maker kept in the slot (0.9.1 too);
+- the destination of an `AllocationRequest`, which read any object with a slot as a descriptor: an
+  Integer there ended the run, and a `RegionControl` was taken for a region. Both are
+  `InvalidArgument`; `into:` takes an `OwnedRegion` or a `RegionDescriptor`, as it is documented. A
+  `SharedRegion`, which names a region nobody can lease, is `OwnershipError` as before.
+
+Two properties remain. The boundary engine admits an instance of a protocol class by its class
+before it looks at the tag, so a forged one crosses a boundary. Read class by class, every primitive
+that takes one of the admitted classes and reads its slots asks for the runtime's own object, or
+compares it with the active process: the slots of a forged one stay its maker's. A method of the
+class that reads its instance variables by bytecodes, as `Outcome`'s do, goes through the barrier,
+which refuses another process's object. The walk over a union's parts has no bound of its depth:
+60 000 unions nested in each other, which a program can make without forging anything, end the
+native stack; 20 000 do not.
+
+No layout and no image format changes. Allocation by an owner into a region it has lent as a whole
+is not part of this amendment.
 
 ## Implementation notes of slice WS-K73 (what an execution holds as its own, 2026-12-08)
 

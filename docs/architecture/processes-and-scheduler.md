@@ -553,7 +553,9 @@ authority (one bit per footprint id ever issued as a temporary).
 A structured child allocates, without a plan element, as fresh storage of the allocation domain its
 invoker had selected when the operation was accepted: the innermost explicit selection, the
 invoker's own default lease, or its home region (§4.3; ADR-018 amendment A9 after the Foundation
-revision of 2026-10-19; A9).
+revision of 2026-10-19; A9). While a selected owned region is sealed or no longer the invoker's, the
+operation is refused before a child is accepted, as an allocation of the invoker's is
+([part 3](ownership-and-authority.md#allocation-under-a-selected-region)).
 
 - **Delegation.** Beneath a delegable explicit lease the child's default lease is a descendant,
   charged to its quota. A nondelegable lease, and a plan's `AllocationRequest private`, give the

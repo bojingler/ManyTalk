@@ -132,7 +132,7 @@
 use mt_authority::boundary::{self, Mode, Recipient};
 use mt_authority::shared::CellError;
 use mt_authority::tm::{Conflict, VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
-use mt_authority::{Access, ModeFault};
+use mt_authority::{Access, AccessFault, ModeFault};
 use mt_core::layout::{
     class_object, exception_escape_schema as es, exception_object, failure_description as fd,
     well_known_classes as w,
@@ -218,8 +218,11 @@ pub enum Encoded {
     /// cause, a slot or unit a projection reads — could not be made consistent (its extension
     /// failed, or it met a hold beyond the wait budget), so the attempt retries instead of
     /// exporting (ADR-019 L.3, B.6, D.3, D.6; §19.2). Nothing was delivered, the minimal record
-    /// neither.
-    Retry,
+    /// neither. It carries the conflict, which decides how the attempt recovers: a family member's
+    /// `Conflict::Doomed`, a stale read its parent's view holds, retries the whole transaction
+    /// (ADR-020 E.1–E.3), since the member running again would only meet it again. A hold beyond
+    /// the wait budget is `Conflict::ReadInvalidated`.
+    Retry(Conflict),
     /// Inside an attempt only: a read through the attempt's mode could not join its read set —
     /// past the bound of a family member's, or a failed growth: a witness exhaustion (ADR-020 F.6;
     /// slice WS-X2.1) —, so nothing is exported and the attempt takes F.6's path, as for any read
@@ -268,7 +271,7 @@ impl Placement {
         request: AllocRequest,
     ) -> Result<AllocRequest, VmError> {
         Ok(match self {
-            Placement::Producer => request.with_tag(interp.alloc_tag(process)?),
+            Placement::Producer => request.with_tag(interp.reporting_tag(process)?),
             Placement::OutsideAttempt => request
                 .with_tag(interp.runtime_tag(process)?)
                 .for_runtime()
@@ -410,8 +413,9 @@ pub(crate) fn reporting_check() -> Result<(), Exhausted> {
 /// What a refused read of a shared location means for an export ([`refused`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Refused {
-    /// The attempt retries instead of exporting ([`Encoded::Retry`]; ADR-019 L.3, B.6).
-    Retry,
+    /// The attempt retries instead of exporting ([`Encoded::Retry`]; ADR-019 L.3, B.6), for the
+    /// conflict, which decides a family member's recovery (ADR-020 E.1–E.3).
+    Retry(Conflict),
     /// The read could not join the attempt's read set, a witness exhaustion: the attempt takes
     /// F.6's path instead of exporting ([`Encoded::Exhausted`]; ADR-020 F.6).
     Exhausted,
@@ -426,7 +430,8 @@ pub(crate) enum Refused {
 /// §19.2), `in_attempt` telling whether the process reads in an attempt's view:
 ///
 /// - a failed extension (`ModeFault::Conflict`: the read set could not be revalidated, or the
-///   location changed between the sample and the recheck) retries the attempt — "internal
+///   location changed between the sample and the recheck) retries the attempt for that conflict —
+///   `Conflict::Doomed`, a member's stale retained read, reaches its transaction — "internal
 ///   conflict retries do not export application failure descriptions" (§19.2). Only an
 ///   attempt's mode answers it;
 /// - a read the read set could not take (`Conflict::Exhausted`: a family member's bound, or a
@@ -449,8 +454,10 @@ pub(crate) enum Refused {
 pub(crate) fn refused(fault: ModeFault, in_attempt: bool) -> Refused {
     match fault {
         ModeFault::Conflict(Conflict::Exhausted) => Refused::Exhausted,
-        ModeFault::Conflict(_) => Refused::Retry,
-        ModeFault::Cell(CellError::Locked) if in_attempt => Refused::Retry,
+        ModeFault::Conflict(conflict) => Refused::Retry(conflict),
+        ModeFault::Cell(CellError::Locked) if in_attempt => {
+            Refused::Retry(Conflict::ReadInvalidated)
+        }
         ModeFault::Cell(CellError::Bounds | CellError::Corrupt) | ModeFault::Guard => {
             Refused::Layout
         }
@@ -471,13 +478,11 @@ pub(crate) struct Encoder<'a> {
     /// Values copied out of the aborted attempt so far (ADR-019 L.3), bounded by
     /// [`Limits::payload_nodes`].
     pub(crate) copied: usize,
-    /// A read through the attempt's mode could not be made consistent (ADR-019 L.3): the export
-    /// is a retry ([`Encoded::Retry`]) — or, with [`exhausted`](Self::exhausted), a witness
-    /// exhaustion. Either way it reads nothing more.
-    pub(crate) retry: bool,
-    /// The read could not join the attempt's read set (ADR-020 F.6): the export is
-    /// [`Encoded::Exhausted`].
-    pub(crate) exhausted: bool,
+    /// The first conflict a read or an authority of this export met ([`conflicted`]
+    /// (Self::conflicted)): the export is a retry for it ([`Encoded::Retry`]; ADR-019 L.3), or,
+    /// for `Conflict::Exhausted`, a witness exhaustion ([`Encoded::Exhausted`]; ADR-020 F.6).
+    /// Either way it reads nothing more.
+    pub(crate) conflict: Option<Conflict>,
     /// Where this export's allocations go ([`Placement::of`] the recipient, unless the boundary
     /// asked for another: [`encode_placed`]).
     placement: Placement,
@@ -499,8 +504,7 @@ impl Encoder<'_> {
             projection_nodes: 0,
             projection_bytes: 0,
             copied: 0,
-            retry: false,
-            exhausted: false,
+            conflict: None,
             placement,
             verdicts: std::cell::RefCell::new(Vec::new()),
         }
@@ -596,7 +600,7 @@ impl Encoder<'_> {
         object: Oop,
         slot: usize,
     ) -> Result<Option<Oop>, VmError> {
-        if self.retry {
+        if self.conflict.is_some() {
             return Ok(None);
         }
         let in_attempt = process.attempt.is_some();
@@ -622,7 +626,7 @@ impl Encoder<'_> {
         process: &mut Process,
         object: Oop,
     ) -> Result<Option<Vec<u8>>, VmError> {
-        if self.retry {
+        if self.conflict.is_some() {
             return Ok(None);
         }
         let in_attempt = process.attempt.is_some();
@@ -648,19 +652,26 @@ impl Encoder<'_> {
         match read {
             Ok(value) => Ok(Some(value)),
             Err(fault) => match refused(fault, in_attempt) {
-                Refused::Retry => {
-                    self.retry = true;
+                Refused::Retry(conflict) => {
+                    self.conflicted(conflict);
                     Ok(None)
                 }
                 Refused::Exhausted => {
-                    self.retry = true;
-                    self.exhausted = true;
+                    self.conflicted(Conflict::Exhausted);
                     Ok(None)
                 }
                 Refused::Unreadable => Ok(None),
                 Refused::Layout => Err(VmError::Layout(what)),
             },
         }
+    }
+
+    /// Ends the export for `conflict`, the first it meets: a read it could not make consistent or
+    /// record, or authority that came back while the attempt ran and that no view keeping its reads
+    /// can take (§3.4.1; ADR-019 C.2). The conflict travels with the export's answer to the retry
+    /// (ADR-020 E.1–E.3).
+    pub(crate) fn conflicted(&mut self, conflict: Conflict) {
+        self.conflict.get_or_insert(conflict);
     }
 
     /// `value` as the description holds it (ADR-019 L.3): itself — a reference outside the
@@ -1119,8 +1130,7 @@ pub fn encode_placed(
     let mut descriptions: Vec<usize> = Vec::new();
     let mut chain_truncated = false;
     let mut outcome: Attempt<()> = Ok(Ok(()));
-    let mut retry = false;
-    let mut exhausted = false;
+    let mut conflict = None;
     let mut current = pins.hold(interp, exception);
     let mut depth_limit: usize = usize::from(limits.causal_depth);
     let mut position = 0usize;
@@ -1134,9 +1144,8 @@ pub fn encode_placed(
         let mut encoder = Encoder::new(recipient, limits, placement);
         let encoded = encode_one(interp, heap, process, &mut encoder, current_oop);
         encoder.record_verdicts(process);
-        if encoder.retry {
-            retry = true;
-            exhausted = encoder.exhausted;
+        if encoder.conflict.is_some() {
+            conflict = encoder.conflict;
             break;
         }
         match encoded {
@@ -1162,9 +1171,8 @@ pub fn encode_placed(
         } else {
             Some(interp.nil())
         };
-        if encoder.retry {
-            retry = true;
-            exhausted = encoder.exhausted;
+        if encoder.conflict.is_some() {
+            conflict = encoder.conflict;
             break;
         }
         // A cause that cannot be read ends the chain, which says it was cut.
@@ -1182,10 +1190,10 @@ pub fn encode_placed(
         position += 1;
         current = pins.hold(interp, cause);
     }
-    let result = match outcome {
-        _ if exhausted => Ok(Encoded::Exhausted),
-        _ if retry => Ok(Encoded::Retry),
-        Ok(Ok(())) => finish_chain(
+    let result = match (conflict, outcome) {
+        (Some(Conflict::Exhausted), _) => Ok(Encoded::Exhausted),
+        (Some(conflict), _) => Ok(Encoded::Retry(conflict)),
+        (None, Ok(Ok(()))) => finish_chain(
             interp,
             heap,
             process,
@@ -1195,8 +1203,8 @@ pub fn encode_placed(
             placement,
         )
         .map(|r| r.map_or(minimal, Encoded::Description)),
-        Ok(Err(Exhausted)) => Ok(minimal),
-        Err(e) => Err(e),
+        (None, Ok(Err(Exhausted))) => Ok(minimal),
+        (None, Err(e)) => Err(e),
     };
     pins.release(interp);
     result
@@ -1230,7 +1238,7 @@ pub fn encode_for_publication(
         // A retry and a witness exhaustion are an attempt's only (ADR-019 L.3, ADR-020 F.6), and a
         // settlement exports after the attempt of a fatal end was rolled back (B.7): `Plain`
         // reads, which never ask for either.
-        Encoded::Minimal(_) | Encoded::Retry | Encoded::Exhausted => Ok(None),
+        Encoded::Minimal(_) | Encoded::Retry(_) | Encoded::Exhausted => Ok(None),
     }
 }
 
@@ -1291,7 +1299,7 @@ struct Draft {
 
 /// Encodes one exception of the chain into an unfrozen description whose `CAUSES` slot is `nil`
 /// (the caller fills the root's). Answers the description and the schema's causal limit — `nil`
-/// in place of the description once a read marked the export a retry (`Encoder::retry`), which
+/// in place of the description once a conflict ended the export (`Encoder::conflict`), which
 /// the caller checks first and delivers nothing of (ADR-019 L.3).
 fn encode_one(
     interp: &mut Interpreter,
@@ -1300,6 +1308,12 @@ fn encode_one(
     encoder: &mut Encoder<'_>,
     exception: Oop,
 ) -> Attempt<(Oop, Option<usize>)> {
+    // The fields of the exception, or of a cause, are read by trusted access: an attempt's view
+    // must contain the event that last gave its storage back (§3.4.1; ADR-019 C.2).
+    if let Err(conflict) = mt_interp::local_grants::view_of(interp, heap, process, exception) {
+        encoder.conflicted(conflict);
+        return Ok(Ok((interp.nil(), None)));
+    }
     let class = interp.class_of(heap, exception)?;
     let class_name = rt_slot(heap, class, class_object::NAME)?;
     let schema = schema_of(interp, heap, class)?;
@@ -1371,7 +1385,7 @@ fn encode_one(
         for i in 0..count {
             // A read that could not be made consistent ends the export (ADR-019 L.3): the
             // attempt retries, and nothing more is read or built.
-            if encoder.retry {
+            if encoder.conflict.is_some() {
                 break;
             }
             let schema = pins.get(interp, schema_h);
@@ -1421,7 +1435,7 @@ fn encode_one(
     let result = match filled {
         // The export retries (ADR-019 L.3; `encode` delivers nothing of it): no description is
         // built for a view the attempt cannot keep.
-        Ok(Ok(())) if encoder.retry => Ok(Ok(interp.nil())),
+        Ok(Ok(())) if encoder.conflict.is_some() => Ok(Ok(interp.nil())),
         Ok(Ok(())) => {
             let origin = encoder.limits.origin.unwrap_or(process.pid);
             build_description(
@@ -1699,10 +1713,20 @@ pub fn prim_encode(
         return fail();
     }
     // The encoder reads by trusted access: the caller must hold read authority itself.
-    if mt_interp::local_grants::resolve_object_of(interp, heap, process, exception, Access::Read)
-        .is_err()
+    match mt_interp::local_grants::resolve_object_of(interp, heap, process, exception, Access::Read)
     {
-        return fail();
+        Ok(_) => {}
+        // Authority that came back while the attempt ran, which no view of it can take with its
+        // reads (§3.4.1; ADR-019 C.2, B.6): the attempt's retry, not the primitive's failure.
+        Err(AccessFault::Conflict(conflict)) => {
+            return Ok(PrimResult::Control(interp.retry_attempt_for(
+                heap,
+                process,
+                RetryWait::None,
+                Some(conflict),
+            )));
+        }
+        Err(_) => return fail(),
     }
     match encode(
         interp,
@@ -1717,10 +1741,11 @@ pub fn prim_encode(
         // A read of a shared location through the attempt's mode — a field of a region-0 or
         // shared region's exception or cause, a slot a projection reads (WS-X1.2) — could not be
         // made consistent (ADR-019 L.3, C.11, D.3, D.6): inside an attempt it retries (B.6),
-        // internal conflict recovery rather than the primitive's failure. Outside an attempt
+        // internal conflict recovery rather than the primitive's failure, for the conflict the
+        // read met, which decides a family member's recovery (ADR-020 E.1–E.3). Outside an attempt
         // `Plain` never asks for a retry.
-        Encoded::Retry if process.attempt.is_some() => Ok(PrimResult::Control(
-            interp.retry_attempt(heap, process, RetryWait::None),
+        Encoded::Retry(conflict) if process.attempt.is_some() => Ok(PrimResult::Control(
+            interp.retry_attempt_for(heap, process, RetryWait::None, Some(conflict)),
         )),
         // A read that could not join the attempt's read set (ADR-020 F.6; slice WS-X2.1): F.6's
         // path, which no retry recovers — an outer attempt aborts without one, a member hands in
@@ -1728,7 +1753,7 @@ pub fn prim_encode(
         Encoded::Exhausted if process.attempt.is_some() => Ok(PrimResult::Control(
             interp.retry_attempt_for(heap, process, RetryWait::None, Some(Conflict::Exhausted)),
         )),
-        Encoded::Retry | Encoded::Exhausted => fail(),
+        Encoded::Retry(_) | Encoded::Exhausted => fail(),
     }
 }
 
@@ -1809,7 +1834,11 @@ mod tests {
             Conflict::CodeChanged,
             Conflict::Doomed,
         ] {
-            assert_eq!(refused(ModeFault::Conflict(conflict), true), Refused::Retry);
+            assert_eq!(
+                refused(ModeFault::Conflict(conflict), true),
+                Refused::Retry(conflict),
+                "the conflict travels: it decides a family member's recovery"
+            );
         }
         assert_eq!(
             refused(ModeFault::Conflict(Conflict::Exhausted), true),
@@ -1817,7 +1846,7 @@ mod tests {
         );
         assert_eq!(
             refused(ModeFault::Cell(CellError::Locked), true),
-            Refused::Retry
+            Refused::Retry(Conflict::ReadInvalidated)
         );
         assert_eq!(
             refused(ModeFault::Cell(CellError::Locked), false),
@@ -1832,10 +1861,7 @@ mod tests {
             }
         }
         assert_eq!(
-            refused(
-                ModeFault::Access(mt_authority::AccessFault::Suspended),
-                true
-            ),
+            refused(ModeFault::Access(AccessFault::Suspended), true),
             Refused::Unreadable
         );
         for error in [CellError::Bounds, CellError::Corrupt] {

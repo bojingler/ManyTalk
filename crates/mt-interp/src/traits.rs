@@ -3,6 +3,7 @@
 
 use mt_core::{Branch, Oop, ServiceId, Tag, WorkerId};
 use mt_heap::{Heap, Roots};
+use mt_values::ComparisonExhausted;
 
 /// Why a completion was refused (§1.9.1); the primitive then fails and the Smalltalk body
 /// signals `ValueConstructionError`.
@@ -18,8 +19,10 @@ pub enum CompletionFailure {
 /// implements this; [`StubValues`] stands in until it is wired at integration.
 pub trait ValueSemantics {
     /// `=` / `==` for a value receiver `a`: descriptor-driven equality or the privileged domain
-    /// relation (§1.7.3, §1.8); never dispatches to methods. `b` may be anything.
-    fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool;
+    /// relation (§1.7.3, §1.8); never dispatches to methods. `b` may be anything. An error when the
+    /// native working storage of a large comparison cannot be reserved, which the send makes the
+    /// existing out-of-memory of ([`VmError::Allocation`](crate::VmError::Allocation)).
+    fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> Result<bool, ComparisonExhausted>;
     /// The definitive semantic hash of a value (§1.7.5); for a completed heap value this is the
     /// hash cached in its header.
     fn semantic_hash(&self, heap: &Heap, value: Oop) -> u32;
@@ -64,24 +67,24 @@ impl StubValues {
 }
 
 impl ValueSemantics for StubValues {
-    fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
+    fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> Result<bool, ComparisonExhausted> {
         if a == b {
-            return true;
+            return Ok(true);
         }
         if !(a.is_reference() && b.is_reference()) {
-            return false;
+            return Ok(false);
         }
         if heap.class_index(a) != heap.class_index(b) || heap.format(a) != heap.format(b) {
-            return false;
+            return Ok(false);
         }
-        match heap.format(a) {
+        Ok(match heap.format(a) {
             mt_core::Format::Bytes => heap.bytes(a) == heap.bytes(b),
             mt_core::Format::Words => {
                 heap.len(a) == heap.len(b)
                     && (0..heap.len(a)).all(|i| heap.word(a, i) == heap.word(b, i))
             }
             _ => false,
-        }
+        })
     }
 
     fn semantic_hash(&self, heap: &Heap, value: Oop) -> u32 {

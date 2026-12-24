@@ -13,6 +13,10 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### Under the hood
 
+- **Main's 0.9.2 merged** (D215): formats as before, so an image of the branch runs as it is, and
+  the kernel's fixes come with a rebuilt one. Main's comparison of two values no longer recurses
+  over their nesting; the rule for stand-ins — two of one remote object are identical (ADR-T01
+  D.4) — moved into its look at a pair, with a test in both forms of the walk.
 - **Main's 0.9.1 merged** (D211 to D213): image format 2 and runtime layout 13 stay, so an image of
   the branch runs as it is; the kernel's fixes come with a rebuilt one. Nothing in the extension
   cancels a process, and its cleanups are short, so D211 and D212 change no answer of a home.

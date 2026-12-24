@@ -634,9 +634,8 @@ pub fn global_bound_classes<M: Mode>(
     }
     let mark = interp.scratch.len();
     interp.scratch.extend_from_slice(&found);
-    let rule = interp.fill_rule(process);
-    let array = interp.new_array(heap, process, found.len());
-    let result = array.and_then(|array| {
+    let array = interp.new_array_to_fill(heap, process, found.len());
+    let result = array.and_then(|(array, rule)| {
         for j in 0..found.len() {
             let class = interp.scratch[mark + j];
             interp.fill_slot(heap, rule, array, j, class)?;
@@ -663,8 +662,7 @@ pub fn linked_classes_by_name(
     let Some(order) = crate::class_order::sorted_linked_classes(interp, heap)? else {
         return Ok(PrimResult::Fail);
     };
-    let rule = interp.fill_rule(process);
-    let array = interp.new_array(heap, process, order.classes.len())?;
+    let (array, rule) = interp.new_array_to_fill(heap, process, order.classes.len())?;
     for (i, &index) in order.classes.iter().enumerate() {
         let class = heap
             .classes()
@@ -961,8 +959,7 @@ pub fn compiler_warnings(
         Ok(warnings) => warnings,
         Err(_) => return Ok(PrimResult::Fail),
     };
-    let rule = interp.fill_rule(process);
-    let result = interp.new_array(heap, process, warnings.len())?;
+    let (result, rule) = interp.new_array_to_fill(heap, process, warnings.len())?;
     let mark = interp.scratch.len();
     interp.scratch.push(result);
     for (i, warning) in warnings.iter().enumerate() {

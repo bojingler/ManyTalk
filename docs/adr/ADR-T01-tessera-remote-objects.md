@@ -850,6 +850,11 @@ the stand-in's runtime layout version record the header and the layout.
   `semantic_equal` answers the same for two identity components of a value's key, so that `==`
   implies `=` for a value holding a stand-in too (`stand_ins_identical`). The `sendSpecial` fast
   path is unchanged: equal words are identical, anything else involving a heap object sends `==`.
+  *Since main's 0.9.2* (merged 2026-12-24; ADR-001's amendment of slice WS-EQ) both relations walk
+  the parts of two values without recursion to their depth, one look at a pair at a time: the look
+  at a pair with an identity object in it answers by the bodies (`stand_ins_look`), in either form
+  of the walk. The walk merges parts it finds alike, which asks an equivalence of the look, and the
+  equality of two bodies is one.
 - **The boundary engine** (`mt_authority::boundary`, `classify`): a stand-in passes and stops the
   walk before the class rules, wherever an `ActorReference` does; a stand-in the aborted attempt
   allocated is refused at the abort boundary as every protocol object is (rule 0), which an

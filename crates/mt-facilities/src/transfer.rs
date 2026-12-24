@@ -7,40 +7,21 @@
 //! transaction (§16.6: transfer-unit definition and dissolution), refused by the effect gate
 //! before their functions run.
 
-use mt_authority::{RegionId, UnitId};
-use mt_core::layout::{
-    owned_region_object, region_descriptor_object, transfer_unit as tu, well_known_classes as w,
-};
-use mt_core::{Oop, Tag};
+use mt_core::Tag;
+use mt_core::layout::{transfer_unit as tu, well_known_classes as w};
 use mt_heap::Heap;
 use mt_interp::{Interpreter, PrimCall};
 use mt_process::Process;
 
-use crate::support::{
-    Out, Pins, fail, is_nil, is_well_known, ret, rt_int, rt_set_slot, rt_slot, small,
-};
-
-/// The region a `RegionDescriptor` names.
-fn region_of_descriptor(
-    interp: &Interpreter,
-    heap: &Heap,
-    descriptor: Oop,
-) -> Result<Option<RegionId>, mt_interp::VmError> {
-    if is_nil(interp, descriptor)
-        || !descriptor.is_reference()
-        || !heap.format(descriptor).holds_oops()
-        || heap.len(descriptor) < region_descriptor_object::REGION_ID + 1
-    {
-        return Ok(None);
-    }
-    let id = rt_int(heap, descriptor, region_descriptor_object::REGION_ID)?;
-    Ok(u32::try_from(id).ok().map(RegionId))
-}
+use crate::support::{Out, Pins, fail, is_well_known, ret, rt_set_slot, small};
 
 /// `TransferUnit class >> define: anOwnedRegion` (§4.17.1; ADR-011 C.4): the region must be
 /// owned by the current process and unsealed (`tables.seal`); answers the read-only descriptor
 /// naming the region and the unit id. Fails (the body signals `OwnershipError`, `RegionSealed`
-/// or `TransactionEffectError`) otherwise, and before any effect.
+/// or `TransactionEffectError`) otherwise, and before any effect. The region is the one the
+/// handle's runtime-protected control names (`Interpreter::owned_region_parts`; slice WS-RG): a
+/// handle over a descriptor its maker filled sealed the process's home region, whose transfer left
+/// the process without a region it could signal an error in. Such a handle is `OwnershipError`.
 pub fn unit_define(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -61,15 +42,18 @@ pub fn unit_define(
             "a shared region and its objects never become a transfer unit (§4.14.5)",
         );
     }
-    if !is_well_known(interp, heap, owned, w::OWNED_REGION)
-        || heap.len(owned) < owned_region_object::DESCRIPTOR + 1
-        || process.txn.is_some()
-    {
+    if !is_well_known(interp, heap, owned, w::OWNED_REGION) || process.txn.is_some() {
         return fail();
     }
-    let descriptor = rt_slot(heap, owned, owned_region_object::DESCRIPTOR)?;
-    let Some(region) = region_of_descriptor(interp, heap, descriptor)? else {
-        return fail();
+    let Some((region, descriptor)) = interp.owned_region_parts(heap, owned) else {
+        return crate::support::signal_named(
+            interp,
+            heap,
+            process,
+            call,
+            "OwnershipError",
+            "define: takes an OwnedRegion the runtime made, with its own descriptor and control",
+        );
     };
     let Some(unit_class) = interp.well_known_class(w::TRANSFER_UNIT) else {
         return fail();
@@ -126,16 +110,7 @@ pub fn unit_unseal(
     call: &PrimCall,
 ) -> Out {
     let unit_object = call.receiver(process);
-    if !is_well_known(interp, heap, unit_object, w::TRANSFER_UNIT)
-        || heap.len(unit_object) < tu::SLOT_COUNT
-    {
-        return fail();
-    }
-    let descriptor = rt_slot(heap, unit_object, tu::REGION)?;
-    let Some(region) = region_of_descriptor(interp, heap, descriptor)? else {
-        return fail();
-    };
-    let Ok(unit) = u32::try_from(rt_int(heap, unit_object, tu::UNIT)?) else {
+    let Some((region, unit)) = interp.transfer_unit_parts(heap, unit_object) else {
         return fail();
     };
     if !interp.authority.owns(&process.authority, region) {
@@ -148,7 +123,7 @@ pub fn unit_unseal(
     {
         return fail();
     }
-    match interp.authority.unseal(region, UnitId(unit)) {
+    match interp.authority.unseal(region, unit) {
         Ok(()) => ret(unit_object),
         Err(_) => fail(),
     }

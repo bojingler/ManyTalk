@@ -194,6 +194,64 @@ pub enum SubdivisionKind {
     Default(mt_core::Pid),
 }
 
+/// Where on the global version clock ([`crate::shared::GVC`]) authority over a subdivision's
+/// storage last came back to those it was withheld from, by an event of another execution (§3.4.1;
+/// ADR-019 C.2): the return of an ordinary grant, the end of an allocation lease, a unit's
+/// acceptance by an actor. An attempt that takes the authority afterwards does so under a view that
+/// contains the event (`AuthorityTables::returned_since`, `AccessMode::takes_authority`).
+///
+/// A position is the clock's value at the event plus one, what an ordinary shared write at that
+/// moment would release its orec at; 0 is no event. Two are kept, since the return of a read-only
+/// grant gives back the right to write alone. They are atomics because a default allocation lease
+/// ends under the tables' read lock. They live and go with the subdivision's record, two words of
+/// 64 bits that never wrap, and no image holds them: no attempt spans a save.
+#[derive(Debug, Default)]
+pub struct ReturnPositions {
+    reads: AtomicU64,
+    writes: AtomicU64,
+}
+
+impl ReturnPositions {
+    /// Records an event that gives back the right to write and, unless `writes_only`, the right to
+    /// read. The caller calls it after the last access under the authority that ends and before
+    /// the authority it gives back is usable: before the grant, the lease's `live` or the region's
+    /// domain changes. The clock is read sequentially consistent (ADR-019 D.3's argument, the
+    /// event's read of the clock in the place of a write's). Allocation-free, no tick.
+    pub(crate) fn record(&self, writes_only: bool) {
+        let position = crate::shared::GVC.load(Ordering::SeqCst) + 1;
+        if !writes_only {
+            self.reads.fetch_max(position, Ordering::AcqRel);
+        }
+        self.writes.fetch_max(position, Ordering::AcqRel);
+    }
+
+    /// The position since which `op` is given back, 0 when no event gave it.
+    pub fn since(&self, op: Access) -> u64 {
+        match op {
+            Access::Read => self.reads.load(Ordering::Acquire),
+            Access::Write => self.writes.load(Ordering::Acquire),
+        }
+    }
+}
+
+impl Clone for ReturnPositions {
+    fn clone(&self) -> ReturnPositions {
+        ReturnPositions {
+            reads: AtomicU64::new(self.since(Access::Read)),
+            writes: AtomicU64::new(self.since(Access::Write)),
+        }
+    }
+}
+
+impl PartialEq for ReturnPositions {
+    fn eq(&self, other: &ReturnPositions) -> bool {
+        self.since(Access::Read) == other.since(Access::Read)
+            && self.since(Access::Write) == other.since(Access::Write)
+    }
+}
+
+impl Eq for ReturnPositions {}
+
 /// A subdivision of a region: the unit of ownership tagging.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Subdivision {
@@ -215,6 +273,9 @@ pub struct Subdivision {
     /// retired default subdivision leaves its parent's list lazily, so retiring stays O(1)
     /// amortised).
     pub retired_children: u32,
+    /// Where on the global version clock authority over its storage last came back by an event of
+    /// another execution (§3.4.1; ADR-019 C.2).
+    pub returned: ReturnPositions,
 }
 
 /// The region a retired subdivision belongs to: none (ADR-017 H). A tag of a saved image that no
@@ -1010,6 +1071,7 @@ impl AuthorityTables {
                 range_grants: 0,
                 valid: true,
                 retired_children: 0,
+                returned: ReturnPositions::default(),
             },
         );
         if let Some(p) = parent {
@@ -1159,6 +1221,31 @@ impl AuthorityTables {
     #[inline(never)]
     fn batched_record(&self, index: u32) -> Option<&Subdivision> {
         self.batch_slot(index)?.record()
+    }
+
+    /// Records at `sub` that an event of the running execution gives back authority over its
+    /// storage and everything beneath it ([`ReturnPositions::record`], which says when to call
+    /// it); nothing for a retired subdivision, whose storage nobody reaches.
+    pub(crate) fn record_return(&self, sub: SubdivisionId, writes_only: bool) {
+        if let Some(record) = self.subdivision(sub.tag()) {
+            record.returned.record(writes_only);
+        }
+    }
+
+    /// The newest position at which authority for `op` over storage tagged `tag` came back by an
+    /// event of another execution (§3.4.1; ADR-019 C.2; [`ReturnPositions`]), over its subdivision
+    /// and the ones above it, since a grant of a subtree, a lease's consolidation and a unit's
+    /// acceptance each give back everything beneath their subdivision; 0 when none did. An attempt
+    /// asks after an admitting verdict, on the barrier's slow path: the position was stored before
+    /// the authority was given back, so an access that was admitted because of the event finds it.
+    pub fn returned_since(&self, tag: Tag, op: Access) -> u64 {
+        let mut newest = 0;
+        let mut at = self.subdivision(tag);
+        while let Some(record) = at {
+            newest = newest.max(record.returned.since(op));
+            at = record.parent.and_then(|p| self.subdivision(p.tag()));
+        }
+        newest
     }
 
     fn subdivision_mut(&mut self, id: SubdivisionId) -> &mut Subdivision {
@@ -2604,7 +2691,11 @@ impl AuthorityTables {
         if r.sealed != Some(unit) || r.escrow.is_some() {
             return Err(ErrorCategory::TransferStateError);
         }
-        r.domain = recipient;
+        // §3.4.1, ADR-019 C.2: the recipient may be an actor whose turn runs an attempt now.
+        self.record_return(SubdivisionId(self.root_tag(region).0), false);
+        if let Some(r) = self.regions.get_mut(&region.0).map(|e| &mut e.region) {
+            r.domain = recipient;
+        }
         Ok(())
     }
 
@@ -2794,6 +2885,7 @@ mod tests {
             Err(ErrorCategory::OwnershipError),
             "not the owner"
         );
+        assert_eq!(t.returned_since(tag, Access::Read), 0, "nothing moved");
         assert_eq!(
             t.transfer_to(unit_region, unit, 3, Domain::Actor(actor(7))),
             Ok(())
@@ -2806,6 +2898,10 @@ mod tests {
         let turn = AuthorityContext::for_turn(8, unit_region, SubdivisionId(tag.0), actor(7));
         assert_eq!(t.check(&turn, tag, Access::Write), Ok(()));
         assert!(t.is_sealed(tag));
+        // §3.4.1, ADR-019 C.2: an attempt a turn of the actor runs takes the unit past the event.
+        for op in [Access::Read, Access::Write] {
+            assert!(t.returned_since(tag, op) > 0);
+        }
         assert_eq!(t.unseal(unit_region, unit), Ok(()));
     }
 
@@ -3738,6 +3834,7 @@ mod reissue_tests {
                 range_grants: 0,
                 valid: true,
                 retired_children: 0,
+                returned: ReturnPositions::default(),
             }),
             "a fresh record"
         );

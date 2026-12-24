@@ -156,7 +156,8 @@ to 64 slots ascending and a larger table in seven lanes, slots 1, 8, 15 and so o
   creation, the creator's dynamic bindings, which escape first, its allocations global while it
   runs, no freeze. The audit read the rows in the census's ranking (WS-GC3: the administrator's
   recorded MCP sequence and the image suite) and gave 77 rows `Safe` (78 with WS-Y3's
-  `collectLocalGarbage`, 125 with WS-Y3b's reads of the suite's hottest freezes; `Handover` for
+  `collectLocalGarbage`, 125 with WS-Y3b's reads of the suite's hottest freezes, 126 with WS-RG's
+  `allocationDomainAdmits`; `Handover` for
   `childCreate`, `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate` and
   `regionCreate`)
   and 2 `EscapeArgs` (`actorSend`, `sharedAtPut`), each with the reason its code gives in

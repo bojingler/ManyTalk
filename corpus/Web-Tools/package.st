@@ -37,7 +37,8 @@ its structured operations' members); RecordingConnection is its
 test double, RecordingFiles the writer's, ToolView a view of the page that registered what it shows (since slice WS-MV2; ADR-035 K.2, K.3: changes.watch, the bases of the editors, changes.list, changes.versions, changes.marks and the listener's activity), ToolSessionActorFixture an actor its tests use,
 ToolSessionEditFixture and ToolSessionValueFixture the classes its editing tests change, and
 ToolSessionInspectFixture the holder and the keeper actor of the inspector's checks;
-LastingCleanupFixture is a cleanup that goes on until a test releases it (slice WS-LIM). Since slice
+LastingCleanupFixture is a cleanup that goes on until a test releases it (slice WS-LIM), and
+ToolSessionRegionFixture prints inside a region that admits no allocation (slice WS-RG). Since slice
 WS-MC2 (ADR-035 E.3) test.run runs SUnit tests in the live image, in a turn of the session's
 evaluator, with TestRunner's selection, limit and hygiene; WebTools' serving entries mark the
 image served (TestCase class >> beServed), where runSchedule:during: skips."

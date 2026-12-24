@@ -1463,7 +1463,7 @@ fn scaled_decimals_are_found_by_class_and_their_scale_is_bounded() {
     heap.set_slot(literal, 2, Oop::small_integer(1001).unwrap());
     let values = restore_values(heap, &opened.roots).unwrap();
     assert!(values.number_of(heap, literal).is_none());
-    assert!(values.semantic_equal(heap, literal, literal));
+    assert!(values.semantic_equal(heap, literal, literal).unwrap());
     heap.set_slot(literal, 2, scale);
     assert!(values.number_of(heap, literal).is_some());
     assert!(restore_values(heap, &opened.roots).is_ok());
@@ -1602,11 +1602,12 @@ fn descriptors_and_state_come_from_mt_values() {
     );
     // Symbols are equal by identity and by mt-values' semantic equality.
     let a = view.find_symbol("x").unwrap();
-    assert!(opened.values.semantic_equal(heap, a, a));
+    assert!(opened.values.semantic_equal(heap, a, a).unwrap());
     assert!(
         !opened
             .values
             .semantic_equal(heap, a, view.find_symbol("y").unwrap())
+            .unwrap()
     );
 }
 

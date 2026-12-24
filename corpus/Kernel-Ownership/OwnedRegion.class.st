@@ -4,7 +4,8 @@ inside a turn). Creation establishes my descriptor and my owner-bound RegionCont
 as one acceptance (§4.12.1); it is forbidden inside a transaction.
 
 allocateDuring: selects me as the dynamic default allocation domain of the current process for
-the duration of the block (§4.12.2); the binding is restored on every exit by AllocationDomain.
+the duration of the block (§4.12.2); the binding is restored on every exit by AllocationDomain,
+whose comment tells what is refused once the block seals me or hands me over.
 registerSubregionContaining:, registerRangeOf:from:length: and registerDisjointRanges: are
 the structural registrations of §4.13, delegated to my control capability, which checks that the
 caller holds the authority; registeredFootprints lists the registrations currently established

@@ -29,6 +29,19 @@ Instrumentation follows authority (Foundation §3.4.1, as revised on 2026-10-19;
 - **Needs none:** process-owned, actor-owned and borrowed storage, which is single-writer for an
   attempt; and sealed class-side and global bindings (ADR-014), which are immutable.
 
+**Authority that comes back during an attempt** (ADR-019's amendment of slice WS-RA). Another
+execution can give an attempt owner-only storage after it began. Three such events are treated: the
+return of a borrow, the return of an allocation lease, and the acceptance of a message whose unit
+becomes the property of the actor whose turn runs the attempt. The event leaves its clock position
+on the storage's subdivision. The attempt's first access afterwards compares it with the read
+version and, if it is later, extends the view past it as a shared read does (sample, revalidate,
+raise), or retries. The storage enters no read set. Closed children do the same with their own read
+version, bulk primitives through `resolve_object_in`, and the failure export through
+`local_grants::view_of`. A transaction-local grant's return records nothing, since the family's
+order places it. The amendment names three cases that are not covered: an attempt that handles
+`AccessSuspended` and then repeats the access, the return of a read-only sub-lease of a
+`SharedStorage` to its exclusive holder, and a value another execution completes in place.
+
 There is one TM in both executors (ADR-019). Mode-specialised dispatch (`Plain` and `InAttempt`;
 [part 3](ownership-and-authority.md#attempt-modes)) decides how a store or a conflict is treated;
 there is no `TxPolicy` trait (ADR-019).
@@ -538,9 +551,13 @@ The failure export reads what the execution that fails sees (§19.2; ADR-019 L.3
   the rest. A settlement exports after B.7 rolled the attempt back, and ordinary execution has no
   record, so both read `Plain`'s committed values.
 - **Retry.** A read that cannot be made consistent — a failed extension, or inside an attempt a
-  hold that outlasted the wait budget (D.6) — marks the export a retry (`failure::refused`). The
-  encoder reads and builds nothing more, `encode` answers `Encoded::Retry` and `mt_tx::export`
-  `Export::Retry`, the boundary retries the attempt, and the next attempt's export delivers.
+  hold that outlasted the wait budget (D.6) — marks the export a retry (`failure::refused`), and so
+  does owner-only storage that came back during the attempt and that no consistent view can take.
+  The encoder reads and builds nothing more, `encode` answers `Encoded::Retry` and `mt_tx::export`
+  `Export::Retry`, each with the conflict met; the boundary retries for it, and the next attempt's
+  export delivers. The conflict decides a closed child's recovery: `Conflict::Doomed`, a stale read
+  its parent's view holds, begins the whole transaction again, as a code change does; any other
+  runs the child again.
 - **References.** A reference read out of a shared location, possibly out of the redo buffer,
   meets the boundary engine's verdicts like any other. One into the aborted attempt's chunks makes
   a `#survivingReference` field a violation, so the delivery is descriptive and is described by a

@@ -102,7 +102,7 @@
 //! (§16.7.2), and an object the producer may not read, or whose access a grant coordinates, is
 //! described `#unreadable`. A slot that cannot be read marks the description unreadable.
 
-use mt_authority::Access;
+use mt_authority::{Access, AccessFault};
 use mt_core::layout::{
     association_object, class_object, export_projection as ep, projected_description as pd,
     well_known_classes as w,
@@ -204,14 +204,6 @@ macro_rules! attempt {
 fn table_walk(slots: usize) -> impl Iterator<Item = usize> {
     let lanes = if slots <= 64 { 1 } else { 7 };
     (0..lanes).flat_map(move |lane| (lane..slots).step_by(lanes))
-}
-
-/// Whether the failing execution may read `object` (§19.11.5): the producer's authority. No read
-/// of a location, so nothing joins an attempt's read set here: authority is not snapshot data
-/// (§16.7.2), and an object a grant coordinates or suspends for the producer reads as unreadable
-/// rather than waiting (ADR-019 F.3, I.1).
-fn readable(interp: &Interpreter, heap: &Heap, process: &mut Process, object: Oop) -> bool {
-    mt_interp::local_grants::resolve_object_of(interp, heap, process, object, Access::Read).is_ok()
 }
 
 /// The safe class name of `object`: its class record's name Symbol (`#'Foo class'` for a
@@ -427,7 +419,7 @@ impl Encoder<'_> {
             draft.truncate("nodes");
             return self.build(interp, heap, process, pins, &draft);
         }
-        if !readable(interp, heap, process, object) {
+        if !self.readable(interp, heap, process, object) {
             draft.marks |= pd::MARK_UNREADABLE;
             return self.build(interp, heap, process, pins, &draft);
         }
@@ -671,6 +663,39 @@ impl Encoder<'_> {
         self.frozen_array(interp, heap, process, pins, &encoded)
     }
 
+    /// Whether the failing execution may read `object` (§19.11.5): the producer's authority. No
+    /// read of a location, so nothing joins an attempt's read set here: authority is not snapshot
+    /// data (§16.7.2), and an object a grant coordinates or suspends for the producer reads as
+    /// unreadable rather than waiting (ADR-019 F.3, I.1). Authority that came back during the
+    /// attempt and that no consistent view of it can take (§3.4.1; ADR-019 C.2) marks the export a
+    /// retry, as a read that cannot be made consistent does, never an unreadable object; an export
+    /// that met a conflict before asks for nothing more.
+    fn readable(
+        &mut self,
+        interp: &Interpreter,
+        heap: &Heap,
+        process: &mut Process,
+        object: Oop,
+    ) -> bool {
+        if self.conflict.is_some() {
+            return false;
+        }
+        match mt_interp::local_grants::resolve_object_of(
+            interp,
+            heap,
+            process,
+            object,
+            Access::Read,
+        ) {
+            Ok(_) => true,
+            Err(AccessFault::Conflict(conflict)) => {
+                self.conflicted(conflict);
+                false
+            }
+            Err(_) => false,
+        }
+    }
+
     /// The indices of the slots of `array` — a hashed collection's table — that hold anything but
     /// nil, in the order the collection's own `do:` supplies them (`table_walk`), each slot read as
     /// [`Encoder::field`] reads it (ADR-019 C.11, J.3, L.3: through the mode for a region-0 or
@@ -778,7 +803,7 @@ impl Encoder<'_> {
                         if !array.is_reference() || !heap.format(array).holds_oops() {
                             return Ok(Ok(()));
                         }
-                        if !readable(interp, heap, process, array) {
+                        if !self.readable(interp, heap, process, array) {
                             draft.marks |= pd::MARK_UNREADABLE;
                             return Ok(Ok(()));
                         }
@@ -796,7 +821,7 @@ impl Encoder<'_> {
                         else {
                             return Ok(Ok(()));
                         };
-                        if !readable(interp, heap, process, array) {
+                        if !self.readable(interp, heap, process, array) {
                             draft.marks |= pd::MARK_UNREADABLE;
                             return Ok(Ok(()));
                         }
@@ -827,7 +852,7 @@ impl Encoder<'_> {
                 else {
                     return Ok(Ok(()));
                 };
-                if !readable(interp, heap, process, array) {
+                if !self.readable(interp, heap, process, array) {
                     draft.marks |= pd::MARK_UNREADABLE;
                     return Ok(Ok(()));
                 }
@@ -891,7 +916,7 @@ impl Encoder<'_> {
                     if !buffer.is_reference() || heap.format(buffer) != Format::Bytes {
                         return Ok(Ok(()));
                     }
-                    if !readable(interp, heap, process, buffer) {
+                    if !self.readable(interp, heap, process, buffer) {
                         draft.marks |= pd::MARK_UNREADABLE;
                         return Ok(Ok(()));
                     }

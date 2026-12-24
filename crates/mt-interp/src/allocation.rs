@@ -21,6 +21,15 @@
 //! home region's, whatever is selected, so nothing that holds the process's private state ever
 //! becomes destination-owned.
 //!
+//! **A selected owned region** (§4.12.2; the notes of slice WS-RG). The process may seal the region
+//! it selected into a transfer unit, and hand it over, while it is selected, so each allocation the
+//! program makes asks again, in one place (`Interpreter::selected_target`) and with one look at
+//! the tables: refused before allocation while the region is sealed ([`AllocFault::RegionSealed`])
+//! or once it is no longer the process's ([`AllocFault::RegionNotHeld`]), the selection left in
+//! force, the exception signalled at the send (`Interpreter::primitive_error`). An exception and
+//! a value's construction storage the region refuses go to the default domain, so a refusal can be
+//! signalled and handled under the same selection.
+//!
 //! **Fills** (C.3, the amendment of ADR-002's trusted-write rule). Storage allocated under a live
 //! fresh subdivision is the destination's from allocation on, so a primitive that fills an object
 //! it allocated with `alloc_tag` validates each reference it stores while a lease is selected
@@ -39,8 +48,9 @@
 
 use mt_authority::tm::{Decider, VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
 use mt_authority::{
-    AllocationGrantRequest, AllocationRefusal, AuthorityContext, FootprintId, FreshHolder,
-    GrantRefusal, GrantRequest, Resolution, Selection, TagSpaceExhausted, validate_store,
+    AllocationGrantRequest, AllocationRefusal, AuthorityContext, Domain, FootprintId, FreshHolder,
+    GrantRefusal, GrantRequest, Principal, RegionId, Resolution, Selection, TagSpaceExhausted,
+    validate_store,
 };
 use mt_core::layout::{allocation_lease as al, well_known_classes};
 use mt_core::{LeaseIdx, Oop, Pid, Tag};
@@ -73,6 +83,43 @@ pub struct LeaseHandle {
     /// Whether the handle is its holder's default allocation lease's (`KIND` `#default`,
     /// ADR-018 A9.4), which the tables know by its holder.
     pub default: bool,
+}
+
+/// Where an allocation the program makes goes ([`Interpreter::alloc_target`]; §4.12.2): the tag
+/// the object carries, and what kind of storage that is, which decides how a primitive fills it
+/// ([`Interpreter::fill_rule`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AllocTarget {
+    /// The tag the object is allocated with.
+    pub tag: Tag,
+    /// What the storage is.
+    domain: TargetDomain,
+}
+
+/// The kinds of storage an [`AllocTarget`] names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TargetDomain {
+    /// The process's own: its default domain, or an owned region it holds.
+    Own,
+    /// A shared region of ordinary objects (ADR-019 J.2).
+    Shared,
+    /// Fresh storage of a selected allocation lease into this region (ADR-018 C.2).
+    Lease(RegionId),
+}
+
+impl AllocTarget {
+    /// Storage of the process's own, tagged `tag`.
+    fn own(tag: Tag) -> AllocTarget {
+        AllocTarget {
+            tag,
+            domain: TargetDomain::Own,
+        }
+    }
+
+    /// Whether the storage is a shared region's of ordinary objects.
+    pub(crate) fn is_shared(self) -> bool {
+        self.domain == TargetDomain::Shared
+    }
 }
 
 impl Interpreter {
@@ -283,7 +330,7 @@ impl Interpreter {
         request: Oop,
     ) -> Result<(AllocationGrantRequest, Oop), AllocationRefusal> {
         use mt_authority::AllocationRefusalKind as K;
-        use mt_core::layout::{allocation_request as ar, region_descriptor_object as rd};
+        use mt_core::layout::allocation_request as ar;
         let malformed = |reason| AllocationRefusal {
             kind: K::InvalidArgument,
             request: 0,
@@ -322,13 +369,15 @@ impl Interpreter {
         let destination = field(ar::DESTINATION);
         let source = field(ar::SOURCE);
         let mut resolved = if destination != nil && !destination.is_null() {
-            let id = (heap.len(destination) > rd::REGION_ID)
-                .then(|| rt_slot(heap, destination, rd::REGION_ID).ok())
-                .flatten()
-                .and_then(|id| id.small_integer_value())
-                .and_then(|id| u32::try_from(id).ok())
+            // Slice WS-RG: a descriptor the runtime made. Before it any object of one slot was
+            // read as one, and an Integer ended the run with a panic. A `SharedRegion` names its
+            // region, which the acceptance refuses (`OwnershipError`) as it does its descriptor's.
+            let shared = || crate::primitives::ownership::shared_region_of(self, heap, destination);
+            let region = self
+                .region_of_descriptor(heap, destination)
+                .or_else(|| shared().ok().flatten())
                 .ok_or(malformed("the destination is a RegionDescriptor"))?;
-            AllocationGrantRequest::into(holder, mt_authority::RegionId(id))
+            AllocationGrantRequest::into(holder, region)
         } else {
             let handle = self.allocation_lease_of(heap, source).ok_or(malformed(
                 "a request names a destination or a source AllocationLease",
@@ -446,51 +495,171 @@ impl Interpreter {
         false
     }
 
-    /// The tag of a new instance of the class object `class` the program asks for (`basicNew`,
-    /// `basicNew:`): [`alloc_tag`](Self::alloc_tag)'s — fresh storage under a selected lease
-    /// (§4.21.4: constructors included, F-34.3-094) — except for an exception, which takes the
-    /// home region's under a lease ([`runtime_tag`](Self::runtime_tag)): signalling records the
-    /// signalling `Context` in it (§19.11.1), process-private state that must never become
-    /// destination-owned (ADR-018 C.2), and whose store into fresh storage the barrier refuses
-    /// (B.4 step 5) — so an exception created inside `allocateDuring:` signals as any other.
+    /// Where an allocation the program makes now goes (§4.12.2; ADR-018 A.7): `process`'s default
+    /// domain without a selection, and what `selected_target` decides under one.
+    pub fn alloc_target(&self, process: &mut Process) -> Result<AllocTarget, AllocFault> {
+        match process.authority.alloc_stack.last().copied() {
+            None => Ok(AllocTarget::own(self.default_tag(process)?)),
+            Some(selection) => self.selected_target(process, selection),
+        }
+    }
+
+    /// The one place that admits an allocation under a selection (§4.12.2, §4.17.1; ADR-018 A.7's
+    /// amendment of slice WS-RG): every allocation the program makes asks it — [`alloc_tag`] and
+    /// [`alloc_target`], [`instance_target`], the children's default domain
+    /// (`children_default`) — and a refusal precedes the allocation and leaves the selection in
+    /// force.
     ///
-    /// Under a selected shared region of ordinary objects (ADR-019 J.2) an exception takes the
-    /// home region's tag for the same reason — a `Context` is never admissible in a shared
-    /// region's object (J.4), so an exception allocated there could never signal —, and so does a
-    /// value class's construction storage: a completed value leaves the region anyway (§4.14.5:
-    /// "Values completed from construction storage in the region are deeply immutable and leave
-    /// it"), and construction storage that every holder of a reference could write while its
-    /// completion reads the fields and rewrites the header would be no construction storage.
-    pub fn instance_tag(
+    /// - An explicit region: refused with [`AllocFault::RegionNotHeld`] unless it is still the
+    ///   process's, or its actor's during a turn — the process may have sealed it and handed it
+    ///   over while it was selected —, and with [`AllocFault::RegionSealed`] while a transfer unit
+    ///   seals it. One look at the tables, under their read lock. Nobody but the holder seals a
+    ///   region or gives it away, so the answer holds until the process's own next step.
+    /// - A shared region of ordinary objects (ADR-019 J.2): any holder allocates into it, and it is
+    ///   never sealed. The same one look.
+    /// - An allocation lease, and the holder's own default lease selected again (A9.4): its fresh
+    ///   subdivision's tag without a look — the lease was validated when it was selected, cannot
+    ///   return while it is (B.6), and no seal reaches its destination while it lives (C.8). The
+    ///   quota is charged where the size is known, in [`Interpreter::alloc`].
+    ///
+    /// [`alloc_tag`]: Self::alloc_tag
+    /// [`alloc_target`]: Self::alloc_target
+    /// [`instance_target`]: Self::instance_target
+    pub(crate) fn selected_target(
+        &self,
+        process: &Process,
+        selection: Selection,
+    ) -> Result<AllocTarget, AllocFault> {
+        let tag = selection.tag();
+        if selection.lease.is_some() {
+            let domain = TargetDomain::Lease(selection.region);
+            return Ok(AllocTarget { tag, domain });
+        }
+        if process.authority.is_own_default(selection) {
+            return Ok(AllocTarget::own(tag));
+        }
+        let tables = self.authority.read();
+        let Some(record) = tables.region(selection.region) else {
+            return Err(AllocFault::RegionNotHeld);
+        };
+        if record.domain == Domain::Shared {
+            let domain = TargetDomain::Shared;
+            return Ok(AllocTarget { tag, domain });
+        }
+        if !Principal::of(&process.authority).holds(record.domain) {
+            return Err(AllocFault::RegionNotHeld);
+        }
+        if record.sealed.is_some() {
+            return Err(AllocFault::RegionSealed);
+        }
+        Ok(AllocTarget::own(tag))
+    }
+
+    /// Where a new instance of the class object `class` the program asks for goes (`basicNew`,
+    /// `basicNew:`): [`alloc_target`](Self::alloc_target)'s answer — an owned region that admits
+    /// it, or fresh storage under a selected lease (§4.21.4: constructors included, F-34.3-094) —,
+    /// but the process's default domain ([`runtime_tag`](Self::runtime_tag)) in three cases:
+    ///
+    /// - The selected owned region refuses, sealed or no longer the process's, and the instance is
+    ///   an exception or a value's construction storage (`refused_instance`): the class is looked
+    ///   at on that path alone.
+    /// - An exception under a selected lease: signalling records the signalling `Context` in it
+    ///   (§19.11.1), process-private state that must never become destination-owned (ADR-018 C.2),
+    ///   and whose store into fresh storage the barrier refuses (B.4 step 5).
+    /// - An exception, or a value class's construction storage, under a selected shared region of
+    ///   ordinary objects (ADR-019 J.2): a `Context` is never admissible in a shared region's
+    ///   object (J.4); a completed value leaves the region anyway (§4.14.5: "Values completed from
+    ///   construction storage in the region are deeply immutable and leave it"), and construction
+    ///   storage that every holder of a reference could write while its completion reads the fields
+    ///   and rewrites the header would be no construction storage.
+    pub fn instance_target(
         &self,
         heap: &Heap,
         process: &mut Process,
         class: Oop,
-    ) -> Result<Tag, AllocFault> {
-        match process.authority.alloc_stack.last().copied() {
-            Some(selection) if selection.lease.is_some() => {
-                if self.is_exception_class(heap, class) {
-                    return self.runtime_tag(process);
-                }
+    ) -> Result<AllocTarget, AllocFault> {
+        let Some(selection) = process.authority.alloc_stack.last().copied() else {
+            return Ok(AllocTarget::own(self.default_tag(process)?));
+        };
+        let target = match self.selected_target(process, selection) {
+            Ok(target) => target,
+            Err(refusal) => return self.refused_instance(heap, process, class, refusal),
+        };
+        let own = match target.domain {
+            TargetDomain::Own => false,
+            TargetDomain::Lease(_) => self.is_exception_class(heap, class),
+            TargetDomain::Shared => {
+                self.is_exception_class(heap, class) || self.is_value_class(heap, class)
             }
-            Some(selection)
-                if self.selects_shared_region(selection)
-                    && (self.is_exception_class(heap, class)
-                        || self.is_value_class(heap, class)) =>
-            {
-                return self.runtime_tag(process);
-            }
-            _ => {}
+        };
+        if own {
+            return Ok(AllocTarget::own(self.runtime_tag(process)?));
         }
-        self.alloc_tag(process)
+        Ok(target)
     }
 
-    /// Whether `selection` selects a shared region of ordinary objects (ADR-019 J.2): one atomic
-    /// load while no shared region lives, the tables' read lock otherwise.
-    pub fn selects_shared_region(&self, selection: Selection) -> bool {
-        selection.lease.is_none()
-            && self.authority.has_shared_regions()
-            && self.authority.is_shared_region(selection.region)
+    /// Where a copy of `original` goes (`shallowCopy`): [`alloc_target`](Self::alloc_target)'s
+    /// answer, and where the selected owned region refuses, what a new instance of `original`'s
+    /// class gets (`refused_instance`).
+    pub fn copy_target(
+        &self,
+        heap: &Heap,
+        process: &mut Process,
+        original: Oop,
+    ) -> Result<AllocTarget, VmError> {
+        match self.alloc_target(process) {
+            Ok(target) => Ok(target),
+            Err(refusal) => {
+                let class = self.class_object(heap, heap.class_index(original))?;
+                Ok(self.refused_instance(heap, process, class, refusal)?)
+            }
+        }
+    }
+
+    /// An instance of `class` the selected owned region refused with `refusal`
+    /// (`selected_target`): the refusal stands, but for an exception and for a value's construction
+    /// storage, which go to the process's default domain. The binding does not override
+    /// value-construction rules (§4.12.2), and a completed value is no member of a region; and a
+    /// refusal could not be reported if its exception were refused as well.
+    fn refused_instance(
+        &self,
+        heap: &Heap,
+        process: &mut Process,
+        class: Oop,
+        refusal: AllocFault,
+    ) -> Result<AllocTarget, AllocFault> {
+        if self.is_exception_class(heap, class) || self.is_value_class(heap, class) {
+            return self.past_refusal(process, refusal);
+        }
+        Err(refusal)
+    }
+
+    /// The process's default domain in place of the selected owned region that refused; any other
+    /// refusal — a quota, the tag budget — stands.
+    fn past_refusal(
+        &self,
+        process: &mut Process,
+        refusal: AllocFault,
+    ) -> Result<AllocTarget, AllocFault> {
+        match refusal {
+            AllocFault::RegionSealed | AllocFault::RegionNotHeld => {
+                Ok(AllocTarget::own(self.runtime_tag(process)?))
+            }
+            other => Err(other),
+        }
+    }
+
+    /// The tag of what the runtime makes to report an outcome to the program: a future's `Outcome`,
+    /// a failure's or a cancellation's description, all completed into values at once, and the
+    /// exception rebuilt from a future's typed failure. [`alloc_tag`](Self::alloc_tag)'s, and where
+    /// the selected owned region refuses, the default domain's, as for an instance of these classes
+    /// the program makes itself (`refused_instance`): an execution learns how a future ended
+    /// whatever became of the region it selected.
+    pub fn reporting_tag(&self, process: &mut Process) -> Result<Tag, AllocFault> {
+        match self.alloc_tag(process) {
+            Ok(tag) => Ok(tag),
+            Err(refusal) => Ok(self.past_refusal(process, refusal)?.tag),
+        }
     }
 
     /// Whether the class object `class` declares values (§1.7): its instances are construction
@@ -502,11 +671,12 @@ impl Interpreter {
             .is_some_and(|record| record.branch == mt_core::Branch::Value)
     }
 
-    /// How a primitive fills an object it allocates now with [`alloc_tag`](Self::alloc_tag)
-    /// (ADR-018 C.3): [`Resolution::Plain`] unless an allocation lease is selected, in which case
-    /// the object is fresh storage the destination owns from allocation on and every reference
-    /// stored into it must pass `Recipient::Owner` of the destination's domain
-    /// ([`Resolution::ValidateStores`]), as a bytecode store under a lease does (B.4 step 5).
+    /// How a primitive fills an object it allocates into `target`
+    /// ([`alloc_target`](Self::alloc_target); ADR-018 C.3): [`Resolution::Plain`] unless an
+    /// allocation lease is selected, in which case the object is fresh storage the destination owns
+    /// from allocation on and every reference stored into it must pass `Recipient::Owner` of the
+    /// destination's domain ([`Resolution::ValidateStores`]), as a bytecode store under a lease
+    /// does (B.4 step 5).
     ///
     /// Under a selected shared region of ordinary objects (ADR-019 J.2, J.4) the object belongs to
     /// the region from allocation on, so every reference stored into it must be admissible for
@@ -514,18 +684,14 @@ impl Interpreter {
     /// the region's objects is. The fill itself stays the trusted store: the object is fresh, no
     /// other process can reach it before a later shared write publishes a reference to it, and
     /// inside an attempt it is the attempt's own allocation (J.7).
-    pub fn fill_rule(&self, process: &Process) -> Resolution {
-        match process.authority.alloc_stack.last().copied() {
-            Some(Selection {
-                lease: Some(_),
-                region,
-                ..
-            }) => match self.authority.read().region(region) {
+    pub fn fill_rule(&self, target: AllocTarget) -> Resolution {
+        match target.domain {
+            TargetDomain::Own => Resolution::Plain,
+            TargetDomain::Shared => Resolution::Shared,
+            TargetDomain::Lease(region) => match self.authority.read().region(region) {
                 Some(record) => Resolution::ValidateStores(record.domain),
                 None => Resolution::Plain,
             },
-            Some(selection) if self.selects_shared_region(selection) => Resolution::Shared,
-            _ => Resolution::Plain,
         }
     }
 
@@ -730,33 +896,49 @@ impl Interpreter {
                     mt_process::FaultCompletion::PushValue,
                 )
             }
+            // §4.12.2, §4.17.1 (slice WS-RG): an allocation into the selected region while a unit
+            // seals it, or once it is no longer the execution's, is refused before allocation; the
+            // selection stays. The runtime signals it, not the primitive's method body, whose own
+            // exception and message text would be instantiated under the same selection. The
+            // exception goes to the default domain (C.2).
+            VmError::AllocFault(fault @ AllocFault::RegionSealed) => {
+                process.stack.truncate(base - 1);
+                self.signal_named(
+                    heap,
+                    process,
+                    crate::placeholders::global_names::REGION_SEALED,
+                    fault.message(),
+                    mt_process::FaultCompletion::PushValue,
+                )
+                .unwrap_or(crate::Step::Error(error))
+            }
+            VmError::AllocFault(fault @ AllocFault::RegionNotHeld) => {
+                process.stack.truncate(base - 1);
+                self.signal_well_known(
+                    heap,
+                    process,
+                    well_known_classes::OWNERSHIP_ERROR,
+                    fault.message(),
+                    mt_process::FaultCompletion::PushValue,
+                )
+            }
             // C.6: exhaustion under a lease is an exception of the allocating process, which
             // unwinds, runs its cleanups and settles as for any failure (§27.6.1).
             VmError::AllocFault(fault) => {
                 process.stack.truncate(base - 1);
-                let reserved = match fault {
-                    AllocFault::HeapExhausted => {
-                        std::mem::replace(&mut process.reserved_exhaustion, Oop::NULL)
-                    }
-                    AllocFault::QuotaExceeded | AllocFault::TagSpaceExhausted => Oop::NULL,
+                // A quota leaves the heap free: the exception is allocated in the home region
+                // (C.2), which the runtime's exceptions always are.
+                let reserved = if fault == AllocFault::HeapExhausted {
+                    std::mem::replace(&mut process.reserved_exhaustion, Oop::NULL)
+                } else {
+                    Oop::NULL
                 };
                 if reserved.is_null() {
-                    // A quota leaves the heap free: the exception is allocated in the home
-                    // region (C.2), which the runtime's exceptions always are.
-                    let message = match fault {
-                        AllocFault::QuotaExceeded => {
-                            "the allocation lease tree's quota is spent (ADR-018 C.6)"
-                        }
-                        AllocFault::HeapExhausted => {
-                            "the heap refused an allocation under an allocation lease (ADR-018 C.6)"
-                        }
-                        AllocFault::TagSpaceExhausted => "the tag space is exhausted (ADR-018 G.3)",
-                    };
                     return self.signal_well_known(
                         heap,
                         process,
                         well_known_classes::RESOURCE_EXHAUSTED,
-                        message,
+                        fault.message(),
                         mt_process::FaultCompletion::PushValue,
                     );
                 }
@@ -937,8 +1119,36 @@ fn signal_category(
 /// its `length`.
 type TemporarySpan = (u32, u32, i64, i64);
 
-/// A refused specification: the category signalled and the exception's reason.
-type SpecificationRefusal = (mt_core::ErrorCategory, &'static str);
+/// Why the specifications of temporary footprints were not taken.
+enum SpecificationRefusal {
+    /// Refused: the category signalled and the exception's reason.
+    Category(mt_core::ErrorCategory, &'static str),
+    /// Reading them met a fault with an answer of its own ([`unread_specification`]), which
+    /// `primitives::fault` gives.
+    Fault(mt_authority::AccessFault),
+}
+
+/// The refusal of a specification that `fault` kept from being read: `category` with `reason` for
+/// a missing authority or slot. The other faults say nothing about the specification. A conflict
+/// is the attempt's own recovery and keeps its kind, never an exception a program can catch
+/// (§16.5; ADR-019 B.6, ADR-020 E.1–E.3); another attempt's transaction-local grant and a
+/// candidate's turn are waited for (§4.16.6; ADR-020 J.3), a guard ends a speculative attempt
+/// (ADR-022 B.1), and an ordinary grant's suspension signals `AccessSuspended` (§4.15.6).
+fn unread_specification(
+    fault: mt_authority::AccessFault,
+    category: mt_core::ErrorCategory,
+    reason: &'static str,
+) -> SpecificationRefusal {
+    use mt_authority::AccessFault as F;
+    match fault {
+        F::Conflict(_) | F::Coordinate(_) | F::Turn | F::Guard | F::Suspended => {
+            SpecificationRefusal::Fault(fault)
+        }
+        F::Ownership | F::NoSuchSlot | F::Immutable | F::Boundary(_) | F::TransactionEffect(_) => {
+            SpecificationRefusal::Category(category, reason)
+        }
+    }
+}
 
 /// `AllocationLease >> temporaryDisjointRangesOf: anObject specifications: specs` and
 /// `temporarySlotsOf: anObject indices: anArray` (`leaseTemporaryFootprints`, ADR-018 C.7;
@@ -950,7 +1160,8 @@ type SpecificationRefusal = (mt_core::ErrorCategory, &'static str);
 /// (`OwnershipError`); a malformed or out-of-range specification, overlapping ones, or an object
 /// outside the lease's current fresh storage are `InvalidFootprint` (§4.23.3: a live descendant's
 /// storage, a sibling's, the destination's members and private objects included); a live grant
-/// over a requested slot `BorrowConflict`; exhaustion before establishment `ResourceExhausted`
+/// over a requested slot `BorrowConflict`; reading the specifications in an attempt may retry it,
+/// as any read does ([`unread_specification`]); exhaustion before establishment `ResourceExhausted`
 /// (`(BeforeCompoundAcceptance, Admission | Application, TemporaryFootprint)`, row 1 of §27.6.10).
 /// Creating descriptors lends nothing and suspends nothing (§4.23.4).
 pub(crate) fn temporary_footprints(
@@ -994,7 +1205,8 @@ pub(crate) fn temporary_footprints(
     );
     let object = call.arg(process, 0);
     let specs = call.arg(process, 1);
-    let invalid = |reason: &'static str| (C::InvalidFootprint, reason);
+    let invalid =
+        |reason: &'static str| SpecificationRefusal::Category(C::InvalidFootprint, reason);
     let parsed: Result<Vec<TemporarySpan>, SpecificationRefusal> = (|| {
         if !object.is_reference() || !heap.format(object).holds_oops() {
             return Err(invalid(
@@ -1010,8 +1222,15 @@ pub(crate) fn temporary_footprints(
             .map_or(0, |r| r.instance_size as usize);
         let indexed = interp.logical_len(heap, object).saturating_sub(fixed);
         let n = interp.logical_len(heap, specs);
-        let elements = crate::primitives::read_arguments(interp, heap, process, specs, n)
-            .map_err(|_| (C::OwnershipError, "the specifications cannot be read"))?;
+        let elements = crate::primitives::read_arguments(interp, heap, process, specs, n).map_err(
+            |fault| {
+                unread_specification(
+                    fault,
+                    C::OwnershipError,
+                    "the specifications cannot be read",
+                )
+            },
+        )?;
         let mut spans = Vec::with_capacity(n);
         for element in elements {
             if ranges {
@@ -1019,7 +1238,13 @@ pub(crate) fn temporary_footprints(
                     return Err(invalid("a range specification is { first. count }"));
                 }
                 let pair = crate::primitives::read_arguments(interp, heap, process, element, 2)
-                    .map_err(|_| invalid("a range specification is { first. count }"))?;
+                    .map_err(|fault| {
+                        unread_specification(
+                            fault,
+                            C::InvalidFootprint,
+                            "a range specification is { first. count }",
+                        )
+                    })?;
                 let (Some(first), Some(count)) =
                     (pair[0].small_integer_value(), pair[1].small_integer_value())
                 else {
@@ -1047,8 +1272,11 @@ pub(crate) fn temporary_footprints(
     })();
     let parsed = match parsed {
         Ok(parsed) => parsed,
-        Err((category, reason)) => {
+        Err(SpecificationRefusal::Category(category, reason)) => {
             return signal_category(interp, heap, process, call, category, reason);
+        }
+        Err(SpecificationRefusal::Fault(fault)) => {
+            return Ok(crate::primitives::fault(interp, heap, process, call, fault));
         }
     };
     let spans: Vec<(u32, u32)> = parsed.iter().map(|&(f, l, _, _)| (f, l)).collect();
@@ -1114,12 +1342,11 @@ pub(crate) fn temporary_footprints(
     let class = interp
         .global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)
         .ok_or(VmError::MissingClass("FootprintDescriptor"))?;
-    let rule = interp.fill_rule(process);
     let mark = interp.scratch.len();
-    let built = (|| -> Result<(), VmError> {
+    let built = (|| -> Result<Resolution, VmError> {
         let kind = interp.intern(heap, process, if ranges { b"range" } else { b"slot" })?;
         interp.scratch.push(kind);
-        let answer = interp.new_array(heap, process, parsed.len())?;
+        let (answer, rule) = interp.new_array_to_fill(heap, process, parsed.len())?;
         interp.scratch.push(answer);
         for _ in 0..parsed.len() {
             let descriptor = interp.alloc(
@@ -1129,12 +1356,15 @@ pub(crate) fn temporary_footprints(
             )?;
             interp.scratch.push(descriptor);
         }
-        Ok(())
+        Ok(rule)
     })();
-    if let Err(e) = built {
-        interp.scratch.truncate(mark);
-        return Err(e);
-    }
+    let rule = match built {
+        Ok(rule) => rule,
+        Err(e) => {
+            interp.scratch.truncate(mark);
+            return Err(e);
+        }
+    };
     // The acceptance point (§4.23.4): every descriptor established together, or none.
     let object = call.arg(process, 0);
     let established = interp.authority.write().establish_temporaries(
@@ -1219,6 +1449,8 @@ pub(crate) fn footprint_release(
         || interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)
             != heap.class_index_of(descriptor)
         || heap.len(descriptor) < fd::PLACEHOLDER_SLOT_COUNT
+        // Slice WS-RG: a descriptor the runtime made (read-only), as `footprint_of` takes it.
+        || heap.tag(descriptor) != mt_core::Tag::VALUE
     {
         return Ok(crate::PrimResult::Fail);
     }

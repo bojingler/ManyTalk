@@ -266,17 +266,15 @@ impl AuthorityContext {
         }
     }
 
-    /// Whether `tag` is fresh storage of a lease the process holds now — its default allocation
-    /// lease's, or the selected allocation lease's (ADR-018 A9.1, C.2) —, which no region seal
-    /// can reach while the lease lives (C.8): the allocation path skips the sealed lookup for it.
-    pub fn holds_fresh_tag(&self, tag: Tag) -> bool {
-        self.default
-            .and_then(|default| default.sub)
-            .is_some_and(|sub| sub.tag() == tag)
-            || self
-                .alloc_stack
-                .last()
-                .is_some_and(|selection| selection.lease.is_some() && selection.tag() == tag)
+    /// Whether `selection` is the process's own default allocation lease selected again (ADR-018
+    /// A9.4): its fresh storage, which no region seal can reach while the lease lives (C.8), so
+    /// the allocation path looks nothing up for it. The region is compared too: a retired
+    /// region's tag may be issued again (G.3), its id never is.
+    pub fn is_own_default(&self, selection: Selection) -> bool {
+        selection.lease.is_none()
+            && self.default.is_some_and(|default| {
+                default.region == selection.region && default.sub == Some(selection.subdivision)
+            })
     }
 
     /// Whether an explicit selection is active (`AllocationDomain current` answers non-nil).
@@ -493,5 +491,27 @@ mod tests {
         c.set_selection(None);
         assert_eq!((c.alloc_tag(), c.has_selection()), (Tag(3), false));
         assert_eq!(c.current_selection(), c.home);
+    }
+
+    #[test]
+    fn the_own_default_lease_is_told_by_its_region_and_its_subdivision() {
+        // A tag of a retired region may be issued again (ADR-018 G.3): a selection of that region
+        // is not the default lease whose fresh storage now carries the tag.
+        let mut c = AuthorityContext::unbound(7);
+        let own = Selection::region(RegionId(4), SubdivisionId(9));
+        assert!(!c.is_own_default(own), "no default lease");
+        let mut default = DefaultLease::under(RegionId(4), SubdivisionId(5), None, None);
+        c.default = Some(default);
+        assert!(!c.is_own_default(own), "no fresh storage yet");
+        default.sub = Some(SubdivisionId(9));
+        c.default = Some(default);
+        assert!(c.is_own_default(own));
+        assert!(!c.is_own_default(Selection::region(RegionId(2), SubdivisionId(9))));
+        assert!(!c.is_own_default(Selection::region(RegionId(4), SubdivisionId(5))));
+        let leased = Selection {
+            lease: Some(LeaseIdx::new(0, 0)),
+            ..own
+        };
+        assert!(!c.is_own_default(leased), "an explicit lease");
     }
 }

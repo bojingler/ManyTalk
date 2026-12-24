@@ -845,18 +845,7 @@ fn fork_blocks(
     };
     // The children's default allocation lease (§4.3, §4.21.2; ADR-018 A9.1): the owner's
     // selected allocation domain, validated with the plan's requests before any effect.
-    let child_default = match interp.children_default(process, requests.private) {
-        Ok(child_default) => child_default,
-        Err(_) => {
-            return interp.signal_well_known_from_primitive(
-                heap,
-                process,
-                call,
-                w::RESOURCE_EXHAUSTED,
-                "the tag space is exhausted (ADR-018 G.3)",
-            );
-        }
-    };
+    let child_default = interp.children_default(process, requests.private)?;
     if let Err(refusal) = interp.validate_children_default(child_default, &pids, &requests.borrows)
     {
         return plans::signal_refusal(interp, heap, process, call, refusal.into());
@@ -2797,18 +2786,7 @@ fn admit_positions(
     // The positions' default allocation lease (§4.3, §4.21.2; ADR-018 A9.1): the invoker's
     // selected allocation domain, validated with the plan's requests before any effect; one
     // group for the whole operation, ended with its plan.
-    let child_default = match interp.children_default(process, requests.private) {
-        Ok(child_default) => child_default,
-        Err(_) => {
-            return interp.signal_well_known_from_primitive(
-                heap,
-                process,
-                call,
-                w::RESOURCE_EXHAUSTED,
-                "the tag space is exhausted (ADR-018 G.3)",
-            );
-        }
-    };
+    let child_default = interp.children_default(process, requests.private)?;
     let holders: Vec<Pid> = (0..count.min(2))
         .map(|i| Pid(base.0 + u64::from(i)))
         .collect();
@@ -3943,7 +3921,12 @@ pub fn prim_child_authority_at(
     call: &PrimCall,
 ) -> Out {
     let authority = call.receiver(process);
-    if !interp.is_instance_of_well_known(heap, authority, w::CHILD_AUTHORITY) {
+    // Slice WS-RG: the runtime's own handle (runtime-protected), never a look-alike naming the
+    // caller as its holder, whose Arrays name any object: its protected slots were answered.
+    if !interp.is_instance_of_well_known(heap, authority, w::CHILD_AUTHORITY)
+        || heap.len(authority) < child_authority::SLOT_COUNT
+        || heap.tag(authority) != Tag::RUNTIME
+    {
         return Ok(PrimResult::Fail);
     }
     if owner_slot(heap, authority, child_authority::HOLDER) != Some(process.pid) {

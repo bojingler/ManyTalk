@@ -19,7 +19,9 @@ Runtime-protected structures reference each other by id, never by address:
 - `Domain = Process(pid) | Actor(aid) | Shared | Escrow | Discarded | Runtime`; an `aid` is an
   actor table slot and its generation (M4 slice 0).
 - `Region { domain, root_sub, sealed, escrow, grant_tree, range_grants }`
-- `Subdivision { region, parent, children, kind: Registered | Fresh(LeaseIdx) | Default(Pid) }`
+- `Subdivision { region, parent, children, kind: Registered | Fresh(LeaseIdx) | Default(Pid),
+  returned }`; `returned` holds the clock positions at which reading and writing its storage last
+  came back (below)
 - `Footprint = Sub(id) | Range { obj, first, len, layout_ver } | Union(..)`
 - `Lease { kind: Exclusive | ReadOnly | Alloc { dest, delegable, quota, fresh_sub }, footprint,
   principal, issuer, lifetime, state, grant_class: Ordinary | TransactionLocal(age),
@@ -88,6 +90,18 @@ subdivision → region → grant tree → the process's leases, and fails with `
 touching contents. The barrier costs 2.2–2.4 % in dispatch-bound interpreter code (ADR-002
 Evidence).
 
+**Authority that comes back** (§3.4.1; ADR-019's amendment of slice WS-RA). The return of an
+ordinary grant, the end of an allocation lease and an actor's acceptance of a unit record a position
+of the global version clock on each subdivision they give back, before the authority is usable. The
+slow path asks the access mode before it admits owner-only storage (`AccessMode::takes_authority`):
+ordinary execution goes on without a look, and a transaction's attempt extends its view past the
+position or retries ([part 6](transactions.md#what-needs-conflict-detection)). A hit asks nothing,
+because no cache keeps a tag from before the event.
+A grant over a `SharedStorage` records no position: the return of an exclusive one releases its
+cells with a version above the clock. The cells of an exclusive holder are `Granted` and carry no
+version, so the return of a read-only sub-lease to that holder is a case the amendment names as not
+covered.
+
 **The caches** (ADR-021 E.4 a, c; WS-P1.2):
 
 - The sets are direct-mapped, a tag's way `tag & 15`. Collisions are rare: the measuring build
@@ -146,9 +160,47 @@ What counts as positive identity:
 
 - a behavior, only when the class table records it (`Interpreter::is_recorded_behavior`);
 - compiled code, contexts and the runtime's capabilities (controls, shared regions, lease, task,
-  cancellation, transfer-receiver, scope, shared-reference and actor handles, safe callables),
-  only when runtime-protected, as only the runtime's constructors allocate them;
+  cancellation, transfer-receiver, scope, shared-reference and actor handles, actor messages, child
+  authorities, safe callables) and its `Process` objects, only when runtime-protected, as only the
+  runtime's constructors allocate them;
+- a descriptor — of a region, a footprint, a transfer unit or a transfer result — only when
+  read-only, as its constructor leaves it (WS-RG): no program can complete an instance of these
+  identity classes, which `basicNew` answers writable;
+- an `OwnedRegion`, which is its owner's own object, by the `RegionControl` it holds and that
+  control's own descriptor (`Interpreter::owned_region_parts`; WS-RG);
 - a failure description, only as the encoder completed it.
+
+## Allocation under a selected region
+
+`allocateDuring:` selects a region's control for the process (`AllocationDomain`; §4.12.2;
+[ADR-018](../adr/ADR-018-m4-structured-execution-runtime-interfaces.md) A.7, C.2). A selection is a
+binding, not an authority that lasts: the block may seal the region and hand it over.
+
+- **One place decides** (`Interpreter::selected_target`, `mt-interp`'s `allocation.rs`): every
+  allocation the program makes asks it, with one look at the authority tables, and it refuses
+  before the allocation — `RegionSealed` while a transfer unit seals the region, `OwnershipError`
+  once the region is not the process's (in escrow, transferred, retired). The selection stays in
+  force. With nothing selected nothing is asked.
+- **Who asks.** `basicNew` and `basicNew:` (`instance_target`), `shallowCopy` (`copy_target`), the
+  Arrays primitives answer (`new_array`, `new_array_to_fill`), the string builder's growth
+  (`alloc_tag`) and a structured operation for its children's default domain (`children_default`),
+  before one is accepted. Compiled code has no allocation of its own, and `--low-latency`'s local
+  route and Level 0 leave an allocation under a selection to these primitives.
+- **Who is not refused.** What the runtime makes for the execution never enters the region
+  (`runtime_tag`). An exception, a value's construction storage and what reports a future's outcome
+  (`reporting_tag`) go into the region while it accepts, and to the process's default domain while
+  it refuses. The class is looked at on the refusing path alone.
+- **The refusal is signalled at the send** (`Interpreter::primitive_error`), not by the primitive's
+  method body: a body that builds its message allocates under the same selection.
+- **The restore** (`privateRestore:`) takes a region back without asking for its state, since each
+  allocation asks.
+- **Handlers run under the selection.** A handler runs on the signaller's stack before the selection
+  is left, so one that reports a failure of a program's code makes the report with
+  `AllocationDomain reporting:`, around the report alone: the test runners and the tool session do,
+  and a class definition that its `initialize` abandoned. The block runs once, under the selection
+  while that admits allocations (`allocationDomainAdmits`, which asks `selected_target`), since the
+  program's own `printOn:` and `messageText` run in it, and in the default domain only where the
+  selection refuses them.
 
 ## Closures and method installation
 

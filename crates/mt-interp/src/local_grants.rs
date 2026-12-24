@@ -181,6 +181,30 @@ pub fn resolve_object_of(
     )
 }
 
+/// The attempt `process` runs, if any, takes a trusted look at owner-only storage tagged as `oop`
+/// is: its view is extended past the last event of another execution that gave authority over the
+/// storage back (§3.4.1; ADR-019 C.2; `AccessMode::takes_authority`), or the conflict is the
+/// attempt's retry. For a runtime read on the program's behalf that asks for no verdict — the
+/// failure export's of an exception and its causes —; every read that asks for one goes through
+/// [`resolve_object_of`], which does this itself. Nothing outside an attempt.
+pub fn view_of(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    oop: Oop,
+) -> Result<(), mt_authority::tm::Conflict> {
+    if process.attempt.is_none() || !oop.is_reference() {
+        return Ok(());
+    }
+    mt_authority::AccessMode::takes_authority(
+        &mut <crate::transactions::InAttempt as Mode>::access(&mut process.attempt),
+        &interp.authority,
+        Some(heap),
+        heap.tag(oop),
+        mt_authority::Access::Read,
+    )
+}
+
 /// Why [`Interpreter::establish_local_grant`] established nothing (ADR-019 F.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalGrantRefusal {

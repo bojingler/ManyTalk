@@ -551,6 +551,15 @@ fn slots_of(at: At<'_>) -> VerdictSubject {
     }
 }
 
+/// Whether a verdict admits an access to owner-only storage (§3.4.1): by ownership, by a lease or
+/// per slot; not a refusal, and not a shared region's object, whose slots are shared locations.
+fn takes_owner_only(verdict: &Result<Verdict, AccessFault>) -> bool {
+    matches!(
+        verdict,
+        Ok(Verdict::Owner | Verdict::Lease(_) | Verdict::RangeChecked(_))
+    )
+}
+
 /// The slow path: one cold out-of-line call that refills the per-operation set and reports
 /// `Retry`, admits one uncached access (a write under a lease after validating what it stores,
 /// an access to range-granted storage after deciding it per slot), or a self-contained denial.
@@ -558,7 +567,10 @@ fn slots_of(at: At<'_>) -> VerdictSubject {
 /// a write's validation under a lease (ADR-018 B.4 step 5) — goes to `mode` with its decider
 /// ([`AccessMode::record_verdict`]; ADR-020 D.3: "the barrier's slow path on a miss, at a
 /// refill and for every verdict it never caches"), which an attempt's mode records in a closed
-/// child's witness and `Plain` ignores.
+/// child's witness and `Plain` ignores. An admission over owner-only storage passes
+/// [`AccessMode::takes_authority`] before the tag is cached or the access made (§3.4.1; ADR-019
+/// C.2): an attempt takes authority an event of another execution gave back only under a view
+/// that contains the event.
 #[cold]
 #[inline(never)]
 fn barrier_miss<M: AccessMode>(
@@ -576,6 +588,11 @@ fn barrier_miss<M: AccessMode>(
         return Miss::Fault(AccessFault::Turn);
     }
     mode.record_verdict(access_entry(tag, op, at, decided));
+    if takes_owner_only(&decided.verdict)
+        && let Err(conflict) = mode.takes_authority(tables, at.map(|at| at.heap), tag, op)
+    {
+        return Miss::Fault(AccessFault::Conflict(conflict));
+    }
     match decided.verdict {
         Ok(Verdict::Owner) => {
             ctx.admit(tag, op);
@@ -699,7 +716,9 @@ pub fn resolve_object(
 
 /// [`resolve_object`] in `mode`, which receives the verdict the slow path takes on a miss
 /// ([`AccessMode::record_verdict`]; ADR-020 D.3): a primitive of a closed child resolves through
-/// its attempt's mode, so its verdicts reach the child's witness.
+/// its attempt's mode, so its verdicts reach the child's witness. As at every access's miss, an
+/// admission passes [`AccessMode::takes_authority`] first: a bulk access whose attempt cannot take
+/// the authority under one consistent view answers [`AccessFault::Conflict`], the attempt's retry.
 pub fn resolve_object_in<M: AccessMode>(
     mode: &mut M,
     tables: &SharedTables,
@@ -776,6 +795,12 @@ pub fn resolve_object_in<M: AccessMode>(
     stat!(if decided.verdict.is_err() {
         stats::missed(probe, Outcome::Refused);
     });
+    if takes_owner_only(&decided.verdict)
+        && let Err(conflict) = mode.takes_authority(tables, Some(heap), tag, op)
+    {
+        stat!(stats::missed(probe, Outcome::Refused));
+        return Err(AccessFault::Conflict(conflict));
+    }
     let verdict = decided.verdict?;
     // TESSERA, ADR-T01 H14 (ADR-019 C.12 as amended): an owned read the slow path admitted — the
     // owner's, a lease's, a range verdict's — is told to the mode before anything is cached.
@@ -2495,6 +2520,7 @@ mod tests {
     use super::*;
     use crate::mode::Plain;
     use crate::tables::{Domain, SubdivisionId};
+    use crate::tm::Conflict;
     use mt_core::{AllocationClass, Branch, ClassIndex, WorkerId};
     use mt_heap::{AllocRequest, HeapConfig, RootSet};
 
@@ -3769,6 +3795,10 @@ mod tests {
     #[derive(Default)]
     struct Recorder {
         entries: Vec<VerdictEntry>,
+        /// The authority the slow path was about to take ([`AccessMode::takes_authority`]).
+        taken: Vec<(Tag, Access)>,
+        /// The conflict it answers for the next one, once.
+        conflict: Option<Conflict>,
     }
 
     impl AccessMode for Recorder {
@@ -3825,6 +3855,80 @@ mod tests {
         fn record_verdict(&mut self, entry: VerdictEntry) {
             self.entries.push(entry);
         }
+
+        fn takes_authority(
+            &mut self,
+            _: &SharedTables,
+            heap: Option<&Heap>,
+            tag: Tag,
+            op: Access,
+        ) -> Result<(), Conflict> {
+            assert!(heap.is_some(), "an access to an object names its heap");
+            self.taken.push((tag, op));
+            self.conflict.take().map_or(Ok(()), Err)
+        }
+    }
+
+    #[test]
+    fn the_slow_path_takes_owner_only_authority_through_the_mode_before_it_caches() {
+        // §3.4.1, ADR-019 C.2: every admission of the slow path over owner-only storage — a
+        // refill, a write under a lease, a bulk access — asks the mode first; a conflict leaves
+        // the tag uncached and is the access's answer, so the next access asks again; a hit asks
+        // nothing, and neither do a refusal and a shared region's object.
+        let (tables, mut owner, mut stranger) = world();
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let nil = object(&mut heap, &mut roots, Tag::VALUE, Format::Pointers, 0);
+        heap.set_nil(nil);
+        let home = owner.home_tag();
+        let own = object(&mut heap, &mut roots, home, Format::Pointers, 1);
+        let conflict = Conflict::ReadInvalidated;
+        let mut mode = Recorder {
+            conflict: Some(conflict),
+            ..Recorder::default()
+        };
+        assert_eq!(
+            read_slot(&mut mode, &tables, &mut owner, &heap, own, 0),
+            Err(Denied::Fault(AccessFault::Conflict(conflict)))
+        );
+        assert!(!owner.permits(home, Access::Read), "nothing cached");
+        assert_eq!(
+            read_slot(&mut mode, &tables, &mut owner, &heap, own, 0),
+            Err(Denied::Retry),
+            "asked again, admitted and cached"
+        );
+        assert_eq!(
+            read_slot(&mut mode, &tables, &mut owner, &heap, own, 0),
+            Ok(nil)
+        );
+        assert_eq!(mode.taken, [(home, Access::Read); 2], "a hit asks nothing");
+        mode.taken.clear();
+        mode.conflict = Some(conflict);
+        assert_eq!(
+            resolve_object_in(&mut mode, &tables, &mut owner, &heap, own, Access::Write),
+            Err(AccessFault::Conflict(conflict))
+        );
+        assert!(!owner.permits(home, Access::Write));
+        assert_eq!(
+            resolve_object_in(&mut mode, &tables, &mut owner, &heap, own, Access::Write),
+            Ok(Resolution::Plain)
+        );
+        assert_eq!(mode.taken, [(home, Access::Write); 2]);
+        mode.taken.clear();
+        assert!(read_slot(&mut mode, &tables, &mut stranger, &heap, own, 0).is_err());
+        assert!(
+            resolve_object_in(&mut mode, &tables, &mut stranger, &heap, own, Access::Read).is_err()
+        );
+        assert!(mode.taken.is_empty(), "a refusal takes nothing");
+        // A shared region's object: its slots carry versions.
+        let shared = tables.write().try_create_shared_region(1.into()).unwrap();
+        let tag = tables.root_tag(shared);
+        let open = object(&mut heap, &mut roots, tag, Format::Pointers, 1);
+        assert_eq!(
+            resolve_object_in(&mut mode, &tables, &mut stranger, &heap, open, Access::Read),
+            Ok(Resolution::Shared)
+        );
+        assert!(mode.taken.is_empty());
     }
 
     #[test]

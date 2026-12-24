@@ -313,11 +313,11 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use mt_authority::tm::{self, Location, Tx};
-use mt_authority::{AccessFault, AccessMode, ModeFault, Plain, SharedTables};
+use mt_authority::tm::{self, Conflict, Location, Tx};
+use mt_authority::{Access, AccessFault, AccessMode, ModeFault, Plain, SharedTables};
 use mt_core::layout::{global_binding, process_object, shared_storage_object, well_known_classes};
 use mt_core::no_alloc::NoAllocZone;
-use mt_core::{AttemptId, Format, Oop};
+use mt_core::{AttemptId, Format, Oop, Tag};
 use mt_heap::Heap;
 use mt_ledger::MinimalFailure;
 use mt_process::attempt::{ChunkRanges, EntryCheckpoint, Labels, UndoEntry, Undone};
@@ -488,8 +488,10 @@ pub enum Export {
     },
     /// A read of the export could not be made consistent: the attempt retries instead of
     /// exporting (L.3; §19.2: "internal conflict retries do not export application failure
-    /// descriptions").
-    Retry,
+    /// descriptions"), for the conflict the read met. The conflict decides a family member's
+    /// recovery (ADR-020 E.1–E.3): `Conflict::Doomed`, a stale read its parent's view holds,
+    /// retries the whole transaction, and the member alone would meet it again for ever.
+    Retry(tm::Conflict),
     /// A read of the export could not join the read set — past its bound or a failed growth, a
     /// witness exhaustion (ADR-020 F.6; slice WS-X2.1) —: nothing is exported, and the boundary
     /// takes F.6's path, an outer attempt aborting without a retry, a member handing in an
@@ -1479,6 +1481,43 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
         self.attempt
             .as_deref()
             .is_some_and(|attempt| crate::local_grants::awaits_turn(attempt, decider))
+    }
+
+    /// §3.4.1, ADR-019 C.2, D.3: authority over owner-only storage that an event of another
+    /// execution gave back past the attempt's read version — a grant's or a lease's return, a
+    /// unit's acceptance by the actor whose turn runs the attempt — is taken only under a view
+    /// extended past the event, else the attempt retries. Broader Level 0's chain is ordinary
+    /// execution, not one view (ADR-028 C.2): it takes the authority as `Plain` does.
+    fn takes_authority(
+        &mut self,
+        tables: &SharedTables,
+        heap: Option<&Heap>,
+        tag: Tag,
+        op: Access,
+    ) -> Result<(), Conflict> {
+        let Some(attempt) = self.attempt.as_deref_mut() else {
+            return Ok(());
+        };
+        if chain_record::<CHAIN>(attempt) {
+            return Ok(());
+        }
+        let position = tables.returned_since(tag, op);
+        if position <= attempt.rv {
+            return Ok(());
+        }
+        match heap {
+            Some(heap) => tx(attempt).extend_past(tables, heap, position),
+            // A check by tag alone (`mt_authority::resolve_in`) holds no heap to revalidate the
+            // reads in, so the transaction begins again, from its outermost attempt: a member that
+            // ran again alone would start at its family's `rv`, before the event. Nothing ticks
+            // the clock at the event, whose position is the clock plus one, so the clock is raised
+            // to it first; the next attempt's first sample then contains the event. No primitive
+            // of an attempt makes such a check today.
+            None => {
+                tm::raise_clock(position);
+                Err(Conflict::Doomed)
+            }
+        }
     }
 }
 
@@ -3447,7 +3486,9 @@ impl Interpreter {
                     arming,
                 } => (description, arming),
                 Export::Minimal { minimal, arming } => (small(minimal.pack()), arming),
-                Export::Retry => return self.retry_attempt(heap, process, RetryWait::None),
+                Export::Retry(conflict) => {
+                    return self.retry_attempt_for(heap, process, RetryWait::None, Some(conflict));
+                }
                 Export::Exhausted => {
                     return self.retry_attempt_for(
                         heap,
@@ -4579,7 +4620,9 @@ impl Interpreter {
                     arming,
                 }) => (description, arming),
                 Ok(Export::Minimal { minimal, arming }) => (small(minimal.pack()), arming),
-                Ok(Export::Retry) => return self.retry_attempt(heap, process, RetryWait::None),
+                Ok(Export::Retry(conflict)) => {
+                    return self.retry_attempt_for(heap, process, RetryWait::None, Some(conflict));
+                }
                 Ok(Export::Exhausted) => {
                     return self.retry_attempt_for(
                         heap,
@@ -4777,5 +4820,58 @@ impl Interpreter {
         let discarded = heap.discard_attempt(layer.label);
         debug_assert!(discarded.is_ok(), "the layer's label is open on no worker");
         process.frames[index].marker = Marker::None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mt_authority::{AuthorityContext, Domain};
+    use mt_core::Pid;
+    use mt_process::FrameRef;
+
+    #[test]
+    fn a_check_by_tag_begins_the_transaction_again_past_the_event() {
+        // §3.4.1, ADR-019 C.2, D.3: a check by tag alone cannot extend the attempt's view past an
+        // event that gave authority back. The event did not tick the clock, so the check raises it
+        // to the event's position before the transaction begins again: the next attempt's first
+        // sample contains the event, and the same check admits.
+        let tables = SharedTables::new();
+        let region = tables.create_region(Domain::Process(1));
+        let root = mt_authority::SubdivisionId(tables.root_tag(region).0);
+        tables.reserve_tag_credits(1).unwrap();
+        let sub = tables
+            .write()
+            .create_default_from_credit(Pid(7), region, root);
+        let mut owner = AuthorityContext::new(1, region, root);
+        let attempt = |rv| {
+            Attempt::new(
+                AttemptId(3),
+                FrameRef::default(),
+                0,
+                rv,
+                0,
+                EntryCheckpoint::default(),
+            )
+        };
+        let mut check = |attempt: &mut Attempt| {
+            mt_authority::resolve_in(
+                &mut AttemptAccess::of(attempt),
+                &tables,
+                &mut owner,
+                sub.tag(),
+                Access::Read,
+            )
+        };
+        let mut first = attempt(tm::read_version());
+        assert!(tables.write().end_default(Pid(7)));
+        assert_eq!(
+            check(&mut first),
+            Err(AccessFault::Conflict(Conflict::Doomed)),
+            "the whole transaction: a member's record starts at its family's rv"
+        );
+        let mut next = attempt(tm::read_version());
+        assert!(next.rv > first.rv, "the clock was raised");
+        assert_eq!(check(&mut next), Ok(()));
     }
 }

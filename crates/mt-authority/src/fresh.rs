@@ -730,6 +730,12 @@ impl AuthorityTables {
         *record.live.get_mut() = false;
         let temporaries = std::mem::take(&mut record.temporaries);
         let local = record.class != GrantClass::Ordinary;
+        let sub = record.sub;
+        // §3.4.1, ADR-019 C.2: the fresh storage comes back to the invoker, which may run an
+        // attempt now. A transaction-local lease ends within its family, whose order covers it.
+        if !local {
+            self.record_return(sub, false);
+        }
         self.fresh.live_defaults.fetch_sub(1, Ordering::AcqRel);
         if local {
             *self.fresh.local_defaults.get_mut() -= 1;
@@ -768,6 +774,14 @@ impl AuthorityTables {
         };
         if !record.temporaries.is_empty() {
             return None;
+        }
+        if !record.live.load(Ordering::Acquire) {
+            return Some(false);
+        }
+        // §3.4.1, ADR-019 C.2: as in `end_default`, the position stored before `live` is cleared,
+        // so that whoever finds the storage given back finds the position.
+        if record.class == GrantClass::Ordinary {
+            self.record_return(record.sub, false);
         }
         if !record.live.swap(false, Ordering::AcqRel) {
             return Some(false);
@@ -2641,6 +2655,54 @@ mod tests {
         );
         assert!(w.t.end_default(Pid(8)));
         assert_eq!(w.t.live_default_lease_count(), 0);
+    }
+
+    #[test]
+    fn an_ended_allocation_lease_records_the_clock_position_of_its_fresh_storage() {
+        // §3.4.1, ADR-019 C.2: an explicit lease's return, a default lease's end under the read
+        // lock and under the write lock each give the fresh storage back at the clock plus one; a
+        // transaction-local default lease records nothing, and a live one has no position.
+        use crate::shared::{GVC, clock_lock};
+        use std::sync::atomic::Ordering;
+        let _clock = clock_lock();
+        let mut w = world();
+        let (owner, root) = (w.owner.clone(), w.root);
+        GVC.fetch_add(1, Ordering::SeqCst);
+        let position = GVC.load(Ordering::SeqCst) + 1;
+        let since = |w: &World, sub: SubdivisionId| {
+            [Access::Read, Access::Write].map(|op| w.t.returned_since(sub.tag(), op))
+        };
+        let (explicit, fresh) = w
+            .accept(
+                &owner,
+                vec![AllocationGrantRequest::into(Pid(6), w.region)],
+                0,
+            )
+            .unwrap()[0];
+        let shared = default_sub(&mut w, 7, root);
+        let exclusive = default_sub(&mut w, 8, root);
+        let local = default_sub(&mut w, 9, root);
+        assert!(w.t.set_default_class(
+            Pid(9),
+            GrantClass::TransactionLocal(mt_core::AttemptId(5)),
+            None
+        ));
+        for sub in [fresh, shared, exclusive, local] {
+            assert_eq!(since(&w, sub), [0, 0]);
+        }
+        w.t.remove_grant(explicit).unwrap();
+        assert_eq!(since(&w, fresh), [position; 2]);
+        assert_eq!(w.t.end_default_shared(Pid(7), None), Some(true));
+        assert_eq!(since(&w, shared), [position; 2]);
+        assert!(w.t.end_default(Pid(8)));
+        assert_eq!(since(&w, exclusive), [position; 2]);
+        assert_eq!(w.t.end_default_shared(Pid(9), None), Some(true));
+        assert_eq!(since(&w, local), [0, 0]);
+        assert_eq!(
+            since(&w, root),
+            [0, 0],
+            "the destination's own storage was never away"
+        );
     }
 
     #[test]
