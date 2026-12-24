@@ -100,11 +100,11 @@ TesseraIssuerRecordsTest >> script: anIssuer [
 	anIssuer clearMarkOf: (self machine: 'node-3').
 	anIssuer revoke: identity caller: 'ops' utf8Encoded key: #[2].
 	anIssuer exclude: (self machine: 'node-3').
-	anIssuer provision: (self machine: 'node-3') roles: { self voter }.
 	other := anIssuer order: (self machine: 'node-1') caller: 'ops' utf8Encoded key: #[3].
 	anIssuer withdraw: other caller: 'ops' utf8Encoded key: #[4].
 	reading := 200.
-	anIssuer turnEpochs
+	anIssuer turnEpochs.
+	anIssuer provision: (self machine: 'node-3') roles: { self voter }
 ]
 
 { #category : #running }
@@ -176,7 +176,7 @@ TesseraIssuerRecordsTest >> testALapseIsEnrolledOverTheCertifiedKeyAlone [
 
 { #category : #'tests - enrollment' }
 TesseraIssuerRecordsTest >> testAMachineProvisionedAgainHasAnotherKeyAndOneHolder [
-	"§6.5.3, 'Exclusion', in good order; §7.10, 'A lost key pair' and 'A renewal keeps the key': the old credential stands until the floor passes it, and the old key is refused for ever."
+	"§6.5.3, 'Exclusion', in good order; §7.10, 'A lost key pair' and 'A renewal keeps the key': the old credential stands until the floor passes it, the machine is provisioned again only then, and the old key is refused for ever."
 	| issuer node |
 	issuer := self begun.
 	node := self machine: 'node-1'.
@@ -186,16 +186,17 @@ TesseraIssuerRecordsTest >> testAMachineProvisionedAgainHasAnotherKeyAndOneHolde
 	self assert: issuer floor revoked isEmpty.
 	self assert: (issuer renew: node over: (self key: 'node-1')) isNil.
 	self assert: (issuer enroll: node over: (self key: 'node-1')) isNil.
-	self assert: issuer contestedMachines isEmpty.
-	self assert: (issuer provision: node roles: { self voter }) equals: 2.
-	self assert: (issuer enroll: node over: (self key: 'node-1b')) isNil.
-	self assert: issuer contestedMachines size equals: 1.
+	self assert: (self refusedBy: [ issuer provision: node roles: { self voter } ]) equals: 'a machine is provisioned again once none of its credentials stands'.
 	reading := 100.
 	issuer turnEpochs.
+	self assert: (self refusedBy: [ issuer provision: node roles: { self voter } ]) equals: 'a machine is provisioned again once none of its credentials stands'.
 	reading := 200.
 	issuer turnEpochs.
-	self assert: (issuer enroll: node over: (self key: 'node-1')) isNil.
-	self assert: (self keyOf: (issuer enroll: node over: (self key: 'node-1b'))) equals: (self key: 'node-1b')
+	self assert: (issuer provision: node roles: { self voter }) equals: 2.
+	self assert: issuer contestedMachines isEmpty.
+	self assert: (self keyOf: (issuer enroll: node over: (self key: 'node-1b'))) equals: (self key: 'node-1b').
+	self assert: issuer contestedMachines isEmpty.
+	self assert: (issuer enroll: node over: (self key: 'node-1')) isNil
 ]
 
 { #category : #'tests - epochs' }
@@ -383,4 +384,22 @@ TesseraIssuerRecordsTest >> testTheListAtHalfAndAtItsBound [
 	self assert: (issuer standingOf: (self machine: 'node-2')) isEmpty.
 	self assert: (issuer enroll: (self machine: 'old-1') over: (self key: 'old-1')) isNil.
 	self assert: (issuer enroll: (self machine: 'node-2') over: (self key: 'node-2')) notNil
+]
+
+{ #category : #'tests - revocation' }
+TesseraIssuerRecordsTest >> testAMachineIsProvisionedAgainAtOnceWhenAllIsRevoked [
+	"An operator who will not wait for the floor revokes every credential that stands; one left standing holds the provisioning back."
+	| issuer node first last |
+	issuer := self begun.
+	node := self machine: 'node-1'.
+	first := self on: issuer enrolled: 'node-1'.
+	reading := 100.
+	issuer turnEpochs.
+	last := (TesseraCredential fromSigned: (issuer renew: node over: (self key: 'node-1')) first) identity.
+	issuer revoke: first caller: 'ops' utf8Encoded key: #[1].
+	self assert: (self refusedBy: [ issuer provision: node roles: { self voter } ]) equals: 'a machine is provisioned again once none of its credentials stands'.
+	issuer revoke: last caller: 'ops' utf8Encoded key: #[2].
+	self assert: (issuer provision: node roles: { self voter }) equals: 2.
+	self assert: (self keyOf: (issuer enroll: node over: (self key: 'node-1b'))) equals: (self key: 'node-1b').
+	self assert: issuer contestedMachines isEmpty
 ]

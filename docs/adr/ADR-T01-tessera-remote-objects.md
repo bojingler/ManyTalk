@@ -5901,7 +5901,8 @@ exactly what breaks, so that a decision on the text changes a test and not only 
 with the administrator:
 
 - **When a machine may be provisioned again.** Once none of its credentials stands; else its new key
-  is refused and an honest machine is marked. The port does not check this yet (slice 7f).
+  is refused and an honest machine is marked. `TesseraIssuerRecords provision:roles:` refuses before
+  that; an operator who will not wait for the floor revokes what stands.
 - **Which keys a first enrollment may name, and what the issuer remembers.** Only keys never
   certified, so the issuer keeps the digest of every key that it certified, as the port does.
 - **A rotation order's identifier** must be stored with the new key pair, or a crash locks the

@@ -308,11 +308,12 @@ TesseraIssuerRecords >> period: aDurationMicros bound: aCount [
 
 { #category : #provisioning }
 TesseraIssuerRecords >> provision: aMachineId roles: someRoles [
-	"Provision the machine: enable its enrollment for credentials with someRoles, and answer the provisioning number, under which its secret is derived. A machine provisioned before is excluded first, and its number is raised (§6.5.3, 'Exclusion')."
+	"Provision the machine: enable its enrollment for credentials with someRoles, and answer the provisioning number, under which its secret is derived. A machine provisioned before is excluded first, and its number is raised (§6.5.3, 'Exclusion'); and none of its credentials stands any more, each being revoked or below my floor, since the new key that it must take would be refused beside one, and the machine marked (the port's reading; plans of TM7, finding 8). An operator who will not wait for the floor revokes them."
 	| before number |
 	self checkBegun.
 	before := self enrollmentOf: aMachineId.
 	(before notNil and: [ before isEnabled ]) ifTrue: [ ^ TesseraAuthorityRefused new signal: 'a machine is excluded before it is provisioned again' ].
+	(self standingOf: aMachineId) isEmpty ifFalse: [ ^ TesseraAuthorityRefused new signal: 'a machine is provisioned again once none of its credentials stands' ].
 	number := before isNil ifTrue: [ 1 ] ifFalse: [ before provisioning + 1 ].
 	self record: { 92. aMachineId. (TesseraTrustRecords sortedByEncoding: someRoles). number }.
 	^ number
