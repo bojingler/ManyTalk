@@ -1484,11 +1484,15 @@ fn keys_rotate_under_load() {
             2,
             ("node 1 back, node 2 killed", &dir),
         );
+        // A node's events, and the ends of its callers' channels, name the floor's refusals: a key
+        // that is changed ends the channels under the old one.
+        let told = |line: &&String| line.contains(" ms: ") || line.contains(", callers: ended ");
         for wrong in ["contested", "enrolled", "is not changed yet", "refuse"] {
             assert!(
                 !seen
                     .iter()
-                    .any(|line| line.contains(wrong) && !line.contains(" ms: ")),
+                    .filter(|line| !told(line))
+                    .any(|line| line.contains(wrong)),
                 "nobody enrolled again, was refused or asked twice ({wrong}): {seen:#?}"
             );
         }
