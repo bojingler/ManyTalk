@@ -52,6 +52,18 @@ AwaitAccessTest >> isProcessNamed: aString waitingOn: aKind [
 ]
 
 { #category : #diagnostics }
+AwaitAccessTest >> stepsOfProcessNamed: aString [
+	"How many steps the live process named aString has taken, while it waits on #access; 0 while it
+	does not."
+	^ RuntimeDiagnostics processes
+		inject: 0
+		into: [ :steps :row |
+			((row at: 2) = aString and: [ (row at: 4) == #waiting and: [ (row at: 5) == #access ] ])
+				ifTrue: [ row at: 6 ]
+				ifFalse: [ steps ] ]
+]
+
+{ #category : #diagnostics }
 AwaitAccessTest >> pidOf: aString [
 	"The pid of the live process named aString, which waits until the test goes on. The look is
 	repeated until it finds the process: a parked process may be woken for nothing (ADR-011 B.2),
@@ -184,7 +196,7 @@ AwaitAccessTest >> traceOfACleanupAwaitingAccessIn: aSymbol [
 	cancellation while it waits: the cleanup of a block that completed (#normal), or the first of two
 	of a cancellation the task had accepted (#transfer). The borrow returns once the request has
 	been made; answer { whether the task ended as cancelled. the cell. the places it passed }."
-	| control ref flag log var task var outcome |
+	| control ref flag log var task var steps var passed var outcome |
 	control := SharedStorage managedSize: 1 initial: 0.
 	ref := control readWrite.
 	flag := SharedStorage size: 2 initial: false.
@@ -205,10 +217,13 @@ AwaitAccessTest >> traceOfACleanupAwaitingAccessIn: aSymbol [
 		aSymbol == #transfer ifTrue: [
 			self waitUntil: [ (log at: 1) = 1 ].
 			task cancel ].
-		self waitUntil: [ self isProcessNamed: 'awaitCleanup' waitingOn: #access ].
+		self waitUntil: [ (steps := self stepsOfProcessNamed: 'awaitCleanup') > 0 ].
+		passed := log at: 1.
 		task cancel.
-		5 timesRepeat: [ Processor yield ].
-		self assert: (self isProcessNamed: 'awaitCleanup' waitingOn: #access).
+		"The request wakes the process, which finds the slot still lent and waits again. If the request
+		ended the wait, the process would go on to its next place."
+		self waitUntil: [
+			(self stepsOfProcessNamed: 'awaitCleanup') > steps or: [ (log at: 1) ~= passed ] ].
 		self assert: 0 equals: (ref at: 1).
 		flag at: 1 put: true.
 		outcome := task observation awaitOutcome.
