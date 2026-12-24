@@ -43,7 +43,7 @@ Example50OuterAndPass >> testTheResumptionArrivesInTheForwardingHandlerOrAtTheSi
 					on: Warning
 					do: [ :low | low resume: 12 ].
 	self assert: 120 equals: answer.
-	self assert: #(#forwarderWentOn) equals: log asArray.
+	self assert: #(#forwarderWentOn) asArray equals: log asArray.
 	"pass: the signal expression returns the value."
 	log removeAll: log copy.
 	answer := [
@@ -59,5 +59,5 @@ Example50OuterAndPass >> testTheResumptionArrivesInTheForwardingHandlerOrAtTheSi
 					on: Warning
 					do: [ :low | low resume: 12 ].
 	self assert: 13 equals: answer.
-	self assert: #(#signalReturned) equals: log asArray
+	self assert: #(#signalReturned) asArray equals: log asArray
 ]

@@ -220,7 +220,7 @@ ConformanceHandlerTransferTest >> testReturnLeavesSeveralScopesInTurn [
 							pair left: #cleanup ] ] ]
 				ensure: [ self class note: (#outer , pair left , pair right) asSymbol ] ] ].
 	self assert: 'made inside' equals: answer.
-	self assert: #(#innerparentchild #outerparententry)
+	self assert: #(#innerparentchild #outerparententry) asArray
 		equals: (self notesBeginningWith: 'inner') , (self notesBeginningWith: 'outer').
 	self assert: #entry equals: pair left.
 	self assert: #entry equals: pair right
@@ -592,7 +592,7 @@ ConformanceHandlerTransferTest >> testARuleGoesOnAfterItsHandlerLeftATransaction
 		answer := [ Error signal: 'in the rule' ] on: Error do: [ :e |
 			Transaction atomic: [ cell at: 1 put: #tentative. e return: #completed ] ].
 		{ answer. Transaction restrictsEffects } asReadOnlyCopy ].
-	self assert: #(#completed true) equals: binding value.
+	self assert: #(#completed true) asArray equals: binding value.
 	self deny: Transaction restrictsEffects.
 	self assert: #entry equals: (cell at: 1)
 ]

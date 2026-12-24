@@ -235,7 +235,7 @@ ConformanceContextTest >> testReadsInsideATransactionAnswerTheAttemptsView [
 		before := self class valueOf: #counter in: context.
 		counter := counter + 1.
 		{ before. self class valueOf: #counter in: context } ].
-	self assert: #(10 11) equals: committed.
+	self assert: #(10 11) asArray equals: committed.
 	self assert: 11 equals: (self class valueOf: #counter in: context).
 	nested := Transaction atomic: [ | inside |
 		counter := 20.
@@ -279,7 +279,7 @@ ConformanceContextTest >> testARetriedAttemptReadsNothingOfTheDiscardedOne [
 		cell at: 1 put: 100.
 		Checkpoint reach: #conflictWritten599.
 		task value ].
-	self assert: #(#'saw599 10 11' #'saw599 10 11') equals: (self notesBeginningWith: 'saw599').
-	self assert: #(11) equals: (self entriesOf: log).
+	self assert: #(#'saw599 10 11' #'saw599 10 11') asArray equals: (self notesBeginningWith: 'saw599').
+	self assert: #(11) asArray equals: (self entriesOf: log).
 	self assert: 101 equals: (cell at: 1)
 ]

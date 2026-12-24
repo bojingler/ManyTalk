@@ -661,5 +661,5 @@ WeakReferencesTest >> testAReferentNoTransactionDeliveredIsCleared [
 		self assert: (ending == #abort ifTrue: [ #unwritten ] ifFalse: [ #publication ]) equals: (field at: 1).
 		RuntimeDiagnostics collectGarbage.
 		self assert: (Transaction atomic: [ (array at: 1) isNil ]) ].
-	self assert: #(#'w35:kept' #'w35:kept') equals: (self notesBeginningWith: 'w35:')
+	self assert: #(#'w35:kept' #'w35:kept') asArray equals: (self notesBeginningWith: 'w35:')
 ]

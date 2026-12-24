@@ -66,7 +66,7 @@ ActorCreationTest >> assertActorOutlivesACreatorEndingWith: anEnding named: aStr
 	cell at: 2 put: #released.
 	self assert: #accepting equals: (cell at: 1) state.
 	self assert: 8 equals: (self entriesOf: log) size.
-	self assert: #(#initialized #served) equals: ((self entriesOf: log) copyFrom: 7 to: 8)
+	self assert: #(#initialized #served) asArray equals: ((self entriesOf: log) copyFrom: 7 to: 8)
 ]
 
 { #category : #tests }
@@ -114,7 +114,7 @@ ActorCreationTest >> testTheInitializerIsTheFirstTurnAndMessagesWaitBehindIt [
 		self assert: 2 equals: (actor request: #addToKept: with: #laterTurn) value ].
 	self assert: #initializing equals: (self entriesOf: log) first.
 	self
-		assert: #(#default #unbound #initialized #first #second #third)
+		assert: #(#default #unbound #initialized #first #second #third) asArray
 		equals: ((self entriesOf: log) copyFrom: 5 to: 10)
 ]
 

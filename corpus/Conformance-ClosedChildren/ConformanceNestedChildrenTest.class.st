@@ -424,10 +424,10 @@ ConformanceNestedChildrenTest >> testAHandledGrandchildFailureStaysInItsMember [
 	answers := Transaction atomic: [
 		#(1 2 3) parallelCollect: [ :i |
 			ConformanceNestedChildrenTest member: i failing: 2 handling: true members: members grandchildren: grandchildren ] ].
-	self assert: #(#allSucceeded #handled #allSucceeded) equals: answers asArray.
-	self assert: #(#member #handler #member) equals: (self contentsOf: members).
+	self assert: #(#allSucceeded #handled #allSucceeded) asArray equals: answers asArray.
+	self assert: #(#member #handler #member) asArray equals: (self contentsOf: members).
 	self
-		assert: #(#grandchild #grandchild #grandchild #grandchild #grandchild #untouched #grandchild #grandchild #grandchild)
+		assert: #(#grandchild #grandchild #grandchild #grandchild #grandchild #untouched #grandchild #grandchild #grandchild) asArray
 		equals: (self contentsOf: grandchildren).
 	self assert: 0 equals: (self arrivalsAt: #curtailed).
 	discardedMembers := SharedStorage size: 3 initial: #untouched.
@@ -460,11 +460,11 @@ ConformanceNestedChildrenTest >> testAnEscapingGrandchildFailureDiscardsItsMembe
 		  nil ]
 			on: CollectionFailure
 			do: [ :failure |
-				self assert: #(2) equals: failure positions asArray.
+				self assert: #(2) asArray equals: failure positions asArray.
 				failure return: failure failures first ] ].
-	self assert: #(#member #untouched #untouched) equals: (self contentsOf: members).
+	self assert: #(#member #untouched #untouched) asArray equals: (self contentsOf: members).
 	self
-		assert: #(#grandchild #grandchild #grandchild #untouched #untouched #untouched #untouched #untouched #untouched)
+		assert: #(#grandchild #grandchild #grandchild #untouched #untouched #untouched #untouched #untouched #untouched) asArray
 		equals: (self contentsOf: grandchildren).
 	self assert: #CollectionFailure equals: entry className.
 ]
@@ -474,7 +474,7 @@ ConformanceNestedChildrenTest >> assertCancelled: cells log: aLog [
 	"F-34.3-384's outcome: C0's failure alone with the cancellation retained, no write of C1 or of a
 	grandchild, and every grandchild that began settled before the aggregate was delivered."
 	| delivered |
-	self assert: #(1 true) equals: (self entriesOf: aLog).
+	self assert: #(1 true) asArray equals: (self entriesOf: aLog).
 	self assert: ((self contentsOf: cells) allSatisfy: [ :each | each == #untouched ]).
 	self assert: 1 equals: (self arrivalsAt: #delivered384).
 	self assert: (self arrivalsAt: #begun384) equals: (self arrivalsAt: #settled384).
@@ -554,15 +554,15 @@ ConformanceNestedChildrenTest >> testTheNestedExample [
 	shared := ConformanceNestedChildrenTest newShared.
 	log := self newLog.
 	ConformanceNestedChildrenTest exampleIn: 'parent386a' on: shared raising: true log: log.
-	self assert: #(#c0 #c1 #c2) equals: (self entriesOf: log).
-	self assert: #(10 1 nil 'nil') equals: (self contentsOf: shared).
+	self assert: #(#c0 #c1 #c2) asArray equals: (self entriesOf: log).
+	self assert: #(10 1 nil 'nil') asArray equals: (self contentsOf: shared).
 	self assert: 0 equals: (self arrivalsAt: #c1HandlerLimit).
 	self assert: 0 equals: (self arrivalsAt: #outerHandlerLimit).
 	shared := ConformanceNestedChildrenTest newShared.
 	log := self newLog.
 	ConformanceNestedChildrenTest exampleIn: 'parent386b' on: shared raising: false log: log.
-	self assert: #(#c0 #c1Recovered #c2) equals: (self entriesOf: log).
-	self assert: #(0 1 #recovered '#recovered') equals: (self contentsOf: shared).
+	self assert: #(#c0 #c1Recovered #c2) asArray equals: (self entriesOf: log).
+	self assert: #(0 1 #recovered '#recovered') asArray equals: (self contentsOf: shared).
 	self assert: 0 equals: (self arrivalsAt: #outerHandlerLimit)
 ]
 
@@ -589,8 +589,8 @@ ConformanceNestedChildrenTest >> testACandidateWaitsAtItsNestedCollection [
 		Checkpoint reach: #c1WaitsLimit.
 		self assert: #done equals: task observation value ].
 	self assert: 0 equals: early.
-	self assert: #(#c0 #c1 #c2) equals: (self entriesOf: log).
-	self assert: #(10 1 nil 'nil') equals: (self contentsOf: shared).
+	self assert: #(#c0 #c1 #c2) asArray equals: (self entriesOf: log).
+	self assert: #(10 1 nil 'nil') asArray equals: (self contentsOf: shared).
 	self assert: ((self notesBeginningWith: 'grandchildReadLimit ') allSatisfy: [ :each | each == #'grandchildReadLimit 10' ]).
 	self assert: 0 equals: (self arrivalsAt: #c1HandlerLimit)
 ]
@@ -622,9 +622,9 @@ ConformanceNestedChildrenTest >> testAnInvalidatedNestedFailureTakesItsRecoveryA
 		shared at: 1 put: 5.
 		Checkpoint reach: #limitWritten388.
 		self assert: #done equals: task observation value ].
-	self assert: #(0 0 nil 0) equals: during.
-	self assert: #(#c0 #c1 #c2) equals: (self entriesOf: log).
-	self assert: #(5 1 nil 'nil') equals: (self contentsOf: shared).
+	self assert: #(0 0 nil 0) asArray equals: during.
+	self assert: #(#c0 #c1 #c2) asArray equals: (self entriesOf: log).
+	self assert: #(5 1 nil 'nil') asArray equals: (self contentsOf: shared).
 	self assert: 2 equals: (self arrivalsAt: #attemptLimit).
 	self assert: 1 equals: (self arrivalsAt: #c1HandlerLimit).
 	self assertPassOf: #childEstablished occurrence: 5 before: #atomicBeforeCommit occurrence: 1.
@@ -656,9 +656,9 @@ ConformanceNestedChildrenTest >> gatedScriptNamed: aSymbol [
 ConformanceNestedChildrenTest >> assertUngated: cells log: aLog again: aSymbol [
 	"F-34.3-389's outcome: the grandchildren were cancelled once, before the second pass of aSymbol,
 	ran again after it and all succeeded, and no cancellation reached C0 or C2."
-	self assert: #(#sibling #allRan #sibling) equals: (self entriesOf: aLog).
-	self assert: #(#sibling #allRan #sibling) equals: (self contentsOf: cells).
-	self assert: #(#'handled389 true') equals: (self notesBeginningWith: 'handled389 ').
+	self assert: #(#sibling #allRan #sibling) asArray equals: (self entriesOf: aLog).
+	self assert: #(#sibling #allRan #sibling) asArray equals: (self contentsOf: cells).
+	self assert: #(#'handled389 true') asArray equals: (self notesBeginningWith: 'handled389 ').
 	self assert: 0 equals: (self arrivalsAt: #siblingCancelled389).
 	#('C1.1' 'C1.2') do: [ :name |
 		| ran cancelled |

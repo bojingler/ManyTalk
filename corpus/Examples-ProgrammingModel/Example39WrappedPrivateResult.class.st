@@ -77,11 +77,11 @@ Example39WrappedPrivateResult >> testTheWrappedPrivateResult [
 	"What to write instead. For the invoker: no region, the default lease."
 	usable := items parallelCollect: [ :item | { ExampleGraphNode payload: item } ].
 	usable first first setPayload: 11.
-	self assert: #(11 20 30) equals: (usable collect: [ :each | each first payload ]) asArray.
+	self assert: #(11 20 30) asArray equals: (usable collect: [ :each | each first payload ]) asArray.
 	"A unit of its own: every member is examined, and the roots are claimed."
 	units := items parallelCollectTransfer: [ :item | TransferResult build: [ ExampleGraphNode payload: item ] ].
 	units first setPayload: 11.
-	self assert: #(11 20 30) equals: (units collect: [ :each | each payload ]) asArray.
+	self assert: #(11 20 30) asArray equals: (units collect: [ :each | each payload ]) asArray.
 	"Data only: a value."
 	values := items parallelCollect: [ :item | item -> (item * 2) ].
 	self assert: 20 equals: values first value
