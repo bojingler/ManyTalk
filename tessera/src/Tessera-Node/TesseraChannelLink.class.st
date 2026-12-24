@@ -1,0 +1,148 @@
+"I am one connection between two machines from its carrier's handshake to its end (TESSERA §6.5.4; the TESSERA session's TM7 design, slice 7d): a loop holds me in place of the bare connection, and steps me in its passes without ever waiting on me.
+
+stepAt: moves the opening on as far as the bytes that arrived allow, and answers the open channel (TesseraChannel), or nil while it is under way: first the carrier's handshake, then this side's opening message and the other side's (TesseraOpening), the initiator's before the responder's. A place in the machine's pools (TesseraChannelPools) is taken once the peer's proof has verified, and by a responder before it answers, so that a connection for which there is no place is closed in place of accepting a protocol message. Four bytes give an opening message's length, and a length beyond the opening bound ends the connection with nothing more read. An opening still under way at the deadline ends too, and so does one whose initiator sent more than its opening message before it was answered.
+
+Once I am open, nextPayload and write: carry the frames of the wire (TesseraFrames), and channel says who the peer is and in which role it speaks. Before that both refuse. meetFloor: closes me where a floor just installed refuses the peer's credential or the one this machine opened me with; what had arrived and was not read is gone with me. close gives my place back.
+
+Every failure is a TesseraTrustRefused, a TesseraFrameError or a NetError, on which my owner closes me and sends nothing. My socket is a NetSocket, or whatever answers its messages."
+Class {
+	#name : #TesseraChannelLink,
+	#superclass : #IdentityObject,
+	#instVars : [ 'socket', 'opening', 'pools', 'deadline', 'secured', 'length', 'channel', 'reader', 'closed' ],
+	#category : 'Tessera-Node'
+}
+
+{ #category : #'instance creation' }
+TesseraChannelLink class >> initiate: aSocket trust: aTrust role: aRole to: aMachineId role: aPeerRole pools: somePools at: aReading [
+	"The link over aSocket, which this machine just connected, on which it opens as aRole a channel to aMachineId as aPeerRole (TesseraOpening initiate:role:to:role:exporter:). aReading is the monotonic timer's, in microseconds, at the attempt to connect: the opening deadline runs from it (§6.5.4)."
+	^ self new
+		setSocket: aSocket
+		opening: (TesseraOpening initiate: aTrust role: aRole to: aMachineId role: aPeerRole exporter: [ :context | aSocket exporterFor: context ])
+		pools: somePools
+		at: aReading
+]
+
+{ #category : #'instance creation' }
+TesseraChannelLink class >> respond: aSocket trust: aTrust admitting: aBlock pools: somePools at: aReading [
+	"The link over aSocket, which this machine accepted when its monotonic timer read aReading, in microseconds; aBlock answers whether the path admits a TesseraChannelContext."
+	^ self new
+		setSocket: aSocket
+		opening: (TesseraOpening respond: aTrust admitting: aBlock exporter: [ :context | aSocket exporterFor: context ])
+		pools: somePools
+		at: aReading
+]
+
+{ #category : #accessing }
+TesseraChannelLink >> channel [
+	"The open channel, a TesseraChannel, or nil before both proofs verified and after I closed."
+	^ closed ifTrue: [ nil ] ifFalse: [ channel ]
+]
+
+{ #category : #ending }
+TesseraChannelLink >> close [
+	"Close the connection and give my place in the pools back, once."
+	closed ifTrue: [ ^ self ].
+	closed := true.
+	channel isNil ifFalse: [ pools leave: channel ].
+	reader := nil.
+	socket close
+]
+
+{ #category : #testing }
+TesseraChannelLink >> isClosed [
+	^ closed
+]
+
+{ #category : #testing }
+TesseraChannelLink >> isOpen [
+	"Whether protocol messages may pass."
+	^ self channel notNil
+]
+
+{ #category : #ending }
+TesseraChannelLink >> meetFloor: aFloor [
+	"aFloor was just installed: close where it refuses either credential of my channel (§6.5.4, 'Ending'); whether I am closed. An opening under way judges by it itself."
+	(self isOpen and: [ channel isRefusedBy: aFloor ]) ifTrue: [ self close ].
+	^ closed
+]
+
+{ #category : #opening }
+TesseraChannelLink >> nextOpeningMessage [
+	"The peer's opening message without its length, once it has arrived whole; nil before. TesseraTrustRefused at a length beyond the opening bound."
+	[ socket available >= (length ifNil: [ 4 ]) ] whileFalse: [ self pull ifFalse: [ ^ nil ] ].
+	length isNil ifTrue: [
+		length := TesseraTrustRecords openingLengthOf: (socket take: 4).
+		^ self nextOpeningMessage ].
+	^ socket take: length
+]
+
+{ #category : #messages }
+TesseraChannelLink >> nextPayload [
+	"The next frame's payload once it has arrived whole, nil before (TesseraFrameReader nextPayload). TesseraTrustRefused while I am not open."
+	self isOpen ifFalse: [ ^ TesseraTrustRefused new signal: 'a protocol message on a link that is not open' ].
+	^ reader nextPayload
+]
+
+{ #category : #opening }
+TesseraChannelLink >> openWith: aChannel [
+	"Take aChannel's place in the pools and give the connection's pending place back."
+	(pools admit: aChannel) ifFalse: [ ^ TesseraTrustRefused new signal: 'no place for a further channel' ].
+	channel := aChannel.
+	reader := TesseraFrameReader on: socket.
+	socket opened
+]
+
+{ #category : #opening }
+TesseraChannelLink >> pull [
+	"One more chunk: true when bytes arrived, false when none did; NetError when the connection ended."
+	| pulled |
+	pulled := socket tesseraPull: 1.
+	pulled = #closed ifTrue: [ ^ NetError signal: 'the connection ended during its opening' ].
+	^ pulled = #data
+]
+
+{ #category : #initialization }
+TesseraChannelLink >> setSocket: aSocket opening: anOpening pools: somePools at: aReading [
+	socket := aSocket.
+	opening := anOpening.
+	pools := somePools.
+	deadline := aReading + TesseraProfile openingDeadlineMicros.
+	secured := false.
+	length := nil.
+	channel := nil.
+	reader := nil.
+	closed := false.
+	socket secureAs: (opening side = 0 ifTrue: [ #initiator ] ifFalse: [ #responder ])
+]
+
+{ #category : #accessing }
+TesseraChannelLink >> socket [
+	^ socket
+]
+
+{ #category : #opening }
+TesseraChannelLink >> stepAt: aReading [
+	"Move the opening on, the monotonic timer reading aReading; the open channel, or nil while the opening is under way. My class comment names the failures."
+	| body |
+	closed ifTrue: [ ^ NetError signal: 'the link is closed' ].
+	channel isNil ifFalse: [ ^ channel ].
+	aReading >= deadline ifTrue: [ ^ TesseraTrustRefused new signal: 'an opening not done at the opening deadline' ].
+	secured ifFalse: [
+		socket isSecured ifFalse: [ ^ nil ].
+		secured := true.
+		opening side = 0 ifTrue: [ socket write: opening message ] ].
+	body := self nextOpeningMessage.
+	body isNil ifTrue: [ ^ nil ].
+	(opening side = 1 and: [ socket available > 0 ]) ifTrue: [ ^ TesseraTrustRefused new signal: 'bytes behind an opening message that is not answered yet' ].
+	opening receive: body.
+	self openWith: opening channel.
+	opening side = 1 ifTrue: [ socket write: opening message ].
+	^ channel
+]
+
+{ #category : #messages }
+TesseraChannelLink >> write: aPayload [
+	"Send aPayload as one frame. TesseraTrustRefused while I am not open."
+	self isOpen ifFalse: [ ^ TesseraTrustRefused new signal: 'a protocol message on a link that is not open' ].
+	TesseraFrames write: aPayload on: socket
+]

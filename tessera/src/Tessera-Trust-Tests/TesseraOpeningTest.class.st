@@ -1,7 +1,7 @@
 "The opening of a secure channel (TESSERA §6.5.4; edition 16 R9.4) without a socket: two TesseraOpenings exchange their messages over a stand-in of the carrier's exporter, under TesseraDigestSuite, whose signatures fail for a changed byte. The cases: a channel opened between two voters, and what each side then knows; the order of the two messages; a relay between two connections; altered contexts; roles that are not held, not admitted or not the credential's; another root, another issuer; floors met before the peer is judged, older ones ignored, false ones refused; malformed messages; every byte of a message that matters. And what an open channel is to a floor (TesseraChannel), and the two pools (TesseraChannelPools)."
 Class {
 	#name : #TesseraOpeningTest,
-	#superclass : #TestCase,
+	#superclass : #TesseraTrustTestCase,
 	#category : 'Tessera-Trust-Tests'
 }
 
@@ -23,48 +23,15 @@ TesseraOpeningTest >> bodyOf: aMessage [
 	^ body
 ]
 
-{ #category : #fixtures }
-TesseraOpeningTest >> caller [
-	^ TesseraTrustRecords caller: 'shop' utf8Encoded
-]
-
-{ #category : #fixtures }
-TesseraOpeningTest >> credentialOf: aMachine roles: someRoles epoch: anEpoch by: anIssuerName [
-	^ self suite
-		signRecord: (TesseraTrustRecords machineCredentialSuite: 1 deployment: self deployment lineage: 1 epoch: anEpoch machine: aMachine utf8Encoded roles: someRoles publicKey: (TesseraDigestSuite publicKeyOf: aMachine))
-		key: anIssuerName
-]
-
-{ #category : #fixtures }
-TesseraOpeningTest >> deployment [
-	^ 'deployment-1' utf8Encoded
-]
-
 { #category : #helpers }
 TesseraOpeningTest >> exporter: aConnection [
 	"What stands for the exporter of the carrier connection named aConnection."
 	^ [ :context | TesseraSha384 digestOf: aConnection utf8Encoded , context ]
 ]
 
-{ #category : #fixtures }
-TesseraOpeningTest >> floor: aSequence epoch: anEpoch revoked: someIdentities [
-	^ self suite signRecord: (TesseraTrustRecords floorSuite: 1 deployment: self deployment lineage: 1 sequence: aSequence epoch: anEpoch revoked: someIdentities retiredSuites: #()) key: 'issuer'
-]
-
-{ #category : #fixtures }
-TesseraOpeningTest >> identityOf: aMachine roles: someRoles [
-	"The identity of the machine's credential of epoch 4."
-	^ (TesseraCredential fromSigned: (self credentialOf: aMachine roles: someRoles epoch: 4 by: 'issuer')) identity
-]
-
 { #category : #helpers }
 TesseraOpeningTest >> initiate: aTrust to: aMachine [
 	^ TesseraOpening initiate: aTrust role: self voter to: aMachine utf8Encoded role: self voter exporter: (self exporter: 'one')
-]
-
-{ #category : #fixtures }
-TesseraOpeningTest >> issuerSignedBy: aRootName [
-	^ self suite signRecord: (TesseraTrustRecords issuerSuite: 1 deployment: self deployment lineage: 1 publicKey: (TesseraDigestSuite publicKeyOf: 'issuer')) key: aRootName
 ]
 
 { #category : #helpers }
@@ -73,41 +40,9 @@ TesseraOpeningTest >> partsOf: signedBytes [
 ]
 
 { #category : #helpers }
-TesseraOpeningTest >> refusalOf: aBlock [
-	"The words of the refusal that aBlock ends in, or nil where it is not refused."
-	^ [ aBlock value. nil ] on: TesseraTrustRefused do: [ :e | e return: e messageText ]
-]
-
-{ #category : #helpers }
 TesseraOpeningTest >> respond: aTrust [
 	"A responder on the path of voters."
 	^ TesseraOpening respond: aTrust admitting: [ :context | context initiatorRole = self voter ] exporter: (self exporter: 'one')
-]
-
-{ #category : #fixtures }
-TesseraOpeningTest >> suite [
-	^ TesseraDigestSuite new
-]
-
-{ #category : #fixtures }
-TesseraOpeningTest >> trustOf: aMachine roles: someRoles floor: signedFloor [
-	"The trust of aMachine, provisioned, with signedFloor as its floor and a credential of epoch 4."
-	| trust |
-	trust := TesseraMachineTrust suite: self suite rootKey: (TesseraDigestSuite publicKeyOf: 'root') deployment: self deployment lineage: 1 machine: aMachine utf8Encoded.
-	trust meetFloor: signedFloor issuer: (trust issuerFrom: (self issuerSignedBy: 'root')).
-	trust installIssuer: (self issuerSignedBy: 'root') credential: (self credentialOf: aMachine roles: someRoles epoch: 4 by: 'issuer') key: aMachine.
-	^ trust
-]
-
-{ #category : #fixtures }
-TesseraOpeningTest >> voter [
-	"The role of a replica of group 3."
-	^ TesseraTrustRecords replicaOfGroup: 3
-]
-
-{ #category : #fixtures }
-TesseraOpeningTest >> voterNamed: aMachine [
-	^ self trustOf: aMachine roles: { self voter } floor: (self floor: 7 epoch: 3 revoked: #())
 ]
 
 { #category : #tests }

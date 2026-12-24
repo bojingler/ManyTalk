@@ -5719,3 +5719,10 @@ connections, and the node loop will pass the carrier's exporter there.
   signature is a digest over key, context and bytes: under the open suite's fixed mark an altered byte
   or a wrong key would pass. One case changes a bit at every third byte of an opening message. The
   sizes and costs of real signatures come with slice 7a.
+- **The link** (`TesseraChannelLink`) is what a loop holds in place of a bare connection. It is
+  stepped, never waited on, and takes the timer's reading as an argument, so that its deadline is
+  tested without a clock. A responder takes its place in the pool before it answers: its peer may
+  send as soon as it has the answer, and a full pool has to close the connection "in place of
+  accepting a protocol message" (§6.5.4). A responder also refuses bytes that came behind an opening
+  message it has not answered. An initiator cannot tell such bytes from the first ones of an open
+  channel, since the responder is done once it has answered.

@@ -1,0 +1,166 @@
+"A connection from its carrier's handshake to its end (TesseraChannelLink; TESSERA §6.5.4) over two joined stand-ins of a secured socket (TesseraStandInSocket), the timer's readings the test's own. The cases: an opening whose bytes arrive one at a time, and frames both ways after it; nothing passes before; the opening deadline, at a silent handshake and at a silent peer; a length beyond the opening bound; an end in the middle; bytes sent behind the opening message; a pool without a place, and a place given back once; a floor that arrives with another opening and ends an open channel, what had arrived on it unread."
+Class {
+	#name : #TesseraChannelLinkTest,
+	#superclass : #TesseraTrustTestCase,
+	#instVars : [ 'pools' ],
+	#category : 'Tessera-Node-Tests'
+}
+
+{ #category : #helpers }
+TesseraChannelLinkTest >> linksOver: aPair from: aTrust to: anotherTrust [
+	"{ the initiator's link. the responder's } at the reading 0, both voters; the responder's places are taken in pools."
+	^ { TesseraChannelLink initiate: aPair first trust: aTrust role: self voter to: anotherTrust machineId role: self voter pools: TesseraChannelPools new at: 0.
+		TesseraChannelLink respond: aPair last trust: anotherTrust admitting: [ :context | context initiatorRole = self voter ] pools: pools at: 0 }
+]
+
+{ #category : #helpers }
+TesseraChannelLinkTest >> open: someLinks [
+	"Step both links until both are open, at most 100 times each; answer how many rounds it took."
+	1 to: 100 do: [ :round |
+		someLinks do: [ :each | each stepAt: round ].
+		(someLinks allSatisfy: [ :each | each isOpen ]) ifTrue: [ ^ round ] ].
+	^ self fail: 'the links did not open'
+]
+
+{ #category : #helpers }
+TesseraChannelLinkTest >> pair [
+	^ TesseraStandInSocket pairNamed: 'one' chunk: 4096 handshake: 1
+]
+
+{ #category : #running }
+TesseraChannelLinkTest >> setUp [
+	super setUp.
+	pools := TesseraChannelPools new
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testAFloorEndsTheLinksItRefuses [
+	"§6.5.4, 'Ending': node-3 opens with a floor that revokes node-1's credential. Before node-3 is judged, node-2 has closed node-1's link, with a frame on it that had arrived and was not read; the link to node-3 opens."
+	| node2 old new revoking |
+	node2 := self voterNamed: 'node-2'.
+	old := self linksOver: self pair from: (self voterNamed: 'node-1') to: node2.
+	self open: old.
+	node2 whenFloorRises: [ :floor | old last meetFloor: floor ].
+	old first write: #[1 2 3].
+	revoking := self floor: 8 epoch: 3 revoked: { self identityOf: 'node-1' roles: { self voter } }.
+	new := self linksOver: self pair from: (self trustOf: 'node-3' roles: { self voter } floor: revoking) to: node2.
+	self open: new.
+	self assert: old last isClosed.
+	self assert: old last channel isNil.
+	self should: [ old last nextPayload ] raise: TesseraTrustRefused.
+	self assert: pools others equals: 1.
+	self deny: (new last meetFloor: node2 floor)
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testAFullPoolClosesInPlaceOfAnswering [
+	"The peer's proof verified, no place is left: the responder sends nothing, so its peer never opens. A place given back, once however often a link is closed, serves the next."
+	| first second pair third |
+	pools := TesseraChannelPools callers: 4 others: 1.
+	first := self linksOver: self pair from: (self voterNamed: 'node-1') to: (self voterNamed: 'node-2').
+	self open: first.
+	pair := self pair.
+	second := self linksOver: pair from: (self voterNamed: 'node-3') to: (self voterNamed: 'node-2').
+	second first stepAt: 1.
+	self assert: (self refusalOf: [ second last stepAt: 1 ]) equals: 'no place for a further channel'.
+	self assert: (second first stepAt: 2) isNil.
+	self assert: pair last openedCount equals: 0.
+	second last close.
+	self assert: pools others equals: 1.
+	first last close.
+	first last close.
+	self assert: pools others equals: 0.
+	third := self linksOver: self pair from: (self voterNamed: 'node-3') to: (self voterNamed: 'node-2').
+	self open: third
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testALengthBeyondTheBoundIsReadNoFurther [
+	| pair links |
+	pair := self pair.
+	links := self linksOver: pair from: (self voterNamed: 'node-1') to: (self voterNamed: 'node-2').
+	pair first write: #[0 2 0 1 7 7 7].
+	self assert: (self refusalOf: [ links last stepAt: 1 ]) equals: 'an opening message over the opening bound'
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testALinkOpensAndCarriesFrames [
+	| links one two |
+	links := self linksOver: self pair from: (self voterNamed: 'node-1') to: (self voterNamed: 'node-2').
+	one := links first.
+	two := links last.
+	self assert: (one stepAt: 1) isNil.
+	self deny: one isOpen.
+	self open: links.
+	self assert: one channel peer machineId equals: 'node-2' utf8Encoded.
+	self assert: two channel peer machineId equals: 'node-1' utf8Encoded.
+	self assert: pools others equals: 1.
+	self assert: two socket openedCount equals: 1.
+	one write: #[1 2 3].
+	one write: #[].
+	two write: #[9].
+	self assert: two nextPayload equals: #[1 2 3].
+	self assert: two nextPayload equals: #[].
+	self assert: two nextPayload isNil.
+	self assert: one nextPayload equals: #[9].
+	self assert: (one stepAt: 20000000) equals: one channel
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testAnEndInTheMiddleEndsTheOpening [
+	| pair links |
+	pair := self pair.
+	links := self linksOver: pair from: (self voterNamed: 'node-1') to: (self voterNamed: 'node-2').
+	pair first write: #[0 0 1 0 7 7 7].
+	self assert: (links last stepAt: 1) isNil.
+	pair first close.
+	self should: [ links last stepAt: 2 ] raise: NetError.
+	links last close.
+	self should: [ links last stepAt: 3 ] raise: NetError
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testAnOpeningArrivesInPieces [
+	"Pieces of seven bytes: neither side waits for the rest, and each reads no more than it was sent."
+	| links |
+	links := self linksOver: (TesseraStandInSocket pairNamed: 'one' chunk: 7 handshake: 3) from: (self voterNamed: 'node-1') to: (self voterNamed: 'node-2').
+	self open: links.
+	links first write: #[1 2 3].
+	self assert: links last nextPayload equals: #[1 2 3]
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testAnOpeningEndsAtTheDeadline [
+	"§6.5.4: a carrier that never ends its handshake, and a peer that ends it and sends nothing."
+	| silent links |
+	silent := self linksOver: (TesseraStandInSocket pairNamed: 'one' chunk: 9 handshake: 1000) from: (self voterNamed: 'node-1') to: (self voterNamed: 'node-2').
+	self assert: (silent last stepAt: TesseraProfile openingDeadlineMicros - 1) isNil.
+	self assert: (self refusalOf: [ silent last stepAt: TesseraProfile openingDeadlineMicros ]) equals: 'an opening not done at the opening deadline'.
+	links := self linksOver: self pair from: (self voterNamed: 'node-1') to: (self voterNamed: 'node-2').
+	self assert: (links last stepAt: 5) isNil.
+	self assert: (self refusalOf: [ links last stepAt: TesseraProfile openingDeadlineMicros ]) equals: 'an opening not done at the opening deadline'.
+	self assert: pools others equals: 0
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testNothingIsSentBehindAnUnansweredOpening [
+	"§6.5.4: a channel carries no data before both proofs. An initiator that sends a frame at once behind its opening message is refused, whatever its credential."
+	| pair links |
+	pair := self pair.
+	links := self linksOver: pair from: (self voterNamed: 'node-1') to: (self voterNamed: 'node-2').
+	links first stepAt: 1.
+	pair first write: (TesseraFrames frameOf: #[1 2 3]).
+	self assert: (self refusalOf: [ links last stepAt: 2 ]) equals: 'bytes behind an opening message that is not answered yet'.
+	self assert: pools others equals: 0
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testNothingPassesBeforeBothProofs [
+	| links |
+	links := self linksOver: self pair from: (self voterNamed: 'node-1') to: (self voterNamed: 'node-2').
+	links do: [ :each |
+		self should: [ each nextPayload ] raise: TesseraTrustRefused.
+		self should: [ each write: #[1] ] raise: TesseraTrustRefused ].
+	links first stepAt: 1.
+	self should: [ links first write: #[1] ] raise: TesseraTrustRefused
+]

@@ -37,6 +37,10 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   connection's own binding. `TesseraMachineTrust` holds what one machine trusts, the root's key, its
   floor and its own credential, and judges issuers, floors and credentials in one place.
   `TesseraChannelPools` counts the open channels in the two pools of §6.5.4. No wire uses them yet.
+- **A connection from its handshake to its end** (slice 7d): `TesseraChannelLink` steps an opening over
+  a connection without waiting, holds it to the opening bound and the opening deadline, takes and
+  returns its place in the pools, carries frames only once both proofs verified, and closes where a
+  floor refuses either credential. It runs over a stand-in until the carrier of slice 7c is there.
 - **Malformed signed bytes are refused as such**: a credential, a floor, a statement or a proof whose
   signed part is no canonical encoding is a `TesseraTrustRefused`, where the decoder's own error
   came through before.
