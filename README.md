@@ -104,7 +104,7 @@ true. On Windows it runs as written in PowerShell and in Git Bash — `target/re
 `manytalk.exe` there —, not in `cmd.exe`, whose quotes are double (ADR-024 B.9).
 
 ```sh
-cargo build --release                                           # the VM, target/release/manytalk: no dependency is downloaded or built (cargo reads the crates.io index once, for a test-only dependency); seconds to minutes
+cargo build --release                                           # the VM, target/release/manytalk: cargo downloads the trust suite's crates from crates.io the first time (about 5 MB, ADR-007); seconds to minutes
 target/release/manytalk build corpus -o build/kernel.mtimage    # compile the corpus into an image: "… 0 errors, 0 warnings", "boot: Smalltalk bootstrap done", under a second
 target/release/manytalk run --eval '3 + 4'                      # evaluate an expression in that image: prints 7
 target/release/manytalk run --eval '([ 3 + 4 ] future) value'   # spawn an independent child and await its result (the seeded reference scheduler): prints 7
@@ -255,8 +255,9 @@ not trust.
 ## License
 
 MIT; see [LICENSE](LICENSE). Beside it, [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) holds
-the licences and copyright notices of the Rust standard library, the crates built into it and
-core's Unicode data, which the `manytalk` executable contains, for both release targets (the
-administrator's decision D161); from 0.7.0 on, each release archive carries the same file beside
-its `LICENSE` for its own target (D154). ManyTalk itself links no crates.io crate; the third-party
-crates in `Cargo.lock` serve the conformance tests and benches alone and are never shipped.
+the licences and copyright notices of the Rust standard library, the crates built into it, core's
+Unicode data and the crates.io crates of the trust suite, which the `manytalk` executable contains,
+for both release targets (the administrator's decision D161); from 0.7.0 on, each release archive
+carries the same file beside its `LICENSE` for its own target (D154). The trust suite's crates are a
+closed list ([ADR-007](docs/adr/ADR-007-rust-dependency-policy.md)); every other third-party crate in
+`Cargo.lock` serves the conformance tests and benches alone and is never shipped.
