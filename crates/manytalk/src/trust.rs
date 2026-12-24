@@ -248,11 +248,12 @@ pub fn operation(
             let name = name(1)?;
             let info = optional_info(2)?;
             let message = message(3)?;
-            // A code of another length matches nothing; none longer is copied.
-            let code = bounded(heap, arg(4)?, code::SECRET_BYTES).unwrap_or_default();
-            if !is_bytes(heap, arg(4)?) {
+            let code = arg(4)?;
+            if !is_bytes(heap, code) {
                 return Err(HostError::Unsupported);
             }
+            // A code of another length matches nothing: a longer one is not copied, and none is empty.
+            let code = bounded(heap, code, code::SECRET_BYTES).unwrap_or_default();
             hosted("trustMacMatches", move || {
                 grant
                     .secrets()?

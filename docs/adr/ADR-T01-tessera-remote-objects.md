@@ -5685,8 +5685,8 @@ image. Nothing of `Tessera-*` calls it yet.
   rights, lock and damage (`mt-trust`); the options and what the next process finds
   (`manytalk`'s `tests/run.rs`); `SystemTrustTest` under both executors, two workers, `--level0` and
   `--level0=broad`. Both halves of a composite, the root's signatures and the handshake were also
-  checked both ways against OpenSSL 4.1.1, by hand. Not run by this slice: any test on Linux or
-  Windows; those targets were linted alone.
+  checked both ways against OpenSSL 4.1.1, by hand. This slice ran no test on Windows, for which it
+  was linted alone, and was not compiled for Linux.
 
 ## Implementation notes of slice 7b (the trust layer's records; TM7; 2026-12-24)
 
