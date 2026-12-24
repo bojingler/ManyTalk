@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
-use mt_platform::{Dir, DirError, EntryKind, FileAccess};
+use mt_platform::{Dir, DirError, EntryKind, FileAccess, Standing};
 
 /// A fresh, canonical directory of the test's own.
 fn scratch(name: &str) -> PathBuf {
@@ -153,11 +153,73 @@ fn only_a_directory_is_opened_as_one() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+#[test]
+fn a_private_file_is_new_and_its_owners_alone() {
+    let root = scratch("private");
+    let top = Dir::open(&root).unwrap();
+    let mut file = top.file("key", FileAccess::CreatePrivate).unwrap();
+    file.write_all(b"key").unwrap();
+    drop(file);
+    let again = top.file("key", FileAccess::CreatePrivate);
+    assert!(
+        matches!(&again, Err(DirError::Io(error)) if error.kind() == io::ErrorKind::AlreadyExists),
+        "{again:?}"
+    );
+    assert_eq!(contents(top.file("key", FileAccess::Read).unwrap()), "key");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |name| fs::metadata(root.join(name)).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode("key"), 0o600);
+        // The others are as the process's umask leaves them, as `std`'s are.
+        fs::write(root.join("std"), b"").unwrap();
+        drop(top.file("plain", FileAccess::CreateNew).unwrap());
+        assert_eq!(mode("plain"), mode("std"));
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn the_standing_of_a_directory_is_not_told_on_windows() {
+    let root = scratch("standing");
+    assert_eq!(
+        Dir::open(&root).unwrap().standing().unwrap(),
+        Standing::NotTold
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
 #[cfg(unix)]
 mod unix {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 
     use super::*;
+
+    #[test]
+    fn the_standing_is_the_open_directorys_and_not_its_paths() {
+        let root = scratch("standing");
+        fs::create_dir(root.join("d")).unwrap();
+        let set = |mode| fs::set_permissions(root.join("d"), fs::Permissions::from_mode(mode));
+        set(0o700).unwrap();
+        let dir = Dir::open(&root.join("d")).unwrap();
+        assert_eq!(dir.standing().unwrap(), Standing::OwnerOnly);
+        // It is read afresh, and one bit for the group or for others is told.
+        for mode in [0o701, 0o710, 0o740, 0o704, 0o755, 0o1777] {
+            set(mode).unwrap();
+            assert_eq!(dir.standing().unwrap(), Standing::Open(mode));
+        }
+        // Another directory at the path changes nothing of the open one.
+        fs::rename(root.join("d"), root.join("moved")).unwrap();
+        fs::create_dir(root.join("d")).unwrap();
+        set(0o700).unwrap();
+        assert_eq!(dir.standing().unwrap(), Standing::Open(0o1777));
+        // The file system's root is root's; whoever runs this is root or another.
+        let top = Dir::open(std::path::Path::new("/")).unwrap();
+        let mine = fs::metadata(&root).unwrap().uid() == fs::metadata("/").unwrap().uid();
+        assert_eq!(top.standing().unwrap() == Standing::AnotherUsers, !mine);
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn a_link_is_refused_wherever_it_leads() {

@@ -369,6 +369,13 @@ would write ourselves.
   has the Unix half in safe Rust; it would be a dependency of a crate that has none, for eight
   declarations.*
 
+  *Amended 2026-12-24 (TESSERA, slice tessera-hood-trust; T69):* a ninth function joins them in
+  `dir.rs`, `geteuid`, the process's effective user, which `std` does not answer: a key directory is
+  refused unless it is that user's own. It takes nothing and cannot fail, so it is declared
+  `safe fn` in the `unsafe extern "C"` block and adds no `unsafe` block. The owner and the mode come
+  from `std`'s `metadata` of the open directory. On Windows `standing` answers that it does not
+  know.*
+
   *Note 2026-12-02 (ADR-036 B.10, C.4; the administrator's decision D164, questions 1 and 5; slice
   WS-J1a):* the JIT adds `unsafe` in three places, and no dependency:
   - **`mt-jit`**, a fourth crate that opts in at crate level (a runtime crate, std only, over

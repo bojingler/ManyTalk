@@ -2,6 +2,7 @@
 
 **Modules:** `Cargo.toml` · `crates/manytalk` · `crates/mt-interp` · `crates/mt-jit` ·
 `crates/mt-platform` · `crates/mt-core` · `crates/mt-values` · `crates/mt-net` ·
+`crates/mt-trust` ·
 `tools/level0_diff.py`
 
 ManyTalk is a stack of Rust crates under the `manytalk` command, its dependencies pointing
@@ -41,6 +42,9 @@ mt-heap           shared heap, worker handles + TLABs, chunks, moving GC, safepo
                   and the Symbols' hash (`symbols`, `hash`; ADR-022 J row 5, ADR-023, ADR-038)
 mt-core           Oop tagging, header layout, IDs, error categories; the stacks' type
 mt-syntax → mt-compiler → mt-bytecode      (compiler side; mt-bytecode is shared with the runtime)
+mt-trust          on the branch TESSERA the trust suite TS-1: composite and root signatures,
+                  enrollment codes, keys by name in two directories, TLS's one configuration;
+                  the one crate that links third-party ones (ADR-T01 F row H8, ADR-007)
 mt-net            external effects: sockets, files, clock, entropy
 mt-platform       the platforms' foreign calls behind safe wrappers (ADR-024; ADR-032 D.8)
 ```
@@ -394,8 +398,18 @@ ADR-007's amendment of 2026-12-24). `mt_platform::Dir` is an open directory whos
 opened, made, renamed, removed and listed one name at a time and never through a link, which `std`
 offers by whole paths alone: `openat` with `O_NOFOLLOW`, `mkdirat`, `renameat`, `unlinkat` and
 `fdopendir`, `readdir`, `closedir` on macOS and 64-bit Linux; on Windows no foreign function, each
-directory being opened as itself and held so that no one renames it. `mt-net`'s data directory is
-its one user.
+directory being opened as itself and held so that no one renames it. Its users are `mt-net`'s data
+directory and `mt-trust`'s key directories, which also ask it whose the open directory is and who
+may enter it (`Dir::standing`: owner and mode on Unix, by `geteuid` and `fstat`; not told on
+Windows) and for files their owner alone may read (`FileAccess::CreatePrivate`).
+
+**The trust suite** (branch TESSERA; ADR-T01 F row H8, the branch's decisions T67 to T69; ADR-007).
+`mt-trust` holds every algorithm of TESSERA's suite TS-1 and every private key. `verify` is a pure
+function; `keys::KeyPairs` and `keys::Secrets` are the two directories, each locked for its process,
+whose keys are read for one operation and zeroized after it; `carrier::Initiator` and
+`carrier::Responder` make the two ends of a TLS 1.3 connection with one group, one cipher suite and
+one signature scheme, without its socket. It forbids `unsafe`, takes its entropy from `mt-net`, and
+no other crate names an algorithm.
 
 ### The Windows arms
 

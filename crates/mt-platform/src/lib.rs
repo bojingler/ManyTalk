@@ -185,7 +185,7 @@ pub use clock::continuous_micros;
 // On the branch TESSERA (ADR-T01 F row H5; T48): files reached from an open directory, never
 // through a link, in a module of its own.
 mod dir;
-pub use dir::{Dir, DirError, EntryKind, FileAccess};
+pub use dir::{Dir, DirError, EntryKind, FileAccess, Standing};
 
 #[cfg(windows)]
 mod windows;

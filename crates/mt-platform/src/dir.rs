@@ -23,6 +23,12 @@
 //!   is open.
 //! - **Elsewhere:** nothing opens ([`std::io::ErrorKind::Unsupported`]).
 //!
+//! What a directory holds may be for its user's eyes alone (the key directories of ADR-T01 F row
+//! H8): [`Dir::standing`] says of the open directory whose it is and whether others may enter it,
+//! and [`FileAccess::CreatePrivate`] makes a file its owner alone may read. Unix's owner and mode
+//! are what is looked at (`geteuid`, `fstat`); an access control list beside them is not, and on
+//! Windows nothing is.
+//!
 //! A hard link is a file of its own right, not a link in this sense: nothing here tells one.
 
 use std::ffi::OsString;
@@ -81,6 +87,8 @@ pub enum FileAccess {
     Append,
     /// For writing; made here, and refused when anything stands at the name.
     CreateNew,
+    /// As [`FileAccess::CreateNew`], and on Unix for its owner alone (mode 0600).
+    CreatePrivate,
     /// For reading and writing; made when it is missing.
     ReadWrite,
 }
@@ -96,6 +104,19 @@ pub enum EntryKind {
     Other,
 }
 
+/// Whose an open directory is, and who may enter it ([`Dir::standing`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// The process's user's own, and closed to its group and to others.
+    OwnerOnly,
+    /// Another user's.
+    AnotherUsers,
+    /// The process's user's own, and open to its group or to others by this mode.
+    Open(u32),
+    /// Not known: this system's rights are not looked at (Windows).
+    NotTold,
+}
+
 /// An open directory (the module's documentation). Its operations take the name of one entry; a
 /// name with a separator, an empty one, `.` and `..` are refused as invalid input.
 #[derive(Debug)]
@@ -106,6 +127,12 @@ impl Dir {
     /// components before it are followed: whoever grants the directory vouches for the way to it.
     pub fn open(path: &Path) -> Result<Dir, DirError> {
         imp::Dir::open(path).map(Dir)
+    }
+
+    /// Whose the open directory is and who may enter it, by its owner and its mode on Unix; an
+    /// access control list is not looked at, and on Windows nothing is.
+    pub fn standing(&self) -> io::Result<Standing> {
+        self.0.standing()
     }
 
     /// Opens the directory `name` in this one.
@@ -197,10 +224,10 @@ mod imp {
     use std::marker::{PhantomData, PhantomPinned};
     use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     use std::path::Path;
 
-    use super::{DirError, EntryKind, FileAccess, regular};
+    use super::{DirError, EntryKind, FileAccess, Standing, regular};
 
     const O_RDONLY: c_int = 0;
     const O_WRONLY: c_int = 1;
@@ -251,6 +278,8 @@ mod imp {
 
     /// The mode of a file and of a directory made here, before the process's umask: `std`'s.
     const FILE_MODE: c_uint = 0o666;
+    /// The mode of a file for its owner alone.
+    const PRIVATE_MODE: c_uint = 0o600;
     const DIRECTORY_MODE: ModeT = 0o777;
     /// `mode_t`: 16 bits on macOS, 32 on Linux.
     #[cfg(target_os = "macos")]
@@ -310,6 +339,9 @@ mod imp {
         fn readdir(stream: *mut Stream) -> *const Dirent;
         /// `int closedir(DIR *dirp)`: closes the stream and its descriptor.
         fn closedir(stream: *mut Stream) -> c_int;
+        /// `uid_t geteuid(void)`: the process's effective user, which owns what it makes; it takes
+        /// nothing and never fails, so no caller has anything to uphold.
+        safe fn geteuid() -> c_uint;
         /// The address of the calling thread's `errno`.
         #[cfg_attr(target_os = "macos", link_name = "__error")]
         #[cfg_attr(target_os = "linux", link_name = "__errno_location")]
@@ -355,16 +387,33 @@ mod imp {
             }
         }
 
+        pub(super) fn standing(&self) -> io::Result<Standing> {
+            // `fstat` of the open directory: whatever its path leads to by then.
+            let meta = File::from(self.0.try_clone()?).metadata()?;
+            let mode = meta.mode() & 0o7777;
+            Ok(if meta.uid() != geteuid() {
+                Standing::AnotherUsers
+            } else if mode & 0o077 != 0 {
+                Standing::Open(mode)
+            } else {
+                Standing::OwnerOnly
+            })
+        }
+
         /// `openat` of `name` with `flags`, never following a link at it and closed on `exec`.
         fn open_at(&self, name: &str, flags: c_int) -> io::Result<OwnedFd> {
+            self.open_with(name, flags, FILE_MODE)
+        }
+
+        /// [`Dir::open_at`], a file it makes given `mode`, less the process's umask.
+        fn open_with(&self, name: &str, flags: c_int, mode: c_uint) -> io::Result<OwnedFd> {
             let name = c_name(name)?;
             let flags = flags | O_NOFOLLOW | O_CLOEXEC;
             // SAFETY: the descriptor is this directory's, open while `self` is borrowed; `name` is
             // a NUL-terminated string that outlives the call, which keeps no pointer to it; the
             // mode is passed as the promoted `mode_t` the variadic function reads with `O_CREAT`,
             // and ignores without it.
-            let fd =
-                checked(|| unsafe { openat(self.0.as_raw_fd(), name.as_ptr(), flags, FILE_MODE) })?;
+            let fd = checked(|| unsafe { openat(self.0.as_raw_fd(), name.as_ptr(), flags, mode) })?;
             // SAFETY: `openat` answered a new descriptor, which nothing else owns.
             Ok(unsafe { OwnedFd::from_raw_fd(fd) })
         }
@@ -399,10 +448,14 @@ mod imp {
                 FileAccess::Read => O_RDONLY,
                 FileAccess::Write => O_WRONLY,
                 FileAccess::Append => O_WRONLY | O_APPEND | O_CREAT,
-                FileAccess::CreateNew => O_WRONLY | O_CREAT | O_EXCL,
+                FileAccess::CreateNew | FileAccess::CreatePrivate => O_WRONLY | O_CREAT | O_EXCL,
                 FileAccess::ReadWrite => O_RDWR | O_CREAT,
             };
-            match self.open_at(name, flags | O_NONBLOCK) {
+            let mode = match access {
+                FileAccess::CreatePrivate => PRIVATE_MODE,
+                _ => FILE_MODE,
+            };
+            match self.open_with(name, flags | O_NONBLOCK, mode) {
                 Ok(fd) => regular(File::from(fd)),
                 Err(error) => Err(match error.raw_os_error() {
                     Some(ELOOP) => DirError::Link,
@@ -534,7 +587,7 @@ mod imp {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
-    use super::{DirError, EntryKind, FileAccess, regular};
+    use super::{DirError, EntryKind, FileAccess, Standing, regular};
 
     /// `winbase.h`: opens a directory, and opens a link as itself.
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
@@ -588,6 +641,10 @@ mod imp {
             })
         }
 
+        pub(super) fn standing(&self) -> io::Result<Standing> {
+            Ok(Standing::NotTold)
+        }
+
         pub(super) fn dir(&self, name: &str) -> Result<Dir, DirError> {
             let path = self.path.join(name);
             Ok(Dir {
@@ -609,7 +666,9 @@ mod imp {
                 FileAccess::Read => options.read(true),
                 FileAccess::Write => options.write(true),
                 FileAccess::Append => options.append(true).create(true),
-                FileAccess::CreateNew => options.write(true).create_new(true),
+                FileAccess::CreateNew | FileAccess::CreatePrivate => {
+                    options.write(true).create_new(true)
+                }
                 FileAccess::ReadWrite => options.read(true).write(true).create(true),
             };
             let path = self.path.join(name);
@@ -673,7 +732,7 @@ mod imp {
     use std::io;
     use std::path::Path;
 
-    use super::{DirError, EntryKind, FileAccess};
+    use super::{DirError, EntryKind, FileAccess, Standing};
 
     /// No directory is opened here.
     #[derive(Debug)]
@@ -682,6 +741,9 @@ mod imp {
     impl Dir {
         pub(super) fn open(_: &Path) -> Result<Dir, DirError> {
             Err(io::Error::from(io::ErrorKind::Unsupported).into())
+        }
+        pub(super) fn standing(&self) -> io::Result<Standing> {
+            match *self {}
         }
         pub(super) fn dir(&self, _: &str) -> Result<Dir, DirError> {
             match *self {}
