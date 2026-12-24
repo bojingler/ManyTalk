@@ -186,10 +186,10 @@ fn resume(
 /// `Exception >> enclosingHandlerSelectors` (slice WS-L1a; ANSI's `isNested`, §5.5.4): the
 /// exception selectors of the handler frames below the receiver's active handler that its `outer`
 /// search would ask, innermost first, as a read-only Array — the walk of the search itself
-/// (`Interpreter::step_handler_search`), stopping where the search stops for this exception: at
-/// a transaction's or a layer's abort boundary, and at a task scope's boundary for an `Error`
-/// (ADR-019 L.1, ADR-018 E.6). Fails when the receiver has no active handler. Reads the frames
-/// only: no `handles:` runs here, the corpus asks each selector.
+/// (`Interpreter::step_handler_search`; `Process::live_frames_below`), stopping where the search
+/// stops for this exception: at a transaction's or a layer's abort boundary and at a task scope's
+/// boundary for an `Error` (ADR-019 L.1, ADR-018 E.6). Fails when the receiver has no active handler. Reads the frames only: no
+/// `handles:` runs here, the corpus asks each selector.
 pub fn exception_enclosing_selectors(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -205,7 +205,7 @@ pub fn exception_enclosing_selectors(
     };
     let is_error = interp.is_error(heap, exception);
     let mut selectors = Vec::new();
-    for i in (0..handler).rev() {
+    for i in process.live_frames_below(handler) {
         match process.frames[i].marker {
             Marker::Handler { active: false } => {
                 selectors.push(interp.read_temp(heap, process, i, 0)?);
@@ -222,11 +222,11 @@ pub fn exception_enclosing_selectors(
 /// `Exception >> outer`.
 pub fn exception_outer(
     interp: &mut Interpreter,
-    _: &mut Heap,
+    heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    Ok(interp.begin_outer(process, call))
+    Ok(interp.begin_outer(heap, process, call))
 }
 
 /// `Exception >> outer` inside a transaction's attempt, the row's `fun_in_attempt` (ADR-019 L.1,

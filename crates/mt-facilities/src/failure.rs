@@ -32,7 +32,10 @@
 //! `cause` chain (`exception_object::CAUSE`) is encoded into `CAUSES` — one description per
 //! cause, each through its own schema or descriptively — up to the schema's `causalLimit`
 //! (default [`Limits::causal_depth`]); a longer chain or a cycle (cut by identity) sets
-//! `TRUNCATED` (F-34.3-183).
+//! `TRUNCATED` (F-34.3-183). In the outcome of a process (§8.9, slice NF1) `CAUSES` goes on beside
+//! that limit with what the failure contains besides: the child failures of a structured failure
+//! ([`Limits::children`]), and last, for a process whose cancellation was under way, a descriptive
+//! one with `#CancellationDescription` as its tag and class name ([`Limits::cancelled`]).
 //!
 //! Every allocation carries `AllocationClass::Reporting`; when one fails (or the fault hook
 //! `DuringFailureEncoding` fires) the result is [`Encoded::Minimal`] with reason
@@ -135,7 +138,7 @@ use mt_authority::tm::{Conflict, VerdictEntry, VerdictOp, VerdictOutcome, Verdic
 use mt_authority::{Access, AccessFault, ModeFault};
 use mt_core::layout::{
     class_object, exception_escape_schema as es, exception_object, failure_description as fd,
-    well_known_classes as w,
+    structured_failure, well_known_classes as w,
 };
 use mt_core::{
     AllocationClass, AttemptId, Branch, FaultOperation, Format, InjectionPoint, Oop, Tag,
@@ -177,6 +180,12 @@ pub struct Limits {
     /// WS-K96: a description its creator's observation makes for a process that ran out of
     /// memory names that process, `mt_interp::Interpreter::exhaustion_description`).
     pub origin: Option<u64>,
+    /// Whether the exception is the outcome of a process whose cancellation was under way (§8.9;
+    /// slice NF1): the description's `CAUSES` then end with one of the cancellation.
+    pub cancelled: bool,
+    /// Whether the child failures a structured failure retains, descriptions already, follow its
+    /// own causes in `CAUSES`: an outcome contains them (§8.9), where the exception is gone.
+    pub children: bool,
 }
 
 impl Default for Limits {
@@ -190,6 +199,8 @@ impl Default for Limits {
             projection_nodes: 1 << 16,
             projection_bytes: 1 << 20,
             origin: None,
+            cancelled: false,
+            children: false,
         }
     }
 }
@@ -1190,6 +1201,20 @@ pub fn encode_placed(
         position += 1;
         current = pins.hold(interp, cause);
     }
+    // The causes in order: the chain's, the children's, the cancellation.
+    let mut causes: Vec<usize> = descriptions.iter().skip(1).copied().collect();
+    if limits.children && conflict.is_none() && matches!(outcome, Ok(Ok(()))) {
+        child_failures(interp, heap, &pins, seen[0], &mut causes)?;
+    }
+    if limits.cancelled && conflict.is_none() && matches!(outcome, Ok(Ok(()))) {
+        outcome =
+            cancellation_cause(interp, heap, process, &pins, limits, placement).map(|encoded| {
+                encoded.map(|handle| {
+                    descriptions.push(handle);
+                    causes.push(handle);
+                })
+            });
+    }
     let result = match (conflict, outcome) {
         (Some(Conflict::Exhausted), _) => Ok(Encoded::Exhausted),
         (Some(conflict), _) => Ok(Encoded::Retry(conflict)),
@@ -1199,6 +1224,7 @@ pub fn encode_placed(
             process,
             &pins,
             &descriptions,
+            &causes,
             chain_truncated,
             placement,
         )
@@ -1212,8 +1238,9 @@ pub fn encode_placed(
 
 /// The [`mt_interp::executor::FailureEncoder`] settlement runs at result assembly (ADR-011 F.2,
 /// C.3; installed by [`crate::install`]): [`encode`] of the producer's unhandled exception for
-/// repeated observation with the default [`Limits`], naming `origin` where given (slice WS-K96);
-/// `None` when only the minimal record can be published (the executor packs it into the handle's
+/// repeated observation with the default [`Limits`], naming `origin` where given (slice WS-K96),
+/// and retaining the producer's cancellation when that was under way, `cancelled` (§8.9; slice
+/// NF1); `None` when only the minimal record can be published (the executor packs it into the handle's
 /// `OUTCOME`, §27.6.4).
 pub fn encode_for_publication(
     interp: &mut Interpreter,
@@ -1221,9 +1248,12 @@ pub fn encode_for_publication(
     process: &mut Process,
     exception: Oop,
     origin: Option<u64>,
+    cancelled: bool,
 ) -> Result<Option<Oop>, VmError> {
     let limits = Limits {
         origin,
+        cancelled,
+        children: true,
         ..Limits::default()
     };
     match encode(
@@ -1242,37 +1272,97 @@ pub fn encode_for_publication(
     }
 }
 
-/// Installs the root's `CAUSES` array (the descriptions of the causes in order), gives every
-/// cause an empty `CAUSES` (the chain is flat: one description per link) and freezes all of
-/// them. `Ok(None)` when a Reporting allocation failed.
+/// Adds to `causes` the child failures that the exception behind `exception`, when it is a
+/// structured operation's (`mt_core::layout::structured_failure`), retains as descriptions
+/// ([`Limits::children`]); a minimal record in place of one stays the exception's alone.
+fn child_failures(
+    interp: &mut Interpreter,
+    heap: &Heap,
+    pins: &Pins,
+    exception: usize,
+    causes: &mut Vec<usize>,
+) -> Result<(), VmError> {
+    let exception = pins.get(interp, exception);
+    if !is_kind_of(interp, heap, exception, w::STRUCTURED_FAILURE)? {
+        return Ok(());
+    }
+    let failures = rt_slot(heap, exception, structured_failure::FAILURES)?;
+    if is_nil(interp, failures) || !failures.is_reference() {
+        return Ok(());
+    }
+    for k in 0..heap.len(failures) {
+        let child = rt_slot(heap, failures, k)?;
+        if is_well_known(interp, heap, child, w::FAILURE_DESCRIPTION)
+            && heap.tag(child) == Tag::VALUE
+        {
+            causes.push(pins.hold(interp, child));
+        }
+    }
+    Ok(())
+}
+
+/// The description of the process's cancellation among the causes of the failure that ended it
+/// (§8.9; [`Limits::cancelled`]): its handle in `pins`.
+fn cancellation_cause(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    pins: &Pins,
+    limits: &Limits,
+    placement: Placement,
+) -> Attempt<usize> {
+    let name = sym(interp, heap, process, "CancellationDescription")?;
+    let name = pins.hold(interp, name);
+    let draft = Draft {
+        tag: name,
+        schema: None,
+        class_name: name,
+        typed: false,
+        message_text: None,
+        fields: Vec::new(),
+        omitted: false,
+        truncated: false,
+    };
+    let origin = limits.origin.unwrap_or(process.pid);
+    Ok(
+        build_description(interp, heap, process, pins, &draft, placement, origin)?
+            .map(|description| pins.hold(interp, description)),
+    )
+}
+
+/// Installs the root's `CAUSES` array — `causes`, in order —, gives every other description this
+/// export built an empty `CAUSES` (the chain is flat: one description per link) and freezes all of
+/// `descriptions`, the root first. `Ok(None)` when a Reporting allocation failed.
+#[allow(clippy::too_many_arguments)]
 fn finish_chain(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     pins: &Pins,
     descriptions: &[usize],
+    causes: &[usize],
     chain_truncated: bool,
     placement: Placement,
 ) -> Result<Option<Oop>, VmError> {
-    let count = descriptions.len() - 1;
-    let Ok(causes) = reporting_array(interp, heap, process, count, placement)? else {
+    let Ok(array) = reporting_array(interp, heap, process, causes.len(), placement)? else {
         return Ok(None);
     };
-    let causes_h = pins.hold(interp, causes);
+    let causes_h = pins.hold(interp, array);
     let Ok(empty) = reporting_array(interp, heap, process, 0, placement)? else {
         return Ok(None);
     };
     heap.set_tag(empty, Tag::VALUE);
-    let causes = pins.get(interp, causes_h);
+    let array = pins.get(interp, causes_h);
     // Every target is an object of this export, allocated under `placement` (C.11: `fill`).
-    for (k, &handle) in descriptions.iter().skip(1).enumerate() {
-        let d = pins.get(interp, handle);
-        placement.fill(heap, causes, k, d)?;
-        placement.fill(heap, d, fd::CAUSES, empty)?;
+    for (k, &handle) in causes.iter().enumerate() {
+        placement.fill(heap, array, k, pins.get(interp, handle))?;
     }
-    heap.set_tag(causes, Tag::VALUE);
+    for &handle in &descriptions[1..] {
+        placement.fill(heap, pins.get(interp, handle), fd::CAUSES, empty)?;
+    }
+    heap.set_tag(array, Tag::VALUE);
     let root = pins.get(interp, descriptions[0]);
-    placement.fill(heap, root, fd::CAUSES, causes)?;
+    placement.fill(heap, root, fd::CAUSES, array)?;
     if chain_truncated {
         placement.fill(heap, root, fd::TRUNCATED, interp.true_object())?;
     }

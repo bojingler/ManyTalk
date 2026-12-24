@@ -225,8 +225,8 @@ replaces WS-K90's IdentityOverrideFixture, an override of == that the policy now
 Slice WS-K100 (the size audit's F25) adds HashedWalkTest: the hash tables' one walk, the order of
 every hashed collection's enumerations, of the parallel operations and of an exported description,
 and changes during a walk; HashedFillFixture holds the fillings mt-interp's tests/image.rs counts.
-Slices WS-EN and WS-CX add CleanupCancellationTest, a cancellation and the cleanup of ensure:, with
-CleanupCancellationActor, whose turn is cancelled.
+Slices WS-EN, WS-CX and NF1 have CleanupCancellationTest, a cancellation and the cleanup of ensure:,
+with CleanupCancellationActor, whose turn is cancelled.
 Slice WS-RA adds AuthorityReturnTest, storage that comes back while a transaction's attempt runs,
 with AuthorityReturnActor, whose turn runs such an attempt.
 Slice WS-RG adds SelectedRegionTest: allocation under a selected owned region that is sealed or was

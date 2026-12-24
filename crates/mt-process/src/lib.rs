@@ -38,10 +38,15 @@
 //!   protected block returns normally becomes [`Marker::MaskedCleanup`]
 //!   ([`Process::protected_block_returned`]): its own body runs the cleanup, under the mask too.
 //!   The continuation of a cleanup that an accepted cancellation runs is
-//!   [`Marker::CancellationCleanup`], which no ordinary transfer goes past.
+//!   [`Marker::CancellationCleanup`], that of a cleanup of a transaction scope's abortive exit
+//!   [`Marker::AbortCleanup`] (§8.3, §18.4): no non-local return goes past either, and what was
+//!   established below — a scope's down to its boundary — has ended; every search walks
+//!   [`Process::live_frames_below`].
 //! - **Cancellation** (§8): `requested` is set by anyone, delivered only when `mask_depth == 0`
 //!   at a safepoint; the runtime raises the mask while a cleanup runs, whether the unwinder or the
-//!   `ensure:` activation itself runs it.
+//!   `ensure:` activation itself runs it. Once accepted, the process's transfer is under way until
+//!   the process ends ([`Process::begin_cancellation`]), as cancelled or, when a failure took that
+//!   outcome's place, as failed (§8.9).
 //! - **Wait edges** (ADR-011 B.1, §31.1): a parked process carries the [`WaitReason`] it waits
 //!   for in [`Process::wait_edge`]; the scheduler sets it at park and clears it at wake, moving it
 //!   to [`Process::last_wait`], which the re-executed primitive consumes
@@ -356,6 +361,9 @@ pub struct Cancellation {
     sticky: bool,
     /// For a sticky word: whether this process has accepted the request already.
     accepted: bool,
+    /// Whether the cancellation control transfer of this process has begun (§8.3;
+    /// [`Process::begin_cancellation`]).
+    under_way: bool,
 }
 
 impl Cancellation {
@@ -373,6 +381,7 @@ impl Cancellation {
             mask_depth: 0,
             sticky: false,
             accepted: false,
+            under_way: false,
         }
     }
 
@@ -398,6 +407,7 @@ impl Cancellation {
         self.mask_depth = 0;
         self.sticky = true;
         self.accepted = false;
+        self.under_way = false;
     }
 
     /// Whether the word is a structured operation's, shared and never cleared by delivery.
@@ -436,35 +446,29 @@ impl Cancellation {
         self.accept_in_join()
     }
 
-    /// Re-arms a request this process accepted (ADR-020 E.5; slice WS-F4.1): a join of a
-    /// transaction's attempt consumed its owner's request and the attempt rolled back otherwise
-    /// than by that cancellation's own exit, or a member re-executes after it accepted its
-    /// operation's word. A plain word is recorded again, so that the next cancellation point
-    /// delivers it; on a sticky word this process's acceptance is cleared, so that it meets the
-    /// word again. Allocation-free.
-    pub fn rearm_request(&mut self) {
-        if self.sticky {
-            self.accepted = false;
-        } else {
-            self.requested.store(true, Ordering::Relaxed);
-        }
+    /// Whether the cancellation control transfer of this process has begun: it ends with the
+    /// process's terminal outcome alone (§8.1, §8.3), whatever failure replaces that outcome
+    /// (§8.9).
+    pub fn is_under_way(&self) -> bool {
+        self.under_way
     }
 
-    /// Clears this process's acceptance of a sticky word (ADR-020 E.5: a member's re-execution
-    /// meets its operation's word again); a plain word is left as it is. Allocation-free.
+    /// The process starts anew: a member's re-execution meets its operation's word again (ADR-020
+    /// E.5), and a re-armed process has no transfer of an earlier entry send. A plain word is left
+    /// as it is. Allocation-free.
     pub fn forget_acceptance(&mut self) {
-        if self.sticky {
-            self.accepted = false;
-        }
+        self.accepted = false;
+        self.under_way = false;
     }
 
     /// The acceptance of a structured join or a scope's exit (ADR-018 E.5, §10.7): the join
     /// raised the mask itself so that no safepoint unwinds the owner out of its wait, and accepts
     /// a recorded request as C — consumed like [`accept`](Self::accept) — when the owner was
     /// unmasked as the join began (the caller decides that). `true` iff a request was recorded and
-    /// not accepted yet.
+    /// not accepted yet; one recorded while the process's transfer is under way asks for what is
+    /// taking place already, and is never accepted (§8.4).
     pub fn accept_in_join(&mut self) -> bool {
-        if !self.is_requested() {
+        if !self.is_requested() || self.under_way {
             return false;
         }
         if self.sticky {
@@ -1063,14 +1067,155 @@ impl Process {
             .find(|&i| self.frames[i].marker == Marker::CancellationCleanup)
     }
 
+    /// The frame that goes on with the process's cancellation when the cleanup of it that runs now
+    /// has ended: the innermost [`Marker::CancellationCleanup`] with something above it. One on
+    /// top is that of a cleanup that has ended, which the unwinder leaves there.
+    pub fn running_cancellation_cleanup(&self) -> Option<usize> {
+        (0..self.frames.len().saturating_sub(1))
+            .rev()
+            .find(|&i| self.frames[i].marker == Marker::CancellationCleanup)
+    }
+
+    /// The innermost frame at or above `floor` that continues a cleanup of a cancellation or of a
+    /// transaction scope's abortive exit ([`Marker::CancellationCleanup`],
+    /// [`Marker::AbortCleanup`]; §8.3, §18.4; slice NF1): as far as a non-local return goes.
+    pub fn exit_cleanup_above(&self, floor: usize) -> Option<usize> {
+        (floor..self.frames.len()).rev().find(|&i| {
+            matches!(
+                self.frames[i].marker,
+                Marker::CancellationCleanup | Marker::AbortCleanup
+            )
+        })
+    }
+
+    /// Where a non-local return ends that leaves the exit's cleanup which the frame `mark`
+    /// continues ([`exit_cleanup_above`](Self::exit_cleanup_above)): at `mark`, unless a transfer
+    /// that began in that cleanup has left it in turn. That transfer has taken the exit's place
+    /// (§18.4), so the return ends the cleanup it runs now, and it goes on.
+    pub fn return_floor(&self, mark: usize) -> usize {
+        let leaves = |i: usize, pending: Pending| {
+            let target = match pending {
+                Pending::Return { home, .. } => home,
+                Pending::HandlerReturn { handler, .. } | Pending::Retry { handler, .. } => handler,
+                Pending::Resume { run, .. } => run,
+                Pending::Terminate(_) => {
+                    return !self.frames[mark..i].iter().any(|frame| {
+                        matches!(frame.marker, Marker::AbortBoundary | Marker::ScopeBoundary)
+                    });
+                }
+            };
+            self.live_index(target).is_some_and(|target| target < mark)
+        };
+        (mark + 1..self.frames.len())
+            .rev()
+            .find(|&i| match self.frames[i].kind {
+                FrameKind::Native(NativeKind::UnwindContinue(pending)) => leaves(i, pending),
+                _ => false,
+            })
+            .unwrap_or(mark)
+    }
+
+    /// The cancellation control transfer of the process begins (§8.3): its request was accepted,
+    /// at a cancellation point or by a join, or an operation delivers cancellation as its outcome
+    /// (§8.8). It is over only with the process: no failure ends it (§8.9). A transaction's attempt
+    /// it begins in keeps a note ([`Attempt::cancelling`](attempt::Attempt::cancelling)).
+    pub fn begin_cancellation(&mut self) {
+        self.cancel.under_way = true;
+        if self.txn.is_some()
+            && let Some(attempt) = self.attempt.as_deref_mut()
+        {
+            attempt.cancelling = true;
+        }
+    }
+
+    /// Whether the process's cancellation control transfer is what runs here, rather than a
+    /// cleanup of it: every handler on the stack has ended, and a failure that a structured
+    /// operation or a transaction's boundary delivers now replaces the transfer's outcome (§8.9).
+    pub fn is_cancelling(&self) -> bool {
+        self.cancel.under_way && self.cancellation_cleanup_above(0).is_none()
+    }
+
+    /// `failure` replaces the outcome of the cancellation control transfer under way, not the
+    /// transfer (§8.9; slice NF1): pushes the marked frame that goes on with it once its signal
+    /// above has run its default action, as [`arm_cleanup`](Self::arm_cleanup) does for a cleanup.
+    /// Handler search asks no handler below it.
+    pub fn continue_cancellation(&mut self, failure: Oop, nil: Oop) {
+        self.cancel.mask_depth += 1;
+        self.push_native_fresh(
+            NativeKind::UnwindContinue(Pending::Terminate(Termination::Unhandled(failure))),
+            Marker::CancellationCleanup,
+            nil,
+        );
+    }
+
+    /// The frames below `from`, innermost first, each with whether it has ended with an exit whose
+    /// cleanup runs above it (§8.3, §18.4; slice NF1, the walk of ADR-040 C). What a process
+    /// established — its handlers, and whatever else an activation marks — ends when its
+    /// cancellation transfer begins, and what it established in a transaction scope when that
+    /// scope's abortive exit begins, though the frames stay on the stack while a cleanup of the exit
+    /// runs. Below the frame that continues a cancellation's cleanup
+    /// ([`Marker::CancellationCleanup`]) every frame has ended; below one of an abortive exit
+    /// ([`Marker::AbortCleanup`]) those above the boundary of the scope being left, the innermost
+    /// [`Marker::AbortBoundary`] below, and what lies from there on is live. Every search for an
+    /// establishment reads this walk, so one rule ends them all; what outlives the exit reads the
+    /// ended frames too.
+    pub fn frames_below(&self, from: usize) -> impl Iterator<Item = (usize, bool)> + '_ {
+        let mut exit = Marker::None;
+        (0..from).rev().map(move |index| {
+            let marker = self.frames[index].marker;
+            if marker == Marker::AbortBoundary && exit == Marker::AbortCleanup {
+                exit = Marker::None;
+            }
+            let ended = exit != Marker::None;
+            if matches!(marker, Marker::CancellationCleanup | Marker::AbortCleanup)
+                && exit != Marker::CancellationCleanup
+            {
+                exit = marker;
+            }
+            (index, ended)
+        })
+    }
+
+    /// The indices of [`frames_below`](Self::frames_below) that have not ended.
+    pub fn live_frames_below(&self, from: usize) -> impl Iterator<Item = usize> + '_ {
+        self.frames_below(from)
+            .filter_map(|(index, ended)| (!ended).then_some(index))
+    }
+
+    /// Whether the frame `index` has ended with an exit whose cleanup runs above it:
+    /// [`live_frames_below`](Self::live_frames_below) the top does not answer it.
+    pub fn frame_ended(&self, index: usize) -> bool {
+        self.live_frames_below(self.frames.len())
+            .find(|&i| i <= index)
+            != Some(index)
+    }
+
+    /// Whether a failure that leaves the frame `index` unwinds a transaction or a layer toward its
+    /// boundary, so that a cleanup run there is one of the scope's abortive exit (§18.4): the
+    /// boundary lies nearest below, with no task scope's, and no cleanup of an exit, between.
+    fn leaves_an_attempt(&self, index: usize) -> bool {
+        self.frames[..index]
+            .iter()
+            .rev()
+            .find_map(|frame| match frame.marker {
+                Marker::AbortBoundary => Some(true),
+                Marker::ScopeBoundary | Marker::CancellationCleanup | Marker::AbortCleanup => {
+                    Some(false)
+                }
+                _ => None,
+            })
+            .unwrap_or(false)
+    }
+
     /// Arms the cleanup of the `Unwind` frame `index` for the pending transfer: drops the frames
     /// above it, marks it done, raises the cancellation mask and pushes an `UnwindContinue`
     /// native frame (receiver slot `nil`) that will continue `pending` when the cleanup returns,
     /// marked [`Marker::CancellationCleanup`] when an accepted cancellation runs it: `pending` is
     /// the cancellation, or a failure that took its place (§8.5), which is one that finds such a
     /// frame above `index`: it left that cleanup unhandled, or a cleanup it ran has ended, whose
-    /// frame the unwinder leaves on the stack until here. Answers the
-    /// location of the frame's first argument, the cleanup block.
+    /// frame the unwinder leaves on the stack until here. Any other failure that unwinds a
+    /// transaction or a layer marks it [`Marker::AbortCleanup`]. Answers the location of the
+    /// frame's first argument, the cleanup block.
     pub fn arm_cleanup(
         &mut self,
         index: usize,
@@ -1078,26 +1223,24 @@ impl Process {
         nil: Oop,
         context_named_slots: usize,
     ) -> TempLocation {
-        let cancelling = match pending {
-            Pending::Terminate(Termination::Cancelled) => true,
+        let marker = match pending {
+            Pending::Terminate(Termination::Cancelled) => Marker::CancellationCleanup,
             Pending::Terminate(Termination::Unhandled(_)) => {
-                self.cancellation_cleanup_above(index).is_some()
+                if self.cancellation_cleanup_above(index).is_some() {
+                    Marker::CancellationCleanup
+                } else if self.leaves_an_attempt(index) {
+                    Marker::AbortCleanup
+                } else {
+                    Marker::RuntimeCleanup
+                }
             }
-            _ => false,
+            _ => Marker::RuntimeCleanup,
         };
         self.drop_frames_above(index);
         self.frames[index].marker = Marker::Unwind { done: true };
         self.cancel.mask_depth += 1;
         let location = self.temp_location(index, 0, context_named_slots);
-        self.push_native_fresh(
-            NativeKind::UnwindContinue(pending),
-            if cancelling {
-                Marker::CancellationCleanup
-            } else {
-                Marker::RuntimeCleanup
-            },
-            nil,
-        );
+        self.push_native_fresh(NativeKind::UnwindContinue(pending), marker, nil);
         location
     }
 
@@ -1135,13 +1278,21 @@ impl Process {
         self.handlers.push(activation);
     }
 
-    /// The innermost activation handling `exception`.
+    /// The innermost activation handling `exception`; none when its handler has ended with the
+    /// exit whose cleanup runs ([`frame_ended`](Self::frame_ended); §8.3, §18.4).
+    /// The mask is up in every such cleanup.
     pub fn find_handler(&self, exception: Oop) -> Option<HandlerActivation> {
         self.handlers
             .iter()
             .rev()
             .copied()
             .find(|h| h.exception == exception)
+            .filter(|h| {
+                self.cancel.mask_depth == 0
+                    || !self
+                        .live_index(h.handler)
+                        .is_some_and(|index| self.frame_ended(index))
+            })
     }
 
     /// Removes activations whose `HandlerRun` frame is gone, and re-arms their handler frames.
@@ -1598,8 +1749,8 @@ mod tests {
 
     #[test]
     fn the_cleanup_of_an_accepted_cancellation_is_marked() {
-        // Slice WS-CX (§8.3, §8.5; ADR-003's amendment): the cancellation's own cleanups, and those
-        // a failure runs that left one unhandled; no other transfer's, a failure's inside such a
+        // Slices WS-CX and NF1 (§8.3, §8.5; ADR-003's amendments): the cancellation's own cleanups,
+        // and those a failure runs that left one; no other transfer's, a failure's inside such a
         // cleanup included.
         let cancelled = Pending::Terminate(Termination::Cancelled);
         let unhandled = Pending::Terminate(Termination::Unhandled(int(9)));
@@ -1649,7 +1800,157 @@ mod tests {
             p.arm_cleanup(only, pending, Oop::NULL, 10);
             assert_eq!(p.frames[only + 1].marker, Marker::RuntimeCleanup);
             assert_eq!(p.cancellation_cleanup_above(0), None);
+            assert_eq!(p.exit_cleanup_above(0), None);
         }
+    }
+
+    /// Frames marked in turn, below them one method frame; answers the index of the first.
+    fn marked_frames(p: &mut Process, markers: &[Marker]) -> usize {
+        p.stack.extend([int(0), int(42)]);
+        method_frame(p, 1, 1);
+        let first = p.frames.len();
+        for &marker in markers {
+            p.stack.extend([int(0), int(42)]);
+            method_frame(p, 1, 1);
+            p.frames.last_mut().unwrap().marker = marker;
+        }
+        first
+    }
+
+    #[test]
+    fn the_walk_of_live_frames_ends_or_jumps_at_an_exits_cleanup() {
+        // Slice NF1 (§8.3, §18.4; ADR-040 C): from the cleanup of a cancellation nothing outside is
+        // live; from that of a scope's abortive exit nothing between it and the scope's boundary.
+        let live = |p: &Process| p.live_frames_below(p.frames.len()).collect::<Vec<_>>();
+        let handler = Marker::Handler { active: true };
+
+        let mut p = process();
+        let at = marked_frames(&mut p, &[handler, handler]);
+        assert_eq!(live(&p), [at + 1, at, at - 1]);
+        assert_eq!(p.live_frames_below(at).collect::<Vec<_>>(), [at - 1]);
+        assert_eq!(p.live_frames_below(0).next(), None);
+        assert!(!p.frame_ended(at));
+
+        // outside, the cancellation's cleanup, inside it.
+        let mut p = process();
+        let at = marked_frames(&mut p, &[handler, Marker::CancellationCleanup, handler]);
+        assert_eq!(live(&p), [at + 2, at + 1]);
+        assert!(p.frame_ended(at) && p.frame_ended(at - 1));
+        assert!(!p.frame_ended(at + 2));
+        assert_eq!(p.running_cancellation_cleanup(), Some(at + 1));
+        assert_eq!(p.exit_cleanup_above(at + 2), None);
+
+        // outside, a layer's boundary in a transaction's, in the layer, the exit's cleanup, in it.
+        let mut p = process();
+        let at = marked_frames(
+            &mut p,
+            &[
+                handler,
+                Marker::AbortBoundary,
+                handler,
+                Marker::AbortBoundary,
+                handler,
+                Marker::AbortCleanup,
+                handler,
+            ],
+        );
+        assert_eq!(
+            live(&p),
+            [at + 6, at + 5, at + 3, at + 2, at + 1, at, at - 1]
+        );
+        let ended = p.frames_below(p.frames.len()).filter(|&(_, ended)| ended);
+        assert_eq!(ended.map(|(i, _)| i).collect::<Vec<_>>(), [at + 4]);
+        assert!(p.frame_ended(at + 4), "the layer's");
+        assert!(!p.frame_ended(at + 2), "the transaction's");
+        assert_eq!(p.exit_cleanup_above(0), Some(at + 5));
+        assert_eq!(p.running_cancellation_cleanup(), None);
+
+        // The exit of a transaction that a cancellation's cleanup opened: the walk ends below.
+        let mut p = process();
+        let at = marked_frames(
+            &mut p,
+            &[
+                handler,
+                Marker::CancellationCleanup,
+                Marker::AbortBoundary,
+                handler,
+                Marker::AbortCleanup,
+            ],
+        );
+        assert_eq!(live(&p), [at + 4, at + 2, at + 1]);
+        // On top, a cleanup's frame is that of one that has ended.
+        p.drop_frames_above(at + 1);
+        assert_eq!(p.running_cancellation_cleanup(), None);
+    }
+
+    #[test]
+    fn a_failure_that_leaves_a_transaction_marks_its_cleanups() {
+        // Slice NF1 (§18.4): the boundary nearest below decides; another transfer's cleanup, and
+        // one inside a cleanup of the exit, has no mark.
+        let unhandled = Pending::Terminate(Termination::Unhandled(int(9)));
+        let returning = Pending::Return {
+            home: FrameRef {
+                index: 0,
+                generation: 1,
+            },
+            value: int(7),
+        };
+        let ensure = Marker::Unwind { done: false };
+        for (below, pending, marker) in [
+            (vec![Marker::AbortBoundary], unhandled, Marker::AbortCleanup),
+            (
+                vec![Marker::AbortBoundary],
+                returning,
+                Marker::RuntimeCleanup,
+            ),
+            (vec![], unhandled, Marker::RuntimeCleanup),
+            (
+                vec![Marker::AbortBoundary, Marker::ScopeBoundary],
+                unhandled,
+                Marker::RuntimeCleanup,
+            ),
+            (
+                vec![Marker::AbortBoundary, Marker::AbortCleanup],
+                unhandled,
+                Marker::RuntimeCleanup,
+            ),
+            (
+                vec![Marker::CancellationCleanup, Marker::AbortBoundary],
+                unhandled,
+                Marker::AbortCleanup,
+            ),
+        ] {
+            let mut p = process();
+            let mut markers = below.clone();
+            markers.push(ensure);
+            let index = marked_frames(&mut p, &markers) + below.len();
+            p.arm_cleanup(index, pending, Oop::NULL, 10);
+            assert_eq!(p.frames[index + 1].marker, marker, "{below:?} {pending:?}");
+        }
+    }
+
+    #[test]
+    fn a_cancellation_begins_once_and_lasts() {
+        // Slice NF1 (§8.3, §8.4, §8.9): a request recorded while the transfer is under way is
+        // accepted by no join; a failure in the outcome's place goes on as a marked transfer; a
+        // process that starts anew has no transfer.
+        let mut p = process();
+        p.cancel.request();
+        assert!(!p.is_cancelling());
+        assert!(p.cancel.accept_in_join());
+        p.begin_cancellation();
+        assert!(p.is_cancelling() && p.cancel.is_under_way());
+        p.cancel.request();
+        assert!(!p.cancel.accept_in_join(), "asks for what takes place");
+        p.stack.extend([int(0), int(42)]);
+        method_frame(&mut p, 1, 1);
+        p.continue_cancellation(int(9), Oop::NULL);
+        assert_eq!(p.cancel.mask_depth, 1);
+        assert_eq!(p.exit_cleanup_above(0), Some(1));
+        assert!(!p.is_cancelling(), "as in a cleanup of it");
+        assert!(p.frame_ended(0));
+        p.cancel.forget_acceptance();
+        assert!(!p.cancel.is_under_way());
     }
 
     #[test]

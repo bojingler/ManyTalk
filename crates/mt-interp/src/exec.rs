@@ -1228,11 +1228,9 @@ fn exec<M: Mode>(
                 HomeStatus::Dead | HomeStatus::Foreign if M::SPECULATIVE => Ok(Exec::Control(
                     interp.level0_drop(heap, process, mt_process::DropCause::Guard),
                 )),
-                HomeStatus::Dead | HomeStatus::Foreign => Ok(Exec::Control(interp.cannot_return(
-                    heap,
-                    process,
-                    FaultCompletion::BlockReturn,
-                ))),
+                HomeStatus::Dead | HomeStatus::Foreign => Ok(Exec::Control(
+                    interp.invalid_return(heap, process, frame.home),
+                )),
             }
         }
         I::CreateBlock { block, copied } => {

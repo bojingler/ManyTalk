@@ -106,7 +106,7 @@ fi_release=./target/fi/release/manytalk
 # WS-D5's round 2 added: TransactionFailureTest (WS-X1's failure export, which WS-X1.2 extends),
 # SharedDictionaryTest and SharedQueueTest (WS-C6.1's compound updates inside transactions). Since the
 # Foundation revision of 2026-12-24 M7's WriteOnceTest, beside the rows of write-once bindings in
-# Conformance-Transactions.
+# Conformance-Transactions, and CleanupCancellationTest, which shows stage-1 rows of §34.3.
 soak_filters=(
     --filter Conformance- --filter Examples-ProgrammingModel --filter SchedulerTest
     --filter ConcurrencyFacilitiesTest --filter HandOverTest --filter SharedCellLitmusTest
@@ -116,7 +116,7 @@ soak_filters=(
     --filter AllocationLeaseTest --filter TaskScopeTest --filter ParallelCollectionTest
     --filter ReductionTest --filter StructuredPlanTest --filter StructuredTurnTest
     --filter CapturePlanTest --filter TransactionTest --filter TransactionLitmusTest
-    --filter WriteOnceTest
+    --filter WriteOnceTest --filter CleanupCancellationTest
     --filter SharedRegionTest --filter AwaitAccessTest --filter TransactionFailureTest
     --filter SharedDictionaryTest --filter SharedQueueTest
 )

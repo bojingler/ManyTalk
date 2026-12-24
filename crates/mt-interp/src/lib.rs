@@ -1783,7 +1783,9 @@ impl Interpreter {
         // starts unmasked, as a fresh process does. Slice WS-L1.1 found the leak: `manytalk
         // test` re-arms the process that ran `selector:` for `runCase`, which therefore ran
         // masked — never a Level 0 candidate (ADR-022 C.1 item 3), and deaf to a cancellation.
+        // So did a cancellation's transfer that ended it (§8.1).
         process.cancel.mask_depth = 0;
+        process.cancel.forget_acceptance();
         match self.send(heap, process, selector, args.len(), None) {
             // An entry send that enters an attempt goes on in its mode at the next step
             // (ADR-019 C.1: `run_for` and `step` dispatch on `Process.txn`).

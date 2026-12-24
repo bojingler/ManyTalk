@@ -4,7 +4,9 @@ slot reads — no accessor, printer or equality method of the exception ran (§1
 F-34.3-175). I carry the tag name and the schema object that is the nominal tag identity
 (§19.11.2, ExceptionEscapeSchema >> tagIdentity), the exception class name, the delivery mode
 (#typed, #descriptive or #minimal), the message text, the encoded fields as (name, value) pairs,
-the cause chain bounded by the schema's causalLimit (F-34.3-183), whether a field was omitted or
+the cause chain bounded by the schema's causalLimit (F-34.3-183) — in the outcome of a process also
+the child failures of a structured failure, and the cancellation of a process that failed while it
+was being cancelled (retainsCancellation, §8.9) —, whether a field was omitted or
 a text, sequence or chain truncated (never claimed faithful, §19.8), and the §27.6.4 reason and
 origin when I stand for a minimal failure.
 
@@ -86,7 +88,10 @@ FailureDescription >> fieldAt: aSymbol ifAbsent: aBlock [
 
 { #category : #accessing }
 FailureDescription >> causes [
-	"The encoded cause chain: a read-only Array of FailureDescriptions, nearest cause first."
+	"The encoded cause chain: a read-only Array of FailureDescriptions, nearest cause first. In the
+	outcome of a process the failures that a structured failure retained of its children follow
+	(StructuredFailure >> failures), and last, when I retain a cancellation (retainsCancellation),
+	one that stands for it."
 	^ causes
 ]
 
@@ -99,6 +104,14 @@ FailureDescription >> reason [
 { #category : #accessing }
 FailureDescription >> origin [
 	^ origin
+]
+
+{ #category : #testing }
+FailureDescription >> retainsCancellation [
+	"Whether I describe the failure of a process whose own cancellation was under way: the failure
+	took the place of the cancelled outcome, and the process ended as failed (§8.3, §8.9)."
+	^ causes notNil and: [
+		causes anySatisfy: [ :each | each className == #CancellationDescription ] ]
 ]
 
 { #category : #testing }

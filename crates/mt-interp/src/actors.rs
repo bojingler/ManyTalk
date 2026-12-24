@@ -842,7 +842,7 @@ impl Interpreter {
             return Settled::Failed(Oop::NULL, minimal);
         };
         match self.failure_encoder {
-            Some(encode) => match encode(self, heap, process, exception, None) {
+            Some(encode) => match encode(self, heap, process, exception, None, false) {
                 Ok(Some(description)) => Settled::Failed(description, minimal),
                 Ok(None) | Err(_) => Settled::Failed(Oop::NULL, minimal),
             },

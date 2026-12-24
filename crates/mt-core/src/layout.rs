@@ -1325,7 +1325,9 @@ pub mod failure_description {
     /// Array of `(field Symbol, encoded value)` pairs in schema order, or `nil`.
     pub const FIELDS: usize = 5;
     /// Array of `FailureDescription`s: the encoded `cause` chain, bounded by the schema's
-    /// `causalLimit` (F-34.3-183).
+    /// `causalLimit` (F-34.3-183); in the outcome of a process beside that limit the child failures
+    /// of a structured failure, and last the cancellation that was under way (§8.9): a descriptive
+    /// one, tag and class name `#CancellationDescription`.
     pub const CAUSES: usize = 6;
     /// Boolean: a declared field was omitted (not read, or found inadmissible; §19.11.6).
     pub const OMITTED: usize = 7;

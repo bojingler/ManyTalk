@@ -354,16 +354,16 @@ ConformanceBorrowTest >> testCancelledBorrowersLeaseReturnsBeforeTheJoinAnswers 
 { #category : #tests }
 ConformanceBorrowTest >> testCleanupFailureDuringReturnIsReportedOnceAndKeepsNoLease [
 	<conforms: 'F-34.3-022'>
-	| log script |
+	| log script var outcome failure |
 	"§34.3 'lease return under cancellation and cleanup failure' (§4.16.1: 'An application
 	failure arising during descendant cleanup is reported only after the required authority
 	return. It does not leave the lease active'; §8.9, §10.7; ADR-018 B.6, D.3, E.5, I), order
 	cleanupFailsDuringReturn: the owner, a task the test cancels while it joins, lends its whole
 	region to a child whose cleanup fails when the cancellation the join accepted reaches it. The
 	child's lease is returned all the same — #leaseReturned passes for it before the owner's join
-	answers —, and the join delivers one ScopeFailure carrying the cleanup failure exactly once,
-	the cancellation incorporated; the owner then holds no lease, reaches its storage, is not
-	signalled again at scope exit and ends normally. The test cancels the owner only once it
+	answers —, and the owner, whose own cancellation the join accepted, ends as one ScopeFailure
+	carrying the cleanup failure exactly once, the cancellation retained: its handler is not asked
+	(§8.9), and in its cleanup it holds no lease and reaches its storage. The test cancels the owner only once it
 	waits in its join (#scopeJoinParked, then the #scope wait): a request delivered in the body
 	before the join would be the body's accepted cancellation, which a failed child turns into a
 	ScopeFailure signalled out of TaskScope run: (§10.8, last rows) — another order."
@@ -389,7 +389,7 @@ ConformanceBorrowTest >> testCleanupFailureDuringReturnIsReportedOnceAndKeepsNoL
 			data := region allocateDuring: [ Array new: 2 ].
 			baseline := RuntimeDiagnostics ledgerCounts at: 11.
 			TaskScope run: [ :scope |
-				| borrower failure |
+				| borrower |
 				borrower := scope
 					fork: [
 						Processor activeProcess name: 'borrower022b'.
@@ -400,23 +400,24 @@ ConformanceBorrowTest >> testCleanupFailureDuringReturnIsReportedOnceAndKeepsNoL
 								ConformanceBorrowCase logEntry: #cleanupRan in: log.
 								Error signal: 'the cleanup fails' ] ]
 					under: (BorrowRequest exclusive: region control wholeRegionFootprint).
-				failure := [ scope join. nil ] on: ScopeFailure do: [ :e | e return: e ].
-				ConformanceBorrowCase logEntry: baseline = (RuntimeDiagnostics ledgerCounts at: 11) in: log.
-				ConformanceBorrowCase logEntry: failure failures size in: log.
-				ConformanceBorrowCase logEntry: failure failures first messageText = 'the cleanup fails' in: log.
-				ConformanceBorrowCase logEntry: failure cancellation notNil in: log.
-				ConformanceBorrowCase
-					logEntry: ([ borrower value. #value ] on: NoResult do: [ :e | e return: (e isFailed ifTrue: [ #failed ] ifFalse: [ #cancelled ]) ])
-					in: log.
-				ConformanceBorrowCase logEntry: (ConformanceBorrowCase faultOf: [ data at: 2 put: #owner ]) in: log.
-				Checkpoint reach: #ownerAnswered ].
-			ConformanceBorrowCase logEntry: #exited in: log.
-			#ownerDone ].
+				[ [ scope join ] ensure: [
+					ConformanceBorrowCase logEntry: baseline = (RuntimeDiagnostics ledgerCounts at: 11) in: log.
+					ConformanceBorrowCase
+						logEntry: ([ borrower value. #value ] on: NoResult do: [ :e | e return: (e isFailed ifTrue: [ #failed ] ifFalse: [ #cancelled ]) ])
+						in: log.
+					ConformanceBorrowCase logEntry: (ConformanceBorrowCase faultOf: [ data at: 2 put: #owner ]) in: log.
+					Checkpoint reach: #ownerAnswered ] ]
+						on: ScopeFailure
+						do: [ :e | ConformanceBorrowCase logEntry: #handled in: log. e return: nil ] ].
+			ConformanceBorrowCase logEntry: #exited in: log ].
 		Checkpoint reach: #cancelOwner.
 		self waitUntil: [ self isProcessNamed: 'owner022b' waitingOn: #scope ].
 		owner cancel.
-		self assert: #ownerDone equals: owner observation value ].
-	self
-		assert: { #cleanupRan. true. 1. true. true. #failed. #ok. #exited }
-		equals: (self entriesOf: log)
+		outcome := owner observation awaitOutcome ].
+	self assert: { #cleanupRan. true. #failed. #ok } equals: (self entriesOf: log).
+	self assert: outcome isFailed.
+	failure := outcome failureDescription.
+	self assert: #ScopeFailure equals: failure className.
+	self assert: failure retainsCancellation.
+	self assert: 1 equals: (failure causes count: [ :each | each messageText = 'the cleanup fails' ])
 ]

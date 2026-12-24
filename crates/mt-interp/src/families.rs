@@ -2000,7 +2000,7 @@ impl Interpreter {
     /// registered as the scope's waiter before it looks at the slots once more, so that no
     /// hand-in's wake is lost. A doomed transaction abandons the operation (E.3). The join accepts
     /// its owner's cancellation as C when the owner was unmasked as it began (`accepts`), as M4's
-    /// does, and notes the acceptance in the attempt (E.5).
+    /// does; the owner's transfer begins there, noted in the attempt (E.5).
     pub fn run_acceptor(
         &mut self,
         heap: &mut Heap,
@@ -2021,9 +2021,7 @@ impl Interpreter {
         };
         let mut c_now = false;
         if accepts && process.cancel.is_requested() && process.cancel.accept_in_join() {
-            if let Some(attempt) = process.attempt.as_deref_mut() {
-                attempt.accepted_request = true;
-            }
+            process.begin_cancellation();
             c_now = !self.cancel_structured(scope, CancelSource::OwnerAccepted);
         }
         // Slice WS-K29 (ADR-011 A.1, B.4): a step after a park at a checkpoint hold — at

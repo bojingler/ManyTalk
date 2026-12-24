@@ -1157,7 +1157,17 @@ ToolSession >> deliver: anEvaluatorRequest [
 ToolSession >> noteEndOf: anEvaluatorRequest [
 	"Tell the listener that the turn of an evaluation or a test run has ended."
 	(anEvaluatorRequest isEvaluation or: [ anEvaluatorRequest isTestRun ]) ifTrue: [
-		self noteActivity: (anEvaluatorRequest task awaitOutcome isCancelled ifTrue: [ #evaluationCancelled ] ifFalse: [ #evaluationEnded ]) ]
+		self noteActivity: ((self wasCancelled: anEvaluatorRequest task awaitOutcome) ifTrue: [ #evaluationCancelled ] ifFalse: [ #evaluationEnded ]) ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> wasCancelled: anOutcome [
+	"Whether the turn that ended with anOutcome had been cancelled: it ended as cancelled, or a cleanup of the cancellation failed, and it ended as that failure (sections 8.3 and 8.9)."
+	| description |
+	anOutcome isCancelled ifTrue: [ ^ true ].
+	anOutcome isFailed ifFalse: [ ^ false ].
+	description := anOutcome failureDescription.
+	^ (description isKindOf: FailureDescription) and: [ description retainsCancellation ]
 ]
 
 { #category : #'durable sessions' }
@@ -1173,8 +1183,8 @@ ToolSession >> deliver: anEvaluatorRequest text: text [
 
 { #category : #'durable sessions' }
 ToolSession >> answerTextOf: anEvaluatorRequest [
-	"The reply text of a forwarded request: what the evaluator's turn answered, the error evaluationCancelled for an evaluation cancelled from a Processes view, or unavailable when the turn failed."
-	| outcome failure |
+	"The reply text of a forwarded request: what the evaluator's turn answered, the error evaluationCancelled for an evaluation cancelled from a Processes view — with the failure of its cleanup, as which the turn then ends (wasCancelled:) —, or unavailable when the turn failed otherwise."
+	| outcome var failure |
 	outcome := anEvaluatorRequest task awaitOutcome.
 	failure := self takeFailureWhenCancelled.
 	"Since slice WS-MV6 (the audit's group 5) only a String crosses into this process, told by its
@@ -1184,7 +1194,8 @@ ToolSession >> answerTextOf: anEvaluatorRequest [
 		^ (SystemChange isPlainText: outcome result)
 			ifTrue: [ SystemChange freshText: outcome result ]
 			ifFalse: [ self errorText: anEvaluatorRequest id tag: 'unavailable' text: (SystemChange plainText: outcome result what: 'the session''s evaluator') ] ].
-	outcome isCancelled ifTrue: [
+	(self wasCancelled: outcome) ifTrue: [
+		(failure isNil and: [ outcome isFailed ]) ifTrue: [ failure := self cut: (self outcomeText: outcome) at: self class testMessageLimit ].
 		^ self cancelledText: anEvaluatorRequest id failure: failure ].
 	^ self errorText: anEvaluatorRequest id tag: 'unavailable' text: 'the session''s evaluator did not answer: ', (self outcomeText: outcome)
 ]
@@ -1215,7 +1226,7 @@ ToolSession >> takeFailureWhenCancelled [
 
 { #category : #operations }
 ToolSession >> noteFailureWhenCancelled: aStringOrNil [
-	"As a cancelled evaluation unwinds (slice WS-LIM): the text of the error my handler met, a failed cleanup's most often, in the control cell's thirteenth cell for the front process, which answers the request (cancelledText:failure:) — a cancelled turn answers nothing itself. A tab's session has no such cell: its journal entry alone tells the error."
+	"As a cancelled evaluation unwinds (slice WS-LIM): the text of the error my handler met before the cancel was accepted, in the control cell's thirteenth cell for the front process, which answers the request (cancelledText:failure:) — a cancelled turn answers nothing itself. A tab's session has no such cell: its journal entry alone tells the error."
 	(aStringOrNil notNil and: [ control notNil and: [ control size >= 13 ] ]) ifFalse: [ ^ self ].
 	control at: 13 put: (self cut: aStringOrNil at: self class testMessageLimit)
 ]
@@ -1427,7 +1438,7 @@ ToolSession >> dispatch: op args: args id: id [
 
 { #category : #operations }
 ToolSession >> evaluate: args id: id [
-	"eval.evaluate { source, arguments?, printLimit? }: the result's printString and class name, or the failure's description; either way with the compiler's boundary-capture warnings under 'warnings' when there are any (slice A13). Since slice WS-MC1a (ADR-035 E.2, E.6, J.3): arguments, inspector handles of this session's table, are the arguments of the block the source answers, valued in this evaluation — [:shape | shape area], the standard form (D6), no new syntax —, notFound for a handle the table does not hold, the evaluation failing when the source answers no block of that many arguments; printLimit cuts the print string at that many characters with a mark saying how much was cut (describe:printLimit:), which the MCP endpoint asks for; and every evaluation passes the change journal's one seam (journalEvaluation:handles:outcome:printed:) with its source, the number of handles, its outcome and its print string or failure text — recorded before the reply, and on a cancellation as the turn unwinds; one that was cancelled is #cancelled even when a cleanup of it then fails, whose failure's text is what it printed (slice WS-LIM: such an error reaches my handler, outside the cleanup, after which the cancellation goes on, section 8.3; the handler only keeps it, so that the entry is written once it is known how the evaluation ended: a cancel that came in a cleanup which had begun by itself waits until then and is accepted at the explicit point after the evaluation, checkCancellation, and the entry is written in a cleanup, so that none is lost or written twice) — while it runs under ChangeJournal origin bound to this session's origin, so the change records it makes carry the workspace's handle."
+	"eval.evaluate { source, arguments?, printLimit? }: the result's printString and class name, or the failure's description; either way with the compiler's boundary-capture warnings under 'warnings' when there are any (slice A13). Since slice WS-MC1a (ADR-035 E.2, E.6, J.3): arguments, inspector handles of this session's table, are the arguments of the block the source answers, valued in this evaluation — [:shape | shape area], the standard form (D6), no new syntax —, notFound for a handle the table does not hold, the evaluation failing when the source answers no block of that many arguments; printLimit cuts the print string at that many characters with a mark saying how much was cut (describe:printLimit:), which the MCP endpoint asks for; and every evaluation passes the change journal's one seam (journalEvaluation:handles:outcome:printed:) with its source, the number of handles, its outcome and its print string or failure text — recorded before the reply, and on a cancellation as the turn unwinds; one that was cancelled is #cancelled even when a cleanup of it then fails (slice WS-LIM): an error in a cleanup of the cancellation asks no handler of mine and ends the turn, whose outcome tells it (section 8.3; answerTextOf:), the entry having no text; one in a cleanup that had begun by itself reaches my handler, which only keeps it, so that the entry is written once it is known how the evaluation ended: a cancel that came meanwhile waits until then and is accepted at the explicit point after the evaluation, checkCancellation, the error's text being what the entry printed; the entry is written in a cleanup, so that none is lost or written twice — while it runs under ChangeJournal origin bound to this session's origin, so the change records it makes carry the workspace's handle."
 	| source handles count objects printLimit warnings since var result var failure var ended |
 	source := args at: 'source' ifAbsent: [ nil ].
 	(source isKindOf: String) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'eval.evaluate needs a source string' ].

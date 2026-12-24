@@ -2013,24 +2013,25 @@ fn an_outer_witness_exhaustion_delivers_the_reservation_armed_at_its_delivery() 
 }
 
 #[test]
-fn a_witness_exhaustion_re_arms_the_cancellation_a_layers_failure_replaced() {
-    // ADR-020 E.5 as amended, F.6 (slice WS-CX): a layer accepts a cancellation, its cleanup fails
-    // and the transaction handles the layer's failure; then its read set cannot grow. The abort
-    // discards that failure, so the request is recorded again. Without the cancellation none is.
+fn a_witness_exhaustion_after_a_layers_failure_ends_no_cancellation() {
+    // ADR-020 E.5 as amended, F.6 (slice NF1): a layer accepts a cancellation, its cleanup fails,
+    // and a cleanup of the transaction runs for the layer's failure; there the read set cannot grow.
+    // The exhaustion takes that failure's place and not the transfer's: no handler is asked, and the
+    // process ends as the exhaustion's failure. Without the cancellation the handler outside is.
     for cancelled in [true, false] {
         let mut s = Session::open(1);
         let mut process = s.spawn(
             "| owned | owned := Array with: #entry. \
              [ Transaction atomic: [ \
-                 [ Transaction atomicNested: [ \
+                 [ [ Transaction atomicNested: [ \
                      [ (owned at: 1) == #entry ifTrue: [ Processor checkCancellation ] ] \
                          ensure: [ Error signal ] ] ] \
-                     on: Error do: [ :e | e return: nil ]. \
-                 owned at: 1 put: #tentative. 7 ] ] \
-                 on: TransactionFailure do: [ :e | e return: nil ]",
+                     ensure: [ owned at: 1 put: #tentative. 7 ] ] \
+                     on: Error do: [ :e | e return: nil ] ] ] \
+                 on: TransactionFailure do: [ :e | e return: 5 ]",
         );
         step_until(&mut s, &mut process, |p| {
-            p.attempt.as_ref().is_some_and(|a| !a.layers.is_empty()) && pending_cleanups(p) == 1
+            p.attempt.as_ref().is_some_and(|a| !a.layers.is_empty()) && pending_cleanups(p) == 2
         });
         if cancelled {
             process.cancel.request();
@@ -2041,6 +2042,7 @@ fn a_witness_exhaustion_re_arms_the_cancellation_a_layers_failure_replaced() {
                 .is_some_and(|a| a.layers.is_empty() && !a.undo.is_empty())
         });
         assert!(!process.cancel.is_requested(), "accepted in the layer");
+        assert_eq!(process.cancel.is_under_way(), cancelled);
         let _ = s.interp.retry_attempt_for(
             &mut s.heap,
             &mut process,
@@ -2048,7 +2050,18 @@ fn a_witness_exhaustion_re_arms_the_cancellation_a_layers_failure_replaced() {
             Some(mt_authority::tm::Conflict::Exhausted),
         );
         assert!(process.attempt.is_none(), "aborted");
-        assert_eq!(process.cancel.is_requested(), cancelled);
+        assert!(!process.cancel.is_requested(), "never recorded again");
+        assert_eq!(process.cancel.is_under_way(), cancelled);
+        let pid = s.admit_process(process);
+        let end = s.run(pid);
+        if cancelled {
+            assert!(
+                matches!(end, Run::Terminated(Termination::Unhandled(_))),
+                "{end:?}"
+            );
+        } else {
+            assert_eq!(end, Run::Done(int(5)));
+        }
     }
 }
 

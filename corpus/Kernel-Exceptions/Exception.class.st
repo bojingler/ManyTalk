@@ -93,9 +93,11 @@ Exception >> signal: aString [
 { #category : #'handler control' }
 Exception >> return: anObject [
 	"Unwind to the on:do: activation whose handler is running (running ensure: blocks on the
-	way) and make anObject its value. Fails outside an active handler."
+	way) and make anObject its value. Outside an active handler nothing is unwound, and the
+	send signals CannotReturn (§5.5.6): so in a cleanup of a cancellation, or of a transaction's
+	abortive exit, for an exception whose handler was running as that exit began (§8.3, §18.4)."
 	<primitive: #exceptionReturn>
-	^ self error: 'return: outside an active handler'
+	^ CannotReturn signal: 'return: outside an active handler'
 ]
 
 { #category : #'handler control' }
@@ -106,17 +108,17 @@ Exception >> return [
 { #category : #'handler control' }
 Exception >> retry [
 	"Unwind to the on:do: activation and evaluate its protected block again, with the handler
-	re-established."
+	re-established. Outside an active handler: CannotReturn, as return: says."
 	<primitive: #exceptionRetry>
-	^ self error: 'retry outside an active handler'
+	^ CannotReturn signal: 'retry outside an active handler'
 ]
 
 { #category : #'handler control' }
 Exception >> retryUsing: aBlock [
 	"Unwind to the on:do: activation and evaluate aBlock in place of its protected block, with
-	the handler re-established."
+	the handler re-established. Outside an active handler: CannotReturn, as return: says."
 	<primitive: #exceptionRetryUsing>
-	^ self error: 'retryUsing: outside an active handler'
+	^ CannotReturn signal: 'retryUsing: outside an active handler'
 ]
 
 { #category : #'handler control' }
@@ -126,7 +128,7 @@ Exception >> resume: anObject [
 	(primRefuseIfReconstructed): one delivered across a transaction's abort boundary signals
 	TransactionBoundaryError (§18.3), one reconstructed from a future's failure description
 	ProtectedSemanticsError (F-34.3-185). Any other exception that is not resumable is refused
-	as before."
+	as before, and a resumable one outside an active handler signals CannotReturn (§5.5.6)."
 	self primRefuseIfReconstructed.
 	self isResumable ifFalse: [ ^ self error: self class name, ' is not resumable' ].
 	^ self primResume: anObject
@@ -149,7 +151,8 @@ Exception >> outer [
 	"Continue the handler search above the current handler frame. If the outer handler
 	resumes, its resumption value is answered here, in the inner handler; if it returns or
 	retries, the inner handler is unwound with everything else; if there is none, the
-	primitive fails and defaultAction runs."
+	primitive fails and defaultAction runs. Outside an active handler: CannotReturn, as return:
+	says; so for pass."
 	<primitive: #exceptionOuter>
 	^ self defaultAction
 ]
@@ -171,7 +174,7 @@ Exception >> resignalAs: replacementException [
 Exception >> primResumeEvaluating: aBlock [
 	"Unwind to the signal environment and evaluate aBlock there, its value the signal's."
 	<primitive: #exceptionResumeEvaluating>
-	^ self error: 'resignalAs: outside an active handler'
+	^ CannotReturn signal: 'resignalAs: outside an active handler'
 ]
 
 { #category : #'handler control' }
@@ -187,7 +190,7 @@ Exception >> enclosingHandlerSelectors [
 	"The exception selectors of the handler frames below the active handler that an outer search
 	would ask, innermost first."
 	<primitive: #exceptionEnclosingSelectors>
-	^ self error: 'isNested outside a handler of the receiver'
+	^ CannotReturn signal: 'isNested outside an active handler'
 ]
 
 { #category : #'handler control' }
@@ -199,7 +202,7 @@ Exception >> defaultAction [
 { #category : #private }
 Exception >> primResume: anObject [
 	<primitive: #exceptionResume>
-	^ self error: 'resume: outside an active handler'
+	^ CannotReturn signal: 'resume: outside an active handler'
 ]
 
 { #category : #private }

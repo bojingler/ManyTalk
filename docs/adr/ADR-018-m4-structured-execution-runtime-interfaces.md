@@ -853,7 +853,9 @@ exit protocol with the mask raised, then lets the transfer continue or replaces 
   F-34.3-075: a failure already delivered by a join is not added again). Where B escaped a cleanup
   that an accepted cancellation of the body ran, the failure's `cancellation` is set (§8.9: it
   "retains applicable cancellation information"; slice WS-CX, 2026-12-23: until then it was only
-  where a child had been cancelled too). Resumable exceptions
+  where a child had been cancelled too). Where the owner's own cancellation was accepted, in the body
+  or in a join, the failure asks no handler of the owner: it takes the cancelled outcome's place, and
+  the owner ends as failed (§8.9; slice NF1, 2026-12-24, ADR-003's amendment). Resumable exceptions
   that are not errors (`Notification`, `Warning`) pass the boundary with their ordinary semantics
   (corpus choice).
 - **Accepted cancellation**: close, propagate, settle, then deliver cancellation, or the scope

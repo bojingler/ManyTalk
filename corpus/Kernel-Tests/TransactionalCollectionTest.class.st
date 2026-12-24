@@ -15,10 +15,9 @@ left-to-right postorder; nested operations folded into their member; a member re
 its read went stale, with its name back at its entry value (ADR-020 K.2), and a doom — a stale
 retained read of the parent — retrying the whole transaction (the trigger of R.5); a member that
 re-executes itself, is doomed or is discarded with an atomicNested: layer open (T3.1's dropping
-paths, with WS-F4.1), which MANYTALK_GC_STRESS holds to leaving nothing behind; the three legs of
-E.5 — a failure with an accepted cancellation handled and committed with no second cancellation,
-an acceptance re-armed by a forced retry, and a failure with the cancellation handled and then an
-abort by another exception, the request delivered after it —; and a plan that lends, whose grants
+paths, with WS-F4.1), which MANYTALK_GC_STRESS holds to leaving nothing behind; the two legs of
+E.5 — a failure with an accepted cancellation, which ends the owner, no handler asked (§8.9), and
+an acceptance that outlives a conflict's retry —; and a plan that lends, whose grants
 are transaction-local (WS-A10.2's). The callbacks are class-side methods, so that no
 block sent to a boundary operation captures the test case; a scripted transaction runs in a task
 named after its role, so that the test process stays free to write and release."
@@ -135,25 +134,24 @@ TransactionalCollectionTest class >> failAt: anInteger [
 ]
 
 { #category : #tasks }
-TransactionalCollectionTest class >> handledFailureWithCancellationIn: aRole conflict: aConflict out: anOut then: aBlock log: aLog [
+TransactionalCollectionTest class >> failureWithCancellationIn: aRole conflict: aConflict out: anOut log: aLog [
 	"E.5's task (role aRole): inside Transaction atomic:, which reads aConflict and writes anOut — a
 	writing commit, validated —, a collection whose C0 fails and is held with its candidate failure
 	at #childCompleted while the test cancels the task, so that the join accepts the request as C
-	before the failure is established: the CollectionFailure, with the cancellation retained (§8.9),
-	is handled, aBlock runs — an abort or nothing — and the transaction
-	answers. The handler notes whether the failure retained the cancellation — a note survives an
-	abort —; the task logs the answer and then sends one more message, a cancellation point."
+	before the failure is established. The CollectionFailure retains the cancellation (§8.9) and
+	leaves the transaction: its handler, which would note that it ran — a note survives an abort —,
+	is not asked. A cleanup on the way reads aConflict once more. The task would log the answer."
 	| answer |
 	Processor activeProcess name: aRole.
 	answer := Transaction atomic: [
 		TransactionalCollectionTest note: 'attempt ' , aRole.
 		aConflict at: 1.
 		anOut at: 1 put: #written.
-		[ #(0 1) parallelCollect: [ :i | TransactionalCollectionTest failAt: i ] ]
+		[ [ #(0 1) parallelCollect: [ :i | TransactionalCollectionTest failAt: i ] ]
+			ensure: [ aConflict at: 1. TransactionalCollectionTest note: 'cleanedUp ' , aRole ] ]
 			on: CollectionFailure
 			do: [ :failure |
-				TransactionalCollectionTest note: 'handled ' , aRole , ' ' , failure cancellation notNil printString.
-				aBlock value.
+				TransactionalCollectionTest note: 'handled ' , aRole.
 				failure return: #handled ] ].
 	aLog at: 1 put: answer.
 	TransactionalCollectionTest note: 'after ' , aRole.
@@ -1081,13 +1079,13 @@ TransactionalCollectionTest >> testADiscardedContributionTakesItsMergedLayer [
 ]
 
 { #category : #'tests - cancellation' }
-TransactionalCollectionTest >> testAFailureWithAnAcceptedCancellationIsHandledOnce [
-	"ADR-020 E.5's first leg (§8.9: C incorporated into F and handled is not delivered a second
-	time): C0 fails and is held with its candidate failure while the test cancels the
-	transaction's task; the operation's join accepts the request as C, consumes it and notes it in
-	the attempt. Released, C0's failure is established: the CollectionFailure retains the
-	cancellation, the handler recovers, the transaction commits — which drops the note —, and the
-	task goes on to its end, the request delivered once."
+TransactionalCollectionTest >> testAFailureWithAnAcceptedCancellationEndsTheOwner [
+	"ADR-020 E.5's first leg (§8.9: an acceptance is not undone by the failure that is selected): C0
+	fails and is held with its candidate failure while the test cancels the transaction's task; the
+	operation's join accepts the request as C, and the task's transfer begins there, noted in the
+	attempt. Released, C0's failure is established: the CollectionFailure takes the cancelled
+	outcome's place. The handler in the transaction is not asked, the cleanup runs once, the
+	transaction is discarded, and the task ends as a failure that retains the cancellation."
 	| conflict out log script |
 	conflict := SharedStorage size: 1 initial: 0.
 	out := SharedStorage size: 1 initial: nil.
@@ -1097,29 +1095,32 @@ TransactionalCollectionTest >> testAFailureWithAnAcceptedCancellationIsHandledOn
 	script checkpoint: #cancelledTC5.
 	script order: #cancelledTC5 before: #childCompleted.
 	self runSchedule: script during: [
-		| task |
+		| task outcome |
 		task := Task execute: [
 			TransactionalCollectionTest
-				handledFailureWithCancellationIn: 'ownerTC5' conflict: conflict out: out then: [ nil ] log: log ].
+				failureWithCancellationIn: 'ownerTC5' conflict: conflict out: out log: log ].
 		self waitUntil: 'C0' waitsOn: #checkpoint.
 		task cancel.
 		[ (RuntimeDiagnostics processes anySatisfy: [ :row |
 			(row at: 2) = 'ownerTC5' and: [ (row at: 4) == #waiting and: [ (row at: 5) == #scope ] ] ]) ]
 			whileFalse: [ Processor yield ].
 		Checkpoint reach: #cancelledTC5.
-		self assert: #done equals: task observation value ].
-	self assert: #handled equals: (log at: 1).
-	self assert: 1 equals: (self arrivalsAt: #'handled ownerTC5 true').
-	self assert: #written equals: (out at: 1).
-	self assert: 1 equals: (self arrivalsAt: #'after ownerTC5')
+		outcome := task observation awaitOutcome.
+		self assert: outcome isFailed.
+		self assert: outcome failureDescription retainsCancellation ].
+	self assert: (log at: 1) isNil.
+	self assert: 1 equals: (self arrivalsAt: #'attempt ownerTC5').
+	self assert: 1 equals: (self arrivalsAt: #'cleanedUp ownerTC5').
+	self assert: 0 equals: (self arrivalsAt: #'handled ownerTC5').
+	self assert: (out at: 1) isNil
 ]
 
 { #category : #'tests - cancellation' }
-TransactionalCollectionTest >> testAnAcceptanceIsReArmedByAForcedRetry [
-	"ADR-020 E.5's second leg (ADR-019 B.6): as the first, but the commit is held at
-	#atomicBeforeCommit while the test writes a cell the transaction read: the failed commit's
-	rollback re-arms the request the join consumed, and the retry point delivers it — the task ends
-	cancelled, no second attempt starts, nothing is committed."
+TransactionalCollectionTest >> testAnAcceptanceOutlivesAConflict [
+	"ADR-020 E.5's second leg (§17.3): as the first, but the crossing is held at
+	#atomicAbortIntercepted while the test writes a cell the transaction read: the cleanup's read of
+	it meets the conflict. The attempt is discarded, and the failure with it, but not the
+	cancellation: the task ends cancelled, no second attempt starts, nothing is committed."
 	| conflict out log script |
 	conflict := SharedStorage size: 1 initial: 0.
 	out := SharedStorage size: 1 initial: nil.
@@ -1128,61 +1129,28 @@ TransactionalCollectionTest >> testAnAcceptanceIsReArmedByAForcedRetry [
 	script checkpoint: #childCompleted for: 'C0' occurrence: 1.
 	script checkpoint: #cancelledTC6.
 	script order: #cancelledTC6 before: #childCompleted.
-	script checkpoint: #atomicBeforeCommit for: 'ownerTC6' occurrence: 1.
+	script checkpoint: #atomicAbortIntercepted for: 'ownerTC6' occurrence: 1.
 	script checkpoint: #conflictWrittenTC6.
-	script order: #conflictWrittenTC6 before: #atomicBeforeCommit.
+	script order: #conflictWrittenTC6 before: #atomicAbortIntercepted.
 	self runSchedule: script during: [
 		| task |
 		task := Task execute: [
 			TransactionalCollectionTest
-				handledFailureWithCancellationIn: 'ownerTC6' conflict: conflict out: out then: [ nil ] log: log ].
+				failureWithCancellationIn: 'ownerTC6' conflict: conflict out: out log: log ].
 		self waitUntil: 'C0' waitsOn: #checkpoint.
 		task cancel.
 		[ (RuntimeDiagnostics processes anySatisfy: [ :row |
 			(row at: 2) = 'ownerTC6' and: [ (row at: 4) == #waiting and: [ (row at: 5) == #scope ] ] ]) ]
 			whileFalse: [ Processor yield ].
 		Checkpoint reach: #cancelledTC6.
-		Checkpoint await: #atomicBeforeCommit.
+		Checkpoint await: #atomicAbortIntercepted.
 		conflict at: 1 put: 1.
 		Checkpoint reach: #conflictWrittenTC6.
 		self assert: task observation awaitOutcome isCancelled ].
 	self assert: 1 equals: (self arrivalsAt: #'attempt ownerTC6').
-	self assert: 1 equals: (self arrivalsAt: #atomicRetrying).
+	self assert: 0 equals: (self arrivalsAt: #atomicRetrying).
+	self assert: 0 equals: (self arrivalsAt: #'cleanedUp ownerTC6').
 	self assert: 0 equals: (self arrivalsAt: #'after ownerTC6').
-	self assert: nil equals: (out at: 1)
-]
-
-{ #category : #'tests - cancellation' }
-TransactionalCollectionTest >> testARequestHandledThenAbortedIsDeliveredAfterTheAbort [
-	"ADR-020 E.5's third leg (§16.7.12, §20.10): as the first, but after recovering the handler
-	signals another Error, which escapes the transaction: the abort's rollback re-arms the request
-	the join consumed, so that it reaches the task at its next cancellation point outside the
-	transaction — before the reconstruction's own outcome, an unhandled Error, could end it: the
-	task ends cancelled, nothing committed."
-	| conflict out log script |
-	conflict := SharedStorage size: 1 initial: 0.
-	out := SharedStorage size: 1 initial: nil.
-	log := SharedStorage size: 2 initial: nil.
-	script := ScheduleScript named: #requestAfterAbortTC7.
-	script checkpoint: #childCompleted for: 'C0' occurrence: 1.
-	script checkpoint: #cancelledTC7.
-	script order: #cancelledTC7 before: #childCompleted.
-	self runSchedule: script during: [
-		| task |
-		task := Task execute: [
-			TransactionalCollectionTest
-				handledFailureWithCancellationIn: 'ownerTC7' conflict: conflict out: out
-				then: [ Error signal: 'the recovery fails' ] log: log ].
-		self waitUntil: 'C0' waitsOn: #checkpoint.
-		task cancel.
-		[ (RuntimeDiagnostics processes anySatisfy: [ :row |
-			(row at: 2) = 'ownerTC7' and: [ (row at: 4) == #waiting and: [ (row at: 5) == #scope ] ] ]) ]
-			whileFalse: [ Processor yield ].
-		Checkpoint reach: #cancelledTC7.
-		self assert: task observation awaitOutcome isCancelled ].
-	self assert: 1 equals: (self arrivalsAt: #'attempt ownerTC7').
-	self assert: 0 equals: (self arrivalsAt: #'after ownerTC7').
-	self assert: 1 equals: (self arrivalsAt: #'handled ownerTC7 true').
 	self assert: nil equals: (out at: 1)
 ]
 

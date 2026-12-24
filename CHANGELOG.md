@@ -29,6 +29,36 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **F-34.3-194 is withdrawn** for F-34.3-380 to F-34.3-385, which ask more of nested parallel
   collections inside a transaction. Its two tests go on running and carry no ID, since they show
   parts of the new rows only.
+- **A failing cleanup of a cancellation asks no handler outside that cleanup** (§8.3, §8.9; ADR-003's
+  amendment of slice NF1; it replaces 0.9.1's rule, D212). When a process is cancelled and one of its
+  `ensure:` blocks signals an error, only a handler established inside that block is asked. An `on:do:`
+  around the whole, which used to run before the cancellation went on, no longer does. The error takes
+  the place of the cancelled outcome: the cleanups that remain run once each, and the process ends as
+  *failed*, not as cancelled. The same holds for the failure of a `TaskScope`, a parallel operation or
+  a transaction that reaches an owner whose own cancellation was accepted: its handler for
+  `ScopeFailure` or `CollectionFailure` does not run, where it used to and the owner went on. An owner
+  that was not cancelled handles such a failure as before. **What to write instead**: handle a cleanup's
+  error in the cleanup, `[ … ] ensure: [ [ aFile close ] on: Error do: [ :e | e return: nil ] ]`, and
+  read a process's failure from outside, `awaitOutcome`.
+- **A failed outcome tells whether the process had been cancelled**: `FailureDescription >>
+  retainsCancellation`. `causes` of a process's outcome lists the failures of the children that a
+  structured failure contains, and last the cancellation.
+- **A `^` out of a cleanup does not save a failing transaction** (§18.4; ADR-003's amendment of slice
+  NF1). While an error leaves `Transaction atomic:` or `atomicNested:`, a `^` in an `ensure:` block on
+  the way answered from the method and **committed** the transaction, and a handler of the transaction
+  outside the block could handle an error of the block and commit it too. Neither happens now: the
+  transaction is discarded and the failure reaches the handlers outside it. The return is not
+  performed, and no error says so; a handler of the transaction outside the block is not asked. A `^`
+  within what the block itself calls is as before, and so is a handler the block establishes. **What to
+  write instead**: handle the error with `on:do:` inside the transaction, around the part that may
+  fail.
+- **`return:`, `retry`, `retryUsing:`, `resume:`, `pass` and `outer` of an exception that no handler is
+  handling signal `CannotReturn`** (§8.3, §18.4), an `Error`. The first four signalled a plain `Error`,
+  and `pass` and `outer` ran the exception's default action. That is so too in a cleanup of an exit
+  that ended the handler.
+- **A cancelled evaluation whose cleanup fails** is told as cancelled with the error as `failure`, as
+  before; its entry in the change journal says `#cancelled` and no longer has the error's text
+  (ADR-035 E.3, J.9). `run_tests` records a test that ends so as one that passed its limit.
 - **No stage gate passes while a row of the matrix has no stage** (`tools/conformance_results.py
   --stage N`).
 - **A lease is not returned where its holder still depends on it** (§4.16.1, §4.21.9; ADR-018's and

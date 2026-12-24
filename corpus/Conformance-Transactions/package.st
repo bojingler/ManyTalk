@@ -8,7 +8,8 @@ restored after an exception, a cancellation and a retry (F-34.3-014) and §17.2'
 silent conflict recovery (F-34.3-090) and another writer's value standing after an abort
 (R-17.2-02); ConformanceAbortBoundaryTest an ensure: block failing during the final abort
 (F-34.3-196) and the Warning and Notification rule of §18.1 as revised on 2026-10-20 (F-34.3-229,
-F-34.3-230); ConformanceTransactionEffectTest the rejection of observations of terminal
+F-34.3-230); ConformanceAbortiveExitTest the cleanup blocks of a transaction's and a closed child's
+abortive exit, §18.4 as revised on 2026-12-24 (F-34.3-662 to F-34.3-666, F-34.3-671, F-34.3-672); ConformanceTransactionEffectTest the rejection of observations of terminal
 producers (F-34.3-111). ConformanceTransactionCase is the shared harness, ConformanceTransactionalPair
 and ConformanceCleanupFailure its fixtures.
 

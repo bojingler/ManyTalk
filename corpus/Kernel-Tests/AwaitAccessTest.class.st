@@ -334,6 +334,59 @@ AwaitAccessTest >> testACancelledWaiterLeavesTheCellAndTheBorrowAndPassesTheTurn
 	self assert: #c2 equals: (ref at: 1)
 ]
 
+{ #category : #fixtures }
+AwaitAccessTest >> traceOfACleanupAwaitingAccessIn: aSymbol [
+	"A task whose cleanup writes into a cell that a child of the test borrows, asked for its
+	cancellation while it waits: the cleanup of a block that completed (#normal), or the first of two
+	of a cancellation the task had accepted (#transfer). The borrow returns once the request has
+	been made; answer { whether the task ended as cancelled. the cell. the places it passed }."
+	| control ref flag log var task var outcome |
+	control := SharedStorage managedSize: 1 initial: 0.
+	ref := control readWrite.
+	flag := SharedStorage size: 2 initial: false.
+	log := SharedStorage size: 1 initial: 0.
+	TaskScope run: [ :scope |
+		self holdBorrowOf: control in: scope until: flag.
+		task := Task execute: [
+			Processor activeProcess name: 'awaitCleanup'.
+			[ [ aSymbol == #transfer ifTrue: [
+					log at: 1 put: 1.
+					[ true ] whileTrue: [ Processor yield ] ] ]
+				ensure: [
+					ref awaitAt: 1 put: aSymbol.
+					log at: 1 put: (log at: 1) * 10 + 2 ] ]
+				ensure: [ log at: 1 put: (log at: 1) * 10 + 3 ].
+			Processor checkCancellation.
+			log at: 1 put: (log at: 1) * 10 + 4 ].
+		aSymbol == #transfer ifTrue: [
+			self waitUntil: [ (log at: 1) = 1 ].
+			task cancel ].
+		self waitUntil: [ self isProcessNamed: 'awaitCleanup' waitingOn: #access ].
+		task cancel.
+		5 timesRepeat: [ Processor yield ].
+		self assert: (self isProcessNamed: 'awaitCleanup' waitingOn: #access).
+		self assert: 0 equals: (ref at: 1).
+		flag at: 1 put: true.
+		outcome := task observation awaitOutcome.
+		scope join ].
+	^ { outcome isCancelled. ref at: 1. log at: 1 }
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testARequestDoesNotEndTheWaitOfACleanup [
+	<conforms: 'F-34.3-678'>
+	"§8.4: the wait lasts until the borrow returns, the access is performed, the cleanup and the one
+	around it complete, and the request is delivered at the check that follows."
+	self assert: #(true #normal 23) equals: (self traceOfACleanupAwaitingAccessIn: #normal)
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testASecondRequestDoesNotEndTheWaitOfACancellationsCleanup [
+	<conforms: 'F-34.3-679'>
+	"§8.4: the same for a second request while the transfer is under way: it changes nothing."
+	self assert: #(true #transfer 123) equals: (self traceOfACleanupAwaitingAccessIn: #transfer)
+]
+
 { #category : #tests }
 AwaitAccessTest >> testWaitChainsFollowAWaitingAccessToItsBorrowerAndNameTheCycle [
 	"ADR-019 I.4 (§31: a waiting shared-storage access is presented 'as a known dependency on the

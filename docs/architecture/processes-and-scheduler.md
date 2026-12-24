@@ -50,12 +50,18 @@ masked from its protected block's end until it leaves, on both paths: the unwind
 in its `UnwindContinue` frame, and an `ensure:` activation whose receiver completed holds it itself
 (`Marker::MaskedCleanup`, released by `Process::run_drop_hook`). So a cleanup that began runs whole,
 and one that never ends cannot be cancelled (ADR-003's amendment of slice WS-EN).
-An accepted cancellation goes on past every handler outside its cleanups: the `UnwindContinue` frame
-of such a cleanup carries `Marker::CancellationCleanup`, and `Interpreter::unwind` lets no transfer
-but a termination leave it. A handler's return or retry, or a `^`, ends the cleanup, and the
-cancellation goes on. Only a failure takes its place: one nothing handles, or one a scope's or a
-transaction's boundary establishes from the cleanup's error (§8.5, §8.7, §8.9; ADR-003's amendment
-of slice WS-CX).
+
+An accepted cancellation begins a transfer that lasts as long as the process
+(`Process::begin_cancellation`, `Cancellation::is_under_way`), and **a cleanup of an exit is a floor
+for handlers**. The `UnwindContinue` frame of a cancellation's cleanup carries
+`Marker::CancellationCleanup`, that of a cleanup of a transaction's or a closed child's abortive exit
+`Marker::AbortCleanup`. `Process::live_frames_below` is the one walk every search for a handler reads:
+it ends at the first mark and jumps from the second to the boundary of the scope that is left. So an
+error in a cancellation's cleanup asks no handler outside the cleanup; it takes the cancelled
+outcome's place, the cleanups that remain run, and the process ends as failed with the cancellation
+retained in its description. A failure that a scope, a parallel operation or a transaction delivers to
+a cancelled owner goes the same way (`Interpreter::signal_failure`). A `^` out of either cleanup ends
+the cleanup, and the exit goes on (§8.3, §8.9, §18.4; ADR-003's amendment of slice NF1).
 
 ## The scheduler
 

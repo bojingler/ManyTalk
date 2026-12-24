@@ -1,5 +1,5 @@
-"The behaviour of CleanupCancellationTest's actor: a turn whose cancellation's cleanup fails, the
-error handled in the turn."
+"The behaviour of CleanupCancellationTest's actor: a turn whose cancellation's cleanup fails, with a
+handler in the turn that is not asked."
 Class {
 	#name : #CleanupCancellationActor,
 	#superclass : #IdentityObject,
@@ -12,7 +12,7 @@ CleanupCancellationActor >> handleIn: aLog [
 	CleanupCancellationTest startIn: aLog.
 	[ [ CleanupCancellationTest cancelIn: aLog ] ensure: [
 		CleanupCancellationTest note: 2 in: aLog.
-		Error signal ] ]
+		Error signal: 'the turn' ] ]
 			on: Error do: [ :e | CleanupCancellationTest note: 5 in: aLog. e return: nil ].
 	CleanupCancellationTest note: 4 in: aLog
 ]

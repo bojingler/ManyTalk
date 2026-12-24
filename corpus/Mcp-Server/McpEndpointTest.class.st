@@ -1801,7 +1801,7 @@ McpEndpointTest >> testARunGivenUpNamesTheTestsItLeftBefore [
 
 { #category : #'tests - cleanups' }
 McpEndpointTest >> testACancelledEvaluationWhoseCleanupFailsIsCancelledInTheJournal [
-	"Slice WS-LIM (J.9; section 8.3): an evaluation is cancelled at its limit and its cleanup then fails. The session's handler meets the error outside the cleanup and the cancellation goes on after it: the reply is timeout with the error as failure, and the journal has one entry, #cancelled — it said #failed —, whose print string is the error's text. An evaluation that fails uncancelled, its cleanup too, is #failed as before, the next one #succeeded, and neither reply has the first one's failure. A cancel that comes while a cleanup runs which had begun by itself waits for its end: when that is an error, the entry is #cancelled with the error's text as well — there was none at all —, here of an evaluation given up before."
+	"Slice WS-LIM (J.9; section 8.3): an evaluation is cancelled at its limit and its cleanup then fails. The session's handler, outside the cleanup, is not asked, and the turn ends as that failure: the reply is timeout with the error as failure, and the journal has one entry, #cancelled, without a text. An evaluation that fails uncancelled, its cleanup too, is #failed as before, the next one #succeeded, and neither reply has the first one's failure. A cancel that comes while a cleanup runs which had begun by itself waits for its end: when that is an error, the entry is #cancelled with the error's text as well — there was none at all —, here of an evaluation given up before."
 	| journal var handle var error var failed var entries |
 	handle := self open: 'fails'.
 	journal := SharedQueue new: 256 producers: #many consumers: #one.
@@ -1834,7 +1834,8 @@ McpEndpointTest >> testACancelledEvaluationWhoseCleanupFailsIsCancelledInTheJour
 	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
 	entries := entries select: [ :each | each kind == #evaluation ].
 	self assert: #(#cancelled #failed #succeeded #cancelled) equals: (entries collect: [ :each | each outcome ]) asArray.
-	#(1 4) do: [ :index | self assert: ((entries at: index) printed includesSubstring: 'the fixture''s cleanup fails on purpose') ].
+	self assert: (entries at: 1) printed isNil.
+	self assert: ((entries at: 4) printed includesSubstring: 'the fixture''s cleanup fails on purpose').
 	self assert: ((entries at: 2) printed includesSubstring: 'not cancelled')
 ]
 
@@ -1966,21 +1967,19 @@ McpEndpointTest >> testTheEndpointStopsBesideACleanupThatNeverEnds [
 ]
 
 { #category : #'tests - cleanups' }
-McpEndpointTest >> testASecondCancelEndsAnEvaluationThatHandledItsScopesFailure [
-	"Slice WS-LIM, WS-CX: an evaluation past its limit may go on for another reason than a cleanup: the cancel ended the body of a task scope whose cleanup failed, the scope's failure took the cancellation's place (section 8.9), and the evaluation handled it. Its answer says that it was asked to stop and still runs, not what it runs, and cancel_evaluation of the process, passed on once more, ends it: the workspace evaluates again with nothing released."
+McpEndpointTest >> testACancelEndsAnEvaluationThatWouldHandleItsScopesFailure [
+	"Slices WS-LIM, WS-CX, NF1: an evaluation past its limit goes on in a cleanup alone. The cancel ends the body of a task scope whose cleanup fails, and the scope's failure takes the cancelled outcome's place (section 8.9); the evaluation's handler for it is not asked, and the evaluation ends within its grace. Its answer names no process that still runs, and the workspace evaluates again with nothing released and no second cancel."
 	| handle var error var again |
-	endpoint cancelGraceMillis: 50.
 	handle := self open: 'asked twice'.
 	LastingCleanupFixture hold: #waiting.
 	[ self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'LastingCleanupFixture goOnAfterItsScopeFailed'; yourself) id: 967.
 	self serveUntil: [ LastingCleanupFixture bodyRuns ].
 	self passTheLimitOf: handle.
 	error := (self structured: ((self awaitResponse: 967) at: 'result')) at: 'error'.
-	self assert: false equals: ((self call: 'cancel_evaluation' arguments: (Dictionary new at: 'pid' put: ((error at: 'stillRunning') first at: 'pid'); yourself)) at: 'isError').
 	again := self evaluateOnceFree: handle ]
 		ensure: [ LastingCleanupFixture release ].
 	self assert: 'timeout' equals: (error at: 'tag').
-	self assert: ((error at: 'text') includesSubstring: 'was asked to stop, but is still running as process ', ((error at: 'stillRunning') first at: 'pid') printString).
+	self deny: (error includesKey: 'stillRunning').
 	self assert: '7' equals: again
 ]
 

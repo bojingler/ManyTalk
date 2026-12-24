@@ -775,11 +775,12 @@ fn a_cleanup_after_a_normal_end_is_whole_in_compiled_code() {
     }
 }
 
-/// Slice WS-CX (§8.3; ADR-003's amendment): no handler outside a cancellation's cleanup ends the
-/// cancellation, wherever a loop is stopped, compiled code or not; the process here is a plain one,
-/// no task. `CxLog` counts the cleanup's begins, the handler's runs and the statements after it.
+/// Slice NF1 (§8.3; ADR-003's amendment): no handler outside a cancellation's cleanup is asked for
+/// the cleanup's error, wherever a loop is stopped, compiled code or not: the process ends as that
+/// failure; it is a plain one here, no task. `CxLog` counts the cleanup's begins, the handler's runs
+/// and the statements after it.
 #[test]
-fn a_handler_outside_a_cancellations_cleanup_ends_no_cancellation_in_compiled_code() {
+fn a_handler_outside_a_cancellations_cleanup_is_not_asked_in_compiled_code() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     if !region_available() {
         return;
@@ -805,14 +806,15 @@ fn a_handler_outside_a_cancellations_cleanup_ends_no_cancellation_in_compiled_co
                 let (step, word) = run(&mut session, 3_000 + place);
                 assert_eq!(step, Step::Yield);
                 word.store(true, std::sync::atomic::Ordering::Relaxed);
-                assert_eq!(
-                    run(&mut session, 30_000).0,
-                    Step::Terminated(Termination::Cancelled),
-                    "setting {setting}, {way}, place {place}"
+                let (step, _) = run(&mut session, 30_000);
+                assert!(
+                    matches!(step, Step::Terminated(Termination::Unhandled(_))),
+                    "setting {setting}, {way}, place {place}: {step:?}"
                 );
+                assert!(process.cancel.is_under_way(), "retained for the outcome");
                 assert_eq!(
                     session.eval("(CxLog at: 1) * 100 + ((CxLog at: 2) * 10) + (CxLog at: 3)"),
-                    "110",
+                    "100",
                     "setting {setting}, {way}, place {place}"
                 );
             }

@@ -697,6 +697,23 @@ impl Interpreter {
         })
     }
 
+    /// The generation at which `process` entered the activation `home`, live or returned; `None`
+    /// for another process's.
+    pub(crate) fn home_generation(
+        &self,
+        heap: &Heap,
+        process: &Process,
+        home: Oop,
+    ) -> Result<Option<u64>, VmError> {
+        if home.is_null()
+            || home == self.nil
+            || rt_slot(heap, home, context::PROCESS)? != process.object
+        {
+            return Ok(None);
+        }
+        Ok(Some(rt_int(heap, home, context::GENERATION)? as u64))
+    }
+
     /// The index of the live frame `ctx` denotes in `process`, if its stamp still matches.
     pub fn live_frame_of_context(
         &self,

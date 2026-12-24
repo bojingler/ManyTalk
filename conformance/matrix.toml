@@ -3091,8 +3091,8 @@ text = "an owner that waits in `join` inside a handler for the scope failure, wi
 source = "spec/foundation_specification.md:14790"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testCleanupFailingDuringCancellationSettlementIsDelivered"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-425"
@@ -3111,8 +3111,8 @@ text = "a cancellation of the owner accepted in the scope body, with an undelive
 source = "spec/foundation_specification.md:14792"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testAScopeFailureFoundAtExitByACancelledOwner"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-427"
@@ -3121,8 +3121,8 @@ text = "a parallel collection whose invoker’s cancellation is accepted at the 
 source = "spec/foundation_specification.md:14793"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceCollectionTest>>testACollectionsFailureEndsACancelledInvoker"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-212"
@@ -6837,8 +6837,8 @@ text = "an `ensure:` block executing a non-local return while a failure crosses 
 source = "spec/foundation_specification.md:15214"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAbortiveExitTest>>testANonLocalReturnOutOfACleanupKeepsNothing"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-663"
@@ -6847,8 +6847,8 @@ text = "the same outcome for a return whose home activation lies inside the tran
 source = "spec/foundation_specification.md:15215"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAbortiveExitTest>>testAReturnWithAnInnerOrADeadHomeIsNotPerformedEither"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-664"
@@ -6857,8 +6857,8 @@ text = "a non-local return whose home activation was entered while the cleanup b
 source = "spec/foundation_specification.md:15216"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAbortiveExitTest>>testAReturnWithinTheCleanupIsPerformed"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-665"
@@ -6867,8 +6867,8 @@ text = "a cleanup block signaling during an abortive exit, with a handler for th
 source = "spec/foundation_specification.md:15217"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAbortiveExitTest>>testAHandlerOfTheScopeIsNotAskedForACleanupsSignal"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-666"
@@ -6877,8 +6877,8 @@ text = "the same signal with the handler established within the cleanup block: t
 source = "spec/foundation_specification.md:15218"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAbortiveExitTest>>testAHandlerWithinTheCleanupHandlesItsSignal"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-667"
@@ -6927,8 +6927,8 @@ text = "a cleanup block performing `return:` on an exception whose handler was e
 source = "spec/foundation_specification.md:15223"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAbortiveExitTest>>testACompletionOfAnEndedHandlerTransfersNoControl"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-672"
@@ -6937,8 +6937,8 @@ text = "a non-local return from a cleanup block of a closed child whose failure 
 source = "spec/foundation_specification.md:15224"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAbortiveExitTest>>testAnEnclosingTransactionGoesOnWithoutTheChild"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-673"
@@ -6947,8 +6947,8 @@ text = "an `ensure:` block executing a non-local return during the cancellation 
 source = "spec/foundation_specification.md:15225"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Kernel-Tests.CleanupCancellationTest>>testANonLocalReturnOutOfACancelledTransaction"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-674"
@@ -6967,8 +6967,8 @@ text = "the same signal with no handler within the cleanup block and a handler f
 source = "spec/foundation_specification.md:15227"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Kernel-Tests.CleanupCancellationTest>>testNoHandlerOutsideTheCleanupIsAsked"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-676"
@@ -6977,8 +6977,8 @@ text = "a cleanup block resuming, during the cancellation control transfer, an e
 source = "spec/foundation_specification.md:15228"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Kernel-Tests.CleanupCancellationTest>>testTheCleanupOfAHandlerFindsItsExceptionNotActive"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-677"
@@ -6997,8 +6997,8 @@ text = "a cancellation request recorded for a process while a cleanup block of i
 source = "spec/foundation_specification.md:15230"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Kernel-Tests.AwaitAccessTest>>testARequestDoesNotEndTheWaitOfACleanup"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-679"
@@ -7007,8 +7007,8 @@ text = "a second cancellation request recorded for a process during its cancella
 source = "spec/foundation_specification.md:15231"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Kernel-Tests.AwaitAccessTest>>testASecondRequestDoesNotEndTheWaitOfACancellationsCleanup"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-680"
@@ -7017,8 +7017,8 @@ text = "an explicit cancellation check inside a cleanup block with a request pen
 source = "spec/foundation_specification.md:15232"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Kernel-Tests.CleanupCancellationTest>>testARequestInTheCleanupAfterANormalEnd"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-681"
@@ -7027,8 +7027,8 @@ text = "a join inside a cleanup block of a scope whose recorded outcome is Cance
 source = "spec/foundation_specification.md:15233"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Kernel-Tests.CleanupCancellationTest>>testAJoinOfACancelledScopeEndsItsCleanup"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-828"
@@ -7049,8 +7049,8 @@ text = "a task scope opened inside a cleanup block during the cancellation contr
 source = "spec/foundation_specification.md:15235"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Kernel-Tests.TaskScopeTest>>testAJoinInsideACleanupLeavesTheRequestPending"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-683"

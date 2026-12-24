@@ -165,6 +165,40 @@ ConformanceCollectionTest >> testCancellationOnlyCollectAnswersNothingAndSignals
 ]
 
 { #category : #tests }
+ConformanceCollectionTest >> testACollectionsFailureEndsACancelledInvoker [
+	<conforms: 'F-34.3-427'>
+	| log invoker failure |
+	"§8.9: the invoker waits for its operation when its cancellation is accepted, which cancels the
+	invocation that holds; that one fails in its cleanup. The operation's failure is selected: the
+	invoker's handler, established before the acceptance, does not run, its cleanup does, and it
+	ends as the CollectionFailure, which contains the invocation's failure and retains the
+	cancellation."
+	log := self newLog.
+	invoker := Task execute: [
+		[ [ #(1 2 3) parallelCollect: [ :each |
+			each = 2 ifTrue: [
+				[ ConformanceStructuredCase logEntry: #holding in: log.
+				  ConformanceStructuredCase spinUntilCancelled ]
+					ensure: [ Error signal: 'the callback' ] ].
+			each * 10 ] ]
+				ensure: [ ConformanceStructuredCase logEntry: #unwound in: log ] ]
+			on: CollectionFailure
+			do: [ :e |
+				ConformanceStructuredCase logEntry: #failureSignalled in: log.
+				e return: nil ].
+		ConformanceStructuredCase logEntry: #wentOn in: log ].
+	self waitUntil: [ (self entriesOf: log) includes: #holding ].
+	invoker cancel.
+	self settle: invoker observation.
+	self assert: #(#holding #unwound) equals: (self entriesOf: log).
+	self assert: invoker observation awaitOutcome isFailed.
+	failure := invoker observation awaitOutcome failureDescription.
+	self assert: #CollectionFailure equals: failure className.
+	self assert: 'the callback' equals: failure causes first messageText.
+	self assert: failure retainsCancellation
+]
+
+{ #category : #tests }
 ConformanceCollectionTest >> testCancellationOnlyDoNeverReportsSuccess [
 	<conforms: 'F-34.3-069'>
 	| log invoker |

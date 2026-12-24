@@ -1417,21 +1417,23 @@ impl Interpreter {
     /// Begins the exit protocol of the scope exit frame at `index` (E.6): the transfer that
     /// reached it is recorded in the frame, the mask raised (the frame's drop hook releases it),
     /// the scope closed, and for a body failure or an accepted cancellation the unfinished
-    /// children's cancellation requested. The frame is no longer a boundary. `replaced` says that
-    /// the transfer is a failure which took the place of a cancellation the body had accepted, an
-    /// exception that escaped its cleanup: F with C, so the failure retains the cancellation
-    /// (§8.9; slice WS-CX).
+    /// children's cancellation requested. The frame is no longer a boundary. A failure that took
+    /// the place of the owner's cancellation — an exception that escaped a cleanup of it — is F
+    /// with C, so the scope's failure retains the cancellation (§8.9; slices WS-CX and NF1).
     pub(crate) fn begin_scope_exit(
         &mut self,
         process: &mut Process,
         index: usize,
         transfer: ExitTransfer,
-        replaced: bool,
     ) {
         let FrameKind::Native(NativeKind::ScopeExit { scope, .. }) = process.frames[index].kind
         else {
             return;
         };
+        let replaced = matches!(
+            transfer,
+            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(_)))
+        ) && process.is_cancelling();
         let accepts = process.cancel.mask_depth == 0;
         process.cancel.mask_depth += 1;
         process.frames[index].kind = FrameKind::Native(NativeKind::ScopeExit {
@@ -1516,7 +1518,7 @@ impl Interpreter {
         let accepts = match phase {
             ScopePhase::Body => {
                 // The block returned: its value is on the frame's operand stack.
-                self.begin_scope_exit(process, index, ExitTransfer::Normal, false);
+                self.begin_scope_exit(process, index, ExitTransfer::Normal);
                 return Step::Continue;
             }
             ScopePhase::Exit { accepts, .. } => accepts,
@@ -1541,6 +1543,8 @@ impl Interpreter {
         let mut c_now = false;
         let accepted = accepts && process.cancel.is_requested() && process.cancel.accept_in_join();
         if accepted {
+            // §8.3, §8.9: the owner's own transfer begins here; the settlement is its first part.
+            process.begin_cancellation();
             c_now = !self.cancel_structured(scope, CancelSource::OwnerAccepted);
         }
         if let Some(step) = self.resume_join_hold(process, accepted) {
@@ -1716,12 +1720,7 @@ impl Interpreter {
             }
             (ExitAction::Signal(failure), _) => {
                 pop_frame(process);
-                self.signal_existing(
-                    heap,
-                    process,
-                    failure,
-                    mt_process::FaultCompletion::PushValue,
-                )
+                self.signal_failure(heap, process, failure)
             }
         }
     }
@@ -1784,8 +1783,10 @@ impl Interpreter {
 
     /// Delivers a settled operation's outcome from its join frame at `index` (E.5, §8.9, §10.7,
     /// §11.6, §12.7): a recorded failure as a fresh failure over the recorded entries (the
-    /// cancellation incorporated), a recorded cancellation — or a success observed with a
-    /// cancellation `c_now` this join accepted — as outcome-mediated cancellation (§8.8), a success
+    /// cancellation incorporated), signalled to the owner's handlers unless its own cancellation is
+    /// under way ([`signal_failure`](Self::signal_failure)), a recorded cancellation — or a success
+    /// observed with a cancellation `c_now` this join accepted — as outcome-mediated cancellation
+    /// (§8.8), a success
     /// as the operation's answer. A task scope's outcome is marked delivered and stays for
     /// repeated joins; a collection's record is freed.
     pub(crate) fn deliver_structured(
@@ -1844,12 +1845,7 @@ impl Interpreter {
                 self.mark_scope_delivered(heap, scope);
                 self.release_operation(scope, kind);
                 pop_frame(process);
-                self.signal_existing(
-                    heap,
-                    process,
-                    failure,
-                    mt_process::FaultCompletion::PushValue,
-                )
+                self.signal_failure(heap, process, failure)
             }
             (RecordedOutcome::Cancelled, _) | (RecordedOutcome::Successful, true) => {
                 ledger.with_scope_mut(scope, |r| r.delivered = true);

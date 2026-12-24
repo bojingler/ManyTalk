@@ -10,12 +10,15 @@ of §34.3 that a TaskScope carries.
 - F-34.3-071 ('established child failure taking precedence over enclosing cancellation', order
   failureThenOwnerCancelled): a child's failure is established — the scope has cancelled the
   other child, which the script holds in its cleanup — and then the owner, parked in join, is
-  cancelled: the join delivers a ScopeFailure that incorporates the cancellation, and once the
-  owner handles it the cancellation is not delivered again (§8.9).
+  cancelled: the scope's failure is selected and incorporates the cancellation. The owner accepted
+  it, so its handler is not asked and it ends as that failure (§8.9).
 - F-34.3-072 ('failure arising during cancellation settlement taking precedence over
   cancellation-only completion', order cleanupFailsAfterCancellation): the owner is cancelled in
-  join; the child it cancels fails in its ensure: block; the join delivers that failure, not a
-  cancellation.
+  join; the child it cancels fails in its ensure: block; the owner ends as that failure, not as
+  cancelled (F-34.3-424: its handler for the scope's failure does not run, its cleanup does).
+- F-34.3-426, and F-34.3-425 in part (the specification of 2026-12-24): a cancellation that the
+  owner accepted in the scope's body, not in the join, keeps the handler from running as well; where
+  none was accepted the same handler runs, and the owner goes on (§8.9).
 - F-34.3-073 to F-34.3-075: a caught join failure is not signalled again at exit, repeated joins
   re-observe one recorded outcome — a fresh ScopeFailure each time over the identical failures
   Array, the children run once —, and a new body failure after a caught join failure is a
@@ -44,6 +47,19 @@ Class {
 	#superclass : #ConformanceStructuredCase,
 	#category : 'Conformance-Structured'
 }
+
+{ #category : #support }
+ConformanceScopeTest >> assert: anOutcome endedAsAScopeFailureOf: aString [
+	"The outcome of an owner whose own cancellation had been accepted (§8.9): the scope's failure,
+	which contains the failure of the one child that failed with aString and retains the
+	cancellation."
+	| failure |
+	self assert: anOutcome isFailed.
+	failure := anOutcome failureDescription.
+	self assert: #ScopeFailure equals: failure className.
+	self assert: aString equals: failure causes first messageText.
+	self assert: failure retainsCancellation
+]
 
 { #category : #support }
 ConformanceScopeTest >> ownerOfTwoChildrenLoggingInto: aLog joining: aBoolean [
@@ -189,15 +205,14 @@ ConformanceScopeTest >> testFailureEstablishedBeforeTheOwnersCancellationIsDeliv
 	<conforms: 'F-34.3-071'>
 	| log started script var owner |
 	"§34.3 'established child failure taking precedence over enclosing cancellation' (§8.9 F with
-	or without C: failure, the failure representation retaining the cancellation information,
-	and a cancellation incorporated into the arbitration not delivered a second time when the
-	failure is handled; §10.5, §10.7; ADR-018 E.4–E.5), order failureThenOwnerCancelled: the
-	failer's failure is established, so the scope cancels the sleeper, which the script holds in
-	its cleanup at #sleeperCleanup; with the owner parked in join, the test cancels it and only
-	then releases the sleeper. The join accepted the cancellation and kept waiting; after the
-	sleeper settled it delivers a ScopeFailure — kind #scope, the failer's one failure, the
-	cancellation incorporated — which the owner handles; the owner continues, its cancellation
-	not delivered again, and its task completes with the body's value. The failer fails once
+	or without C: failure, the failure representation retaining the cancellation information, and
+	an acceptance that no selected outcome undoes; §10.5, §10.7; ADR-018 E.4–E.5), order
+	failureThenOwnerCancelled: the failer's failure is established, so the scope cancels the
+	sleeper, which the script holds in its cleanup at #sleeperCleanup; with the owner parked in
+	join, the test cancels it and only then releases the sleeper. The join accepted the
+	cancellation and kept waiting; after the sleeper settled the ScopeFailure — the failer's one
+	failure, the cancellation incorporated — takes the cancelled outcome's place: the owner's
+	handler is not asked, its cleanup runs, and its task ends as that failure. The failer fails once
 	the sleeper runs inside its protected block (the flag started): a sleeper the scope cancelled
 	at its first send would never have armed its cleanup."
 	log := self newLog.
@@ -221,14 +236,11 @@ ConformanceScopeTest >> testFailureEstablishedBeforeTheOwnersCancellationIsDeliv
 						ensure: [
 							ConformanceStructuredCase logEntry: #sleeperCancelled in: log.
 							Checkpoint reach: #sleeperCleanup ] ].
-				[ scope join. ConformanceStructuredCase logEntry: #joinSucceeded in: log ]
+				[ [ scope join. ConformanceStructuredCase logEntry: #joinSucceeded in: log ]
+					ensure: [ ConformanceStructuredCase logEntry: #ownerCleanup in: log ] ]
 					on: ScopeFailure
 					do: [ :failure |
 						ConformanceStructuredCase logEntry: #scopeFailure in: log.
-						ConformanceStructuredCase logEntry: failure kind in: log.
-						ConformanceStructuredCase logEntry: failure failures size in: log.
-						ConformanceStructuredCase logEntry: failure cancellation notNil in: log.
-						ConformanceStructuredCase logEntry: (failure failures first messageText = 'the established failure') in: log.
 						failure return: nil ].
 				ConformanceStructuredCase logEntry: #ownerContinued in: log.
 				#scopeDone ] ].
@@ -237,14 +249,14 @@ ConformanceScopeTest >> testFailureEstablishedBeforeTheOwnersCancellationIsDeliv
 		owner cancel.
 		Checkpoint reach: #ownerCancelled.
 		self settle: owner observation ].
-	self assert: #(#sleeperCancelled #scopeFailure #scope 1 true true #ownerContinued) equals: (self entriesOf: log).
-	self assert: owner observation isCompleted.
-	self assert: #scopeDone equals: owner observation value
+	self assert: #(#sleeperCancelled #ownerCleanup) equals: (self entriesOf: log).
+	self assert: owner observation awaitOutcome endedAsAScopeFailureOf: 'the established failure'
 ]
 
 { #category : #tests }
 ConformanceScopeTest >> testCleanupFailingDuringCancellationSettlementIsDelivered [
 	<conforms: 'F-34.3-072'>
+	<conforms: 'F-34.3-424'>
 	| log script var owner |
 	"§34.3 'failure arising during cancellation settlement taking precedence over cancellation-only
 	completion' (§8.9: an established failure discovered during required settlement replaces the
@@ -252,9 +264,10 @@ ConformanceScopeTest >> testCleanupFailingDuringCancellationSettlementIsDelivere
 	§10.5, §10.7; ADR-018 E.4–E.5), order cleanupFailsAfterCancellation: the child runs and the
 	owner has parked in join when the test cancels the owner. The join accepts the cancellation
 	and propagates it; the child's ensure: block signals an Error while the cancellation unwinds
-	it, so the child fails. The join delivers a ScopeFailure — the child's one failure, the
-	cancellation incorporated — rather than cancellation; the owner handles it and continues, and
-	its task completes."
+	it, so the child fails. The scope's failure — the child's one failure, the cancellation
+	incorporated — is selected rather than cancellation. The owner's own cancellation was accepted,
+	so its handler does not run; its cleanup blocks run once each, and it ends as that failure,
+	neither as cancelled nor successfully (§8.9)."
 	log := self newLog.
 	script := ScheduleScript named: #cleanupFailsAfterCancellation.
 	script checkpoint: #childStarted for: 'child072'.
@@ -273,23 +286,71 @@ ConformanceScopeTest >> testCleanupFailingDuringCancellationSettlementIsDelivere
 						ensure: [
 							ConformanceStructuredCase logEntry: #cleanupStarted in: log.
 							Error signal: 'the cleanup fails' ] ].
-				[ scope join. ConformanceStructuredCase logEntry: #joinSucceeded in: log ]
+				[ [ [ scope join. ConformanceStructuredCase logEntry: #joinSucceeded in: log ]
+					ensure: [ ConformanceStructuredCase logEntry: #innerCleanup in: log ] ]
 					on: ScopeFailure
 					do: [ :failure |
 						ConformanceStructuredCase logEntry: #scopeFailure in: log.
-						ConformanceStructuredCase logEntry: failure failures size in: log.
-						ConformanceStructuredCase logEntry: failure cancellation notNil in: log.
-						ConformanceStructuredCase logEntry: (failure failures first messageText = 'the cleanup fails') in: log.
-						failure return: nil ].
+						failure return: nil ] ]
+					ensure: [ ConformanceStructuredCase logEntry: #outerCleanup in: log ].
 				ConformanceStructuredCase logEntry: #ownerContinued in: log.
 				#scopeDone ] ].
 		Checkpoint reach: #ownerJoining.
 		self waitUntil: [ self isProcessNamed: 'owner072' waitingOn: #scope ].
 		owner cancel.
 		self settle: owner observation ].
-	self assert: #(#cleanupStarted #scopeFailure 1 true true #ownerContinued) equals: (self entriesOf: log).
-	self assert: owner observation isCompleted.
-	self assert: #scopeDone equals: owner observation value
+	self assert: #(#cleanupStarted #innerCleanup #outerCleanup) equals: (self entriesOf: log).
+	self assert: owner observation awaitOutcome endedAsAScopeFailureOf: 'the cleanup fails'
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testAScopeFailureIsHandledWhereTheOwnerWasNotCancelled [
+	| log owner |
+	"Part of F-34.3-425 (§8.9, first column): one child fails, which cancels its sibling. No
+	cancellation of the owner has been accepted, so its handler runs, and the owner goes on, nothing
+	delivered to it at a later cancellation point. The row's other half, the owner cancelling the
+	scope itself, waits for that operation (§10.5), and the ID with it."
+	log := self newLog.
+	owner := Task execute: [
+		TaskScope run: [ :scope | | sibling |
+			sibling := scope fork: [ ConformanceStructuredCase spinUntilCancelled ].
+			scope fork: [ Error signal: 'one child' ].
+			[ scope join ]
+				on: ScopeFailure
+				do: [ :failure |
+					ConformanceStructuredCase logEntry: failure failures size in: log.
+					ConformanceStructuredCase logEntry: failure failures first messageText in: log.
+					failure return: nil ].
+			ConformanceStructuredCase logEntry: sibling outcome isCancelled in: log ].
+		Processor checkCancellation.
+		#wentOn ].
+	self assert: #wentOn equals: (self settle: owner observation) value.
+	self assert: #(1 'one child' true) equals: (self entriesOf: log)
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testAScopeFailureFoundAtExitByACancelledOwner [
+	<conforms: 'F-34.3-426'>
+	| log owner |
+	"§8.9: the child has failed and nobody has observed it when the owner's cancellation is accepted
+	in the scope's body. The exit finds the failure and selects it; the handler outside the scope,
+	established before the acceptance, does not run, and the owner ends as that failure."
+	log := self newLog.
+	owner := Task execute: [
+		[ TaskScope run: [ :scope | | child |
+			child := scope fork: [ Error signal: 'undelivered' ].
+			[ child isSettled ] whileFalse: [ Processor yield ].
+			ConformanceStructuredCase logEntry: #childSettled in: log.
+			ConformanceStructuredCase spinUntilCancelled ] ]
+			on: ScopeFailure
+			do: [ :failure |
+				ConformanceStructuredCase logEntry: #scopeFailure in: log.
+				failure return: nil ] ].
+	self waitUntil: [ (self entriesOf: log) includes: #childSettled ].
+	owner cancel.
+	self settle: owner observation.
+	self assert: #(#childSettled) equals: (self entriesOf: log).
+	self assert: owner observation awaitOutcome endedAsAScopeFailureOf: 'undelivered'
 ]
 
 { #category : #tests }

@@ -353,8 +353,10 @@ TaskScopeTest >> testTheOwnersCancellationReachesTheChildrenFirst [
 
 { #category : #tests }
 TaskScopeTest >> testAJoinInsideACleanupLeavesTheRequestPending [
-	"E.5, §8.4: a join that began masked does not accept the owner's request; the scope's child
-	finishes, the join answers, and the request is delivered after the cleanup."
+	<conforms: 'F-34.3-682'>
+	"E.5, §8.4: a scope that a cleanup of the owner's cancellation opens has no request of its own;
+	the join, which began masked, accepts none. The scope's child finishes, the join answers, and
+	the owner ends as cancelled after the cleanup."
 	| log task outcome |
 	log := SharedStorage size: 2 initial: nil.
 	task := Task execute: [
@@ -362,9 +364,11 @@ TaskScopeTest >> testAJoinInsideACleanupLeavesTheRequestPending [
 			ensure: [
 				TaskScope run: [ :scope |
 					| child |
-					child := scope fork: [ 3 timesRepeat: [ Processor yield ]. #finished ].
-					scope join.
-					log at: 1 put: child value ] ] ].
+					child := scope fork: [
+						3 timesRepeat: [ Processor yield ].
+						Processor checkCancellation.
+						#finished ].
+					log at: 1 put: (scope join == scope ifTrue: [ child value ] ifFalse: [ #otherAnswer ]) ] ] ].
 	self waitFor: log at: 2.
 	task cancel.
 	outcome := task observation awaitOutcome.

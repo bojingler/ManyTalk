@@ -257,9 +257,9 @@ and retry count, the record being gone. The frame's later steps then:
 3. back off with yields;
 4. begin the next attempt.
 
-A conflict met while a delivered cancellation unwinds the attempt's cleanups ends the attempt as a
-cancellation instead, which a retry would erase. `RetryWait::Grants`'s wait is a hook the
-in-attempt waiting forms install (`RetryWaitHook`).
+A conflict met once the process's cancellation has begun inside the attempt (`Attempt::cancelling`)
+ends the attempt as a cancellation instead, which a retry would erase. `RetryWait::Grants`'s wait is
+a hook the in-attempt waiting forms install (`RetryWaitHook`).
 
 ## Grants, suspension and waiting
 

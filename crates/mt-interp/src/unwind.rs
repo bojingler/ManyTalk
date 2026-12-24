@@ -3,11 +3,17 @@
 //! primitives (`corpus/PRIMITIVES.md` "Exceptions and unwinding") are stepped here; runtime
 //! faults become Smalltalk exceptions signalled from the middle of a bytecode.
 //!
-//! **A cancellation's cleanup** (§8.3, §8.5; ADR-003's amendment of slice WS-CX): a handler outside
-//! a cleanup that an accepted cancellation runs is found for its error and runs, but no transfer
-//! other than a termination leaves such a cleanup: the cancellation goes on instead
-//! (`Marker::CancellationCleanup`, `Interpreter::end_cleanup`). A failure that a scope's or a
-//! transaction's boundary below establishes from the error replaces it (§8.7, §8.9).
+//! **The cleanups of an exit** (§8.3, §8.5, §18.4; ADR-003's amendment of slice NF1): when an
+//! accepted cancellation unwinds a process, or a failure a transaction's scope, the handlers that
+//! are left — all of the process's, or the scope's — end as the unwinding begins, although their
+//! frames are still on the stack. A cleanup runs with those it establishes itself: handler search
+//! asks none below its frame (`Marker::CancellationCleanup`, `Marker::AbortCleanup`), and no
+//! completion finds one of theirs active, both by one walk (`Process::live_frames_below`). An error that leaves such a
+//! cleanup replaces what was leaving, not the exit: the remaining cleanups run. A non-local return
+//! out of it is not performed: the cleanup ends there and the exit goes on
+//! (`Interpreter::end_cleanup`). What a structured operation or a transaction's boundary delivers
+//! while the process's cancellation is under way replaces the cancellation's outcome in the same
+//! way (§8.9; `Interpreter::signal_failure`).
 //!
 //! **The scope boundary** (ADR-018 E.6, §10.8): an unwind stops at a task scope's exit frame
 //! whose body still runs as it stops at an `ensure:` activation — whichever is innermost — and
@@ -112,8 +118,9 @@ impl Interpreter {
 
     /// Starts or continues the unwind of `pending`: runs the innermost pending cleanup above the
     /// transfer's floor (one per call, through an `UnwindContinue` frame), or completes the
-    /// transfer when none is left. A transfer that would leave the cleanup of an accepted
-    /// cancellation ends that cleanup, and the cancellation goes on in its place (slice WS-CX).
+    /// transfer when none is left. A transfer that would leave a cleanup of an accepted
+    /// cancellation, or of a transaction scope's abortive exit, goes as far as that cleanup and
+    /// ends it, its value dropped: the exit goes on in its place (§8.3, §18.4).
     ///
     /// A cancellation's unwinding in a member of a doomed transaction abandons instead, its frames
     /// above its boundary dropped without their cleanups (ADR-020 E.3; slice WS-F4.2;
@@ -147,7 +154,20 @@ impl Interpreter {
             );
             self.level0_cancel(heap, process);
         }
-        let floor = match pending {
+        if matches!(pending, Pending::Terminate(Termination::Cancelled)) {
+            process.begin_cancellation();
+        }
+        // §8.4: cancellation that an operation of a cleanup delivers as its outcome (§8.8) while the
+        // process's transfer is under way ends that cleanup, once the cleanups and boundaries
+        // inside it have acted, and the transfer under way goes on: no process is cancelled twice.
+        let within = match pending {
+            Pending::Terminate(Termination::Cancelled) if process.cancel.mask_depth != 0 => {
+                process.running_cancellation_cleanup()
+            }
+            _ => None,
+        };
+        let mut pending = pending;
+        let mut floor = match pending {
             Pending::Return { home, .. } => match process.live_index(home) {
                 Some(i) => i,
                 None => return self.cannot_return(heap, process, FaultCompletion::Discard),
@@ -164,24 +184,30 @@ impl Interpreter {
                 Some(i) => i,
                 None => return Step::Error(VmError::Layout("handler continuation vanished")),
             },
-            Pending::Terminate(_) => 0,
+            Pending::Terminate(_) => within.unwrap_or(0),
         };
-        let cleanup = process.next_cleanup_above(floor);
-        let boundary = crate::structured::innermost_boundary(process, floor);
-        // Slice WS-CX (§8.3, §8.5; ADR-003's amendment): the cleanup of an accepted cancellation
-        // is as far as any other transfer goes. A handler's return or retry, a resumption or a
-        // non-local return whose target lies below it ends the cleanup, and the cancellation goes
-        // on. What such a transfer meets above it — a cleanup inside the cleanup, a scope or a
-        // transaction it opened — acts first, as for every transfer; a boundary below it is the
-        // cancellation's to meet. Such a cleanup holds the mask, so an unmasked process has none.
+        // §8.3, §18.4 (ADR-003's amendments of slices WS-CX and NF1): a cleanup of a cancellation or
+        // of a scope's abortive exit is as far as any other transfer goes. A non-local return whose
+        // home lies below it, or the completion of a handler beyond the scope's boundary — every
+        // other handler below has ended —, is not performed: it is turned to the frame that
+        // continues the cleanup, which `complete_unwind` ends there; where a failure has left that
+        // cleanup, to the one the failure runs (`Process::return_floor`). What it meets above — a
+        // cleanup inside the cleanup, a scope or a transaction it opened — acts first, as for every
+        // transfer: such a transaction commits. The mask is up in every such cleanup, so an
+        // unmasked process has none.
         if process.cancel.mask_depth != 0
             && !matches!(pending, Pending::Terminate(_))
-            && let Some(running) = process.cancellation_cleanup_above(floor)
-            && boundary.max(cleanup).is_none_or(|i| running > i)
+            && let Some(mark) = process.exit_cleanup_above(floor)
         {
-            process.drop_frames_above(running);
-            return self.end_cleanup(heap, process);
+            let running = process.return_floor(mark);
+            pending = Pending::Return {
+                home: process.frame_ref(running),
+                value: self.nil,
+            };
+            floor = running;
         }
+        let cleanup = process.next_cleanup_above(floor);
+        let boundary = crate::structured::innermost_boundary(process, floor);
         // ADR-018 E.6: a task scope's boundary stops the unwind as an `ensure:` does; whichever
         // is innermost acts first. ADR-019 B.5, B.7: so does a transaction's boundary while its
         // attempt is open — every transfer out of the attempt reaches it, after the in-scope
@@ -189,29 +215,6 @@ impl Interpreter {
         if let Some(boundary) = boundary
             && cleanup.is_none_or(|i| boundary > i)
         {
-            // §8.9: a failure that takes an accepted cancellation's place in a scope retains it.
-            // §17.3, ADR-020 E.5: an attempt notes which failure it is, before the export that may
-            // ask for a retry. One it noted earlier may be leaving still while another failure
-            // discards a layer, so only the attempt's own boundary ends its note here.
-            let failure = match pending {
-                Pending::Terminate(Termination::Unhandled(exception)) => exception,
-                _ => Oop::NULL,
-            };
-            let replaced =
-                !failure.is_null() && process.cancellation_cleanup_above(boundary).is_some();
-            let own = matches!(
-                process.frames[boundary].kind,
-                FrameKind::Native(
-                    NativeKind::AtomicBoundary { .. } | NativeKind::ChildBoundary { .. }
-                )
-            );
-            if let Some(attempt) = process.attempt.as_deref_mut() {
-                if replaced {
-                    attempt.note_replaced_request(failure, attempt.layers.len());
-                } else if own && matches!(pending, Pending::Terminate(_)) {
-                    attempt.keep_replaced_request(failure);
-                }
-            }
             process.drop_frames_above(boundary);
             let transfer = mt_process::ExitTransfer::Pending(pending);
             match process.frames[boundary].kind {
@@ -231,7 +234,7 @@ impl Interpreter {
                 FrameKind::Native(NativeKind::ChildBoundary { .. }) => {
                     self.begin_child_exit(process, boundary, transfer);
                 }
-                _ => self.begin_scope_exit(process, boundary, transfer, replaced),
+                _ => self.begin_scope_exit(process, boundary, transfer),
             }
             return Step::Continue;
         }
@@ -242,6 +245,10 @@ impl Interpreter {
                 Err(e) => return Step::Error(e),
             };
             return self.invoke_block(heap, process, block, &[]);
+        }
+        if let Some(running) = within {
+            process.drop_frames_above(running);
+            return self.end_cleanup(heap, process);
         }
         self.complete_unwind(heap, process, pending)
     }
@@ -276,6 +283,10 @@ impl Interpreter {
                     return self.cannot_return(heap, process, FaultCompletion::Discard);
                 };
                 process.drop_frames_above(i);
+                if process.frames[i].is_native() {
+                    // A return that left a cleanup of an exit ends it (`unwind`).
+                    return self.end_cleanup(heap, process);
+                }
                 self.return_from_top(heap, process, value)
             }
             Pending::HandlerReturn { handler, value } => {
@@ -536,37 +547,44 @@ impl Interpreter {
         {
             return self.accept_handler(heap, process, index, exception, cursor);
         }
-        let mut candidate = None;
-        let mut i = cursor;
-        while i > 0 {
-            i -= 1;
-            match process.frames[i].marker {
-                Marker::Handler { active: false } => {
-                    candidate = Some(i);
-                    break;
-                }
-                // ADR-019 L.1 (§18.1 as revised, D33; WS-T1.3): a `Warning` or `Notification` that
-                // no handler inside the attempt is handling ends its search here unhandled, its
-                // default action running at the signal point inside the attempt; a forwarded one
-                // and every other exception crosses the boundary, intercepted before any handler
-                // or predicate below runs, and the attempt aborts.
-                Marker::AbortBoundary => {
-                    if self.stays_inside_attempt(heap, process, exception, i) {
-                        break;
-                    }
-                    return self.abort_boundary_crossing(heap, process, exception);
-                }
-                // ADR-018 E.6: an `Error` no handler inside a scope's body accepted does not
-                // reach the handlers below the scope; the scope settles and signals its failure.
-                Marker::ScopeBoundary if self.is_error(heap, exception) => {
-                    return self.scope_body_failure(heap, process, i, exception);
-                }
-                _ => {}
-            }
-        }
-        let Some(i) = candidate else {
+        let boundary = |i: usize| match process.frames[i].marker {
+            Marker::AbortBoundary => true,
+            Marker::ScopeBoundary => self.is_error(heap, exception),
+            _ => false,
+        };
+        // The innermost handler that has not ended (§8.3, §18.4), unless a boundary lies nearer.
+        // Below the cleanup of a cancellation there is none, but the boundaries there are the
+        // failure's to cross as they were the cancellation's.
+        let found = process
+            .live_frames_below(cursor)
+            .find(|&i| process.frames[i].marker == Marker::Handler { active: false } || boundary(i))
+            .or_else(|| {
+                (process.cancel.mask_depth != 0)
+                    .then(|| (0..cursor).rev().find(|&i| boundary(i)))
+                    .flatten()
+            });
+        let Some(i) = found else {
             return self.native_fail_into_body(heap, process, index);
         };
+        match process.frames[i].marker {
+            // ADR-019 L.1 (§18.1 as revised, D33; WS-T1.3): a `Warning` or `Notification` that
+            // no handler inside the attempt is handling ends its search here unhandled, its
+            // default action running at the signal point inside the attempt; a forwarded one
+            // and every other exception crosses the boundary, intercepted before any handler
+            // or predicate below runs, and the attempt aborts.
+            Marker::AbortBoundary => {
+                if self.stays_inside_attempt(heap, process, exception, i) {
+                    return self.native_fail_into_body(heap, process, index);
+                }
+                return self.abort_boundary_crossing(heap, process, exception);
+            }
+            // ADR-018 E.6: an `Error` no handler inside a scope's body accepted does not
+            // reach the handlers below the scope; the scope settles and signals its failure.
+            Marker::ScopeBoundary => {
+                return self.scope_body_failure(heap, process, i, exception);
+            }
+            _ => {}
+        }
         if let FrameKind::Native(NativeKind::HandlerSearch { cursor, .. }) =
             &mut process.frames[index].kind
         {
@@ -785,14 +803,28 @@ impl Interpreter {
         PrimResult::Pushed
     }
 
-    /// `exceptionOuter`: continues the search below the active handler's `on:do:` frame.
-    pub(crate) fn begin_outer(&mut self, process: &mut Process, call: &PrimCall) -> PrimResult {
+    /// `exceptionOuter`: continues the search below the active handler's `on:do:` frame. An
+    /// exception that no active handler handles — signalled nowhere, or its handler ended with the
+    /// exit whose cleanup runs — has nothing to continue: `CannotReturn` at the send (§5.5.6, §8.3).
+    pub(crate) fn begin_outer(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        call: &PrimCall,
+    ) -> PrimResult {
         let exception = call.receiver(process);
-        let Some(activation) = process.find_handler(exception) else {
-            return PrimResult::Fail;
-        };
-        let Some(handler_index) = process.live_index(activation.handler) else {
-            return PrimResult::Fail;
+        let Some(handler_index) = process
+            .find_handler(exception)
+            .and_then(|activation| process.live_index(activation.handler))
+        else {
+            process.stack.truncate(call.base - 1);
+            return PrimResult::Control(self.signal_well_known(
+                heap,
+                process,
+                well_known_classes::CANNOT_RETURN,
+                "outer or pass outside an active handler",
+                FaultCompletion::PushValue,
+            ));
         };
         process.push_native(
             NativeKind::HandlerSearch {
@@ -868,6 +900,35 @@ impl Interpreter {
         process.stack.push(selector);
         process.stack.push(method);
         self.send_in::<M>(heap, process, at_put, 2, None)
+    }
+
+    /// A non-local return to `home`, a home activation that has returned or is another process's:
+    /// `CannotReturn` (§5.4) — but for one that leaves a cleanup of a cancellation or of a
+    /// transaction scope's abortive exit, which is not performed whatever its home, its validity
+    /// not examined: the cleanup ends and the exit goes on (§8.3, §18.4). It leaves the cleanup
+    /// unless its home was entered while the cleanup ran, by this process.
+    pub(crate) fn invalid_return(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        home: Oop,
+    ) -> Step {
+        if process.cancel.mask_depth != 0
+            && let Some(running) = process.exit_cleanup_above(0)
+        {
+            let inside = match self.home_generation(heap, process, home) {
+                Ok(generation) => {
+                    generation.is_some_and(|entered| entered > process.frames[running].generation)
+                }
+                Err(e) => return Step::Error(e),
+            };
+            if !inside {
+                let home = process.frame_ref(running);
+                let value = self.nil;
+                return self.unwind(heap, process, Pending::Return { home, value });
+            }
+        }
+        self.cannot_return(heap, process, FaultCompletion::BlockReturn)
     }
 
     /// Signals `CannotReturn` (§5.4) from the current point.
@@ -1077,6 +1138,24 @@ impl Interpreter {
             Err(e) => return Step::Error(e),
         };
         self.send(heap, process, signal, 0, None)
+    }
+
+    /// Signals `failure`, which a structured operation or a transaction's boundary delivers to the
+    /// process that invoked it (§8.9, §18.2), at the operation's send. While the process's own
+    /// cancellation is under way there, and not one of its cleanups, `failure` replaces the
+    /// cancellation's outcome and not the transfer: no handler the process has established
+    /// receives it, and once its default action has run the remaining cleanups do
+    /// (`Process::continue_cancellation`).
+    pub(crate) fn signal_failure(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        failure: Oop,
+    ) -> Step {
+        if process.is_cancelling() {
+            process.continue_cancellation(failure, self.nil);
+        }
+        self.signal_existing(heap, process, failure, FaultCompletion::PushValue)
     }
 
     /// A fresh instance of exception `class` whose `messageText` is `message`, in the process's

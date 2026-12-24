@@ -908,6 +908,18 @@ cancellation accepted outside the attempt is no part of this. `CleanupCancellati
 case. A task scope cannot stand in an attempt (§10.6), and a collection's join notes its acceptance
 itself, as above.
 
+*Amended 2026-12-24 (slice NF1): the notes are gone; `Attempt.cancelling` stands in their place*
+(§8.9; ADR-003's amendment of the slice). The Foundation of 2026-12-24 says of an acceptance that no
+selected outcome undoes it: a join that accepts its owner's request begins the owner's transfer, and a
+failure that is selected takes the cancelled outcome's place. So nothing is consumed that would have
+to be delivered later, and no handler can end the matter in the attempt. `accepted_request`,
+`replaced_by`, `replaced_layers` and `Cancellation::rearm_request` are removed. The attempt notes that
+the transfer began in it; a retry, whatever asks for it, then discards the attempt and goes on with
+the cancellation below the boundary (§17.3), and an abort by a failure, a witness exhaustion included,
+delivers that failure below it as the outcome of the same transfer. `TransactionalCollectionTest` has
+two legs now: F with C ends the owner, and a conflict in the cleanup on the way discards F and not C.
+The third, a request delivered after an abort, has no case any more.
+
 **E.6 Parent recovery after mixed outcomes** (§20.8, §20.10; F-34.3-004). Every member settles
 before the outcome is delivered (D.1's last line); a failure (F, with or without C) is delivered in
 the parent's valid transactional execution as the operation's non-resumable aggregate (H.4), whose

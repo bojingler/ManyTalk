@@ -152,9 +152,17 @@ pub const DRIVER_CHUNK: usize = 16;
 /// terminated producer's context, or `None` when only the minimal record can be published
 /// (§27.6.4). `Err` is a broken layout and is treated like `None`. The description names the
 /// encoding process as its origin, or the pid given (slice WS-K96: a description made at an
-/// observation, [`Interpreter::exhaustion_description`], names the process that failed).
-pub type FailureEncoder =
-    fn(&mut Interpreter, &mut Heap, &mut Process, Oop, Option<u64>) -> Result<Option<Oop>, VmError>;
+/// observation, [`Interpreter::exhaustion_description`], names the process that failed). With
+/// `true` the exception ended a process whose cancellation was under way, and the description
+/// retains that cancellation (§8.9; slice NF1).
+pub type FailureEncoder = fn(
+    &mut Interpreter,
+    &mut Heap,
+    &mut Process,
+    Oop,
+    Option<u64>,
+    bool,
+) -> Result<Option<Oop>, VmError>;
 
 /// Where a parked settlement resumes (ADR-011 C.3 "Settlement is a resumable native state
 /// machine").
@@ -2196,8 +2204,12 @@ impl<'vm> Executor<'vm> {
                 ResultMode::Transfer(ep) => self.assemble_transfer(pid, process, v, ep),
             },
             Step::Terminated(Termination::Unhandled(exception)) => {
-                let minimal = MinimalFailure::new(Reason::EncodingExhaustion, origin)
+                let mut minimal = MinimalFailure::new(Reason::EncodingExhaustion, origin)
                     .with_flag(failure_flags::DETAIL_OMITTED);
+                // §8.9: the failure took the place of the process's cancellation and retains it.
+                if process.cancel.is_under_way() {
+                    minimal = minimal.with_flag(failure_flags::CANCEL_INCORPORATED);
+                }
                 Assembled::Settled(self.encode_failure(process, exception, minimal))
             }
             Step::Terminated(Termination::Cancelled) => {
@@ -2230,11 +2242,14 @@ impl<'vm> Executor<'vm> {
         exception: Oop,
         minimal: MinimalFailure,
     ) -> Settled {
+        let cancelled = process.cancel.is_under_way();
         match self.interp.failure_encoder {
-            Some(encode) => match encode(self.interp, self.heap, process, exception, None) {
-                Ok(Some(description)) => Settled::Failed(description, minimal),
-                Ok(None) | Err(_) => Settled::Failed(Oop::NULL, minimal),
-            },
+            Some(encode) => {
+                match encode(self.interp, self.heap, process, exception, None, cancelled) {
+                    Ok(Some(description)) => Settled::Failed(description, minimal),
+                    Ok(None) | Err(_) => Settled::Failed(Oop::NULL, minimal),
+                }
+            }
             None => Settled::Failed(
                 self.interp
                     .class_of(self.heap, exception)
@@ -2737,7 +2752,7 @@ impl Interpreter {
         };
         // The description names the process that ran out, not this one.
         let origin = (minimal.origin != 0).then_some(minimal.origin);
-        let description = match encode(self, heap, process, exception, origin) {
+        let description = match encode(self, heap, process, exception, origin, false) {
             Ok(Some(description)) => description,
             Ok(None) | Err(VmError::Allocation(_)) => return Ok(None),
             Err(error) => return Err(error),
