@@ -154,7 +154,7 @@ use mt_core::layout::{
 use mt_core::{AllocationClass, AttemptId, Branch, FaultOperation, InjectionPoint, Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_interp::transactions::{InAttempt, Mode as _};
-use mt_interp::{Interpreter, NonResumable, PrimCall, PrimResult, VmError};
+use mt_interp::{Interpreter, NonResumable, PrimCall, PrimResult, VmError, declarations};
 use mt_process::{Process, RetryWait};
 
 use crate::carry::{Excess, attempt};
@@ -208,7 +208,7 @@ impl Default for Limits {
         Limits {
             causal_depth: 16,
             text_bytes: 4096,
-            sequence_len: 1024,
+            sequence_len: declarations::SEQUENCE_LIMIT,
             payload_nodes: 1 << 16,
             payload_bytes: 1 << 24,
             projection_depth: 32,
@@ -737,36 +737,15 @@ impl Encoder<'_> {
     }
 
     pub(crate) fn is_scalar(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
-        if !value.is_reference() {
-            return true;
-        }
-        if is_nil(interp, value) || value == interp.true_object() || value == interp.false_object()
-        {
-            return true;
-        }
-        // Every heap representation of the numeric domain (§1.8.4), the ScaledDecimal of the
-        // administrator's decision D175 included, which has no well-known position.
-        heap.is_completed(value)
-            && ([w::FLOAT, w::LARGE_INTEGER, w::FRACTION]
-                .iter()
-                .any(|&p| is_well_known(interp, heap, value, p))
-                || interp
-                    .known_classes()
-                    .and_then(|known| known.scaled_decimal)
-                    == Some(heap.class_index(value)))
+        declarations::is_scalar(interp, heap, value)
     }
 
     pub(crate) fn is_text(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
-        value.is_reference()
-            && heap.is_completed(value)
-            && (is_well_known(interp, heap, value, w::STRING)
-                || is_well_known(interp, heap, value, w::SYMBOL))
+        declarations::is_text(interp, heap, value)
     }
 
     pub(crate) fn is_bytes(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
-        value.is_reference()
-            && heap.is_completed(value)
-            && is_well_known(interp, heap, value, w::BYTE_ARRAY)
+        declarations::is_bytes(interp, heap, value)
     }
 
     /// `#completedValue` (§19.3, F-34.3-179): a completed value whose embedded identity

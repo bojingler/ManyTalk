@@ -123,10 +123,31 @@ of Associations from a parameter's name to its kind, as in §19.12.2:
 
 `#optional` and `#boundedSequence` alone mean "of any kind above but a reference" and the encoder's
 limit. The primitive `restartDeclaration` checks the Array, copies it into an array literal of pairs
-(`#((replacement completedValue))`, a compound kind being a literal too), and refuses anything else
+(`#(#(replacement completedValue))`, a compound kind being a literal too), and refuses anything else
 with `InvalidArgument` before the protected block runs. The copy is a value (ADR-042): it passes
 every boundary as itself, and `RestartDescription`s with the same declaration are equal. An answer is
 never cut to fit: a sequence that is too long does not satisfy the declaration.
+
+The activation that establishes the restart holds the copy in the slot where a local one has `nil`,
+and `parameters` of its description answers it.
+
+`mt-interp/src/declarations.rs` holds the check and the comparison of arguments with it, for the
+plans, the live offers and the resumption kind of a schema alike. What the table leaves open:
+
+- **Two questions.** The comparison is of representations and asks no authority. A reference is an
+  object with identity, and a completed value is one whatever it embeds. Whether an argument, or what
+  it embeds, may be passed to the offering process is for the boundary engine, and an answer needs
+  both (§19.12.5): the wrong kind is `InvalidAnswer`, a reference that may not cross
+  `BoundaryViolation`.
+- **`nil` is a scalar**, as `true` and `false` are and as in an escape schema. It is no text, no byte
+  sequence and no reference: for these a declaration says `#optional`. An escape schema takes `nil`
+  for a field that is unset, which an argument cannot be.
+- **A completed sequence** is an array literal or a read-only Array (`asReadOnlyCopy`). The second may
+  hold references, and values that no literal holds. A String is text, not a sequence.
+- **Refused, too:** a kind nested more than eight deep, two parameters with one name, a negative bound.
+  A bound of 0 admits the empty sequence.
+- **A handler of the process** may choose the restart with any arguments: §5.5.4 compares those with
+  the block's arity alone.
 
 A restart's report text is kept whole for `restarts`. A description cuts it at the encoder's text
 limit and marks that.

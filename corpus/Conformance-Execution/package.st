@@ -17,6 +17,7 @@ as its key, and exposes no aborted or retried attempt's allocation. Of the Found
 published field agreeing with the weak slot it was read from, and a referent that a transaction
 read and did not deliver. 0.10.0 adds restarts (§5.5, ADR-040): ConformanceRestartTest establishes,
 sees and chooses them in one process (F-34.3-628 to F-34.3-640, F-34.3-642), with
-ConformanceChosenException, whose resumability and default action a test gives;
+ConformanceChosenException, whose resumability and default action a test gives, and
+ConformanceRestartDeclarationTest what one declares that may be offered outside (§19.12.2, F-34.3-697);
 Conformance-Transactions has those that meet another process, a cancellation or a transaction."
 Package { #name : #'Conformance-Execution', #requires : [ #SUnit ] }

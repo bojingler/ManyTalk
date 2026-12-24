@@ -320,7 +320,8 @@ mod tests {
         // initialization rule, and `effectsRestricted`, whether one restricts the running code
         // (transactional); `restartMarker` and the four rows of restarts and of a signal's value,
         // `exceptionRestarts`, `restartInvoke`, `exceptionPass`, `exceptionAnswer` (ADR-040 G), the
-        // process's own state (transactional).
+        // process's own state (transactional); `restartDeclaration` (ADR-041 D), the checked copy of
+        // what an offerable restart declares (transactional, as a managed read and an allocation).
         // `scopeCancel` (§10.5, §10.6), a task scope's cancellation by its owner, is forbidden as
         // the scope's other rows are. `identityEqual` and `identityHash` are gone (§1.7.4): the send
         // of `==` or `identityHash` is the runtime's own.
@@ -328,7 +329,7 @@ mod tests {
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 320);
+        assert_eq!(entries.len(), 321);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -338,7 +339,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 50),
                 ("forbidden", 99),
-                ("transactional", 171),
+                ("transactional", 172),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries

@@ -4,7 +4,7 @@
 `crates/mt-conformance` · `crates/mt-net` · `crates/mt-authority/src/watch.rs` ·
 `crates/mt-interp/src/actor*.rs` · `crates/mt-interp/src/executor.rs` ·
 `crates/mt-interp/src/structured.rs` · `crates/mt-interp/src/invocations.rs` ·
-`crates/mt-interp/src/plans.rs` · `crates/mt-interp/src/allocation.rs` ·
+`crates/mt-interp/src/plans.rs` · `crates/mt-interp/src/declarations.rs` · `crates/mt-interp/src/allocation.rs` ·
 `crates/mt-interp/src/defaults.rs` · `crates/mt-interp/src/retirement.rs` ·
 `crates/mt-interp/src/families.rs` · `crates/mt-process/src/family.rs` ·
 `crates/mt-interp/src/primitives/concurrency.rs` · `crates/mt-interp/src/primitives/processes.rs` ·
@@ -75,6 +75,13 @@ rollback, a retry and a new process need no rule for restarts. Choosing one is a
 handler's `return:` (`Pending::Restart`): down to the establishing activation, whose marker goes, and the
 restart's block runs above it. On its way it abandons the transactions it leaves
 ([transactions](transactions.md)).
+
+A restart that may be offered outside its process (`withRestart:offering:do:`, §19.12.2;
+[ADR-041](../adr/ADR-041-restart-offers.md) D) is the same frame with a declaration in the slot where a
+local one has `nil`. `mt-interp/src/declarations.rs` checks what the program wrote and copies it into an
+array literal of pairs before the frame exists, and says whether an argument is an instance of a
+declared kind. It compares representations and asks no authority: whether the argument may cross is the
+boundary engine's question. Every place that takes an answer asks both.
 
 ## The scheduler
 

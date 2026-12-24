@@ -335,6 +335,30 @@ pub fn restart_invoke(
     Ok(PrimResult::Control(interp.unwind(heap, process, pending)))
 }
 
+/// `BlockClosure >> checkedDeclaration: aDeclaration` (§5.5.2, §19.12.2; ADR-041 D): the declaration
+/// of the parameters of a restart whose block is the receiver, checked and copied into a completed
+/// value ([`crate::declarations::declare`]). Fails, with nothing established, for one that is not
+/// supported or has another number of parameters than the block. The Arrays of `aDeclaration` are
+/// read as the process may read them.
+pub fn restart_declaration(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (block, declaration) = (call.receiver(process), call.arg(process, 0));
+    let Some(parameters) = interp.block_arity(heap, block) else {
+        return Ok(PrimResult::Fail);
+    };
+    Ok(
+        match crate::declarations::declare(interp, heap, process, declaration, parameters)? {
+            Ok(Some(checked)) => PrimResult::Return(checked),
+            Ok(None) => PrimResult::Fail,
+            Err(refused) => super::fault(interp, heap, process, call, refused),
+        },
+    )
+}
+
 /// `Exception >> enclosingHandlerSelectors` (slice WS-L1a; ANSI's `isNested`, §5.5.4): the
 /// exception selectors of the handler frames below the receiver's active handler that its `outer`
 /// search would ask, innermost first, as a read-only Array — the walk of the search itself

@@ -21,7 +21,8 @@ authorized apart from the builder (§4.4); Exception >> signal; Error >> default
 report hands the messageText to the host; the host operations netWrite and fileRead and the
 declaration of ValueClass, whose arguments the host reads without an authority context, so the
 primitive authorizes them first; ScheduleScript's install and Checkpoint reach:; the range
-specifications of temporary footprints, the Array and each pair in it (§4.23.4).
+specifications of temporary footprints, the Array and each pair in it (§4.23.4); the declaration
+of an offerable restart and the Arrays of its kinds (§19.12.2).
 testBuilderCountBeyondTheBufferFails covers a malformed builder that the same reflective stores
 can make, which stopped the runtime before. No §34.3 row of stages 1 and 2 asks for this
 behaviour (F-34.3-033 is managed discard, its alias leg a Rust row), so the tests carry no
@@ -209,6 +210,21 @@ PrimitiveBarrierTest >> testValueClassDeclarationRefusesForeignArguments [
 			should: [ ValueClass named: #PrimitiveBarrierForeignProjection fields: #(alpha beta) equalityKey: #(alpha) constraints: nil
 				exportProjection: { #fields -> pairs } ]
 			raise: OwnershipError ]
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testARestartsDeclarationRefusesForeignArrays [
+	"BlockClosure >> checkedDeclaration: reads the Array of a declaration and those of its kinds
+	(§19.12.2) with the process's authority. A foreign one is refused before the protected block runs."
+	self withKeeper: [ :keeper | | declaration kind ran |
+		ran := OrderedCollection new.
+		declaration := self foreign: [ Array with: #given -> #scalar ] keptBy: keeper.
+		kind := self foreign: [ Array with: #optional with: #scalar ] keptBy: keeper.
+		{ declaration. { #given -> kind } } do: [ :each |
+			self
+				should: [ [ ran add: each ] withRestart: #use offering: each do: [ :given | given ] ]
+				raise: OwnershipError ].
+		self assert: ran isEmpty ]
 ]
 
 { #category : #tests }

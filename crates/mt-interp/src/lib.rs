@@ -171,6 +171,7 @@ pub mod blocks;
 pub mod capture;
 pub mod class_order;
 mod compiled_code;
+pub mod declarations;
 pub mod defaults;
 pub mod exec;
 pub mod executor;

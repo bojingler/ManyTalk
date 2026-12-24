@@ -44,6 +44,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   wrong number of arguments, signals `RestartSelectionError` with nothing unwound. Restarts belong to
   the process that established them: a future, a task, a callback of a parallel collection and an actor
   start without any.
+- **A restart may declare what its block takes, so that it can be offered outside its process**
+  (§5.5.2, §19.12.2; ADR-041 D). `aBlock withRestart: #useValue offering: { #replacement ->
+  #completedValue } do: [ :replacement | replacement ]`, and `withRestart:offering:report:do:`. The
+  declaration names each argument of the block and its kind: `#scalar`, `#immutableText`,
+  `#immutableBytes`, `#completedValue`, `#admissibleReference`, `{ #optional. aKind }` or
+  `{ #boundedSequence. aKind. 10 }`. Anything else, two parameters of one name, or another number of
+  them than the block takes signals `InvalidArgument` before the protected block runs. `parameters` of
+  the `RestartDescription` answers what was declared as an array literal,
+  `#(#(replacement completedValue))`, and `isOfferable` is true. A handler in the process chooses such a
+  restart as it does any other, with any arguments.
 - **A restart outside a transaction, chosen inside it, abandons the transaction** (§18.5; ADR-040 F;
   `docs/programming-model/36-restart-out-of-a-transaction.md`). `[ Transaction atomic: [ … ] ]
   withRestart: #refuse do: [ :reason | reason ]`: when a handler in the transaction sends

@@ -4,7 +4,7 @@ restarts answers for each. I carry the name to choose it by, the text that says 
 own, #resume (isStandard), and whether choosing it at the signal point would abandon a transaction
 (abandonsTransaction, §18.5). parameters is the declaration of a restart that can be offered to
 another process (§19.12.2), nil for a local one; isOfferable tells the two apart. withRestart:do:
-establishes local restarts.
+establishes local restarts, withRestart:offering:do: those that can be offered.
 
 I am a value and only describe: I name neither the restart's block nor its activation, and
 nobody can invoke anything through me. Exception >> invokeRestart:with: does that, in a handler."
@@ -82,7 +82,10 @@ RestartDescription >> parameterCount [
 
 { #category : #accessing }
 RestartDescription >> parameters [
-	"The declared parameters of an offerable restart, or nil."
+	"What an offerable restart declares of the arguments of its block, in their order, or nil: an
+	array literal of pairs, each a name and a kind, as #(#(replacement completedValue)). A kind made
+	of others is an array literal too: #(optional scalar), #(boundedSequence scalar 10). The kinds
+	are those of BlockClosure >> withRestart:offering:do:."
 	^ parameters
 ]
 
