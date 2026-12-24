@@ -3523,7 +3523,7 @@ which of their variants it uses; the implementation-path tests of those apply to
 | Path | Used | Variants |
 |---|---|---|
 | Internal retry | yes | unattributed discard: used, since cells that share an ownership record can make an attempt retry that no event disturbed. Kept waiting attempt: not used; an attempt that has to wait for a grant is rolled back and waits at its retry point (ADR-019 I.3, ADR-020 E.3) |
-| Provisional execution | yes | hypothetical summary: used |
+| Provisional execution | yes | hypothetical summary: used. Nested operations in a candidate: not used; a candidate that reaches one waits there for its turn (ADR-020 H.6) |
 | Level 0 | behind `--level0` and `--level0=broad` only | unprotected release and segment-wide coordination: both used, by broader Level 0 |
 | Inlining and helping | yes | |
 | Collection timing | yes | transactional retention: used, a weak structure holding strongly while its owner is inside an attempt (ADR-023). Transactional clearing: not used. Unendable-wait detection: not provided, there being no condition waits |
@@ -3644,6 +3644,9 @@ rows that wait for it. `docs/coverage.md` lists the rows.
   does not use
 - **transactional clearing** (§28.4, §34.3): 2 rows — a variant of the collection's timing that
   ManyTalk does not use
+- **provisional execution: nested operations in a candidate** (§16.7.15, §34.3): 1 row — a candidate
+  that runs a nested operation before its predecessors are established; in ManyTalk it waits there
+  for its turn (ADR-020 H.6)
 
 ### The known deviations (stage 10)
 

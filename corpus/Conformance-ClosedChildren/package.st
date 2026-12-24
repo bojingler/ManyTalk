@@ -10,9 +10,13 @@ derived cancellation, structured outcomes and callback identity.
   scripted orders), the layer's reconstruction refusing resume: and belonging to the enclosing
   attempt (F-34.3-222, two legs), atomicNested: outside a transaction behaving as atomic:
   (F-34.3-223).
-- ConformanceChildOutcomeTest: parent recovery after mixed child outcomes (F-34.3-004) and
-  nested parallel collections inside a transaction (two tests of parts of
-  F-34.3-380 and F-34.3-382).
+- ConformanceChildOutcomeTest: parent recovery after mixed child outcomes (F-34.3-004).
+- ConformanceNestedChildrenTest: collections and layers inside a member (F-34.3-380 to F-34.3-382,
+  F-34.3-384 to F-34.3-386, F-34.3-388 and F-34.3-389, F-34.3-383 in part; stage 1, of the
+  Foundation's 0.10.0): the recursive construction, the family's logical order over two levels, a
+  grandchild's failure handled by its member or escaping it, derived cancellation at depth,
+  §16.7.16's example, and a nested failure whose supporting read is invalidated; seven scripted
+  orders.
 - ConformanceChildRecoveryTest: imported environments discarded by a retry and by a member's
   re-execution (F-34.3-043), recovery writes and later outcomes invalidated with the outcome they
   depend on (F-34.3-062, F-34.3-063), attempt-local derived cancellation removed by a retry while

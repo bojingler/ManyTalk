@@ -121,6 +121,7 @@ StagedConformanceTest >> testTheStatementNamesItsPathsWhatItLeavesOutAndItsDevia
 	self assert: (statement paths includes: #'collection timing: transactional retention').
 	self deny: (statement paths includes: #'collection timing: transactional clearing').
 	self assert: (statement leftOut includes: #'transactional clearing').
+	self assert: (statement leftOut includes: #'provisional execution: nested operations in a candidate').
 	self assert: (statement leftOut includes: #'condition waits').
 	self assert: (statement leftOut includes: #'replay').
 	self assert: statement deviations notEmpty.

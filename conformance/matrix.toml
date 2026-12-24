@@ -856,8 +856,8 @@ source = "spec/foundation_specification.md:14573"
 class = "I"
 applies_to = "collection timing"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.WeakReferencesTest>>testAYieldedReferentIsClearedOnceItsTemporaryIsRebound"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-290"
@@ -1302,6 +1302,7 @@ applies_to = "collection timing"
 stage = 1
 tests = []
 status = "missing"
+notes = "WeakReferencesTest>>testASafeCallablesTemplateHoldsItsCaptures shows the safe callable's half. Missing: the arguments of a reachable answer plan (§19.12.6)."
 
 [[requirement]]
 id = "F-34.3-329"
@@ -1333,8 +1334,8 @@ text = "a transaction that reads a weak reference to an allocation that nothing 
 source = "spec/foundation_specification.md:14615"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.WeakReferencesTest>>testAPublishedReferentAgreesAfterACollectionBeforeTheCommit", "Conformance-Execution.WeakReferencesTest>>testAPublishedReferentAgreesWithItsWeakSlot"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-332"
@@ -1382,8 +1383,8 @@ source = "spec/foundation_specification.md:14619"
 class = "I"
 applies_to = "collection timing: transactional retention"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.WeakReferencesTest>>testAReferentNoTransactionDeliveredIsCleared"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-336"
@@ -2409,9 +2410,8 @@ text = "a recursive `parallelCollect:` inside `atomic:`, three levels deep, as i
 source = "spec/foundation_specification.md:14719"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
-notes = "ConformanceChildOutcomeTest's two tests of nested collections (F-34.3-194's) show two levels and an outer abort that discards every write. Missing: three levels deep, the result equal to sequential construction, no node visible to another process before the outer commit."
+tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testARecursiveConstructionThreeLevelsDeep"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-381"
@@ -2420,8 +2420,8 @@ text = "children at two levels of a transaction each incrementing one shared cou
 source = "spec/foundation_specification.md:14720"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testACounterFollowsTheFamilysLogicalOrder", "Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testACounterFollowsTheLogicalOrderWithMembersAhead"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-382"
@@ -2430,9 +2430,8 @@ text = "a grandchild failure handled by its parent child inside a transaction: a
 source = "spec/foundation_specification.md:14721"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
-notes = "ConformanceChildOutcomeTest>>testNestedCollectionsCommitWithTheOuterTransaction shows it but for a write of the handler."
+tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testAHandledGrandchildFailureStaysInItsMember"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-383"
@@ -2443,6 +2442,7 @@ class = "B"
 stage = 1
 tests = []
 status = "missing"
+notes = "ConformanceNestedChildrenTest>>testAnEscapingGrandchildFailureDiscardsItsMember shows the discarded contribution and an entry that reconstructs a CollectionFailure. Missing: the grandchild's failure among that entry's causes, which a closed child's export leaves out."
 
 [[requirement]]
 id = "F-34.3-384"
@@ -2451,8 +2451,8 @@ text = "cancellation of a child after an earlier sibling’s established failure
 source = "spec/foundation_specification.md:14723"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testACancelledMembersGrandchildrenSettleFirst", "Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testACandidateWaitingAtItsCollectionIsCancelled"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-385"
@@ -2461,8 +2461,8 @@ text = "`atomicNested:` evaluated inside a collection callback of a transaction,
 source = "spec/foundation_specification.md:14724"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testAFailureDiscardsWhatItEscapesAtEachLevel"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-386"
@@ -2471,8 +2471,8 @@ text = "the nested example of §16.7.16: \\(C_1\\) establishing success without 
 source = "spec/foundation_specification.md:14725"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testTheNestedExample"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-387"
@@ -2481,9 +2481,11 @@ text = "the same example with a candidate for \\(C_1\\) run before \\(C_0\\) is 
 source = "spec/foundation_specification.md:14726"
 class = "I"
 applies_to = "provisional execution"
-stage = 1
+stage = 9
+awaits = "provisional execution: nested operations in a candidate"
 tests = []
 status = "missing"
+notes = "A variant that ManyTalk does not use: a candidate that reaches a nested operation waits there for its turn (ADR-020 H.6), as §16.7.15 permits, so no nested failure is established conditionally inside a candidate. ConformanceNestedChildrenTest>>testACandidateWaitsAtItsNestedCollection shows the wait and the outcome of the counterpart, F-34.3-386."
 
 [[requirement]]
 id = "F-34.3-388"
@@ -2493,8 +2495,8 @@ source = "spec/foundation_specification.md:14727"
 class = "I"
 applies_to = "internal retry"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testAnInvalidatedNestedFailureTakesItsRecoveryAlong"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-389"
@@ -2504,8 +2506,8 @@ source = "spec/foundation_specification.md:14728"
 class = "I"
 applies_to = "internal retry"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testANestedDerivedCancellationGoesWithARetry", "Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testANestedDerivedCancellationGoesWithItsMembersReexecution"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-195"

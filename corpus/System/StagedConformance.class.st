@@ -118,7 +118,8 @@ StagedConformance class >> initialize [
 			#'borrowed lexical bindings'
 			#'cancellation of a single child'
 			#'kept waiting attempt'
-			#'transactional clearing')
+			#'transactional clearing'
+			#'provisional execution: nested operations in a candidate')
 		deviations: #(
 			#'layout change of existing instances'
 			#'contexts of live activations only'
