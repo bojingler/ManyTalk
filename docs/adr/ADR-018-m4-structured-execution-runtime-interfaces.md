@@ -4801,7 +4801,9 @@ exception.
 a sealed region: a region sealed, or handed over, inside a nested selection was not selected again,
 and the refusal left the block. Its cleanup now sends `privateRestore:`, the same primitive, which
 takes a region back whatever became of it (§4.12.2 "Exit"); each allocation asks. A region already
-retired with its new owner is selected as a region that admits nothing.
+retired with its new owner is selected as a region that admits nothing. The selection is made inside
+the block that `ensure:` protects (after 0.9.2): made before it, it stayed when `ensure:` was sent to
+what is no block, and when a cancellation arrived between the two.
 
 **What stays refused.** Smalltalk code that allocates for its caller allocates under the caller's
 selection: a concatenation's and `printString`'s builder, and the argument Array of `send:with:`.

@@ -233,6 +233,9 @@ Slice WS-RA adds AuthorityReturnTest, storage that comes back while a transactio
 with AuthorityReturnActor, whose turn runs such an attempt.
 Slice WS-RG adds SelectedRegionTest: allocation under a selected owned region that is sealed or was
 handed over; and TestRunnerRegionFixture, tests that end inside such a selection, for TestRunnerTest.
+DynamicBindingTest holds that value:during: restores the binding on every exit; for it and for
+SelectedRegionTest BindingCancelledFixture and SelectionCancelledFixture place a cancellation between
+the binding, or the selection, and the block.
 Slice WS-EQ adds ValueComparisonTest: = and == of values whose parts are shared on 200 levels or
 nest 30000 deep, in children and as the keys of collections too.
 Kernel packages never require SUnit; this

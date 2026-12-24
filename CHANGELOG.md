@@ -45,6 +45,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   (§8.2); in a cleanup it waits (§8.4), so the runner spawns there. In 0.9.2 and before. A program
   that must not lose a task does the same (since 0.9.1), within the block whose cleanup cancels the
   task: `[ [] ensure: [ task := Task execute: [ … ] ]. … ] ensure: [ task ifNotNil: [ task cancel ] ]`.
+- **A selected allocation domain and a dynamic binding no longer outlast a call whose block never
+  runs** (§4.12.2). `region allocateDuring: nil`, or a number in the block's place, left the region
+  selected until the process ended: later objects became its members, and its transfer unit refused
+  every allocation. `DynamicBinding >> value:during:` left its value bound in the same way. A plain
+  cancellation was enough too: accepted just after the selection, or the binding, it ran the cleanup
+  blocks further out with the inner region still selected, or the inner value still bound. In 0.9.2
+  and before.
 
 ### Known limits
 
