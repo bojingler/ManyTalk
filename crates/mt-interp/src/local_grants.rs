@@ -929,9 +929,10 @@ impl Interpreter {
         let step = crate::exec::step::<M>(self, heap, process);
         // Without a verdict the instruction's own frame is on top again with its `pc` at it. One
         // that was refused has the frames of the signal on top, one that waits again the frame of
-        // its new wait. It comes to an end: each turn took a refill, which the next one hits, or a
-        // grant that returned, and no new one is given over the footprint while the process is
-        // registered.
+        // its new wait. Each turn took a refill, which the next one hits, or a grant that returned
+        // just then. A new grant over the footprint passes a registered process by only while
+        // another one keeps it waiting (I.5), so the turns have no fixed bound while such lendings
+        // go on; the process parks as soon as a grant still stands when it registers.
         if process
             .top_index()
             .map(|i| (i, process.frames[i].generation, process.frames[i].pc))

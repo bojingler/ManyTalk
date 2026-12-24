@@ -5207,9 +5207,11 @@ the next lending. Nothing was lost but its place.
   the reason, a refill of the authority cache among them, and puts the `ReExecute` frame back. So the
   next step takes the safepoint and executes the instruction again, as often as it takes. Before, it
   was executed at most twice. The instruction's own frame has to be on top: one that was refused has
-  the signal's frames above it, and that is a verdict, whatever the handler answers. It comes to an
-  end, since each time took a refill, which the next one hits, or a grant that returned, and no new
-  one is given over the footprint while the process is registered.
+  the signal's frames above it, and that is a verdict, whatever the handler answers. Each time
+  took a refill, which the next one hits, or a grant that returned in that same moment. A new grant is
+  given over the footprint only while another one keeps the process waiting (the rule above), so their
+  number has no fixed bound while such lendings go on. The process parks as soon as a grant still
+  stands when it registers.
 
 In between the process waits for nothing and is registered. A regrant that meets the registration
 waits for it as for any waiter that was woken and has not looked again. A cancellation at the frame's
