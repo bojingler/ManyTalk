@@ -5726,6 +5726,13 @@ connections, and the node loop will pass the carrier's exporter there.
   accepting a protocol message" (§6.5.4). A responder also refuses bytes that came behind an opening
   message it has not answered. An initiator cannot tell such bytes from the first ones of an open
   channel, since the responder is done once it has answered.
+- **Roles on the wires.** `TesseraWireRoles` is the one table of §6.5.3's role confinement for the
+  port's four wires: what a path admits at the opening, and what a peer may ask on the open channel.
+  A channel authenticates its peer to the machine at its other end and to no one else (§6.5.4), and
+  what is relayed has to be signed (§6.5.5). So a node no longer relays a caller's question for a
+  session, as it has since TM4: nothing would show the authority who asks. A caller opens a channel
+  to the authority. A lease is asked for by the voter that will hold it, and a key's
+  `callerIdentity` is that of the channel it came on (§1.4).
 
 ## Implementation notes of slice 7j (the second peer; TM7; 2026-12-24)
 

@@ -41,6 +41,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   a connection without waiting, holds it to the opening bound and the opening deadline, takes and
   returns its place in the pools, carries frames only once both proofs verified, and closes where a
   floor refuses either credential. It runs over a stand-in until the carrier of slice 7c is there.
+- **Who may speak on each wire, and what** (slice 7d; §6.5.3, "Role confinement"): `TesseraWireRoles`
+  says which openings the voters', the authority's, the node's and the journal's path admit, and
+  holds every request against the peer's role and, where the request names a machine or a caller,
+  against the peer itself. A node will relay no question for a session any more: the caller asks
+  the identity authority on a channel of its own. The wires apply it once they run on channels.
 - **A second implementation of the machine trust** (slice 7j; §7.10, "Two independent peers"):
   [tools/second_peer](tools/second_peer/README.md), in Python over OpenSSL, written from the
   specification alone by an author who read nothing of the port. It opens channels, enrolls and
