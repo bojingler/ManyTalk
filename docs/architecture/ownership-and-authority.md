@@ -150,6 +150,31 @@ What counts as positive identity:
   only when runtime-protected, as only the runtime's constructors allocate them;
 - a failure description, only as the encoder completed it.
 
+## Allocation under a selected region
+
+`allocateDuring:` selects a region's control for the process (`AllocationDomain`; §4.12.2;
+[ADR-018](../adr/ADR-018-m4-structured-execution-runtime-interfaces.md) A.7, C.2). A selection is a
+binding, not an authority that lasts: the block may seal the region and hand it over.
+
+- **One place decides** (`Interpreter::selected_target`, `mt-interp`'s `allocation.rs`): every
+  allocation the program makes asks it, with one look at the authority tables, and it refuses
+  before the allocation — `RegionSealed` while a transfer unit seals the region, `OwnershipError`
+  once the region is not the process's (in escrow, transferred, retired). The selection stays in
+  force. With nothing selected nothing is asked.
+- **Who asks.** `basicNew` and `basicNew:` (`instance_target`), `shallowCopy` (`copy_target`), the
+  Arrays primitives answer (`new_array`, `new_array_to_fill`), the string builder's growth
+  (`alloc_tag`) and a structured operation for its children's default domain (`children_default`),
+  before one is accepted. Compiled code has no allocation of its own, and `--low-latency`'s local
+  route and Level 0 leave an allocation under a selection to these primitives.
+- **Who is not refused.** What the runtime makes for the execution never enters the region
+  (`runtime_tag`). An exception, a value's construction storage and what reports a future's outcome
+  (`reporting_tag`) go into the region while it accepts, and to the process's default domain while
+  it refuses. The class is looked at on the refusing path alone.
+- **The refusal is signalled at the send** (`Interpreter::primitive_error`), not by the primitive's
+  method body: a body that builds its message allocates under the same selection.
+- **The restore** (`privateRestore:`) takes a region back without asking for its state, since each
+  allocation asks.
+
 ## Closures and method installation
 
 The rule takes a closure's block and outer context each as the runtime's. What binds them as the

@@ -348,6 +348,65 @@ fn the_allocation_path_dispatches_on_the_current_selection() {
 }
 
 #[test]
+fn a_selected_region_admits_allocations_while_it_is_held_and_unsealed() {
+    // §4.12.2, §4.17.1 (slice WS-RG): the one place of decision, asked by the tag and by the
+    // target of an instance alike. A seal and a hand-over refuse, and not being held goes before
+    // being sealed. An exception, a value's construction storage and what reports an outcome go
+    // into the region while it accepts, and take the home region's tag where it refuses; the
+    // runtime's own objects always do.
+    use mt_authority::{Principal, Selection, SubdivisionId};
+    use mt_core::layout::well_known_classes as w;
+    use mt_interp::AllocFault;
+    let mut s = Session::open(6);
+    let mut process = s.interp.new_process(&mut s.heap).expect("a process");
+    let home = process.authority.home_tag();
+    let tables = s.interp.authority.clone();
+    let mine = Domain::Process(process.pid);
+    let region = tables.create_region(mine);
+    let sub = SubdivisionId(tables.root_tag(region).0);
+    let selection = Selection::region(region, sub);
+    process.authority.push_selection(selection);
+    let class = |position: usize| {
+        let index = s.interp.require_class(position).expect("well known");
+        s.interp.class_object(&s.heap, index).expect("its object")
+    };
+    let array = class(w::ARRAY);
+    let exempt = [class(w::OWNERSHIP_ERROR), class(w::FRACTION)];
+    let ask = |process: &mut mt_process::Process, want: Result<mt_core::Tag, AllocFault>| {
+        assert_eq!(s.interp.alloc_tag(process), want);
+        assert_eq!(s.interp.alloc_target(process).map(|t| t.tag), want);
+        let instance = s.interp.instance_target(&s.heap, process, array);
+        assert_eq!(instance.map(|t| t.tag), want);
+        for class in exempt {
+            let instance = s.interp.instance_target(&s.heap, process, class);
+            assert_eq!(instance.map(|t| t.tag), Ok(want.unwrap_or(home)));
+        }
+        assert_eq!(s.interp.reporting_tag(process), Ok(want.unwrap_or(home)));
+        assert_eq!(s.interp.runtime_tag(process), Ok(home));
+        assert_eq!(
+            process.authority.alloc_stack,
+            [selection],
+            "the selection stays"
+        );
+    };
+    ask(&mut process, Ok(sub.tag()));
+    let unit = tables
+        .seal(Principal::of(&process.authority), region)
+        .expect("sealed");
+    ask(&mut process, Err(AllocFault::RegionSealed));
+    tables.unseal(region, unit).expect("unsealed");
+    ask(&mut process, Ok(sub.tag()));
+    let unit = tables
+        .seal(Principal::of(&process.authority), region)
+        .expect("sealed again");
+    let other = Domain::Process(process.pid + 1000);
+    tables
+        .transfer_to(region, unit, Principal::of(&process.authority), other)
+        .expect("handed over");
+    ask(&mut process, Err(AllocFault::RegionNotHeld));
+}
+
+#[test]
 fn a_cancelled_child_publishes_a_cancellation_description() {
     let mut s = Session::open(2);
     assert_eq!(

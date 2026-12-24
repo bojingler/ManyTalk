@@ -268,7 +268,7 @@ impl Placement {
         request: AllocRequest,
     ) -> Result<AllocRequest, VmError> {
         Ok(match self {
-            Placement::Producer => request.with_tag(interp.alloc_tag(process)?),
+            Placement::Producer => request.with_tag(interp.reporting_tag(process)?),
             Placement::OutsideAttempt => request
                 .with_tag(interp.runtime_tag(process)?)
                 .for_runtime()

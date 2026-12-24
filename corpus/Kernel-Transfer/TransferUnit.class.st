@@ -24,7 +24,8 @@ TransferUnit class >> define: anOwnedRegion [
 	"Seal anOwnedRegion (an OwnedRegion of the current process) into a transfer unit and answer
 	its descriptor (§4.17.1). The region must be owned by the current process and not already
 	sealed; allocation into it and structural change are rejected with RegionSealed from now on,
-	until unseal or a transfer. Forbidden in a transaction."
+	until unseal or a transfer, in a block of allocateDuring: that still selects it too.
+	Forbidden in a transaction."
 	<primitive: #transferUnitDefine>
 	(anOwnedRegion isKindOf: OwnedRegion) ifFalse: [ ^ InvalidArgument signal: 'define: takes an OwnedRegion' ].
 	anOwnedRegion isSealed ifTrue: [ ^ RegionSealed signal: 'the region is already sealed' ].

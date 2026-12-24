@@ -665,7 +665,8 @@ the transaction, `leaseTemporaryFootprints` signals `TransactionEffectError` bef
 registration, `unregister:` of a registration a live lease depends on, `basicResize:` of an object
 with a lent range and any other layout change of borrowed storage fail with `BorrowConflict` before
 effect while a grant or an allocation lease covers the storage (B.4 step 4); lease holders have no
-structural authority; allocation into a sealed region is refused at selection (F-34.3-172).
+structural authority; allocation into a sealed region is refused at selection (F-34.3-172) and, as
+amended by slice WS-RG, at each allocation of a region sealed while it is selected.
 
 ### D. The full ledger and compound acceptance (§27.6)
 
@@ -2503,7 +2504,8 @@ departures are listed per slice.
   integers, `fromFields:`). As C.2 says, this holds under any selection, an `OwnedRegion
   allocateDuring:` included; no test of earlier stages depended on it. **Departure**: every
   *exception* the program instantiates while a lease is selected also takes the home region
-  (`Interpreter::instance_tag`, used by `basicNew` and `basicNew:`). Signalling records the
+  (`Interpreter::instance_tag`, used by `basicNew` and `basicNew:`; `instance_target` since slice
+  WS-RG). Signalling records the
   signalling `Context` in the exception (§19.11.1), which WS-A6's `exceptionSignal` refuses for
   storage under a lease (a `Context` never enters the destination's graph), so an exception
   created inside `allocateDuring:` could not otherwise be signalled; an exception holds
@@ -4750,6 +4752,60 @@ when the `ensure:` activation runs it after its receiver completed. A join, a sc
 structured operation there therefore begins with `accepts` false on both paths: the request stays
 pending, is not counted as C and cancels no child of the scope, and the owner's first cancellation
 point after the cleanup delivers it. E.5 and E.6 are unchanged.
+
+## Amendment (allocation under a region sealed or handed over; slice WS-RG, 2026-12-24)
+
+**The defect.** `AllocationDomain privateSelect:` checked the owner and the seal once, and
+`alloc_tag` answered the selected region's tag from then on. §4.12.2 asks for both at the
+allocation: "The caller must hold the region's allocation authority" and "Allocation into a sealed
+region is rejected before allocation". In 0.9.1 a block of `allocateDuring:` that sealed its region
+with `TransferUnit define:`
+
+- never ended at its next instantiation. `basicNew` alone looked at the seal and failed into its
+  method body, `self error: 'cannot instantiate ', self name`, whose `Error new` and whose
+  concatenation were refused in the same region and failed into the same body;
+- allocated copies (`shallowCopy`), the Arrays that primitives answer and the string builder's
+  growth in the sealed region;
+- and, once the unit was sent, allocated everything in the new owner's region, instantiation
+  included, where the sender could not read it; the children of a structured operation did as well.
+
+**A.7, C.2 as amended.** Under a selection every allocation the program makes is decided in one
+place, `Interpreter::selected_target`, with one look at the tables: a selected owned region admits
+it only while the process, or its actor during a turn, holds the region
+(`AllocFault::RegionNotHeld`, `OwnershipError`) and no unit seals it (`AllocFault::RegionSealed`,
+`RegionSealed`), in that order. The selection stays in force; after `unseal` the next allocation
+succeeds. `alloc_tag`, `alloc_target`, `instance_target` and `copy_target` ask it, and A9.1's
+`children_default`, before a child is accepted. A shared region, a selected lease and the holder's
+own default lease selected again are decided as before, the last two without a look (A9.6); without
+a selection nothing is asked, and `basicNew` no longer looks for a seal there. A primitive that
+fills what it allocates takes the rule of C.3 from the same answer (`new_array_to_fill`), so the
+look is not made twice.
+
+**The refusal is signalled at the send**, by `primitive_error`, as C.6's exhaustion is; the
+primitive's body does not run.
+
+**Exceptions and values.** While the region accepts allocations an exception made there is its
+member, and so is a value's construction storage until it is completed, as before. Where the region
+refuses, both go to the process's default domain (`refused_instance`), as they do under a selected
+shared region (ADR-019 J.2): the binding does not override value-construction rules (§4.12.2), a
+completed value is no member of a region, and a refusal could not be reported if its exception were
+refused as well. The class is looked at on that path alone. What reports an outcome follows the
+same rule (`reporting_tag`: a future's `Outcome`, the descriptions, a typed failure rebuilt): it is
+made by the runtime, charged to a selected lease as before, and completed at once but for the
+exception.
+
+**The restore.** `select:during:` restored the previous domain with `privateSelect:`, which refuses
+a sealed region: a region sealed, or handed over, inside a nested selection was not selected again,
+and the refusal left the block. Its cleanup now sends `privateRestore:`, the same primitive, which
+takes a region back whatever became of it (§4.12.2 "Exit"); each allocation asks. A region already
+retired with its new owner is selected as a region that admits nothing.
+
+**What stays refused.** Smalltalk code that allocates for its caller allocates under the caller's
+selection: a concatenation's and `printString`'s builder, and the argument Array of `send:with:`.
+An error whose message is built that way in such a region is therefore reported as the refusal.
+
+No layout and no image format changes. Allocation by an owner into a region it has lent as a whole
+is not part of this amendment.
 
 ## Implementation notes of slice WS-K73 (what an execution holds as its own, 2026-12-08)
 

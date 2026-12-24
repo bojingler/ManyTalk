@@ -316,8 +316,7 @@ pub fn method_pragmas(
     };
     // The answer is the program's (fresh storage under a selected allocation lease, filled by
     // the rule of ADR-018 C.3); each pair is a value completed at once (C.2).
-    let rule = interp.fill_rule(process);
-    let result = interp.new_array(heap, process, count)?;
+    let (result, rule) = interp.new_array_to_fill(heap, process, count)?;
     let mark = interp.scratch.len();
     interp.scratch.push(result);
     for i in 0..count {

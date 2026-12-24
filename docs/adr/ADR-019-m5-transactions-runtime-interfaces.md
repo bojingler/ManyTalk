@@ -3654,8 +3654,9 @@ Where the record left room:
   the retry meets the grant at the access (I.3). Kept outside `tm.rs`; no round falls between the
   check and the write-back, since no step contains one.
 - **Allocation under a shared selection**: an exception and a value's construction storage go to
-  the process's own domain (`Interpreter::instance_tag`), and so do the children of a structured
-  operation started while the region is selected (`children_default` ignores the selection).
+  the process's own domain (`Interpreter::instance_tag`, `instance_target` since slice WS-RG), and
+  so do the children of a structured operation started while the region is selected
+  (`children_default` ignores the selection).
 - **`resolve_object`'s callers** (J.3's audit): `shallowCopy` copies a shared object slot by slot
   through the process's mode; the string builder reads a shared builder's slots through the mode,
   copies a shared buffer unit by unit and appends through `write_shared_byte_trusted`, a grown
