@@ -482,3 +482,9 @@ TesseraProfile class >> rekeyIntervalMicros [
 	"Appendix A.2, Secure channel: a channel is rekeyed at least every hour, in microseconds, and every 2^24 records, which the carrier counts by itself. A rekey verifies no credential (§6.5.4)."
 	^ 3600000000
 ]
+
+{ #category : #trust }
+TesseraProfile class >> credentialRotationMicros [
+	"Appendix A, Credentials: the issuer advances the credential epoch every 30 days, and the floor follows one period behind; a gate run may scale the period to no less than 60 seconds, and reports it."
+	^ 2592000000000
+]

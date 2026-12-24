@@ -1,0 +1,471 @@
+"I am what the issuer of a recovery lineage has signed and decided (TESSERA §6.5.3; §6.4.1 item 8; TM7's slices 7f to 7h), kept by the identity authority: the enrollment records (TesseraEnrollmentRecord), the credentials that stand, the epoch at which credentials are issued, the newest floor statement with its revocations, the rotation orders, and the keys ever certified. I judge and sign; who asked, on which connection, with which code and signatures, is checked before I am asked (R9.5 and R9.6, checks 1, 2, 4 and 5), and the private key is one that the suite knows by keyName.
+
+Every act is one record, given to recorder, which makes it durable, before I apply it and before anything of it is answered; replaying the records with apply: rebuilds me. A crash therefore leaves each act whole or not at all. The records, numbered on from TesseraAuthority's: AISS [91, reading, signedIssuer, signedFloor], my beginning; AENR [92, machine, roles, provisioning]; AEXC [93, machine], an exclusion; ACRE [94, machine, how, signedCredential], how 1 by enrollment, 2 by renewal, 3 after a key rotation, 4 at the issuer's own machine; AROT [95, machine, order, oldKey, newKey, signedCredential, signedFloor], the one transition of a key rotation; AREV [96, machine, identity, caller, key, signedFloor], a revocation, which disables the machine's record in the same step; AORD [97, order, machine, caller, key] and AWDR [98, order, caller, key], a rotation order placed and withdrawn; AEPO [99, epoch, reading, early], a new epoch; AFLR [100, signedFloor], a rise of the floor after a rotation period; AMRK [101, machine] and ACLR [102, machine], the contested mark set and cleared.
+
+The rules. One certified key: after the first enrollment under a provisioning number a request is granted over the record's key alone, and a first enrollment names a key that I never certified, for any machine (the port's reading of R9.5's check 6; plans of TM7, finding 5). One holder: while a credential of the machine stands, only its key is granted. A request refused under either sets the contested mark, once. A repeated request is answered with the credential that stands at the present epoch. The epoch advances each rotation period, and early, once for each floor, when a floor statement lists half of bound; the floor follows a period behind, or at once to the present epoch where a revocation would pass bound, the forced rise. Epochs and periods are measured on clock, the authority's own timer in microseconds.
+
+A revocation, an order and a withdrawal are keyed requests of a caller (§6.3): the repeat of one has no further effect and the same answer. Whether the caller may make them is the authority's to decide."
+Class {
+	#name : #TesseraIssuerRecords,
+	#superclass : #IdentityObject,
+	#instVars : [ 'suite', 'deployment', 'lineage', 'keyName', 'period', 'bound', 'clock', 'recorder', 'issuer', 'floor', 'epoch', 'starts', 'early', 'records', 'standing', 'revocations', 'knownKeys', 'orders', 'acts' ],
+	#category : 'Tessera-Authority'
+}
+
+{ #category : #'instance creation' }
+TesseraIssuerRecords class >> suite: aSuite deployment: aDeployment lineage: aLineage key: aKeyName clock: aBlock recorder: anotherBlock [
+	"An issuer that has recorded nothing yet, which signs by the key aKeyName of aSuite; aBlock answers the authority's reading, and anotherBlock makes a record durable. It begins with beginWith:, or replays its records with apply:."
+	^ self new setSuite: aSuite deployment: aDeployment lineage: aLineage key: aKeyName clock: aBlock recorder: anotherBlock
+]
+
+{ #category : #issuing }
+TesseraIssuerRecords >> admits: aMachineId provisioning: aNumber [
+	"R9.5's check 3, before any code is computed: whether the machine's record exists, is enabled and holds aNumber."
+	| machine |
+	machine := self enrollmentOf: aMachineId.
+	^ machine notNil and: [ machine isEnabled and: [ machine provisioning = aNumber ] ]
+]
+
+{ #category : #journal }
+TesseraIssuerRecords >> apply: aRecord [
+	"The change aRecord stands for, as it is made or replayed (my class comment lists the numbers)."
+	| number |
+	number := aRecord first.
+	number = 91 ifTrue: [ ^ self applyBeginning: aRecord ].
+	number = 92 ifTrue: [ ^ records at: (aRecord at: 2) put: (TesseraEnrollmentRecord machine: (aRecord at: 2) roles: (aRecord at: 3) provisioning: (aRecord at: 4)) ].
+	number = 93 ifTrue: [ ^ records at: (aRecord at: 2) put: (records at: (aRecord at: 2)) excluded ].
+	number = 94 ifTrue: [ ^ self applyCredential: (aRecord at: 4) of: (aRecord at: 2) how: (aRecord at: 3) ].
+	number = 95 ifTrue: [ ^ self applyRotation: aRecord ].
+	number = 96 ifTrue: [ ^ self applyRevocation: aRecord ].
+	number = 97 ifTrue: [ ^ self applyOrder: aRecord ].
+	number = 98 ifTrue: [ ^ self applyWithdrawal: aRecord ].
+	number = 99 ifTrue: [ epoch := aRecord at: 2. starts at: epoch put: (aRecord at: 3). early := early or: [ aRecord at: 4 ]. ^ self ].
+	number = 100 ifTrue: [ ^ self applyFloor: (aRecord at: 2) revoking: #() ].
+	(number = 101 or: [ number = 102 ]) ifTrue: [ ^ records at: (aRecord at: 2) put: ((records at: (aRecord at: 2)) contested: number = 101) ].
+	^ TesseraLogFault new signal: 'no record of an issuer ' , number printString
+]
+
+{ #category : #journal }
+TesseraIssuerRecords >> applyBeginning: aRecord [
+	issuer := aRecord at: 3.
+	floor := TesseraFloor fromSigned: (aRecord at: 4).
+	epoch := floor epoch.
+	starts at: epoch put: (aRecord at: 2)
+]
+
+{ #category : #journal }
+TesseraIssuerRecords >> applyCredential: signedCredential of: aMachineId how: aNumber [
+	"A credential that stands from now on; its key is the record's and known."
+	| credential entry |
+	credential := TesseraCredential fromSigned: signedCredential.
+	entry := { credential identity. credential epoch. credential publicKey. signedCredential. aNumber } asReadOnlyCopy.
+	standing at: aMachineId put: (self standingOf: aMachineId) , { entry }.
+	knownKeys add: (suite digest: credential publicKey).
+	records at: aMachineId put: ((records at: aMachineId) over: credential publicKey)
+]
+
+{ #category : #journal }
+TesseraIssuerRecords >> applyFloor: signedFloor revoking: someEntries [
+	"The floor I hold from now on, someEntries revoked by it: what it lists keeps its epoch, what it refuses stands no more, and a risen floor lets the epoch advance early again."
+	| next epochs |
+	next := TesseraFloor fromSigned: signedFloor.
+	epochs := Dictionary new.
+	revocations keysAndValuesDo: [ :identity :itsEpoch | epochs at: identity put: itsEpoch ].
+	someEntries do: [ :each | epochs at: each first put: (each at: 2) ].
+	revocations := Dictionary new.
+	next revoked do: [ :each | revocations at: each put: (epochs at: each) ].
+	next epoch > floor epoch ifTrue: [
+		early := false.
+		starts keys do: [ :each | each < next epoch ifTrue: [ starts removeKey: each ] ] ].
+	floor := next.
+	standing keys do: [ :machine | self dropRefusedOf: machine ]
+]
+
+{ #category : #journal }
+TesseraIssuerRecords >> applyOrder: aRecord [
+	orders at: (aRecord at: 2) put: { aRecord at: 3. #unused. aRecord at: 4. aRecord at: 5 } asReadOnlyCopy.
+	self noteAct: { #order. aRecord at: 3 } caller: (aRecord at: 4) key: (aRecord at: 5)
+]
+
+{ #category : #journal }
+TesseraIssuerRecords >> applyRevocation: aRecord [
+	| machine |
+	machine := aRecord at: 2.
+	self applyFloor: (aRecord at: 6) revoking: ((self standingOf: machine) select: [ :each | each first = (aRecord at: 3) ]).
+	records at: machine put: (records at: machine) excluded.
+	self noteAct: { #revoke. aRecord at: 3 } caller: (aRecord at: 4) key: (aRecord at: 5)
+]
+
+{ #category : #journal }
+TesseraIssuerRecords >> applyRotation: aRecord [
+	| machine order |
+	machine := aRecord at: 2.
+	self applyFloor: (aRecord at: 7) revoking: (self standingOf: machine).
+	self applyCredential: (aRecord at: 6) of: machine how: 3.
+	order := orders at: (aRecord at: 3).
+	orders at: (aRecord at: 3) put: { order first. { aRecord at: 4. aRecord at: 5 }. order at: 3. order at: 4 } asReadOnlyCopy
+]
+
+{ #category : #journal }
+TesseraIssuerRecords >> applyWithdrawal: aRecord [
+	| order |
+	order := orders at: (aRecord at: 2).
+	orders at: (aRecord at: 2) put: { order first. #withdrawn. order at: 3. order at: 4 } asReadOnlyCopy.
+	self noteAct: { #withdraw. aRecord at: 2 } caller: (aRecord at: 3) key: (aRecord at: 4)
+]
+
+{ #category : #initialization }
+TesseraIssuerRecords >> beginWith: signedIssuer [
+	"My first record: the issuer as the trust root signed it, and the first floor, of sequence 1 and epoch 1, with nothing revoked. I issue at epoch 1 from now on."
+	issuer isNil ifFalse: [ ^ TesseraAuthorityRefused new signal: 'an issuer begins once' ].
+	self record: { 91. clock value. signedIssuer. suite signRecord: (TesseraTrustRecords floorSuite: suite suiteNumber deployment: deployment lineage: lineage sequence: 1 epoch: 1 revoked: #() retiredSuites: #()) key: keyName }
+]
+
+{ #category : #issuing }
+TesseraIssuerRecords >> certify: aMachineId over: aPublicKey how: aNumber [
+	| machine |
+	machine := self enrollmentOf: aMachineId.
+	(machine notNil and: [ machine isEnabled ]) ifFalse: [ ^ nil ].
+	((self isKey: aPublicKey certifiedFor: machine) and: [ self isKey: aPublicKey holderOf: aMachineId ]) ifFalse: [
+		self mark: machine.
+		^ nil ].
+	^ self credentialOf: machine over: aPublicKey how: aNumber
+]
+
+{ #category : #issuing }
+TesseraIssuerRecords >> certifyHere: aMachineId over: aPublicKey [
+	"A credential of a machine that holds the issuer's key and needs no connection to it, under its own record and the same rules (§6.5.3, 'Enrollment')."
+	^ self certify: aMachineId over: aPublicKey how: 4
+]
+
+{ #category : #checking }
+TesseraIssuerRecords >> checkBegun [
+	issuer isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'the issuer has not begun' ]
+]
+
+{ #category : #provisioning }
+TesseraIssuerRecords >> clearMarkOf: aMachineId [
+	"An operator has seen the mark (§6.5.3, 'What the issuer marks')."
+	| machine |
+	machine := self enrollmentOf: aMachineId.
+	(machine notNil and: [ machine isContested ]) ifTrue: [ self record: { 102. aMachineId } ]
+]
+
+{ #category : #accessing }
+TesseraIssuerRecords >> contestedMachines [
+	"The machines whose records are marked, for an operator to see (§6.5.3: a deployment must bring the mark to an operator's attention)."
+	^ (records values select: [ :each | each isContested ]) collect: [ :each | each machineId ]
+]
+
+{ #category : #issuing }
+TesseraIssuerRecords >> credentialOf: anEnrollmentRecord over: aPublicKey how: aNumber [
+	"The credential of the machine over aPublicKey at the present epoch, with its record's roles: the one that stands, or one signed and recorded now. nil where the floor revokes it: I sign no such credential."
+	| structure identity found signed |
+	structure := TesseraTrustRecords machineCredentialSuite: suite suiteNumber deployment: deployment lineage: lineage epoch: epoch machine: anEnrollmentRecord machineId roles: anEnrollmentRecord roles publicKey: aPublicKey.
+	identity := suite digest: (TesseraTce encode: structure).
+	found := (self standingOf: anEnrollmentRecord machineId) detect: [ :each | each first = identity ] ifNone: [ nil ].
+	found isNil ifFalse: [ ^ found at: 4 ].
+	(revocations includesKey: identity) ifTrue: [ ^ nil ].
+	signed := suite signRecord: structure key: keyName.
+	self record: { 94. anEnrollmentRecord machineId. aNumber. signed }.
+	^ signed
+]
+
+{ #category : #journal }
+TesseraIssuerRecords >> dropRefusedOf: aMachineId [
+	| kept |
+	kept := (self standingOf: aMachineId) reject: [ :each | (each at: 2) < floor epoch or: [ revocations includesKey: each first ] ].
+	kept isEmpty
+		ifTrue: [ standing removeKey: aMachineId ]
+		ifFalse: [ standing at: aMachineId put: kept ]
+]
+
+{ #category : #issuing }
+TesseraIssuerRecords >> enroll: aMachineId over: aPublicKey [
+	"The signed credential that answers an enrollment whose checks 1 to 5 passed, or nil where it is refused (R9.5, checks 6 and 7)."
+	^ self certify: aMachineId over: aPublicKey how: 1
+]
+
+{ #category : #accessing }
+TesseraIssuerRecords >> enrollmentOf: aMachineId [
+	"The machine's enrollment record, or nil."
+	^ records at: aMachineId ifAbsent: [ nil ]
+]
+
+{ #category : #accessing }
+TesseraIssuerRecords >> epoch [
+	"The epoch at which I issue."
+	^ epoch
+]
+
+{ #category : #provisioning }
+TesseraIssuerRecords >> exclude: aMachineId [
+	"Disable the machine's enrollment: nothing more is issued to it (§6.5.3, 'Exclusion'). Its credentials that stand are left to fall below the floor, as for a departure in good order; revoke:caller:key: is for one whose key may still be used."
+	| machine |
+	machine := self enrollmentOf: aMachineId.
+	machine isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'no machine of that identity' ].
+	machine isEnabled ifTrue: [ self record: { 93. aMachineId } ]
+]
+
+{ #category : #accessing }
+TesseraIssuerRecords >> floor [
+	"The floor statement of highest sequence that I signed, a TesseraFloor."
+	^ floor
+]
+
+{ #category : #revoking }
+TesseraIssuerRecords >> forcesRise: aCount [
+	"Whether aCount further revocations would pass the bound and force the floor up to the present epoch, before which the issuer issues to every machine it reaches (§6.5.3, 'The size of a floor statement')."
+	^ revocations size + aCount > bound
+]
+
+{ #category : #checking }
+TesseraIssuerRecords >> isDone: anAct caller: aCallerIdentity key: aKey [
+	"Whether the caller's request under aKey was carried out before, as anAct; one that carried out another act is refused (§6.3: a keyed request)."
+	| done |
+	self checkBegun.
+	done := acts at: { aCallerIdentity. aKey } ifAbsent: [ ^ false ].
+	done = anAct ifTrue: [ ^ true ].
+	^ TesseraAuthorityRefused new signal: 'the key names another request'
+]
+
+{ #category : #issuing }
+TesseraIssuerRecords >> isKey: aPublicKey certifiedFor: anEnrollmentRecord [
+	"The rule of a certified key (R9.5's check 6): the record's own key, or, before the first enrollment under its number, one that I never certified, for this machine or another."
+	^ anEnrollmentRecord certifiedKey isNil
+		ifTrue: [ (self isKnown: aPublicKey) not ]
+		ifFalse: [ anEnrollmentRecord certifiedKey = aPublicKey ]
+]
+
+{ #category : #issuing }
+TesseraIssuerRecords >> isKey: aPublicKey holderOf: aMachineId [
+	"The rule of one holder (R9.5's check 7): no credential of the machine stands, or one that stands is over aPublicKey."
+	| entries |
+	entries := self standingOf: aMachineId.
+	^ entries isEmpty or: [ entries anySatisfy: [ :each | (each at: 3) = aPublicKey ] ]
+]
+
+{ #category : #issuing }
+TesseraIssuerRecords >> isKnown: aPublicKey [
+	"Whether I ever certified aPublicKey."
+	^ knownKeys includes: (suite digest: aPublicKey)
+]
+
+{ #category : #revoking }
+TesseraIssuerRecords >> machineOfCredential: aCredentialIdentity [
+	"The machine whose standing credential has that identity, or nil."
+	standing keysAndValuesDo: [ :machine :entries | (entries anySatisfy: [ :each | each first = aCredentialIdentity ]) ifTrue: [ ^ machine ] ].
+	^ nil
+]
+
+{ #category : #issuing }
+TesseraIssuerRecords >> mark: anEnrollmentRecord [
+	"Set the contested mark, once (§6.5.3, 'What the issuer marks')."
+	anEnrollmentRecord isContested ifFalse: [ self record: { 101. anEnrollmentRecord machineId } ]
+]
+
+{ #category : #epochs }
+TesseraIssuerRecords >> nextTurnAt [
+	"The reading at which turnEpochs has something to do: a period after the first epoch above the floor's began, or after the present one did."
+	| var least |
+	least := starts at: epoch.
+	starts keysAndValuesDo: [ :each :reading | each > floor epoch ifTrue: [ least := least min: reading ] ].
+	^ least + period
+]
+
+{ #category : #checking }
+TesseraIssuerRecords >> noteAct: anAct caller: aCallerIdentity key: aKey [
+	acts at: { aCallerIdentity. aKey } asReadOnlyCopy put: anAct asReadOnlyCopy
+]
+
+{ #category : #'rotating keys' }
+TesseraIssuerRecords >> order: aMachineId caller: aCallerIdentity key: aKey [
+	"Place a rotation order for the machine, by a keyed request (§6.5.3, 'Key rotation' 1), and answer its identifier: 16 bytes of a digest over the lineage, the caller and the key, so that the repeat of a request finds the same one."
+	| identifier act |
+	(self enrollmentOf: aMachineId) isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'no machine of that identity' ].
+	identifier := suite checksum: (TesseraTce encode: { lineage. aCallerIdentity. aKey }).
+	act := { #order. aMachineId }.
+	(self isDone: act caller: aCallerIdentity key: aKey) ifFalse: [ self record: { 97. identifier. aMachineId. aCallerIdentity. aKey } ].
+	^ identifier
+]
+
+{ #category : #accessing }
+TesseraIssuerRecords >> ordersOf: aMachineId [
+	"The identifiers of the unused rotation orders that name the machine, which it is told of (§6.5.3, 'Key rotation' 2)."
+	| found |
+	found := OrderedCollection new.
+	orders keysAndValuesDo: [ :id :order | (order first = aMachineId and: [ (order at: 2) == #unused ]) ifTrue: [ found add: id ] ].
+	^ found asArray
+]
+
+{ #category : #initialization }
+TesseraIssuerRecords >> period: aDurationMicros bound: aCount [
+	"The rotation period and the revocations a floor lists, for a run that scales the period and reports it (Appendix A, Credentials), and for tests of the bound. Not less than two revocations: a key rotation adds as many."
+	aCount >= 2 ifFalse: [ ^ TesseraAuthorityRefused new signal: 'a floor lists at least two revocations' ].
+	period := aDurationMicros.
+	bound := aCount
+]
+
+{ #category : #provisioning }
+TesseraIssuerRecords >> provision: aMachineId roles: someRoles [
+	"Provision the machine: enable its enrollment for credentials with someRoles, and answer the provisioning number, under which its secret is derived. A machine provisioned before is excluded first, and its number is raised (§6.5.3, 'Exclusion')."
+	| before number |
+	self checkBegun.
+	before := self enrollmentOf: aMachineId.
+	(before notNil and: [ before isEnabled ]) ifTrue: [ ^ TesseraAuthorityRefused new signal: 'a machine is excluded before it is provisioned again' ].
+	number := before isNil ifTrue: [ 1 ] ifFalse: [ before provisioning + 1 ].
+	self record: { 92. aMachineId. (TesseraTrustRecords sortedByEncoding: someRoles). number }.
+	^ number
+]
+
+{ #category : #epochs }
+TesseraIssuerRecords >> raiseFloorTo: anEpoch [
+	| kept |
+	kept := OrderedCollection new.
+	revocations keysAndValuesDo: [ :identity :itsEpoch | itsEpoch >= anEpoch ifTrue: [ kept add: identity ] ].
+	self record: { 100. self signedFloorAt: anEpoch revoked: kept }
+]
+
+{ #category : #journal }
+TesseraIssuerRecords >> record: aRecord [
+	"Make aRecord durable, then apply it: nothing of an act is known to anyone before."
+	recorder value: aRecord.
+	self apply: aRecord
+]
+
+{ #category : #issuing }
+TesseraIssuerRecords >> renew: aMachineId over: aPublicKey [
+	"The answer to a renewal, asked on a secure channel under a credential over aPublicKey: { the signed credential at the present epoch. the unused orders that name the machine }, or nil: the record is enabled, a credential of the machine over that key stands, and a renewal keeps the key (§6.5.3, 'Renewal')."
+	| machine signed |
+	machine := self enrollmentOf: aMachineId.
+	(machine notNil and: [ machine isEnabled and: [ machine certifiedKey = aPublicKey ] ]) ifFalse: [ ^ nil ].
+	((self standingOf: aMachineId) anySatisfy: [ :each | (each at: 3) = aPublicKey ]) ifFalse: [ ^ nil ].
+	signed := self credentialOf: machine over: aPublicKey how: 2.
+	signed isNil ifTrue: [ ^ nil ].
+	^ { signed. self ordersOf: aMachineId }
+]
+
+{ #category : #revoking }
+TesseraIssuerRecords >> revoke: aCredentialIdentity caller: aCallerIdentity key: aKey [
+	"Revoke the credential of that identity, which stands, by a keyed request that names it (§6.5.3, 'Exclusion'; §6.3): the next floor lists it, and in the same step its machine's enrollment is disabled. Other credentials of the machine stand until each is revoked or falls below the floor."
+	| machine entry |
+	(self isDone: { #revoke. aCredentialIdentity } caller: aCallerIdentity key: aKey) ifTrue: [ ^ self ].
+	machine := self machineOfCredential: aCredentialIdentity.
+	machine isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'no credential of that identity stands' ].
+	entry := (self standingOf: machine) detect: [ :each | each first = aCredentialIdentity ].
+	self record: { 96. machine. aCredentialIdentity. aCallerIdentity. aKey. self signedFloorRevoking: { entry } }.
+	self settle
+]
+
+{ #category : #'rotating keys' }
+TesseraIssuerRecords >> rotate: aRotation [
+	"The signed credential that answers aRotation, a TesseraRotation whose checks 1 to 5 passed, or nil where it is refused (R9.6, 'Judging it'): over the new key where the rotation was committed before or is committed now, over the old one where that is still the record's and no rotation can be made."
+	| machine order old new |
+	machine := self enrollmentOf: aRotation machineId.
+	(machine notNil and: [ machine isEnabled ]) ifFalse: [ ^ nil ].
+	old := aRotation oldPublicKey.
+	new := aRotation newPublicKey.
+	order := orders at: aRotation order ifAbsent: [ nil ].
+	(order notNil and: [ order first = machine machineId and: [ (order at: 2) = { old. new } and: [ machine certifiedKey = new ] ] ])
+		ifTrue: [ ^ self credentialOf: machine over: new how: 3 ].
+	machine certifiedKey = old ifFalse: [
+		self mark: machine.
+		^ nil ].
+	(order notNil and: [ order first = machine machineId and: [ (order at: 2) == #unused and: [ new ~= old and: [ (self isKnown: new) not ] ] ] ])
+		ifFalse: [ ^ self credentialOf: machine over: old how: 3 ].
+	^ self rotate: machine from: old to: new order: aRotation order
+]
+
+{ #category : #'rotating keys' }
+TesseraIssuerRecords >> rotate: anEnrollmentRecord from: anOldKey to: aNewKey order: anOrder [
+	"The transition (§6.5.3, 'Key rotation' 5), one record: every credential of the machine that stands is revoked, the new key certified and the order used, with the credential over the new key and the next floor signed in it."
+	| signed |
+	signed := suite
+		signRecord: (TesseraTrustRecords machineCredentialSuite: suite suiteNumber deployment: deployment lineage: lineage epoch: epoch machine: anEnrollmentRecord machineId roles: anEnrollmentRecord roles publicKey: aNewKey)
+		key: keyName.
+	self record: { 95. anEnrollmentRecord machineId. anOrder. anOldKey. aNewKey. signed. self signedFloorRevoking: (self standingOf: anEnrollmentRecord machineId) }.
+	self settle.
+	^ signed
+]
+
+{ #category : #initialization }
+TesseraIssuerRecords >> setSuite: aSuite deployment: aDeployment lineage: aLineage key: aKeyName clock: aBlock recorder: anotherBlock [
+	suite := aSuite.
+	deployment := aDeployment.
+	lineage := aLineage.
+	keyName := aKeyName.
+	clock := aBlock.
+	recorder := anotherBlock.
+	period := TesseraProfile credentialRotationMicros.
+	bound := TesseraProfile revocationsBound.
+	early := false.
+	starts := Dictionary new.
+	records := Dictionary new.
+	standing := Dictionary new.
+	revocations := Dictionary new.
+	knownKeys := Set new.
+	orders := Dictionary new.
+	acts := Dictionary new
+]
+
+{ #category : #epochs }
+TesseraIssuerRecords >> settle [
+	"Advance the epoch at once where the floor lists half of the bound, once for each floor (§6.5.3, 'Advancing early'). A crash between a revocation and this leaves it due, and the next act or turn makes it."
+	(early not and: [ revocations size >= (bound // 2) ]) ifTrue: [ self record: { 99. epoch + 1. clock value. true } ]
+]
+
+{ #category : #revoking }
+TesseraIssuerRecords >> signedFloorAt: anEpoch revoked: someIdentities [
+	^ suite
+		signRecord: (TesseraTrustRecords floorSuite: suite suiteNumber deployment: deployment lineage: lineage sequence: floor sequence + 1 epoch: anEpoch revoked: someIdentities retiredSuites: floor retiredSuites)
+		key: keyName
+]
+
+{ #category : #revoking }
+TesseraIssuerRecords >> signedFloorRevoking: someEntries [
+	"The next floor statement, which revokes the credentials of someEntries too: at the epoch of the last one, or, where the list would pass the bound, at the epoch I issue at, with what is revoked at that epoch alone."
+	| all |
+	all := OrderedCollection new.
+	revocations keysAndValuesDo: [ :identity :itsEpoch | all add: { identity. itsEpoch } ].
+	someEntries do: [ :each | all add: { each first. each at: 2 } ].
+	all size <= bound ifTrue: [ ^ self signedFloorAt: floor epoch revoked: (all collect: [ :each | each first ]) ].
+	^ self signedFloorAt: epoch revoked: ((all select: [ :each | (each at: 2) >= epoch ]) collect: [ :each | each first ])
+]
+
+{ #category : #accessing }
+TesseraIssuerRecords >> signedIssuer [
+	"The issuer's credential, as the trust root signed it."
+	^ issuer
+]
+
+{ #category : #accessing }
+TesseraIssuerRecords >> standingOf: aMachineId [
+	"The machine's credentials that stand at my floor, at most one for each epoch and set of roles, each { identity. epoch. publicKey. signed. how }."
+	^ standing at: aMachineId ifAbsent: [ #() ]
+]
+
+{ #category : #epochs }
+TesseraIssuerRecords >> turnEpochs [
+	"What the rotation period asks for by now, for the authority's loop to call (§6.5.3, 'Epoch and floor'): the floor rises to an epoch once a period has passed since I began to issue at it, and I begin the next epoch a period after the present one began. Answers whether anything was due."
+	| now risen |
+	self checkBegun.
+	now := clock value.
+	risen := (starts keys select: [ :each | (starts at: each) + period <= now ]) inject: floor epoch into: [ :highest :each | highest max: each ].
+	risen > floor epoch ifTrue: [ self raiseFloorTo: risen ].
+	(starts at: epoch) + period <= now ifTrue: [
+		self record: { 99. epoch + 1. now. false }.
+		self settle.
+		^ true ].
+	self settle.
+	^ false
+]
+
+{ #category : #'rotating keys' }
+TesseraIssuerRecords >> withdraw: anOrder caller: aCallerIdentity key: aKey [
+	"Withdraw an unused order, by a keyed request."
+	| order |
+	(self isDone: { #withdraw. anOrder } caller: aCallerIdentity key: aKey) ifTrue: [ ^ self ].
+	order := orders at: anOrder ifAbsent: [ nil ].
+	(order notNil and: [ (order at: 2) == #unused ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no unused order of that identifier' ].
+	self record: { 98. anOrder. aCallerIdentity. aKey }
+]

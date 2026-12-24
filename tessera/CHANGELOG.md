@@ -46,6 +46,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   holds every request against the peer's role and, where the request names a machine or a caller,
   against the peer itself. A node will relay no question for a session any more: the caller asks
   the identity authority on a channel of its own. The wires apply it once they run on channels.
+- **What the issuer records and grants** (slices 7f to 7h; §6.5.3): `TesseraIssuerRecords` keeps the
+  enrollment records, the credentials that stand, the epoch, the floor with its revocations and the
+  rotation orders, and judges by them: one certified key, one holder, a renewal that keeps its key,
+  a key rotation in one transition, an early epoch at half of the floor's list and a forced rise at
+  its bound. Each act is one record, durable before it is answered. The authority takes it up with
+  the initialization of Phase 0a (slice 7e).
 - **A second implementation of the machine trust** (slice 7j; §7.10, "Two independent peers"):
   [tools/second_peer](tools/second_peer/README.md), in Python over OpenSSL, written from the
   specification alone by an author who read nothing of the port. It opens channels, enrolls and

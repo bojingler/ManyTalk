@@ -5754,3 +5754,24 @@ the gate, so a disagreement is settled by the specification's text or by a findi
   names no credential there, the second peer the one it met last. The run waits for the answer.
 - **Frames.** Inside a channel the specification fixes no message, so the run uses echoed frames of a
   length in four bytes and the bytes, which the port's side of the harness has to answer too.
+
+## Implementation notes of slices 7f to 7h, the issuer's records (TM7; 2026-12-24)
+
+`TesseraIssuerRecords` (package `Tessera-Authority`) is the state that §6.4.1's item 8 gives the
+identity authority, with §6.5.3's rules over it. It knows no connection, code or signature of a
+request: those checks (R9.5 and R9.6, 1, 2, 4 and 5) come before it. No authority uses it yet.
+
+- **One record for one act.** Records 91 to 102 follow the authority's 80 to 90. A record holds the
+  signed credential and the signed floor themselves, since a signature made again differs, and a
+  replay must answer the same bytes. A key rotation is record 95 alone and a revocation is record 96,
+  which disables the machine's enrollment too, so neither can be found half done.
+- **An early epoch is a record of its own.** Where a floor comes to list half of its bound, record 99
+  follows the revocation's. An authority that stops between the two advances with its next act.
+- **A first enrollment takes a key that was never certified**, for that machine or another. R9.5's
+  check 6 does not say so; without it an excluded machine's old key could be certified again after
+  the epoch has advanced, which §7.10 forbids. The question is with the administrator.
+- **An order's identifier** is 16 bytes of a digest over the lineage, the caller and the request's key,
+  so a repeated request finds its order. It is no secret: a rotation needs both keys and the code.
+- **For the slices to come.** The issuer's machine has to issue to the machines it reaches before a
+  revocation that `forcesRise:` says would pass the bound; whether a caller may revoke, order or
+  withdraw is the authority's question; and changing the roles of a record has no act yet.
