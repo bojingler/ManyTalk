@@ -4,7 +4,8 @@ missing authority and received by OwnershipError handlers (F-34.3-215); waiting 
 read-only borrow proceeding, revalidated, in the order they began waiting once the borrow returns
 (F-34.3-216, orders waitingWritersInOrder and waiterRevalidates); a waiting access whose
 suspending grant its own execution or a structured ancestor holds failing at once (F-34.3-217);
-and a waiting write cancelled while queued (F-34.3-218, order cancelWaitingWrite). The writers
+and a waiting write cancelled while queued (F-34.3-218, order cancelWaitingWrite); and the waiting
+accesses of a transaction, published with it (F-34.3-446, order waitingAccessInATransaction). The writers
 are tasks named after their role (awaitWrite:into:named:); the scripts bind #awaitParked and
 #awaitBeforeAccess by role and occurrence, and #leaseReturned of the holder's return.
 Written by WS-D5's round 1; F-34.3-215 runs since WS-A9.1, the waiting forms since WS-A9.2."
@@ -287,4 +288,75 @@ ConformanceSuspendedAccessTest >> testACancelledWaitingWriteLeavesTheCellAndTheH
 		self assert: #w2 equals: second observation value ].
 	self assert: #w2 equals: (writer at: 1).
 	self assert: { #holding } equals: (self entriesOf: log)
+]
+
+{ #category : #tasks }
+ConformanceSuspendedAccessTest class >> awaitInATransaction: aReference and: anotherReference log: aLog [
+	"F-34.3-446's task: a transaction whose waiting accesses find both storages lent: a read of
+	aReference under an exclusive borrow and a write of anotherReference under a read-only one. It
+	logs the faults and what it read, its own write included."
+	| answers |
+	Processor activeProcess name: 'waiter446'.
+	answers := Transaction atomic: [
+		| var read |
+		read := nil.
+		{ (ConformanceSharedAccessCase faultOf: [ read := aReference awaitAt: 1 ]).
+		  read.
+		  (ConformanceSharedAccessCase faultOf: [ anotherReference awaitAt: 1 put: #tentative ]).
+		  (anotherReference at: 1) } ].
+	answers do: [ :each | ConformanceSharedAccessCase logEntry: each in: aLog ].
+	^ #done
+]
+
+{ #category : #tests }
+ConformanceSuspendedAccessTest >> testAWaitingAccessOfATransactionIsPublishedWithIt [
+	<conforms: 'F-34.3-446'>
+	| lentAlone lentToRead reader writer log flag script |
+	"§34.3 'a waiting access inside a transaction accepted without TransactionEffectError, proceeding
+	as a tentative access once the suspending ordinary grant returns, and published only with the
+	transaction' (§4.14.2 'Inside a transaction, a waiting access follows the transaction's
+	coordination and recovery rules'), order waitingAccessInATransaction: the transaction waits while
+	a child holds both borrows. After their return it reads what the exclusive borrower wrote and
+	writes the other storage; held at #atomicBeforeCommit, it alone sees that write, and everyone
+	sees it after the commit."
+	lentAlone := SharedStorage managedSize: 1 initial: #initial.
+	lentToRead := SharedStorage managedSize: 1 initial: #initial.
+	reader := lentToRead readOnly.
+	writer := lentToRead readWrite.
+	log := self newLog.
+	flag := self newFlag.
+	script := ScheduleScript named: #waitingAccessInATransaction.
+	script checkpoint: #atomicBeforeCommit for: 'waiter446' occurrence: 1.
+	script checkpoint: #looked446.
+	script order: #looked446 before: #atomicBeforeCommit.
+	self runSchedule: script during: [
+		| waiter |
+		waiter := TaskScope run: [ :scope |
+			| storage waiting |
+			storage := lentAlone readWrite.
+			scope
+				fork: [
+					storage at: 1 put: #borrower.
+					Checkpoint reach: #lent446.
+					ConformanceSharedAccessCase waitForFlag: flag.
+					#done ]
+				under: (BorrowRequest exclusive: lentAlone footprint).
+			scope
+				fork: [
+					ConformanceSharedAccessCase waitForFlag: flag.
+					#done ]
+				under: (BorrowRequest readOnly: lentToRead footprint).
+			self waitUntil: [ (self arrivalsAt: #lent446) = 1 ].
+			waiting := Task execute: [
+				ConformanceSuspendedAccessTest awaitInATransaction: storage and: writer log: log ].
+			self waitUntil: [ self isProcessNamed: 'waiter446' waitingOn: #access ].
+			flag at: 1 put: 1.
+			scope join.
+			waiting ].
+		Checkpoint await: #atomicBeforeCommit.
+		self assert: #initial equals: (reader at: 1).
+		Checkpoint reach: #looked446.
+		self assert: #done equals: waiter observation value ].
+	self assert: #(#ok #borrower #ok #tentative) asArray equals: (self entriesOf: log).
+	self assert: #tentative equals: (reader at: 1)
 ]

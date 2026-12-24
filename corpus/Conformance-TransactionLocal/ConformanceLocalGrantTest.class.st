@@ -678,3 +678,63 @@ ConformanceLocalGrantTest >> testLocalGrantsAppearOnlyAsDiagnostics [
 	self assert: 1 equals: grants size.
 	self assert: holderPid equals: (grants first at: 3) printString
 ]
+
+{ #category : #tasks }
+ConformanceLocalGrantTest class >> publishInto: aDatum and: aRange [
+	"F-34.3-428's other execution: one transaction rewrites the cell and the range, once the lender
+	has read the cell."
+	self named: 'publisher428'.
+	Checkpoint reach: #publisherBegins428.
+	Transaction atomic: [ aDatum at: 1 put: 1. aRange at: 1 put: 1. aRange at: 2 put: 1 ].
+	Checkpoint reach: #published428.
+	^ #published
+]
+
+{ #category : #tests }
+ConformanceLocalGrantTest >> testALentRangeNeverJoinsAnEarlierRead [
+	<conforms: 'F-34.3-428'>
+	"§34.3 'a transaction that has read a shared cell, then lends a range of shared storage to a
+	closed child under a transaction-local grant, after a publication of another execution rewrote
+	both the cell and the range: the child never continuing with both the earlier datum and the
+	range's new contents (§3.4.1)' ('The reads that the transaction family makes under the grant are
+	therefore validated against that view like its other shared reads'), order lendAfterAPublication:
+	the transaction is held between its read and its operation while the other one commits. The
+	attempt that read the old datum is discarded, and a child that goes on after its reads of the
+	range has found the datum's state in it, under a read-only and an exclusive grant; the second
+	attempt has both new."
+	{ [ :footprint | BorrowRequest readOnly: footprint ]. [ :footprint | BorrowRequest exclusive: footprint ] } do: [ :request |
+		| control range datum plan script pairs |
+		control := SharedStorage managedSize: 2 initial: 0.
+		range := control readWrite.
+		datum := self newCell: 0.
+		plan := request value: control footprint.
+		script := ScheduleScript named: #lendAfterAPublication.
+		script checkpoint: #datumRead428 for: 'lender428' occurrence: 1.
+		script checkpoint: #publisherBegins428 for: 'publisher428' occurrence: 1.
+		script checkpoint: #published428 for: 'publisher428' occurrence: 1.
+		script order: #datumRead428 before: #publisherBegins428.
+		script checkpoint: #lends428 for: 'lender428' occurrence: 1.
+		script order: #published428 before: #lends428.
+		self runSchedule: script during: [
+			| publisher answers |
+			ConformanceTransactionLocalCase named: 'lender428'.
+			publisher := Task execute: [ ConformanceLocalGrantTest publishInto: datum and: range ].
+			answers := Transaction atomic: [
+				| read |
+				read := datum at: 1.
+				Checkpoint reach: #datumRead428.
+				Checkpoint reach: #lends428.
+				(#(1)
+					parallelCollect: [ :i |
+						| found |
+						found := (range at: 1) + (range at: 2).
+						ConformanceTransactionLocalCase note: 'pair428 ' , read printString , ' ' , found printString.
+						{ read. found } ]
+					under: plan) first ].
+			publisher observation value.
+			self assert: #(1 2) asArray equals: answers ].
+		pairs := self notesBeginningWith: 'pair428 '.
+		self assert: 2 equals: (self arrivalsAt: #datumRead428).
+		self assert: pairs notEmpty.
+		self assert: (pairs allSatisfy: [ :each | each == #'pair428 1 2' or: [ each == #'pair428 0 0' ] ]) ]
+]

@@ -921,9 +921,9 @@ TransactionTest >> testEffectsWithoutATransactionalVariantAreRefused [
 	code modification and evaluation — with TransactionEffectError; handled inside, the refusals
 	let the transaction commit. Diagnostics and the process's own state run. Since stage 6
 	(ADR-020 H.1, H.7, R.3; slice WS-F4.1) a parallel collection is transaction-compatible and
-	answers its results, while a transfer collection — its empty input included — and a task scope
-	stay refused, naming §11.9.6 and §10.6 — so do a fork into, a join of and a cancellation of a
-	scope entered outside, which stays open and uncancelled. Afterwards nothing was done: the
+	answers its results, while a transfer collection — its empty input included — stays refused,
+	naming §11.9.6; so do task scopes, as ConformanceTransactionEffectTest shows (F-34.3-582).
+	Afterwards nothing was done: the
 	global is unbound, the Array keeps its size, the task is completed, the code-modification
 	epoch unchanged."
 	| done task array epoch refusals staged |
@@ -954,21 +954,10 @@ TransactionTest >> testEffectsWithoutATransactionalVariantAreRefused [
 	staged := Transaction atomic: [
 		{ [ #(1 2) parallelCollectTransfer: [ :x | x ] ] on: TransactionEffectError do: [ :e | e return: e messageText ].
 		  [ #() parallelCollectTransfer: [ :x | x ] ] on: TransactionEffectError do: [ :e | e return: e messageText ].
-		  [ TaskScope run: [ :scope | 3 ] ] on: TransactionEffectError do: [ :e | e return: e messageText ].
 		  #(1 2) parallelCollect: [ :x | x * 2 ] } ].
 	self assert: ((staged at: 1) includesSubstring: '11.9.6').
 	self assert: ((staged at: 2) includesSubstring: '11.9.6').
-	self assert: ((staged at: 3) includesSubstring: '10.6').
-	self assert: #(2 4) asArray equals: (staged at: 4) asArray.
-	TaskScope run: [ :scope |
-		| texts |
-		texts := Transaction atomic: [
-			{ [ scope fork: [ 3 ] ] on: TransactionEffectError do: [ :e | e return: e messageText ].
-			  [ scope join ] on: TransactionEffectError do: [ :e | e return: e messageText ].
-			  [ scope cancel ] on: TransactionEffectError do: [ :e | e return: e messageText ] } ].
-		texts do: [ :each | self assert: (each includesSubstring: '10.6') ].
-		self assert: #open equals: scope state.
-		self deny: scope isCancelled ].
+	self assert: #(2 4) asArray equals: (staged at: 3) asArray.
 	self assert: #absent equals: (Smalltalk at: #TransactionTestRefused ifAbsent: [ #absent ]).
 	self assert: 2 equals: array size.
 	self assert: task observation isCompleted.

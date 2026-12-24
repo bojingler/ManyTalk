@@ -3221,8 +3221,8 @@ text = "a transaction that has read a shared cell, then lends a range of shared 
 source = "spec/foundation_specification.md:14806"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLocalGrantTest>>testALentRangeNeverJoinsAnEarlierRead"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-087"
@@ -3511,8 +3511,8 @@ text = "a waiting access inside a transaction accepted without `TransactionEffec
 source = "spec/foundation_specification.md:14833"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceSuspendedAccessTest>>testAWaitingAccessOfATransactionIsPublishedWithIt"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-447"
@@ -3707,8 +3707,8 @@ text = "a transaction allocating an object in a shared region and passing it to 
 source = "spec/foundation_specification.md:14852"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceWitnessTest>>testALaterMemberReadsAnObjectTheTransactionAllocated"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-461"
@@ -3718,8 +3718,8 @@ source = "spec/foundation_specification.md:14853"
 class = "I"
 applies_to = "provisional execution"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceWitnessTest>>testACandidatesReadOfAnUnpublishedObjectIsDiscarded"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-462"
@@ -5312,8 +5312,8 @@ text = "entering a task scope inside a transaction, and a fork into, a join of, 
 source = "spec/foundation_specification.md:15017"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceTransactionEffectTest>>testTaskScopesAreRefusedInsideATransaction"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-583"
