@@ -13,6 +13,16 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **A deployment's keys, credentials and first floor, out of band** (slice 7e; §7.1, §6.5.3).
+  `TesseraTrustSetup` has the operator's steps for the trust root, the authority's machine and
+  every other machine, each a process of its own, with public files carried between them
+  ([deploying.md](docs/deploying.md)). `TesseraIssuingAuthority` is the identity authority that
+  holds the issuer's key: it keeps the enrollment records in its journal and signs its statements
+  with its machine's own key. The nodes do not use credentials before their connections are
+  secured.
+- **A machine is provisioned again once none of its credentials stands** (§6.5.3):
+  `TesseraIssuerRecords provision:roles:` refuses before that, since the machine's new key would
+  be refused and an honest machine marked.
 - **The trust suite TS-1 and a machine's trust store** (slice 7e, first part; §6.5.2, §6.5.3,
   §7.1). `TesseraSignedSuite` signs and verifies with the runtime's primitives; which scheme a
   record takes follows from its context alone, and what this machine lacks is

@@ -1,0 +1,186 @@
+"I am the steps by which an operator gives a deployment its keys, credentials and first floor out of band (TESSERA §7.1, 'Credentials in Phase 0a'; §6.5.3, 'Trust descends in three steps'; TM7's slice 7e), each run in a process of its own on the machine it belongs to: manytalk run --project tessera --kernel corpus --build-dir <b> --data-dir <d> --keys-dir <k> --eval ""TesseraTrustSetup here makeRoot"". here works on the process's directories (SystemData, SystemTrust).
+
+In their order: makeRoot on the root's machine, which need not be on any network; makeIssuerFor:machine:root: on the authority's; certifyIssuer: on the root's again; beginIssuer:voters:leaseMillis:homes: on the authority's; and for each other machine makeMachine:deployment:issuerMachine:root: there, admit:roles: on the authority's, install: there. The authority's own process must not run beside its steps: a data directory has one process.
+
+Between the steps the operator carries files from one data directory to another. All are public, and a changed one is found: each is one record with its checksum, { kind. fields... }, and what matters in it is signed. Two things a signature cannot show, and the operator compares them by eye: the digest of the trust root's public key, which every step that takes it answers, and the digest of the issuer's request, before the root signs it.
+
+Each step may be run again: it makes no second key, issuer or credential, and answers the same."
+Class {
+	#name : #TesseraTrustSetup,
+	#superclass : #IdentityObject,
+	#instVars : [ 'disk', 'suite' ],
+	#category : 'Tessera-Node'
+}
+
+{ #category : #'instance creation' }
+TesseraTrustSetup class >> disk: aDisk suite: aSuite [
+	^ self new setDisk: aDisk suite: aSuite
+]
+
+{ #category : #bounds }
+TesseraTrustSetup class >> fileBound [
+	"No file of mine is longer: 1 MiB."
+	^ 1024 * 1024
+]
+
+{ #category : #'instance creation' }
+TesseraTrustSetup class >> here [
+	"The steps on this process's directories, under TS-1."
+	^ self disk: SystemData suite: TesseraSignedSuite new
+]
+
+{ #category : #names }
+TesseraTrustSetup class >> rootKeyName [
+	"The name of the trust root's key pair on its machine."
+	^ 'root'
+]
+
+{ #category : #authority }
+TesseraTrustSetup >> admit: aFileName roles: someRoles [
+	"On the authority's machine: record the machine that the request aFileName names, with someRoles (TesseraTrustRecords replicaOfGroup: and the others), certify its key, and write <machine>.cred for it to install."
+	| request authority issued |
+	request := self fieldsOf: aFileName kind: 'machine request' count: 4.
+	authority := TesseraAuthorityMain issuingAuthorityOn: disk suite: suite.
+	(request first = authority deployment and: [ (request at: 2) = authority lineage ]) ifFalse: [ ^ TesseraTrustRefused new signal: 'a request for another deployment or lineage' ].
+	issued := authority admit: (request at: 3) over: (request at: 4) roles: someRoles.
+	self write: (request at: 3) utf8Decoded , '.cred' kind: 'credential' fields: issued.
+	^ self credentialLine: (TesseraCredential fromSigned: (issued at: 3))
+]
+
+{ #category : #authority }
+TesseraTrustSetup >> beginIssuer: aFileName voters: aCount leaseMillis: aMillis homes: aHomeCount [
+	"On the authority's machine: begin its journal with the deployment's genesis (TesseraAuthorityMain) and the issuer that the root certified in aFileName, the first floor and this machine's own credential."
+	| authority |
+	authority := TesseraAuthorityMain issuingAuthorityOn: disk suite: suite voters: aCount leaseMillis: aMillis.
+	authority beginWith: (self fieldsOf: aFileName kind: 'issuer' count: 1) first.
+	authority ensureGenesisHomes: aHomeCount.
+	^ self credentialLine: authority credential
+]
+
+{ #category : #'trust root' }
+TesseraTrustSetup >> certifyIssuer: aFileName [
+	"On the root's machine: sign the issuer that the request aFileName names, into issuer.cert, and answer the request's digest, which must be the one that the authority's machine answered. This directory certifies one issuer: another request is refused, since two issuers of one lineage would be two authorities (§6.5.3)."
+	| request |
+	request := self fieldsOf: aFileName kind: 'issuer request' count: 3.
+	(disk sizeOf: 'issuer.cert') isNil ifFalse: [ | earlier |
+		earlier := TesseraIssuer fromSigned: (self fieldsOf: 'issuer.cert' kind: 'issuer' count: 1) first.
+		(TesseraTce encode: { earlier deployment. earlier lineage. earlier publicKey }) = (TesseraTce encode: request)
+			ifFalse: [ ^ TesseraTrustRefused new signal: 'another issuer was certified here' ].
+		^ self requestLine: request ].
+	self write: 'issuer.cert' kind: 'issuer' fields: {
+		suite
+			signRecord: (TesseraTrustRecords issuerSuite: suite suiteNumber deployment: request first lineage: (request at: 2) publicKey: (request at: 3))
+			key: self class rootKeyName }.
+	^ self requestLine: request
+]
+
+{ #category : #answers }
+TesseraTrustSetup >> credentialLine: aCredential [
+	^ 'credential of ' , aCredential machineId utf8Decoded , ', epoch ' , aCredential epoch printString , ', ' , (self digestLine: aCredential signed)
+]
+
+{ #category : #answers }
+TesseraTrustSetup >> digestLine: someBytes [
+	"The digest of someBytes in hexadecimal, in groups of eight, for an eye to compare."
+	| hex |
+	hex := TesseraTce hexOf: (suite digest: someBytes).
+	^ (1 to: hex size by: 8) inject: '' into: [ :line :start | line , (start = 1 ifTrue: [ '' ] ifFalse: [ ' ' ]) , (hex copyFrom: start to: start + 7) ]
+]
+
+{ #category : #files }
+TesseraTrustSetup >> fieldsOf: aFileName kind: aString count: aCount [
+	"The fields of the file, whole and of that kind and of my suite; TesseraTrustRefused otherwise."
+	| size body parts |
+	size := disk sizeOf: aFileName.
+	size isNil ifTrue: [ ^ TesseraTrustRefused new signal: 'no file ' , aFileName ].
+	size > self class fileBound ifTrue: [ ^ TesseraTrustRefused new signal: 'too long: ' , aFileName ].
+	body := TesseraFileStore bodyOfRecord: (disk read: aFileName from: 0 count: size).
+	parts := body isNil ifTrue: [ nil ] ifFalse: [ [ TesseraTce decode: body ] on: TesseraEncodingError do: [ :e | e return: nil ] ].
+	(parts isArray and: [ parts size = (aCount + 2) and: [ parts first = aString utf8Encoded and: [ (parts at: 2) = suite suiteNumber ] ] ])
+		ifFalse: [ ^ TesseraTrustRefused new signal: 'damaged, or no ' , aString , ' of this suite: ' , aFileName ].
+	^ parts copyFrom: 3 to: parts size
+]
+
+{ #category : #machines }
+TesseraTrustSetup >> install: aFileName [
+	"On a machine: judge the issuer, the floor and the credential in aFileName as a peer's, and hold them (TesseraTrustStore)."
+	| given store |
+	given := self fieldsOf: aFileName kind: 'credential' count: 3.
+	store := self store.
+	store isProvisioned ifFalse: [ ^ TesseraTrustRefused new signal: 'this machine is not provisioned' ].
+	(store trust credential notNil and: [ store trust credential signed = (given at: 3) ])
+		ifFalse: [ store installIssuer: given first floor: (given at: 2) credential: (given at: 3) ].
+	^ self credentialLine: store trust credential
+]
+
+{ #category : #authority }
+TesseraTrustSetup >> makeIssuerFor: aDeploymentName machine: aMachineName root: aFileName [
+	"On the authority's machine: provision it under the root's public key in aFileName, make the issuer's key pair and the machine's own, and write the request issuer.req for the root. Answers the root's digest and the request's."
+	| public store name request |
+	public := (self fieldsOf: aFileName kind: 'root' count: 1) first.
+	store := self provision: aMachineName deployment: aDeploymentName issuerMachine: aMachineName root: public.
+	name := TesseraTrustSuite issuerKeyName.
+	request := {
+		store trust deployment.
+		store trust lineage.
+		(suite holdsKey: name) ifTrue: [ suite publicKeyOf: name ] ifFalse: [ suite makeKey: name ] }.
+	self write: 'issuer.req' kind: 'issuer request' fields: request.
+	^ (self rootLine: public) , '; ' , (self requestLine: request)
+]
+
+{ #category : #machines }
+TesseraTrustSetup >> makeMachine: aMachineName deployment: aDeploymentName issuerMachine: anotherName root: aFileName [
+	"On a machine: provision it under the root's public key in aFileName, make its key pair, and write the request <machine>.req for the authority, whose machine is anotherName. Answers the root's digest."
+	| public store name |
+	public := (self fieldsOf: aFileName kind: 'root' count: 1) first.
+	store := self provision: aMachineName deployment: aDeploymentName issuerMachine: anotherName root: public.
+	name := store trust keyName isNil ifTrue: [ store keyNames last ] ifFalse: [ store trust keyName ].
+	self write: aMachineName , '.req' kind: 'machine request' fields: { store trust deployment. store trust lineage. store trust machineId. store publicKeyOf: name }.
+	^ self rootLine: public
+]
+
+{ #category : #'trust root' }
+TesseraTrustSetup >> makeRoot [
+	"On the root's machine: its key pair, and the file root.pub with the public key. Answers the key's digest, which the operator notes down and compares at every step that takes the file."
+	| name public |
+	name := self class rootKeyName.
+	public := (suite holdsKey: name) ifTrue: [ suite publicKeyOf: name ] ifFalse: [ suite makeRootKey: name ].
+	self write: 'root.pub' kind: 'root' fields: { public }.
+	^ self rootLine: public
+]
+
+{ #category : #private }
+TesseraTrustSetup >> provision: aMachineName deployment: aDeploymentName issuerMachine: anotherName root: aPublicKey [
+	"This machine's trust store, provisioned so for the first time, with one key pair at least."
+	| store |
+	store := self store.
+	store provisionRootKey: aPublicKey deployment: aDeploymentName utf8Encoded lineage: 1 machine: aMachineName utf8Encoded issuerMachine: anotherName utf8Encoded number: 1.
+	store keyNames isEmpty ifTrue: [ store makeKey ].
+	^ store
+]
+
+{ #category : #answers }
+TesseraTrustSetup >> requestLine: someFields [
+	^ 'issuer request ' , (self digestLine: (TesseraTce encode: someFields))
+]
+
+{ #category : #answers }
+TesseraTrustSetup >> rootLine: aPublicKey [
+	^ 'trust root ' , (self digestLine: aPublicKey)
+]
+
+{ #category : #initialization }
+TesseraTrustSetup >> setDisk: aDisk suite: aSuite [
+	disk := aDisk.
+	suite := aSuite
+]
+
+{ #category : #private }
+TesseraTrustSetup >> store [
+	^ TesseraTrustStore on: (TesseraTrustJournal onDisk: disk) suite: suite
+]
+
+{ #category : #files }
+TesseraTrustSetup >> write: aFileName kind: aString fields: someFields [
+	disk replace: aFileName bytes: (TesseraFileStore recordOf: (TesseraTce encode: { aString utf8Encoded. suite suiteNumber } , someFields))
+]

@@ -70,6 +70,46 @@ its data directory before it is answered, and a restart replays the records, so 
 answers on as it would have, as a durable journal outside image rollback does (§6.4.1 L1594). It
 is a test journal: no fault is injected into it, and a production journal is not part of Phase 0.
 
+## Giving a deployment its keys
+
+From TM7 on every machine of a deployment has a key pair of its own and a credential for it, which
+the deployment's **issuer** signed; the issuer's key is held by the identity authority's machine
+and certified by the **trust root** (§6.5.3). An operator makes them once, out of band, before
+anything runs (§7.1), with the steps of `TesseraTrustSetup`. The nodes and the authority below do
+not use them yet: that comes with their secured connections.
+
+Each step is a process of its own on the machine it belongs to, which ends when it is done:
+
+```sh
+manytalk run --project tessera --kernel corpus \
+    --build-dir <build> --data-dir <data> --keys-dir <keys> --eval "TesseraTrustSetup here <step>"
+```
+
+| Machine | Step | Carry to |
+|---|---|---|
+| root | `makeRoot` | `root.pub` to every machine |
+| authority | `makeIssuerFor: 'shop' machine: 'authority' root: 'root.pub'` | `issuer.req` to the root |
+| root | `certifyIssuer: 'issuer.req'` | `issuer.cert` to the authority |
+| authority | `beginIssuer: 'issuer.cert' voters: 3 leaseMillis: 3600000 homes: 1` | |
+| each node | `makeMachine: 'node-1' deployment: 'shop' issuerMachine: 'authority' root: 'root.pub'` | `node-1.req` to the authority |
+| authority | `admit: 'node-1.req' roles: { TesseraTrustRecords replicaOfGroup: 1 }` | `node-1.cred` to the node |
+| each node | `install: 'node-1.cred'` | |
+
+- **Compare two digests by eye.** `makeRoot` prints the digest of the trust root's public key, and
+  every step that takes `root.pub` prints it again: they must be the same, since a machine
+  believes whatever root it is given. `makeIssuerFor:…` and `certifyIssuer:` both print the digest
+  of the issuer's request: compare them before you carry `issuer.cert` back.
+- **The files you carry are public.** They stand in the data directories, each with a checksum,
+  and what matters in them is signed. A private key never leaves its keys directory.
+- **Keep the root apart.** Its machine needs no network, and its key signs one issuer. Put the
+  directory away afterwards: whoever has that key can name another issuer, and without it no new
+  issuer can be certified.
+- **A step may be run again**, after a stop or a mistake: it makes no second key, issuer or
+  credential. The authority's steps need its data directory, so they run while its process does
+  not.
+- **Back up the authority's data directory together with its keys.** Its journal is the only
+  record of which key each machine holds.
+
 ## Starting a group of three
 
 Choose seven free loopback ports: the authority's, three peer ports and three client ports,

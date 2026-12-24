@@ -25,7 +25,7 @@ TesseraAuthorityMain class >> authorityOn: aDisk deployment: someBytes voters: a
 		setDeployment: someBytes
 		machines: (TesseraAuthority machinesOf: aCount)
 		lease: aMillis * 1000
-		journal: (TesseraAuthorityJournal on: (TesseraFileStore node: 0 disk: aDisk prefix: 'authority' segmentBytes: 8388608 quota: TesseraAuthorityJournal quota) incarnation: 1).
+		journal: (self journalOn: aDisk).
 	authority ensureGenesisHomes: aHomeCount.
 	^ authority
 ]
@@ -42,4 +42,30 @@ TesseraAuthorityMain class >> runAuthority: aPort deployment: aName voters: aCou
 	Transcript show: 'tessera authority lease ' , ((lease at: 4) // 1000) printString , ' ms, margin ' , ((TesseraProfile leaseMarginMicrosFor: (lease at: 4)) // 1000) printString , ' ms, guard ' , ((lease at: 5) // 1000) printString , ' ms'; cr.
 	Transcript show: 'tessera authority ready'; cr.
 	^ TesseraNodeLoop run: { loop }
+]
+
+{ #category : #configuration }
+TesseraAuthorityMain class >> issuingAuthorityOn: aDisk suite: aSuite voters: aCount leaseMillis: aMillis [
+	"The authority of a deployment with keys (TesseraIssuingAuthority; TM7's slice 7e) over its machine's trust store and its journal in aDisk; at its first start the genesis is written, as authorityOn:deployment:voters:leaseMillis: writes it. Refused where the machine is not provisioned (TesseraTrustSetup)."
+	| store |
+	store := TesseraTrustStore on: (TesseraTrustJournal onDisk: aDisk) suite: aSuite.
+	store isProvisioned ifFalse: [ ^ TesseraAuthorityRefused new signal: 'this machine is not provisioned' ].
+	^ TesseraIssuingAuthority
+		store: store
+		machines: (TesseraAuthority machinesOf: aCount)
+		lease: aMillis * 1000
+		journal: (self journalOn: aDisk)
+]
+
+{ #category : #configuration }
+TesseraAuthorityMain class >> journalOn: aDisk [
+	"The authority's journal in aDisk's directory authority."
+	^ TesseraAuthorityJournal on: (TesseraFileStore node: 0 disk: aDisk prefix: 'authority' segmentBytes: 8388608 quota: TesseraAuthorityJournal quota) incarnation: 1
+]
+
+{ #category : #configuration }
+TesseraAuthorityMain class >> issuingAuthorityOn: aDisk suite: aSuite [
+	"The authority with keys that aDisk holds, as its genesis made it; refused where there is none."
+	(self journalOn: aDisk) size = 0 ifTrue: [ ^ TesseraAuthorityRefused new signal: 'no authority was begun here' ].
+	^ self issuingAuthorityOn: aDisk suite: aSuite voters: TesseraProfile leasesPerGroup leaseMillis: TesseraProfile leaseDurationMicros // 1000
 ]

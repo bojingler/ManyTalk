@@ -54,7 +54,7 @@ TesseraAuthority >> createHome [
 { #category : #trust }
 TesseraAuthority >> credentialBytes [
 	"My own credential, by which my statements verify."
-	^ credential signed
+	^ self credential signed
 ]
 
 { #category : #trust }
@@ -189,7 +189,7 @@ TesseraAuthority >> setDeployment: aDeployment machines: someMachineIds lease: a
 	deployment := aDeployment.
 	lineage := 1.
 	timeline := 1.
-	suite := TesseraOpenSuite open.
+	suite := self ownSuite.
 	issuerKey := 'TS-0 issuer' utf8Encoded.
 	mechanisms := #().
 	servingEpoch := 1.
@@ -268,7 +268,7 @@ TesseraAuthority >> applyGenesis: aRecord [
 	groupNumber := aRecord at: 6.
 	machines := (aRecord at: 7) asReadOnlyCopy.
 	leaseDuration := (aRecord at: 8) * 1000.
-	credential := TesseraCredential fromSigned: (self issueCredentialFor: 'authority-1' utf8Encoded roles: { TesseraTrustRecords identityAuthority } publicKey: 'TS-0 authority' utf8Encoded)
+	credential := self openCredential
 ]
 
 { #category : #journal }
@@ -404,8 +404,8 @@ TesseraAuthority >> statementOfGrant: aGrant [
 TesseraAuthority >> statementOfType: aType subject: aSubject fence: aFence body: aBody [
 	"A statement I sign as the authority (R9.3), with my machine's key and not the issuer's: subject [timelineId, homeId, group]."
 	^ suite
-		signRecord: (TesseraTrustRecords statementSuite: suite suiteNumber deployment: deployment lineage: lineage type: aType signer: credential identity subject: aSubject fence: aFence body: aBody)
-		key: (TesseraTrustSuite keyNameOfMachine: credential machineId)
+		signRecord: (TesseraTrustRecords statementSuite: suite suiteNumber deployment: deployment lineage: lineage type: aType signer: self credential identity subject: aSubject fence: aFence body: aBody)
+		key: self keyName
 ]
 
 { #category : #leases }
@@ -663,4 +663,40 @@ TesseraAuthority >> openSessionCount [
 TesseraAuthority >> closedRuns [
 	"The sessions closed at the authority, as their runs [[low, high], ...] in order (TesseraIdRuns tce), read-only, so that they cross actors: an inspection, answered while I am down too."
 	^ closedSessions tce
+]
+
+{ #category : #trust }
+TesseraAuthority >> credential [
+	"My machine's credential in the role of the identity authority, under which my statements verify."
+	^ credential
+]
+
+{ #category : #trust }
+TesseraAuthority >> keyName [
+	"The name of the private key of my credential: my machine's, and not the issuer's (§6.5.3, 'Trust descends in three steps')."
+	^ TesseraTrustSuite keyNameOfMachine: self credential machineId
+]
+
+{ #category : #trust }
+TesseraAuthority >> ownSuite [
+	"The trust suite I sign with: TS-0, which signs nothing, on a simulated group and inside one image. The authority of a process has its machine's (TesseraIssuingAuthority)."
+	^ TesseraOpenSuite open
+]
+
+{ #category : #trust }
+TesseraAuthority >> openCredential [
+	"The credential my genesis gives me under TS-0: of the machine authority-1, epoch 1."
+	^ TesseraCredential fromSigned: (self issueCredentialFor: 'authority-1' utf8Encoded roles: { TesseraTrustRecords identityAuthority } publicKey: 'TS-0 authority' utf8Encoded)
+]
+
+{ #category : #trust }
+TesseraAuthority >> deployment [
+	"The deployment's identifier (bytes)."
+	^ deployment
+]
+
+{ #category : #trust }
+TesseraAuthority >> lineage [
+	"The recovery lineage I serve."
+	^ lineage
 ]

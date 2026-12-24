@@ -5950,3 +5950,31 @@ make a deployment's keys, and the processes' use of both, come next.
   first record answered no entries instead of a fault, in the files' store and in the memory's.
   Nothing was overwritten, since the first write was refused, but a process began as if it had no
   past. Both signal now.
+
+## Implementation notes of slice 7e, second part (the issuing authority and the operator's steps; TM7; 2026-12-24)
+
+The issuer exists as a program from here on: a trust root on a machine of its own, an identity
+authority that holds the issuer's key, and machines whose first credential an operator carries to
+them. [deploying.md](../../tessera/docs/deploying.md) has the steps.
+
+- **A class of its own for the authority with keys.** `TesseraIssuingAuthority` inherits every act
+  of `TesseraAuthority` and answers five things otherwise: its suite, its credential, the name of
+  its key, its floor and records 91 to 102. A simulated world's authority keeps TS-0 and its journal
+  as they were, so recorded histories do not change.
+- **One journal.** The issuer's records stand among the authority's, so that one replay rebuilds
+  both and the epochs are measured on the one clock that goes on over a restart. No record depends
+  on two journals: this machine's own credential is recorded by the issuer first, and its trust
+  store is brought up to it at every start.
+- **Two keys on the authority's machine.** `issuer` signs credentials and floors, the machine's own
+  key signs statements; no statement verifies under the issuer's key.
+- **The operator's steps are repeatable.** A step that stopped is run again and completes what is
+  missing. A test stops the authority's process before each of its changes to the disk. It found a
+  start that refused for ever, between the issuer's first record and its own machine's enrollment;
+  the start makes that record now.
+- **What is compared by eye** is what no signature can show: which trust root a machine is given,
+  and which request the root signs. Everything else the operator carries is judged as a peer's
+  message is.
+- **The trust root certifies one issuer in its directory** and refuses a second request, so that a
+  mistake does not make two authorities of one lineage.
+- **Issued out of band is on record as such** (`how` 5 in record 94), so that an operator can see
+  later which machines never enrolled over a connection.
