@@ -7,9 +7,10 @@ handler may handle — fall back, retry, report — and that, left unhandled, en
 a failure, not with cancellation; its own observers then see that failure, never a cancellation
 it did not receive. Future >> exception answers me without signalling me. Cancellation directed
 at the observer itself still arrives as cancellation: when one is pending as the observer finds
-its producer cancelled, it is delivered instead of me. I grant no cancellation authority. My
-escape schema carries the description, a read-only object admissible for repeated observation,
-as a surviving reference. ProducerCancelled on: aDescription builds me."
+its producer cancelled, it is delivered instead of me — but not inside a cleanup block, where a
+request is deferred and I am signalled whatever is pending (§9.3, Example47ObservingInACleanup). I
+grant no cancellation authority. My escape schema carries the description, a read-only object
+admissible for repeated observation, as a surviving reference. ProducerCancelled on: aDescription builds me."
 Class {
 	#name : #ProducerCancelled,
 	#superclass : #Error,

@@ -22,6 +22,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **`TaskScope >> isCancelled` and `recordedOutcome`** (§10.9): whether the scope carries a
   cancellation, and what it recorded: `#successful`, `#failed`, `#cancelled` or
   `#cancelledByOwner`, `nil` before it has settled.
+- **`CapabilityUnavailable`, and `Transaction atomicWaiting:` that signals it** (§16.9.1;
+  R-21.1-09). Condition waits are an optional capability that ManyTalk does not provide. The entry
+  of a waiting transaction is now refused by an error of its own, inside a transaction and outside
+  one, and its block is not evaluated; it was a `MessageNotUnderstood`. The specification leaves the
+  error open, so the category is ManyTalk's until §4.11.4 names one.
+- **Eight programming-model examples of §33.6** (E-33.6-39, -40, -41, -45, -47, -50, -53, -55), each
+  with a page in `docs/programming-model/`: the wrapped private result, a cleanup block that waits
+  while cancellation is requested, the handler for a scope failure, a copy that fails, a cancelled
+  producer observed in a cleanup block, `outer` beside `pass`, an owner that cancels its scope, and
+  an initialization rule with an external effect. The comments of `parallelCollect:`,
+  `parallelReduceFixed:initial:`, `parallelReduce:initial:` and `ScopedResult >> value` show the
+  wrapped private result, a mistake that the operation does not report, and what to write instead.
 
 ### Changed
 

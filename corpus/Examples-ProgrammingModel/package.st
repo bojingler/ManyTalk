@@ -49,7 +49,12 @@ failures under two schedules, each in position order; §20.12.4). Stage 8 (ADR-0
 adds 20 (Example20Level0SuffixRecovery: a bookkeeper's closing run in standard Smalltalk under
 manytalk --level0=broad, its published balance kept and its later statement recomputed after an
 interfering deposit recovers the suffix, and the same answer without Level 0), a skeleton whose
-tests skip until WS-L2.1's chain has merged and WS-D9.2 fills it. Children never capture the test
+tests skip until WS-L2.1's chain has merged and WS-D9.2 fills it. 0.10.0 adds, of the examples 31 to 59
+that the specification's revision of 2026-12-24 requires, those whose facilities exist: 39
+(Example39WrappedPrivateResult), 40 (Example40CleanupWaits), 41 (Example41ScopeFailureHandler), 45
+(Example45CopyThatFails, with the fixture ExampleDraft), 47 (Example47ObservingInACleanup), 50
+(Example50OuterAndPass), 53 (Example53OwnerCancelsItsScope) and 55 (Example55RuleWithAnEffect).
+Children never capture the test
 case: they report through SharedStorage cells and class-side helpers (ADR-018 B.4), and lendable
 data lives in an explicit OwnedRegion. The remaining examples arrive with the milestones that
 bring their facilities (docs/roadmap.md). Beside the numbered examples, ExampleWorkOverAReceiver
@@ -60,4 +65,4 @@ ExampleForgettingRegistry (slice WS-W2.1, ADR-023 E.1, with the fixtures Example
 ExampleDocument) documents another: a registry of identity objects that forgets them, a
 WeakIdentitySet of the documents a process has open, which a collection clears of the ones nothing
 else holds, its test forcing the collection."
-Package { #name : #'Examples-ProgrammingModel', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transactions' ] }
+Package { #name : #'Examples-ProgrammingModel', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transactions', #'Kernel-Transfer' ] }

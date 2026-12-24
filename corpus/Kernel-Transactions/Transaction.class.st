@@ -129,6 +129,10 @@ globals, ADR-014) are read as they are. The kernel's own compound updates run as
 AtomicSharedQueue's sides of many producers or consumers; the programming-model examples 16 to 19
 show what crosses an abort boundary.
 
+Condition waits (§16.9) are an optional capability that is not provided: atomicWaiting:, the entry of
+a transaction that waits until what it has read has changed, signals CapabilityUnavailable before
+effect, its block not evaluated.
+
 What is built. M5 (ADR-019 R): atomic: over owner-only state (WS-T1.1), TL2 and the internal
 retry (WS-T1.2), the effect gate, the boundary's rule for exceptions, afterCommit: and code
 changes dooming attempts (WS-T1.3), the failure export and reconstruction (WS-X1.1, WS-X1.2),
@@ -198,6 +202,15 @@ Transaction class >> atomicNested: aBlock [
 	Unlike a nested atomic:, which runs in place (§18.1), the handler here meets the state
 	before the block, never its partial writes."
 	^ self privateAtomicNested: aBlock
+]
+
+{ #category : #running }
+Transaction class >> atomicWaiting: aBlock [
+	"The entry of a waiting transaction, which may wait until what it has read has changed (§16.9.2).
+	Condition waits are an optional capability that ManyTalk does not provide, so I refuse before
+	effect, inside a transaction as outside one: aBlock is not evaluated (§16.9.1). To wait for a
+	change of state, use a future, a task or an actor outside a transaction (§16.6)."
+	^ CapabilityUnavailable signal: 'condition waits are not provided: atomicWaiting: evaluates nothing'
 ]
 
 { #category : #private }

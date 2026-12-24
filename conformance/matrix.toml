@@ -6010,7 +6010,7 @@ source = "spec/foundation_specification.md:15120"
 class = "I"
 applies_to = "resource-failure injection"
 stage = 8
-tests = ["Conformance-Exhaustion.ConformanceExhaustionTest>>testASendAtExhaustionIsAResourceFailureBeforeAcceptance", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAWaitingSendDoesNotWaitForRuntimeResources", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeEndpointAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeRegionAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeSharedStorageAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureAfterChildAcceptanceSettlesSafely", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnAdmissionFailureAfterAPublishedEffectPreservesThePrefix", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnApplicationFailureAfterAPublishedEffectIsSignalledAfterIt", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testCollectionAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testHandoffAssemblyFailureClaimsNothingAndDiscardsEveryUnit", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testNestedLeaseReturnCompletesUnderAnInjectedProbe", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testScopeAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testAMembersEncodingExhaustionLeavesAMinimalEntry", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionDeliversTheReservedFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionDeliversTheReservedFailure", "mt-conformance::lease_rows::nested_return_allocates_nothing"]
+tests = ["Conformance-Exhaustion.ConformanceExhaustionTest>>testASendAtExhaustionIsAResourceFailureBeforeAcceptance", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAWaitingSendDoesNotWaitForRuntimeResources", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeEndpointAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeRegionAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeSharedStorageAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureAfterChildAcceptanceSettlesSafely", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnAdmissionFailureAfterAPublishedEffectPreservesThePrefix", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnApplicationFailureAfterAPublishedEffectIsSignalledAfterIt", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAFailedOperandDeliveryIsAnOperationLevelFailure", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testCollectionAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testHandoffAssemblyFailureClaimsNothingAndDiscardsEveryUnit", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testNestedLeaseReturnCompletesUnderAnInjectedProbe", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testScopeAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testAMembersEncodingExhaustionLeavesAMinimalEntry", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionDeliversTheReservedFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionDeliversTheReservedFailure", "mt-conformance::lease_rows::nested_return_allocates_nothing"]
 status = "planned"
 notes = "Re-staged 4 -> 8 (ADR-018 review): every scenario of §27.6.10 includes row 3 (stage 5) and row 6 (stage 8). Rows 1 and 2 passed at stage 2; rows 4, 5 and 7 are stage 4 as X-27.6.10-04, -05 and -07. Revision of 2026-12-24: §27.6.10 has two more scenarios (X-27.6.10-09 and X-27.6.10-10) without a test, so the row is planned again until its tests include theirs."
 
@@ -8919,8 +8919,8 @@ group = "exhaustion"
 text = "At operand delivery in a reduction → An operation-level failure: the consuming invocation settles as cancelled without running, the producing invocations keep their established outcomes, and every grant returns (§12.6)"
 source = "spec/foundation_specification.md:12867"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAFailedOperandDeliveryIsAnOperationLevelFailure"]
+status = "planned"
 notes = "A fault-injection row: its test belongs in Conformance-Exhaustion, which the stage-6 gate runs in the fault-injection build in both modes and judges with stages 1 to 6."
 
 [[requirement]]
@@ -9274,8 +9274,8 @@ group = "programming-model"
 text = "The wrapped private result: a callback result that is rejected when it is returned directly, and that is delivered unchecked and unusable when it is returned inside an object of the callback’s default allocation lease, as specified below"
 source = "spec/foundation_specification.md:14211"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example39WrappedPrivateResult>>testTheWrappedPrivateResult"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-40"
@@ -9283,8 +9283,8 @@ group = "programming-model"
 text = "A cleanup block that waits while cancellation is requested for its process: the wait and the cleanup block completing, and the cancellation delivered after the block (§8.4)"
 source = "spec/foundation_specification.md:14212"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example40CleanupWaits>>testTheWaitAndTheCleanupCompleteBeforeTheCancellation"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-41"
@@ -9292,8 +9292,8 @@ group = "programming-model"
 text = "A handler for a scope failure that runs when a child fails, and that does not run when a cancellation of the owner was accepted during the join (§8.9)"
 source = "spec/foundation_specification.md:14213"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example41ScopeFailureHandler>>testTheHandlerRunsForAFailedChildAndNotForACancelledOwner"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-42"
@@ -9310,9 +9310,11 @@ id = "E-33.6-43"
 group = "programming-model"
 text = "`parallelCollectTransfer:` invoked while a shared region is selected: the rejection before any callback runs, beside `parallelCollect:` under the same selection and beside the same operation with a region of the invoking execution selected around it (§11.9.9)"
 source = "spec/foundation_specification.md:14215"
-stage = 1
+stage = 10
+awaits = "direct shared allocation by children"
 tests = []
 status = "missing"
+notes = "The leg of parallelCollect: with a shared region selected needs what the row awaits. ConformanceTransferCollectionTest shows the other two: the refusal before any callback (F-34.3-537) and the operation with a region of the invoker's own selected (F-34.3-539)."
 
 [[requirement]]
 id = "E-33.6-44"
@@ -9330,8 +9332,8 @@ group = "programming-model"
 text = "A field-for-field copy that fails, beside a `copy` whose hook fails after it: no object in the first case, and in the second a complete ordinary object that the operation does not answer (§28.2)"
 source = "spec/foundation_specification.md:14217"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example45CopyThatFails>>testACopyThatFailsAndAHookThatFailsAfterACopy"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-46"
@@ -9349,8 +9351,8 @@ group = "programming-model"
 text = "A cleanup block that observes a cancelled producer with `value`, beside the same cleanup block with `awaitOutcome`: the cancelled-producer condition signaled and the rest of the block skipped in the first, and the description returned in the second, also while a cancellation of the observer is pending or under way (§9.3)"
 source = "spec/foundation_specification.md:14219"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example47ObservingInACleanup>>testValueEndsTheCleanupAndAwaitOutcomeDoesNot"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-48"
@@ -9378,8 +9380,8 @@ group = "programming-model"
 text = "An enclosing handler that resumes an exception forwarded with `outer`, beside one forwarded with `pass`: the forwarding handler continuing with the value in the first, and the signal expression returning it in the second (§5.5.5)"
 source = "spec/foundation_specification.md:14222"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example50OuterAndPass>>testTheResumptionArrivesInTheForwardingHandlerOrAtTheSignal"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-51"
@@ -9406,8 +9408,8 @@ group = "programming-model"
 text = "An owner that observes the result of one child, cancels the scope, joins, and continues with that result, beside an owner whose own cancellation is accepted while it joins: the join returning in the first, and the owner ending as cancelled in the second (§10.5)"
 source = "spec/foundation_specification.md:14225"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example53OwnerCancelsItsScope>>testTheOwnersCancelIsContainedAndItsOwnCancellationIsNot"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-54"
@@ -9425,8 +9427,8 @@ group = "programming-model"
 text = "A process-local binding whose initialization rule performs an external effect, first read outside a transaction, beside the same binding first read inside one: the binding initialized in the first, and `TransactionEffectError` inside the rule with the binding still uninitialized in the second (§6.4)"
 source = "spec/foundation_specification.md:14227"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example55RuleWithAnEffect>>testTheFirstReadOutsideAndInsideATransaction"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-56"
@@ -9665,9 +9667,8 @@ group = "staged-conformance"
 text = "Condition waits are an optional capability the statement leaves out: the waiting entry form atomicWaiting: is refused before effect with an error of its own, its block not evaluated"
 source = "spec/foundation_specification.md:9238"
 stage = 1
-tests = []
-status = "missing"
-notes = "The refusal is not built yet."
+tests = ["Conformance-Statement.StagedConformanceTest>>testAWaitingTransactionIsRefusedBeforeEffect"]
+status = "planned"
 
 [[requirement]]
 id = "R-21.1-10"

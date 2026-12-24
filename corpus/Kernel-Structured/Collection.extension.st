@@ -18,7 +18,22 @@ Collection >> parallelCollect: aBlock [
 	is validated at its turn against what its predecessors did and runs again when they contradict
 	what it read, so the outcome is the one of input order (ADR-020 J.2–J.3). A plan that lends or
 	issues authority grants it there transaction-locally, for the transaction, each invocation's
-	grants returned at its establishment (ADR-020 H.2, I.6)."
+	grants returned at its establishment (ADR-020 H.2, I.6).
+
+	A result is examined, what it reaches is not (§4.21.5, §7.5). An object of a region that the
+	callback created is refused as a result, and wrapping it only makes the refusal late:
+
+		direct := items parallelCollect: [ :item |
+			OwnedRegion create allocateDuring: [ Widget on: item ] ].
+		wrapped := items parallelCollect: [ :item |
+			{ OwnedRegion create allocateDuring: [ Widget on: item ] } ].
+
+	direct signals CollectionFailure, a BoundaryViolation at each position that failed. wrapped succeeds, and
+	every access to a widget is an OwnershipError for good: its region ended with the callback. It
+	is not an AccessSuspended, which a retry can cure. Write instead: no region, so that the widget
+	lies under the callback's default allocation lease and is the invoker's; or
+	parallelCollectTransfer: with TransferResult build:, which examines every member of a unit; or
+	answer a completed value (§33.6; Example39WrappedPrivateResult)."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #collect plan: nil
 ]
@@ -78,7 +93,17 @@ Collection >> parallelReduceFixed: aBlock initial: anObject [
 	admissible to a combining invocation all the same (§11.2). Inside a transaction each combining invocation is a closed child
 	transaction, established in the tree's left-to-right postorder (§12.5, §20.1; ADR-020 H.1); a
 	node starts once its two operands are established results, ahead of unrelated earlier nodes
-	within the speculation window (ADR-020 K.4, J.2)."
+	within the speculation window (ADR-020 K.4, J.2).
+
+	An operand and the answer are examined, what they reach is not, as a result of
+	parallelCollect:, whose comment gives the forms to write instead (§4.21.5, §33.6):
+
+		[ :left :right | OwnedRegion create allocateDuring: [ Sum of: left and: right ] ]
+		[ :left :right | { OwnedRegion create allocateDuring: [ Sum of: left and: right ] } ]
+
+	The first fails its node with BoundaryViolation, and the reduction with ReductionFailure. The
+	second succeeds, and whoever opens the array, the next node or the invoker, meets an
+	OwnershipError at the sum that is no AccessSuspended and that no retry cures."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateReduce: aBlock initial: anObject structure: #fixedTree plan: nil
 ]
@@ -94,7 +119,14 @@ Collection >> parallelReduceFixed: aBlock initial: anObject under: aPlan [
 Collection >> parallelReduce: aBlock initial: anObject [
 	"Reduce under the associative contract (§12.4): aBlock must be associative, and the runtime
 	chooses a tree that preserves leaf order — the fixed tree in M4 (ADR-018 F.6). Inside a
-	transaction as parallelReduceFixed:initial: (§12.5; ADR-020 H.1)."
+	transaction as parallelReduceFixed:initial: (§12.5; ADR-020 H.1). As there, an object of a
+	region that aBlock created is refused as a result with BoundaryViolation, and inside an array it
+	is delivered and signals OwnershipError at its first use:
+
+		[ :left :right | OwnedRegion create allocateDuring: [ Sum of: left and: right ] ]
+		[ :left :right | { OwnedRegion create allocateDuring: [ Sum of: left and: right ] } ]
+
+	Create no region, or answer a value (§4.21.5, §33.6; parallelCollect:)."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateReduce: aBlock initial: anObject structure: #associative plan: nil
 ]

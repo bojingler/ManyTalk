@@ -2,7 +2,7 @@
 
 Spec §33.6 requires the corpus to document 30 programming-model examples with executable code — 27
 since the revision of 2026-10-19 withdrew 13, 27 and 28 with the redelegation depth, keeping their
-numbers. Each
+numbers —, and since the revision of 2026-12-24 examples 31 to 59 as well. Each
 example is a class in `corpus/Examples-ProgrammingModel/`: a `TestCase` whose class comment is the
 documentation and whose test method is the executable example, carrying the `<conforms: 'E-33.6-nn'>`
 pragma of its matrix row. The narrative documents in this directory add the longer explanation.
@@ -92,6 +92,17 @@ answers, and what to write (§1.11; ADR-042; `ArrayLiteralTest` in `corpus/Confo
 | 28 | *Withdrawn (revision of 2026-10-19): allocation redelegation has no depth bound* | — | — | withdrawn |
 | 29 | [Minimal safe failure delivery and authority return under allocator exhaustion](29-minimal-failure-under-exhaustion.md) | 4 | M4 | executable (`Example29MinimalFailureUnderExhaustion`; needs `--features fault-injection`) |
 | 30 | [Graph growth under a structured child's default allocation lease, without an allocation plan](30-default-allocation-growth.md) | 4 | M4 | executable (`Example30DefaultAllocationGrowth`) |
+| 39 | [The wrapped private result: refused when returned directly, delivered and unusable when returned inside an array](39-wrapped-private-result.md) | 1 | 0.10.0 | executable (`Example39WrappedPrivateResult`) |
+| 40 | [A cleanup block that waits while cancellation is requested for its process](40-cleanup-that-waits.md) | 1 | 0.10.0 | executable (`Example40CleanupWaits`) |
+| 41 | [A handler for a scope failure, which runs for a failed child and not for a cancelled owner](41-scope-failure-handler.md) | 1 | 0.10.0 | executable (`Example41ScopeFailureHandler`) |
+| 45 | [A field-for-field copy that fails, beside a `copy` whose hook fails after it](45-copy-that-fails.md) | 1 | 0.10.0 | executable (`Example45CopyThatFails`) |
+| 47 | [A cleanup block that observes a cancelled producer with `value`, beside one with `awaitOutcome`](47-observing-in-a-cleanup.md) | 1 | 0.10.0 | executable (`Example47ObservingInACleanup`) |
+| 50 | [An exception forwarded with `outer`, beside one forwarded with `pass`, under a handler that resumes](50-outer-and-pass.md) | 1 | 0.10.0 | executable (`Example50OuterAndPass`) |
+| 53 | [An owner that cancels its scope and goes on, beside an owner that is cancelled while it joins](53-owner-cancels-its-scope.md) | 1 | 0.10.0 | executable (`Example53OwnerCancelsItsScope`) |
+| 55 | [A process-local binding whose rule has an external effect, first read outside and inside a transaction](55-rule-with-an-effect.md) | 1 | 0.10.0 | executable (`Example55RuleWithAnEffect`) |
+
+The revision of 2026-12-24 added examples 31 to 59. Those not in the table wait for a facility that
+is not built yet: `docs/coverage.md` lists their rows, E-33.6-31 to E-33.6-59, with their stage.
 
 Conventions for a new example: class `ExampleNN<Topic>` in `corpus/Examples-ProgrammingModel/`,
 fixtures named `Example<Topic>...` (a pattern the specification names keeps its name: `TreeBuilder`), a class comment that explains the behaviour with the spec

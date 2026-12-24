@@ -36,7 +36,18 @@ ScopedResult class >> new [
 { #category : #observing }
 ScopedResult >> value [
 	"The fork's result once the fork has settled, waiting for it before (a cancellation point);
-	NoResult for a failed or cancelled fork (§10.3)."
+	NoResult for a failed or cancelled fork (§10.3).
+
+	The result was examined when the fork settled, what it reaches was not (§4.21.5, §7.5):
+
+		scope fork: [ OwnedRegion create allocateDuring: [ Widget new ] ]
+		scope fork: [ { OwnedRegion create allocateDuring: [ Widget new ] } ]
+
+	The first fork fails with BoundaryViolation, and I signal NoResult. The second succeeds, I answer
+	the array, and every access to its widget is an OwnershipError for good, since the region ended
+	with the fork. An AccessSuspended is another matter: what I answered is still lent to a sibling
+	and comes back. Write instead: no region, so that the widget is the owner's; or a completed value;
+	or, for a unit of its own, parallelCollectTransfer: (§33.6; Example39WrappedPrivateResult)."
 	<primitive: #scopedResultValue>
 	^ self primitiveFailed
 ]

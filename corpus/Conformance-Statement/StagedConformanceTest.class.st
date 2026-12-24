@@ -37,7 +37,8 @@ current:
   WS-E9.2 (cut from 0.1) —, and server.cancelConnection, a control of the listener since WS-E8.4,
   answers unavailable without one and #notFound for a pid it does not hold, reaching no other
   process's context;
-- R-21.1-09, condition waits: refused before effect; the refusal is still to be built;
+- R-21.1-09, condition waits: Transaction atomicWaiting: signals CapabilityUnavailable, inside a
+  transaction and outside one, its block not evaluated;
 - R-21.1-10, the paths and variants of §34.3 that ManyTalk uses, what it leaves out and what it does
   not meet yet, as three Arrays of Symbols that name nothing twice.
 
@@ -222,6 +223,35 @@ StagedConformanceTest >> testBecomeRefusesBeforeEffect [
 	self should: [ 3 become: 4 ] raise: Error.
 	self assert: 3 + 4 equals: 7.
 	self assert: #refused equals: StagedConformance current become
+]
+
+{ #category : #tests }
+StagedConformanceTest >> testAWaitingTransactionIsRefusedBeforeEffect [
+	"R-21.1-09 (§16.9.1): condition waits are a capability the statement leaves out, and
+	Transaction atomicWaiting: signals CapabilityUnavailable — an Error of its own, neither
+	MessageNotUnderstood nor TransactionEffectError — without evaluating its block: outside a
+	transaction, inside one, where the attempt goes on and commits after handling it, and unhandled
+	in one, which aborts and delivers the same class outside."
+	<conforms: 'R-21.1-09'>
+	| ran cell var answer |
+	ran := OrderedCollection new.
+	cell := SharedStorage size: 1 initial: #before.
+	answer := [ Transaction atomicWaiting: [ ran add: #outside ] ] on: Error do: [ :e | e return: e class ].
+	self assert: answer == CapabilityUnavailable.
+	self deny: Transaction isActive.
+	answer := Transaction atomic: [ | refused |
+		refused := [ Transaction atomicWaiting: [ ran add: #inside ] ] on: Error do: [ :e | e return: e class ].
+		cell at: 1 put: #committed.
+		refused ].
+	self assert: answer == CapabilityUnavailable.
+	self assert: #committed equals: (cell at: 1).
+	answer := [ Transaction atomic: [
+		cell at: 1 put: #discarded.
+		Transaction atomicWaiting: [ ran add: #unhandled ] ] ] on: Error do: [ :e | e return: e class ].
+	self assert: answer == CapabilityUnavailable.
+	self assert: #committed equals: (cell at: 1).
+	self assert: ran isEmpty.
+	self assert: (StagedConformance current leftOut includes: #'condition waits')
 ]
 
 { #category : #tests }

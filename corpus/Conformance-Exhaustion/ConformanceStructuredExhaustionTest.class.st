@@ -5,7 +5,7 @@ atomic plan accepts nothing of the plan (C-6-012), a materialisation failure aft
 collection's admission is an operation-level failure whose unstarted invocations settle
 cancelled without running (C-6-013) and whose transfer results are all disposed of (C-6-014),
 a reduction whose node cannot be given its operands fails at the operation's level and keeps what
-the operands' producers did (F-34.3-407, §12.6),
+the operands' producers did, every grant returned (F-34.3-407, X-27.6.10-10, §12.6),
 a failure while a transfer collection assembles its result claims nothing and discards every
 escrowed unit (X-27.6.10-04), a nested lease return completes descendant-first under an injected
 probe (X-27.6.10-05), and a failure while the aggregate is built delivers the operation's
@@ -277,21 +277,32 @@ ConformanceStructuredExhaustionTest >> testPostAdmissionFailureDisposesOfEveryTr
 { #category : #tests }
 ConformanceStructuredExhaustionTest >> testAFailedOperandDeliveryIsAnOperationLevelFailure [
 	<conforms: 'F-34.3-407'>
-	| cells inside var failure var seen |
+	<conforms: 'X-27.6.10-10'>
+	<conforms: 'F-34.3-142'>
+	| cells inside data lent range before var failure var seen |
 	"§34.3 'resource failure at operand delivery reported as an operation-level failure, with the
 	producing invocations' outcomes and contributions retained and no combining failure reported'
 	(§12.6 'Operand delivery', §12.7; Companion §4.5, §4.6): over the leaves 0, 1, 2, 3 the nodes
 	(0 1) and (2 3) succeed, and the root node, the third to start, cannot be given its operands.
 	Outside a transaction the reduction fails with one operation-level failure and no combining
 	one, what the producers wrote remains, and the root node never ran. Inside a transaction the
-	parent's handler finds both producers' writes in its attempt, and its commit publishes them."
+	parent's handler finds both producers' writes in its attempt, and its commit publishes them.
+	§27.6.10 'the consuming invocation settles as cancelled without running, the producing
+	invocations keep their established outcomes, and every grant returns': every node borrows data
+	read-only, the root node from the admission on (§12.6). Afterwards the ledger holds what it held
+	before, and the invoker writes data, inside the transaction too."
+	data := OwnedRegion create.
+	lent := data allocateDuring: [ Array with: 0 ].
+	range := data registerRangeOf: lent from: 1 length: 1.
+	before := self footprint.
 	cells := SharedStorage size: 3 initial: #none.
 	self failAt: #afterChildAcceptance class: #application operation: #collectionInvoke nth: 3 during: [
 		failure := [ #(1 2 3)
 			parallelReduceFixed: [ :left :right |
 				cells at: (left = 0 ifTrue: [ 1 ] ifFalse: [ left = 2 ifTrue: [ 2 ] ifFalse: [ 3 ] ]) put: #written.
-				left + right ]
-			initial: 0 ]
+				left + right + (lent at: 1) ]
+			initial: 0
+			under: (BorrowRequest readOnly: range) ]
 			on: ReductionFailure
 			do: [ :f | f return: f ] ].
 	self assert: failure failures isEmpty.
@@ -299,19 +310,25 @@ ConformanceStructuredExhaustionTest >> testAFailedOperandDeliveryIsAnOperationLe
 	self assert: #applicationExhaustion equals: failure operationFailures first reason.
 	self assert: failure cancellation notNil.
 	self assert: #(#written #written #none) asArray equals: ((1 to: 3) collect: [ :i | cells at: i ]) asArray.
+	self assert: (self operationRecordsOf: before) equals: (self operationRecordsOf: self footprint).
+	lent at: 1 put: 0.
 	inside := SharedStorage size: 3 initial: #none.
 	self failAt: #afterChildAcceptance class: #application operation: #collectionInvoke nth: 3 during: [
 		seen := Transaction atomic: [ | caught |
 			caught := [ #(1 2 3)
 				parallelReduceFixed: [ :left :right |
 					inside at: (left = 0 ifTrue: [ 1 ] ifFalse: [ left = 2 ifTrue: [ 2 ] ifFalse: [ 3 ] ]) put: #written.
-					left + right ]
-				initial: 0 ]
+					left + right + (lent at: 1) ]
+				initial: 0
+				under: (BorrowRequest readOnly: range) ]
 				on: ReductionFailure
 				do: [ :f | f return: f ].
+			lent at: 1 put: #writtenAfterwards.
 			{ caught failures size. caught operationFailures size. inside at: 1. inside at: 2. inside at: 3 } ] ].
 	self assert: #(0 1 #written #written #none) asArray equals: seen.
-	self assert: #(#written #written #none) asArray equals: ((1 to: 3) collect: [ :i | inside at: i ]) asArray
+	self assert: #(#written #written #none) asArray equals: ((1 to: 3) collect: [ :i | inside at: i ]) asArray.
+	self assert: (self operationRecordsOf: before) equals: (self operationRecordsOf: self footprint).
+	self assert: #writtenAfterwards equals: (lent at: 1)
 ]
 
 { #category : #tests }
