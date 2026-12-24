@@ -1,7 +1,8 @@
 "The rows of §34.3 on restarts in one process and on what outer and pass signal (spec §5.5; ADR-040 A,
 B, D and E): the choice of a named restart (F-34.3-628, F-34.3-629, F-34.3-642), the standard restart
 #resume beside an application's of that name (F-34.3-630 to F-34.3-632), forwarding (F-34.3-633 to
-F-34.3-638), and a signal raised while another is handled (F-34.3-639, F-34.3-640). Restarts and other
+F-34.3-638), a signal raised while another is handled (F-34.3-639, F-34.3-640), and a copy of a signalled
+exception, which has neither its signal nor its restarts (§28.2, F-34.3-623). Restarts and other
 processes, cancellation and transactions are ConformanceRestartExitTest's.
 
 A test writes the places it passes into a log; resume:by: resumes in the two ways that §5.5.5 calls
@@ -34,6 +35,12 @@ ConformanceRestartTest >> namesOf: anException [
 ConformanceRestartTest >> selectionErrorOf: aBlock [
 	"The name that a RestartSelectionError of aBlock carries, or #none."
 	^ [ aBlock value. #none ] on: RestartSelectionError do: [ :e | e return: e restartName ]
+]
+
+{ #category : #fixtures }
+ConformanceRestartTest >> faultOf: aBlock [
+	"The name of the class of the error that aBlock signals, or #none."
+	^ [ aBlock value. #none ] on: Error do: [ :e | e return: e class name asSymbol ]
 ]
 
 { #category : #'tests - invocation' }
@@ -430,4 +437,43 @@ ConformanceRestartTest >> testTheDefaultActionAfterOuterAnswersThere [
 				value + 10 ].
 		self assert: (row at: 2) equals: result.
 		self assert: (row at: 3) asArray equals: log asArray ]
+]
+
+{ #category : #'tests - copies' }
+ConformanceRestartTest >> testACopyMadeInAHandlerIsNoSignal [
+	<conforms: 'F-34.3-623'>
+	"§34.3 'a copy of an exception made inside its handler being an unsignaled exception: resume:,
+	return:, and retry sent to the copy failing without effect on the original signal, no restart of
+	the original signal visible or invocable through the copy, and the original handler completing
+	normally afterwards' (§28.2): each fails with CannotReturn (§5.5.6). Nothing is unwound: the
+	ensure: runs when the handler completes, and the protected block has been entered once. The copy
+	has the text and no signaller's context; a deep copy is no other. Signalling the copy is a new
+	signal, handled by its own handler."
+	{ Warning. Error } do: [ :class |
+		#(#copy #deepCopy) do: [ :selector | | log result |
+			log := OrderedCollection new.
+			result := [ [ [ log add: #entered. class signal: 'the original'. log add: #late ] ensure: [ log add: #ensure ] ]
+					withRestart: #use
+					do: [ :given | log add: #restart. given ] ]
+				on: class
+				do: [ :e | | copy context |
+					context := e signalerContext.
+					copy := e perform: selector.
+					self deny: copy == e.
+					self assert: class equals: copy class.
+					self assert: 'the original' equals: copy messageText.
+					self assert: copy signalerContext isNil.
+					self assert: copy signalContext isNil.
+					{ [ copy resume: 1 ]. [ copy return: 1 ]. [ copy retry ]. [ copy restarts ]. [ copy hasRestart: #use ].
+					  [ copy invokeRestart: #use with: 1 ]. [ copy invokeRestart: #resume with: 1 ] } do: [ :each |
+						self assert: #CannotReturn equals: (self faultOf: each) ].
+					self assert: 9 equals: ([ copy signal ] on: class do: [ :again | again return: 9 ]).
+					self assert: #(#entered) asArray equals: log asArray.
+					self assert: context notNil.
+					self assert: e signalerContext == context.
+					self assert: (e hasRestart: #use).
+					log add: #handled.
+					e return: 7 ].
+			self assert: 7 equals: result.
+			self assert: #(#entered #handled #ensure) asArray equals: log asArray ] ]
 ]

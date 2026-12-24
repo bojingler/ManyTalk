@@ -31,7 +31,8 @@ result is the value of signal. The control transfers are primitives of the inter
 per-exception handler bookkeeping is runtime-protected state, not an instance variable.
 signalContext is the activation that sent signal, or nil where the exception lies in another
 owner's storage that the signaller writes under a lease (a settled child's exception, §4.21.9): no
-context enters that owner's graph. cause is the exception the receiver was
+context enters that owner's graph. A copy of a signalled exception is unsignaled and has none
+(§28.2). cause is the exception the receiver was
 signalled because of (signal:cause:, cause:), nil otherwise; like signalContext it is a
 runtime-handled exception-control field (§19.11.1) that escape schemas do not declare, and the
 trusted encoder encodes the chain into a FailureDescription under the schema's causalLimit,
@@ -406,6 +407,26 @@ Exception >> tag: anObject [
 	(self class whichClassIncludesSelector: #tag) == Exception ifFalse: [
 		^ InvalidArgument signal: self class name , ' answers a tag of its own: tag: cannot set it' ].
 	Tags at: self put: anObject
+]
+
+{ #category : #copying }
+Exception >> postCopy [
+	"A copy of me is an unsignaled exception (§28.2): of my class and with my fields, my cause among
+	them, and with nothing of my signal."
+	self forgetSignal
+]
+
+{ #category : #copying }
+Exception >> deepCopyInto: copies [
+	"A deep copy is as unsignaled as a copy (§28.2)."
+	^ (super deepCopyInto: copies) forgetSignal
+]
+
+{ #category : #private }
+Exception >> forgetSignal [
+	"In a fresh copy: the signaller's activation is the original's signal environment. What else
+	belongs to that signal, its handlers and restarts, the runtime finds by the exception's identity."
+	signalContext := nil
 ]
 
 { #category : #accessing }

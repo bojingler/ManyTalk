@@ -101,6 +101,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **`resume:` works in a default action** (§5.5.5, §5.5.6): a signal lasts until its expression ends, so
   `defaultAction` can resume the exception it is run for. It signalled an `Error`. `return:`, `retry`,
   `resignalAs:`, `pass` and `outer` need a handler and signal `CannotReturn` there.
+- **A copy of a signalled exception has no signal** (§28.2; F-34.3-623). `signalerContext` and
+  `signalContext` of an exception's `copy` or `deepCopy` answer `nil` until the copy is signalled
+  itself; they answered the activation that had signalled the original. As before, `return:`, `retry`
+  and `resume:` sent to the copy fail and leave the original's handler as it is.
 - **The Foundation Specification and the Companion of 2026-12-24.** No section is renumbered and no
   conformance ID changes its meaning. §34.3 gives each required test a class: observable by any
   program (B), of an optional feature (F), or of an implementation path that test instrumentation
