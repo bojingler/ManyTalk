@@ -68,3 +68,21 @@ TesseraTrustSuite class >> keyNameOfMachine: aMachineId [
 	"The name of the first key of the machine aMachineId (bytes): the machine's own name. A key that a rotation makes has another (TM7's slice 7h)."
 	^ aMachineId utf8Decoded
 ]
+
+{ #category : #'enrollment codes' }
+TesseraTrustSuite >> codeOf: someBytes secret: aSecretName [
+	"The message authentication code of someBytes, 48 bytes, under the machine's enrollment secret named aSecretName, which stays where it is kept (R9.5, 'Request'). A suite under which no machine enrolls has none."
+	^ TesseraTrustRefused new signal: 'a suite without enrollment codes'
+]
+
+{ #category : #'enrollment codes' }
+TesseraTrustSuite >> isCode: aCode of: someBytes secret: aMasterName info: moreBytes [
+	"Whether aCode is the code of someBytes under the enrollment secret that moreBytes, TCE(ESEC), derive from the issuer's master secret named aMasterName (R9.5, 'Enrollment secret'), compared in the same time whatever the bytes."
+	^ TesseraTrustRefused new signal: 'a suite without enrollment codes'
+]
+
+{ #category : #signatures }
+TesseraTrustSuite >> publicKeyOf: aKeyName [
+	"The public key of the key pair named aKeyName, which this machine holds."
+	^ self subclassResponsibility
+]

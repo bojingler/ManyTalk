@@ -5775,3 +5775,14 @@ request: those checks (R9.5 and R9.6, 1, 2, 4 and 5) come before it. No authorit
 - **For the slices to come.** The issuer's machine has to issue to the machines it reaches before a
   revocation that `forcesRise:` says would pass the bound; whether a caller may revoke, order or
   withdraw is the authority's question; and changing the roles of a record has no act yet.
+- **The exchange.** `TesseraKeyAsking` and `TesseraIssuerDesk` hold R9.5's and R9.6's two sides, each
+  over a block that answers the carrier's exporter. A refusal is an exception whose words stay on the
+  issuer's machine: the connection closes and nothing is sent. The asking machine learns the name of
+  the key it now holds a credential over, which after a rotation is the whole of the answer. The
+  issuer's machine meets its records' newest floor before it answers, and answers no one once its own
+  credential has fallen below it.
+- **The suite's seam** gains `publicKeyOf:`, `codeOf:secret:` and `isCode:of:secret:info:`, keys and
+  secrets by name. The open suite `TS-0` has no codes, so nobody enrolls under it.
+- **A floor that is not the held one is verified whatever its sequence** (`TesseraMachineTrust
+  meetFloor:issuer:`; changed here). R9.4 lets a side accept nothing before the whole opening has
+  verified, and in the steady state both sides hold the same bytes, which cost no signature.

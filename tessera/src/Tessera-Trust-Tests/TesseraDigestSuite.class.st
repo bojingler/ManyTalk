@@ -43,3 +43,24 @@ TesseraDigestSuite >> suiteNumber [
 TesseraDigestSuite >> verify: aSignature of: aTbs context: aContextString publicKey: aPublicKey [
 	^ aSignature = (self markOf: aTbs context: aContextString publicKey: aPublicKey)
 ]
+
+{ #category : #signatures }
+TesseraDigestSuite >> publicKeyOf: aKeyName [
+	^ self class publicKeyOf: aKeyName
+]
+
+{ #category : #keys }
+TesseraDigestSuite class >> secretFrom: aMasterName info: someBytes [
+	"The name of the enrollment secret that someBytes derive from the master secret aMasterName, as a file that provisioning carried to a machine would have."
+	^ (TesseraSha384 digestOf: someBytes) inject: aMasterName into: [ :name :each | name , '.' , each printString ]
+]
+
+{ #category : #'enrollment codes' }
+TesseraDigestSuite >> codeOf: someBytes secret: aSecretName [
+	^ self digest: (TesseraTce encode: { aSecretName utf8Encoded. someBytes })
+]
+
+{ #category : #'enrollment codes' }
+TesseraDigestSuite >> isCode: aCode of: someBytes secret: aMasterName info: moreBytes [
+	^ aCode = (self codeOf: someBytes secret: (self class secretFrom: aMasterName info: moreBytes))
+]

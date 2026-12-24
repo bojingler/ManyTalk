@@ -89,12 +89,13 @@ TesseraMachineTrust >> machineId [
 
 { #category : #floor }
 TesseraMachineTrust >> meetFloor: someBytes issuer: anIssuer [
-	"A floor statement reached this machine, from whatever source (§6.5.3, 'Epoch and floor'): one whose sequence is not higher than the held one's is ignored, unverified; one of a higher sequence is verified under anIssuer's key and installed whole, those who watch told before I answer; TesseraTrustRefused, and I keep what I hold, where it is malformed, not mine, does not verify, or withdraws what the held one refuses (TesseraFloor replacing:). Answer the floor I then hold."
+	"A floor statement reached this machine, from whatever source (§6.5.3, 'Epoch and floor'): the very bytes I hold say nothing new; any other is verified under anIssuer's key, whatever its sequence, since an opening is accepted only once all of it has verified (R9.4, 'Order of checks'); one whose sequence is not higher is then ignored, and one of a higher sequence installed whole, those who watch told before I answer; TesseraTrustRefused, and I keep what I hold, where it is malformed, not mine, does not verify, or withdraws what the held one refuses (TesseraFloor replacing:). Answer the floor I then hold."
 	| met |
+	(floor notNil and: [ floor signed = someBytes ]) ifTrue: [ ^ floor ].
 	met := TesseraFloor fromSigned: someBytes.
 	self requireMine: met naming: 'a floor'.
-	(floor notNil and: [ (met supersedes: floor) not ]) ifTrue: [ ^ floor ].
 	met verifiedBy: suite issuerKey: anIssuer publicKey.
+	(floor notNil and: [ (met supersedes: floor) not ]) ifTrue: [ ^ floor ].
 	floor := met replacing: floor.
 	watchers do: [ :each | each value: floor ].
 	^ floor

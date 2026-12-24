@@ -52,6 +52,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   a key rotation in one transition, an early epoch at half of the floor's list and a forced rise at
   its bound. Each act is one record, durable before it is answered. The authority takes it up with
   the initialization of Phase 0a (slice 7e).
+- **An enrollment and a key rotation as one request and one answer** (slices 7f and 7h; R9.5, R9.6):
+  `TesseraKeyAsking` is the machine's side and `TesseraIssuerDesk` the issuer's, with the checks in the
+  edition's order, the code before any signature. They run without a socket until slice 7c.
+- **A floor in an opening is verified whatever its sequence**, unless it is the very statement held:
+  one that was not higher used to be ignored unverified.
 - **A second implementation of the machine trust** (slice 7j; §7.10, "Two independent peers"):
   [tools/second_peer](tools/second_peer/README.md), in Python over OpenSSL, written from the
   specification alone by an author who read nothing of the port. It opens channels, enrolls and
