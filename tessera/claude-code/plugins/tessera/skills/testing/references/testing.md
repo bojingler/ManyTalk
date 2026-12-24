@@ -564,11 +564,70 @@ history. The cases (TM7's slice 7l):
 | M2-08 | passes the largest openings on in pieces of 1, 536 and 1,460 bytes, and slower than the deadline | they open; the slow one ends at the deadline |
 | M2-09 | sends an opening a byte a second | closed at the opening deadline, 10 s |
 | M2-10 | holds every pending place while a peer returns | the peer is back after the deadline |
+| M2-11 | delays everything by 20 and by 100 ms each way | the group commits, more slowly, and no election starts without a cause |
+| M2-12 | lets a voter return that needs a checkpoint | it catches up, and the leader stays |
+| M2-12 | the same at 8,000 bytes a second, on which a checkpoint takes longer than an election | *does not hold*: the case is left out (`--ignored` runs it), and ADR-T01's note on slice 7l's second part has the trace |
 
 Run them with `cargo test -p manytalk --test tessera_relay`. The cases M1-04 to M1-08, here, in
 `run.rs` and in `tessera_nodes.rs`, run also on an address of this machine on a network, where
 `TESSERA_NETWORK_ADDRESS` names it. They open listeners that the network can reach, so set it only
-where that is agreed; without it they say that they were skipped.
+where that is agreed; without it they say that they were skipped. `TESSERA_DELAYS=1,20,100,300` names
+other delays for M2-11, in milliseconds, and `TESSERA_RATE` another rate for the case left out.
+
+### On several machines
+
+`tessera/tools/machines_run.py` founds deployments on several machines, one voter on each of the first
+three, and plays the cases that need more than one machine (TM7's slice 7l). It is no part of
+`scripts/check.sh`. Python's standard library is all it needs.
+
+```sh
+python3 -B tessera/tools/machines_run.py inventory.json --report report.json
+```
+
+**The inventory** says which machines there are. It names hosts and addresses, so never commit one;
+`tessera/tools/machines_example.json` shows its form. `authority` and `caller` are the numbers of the
+machines that have those processes too, and each machine has:
+
+| Field | What |
+|---|---|
+| `number` | 1, 2, 3, …; the report knows the machine by it and by its system alone |
+| `reach` | `"here"`, a directory of this machine, or `{"ssh": "<alias>"}`; how `ssh` reaches the alias, with which account and key, is your own set-up of it |
+| `system` | `macOS`, `Linux` or `Windows` |
+| `directory` | a directory for the run, which must not exist: the program makes it, and removes it at the end |
+| `address`, `ports` | where its processes listen: `peer`, `client`, `authority`, `gate`, and `signal`, which is always on loopback. `here`, both may be left out: 127.0.0.1, and ports that are free |
+| `manytalk`, `image` | the binary and the project's image; without them both are built there, from this repository's last commit, which goes there as a git bundle |
+| `tools`, `python`, `programs` | the directory of `second_peer`; Python with OpenSSL 3.5; directories to put before `PATH` for the build |
+
+- **Nothing beyond loopback** is opened, and `ssh` is not called, without `--network`. With it the
+  program first names every address and port.
+- **Three machines `here`** are three directories of this one. That tests the program and the cases'
+  logic on loopback, and says nothing about a network.
+- **The operator's steps** (`tessera/docs/deploying.md`, "Letting machines enroll") are played as an
+  operator would, each on its machine. The program carries the public files and each machine's own
+  enrollment secret, which passes through its memory; it writes, prints and logs none.
+- **Each process ends by itself** after fifteen minutes at most, three hours where somebody has to help,
+  on its own machine, whatever becomes of the program. The program ends them by the id that their
+  supervisor wrote, never by a name. After the runs, a failure or an interrupt it removes its
+  directories, and it says what is left. Only where the program itself is killed do the directories
+  stay, and the next run refuses them until you remove them.
+- **`--only M3-03`** plays one run, `--list` names them all, `--report` writes the results as JSON,
+  `--histories` keeps the histories. They go to the checker, which `cargo` builds here.
+
+| Run | What it plays |
+|---|---|
+| M3-01 | a channel from each machine to each other |
+| M3-02 | statements of every type signed on one machine and judged on the others, whole and with a byte changed |
+| M3-03 | §8's decisive case, the leader's process killed twice |
+| M3-07 | a machine that nobody has seen enrolls at its first start and is counted |
+| M3-08 | the leader revoked while it commits; it stays out, also after a restart, until it is provisioned again |
+| M3-09 | the leader changes its key pair while the group commits |
+| M3-10 | a data directory copied to another machine, without its keys: no channel, no enrollment, no start |
+| M3-11 | the second peer on another machine than the node: it enrolls, opens and accepts, honestly and with its hostile variants; five need an earlier connection, a revoked machine or the issuer's key, and `two_peer_run.py` alone plays them |
+| M3-12 | the images compared, and a checkpoint of one node verified on others |
+
+M3-04, 05, 06 and 13 need somebody at a machine: to take it off the network, to put it to sleep, to set
+its clock, or to leave all of them alone for an hour. `--attended` plays these instead of the others.
+Each says what to do and waits for Enter.
 
 ### The machine-trust gate across processes
 

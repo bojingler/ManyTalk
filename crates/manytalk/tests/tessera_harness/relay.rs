@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering:
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-/// How much of a stalled direction the relay takes from its sender.
+/// How much of a stalled direction, and of one of a limited rate, the relay takes from its sender.
 pub const HELD: usize = 64 * 1024;
 
 /// How long a direction rests before it looks again at what the test told the relay.
@@ -275,7 +275,7 @@ impl Relay {
     }
 
     /// Each record goes on `delay` after it came, and at most `bytes_per_second` of them, 0 for any
-    /// number.
+    /// number; where there is such a limit, no more than [`HELD`] bytes and a read wait here.
     pub fn slow(&self, delay: Duration, bytes_per_second: u64) {
         let micros = delay.as_micros() as u64;
         self.told.delay_micros.store(micros, SeqCst);
@@ -465,7 +465,10 @@ fn carry(told: &Told, link: &Link, way: Way) -> std::io::Result<()> {
                 return give(told, link, way, &mut to, &arrived);
             }
         }
-        if ended || (stalled && arrived.len() >= HELD) {
+        // A path of a limited rate holds so much and no more: then its sender's own buffers fill.
+        let limited = told.bytes_per_second.load(SeqCst) > 0;
+        let full = limited && due.iter().map(|(_, bytes, _)| bytes.len()).sum::<usize>() >= HELD;
+        if ended || full || (stalled && arrived.len() >= HELD) {
             std::thread::sleep(LOOK);
             continue;
         }

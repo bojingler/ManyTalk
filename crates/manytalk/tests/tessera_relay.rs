@@ -32,9 +32,9 @@ use std::collections::{BTreeSet, HashSet};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use mt_trust::carrier::{Carrier, Initiator, Responder};
@@ -1425,3 +1425,304 @@ fn the_third_party(name: &str, address: Option<IpAddr>) {
         group.finish();
     });
 }
+
+/// The entries of the group's log in the caller's history, by index: each one's term, and whether it
+/// completes a request.
+fn entries_of(history: &[String]) -> Vec<(u64, bool)> {
+    let after = |line: &str, name: &str| -> u64 {
+        let (_, rest) = line.split_once(name).expect("a field of an entry");
+        let digits = rest.trim_start().split(|c: char| !c.is_ascii_digit());
+        digits
+            .into_iter()
+            .next()
+            .unwrap()
+            .parse()
+            .expect("a number")
+    };
+    let entries = history
+        .iter()
+        .filter(|line| line.contains("\"kind\":\"entry\""));
+    let mut found: Vec<(u64, u64, bool)> = entries
+        .map(|line| {
+            let completes = line.contains("\"type\":\"mutationCompletion\"");
+            (
+                after(line, "\"index\":"),
+                after(line, "\"term\":"),
+                completes,
+            )
+        })
+        .collect();
+    found.sort_unstable();
+    found
+        .into_iter()
+        .map(|(_, term, done)| (term, done))
+        .collect()
+}
+
+/// The term in which each commit was made of which the caller said a line, the first one's first.
+fn terms_of_commits(group: &Group) -> Vec<u64> {
+    let (_, history) = caller_history(&group.seen).expect("the caller's history");
+    let commits = entries_of(&history).into_iter().filter(|(_, done)| *done);
+    let terms: Vec<u64> = commits.map(|(term, _)| term).collect();
+    terms[terms.len() - made(group)..].to_vec()
+}
+
+/// How many commits the caller has said it made.
+fn made(group: &Group) -> usize {
+    let commits = |line: &&String| line.starts_with("0: commit ");
+    group.seen.iter().filter(commits).count()
+}
+
+/// Waits for `time` while the caller commits, and for one commit more; how many it made a second.
+fn commits_during(group: &mut Group, time: Duration) -> f64 {
+    group.commits(1);
+    let (first, began) = (made(group), Instant::now());
+    while began.elapsed() < time {
+        group.commits(1);
+    }
+    (made(group) - first) as f64 / began.elapsed().as_secs_f64()
+}
+
+/// M2-11: every path of the group, between its voters, to the authority and to the caller, takes
+/// longer each way. The group commits under each delay, and no election starts without a cause: the
+/// term of the commits stays, which every election that anybody began would have raised (§2.1).
+/// Reported are the commits a second and the elections; no bound is claimed for either (§7.9). Then
+/// the leader's channel to a peer is cut, so that one is opened over the slow path too; whether that
+/// costs an election is reported apart, since it has a cause.
+///
+/// What the timing allows (`TesseraNodeLoop defaultTiming`): a heartbeat goes out every 100 ms and
+/// waits for no answer, so that under 300 ms each way six are always on their way, of 41 after which
+/// a leader that no majority answers steps down. A vote takes a round, 600 ms, of the 2 to 4 s after
+/// which a voter that hears nobody asks for votes. `TESSERA_DELAYS` names other delays, in
+/// milliseconds: `1,20,100,300` are the case's.
+#[test]
+fn a_longer_way_costs_time_and_no_election() {
+    let named = std::env::var("TESSERA_DELAYS").unwrap_or_else(|_| "20,100".to_string());
+    let delays: Vec<u64> = named
+        .split(',')
+        .map(|delay| delay.trim().parse().expect("TESSERA_DELAYS: milliseconds"))
+        .collect();
+    with_group("delayed", |mut group| {
+        group.call();
+        let mut rates = vec![(0, commits_during(&mut group, Duration::from_secs(5)))];
+        // The numbers of the commits between which each delay held, and of the one after a cut.
+        let mut windows = Vec::new();
+        for delay in &delays {
+            let relays = group.peers.iter().flatten().chain(&group.clients);
+            for relay in relays.chain(&group.authority) {
+                relay.slow(Duration::from_millis(*delay), 0);
+            }
+            let leader = group.commits(2);
+            let from = made(&group);
+            let rate = commits_during(&mut group, Duration::from_secs(10));
+            rates.push((*delay, rate));
+            let to = made(&group);
+            let peer = (leader + 1) % 3;
+            let opened = group.peers[leader][peer].links().len();
+            group.peers[leader][peer].cut();
+            let began = Instant::now();
+            within(SOON, "another channel over the slow path", || {
+                let links = group.peers[leader][peer].links().split_off(opened);
+                links
+                    .iter()
+                    .any(|link| link.carried_messages())
+                    .then_some(())
+            });
+            println!(
+                "{delay} ms each way: another channel after {:?}",
+                began.elapsed()
+            );
+            group.commits(3);
+            windows.push((*delay, from, to, made(&group)));
+        }
+        group.finish();
+        for (delay, rate) in rates {
+            println!("{delay} ms each way: {rate:.1} commits a second");
+        }
+        let terms = terms_of_commits(&group);
+        for (delay, from, to, after) in windows {
+            let elections = terms[to - 1] - terms[from - 1];
+            let cut = terms[after - 1] - terms[to - 1];
+            println!("{delay} ms each way: {elections} elections, and {cut} after a cut");
+            assert_eq!(
+                elections, 0,
+                "{delay} ms each way: elections without a cause"
+            );
+        }
+    });
+}
+
+impl Group {
+    /// [`Group::start`] of nodes that are told `how`; [`Group::again`] starts one of them again.
+    fn start_as(deployed: &Arc<Deployed>, dir: &Path, how: Start) -> Group {
+        deployed.equip(dir);
+        let ports = free_ports(8);
+        let relays =
+            |to: &[u16]| -> Vec<Relay> { to.iter().map(|port| Relay::to(*port)).collect() };
+        let (lines, received) = std::sync::mpsc::channel();
+        let mut group = Group {
+            deployed: Arc::clone(deployed),
+            address: None,
+            dir: dir.to_path_buf(),
+            peers: (0..3).map(|_| relays(&ports[..3])).collect(),
+            clients: relays(&ports[3..6]),
+            authority: relays(&[ports[6]; 4]),
+            signal: ports[7],
+            ports,
+            processes: Processes(Vec::new()),
+            lines,
+            received,
+            seen: Vec::new(),
+        };
+        let its = Place::Port(group.ports[6]);
+        let authority = start_authority_at(deployed, dir, its, &group.lines);
+        for id in 1..=3 {
+            let child = group.again(id, how);
+            group.processes.0.push(Some(child));
+        }
+        group.processes.0.push(Some(authority));
+        let processes = &mut group.processes.0;
+        wait_until_ready(&group.received, &mut group.seen, processes, &GROUP, dir);
+        group
+    }
+
+    fn again(&self, id: usize, how: Start) -> std::process::Child {
+        let ports = |own: usize, relays: &[Relay]| -> Vec<u16> {
+            let mut ports: Vec<u16> = relays.iter().map(|relay| relay.port).collect();
+            ports[id - 1] = self.ports[own];
+            ports
+        };
+        let (peers, clients) = (
+            ports(id - 1, &self.peers[id - 1]),
+            ports(id + 2, &self.clients),
+        );
+        let places = Places::direct((&peers, &clients, self.authority[id].port));
+        start_node_at(&self.deployed, &self.dir, id, &places, how, &self.lines)
+    }
+
+    /// The last line in which the caller said which nodes hold the log, as it does after every
+    /// fifth commit: whether `id` is one of them.
+    fn holds(&self, id: usize) -> bool {
+        let said = self
+            .seen
+            .iter()
+            .rev()
+            .find(|line| line.contains(", held by"));
+        let holders = said
+            .and_then(|line| line.split_once(", held by"))
+            .map(|(_, them)| them);
+        holders.is_some_and(|them| them.split(' ').any(|word| word == id.to_string()))
+    }
+}
+
+/// M2-12, over a path that carries a checkpoint sooner than the next heartbeat goes out: what a
+/// voter needs to catch up is a checkpoint, since the group dropped the log that it lacks (§2.1,
+/// §5.1).
+#[test]
+fn a_voter_that_returns_behind_a_checkpoint_catches_up() {
+    a_voter_returns("returned", 5_000_000, Duration::from_secs(20));
+}
+
+/// M2-12 as it is meant: `TESSERA_RATE` bytes a second, 8,000 unless it is set, on which one copy of
+/// the checkpoint, some 60 KB, takes longer than the 4 s of the longest election timeout.
+///
+/// It does not hold (ADR-T01, the note on the second part of slice 7l). While the checkpoint
+/// is on its way the voter hears nobody and campaigns; the others leave its requests unread, but its
+/// term rises, and it refuses what the leader sent under an earlier one, so that the leader steps
+/// down on reading that refusal. And the leader sends the whole checkpoint again with each heartbeat
+/// until the first is answered, so that everything else to that voter waits behind the copies.
+#[test]
+#[ignore = "a voter that catches up slowly deposes the leader (ADR-T01, slice 7l's second part)"]
+fn a_checkpoint_slower_than_an_election_arrives_and_the_leader_stays() {
+    let rate = std::env::var("TESSERA_RATE").map_or(8_000, |rate| rate.parse().unwrap());
+    a_voter_returns("throttled", rate, Duration::from_secs(50));
+}
+
+/// A follower is away while the group commits, cuts a checkpoint `cut` after its first commit, and
+/// drops the log that the follower lacks; it returns over paths of `rate` bytes a second. It must
+/// catch up before the next checkpoint, `cut` later, and the leader must stay. Reported: the rate,
+/// the checkpoint's size and how often it was sent, the time to catch up, commits a second and
+/// elections. The nodes' inclusion lag bound is scaled to twice `cut`, their ticks to 6.4 s, and
+/// `T_retire` is 60 s (Appendix A).
+fn a_voter_returns(name: &str, rate: u64, cut: Duration) {
+    let Some((corpus, tessera)) = roots() else {
+        return;
+    };
+    let deployed = Deployed::shared_with(&tessera, &corpus, &RELAYED);
+    let intervals = format!("#(6400000 60000000 {})", (cut * 2).as_micros());
+    with_fresh_ports_on_a_taken_port(name, |dir| {
+        let how = Start {
+            scaled: Some(&intervals),
+            ..Start::default()
+        };
+        let mut group = Group::start_as(&deployed, dir, how);
+        let clients: Vec<u16> = group.clients.iter().map(|relay| relay.port).collect();
+        let (authority, signal) = (group.authority[CALLER].port, group.signal);
+        let eval = format!(
+            "TesseraNodeCaller slowPathCaseWithPorts: {} authorityPort: {authority} \
+             signalPort: {signal} root: #TesseraStock classes: #(#TesseraStock) \
+             scaled: {intervals}",
+            literal(&clients),
+        );
+        let connect = [&clients[..], &[authority, signal]].concat();
+        let caller = start_caller(&deployed, dir, &connect, &eval, &group.lines);
+        group.processes.0.push(Some(caller));
+        let leader = group.commits(3);
+        let first = Instant::now();
+        let alone = (leader + 1) % 3;
+        kill_node(&mut group.processes, alone + 1);
+        while first.elapsed() < cut + Duration::from_secs(2) {
+            group.commits(5);
+        }
+        for relay in around(&group, alone).1 {
+            relay.slow(Duration::ZERO, rate);
+        }
+        // The records of the messages that the leader sends it, of which a checkpoint takes several.
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let its = Arc::clone(&sent);
+        group.peers[leader][alone].rule(move |seen, _| {
+            if seen.stage == Stage::Messages && seen.way == Way::Up {
+                its.lock().unwrap().push(seen.length);
+            }
+            Act::Pass
+        });
+        let from = made(&group);
+        let began = Instant::now();
+        group.processes.0[alone] = Some(group.again(alone + 1, how));
+        while !group.holds(alone + 1) && began.elapsed() < cut * 4 / 5 {
+            group.commits(1);
+        }
+        let (caught, took) = (group.holds(alone + 1), began.elapsed());
+        let to = made(&group);
+        for relay in around(&group, alone).1 {
+            relay.slow(Duration::ZERO, 0);
+        }
+        let sent = sent.lock().unwrap().clone();
+        let whole = sent.iter().position(|length| *length < FULL);
+        let checkpoint = &sent[..=whole.expect("a checkpoint")];
+        let copies = sent
+            .windows(checkpoint.len())
+            .filter(|run| *run == checkpoint);
+        println!(
+            "{rate} bytes a second: a checkpoint of {} bytes, sent {} times; caught up: {caught}, \
+             {took:?} after its start; {:.1} commits a second",
+            checkpoint.iter().sum::<usize>(),
+            copies.count(),
+            (to - from) as f64 / took.as_secs_f64()
+        );
+        group.finish();
+        let terms = terms_of_commits(&group);
+        println!("the terms of the commits meanwhile: {:?}", {
+            let mut seen = terms[from - 1..to].to_vec();
+            seen.dedup();
+            seen
+        });
+        assert!(checkpoint.len() > 1, "a checkpoint came first: {sent:?}");
+        assert!(caught, "the replica did not catch up in {took:?}");
+        assert_eq!(terms[from - 1], terms[to - 1], "the leader did not stay");
+        let _ = std::fs::remove_dir_all(dir);
+    });
+}
+
+/// The length of a record of the carrier that holds as much as one can.
+const FULL: usize = 16_406;

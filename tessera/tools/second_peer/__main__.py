@@ -1,8 +1,9 @@
 """The command line of the second peer: `python3 -m second_peer …`, from `tessera/tools`.
 
-One process plays one side, on 127.0.0.1 alone. It prints one JSON object a line. The last line of
-an exchange says what came of it, and a refusal names the check that refused. The exit status is 0
-when the exchange went through, 3 when it was refused and 2 when it could not start.
+One process plays one side, on 127.0.0.1 unless --address names another address. It prints one JSON
+object a line. The last line of an exchange says what came of it, and a refusal names the check that
+refused. The exit status is 0 when the exchange went through, 3 when it was refused and 2 when it
+could not start.
 """
 
 import argparse
@@ -206,13 +207,19 @@ def run(arguments, number: int, sock, responder: bool, play: Play, start: float,
     return event == "done"
 
 
+def listening_at(arguments, backlog: int) -> socket.socket:
+    """A listener at the address and the port that were given; port 0 for one that is free."""
+    family = socket.AF_INET6 if ":" in arguments.address else socket.AF_INET
+    return socket.create_server((arguments.address, arguments.port), family=family, backlog=backlog)
+
+
 def listen(arguments) -> int:
     side = Side.load(arguments.side)
     play_of(arguments, side)  # what cannot be played is said here, and not in a thread
     house = IssuerHouse(arguments.issuer) if arguments.issuer else None
     if house:
         exchanges.stand_at_home(side, house)
-    server = socket.create_server(("127.0.0.1", 0), backlog=128)
+    server = listening_at(arguments, backlog=128)
     server.settimeout(0.2)
     until = time.monotonic() + arguments.lifetime
     places = threading.Semaphore(arguments.pending)
@@ -282,7 +289,8 @@ def reach(arguments, number: int, side: Side, exchange, play: Play | None = None
     settings_of(arguments, play)
     start = time.monotonic()
     try:
-        sock = socket.create_connection(("127.0.0.1", arguments.port), timeout=arguments.deadline)
+        place = (arguments.address, arguments.port)
+        sock = socket.create_connection(place, timeout=arguments.deadline)
     except OSError as failure:
         say("refused", connection=number, check="connect", why=str(failure))
         return False
@@ -592,6 +600,7 @@ def parser() -> argparse.ArgumentParser:
     side = argparse.ArgumentParser(add_help=False)
     side.add_argument("--side", type=Path, required=True, help="the side's file")
     playing = argparse.ArgumentParser(add_help=False)
+    playing.add_argument("--address", default="127.0.0.1", help="where to listen, or to connect to")
     playing.add_argument("--deadline", type=float, default=OPENING_SECONDS, help="opening deadline")
     playing.add_argument("--transcript", type=Path, help="write transcripts to this directory")
     playing.add_argument("--hostile", action="append", help="a variant; see the command variants")
@@ -606,8 +615,9 @@ def parser() -> argparse.ArgumentParser:
     asked.add_argument("--caller", type=octets, required=True, help="who asks for the act")
     asked.add_argument("--key", type=octets, required=True, help="the key of the request")
 
-    what = "listen on 127.0.0.1 and answer what comes"
+    what = "listen and answer what comes"
     made = command("listen", listen, what, side, playing)
+    made.add_argument("--port", type=int, default=0, help="0 for one that is free")
     made.add_argument("--issuer", type=Path, help="act as the authority, with this issuer")
     made.add_argument("--connections", type=int, default=1, help="end after so many; 0 for no end")
     made.add_argument("--lifetime", type=float, default=120.0, help="end after so many seconds")

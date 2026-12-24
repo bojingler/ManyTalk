@@ -6732,3 +6732,110 @@ to their tests; L3215 is `TesseraConnectionsTest`'s and `tessera_gate.rs`'s.
   reach and gets nothing, so a revocation that needs the rise waits with it. The port waits ten
   seconds at most for the machines in reach (slice 7g), after which such a machine is refused until
   its new secret arrives.
+
+## Implementation notes of slice 7l, second part, first half (a program for several machines, and a slow path; TM7; 2026-12-24)
+
+§6.5.3, §8, §2.1, §5.1; what the first part's list "What the program for several machines will need"
+asks for. Everything here ran on loopback of one machine. No other machine was
+spoken to and no other address opened: the administrator has agreed to neither yet.
+
+**The program** is `tessera/tools/machines_run.py`, and what it knows of machines is `machines.py`
+beside it ([testing.md](../../tessera/docs/testing.md), "On several machines").
+
+- **One line for each act.** Whatever is asked of a machine is one line of its shell. For a machine
+  reached by `ssh` that line is the command `ssh` carries; for one called `here` the same line goes to
+  this machine's shell. So the runs on three directories try the very lines that macOS and Linux would
+  be sent. What `ssh`, `scp` and Windows would be sent is compared as text, and was not tried.
+- **A process outlives the connection.** A shell on its machine starts it, writes its id, ends it at
+  its deadline and writes how it ended. The program looks at these files, and ends the process by the
+  id in them. On Windows an SSH server ends what its connection started, so the supervisor is started
+  by the system's own service there (WMI).
+- **What is removed is the run's own.** The run's directory must not exist, and gets a mark with a
+  number drawn for the run. The end removes a directory with that mark and no other.
+- **Secrets.** Each machine makes its keys itself. The enrollment secret is read on the authority's
+  machine and written on its own, in one call each, over standard input and output; it is in no
+  argument, message, log or file of the program's (`test_machines_run.py` looks for it in all of
+  them). The operator's comparison of digests by eye is a comparison by the program here, which sees
+  both sides; an operator who carries the files by hand compares them still.
+- **Each run founds a deployment of its own**, so that any may be chosen alone. The caller's cases are
+  `TesseraNodeCaller`'s, those of the harness in Rust; their histories went to the checker, which
+  accepted them all.
+- **What ends a caller's case** was a listener of the harness. Here it is a process of the port on the
+  caller's own machine, on loopback, so that nothing listens beyond it for this.
+- **Two changes for it elsewhere.** `TesseraGatePeer` listens at a place it is given (`serve:at:`) and
+  reads statements to judge from a file (`verifyIn:`), since three of them are longer than a command
+  line may be. The second peer takes `--address`, 127.0.0.1 without it; nothing else of it changed.
+
+**M3-12 compares more than the case asks for.** A home's manifest identity is the digest of the
+deployment's name (`TesseraNodeMain configurationFromFacts:…`; [profile.md](../../tessera/docs/profile.md),
+difference 19). Machines that run different code would therefore agree in it. So the run compares what
+`manytalk inspect` says of each image too, in which the hash of the sources stands. Whether anything
+keeps nodes of different sources apart when they meet was not tried.
+
+**M2-11: a longer way costs time and no election** (`a_longer_way_costs_time_and_no_election`). Every
+path of the group, to the authority and to the caller too, took the delay each way:
+
+| Delay each way | 0 ms | 1 ms | 20 ms | 100 ms | 300 ms |
+|---|---|---|---|---|---|
+| Commits a second | 4.7 | 5.4 | 2.6 | 1.3 | 0.6 |
+| Another channel after a cut | | 0.2 s | 0.4 s | 0.6 s | 1.3 s |
+| Elections, also after a cut | | 0 | 0 | 0 | 0 |
+
+One run of a debug build on one machine beside other work, with one caller that has one request at a
+time and reads after every fifth; no bound follows from it (§7.9). The profile's timing leaves room: a
+heartbeat goes out every 100 ms and waits for no answer, so that at 300 ms each way six are on their
+way, of the 41 after which a leader that no majority answers steps down; and an election takes a round
+of 600 ms, of the 2 to 4 seconds after which a voter that hears nobody asks for votes. `check.sh` plays
+20 and 100 ms.
+
+**M2-12: a path slower than a checkpoint. Three rules do badly on it; none is changed.** A voter was
+away until its group had cut a checkpoint and dropped the log before it, and came back over paths of a
+limited rate:
+
+| Bytes a second | The checkpoint | Sent | The voter caught up | Terms of the commits meanwhile |
+|---|---|---|---|---|
+| 5,000,000 | 44 to 70 KB | 1 to 3 times | after 0.9 to 3.4 s | 1 |
+| 100,000 (before slice 7n) | 115 KB | some 33 times | not in 40 s | 1 |
+| 30,000 | 71 KB | 8 times | after 29 s | 1, 5, 8 |
+| 8,000 | 63 to 89 KB | 3 to 6 times | not in 40 s | 1, 8, 12, 16 in one run, alike in the others |
+
+The group committed all the while, 0.8 to 4.4 times a second, and the checker accepted every history
+that was written. In two of the four runs at 8,000 since slice 7n there was none: the voter still gave
+no log at the end, though the limit had been lifted, and why was not found. Slice 7o's quicker batches
+are of entries, not of checkpoints: the first and the last row were played again with it, and the
+voter fared alike.
+
+1. *A voter that hears nobody deposes a leader that is well.* While the one large message is on its way,
+   the voter hears nothing for longer than its election timeout, and campaigns. The others leave its
+   requests unread, since they hear their leader (`hearsLeaderAt:`, slice 7m). But its own term has
+   risen, and stays risen. When the checkpoint of the lower term arrives, it refuses it with its own
+   term (`install:from:at:random:into:`, and `accept:…` for entries), and a leader that reads a later
+   term steps down (`receive:from:at:random:into:`). The next leader sends the checkpoint again, from the
+   beginning. The known remedy is the vote before the vote (Ongaro's dissertation, §9.6): a voter asks
+   whether it would be elected before it raises its term.
+2. *A leader sends a whole checkpoint with every heartbeat* until the first one is answered
+   (`sendAppendTo:into:`, `sendSnapshotTo:into:`), ten a second. On a path that takes one in a second or
+   more the copies queue, and everything else to that voter waits behind them. One on its way at a time
+   would do, sent again after a time without an answer; so would parts of it, each a message, which would
+   also let the voter hear its leader meanwhile and so ease the first point.
+3. *A channel that takes nothing for ten seconds ends, and what waits on it is lost*
+   (`TesseraChannelLink`, "the peer took nothing for 10000 ms"). Behind the queue of copies this ended
+   the leader's channel to the voter 19 and 38 seconds after the return, and each new one began with an
+   opening of 32 KB, four seconds of such a path. It is the rule of before; slice 7n's, for silence,
+   ended none here. The relay takes 64 KB and rests until less waits, so that a real path may take more
+   evenly.
+
+All depend on how long a checkpoint takes, not on the rate alone: a home whose checkpoint is large meets
+them on a path that is fast. The case stands in `tessera_relay.rs`, left out with its reason
+(`a_checkpoint_slower_than_an_election_arrives_and_the_leader_stays`).
+
+**What stays.**
+
+- *The runs between machines*, and with them everything that loopback cannot show (first part, "What the
+  cases cannot show here").
+- *M3-04, 05, 06 and 13* need somebody at a machine and were not played.
+- *The second peer's enrollments and rotations with hostile variants* are played on one machine alone
+  (`two_peer_run.py`): their responder is a desk of the test that listens on loopback. So are its false
+  floors, which need the key of the deployment's issuer.
+- *What passes on the connection that enrolls* (M3-07) is not looked at between machines: no relay
+  stands there.

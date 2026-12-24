@@ -1,0 +1,34 @@
+{
+ "authority": 1,
+ "caller": 2,
+ "machines": [
+  {
+   "number": 1,
+   "reach": "here",
+   "system": "macOS",
+   "directory": "/private/tmp/tessera-run",
+   "address": "192.0.2.1",
+   "ports": {"peer": 7401, "client": 7411, "authority": 7400, "gate": 7421, "signal": 7431},
+   "manytalk": "/opt/manytalk/target/release/manytalk",
+   "image": "/opt/manytalk/tessera/build/Tessera.mtimage"
+  },
+  {
+   "number": 2,
+   "reach": {"ssh": "second"},
+   "system": "Linux",
+   "directory": "/tmp/tessera-run",
+   "address": "192.0.2.2",
+   "ports": {"peer": 7401, "client": 7411, "authority": 7400, "gate": 7421, "signal": 7431},
+   "programs": ["/opt/cargo/bin"]
+  },
+  {
+   "number": 3,
+   "reach": {"ssh": "third"},
+   "system": "Windows",
+   "directory": "C:/tessera-run/it",
+   "address": "192.0.2.3",
+   "ports": {"peer": 7401, "client": 7411, "authority": 7400, "gate": 7421, "signal": 7431},
+   "python": "python"
+  }
+ ]
+}

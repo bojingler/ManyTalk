@@ -1,6 +1,6 @@
 "I am this port's side of the run between two peers that share no code (TESSERA §7.10, 'Two independent peers'; TM7's slice 7f). The other side is tessera/tools/second_peer, and tessera/tools/two_peer_run.py plays the two against each other. Each case starts me in a process of my own, on directories made for the run (manytalk run --data-dir --keys-dir --secrets-dir --eval), and reads the lines I write. Every one begins with 'gate: '.
 
-As the responder (serve:, and serveDesk: on the issuer's machine) I listen on a port that I name first, 'listening <port>'. Of each connection I then say how it ended: 'closed <n>' for a channel on which I sent n frames back, 'granted' for a key that was certified, 'refused <why>' for everything else. 'opened <machine> <epoch>' comes before a 'closed'. As the initiator (openTo:at:role:peerRole:, enrollAt:, rotateAt:order:) I make one connection and say the same of it, 'enrolled <identity> <epoch>' for a credential that I hold now, and 'rotated' or 'kept' in its place where I asked for another key (slice 7h). On the issuer's machine order:, withdraw: and provisionAgain:roles: are the operator's acts, and tally: says what came of them.
+As the responder (serve:, and serveDesk: on the issuer's machine) I listen on a port that I name first, 'listening <port>'. Of each connection I then say how it ended: 'closed <n>' for a channel on which I sent n frames back, 'granted' for a key that was certified, 'refused <why>' for everything else. 'opened <machine> <epoch>' comes before a 'closed'. As the initiator (openTo:at:role:peerRole:, enrollAt:, rotateAt:order:) I make one connection and say the same of it, 'enrolled <identity> <epoch>' for a credential that I hold now, and 'rotated' or 'kept' in its place where I asked for another key (slice 7h). On the issuer's machine order:, withdraw: and provisionAgain:roles: are the operator's acts, and tally: says what came of them. Between machines (tessera/tools/machines_run.py; slice 7l) I listen at a place that I am given (serve:at:) and read the statements to judge from a file (verifyIn:).
 
 The frames on an open channel are the run's own, since the specification fixes none: a length in four bytes and that many bytes, which the responder sends back as they are. All the rest is what TESSERA's processes use, from the connections down (TesseraConnections); I admit any role that this machine's credential holds."
 Class {
@@ -53,7 +53,13 @@ TesseraGatePeer class >> say: aString [
 { #category : #running }
 TesseraGatePeer class >> serve: aCount [
 	"Accept channels until aCount connections ended."
-	self new setConnections: (TesseraConnections trust: self store trust) desk: nil; serve: aCount
+	self serve: aCount at: 0
+]
+
+{ #category : #running }
+TesseraGatePeer class >> serve: aCount at: aPlace [
+	"As serve:, listening at aPlace: a port of loopback, or an address with its port as a string."
+	self new setConnections: (TesseraConnections trust: self store trust) desk: nil; serve: aCount at: aPlace
 ]
 
 { #category : #running }
@@ -61,7 +67,7 @@ TesseraGatePeer class >> serveDesk: aCount [
 	"On the issuer's machine: answer requests to certify a key, and channels beside them, until aCount connections ended."
 	| issuer |
 	issuer := TesseraAuthorityMain issuingAuthorityOn: SystemData suite: TesseraSignedSuite new.
-	self new setConnections: (TesseraConnections trust: issuer trust) desk: (issuer deskWith: TesseraTrustSuite masterSecretName); serve: aCount
+	self new setConnections: (TesseraConnections trust: issuer trust) desk: (issuer deskWith: TesseraTrustSuite masterSecretName); serve: aCount at: 0
 ]
 
 { #category : #statements }
@@ -103,6 +109,16 @@ TesseraGatePeer class >> verify: aStatement credential: aCredential issuer: anIs
 		self say: 'accepted ' , type printString ]
 		on: TesseraTrustRefused, TesseraEncodingError
 		do: [ :e | self say: 'refused ' , (e messageText ifNil: [ e class name ]) ]
+]
+
+{ #category : #statements }
+TesseraGatePeer class >> verifyIn: aFileName [
+	"Say of each line of the file in this machine's data directory, a statement, its signer's credential and that one's issuer in hexadecimal, whether this machine relies on it (verify:credential:issuer:). For a run between machines, where a command line is too short for them."
+	| text |
+	text := (SystemData read: aFileName from: 0 count: (SystemData sizeOf: aFileName)) utf8Decoded.
+	(text substrings: String lf) do: [ :line | | parts |
+		parts := line substrings: ' '.
+		self verify: (parts at: 1) credential: (parts at: 2) issuer: (parts at: 3) ]
 ]
 
 { #category : #desk }
@@ -149,10 +165,10 @@ TesseraGatePeer >> over: aString [
 ]
 
 { #category : #running }
-TesseraGatePeer >> serve: aCount [
+TesseraGatePeer >> serve: aCount at: aPlace [
 	| port |
 	port := connections
-		listenOn: 0
+		listenOn: aPlace
 		admitting: [ :context | true ]
 		whenOpen: [ :link | self opened: link ]
 		desk: (desk isNil ifTrue: [ nil ] ifFalse: [ self ]).

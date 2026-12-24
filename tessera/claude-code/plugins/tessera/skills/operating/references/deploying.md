@@ -449,6 +449,12 @@ runAuthority: '192.0.2.1:7400'`.
   machine whose incoming connections are blocked while its outgoing ones pass cannot lead its group:
   it steps down after some four seconds, and another node leads.
 - **Not yet run between machines.** The cases ran on loopback, a relay standing for the network.
+  `tessera/tools/machines_run.py` plays these steps and a group's cases on the machines that an
+  inventory names (`tessera/docs/testing.md`, "On several machines").
+- **A path that is too slow** for a checkpoint keeps a voter out that needs one. A node that was away
+  until its peers dropped the log that it lacks gets a checkpoint whole. Where one copy takes some
+  seconds, as long as an election, the voter catches up late or not at all, and the group changes its
+  leader again and again meanwhile. Nothing committed is lost. Stop that node until its path is faster.
 
 ### When a machine is not reached
 

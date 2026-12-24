@@ -14,7 +14,7 @@ the tests that need it skip and say so.
 ## Running it
 
 `two_peer_run.py`, beside this directory, runs it against ManyTalk's port, all cases. By hand, from
-`tessera/tools`, one process for one side, on 127.0.0.1 alone:
+`tessera/tools`, one process for one side, on 127.0.0.1 unless `--address` names another address:
 
 ```text
 python3 -m second_peer root      --out root.json
