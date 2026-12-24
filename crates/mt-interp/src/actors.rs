@@ -68,8 +68,8 @@ use mt_authority::boundary::{Mode, Recipient, validate};
 use mt_authority::{AuthorityContext, Domain, Principal, RegionId, SubdivisionId, UnitId};
 use mt_core::layout::{
     actor_control, actor_failure_report, actor_message, actor_reference, actor_spec,
-    cancellation_description, process_object, region_descriptor_object, task_object,
-    transfer_receiver, transfer_result, transfer_unit, well_known_classes,
+    cancellation_description, process_object, task_object, transfer_receiver, transfer_result,
+    transfer_unit, well_known_classes,
 };
 use mt_core::{
     ActorId, AllocationClass, ChildIdx, FaultOperation, InjectionPoint, Oop, Pid, PoolId, Tag,
@@ -501,32 +501,35 @@ impl Interpreter {
         heap: &Heap,
         result: Oop,
     ) -> Option<(RegionId, UnitId, Oop)> {
+        // Slice WS-RG: the runtime's own descriptor (read-only, as `transferResultCreate` leaves
+        // it), never a `basicNew` look-alike.
         if !self.is_instance_of_well_known(heap, result, well_known_classes::TRANSFER_RESULT)
             || heap.len(result) < transfer_result::SLOT_COUNT
+            || heap.tag(result) != Tag::VALUE
         {
             return None;
         }
         let unit = rt_slot(heap, result, transfer_result::UNIT).ok()?;
         let root = rt_slot(heap, result, transfer_result::ROOT).ok()?;
+        let (region, unit) = self.transfer_unit_parts(heap, unit)?;
+        Some((region, unit, root))
+    }
+
+    /// The region and the unit id a `TransferUnit` the runtime made names, or `None` for anything
+    /// else. `transferUnitDefine` leaves its descriptor read-only (`Tag::VALUE`), which no program
+    /// can give an instance of the class, so a `TransferUnit basicNew` over slots of its maker's
+    /// choice is none (slice WS-RG; §4.17.1, §28.2).
+    pub fn transfer_unit_parts(&self, heap: &Heap, unit: Oop) -> Option<(RegionId, UnitId)> {
         if !self.is_instance_of_well_known(heap, unit, well_known_classes::TRANSFER_UNIT)
             || heap.len(unit) < transfer_unit::SLOT_COUNT
+            || heap.tag(unit) != Tag::VALUE
         {
             return None;
         }
         let descriptor = rt_slot(heap, unit, transfer_unit::REGION).ok()?;
-        if !descriptor.is_reference()
-            || !heap.format(descriptor).holds_oops()
-            || heap.len(descriptor) < region_descriptor_object::REGION_ID + 1
-        {
-            return None;
-        }
-        let region = rt_int(heap, descriptor, region_descriptor_object::REGION_ID).ok()?;
+        let region = self.region_of_descriptor(heap, descriptor)?;
         let unit_id = rt_int(heap, unit, transfer_unit::UNIT).ok()?;
-        Some((
-            RegionId(u32::try_from(region).ok()?),
-            UnitId(u32::try_from(unit_id).ok()?),
-            root,
-        ))
+        Some((region, UnitId(u32::try_from(unit_id).ok()?)))
     }
 
     /// A read-only `CancellationDescription` (`AllocationClass::Reporting`) for a cancellation
@@ -1617,6 +1620,9 @@ pub fn prim_send(
         (MessageKind::Request, false)
     } else if interp.is_instance_of_well_known(heap, third, well_known_classes::TRANSFER_RECEIVER)
         && heap.len(third) >= transfer_receiver::SLOT_COUNT
+        // Slice WS-RG: the runtime's own receiver (runtime-protected), as `childCreate` takes it,
+        // never a look-alike naming the sender's pid as its recipient and another's endpoint.
+        && heap.tag(third) == Tag::RUNTIME
     {
         (MessageKind::Request, true)
     } else {
@@ -2493,6 +2499,16 @@ fn spawn_permitted(interp: &Interpreter, heap: &Heap, process: &Process) -> bool
     }
 }
 
+/// Whether `oop` is an `ActorMessage` the runtime made (slice WS-RG): runtime-protected, as
+/// `Interpreter::new_actor_message` allocates it with its argument Array. A look-alike's
+/// `ARGUMENTS` slot names what its maker chose, and `privateRunOn:` pushes that object's slots —
+/// a real control's protected ones too — in the number it finds, whatever the selector takes.
+fn is_actor_message(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
+    interp.is_instance_of_well_known(heap, oop, well_known_classes::ACTOR_MESSAGE)
+        && heap.len(oop) >= actor_message::SLOT_COUNT
+        && heap.tag(oop) == Tag::RUNTIME
+}
+
 /// `ActorMessage >> selector` (slice WS-MV6; ADR-017's amendment "an actor's protocol"): the
 /// selector the turn performs, a Symbol, read from the message's runtime-protected slot, so that
 /// `ActorMessage >> runOn:` asks the behaviour whether it takes a turn of it before any of its
@@ -2504,9 +2520,7 @@ pub fn prim_message_selector(
     call: &PrimCall,
 ) -> Out {
     let message = call.receiver(process);
-    if !interp.is_instance_of_well_known(heap, message, well_known_classes::ACTOR_MESSAGE)
-        || heap.len(message) < actor_message::SLOT_COUNT
-    {
+    if !is_actor_message(interp, heap, message) {
         return Ok(PrimResult::Fail);
     }
     Ok(PrimResult::Return(rt_slot(
@@ -2525,9 +2539,7 @@ pub fn prim_message_run(
     call: &PrimCall,
 ) -> Out {
     let message = call.receiver(process);
-    if !interp.is_instance_of_well_known(heap, message, well_known_classes::ACTOR_MESSAGE)
-        || heap.len(message) < actor_message::SLOT_COUNT
-    {
+    if !is_actor_message(interp, heap, message) {
         return Ok(PrimResult::Fail);
     }
     let target = call.arg(process, 0);
@@ -2549,8 +2561,10 @@ impl Interpreter {
     /// The actor and the principal an `ActorControl` names — whether or not the actor's record
     /// still exists (see [`Interpreter::actor_of_reference`]).
     pub fn actor_of_control(&self, heap: &Heap, oop: Oop) -> Option<(ActorId, Pid)> {
+        // Slice WS-RG: the runtime's own control (runtime-protected), never a look-alike.
         if !self.is_instance_of_well_known(heap, oop, well_known_classes::ACTOR_CONTROL)
             || heap.len(oop) < actor_control::SLOT_COUNT
+            || heap.tag(oop) != Tag::RUNTIME
         {
             return None;
         }

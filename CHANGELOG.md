@@ -31,6 +31,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   same slice). When the inner block sealed the outer region or handed it over, the end of the inner
   block signalled an error in 0.9.1, and the outer region was no longer selected. It is selected
   again now, and refuses as above.
+- **Primitives take only the runtime's own regions, units, footprints, receivers, actor controls and
+  messages** (§4.17.1, §4.11.2, §28.2; ADR-018's amendment of slice WS-RG). Some asked only for the
+  class of such an object, which `basicNew` and `instVarAt:put:` can imitate. `TransferUnit define:`
+  given an imitated `OwnedRegion` sealed the process's own home region, and sending the unit ended
+  the virtual machine with a stack overflow; other imitations ended it with a fatal error, bound a
+  receiver to a request, or read the slots of a real control. Each is refused now with an error. An
+  `AllocationRequest` whose `into:` is no region ended the virtual machine as well, with nothing
+  imitated: an Integer there, and a `RegionControl`, which was accepted by accident, are
+  `InvalidArgument`; an `OwnedRegion` and a `RegionDescriptor` are taken as before.
+- **A failure inside a region that refuses allocation is reported as itself** (§4.12.2; the same
+  slice). A handler runs before `allocateDuring:` is left, so the test runner's and the tools'
+  handlers were refused their own allocations: a failing test was recorded as the refusal, or the
+  refusal left the run, and an evaluation answered it in place of its failure. `TestResult`,
+  `TestRunner`, the assertions' texts, the evaluation's answer, the inspector's print string and the
+  refusal of a class definition whose `initialize` failed are built in the default domain now. A
+  handler of your own does the same with `AllocationDomain select: nil during: [ … ]`; the comment
+  of `AllocationDomain` says so, and that the set of `on: RegionSealed, OwnershipError do:` is made
+  before the block.
 
 ## [0.9.1] - 2026-12-23
 

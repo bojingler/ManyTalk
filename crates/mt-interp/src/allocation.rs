@@ -330,7 +330,7 @@ impl Interpreter {
         request: Oop,
     ) -> Result<(AllocationGrantRequest, Oop), AllocationRefusal> {
         use mt_authority::AllocationRefusalKind as K;
-        use mt_core::layout::{allocation_request as ar, region_descriptor_object as rd};
+        use mt_core::layout::allocation_request as ar;
         let malformed = |reason| AllocationRefusal {
             kind: K::InvalidArgument,
             request: 0,
@@ -369,13 +369,12 @@ impl Interpreter {
         let destination = field(ar::DESTINATION);
         let source = field(ar::SOURCE);
         let mut resolved = if destination != nil && !destination.is_null() {
-            let id = (heap.len(destination) > rd::REGION_ID)
-                .then(|| rt_slot(heap, destination, rd::REGION_ID).ok())
-                .flatten()
-                .and_then(|id| id.small_integer_value())
-                .and_then(|id| u32::try_from(id).ok())
+            // Slice WS-RG: a descriptor the runtime made. Before it any object of one slot was
+            // read as one, and an Integer ended the run with a panic.
+            let region = self
+                .region_of_descriptor(heap, destination)
                 .ok_or(malformed("the destination is a RegionDescriptor"))?;
-            AllocationGrantRequest::into(holder, mt_authority::RegionId(id))
+            AllocationGrantRequest::into(holder, region)
         } else {
             let handle = self.allocation_lease_of(heap, source).ok_or(malformed(
                 "a request names a destination or a source AllocationLease",
@@ -1401,6 +1400,8 @@ pub(crate) fn footprint_release(
         || interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)
             != heap.class_index_of(descriptor)
         || heap.len(descriptor) < fd::PLACEHOLDER_SLOT_COUNT
+        // Slice WS-RG: a descriptor the runtime made (read-only), as `footprint_of` takes it.
+        || heap.tag(descriptor) != mt_core::Tag::VALUE
     {
         return Ok(crate::PrimResult::Fail);
     }

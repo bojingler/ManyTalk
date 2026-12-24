@@ -27,14 +27,21 @@ TestResult >> initialize [
 
 { #category : #running }
 TestResult >> runCase: aTestCase [
+	"Run aTestCase in the calling process and record it. A handler runs on the test's stack, under the allocation domain the test selected, and a region the test sealed or handed over refuses every allocation (§4.12.2): each record is made in the process's default domain (recording:), so that the test's own failure is recorded."
 	[ [ [ aTestCase runCase.
-	      passed add: aTestCase ]
+	      self recording: [ passed add: aTestCase ] ]
 		on: TestSkipped
-		do: [ :skip | skipped add: aTestCase -> skip messageText. skip return ] ]
+		do: [ :skip | self recording: [ skipped add: aTestCase -> skip messageText ]. skip return ] ]
 		on: TestFailure
-		do: [ :failure | failures add: aTestCase -> failure messageText. failure return ] ]
+		do: [ :failure | self recording: [ failures add: aTestCase -> failure messageText ]. failure return ] ]
 		on: Error
-		do: [ :error | errors add: aTestCase -> error messageText. error return ]
+		do: [ :error | self recording: [ errors add: aTestCase -> error messageText ]. error return ]
+]
+
+{ #category : #private }
+TestResult >> recording: aBlock [
+	"Evaluate aBlock, which adds a record, in the process's default allocation domain."
+	^ AllocationDomain select: nil during: aBlock
 ]
 
 { #category : #running }

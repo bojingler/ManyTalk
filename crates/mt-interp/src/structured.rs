@@ -3921,7 +3921,12 @@ pub fn prim_child_authority_at(
     call: &PrimCall,
 ) -> Out {
     let authority = call.receiver(process);
-    if !interp.is_instance_of_well_known(heap, authority, w::CHILD_AUTHORITY) {
+    // Slice WS-RG: the runtime's own handle (runtime-protected), never a look-alike naming the
+    // caller as its holder, whose Arrays name any object: its protected slots were answered.
+    if !interp.is_instance_of_well_known(heap, authority, w::CHILD_AUTHORITY)
+        || heap.len(authority) < child_authority::SLOT_COUNT
+        || heap.tag(authority) != Tag::RUNTIME
+    {
         return Ok(PrimResult::Fail);
     }
     if owner_slot(heap, authority, child_authority::HOLDER) != Some(process.pid) {

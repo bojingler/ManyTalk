@@ -212,7 +212,7 @@ TestCase >> assert: expected equals: actual [
 	more than comparing it, and a passing assertion never shows the text (ADR-017, owner
 	question 2 of the WS-K2 fix notes)."
 	expected = actual ifFalse: [
-		self signalFailure: 'Expected ', expected printString, ' but was ', actual printString ]
+		self signalFailure: (self textInDefaultDomain: [ 'Expected ', expected printString, ' but was ', actual printString ]) ]
 ]
 
 { #category : #asserting }
@@ -239,14 +239,14 @@ TestCase >> shouldnt: aBlock [
 TestCase >> should: aBlock raise: anExceptionSelector [
 	self
 		assert: (self executeShould: aBlock inScopeOf: anExceptionSelector)
-		description: 'Expected ', anExceptionSelector printString, ' to be signalled'
+		description: (self textInDefaultDomain: [ 'Expected ', anExceptionSelector printString, ' to be signalled' ])
 ]
 
 { #category : #asserting }
 TestCase >> shouldnt: aBlock raise: anExceptionSelector [
 	self
 		deny: (self executeShould: aBlock inScopeOf: anExceptionSelector)
-		description: 'Did not expect ', anExceptionSelector printString, ' to be signalled'
+		description: (self textInDefaultDomain: [ 'Did not expect ', anExceptionSelector printString, ' to be signalled' ])
 ]
 
 { #category : #asserting }
@@ -272,6 +272,12 @@ TestCase >> skip: aString [
 	its message (docs/conformance.md 'Results schema'). Never returns; a skipped test is neither
 	a pass nor a failure, and tools/conformance_results.py never lets it turn a row passing."
 	TestSkipped new signal: aString
+]
+
+{ #category : #private }
+TestCase >> textInDefaultDomain: aBlock [
+	"The text aBlock builds for a failed assertion, built in the process's default allocation domain: the assertion runs under the domain the test selected, and a region the test sealed or handed over refuses what printing allocates (§4.12.2), which would hide the failure behind the refusal."
+	^ AllocationDomain select: nil during: aBlock
 ]
 
 { #category : #private }

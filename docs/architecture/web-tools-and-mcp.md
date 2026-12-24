@@ -247,7 +247,10 @@ place:
 
 - a failed evaluation answers its logical stack — one `{ className, selector, isBlock }` per
   activation of the session's own process, from the exception's signaller through `sender`, never
-  a value — which the workspace lists under its status line;
+  a value — which the workspace lists under its status line. The handler that builds the answer runs
+  on the evaluation's stack, under the region the evaluation selected; it builds it in the
+  evaluator's default domain (`ToolSession >> reporting:`; WS-RG), so that a region that admits no
+  allocation does not replace the failure by its refusal;
 - under `serve`, a callback's unhandled-error report reaches the `Transcript` service instead of
   standard error;
 - `server.cancelConnection` cancels another tab's connection task through the cancellation
@@ -321,7 +324,7 @@ WS-MC2).
 - **Isolation.** `TestRunner isolated` runs each test as the fork of a `TaskScope` that a `Task`
   owns. The runner waits through a second `Task`, which a watchdog `Task` cancels when the test's
   limit has passed; it then cancels the test. The fork's handler records a failure's safe
-  description and stack in a shared cell as data.
+  description and stack in a shared cell as data, in the fork's default allocation domain (WS-RG).
 - **A test that does not end.** A cleanup of `ensure:` that has begun cannot be cancelled (§8.3), so
   a cancelled test has a grace of 2 s; the runner then leaves it, records an error naming its
   process, lists it in `stillRunning` and goes on (WS-LIM).

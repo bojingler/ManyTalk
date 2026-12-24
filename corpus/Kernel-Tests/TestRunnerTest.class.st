@@ -15,7 +15,9 @@ time), its hygiene (a script a test left installed uninstalled, one installed be
 kept), a run cancelled while a test parks leaving no process of the run behind and its hygiene
 done, and runSchedule:during:'s skip in a served image (TestCase class >> served:, set and
 restored). Slice WS-LIM adds a test, and a cancelled run's, whose cleanup never ends, left running
-and named, and one whose cleanup ends within the grace (LastingCleanupFixture)."
+and named, and one whose cleanup ends within the grace (LastingCleanupFixture). Slice WS-RG adds
+tests that end inside allocateDuring: with a region that admits no allocation, whose own outcomes
+both runners and the runner's hooks keep (TestRunnerRegionFixture)."
 Class {
 	#name : #TestRunnerTest,
 	#superclass : #TestCase,
@@ -193,6 +195,79 @@ TestRunnerTest >> testALimitEndsAParkedTestAndTheRunGoesOn [
 	self assert: (result errors first value includesSubstring: 'limit of 500 milliseconds').
 	self deny: TestRunnerLimitFixture isParked.
 	self deny: (RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = runner watchdogName ])
+]
+
+{ #category : #private }
+TestRunnerTest >> regionFixtureOutcomes [
+	"Selector, outcome and message of each test of TestRunnerRegionFixture when it is armed."
+	^ {
+		{ #testAssertsInASealedRegionWhenArmed. #failed. 'the assertion''s text' }.
+		{ #testComparesInARegionHandedOverWhenArmed. #failed. 'Expected 3 but was 4' }.
+		{ #testComparesInASealedRegionWhenArmed. #failed. 'Expected 3 but was 4' }.
+		{ #testErrsInARegionHandedOverWhenArmed. #error. 'subscript out of bounds: 7' }.
+		{ #testErrsInASealedRegionWhenArmed. #error. 'subscript out of bounds: 7' }.
+		{ #testExpectsInASealedRegionWhenArmed. #failed. 'Expected ZeroDivide to be signalled' }.
+		{ #testSkipsInASealedRegionWhenArmed. #skipped. 'the skip''s text' } }
+]
+
+{ #category : #tests }
+TestRunnerTest >> testAnOutcomeInsideARefusingRegionIsRecorded [
+	"§4.12.2: a test that ends inside allocateDuring: with a region it sealed or handed over is
+	recorded as it ended, with its message, though the handler that records it runs under that
+	selection; the runner goes on with the next test, and the caller's own selection is untouched."
+	| result expected recorded |
+	TestRunnerFixture arm.
+	result := TestResult new.
+	expected := self regionFixtureOutcomes.
+	expected do: [ :each | result runCase: (TestRunnerRegionFixture selector: (each at: 1)) ].
+	recorded := OrderedCollection new.
+	result failures do: [ :each | recorded add: { each key selector. #failed. each value } ].
+	result errors do: [ :each | recorded add: { each key selector. #error. each value } ].
+	result skipped do: [ :each | recorded add: { each key selector. #skipped. each value } ].
+	self assert: 0 equals: result passedCount.
+	self assert: expected equals: (recorded sorted: [ :a :b | (a at: 1) <= (b at: 1) ]) asArray.
+	self assert: AllocationDomain current isNil
+]
+
+{ #category : #tests }
+TestRunnerTest >> testAPassIsRecordedUnderARefusingSelectionOfTheRunner [
+	"The runner itself may run inside allocateDuring: with a sealed region: what it records is made
+	in the default domain."
+	| region result |
+	result := TestResult new.
+	region := OwnedRegion create.
+	region allocateDuring: [ | case |
+		case := TestRunnerFixture selector: #testAlwaysPasses.
+		TransferUnit define: region.
+		10 timesRepeat: [ result runCase: case ] ].
+	self assert: 10 equals: result passedCount.
+	self assert: 10 equals: result runCount
+]
+
+{ #category : #'tests - tools' }
+TestRunnerTest >> testTheHooksKeepAnOutcomeInsideARefusingRegion [
+	"The same through the isolated runner with its hooks, which record a failing test's stack and
+	description in the handler: the messages are the tests' own — the safe description of an error
+	of the kernel's carries no text of its own, so its tag stands for it, as outside a region — and
+	each stack names the test method."
+	| ended runner expected |
+	expected := self regionFixtureOutcomes collect: [ :each |
+		(each at: 2) = #error
+			ifTrue: [ { each at: 1. #error. '#SubscriptOutOfBounds' } ]
+			ifFalse: [ each ] ].
+	ended := OrderedCollection new.
+	TestRunnerFixture arm.
+	runner := TestRunner isolated clock: SystemClock.
+	runner whenEnded: [ :case :outcome :message :stack :millis |
+		ended add: { case selector. outcome. message. stack } ].
+	runner runCases: (TestRunner casesOf: (Array with: TestRunnerRegionFixture) selector: nil).
+	self
+		assert: expected
+		equals: (ended collect: [ :each | each copyFrom: 1 to: 3 ]) asArray.
+	ended do: [ :each |
+		(each at: 2) = #skipped ifFalse: [
+			self assert: ((each at: 4) anySatisfy: [ :line |
+				line includesSubstring: 'TestRunnerRegionFixture >> ' , (each at: 1) ]) ] ]
 ]
 
 { #category : #'tests - tools' }

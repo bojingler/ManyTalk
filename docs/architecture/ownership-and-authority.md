@@ -146,8 +146,14 @@ What counts as positive identity:
 
 - a behavior, only when the class table records it (`Interpreter::is_recorded_behavior`);
 - compiled code, contexts and the runtime's capabilities (controls, shared regions, lease, task,
-  cancellation, transfer-receiver, scope, shared-reference and actor handles, safe callables),
-  only when runtime-protected, as only the runtime's constructors allocate them;
+  cancellation, transfer-receiver, scope, shared-reference and actor handles, actor messages, child
+  authorities, safe callables), only when runtime-protected, as only the runtime's constructors
+  allocate them;
+- a descriptor — of a region, a footprint, a transfer unit or a transfer result — only when
+  read-only, as its constructor leaves it (WS-RG): no program can complete an instance of these
+  identity classes, which `basicNew` answers writable;
+- an `OwnedRegion`, which is its owner's own object, by the `RegionControl` it holds and that
+  control's own descriptor (`Interpreter::owned_region_parts`; WS-RG);
 - a failure description, only as the encoder completed it.
 
 ## Allocation under a selected region
@@ -174,6 +180,10 @@ binding, not an authority that lasts: the block may seal the region and hand it 
   method body: a body that builds its message allocates under the same selection.
 - **The restore** (`privateRestore:`) takes a region back without asking for its state, since each
   allocation asks.
+- **Handlers run under the selection.** A handler runs on the signaller's stack before the selection
+  is left, so one that reports a failure of a program's code makes the report in the default domain,
+  `AllocationDomain select: nil during:`, around the report alone: the test runners and the tool
+  session do, and a class definition that its `initialize` abandoned.
 
 ## Closures and method installation
 
