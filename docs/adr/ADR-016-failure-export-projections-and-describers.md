@@ -495,6 +495,27 @@ them:
 - **The cost.** A settlement's export walks each value it carries once, a reference-free one too, whose
   admission alone stays O(1).
 
+## Amendment (what a `#boundedSequence` is, 2026-12-24)
+
+§19.11.4 names a "bounded immutable value sequence". The encoder asked only whether the object had
+slots that hold references and could no longer be changed. Every completed value with fields passed,
+and every read-only object of the runtime. An Interval in such a field arrived, in a failure delivered
+as `#typed`, as an Array of its fields, a Point as its coordinates, and the descriptor of a transfer
+unit as the runtime's own slots. The receiver could not tell this from a sequence that the program had
+given.
+
+- **A sequence is an array literal or a read-only Array** (`asReadOnlyCopy`), and nothing else. It is
+  the only object that the encoder takes apart. A restart's declaration means the same by its
+  `#boundedSequence` (ADR-041 D), and both ask one function, `declarations::is_sequence`.
+- **Any other object violates the kind.** In a schema the field is omitted and the delivery is
+  descriptive (§19.11.6), as for a mutable Array before. In a projection the object is described by
+  the rule for a projected position: a value crosses as itself, an identity object through its class's
+  projection or by its class name. That includes objects that a program may regard as sequences: an
+  Interval is a value with three fields, and its elements are what its methods compute, which the
+  encoder does not run (§19.11.5).
+- **The other kinds had no such gap.** `#optional`, `#completedValue`, `#survivingReference` and the
+  elements of a sequence carry a value or a reference whole.
+
 ## Open questions
 
 - ~~The exact set of kernel projections (which streams, which views) is decided with the

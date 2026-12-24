@@ -28,13 +28,13 @@ use std::collections::BTreeSet;
 
 use mt_authority::AccessFault;
 use mt_core::layout::{association_object, well_known_classes};
-use mt_core::{Branch, Oop, Tag};
+use mt_core::{AllocationClass, Branch, FaultOperation, InjectionPoint, Oop, Tag};
 use mt_heap::Heap;
 use mt_process::Process;
 
 use crate::placeholders::global_names;
 use crate::primitives::read_arguments;
-use crate::runtime::rt_set_slot;
+use crate::runtime::{AllocFault, rt_set_slot};
 use crate::{Interpreter, VmError};
 
 /// The most elements of a sequence whose kind names no bound; also the encoder's limit
@@ -120,8 +120,8 @@ impl Kind {
     }
 }
 
-// The three below are the encoder's too (`mt_facilities::failure`): a kind means the same in an
-// escape schema and in a declaration.
+// The three below and `is_sequence` are the encoder's too (`mt_facilities::failure`): a kind means the
+// same in an escape schema and in a declaration.
 
 /// Whether `value` is a scalar (§19.11.4): an immediate, `nil`, `true`, `false`, or a number of any
 /// representation (§1.8.4).
@@ -161,7 +161,7 @@ fn is_completed_value(heap: &Heap, value: Oop) -> bool {
 
 /// Whether `value` is a sequence nobody can change: an array literal, or a read-only Array
 /// (`asReadOnlyCopy`), which may hold references. Completion and the read-only copy give the tag.
-fn is_sequence(interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
+pub fn is_sequence(interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
     interp.is_array(heap, value) && heap.tag(value) == Tag::VALUE
 }
 
@@ -340,13 +340,22 @@ impl Draft {
 }
 
 /// Replaces the last `len` oops of the interpreter's `scratch` by the array literal of them;
-/// `false` when its completion refuses one.
+/// `false` when its completion refuses one. A shortage, or one that the fault hook injects
+/// ([`FaultOperation::RestartDeclare`]), is the failure of the send, with nothing established.
 fn literal_of_the_last(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     len: usize,
 ) -> Result<bool, VmError> {
+    interp
+        .ledger
+        .check(
+            InjectionPoint::BeforeCompoundAcceptance,
+            AllocationClass::Application,
+            FaultOperation::RestartDeclare,
+        )
+        .map_err(|_| AllocFault::HeapExhausted)?;
     let class = interp.require_class(well_known_classes::LITERAL_ARRAY)?;
     let literal = interp.alloc_runtime_instance(heap, process, class, len)?;
     let first = interp.scratch.len() - len;

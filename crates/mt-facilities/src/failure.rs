@@ -19,10 +19,14 @@
 //! | `#completedValue` | a completed value whose embedded identity references pass the boundary engine for the recipient; a reference-free one (ADR-016 §2, FORMAT bit 14) at once, in O(1) | itself (F-34.3-179) |
 //! | `#survivingReference` | any reference passing the boundary engine for the recipient | itself |
 //! | `#optional` | `nil` or any of the above | as such |
-//! | `#boundedSequence` | a read-only Array or value sequence whose elements are each admissible under one of the above | a fresh read-only Array, cut to `sequence_len` with `TRUNCATED` |
+//! | `#boundedSequence` | an array literal or a read-only Array ([`declarations::is_sequence`]) whose elements are each admissible under one of the above | a fresh read-only Array, cut to `sequence_len` with `TRUNCATED` |
 //! | `#projection`, `#described` | anything (ADR-016 §3; `#described` encodes as `#projection` while the describers of §4 do not exist) | itself when admissible as a value, else a fresh `ProjectedDescription` through the object's class's export projection, with explicit marks (the projection module of this crate) — never a violation |
 //!
 //! `nil` — an unset field — is a completed value and admissible under every kind.
+//!
+//! A sequence is the only object taken apart. Any other whose slots are references, an Interval, an
+//! Association, a read-only object of the runtime, is no sequence but one thing with fields, and
+//! violates the kind: no program has said that they may leave.
 //!
 //! An omitted field (the schema's `#omitting`) is not read, and `OMITTED` records that the
 //! description is incomplete (F-34.3-178).
@@ -851,6 +855,11 @@ impl Encoder<'_> {
         Ok(Ok(attempt!(self.carry(interp, heap, process, cut)).ok()))
     }
 
+    /// Whether `value` is a `#boundedSequence` (§19.11.4): what it is for a restart's declaration.
+    pub(crate) fn is_sequence(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
+        declarations::is_sequence(interp, heap, value)
+    }
+
     /// A read-only sequence of admissible elements: a fresh read-only Array of at most
     /// `sequence_len` of them, each copied out of an aborted attempt's chunks at an abort
     /// boundary.
@@ -862,11 +871,7 @@ impl Encoder<'_> {
         sequence: Oop,
         truncated: &mut bool,
     ) -> Attempt<Option<Oop>> {
-        // A read-only identity Array or a completed pointer value: never a mutable collection.
-        if !sequence.is_reference()
-            || !heap.format(sequence).holds_oops()
-            || heap.tag(sequence) != Tag::VALUE
-        {
+        if !self.is_sequence(interp, heap, sequence) {
             return Ok(Ok(None));
         }
         let len = heap.len(sequence);

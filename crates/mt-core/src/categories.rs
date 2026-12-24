@@ -365,13 +365,17 @@ pub enum FaultOperation {
     /// what it leads to: `(DuringFailureEncoding, Application, TransferPerform)`. The transfer itself
     /// makes none (ADR-040 F.3; F-34.3-689).
     TransferPerform,
+    /// The copy of what a restart declares of its parameters (§19.12.2; ADR-041 D):
+    /// `(BeforeCompoundAcceptance, Application, RestartDeclare)`, each array literal of it; a failure
+    /// signals `ResourceExhausted` at the send, and the protected block does not run.
+    RestartDeclare,
     /// Every operation (filter), or no specific operation (call site).
     Any,
 }
 
 impl FaultOperation {
     /// Every operation, `Any` last.
-    pub const ALL: [FaultOperation; 28] = [
+    pub const ALL: [FaultOperation; 29] = [
         FaultOperation::ChildCreate,
         FaultOperation::EndpointCreate,
         FaultOperation::EscrowPublish,
@@ -399,6 +403,7 @@ impl FaultOperation {
         FaultOperation::NestedEntry,
         FaultOperation::TransferExtract,
         FaultOperation::TransferPerform,
+        FaultOperation::RestartDeclare,
         FaultOperation::Any,
     ];
 
@@ -433,6 +438,7 @@ impl FaultOperation {
             FaultOperation::NestedEntry => "nestedEntry",
             FaultOperation::TransferExtract => "transferExtract",
             FaultOperation::TransferPerform => "transferPerform",
+            FaultOperation::RestartDeclare => "restartDeclare",
             FaultOperation::Any => "any",
         }
     }
@@ -561,8 +567,8 @@ mod tests {
         assert!(!FaultOperation::EscrowPublish.matches(FaultOperation::ChildCreate));
         // ADR-018 A.3: the nine operations of structured execution, by their corpus symbols,
         // ADR-019 A.3's three of transactions, ADR-020 A.4's nested entry (slice M6.0) and
-        // ADR-040 F's two of a transfer out of a transaction.
-        assert_eq!(FaultOperation::ALL.len(), 28);
+        // ADR-040 F's two of a transfer out of a transaction, and ADR-041 D's of a declaration.
+        assert_eq!(FaultOperation::ALL.len(), 29);
         for (symbol, operation) in [
             ("#attemptEntry", FaultOperation::AttemptEntry),
             ("#failureReconstruct", FaultOperation::FailureReconstruct),
@@ -570,6 +576,7 @@ mod tests {
             ("#nestedEntry", FaultOperation::NestedEntry),
             ("#transferExtract", FaultOperation::TransferExtract),
             ("#transferPerform", FaultOperation::TransferPerform),
+            ("#restartDeclare", FaultOperation::RestartDeclare),
         ] {
             assert_eq!(symbol.parse::<FaultOperation>(), Ok(operation));
         }

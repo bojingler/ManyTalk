@@ -300,6 +300,25 @@ ExportProjectionTest >> testTruncationIsExplicit [
 ]
 
 { #category : #tests }
+ExportProjectionTest >> testOnlyAnArrayIsABoundedSequence [
+	"§19.11.4: an array literal or a read-only Array crosses as a fresh read-only Array. Any other
+	object is not of the kind and is described as an undeclared one is: a value as itself, a
+	read-only object of the runtime by its class name, never as an Array of its slots."
+	| exported unit |
+	exported := [ :given | (self describe: (ProjectionSequenceFixture items: given)) fieldAt: #items ].
+	{ #(1 #two). { 1. #two } asReadOnlyCopy } do: [ :sequence |
+		self assert: (exported value: sequence) equals: { 1. #two }.
+		self assert: (exported value: sequence) isReadOnly ].
+	{ 1 to: 5 by: 2. 3 @ 4. #key -> 7 } do: [ :value |
+		self assert: (exported value: value) class == value class description: value printString.
+		self assert: (exported value: value) equals: value ].
+	unit := exported value: (TransferUnit define: OwnedRegion create).
+	self assert: unit className == #TransferUnit.
+	self assert: unit hasNoProjection.
+	self assert: unit fieldNames isEmpty
+]
+
+{ #category : #tests }
 ExportProjectionTest >> testNodeBudgetTruncates [
 	"ProjectionNodeBudgetFixture declares #nodes 6, counting every description and every encoded
 	value: the fixture (1), its items field (2), the collection's description (3) and three

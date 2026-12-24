@@ -129,7 +129,9 @@ every boundary as itself, and `RestartDescription`s with the same declaration ar
 never cut to fit: a sequence that is too long does not satisfy the declaration.
 
 The activation that establishes the restart holds the copy in the slot where a local one has `nil`,
-and `parameters` of its description answers it.
+and `parameters` of its description answers it. A shortage in the copy is `ResourceExhausted` at the
+send, and the protected block does not run. The fault operation `#restartDeclare` of the
+fault-injection build fails any one of its array literals.
 
 `mt-interp/src/declarations.rs` holds the check and the comparison of arguments with it, for the
 plans, the live offers and the resumption kind of a schema alike. What the table leaves open:

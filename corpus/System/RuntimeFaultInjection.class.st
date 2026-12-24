@@ -7,10 +7,11 @@ given injection point (#beforeCompoundAcceptance, #afterChildAcceptance, #during
 #duringAggregateConstruction) during the given operation (#childCreate, #endpointCreate,
 #escrowPublish, #claim, #abandon, #regionCreate, #sharedStorageCreate, #safeCallableCreate,
 #failureEncode, the actor operations #actorSpawn, #actorSend and #actorTurn of ADR-017, a
-transfer's #transferExtract and #transferPerform of ADR-040, or #any) — evaluates the block and answers whether the governor fired, so an
-injection test can never pass vacuously; the governor is removed on every exit of the block,
-exception or non-local return included. failAt:class:nth:during: is the form with operation #any.
-An unknown symbol or a non-positive nth signals InvalidArgument before any effect.
+transfer's #transferExtract and #transferPerform of ADR-040, #restartDeclare of ADR-041, or #any)
+— evaluates the block and answers whether the governor fired, so an injection test can never pass
+vacuously; the governor is removed on every exit of the block, exception or non-local return
+included. failAt:class:nth:during: is the form with operation #any. An unknown symbol or a
+non-positive nth signals InvalidArgument before any effect.
 
 Only development images carry the hook: a binary built without the cargo feature
 fault-injection answers #notAvailable, and a test then records itself as skipped with the

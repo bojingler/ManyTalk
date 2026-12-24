@@ -336,6 +336,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **A `#boundedSequence` of a failure is an Array, not any object with fields** (§19.11.4; ADR-016's
+  amendment). An exception whose escape schema declares a field so could hold an Interval, a Point, an
+  Association or a read-only object of the runtime there. The failure arrived typed, with an Array of
+  the object's internal fields in its place: `1 to: 5 by: 2` as `#(1 5 2)`. Such a field now violates
+  its declaration, as a mutable Array did before. The failure arrives as a `TransactionFailure` or an
+  `IndependentFailure` whose `description` lacks the field and answers true to `isOmitted`. Give the field
+  an array literal or a read-only Array: `(1 to: 5 by: 2) asArray asReadOnlyCopy`. For one value that
+  is no sequence declare `#completedValue`. In an export projection the object is described as in a
+  `#projection` field.
 - **An imitated protocol object carries nothing across a boundary** (§28.2, §8.11.1; ADR-011's
   amendment). A boundary let every instance of a protocol class pass, a `Future`, an `Outcome` or a
   `SharedReference` that a program had made itself with `basicNew` too, and with it any reference the

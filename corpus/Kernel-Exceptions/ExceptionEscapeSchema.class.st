@@ -2,10 +2,11 @@
 its protected type tag and tag name, the schema version, the delivery mode (#typed
 reconstruction or #descriptive conversion), the payload fields with their representation kinds
 (§19.11.4: #scalar, #immutableText, #immutableBytes, #completedValue, #survivingReference,
-#optional, #boundedSequence; and ADR-016 §3's #projection, which sends the field's object
-through its class's ExportProjection into a ProjectedDescription, and #described, which encodes
-the same while describers do not exist), the explicit omissions with their reconstruction
-defaults, and the causal limit. The image builder rejects any other kind.
+#optional, #boundedSequence, which is an array literal or a read-only Array; and ADR-016 §3's
+#projection, which sends the field's object through its class's ExportProjection into a
+ProjectedDescription, and #described, which encodes the same while describers do not exist), the
+explicit omissions with their reconstruction defaults, and the causal limit. The image builder
+rejects any other kind.
 
 Two more parts serve restart offers (§19.12). resumption is the kind of the value that resume: takes:
 with it the restart #resume of a resumable exception can be offered beyond the process, without it
