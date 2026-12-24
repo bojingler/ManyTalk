@@ -158,6 +158,10 @@ Found after the release, in 0.9.2 and 0.9.1:
   never waits, such as a loop with `Processor yield`, the processes in the queue of the first one wait
   until its call returns. While a worker is free, it takes them over. Network calls don't hold up a
   worker.
+- **With `--low-latency`, a quota does not count what a child allocates in its default lease**
+  (§27.6.3; ADR-018 C.6): under a lease made with `withQuota:`, a structured child that allocates
+  without a lease of its own is not refused when the quota is spent. What the lease's holder allocates
+  itself is counted, and without the option, the default, so is the child's.
 - **With `--level0`, an allocation that cannot succeed ends the process although a message before it
   has signalled** (§2.6): `'abc' copyFrom: 5 to: 9. Array new: SmallInteger maxVal`, under a handler
   for `SubscriptOutOfBounds`, reaches the handler without the option, and ends with "allocation
