@@ -2612,6 +2612,8 @@ refused:
 It answers `{ selector, category, epoch, warnings }` with the epoch read after the install,
 `warnings` an Array of Strings:
 
+- a method whose whole body is one block literal, which nothing evaluates — what a source in a Tonel
+  file's brackets compiles to —; `code.defineClass` warns of its `methods` alike;
 - since slice WS-E8.2 the saved method's boundary-capture warnings (`MethodCompiler
   warningsFor:in:`, the in-image compiler's analysis of slice A13's rule — a block literal sent to a
   boundary operation that captures a `var` cell without a snapshot or `self` of an identity class —,
@@ -2931,8 +2933,8 @@ application's own code sees the override.
 Such an override is legal, never refused, and the tools read the class's state and change its code
 without a message to it (`Behavior nameOf:`, `superclassOf:`, `methodDictionaryOf:`,
 `in:addSelector:withMethod:` and kin). A definition or a new version also warns, with their count
-and the fix, of the methods still bound to a removed class of the name. `code.defineClass` works
-three ways:
+and the fix, of the methods still bound to a removed class of the name, and of each of its `methods`
+whose whole body is one block (as `code.save` does). `code.defineClass` works three ways:
 
 - a header whose name no class is bound to **defines a class** of any kind — an identity, a value,
   an abstract value or an exception class — into `package` (a package of the registry, never

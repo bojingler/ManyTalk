@@ -890,7 +890,7 @@ McpEndpointTest >> testClassReferencesShowsTheMethodsOfARemovedClassWithTheirFix
 	package := self freshName: 'McpRetiredPackage'.
 	name := self freshName: 'McpRetired'.
 	self removeFixtureSelector: #mcpRefersRetired.
-	[ | header define defined var saved described removed again var references |
+	[ | header define defined var saved described removed var again var references |
 	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
 	header := 'Class { #name : #' , name , ', #superclass : #IdentityObject, #category : ''' , package , ''' }'.
 	define := [ :aBase | self call: 'define_class' arguments: (Dictionary new at: 'workspace' put: handle; at: 'package' put: package asString; at: 'definition' put: header; at: 'base' put: aBase; yourself) ].
@@ -903,6 +903,11 @@ McpEndpointTest >> testClassReferencesShowsTheMethodsOfARemovedClassWithTheirFix
 	self assert: (removed at: 'isError') == false description: (self text: removed).
 	self assert: 1 equals: ((self structured: removed) at: 'retiredReferences').
 	self assert: (((self structured: removed) at: 'warnings') anySatisfy: [ :each | each beginsWith: '1 method refers to a retired version of ' , name ]) description: (self text: removed).
+	again := define value: 'absent'.
+	self assert: 'stale' equals: (self tagOf: again).
+	self assert: ((self text: again) includesSubstring: name , ' was removed, and the image still holds a version of it: read that (describe_class)') description: (self text: again).
+	again := self call: 'remove_class' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: name asString; at: 'base' put: 'absent'; yourself).
+	self assert: 'notFound' equals: (self tagOf: again).
 	again := define value: ((self structured: (self call: 'describe_class' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: name asString; yourself))) at: 'base').
 	self assert: (again at: 'isError') == false description: (self text: again).
 	self assert: (((self structured: again) at: 'warnings') anySatisfy: [ :each | (each beginsWith: '1 method refers to a retired version of ' , name) and: [ each includesSubstring: 'save it again with its source' ] ]) description: (self text: again).

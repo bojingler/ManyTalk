@@ -20,6 +20,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   process that wrote to a full pipe held its worker, and the next collection waited for it, one core
   spinning, until somebody read. The worker now lends its roots during the call; so it does for the
   report of an unhandled exception. In 0.9.2 and before; nothing was lost.
+- **A save warns of a method whose whole body is one block**, which nothing evaluates: what a source in
+  a Tonel file's brackets, `selector [ … ]`, compiles to. The browser's save and class definition and
+  MCP's `save_method` and `define_class` saved it without a word.
+- **`define_class` on the base `"absent"` says that the class was removed**, where the image still
+  holds a version of it; it said that the class exists, which `find_class` denied. `remove_class` on
+  that base answers `notFound`.
 
 ### Known limits
 

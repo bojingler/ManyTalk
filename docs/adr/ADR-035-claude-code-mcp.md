@@ -1618,7 +1618,9 @@ disk" — pull, the note with the next result. The image gives the same through 
    base per method), `define_class` of an existing class and each method in its `methods`,
    `remove_class`, `define_package` of an existing package and `remove_package` carry it — "absent"
    for a new target —, and `workspace` is required on every tool of item 2: arguments made required,
-   toolset 2 (E.10). A write whose target changed since its base is refused `stale`.
+   toolset 2 (E.10). A write whose target changed since its base is refused `stale`. A removed class
+   of which the image still holds a version is no new target: `define_class` on "absent" is refused,
+   and the text says that the class was removed and names the reader of its base.
 4. **A workspace knows its Claude Code session.** The workflow skill's text substitutes
    `${CLAUDE_SESSION_ID}`, and the skill has Claude pass it to `open_workspace` as `client`, so that
    a workspace is tied to the session that opened it and the hook of item 7 reports a session's own
