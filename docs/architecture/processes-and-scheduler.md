@@ -366,6 +366,9 @@ The boot phase spawns the `Transcript` service (`TranscriptService`) and the
   sender.
 - `Transcript flush` is a request. The CLI drains the service before it reads the device
   (`Session::drain_transcript`: `run` before the result, `test` after every test).
+- A write that meets a full pipe waits in the operating system. The worker lends its roots for the
+  call (`Interpreter::in_host`, a managed wait), as for the report of an unhandled exception, so a
+  collection of another process goes on beside it (ADR-011).
 - The service keeps a bounded buffer of recent output (`contents`, `TranscriptService bufferLimit`
   characters) in an `OrderedCollection` used as a queue, whose Array stays within four times its
   largest size (WS-K2).

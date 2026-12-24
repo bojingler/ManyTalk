@@ -759,18 +759,21 @@ pub fn transcript_write(
         Ok(b) => b,
         Err(f) => return Ok(fault(interp, heap, process, call, f)),
     };
-    interp.host.transcript_write(&bytes);
+    // The device may be a pipe nobody reads: a managed wait, for which a stop does not wait.
+    interp.in_host(heap, process, |host| {
+        host.transcript_write(&bytes);
+    });
     Ok(PrimResult::Return(call.receiver(process)))
 }
 
 /// `TranscriptStream >> flush`.
 pub fn transcript_flush(
     interp: &mut Interpreter,
-    _: &mut Heap,
+    heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    interp.host.transcript_flush();
+    interp.in_host(heap, process, |host| host.transcript_flush());
     Ok(PrimResult::Return(call.receiver(process)))
 }
 

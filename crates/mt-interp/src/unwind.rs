@@ -1232,7 +1232,14 @@ impl Interpreter {
         exception: Oop,
     ) -> Step {
         let report = self.describe_exception(heap, process, exception);
-        self.host.report_unhandled(&report);
+        // The report may wait for its reader: the exception is held in the scratch meanwhile.
+        let mark = self.scratch.len();
+        self.scratch.push(exception);
+        self.in_host(heap, process, |host| {
+            host.report_unhandled(&report);
+        });
+        let exception = self.scratch[mark];
+        self.scratch.truncate(mark);
         self.unwind(
             heap,
             process,

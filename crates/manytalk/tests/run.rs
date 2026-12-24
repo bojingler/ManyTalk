@@ -879,3 +879,115 @@ fn what_a_run_reads_again_survives_a_collection() {
     );
     assert_eq!((code, out.as_str()), (Some(0), "true\n"), "{err}");
 }
+
+/// Runs `expression` with nothing reading the pipe `held` until `line` arrived on the other one;
+/// then reads `held` to its end and answers it. A command that brings no `line` within a minute
+/// is ended, and the test fails.
+fn read_only_after(
+    image: &Path,
+    flags: &[&str],
+    expression: &str,
+    line: &'static str,
+    held_is_stdout: bool,
+) -> String {
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::Stdio;
+    let mut child = common::manytalk_command()
+        .args(["run", "--image", image.to_str().unwrap(), "--eval"])
+        .arg(expression)
+        .args(flags)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the manytalk binary runs");
+    let out: Box<dyn Read + Send> = Box::new(child.stdout.take().unwrap());
+    let err: Box<dyn Read + Send> = Box::new(child.stderr.take().unwrap());
+    let (mut held, read) = if held_is_stdout {
+        (out, err)
+    } else {
+        (err, out)
+    };
+    let (arrived, arrival) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        for got in BufReader::new(read).lines().map_while(Result::ok) {
+            if got.contains(line) {
+                let _ = arrived.send(());
+            }
+            text.push_str(&got);
+            text.push('\n');
+        }
+        text
+    });
+    let waited = arrival.recv_timeout(Duration::from_secs(60));
+    if waited.is_err() {
+        let _ = child.kill();
+    }
+    let holder = std::thread::spawn(move || {
+        let mut text = String::new();
+        held.read_to_string(&mut text).expect("the held pipe");
+        text
+    });
+    // Read now, the command has another minute for its end.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("the command's state") {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let text = holder.join().expect("the held pipe's reader");
+    let other = reader.join().expect("the reader");
+    assert!(waited.is_ok(), "{flags:?}: no {line:?} in {other}");
+    assert!(status.success(), "{flags:?}: {status:?}: {other}");
+    text
+}
+
+#[test]
+fn output_nobody_reads_holds_up_no_collection() {
+    // A process whose output meets a full pipe waits in the operating system. Its worker lends its
+    // roots meanwhile (`Interpreter::in_host`, ADR-011's managed waits), so another process
+    // collects beside it; before, the collection's leader spun until somebody read the pipe. The
+    // collecting process goes on until the writer made no progress over a pause and five
+    // collections, so a writer that was merely slow does not end the wait.
+    let Some(image) = kernel("unread") else {
+        return;
+    };
+    let transcript = "| written writer | written := SharedStorage size: 1 initial: 0. \
+        writer := [ 1 to: 5000 do: [ :i | Transcript show: 'a line that nobody reads yet, number '; \
+            show: i printString; cr. written at: 1 put: i ] ] future. \
+        [ | var seen | [ seen := written at: 1. SystemClock sleepMillis: 100. \
+            1 to: 5 do: [ :i | RuntimeDiagnostics collectGarbage ]. \
+            seen > 0 and: [ seen = (written at: 1) ] ] whileFalse: [ ]. \
+            Error signal: 'collected beside the writer' ] future. \
+        writer value. written at: 1";
+    let reports = "| reported reporter | reported := SharedStorage size: 1 initial: 0. \
+        reporter := [ 1 to: 1500 do: [ :i | \
+            [ [ Error signal: 'a report that nobody reads yet' ] future value ] \
+                on: Error do: [ :e | e return: nil ]. reported at: 1 put: i ] ] future. \
+        [ | var seen | [ seen := reported at: 1. SystemClock sleepMillis: 100. \
+            1 to: 5 do: [ :i | RuntimeDiagnostics collectGarbage ]. \
+            seen > 0 and: [ seen = (reported at: 1) ] ] whileFalse: [ ]. \
+            Transcript show: 'collected beside the reporter'; cr ] future value. \
+        reporter value. reported at: 1";
+    for flags in [
+        &["--parallel", "--workers", "2"][..],
+        &["--parallel", "--workers", "2", "--low-latency"][..],
+    ] {
+        let out = read_only_after(&image, flags, transcript, "collected beside", true);
+        assert_eq!(out.lines().count(), 5001, "{flags:?}");
+        assert!(out.ends_with("number 5000\n5000\n"), "{flags:?}");
+        let err = read_only_after(&image, flags, reports, "collected beside", false);
+        assert_eq!(
+            err.matches("Unhandled Error: a report that nobody reads yet\n")
+                .count(),
+            1500,
+            "{flags:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}

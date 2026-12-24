@@ -16,6 +16,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **A test of the process list passes with two and three workers**: it took a parallel executor with
   fewer than four workers for the reference executor, on which no member of a collection runs while
   the test asks. The test alone was wrong.
+- **Output that nobody reads no longer holds up the other processes** under the parallel executor. A
+  process that wrote to a full pipe held its worker, and the next collection waited for it, one core
+  spinning, until somebody read. The worker now lends its roots during the call; so it does for the
+  report of an unhandled exception. In 0.9.2 and before; nothing was lost.
 
 ### Known limits
 

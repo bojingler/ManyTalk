@@ -2201,6 +2201,51 @@ impl Interpreter {
         Ok(heap.allocator(worker, &mut all).alloc(request)?)
     }
 
+    /// Runs `call`, a host call of `process` that may wait in the operating system — output nobody
+    /// reads —, as a managed wait: the process and the interpreter are lent and the worker is idle
+    /// ([`Heap::idle`]), so that another worker's stop neither waits for the call nor spins until
+    /// it returns. A collection may therefore run meanwhile: the caller keeps no oop in a Rust
+    /// local across it. The process's authority caches are flushed first, as at the executor's
+    /// safepoint (ADR-002's quiescence, step 2). Its object and steps are not published
+    /// (`Scheduler::publish_parked`): a wait outlasts rounds, and a collection moves the object
+    /// before a later round would read it, so the diagnostics list the process without a name.
+    pub(crate) fn in_host<T>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        call: impl FnOnce(&mut dyn crate::traits::Host) -> T,
+    ) -> T {
+        process.authority.flush();
+        self.in_host_rooted(heap, &mut [process], call)
+    }
+
+    /// [`in_host`](Self::in_host) with `roots` lent beside the interpreter. `call` gets the host
+    /// alone: it has no heap to touch, and inside it the interpreter has no host.
+    pub(crate) fn in_host_rooted<T>(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut [&mut dyn Roots],
+        call: impl FnOnce(&mut dyn crate::traits::Host) -> T,
+    ) -> T {
+        struct Both<'a, 'b>(&'a mut [&'b mut dyn Roots], &'a mut Interpreter);
+        impl Roots for Both<'_, '_> {
+            fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+                for r in self.0.iter_mut() {
+                    r.trace(visit, visitor);
+                }
+                self.1.trace(visit, visitor);
+            }
+        }
+        let mut host =
+            std::mem::replace(&mut self.host, Box::new(crate::traits::NullHost::default()));
+        let answer = {
+            let mut both = Both(roots, self);
+            heap.idle(&mut [&mut both], || call(host.as_mut()))
+        };
+        self.host = host;
+        answer
+    }
+
     /// The quiescence handshake of ADR-002 (ADR-011 A.2): the caller's process flushes its
     /// authority caches, every other worker reaches a safepoint and flushes the caches of the
     /// process it runs (`Heap::quiesce`, with this worker's roots lent should it have to park

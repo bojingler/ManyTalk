@@ -939,7 +939,7 @@ and code — stay global.
 | safe | `globalIncludesKey` | the globals table searched by the key's bytes: reads only |
 | safe | `allocationDomainCurrent`, `allocationDomainAdmits` | the top of its own process's selection stack; the second reads the authority tables' record of that region too: reads only |
 | safe | `clockWallMillis`, `entropyBytes` | `host_operation`, as `clockMonotonicMillis`: the host answers a SmallInteger, or a ByteArray it allocates itself, and keeps no oop past the call (the `Host` trait's contract) |
-| safe | `transcriptFlush` | the host flushes its transcript's bytes: no oop handed or kept |
+| safe | `transcriptFlush` | the host flushes its transcript's bytes in a managed wait, its process's roots lent: no oop handed or kept |
 | safe | `level0Mode` | the session's Level 0 form as an interned Symbol, which stays global (B.3) |
 | safe | `scheduleStatus` | the scheduler's script status as fresh Arrays of interned Symbols, held in the interpreter's scratch across the allocations, filled through `rt_set_slot` |
 | safe | `exceptionSignal` | the signalling frame of its own process materialised (`materialise`) and stored into the exception in its mode's form through the store site (a region-0 exception through the mode's shared write); a `HandlerSearch` frame pushed on its own process, whose steps send `handles:` there; nothing kept |

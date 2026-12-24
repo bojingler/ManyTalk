@@ -2191,6 +2191,18 @@ it. Filtering by affected principal is not done.
   (ADR-007).
 - *Helping (B.5)* is `Scheduler::prefer`: the parking worker moves the producer to the front of
   its own deque, from wherever it waits (the injector or another worker's deque).
+- *A host call that waits* (after 0.9.2). Output to a pipe nobody reads waits in the operating
+  system with a process in hand. `transcriptWrite`, `transcriptFlush`, the report of an unhandled
+  exception, of a process's fatal error and of an actor's failed message without a reporter run
+  through one function, `Interpreter::in_host`: a managed wait (`Heap::idle`) with the process's and
+  the interpreter's roots lent, the host alone in the call's hands. Before, a stop waited for the
+  reader, its leader spinning. A panic in the call goes on after the worker took its roots back
+  (`Heap::idle`). The Processes view lists such a process without its name and steps: its object is
+  not published, since a collection may move it before a later round reads it. Still on the worker,
+  and waited for by a stop: `fileAppend`, the `sources…` and `journal…` calls, which wait for the
+  disk, and the synchronous net calls, which may wait for a thread of the service pool — they
+  allocate through the heap in the same call —, and the executor's four reports of an internal
+  error (an invocation, a reduction step or a turn's end that could not run).
 - *Migration and parking.* Migration is the `Box<Process>` move through the slot; any worker may
   run any process of its pool. `park()` releases the worker. A worker without work idles in
   `Heap::idle` (roots lent, slot `IDLE`) on the scheduler's condition variable, in 2 ms slices
