@@ -39,7 +39,7 @@ use mt_core::layout::{safe_callable, well_known_classes};
 use mt_core::{Oop, ScopeIdx};
 use mt_heap::Heap;
 use mt_ledger::{OperationView, ScopeKind};
-use mt_process::Process;
+use mt_process::{Marker, Process};
 
 use crate::Interpreter;
 use crate::runtime::{rt_int, rt_slot};
@@ -203,18 +203,24 @@ impl Interpreter {
     /// ([`callback_selector`]), below the operation's callable: the runtime's machinery, which the
     /// logical stack of the child does not show (§28.1: "A child's chain ends at its own body").
     /// It is the process's lowest activation; a method of that name which the callback itself
-    /// reaches is an ordinary one.
+    /// reaches is an ordinary one. So is the entry of a child that an answer plan governs
+    /// ([`Interpreter::activate_governed`]), which its marker tells.
     pub(crate) fn is_callback_entry(
         &mut self,
         heap: &Heap,
         process: &Process,
         index: usize,
     ) -> bool {
-        if process.invocation.is_none()
-            || process.frames[..index]
-                .iter()
-                .any(|frame| !frame.is_native())
+        if process.frames[..index]
+            .iter()
+            .any(|frame| !frame.is_native())
         {
+            return false;
+        }
+        if matches!(process.frames[index].marker, Marker::Governed { .. }) {
+            return true;
+        }
+        if process.invocation.is_none() {
             return false;
         }
         let code = process.frames[index].code;

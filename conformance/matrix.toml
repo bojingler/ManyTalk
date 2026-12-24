@@ -2920,8 +2920,8 @@ text = "the same operations over an empty collection with an answer plan whose a
 source = "spec/foundation_specification.md:14774"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceCollectionTest>>testAnInvalidPlanIsRejectedOverEmptyInput"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-410"
@@ -7325,8 +7325,8 @@ text = "an answer plan with an argument inadmissible for a recipient being rejec
 source = "spec/foundation_specification.md:15263"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testAPlanWhoseArgumentMayNotGoIsRefused"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-710"

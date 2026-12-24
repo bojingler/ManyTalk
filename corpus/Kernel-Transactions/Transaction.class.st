@@ -166,6 +166,34 @@ Transaction class >> atomic: aBlock [
 	^ self privateAtomic: aBlock
 ]
 
+{ #category : #running }
+Transaction class >> atomic: aBlock answering: anAnswerPlan [
+	"atomic:, aBlock governed by anAnswerPlan (spec §19.12.6-19.12.7; ADR-041 E). An exception for which
+	aBlock has no handler is offered to the plan at the transaction's boundary. If an entry applies, its
+	restart runs at the signal point, inside the transaction, which goes on; nothing is discarded, and
+	no handler outside is asked. Otherwise the exception leaves as it does without a plan. Each attempt
+	begins with every entry unused.
+
+		Transaction
+			atomic: [ orders do: [ :each |
+				[ self book: each ] withRestart: #skip offering: #() do: [ rejected add: each ] ] ]
+			answering: (AnswerPlan on: BookingError choose: #skip with: #() times: 3)
+
+	Inside a transaction aBlock runs in place (§18.1) and has no boundary: the plan is asked when an
+	exception leaves aBlock, before the handlers of the enclosing transaction. InvalidArgument, before
+	anything has begun, for anything but a block of no argument and an AnswerPlan."
+	^ self atomic: (self governed: aBlock by: anAnswerPlan)
+]
+
+{ #category : #private }
+Transaction class >> governed: aBlock by: anAnswerPlan [
+	"A block that evaluates aBlock governed by anAnswerPlan. Every evaluation counts anew."
+	((aBlock isKindOf: BlockClosure) and: [ aBlock numArgs = 0 ])
+		ifFalse: [ ^ InvalidArgument signal: 'a transaction takes a block of no argument' ].
+	AnswerPlan checked: anAnswerPlan.
+	^ [ aBlock privateGovernedBy: anAnswerPlan ]
+]
+
 { #category : #private }
 Transaction class >> privateAtomic: aBlock [
 	"The atomicRun primitive (ADR-019 B.1-B.7, L): reserves the receiving domain's
@@ -208,6 +236,14 @@ Transaction class >> atomicNested: aBlock [
 	Unlike a nested atomic:, which runs in place (§18.1), the handler here meets the state
 	before the block, never its partial writes."
 	^ self privateAtomicNested: aBlock
+]
+
+{ #category : #running }
+Transaction class >> atomicNested: aBlock answering: anAnswerPlan [
+	"atomicNested:, aBlock governed by anAnswerPlan at the boundary of the closed child, as
+	atomic:answering: describes it. An entry that applies keeps the child's writes; otherwise they are
+	discarded and the exception reaches the enclosing transaction."
+	^ self atomicNested: (self governed: aBlock by: anAnswerPlan)
 ]
 
 { #category : #running }

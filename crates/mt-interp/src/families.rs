@@ -162,6 +162,7 @@ use mt_process::{
     Pending, Process, RetryWait, Termination, WaitReason,
 };
 
+use crate::answer_plans::{self, ChildEntry};
 use crate::placeholders::global_names;
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{rt_set_slot, rt_slot, small};
@@ -489,7 +490,8 @@ impl Interpreter {
 
     /// Activates a member's corpus entry over the receiver and `nargs` arguments on top of its
     /// stack (`SafeCallable >> privateCallback:` and its siblings, `#callbackStarted` first; a
-    /// hand-built image without it enters the callable directly), above its `ChildBoundary`.
+    /// hand-built image without it enters the callable directly), above its `ChildBoundary`. With
+    /// an answer plan (§19.12.6) the first argument is the plan, and the entry carries it.
     fn activate_member_entry(
         &mut self,
         heap: &mut Heap,
@@ -497,6 +499,13 @@ impl Interpreter {
         nargs: usize,
     ) -> Result<(), VmError> {
         let callable = process.stack[process.stack.len() - nargs - 1];
+        let plan = process
+            .invocation
+            .and_then(|(scope, _)| self.operation(heap, scope))
+            .map_or(Oop::NULL, |op| op.view.plan);
+        if answer_plans::of_operation(self, heap, plan) != self.nil {
+            return self.activate_governed(heap, process, nargs, ChildEntry::Callback);
+        }
         let entry = match self.callback_entry_selector(heap, nargs) {
             Some(selector) => {
                 let class = self.class_of(heap, callable)?;

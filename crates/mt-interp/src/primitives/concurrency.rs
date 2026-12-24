@@ -54,6 +54,7 @@ use mt_sched::{FrameContext, Reach, ScheduleScript};
 
 use super::blocks::{activate_safe_callable_for, allocate_safe_callable};
 use super::{PrimCall, PrimResult, authorize_reads, fault, int_arg, read_arguments};
+use crate::answer_plans::{self, ChildEntry};
 use crate::capture::{self, CaptureSite, PlanError, TemplateError};
 use crate::placeholders::global_names;
 use crate::runtime::{rt_bytes, rt_int, rt_set_slot, rt_slot, small, symbol_is};
@@ -1197,28 +1198,30 @@ pub fn child_create(
             "the pid space is exhausted",
         );
     };
-    let plan = match capture::resolve_plan(interp, heap, process, closure, call.arg(process, 0))? {
-        Ok(plan) => plan,
-        Err(PlanError::Borrowing | PlanError::Allocating) => {
-            return interp.signal_well_known_from_primitive(
-                heap,
-                process,
-                call,
-                well_known_classes::INVALID_CAPTURE,
-                "borrowing and allocating capture plans arrive with structured execution",
-            );
-        }
-        Err(error) => {
-            let text = capture::plan_failure_text(heap, CaptureSite::Spawn, error);
-            return interp.signal_well_known_from_primitive(
-                heap,
-                process,
-                call,
-                well_known_classes::INVALID_CAPTURE,
-                &text,
-            );
-        }
-    };
+    let plan = call.arg(process, 0);
+    let plan =
+        match capture::resolve_plan(interp, heap, process, closure, plan, CaptureSite::Spawn)? {
+            Ok(plan) => plan,
+            Err(PlanError::Borrowing | PlanError::Allocating) => {
+                return interp.signal_well_known_from_primitive(
+                    heap,
+                    process,
+                    call,
+                    well_known_classes::INVALID_CAPTURE,
+                    "borrowing and allocating capture plans arrive with structured execution",
+                );
+            }
+            Err(error) => {
+                let text = capture::plan_failure_text(heap, CaptureSite::Spawn, error);
+                return interp.signal_well_known_from_primitive(
+                    heap,
+                    process,
+                    call,
+                    well_known_classes::INVALID_CAPTURE,
+                    &text,
+                );
+            }
+        };
     let built = match capture::build_template(
         interp,
         heap,
@@ -1416,8 +1419,15 @@ pub fn child_create(
     interp.inherit_creator_bindings(heap, &mut child, process);
     let callable = interp.scratch[mark];
     child.stack.push(callable);
-    // The creator (the running process) stays rooted while the child's environment is built.
-    activate_safe_callable_for(interp, heap, &mut child, 0, Some(process))?;
+    let answering = answer_plans::answering(interp, heap, call.arg(process, 0));
+    if answering != interp.nil {
+        // §19.12.6: the child begins in the activation that carries the answer plan.
+        child.stack.push(answering);
+        interp.activate_governed(heap, &mut child, 1, ChildEntry::Body)?;
+    } else {
+        // The creator (the running process) stays rooted while the child's environment is built.
+        activate_safe_callable_for(interp, heap, &mut child, 0, Some(process))?;
+    }
     // ADR-037 G (slice WS-Y3b): what the child starts with escapes, the row a creation.
     Interpreter::local_escape_process(heap, &mut child);
     interp.sched.spawn(Box::new(child), priority, pool);

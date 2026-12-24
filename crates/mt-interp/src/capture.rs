@@ -78,6 +78,9 @@ pub struct ResolvedPlan {
     pub references_self: bool,
     /// A lexical non-local return exists in the block or a nested block.
     pub has_nlr: bool,
+    /// The answer plan that governs the child (§19.12.6; ADR-041 G), or `nil`: for the judgement of its
+    /// arguments, before the first allocation, which may move it.
+    pub answering: Oop,
 }
 
 impl ResolvedPlan {
@@ -121,9 +124,13 @@ pub enum PlanError {
     Borrowing,
     /// The plan allocates under a lease (M4).
     Allocating,
-    /// The plan answers the child's offers or asks to supervise it, which no operation takes yet
-    /// (§19.12.6, §19.12.8; ADR-041 G).
-    Offers,
+    /// A safe callable's plan brings an answer plan, which governs the child of an operation
+    /// (§19.12.6; ADR-041 G).
+    Answering,
+    /// The plan's `answering` facet holds an object that the runtime did not make as an answer plan.
+    NotAnAnswerPlan,
+    /// The plan asks to supervise the child, which no operation takes yet (§19.12.8; ADR-041 G).
+    Supervised,
     /// The plan is neither `nil`, an Array of Symbols nor a `CapturePlan`.
     NotAPlan,
     /// The block is not a closure over the runtime's code and context
@@ -159,6 +166,13 @@ pub enum Captured {
         /// The binding's name Symbol.
         name: Oop,
         /// The value the binding holds.
+        value: Oop,
+    },
+    /// An argument of the answer plan that governs the child (§6.8.9, §19.12.6).
+    Answer {
+        /// The Symbol of the restart whose argument it is.
+        restart: Oop,
+        /// The argument.
         value: Oop,
     },
 }
@@ -231,8 +245,14 @@ pub fn plan_failure_text(heap: &Heap, site: CaptureSite, error: PlanError) -> St
         PlanError::Borrowing | PlanError::Allocating => {
             format!("{prefix}: borrow and allocation requests are for structured operations")
         }
-        PlanError::Offers => {
-            format!("{prefix}: no operation takes an answer plan or supervises a child yet")
+        PlanError::Answering => {
+            format!("{prefix}: an answer plan governs a child of an operation, and this is none")
+        }
+        PlanError::NotAnAnswerPlan => {
+            format!("{prefix}: the plan answers with an object that is no answer plan")
+        }
+        PlanError::Supervised => {
+            format!("{prefix}: no operation supervises a child yet")
         }
         PlanError::NotAPlan => {
             format!("{prefix}: the plan is neither nil, an Array of Symbols nor a CapturePlan")
@@ -261,6 +281,16 @@ pub fn boundary_failure_text(
     let (subject, value, receiver) = match captured {
         Captured::Receiver(r) => ("self".to_string(), r, true),
         Captured::Binding { name, value } => (symbol_text(heap, name), value, false),
+        Captured::Answer { restart, value } => {
+            let class = interp.class_name_of(heap, value);
+            return format!(
+                "{}: its answer plan chooses {} with {} {class}, which may not enter: {}",
+                site.prefix(),
+                symbol_text(heap, restart),
+                article(&class),
+                violation.describe()
+            );
+        }
     };
     let class = interp.class_name_of(heap, value);
     let owned = matches!(
@@ -371,38 +401,21 @@ fn names_of(interp: &Interpreter, heap: &Heap, plan: Oop) -> Result<Option<Vec<O
 /// `process`'s own ([`PlanError::ForeignCell`]); unused source receivers and locals
 /// are not in the manifest and are therefore never imported (F-34.3-035). `Err(VmError)` is a
 /// broken layout; `Ok(Err(_))` a plan the corpus rejects with `InvalidCapture`.
+///
+/// `site` says who takes the plan. Borrow and allocation requests are for structured operations
+/// (ADR-018 B.1, B.3 step 1; WS-F3.6), whose `crate::plans` resolves and validates them; the plan of
+/// any other taker is refused here when it has one. An answer plan governs a child, so a safe
+/// callable takes none (ADR-041 G).
 pub fn resolve_plan(
     interp: &Interpreter,
     heap: &Heap,
     process: &Process,
     closure: Oop,
     plan: Oop,
+    site: CaptureSite,
 ) -> Result<Result<ResolvedPlan, PlanError>, VmError> {
-    resolve(interp, heap, process, closure, plan, false)
-}
-
-/// [`resolve_plan`] for a structured operation (ADR-018 B.1, B.3 step 1; WS-F3.6): the plan's
-/// snapshot entries are resolved against `closure`'s manifest as for any child, while its borrow
-/// and allocation requests are the operation's, resolved and validated for its children or
-/// positions by `crate::plans` — so neither refuses the plan here.
-pub fn resolve_structured_plan(
-    interp: &Interpreter,
-    heap: &Heap,
-    process: &Process,
-    closure: Oop,
-    plan: Oop,
-) -> Result<Result<ResolvedPlan, PlanError>, VmError> {
-    resolve(interp, heap, process, closure, plan, true)
-}
-
-fn resolve(
-    interp: &Interpreter,
-    heap: &Heap,
-    process: &Process,
-    closure: Oop,
-    plan: Oop,
-    structured: bool,
-) -> Result<Result<ResolvedPlan, PlanError>, VmError> {
+    let structured = site.lends();
+    let mut answering = interp.nil;
     // Slice WS-K34: every capture — a child's, a structured operation's, a safe callable's —
     // takes a closure over the runtime's code and context alone.
     if !interp.is_runtime_closure(heap, closure) {
@@ -442,10 +455,18 @@ fn resolve(
             {
                 return Ok(Err(PlanError::NotAPlan));
             }
-            if !is_nil(interp, rt_slot(heap, plan, capture_plan::ANSWERING)?)
-                || rt_slot(heap, plan, capture_plan::SUPERVISED)? == interp.true_object()
-            {
-                return Ok(Err(PlanError::Offers));
+            // Whatever is not plainly unsupervised is refused.
+            if rt_slot(heap, plan, capture_plan::SUPERVISED)? != interp.boolean(false) {
+                return Ok(Err(PlanError::Supervised));
+            }
+            answering = rt_slot(heap, plan, capture_plan::ANSWERING)?;
+            if !is_nil(interp, answering) {
+                if site == CaptureSite::SafeCallable {
+                    return Ok(Err(PlanError::Answering));
+                }
+                if crate::answer_plans::rows(interp, heap, answering).is_none() {
+                    return Ok(Err(PlanError::NotAnAnswerPlan));
+                }
             }
             if !structured && requests(interp, heap, rt_slot(heap, plan, capture_plan::BORROWING)?)
             {
@@ -504,6 +525,7 @@ fn resolve(
         entries,
         references_self,
         has_nlr,
+        answering,
     }))
 }
 
@@ -696,6 +718,15 @@ fn build_judged(
             return Ok(Err(TemplateError::Boundary(
                 v,
                 Captured::Binding { name, value },
+            )));
+        }
+    }
+    // §6.8.9, §19.12.6: the arguments of the answer plan enter with it, as captures do.
+    for (restart, value) in crate::answer_plans::arguments(interp, heap, plan.answering) {
+        if let Err(v) = judged(interp, heap, value, judge) {
+            return Ok(Err(TemplateError::Boundary(
+                v,
+                Captured::Answer { restart, value },
             )));
         }
     }

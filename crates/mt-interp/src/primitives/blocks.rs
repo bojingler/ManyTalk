@@ -617,10 +617,11 @@ pub fn safe_callable_create(
     }
     // Every rejection is `InvalidCapture` (§6.9.9), its text naming the capture and the fix
     // (slice A13).
-    let plan = match capture::resolve_plan(interp, heap, process, closure, plan)? {
+    let site = CaptureSite::SafeCallable;
+    let plan = match capture::resolve_plan(interp, heap, process, closure, plan, site)? {
         Ok(plan) => plan,
         Err(error) => {
-            let text = capture::plan_failure_text(heap, CaptureSite::SafeCallable, error);
+            let text = capture::plan_failure_text(heap, site, error);
             return interp.signal_well_known_from_primitive(
                 heap,
                 process,

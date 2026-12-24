@@ -89,6 +89,14 @@ AnswerPlan class >> onEveryExceptionChoose: aName with: anArray times: anInteger
 ]
 
 { #category : #private }
+AnswerPlan class >> checked: anObject [
+	"anObject, for an operation that is governed by it; InvalidArgument when it is no plan that the
+	runtime made. A program can make an object of my class, but no read-only one."
+	((anObject isMemberOf: AnswerPlan) and: [ anObject isReadOnly ]) ifTrue: [ ^ anObject ].
+	^ InvalidArgument signal: 'an AnswerPlan is expected, not ', anObject printString
+]
+
+{ #category : #private }
 AnswerPlan class >> primSelecting: aKind of: aSelector choose: aName with: anArray times: anInteger [
 	"The runtime checks and copies what an entry is made of; InvalidArgument for what is none."
 	<primitive: #answerPlanMake>

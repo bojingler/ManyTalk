@@ -406,17 +406,19 @@ ConformanceCollectionTest >> testAnInadmissibleCaptureIsRejectedOverEmptyInput [
 
 { #category : #tests }
 ConformanceCollectionTest >> testAnInvalidPlanIsRejectedOverEmptyInput [
-	| region data range gone foreign sealed log before rejected |
-	"The authority plan's part of F-34.3-409, which takes its ID when answer plans exist
-	(§19.12.6): §34.3 'the same operations over an empty collection ... with an authority plan that
-	names an invalid footprint or assigns a grant to a position that does not exist: each rejected
-	before returning, with no grant established' (§11.2 'Empty input': the plan's registrations, the
-	issuer's authority and its overlap restrictions are validated, §4.16.3; a plan that assigns a
-	grant to a position the input does not have is rejected; §4.21.2: the destination of an
-	allocation request). Every operation answers over #() what it answers over #(1): an unregistered
+	<conforms: 'F-34.3-409'>
+	| region data range gone foreign sealed answering log before rejected |
+	"§34.3 'the same operations over an empty collection with an answer plan whose argument is
+	inadmissible for a child, and with an authority plan that names an invalid footprint or assigns a
+	grant to a position that does not exist: each rejected before returning, with no grant
+	established' (§19.12.6: an answer plan's arguments are validated for the child; §11.2 'Empty
+	input': the plan's registrations, the issuer's authority and its overlap restrictions are
+	validated, §4.16.3; a plan that assigns a grant to a position the input does not have is rejected;
+	§4.21.2: the destination of an allocation request). Every operation answers over #() what it answers over #(1): an unregistered
 	footprint InvalidFootprint in each assignment, the footprint of another process's region
 	OwnershipError, a footprint lent twice InvalidFootprint, a sealed destination RegionSealed, and
-	exclusiveEach: with one footprint more than the input has positions InvalidArgument. No callback
+	exclusiveEach: with one footprint more than the input has positions InvalidArgument, and an answer
+	plan that holds an Array of the issuer's BoundaryViolation, alone and beside a request. No callback
 	runs and no lease is left. A valid plan is accepted over #() as well."
 	region := OwnedRegion create.
 	data := region allocateDuring: [ Array new: 2 ].
@@ -426,6 +428,7 @@ ConformanceCollectionTest >> testAnInvalidPlanIsRejectedOverEmptyInput [
 	foreign := [ OwnedRegion create control wholeRegionFootprint ] future value.
 	sealed := OwnedRegion create.
 	TransferUnit define: sealed.
+	answering := AnswerPlan on: ZeroDivide choose: #use with: { Array new: 1 }.
 	log := self newLog.
 	before := self liveLeasesOf: self ledgerFootprint.
 	rejected := {
@@ -435,7 +438,9 @@ ConformanceCollectionTest >> testAnInvalidPlanIsRejectedOverEmptyInput [
 		(BorrowRequest exclusive: foreign) -> #OwnershipError.
 		(BorrowRequest readOnly: foreign) -> #OwnershipError.
 		((BorrowRequest exclusive: range) , (BorrowRequest readOnly: range)) -> #InvalidFootprint.
-		(AllocationRequest into: sealed named: #growth) -> #RegionSealed }.
+		(AllocationRequest into: sealed named: #growth) -> #RegionSealed.
+		answering -> #BoundaryViolation.
+		((BorrowRequest exclusive: range) , answering) -> #BoundaryViolation }.
 	rejected do: [ :each |
 		#(#() #(1)) do: [ :input |
 			(self outcomesOver: input under: each key log: log) do: [ :outcome |

@@ -5320,10 +5320,10 @@ of the roots instead of the domain, which would let the callbacks' results decid
 **Still open.** Children that allocate directly in a selected shared region (§4.21.2) are a change
 of their own; until then a child's default lease under such a selection stands where it did, and
 F-34.3-538, which names such a child, is a known deviation: its explicit lease and its default
-lease are tested. F-34.3-542 waits for the offer channels of transfer callbacks (§11.9.8), and
-F-34.3-409 for answer plans (§19.12.6): its authority plans are tested.
+lease are tested. F-34.3-542 waits for the offer channels of transfer callbacks (§11.9.8). F-34.3-409
+waited for answer plans (§19.12.6) and is tested since they are taken (ADR-041 G).
 
-**Tests.** `ConformanceCollectionTest` (F-34.3-405, -406, -408, -410),
+**Tests.** `ConformanceCollectionTest` (F-34.3-405, -406, -408 to -410),
 `ConformanceTransferCollectionTest` (F-34.3-536, -537, -539 to -541), `ConformanceDefaultAllocationTest`
 (F-34.3-532 to -535, -543), `ConformanceStructuredExhaustionTest` (F-34.3-407),
 `StructuredPlanTest` (`testAnEmptyOperationTakesWhatItsPlanWouldCover`,

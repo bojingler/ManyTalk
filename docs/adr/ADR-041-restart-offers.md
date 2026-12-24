@@ -192,7 +192,12 @@ process's default allocation domain.
 | `Transaction atomic: b answering: p`, no transaction open | `self atomic: [ b privateGovernedBy: p ]` |
 | the same, inside a transaction | `b privateGovernedBy: p` |
 | `Transaction atomicNested: b answering: p` | `self atomicNested: [ b privateGovernedBy: p ]` |
-| A child with a plan | Its entry is a kernel method on its safe callable, `privateGoverned: arguments by: aPlan`, marked `body: true`, or `body: false` for a closed child, whose base is an abort boundary |
+| A child with a plan | It begins in a kernel method on its safe callable, marked `body: true`, or `body: false` for a closed child, whose base is an abort boundary: `privateGovernedBy: aPlan` and `privateGovernedBy:with:` for the body of a future, a task or a fork, `privateGovernedBy: aPlan callback: …` with up to three arguments for a callback, which arrives at `#callbackStarted` first |
+
+The first two rows are one form: `atomic:` evaluates its block in place inside a transaction, so
+`self atomic: [ b privateGovernedBy: p ]` is both. A child's entry takes the plan before the arguments of
+the block, so nothing is allocated between acceptance and start. It is the child's lowest activation,
+and the logical stack does not show it (§28.1), as it does not show the entry of a callback.
 
 **Rejected: a field of the process.** A process can be governed by several plans at once, one for
 each nested block, and each belongs to an extent. It would be the vector that ADR-040 A rejected.
@@ -266,6 +271,11 @@ items parallelCollect: aBlock under: (BorrowRequest exclusiveEach: ranges) , pla
 
 - Safe callables and generators refuse both facets with `InvalidCapture`. An actor request takes
   neither in 0.10.0.
+- The short forms take an `AnswerPlan` and nothing else: `InvalidArgument` for `nil`, for a
+  `CapturePlan` and for an imitation. `under:` takes an answer plan as it takes a request.
+- Where a child finds its plan: a future, a task and a fork begin in the operation itself, which has the
+  plan as its argument. An invocation begins later, on any worker, and reads it from the operation's
+  record in the ledger, whose field `plan` is set for an answer plan as it is for a request.
 - Both facets are checked in the boundary setup, before acceptance: the plan's arguments for the
   children, also over an empty collection (F-34.3-339, F-34.3-409); a channel inside a transaction
   with `TransactionEffectError` (F-34.3-750). Where an operation is forbidden inside a transaction,

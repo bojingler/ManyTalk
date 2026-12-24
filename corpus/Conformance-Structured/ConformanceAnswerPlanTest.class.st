@@ -1,5 +1,5 @@
-"The rows of §34.3 on what an answer plan is made of (F-34.3-712, F-34.3-721; §19.12.6), and where one may
-go. The failures are ConformancePlanFailure, ConformancePlanSubfailure below it and
+"The rows of §34.3 on what an answer plan is made of (F-34.3-712, F-34.3-721; §19.12.6), and which
+operations and arguments it may go with (F-34.3-709). The failures are ConformancePlanFailure, ConformancePlanSubfailure below it and
 ConformancePlanLeafFailure below that; only the first and the last have an escape schema."
 Class {
 	#name : #ConformanceAnswerPlanTest,
@@ -148,4 +148,138 @@ ConformanceAnswerPlanTest >> testAPlanGoesWhereItsArgumentsMay [
 	self assert: (cell at: 1) == shared.
 	self should: [ cell at: 1 put: owned ] raise: BoundaryViolation.
 	self should: [ [ owned entries size ] future ] raise: BoundaryViolation
+]
+
+{ #category : #'tests - children' }
+ConformanceAnswerPlanTest >> testAGovernedChildRunsAsAnyOther [
+	"§19.12.6: a plan 'is descriptive'. Where nothing is signalled, every operation does under a plan what
+	it does without one: the block has its own arguments, snapshots and a ChildAuthority among them, and
+	the child's chain of activations ends at its own body (§28.1)."
+	| plan chain seen var total |
+	plan := AnswerPlan on: ZeroDivide choose: #skip with: #().
+	total := 5.
+	chain := [ | var size var context |
+		size := 0.
+		context := thisContext.
+		[ context isNil ] whileFalse: [ size := size + 1. context := context sender ].
+		size ].
+	self assert: 1 equals: (chain futureAnswering: plan) value.
+	self assert: 1 equals: (Task execute: chain answering: plan) value.
+	self assert: 1 equals: (TaskScope run: [ :scope | (scope fork: chain answering: plan) value ]).
+	self assert: 5 equals: ([ total ] futureUnder: #(total) asCapturePlan , plan) value.
+	self assert: 5 equals: (Task execute: [ total ] under: plan , #(total) asCapturePlan) value.
+	self assert: 5 equals: (TaskScope run: [ :scope |
+		(scope fork: [ :authority | (authority isKindOf: ChildAuthority) ifTrue: [ total ] ] under: plan , #(total) asCapturePlan) value ]).
+	self assert: #(1 2) asArray equals: (TaskScope run: [ :scope |
+		(scope forkAll: { [ 1 ]. [ 2 ] } under: plan) collect: [ :each | each value ] ]).
+	seen := [ | senders |
+		senders := { 7. 8 } parallelCollect: [ :i | thisContext sender isNil -> i ] answering: plan.
+		{ 7. 8 } parallelDo: [ :i | i ] answering: plan.
+		#(7 8) parallelDo: [ :i | i ] answering: plan.
+		{ senders.
+			#(7 8) parallelCollect: [ :i :authority | (authority isKindOf: ChildAuthority) -> i ] under: plan asCapturePlan.
+			{ 1. 2. 3 } parallelReduceFixed: [ :a :b | a + b ] initial: 0 answering: plan.
+			#(1 2 3) parallelReduce: [ :a :b | a + b ] initial: 0 answering: plan.
+			(1 to: 3) parallelCollect: [ :i | i + 1 ] answering: plan.
+			#(1 2) parallelReduceFixed: [ :a :b :authority | a + b ] initial: 0 under: plan asCapturePlan } ].
+	{ seen value. Transaction atomic: seen } do: [ :each |
+		self assert: { true -> 7. true -> 8 } equals: (each at: 1).
+		self assert: { true -> 7. true -> 8 } equals: (each at: 2).
+		self assert: { 6. 6 } equals: { each at: 3. each at: 4 }.
+		self assert: #(2 3 4) asArray equals: (each at: 5) asArray.
+		self assert: 3 equals: (each at: 6) ].
+	self assert: #(1) asArray equals: ((#(1)
+		parallelCollectTransfer: [ :i | TransferResult build: [ Array with: i ] ]
+		answering: plan) at: 1)
+]
+
+{ #category : #'tests - children' }
+ConformanceAnswerPlanTest >> testWhoTakesNoPlan [
+	"§19.12.6 names the operations that take a plan. A safe callable and a generator are none of them
+	(ADR-041 G), and answering: takes nothing but a plan, an imitation as little (§28.2)."
+	| plan imitation before |
+	plan := AnswerPlan on: ZeroDivide choose: #skip with: #().
+	imitation := AnswerPlan basicNew.
+	before := self childrenOf: self ledgerFootprint.
+	self should: [ [ 1 ] asSafeCallableUnder: plan ] raise: InvalidCapture.
+	self should: [ [ 1 ] asSafeCallableUnder: #(total) asCapturePlan , plan ] raise: InvalidCapture.
+	self should: [ Generator on: [ :yielder | yielder yield: 1 ] under: plan ] raise: InvalidCapture.
+	{ nil. #skip. #(skip). plan asCapturePlan. imitation } do: [ :other |
+		{ [ [ 1 ] futureAnswering: other ].
+			[ Task execute: [ 1 ] answering: other ].
+			[ #(1) parallelCollect: [ :i | i ] answering: other ].
+			[ #(1) parallelReduceFixed: [ :a :b | a ] initial: 0 answering: other ] } do: [ :each |
+				self assert: (self isRefused: each) ].
+		"The refusal is the body's to handle; one that left it would fail the scope."
+		self assert: (TaskScope run: [ :scope |
+			self isRefused: [ scope fork: [ 1 ] answering: other ] ]) ].
+	self assert: before equals: (self childrenOf: self ledgerFootprint)
+]
+
+{ #category : #'tests - children' }
+ConformanceAnswerPlanTest >> testAPlanWhoseArgumentMayNotGoIsRefused [
+	<conforms: 'F-34.3-709'>
+	"§19.12.6: 'inadmissible arguments reject the creation before acceptance'. The body of no child has
+	run, and the ledger knows of none."
+	| plan before run |
+	plan := (AnswerPlan on: ZeroDivide choose: #skip with: #())
+		, (AnswerPlan on: KeyNotFound choose: #skip with: { Array new: 1 }).
+	before := self childrenOf: self ledgerFootprint.
+	run := [ Checkpoint reach: #bodyRan ].
+	{ [ run futureAnswering: plan ].
+		[ Task execute: run answering: plan ].
+		[ #(1 2) parallelCollect: [ :i | Checkpoint reach: #bodyRan ] answering: plan ].
+		[ #(1 2) parallelDo: [ :i | Checkpoint reach: #bodyRan ] answering: plan ].
+		[ #(1 2) parallelReduce: [ :a :b | Checkpoint reach: #bodyRan ] initial: 0 answering: plan ].
+		[ (SharedStorage size: 1 initial: nil) at: 1 put: plan ] } do: [ :each |
+			self assert: #BoundaryViolation equals: (ConformanceStructuredCase faultOf: each) ].
+	self
+		assert: #BoundaryViolation
+		equals: (TaskScope run: [ :scope |
+			ConformanceStructuredCase faultOf: [ scope fork: run answering: plan ] ]).
+	self assert: 0 equals: (RuntimeDiagnostics checkpointTrace count: [ :each | each == #bodyRan ]).
+	self assert: before equals: (self childrenOf: self ledgerFootprint)
+]
+
+{ #category : #'tests - children' }
+ConformanceAnswerPlanTest >> testAPlanIsRefusedBeforeTheFirstOfManyChildren [
+	"§6.8.9, §19.12.6: the refusal is one of the operation's setup and comes before acceptance, so that none
+	of eight children has begun, though each could have before the others were judged. The argument is the
+	last one of the last entry. Of the operation only the elements have been read: it has not come to its
+	admission. In a transaction, where the children are closed, it is the same."
+	| run plan before arrivals |
+	arrivals := [ #(#collectionBeforeAdmission #callbackStarted #bodyRan) asArray collect: [ :name |
+		RuntimeDiagnostics checkpointTrace count: [ :each | each == name ] ] ].
+	run := [ :aPlan |
+		(1 to: 8) asArray parallelCollect: [ :i | Checkpoint reach: #bodyRan. i ] answering: aPlan ].
+	plan := (AnswerPlan on: ZeroDivide choose: #skip with: #())
+		, (AnswerPlan on: KeyNotFound choose: #use with: { 1. Array new: 1 }).
+	before := self childrenOf: self ledgerFootprint.
+	self assert: #BoundaryViolation equals: (ConformanceStructuredCase faultOf: [ run value: plan ]).
+	self
+		assert: #BoundaryViolation
+		equals: (Transaction atomic: [ ConformanceStructuredCase faultOf: [ run value: plan ] ]).
+	self assert: #(0 0 0) asArray equals: arrivals value.
+	self assert: before equals: (self childrenOf: self ledgerFootprint).
+	"The same operation under a plan that may go."
+	self
+		assert: (1 to: 8) asArray
+		equals: (run value: (AnswerPlan on: KeyNotFound choose: #use with: { 1. 2 })).
+	self assert: #(1 8 8) asArray equals: arrivals value
+]
+
+{ #category : #'tests - transfer results' }
+ConformanceAnswerPlanTest >> testATransferCollectionRefusesAPlanBeforeItStarts [
+	"§11.9.8, the plan's half of F-34.3-339: 'a plan argument inadmissible for the callbacks rejecting
+	parallelCollectTransfer: before any callback is accepted'."
+	| before |
+	before := self ledgerFootprint.
+	self assert: #BoundaryViolation equals: (ConformanceStructuredCase faultOf: [
+		#(1 2)
+			parallelCollectTransfer: [ :i |
+				Checkpoint reach: #bodyRan.
+				TransferResult build: [ Array with: i ] ]
+			answering: (AnswerPlan on: ZeroDivide choose: #use with: { Array new: 1 }) ]).
+	self assert: 0 equals: (RuntimeDiagnostics checkpointTrace count: [ :each | each == #bodyRan ]).
+	self assert: (self endpointsOf: before) equals: (self endpointsOf: self ledgerFootprint)
 ]

@@ -22,12 +22,23 @@ BlockClosure >> futureUnder: aPlan [
 	shorthand #(total) naming var cells): the mutable cells it names are snapshotted into the
 	child's private environment at boundary setup (§6.8.5–6.8.6). An independent child takes
 	snapshot entries only: a plan with borrow or allocation requests is InvalidCapture before
-	acceptance (§4.21.2, §6.8.7)."
+	acceptance (§4.21.2, §6.8.7). An answer plan governs the child (futureAnswering:)."
 	<boundaryBlock: 0 kind: #independent>
 	| future |
 	future := self privateSpawnUnder: aPlan asCapturePlan asIndependentPlan transferTo: nil on: nil controlled: false.
 	Checkpoint reach: #childAccepted.
 	^ future
+]
+
+{ #category : #'*Kernel-Concurrency' }
+BlockClosure >> futureAnswering: anAnswerPlan [
+	"As future, the child governed by anAnswerPlan (spec §19.12.6; ADR-041 G): where an exception finds
+	no handler in the receiver and its default action would fail the child, the first applicable entry of
+	the plan is applied and the child goes on. futureUnder: anAnswerPlan is the same, and
+	futureUnder: #(total) asCapturePlan , anAnswerPlan snapshots cells too. An argument of the plan that
+	may not enter the child is BoundaryViolation, before there is a child."
+	<boundaryBlock: 0 kind: #independent>
+	^ self futureUnder: (CapturePlan answering: anAnswerPlan)
 ]
 
 { #category : #'*Kernel-Concurrency' }

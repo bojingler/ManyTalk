@@ -156,11 +156,11 @@ BlockClosure >> asSafeCallableUnder: aPlan [
 	snapshotted into the template (§6.9.3–6.9.4), and any other mutable cell, captured source
 	closure, borrowed binding, lease, capability or context is rejected, as is a lexical
 	non-local return in the receiver's body (§6.9.6), and a plan name the capture manifest does
-	not have. A safe callable is not a structured child: a plan with borrow or allocation
-	requests is InvalidCapture before construction (CapturePlan >> asIndependentPlan,
-	§4.21.2). The handle is established as one operation or not at all."
+	not have. A safe callable is no child: a plan with borrow or allocation requests or an answer
+	plan is InvalidCapture before construction (CapturePlan >> asCallablePlan,
+	§4.21.2, §19.12.6). The handle is established as one operation or not at all."
 	<boundaryBlock: 0 kind: #independent>
-	^ self privateSafeCallableUnder: aPlan asCapturePlan asIndependentPlan
+	^ self privateSafeCallableUnder: aPlan asCapturePlan asCallablePlan
 ]
 
 { #category : #private }

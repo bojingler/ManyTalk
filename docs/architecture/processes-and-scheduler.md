@@ -90,7 +90,10 @@ and bound, checked when it is constructed. The selectors are class objects and s
 Whether its arguments may enter another process is the boundary engine's question when it goes there. An
 activation of `privateGovernedBy:` carries `Marker::Governed`; its temporary holds how often each entry
 has been applied. An exit ends handlers and restarts and no plan, so `live_frames_below` yields such a
-frame from the part it passes over too.
+frame from the part it passes over too. A child that an operation creates under a plan begins in such an
+activation, a method of its safe callable (`Interpreter::activate_governed`): the marker says `body: true`
+where the child's own base is below it, and `false` for a closed child, whose base is an abort boundary.
+`Transaction atomic:answering:` governs the block it evaluates.
 
 ## The scheduler
 

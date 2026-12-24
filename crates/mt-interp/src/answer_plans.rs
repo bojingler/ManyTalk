@@ -16,8 +16,9 @@ use mt_authority::AccessFault;
 use mt_core::layout::{answer_plan, answer_plan_row, class_object, well_known_classes};
 use mt_core::{Oop, Tag};
 use mt_heap::Heap;
-use mt_process::Process;
+use mt_process::{Marker, Process};
 
+use crate::capture::capture_plan;
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{rt_bytes, rt_set_slot, rt_slot};
 use crate::{Interpreter, VmError};
@@ -217,6 +218,81 @@ pub(crate) fn rows(interp: &Interpreter, heap: &Heap, plan: Oop) -> Option<Oop> 
     (interp.is_instance_of_well_known(heap, plan, well_known_classes::ANSWER_PLAN)
         && heap.tag(plan) == Tag::VALUE)
         .then(|| heap.slot(plan, answer_plan::ROWS))
+}
+
+/// The answer plan that `plan`, the argument of an operation, brings (ADR-041 G), or `nil`.
+pub(crate) fn answering(interp: &Interpreter, heap: &Heap, plan: Oop) -> Oop {
+    crate::plans::facets(interp, heap, plan, [capture_plan::ANSWERING])[0]
+}
+
+/// The same for the plan a parallel operation keeps in its record: a `CapturePlan` it has accepted, or
+/// `Oop::NULL`, which costs an invocation without a plan one test.
+pub(crate) fn of_operation(interp: &Interpreter, heap: &Heap, plan: Oop) -> Oop {
+    if plan.is_null() {
+        return interp.nil;
+    }
+    heap.slot(plan, capture_plan::ANSWERING)
+}
+
+/// What `plan` passes with it: every argument of every entry, with the name of the restart it is for.
+/// Nothing for `nil`. The oops are valid until the next allocation.
+pub(crate) fn arguments(interp: &Interpreter, heap: &Heap, plan: Oop) -> Vec<(Oop, Oop)> {
+    let Some(rows) = rows(interp, heap, plan) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for i in 0..heap.len(rows) {
+        let row = heap.slot(rows, i);
+        let restart = heap.slot(row, answer_plan_row::RESTART);
+        let arguments = heap.slot(row, answer_plan_row::ARGUMENTS);
+        found.extend((0..heap.len(arguments)).map(|i| (restart, heap.slot(arguments, i))));
+    }
+    found
+}
+
+/// What a governed child begins with: the block itself, or the callback of a parallel operation, which
+/// arrives at `#callbackStarted` first (ADR-018 I).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChildEntry {
+    Body,
+    Callback,
+}
+
+impl Interpreter {
+    /// Begins `child`, which an answer plan governs (§19.12.6; ADR-041 E): its safe callable, the plan and
+    /// what the block takes lie on its stack, `nargs` with the plan. The entry is a method of the corpus,
+    /// `SafeCallable >> privateGovernedBy:` and its siblings, whose activation carries the plan and the
+    /// counts. For a closed child, whose attempt has begun, the base below it is an abort boundary and
+    /// the search consults the plan; in any other child the default action comes first.
+    pub(crate) fn activate_governed(
+        &mut self,
+        heap: &Heap,
+        child: &mut Process,
+        nargs: usize,
+        entry: ChildEntry,
+    ) -> Result<(), VmError> {
+        let selector = match (entry, nargs) {
+            (ChildEntry::Body, 1) => "privateGovernedBy:",
+            (ChildEntry::Body, 2) => "privateGovernedBy:with:",
+            (ChildEntry::Callback, 2) => "privateGovernedBy:callback:",
+            (ChildEntry::Callback, 3) => "privateGovernedBy:callback:with:",
+            (ChildEntry::Callback, 4) => "privateGovernedBy:callback:with:with:",
+            _ => return Err(VmError::Layout("a governed child of no such arity")),
+        };
+        let callable = child.stack[child.stack.len() - nargs - 1];
+        let class = self.class_of(heap, callable)?;
+        let method = match self.symbol_named(heap, selector) {
+            Some(selector) => self.lookup_cached(heap, class, selector)?,
+            None => None,
+        };
+        let Some((method, _)) = method else {
+            return Err(VmError::Layout(
+                "an image without the entry of a governed child",
+            ));
+        };
+        let body = child.attempt.is_none();
+        crate::send::activate_method(self, heap, child, method, nargs, Marker::Governed { body })
+    }
 }
 
 /// Whether `oop` is an integer of at least 1, of whatever size (§1.8.4).

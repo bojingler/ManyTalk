@@ -127,6 +127,15 @@ TaskScope >> fork: aBlock under: aPlan [
 ]
 
 { #category : #forking }
+TaskScope >> fork: aBlock answering: anAnswerPlan [
+	"As fork:, the child governed by anAnswerPlan (spec §19.12.6; BlockClosure >> futureAnswering:): an
+	answered exception fails neither the child nor the scope. forkAll:under: gives a plan to several
+	children, each of which it governs on its own."
+	<boundaryBlock: 1 kind: #structured>
+	^ self fork: aBlock under: (CapturePlan answering: anAnswerPlan)
+]
+
+{ #category : #forking }
 TaskScope >> forkAll: blocks [
 	"Admit one child per block of the Array blocks atomically, all or none, and answer an Array
 	of their ScopedResults in order (§4.16.3)."

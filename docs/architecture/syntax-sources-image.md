@@ -99,9 +99,11 @@ from M4 `fork:under:` and the parallel collection operations. The corpus passes 
   as it is. No plan is built at the establishment (ADR-022 J row 3; WS-B8.1).
 - **Properties.** A plan is inert, validated whole before acceptance, determines the ledger
   reservation, and is never read from a scope or a process.
-- **Restart offers** (§19.12; ADR-041 G) add two facets: `answering`, the `AnswerPlan` that governs a
-  child, and `supervised`. No operation takes them yet: `InvalidCapture`, before acceptance.
-- **Independent operations** take snapshot names only (since M2): futures, tasks, generators and
+- **Restart offers** (§19.12; ADR-041 G) add two facets: `answering`, the `AnswerPlan` that governs each
+  child of the operation, and `supervised`, which no operation takes yet: `InvalidCapture`, before
+  acceptance. The arguments of an answer plan are judged with the captures (`capture::build_template`).
+  A safe callable and a generator take no answer plan (`InvalidCapture`).
+- **Independent operations** take no requests (since M2): futures, tasks, generators and
   safe callables reject borrow and allocation requests with `InvalidCapture` before acceptance
   (§4.21.2). The runtime resolves the `CapturePlan` value itself
   (`mt_interp::capture::resolve_plan`).

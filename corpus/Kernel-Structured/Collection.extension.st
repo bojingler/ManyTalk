@@ -47,6 +47,17 @@ Collection >> parallelCollect: aBlock under: aPlan [
 ]
 
 { #category : #'*Kernel-Structured' }
+Collection >> parallelCollect: aBlock answering: anAnswerPlan [
+	"parallelCollect:, each invocation governed by anAnswerPlan on its own (spec §19.12.6; ADR-041 G):
+	where an exception finds no handler in the callback, the first applicable entry of the plan is
+	applied and that invocation goes on, while its siblings run and the invoker runs nothing. An
+	argument of the plan that may not enter an invocation is BoundaryViolation before any callback, for
+	an empty receiver too."
+	<boundaryBlock: 1 kind: #structured>
+	^ self parallelCollect: aBlock under: (CapturePlan answering: anAnswerPlan)
+]
+
+{ #category : #'*Kernel-Structured' }
 Collection >> parallelDo: aBlock [
 	"Evaluate aBlock once per element in parallel structured children and answer the receiver
 	once every invocation has succeeded (§11.6; ADR-018 F.1). Inside a transaction its invocations
@@ -60,6 +71,13 @@ Collection >> parallelDo: aBlock under: aPlan [
 	"parallelDo: under one plan (ADR-013)."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #do plan: (TaskScope plan: aPlan for: #collection)
+]
+
+{ #category : #'*Kernel-Structured' }
+Collection >> parallelDo: aBlock answering: anAnswerPlan [
+	"parallelDo:, each invocation governed by anAnswerPlan (parallelCollect:answering:)."
+	<boundaryBlock: 1 kind: #structured>
+	^ self parallelDo: aBlock under: (CapturePlan answering: anAnswerPlan)
 ]
 
 { #category : #'*Kernel-Structured' }
@@ -83,6 +101,13 @@ Collection >> parallelCollectTransfer: aBlock under: aPlan [
 	"parallelCollectTransfer: under one plan (ADR-013)."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #collectTransfer plan: (TaskScope plan: aPlan for: #collection)
+]
+
+{ #category : #'*Kernel-Structured' }
+Collection >> parallelCollectTransfer: aBlock answering: anAnswerPlan [
+	"parallelCollectTransfer:, each invocation governed by anAnswerPlan (parallelCollect:answering:)."
+	<boundaryBlock: 1 kind: #structured>
+	^ self parallelCollectTransfer: aBlock under: (CapturePlan answering: anAnswerPlan)
 ]
 
 { #category : #'*Kernel-Structured' }
@@ -116,6 +141,14 @@ Collection >> parallelReduceFixed: aBlock initial: anObject under: aPlan [
 ]
 
 { #category : #'*Kernel-Structured' }
+Collection >> parallelReduceFixed: aBlock initial: anObject answering: anAnswerPlan [
+	"parallelReduceFixed:initial:, each combining invocation governed by anAnswerPlan
+	(parallelCollect:answering:)."
+	<boundaryBlock: 1 kind: #structured>
+	^ self parallelReduceFixed: aBlock initial: anObject under: (CapturePlan answering: anAnswerPlan)
+]
+
+{ #category : #'*Kernel-Structured' }
 Collection >> parallelReduce: aBlock initial: anObject [
 	"Reduce under the associative contract (§12.4): aBlock must be associative, and the runtime
 	chooses a tree that preserves leaf order — the fixed tree in M4 (ADR-018 F.6). Inside a
@@ -136,6 +169,14 @@ Collection >> parallelReduce: aBlock initial: anObject under: aPlan [
 	"parallelReduce:initial: under one plan (ADR-013)."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateReduce: aBlock initial: anObject structure: #associative plan: (TaskScope plan: aPlan for: #collection)
+]
+
+{ #category : #'*Kernel-Structured' }
+Collection >> parallelReduce: aBlock initial: anObject answering: anAnswerPlan [
+	"parallelReduce:initial:, each combining invocation governed by anAnswerPlan
+	(parallelCollect:answering:)."
+	<boundaryBlock: 1 kind: #structured>
+	^ self parallelReduce: aBlock initial: anObject under: (CapturePlan answering: anAnswerPlan)
 ]
 
 { #category : #'*Kernel-Structured' }

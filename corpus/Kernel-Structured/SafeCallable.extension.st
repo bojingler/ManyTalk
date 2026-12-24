@@ -32,6 +32,51 @@ SafeCallable >> privateCallback: firstObject with: secondObject with: thirdObjec
 ]
 
 { #category : #'*Kernel-Structured' }
+SafeCallable >> privateGovernedBy: anAnswerPlan with: aChildAuthority [
+	"As privateGovernedBy:, for a fork whose block takes its ChildAuthority."
+	<primitive: #planMarker>
+	| counts |
+	counts := anAnswerPlan privateCounts.
+	^ self value: aChildAuthority
+]
+
+{ #category : #'*Kernel-Structured' }
+SafeCallable >> privateGovernedBy: anAnswerPlan callback: anObject [
+	"As privateCallback:, for an invocation that anAnswerPlan governs (spec §19.12.6; ADR-041 E, G): my
+	activation carries the plan and the counts as that of BlockClosure >> privateGovernedBy: does. The base
+	of a closed child, inside a transaction, is an abort boundary, where the plan comes before the
+	default action."
+	<primitive: #planMarker>
+	| counts |
+	Checkpoint reach: #callbackStarted.
+	self privateLeaseGranted.
+	counts := anAnswerPlan privateCounts.
+	^ self value: anObject
+]
+
+{ #category : #'*Kernel-Structured' }
+SafeCallable >> privateGovernedBy: anAnswerPlan callback: firstObject with: secondObject [
+	"As privateCallback:with:, for an invocation that anAnswerPlan governs."
+	<primitive: #planMarker>
+	| counts |
+	Checkpoint reach: #callbackStarted.
+	self privateLeaseGranted.
+	counts := anAnswerPlan privateCounts.
+	^ self value: firstObject value: secondObject
+]
+
+{ #category : #'*Kernel-Structured' }
+SafeCallable >> privateGovernedBy: anAnswerPlan callback: firstObject with: secondObject with: thirdObject [
+	"As privateCallback:with:with:, for an invocation that anAnswerPlan governs."
+	<primitive: #planMarker>
+	| counts |
+	Checkpoint reach: #callbackStarted.
+	self privateLeaseGranted.
+	counts := anAnswerPlan privateCounts.
+	^ self value: firstObject value: secondObject value: thirdObject
+]
+
+{ #category : #'*Kernel-Structured' }
 SafeCallable >> privateLeaseGranted [
 	"An invocation of an operation that lends a footprint sequentially (BorrowRequest sequential:,
 	ADR-018 B.7) arrives at the runtime-internal checkpoint #leaseGranted as it starts — its grant

@@ -128,6 +128,7 @@ use mt_process::{
 };
 use mt_sched::Reach;
 
+use crate::answer_plans::{self, ChildEntry};
 use crate::capture::{self, CaptureSite, TemplateError};
 use crate::defaults::ChildDefault;
 use crate::placeholders::global_names;
@@ -883,12 +884,13 @@ fn fork_blocks(
     for (i, &pid) in pids.iter().enumerate().take(n) {
         requests.refresh(interp, roots);
         let closure = interp.scratch[mark + i];
-        let snapshot = match capture::resolve_structured_plan(
+        let snapshot = match capture::resolve_plan(
             interp,
             heap,
             process,
             closure,
             call.arg(process, 1),
+            CaptureSite::Fork,
         )? {
             Ok(snapshot) => snapshot,
             Err(error) => {
@@ -1148,8 +1150,10 @@ fn fork_blocks(
     //    application exhaustion for a heap that refused it — and its leases return; after a fatal
     //    error, every fork not started yet settles so before the error is reported, so no
     //    accepted member is left unsettled.
-    interp.scratch.push(call.arg(process, 1));
-    let plan_slot = interp.scratch.len() - 1;
+    let plan = call.arg(process, 1);
+    let answering = answer_plans::answering(interp, heap, plan);
+    interp.scratch.extend([plan, answering]);
+    let plan_slot = interp.scratch.len() - 2;
     let mut fatal = None;
     for (i, &(idx, position)) in accepted.iter().enumerate() {
         let reason = if fatal.is_some() {
@@ -1254,7 +1258,8 @@ impl Interpreter {
 
     /// Materialises an accepted fork (E.3, E.9): its process polls the scope's word as its own,
     /// sticky (E.4), runs in the owner's band and pool, holds the leases its plan granted it
-    /// (`plan`: its position, its leases and the scratch slot of the plan; B.2: its
+    /// (`plan`: its position, its leases and the scratch slot of the plan, its answer plan or `nil`
+    /// in the next one; B.2: its
     /// `AuthorityContext.leases`), starts from the inheritable bindings of the scope's snapshot,
     /// and enters its one-shot callable (`self.scratch[callable_slot]`), with its
     /// `ChildAuthority` — its leases' handles — when the block takes one, and allocates under its
@@ -1310,14 +1315,24 @@ impl Interpreter {
                 .unwrap_or(Oop::NULL);
             self.inherit_bindings(heap, &mut child, bindings)?;
             child.stack.push(self.scratch[callable_slot]);
-            let nargs = if with_authority {
+            let mut nargs = 0;
+            // §19.12.6: the answer plan that governs the fork, before what its block takes.
+            let answering = self.scratch[plan_slot + 1];
+            let governed = answering != self.nil;
+            if governed {
+                child.stack.push(answering);
+                nargs += 1;
+            }
+            if with_authority {
                 child.stack.push(self.scratch[mark]);
-                1
-            } else {
-                0
-            };
+                nargs += 1;
+            }
             self.scratch.truncate(mark);
-            activate_safe_callable_for(self, heap, &mut child, nargs, Some(&mut *owner))
+            if governed {
+                self.activate_governed(heap, &mut child, nargs, ChildEntry::Body)
+            } else {
+                activate_safe_callable_for(self, heap, &mut child, nargs, Some(&mut *owner))
+            }
         })();
         self.scratch.truncate(mark);
         if let Err(error) = started {
@@ -2922,12 +2937,13 @@ fn judge_operation(
     // The common template, built once for every invocation and judged for each (F.2, B.4).
     let closure_slot = interp.scratch.len();
     interp.scratch.push(call.arg(process, 0));
-    let captures = capture::resolve_structured_plan(
+    let captures = capture::resolve_plan(
         interp,
         heap,
         process,
         call.arg(process, 0),
         call.arg(process, plan_arg),
+        CaptureSite::Callback,
     )
     .map_err(Err)?
     .map_err(|error| {
@@ -3346,6 +3362,12 @@ fn admit_positions(
             receiver: call.receiver(process),
         },
     );
+    // The plan stays with the operation where its positions take something from it: a lease's handle,
+    // or the answers that govern them (§19.12.6).
+    let plan = call.arg(process, plan_arg);
+    if !requests.is_empty() || answer_plans::answering(interp, heap, plan) != interp.nil {
+        ledger.with_scope_mut(scope, |r| r.plan = plan);
+    }
     // ADR-037 C.4, G (slice WS-Y3): the record's oops entered the ledger.
     if heap.low_latency() {
         ledger.with_scope_mut(scope, |r| r.trace(&mut |o| heap.local_escape(*o)));
@@ -3374,7 +3396,6 @@ fn admit_positions(
             &lease_indices,
             &mut reservation,
         );
-        let plan = call.arg(process, plan_arg);
         let stride = requests.leases_of(0, &lease_indices).len() as u32;
         let mut position_leases = Vec::with_capacity((stride * count) as usize);
         let mut stride_kinds = Vec::new();
@@ -3387,7 +3408,6 @@ fn admit_positions(
         }
         let operation = lease_indices[..requests.operation].to_vec();
         ledger.with_scope_mut(scope, |r| {
-            r.plan = plan;
             r.lease_stride = stride;
             r.stride_kinds = stride_kinds.into();
             r.position_leases = position_leases.into();
@@ -3812,15 +3832,22 @@ impl Interpreter {
             self.scratch.truncate(mark);
             return Ok(None);
         };
-        let (callable, inputs, results, bindings) = (
+        let (callable, inputs, results, bindings, plan) = (
             op.view.callable,
             op.view.inputs,
             op.view.results,
             op.view.bindings,
+            op.view.plan,
         );
         self.inherit_bindings(heap, &mut child, bindings)?;
         child.stack.push(callable);
         let mut nargs = 0;
+        // §19.12.6: the answer plan that governs the invocation, before what its callback takes.
+        let answering = answer_plans::of_operation(self, heap, plan);
+        if answering != self.nil {
+            child.stack.push(answering);
+            nargs += 1;
+        }
         for operand in operands {
             if operand == NO_POSITION {
                 continue;
@@ -3844,6 +3871,10 @@ impl Interpreter {
             self.recycle_process(child);
             self.settle_unstarted(scope, position);
             return Ok(None);
+        }
+        if answering != self.nil {
+            self.activate_governed(heap, &mut child, nargs, ChildEntry::Callback)?;
+            return Ok(Some(child));
         }
         // The corpus entry method (I: `#callbackStarted` first), through the method cache; a
         // hand-built image without it enters the callable directly.

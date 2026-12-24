@@ -13,13 +13,13 @@ distinct, stable logical process per callback (F-34.3-005), a callback observing
 future failing its operation, not cancelling it (F-34.3-067, §9.3 as revised on 2026-10-19), cancellation-only parallelCollect: and parallelDo: (F-34.3-068,
 F-34.3-069), cancelled reduction nodes substituting nothing (F-34.3-070), empty operations
 against masked and deliverable requests (F-34.3-079), a reduction's operand its consumer may not
-receive (F-34.3-405, F-34.3-406) and empty input judged as any other (F-34.3-408,
+receive (F-34.3-405, F-34.3-406) and empty input judged as any other (F-34.3-408 to
 F-34.3-410). ConformanceTransferCollectionTest covers
 parallelCollectTransfer: — the all-or-none handoff (F-34.3-044), failure and cancellation
 discarding every escrowed unit (F-34.3-045, F-34.3-077), cancellation right before and right
 after the handoff (F-34.3-046), the callbacks' default allocation (F-34.3-536) and the allocation
 domains the operation is admitted in (F-34.3-537, F-34.3-539 to F-34.3-541). ConformanceAnswerPlanTest
-covers answer plans (§19.12.6; F-34.3-712, F-34.3-721), with the failures ConformancePlanFailure and
+covers answer plans (§19.12.6; F-34.3-709, F-34.3-712, F-34.3-721), with the failures ConformancePlanFailure and
 the two below it.
 
 ConformanceStructuredCase is the shared harness (no tests): SharedStorage logs appended through
@@ -30,4 +30,4 @@ bind the runtime-internal checkpoints of ADR-018 I (#scopeJoinParked, #collectio
 test checkpoints to roles, one method per order, with occurrence-qualified bindings where
 several processes share a name. WS-D4 wrote them as skeletons in its round 1; every test runs
 since WS-F3.6 (ADR-018 N)."
-Package { #name : #'Conformance-Structured', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Concurrency', #'Kernel-Shared', #'Kernel-Transfer', #'Kernel-Ownership', #'Kernel-Actors' ] }
+Package { #name : #'Conformance-Structured', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Concurrency', #'Kernel-Shared', #'Kernel-Transfer', #'Kernel-Ownership', #'Kernel-Actors', #'Kernel-Transactions' ] }

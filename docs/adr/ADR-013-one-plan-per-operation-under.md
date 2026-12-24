@@ -522,9 +522,11 @@ The bootstrap fixpoint compares the two compilers' plans field by field (`Recomp
 *Restart offers (ADR-041 G, 2026-12-24).* The plan stays the one argument of an operation: it has two
 more facets, `answering`, an `AnswerPlan` or `nil`, and `supervised`, a Boolean. They compose with `,`
 as the others do and count for equality, through the chain in `requestKey`; `hasRequests` asks for
-borrow and allocation requests alone. Until the stages that take them are built, every operation
-refuses both with `InvalidCapture` before acceptance (`CapturePlan >> withoutOffers`, and
-`PlanError::Offers` in the runtime).
+borrow and allocation requests alone. Futures, tasks, forks, parallel collections and reductions take
+`answering`, whose arguments the boundary setup judges with the captures. A safe callable refuses it,
+and with it a generator: `InvalidCapture` (`CapturePlan >> asCallablePlan`, and `PlanError::Answering` in
+the runtime). `supervised` is refused so by every operation until its stage is built
+(`withoutSupervision`, `PlanError::Supervised`).
 
 ## Open questions
 

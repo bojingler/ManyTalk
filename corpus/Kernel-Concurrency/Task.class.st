@@ -65,6 +65,13 @@ Task class >> execute: aBlock under: aPlan [
 ]
 
 { #category : #'instance creation' }
+Task class >> execute: aBlock answering: anAnswerPlan [
+	"As execute:, the child governed by anAnswerPlan (spec §19.12.6; BlockClosure >> futureAnswering:)."
+	<boundaryBlock: 1 kind: #independent>
+	^ self execute: aBlock under: (CapturePlan answering: anAnswerPlan)
+]
+
+{ #category : #'instance creation' }
 Task class >> execute: aBlock on: aPoolDesignator [
 	"As execute:, with the child eligible for the pool aPoolDesignator only (§6.6): #default, or
 	#secondary when the VM configures that pool (ADR-011 H.1); anything else, or a pool without

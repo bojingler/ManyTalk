@@ -62,8 +62,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `onEveryExceptionChoose:with:` selects all. An entry applies once, or as often as `times: 3` at the end
   says. `aPlan , anotherPlan` tries the entries of the first plan first, and `entries` shows them.
   Anything else as a selector, a name or a number of times signals `InvalidArgument` at once: `2.0` is no
-  number of times. A plan is read-only, and it may go to another process when all its arguments may. No
-  operation takes one yet.
+  number of times. A plan is read-only, and it may go to another process when all its arguments may.
+- **Operations take an answer plan, which governs the block they run** (§19.12.6; F-34.3-409,
+  F-34.3-709; ADR-041 E, G): `futureAnswering:`, `Task execute:answering:`, `scope fork:answering:`,
+  `parallelCollect:answering:` and the same for `parallelDo:`, `parallelCollectTransfer:` and the
+  reductions, `Transaction atomic:answering:` and `atomicNested:answering:`. `under:` takes one too, alone
+  or with other requests: `items parallelCollect: aBlock under: aRequest , aPlan`. A plan with an argument
+  that a child may not have, such as an Array of its creator, is refused with `BoundaryViolation` before
+  there is a child, for an empty collection as well. A safe callable and a generator take no plan. No
+  entry is applied yet.
 - **A restart outside a transaction, chosen inside it, abandons the transaction** (§18.5; ADR-040 F;
   `docs/programming-model/36-restart-out-of-a-transaction.md`). `[ Transaction atomic: [ … ] ]
   withRestart: #refuse do: [ :reason | reason ]`: when a handler in the transaction sends

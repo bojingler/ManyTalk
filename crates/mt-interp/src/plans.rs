@@ -179,24 +179,34 @@ pub(crate) fn signal_refusal(
     }
 }
 
+/// The slots `wanted` (`capture::capture_plan`) of a plan, each `nil` when absent or when `plan` is no
+/// `CapturePlan` (an Array of Symbols, `nil`).
+pub(crate) fn facets<const N: usize>(
+    interp: &Interpreter,
+    heap: &Heap,
+    plan: Oop,
+    wanted: [usize; N],
+) -> [Oop; N] {
+    let nil = interp.nil();
+    if plan == nil || !plan.is_reference() {
+        return [nil; N];
+    }
+    let class = interp.global_class(heap, "CapturePlan");
+    if class.is_none()
+        || heap.class_index_of(plan) != class
+        || heap.len(plan) <= crate::capture::capture_plan::SUPERVISED
+    {
+        return [nil; N];
+    }
+    wanted.map(|i| rt_slot(heap, plan, i).unwrap_or(nil))
+}
+
 /// The request facets of a plan (ADR-013, ADR-018 B.1): its `borrowing` and `allocating`
 /// Arrays, `nil` when absent or when `plan` is no `CapturePlan` (an Array of Symbols, `nil`).
 pub(crate) fn request_facets(interp: &Interpreter, heap: &Heap, plan: Oop) -> (Oop, Oop) {
-    let nil = interp.nil();
-    let Some(class) = interp.global_class(heap, "CapturePlan") else {
-        return (nil, nil);
-    };
-    if !plan.is_reference()
-        || heap.class_index_of(plan) != Some(class)
-        || heap.len(plan) <= crate::capture::capture_plan::SUPERVISED
-    {
-        return (nil, nil);
-    }
-    let field = |i| rt_slot(heap, plan, i).unwrap_or(nil);
-    (
-        field(crate::capture::capture_plan::BORROWING),
-        field(crate::capture::capture_plan::ALLOCATING),
-    )
+    use crate::capture::capture_plan::{ALLOCATING, BORROWING};
+    let [borrowing, allocating] = facets(interp, heap, plan, [BORROWING, ALLOCATING]);
+    (borrowing, allocating)
 }
 
 /// Whether `plan` carries a borrow or allocation request (a `CapturePlan` with a non-empty
