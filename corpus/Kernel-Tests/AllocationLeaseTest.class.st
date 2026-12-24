@@ -7,7 +7,9 @@ selects an allocation domain. The runtime side — acceptance, fresh storage and
 store validation and the primitive fills, runtime objects in the home region, consolidation,
 quotas and exhaustion, temporary footprints — runs over the kernel image in mt-interp's
 tests/allocation_leases.rs (WS-A8), which grants leases through the interpreter's acceptance API;
-the corpus scenarios of the Conformance-Allocation rows arrive with fork:under: (WS-F3.6, WS-D4)."
+the corpus scenarios of the Conformance-Allocation rows arrive with fork:under: (WS-F3.6, WS-D4).
+One test here runs such a scenario: specifications of temporary footprints that their owner has
+lent."
 Class {
 	#name : #AllocationLeaseTest,
 	#superclass : #TestCase,
@@ -119,6 +121,42 @@ AllocationLeaseTest >> testAStructuredPlanNamesItsLeasesOnce [
 	self should: [ (a asCapturePlan , a) asStructuredPlanFor: #fork ] raise: InvalidArgument.
 	self should: [ (CapturePlan snapshotting: nil borrowing: nil allocating: #(3)) asStructuredPlanFor: #collection ] raise: InvalidArgument.
 	self should: [ a asCapturePlan asIndependentPlan ] raise: InvalidCapture
+]
+
+{ #category : #tests }
+AllocationLeaseTest >> testSpecificationsLentAwaySignalAccessSuspended [
+	"The holder of a lease lent the specifications, or one pair of them, to a child of its own: they
+	are suspended, not malformed, and it has authority over them (§4.15.6, §4.11.4)."
+	| region seen |
+	region := OwnedRegion create.
+	seen := TaskScope run: [ :outer |
+		(outer
+			fork: [ :authority | | lease array own pair specifications |
+				lease := authority allocationNamed: #growth.
+				array := lease allocateDuring: [ Array new: 4 ].
+				own := OwnedRegion create.
+				pair := own allocateDuring: [ Array with: 1 with: 2 ].
+				specifications := own allocateDuring: [ Array with: pair ].
+				{ specifications. pair } collect: [ :lent |
+					TaskScope run: [ :inner | | asked answer |
+						asked := lent == pair ifTrue: [ #askedPair ] ifFalse: [ #askedAll ].
+						inner
+							fork: [ Checkpoint await: asked. nil ]
+							under: (BorrowRequest exclusive:
+								(own registerSubregionContaining: (Array with: lent))).
+						answer := [
+							lease
+								temporaryDisjointRangesOf: array
+								specifications: (lent == pair
+									ifTrue: [ Array with: pair ]
+									ifFalse: [ specifications ]).
+							#ok ]
+							on: OwnershipError, InvalidFootprint
+							do: [ :e | e return: e class name asSymbol ].
+						Checkpoint reach: asked.
+						answer ] ] ]
+			under: (AllocationRequest into: region named: #growth)) value ].
+	self assert: #(#AccessSuspended #AccessSuspended) equals: seen
 ]
 
 { #category : #tests }
