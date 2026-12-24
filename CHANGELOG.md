@@ -607,6 +607,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   as every other use of the former owner's region does. While the new owner had not dissolved the
   unit, it signalled `RegionSealed`, which now tells the owner alone that the region is sealed. In
   0.9.2 and before.
+- **A `^` in a nested block of a child signals `CannotReturn`** (§5.4, §6.8.8, §11.5, §18.4; ADR-011's
+  amendment on the home of a child's body). In
+  `[ #(1 2) do: [ :x | x > 1 ifTrue: [ ^ x ] ]. 0 ] future value` the `^` ended the future as if it had
+  answered 2. What followed it was skipped without a word, a `parallelDo:` ended normally, and a
+  transaction committed what was written before it. So it was in every kind of child — futures, tasks,
+  forks, parallel collections and reductions, inside a transaction too — wherever the `^` stood in a
+  block that the child's block makes: the block of a `do:`, the receiver or the handler of an `on:do:`,
+  the receiver or the cleanup of an `ensure:`, the block of an `atomic:`. The home of such a block is
+  the method that wrote it, in another process, so the child now signals `CannotReturn`, as it did for
+  a `^` in its own block: it handles the error or fails, and its transaction aborts. One that leaves a
+  cleanup of a cancellation or of an abandoned transaction is not performed (§8.3, §18.4): the child
+  ends cancelled, or the transaction's failure stays the one that was pending. In 0.9.2 and before.
+  - **What to write instead.** End the child's block with the value: `detect:ifNone:` for a search,
+    `ifTrue:ifFalse:` for a choice. Or put the loop with its `^` into a method that the child calls:
+    a `^` returns from the method around it, there as everywhere. A doit, an actor's turn and a block
+    in the process of its method return as before.
+  - `Context >> home` answers `nil` for the body of a child or of a safe callable's invocation and for
+    the blocks made in it, where it answered the body's own context; `isBlockContext` answers true.
 
 ## [0.9.2] - 2026-12-24
 

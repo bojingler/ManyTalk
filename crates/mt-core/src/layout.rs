@@ -675,7 +675,9 @@ pub mod context {
     pub const CLOSURE: usize = 5;
     /// The defining (outer) context of a block context, else `nil`.
     pub const OUTER: usize = 6;
-    /// The home method context (non-local-return target); a method context's own oop.
+    /// The home method context (non-local-return target); a method context's own oop; `nil` for the
+    /// body of a child or of a safe callable's invocation and the blocks made in it, whose home no
+    /// return reaches (§6.8.8).
     pub const HOME: usize = 7;
     /// SmallInteger: the frame id in the process's logical stack.
     pub const FRAME_ID: usize = 8;

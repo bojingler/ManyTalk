@@ -468,6 +468,12 @@ pub(crate) fn activate_safe_callable_for(
     let mut frame = Frame::new(FrameKind::Block, code, base, num_temps, receiver);
     frame.bytecodes = bytecodes;
     frame.outer = outer;
+    // Its home is an activation of the process that made the block, which no return from here
+    // reaches (§5.4; §6.8.8 "Boundary invocation does not rehome a block's non-local returns"):
+    // `nil`, dead for this block and, through its context, for every block made in it. Left
+    // `Oop::NULL` it would read as a method's frame, its own home, and a `^` in such a block would
+    // end the child's body as if it had answered.
+    frame.home = nil;
     // The measuring build `interp-stats` (slice WS-J0A): a safe callable's activation.
     #[cfg(feature = "interp-stats")]
     crate::interp_stats::count(crate::interp_stats::Counter::BlockActivations);

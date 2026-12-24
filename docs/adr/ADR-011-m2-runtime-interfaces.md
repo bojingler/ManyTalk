@@ -704,7 +704,7 @@ referents (F-34.3-038), reflection sees only the imported bindings (F-34.3-041).
 
 The one difference between the two constructions is `reject_nlr`: safe-callable construction
 rejects a lexical non-local return (§6.9.6); boundary invocation does not. A `^` executed in the
-child finds a frame whose `home` is null and therefore `HomeStatus::Dead` → `CannotReturn` in the
+child finds a frame whose `home` is `nil` and therefore `HomeStatus::Dead` → `CannotReturn` in the
 child (§6.8.8; F-34.3-042 "after successful capture import"). `self` is an immutable binding
 like any other: a process-owned receiver fails validation (F-34.3-034, E-33.6-09).
 
@@ -4774,3 +4774,37 @@ makes an `OfferDescription` with a second description of the exception, the summ
 (`mt_facilities::offers`). `FailureDescription` has three slots more: `lapsedOffer`, and in a summary
 `exceptionClass` and `withheld`. `IndependentFailure` and the typed reconstruction answer `lapsedOffer`
 too. A process that offers nothing pays a walk over its frames when an exception ends it.
+
+## Amendment (2026-12-24): the body of a child has no home
+
+**The defect.** D.1's entry activation, `activate_safe_callable`, is a block's frame without a
+closure. It left the frame's `home` at `Oop::NULL`, which says "a method's frame, its own home", so
+that `materialise` made the body's own context the home of the blocks made in it. A `^` in such a block
+found that home alive and returned to it: the child ended with the value (§6.8.8 "Boundary invocation
+does not rehome a block's non-local returns"). A `^` in the body itself read the frame's empty home
+and signalled `CannotReturn`, which is what the tests asked. It was so from the first interpreter on.
+
+**The rule.** A block's frame names its home, or `nil` where it has none; `Oop::NULL` stands for a
+method's frame alone. The entry activation sets `nil`, and `activate_block` does for a closure without
+an outer context. `home_status` reads `nil` as dead; `materialise` hands it on as `HOME`, as the
+contexts of an imported environment always had it. `materialise` asserts the rule in debug builds and
+does no more work than before.
+
+**Which activations this concerns.** Futures and tasks, forks, the invocations and the members of
+parallel collections and reductions, and a safe callable invoked in its own process, whose block has no
+`^` (§6.9.6). Every other block the runtime starts — a handler, a cleanup, the block of a transaction,
+a scope or a commit action — is a closure and has its maker's home; an actor's turn, its initializer
+and a doit are methods. Compiled code has no rule of its own: a `^` leaves to the interpreter.
+
+**What a program sees.** `CannotReturn` in the child at such a `^`, but for one that leaves a cleanup of
+a cancellation or of an abortive exit, which is not performed (§8.3, §18.4: `invalid_return` reads a
+home of `nil` as one that was not entered while the cleanup ran). `Context >> home` answers `nil` for
+the body and its blocks, `isBlockContext` true.
+
+**Images.** The format is unchanged. No image holds a block with a `^` made in a child: the build
+refuses to save an actor that holds a child's storage. A context of a safe callable's body that an
+older build saved names itself as its home; `Context >> home` answers it, and no return reaches it,
+since its process has ended.
+
+**Tests.** `ChildReturnTest`, and F-34.3-042's test for a nested block; each test of a `^` in a child
+fails without the change.

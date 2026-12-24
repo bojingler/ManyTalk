@@ -12,8 +12,10 @@
 //! for the rest of its life; a block created later in the same frame shares the same context. A
 //! method context's `HOME` is itself; a block context's `HOME` is its outer context's `HOME`,
 //! so a block frame's home is known from its closure at activation (`closure.OUTER_CONTEXT.HOME`).
-//! `CannotReturn` fires when the home's `PROCESS` is not the executing process (§5.4) or when
-//! its `(FRAME_ID, GENERATION)` no longer denotes a live frame.
+//! The body of a child or of a safe callable's invocation is activated without a closure, over an
+//! imported environment: its home is `nil`, and so is that of every block made in it (§6.8.8).
+//! `CannotReturn` fires when the home is `nil`, when its `PROCESS` is not the executing process
+//! (§5.4) or when its `(FRAME_ID, GENERATION)` no longer denotes a live frame.
 //!
 //! The value-stack slots the temporaries leave (`base..base + num_temps`) are set to `nil` in the
 //! same step (ADR-032 F item 1; slice WS-R1P.5, after WS-P8.0c's finding): the process's trace
@@ -172,6 +174,10 @@ impl Interpreter {
         fill(context::RECEIVER, f.receiver)?;
         fill(context::CLOSURE, f.closure)?;
         fill(context::OUTER, f.outer)?;
+        debug_assert!(
+            !f.home.is_null() || f.kind == FrameKind::Method,
+            "a block's frame names its home, or nil where it has none"
+        );
         let home = if f.home.is_null() { ctx } else { f.home };
         fill(context::HOME, home)?;
         fill(context::FRAME_ID, small(index as i64))?;
@@ -553,7 +559,7 @@ impl Interpreter {
         let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT).map_err(forged)?;
         let receiver = rt_slot(heap, closure, block_closure::RECEIVER).map_err(forged)?;
         let home = if outer.is_null() || outer == self.nil {
-            Oop::NULL
+            self.nil
         } else {
             rt_slot(heap, outer, context::HOME)?
         };

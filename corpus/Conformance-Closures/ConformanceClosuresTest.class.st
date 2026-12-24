@@ -191,9 +191,14 @@ ConformanceClosuresTest >> testNonLocalReturnInTheChildFailsAfterImport [
 	<conforms: 'F-34.3-042'>
 	"§34.3 'non-local return failing after import' (§6.8.8): the capture import succeeds, the ^
 	meets a dead home in the child and the outcome is a safe CannotReturn failure while this
-	method returns normally."
-	| outcome |
+	method returns normally: for a ^ in the child's block itself and for one in a block that it
+	makes, which captures an import (Kernel-Tests ChildReturnTest has the other places)."
+	| bound var outcome |
+	bound := 1.
 	outcome := [ ^ 1 ] future awaitOutcome.
+	self assert: outcome isFailed.
+	self assert: outcome failureDescription tag == #CannotReturn.
+	outcome := [ #(1 2) do: [ :x | ^ bound ]. 2 ] future awaitOutcome.
 	self assert: outcome isFailed.
 	self assert: outcome failureDescription tag == #CannotReturn
 ]

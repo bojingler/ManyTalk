@@ -557,7 +557,7 @@ orders of an interleaving row (one test method each).
 | F-34.3-037 | capture-boundary | sunit | futures, capture plans | Snapshot read during setup: `f value = 6` and `count = 100` after a post-creation assignment |
 | F-34.3-038 | capture-boundary | sunit | futures, capture plans, SharedStorage | Snapshotting an owned collection rejected; snapshotting a read-only shared reference accepted and its write still fails |
 | F-34.3-041 | capture-boundary | sunit | futures, logical reflection on boundary environments | Reflection inside the child sees imported bindings only; home receiver and omitted temporaries unavailable |
-| F-34.3-042 | capture-boundary | sunit | futures, failure publication (CannotReturn schema) | `[ ^ 1 ] future`: `awaitOutcome isFailed` with tag `#CannotReturn`; the creating method returned normally |
+| F-34.3-042 | capture-boundary | sunit | futures, failure publication (CannotReturn schema) | `[ ^ 1 ] future`, and a `^` in a block that the child makes: `awaitOutcome isFailed` with tag `#CannotReturn`; the creating method returned normally |
 
 **Conformance-SafeCallables**
 
