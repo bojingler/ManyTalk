@@ -4765,6 +4765,9 @@ point after the cleanup delivers it. E.5 and E.6 are unchanged.
 
 ## Amendment (allocation under a region sealed or handed over; slice WS-RG, 2026-12-24)
 
+Amended below ("a lent region, the working domain and empty footprints"): exceptions, reports,
+`Warning >> defaultAction`, the selection of a sealed region, and a region lent as a whole.
+
 **The defect.** `AllocationDomain privateSelect:` checked the owner and the seal once, and
 `alloc_tag` answered the selected region's tag from then on. §4.12.2 asks for both at the
 allocation: "The caller must hold the region's allocation authority" and "Allocation into a sealed
@@ -4997,6 +5000,84 @@ F-34.3-423, F-34.3-425, and the handler's half of F-34.3-416), `TaskScopeTest`, 
 cancels one fork alone: the join delivers that scope's cancellation to the owner, and returns where
 the owner has cancelled the scope as well (§8.8, §10.5).
 
+## Amendment (a lent region, the working domain and empty footprints; 0.10.0, 2026-12-24)
+
+It completes the amendment of slice WS-RG for §4.12.2 "Allocation into a lent region", §4.14.5
+"Execution-bound objects" and "Exceptions", §4.17.1 and §4.21.4, and settles §4.13.4 "Empty
+footprints". Where the two differ this one holds.
+
+**A lent region.** 0.9.2 allocated into a region whose owner had lent it as a whole, exclusively or
+read-only; for a shared region everybody could. `Interpreter::selected_target` now refuses such an
+allocation before it is made (`AllocFault::RegionLent`, signalled as `AccessSuspended` at the send),
+the selection staying in force. An exclusive borrow of the whole region excludes everybody but its
+holder, the innermost one where it was delegated; a read-only one excludes everybody, its holder
+included, since growth is a change of the region (§4.15.5). A borrow of a range or a subregion
+excludes no allocation: it protects its own footprint alone.
+
+- **The authority structure.** `Region` has a new field `lent_whole: u32`, the number of live grants
+  whose coverage holds the region's root. `install_grants` and `remove_grant` keep it, under the
+  write lock they hold. `selected_target` reads the region's record under a selection as before and
+  compares this field, so an allocation makes no second look unless there is such a grant. Then
+  `AuthorityTables::growth_verdict` decides: the write verdict at the region's root with the range
+  grants left out.
+- **Transactions.** The verdict is classified like an access's (ADR-020 D.3, J.3). An ordinary grant
+  suspends. Where another transaction's grant is the only reason, the allocation waits for its
+  return: the primitive parks or its attempt runs again, before any effect
+  (`Interpreter::allocation_waits`; §4.16.6). A grant of the execution's own transaction is
+  `OwnershipError` (§4.15.6), and a closed child's verdict enters its witness.
+- **Children.** A structured child whose default domain would be a lent owned region is refused at
+  acceptance as before (`BorrowConflict`, §4.21.6). `children_default` therefore asks for the domain
+  without the grants (`selected_domain`).
+- **Open: a transaction that allocated before the grant.** An attempt that allocated into a shared
+  region, and commits after its manager has lent the whole region, is not checked again, so its
+  objects join the region during the borrow. It belongs with the waiting allocation of §4.14.5.
+
+**The working domain.** An exception goes to the domain the process has with nothing selected
+(`runtime_tag`), whatever is selected and whatever state the region is in. 0.9.2 did so under a
+lease, a shared region and an owned region that refused, and made it a member of an owned region
+that accepted it. The class decides, so it holds for `basicNew`, `basicNew:` and `shallowCopy`
+alike, and `copy_target` is `instance_target` of the original's class. Under a selected owned region
+an instantiation walks the class's superclasses once more than before; without a selection nothing
+is added. The objects that report an outcome (an `Outcome`, descriptions, an exception rebuilt from
+one) follow the same rule and are no longer charged to a selected lease. `refused_instance` and
+`reporting_tag` are gone.
+
+- An exception is therefore no root of a unit of the region it was made under:
+  `TransferResult build: [ ZeroDivide new ]` ends in `BoundaryViolation`. One can still lie in an
+  owned region: a structured child's exceptions are allocated under its default lease, whose
+  destination is the domain its invoker had selected.
+- What the constructor of an exception allocates besides it follows the selection.
+- `Warning >> defaultAction` writes its line with nothing selected, and works in a region that
+  refuses.
+
+**Selecting a sealed region.** `privateSelect:` refused one with `RegionSealed`. It selects a region
+of the process's in any state now, and each allocation is refused instead, as after `define:` inside
+the block. A body that allocates nothing in the region runs.
+
+**Empty footprints.** A zero-length range has no location and overlaps nothing (§4.13.4). 0.9.2
+refused one strictly inside a registered range, and a range around a registered empty one.
+`range_conflict` answers no conflict for a length of 0 and passes over empty registrations.
+`Subdivision` has a new field `memberless: bool`, set when a subregion is registered without
+members, which never gains one; `coverages_overlap` leaves both kinds out, so either may be lent
+beside what surrounds it. Two consequences needed a rule of their own:
+
+- **A duplicate.** One empty registration named by two requests of a plan, by itself or in a union,
+  is refused with `InvalidFootprint` where one of the two is exclusive (§4.16.3), though they share
+  no location. 0.9.2 accepted it. The check is by registration, in the pairwise path and in the
+  sweep; two registrations at one position are two footprints.
+- **A resize.** `basicResize:` that would invalidate an empty registration which is lent is refused
+  with `BorrowConflict`. No grant covers a slot there, so the check of the object's slots does not
+  see it.
+
+Tests: `ConformanceSelectedRegionTest` (F-34.3-255 to F-34.3-266, F-34.3-459, F-34.3-523, F-34.3-525
+to F-34.3-530), `ConformanceDisjointPlanTest` (F-34.3-235, F-34.3-236),
+`ConformanceLocalGrantTest >> testAnAllocationWaitsForAnotherTransactionsGrant`, `mt-authority`'s
+`a_grant_over_the_whole_region_excludes_growth_by_the_table_of_4_12_2`,
+`a_transactions_own_grant_excludes_growth_as_it_excludes_an_access` and
+`an_empty_registration_overlaps_nothing_and_is_a_duplicate_of_itself`, `mt-facilities`'
+`a_selected_region_admits_allocations_while_it_is_held_unsealed_and_not_lent`. No image format and
+no object layout changes.
+
 ## Implementation notes of slice WS-K73 (what an execution holds as its own, 2026-12-08)
 
 Superseded by ADR-019's WS-K75 amendment (D180, 2026-12-09): `deepCopy` copies what the caller may
@@ -5085,10 +5166,11 @@ selected domain, so a domain that cannot hold the units decides the matter befor
 callback, whatever the callbacks return and however many there are. The routine that wants units
 whatever its caller selected says so with a region of its own around the operation.
 `refuse_transfer_domain` examines the selection once, after the refusal inside a transaction
-(§11.9.6) and before the receiver is converted: an explicit lease and a shared region
-`BoundaryViolation`; `Interpreter::selected_target`'s answer for a region, `RegionSealed` or
-`OwnershipError`; a whole-region grant that excludes the invoker's allocation `AccessSuspended`
-(`AuthorityTables::growth_excluded`, which `validate_allocations` uses as well). The home region
+(§11.9.6) and before the receiver is converted: an explicit lease and a shared region, lent or not,
+`BoundaryViolation`; for a region of the invoker's own `Interpreter::selected_target`'s answer to
+an allocation, `RegionSealed`, `OwnershipError` or, where a whole-region grant excludes it,
+`AccessSuspended` (the amendment on lent regions below). `validate_allocations` asks the same for
+the holder of a lease to come, of which it has a pid alone (`growth_excluded`). The home region
 and a structured child's own default lease need no look: the first has no control to lend, seal or
 hand it over with, and the region of the second is neither sealed nor lent whole while the lease
 lives (A9.1, §4.21.6).

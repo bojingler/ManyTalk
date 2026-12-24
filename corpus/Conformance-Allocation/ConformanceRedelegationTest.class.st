@@ -882,7 +882,7 @@ ConformanceRedelegationTest >> testSealingAndLeasesExcludeEachOther [
 	destination must be unsealed; §4.17.1 (ADR-018 C.1, C.8: TransferUnit define: fails with
 	BorrowConflict while an allocation lease covers the storage). An allocation request into a
 	region sealed by a transfer unit is refused at acceptance (RegionSealed) and no child runs, and
-	the owner's own allocation into it is refused at selection. While a lease tree holds
+	the owner's own allocation into it is refused under the binding. While a lease tree holds
 	the other region, sealing it is refused with BorrowConflict; once the tree has returned the
 	region seals."
 	region := OwnedRegion create.

@@ -9,8 +9,9 @@ owner's decision of 2026-10-22, ADR-020 R.2); the independent reasons still refu
 beside a transaction-local one (F-34.3-085), a read-only reference (F-34.3-086); a waiting write
 cancelled unperformed (F-34.3-087, order cancelSuspendedWrite); revalidation after the wait
 meeting an independent change (F-34.3-088, order revalidationAfterSuspension); no starvation under
-a loop of transactions (F-34.3-089); and grants observable only as diagnostics (F-34.3-091). The
-test process is the transaction's parent and the storage's manager; the writer and the drivers
+a loop of transactions (F-34.3-089); and grants observable only as diagnostics (F-34.3-091). An
+allocation into a shared region that a transaction lends to a member waits as a write does (§4.12.2,
+order allocationAwaitsLocalGrant; no row of its own). The test process is the transaction's parent and the storage's manager; the writer and the drivers
 are tasks (ConformanceTransactionLocalCase).
 
 Written by WS-D6's round 1; run since WS-A10.2 (the plans' grants inside attempts, ADR-020 H.2,
@@ -564,6 +565,56 @@ ConformanceLocalGrantTest >> testRevalidationFindsAnIndependentChange [
 	self assert: #(#before) equals: answers.
 	self assert: { #AccessSuspended } equals: (self entriesOf: log).
 	self assert: #before equals: (storage at: 1)
+]
+
+{ #category : #children }
+ConformanceLocalGrantTest class >> allocateAsWriterIn: aSharedRegion log: aLog [
+	"An allocation into aSharedRegion by a process outside the transaction, noted as a write is."
+	self named: 'writerGrowth'.
+	Checkpoint reach: #writerBeginsGrowth.
+	self
+		logEntry: (self faultOf: [ aSharedRegion allocateDuring: [ Array new: 1 ] ])
+		in: aLog.
+	self note: 'writerWroteGrowth'
+]
+
+{ #category : #children }
+ConformanceLocalGrantTest class >> memberHolding: aSharedRegion [
+	"The holder of the whole region: whether the other process came to wait for the grant, and what
+	an allocation of the member's own met."
+	| parked |
+	self named: 'memberGrowth'.
+	self note: 'memberHoldsGrowth'.
+	parked := self awaitAccessWaitOf: 'writerGrowth' orNote: #writerWroteGrowth.
+	^ parked -> (self faultOf: [ aSharedRegion allocateDuring: [ Array new: 1 ] ])
+]
+
+{ #category : #tests }
+ConformanceLocalGrantTest >> testAnAllocationWaitsForAnotherTransactionsGrant [
+	"§4.12.2 'Allocation into a lent region', §4.16.6 (ADR-018's amendment for lent regions; ADR-020
+	I.1, I.4): a transaction lends a whole shared region exclusively to a member. The grant is no
+	ordinary one, so the allocation of a process outside the transaction meets no AccessSuspended:
+	it waits, as an access does, and is made once the grant has returned. The holder allocates
+	meanwhile."
+	| shared plan log script var answers |
+	ConformanceTransactionLocalCase named: 'managerGrowth'.
+	shared := SharedRegion create.
+	plan := BorrowRequest exclusive: shared control wholeRegionFootprint.
+	log := self newLog.
+	script := ScheduleScript named: #allocationAwaitsLocalGrant.
+	script checkpoint: #memberHoldsGrowth for: 'memberGrowth' occurrence: 1.
+	script checkpoint: #writerBeginsGrowth for: 'writerGrowth'.
+	script order: #memberHoldsGrowth before: #writerBeginsGrowth.
+	self runSchedule: script during: [
+		| writer |
+		writer := Task execute: [ ConformanceLocalGrantTest allocateAsWriterIn: shared log: log ].
+		answers := Transaction atomic: [
+			#(1) parallelCollect: [ :i | ConformanceLocalGrantTest memberHolding: shared ] under: plan ].
+		writer observation value ].
+	self assert: true equals: (answers at: 1) key.
+	self assert: #ok equals: (answers at: 1) value.
+	self assert: #(#ok) equals: (self entriesOf: log).
+	self assertPassOf: #leaseReturned occurrence: 1 before: #writerWroteGrowth occurrence: 1
 ]
 
 { #category : #tests }

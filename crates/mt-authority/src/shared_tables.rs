@@ -486,6 +486,11 @@ impl SharedTables {
         self.write().register_subregion(principal, parent)
     }
 
+    /// [`AuthorityTables::note_memberless`].
+    pub fn note_memberless(&self, sub: SubdivisionId) {
+        self.write().note_memberless(sub);
+    }
+
     /// [`AuthorityTables::register_range`].
     pub fn register_range(
         &self,

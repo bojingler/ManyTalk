@@ -27,13 +27,14 @@ use crate::{Interpreter, VmError};
 pub(crate) const T: Trusted = Trusted::primitive();
 
 /// Why the allocation path refused an allocation ([`Interpreter::alloc_tag`],
-/// [`Interpreter::alloc`]; ADR-018 A.7, C.6, G.3): the selected region is sealed or no longer the
-/// execution's (§4.12.2, §4.17.1), a lease tree's spent quota, the heap's refusal under a lease, or
-/// a spent tag budget, which only a process without a tag credit whose region does not exist yet
-/// can meet (a child holds a credit, a host's process and a turn have their regions; WS-A7). It
-/// reaches the allocating primitive's caller as [`VmError::AllocFault`], which the send signals in
-/// the allocating process (`Interpreter::primitive_error`, WS-A8) — `RegionSealed`,
-/// `OwnershipError`, or `ResourceExhausted` for the others —: an exception, never a fatal error.
+/// [`Interpreter::alloc`]; ADR-018 A.7, C.6, G.3): the selected region is sealed, no longer the
+/// execution's or lent as a whole (§4.12.2, §4.17.1), a lease tree's spent quota, the heap's
+/// refusal under a lease, or a spent tag budget, which only a process without a tag credit whose
+/// region does not exist yet can meet (a child holds a credit, a host's process and a turn have
+/// their regions; WS-A7). It reaches the allocating primitive's caller as [`VmError::AllocFault`],
+/// which the send signals in the allocating process (`Interpreter::primitive_error`, WS-A8) —
+/// `RegionSealed`, `OwnershipError`, `AccessSuspended`, or `ResourceExhausted` for the others —: an
+/// exception, never a fatal error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AllocFault {
     /// A transfer unit seals the selected region (§4.12.2: "allocation into a sealed region is
@@ -44,6 +45,14 @@ pub enum AllocFault {
     /// way (§4.12.2: "the caller must hold the region's allocation authority"). The selection
     /// stays in force.
     RegionNotHeld,
+    /// A live grant over the whole selected region excludes the allocation (§4.12.2 "Allocation
+    /// into a lent region"; [`mt_authority::AuthorityTables::growth_verdict`]), with the fault an
+    /// access it excludes would meet: `Suspended` for an ordinary grant, signalled as
+    /// `AccessSuspended`; `Ownership` for a grant of the execution's own transaction; and for
+    /// another transaction's, `Coordinate`, or for a position that precedes a candidate's, `Turn`,
+    /// after which the primitive waits and is issued again (`Interpreter::allocation_waits`). The
+    /// selection stays in force.
+    RegionLent(mt_authority::AccessFault),
     /// The selected allocation lease's tree has spent its quota (C.6, WS-A8): nothing was
     /// charged and nothing allocated.
     QuotaExceeded,
@@ -67,6 +76,9 @@ impl AllocFault {
             AllocFault::RegionNotHeld => {
                 "the selected region is no longer this execution's: no allocation into it (§4.12.2)"
             }
+            AllocFault::RegionLent(_) => {
+                "a live grant over the whole selected region suspends allocation into it (§4.12.2)"
+            }
             AllocFault::QuotaExceeded => "the allocation lease tree's quota is spent (ADR-018 C.6)",
             AllocFault::HeapExhausted => {
                 "the heap refused an allocation under an allocation lease (ADR-018 C.6)"
@@ -81,6 +93,7 @@ impl std::fmt::Display for AllocFault {
         f.write_str(match self {
             AllocFault::RegionSealed => "a transfer unit seals the selected region",
             AllocFault::RegionNotHeld => "the selected region is no longer the execution's",
+            AllocFault::RegionLent(_) => "a grant over the whole selected region excludes it",
             AllocFault::QuotaExceeded => "the allocation lease's quota is spent",
             AllocFault::HeapExhausted => "the heap refused an allocation under an allocation lease",
             AllocFault::TagSpaceExhausted => "the tag space is exhausted",

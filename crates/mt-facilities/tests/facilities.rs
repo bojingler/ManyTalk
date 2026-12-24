@@ -353,15 +353,18 @@ fn the_allocation_path_dispatches_on_the_current_selection() {
 }
 
 #[test]
-fn a_selected_region_admits_allocations_while_it_is_held_and_unsealed() {
+fn a_selected_region_admits_allocations_while_it_is_held_unsealed_and_not_lent() {
     // §4.12.2, §4.17.1 (slice WS-RG): the one place of decision, asked by the tag and by the
-    // target of an instance alike. A seal and a hand-over refuse, and not being held goes before
-    // being sealed. An exception, a value's construction storage and what reports an outcome go
-    // into the region while it accepts, and take the home region's tag where it refuses; the
-    // runtime's own objects always do.
-    use mt_authority::{Principal, Selection, SubdivisionId};
+    // target of an instance alike. A seal, a hand-over and a grant over the whole region refuse,
+    // and not being held goes before being sealed. A value's construction storage goes into the
+    // region while it accepts, and takes the home region's tag where it refuses; an exception and
+    // the runtime's own objects always take the home region's (§4.14.5).
+    use mt_authority::{
+        AccessFault, Coverage, Delegation, GrantRequest, Principal, Selection, SubdivisionId,
+    };
     use mt_core::layout::well_known_classes as w;
     use mt_interp::AllocFault;
+    use mt_ledger::{GrantClass, LeaseKind};
     let mut s = Session::open(6);
     let mut process = s.interp.new_process(&mut s.heap).expect("a process");
     let home = process.authority.home_tag();
@@ -376,17 +379,17 @@ fn a_selected_region_admits_allocations_while_it_is_held_and_unsealed() {
         s.interp.class_object(&s.heap, index).expect("its object")
     };
     let array = class(w::ARRAY);
-    let exempt = [class(w::OWNERSHIP_ERROR), class(w::FRACTION)];
+    let exception = class(w::OWNERSHIP_ERROR);
+    let value = class(w::FRACTION);
     let ask = |process: &mut mt_process::Process, want: Result<mt_core::Tag, AllocFault>| {
         assert_eq!(s.interp.alloc_tag(process), want);
         assert_eq!(s.interp.alloc_target(process).map(|t| t.tag), want);
         let instance = s.interp.instance_target(&s.heap, process, array);
         assert_eq!(instance.map(|t| t.tag), want);
-        for class in exempt {
-            let instance = s.interp.instance_target(&s.heap, process, class);
-            assert_eq!(instance.map(|t| t.tag), Ok(want.unwrap_or(home)));
-        }
-        assert_eq!(s.interp.reporting_tag(process), Ok(want.unwrap_or(home)));
+        let instance = s.interp.instance_target(&s.heap, process, value);
+        assert_eq!(instance.map(|t| t.tag), Ok(want.unwrap_or(home)));
+        let instance = s.interp.instance_target(&s.heap, process, exception);
+        assert_eq!(instance.map(|t| t.tag), Ok(home));
         assert_eq!(s.interp.runtime_tag(process), Ok(home));
         assert_eq!(
             process.authority.alloc_stack,
@@ -401,6 +404,46 @@ fn a_selected_region_admits_allocations_while_it_is_held_and_unsealed() {
     ask(&mut process, Err(AllocFault::RegionSealed));
     tables.unseal(region, unit).expect("unsealed");
     ask(&mut process, Ok(sub.tag()));
+    // A grant over the whole region, exclusive or read-only, suspends the owner's allocations
+    // until its return; one over a subregion does not.
+    let owner = process.authority.clone();
+    let whole = tables
+        .write()
+        .whole_region_footprint(Principal::of(&owner), region)
+        .expect("the whole region's footprint");
+    let (part, part_footprint) = tables
+        .register_subregion(Principal::of(&owner), sub)
+        .expect("a subregion");
+    for (kind, footprint, lent, want) in [
+        (
+            LeaseKind::Exclusive,
+            whole,
+            sub,
+            Err(AccessFault::Suspended),
+        ),
+        (LeaseKind::ReadOnly, whole, sub, Err(AccessFault::Suspended)),
+        (LeaseKind::Exclusive, part_footprint, part, Ok(sub.tag())),
+    ] {
+        let lease = mt_core::LeaseIdx::new(0, 0);
+        let mut requests = [GrantRequest {
+            kind,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::None,
+            footprint,
+            region: Some(region),
+            coverage: Coverage::Subtree(lent),
+            holder: mt_core::Pid(process.pid + 1000),
+            parent: None,
+            manager: false,
+        }];
+        tables
+            .write()
+            .install_grants(&owner, &mut requests, &[lease])
+            .expect("lent");
+        ask(&mut process, want.map_err(AllocFault::RegionLent));
+        tables.write().remove_grant(lease).expect("returned");
+        ask(&mut process, Ok(sub.tag()));
+    }
     let unit = tables
         .seal(Principal::of(&process.authority), region)
         .expect("sealed again");

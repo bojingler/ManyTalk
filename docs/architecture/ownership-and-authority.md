@@ -174,27 +174,38 @@ What counts as positive identity:
 
 `allocateDuring:` selects a region's control for the process (`AllocationDomain`; §4.12.2;
 [ADR-018](../adr/ADR-018-m4-structured-execution-runtime-interfaces.md) A.7, C.2). A selection is a
-binding, not an authority that lasts: the block may seal the region and hand it over.
+binding, not an authority that lasts: the block may seal the region, hand it over or lend it, and a
+region already sealed may be selected.
 
 - **One place decides** (`Interpreter::selected_target`, `mt-interp`'s `allocation.rs`): every
   allocation the program makes asks it, with one look at the authority tables, and it refuses
   before the allocation — `RegionSealed` while a transfer unit seals the region, `OwnershipError`
-  once the region is not the process's (in escrow, transferred, retired). The selection stays in
-  force. With nothing selected nothing is asked.
+  once the region is not the process's (in escrow, transferred, retired), `AccessSuspended` while a
+  borrow of the whole region excludes the process. The selection stays in force. With nothing
+  selected nothing is asked.
+- **A lent region.** The region's record counts the live grants over the whole region
+  (`Region::lent_whole`), kept where a grant is installed and removed, so the one look tells whether
+  there is a grant to ask about. Only then `AuthorityTables::growth_verdict` decides, as for a write
+  of the region as a whole: an exclusive borrow excludes everybody but its innermost holder, a
+  read-only one everybody. That holds for a shared region too, whoever lent it. Another
+  transaction's grant alone makes the allocation wait like an access (§4.16.6; `allocation_waits`).
+  Borrows of ranges and subregions exclude no allocation.
 - **Who asks.** `basicNew` and `basicNew:` (`instance_target`), `shallowCopy` (`copy_target`), the
   Arrays primitives answer (`new_array`, `new_array_to_fill`), the string builder's growth
   (`alloc_tag`) and a structured operation for its children's default domain (`children_default`),
   before one is accepted. Compiled code has no allocation of its own, and `--low-latency`'s local
   route and Level 0 leave an allocation under a selection to these primitives.
-- **Who is not refused.** What the runtime makes for the execution never enters the region
-  (`runtime_tag`). An exception, a value's construction storage and what reports a future's outcome
-  (`reporting_tag`) go into the region while it accepts, and to the process's default domain while
-  it refuses. The class is looked at on the refusing path alone.
+- **What never enters a selected region, shared region or lease** (§4.14.5 "Execution-bound
+  objects"): blocks with their variables, contexts, what reports a future's outcome or a failure,
+  and exceptions, whoever makes or copies them. They go to the working domain (`runtime_tag`), the
+  domain the process has with nothing selected. Under a selection `basicNew` therefore asks first
+  whether the class is an exception's (`instance_target`). A value's construction storage goes into
+  an owned region while it accepts, and to the working domain otherwise.
 - **The refusal is signalled at the send** (`Interpreter::primitive_error`), not by the primitive's
   method body: a body that builds its message allocates under the same selection.
-- **A region lent as a whole** admits no growth but the exclusive borrower's (§4.21.6;
-  `AuthorityTables::growth_excluded`). A plan's allocation requests ask, and a transfer collection
-  before its admission, which it answers with `AccessSuspended`
+- **Before an operation is accepted** the same question is asked twice more: for the destination of
+  a plan's allocation request, whose holder is not running yet (`growth_excluded`,
+  `BorrowConflict`, §4.21.6), and by a transfer collection for the place of its result
   ([part 4](processes-and-scheduler.md#parallel-collections-and-reductions)).
 - **The restore** (`privateRestore:`) takes a region back without asking for its state, since each
   allocation asks.

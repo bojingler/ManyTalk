@@ -6,7 +6,10 @@ storage (F-34.3-018), the owner's retained alias faulting while an exclusive bor
 establishment that fails without a child or a lease (F-34.3-021) and the mandatory return under
 cancellation and cleanup failure (F-34.3-022); ConformanceDisjointPlanTest covers disjoint plans
 refused before any callback (F-34.3-023) and sequential lending without overlapping grants
-(F-34.3-024). ConformanceBorrowCase is the shared harness.
+(F-34.3-024), and an empty range that overlaps nothing (F-34.3-235, F-34.3-236);
+ConformanceSelectedRegionTest covers a region that is selected as an allocation domain while it is
+sealed, transferred or lent, and what is never its member (F-34.3-255 to F-34.3-266, F-34.3-459,
+F-34.3-523, F-34.3-525 to F-34.3-530). ConformanceBorrowCase is the shared harness.
 
 Lendable data lives in explicit OwnedRegions — a process's default region has no control, so
 nothing in it can be registered or lent (ADR-018 open question 13) — registered as subregions,
@@ -20,4 +23,4 @@ runtime-internal checkpoints #leaseReturnBeforeAcceptance and #leaseReturned (AD
 WS-D4 wrote them in its round 1 as the specification demands, as skeletons that skipped until
 WS-A6's grants and returns and WS-F3's plans in structured operations landed; every test runs
 since WS-F3.6 (ADR-018 N)."
-Package { #name : #'Conformance-Borrowing', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency' ] }
+Package { #name : #'Conformance-Borrowing', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transfer', #'Kernel-Actors' ] }

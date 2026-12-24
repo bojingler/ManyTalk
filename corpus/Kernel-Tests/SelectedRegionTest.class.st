@@ -3,10 +3,9 @@ ADR-018's notes of slice WS-RG): every allocation the program makes is refused b
 with RegionSealed while a transfer unit seals the region and with OwnershipError once the region is
 no longer the execution's, the selection stays in force, and an allocation succeeds again after the
 owner's unseal. What is no member of a region is still made: values, blocks, handles and what a
-future answers. So is an exception, which goes to the process's default allocation domain while
-the region refuses, so that the refusal itself can be signalled, reported and handled inside
-allocateDuring:. While the region accepts allocations an exception made there is its member as any
-other object is.
+future answers. So is an exception, which goes to the execution's working domain whatever is
+selected (§4.14.5), so that the refusal itself can be signalled, reported and handled inside
+allocateDuring:.
 
 Before the slice an instantiation in a sealed region never ended, since its failure's own message
 was instantiated there too, a copy was allocated in the sealed region, and after a hand-over every
@@ -344,10 +343,9 @@ SelectedRegionTest >> testChildrenAreNotAcceptedIntoARegionHandedOver [
 ]
 
 { #category : #'tests - handed over' }
-SelectedRegionTest >> testAnExceptionIsAMemberOnlyOfARegionThatAcceptsIt [
-	"Made before the seal, an exception and its copy are the region's: one is the root of the unit,
-	and both go to the actor with it. Made after the seal they are the process's own: no root of the
-	unit, and readable after the region went."
+SelectedRegionTest >> testAnExceptionIsNoMemberOfASelectedRegion [
+	"§4.14.5: an exception and its copy are the process's own, made before the seal or after it: no
+	root of the unit, and readable after the region went to the actor."
 	| region log receiver arguments outcomes var before var copyBefore var after var copyAfter |
 	log := SharedStorage size: 8 initial: 0.
 	receiver := self recorder: log.
@@ -371,8 +369,20 @@ SelectedRegionTest >> testAnExceptionIsAMemberOnlyOfARegionThatAcceptsIt [
 	outcomes at: 5 put: after messageText.
 	outcomes at: 6 put: copyAfter messageText.
 	self
-		assert: #(#made #BoundaryViolation #OwnershipError #OwnershipError 'after' 'before')
+		assert: #(#BoundaryViolation #BoundaryViolation #made #made 'after' 'before')
 		equals: outcomes
+]
+
+{ #category : #'tests - reports' }
+SelectedRegionTest >> testAWarningResumesInARegionThatRefuses [
+	"Its default action writes its text, which allocates, with nothing selected."
+	| region |
+	region := OwnedRegion create.
+	region allocateDuring: [ | unit |
+		unit := TransferUnit define: region.
+		self assert: (Warning signal: 'written from a sealed region') isNil.
+		self assert: #RegionSealed equals: (self class outcomeOf: [ Array new: 1 ]).
+		unit unseal ]
 ]
 
 { #category : #fixture }

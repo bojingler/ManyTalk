@@ -298,12 +298,13 @@ ConformanceTransferCollectionTest >> testACallbackHoldsADefaultLeaseAndReachesNo
 { #category : #tests }
 ConformanceTransferCollectionTest >> testASharedRegionHoldsNoUnits [
 	<conforms: 'F-34.3-537'>
-	| shared input log before |
+	| shared input log before holding flag |
 	"§34.3 'parallelCollectTransfer: invoked while a shared region is selected signaling
 	BoundaryViolation before admission, for a nonempty and for an empty input: no callback running,
 	no ordinary effect of a callback appearing, and no unit being built, and TransactionEffectError
 	taking precedence inside a transaction' (§11.9.9, §11.9.6, §4.14.5): with private allocation as
-	with the callbacks' default; no unit was discarded either."
+	with the callbacks' default; no unit was discarded either. What the region is decides before
+	what lends it: one that a child has borrowed whole is refused with the same error."
 	shared := SharedRegion create.
 	input := OrderedCollection with: 1 with: 2.
 	log := self newLog.
@@ -313,6 +314,21 @@ ConformanceTransferCollectionTest >> testASharedRegionHoldsNoUnits [
 			self
 				assert: (shared allocateDuring: [ self class refusalsOver: items under: plan log: log ])
 				holds: #(#BoundaryViolation #BoundaryViolation) ] ].
+	holding := self newFlag.
+	flag := self newFlag.
+	TaskScope run: [ :scope |
+		scope
+			fork: [
+				holding at: 1 put: 1.
+				ConformanceStructuredCase waitForFlag: flag ]
+			under: (BorrowRequest exclusive: shared control wholeRegionFootprint).
+		ConformanceStructuredCase waitForFlag: holding.
+		self
+			assert: (shared allocateDuring: [
+				self class refusalsOver: #(1 2) under: AllocationRequest private log: log ])
+			holds: #(#BoundaryViolation #BoundaryViolation).
+		flag at: 1 put: 1.
+		scope join ].
 	{ #(). #(1 2). input } do: [ :items |
 		self assert: #TransactionEffectError equals: (shared allocateDuring: [
 			Transaction atomic: [ self class faultOf: [ self class transferOver: items under: nil log: log ] ] ]) ].

@@ -86,6 +86,15 @@ AuthorityReturnTest class >> borrowRound: aString of: anObject footprint: aFootp
 		aBlock value: flag ]
 ]
 
+{ #category : #rounds }
+AuthorityReturnTest class >> exceptionIn: aRegion [
+	"An exception that belongs to aRegion and is lent with it: one that a structured child, whose
+	default allocation lease led there, made and left when it settled (§4.17.1). The region's owner
+	makes none there itself, whatever it has selected (§4.12.2, §4.14.5)."
+	^ (aRegion allocateDuring: [
+		#(1) parallelCollect: [ :each | Error new messageText: 'entry'; yourself ] ]) first
+]
+
 { #category : #accesses }
 AuthorityReturnTest class >> writeSlot: anArray [
 	anArray at: 1 put: 1
@@ -522,10 +531,10 @@ AuthorityReturnTest >> testADescriptionOfAReturnedExceptionHoldsTheReturn [
 		| round region exception |
 		round := reading asString.
 		region := OwnedRegion create.
-		exception := region allocateDuring: [ Error new messageText: 'entry'; yourself ].
+		exception := AuthorityReturnTest exceptionIn: region.
 		self assert: #(1 1) equals: (AuthorityReturnTest
 			borrowRound: round of: exception
-			footprint: (region registerSubregionContaining: (Array with: exception))
+			footprint: region control wholeRegionFootprint
 			setting: 1 changing: #changeText: reading: reading).
 		self assert: 2 equals: (self arrivalsAt: #attemptRead round: round).
 		self assert: 0 equals: (self arrivalsAt: #mixed round: round) ]
@@ -565,8 +574,8 @@ AuthorityReturnTest >> testAClosedChildsExportOfAReturnedCauseRetriesTheTransact
 		| round region exception footprint |
 		round := reading asString.
 		region := OwnedRegion create.
-		exception := region allocateDuring: [ Error new messageText: 'entry'; yourself ].
-		footprint := region registerSubregionContaining: (Array with: exception).
+		exception := AuthorityReturnTest exceptionIn: region.
+		footprint := region control wholeRegionFootprint.
 		self assert: #(1 1) equals: (AuthorityReturnTest
 			borrowRound: round of: exception footprint: footprint setting: 1 changing: #changeText:
 			readingWith: [

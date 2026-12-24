@@ -2564,34 +2564,30 @@ fn refuse_transfer_domain(
     if process.authority.is_own_default(selection) {
         return None;
     }
-    let (class, message) = if selection.lease.is_some() {
-        (
-            w::BOUNDARY_VIOLATION,
-            "parallelCollectTransfer: under a selected allocation lease, whose fresh storage cannot hold the claimed units: select a region of the invoking execution around the operation, or use parallelCollect: (§11.9.9)",
-        )
+    let message = if selection.lease.is_some() {
+        "parallelCollectTransfer: under a selected allocation lease, whose fresh storage cannot hold the claimed units: select a region of the invoking execution around the operation, or use parallelCollect: (§11.9.9)"
     } else {
-        match interp.selected_target(process, selection) {
+        // What the region is decides before whether it is lent: a shared one holds no unit either
+        // way.
+        let shared = match interp.selected_domain(process, selection) {
+            Ok((target, _)) => target.is_shared(),
             Err(fault) => return Some(Err(fault.into())),
-            Ok(target) if target.is_shared() => (
-                w::BOUNDARY_VIOLATION,
-                "parallelCollectTransfer: under a selected shared region, which cannot hold the claimed units: select a region of the invoking execution around the operation, or use parallelCollect: (§11.9.9)",
-            ),
-            Ok(_) => {
-                let lent = interp
-                    .authority
-                    .read()
-                    .growth_excluded(selection.region, Pid(process.pid));
-                if !lent {
-                    return None;
-                }
-                (
-                    w::ACCESS_SUSPENDED,
-                    "parallelCollectTransfer: while the selected region is lent as a whole: its result collection cannot be allocated there until the borrow returns (§11.9.9, §4.12.2)",
-                )
-            }
+        };
+        if !shared {
+            return match interp.selected_target(process, selection) {
+                Ok(_) => None,
+                Err(fault) => Some(Err(fault.into())),
+            };
         }
+        "parallelCollectTransfer: under a selected shared region, which cannot hold the claimed units: select a region of the invoking execution around the operation, or use parallelCollect: (§11.9.9)"
     };
-    Some(interp.signal_well_known_from_primitive(heap, process, call, class, message))
+    Some(interp.signal_well_known_from_primitive(
+        heap,
+        process,
+        call,
+        w::BOUNDARY_VIOLATION,
+        message,
+    ))
 }
 
 /// `Collection >> privateReduce: aBlock initial: anObject structure: aSymbol plan: aPlanOrNil`

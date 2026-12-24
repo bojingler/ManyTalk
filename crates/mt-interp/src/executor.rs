@@ -2343,11 +2343,12 @@ impl<'vm> Executor<'vm> {
         else {
             return Settled::Cancelled(fallback);
         };
-        let Ok(tag) = self.interp.reporting_tag(process) else {
+        let Ok(tag) = self.interp.runtime_tag(process) else {
             return Settled::Cancelled(fallback);
         };
         let request = AllocRequest::pointers(class, cancellation_description::SLOT_COUNT)
             .with_tag(tag)
+            .for_runtime()
             .in_class(AllocationClass::Reporting);
         let mut roots: [&mut dyn Roots; 1] = [process];
         match self.interp.alloc_rooted(self.heap, &mut roots, request) {

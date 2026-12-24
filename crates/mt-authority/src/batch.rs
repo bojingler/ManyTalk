@@ -330,6 +330,7 @@ impl SubdivisionBatch {
             range_grants: 0,
             valid: true,
             retired_children: 0,
+            memberless: false,
             returned: ReturnPositions::default(),
         };
         if slot.record.set(record).is_err() {

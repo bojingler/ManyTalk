@@ -2,7 +2,9 @@
 a disjoint plan (BorrowRequest exclusiveEach:) over overlapping or repeated footprints is
 refused before any callback or fork runs (F-34.3-023), and sequential lending (BorrowRequest
 sequential:) grants one footprint to one invocation at a time in input order, each grant after
-its predecessor's return (F-34.3-024). Written by WS-D4 (round 1) as skeletons; both run since
+its predecessor's return (F-34.3-024). An empty footprint overlaps nothing (§4.13.4): it is lent
+beside the object that holds its position (F-34.3-235), but not twice in one mutable partition
+(F-34.3-236). Written by WS-D4 (round 1) as skeletons; both run since
 WS-F3.6 (plans in collections and forkAll:, over WS-A6.4's disjoint plans and sequential
 lending)."
 Class {
@@ -62,6 +64,86 @@ ConformanceDisjointPlanTest >> testOverlappingDisjointPlanIsRefusedBeforeAnyCall
 		parallelDo: [ :start | data at: start put: start. data at: start + 1 put: start ]
 		under: (BorrowRequest exclusiveEach: { first. second }).
 	self assert: #(1 1 3 3) equals: data
+]
+
+{ #category : #tests }
+ConformanceDisjointPlanTest >> testAnEmptyRangeIsLentBesideItsWholeObject [
+	<conforms: 'F-34.3-235'>
+	| region data whole empty log |
+	"§34.3 'a zero-length range registered within an object: a disjoint-borrow plan that lends the
+	whole object mutably to one child and the zero-length range to another being accepted, every
+	access of the first child to the object succeeding, and the grant of the second child conferring
+	access to no location' (§4.13.4 'Empty footprints', §4.16.3)."
+	region := self newRegion.
+	data := self arrayOf: 4 in: region.
+	whole := region registerRangeOf: data from: 1 length: 4.
+	empty := region registerRangeOf: data from: 3 length: 0.
+	log := self newLog.
+	#(1 2)
+		parallelDo: [ :child |
+			child = 1
+				ifTrue: [ 1 to: 4 do: [ :slot | data at: slot put: slot. data at: slot put: (data at: slot) * 10 ] ]
+				ifFalse: [
+					2 to: 3 do: [ :slot |
+						ConformanceBorrowCase
+							logEntry: (ConformanceBorrowCase faultOf: [ data at: slot put: #stray ])
+							in: log.
+						ConformanceBorrowCase
+							logEntry: (ConformanceBorrowCase faultOf: [ data at: slot ])
+							in: log ] ] ]
+		under: (BorrowRequest exclusiveEach: { whole. empty }).
+	self
+		assert: #(#OwnershipError #OwnershipError #OwnershipError #OwnershipError)
+		equals: (self entriesOf: log).
+	self assert: #(10 20 30 40) equals: data
+]
+
+{ #category : #tests }
+ConformanceDisjointPlanTest >> testAnEmptyRangeIsNotLentTwiceInOnePartition [
+	<conforms: 'F-34.3-236'>
+	| region data empty other log before |
+	"§34.3 'the same zero-length range named for two children of a mutable partition being rejected
+	with InvalidFootprint before any callback begins, and two distinct zero-length ranges registered
+	at one position being accepted for two children' (§4.13.4, §4.16.3)."
+	region := self newRegion.
+	data := self arrayOf: 4 in: region.
+	empty := region registerRangeOf: data from: 3 length: 0.
+	other := region registerRangeOf: data from: 3 length: 0.
+	log := SharedStorage size: 2 initial: 0.
+	before := self ledgerFootprint.
+	self
+		should: [
+			#(1 2)
+				parallelDo: [ :child | log at: child put: child ]
+				under: (BorrowRequest exclusiveEach: { empty. empty }) ]
+		raise: InvalidFootprint.
+	self assert: before equals: self ledgerFootprint.
+	self assert: 0 equals: (log at: 1) + (log at: 2).
+	#(1 2)
+		parallelDo: [ :child | log at: child put: child ]
+		under: (BorrowRequest exclusiveEach: { empty. other }).
+	self assert: 1 equals: (log at: 1).
+	self assert: 2 equals: (log at: 2)
+]
+
+{ #category : #tests }
+ConformanceDisjointPlanTest >> testALentEmptyRangeStaysValid [
+	"§4.13.4: while an empty range is lent its registration stays valid, so a resize that would cut
+	it off is refused; one that keeps its position runs, since the grant suspends no access."
+	| region data empty |
+	region := self newRegion.
+	data := self arrayOf: 6 in: region.
+	empty := region registerRangeOf: data from: 5 length: 0.
+	TaskScope run: [ :scope |
+		scope fork: [ Checkpoint await: #resized236 ] under: (BorrowRequest exclusive: empty).
+		self should: [ data basicResize: 2 ] raise: BorrowConflict.
+		self assert: 6 equals: data size.
+		data at: 5 put: #owner.
+		self assert: empty isValid.
+		Checkpoint reach: #resized236.
+		scope join ].
+	data basicResize: 2.
+	self deny: empty isValid
 ]
 
 { #category : #tests }

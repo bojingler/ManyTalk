@@ -12,6 +12,10 @@ passes its retained alias to one primitive. A plain access through the alias sig
 OwnershipError, and so does the primitive, before any effect. The keeper then reports, from
 inside the actor, that the storage is untouched.
 
+An exception is never a member of a region its maker selected (§4.12.2, §4.14.5), so no envelope
+carries one. The two tests of exceptions reach another principal's another way: a structured child
+finds its invoker's in the slot of an Array it borrowed.
+
 The primitives: ValueObject >> complete; the StringBuilder appends, whose ByteBuffer is
 authorized apart from the builder (§4.4); Exception >> signal; Error >> defaultAction, whose
 report hands the messageText to the host; the host operations netWrite and fileRead and the
@@ -47,6 +51,50 @@ PrimitiveBarrierTest >> foreign: aBlock keptBy: aKeeper [
 	aKeeper send: #keep: with: envelope.
 	(aKeeper request: #yourself) value.
 	^ root
+]
+
+{ #category : #support }
+PrimitiveBarrierTest >> childAnswering: aSelector for: anException [
+	"What a structured child answers for this class's method aSelector, sent with anException. The
+	exception is the test's own. The child reaches it through the slot of an Array it borrowed,
+	and a borrow of the slot is none of what the slot refers to (§4.15.4)."
+	| region holder footprint |
+	region := OwnedRegion create.
+	holder := region allocateDuring: [ Array with: anException ].
+	footprint := region control registerRangeOf: holder from: 1 length: 1.
+	^ TaskScope run: [ :scope |
+		(scope
+			fork: [ PrimitiveBarrierTest perform: aSelector with: (holder at: 1) ]
+			under: (BorrowRequest exclusive: footprint)) value ]
+]
+
+{ #category : #support }
+PrimitiveBarrierTest class >> outcomeOf: aBlock [
+	"#refused when aBlock signals OwnershipError, its value otherwise."
+	^ aBlock on: OwnershipError do: [ :e | e return: #refused ]
+]
+
+{ #category : #support }
+PrimitiveBarrierTest class >> writeText: anException [
+	^ self outcomeOf: [ anException messageText: 'changed'. #written ]
+]
+
+{ #category : #support }
+PrimitiveBarrierTest class >> readText: anException [
+	^ self outcomeOf: [ anException messageText. #read ]
+]
+
+{ #category : #support }
+PrimitiveBarrierTest class >> signal: anException [
+	^ self outcomeOf: [
+		[ anException signal. #resumed ]
+			on: ZeroDivide
+			do: [ :e | e return: #handledTheForeignException ] ]
+]
+
+{ #category : #support }
+PrimitiveBarrierTest class >> defaultActionOf: anException [
+	^ self outcomeOf: [ anException defaultAction. #reported ]
 ]
 
 { #category : #tests }
@@ -110,16 +158,11 @@ PrimitiveBarrierTest >> testSignalRefusesAForeignException [
 	"Signalling records the signal context in the exception: a write, as the store of
 	messageText: is. Another principal's exception is refused at the signal send (§5.1): no
 	handler is searched for it, and no context is recorded in it."
-	self withKeeper: [ :keeper | | exception outcome |
-		exception := self foreign: [ ZeroDivide new ] keptBy: keeper.
-		self should: [ exception messageText: 'changed' ] raise: OwnershipError.
-		outcome := [ [ exception signal. #resumed ]
-				on: ZeroDivide
-				do: [ :e | e return: #handledTheForeignException ] ]
-			on: OwnershipError
-			do: [ :e | e return: #refused ].
-		self assert: #refused equals: outcome.
-		self assert: (keeper request: #keptSignalContextIsNil) value ]
+	| exception |
+	exception := ZeroDivide new.
+	self assert: #refused equals: (self childAnswering: #writeText: for: exception).
+	self assert: #refused equals: (self childAnswering: #signal: for: exception).
+	self assert: exception signalContext isNil
 ]
 
 { #category : #tests }
@@ -127,11 +170,11 @@ PrimitiveBarrierTest >> testDefaultActionRefusesAForeignError [
 	"Error >> defaultAction reports the exception through the host, its messageText included,
 	and then terminates the process. Another principal's error is refused at the send: nothing
 	is reported, and the process goes on."
-	self withKeeper: [ :keeper | | error outcome |
-		error := self foreign: [ Error new messageText: 'the actor''s text'; yourself ] keptBy: keeper.
-		self should: [ error messageText ] raise: OwnershipError.
-		outcome := [ error defaultAction. #reported ] on: OwnershipError do: [ :e | e return: #refused ].
-		self assert: #refused equals: outcome ]
+	| error |
+	error := Error new messageText: 'the invoker''s text'; yourself.
+	self assert: #refused equals: (self childAnswering: #readText: for: error).
+	self assert: #refused equals: (self childAnswering: #defaultActionOf: for: error).
+	self assert: 'the invoker''s text' equals: error messageText
 ]
 
 { #category : #tests }

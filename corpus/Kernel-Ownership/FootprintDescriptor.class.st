@@ -4,7 +4,9 @@ nonoverlapping footprints (#union) — and, for lending (ADR-018 B.3, B.5), a wh
 (#region, RegionControl >> wholeRegionFootprint) or every cell of a shared storage
 (#sharedStorage, SharedStorageControl >> footprint, my target a read-only SharedReference to it).
 I denote storage, not a transitive object graph; following a reference out of me needs separate
-authority. A structural mutation that cannot preserve a registration invalidates its descriptor
+authority. An empty range, or a subregion without a member, denotes no location: it overlaps nothing
+and may be lent beside whatever surrounds it, but not twice in one mutable partition (§4.13.4,
+§4.16.3). A structural mutation that cannot preserve a registration invalidates its descriptor
 atomically; using an invalid descriptor fails with InvalidFootprint (§4.13.4), and isValid
 reports the current state. I am an immutable-content identity object created by the runtime (or,
 for a union, by unionOf:); I grant nothing (§4.11.2), so I cross boundaries, and a BorrowRequest

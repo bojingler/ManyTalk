@@ -135,9 +135,10 @@ fn materialize_minimal(
     let reason_h = pins.hold(interp, reason_symbol);
     let delivery = sym(interp, heap, process, "minimal")?;
     let delivery_h = pins.hold(interp, delivery);
-    let tag = interp.reporting_tag(process)?;
+    let tag = interp.runtime_tag(process)?;
     let request = AllocRequest::pointers(class, fd::SLOT_COUNT)
         .with_tag(tag)
+        .for_runtime()
         .in_class(AllocationClass::Reporting);
     let allocated = interp.alloc(heap, process, request);
     let reason_symbol = pins.get(interp, reason_h);
@@ -234,9 +235,10 @@ pub(crate) fn cancellation_payload(
     let class = interp.require_class(w::CANCELLATION_DESCRIPTION)?;
     let pins = Pins::open(interp);
     let handle_h = pins.hold(interp, handle);
-    let tag = interp.reporting_tag(process)?;
+    let tag = interp.runtime_tag(process)?;
     let request = AllocRequest::pointers(class, cd::SLOT_COUNT)
         .with_tag(tag)
+        .for_runtime()
         .in_class(AllocationClass::Reporting);
     let allocated = interp.alloc(heap, process, request);
     let handle = pins.get(interp, handle_h);
@@ -601,11 +603,13 @@ pub(crate) fn outcome_of_receiver(
     let pins = Pins::open(interp);
     let variant_h = pins.hold(interp, variant);
     let payload_h = pins.hold(interp, payload);
-    let tag = interp.reporting_tag(process)?;
+    let tag = interp.runtime_tag(process)?;
     let allocated = interp.alloc(
         heap,
         process,
-        AllocRequest::pointers(class, outcome_object::SLOT_COUNT).with_tag(tag),
+        AllocRequest::pointers(class, outcome_object::SLOT_COUNT)
+            .with_tag(tag)
+            .for_runtime(),
     );
     let variant = pins.get(interp, variant_h);
     let payload = pins.get(interp, payload_h);

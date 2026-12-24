@@ -752,6 +752,10 @@ it runs no callback: whether a program fails does not depend on its data happeni
 shared storage cross without a plan: `#(3 1 2) parallelSort` sorts read-only slices in parallel
 callbacks under the sort block converted to a safe callable (ADR-018 F.7).
 
+While a region is lent as a whole it does not grow: an allocation under its `allocateDuring:`
+signals `AccessSuspended` until the borrow has returned (§4.12.2). Lend a range or a subregion where
+the owner goes on allocating.
+
 **Growing the owner's graph.** A borrow authorizes access to existing storage. What a child
 allocates belongs to the allocation domain its invoker had selected when the child was accepted —
 the child's *default allocation lease* (§4.3) — so the owner selects its region around the scope,
@@ -931,7 +935,9 @@ workers do: [ :each | each value ].
 ```
 
 The class comment of `SharedRegion` lists who may do what; `Kernel-Tests/SharedRegionTest` covers
-it.
+it. Blocks and exceptions made under `allocateDuring:` stay the process's own, in a shared region and
+in an owned one (§4.14.5): publish what a failure says, its `messageText` or a description, in place
+of the exception.
 
 **Closed children: `atomicNested:`.** Inside a transaction a nested `Transaction atomic:` is
 flattened: its block runs in place, its writes are the enclosing attempt's, and an exception

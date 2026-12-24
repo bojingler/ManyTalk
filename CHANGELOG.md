@@ -145,6 +145,31 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   failed, and its `value` answered. It signals `NoResult` now. A program that relied on this does
   such work in the scope's body, or forks it before the child that may fail and reads its `value`
   first.
+- **A region that is lent as a whole takes no allocation** (§4.12.2, §4.15.4 to §4.15.6; ADR-018's
+  amendment for lent regions; F-34.3-263 to F-34.3-266). Under `allocateDuring:`, an allocation into
+  a region whose `wholeRegionFootprint` is lent signals `AccessSuspended` before anything is
+  allocated. 0.9.2 allocated. An exclusive borrow leaves the allocation to its holder, a read-only
+  borrow to nobody. In a shared region this holds for every process, whoever lent it. The selection
+  stays in force, and allocation works again once the borrow has returned. Lend a range or a
+  subregion where the region must grow meanwhile, or allocate before lending.
+- **An exception is never a member of a selected region** (§4.12.2, §4.14.5, §4.21.4; F-34.3-255 to
+  F-34.3-262). An exception made or copied inside `allocateDuring:` belongs to the process that made
+  it, as blocks and their variables do, also while an owned region accepts allocations. So
+  `TransferResult build: [ ZeroDivide new ]` ends in `BoundaryViolation`, and so does the transfer
+  of a region in which an object refers to such an exception; 0.9.2 transferred it. Return or store
+  a value in its place: the exception's `messageText`, its class's name or its description
+  (`FailureDescription of:`). What the exception's `initialize` allocates besides it still goes to
+  the selected region.
+- **A sealed region may be selected** (§4.12.2, §4.17.1; F-34.3-257, F-34.3-259). `allocateDuring:`
+  on a region that a transfer unit seals runs its block, and each allocation in it signals
+  `RegionSealed`. It signalled `RegionSealed` at once. A program that uses the refusal to learn
+  whether a region is sealed sends `isSealed`.
+- **An empty footprint overlaps nothing** (§4.13.4, §4.16.3; F-34.3-235, F-34.3-236). A range of
+  length 0 is registered inside another registered range, and lent beside the object that holds it,
+  where 0.9.2 signalled `InvalidFootprint`; the same holds for a subregion without members. In turn
+  one such footprint named for two children, one of them exclusively, is refused with
+  `InvalidFootprint` like any other duplicate, where 0.9.2 accepted it: register one for each.
+  `basicResize:` signals `BorrowConflict` where it would invalidate an empty range that is lent.
 
 ### Fixed
 
@@ -176,6 +201,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   runtime does not know: the statements below the pragma run. In place of `<primitive:
   #identityEqual>` send `==`; in place of `<primitive: #identityHash>` send `identityHash`, or name
   `semanticHash` in a `hash` method of an identity class, which answers the same number.
+- **`Warning signal:` works inside a region that refuses allocations** (§4.14.5, §4.17.1). Its
+  default action writes the warning and resumes. In a sealed region it ended in `RegionSealed`.
 
 ## [0.9.2] - 2026-12-24
 

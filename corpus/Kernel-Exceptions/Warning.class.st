@@ -1,5 +1,7 @@
 "I am a resumable exception that reports a condition the user may want to know about but that
 does not prevent continuing: unhandled, I print my message on the Transcript and resume with nil.
+The Transcript's own objects are made in the default allocation domain, so I print whatever region
+the signalling code has selected, sealed, lent or handed over (§4.12.2).
 
 Inside a transaction (spec §18.1 as revised on 2026-10-20; ADR-019 L.1, H.4): when no handler
 within the transaction accepts me, I do not cross its abort boundary — my search ends there, my
@@ -23,6 +25,10 @@ Class {
 
 { #category : #'handler control' }
 Warning >> defaultAction [
-	Transcript show: 'Warning: '; show: self messageText; cr.
+	"Under the default allocation domain: what printing makes is the runtime's, and the domain the
+	signalling code selected may refuse it (§4.12.2, §4.14.5)."
+	AllocationDomain
+		select: nil
+		during: [ Transcript show: 'Warning: '; show: self messageText; cr ].
 	^ nil
 ]

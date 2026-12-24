@@ -246,8 +246,9 @@ pub enum Encoded {
 /// F.2, F.5, G.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Placement {
-    /// The producer's current allocation domain (`Interpreter::alloc_tag`): a settlement's export
-    /// and `FailureDescription of:` (ADR-011 F.2), as before M5.
+    /// The producer's working domain, whatever it has selected (`Interpreter::runtime_tag`,
+    /// charged to no lease's quota; §4.14.5): a settlement's export, `FailureDescription of:`
+    /// (ADR-011 F.2) and a typed failure's reconstruction. Inside an attempt, its chunks.
     Producer,
     /// Outside the aborted attempt's chunks (`AllocRequest::outside_attempt`), with the tag
     /// `Interpreter::runtime_tag` answers — the receiving domain's — and charged to no lease's
@@ -282,7 +283,9 @@ impl Placement {
         request: AllocRequest,
     ) -> Result<AllocRequest, VmError> {
         Ok(match self {
-            Placement::Producer => request.with_tag(interp.reporting_tag(process)?),
+            // An exception's description and the exception rebuilt from it are the runtime's, for
+            // the execution alone (§4.14.5, §19.11.8): the working domain, no lease's quota.
+            Placement::Producer => request.with_tag(interp.runtime_tag(process)?).for_runtime(),
             Placement::OutsideAttempt => request
                 .with_tag(interp.runtime_tag(process)?)
                 .for_runtime()

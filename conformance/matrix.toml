@@ -175,8 +175,8 @@ text = "a zero-length range registered within an object: a disjoint-borrow plan 
 source = "spec/foundation_specification.md:14508"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceDisjointPlanTest>>testAnEmptyRangeIsLentBesideItsWholeObject"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-236"
@@ -185,8 +185,8 @@ text = "the same zero-length range named for two children of a mutable partition
 source = "spec/foundation_specification.md:14509"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceDisjointPlanTest>>testAnEmptyRangeIsNotLentTwiceInOnePartition"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-016"
@@ -491,8 +491,8 @@ text = "a region sealed while its owner has it selected: an ordinary allocation 
 source = "spec/foundation_specification.md:14539"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testASealedSelectedRegionRefusesOrdinaryAllocations"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-256"
@@ -501,8 +501,8 @@ text = "in the same binding, a failed primitive and a message that is not unders
 source = "spec/foundation_specification.md:14540"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testFailuresAreReportedByTheirOwnExceptionsInASealedRegion"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-257"
@@ -511,8 +511,8 @@ text = "the unit being dissolved inside the binding: ordinary allocation succeed
 source = "spec/foundation_specification.md:14541"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testAllocationSucceedsAgainOnceTheUnitIsDissolved"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-258"
@@ -521,8 +521,8 @@ text = "a region transferred while its previous owner has it selected: an ordina
 source = "spec/foundation_specification.md:14542"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testATransferredSelectedRegionRefusesItsPreviousOwner"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-259"
@@ -531,8 +531,8 @@ text = "a region selected inside the binding of another region that its owner ow
 source = "spec/foundation_specification.md:14543"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testUnderNestedSelectionsABlockAndAnExceptionBelongToNeitherRegion"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-260"
@@ -541,8 +541,8 @@ text = "a block that captures a mutable local, created while an explicitly creat
 source = "spec/foundation_specification.md:14544"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testABlockStoredInTheRegionKeepsItFromATransfer"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-261"
@@ -551,8 +551,8 @@ text = "the same body without the store: the transfer from inside the binding be
 source = "spec/foundation_specification.md:14545"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testAVariableStaysWithItsBlocksCreatorWhenTheRegionGoes"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-262"
@@ -561,8 +561,8 @@ text = "an exclusive borrow of an explicitly created region that was selected wh
 source = "spec/foundation_specification.md:14546"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testAnExclusiveBorrowLeavesTheOwnersVariablesAlone"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-263"
@@ -571,8 +571,8 @@ text = "a region lent whole and exclusively to a child of a task scope while its
 source = "spec/foundation_specification.md:14547"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testAnOwnedRegionLentExclusivelyRefusesItsOwner"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-264"
@@ -581,8 +581,8 @@ text = "a shared region lent whole and exclusively to a child while another proc
 source = "spec/foundation_specification.md:14548"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testASharedRegionLentExclusivelyRefusesEveryOtherExecution"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-265"
@@ -591,8 +591,8 @@ text = "the holder of that borrow allocating into the region during the borrow, 
 source = "spec/foundation_specification.md:14549"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testTheHolderAllocatesUnderAnExclusiveBorrowAlone"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-266"
@@ -601,8 +601,8 @@ text = "the same under a read-only borrow of the whole region by a child with pr
 source = "spec/foundation_specification.md:14550"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testAReadOnlyBorrowOfTheWholeRegionRefusesItsOwner"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-267"
@@ -3665,8 +3665,8 @@ text = "a value completed while a shared region is selected and embedding an exc
 source = "spec/foundation_specification.md:14847"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testAValueWithAnOwnedReferenceCompletesUnderTheSelection"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-226"
@@ -4536,8 +4536,8 @@ text = "an ordinary block created while a shared region is selected not being an
 source = "spec/foundation_specification.md:14936"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testASharedRegionRefusesABlockCreatedWhileItIsSelected"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-524"
@@ -4557,8 +4557,8 @@ text = "a block created while a shared region is selected capturing a reference 
 source = "spec/foundation_specification.md:14938"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testABlockUnderASharedSelectionCapturesPrivateStorage"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-526"
@@ -4567,8 +4567,8 @@ text = "the construction of a safe callable from that block being rejected for t
 source = "spec/foundation_specification.md:14939"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testASharedSelectionRelaxesNoCaptureOfASafeCallable"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-527"
@@ -4577,8 +4577,8 @@ text = "a safe callable constructed from a block that was created while a shared
 source = "spec/foundation_specification.md:14940"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testASafeCallableMadeUnderTheSelectionIsStoredAndInvokedElsewhere"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-528"
@@ -4587,8 +4587,8 @@ text = "an exception that the runtime signals while a shared region is selected,
 source = "spec/foundation_specification.md:14941"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testAPrivateReceiverIsReportedUnderASharedSelection"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-529"
@@ -4597,8 +4597,8 @@ text = "an exception that application code constructs while a shared region is s
 source = "spec/foundation_specification.md:14942"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testAConstructedExceptionIsNoObjectOfTheSharedRegion"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-530"
@@ -4607,8 +4607,8 @@ text = "an object that the constructor of such an exception allocates besides th
 source = "spec/foundation_specification.md:14943"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testWhatTheConstructorOfAnExceptionAllocatesFollowsTheSelection"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-531"

@@ -2,8 +2,8 @@
 it receives. The unit is the actor's from the envelope's acceptance on (ADR-017 B.4, §15.2), so
 the sender's retained alias of the root grants nothing. In later turns the keeper answers
 shareable facts about what it keeps: the bytes of a ByteBuffer, whether construction storage was
-completed, whether an exception has a signal context. The test checks through them, from outside
-the actor, that a refused primitive left the foreign storage untouched."
+completed. The test checks through them, from outside the actor, that a refused primitive left the
+foreign storage untouched."
 Class {
 	#name : #PrimitiveBarrierTestKeeper,
 	#superclass : #IdentityObject,
@@ -27,10 +27,4 @@ PrimitiveBarrierTestKeeper >> keptBytes [
 PrimitiveBarrierTestKeeper >> keptIsCompleted [
 	"Whether the kept construction storage has been completed into a value."
 	^ kept isCompleted
-]
-
-{ #category : #observing }
-PrimitiveBarrierTestKeeper >> keptSignalContextIsNil [
-	"Whether the kept exception is still unsignalled: no signal context recorded."
-	^ kept signalContext isNil
 ]

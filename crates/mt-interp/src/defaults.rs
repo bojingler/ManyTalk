@@ -248,9 +248,10 @@ impl Interpreter {
         //
         // A selected region that is sealed or no longer the invoker's is refused here as every
         // allocation into it is (§4.12.2; slice WS-RG): a default lease would let the children
-        // allocate into another owner's region.
+        // allocate into another owner's region. One that a live grant covers is refused where the
+        // default lease meets the live grants (`validate_children_default`, §4.21.6).
         let selection = match process.authority.alloc_stack.last().copied() {
-            Some(selection) if !self.selected_target(process, selection)?.is_shared() => {
+            Some(selection) if !self.selected_domain(process, selection)?.0.is_shared() => {
                 Some(selection)
             }
             _ => None,

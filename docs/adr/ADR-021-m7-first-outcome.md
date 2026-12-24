@@ -4367,7 +4367,7 @@ landed, and where:
   (two live objects may share an identity hash, so every candidate is confirmed by the caller
   against its descriptor's target before it counts), overlap being `RegionControl >>
   registerRangeOf:from:length:`'s rule `a < b + lb && b < a + la` (a zero-length range strictly
-  inside another overlaps it). `ranges_of_object` serves `basicResize:`'s invalidation. The shared
+  inside another overlaps it; not since ADR-018's amendment for empty footprints, 2026-12-24). `ranges_of_object` serves `basicResize:`'s invalidation. The shared
   tables (`shared_tables.rs`) wrap both under the read lock.
   `mt-interp/src/primitives/ownership.rs`: `overlaps_registration` calls `range_conflict` with the
   target's identity hash, confirming a candidate through `registration_with_id` — a binary search

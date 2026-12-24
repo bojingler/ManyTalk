@@ -1591,20 +1591,28 @@ impl Interpreter {
                 let result = match result {
                     Ok(r) => r,
                     Err(e) => {
-                        self.scratch.truncate(mark);
                         // ADR-022 C.4: inside a speculative attempt a primitive's error (an
                         // allocation the chunks could not serve, a broken layout) ends the attempt;
                         // the inline send meets it again at its position.
                         if M::SPECULATIVE {
+                            self.scratch.truncate(mark);
                             return self.level0_drop(
                                 heap,
                                 process,
                                 mt_process::DropCause::Pressure,
                             );
                         }
-                        // An exhaustion under a lease or a refused fill of fresh storage is an
-                        // exception of this process, not a fatal error (ADR-018 C.3, C.6).
-                        return self.primitive_error(heap, process, base, frames, e);
+                        // An allocation that only another transaction's grant excludes waits for
+                        // the grant as an access does (§4.12.2, §4.16.6).
+                        match self.allocation_waits(heap, process, frames, e) {
+                            Some(waits) => waits,
+                            // An exhaustion under a lease or a refused fill of fresh storage is an
+                            // exception of this process, not a fatal error (ADR-018 C.3, C.6).
+                            None => {
+                                self.scratch.truncate(mark);
+                                return self.primitive_error(heap, process, base, frames, e);
+                            }
+                        }
                     }
                 };
                 if !matches!(result, PrimResult::Park(_)) {

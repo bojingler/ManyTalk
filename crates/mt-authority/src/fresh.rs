@@ -956,8 +956,10 @@ impl AuthorityTables {
     /// Whether a live grant excludes `by` from allocating into `region` (§4.12.2, §4.21.6): a
     /// whole-region grant that is read-only, which forbids the region's growth to everyone, or
     /// exclusive to another holder. A narrower grant excludes nobody: a new object lies outside
-    /// every registered subregion.
-    pub fn growth_excluded(&self, region: RegionId, by: Pid) -> bool {
+    /// every registered subregion. For the holder of a lease that is not yet accepted, of which
+    /// there is a pid alone; an execution's own allocation asks
+    /// [`growth_verdict`](Self::growth_verdict).
+    fn growth_excluded(&self, region: RegionId, by: Pid) -> bool {
         // A whole-region grant is in the region's list (ADR-022 J row 4).
         self.grants.subtrees_of(region).iter().any(|&lease| {
             self.grants.get(lease).is_some_and(|g| {

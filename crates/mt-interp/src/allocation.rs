@@ -21,14 +21,16 @@
 //! home region's, whatever is selected, so nothing that holds the process's private state ever
 //! becomes destination-owned.
 //!
-//! **A selected owned region** (§4.12.2; the notes of slice WS-RG). The process may seal the region
-//! it selected into a transfer unit, and hand it over, while it is selected, so each allocation the
-//! program makes asks again, in one place (`Interpreter::selected_target`) and with one look at
-//! the tables: refused before allocation while the region is sealed ([`AllocFault::RegionSealed`])
-//! or once it is no longer the process's ([`AllocFault::RegionNotHeld`]), the selection left in
-//! force, the exception signalled at the send (`Interpreter::primitive_error`). An exception and
-//! a value's construction storage the region refuses go to the default domain, so a refusal can be
-//! signalled and handled under the same selection.
+//! **A selected region** (§4.12.2; ADR-018's amendments for a region sealed, handed over or lent).
+//! The process may seal the region it selected into a transfer unit, hand it over or lend it while
+//! it is selected, and a shared region is lent by its manager, so each allocation the program
+//! makes asks again, in one place (`Interpreter::selected_target`) and with one look at the tables:
+//! refused before allocation while the region is sealed ([`AllocFault::RegionSealed`]), once it is no
+//! longer the process's ([`AllocFault::RegionNotHeld`]) or while a grant over the whole region
+//! excludes the process ([`AllocFault::RegionLent`]), the selection left in force, the exception
+//! signalled at the send (`Interpreter::primitive_error`). An exception goes to the working domain
+//! whatever is selected, and a value's construction storage does where the region refuses it, so a
+//! refusal can be signalled and handled under the same selection.
 //!
 //! **Fills** (C.3, the amendment of ADR-002's trusted-write rule). Storage allocated under a live
 //! fresh subdivision is the destination's from allocation on, so a primitive that fills an object
@@ -512,11 +514,13 @@ impl Interpreter {
     ///
     /// - An explicit region: refused with [`AllocFault::RegionNotHeld`] unless it is still the
     ///   process's, or its actor's during a turn — the process may have sealed it and handed it
-    ///   over while it was selected —, and with [`AllocFault::RegionSealed`] while a transfer unit
-    ///   seals it. One look at the tables, under their read lock. Nobody but the holder seals a
-    ///   region or gives it away, so the answer holds until the process's own next step.
+    ///   over while it was selected —, with [`AllocFault::RegionSealed`] while a transfer unit
+    ///   seals it, and with [`AllocFault::RegionLent`] while a grant over the whole region excludes
+    ///   it. One look at the tables, under their read lock. Nobody but the holder seals a region,
+    ///   gives it away or lends it.
     /// - A shared region of ordinary objects (ADR-019 J.2): any holder allocates into it, and it is
-    ///   never sealed. The same one look.
+    ///   never sealed; a grant over the whole region excludes an allocation whoever makes it. The
+    ///   same one look.
     /// - An allocation lease, and the holder's own default lease selected again (A9.4): its fresh
     ///   subdivision's tag without a look — the lease was validated when it was selected, cannot
     ///   return while it is (B.6), and no seal reaches its destination while it lives (C.8). The
@@ -527,24 +531,43 @@ impl Interpreter {
     /// [`instance_target`]: Self::instance_target
     pub(crate) fn selected_target(
         &self,
-        process: &Process,
+        process: &mut Process,
         selection: Selection,
     ) -> Result<AllocTarget, AllocFault> {
+        let (target, lent) = self.selected_domain(process, selection)?;
+        if lent {
+            self.growth_admitted(process, selection.region)?;
+        }
+        Ok(target)
+    }
+
+    /// `selected_target` before the question of a grant: the domain the selection names, held and
+    /// unsealed, and whether a live grant covers the whole region (`Region::lent_whole`, read from
+    /// the record this looks at). What the children's default domain asks (`children_default`): a
+    /// region lent as a whole is refused there by the acceptance's own check of the default lease
+    /// against the live grants (`BorrowConflict`, §4.21.6), and children under a selected shared
+    /// region allocate in their invoker's domain.
+    pub(crate) fn selected_domain(
+        &self,
+        process: &Process,
+        selection: Selection,
+    ) -> Result<(AllocTarget, bool), AllocFault> {
         let tag = selection.tag();
         if selection.lease.is_some() {
             let domain = TargetDomain::Lease(selection.region);
-            return Ok(AllocTarget { tag, domain });
+            return Ok((AllocTarget { tag, domain }, false));
         }
         if process.authority.is_own_default(selection) {
-            return Ok(AllocTarget::own(tag));
+            return Ok((AllocTarget::own(tag), false));
         }
         let tables = self.authority.read();
         let Some(record) = tables.region(selection.region) else {
             return Err(AllocFault::RegionNotHeld);
         };
+        let lent = record.lent_whole > 0;
         if record.domain == Domain::Shared {
             let domain = TargetDomain::Shared;
-            return Ok(AllocTarget { tag, domain });
+            return Ok((AllocTarget { tag, domain }, lent));
         }
         if !Principal::of(&process.authority).holds(record.domain) {
             return Err(AllocFault::RegionNotHeld);
@@ -552,26 +575,65 @@ impl Interpreter {
         if record.sealed.is_some() {
             return Err(AllocFault::RegionSealed);
         }
-        Ok(AllocTarget::own(tag))
+        Ok((AllocTarget::own(tag), lent))
+    }
+
+    /// Whether the live grants over the whole of the selected `region` admit `process`'s
+    /// allocation (§4.12.2 "Allocation into a lent region";
+    /// [`mt_authority::AuthorityTables::growth_verdict`]), asked while there is such a grant. A
+    /// closed child's verdict goes the way of an access's (ADR-020 D.3, J.3): one that a position
+    /// preceding a candidate decides is its `Turn`, any other enters its witness.
+    #[cold]
+    #[inline(never)]
+    fn growth_admitted(
+        &self,
+        process: &mut Process,
+        region: mt_authority::RegionId,
+    ) -> Result<(), AllocFault> {
+        use mt_authority::AccessFault;
+        use mt_authority::tm::{VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
+        let (decided, root) = {
+            let tables = self.authority.read();
+            let decided = tables.growth_verdict(&process.authority, region);
+            (decided, tables.region(region).map(|r| r.root_sub.tag()))
+        };
+        if crate::local_grants::process_awaits_turn(process, decided.decider) {
+            return Err(AllocFault::RegionLent(AccessFault::Turn));
+        }
+        if let Some(root) = root {
+            crate::local_grants::record_verdict_of(
+                process,
+                VerdictEntry {
+                    subject: VerdictSubject::Tag(root),
+                    op: VerdictOp::Write,
+                    verdict: match decided.verdict {
+                        Ok(()) => VerdictOutcome::Admitted,
+                        Err(fault) => VerdictOutcome::Fault(fault),
+                    },
+                    decider: decided.decider,
+                },
+            );
+        }
+        decided.verdict.map_err(AllocFault::RegionLent)
     }
 
     /// Where a new instance of the class object `class` the program asks for goes (`basicNew`,
     /// `basicNew:`): [`alloc_target`](Self::alloc_target)'s answer — an owned region that admits
-    /// it, or fresh storage under a selected lease (§4.21.4: constructors included, F-34.3-094) —,
-    /// but the process's default domain ([`runtime_tag`](Self::runtime_tag)) in three cases:
+    /// it, a shared region, or fresh storage under a selected lease (§4.21.4: constructors
+    /// included, F-34.3-094) —, but the working domain ([`runtime_tag`](Self::runtime_tag)) in two
+    /// cases:
     ///
-    /// - The selected owned region refuses, sealed or no longer the process's, and the instance is
-    ///   an exception or a value's construction storage (`refused_instance`): the class is looked
-    ///   at on that path alone.
-    /// - An exception under a selected lease: signalling records the signalling `Context` in it
-    ///   (§19.11.1), process-private state that must never become destination-owned (ADR-018 C.2),
-    ///   and whose store into fresh storage the barrier refuses (B.4 step 5).
-    /// - An exception, or a value class's construction storage, under a selected shared region of
-    ///   ordinary objects (ADR-019 J.2): a `Context` is never admissible in a shared region's
-    ///   object (J.4); a completed value leaves the region anyway (§4.14.5: "Values completed from
-    ///   construction storage in the region are deeply immutable and leave it"), and construction
-    ///   storage that every holder of a reference could write while its completion reads the fields
-    ///   and rewrites the header would be no construction storage.
+    /// - An exception, whatever is selected (§4.12.2, §4.14.5 "Execution-bound objects", §4.21.4):
+    ///   its class decides, not who creates it, and the selected domain is not even asked. It
+    ///   serves the execution that signals it: signalling records the signalling `Context` in it
+    ///   (§19.11.1), which is never admissible in a shared region's object (ADR-019 J.4) nor in
+    ///   fresh storage (ADR-018 B.4 step 5).
+    /// - A value class's construction storage where the selected region is a shared one (ADR-019
+    ///   J.2) or refuses the allocation: a completed value leaves the region anyway (§4.14.5:
+    ///   "Values completed from construction storage in the region are deeply immutable and leave
+    ///   it"), the binding does not override the rules of value construction (§4.12.2), and
+    ///   construction storage that every holder of a reference could write while its completion
+    ///   reads the fields and rewrites the header would be no construction storage.
     pub fn instance_target(
         &self,
         heap: &Heap,
@@ -581,85 +643,33 @@ impl Interpreter {
         let Some(selection) = process.authority.alloc_stack.last().copied() else {
             return Ok(AllocTarget::own(self.default_tag(process)?));
         };
-        let target = match self.selected_target(process, selection) {
-            Ok(target) => target,
-            Err(refusal) => return self.refused_instance(heap, process, class, refusal),
-        };
-        let own = match target.domain {
-            TargetDomain::Own => false,
-            TargetDomain::Lease(_) => self.is_exception_class(heap, class),
-            TargetDomain::Shared => {
-                self.is_exception_class(heap, class) || self.is_value_class(heap, class)
-            }
-        };
-        if own {
+        if self.is_exception_class(heap, class) {
             return Ok(AllocTarget::own(self.runtime_tag(process)?));
         }
-        Ok(target)
+        let refusal = match self.selected_target(process, selection) {
+            Ok(target) if !target.is_shared() => return Ok(target),
+            admitted => admitted,
+        };
+        if self.is_value_class(heap, class) {
+            return Ok(AllocTarget::own(self.runtime_tag(process)?));
+        }
+        refusal
     }
 
-    /// Where a copy of `original` goes (`shallowCopy`): [`alloc_target`](Self::alloc_target)'s
-    /// answer, and where the selected owned region refuses, what a new instance of `original`'s
-    /// class gets (`refused_instance`).
+    /// Where a copy of `original` goes (`shallowCopy`): where a new instance of its class goes
+    /// ([`instance_target`](Self::instance_target); §28.2), a copy of an exception being an
+    /// exception (§4.14.5).
     pub fn copy_target(
         &self,
         heap: &Heap,
         process: &mut Process,
         original: Oop,
     ) -> Result<AllocTarget, VmError> {
-        match self.alloc_target(process) {
-            Ok(target) => Ok(target),
-            Err(refusal) => {
-                let class = self.class_object(heap, heap.class_index(original))?;
-                Ok(self.refused_instance(heap, process, class, refusal)?)
-            }
+        if !process.authority.has_selection() {
+            return Ok(self.alloc_target(process)?);
         }
-    }
-
-    /// An instance of `class` the selected owned region refused with `refusal`
-    /// (`selected_target`): the refusal stands, but for an exception and for a value's construction
-    /// storage, which go to the process's default domain. The binding does not override
-    /// value-construction rules (§4.12.2), and a completed value is no member of a region; and a
-    /// refusal could not be reported if its exception were refused as well.
-    fn refused_instance(
-        &self,
-        heap: &Heap,
-        process: &mut Process,
-        class: Oop,
-        refusal: AllocFault,
-    ) -> Result<AllocTarget, AllocFault> {
-        if self.is_exception_class(heap, class) || self.is_value_class(heap, class) {
-            return self.past_refusal(process, refusal);
-        }
-        Err(refusal)
-    }
-
-    /// The process's default domain in place of the selected owned region that refused; any other
-    /// refusal — a quota, the tag budget — stands.
-    fn past_refusal(
-        &self,
-        process: &mut Process,
-        refusal: AllocFault,
-    ) -> Result<AllocTarget, AllocFault> {
-        match refusal {
-            AllocFault::RegionSealed | AllocFault::RegionNotHeld => {
-                Ok(AllocTarget::own(self.runtime_tag(process)?))
-            }
-            other => Err(other),
-        }
-    }
-
-    /// The tag of what the runtime makes to report an outcome to the program: a future's `Outcome`,
-    /// a failure's or a cancellation's description, all completed into values at once, and the
-    /// exception rebuilt from a future's typed failure. [`alloc_tag`](Self::alloc_tag)'s, and where
-    /// the selected owned region refuses, the default domain's, as for an instance of these classes
-    /// the program makes itself (`refused_instance`): an execution learns how a future ended
-    /// whatever became of the region it selected.
-    pub fn reporting_tag(&self, process: &mut Process) -> Result<Tag, AllocFault> {
-        match self.alloc_tag(process) {
-            Ok(tag) => Ok(tag),
-            Err(refusal) => Ok(self.past_refusal(process, refusal)?.tag),
-        }
+        let class = self.class_object(heap, heap.class_index(original))?;
+        Ok(self.instance_target(heap, process, class)?)
     }
 
     /// Whether the class object `class` declares values (§1.7): its instances are construction
@@ -855,6 +865,36 @@ fn request_words(request: &AllocRequest) -> u64 {
 }
 
 impl Interpreter {
+    /// How the send waits when `error` is no refusal but an allocation into a selected region that
+    /// only another transaction's grant over the whole region excludes (§4.16.6), or that a
+    /// position preceding a candidate decides (ADR-020 J.3): the primitive parks or its attempt
+    /// retries, as for an access (`primitives::fault`), its receiver and arguments in place, and
+    /// is issued again from its start. `None` for every other error, which
+    /// [`primitive_error`](Self::primitive_error) ends, and for a primitive that pushed frames
+    /// (`frames` is the count it started with), which could not start again.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn allocation_waits(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        frames: usize,
+        error: VmError,
+    ) -> Option<crate::PrimResult> {
+        use mt_authority::AccessFault;
+        let VmError::AllocFault(AllocFault::RegionLent(excluded)) = error else {
+            return None;
+        };
+        if process.frames.len() != frames {
+            return None;
+        }
+        match excluded {
+            AccessFault::Coordinate(lease) => Some(self.park_on_local_grant(heap, process, lease)),
+            AccessFault::Turn => Some(self.park_for_turn(process)),
+            _ => None,
+        }
+    }
+
     /// How a primitive's `Err` ends the send (ADR-018 C.3, C.6): an error the allocation path
     /// makes an exception of the allocating process — a fill of fresh storage that refused a
     /// reference ([`VmError::FillRefused`], `BoundaryViolation`) — is signalled at the send, the
@@ -918,6 +958,26 @@ impl Interpreter {
                     heap,
                     process,
                     well_known_classes::OWNERSHIP_ERROR,
+                    fault.message(),
+                    mt_process::FaultCompletion::PushValue,
+                )
+            }
+            // §4.12.2, §4.15.6: an allocation a live grant over the whole selected region
+            // excludes is a suspended access: `AccessSuspended` before allocation, the selection
+            // left in force. A grant of the execution's own transaction excludes it as an access
+            // (`OwnershipError`); another transaction's never gets here
+            // ([`allocation_waits`](Self::allocation_waits)).
+            VmError::AllocFault(fault @ AllocFault::RegionLent(excluded)) => {
+                process.stack.truncate(base - 1);
+                let class = if excluded == mt_authority::AccessFault::Suspended {
+                    well_known_classes::ACCESS_SUSPENDED
+                } else {
+                    well_known_classes::OWNERSHIP_ERROR
+                };
+                self.signal_well_known(
+                    heap,
+                    process,
+                    class,
                     fault.message(),
                     mt_process::FaultCompletion::PushValue,
                 )

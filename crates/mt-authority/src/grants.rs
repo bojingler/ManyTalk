@@ -484,13 +484,19 @@ pub(crate) struct PlanScratch {
     exclusive: BinaryHeap<Reverse<(u32, u64)>>,
     /// A request's own entered ranges, set aside while the earliest other one is found.
     held: Vec<Reverse<(u32, u64)>>,
+    /// The empty registrations the plan names, each with the request that names it and whether
+    /// it lends exclusively: the duplicates among them have no location to meet at (§4.13.4).
+    empty: Vec<(FootprintId, u32, bool)>,
     /// The pids of the grants a plan installs, one per grant, sorted to count them.
     holders: Vec<u64>,
 }
 
 impl PlanScratch {
-    /// Room for a plan of `ranges` range parts, at most `widest` of them in one request.
-    fn reserve(&mut self, ranges: usize, widest: usize) {
+    /// Room for a plan of `ranges` range parts, at most `widest` of them in one request, that
+    /// names `empty` empty registrations.
+    fn reserve(&mut self, ranges: usize, widest: usize, empty: usize) {
+        self.empty.clear();
+        self.empty.reserve(empty);
         self.ranges.clear();
         self.entered.clear();
         self.exclusive.clear();
@@ -1144,7 +1150,8 @@ impl AuthorityTables {
         }
     }
 
-    /// Whether two coverages share a logical location (§4.13.4).
+    /// Whether two coverages share a logical location (§4.13.4). A zero-length range and a
+    /// subregion without a member have none, so nothing overlaps them ("Empty footprints").
     pub fn coverages_overlap(&self, a: &Coverage, b: &Coverage) -> bool {
         match (a, b) {
             (Coverage::Union(parts), other) | (other, Coverage::Union(parts)) => {
@@ -1153,7 +1160,10 @@ impl AuthorityTables {
             (
                 Coverage::Subtree(x) | Coverage::Fresh(x),
                 Coverage::Subtree(y) | Coverage::Fresh(y),
-            ) => self.sub_within(*x, *y) || self.sub_within(*y, *x),
+            ) => {
+                !(self.is_memberless(*x) || self.is_memberless(*y))
+                    && (self.sub_within(*x, *y) || self.sub_within(*y, *x))
+            }
             (Coverage::Subtree(x) | Coverage::Fresh(x), Coverage::Range { sub, len, .. })
             | (Coverage::Range { sub, len, .. }, Coverage::Subtree(x) | Coverage::Fresh(x)) => {
                 *len > 0 && self.sub_within(*sub, *x)
@@ -1398,7 +1408,7 @@ impl AuthorityTables {
                     GrantRefusal::new(
                         ErrorCategory::InvalidFootprint,
                         i,
-                        "the plan's footprints overlap and one of them is lent exclusively",
+                        "the plan's footprints overlap, or one is named twice, and one of them is lent exclusively",
                     ),
                     Decider::Own,
                 ));
@@ -1424,9 +1434,52 @@ impl AuthorityTables {
         Ok(())
     }
 
-    /// The first request of `requests` whose coverage overlaps an earlier request's, one of the
-    /// two lent exclusively (§4.16.3, §4.13.4: `InvalidFootprint` there): the request at which
-    /// M4's loop over every earlier request refuses. A plan of at most [`PAIRWISE_DIRECT`]
+    /// Calls `f` with every empty registration `request` names (§4.13.4 "Empty footprints"): its
+    /// footprint, or a part of a union, that is a zero-length range or a subregion without a
+    /// member. The footprint is looked up only where the coverage has such a part.
+    fn for_each_empty(&self, request: &GrantRequest, f: &mut dyn FnMut(FootprintId)) {
+        let mut any = false;
+        for_each_part(&request.coverage, &mut |part| {
+            any = any
+                || match part {
+                    Coverage::Range { len, .. } => *len == 0,
+                    Coverage::Subtree(sub) => self.is_memberless(*sub),
+                    _ => false,
+                };
+        });
+        if any {
+            self.empty_registrations(request.footprint, f);
+        }
+    }
+
+    /// [`for_each_empty`](Self::for_each_empty) from the footprint `id` down.
+    fn empty_registrations(&self, id: FootprintId, f: &mut dyn FnMut(FootprintId)) {
+        match self.footprint(id).map(|record| &record.kind) {
+            Some(FootprintKind::Range { len: 0, .. }) => f(id),
+            Some(FootprintKind::Subregion(sub)) if self.is_memberless(*sub) => f(id),
+            Some(FootprintKind::Union(parts)) => {
+                for &part in parts {
+                    self.empty_registrations(part, f);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether two requests name one empty registration: a duplicate (§4.16.3), though they share
+    /// no location. Of any other registration named twice the coverages overlap.
+    fn share_empty(&self, a: &GrantRequest, b: &GrantRequest) -> bool {
+        let mut shared = false;
+        self.for_each_empty(a, &mut |mine| {
+            self.for_each_empty(b, &mut |theirs| shared |= mine == theirs);
+        });
+        shared
+    }
+
+    /// The first request of `requests` whose coverage overlaps an earlier request's, or that names
+    /// an empty registration an earlier request names, one of the two lent exclusively (§4.16.3,
+    /// §4.13.4: `InvalidFootprint` there): the request at which M4's loop over every earlier
+    /// request refuses. A plan of at most [`PAIRWISE_DIRECT`]
     /// requests is checked so, pair by pair; a larger one by [`first_overlap_swept`]
     /// (ADR-022 J row 4), which answers the same request.
     ///
@@ -1440,7 +1493,8 @@ impl AuthorityTables {
             return (0..requests.len()).find(|&i| {
                 requests[..i].iter().any(|earlier| {
                     clash(earlier, &requests[i])
-                        && self.coverages_overlap(&earlier.coverage, &requests[i].coverage)
+                        && (self.coverages_overlap(&earlier.coverage, &requests[i].coverage)
+                            || self.share_empty(earlier, &requests[i]))
                 })
             });
         }
@@ -1457,7 +1511,9 @@ impl AuthorityTables {
     /// slot growing along an object's sweep. Every pair with a part that is not a range — a
     /// subtree, fresh storage, a storage's cells — is then compared by
     /// [`coverages_overlap`](Self::coverages_overlap) as before, for the pairs that could still
-    /// answer an earlier request. O(r log r) for r ranges; allocation-free in `scratch` once
+    /// answer an earlier request. The empty registrations, which no sweep over slots can bring
+    /// together, are sorted by footprint, and one named by two clashing requests gives its later
+    /// request. O(r log r) for r ranges; allocation-free in `scratch` once
     /// [`reserve_grants`](Self::reserve_grants) secured it for the plan.
     fn first_overlap_swept(
         &self,
@@ -1470,9 +1526,11 @@ impl AuthorityTables {
             entered,
             exclusive,
             held,
+            empty,
             ..
         } = scratch;
         ranges.clear();
+        empty.clear();
         for (i, request) in requests.iter().enumerate() {
             let lent_exclusively = request.kind != LeaseKind::ReadOnly;
             for_each_range(&request.coverage, &mut |part| {
@@ -1490,6 +1548,24 @@ impl AuthorityTables {
                     });
                 }
             });
+            self.for_each_empty(request, &mut |id| {
+                empty.push((id, i as u32, lent_exclusively));
+            });
+        }
+        empty.sort_unstable();
+        for named in empty.chunk_by(|a, b| a.0 == b.0) {
+            // In request order: the first that clashes with an earlier request of the group.
+            let earliest = named[0].1;
+            let mut earliest_exclusive = None;
+            for &(_, i, exclusively) in named {
+                if (exclusively && earliest < i) || earliest_exclusive.is_some_and(|e| e < i) {
+                    first = Some(first.map_or(i as usize, |f| f.min(i as usize)));
+                    break;
+                }
+                if exclusively && earliest_exclusive.is_none() {
+                    earliest_exclusive = Some(i);
+                }
+            }
         }
         ranges.sort_unstable_by_key(|r| (r.target, r.first));
         let mut start = 0;
@@ -1827,7 +1903,7 @@ impl AuthorityTables {
         let n = requests.len();
         self.grants.by_lease.reserve(n);
         self.grants.shared.reserve(n);
-        let (mut parts, mut widest) = (0, 0);
+        let (mut parts, mut widest, mut empty) = (0, 0, 0);
         // The per-region lists, the per-region counts and the range index's trees are created
         // here, so acceptance only pushes onto lists whose capacity this secured.
         for request in requests {
@@ -1851,11 +1927,12 @@ impl AuthorityTables {
             });
             parts += own;
             widest = widest.max(own);
+            self.for_each_empty(request, &mut |_| empty += 1);
         }
         self.grants
             .reserve_holders(requests.iter().map(|r| r.holder.0));
         self.grants.ranges.reserve(parts);
-        self.grants.scratch.reserve(parts, widest);
+        self.grants.scratch.reserve(parts, widest, empty);
     }
 
     /// Step 4 of B.3, the acceptance point: validates `requests` once more — another holder may
@@ -1901,6 +1978,7 @@ impl AuthorityTables {
             if matches!(request.class, GrantClass::TransactionLocal(_)) {
                 self.grants.local += 1;
             }
+            self.count_whole_region(request.region, &request.coverage, true);
             // A grant of ranges only is in no region's list (ADR-022 J row 4): counted.
             match request.region {
                 Some(region) if request.coverage.only_ranges() => {
@@ -1954,6 +2032,7 @@ impl AuthorityTables {
         if matches!(grant.class, GrantClass::TransactionLocal(_)) {
             self.grants.local = self.grants.local.saturating_sub(1);
         }
+        self.count_whole_region(grant.region, &grant.coverage, false);
         if let Some(region) = grant.region
             && grant.coverage.only_ranges()
         {
@@ -2020,6 +2099,70 @@ impl AuthorityTables {
             self.end_allocation_lease(lease);
         }
         Some(grant)
+    }
+
+    /// Counts a grant of `coverage` over `region` in the region's record when it covers the whole
+    /// region (`Region::lent_whole`): one more at its installation (`installed`), one fewer at its
+    /// removal. A region's root never changes, so both answer alike. Allocates nothing.
+    fn count_whole_region(
+        &mut self,
+        region: Option<RegionId>,
+        coverage: &Coverage,
+        installed: bool,
+    ) {
+        if let Some(id) = region
+            && self.covers_whole_region(coverage, id)
+        {
+            self.count_lent_whole(id, installed);
+        }
+    }
+
+    /// Whether the live grants over the whole of `region` admit an ordinary allocation into it by
+    /// an execution of `ctx` that has the region's allocation authority otherwise (§4.12.2
+    /// "Allocation into a lent region", §4.21.6): asked while `Region::lent_whole` is not zero,
+    /// under a selection.
+    ///
+    /// Growth is a write of the region as a whole, so the answer is the write verdict at the
+    /// region's root, the grants of ranges and subregions left out: they protect their own
+    /// footprints alone (§4.13.4). An exclusive borrow excludes every execution but its holder
+    /// — the innermost holder, where it was delegated —, and a read-only borrow every execution,
+    /// its holder included (§4.15.5). A refusal is classified as an access's is
+    /// ([`verdict_at`](Self::verdict_at), ADR-020 D.3): `Suspended` for an ordinary grant,
+    /// `Coordinate` for another transaction's grant alone (§4.16.6), `Ownership` for the grant of
+    /// the context's own transaction (§4.15.6), with its decider.
+    #[cold]
+    pub fn growth_verdict(
+        &self,
+        ctx: &AuthorityContext,
+        region: RegionId,
+    ) -> Decided<Result<(), crate::AccessFault>> {
+        use crate::AccessFault::{Coordinate, Ownership, Suspended};
+        let Some(tag) = self.region(region).map(|r| r.root_sub.tag()) else {
+            return Decided::new(Err(Ownership), Decider::Own);
+        };
+        let excluded = |consulted| {
+            self.subtree_verdict(ctx, tag, Access::Write, consulted)
+                .is_err()
+        };
+        if !excluded(Consulted::All) {
+            return Decided::new(Ok(()), Decider::External);
+        }
+        if self.grants.has_local() && !excluded(Consulted::Ordinary) {
+            let mut slots = LazyProbe::new(|| None);
+            let locality = if excluded(Consulted::WithoutFamily) {
+                Locality::External
+            } else {
+                Locality::Family
+            };
+            if let Some(g) = self.local_exclusion(ctx, tag, Access::Write, &mut slots, locality) {
+                return if locality == Locality::External {
+                    Decided::new(Err(Coordinate(g.lease)), Decider::External)
+                } else {
+                    Decided::new(Err(Ownership), g.family_decider())
+                };
+            }
+        }
+        Decided::new(Err(Suspended), Decider::External)
     }
 
     /// Whether a lease of `ctx` covers some of the storage of `target` (tagged `tag`, identity
@@ -2975,6 +3118,211 @@ mod tests {
             let _zone = mt_core::NoAllocZone::enter();
             self.t.install_grants(issuer, &mut requests, &leases)?;
             Ok(leases)
+        }
+    }
+
+    #[test]
+    fn a_grant_over_the_whole_region_excludes_growth_by_the_table_of_4_12_2() {
+        // §4.12.2 "Allocation into a lent region", §4.21.6: an exclusive borrow of the whole
+        // region excludes everybody but its holder — the innermost, where the borrow was
+        // delegated —, a read-only one everybody, and a borrow of a part nobody. The region's
+        // record counts the grants that can, so an allocation asks only while there is one.
+        use crate::AccessFault::Suspended;
+        let mut w = world();
+        let owner = w.owner.clone();
+        let whole = (w.root, w.whole);
+        let lent = |w: &World| w.t.region(w.region).unwrap().lent_whole;
+        let growth = |w: &World, ctx: &AuthorityContext| w.t.growth_verdict(ctx, w.region).verdict;
+        let r = request(&w, LeaseKind::Exclusive, w.a, 7);
+        w.install(&owner, vec![r], 0).unwrap();
+        assert_eq!((lent(&w), growth(&w, &owner)), (0, Ok(())), "a subregion");
+        w.t.remove_grant(lease(0)).unwrap();
+        let r = GrantRequest {
+            delegation: Delegation::Partition,
+            ..request(&w, LeaseKind::Exclusive, whole, 7)
+        };
+        w.install(&owner, vec![r], 1).unwrap();
+        let seven = holder(7, &w, &[lease(1)]);
+        assert_eq!((lent(&w), growth(&w, &owner)), (1, Err(Suspended)));
+        assert_eq!(growth(&w, &seven), Ok(()), "the holder");
+        let r = request(&w, LeaseKind::Exclusive, whole, 8);
+        w.install(&seven, vec![r], 2).unwrap();
+        let eight = holder(8, &w, &[lease(2)]);
+        assert_eq!((lent(&w), growth(&w, &seven)), (2, Err(Suspended)));
+        assert_eq!(growth(&w, &eight), Ok(()), "the innermost holder");
+        w.t.remove_grant(lease(2)).unwrap();
+        assert_eq!((lent(&w), growth(&w, &seven)), (1, Ok(())));
+        w.t.remove_grant(lease(1)).unwrap();
+        assert_eq!((lent(&w), growth(&w, &owner)), (0, Ok(())));
+        // Two readers, one of them through a union with the whole region.
+        let union = w.t.create_union(w.region, &[w.whole]).unwrap();
+        let mut in_union = request(&w, LeaseKind::ReadOnly, (w.root, union), 9);
+        in_union.coverage = Coverage::Union(vec![Coverage::Subtree(w.root)]);
+        // Outside `install`'s guard: the grant's copy of a union's coverage takes room of its own.
+        let mut plan = vec![request(&w, LeaseKind::ReadOnly, whole, 7), in_union];
+        w.t.reserve_grants(&plan);
+        w.t.install_grants(&owner, &mut plan, &[lease(3), lease(4)])
+            .unwrap();
+        assert_eq!((lent(&w), growth(&w, &owner)), (2, Err(Suspended)));
+        let reader = holder(7, &w, &[lease(3)]);
+        assert_eq!(growth(&w, &reader), Err(Suspended), "a reader itself");
+        w.t.remove_grant(lease(3)).unwrap();
+        assert_eq!((lent(&w), growth(&w, &owner)), (1, Err(Suspended)));
+        w.t.remove_grant(lease(4)).unwrap();
+        assert_eq!((lent(&w), growth(&w, &owner)), (0, Ok(())));
+    }
+
+    #[test]
+    fn a_transactions_own_grant_excludes_growth_as_it_excludes_an_access() {
+        // §4.15.6, §4.16.6; ADR-020 D.3: over a shared region a transaction-local grant of the
+        // whole region makes an execution outside the transaction coordinate, and one inside it
+        // meets `OwnershipError`; an ordinary grant beside it is the independent reason and
+        // decides first.
+        use crate::AccessFault::{Coordinate, Ownership, Suspended};
+        let mut w = shared_world();
+        let manager = w.owner.clone();
+        let whole = (w.root, w.whole);
+        let age = 30;
+        let mut r = request(&w, LeaseKind::Exclusive, whole, 7);
+        r.class = GrantClass::TransactionLocal(mt_core::AttemptId(age));
+        let mut parent = manager.clone();
+        parent.enter_transaction(mt_core::AttemptId(age));
+        w.install(&parent, vec![r], 0).unwrap();
+        let scope = mt_core::ScopeIdx::new(7, 1);
+        assert!(w.t.set_grant_position(lease(0), scope, 3));
+        let outside = AuthorityContext::new(9, w.region, w.root);
+        let decided = w.t.growth_verdict(&outside, w.region);
+        assert_eq!(decided.verdict, Err(Coordinate(lease(0))));
+        let sibling = member(8, &w, &[], age);
+        let decided = w.t.growth_verdict(&sibling, w.region);
+        assert_eq!(decided.verdict, Err(Ownership));
+        assert_eq!(decided.decider, Decider::Position { scope, position: 3 });
+        let member = member(7, &w, &[lease(0)], age);
+        assert_eq!(w.t.growth_verdict(&member, w.region).verdict, Ok(()));
+        w.t.remove_grant(lease(0)).unwrap();
+        let r = request(&w, LeaseKind::ReadOnly, whole, 7);
+        w.install(&manager, vec![r], 1).unwrap();
+        assert_eq!(
+            w.t.growth_verdict(&outside, w.region).verdict,
+            Err(Suspended)
+        );
+    }
+
+    #[test]
+    fn an_empty_registration_overlaps_nothing_and_is_a_duplicate_of_itself() {
+        // §4.13.4 "Empty footprints", §4.16.3: a zero-length range and a subregion without a
+        // member are lent beside the whole region, and two of them at one position beside each
+        // other; one of them named by two requests, itself or inside a union, is a duplicate
+        // unless both only read. The direct check and the sweep of a large plan agree, and the
+        // acceptance allocates nothing.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let (array, hash) = (Oop::small_integer(321).unwrap(), 0x5A);
+        let mut range = |first, len| {
+            w.t.register_range(1, w.region, hash, 200, first, len)
+                .unwrap()
+        };
+        let (first, second) = (range(5, 0), range(5, 0));
+        let filler: Vec<FootprintId> = (0..20).map(|j| range(20 + 2 * j, 1)).collect();
+        let (hollow, hollow_footprint) = w.t.register_subregion(1, w.root).unwrap();
+        w.t.note_memberless(hollow);
+        let union = w.t.create_union(w.region, &[w.b.1, first]).unwrap();
+        let empty = |w: &World, kind, footprint, holder| {
+            range_request(w, kind, footprint, (array, hash, 5, 0), w.a.0, holder)
+        };
+        let in_union = |w: &World, holder| GrantRequest {
+            coverage: Coverage::Union(vec![
+                Coverage::Subtree(w.b.0),
+                empty(w, LeaseKind::Exclusive, first, holder).coverage,
+            ]),
+            ..request(w, LeaseKind::Exclusive, (w.b.0, union), holder)
+        };
+        use LeaseKind::{Exclusive, ReadOnly};
+        let everything = |w: &World| {
+            vec![
+                request(w, Exclusive, (w.root, w.whole), 50),
+                empty(w, Exclusive, first, 51),
+                empty(w, Exclusive, second, 52),
+                request(w, Exclusive, (hollow, hollow_footprint), 53),
+            ]
+        };
+        let cases: Vec<(Vec<GrantRequest>, Option<usize>)> = vec![
+            (everything(&w), None),
+            (
+                vec![
+                    empty(&w, Exclusive, first, 50),
+                    empty(&w, Exclusive, first, 51),
+                ],
+                Some(1),
+            ),
+            (
+                vec![
+                    empty(&w, ReadOnly, first, 50),
+                    empty(&w, ReadOnly, first, 51),
+                    empty(&w, Exclusive, first, 52),
+                ],
+                Some(2),
+            ),
+            (
+                vec![
+                    empty(&w, ReadOnly, first, 50),
+                    empty(&w, ReadOnly, first, 51),
+                ],
+                None,
+            ),
+            (
+                vec![
+                    in_union(&w, 50),
+                    empty(&w, Exclusive, second, 51),
+                    empty(&w, ReadOnly, first, 52),
+                ],
+                Some(2),
+            ),
+            (
+                vec![
+                    request(&w, Exclusive, (hollow, hollow_footprint), 50),
+                    request(&w, ReadOnly, (hollow, hollow_footprint), 51),
+                ],
+                Some(1),
+            ),
+        ];
+        for (n, (plan, expected)) in cases.into_iter().enumerate() {
+            // Disjoint ranges in front make the same plan a large one.
+            let mut large: Vec<GrantRequest> = Vec::new();
+            for (j, &f) in filler.iter().enumerate() {
+                let slots = (array, hash, 20 + 2 * j as u32, 1);
+                large.push(range_request(
+                    &w,
+                    Exclusive,
+                    f,
+                    slots,
+                    w.a.0,
+                    100 + j as u64,
+                ));
+            }
+            let before = large.len();
+            large.extend(plan.iter().cloned());
+            assert!(plan.len() <= PAIRWISE_DIRECT && large.len() > PAIRWISE_DIRECT);
+            let covers_all = plan[0].footprint == w.whole;
+            for (plan, shift) in [(plan, 0), (large, before)] {
+                let refused = w.t.validate_grants(&owner, &mut plan.clone()).verdict;
+                let refused = refused.map_err(|r| (r.category, r.request));
+                let want = if covers_all && shift > 0 {
+                    // The whole region meets the ranges in front, which have a location.
+                    Err((ErrorCategory::InvalidFootprint, shift))
+                } else {
+                    expected.map_or(Ok(()), |i| {
+                        Err((ErrorCategory::InvalidFootprint, i + shift))
+                    })
+                };
+                assert_eq!(refused, want, "case {n}, {} requests", plan.len());
+                if refused.is_ok() {
+                    let leases = w.install(&owner, plan, 0).unwrap();
+                    for l in leases {
+                        w.t.remove_grant(l).unwrap();
+                    }
+                }
+            }
         }
     }
 

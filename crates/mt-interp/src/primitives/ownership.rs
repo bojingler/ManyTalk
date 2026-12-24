@@ -341,9 +341,10 @@ pub fn allocation_domain_current(
 /// `AllocationDomain class >> admitsAllocation` (`allocationDomainAdmits`; slice WS-RG): whether
 /// an allocation the program made now would be admitted (§4.12.2), by the decision each allocation
 /// takes ([`Interpreter::selected_target`]): `true` without a selection, `false` while the
-/// selected region is sealed or no longer the process's. A lease's quota is no part of it.
-/// Allocates and changes nothing. The answer holds until the process's own next step: nobody else
-/// seals its region or gives it away.
+/// selected region is sealed, no longer the process's, or lent as a whole. A lease's quota is no
+/// part of it. Allocates and changes nothing. For a region of the process's own the answer holds
+/// until the process's own next step: nobody else seals it, gives it away or lends it. A shared
+/// region may be lent by its manager, and that loan return, at any time.
 pub fn allocation_domain_admits(
     interp: &mut Interpreter,
     _: &mut Heap,
@@ -440,11 +441,12 @@ fn is_default_handle(heap: &Heap, handle: Oop) -> bool {
 }
 
 /// `AllocationDomain class >> privateSelect:` (§4.12.2): `nil` restores the process's own
-/// region; a `RegionControl` of a region the process owns (and that is not sealed) becomes the
-/// default allocation domain; so does a live `AllocationLease` for its designated holder (ADR-018
-/// C.2, §4.21.4; WS-A8): every allocation the program makes then carries the lease's fresh tag,
-/// `OwnershipError` for anyone else and for a returned lease, `RegionSealed` for a sealed
-/// destination. Other authorities fail into `OwnershipError`.
+/// region; a `RegionControl` of a region the process owns becomes the default allocation domain,
+/// sealed or lent as well: the binding needs the allocation authority alone, and each allocation
+/// under it asks for itself (`Interpreter::selected_target`). So does a live `AllocationLease` for
+/// its designated holder (ADR-018 C.2, §4.21.4; WS-A8): every allocation the program makes then
+/// carries the lease's fresh tag, `OwnershipError` for anyone else and for a returned lease,
+/// `RegionSealed` for a sealed destination. Other authorities fail into `OwnershipError`.
 ///
 /// `privateRestore:`, the same primitive in `select:during:`'s cleanup, takes a region back that
 /// was selected before, whatever became of it in the block (§4.12.2 "Exit": every exit restores
@@ -477,8 +479,7 @@ pub fn allocation_domain_select(
     let root = match interp.authority.region(region) {
         Some(record)
             if (restores && record.domain != Domain::Shared)
-                || (Principal::of(&process.authority).holds(record.domain)
-                    && record.sealed.is_none()) =>
+                || Principal::of(&process.authority).holds(record.domain) =>
         {
             record.root_sub
         }
@@ -601,6 +602,33 @@ pub(super) fn lent_storage_conflict(
     Some(fault(interp, heap, process, call, AccessFault::Ownership))
 }
 
+/// What a structural operation of the owner answers that would invalidate a registration lent as
+/// `lent` says (§4.13.4: the registration stays valid until the grant returns), before any
+/// effect: `BorrowConflict` for an ordinary grant, the wait for another transaction's (§4.16.6),
+/// `OwnershipError` for the own transaction's (ADR-020 I.1); `None` where nothing lends it.
+fn lent_registration_conflict(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    lent: mt_authority::Lent,
+) -> Option<PrimResult> {
+    match lent {
+        mt_authority::Lent::No => None,
+        mt_authority::Lent::Local(lease) => Some(interp.park_on_local_grant(heap, process, lease)),
+        mt_authority::Lent::Family(_) => {
+            Some(fault(interp, heap, process, call, AccessFault::Ownership))
+        }
+        mt_authority::Lent::Ordinary => Some(signal_borrow_conflict(
+            interp,
+            heap,
+            process,
+            call,
+            "a live grant depends on a registration the operation would invalidate (§4.13.4)",
+        )),
+    }
+}
+
 /// Signals `RegionSealed` (or fails when the image lacks the class) for a sealed region.
 fn unsealed_or_signal(
     interp: &mut Interpreter,
@@ -677,8 +705,10 @@ fn range_of(heap: &Heap, descriptor: Oop) -> Result<Option<(Oop, i64, i64)>, VmE
     )))
 }
 
+/// Whether two ranges of one object have a common slot (§4.13.4). A zero-length range has none,
+/// and overlaps nothing whatever contains its position ("Empty footprints").
 fn ranges_overlap(first_a: i64, len_a: i64, first_b: i64, len_b: i64) -> bool {
-    first_a < first_b + len_b && first_b < first_a + len_a
+    len_a > 0 && len_b > 0 && first_a < first_b + len_b && first_b < first_a + len_a
 }
 
 /// The descriptors registered in `control`'s region, in registration order (valid or not).
@@ -1171,6 +1201,9 @@ fn register_members(
         .authority
         .register_subregion(&process.authority, SubdivisionId(root.0));
     if let Ok((subdivision, _)) = registered {
+        if count == 0 {
+            interp.authority.note_memberless(subdivision);
+        }
         for i in 0..count {
             heap.set_tag(rt_slot(heap, members, i)?, subdivision.tag());
         }
@@ -1283,7 +1316,8 @@ pub fn footprint_is_valid(
     ))
 }
 
-/// A leaf of a footprint tree, for disjointness checks.
+/// A leaf of a footprint tree, for disjointness checks. An empty footprint — a zero-length range,
+/// a subregion without a member — is none: it is disjoint from every footprint (§4.13.4).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Leaf {
     Range(Oop, i64, i64),
@@ -1306,11 +1340,17 @@ fn leaves(
     };
     match &record.kind {
         FootprintKind::Range { .. } => {
-            if let Some((t, f, l)) = range_of(heap, descriptor)? {
+            if let Some((t, f, l)) = range_of(heap, descriptor)?
+                && l > 0
+            {
                 out.push(Leaf::Range(t, f, l));
             }
         }
-        FootprintKind::Subregion(sub) => out.push(Leaf::Subregion(sub.tag())),
+        FootprintKind::Subregion(sub) => {
+            if !interp.authority.read().is_memberless(*sub) {
+                out.push(Leaf::Subregion(sub.tag()));
+            }
+        }
         FootprintKind::WholeRegion(_) => out.push(Leaf::Whole),
         FootprintKind::SharedStorage { .. } => return Ok(false),
         FootprintKind::Union(_) => {
@@ -1514,29 +1554,47 @@ pub fn basic_resize(
     if n as usize > heap.len(receiver).saturating_sub(fixed) {
         return Ok(PrimResult::Fail);
     }
-    interp.set_logical_len(receiver, fixed + n as usize);
-    if let Some(region) = interp.authority.region_of_tag(tag) {
-        let control = interp.authority.region_control(region);
-        if !control.is_null() {
-            // The registered ranges of the receiver that reach past the new size are invalid
-            // from now on (§4.13.4): found through the tables' sorted index by the receiver's
-            // identity hash (ADR-021 E.4 (e)), each confirmed against its descriptor's target,
-            // since another live object may share the hash.
-            let hash = heap.ident_hash(receiver);
-            let descriptor_class = interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR);
-            for (id, first0, len) in interp.authority.ranges_of_object(region, hash) {
-                if i64::from(first0) + i64::from(len) <= n {
-                    continue;
-                }
-                let names_receiver = descriptor_class
-                    .and_then(|class| registration_with_id(heap, control, id, class))
-                    .and_then(|d| range_of(heap, d).ok().flatten())
-                    .is_some_and(|(t, _, _)| t == receiver);
-                if names_receiver {
-                    interp.authority.invalidate(id);
+    // The registered ranges of the receiver that reach past the new size are invalid from now on
+    // (§4.13.4): found through the tables' sorted index by the receiver's identity hash (ADR-021
+    // E.4 (e)), each confirmed against its descriptor's target, since another live object may share
+    // the hash.
+    let control = interp
+        .authority
+        .region_of_tag(tag)
+        .map(|region| (region, interp.authority.region_control(region)))
+        .filter(|(_, control)| !control.is_null());
+    let mut cut: Vec<FootprintId> = Vec::new();
+    if let Some((region, control)) = control {
+        let hash = heap.ident_hash(receiver);
+        let descriptor_class = interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR);
+        for (id, first0, len) in interp.authority.ranges_of_object(region, hash) {
+            if i64::from(first0) + i64::from(len) <= n {
+                continue;
+            }
+            let names_receiver = descriptor_class
+                .and_then(|class| registration_with_id(heap, control, id, class))
+                .and_then(|d| range_of(heap, d).ok().flatten())
+                .is_some_and(|(t, _, _)| t == receiver);
+            if !names_receiver {
+                continue;
+            }
+            // A lent zero-length range covers no storage, so the storage check above passed it by.
+            // Its registration stays valid until the grant returns all the same.
+            if len == 0 {
+                let lent = interp
+                    .authority
+                    .read()
+                    .footprint_lent_by(id, Some(&process.authority));
+                if let Some(out) = lent_registration_conflict(interp, heap, process, call, lent) {
+                    return Ok(out);
                 }
             }
+            cut.push(id);
         }
+    }
+    interp.set_logical_len(receiver, fixed + n as usize);
+    for id in cut {
+        interp.authority.invalidate(id);
     }
     Ok(PrimResult::Return(receiver))
 }

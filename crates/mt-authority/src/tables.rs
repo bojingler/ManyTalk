@@ -273,6 +273,9 @@ pub struct Subdivision {
     /// retired default subdivision leaves its parent's list lazily, so retiring stays O(1)
     /// amortised).
     pub retired_children: u32,
+    /// Whether it is a subregion registered without a member (§4.13.2), an empty footprint, which
+    /// overlaps nothing (§4.13.4): membership is decided at the registration, so it stays one.
+    pub memberless: bool,
     /// Where on the global version clock authority over its storage last came back by an event of
     /// another execution (§3.4.1; ADR-019 C.2).
     pub returned: ReturnPositions,
@@ -410,6 +413,13 @@ pub struct Region {
     pub sealed: Option<UnitId>,
     /// The escrow endpoint holding the region, if any (§4.19).
     pub escrow: Option<EndpointId>,
+    /// How many live grants cover the whole region: borrows of its whole-region footprint, or of
+    /// a union with it (§4.12.2 "Allocation into a lent region"; ADR-018's amendment of the slice
+    /// regions). Kept by [`AuthorityTables::install_grants`] and
+    /// [`AuthorityTables::remove_grant`]. While it is not zero an ordinary allocation into the
+    /// region asks [`AuthorityTables::growth_verdict`]; at zero no grant can exclude one, so the
+    /// allocation's one look at this record decides.
+    pub lent_whole: u32,
 }
 
 /// What a registered footprint denotes (§4.11.2, §4.13). Descriptors grant nothing. The target
@@ -874,6 +884,7 @@ impl AuthorityTables {
                     root_sub: sub,
                     sealed: None,
                     escrow: None,
+                    lent_whole: 0,
                 },
                 control: Oop::NULL,
                 default_leases: AtomicU32::new(0),
@@ -1071,6 +1082,7 @@ impl AuthorityTables {
                 range_grants: 0,
                 valid: true,
                 retired_children: 0,
+                memberless: false,
                 returned: ReturnPositions::default(),
             },
         );
@@ -1185,6 +1197,19 @@ impl AuthorityTables {
     /// The region record.
     pub fn region(&self, id: RegionId) -> Option<&Region> {
         self.regions.get(&id.0).map(|entry| &entry.region)
+    }
+
+    /// One grant over the whole of `region` more, or one fewer ([`Region::lent_whole`]): the
+    /// grants' installation and removal alone call it.
+    pub(crate) fn count_lent_whole(&mut self, region: RegionId, installed: bool) {
+        if let Some(entry) = self.regions.get_mut(&region.0) {
+            let lent = &mut entry.region.lent_whole;
+            *lent = if installed {
+                lent.saturating_add(1)
+            } else {
+                lent.saturating_sub(1)
+            };
+        }
     }
 
     /// Number of live regions, the shared region included (`ledgerCounts`' `regions`, ADR-018
@@ -2155,6 +2180,7 @@ impl AuthorityTables {
                         root_sub: SubdivisionId(0),
                         sealed: None,
                         escrow: None,
+                        lent_whole: 0,
                     },
                     control: Oop::NULL,
                     default_leases: AtomicU32::new(0),
@@ -2351,6 +2377,18 @@ impl AuthorityTables {
         Ok((sub, id))
     }
 
+    /// Marks the subregion `sub`, just registered, as one without a member
+    /// ([`Subdivision::memberless`]): its caller, which moves the members, has none to move, and
+    /// a registered subregion never gains one (§4.13.2). Before anyone can lend it.
+    pub fn note_memberless(&mut self, sub: SubdivisionId) {
+        self.subdivision_mut(sub).memberless = true;
+    }
+
+    /// Whether `sub` is a subregion registered without a member ([`Subdivision::memberless`]).
+    pub fn is_memberless(&self, sub: SubdivisionId) -> bool {
+        self.subdivision(sub.tag()).is_some_and(|s| s.memberless)
+    }
+
     /// Registers a range footprint over `len` logical slots from `first` (0-based) of a member
     /// object with `object_len` slots and identity hash `object_hash` (§4.13.3). Membership and
     /// overlap with other registrations of the same object are checked by the caller, which
@@ -2393,13 +2431,13 @@ impl AuthorityTables {
     /// very object (the caller holds the descriptors; it finds one by its id in O(log n)): a
     /// confirmed overlap is the answer, a colliding object's range is skipped. The walk reads
     /// the two neighbours of `(object_hash, first)` and goes on only past collisions: among the
-    /// predecessors it stops at the first range of the same object that ends before `first`
-    /// (its earlier ranges, pairwise disjoint and sorted, end earlier still — a zero-length
-    /// predecessor at `first` decides nothing, since a positive range at `first` may follow
-    /// it); among the successors at the first range starting at or after the new range's end,
-    /// whatever its object. Overlap is `RegionControl >> registerRangeOf:from:length:`'s rule:
-    /// `a < b + lb && b < a + la`, under which a zero-length range strictly inside another
-    /// overlaps it and two zero-length ranges never do.
+    /// predecessors it stops at the first range of the same object that has a length and ends
+    /// before `first` (its earlier ranges, pairwise disjoint and sorted, end earlier still — a
+    /// zero-length predecessor decides nothing, since a range over its position may precede it);
+    /// among the successors at the first range starting at or after the new range's end, whatever
+    /// its object. Overlap is `RegionControl >> registerRangeOf:from:length:`'s rule: a common
+    /// slot. A zero-length range has none, so it overlaps nothing, whatever contains its position
+    /// (§4.13.4 "Empty footprints"), and any number of them may be registered at one position.
     pub fn range_conflict(
         &self,
         region: RegionId,
@@ -2408,10 +2446,13 @@ impl AuthorityTables {
         len: u32,
         same_object: &mut dyn FnMut(FootprintId) -> bool,
     ) -> Option<FootprintId> {
+        if len == 0 {
+            return None;
+        }
         let index = self.ranges.get(&region.0)?;
         let overlaps = |f: u32, l: u32| -> bool {
             let (a, la, b, lb) = (u64::from(first), u64::from(len), u64::from(f), u64::from(l));
-            a < b + lb && b < a + la
+            l > 0 && a < b + lb && b < a + la
         };
         for (&(hash, f, id), &l) in index.range(..(object_hash, first, 0)).rev() {
             if hash != object_hash {
@@ -3645,8 +3686,8 @@ mod range_index_tests {
         assert_eq!(conflict(&t, region, 30, 10), None);
         assert_eq!(
             conflict(&t, region, 5, 0),
-            Some(a),
-            "a zero-length range strictly inside"
+            None,
+            "a zero-length range strictly inside: no common slot (§4.13.4)"
         );
         assert_eq!(
             conflict(&t, region, 10, 0),
@@ -3688,6 +3729,25 @@ mod range_index_tests {
         assert_eq!(conflict(&t, region, 10, 5), Some(positive));
         assert_eq!(conflict(&t, region, 12, 1), Some(positive));
         assert_eq!(conflict(&t, region, 0, 10), None);
+    }
+
+    #[test]
+    fn a_registered_zero_length_range_overlaps_nothing_and_hides_nothing() {
+        // §4.13.4 "Empty footprints": [5, 5) registered inside [0, 10) conflicts with no range,
+        // whichever comes first, nor does a second one at its position; and the walk over the
+        // predecessors of a later slot goes on past them to the range that does overlap.
+        let (mut t, region) = region();
+        let empty = t.register_range(1, region, HASH, 100, 5, 0).unwrap();
+        assert_eq!(conflict(&t, region, 0, 10), None, "a range around it");
+        let around = t.register_range(1, region, HASH, 100, 0, 10).unwrap();
+        assert_eq!(conflict(&t, region, 5, 0), None);
+        let second = t.register_range(1, region, HASH, 100, 5, 0).unwrap();
+        assert_eq!(conflict(&t, region, 7, 1), Some(around));
+        assert_eq!(conflict(&t, region, 5, 1), Some(around));
+        assert_eq!(
+            t.ranges_of_object(region, HASH),
+            vec![(around, 0, 10), (empty, 5, 0), (second, 5, 0)]
+        );
     }
 
     #[test]
@@ -3834,6 +3894,7 @@ mod reissue_tests {
                 range_grants: 0,
                 valid: true,
                 retired_children: 0,
+                memberless: false,
                 returned: ReturnPositions::default(),
             }),
             "a fresh record"

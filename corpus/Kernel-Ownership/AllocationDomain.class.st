@@ -4,27 +4,40 @@ for a root, an independent child, a turn or a structured child with private allo
 every other structured child the fresh storage of its default allocation lease in the domain its
 invoker selected (ADR-018 A9.1), which defaultLease answers a handle of (OwnershipError for a
 process without one). current answers the selected authority (a RegionControl, or an AllocationLease
-its holder selected, §4.21.4) or nil for the default domain. select:during: makes the binding active immediately before the body begins
-and restores the previous binding on every exit (normal return, exception, non-local return,
-cancellation) through ensure:; the body may suspend; restoring never undoes completed
-allocations. Selecting requires allocation authority (the owner's control or a live lease), is
-rejected for a sealed region before any allocation, and is transactional.
+its holder selected, §4.21.4) or nil for the default domain. select:during: makes the binding active
+immediately before the body begins and restores the previous binding on every exit (normal return,
+exception, non-local return, cancellation) through ensure:; the body may suspend; restoring never
+undoes completed allocations. Selecting requires allocation authority (the owner's control, a shared
+region or a live lease) and is transactional.
 
-A process may seal the region it selected (TransferUnit define:) and hand it over while it is
-selected. The selection stays in force, and every allocation into the region is refused before it
-is made: with RegionSealed until the owner's unseal, with OwnershipError once the region is no
-longer the process's. Structured children, which would allocate in the region, are refused the
-same way before one starts. Values (numbers, Associations, completed Strings), blocks, handles and
-what a future answers are no members of a region and are made as ever, and an exception goes to the
-process's default domain then, so that a refusal can be signalled and handled. Everything else is
-refused, whoever's code asks for it: printString and a concatenation, whose builder is allocated,
-and the Array that send:with: makes of its argument. Make such an Array before define: and pass it
-to send:withArguments:. The set of on: RegionSealed, OwnershipError do: is allocated as well: a
-handler for it written inside the block is refused before the protected block starts, so make the
-set before (refusals := RegionSealed, OwnershipError) and write on: refusals do: inside. A handler
-runs before the selection is left, one outside the block too (Exception return: leaves it); one that
-reports a failure makes the report with AllocationDomain reporting: [ ... ], which goes to the
-default domain where the selected one refuses.
+The selection receives what the process builds, never what it runs on (§4.12.2, §4.14.5): blocks
+with their variables, contexts and exceptions, whoever creates them, go to the process's working
+domain, the default domain it has with nothing selected. So do an exception's copy, a future's
+outcome and the descriptions of failures. What an exception's initialize allocates besides the
+exception follows the selection.
+
+A process may select a region that is sealed or lent, seal the region it selected (TransferUnit
+define:), hand it over or lend it. The selection stays in force, and every ordinary allocation into
+the region is refused before it is made:
+
+- with RegionSealed while a transfer unit seals it, until the owner's unseal;
+- with OwnershipError once the region is no longer the process's;
+- with AccessSuspended while a borrow covers the whole region: an exclusive one for everybody but
+  its holder, a read-only one for everybody. In a shared region it does not matter who lent it. The
+  allocation succeeds again once the borrow has returned. A borrow of a range or of a subregion
+  refuses nothing.
+
+Structured children, which would allocate in an owned region, are refused before one starts, for a
+lent region with BorrowConflict. Values (numbers, Associations, completed Strings) and handles are
+no members of a region and are made as ever. Everything else is refused, whoever's code asks for
+it: printString and a concatenation, whose builder is allocated, and the Array that send:with: makes
+of its argument. Make such an Array before define: and pass it to send:withArguments:. The set of
+on: RegionSealed, OwnershipError do: is allocated as well: a handler for it written inside the block
+is refused before the protected block starts, so make the set before (refusals := RegionSealed,
+OwnershipError) and write on: refusals do: inside. A handler runs before the selection is left, one
+outside the block too (Exception return: leaves it); one that reports a failure makes the report
+with AllocationDomain reporting: [ ... ], which goes to the default domain where the selected one
+refuses.
 
 I have no instances; OwnedRegion allocateDuring: is the usual entry point."
 Class {
@@ -47,9 +60,11 @@ AllocationDomain class >> current [
 
 { #category : #testing }
 AllocationDomain class >> admitsAllocation [
-	"Whether an allocation made now would be admitted (§4.12.2): false while a transfer unit seals
-	the selected region and once the region is no longer the process's; true without a selection.
-	The runtime's own decision, asked without allocating; a lease's quota plays no part."
+	"Whether an ordinary allocation made now would be admitted (§4.12.2): false while a transfer
+	unit seals the selected region, once the region is no longer the process's, and while a borrow
+	of the whole region excludes the process; true without a selection. The runtime's own decision,
+	asked without allocating; a lease's quota plays no part. The manager of a shared region may lend
+	it at any time, so for a selected shared region the answer is true of this moment alone."
 	<primitive: #allocationDomainAdmits>
 	self primitiveFailed
 ]
@@ -102,14 +117,11 @@ AllocationDomain class >> privateRestore: anAuthorityOrNil [
 
 { #category : #private }
 AllocationDomain class >> privateSelect: anAuthorityOrNil [
-	"Make anAuthorityOrNil the current allocation domain. Fails with RegionSealed (a sealed
-	destination: a transfer unit seals the region, §4.17.1, and nothing is allocated into it
-	until unseal or a transfer; the body derives it from the descriptor), OwnershipError (no
-	allocation authority) or TransactionEffectError. An AllocationLease is selected for its
-	designated holder only, while it lives; the primitive itself signals OwnershipError or
-	RegionSealed for one (ADR-018 C.2)."
+	"Make anAuthorityOrNil the current allocation domain. Fails with OwnershipError (no allocation
+	authority: a region the process does not own, or no longer) or TransactionEffectError. A region
+	that is sealed or lent is selected like any other, and each allocation into it is refused
+	(§4.12.2). An AllocationLease is selected for its designated holder only, while it lives; the
+	primitive itself signals OwnershipError or RegionSealed for one (ADR-018 C.2)."
 	<primitive: #allocationDomainSelect>
-	((anAuthorityOrNil isKindOf: RegionControl) and: [ anAuthorityOrNil descriptor isSealed ])
-		ifTrue: [ ^ RegionSealed signal: 'the region is sealed into a transfer unit: no allocation into it' ].
 	^ OwnershipError signal: 'no allocation authority for ', anAuthorityOrNil printString
 ]
