@@ -50,12 +50,20 @@ TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames [
 { #category : #running }
 TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames period: someSeconds bound: aCount [
 	"Run the authority that the process's data directory holds at the place aPort (TesseraConnections) until the process ends, the callers someCallerNames alone authorized for the acts of an operator (§6.3); a gate run scales the credentials' rotation period, to 60 seconds at least, and the revocations that a floor lists, and reports both (Appendix A, Credentials). Answers how many passes its loop ran."
+	^ self runAuthority: aPort obeying: someCallerNames period: someSeconds bound: aCount testing: false
+]
+
+{ #category : #running }
+TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames period: someSeconds bound: aCount testing: aBoolean [
+	"runAuthority:obeying:period:bound:, and where aBoolean is true, at a rotation period of any length, for a test in a check, which shows the mechanism in seconds and is no gate run; its line about the period says so."
 	| authority loop lease |
 	SystemClock continuousMicros.
 	authority := self issuingAuthorityOn: SystemData suite: TesseraSignedSuite new.
 	authority checkStanding.
 	authority obeying: someCallerNames.
-	authority period: someSeconds * 1000000 bound: aCount.
+	aBoolean
+		ifTrue: [ authority issuer period: someSeconds * 1000000 bound: aCount ]
+		ifFalse: [ authority period: someSeconds * 1000000 bound: aCount ].
 	loop := TesseraAuthorityLoop authority: authority home: 1 inbox: nil connections: (TesseraConnections trust: authority trust).
 	loop provisioningBy: TesseraTrustSetup here.
 	(authority trust suite holdsSecret: TesseraTrustSuite masterSecretName) ifTrue: [
@@ -63,7 +71,7 @@ TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames perio
 	loop listenOn: aPort.
 	lease := authority leaseFacts.
 	Transcript show: 'tessera authority lease ' , ((lease at: 4) // 1000) printString , ' ms, margin ' , ((TesseraProfile leaseMarginMicrosFor: (lease at: 4)) // 1000) printString , ' ms, guard ' , ((lease at: 5) // 1000) printString , ' ms'; cr.
-	Transcript show: 'tessera authority rotation period ' , someSeconds printString , ' s, revocations ' , aCount printString; cr.
+	Transcript show: 'tessera authority rotation period ' , someSeconds printString , ' s, revocations ' , aCount printString , (aBoolean ifTrue: [ ', a test''s: a gate run''s has 60 s at least' ] ifFalse: [ '' ]); cr.
 	Transcript show: 'tessera authority ready'; cr.
 	^ TesseraNodeLoop run: { loop }
 ]

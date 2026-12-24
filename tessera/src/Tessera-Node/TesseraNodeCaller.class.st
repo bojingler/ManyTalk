@@ -6,7 +6,7 @@ Every delivery (deliver:operation:request:to:as:) is recorded as an invocation a
 
 My machine's credential is refreshed when I find the channels refused (refresh, keeper:; slice 7g): I run no loop that would hear of it. Where a home cannot verify my session (SessionUnverified), because the floor refuses the credential that signed its statement, the authority states it anew (attestSessionOf:; §6.5.5, 'Re-attestation'), and the request goes out again under its key; attestations counts these.
 
-The gate cases are class-side, each one's harness in crates/manytalk/tests/tessera_nodes.rs: decisiveCaseWithPorts:… TM3's gate, commitsWithPorts:authorityPort: the authority's outages, retirementCaseWithPorts:… a key that completes, retires and is answered retiredRequest and a session closed at the authority, stagingCaseWithPorts:… TM5's staging, drainCaseWithPorts:… §7.3's drain test, floorCaseWithPorts:… a credential floor that rises under load; and in crates/manytalk/tests/tessera_relay.rs relayCaseWithPorts:…, a relay in the path. A port I am given is a place (TesseraConnections).
+The gate cases are class-side, each one's harness in crates/manytalk/tests/tessera_nodes.rs: decisiveCaseWithPorts:… TM3's gate, commitsWithPorts:authorityPort: the authority's outages, retirementCaseWithPorts:… a key that completes, retires and is answered retiredRequest and a session closed at the authority, stagingCaseWithPorts:… TM5's staging, drainCaseWithPorts:… §7.3's drain test, floorCaseWithPorts:… a credential floor that rises under load; and in crates/manytalk/tests/tessera_relay.rs relayCaseWithPorts:…, a relay in the path, which the cases of tessera_gate.rs use too, beside crowdAt:ports:authorityPort:, callers that fill a node's pool. A port I am given is a place (TesseraConnections).
 
 Several homes (TM5's slice 5i3, T52): atHome: names the home my deliveries go to from then on (TesseraNodeClient home:; home, nil for a node's first home), and my facts are then that home's, kept by home once factsWithin: has told them (homeFacts). Every invocation I record names its home, so that the run's history can be written in the format's version 3 (writeHistory:configurations:entries:). A request may declare objects of other homes for reading (submit:with:reading:token:as:within:, submitWithoutReply:with:reading:token:as:), its binding then carrying them (§1.2 rule 2); query:with:within: reads with arguments."
 Class {
@@ -703,6 +703,19 @@ TesseraNodeCaller >> closeAtAuthority: aCallerName [
 	^ self askAuthority: [ :client | client close: (self sessionNumberOf: aCallerName) as: aCallerName ] as: aCallerName
 ]
 
+{ #category : #delivering }
+TesseraNodeCaller >> deliveriesSince: aReading [
+	"What I recorded from aReading of my clock (now) on, for a run's line about a request that took long: ', <ms after it> to node <n>' for a delivery, ', <ms after it> <the response>' for its answer. An attempt for which no channel opened is not among them."
+	| line |
+	line := WriteStream on: String new.
+	(history select: [ :each | each first >= aReading ]) do: [ :each |
+		line nextPutAll: ', '; nextPutAll: (each first - aReading) printString.
+		(each at: 2) = #invoke
+			ifTrue: [ line nextPutAll: ' to node '; nextPutAll: (each at: 4) printString ]
+			ifFalse: [ line space; nextPutAll: (self class outcomeOf: (each at: 4)) ] ].
+	^ line contents
+]
+
 { #category : #'the authority''s outages' }
 TesseraNodeCaller class >> commitsWithPorts: someClientPorts authorityPort: aPort [
 	"TM4's slice 4f4, the caller's side of the identity authority's outages across processes (§7.2 L2383–L2387): once a node tells the root and alice's session is issued, a new request every 100 ms — replenish the stock by one under a token of its own, its answer awaited for 2 s at most — each written as 'commit <ms>' or 'unanswered <ms>', <ms> my clock; every 2 s a new session for bob, written 'session <ms> <id>' or 'no session <ms>'. Runs until its process ends."
@@ -799,19 +812,22 @@ TesseraNodeCaller class >> rotationCaseWithPorts: someClientPorts authorityPort:
 
 { #category : #'gate cases' }
 TesseraNodeCaller class >> floorCase: aName withPorts: someClientPorts authorityPort: aPort signalPort: anotherPort root: aRootName classes: someNames [
-	"TM7's slice 7g, the caller's side of a floor that rises under load (TESSERA §6.5.3, 'The size of a floor statement' and 'Exclusion'; §6.4.3, 'A lease whose signer is refused'): alice adds one to the stock at every step, each under a key of its own, until the harness listens on anotherPort, which it does once its operator is through; every twentieth commit is a line. bob's session is issued at the beginning and used for the first time at the end, when the floor refuses what signed it: the authority states it anew. Then the count is read, and the history written, under aName. Answers how many commits were made, the count, how often a session was stated anew, and the longest time that one commit took."
+	"TM7's slice 7g, the caller's side of a floor that rises under load (TESSERA §6.5.3, 'The size of a floor statement' and 'Exclusion'; §6.4.3, 'A lease whose signer is refused'): alice adds one to the stock at every step, each under a key of its own, until the harness listens on anotherPort, which it does once its operator is through; every twentieth commit is a line, and so is one that took half a second or longer, with what was delivered for it (deliveriesSince:). bob's session is issued at the beginning and used for the first time at the end, when the floor refuses what signed it: the authority states it anew. Then the count is read, and the history written, under aName. Answers how many commits were made, the count, how often a session was stated anew, and the longest time that one commit took."
 	| caller var made var longest late read entries |
 	caller := self ports: someClientPorts authorityPort: aPort.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
 	(#('alice' 'bob') allSatisfy: [ :each | caller sessionFor: each ]) ifFalse: [ ^ 'the authority issued no sessions' ].
 	made := 0.
 	longest := 0.
-	[ made > 0 and: [ made \\ 10 = 0 and: [ caller waitUntilJournal: anotherPort is: true within: 0 ] ] ] whileFalse: [ | began answer |
+	[ made > 0 and: [ made \\ 10 = 0 and: [ caller waitUntilJournal: anotherPort is: true within: 0 ] ] ] whileFalse: [ | began answer from took |
 		began := SystemClock monotonicMillis.
+		from := caller now.
 		answer := caller submit: #replenish: with: #(1) token: aName , '-' , made printString as: 'alice' within: 60000.
 		(answer notNil and: [ answer last isCommitted ]) ifFalse: [ ^ 'the ' , (made + 1) printString , 'th commit was not made: ' , (self outcomeOfPair: answer) ].
-		longest := longest max: SystemClock monotonicMillis - began.
+		took := SystemClock monotonicMillis - began.
+		longest := longest max: took.
 		made := made + 1.
+		took >= 500 ifTrue: [ Transcript show: 'floor: commit ' , made printString , ' took ' , took printString , ' ms' , (caller deliveriesSince: from); cr ].
 		made \\ 20 = 0 ifTrue: [ Transcript show: 'floor: ' , made printString , ' commits, the longest ' , longest printString , ' ms'; cr ].
 		SystemClock sleepMillis: 40 ].
 	late := caller submit: #replenish: with: #(1) token: aName , '-late' as: 'bob' within: 60000.
@@ -823,6 +839,31 @@ TesseraNodeCaller class >> floorCase: aName withPorts: someClientPorts authority
 	entries isNil ifTrue: [ ^ 'the log kept has a gap: ' , caller collectedSummary ].
 	caller writeHistory: aName configuration: (caller configurationOf: 1 root: aRootName classes: someNames) entries: entries.
 	^ 'the floor rose: ' , (made + 1) printString , ' commits, read ' , (read at: 2) result printString , ', sessions stated anew ' , caller attestations printString , ', the longest commit ' , longest printString , ' ms'
+]
+
+{ #category : #'gate cases' }
+TesseraNodeCaller class >> crowdAt: aNode ports: someClientPorts authorityPort: aPort [
+	"TM7's slice 7z, the callers of the case of the two pools (§6.5.4, 'Open channels'; §7.10, 'The pools are separate'): every caller for which this process's machine is certified opens a channel to node aNode, keeps it, and asks over it again and again; one that has none tries again. Until the process ends; each change of how many have a channel is a line, 'crowd <with a channel> of <callers> at <milliseconds> ms, <openings that failed so far> failed', and so is each second."
+	| caller names origin var failed var said var saidAt |
+	caller := self ports: someClientPorts authorityPort: aPort.
+	names := caller callers.
+	origin := SystemClock monotonicMillis.
+	failed := 0.
+	said := nil.
+	saidAt := 0.
+	[ true ] whileTrue: [ | var held now |
+		held := 0.
+		names do: [ :each | | client |
+			client := caller clientTo: aNode as: each.
+			(client notNil and: [ (caller asking: client do: [ :it | it hello ]) notNil ])
+				ifTrue: [ held := held + 1 ]
+				ifFalse: [ failed := failed + 1 ] ].
+		now := SystemClock monotonicMillis - origin.
+		(held = said and: [ now - saidAt < 1000 ]) ifFalse: [
+			said := held.
+			saidAt := now.
+			Transcript show: 'crowd ' , held printString , ' of ' , names size printString , ' at ' , now printString , ' ms, ' , failed printString , ' failed'; cr ].
+		SystemClock sleepMillis: 20 ]
 ]
 
 { #category : #'the relay' }

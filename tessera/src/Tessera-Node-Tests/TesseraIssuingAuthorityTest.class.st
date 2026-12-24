@@ -28,6 +28,15 @@ TesseraIssuingAuthorityTest >> storeProvisioned [
 ]
 
 { #category : #tests }
+TesseraIssuingAuthorityTest >> testAGateRunsPeriodIsAMinuteAtLeast [
+	"Appendix A, Credentials: a gate run scales the rotation period, to no less than 60 seconds."
+	| authority |
+	authority := self authorityOver: self storeProvisioned.
+	self should: [ authority period: 59999999 bound: 1024 ] raise: TesseraAuthorityRefused.
+	authority period: 60000000 bound: 1024
+]
+
+{ #category : #tests }
 TesseraIssuingAuthorityTest >> testARestartReplaysAndRenews [
 	"The issuer's epochs go on while a machine's credential stands: at the next start the authority's machine has one of the present epoch, over the key it had, and the newest floor."
 	| store authority given size |

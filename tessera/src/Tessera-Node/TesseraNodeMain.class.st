@@ -1,14 +1,14 @@
-"I start one TESSERA node in a process of its own (the TESSERA session's TM3 design, slice 3c; under the identity authority's process since TM4's slice 4f4; over channels since TM7's slice 7d): manytalk run --project tessera --kernel corpus --build-dir <node>/build --data-dir <node>/data --keys-dir <node>/keys --no-step-limit --connect <the other nodes' peer ports>… --connect <the authority's port> --eval '(TesseraNodeMain node: 1 peerPorts: #(7401 7402 7403) clientPorts: #(7411 7412 7413) authorityPort: 7400) root: #TesseraStock classes: #(#TesseraStock); run', the operator's steps done first (TesseraTrustSetup). Between machines a port is an address with its port wherever one is named (TesseraConnections), and a node is told --listen for its own two as well. I am made with the node's id and the group's ports by node id, then told what else holds: the deployment's one home (root:classes:) or its homes (homes:), a gate run's scaled intervals (scaled:), the test journal's process that the homes dispatch to (journal:port:outboxQuota:), and whether a harness may read the group's log (givesEvidence:). Every node of a group is told the same.
+"I start one TESSERA node in a process of its own (the TESSERA session's TM3 design, slice 3c; under the identity authority's process since TM4's slice 4f4; over channels since TM7's slice 7d): manytalk run --project tessera --kernel corpus --build-dir <node>/build --data-dir <node>/data --keys-dir <node>/keys --no-step-limit --connect <the other nodes' peer ports>… --connect <the authority's port> --eval '(TesseraNodeMain node: 1 peerPorts: #(7401 7402 7403) clientPorts: #(7411 7412 7413) authorityPort: 7400) root: #TesseraStock classes: #(#TesseraStock); run', the operator's steps done first (TesseraTrustSetup). Between machines a port is an address with its port wherever one is named (TesseraConnections), and a node is told --listen for its own two as well. I am made with the node's id and the group's ports by node id, then told what else holds: the deployment's one home (root:classes:) or its homes (homes:), a gate run's scaled intervals (scaled:) and bound on the channels of callers (callerChannels:), the test journal's process that the homes dispatch to (journal:port:outboxQuota:), and whether a harness may read the group's log (givesEvidence:) and hears of the loop's events (tellsEvents:). Every node of a group is told the same.
 
 run opens the machine's trust store in the process's data directory and has the machine renew its credential, or enroll where it holds none that stands (TesseraCredentialKeeper startOn:suite:at:telling:; slice 7f, --secrets-dir <node>/secrets with the machine's enrollment secret); it does not start without one. It asks the identity authority, on the machine that the provisioning names, for the deployment's facts, and with them for the credential that signs its statements, until it answers, or reads them from the copy it cached, so that a node starts again while the authority is down (deploymentFactsAt:machine:role:over:disk:; §7.2 L2386), and judges them; it does not start on facts of another deployment, where its machine is not voter <n> of the group, on a damaged cache, or where the continuous clock fails (hood item H13).
 
 From the facts it builds each home's configuration (configurationFromFacts:index:root:classes:trust:), which a caller's history header builds too (TesseraNodeCaller), and its voter's lease holder (holderFor:facts:suite:); it spawns the homes' replicas and starts its loop (TesseraNodeLoop) over a file store in the data directory (SystemData, hood item H5), listening on its peer port and holding its voter's lease from the authority.
 
-Two Tasks run beside the loop. One serves the callers on the client port (serve:group:trust:suite:port:evidence:, TesseraNodeServer) over connections and a trust of its own, which the loop keeps equal to the machine's (TesseraSharedTrust; slice 7g): whatever a caller does to its channel, the voter's loop goes on. The other opens the homes: each is opened by whichever node leads first (TesseraHome openIfLeading), asked every 200 ms until this node's replica holds the root. 'tessera node <n> ready' goes on the Transcript once both listen; a node that cannot listen for its callers does not start. It runs until the process ends."
+Two Tasks run beside the loop. One serves the callers on the client port (serve:group:trust:suite:port:evidence:callers:listening:, TesseraNodeServer) over connections and a trust of its own, which the loop keeps equal to the machine's (TesseraSharedTrust; slice 7g): whatever a caller does to its channel, the voter's loop goes on. The other opens the homes: each is opened by whichever node leads first (TesseraHome openIfLeading), asked every 200 ms until this node's replica holds the root. 'tessera node <n> ready' goes on the Transcript once both listen; a node that cannot listen for its callers does not start. It runs until the process ends."
 Class {
 	#name : #TesseraNodeMain,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peerPorts', 'clientPorts', 'authorityPort', 'homes', 'intervals', 'journalMachine', 'journalPort', 'outboxQuota', 'evidence' ],
+	#instVars : [ 'id', 'peerPorts', 'clientPorts', 'authorityPort', 'homes', 'intervals', 'journalMachine', 'journalPort', 'outboxQuota', 'evidence', 'callersBound', 'tells' ],
 	#category : 'Tessera-Node'
 }
 
@@ -174,14 +174,16 @@ TesseraNodeMain class >> replicaRoleOf: aTrust [
 ]
 
 { #category : #running }
-TesseraNodeMain class >> serve: someServed group: aGroupNumber trust: someEnds suite: aSuite port: aPort evidence: aBoolean listening: aStorage [
-	"A node's callers, in the Task that evaluates me, until the process ends (TesseraNodeServer): someServed holds { replica. facts } for each home, someEnds what the machine trusts and shows, now and later (TesseraSharedTrust ends). aStorage's cell says 1 once I listen."
+TesseraNodeMain class >> serve: someServed group: aGroupNumber trust: someEnds suite: aSuite port: aPort evidence: aBoolean callers: aCount listening: aStorage [
+	"A node's callers, in the Task that evaluates me, until the process ends (TesseraNodeServer): someServed holds { replica. facts } for each home, someEnds what the machine trusts and shows, now and later (TesseraSharedTrust ends); aCount channels with callers are open at a time at most. aStorage's cell says 1 once I listen."
 	| server shared |
 	shared := TesseraSharedTrust task: someEnds suite: aSuite.
 	server := TesseraNodeServer
 		homes: someServed
 		group: aGroupNumber
-		connections: (TesseraConnections trust: shared first).
+		connections: (TesseraConnections
+			trust: shared first
+			pools: (TesseraChannelPools callers: aCount others: TesseraProfile otherChannelsBound)).
 	server eachPass: (shared at: 2).
 	server givesEvidence: aBoolean.
 	server listenOn: aPort.
@@ -194,6 +196,32 @@ TesseraNodeMain class >> open: someServed [
 	"Have each home opened, once a node leads: this node's replica of each is asked every 200 ms until it holds the home's root (TesseraHome openIfLeading). In a Task of its own, since a replica's turn waits for the group."
 	someServed do: [ :each |
 		[ (each first request: #openIfLeading) observation value isNil ] whileTrue: [ SystemClock sleepMillis: 200 ] ]
+]
+
+{ #category : #'what the node is told' }
+TesseraNodeMain >> callerChannels: aCountOrNil [
+	"A gate run's bound on the channels that callers have open at this node at a time, in place of the profile's (§6.5.4, 'Open channels'; Appendix A, which has a run report it: 'tessera node <n> channels with callers <aCount>' on the Transcript); nil for the profile's."
+	callersBound := aCountOrNil
+]
+
+{ #category : #'what the node is told' }
+TesseraNodeMain >> tellsEvents: aBoolean [
+	"Whether each event of the node's loop goes on the Transcript as it happens (TesseraNodeLoop telling:), 'tessera node <n> at <milliseconds> ms: <event>': a leader or a follower, a lease, an end of a channel and why, another floor. For a harness's run; false unless told."
+	tells := aBoolean
+]
+
+{ #category : #running }
+TesseraNodeMain >> lineOf: anEvent [
+	"An event of my loop as a line (tellsEvents:); it names a machine by its identity's bytes."
+	| line |
+	line := WriteStream on: String new.
+	line nextPutAll: 'tessera node ' , id printString , ' at ' , anEvent first printString , ' ms:'.
+	(anEvent copyFrom: 2 to: anEvent size) do: [ :each |
+		line space.
+		line nextPutAll: (each isSymbol
+			ifTrue: [ each asString ]
+			ifFalse: [ each class == ByteArray ifTrue: [ each utf8Decoded ] ifFalse: [ each isString ifTrue: [ each ] ifFalse: [ each printString ] ] ]) ].
+	^ line contents
 ]
 
 { #category : #'what the node is told' }
@@ -288,6 +316,7 @@ TesseraNodeMain >> runOn: aDisk suite: aSuite [
 	loop peerPorts: peerPorts.
 	shared := TesseraSharedTrust of: trust.
 	loop sharing: shared.
+	tells ifTrue: [ loop telling: [ :event | Transcript show: (self lineOf: event); cr ] ].
 	self startServing: served group: (facts at: 8) trust: shared suite: aSuite.
 	Transcript show: 'tessera node ' , id printString , ' ready'; cr.
 	^ TesseraNodeLoop run: { loop }
@@ -300,19 +329,23 @@ TesseraNodeMain >> setNode: anId peerPorts: somePorts clientPorts: someClientPor
 	clientPorts := someClientPorts asArray.
 	authorityPort := aPort.
 	homes := #().
-	evidence := false
+	evidence := false.
+	callersBound := nil.
+	tells := false
 ]
 
 { #category : #running }
 TesseraNodeMain >> startServing: someServed group: aGroupNumber trust: aSharedTrust suite: aSuite [
 	"Start the Task that serves the callers and the one that has the homes opened, and wait until the first listens; where it fails instead, so do I, and where one fails later, so does the loop's pass (TesseraSharedTrust watch:). The Tasks capture values alone."
-	| main port gives listening task someEnds |
+	| main port gives bound listening task someEnds |
 	someEnds := aSharedTrust ends.
 	main := self class.
 	port := clientPorts at: id.
 	gives := evidence.
+	bound := callersBound ifNil: [ TesseraProfile callerChannelsBound ].
+	callersBound isNil ifFalse: [ Transcript show: 'tessera node ' , id printString , ' channels with callers ' , bound printString; cr ].
 	listening := SharedStorage size: 1 initial: 0.
-	task := Task execute: [ main serve: someServed group: aGroupNumber trust: someEnds suite: aSuite port: port evidence: gives listening: listening ].
+	task := Task execute: [ main serve: someServed group: aGroupNumber trust: someEnds suite: aSuite port: port evidence: gives callers: bound listening: listening ].
 	[ (listening at: 1) = 0 ] whileTrue: [
 		task observation isPending ifFalse: [ ^ task value ].
 		SystemClock sleepMillis: 5 ].

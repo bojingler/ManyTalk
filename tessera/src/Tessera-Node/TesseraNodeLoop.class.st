@@ -14,7 +14,7 @@ The non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1778): w
 Class {
 	#name : #TesseraNodeLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'connections', 'machines', 'groupNumber', 'ports', 'outgoing', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authority', 'leaseDueAt', 'validations', 'lookups', 'ranges', 'journalLinks', 'paused', 'keeper', 'sharing', 'toldTrust', 'untold' ],
+	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'connections', 'machines', 'groupNumber', 'ports', 'outgoing', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authority', 'leaseDueAt', 'validations', 'lookups', 'ranges', 'journalLinks', 'paused', 'keeper', 'sharing', 'toldTrust', 'untold', 'teller' ],
 	#category : 'Tessera-Node'
 }
 
@@ -183,9 +183,12 @@ TesseraNodeLoop >> listenOn: aPort [
 
 { #category : #voter }
 TesseraNodeLoop >> note: anEvent [
-	"Keep the last 32 events for status."
-	events addLast: ({ self now } , anEvent) asReadOnlyCopy.
-	events size > 32 ifTrue: [ events removeFirst ]
+	"Keep the last 32 events for status, and tell each where I was told whom (telling:)."
+	| event |
+	event := ({ self now } , anEvent) asReadOnlyCopy.
+	events addLast: event.
+	events size > 32 ifTrue: [ events removeFirst ].
+	teller isNil ifFalse: [ teller value: event ]
 ]
 
 { #category : #home }
@@ -517,7 +520,8 @@ TesseraNodeLoop >> setAddress: anAddress peers: someIds group: aGroup store: aSt
 	leaseDueAt := 0.
 	validations := 0.
 	journalLinks := #().
-	paused := Dictionary new
+	paused := Dictionary new.
+	teller := nil
 ]
 
 { #category : #home }
@@ -795,6 +799,12 @@ TesseraNodeLoop >> journal: aMachineId port: aPort [
 TesseraNodeLoop >> sharing: aSharedTrust [
 	"Before I start (TM7's slice 7g): what my machine's trust learns goes on to the Task that serves the callers (TesseraSharedTrust), and a floor that a caller brought there comes to my trust; I step it in each pass."
 	sharing := aSharedTrust
+]
+
+{ #category : #initialization }
+TesseraNodeLoop >> telling: aBlock [
+	"Before I start: aBlock is given each event as it happens, as status keeps it: { milliseconds since I was made. its name } and what belongs to it. For a run that reports when each was (TM7's slice 7z)."
+	teller := aBlock
 ]
 
 { #category : #trust }

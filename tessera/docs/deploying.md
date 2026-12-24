@@ -339,6 +339,14 @@ a node is told stands before `; run`, the same for every node of the group.
 - **Evidence for a checker**: `givesEvidence: true` lets every caller read the group's committed log
   (`entriesFrom:`), which holds what every other caller asked. It is for the runs of a harness:
   leave it out, and the node refuses.
+- **Callers at a time**: `callerChannels: 4` scales how many channels with callers a node keeps open
+  (Appendix A's 1,024), for a gate run, and a line reports it: `tessera node <n> channels with
+  callers 4`. A further caller is refused and tries again. The channels with other voters and the
+  authority have places of their own (§6.5.4).
+- **What happens in a node**: `tellsEvents: true` writes a line for each event of its loop, `tessera
+  node <n> at <milliseconds> ms: …`: a change of leader, a lease given or refused, a channel that
+  ended and why. It is for finding out what a run did; without it a node says only what an operator
+  has to know.
 - **Stopping**: `SIGTERM` or `SIGINT` ends a node; so does `SIGKILL`, which is a crash.
 - **One process per data directory**, enforced: two nodes over one directory would corrupt each
   other's log and could vote twice in a term (§2.1), so `run` locks its directory, and a second

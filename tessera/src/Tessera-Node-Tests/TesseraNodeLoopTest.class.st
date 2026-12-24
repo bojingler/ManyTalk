@@ -243,6 +243,27 @@ TesseraNodeLoopTest >> testANodeRunsOnlyAsItsOwnVoter [
 	self should: [ (self nodeMain: 2) checkVoter: (((facts copyFrom: 1 to: 7) copyWith: 2) , (facts copyFrom: 9 to: facts size)) trust: second ] raise: TesseraTrustRefused
 ]
 
+{ #category : #tests }
+TesseraNodeLoopTest >> testEachEventIsToldAsItHappens [
+	"A loop that was told whom gives each event on as it notes it, and a node says it as a line (TesseraNodeLoop telling:, TesseraNodeMain tellsEvents:)."
+	| loop told |
+	loop := TesseraNodeLoop
+		address: (TesseraNodeAddress node: 1 inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife)
+		peers: #(2 3)
+		group: self group
+		store: (TesseraFileStore node: 1 disk: TesseraMemoryDisk empty quota: 64 * 1024 * 1024)
+		home: nil
+		timing: TesseraNodeLoop defaultTiming.
+	told := OrderedCollection new.
+	loop note: #(#follower 1).
+	loop telling: [ :each | told add: each ].
+	loop note: #(#leader 2).
+	self assert: told size equals: 1.
+	self assert: (told first copyFrom: 2 to: 3) equals: #(#leader 2).
+	self assert: ((self nodeMain: 2) lineOf: { 512. #ended. 'node-3' utf8Encoded. 'no answer' }) equals: 'tessera node 2 at 512 ms: ended node-3 no answer'.
+	self assert: ((self nodeMain: 2) lineOf: { 9. #trust. 5. 2 }) equals: 'tessera node 2 at 9 ms: trust 5 2'
+]
+
 { #category : #helpers }
 TesseraNodeLoopTest >> nodeMain: anId [
 	^ TesseraNodeMain node: anId peerPorts: #(1 2 3) clientPorts: #(4 5 6) authorityPort: 7
