@@ -2676,7 +2676,7 @@ fn is_signal_body(interp: &Interpreter, heap: &Heap, method: Oop) -> Result<bool
 /// `BorrowLease >> return`, `AllocationLease >> return` (`leaseReturn`, ADR-018 B.6; §4.16.1):
 /// the holder's explicit return. The holder only (`OwnershipError`); a returned lease answers at
 /// once (a second return is a no-op). A default allocation lease is never returned explicitly, and
-/// an explicit one not while its holder runs on it ([`allocation_lease_in_use`]): both signal
+/// an explicit one not while its holder runs on it (`allocation_lease_in_use`): both signal
 /// `OwnershipError` before effect (§4.21.9). The return waits — a managed wait on
 /// `WaitReason::Lease` with the cancellation mask raised, so that cancellation cannot abandon
 /// it — while a lease issued beneath it lives; then the grant goes, the record is freed, the
