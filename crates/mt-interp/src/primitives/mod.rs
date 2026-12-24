@@ -1485,6 +1485,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // ADR-T01 F row H4 (slice tessera-hood-connect, branch TESSERA): an outgoing connection to a
     // loopback port, submitted as `netAccept` is; an external effect, forbidden in a transaction.
     entry("netConnect", E::External, system::host_service),
+    // Its row's amendment (slice tessera-network): the same, begun and answered at once.
+    entry("netConnectBegin", E::External, system::host_service),
     entry("netListen", E::External, system::host_operation),
     entry("netLocalPort", E::External, system::host_operation),
     // ADR-T01 F rows H7 and H8 (slice tessera-carrier, branch TESSERA): a connection's secure
@@ -2633,7 +2635,9 @@ mod tests {
         // `trustMacMatches`, `trustSecretGenerate`, `trustSecretDerive` and `trustVerify`; slice
         // tessera-carrier's seven of secured connections, of one wait for many and of pending
         // places (ADR-T01 F rows H7 and H8), `netSecure`, `netCarrier`, `netExporter`,
-        // `netRekey`, `netReady`, `netPending` and `netOpened`, among the `Web-*` host primitives.
+        // `netRekey`, `netReady`, `netPending` and `netOpened`, among the `Web-*` host primitives;
+        // slice tessera-network's one of a connection begun at once (row H4's amendment),
+        // `netConnectBegin`, among them too.
         const MAIN_ROWS: usize = 137
             + 20
             + 13
@@ -2666,7 +2670,7 @@ mod tests {
         const CLEAN_BLOCK_ROWS: usize = 3;
         const SHA384_ROWS: usize = 1;
         const BYTES_ROWS: usize = 2;
-        const CONNECT_ROWS: usize = 1;
+        const CONNECT_ROWS: usize = 2;
         const DATA_ROWS: usize = 7;
         const CLOCK_ROWS: usize = 1;
         const TRUST_ROWS: usize = 10;

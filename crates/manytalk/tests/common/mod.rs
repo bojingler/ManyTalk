@@ -185,3 +185,23 @@ pub fn cpu_seconds(pid: u32) -> Option<f64> {
     }
     Some(days * 86_400.0 + seconds)
 }
+
+/// The variable that names an address of this machine on a network, for the cases that need one.
+#[allow(dead_code)]
+pub const NETWORK_ADDRESS: &str = "TESSERA_NETWORK_ADDRESS";
+
+/// The address on which `case` runs its processes ([`NETWORK_ADDRESS`]; TM7's slice 7l, the cases
+/// M1-04 to M1-08); without one the case says that it was skipped. Such a case opens listeners that
+/// the network reaches: whoever sets the variable decides that. A loopback address tries the cases
+/// themselves, and shows nothing of a network.
+#[allow(dead_code)]
+pub fn network_address(case: &str) -> Option<std::net::IpAddr> {
+    let Some(address) = std::env::var_os(NETWORK_ADDRESS) else {
+        println!("skipped: {case}: {NETWORK_ADDRESS} names no address of this machine");
+        return None;
+    };
+    let address = address.to_string_lossy();
+    Some(address.parse().unwrap_or_else(|error| {
+        panic!("{NETWORK_ADDRESS}: `{address}` is no literal address: {error}")
+    }))
+}

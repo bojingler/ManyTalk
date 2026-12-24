@@ -1,4 +1,4 @@
-"The outgoing connection of the branch TESSERA (ADR-T01 F row H4; slice tessera-hood-connect) over the loopback network: NetSocket class >> connectToPort:timeoutMillis: (netConnect) reaches a NetListener bound on port 0 at the port it answers (netLocalPort), and the socket it answers is an accepted connection's twin — bytes go both ways, a shut-down direction is read as the end of its input, a close ends it — held by the connecting process, whose holding another process cannot share (slice WS-MV3b). A port must be granted (the branch's decision T32; slice tessera-hood-grant): every open listener of the image counts, whichever of its processes bound it, and manytalk test grants no other port, so a port no listener of the image holds — one closed a moment ago — signals NetError naming the rule before any attempt, with a time limit and with the operating system's own, never nil. That a granted port nothing listens on answers nil — a peer that is down is normal — is run's (crates/manytalk/tests/run.rs, with run --connect). A port outside 1 to 65535, or a timeout that is no SmallInteger of at least 0, signals NetError before any connection is tried. Every socket and listener is closed whatever the outcome."
+"The outgoing connection of the branch TESSERA (ADR-T01 F row H4; slice tessera-hood-connect) over the loopback network: NetSocket class >> connectToPort:timeoutMillis: (netConnect) reaches a NetListener bound on port 0 at the port it answers (netLocalPort), and the socket it answers is an accepted connection's twin — bytes go both ways, a shut-down direction is read as the end of its input, a close ends it — held by the connecting process, whose holding another process cannot share (slice WS-MV3b). A port must be granted (the branch's decision T32; slice tessera-hood-grant): every open listener of the image counts, whichever of its processes bound it, and manytalk test grants no other port, so a port no listener of the image holds — one closed a moment ago — signals NetError naming the rule before any attempt, with a time limit and with the operating system's own, never nil. That a granted port nothing listens on answers nil — a peer that is down is normal — is run's (crates/manytalk/tests/run.rs, with run --connect). A port outside 1 to 65535, or a timeout that is no SmallInteger of at least 0, signals NetError before any connection is tried. The selectors that take an address (the branch's decision T70; slice tessera-network) reach 127.0.0.1 as the others do and refuse every address beyond loopback, of which manytalk test grants none; a connection that is begun is a socket at once, which readyAmong:timeoutMillis: reports when it is made. That one begun to a port nothing listens on is told apart is run's too. Every socket and listener is closed whatever the outcome."
 Class {
 	#name : #NetConnectTest,
 	#superclass : #TestCase,
@@ -148,4 +148,65 @@ NetConnectTest >> testAPortOrATimeoutOutOfRangeSignalsNetError [
 	"The error names the argument it finds wrong, not the grant (T32)."
 	self assert: ((self refusalOf: 65536 timeoutMillis: 100) includesSubstring: '1 to 65535').
 	self assert: ((self refusalOf: self closedPort timeoutMillis: -1) includesSubstring: 'timeout')
+]
+
+{ #category : #tests }
+NetConnectTest >> testAnAddressOfLoopbackNeedsNoGrant [
+	"onAddress:port: and connectToAddress:port:timeoutMillis: with 127.0.0.1 are on: and connectToPort:timeoutMillis:, port 0 among them."
+	| listener var client var server |
+	listener := NetListener onAddress: '127.0.0.1' port: 0.
+	[ self deny: listener port = 0.
+	  client := NetSocket connectToAddress: '127.0.0.1' port: listener port timeoutMillis: self patience.
+	  server := listener acceptTimeout: self patience.
+	  client write: 'ping' utf8Encoded.
+	  self assert: (server next: 4 timeout: self patience) equals: 'ping' utf8Encoded.
+	  client close.
+	  server close ] ensure: [ listener close ]
+]
+
+{ #category : #tests }
+NetConnectTest >> testAnAddressBeyondLoopbackIsRefused [
+	"manytalk test grants no address (T70): a listener and a connection to one are refused before anything is bound or sent, and so is what is no literal address of one machine. The addresses are the documentation's (RFC 5737, RFC 3849), which no machine has."
+	#('192.0.2.7' '2001:db8::7' '0.0.0.0' '::' '224.0.0.1' '::ffff:127.0.0.1' 'localhost' '[::1]' '') do: [ :address |
+		self should: [ NetListener onAddress: address port: 7411 ] raise: NetError.
+		self should: [ NetSocket connectToAddress: address port: 7411 timeoutMillis: 100 ] raise: NetError.
+		self should: [ NetSocket beginConnectToAddress: address port: 7411 timeoutMillis: 100 ] raise: NetError ].
+	self assert: ([ NetListener onAddress: '192.0.2.7' port: 7411 ] on: NetError do: [ :error | error return: error messageText ])
+		= 'cannot listen on ''192.0.2.7'' port 7411: not a literal address of this machine, not granted (manytalk run --listen <address>:<port> grants one beyond loopback), or in use'.
+	self should: [ NetListener onAddress: 127 port: 0 ] raise: NetError.
+	self should: [ NetSocket beginConnectToPort: 0 timeoutMillis: 100 ] raise: NetError.
+	self should: [ NetSocket beginConnectToPort: self closedPort timeoutMillis: 100 ] raise: NetError
+]
+
+{ #category : #tests }
+NetConnectTest >> testAConnectionIsBegunWithoutWaiting [
+	"The socket is there at once; readyAmong:timeoutMillis: reports it when its connection is made, once, and from then on it is one like any other."
+	self withListenerDo: [ :listener | | client var server |
+		client := NetSocket beginConnectToPort: listener port timeoutMillis: self patience.
+		[ self assert: client isOpen.
+		  self assert: (NetSocket readyAmong: { client } timeoutMillis: self patience) equals: { client }.
+		  self deny: client wasNotMade.
+		  self assert: (NetSocket readyAmong: { client } timeoutMillis: 0) isEmpty.
+		  server := listener acceptTimeout: self patience.
+		  client write: 'ping' utf8Encoded.
+		  self assert: (server next: 4 timeout: self patience) equals: 'ping' utf8Encoded.
+		  server close.
+		  self assert: (client hasClosedWithin: self patience) ] ensure: [ client close ].
+		self deny: client wasNotMade ]
+]
+
+{ #category : #tests }
+NetConnectTest >> testAConnectionIsSecuredBeforeItIsMade [
+	"secureAs: at once after the beginning: readyAmong:timeoutMillis: reports the socket when its handshake is over."
+	self withListenerDo: [ :listener | | client var server |
+		client := NetSocket beginConnectToPort: listener port timeoutMillis: self patience.
+		[ client secureAs: #initiator.
+		  self should: [ client secureAs: #initiator ] raise: NetError.
+		  server := listener acceptTimeout: self patience.
+		  server secureAs: #responder.
+		  [ client isSecured and: [ server isSecured ] ] whileFalse: [
+			self deny: (NetSocket readyAmong: { client. server } timeoutMillis: self patience) isEmpty ].
+		  client write: 'ping' utf8Encoded.
+		  self assert: (server next: 4 timeout: self patience) equals: 'ping' utf8Encoded.
+		  server close ] ensure: [ client close ] ]
 ]

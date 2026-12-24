@@ -13,16 +13,17 @@
 //!
 //! | Name | Arguments | `mt_net` operation | Answer |
 //! |---|---|---|---|
-//! | `netListen` | port | `listen_loopback(port)` | listener handle (SmallInteger) |
+//! | `netListen` | port, or address (String, without brackets) and port | `listen` on `127.0.0.1:port`, or on the address, which beyond loopback must be granted (T70) | listener handle (SmallInteger) |
 //! | `netLocalPort` | listener | `local_port` | SmallInteger |
 //! | `netAccept` (submitted) | listener, ms or nil | `Operation::Accept` | connection handle, or `nil` on timeout |
-//! | `netConnect` (submitted) | port (1–65535), ms or nil (the operating system's own limit) | `Operation::Connect` to `127.0.0.1:port` (ADR-T01 F row H4), when the port is granted ([`HostSettings::connectable`], T32) | connection handle, or `nil` when refused or not made in time |
+//! | `netConnect` (submitted) | port (1–65535), or address (String, without brackets) and port; ms or nil (the operating system's own limit) | `Operation::Connect` to `127.0.0.1:port` or to the address (ADR-T01 F row H4), when it is granted ([`connectable`], T32, T70) | connection handle, or `nil` when refused or not made in time |
+//! | `netConnectBegin` (submitted) | as `netConnect` | `Operation::Begin` (H4's amendment), under the same grant | connection handle at once; `netReady` says when it is made or has failed |
 //! | `netRead` (submitted) | connection, max, ms or nil | `Operation::Read` | `ByteArray` (empty at end of file), or `nil` on timeout |
 //! | `netWrite` (submitted) | connection, bytes (ByteArray or String), ms or nil | `Operation::Write` | SmallInteger count sent |
 //! | `netShutdown` | connection | `shutdown` | `nil` |
 //! | `netClose` | handle | `close` | `nil` |
 //! | `netSecure` (submitted) | connection, role (`#initiator`, `#responder`) | `Operation::Secure` over `mt-trust`'s TLS 1.3 (ADR-T01 F row H8) | `nil` |
-//! | `netCarrier` (submitted) | connection | `Operation::Carrier` | `nil` while the handshake runs, 1 once it is over, 0 for a connection without a carrier |
+//! | `netCarrier` (submitted) | connection | `Operation::Carrier` | `nil` while the handshake runs, 1 once it is over, 0 for a connection without a carrier, 2 for one that was begun and not made |
 //! | `netExporter` (submitted) | connection, context (48 bytes) | `Operation::Exporter` | `ByteArray` of 48 bytes |
 //! | `netRekey` (submitted) | connection | `Operation::Rekey` | `nil` |
 //! | `netReady` (submitted) | Array of handles (at most 1,200), ms or nil | `Operation::Ready` (ADR-T01 F row H7) | `ByteArray`: two bytes, the higher first, for the place from 0 of each handle that is ready; empty when the time passed |
@@ -65,11 +66,13 @@
 //! `NetError`); a wrong argument type `HostError::Unsupported`; an unknown name
 //! `HostError::Unsupported`.
 //!
-//! `netConnect` reaches `127.0.0.1` alone, and there only the ports it is granted (the branch
-//! TESSERA's decision T32; [`HostSettings::connectable`]): a port one of the image's own open
-//! listeners is bound to, and the ports `manytalk run --connect <port>` names
-//! ([`HostSettings::connect_ports`]); every other command grants none. Any other port fails the
-//! primitive before an attempt, with [`CONNECT_NOT_GRANTED`].
+//! `netConnect` and `netConnectBegin` reach only what they are granted (the branch TESSERA's
+//! decisions T32 and T70; [`connectable`]): on loopback a port one of the image's own open listeners
+//! is bound to; and every address and port `manytalk run --connect` names, a bare port `127.0.0.1`'s
+//! ([`NetPool::grant`]). Any other fails the primitive before an attempt, with
+//! [`CONNECT_NOT_GRANTED`]. `netListen` binds loopback without a grant, and beyond it what `manytalk
+//! run --listen` names. Every other command grants none of either. What goes beyond loopback carries
+//! no plain byte, which the pool sees to (`mt_net`).
 //!
 //! `fileRead` and `fileWrite` are the image's only ways to the file system and are off unless a
 //! command grants them: `manytalk serve --assets-dir <dir>` sets [`HostSettings::file_root`], and
@@ -136,8 +139,9 @@
 //! serve` keeps nothing). The commands drain the service before they read the device
 //! (`Session::drain_transcript`).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::Write;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -157,7 +161,7 @@ use mt_interp::{
 };
 use mt_net::{
     CarrierRole, Carrying, DataKind, DataOperation, DataPath, DataRoot, Handle, MAX_READY_HANDLES,
-    Operation, OperationId, Outcome, PendingRule, SyncNet,
+    Operation, OperationId, Outcome, PendingRule, Reach, ServicePool, SyncNet,
 };
 use mt_platform::{DirError, FileAccess};
 use mt_sched::Scheduler;
@@ -295,8 +299,8 @@ impl PendingReports {
 
 /// Host policy a command may change after the session is wired (shared between the hosts and
 /// the command through an `Arc`): whether transcript output is kept, which directories the
-/// image may read files from and write Tonel files into, which loopback ports `netConnect` may
-/// reach besides its own listeners' (T32), and where unhandled-error reports go.
+/// image may read files from and write Tonel files into, and where unhandled-error reports go. Which
+/// addresses it may listen on and connect to is the pool's to hold ([`NetPool::grant`]).
 #[derive(Debug, Default)]
 pub struct HostSettings {
     /// Drop transcript output instead of keeping it in [`ReportSink::transcript`]: set by
@@ -342,12 +346,6 @@ pub struct HostSettings {
     /// Who holds each socket handle the image opened, accepted or connected (slice WS-MV3b, its
     /// review's M1; [`NetOwners`]): every net primitive on a handle is refused to any other caller.
     pub net_owners: Shared<NetOwners>,
-    /// The loopback ports `netConnect` may reach besides those of the image's own listeners (the
-    /// branch TESSERA's decision T32; [`connectable`](Self::connectable)): granted by `manytalk
-    /// run --connect <port>`, repeatable — a node's peers, a caller's server —; empty (the
-    /// default) under every other command, whose image reaches its own listeners alone. Ports
-    /// only: a grant never names an address, and the connect reaches `127.0.0.1` alone.
-    pub connect_ports: Shared<BTreeSet<u16>>,
     /// The data directory the `data*` primitives reach (ADR-T01 F row H5; slice
     /// tessera-hood-data, on the branch TESSERA), opened when the process starts and held:
     /// granted by `manytalk run --data-dir <dir>` ([`data_directory`]) and by `manytalk test`, a
@@ -474,38 +472,33 @@ impl HostSettings {
         let file = mt_net::source_file(root, &image_path(path)).map_err(io)?;
         Ok(file.path)
     }
+}
 
-    /// The address `netConnect` may connect to for `port` (the branch TESSERA's decision T32),
-    /// decided before any attempt: `127.0.0.1:port` when a listener of `pool` is bound there now
-    /// (a listener this process holds, whichever process of the image bound it —
-    /// [`mt_net::ServicePool::listens_on`] —, or the host adopted), or when `port` is among the
-    /// [`connect_ports`](Self::connect_ports) granted when the process started; refused with
-    /// [`CONNECT_NOT_GRANTED`] otherwise, which the primitive fails with — not `nil`, which says
-    /// "not now, try again", where a port refused so is never reached.
-    ///
-    /// A listener counts while it is open, from the `netListen` that bound it until the
-    /// `netClose` of it: once closed, its port is no longer the process's — another program may
-    /// bind it the next moment —, and a connect to it is refused unless the port is granted.
-    /// The look is one, before the attempt: a listener closed between the look and the attempt
-    /// leaves the attempt to the operating system, which refuses it (`nil`) unless another
-    /// program took the port in that moment.
-    pub fn connectable(
-        &self,
-        port: u16,
-        pool: &mt_net::ServicePool,
-    ) -> Result<std::net::SocketAddr, HostError> {
-        let addr = loopback(port);
-        if self.connect_ports.borrow().contains(&port) || pool.listens_on(addr) {
-            Ok(addr)
-        } else {
-            Err(HostError::Io(CONNECT_NOT_GRANTED.to_string()))
-        }
+/// `addr` when `netConnect` may connect to it (the branch TESSERA's decisions T32 and T70), decided
+/// before any attempt: when it is among the addresses granted when the process started
+/// ([`NetPool::grant`]), or a loopback one to which a listener of `pool` is bound now (a listener
+/// this process holds, whichever process of the image bound it —
+/// [`mt_net::ServicePool::listens_on`] —, or the host adopted); refused with
+/// [`CONNECT_NOT_GRANTED`] otherwise, which the primitive fails with — not `nil`, which says "not
+/// now, try again", where an address refused so is never reached. An own listener beyond loopback
+/// admits no connect: `--listen` says who may come in, `--connect` where the image goes.
+///
+/// A listener counts while it is open, from the `netListen` that bound it until the `netClose` of
+/// it: once closed, its port is no longer the process's — another program may bind it the next
+/// moment —, and a connect to it is refused unless the port is granted. The look is one, before the
+/// attempt: a listener closed between the look and the attempt leaves the attempt to the operating
+/// system, which refuses it (`nil`) unless another program took the port in that moment.
+pub fn connectable(addr: SocketAddr, pool: &ServicePool) -> Result<SocketAddr, HostError> {
+    if pool.grants_connect(addr) || (addr.ip().is_loopback() && pool.listens_on(addr)) {
+        Ok(addr)
+    } else {
+        Err(HostError::Io(CONNECT_NOT_GRANTED.to_string()))
     }
 }
 
-/// Why `netConnect` refuses a port (the branch TESSERA's decision T32): the primitive fails, and
-/// `NetSocket class >> primConnect:timeout:` signals `NetError` naming the same rule.
-pub const CONNECT_NOT_GRANTED: &str = "connecting to this port is not granted to this image: it connects to the ports its own open listeners are bound to and to those manytalk run --connect grants";
+/// Why `netConnect` refuses an address (the branch TESSERA's decisions T32 and T70): the primitive
+/// fails, and `NetSocket class`'s body signals `NetError` naming the same rule.
+pub const CONNECT_NOT_GRANTED: &str = "connecting to this address and port is not granted to this image: it connects to the loopback ports its own open listeners are bound to and to what manytalk run --connect grants";
 
 /// Why the `data*` primitives are refused without a data directory (ADR-T01 F row H5): the
 /// primitive fails, and `SystemData`'s body signals `SystemDataError`.
@@ -744,6 +737,13 @@ impl NetPool {
         self.get(sched).pool().admit_listens(rule);
     }
 
+    /// Grants the image the addresses of `reach` (the branch TESSERA's decisions T32 and T70;
+    /// [`mt_net::ServicePool::grant`]): `manytalk run`'s `--listen` and `--connect`, before anything
+    /// runs.
+    pub fn grant(&self, sched: &Arc<Scheduler>, reach: Reach) {
+        self.get(sched).pool().grant(reach);
+    }
+
     fn get(&self, sched: &Arc<Scheduler>) -> &SyncNet {
         self.0.get_or_init(|| {
             let sched = Arc::clone(sched);
@@ -851,12 +851,16 @@ impl CliHost {
                 listener: self.held(arg(1)?)?,
                 timeout: timeout(heap, arg(2)?)?,
             },
-            // ADR-T01 F row H4: the port is the only address the image names (ADR-008), and
-            // it must be granted (T32: an own listener's, or `run --connect`'s).
-            "netConnect" => Operation::Connect {
-                addr: self.connect_address(arg(1)?)?,
-                timeout: timeout(heap, arg(2)?)?,
-            },
+            // ADR-T01 F row H4: what it connects to must be granted (T32, T70: an own listener's
+            // port, or what `run --connect` names).
+            "netConnect" => {
+                let (addr, timeout) = self.connect_arguments(heap, args)?;
+                Operation::Connect { addr, timeout }
+            }
+            "netConnectBegin" => {
+                let (addr, timeout) = self.connect_arguments(heap, args)?;
+                Operation::Begin { addr, timeout }
+            }
             "netRead" => Operation::Read {
                 connection: self.held(arg(1)?)?,
                 max: usize::try_from(integer(arg(2)?)?).map_err(|_| HostError::Unsupported)?,
@@ -1006,12 +1010,26 @@ impl CliHost {
         crate::trust::operation(grant, heap, op, args)
     }
 
-    /// The address of the port `oop` names, 1 to 65535, when `netConnect` may connect to it
-    /// ([`HostSettings::connectable`]; the branch TESSERA's decision T32); refused before any
-    /// attempt otherwise.
-    fn connect_address(&self, oop: Oop) -> Result<std::net::SocketAddr, HostError> {
-        self.settings
-            .connectable(connect_port(oop)?, self.net().pool())
+    /// Where a connect goes and how long it is tried, from `args` of `netConnect` (`args[0]` the
+    /// receiver): a port of `127.0.0.1`, or an address and a port, the port 1 to 65535; then the
+    /// time. Refused before any attempt when it is not granted ([`connectable`]).
+    fn connect_arguments(
+        &self,
+        heap: &Heap,
+        args: &[Oop],
+    ) -> Result<(SocketAddr, Option<Duration>), HostError> {
+        let (addr, millis) = match args {
+            [_, port, millis] => (loopback(connect_port(*port)?), *millis),
+            [_, address, port, millis] => (
+                SocketAddr::new(address_of(heap, *address)?, connect_port(*port)?),
+                *millis,
+            ),
+            _ => return Err(HostError::Unsupported),
+        };
+        Ok((
+            connectable(addr, self.net().pool())?,
+            timeout(heap, millis)?,
+        ))
     }
 
     /// The handle `oop` names, when the caller holds it ([`NetOwners`]; slice WS-MV3b, its
@@ -1089,6 +1107,7 @@ impl CliHost {
             Outcome::Carrying(Carrying::Handshaking) => Ok(nil),
             Outcome::Carrying(Carrying::Secured) => small(1),
             Outcome::Carrying(Carrying::Plain) => small(0),
+            Outcome::Carrying(Carrying::NotMade) => small(2),
             Outcome::Binding(binding) => self.byte_array(heap, roots, &binding),
             Outcome::Ready(places) => {
                 let places: Vec<u8> = places.into_iter().flat_map(u16::to_be_bytes).collect();
@@ -1195,10 +1214,16 @@ fn connect_port(oop: Oop) -> Result<u16, HostError> {
     }
 }
 
-/// `127.0.0.1` at `port`: the one address `netConnect` reaches, as `netListen` binds it
-/// (ADR-008).
-fn loopback(port: u16) -> std::net::SocketAddr {
-    std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port))
+/// `127.0.0.1` at `port`: what a port without an address names (ADR-008).
+pub(crate) fn loopback(port: u16) -> SocketAddr {
+    SocketAddr::from((Ipv4Addr::LOCALHOST, port))
+}
+
+/// The address `oop` names, a String such as `192.0.2.7` or `2001:db8::7`: a literal one that one
+/// machine has ([`mt_net::parse_address`]); anything else fails the primitive.
+fn address_of(heap: &Heap, oop: Oop) -> Result<IpAddr, HostError> {
+    let text = CliHost::text_of(heap, oop)?;
+    mt_net::parse_address(&text).map_err(HostError::Io)
 }
 
 fn millis(oop: Oop) -> Result<u64, HostError> {
@@ -1643,8 +1668,16 @@ impl Host for CliHost {
         let nil = heap.nil();
         match op {
             "netListen" => {
-                let port = u16::try_from(integer(arg(1)?)?).map_err(|_| HostError::Unsupported)?;
-                let (listener, _) = self.net().listen_loopback(port).map_err(io)?;
+                let port = |oop| u16::try_from(integer(oop)?).map_err(|_| HostError::Unsupported);
+                // Beyond loopback the pool binds what was granted alone (T70).
+                let addr = match args {
+                    [_, number] => loopback(port(*number)?),
+                    [_, address, number] => {
+                        SocketAddr::new(address_of(heap, *address)?, port(*number)?)
+                    }
+                    _ => return Err(HostError::Unsupported),
+                };
+                let (listener, _) = self.net().listen(addr).map_err(io)?;
                 // The caller that bound the listener holds it (slice WS-MV3b).
                 self.settings
                     .net_owners
@@ -1676,8 +1709,7 @@ impl Host for CliHost {
             // ADR-T01 F row H4: a process outside the scheduler connects synchronously, under
             // the same grant (T32).
             "netConnect" => {
-                let addr = self.connect_address(arg(1)?)?;
-                let timeout = timeout(heap, arg(2)?)?;
+                let (addr, timeout) = self.connect_arguments(heap, args)?;
                 match self.net().connect(addr, timeout).map_err(io)? {
                     Some(connection) => {
                         self.settings
@@ -1814,9 +1846,9 @@ impl Host for CliHost {
                 let outcome = self.net().hosted(operation).map_err(io)?;
                 self.answer(heap, roots, outcome)
             }
-            // ADR-T01 F rows H7 and H8, slice tessera-carrier, likewise.
-            op if CARRIER_OPERATIONS.contains(&op) => {
-                let operation = self.carrier_operation(heap, op, args)?;
+            // ADR-T01 F rows H7 and H8, slice tessera-carrier, and row H4's amendment, likewise.
+            op if CARRIER_OPERATIONS.contains(&op) || op == "netConnectBegin" => {
+                let operation = self.operation(heap, op, args)?;
                 let outcome = self.net().carried(operation).map_err(io)?;
                 self.answer(heap, roots, outcome)
             }
@@ -2071,7 +2103,6 @@ mod tests {
         // is refused with the rule's error, never `nil`.
         let patient = Some(Duration::from_secs(5));
         let net = SyncNet::new(2);
-        let settings = HostSettings::default();
         let refused = Err(HostError::Io(CONNECT_NOT_GRANTED.to_string()));
         // Another program's listener on loopback, and a port nothing listens on.
         let outside = std::net::TcpListener::bind(loopback(0)).unwrap();
@@ -2081,12 +2112,12 @@ mod tests {
             .local_addr()
             .unwrap()
             .port();
-        assert_eq!(settings.connectable(outside_port, net.pool()), refused);
-        assert_eq!(settings.connectable(closed_port, net.pool()), refused);
+        assert_eq!(connectable(loopback(outside_port), net.pool()), refused);
+        assert_eq!(connectable(loopback(closed_port), net.pool()), refused);
         // An own listener, without a grant.
         let (listener, own_port) = net.listen_loopback(0).unwrap();
         assert_eq!(
-            settings.connectable(own_port, net.pool()),
+            connectable(loopback(own_port), net.pool()),
             Ok(loopback(own_port))
         );
         let client = net.connect(loopback(own_port), patient).unwrap();
@@ -2094,22 +2125,32 @@ mod tests {
         net.close(client.unwrap()).unwrap();
         // Closed since: refused, unless granted.
         net.close(listener).unwrap();
-        assert_eq!(settings.connectable(own_port, net.pool()), refused);
+        assert_eq!(connectable(loopback(own_port), net.pool()), refused);
         // Granted ports: reached; one nothing listens on answers `nil`, as before T32.
-        settings
-            .connect_ports
-            .borrow_mut()
-            .extend([outside_port, closed_port]);
-        let addr = settings.connectable(outside_port, net.pool()).unwrap();
+        net.pool().grant(Reach {
+            connect: [loopback(outside_port), loopback(closed_port)].into(),
+            ..Reach::default()
+        });
+        let addr = connectable(loopback(outside_port), net.pool()).unwrap();
         assert_eq!(addr, loopback(outside_port));
         let granted = net.connect(addr, patient).unwrap();
         assert!(granted.is_some(), "a granted port is reached");
         assert!(outside.accept().is_ok());
         net.close(granted.unwrap()).unwrap();
-        let addr = settings.connectable(closed_port, net.pool()).unwrap();
+        let addr = connectable(loopback(closed_port), net.pool()).unwrap();
         assert_eq!(net.connect(addr, patient).unwrap(), None);
-        // A grant names a port, never an address: the connect reaches 127.0.0.1 alone.
-        assert!(addr.ip().is_loopback() && addr.port() == closed_port);
+        // A grant names an address and a port: the same port at another address is refused.
+        let elsewhere = SocketAddr::new("192.0.2.7".parse().unwrap(), closed_port);
+        assert_eq!(connectable(elsewhere, net.pool()), refused);
+        // An own listener admits a connect on loopback alone (T70): the same listener, its address
+        // held to what holds beyond loopback, is told apart by the pool, which asks for a grant.
+        let (_listener, own_port) = net.listen_loopback(0).unwrap();
+        net.pool().expose(loopback(0).ip());
+        let addr = connectable(loopback(own_port), net.pool()).unwrap();
+        assert_eq!(
+            net.connect(addr, patient).unwrap_err().kind,
+            mt_net::NetErrorKind::RemoteBindingRefused
+        );
     }
 
     #[test]

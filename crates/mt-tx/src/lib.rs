@@ -419,7 +419,8 @@ mod tests {
         // `trustVerify`, the check of a signature, pure (transactional), in the third column;
         // slice tessera-carrier (ADR-T01 F rows H7 and H8): the seven on secured connections, on
         // many connections and on pending places, `netSecure`, `netCarrier`, `netExporter`,
-        // `netRekey`, `netReady`, `netPending` and `netOpened`, external effects (forbidden).
+        // `netRekey`, `netReady`, `netPending` and `netOpened`, external effects (forbidden);
+        // slice tessera-network (row H4's amendment): `netConnectBegin`, likewise.
         // Slice WS-Y3 (ADR-037 D, E.3): `collectLocalGarbage` and `localSpaceStats`, the
         // process-local young space's collection on request and its counters, diagnostics.
         // Slice WS-E11 (ADR-019 N, ADR-036 as amended): `transactionStats` and `jitStats`, the
@@ -435,7 +436,7 @@ mod tests {
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 357);
+        assert_eq!(entries.len(), 358);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -444,7 +445,7 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 50),
-                ("forbidden", 122),
+                ("forbidden", 123),
                 ("transactional", 185),
             ])
         );

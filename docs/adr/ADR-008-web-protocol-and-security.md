@@ -62,6 +62,8 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
   survived only as an internal parameter of `mt-net`'s listen operation that no caller passed;
   it was removed on 2026-10-18 at the administrator's request, so `mt-net` refuses every address
   other than loopback unconditionally (SECURITY.md); remote use returns with the TLS question below.
+  (Amended 2026-12-24, on the branch TESSERA: `serve` and `mcp` bind loopback alone, as ever. `run`
+  may be granted other addresses, whose connections carry no plain byte: the last amendment.)
   (Amended 2026-10-17: the original text carried the token in the URL fragment, which the server
   never sees; moving it to the query lets the server gate the page as well.)
   *Amendment (D42, slice WS-E9.0, 2026-10-29):* besides the token, every tool session has an
@@ -1541,3 +1543,42 @@ primitive of this slice allows another address (T70's addresses are a slice of t
   a secured listener sends. Its errors end the connection they arose on and no other.
 
 The rest is ADR-T01's implementation notes of slice 7c.
+
+## Amendment (ADR-T01 F row H8; slice tessera-network, branch TESSERA, 2026-12-24): what may listen where
+
+`manytalk run` can be told of addresses beyond loopback, one by one (the branch's decision T70). This
+amends the two amendments above, "loopback only", for `run` alone.
+
+| | listens on | connects to |
+|---|---|---|
+| `serve`, `mcp`, `test` and every other command | `127.0.0.1` | its own loopback listeners |
+| `run` | `127.0.0.1`, and each `--listen <address>:<port>` | its own loopback listeners, each `--connect <port>` on loopback, and each `--connect <address>:<port>` |
+
+- **A grant is an address with a port, written out.** The address is a literal IPv4 or IPv6 one, the
+  IPv6 one in brackets. No name is resolved, since a name says who answers it today and the grant is
+  to say where the bytes go. Refused are also what stands for several machines or for all addresses
+  of one (`0.0.0.0`, `::`, multicast, broadcast), a zone index, an IPv4 address mapped into IPv6, and
+  port 0. Each ends the command with exit status 2 and one sentence before the image loads. The
+  address is compared and not its text, so two spellings of one address are one grant.
+- **`mt-net` keeps the rule, and not the image.** The pool holds the grants (`Reach`) from the
+  process's start. It refuses every other address before it binds anything or sends a packet, and no
+  primitive changes the grants.
+- **No plain byte leaves loopback.** A connection of which either end is not a loopback address takes
+  nothing but a carrier: until `netSecure`, a read, a write and a shutdown fail and close it, and its
+  peer has received nothing. That is decided when the connection enters the handle table, from its two
+  addresses, for those the image made and those it accepted alike. So an error in the image's code
+  can lose a connection, but cannot send anything in the clear.
+- **What it does not say.** The carrier does not tell who the other end is, as before. An address
+  gives nobody a role: whoever reaches the port may try, and TESSERA's opening decides over the
+  channel's binding (TESSERA §6.5.3, §6.5.4). The pending places bound what the others hold.
+- **`serve` and `mcp` stay on loopback.** What they offer is the whole image, to whoever holds one
+  token: evaluation, code, files. A browser that came from another machine would need a certificate it
+  can judge, and the token, the `Host` and the `Origin` checks were designed for a page on the same
+  machine. TESSERA needs neither command beyond loopback: its processes are `run`'s. The open question
+  of TLS for remote development stays open.
+- **Every system asks in its own way** when a program first listens on a network address (the macOS
+  and the Windows firewall). ManyTalk changes no setting of either.
+
+`netConnectBegin` came with it: a connection that is begun and answered at once, since a peer beyond
+loopback may take a round trip to answer, or never answer. The rest is ADR-T01's implementation notes
+of slice 7l.

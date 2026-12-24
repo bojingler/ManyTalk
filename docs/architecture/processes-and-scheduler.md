@@ -413,14 +413,23 @@ package directories' Tonel files (`mt_net::sources`; ADR-021 D.6). A removal is 
 what to delete by hand.
 
 **Outgoing connections, the data directory and the keys** (branch TESSERA; ADR-T01 F rows H4, H5
-and H8; ADR-008's and ADR-021's amendments; the branch's decisions T32, T48 and T69). More of the
+and H8; ADR-008's and ADR-021's amendments; the branch's decisions T32, T48, T69 and T70). More of the
 host's grants ([part 1](layers.md#the-crates)) reach `mt-net`'s blocking-service pool beside `fileRead`
 and `fileWrite`, all external effects refused inside a transaction:
 
-- **`netConnect`** (`Operation::Connect`) connects to `127.0.0.1` alone, at a port the host admits
-  before any attempt — one an open listener of the pool is bound to (`ServicePool::listens_on`),
-  or one granted at the start — and enters the connection in the handle table as an accepted one,
-  held by the process that connected. A refusal, or a connection not made in time, answers `nil`.
+- **`netConnect`** (`Operation::Connect`) connects to a place that the host admits before any attempt
+  (`connectable`): a loopback port that one of the pool's open listeners is bound to, or an address
+  with a port granted at the start (`ServicePool::grant`, `mt_net::Reach`; slice tessera-network),
+  without which the pool itself refuses whatever is beyond loopback. It enters the connection in
+  the handle table as an accepted one, held by the process that connected. A refusal, or a connection
+  not made in time, answers `nil`. `netListen` binds loopback, or an address granted for it.
+- **`netConnectBegin`** (`Operation::Begin`, `pool/attempt.rs`) answers the handle at once and makes
+  the connection on a thread of its own, at most 64 at a time: over a network an attempt takes a round
+  trip, or its whole time where nobody answers, and a loop that keeps connections to several machines
+  can wait for none. The handle takes a carrier, is waited for and is closed as a connection's is.
+  Whichever operation comes next puts the connection made in its place and starts its handshake. One
+  that was refused, or not made in its time, is a connection that failed: `netReady` reports it, and
+  `netCarrier` tells it from a handshake that failed.
 - **The data directory's seven operations** (`Operation::Data`, `mt_net::data`) append with or
   without a sync, read a range of at most 16 MiB, size, list, delete, replace atomically — a
   temporary file beside the target, synced, renamed over it, the directory synced — and truncate.
@@ -436,10 +445,12 @@ and `fileWrite`, all external effects refused inside a transaction:
   host lends through `Host::trust_verify`, and runs where it is sent, in a transaction too.
 
 **Secured connections, one wait for many, pending places** (branch TESSERA; ADR-T01 F rows H7 and H8,
-slice tessera-carrier; ADR-008's amendment). Seven operations more on the handle table's connections:
+slice tessera-carrier; ADR-008's amendments). Seven operations more on the handle table's connections:
 
 - **The line** (`mt-net`'s `pool/secured.rs`). A connection is plain until `netSecure` gives it a
-  carrier, which it refuses once a byte was read or written or while an operation runs on it.
+  carrier, which it refuses once a byte was read or written or while an operation runs on it. A
+  connection of which one end is no loopback address is never plain: until it has its carrier, a
+  read, a write or a shutdown fails and closes it (`Line`'s `exposed`; slice tessera-network).
   `netRead`, `netWrite`, `netShutdown` and `netClose` then go through the carrier. One lock a
   connection covers the carrier and the socket together, so records leave in the order they were
   sealed and a record the socket took in part is finished before the next. It is held only for

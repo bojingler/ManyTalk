@@ -22,7 +22,8 @@ interpreter whose algorithms the host lends (`mt_interp::Host::trust_verify`). A
 of ADR-T01 F rows H7 and H8 (slice tessera-carrier): `netSecure`, `netCarrier`, `netExporter` and
 `netRekey` on a connection that carries its bytes through TLS 1.3, `netReady`, one wait for many
 connections, and `netPending` and `netOpened`, the places of connections that have not opened yet,
-all `mt-net`'s, the carrier lent by the CLI's host from `mt-trust`. Columns as in the kernel's primitive
+all `mt-net`'s, the carrier lent by the CLI's host from `mt-trust`; and, from slice tessera-network,
+`netConnectBegin` (row H4's amendment), a connection that is begun and answered at once. Columns as in the kernel's primitive
 documentation: name, arguments, semantics, failure, effect category (§30.1).
 
 ## Conventions
@@ -31,7 +32,8 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   valid. A handle is valid from the primitive that answers it until `netClose` on it; any
   other use fails. Wrappers: `NetListener` (listener handles), `NetSocket` (connection handles).
 - **Holders** (slice WS-MV3b, its review's M1): a handle is held by the caller that opened
-  (`netListen`), accepted (`netAccept`), connected (`netConnect`, on the branch TESSERA) or
+  (`netListen`), accepted (`netAccept`), connected (`netConnect`, `netConnectBegin`, on the branch
+  TESSERA) or
   claimed (`netClaim`) it — an actor's turns as the actor, every other process by itself —, and
   every primitive on it from another caller fails before effect, as `stdioReadLine` fails for any
   process but the channel's. A holder passes a handle on with `netHandOver`, whose key the
@@ -79,12 +81,22 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   read are the ones the host compares every `fileWrite` into the root with: a file changed since
   the image read or wrote it is refused with a conflict, and in a process that serves the project
   read-only (another process holds its lock, K6 (b)) every write is refused.
-- **Address policy** (ADR-008, SECURITY.md): `netListen` binds `127.0.0.1` only, `netConnect`
-  (on the branch TESSERA, ADR-T01 F row H4) connects to `127.0.0.1` only — its port is the only
-  address the image names —, and `mt-net` refuses every address other than loopback for either
-  (`RemoteBindingRefused`); no switch allows one. `netConnect` reaches a port only when it is
-  granted (the branch's decision T32): one of the image's own open listeners is bound to it, or
-  `manytalk run --connect <port>` named it; every other command grants no port.
+- **Address policy** (ADR-008, SECURITY.md): `netListen` with a port binds `127.0.0.1`, and
+  `netConnect` with a port (on the branch TESSERA, ADR-T01 F row H4) connects to it. `netConnect`
+  reaches a port only when it is granted (the branch's decision T32): one of the image's own open
+  listeners is bound to it, or `manytalk run --connect <port>` named it; every other command grants
+  no port.
+- **Addresses beyond loopback** (on the branch TESSERA; its decision T70, slice tessera-network):
+  `netListen`, `netConnect` and `netConnectBegin` take an **address** before the port, a `String`: a
+  literal IPv4 or IPv6 one without brackets, never a name, an address for several machines or all of
+  one's own, one with a zone index, or an IPv4 one mapped into IPv6. Beyond loopback the image
+  listens only where `manytalk run --listen <address>:<port>` named the address with the port, and
+  connects only where `--connect <address>:<port>` did; `mt-net` refuses every other address before
+  anything is bound or sent (`RemoteBindingRefused`), and every other command grants none. A
+  connection whose own or peer address is not loopback carries **no plain byte**: until `netSecure`
+  every `netRead`, `netWrite` and `netShutdown` on it fails and closes it, the peer having received
+  nothing. `netCarrier`, `netReady` and `netOpened` pass no byte and work before it. Nothing in the
+  image can change this.
 - **The data directory** (on the branch TESSERA; ADR-T01 F row H5, slice tessera-hood-data): the
   seven `data*` primitives reach one directory, the one `manytalk run --data-dir <dir>` grants —
   made when it is missing, opened when the process starts and held open — or, under `manytalk
@@ -138,19 +150,20 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
 
 | Name | Arguments | Semantics | Failure | Effect category |
 |---|---|---|---|---|
-| `netListen` | `port` (0–65535; 0 = any free port) | Binds `127.0.0.1:port` and answers the listener handle. | Port in use or not permitted → `NetError`. | external effect |
+| `netListen` | `port` (0–65535; 0 = any free port); on the branch TESSERA also `address`, `port` | Binds `127.0.0.1:port`, or `port` of the address (above; slice tessera-network), and answers the listener handle. | Port in use or not permitted, an address that is not literal, not this machine's or not granted, port 0 beyond loopback → `NetError`. | external effect |
 | `netLocalPort` | `listener` | Answers the port the listener is bound to (needed after `netListen` with port 0). | Not an open listener → `NetError`. | external effect |
 | `netAccept` | `listener`, `ms` or `nil` | Waits for a connection and answers its connection handle; answers `nil` when the timeout passes first. | Listener closed meanwhile → `NetError`. | external effect (suspends) |
-| `netConnect` | `port` (1–65535), `ms` or `nil` | On the branch TESSERA (ADR-T01 F row H4; slice tessera-hood-connect): when the port is granted (the branch's decision T32; slice tessera-hood-grant) — a port one of the image's own open listeners is bound to, whichever of its processes bound it, from `netListen` until `netClose`, or one `manytalk run --connect <port>` named —, connects to `127.0.0.1:port` and answers the connection handle, held by the caller and served by every primitive on a connection as an accepted one is; answers `nil` when the connection is refused — nothing listens on the port, or the attempt is reset, as macOS resets some on a listener whose backlog is full — or is not made within `ms` (attempts of at most 25 ms each, the first made even for 0) or, for `nil`, within the operating system's own limit (one blocking attempt, 75 s by default on macOS): a peer that is down is normal. The port is the only address the image names: no other host can be reached. Inside a transaction the effect gate signals `TransactionEffectError` before any effect. | A port not granted — another program's listener, a port nothing listens on, an own listener's closed since — fails before any attempt, never `nil`; so do a port outside 1–65535 and a timeout that is no `SmallInteger` ≥ 0 or `nil`; no descriptor or ephemeral port left fails the attempt → `NetError`, whose text names the wrong argument, else the grant's rule. | external effect (suspends) |
+| `netConnect` | `port` (1–65535), `ms` or `nil`; or `address`, `port`, `ms` or `nil` | On the branch TESSERA (ADR-T01 F row H4; slice tessera-hood-connect): when the port is granted (the branch's decision T32; slice tessera-hood-grant) — a port one of the image's own open listeners is bound to, whichever of its processes bound it, from `netListen` until `netClose`, or one `manytalk run --connect <port>` named —, connects to `127.0.0.1:port` and answers the connection handle, held by the caller and served by every primitive on a connection as an accepted one is; answers `nil` when the connection is refused — nothing listens on the port, or the attempt is reset, as macOS resets some on a listener whose backlog is full — or is not made within `ms` (attempts of at most 25 ms each, the first made even for 0) or, for `nil`, within the operating system's own limit (one blocking attempt, 75 s by default on macOS): a peer that is down is normal. With an address (above; slice tessera-network) the same to `port` of the address, where `--connect <address>:<port>` granted it. Inside a transaction the effect gate signals `TransactionEffectError` before any effect. | A port not granted — another program's listener, a port nothing listens on, an own listener's closed since — fails before any attempt, never `nil`; so do a port outside 1–65535 and a timeout that is no `SmallInteger` ≥ 0 or `nil`; no descriptor or ephemeral port left fails the attempt → `NetError`, whose text names the wrong argument, else the grant's rule. | external effect (suspends) |
+| `netConnectBegin` | `address`, `port` (1–65535), `ms` or `nil` | On the branch TESSERA (row H4's amendment; slice tessera-network): begins the connection that `netConnect` makes, under the same grant, and answers its handle at once. The handle is a connection's: `netSecure` may follow at once and answers `nil` whatever becomes of the connection, whose handshake begins when it is made; `netRead` and `netWrite` wait for it within their own time; `netClose` gives it up. `netReady` reports it when its handshake is over, or, without a carrier, when it is made; and when it was refused or not made within `ms`, which `netCarrier` answers as `2` and every other primitive as a failure. Each is made on a thread of its own, at most 64 at a time. | As `netConnect` before an attempt; 64 being made already → `NetError`. | external effect |
 | `netRead` | `connection`, `max` (1–1 048 576), `ms` or `nil` | Answers a `ByteArray` of 1 to `max` bytes as soon as any arrive; an empty `ByteArray` at end of file; `nil` when the timeout passes first. | Closed handle, reset connection, `max` out of range → `NetError`. | external effect (suspends) |
 | `netWrite` | `connection`, `ByteArray`, `ms` or `nil` | Sends the bytes and answers how many were sent; fewer than the size only when the timeout passes. On Windows a send that times out fails instead and shuts the connection down, since Windows does not say how many of its bytes left, and `nil` means 30 s (ADR-024 B.12). Bytes the process may not read signal `OwnershipError` first. | Peer gone, closed handle, on Windows a send timed out → `NetError`. | external effect (suspends) |
 | `netShutdown` | `connection` | Closes the sending direction; the peer reads end of file. | Closed handle → `NetError`. | external effect |
 | `netClose` | `handle` | Releases a listener or connection and wakes any operation blocked on it (which then fails). | Unknown handle → `NetError`. | external effect |
 | `netSecure` | `connection`, `role` (`#initiator` or `#responder`, a `Symbol` or `String`) | On the branch TESSERA (ADR-T01 F row H8; slice tessera-carrier): from now on the connection carries every byte through TLS 1.3, this side its client (`#initiator`) or its server; answers `nil` at once, the handshake begun. | A byte of the connection was read or written before, or a primitive reads or writes it now; it is secured already; another role; closed handle → `NetError`. | external effect |
-| `netCarrier` | `connection` | How far the connection's carrier is, taken further by what has arrived: `nil` while the handshake runs, `1` once it is over, `0` for a connection that has none (slice tessera-carrier). | The handshake failed, or the carrier did later; closed handle → `NetError`. | external effect |
+| `netCarrier` | `connection` | How far the connection's carrier is, taken further by what has arrived: `nil` while the handshake runs, `1` once it is over, `0` for a connection that has none (slice tessera-carrier), `2` for one that `netConnectBegin` began and that was not made. | The handshake failed, or the carrier did later; closed handle → `NetError`. | external effect |
 | `netExporter` | `connection`, `context` (a `ByteArray` of 48 bytes) | The connection's binding for the context, a `ByteArray` of 48 bytes: TLS 1.3's exporter under R9.4's label, the same at both ends and at no other connection (slice tessera-carrier). Not a secret of the carrier: it opens nothing. | The handshake is not over, the carrier failed, the connection is not secured, a context of another length, closed handle → `NetError`. | external effect |
 | `netRekey` | `connection` | Changes the keys of both directions (`KeyUpdate`) and answers `nil`; the carrier does it by itself every 2^24 records. After 16 of them with nothing written in between a further one changes nothing (slice tessera-carrier). | As `netExporter`. | external effect |
-| `netReady` | `handles` (an `Array` of at most 1,200 connections and listeners), `ms` or `nil` | Waits for the first of them that has something, and answers all that have: a `ByteArray` of two bytes each, the higher first, the handle's place in the `Array` from 0, in the order of the places; empty when the timeout passes, `0` only looks (ADR-T01 F row H7; slice tessera-carrier). A connection has something when a `netRead` would answer at once: bytes, its end, or its failure; a secured one also when its handshake is over and no primitive has seen it yet, but not for part of a record. A handle that is not open has something: its end. A listener has something when a connection waits in its backlog and, under `netPending`, a place is free. One pool thread waits, whatever their number. | A handle another process holds, more than 1,200, a listener under a server's admission → `NetError`. | external effect (suspends) |
+| `netReady` | `handles` (an `Array` of at most 1,200 connections and listeners), `ms` or `nil` | Waits for the first of them that has something, and answers all that have: a `ByteArray` of two bytes each, the higher first, the handle's place in the `Array` from 0, in the order of the places; empty when the timeout passes, `0` only looks (ADR-T01 F row H7; slice tessera-carrier). A connection has something when a `netRead` would answer at once: bytes, its end, or its failure; a secured one also when its handshake is over and no primitive has seen it yet, but not for part of a record; one that `netConnectBegin` began as its row says. A handle that is not open has something: its end. A listener has something when a connection waits in its backlog and, under `netPending`, a place is free. One pool thread waits, whatever their number. | A handle another process holds, more than 1,200, a listener under a server's admission → `NetError`. | external effect (suspends) |
 | `netPending` | `listener`, `places` (1–1 024), `ms` (1–600 000) | Holds the connections the listener accepts from now on to the rule (above) and answers `nil`; the same rule again changes nothing (ADR-T01 F row H7; slice tessera-carrier). | Another rule stands, a number out of range, a listener under a server's admission, not an open listener → `NetError`. | external effect |
 | `netOpened` | `connection` | The connection has opened: it gives its pending place back, if it holds one, and has no deadline any more; answers `nil` (slice tessera-carrier). | The pool closed it at its deadline, closed handle → `NetError`. | external effect |
 | `netHandOver` | `handle` | Answers a fresh key — 32 hex digits of 16 bytes of operating-system entropy, a `ByteArray` — that hands the handle over to the caller that claims it; a later key replaces an earlier one (slice WS-MV3b). | Not the caller's handle → `NetError`. | external effect |
@@ -195,7 +208,7 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
 | Class | Primitives |
 |---|---|
 | `NetListener` | `netListen`, `netLocalPort`, `netAccept`, `netClose`, `netPending` (on the branch TESSERA) |
-| `NetSocket` | `netConnect` (on the branch TESSERA), `netRead`, `netWrite`, `netShutdown`, `netClose`, `netHandOver`, `netClaim`; on the branch TESSERA `netSecure`, `netCarrier`, `netExporter`, `netRekey`, `netReady`, `netOpened` |
+| `NetSocket` | `netConnect`, `netConnectBegin` (on the branch TESSERA), `netRead`, `netWrite`, `netShutdown`, `netClose`, `netHandOver`, `netClaim`; on the branch TESSERA `netSecure`, `netCarrier`, `netExporter`, `netRekey`, `netReady`, `netOpened` |
 | `SystemClock` | `clockMonotonicMillis`, `clockContinuousMicros` (on the branch TESSERA), `clockWallMillis`, `clockSleepMillis` |
 | `SystemChange` (`System`, slice WS-MV1) | `clockWallMillis` (a change record's time) |
 | `SystemEntropy` | `entropyBytes` |

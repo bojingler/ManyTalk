@@ -48,7 +48,7 @@ manytalk --help | -h | --version | -V
 | `build` | Compiles the corpus into an image: lower, run the boot phase (`Smalltalk bootstrap`), save; with further roots or `--project`, an application's image ([below](#application-projects)) | `<corpus-dir> [<root>…] -o <image>`, `--project <dir>` | [ADR-009](adr/ADR-009-bootstrap-phases-and-native-corpus.md), [ADR-035 B](adr/ADR-035-claude-code-mcp.md) |
 | `inspect` | Describes an image (header, segments, classes, primitives, …) or, given a directory, the corpus's packages and their policies | `<image>` or `<corpus-dir>` | ADR-012 §6, ADR-014 §6, ADR-021 G.2 |
 | `verify` | Recompiles the corpus and compares it with the image's header; with `--fixpoint` the bootstrap fixpoint | `<corpus-dir> [<root>…] <image>`, `--project <dir>` | [ADR-021 B.4, B.5](adr/ADR-021-m7-first-outcome.md), ADR-035 B.3 |
-| `run` | Evaluates an expression, or the image's entry point, in a fresh process and prints the result; with `--no-step-limit` an evaluation that serves until the process is stopped ([below](#run)) | `--eval <expression>`, `[--image] <image>`, `--project <dir>` (with `--build-dir <dir>`), `--no-step-limit`, `--connect <port>`, `--data-dir <dir>`, `--keys-dir <dir>`, `--secrets-dir <dir>` | [ADR-011 A](adr/ADR-011-m2-runtime-interfaces.md), [ADR-T01 F rows H5, H8, H12](adr/ADR-T01-tessera-remote-objects.md) |
+| `run` | Evaluates an expression, or the image's entry point, in a fresh process and prints the result; with `--no-step-limit` an evaluation that serves until the process is stopped ([below](#run)) | `--eval <expression>`, `[--image] <image>`, `--project <dir>` (with `--build-dir <dir>`), `--no-step-limit`, `--connect <port>`, `--connect <address>:<port>`, `--listen <address>:<port>`, `--data-dir <dir>`, `--keys-dir <dir>`, `--secrets-dir <dir>` | [ADR-011 A](adr/ADR-011-m2-runtime-interfaces.md), [ADR-T01 F rows H5, H8, H12](adr/ADR-T01-tessera-remote-objects.md) |
 | `test` | Runs the image's SUnit tests, one process per test and seed, the run granted a scratch data directory and scratch key directories of its own ([below](#test)); with `--jobs N` in N sessions side by side ([below](#sessions-side-by-side---jobs)) | `--filter`, `--seeds`, `--coverage -o`, `--jobs`, `--timings` | ADR-011 A.1, ADR-022 J row 8, ADR-T01 F rows H5, H8 |
 | `serve` | Serves the browser tools on 127.0.0.1 and prints their URL; with `--mcp` also the image's MCP endpoint at `/mcp` over Streamable HTTP, with a token of its own ([below](#the-mcp-endpoint-at-mcp)) | `--port`, `--open`, `--sources-dir`, `--token-file`, `--mcp` (with `--mcp-token-file`, `--mcp-tools`, `--watch`, `--approval`) | [ADR-008](adr/ADR-008-web-protocol-and-security.md), ADR-021 D.6, G.4, [ADR-035 C.5, D.3](adr/ADR-035-claude-code-mcp.md) |
 | `mcp` | Serves the image's MCP endpoint over standard input and standard output, for Claude Code or another MCP client; with a project, its image built afresh and its sources root the endpoint's write grant ([below](#mcp)); `mcp header` prints the `Authorization` header of a `serve --mcp` for a client's headers helper | `--project <dir>` or `--image <image>`, `--web-port`, `--token-file`, `--open`, `--browser`, `--trace-file`, `--mcp-tools`, `--watch`, `--approval`, `--list-tools`; `header --token-file <file>` or `header --port <n>` | [ADR-035 C.3, D.3](adr/ADR-035-claude-code-mcp.md), D127 |
@@ -937,6 +937,8 @@ fresh process and prints the result's `printString` from inside that process. `m
 | `--build-dir <dir>` | With `--project`: builds the project's image into `<dir>/<name>.mtimage`, the directory made when it is missing, instead of `<project>/build/<name>.mtimage`; with `--image` or without `--project` a usage error ([ADR-T01 F row H12](adr/ADR-T01-tessera-remote-objects.md)) |
 | `--no-step-limit` | Runs the evaluation without the step budget: it ends when it answers, fails or deadlocks, or when the process is stopped ([below](#a-long-running-process)) |
 | `--connect <port>` | Grants `netConnect` the loopback port `<port>`, 1 to 65535; repeatable. Without a grant the image connects only to the ports its own open listeners are bound to, and every other port signals `NetError` before any attempt; any other value is a usage error, and no other command takes the option ([below](#connecting-out)) |
+| `--connect <address>:<port>` | On the branch TESSERA: grants a connection to `<port>` at the address of another machine; repeatable. The address is a literal IPv4 or IPv6 one, `192.0.2.7:7401` or `[2001:db8::7]:7401`; anything else is a usage error before the image loads ([below](#beyond-loopback)) |
+| `--listen <address>:<port>` | On the branch TESSERA: grants a listener on `<port>` of one address of this machine, written as for `--connect`; repeatable. Without it the image listens on loopback alone. No other command takes it ([below](#beyond-loopback)) |
 | `--data-dir <dir>` | Grants the image the directory `<dir>` to read and write files in, through `SystemData`, on the branch TESSERA: made when it is missing, opened when the process starts and held open, and locked for the process: one process per directory (T48); at most once, and given twice or empty a usage error; a path that cannot be a directory, or one another process holds, exits 1 before the image loads ([below](#a-data-directory)) |
 | `--keys-dir <dir>` | Grants the image the directory `<dir>` of private keys, which it makes, uses and destroys by name through `SystemTrust` and never reads, on the branch TESSERA: made when it is missing, for its user alone, and locked for the process; at most once, and given twice or empty a usage error; a directory that others may enter, another user's, one another process holds, the secrets' own, or one in or around the data directory exits 1 before the image loads ([below](#keys-and-secrets)) |
 | `--secrets-dir <dir>` | Grants the image the directory `<dir>` of enrollment secrets, under the same rules |
@@ -959,7 +961,8 @@ T28):
 
 ```
 manytalk run --project <dir> --kernel <corpus> --build-dir <node-dir> --no-step-limit \
-    [--connect <peer-port>]... [--data-dir <node-data>] [--keys-dir <node-keys>] \
+    [--listen <address>:<port>]... [--connect <peer>]... \
+    [--data-dir <node-data>] [--keys-dir <node-keys>] \
     [--secrets-dir <node-secrets>] --eval '<serve>'
 ```
 
@@ -990,7 +993,7 @@ one of the image's own open listeners is bound to — whichever of its processes
 node's peers, a caller's server. A listener closed since no longer counts: another program may
 bind its port the next moment. Any other port signals `NetError` before any attempt, its text
 naming the rule; never `nil`, which means "refused or not made in time, try again" and which a
-granted port nothing listens on answers. A grant names a port, never an address. `test`, `serve`,
+granted port nothing listens on answers. `test`, `serve`,
 `mcp` and every other command grant no port, so their images reach their own listeners alone. The
 caller of TESSERA's example, with the ports of the identity authority and of a node, and the
 directories that hold its trust and its key:
@@ -1000,6 +1003,33 @@ manytalk run --project <dir> --kernel <corpus> --build-dir <caller-dir>/build \
     --data-dir <caller-dir>/data --keys-dir <caller-dir>/keys --connect 7400 --connect 7411 \
     --eval "TesseraNodeExample exchangeWithNode: 'node-1' port: 7411 authorityPort: 7400"
 ```
+
+#### Beyond loopback
+
+On the branch TESSERA (its decision T70; [ADR-008](adr/ADR-008-web-protocol-and-security.md)'s last
+amendment) `run`, and no other command, can be granted addresses besides loopback:
+
+- **`--listen <address>:<port>`** lets the image listen on that port of that address of this machine
+  (`NetListener class >> onAddress:port:`). Its listeners on loopback need no grant, and one on a
+  network address does not take connections on loopback.
+- **`--connect <address>:<port>`** lets it connect to that port of that address (`NetSocket class >>
+  connectToAddress:port:timeoutMillis:`, and `beginConnectToAddress:port:timeoutMillis:`, which does
+  not wait for the connection).
+
+An address is a literal one. IPv6 stands in brackets: `[2001:db8::7]:7401`. The command refuses, with
+one sentence and exit status 2 before the image loads: a name, since none is resolved; an address for
+several machines or for all of this one's (`0.0.0.0`, `::`, multicast, broadcast); a zone index; an
+IPv4 address mapped into IPv6; a missing address or port, and port 0. Two spellings of one address are
+one grant.
+
+**No plain byte leaves loopback.** On a connection that goes beyond it, every read and write fails and
+closes the connection until `NetSocket >> secureAs:` has given it TLS 1.3, whatever the image's code
+does. TLS does not say who the other end is ([SECURITY.md](../SECURITY.md)); TESSERA proves that over
+the connection. The nodes of a TESSERA group on three machines are in
+[deploying.md](../tessera/docs/deploying.md).
+
+The system's firewall may ask when a process first listens on a network address. ManyTalk changes no
+setting of it.
 
 #### A data directory
 

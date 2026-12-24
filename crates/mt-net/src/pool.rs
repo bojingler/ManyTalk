@@ -27,14 +27,25 @@
 //! attempt is dropped unanswered; `shutdown` may wait for that limit then.
 //!
 //! Connections (ADR-T01 F row H4): [`Operation::Connect`] (`netConnect`) connects to a loopback
-//! address — any other is refused, as a listen is (ADR-008) — and enters the connection in the
-//! handle table as an accepted one is, so that every operation on a connection serves it alike.
+//! address, or to one beyond that the host granted ([`ServicePool::grant`]) — any other is refused,
+//! as a listen is (ADR-008) — and enters the connection in the handle table as an accepted one is,
+//! so that every operation on a connection serves it alike.
 //! A refusal — nothing listens on the port, or the attempt is reset, as macOS resets some attempts
 //! on a listener whose backlog is full — and an attempt not made in time are outcomes, not errors:
 //! a peer that is down is normal, and the caller tries again. Which ports a connect may reach is
 //! the host's policy, as which files a read may is: the CLI's grant (the branch TESSERA's decision
 //! T32) admits the ports the pool's own open listeners are bound to, which
 //! [`ServicePool::listens_on`] answers, and the ports granted when the process started.
+//!
+//! A connection that is begun and answered at once ([`Operation::Begin`], `netConnectBegin`; the
+//! module `attempt`) is for a loop that keeps connections to several machines and can wait for none
+//! of them: its handle is waited for with the others (`netReady`).
+//!
+//! Beyond loopback (the branch TESSERA's decision T70; ADR-008): a connection whose own or peer
+//! address is not a loopback address is one that strangers may read, so it carries no plain byte. It
+//! is secured first, or the first plain operation on it fails and closes it. What reads a
+//! connection before its accept answers it — an admission, an adopted listener's handshake — is
+//! never given one: a listener under either is on loopback.
 //!
 //! On Windows (ADR-024 B.12) a socket's read and write timeouts are not used as on Unix: Windows
 //! documents that a blocking receive or send that times out leaves the connection "in an
@@ -81,17 +92,18 @@
 //! places, each until a deadline the pool keeps itself ([`Operation::Pending`];
 //! [`crate::pending`]).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::net::{self, SocketAddr, TcpListener, TcpStream};
+use std::net::{self, IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::address::Reach;
 use crate::admission::{
     Admission, AdmissionRule, Admitted, descriptor_free, descriptors_exhausted,
 };
@@ -103,12 +115,15 @@ use crate::handshake::Handshake;
 use crate::pending::{Pending, PendingRule, Place};
 use crate::{clock, entropy};
 
+mod attempt;
 mod ready;
 mod secured;
 
+pub use attempt::MAX_ATTEMPTS;
+use attempt::{Attempt, Stage};
 pub use ready::MAX_READY_HANDLES;
 pub use secured::Carrying;
-use secured::Line;
+use secured::{Line, NotPlain};
 
 /// Longest uninterruptible wait inside a worker for reads, writes and sleeps.
 pub const WAIT_SLICE: Duration = Duration::from_millis(25);
@@ -153,10 +168,10 @@ pub struct OperationId(pub u64);
 /// as the image sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operation {
-    /// `netListen` — bind a listening socket. Only a loopback address is bound; any other is
-    /// refused, and no switch allows one (ADR-008, SECURITY.md).
+    /// `netListen` — bind a listening socket, on a loopback address or on one beyond that the host
+    /// granted with its port ([`ServicePool::grant`]); any other is refused (ADR-008, SECURITY.md).
     Listen {
-        /// The address to bind, a loopback address; port `0` asks for an ephemeral port.
+        /// The address to bind; port `0` asks for an ephemeral port, on loopback alone.
         addr: SocketAddr,
     },
     /// `netLocalPort` — the port a listener is bound to.
@@ -171,16 +186,27 @@ pub enum Operation {
         /// How long to wait before answering [`Outcome::AcceptTimedOut`].
         timeout: Option<Duration>,
     },
-    /// `netConnect` — connect to a loopback address (ADR-T01 F row H4). Only a loopback address
-    /// is connected to; any other is refused with [`NetErrorKind::RemoteBindingRefused`], as a
-    /// listen is, and no switch allows one (ADR-008, SECURITY.md). The connection is held in the
-    /// handle table as an accepted one is.
+    /// `netConnect` — connect to a loopback address, or to one beyond that the host granted with its
+    /// port (ADR-T01 F row H4; [`ServicePool::grant`]); any other is refused with
+    /// [`NetErrorKind::RemoteBindingRefused`] before anything is sent, as a listen is (ADR-008,
+    /// SECURITY.md). The connection is held in the handle table as an accepted one is.
     Connect {
-        /// The address, a loopback address with a port from 1 to 65535.
+        /// The address, with a port from 1 to 65535.
         addr: SocketAddr,
         /// How long to try before answering [`Outcome::ConnectTimedOut`]: attempts of at most
         /// [`WAIT_SLICE`] each, the first made even for a timeout of zero; `None` makes one
         /// blocking attempt under the operating system's own limit.
+        timeout: Option<Duration>,
+    },
+    /// `netConnectBegin` — begin a connection to an address that [`Operation::Connect`] may reach, and
+    /// answer its handle at once (ADR-T01 F row H4's amendment, slice tessera-network). The handle is
+    /// a connection's from then on: it is secured, waited for, read and written, and closed, and
+    /// [`Operation::Ready`] reports it when it has failed, and when it is made if no carrier was
+    /// asked for (the module `attempt`). At most [`MAX_ATTEMPTS`] are under way at once.
+    Begin {
+        /// The address, with a port from 1 to 65535.
+        addr: SocketAddr,
+        /// How long to try; `None` leaves it to the operating system's own limit.
         timeout: Option<Duration>,
     },
     /// `netRead` — read up to `max` bytes; `None` waits indefinitely.
@@ -357,6 +383,7 @@ impl Operation {
             Self::LocalPort { .. } => "netLocalPort",
             Self::Accept { .. } => "netAccept",
             Self::Connect { .. } => "netConnect",
+            Self::Begin { .. } => "netConnectBegin",
             Self::Read { .. } => "netRead",
             Self::Write { .. } => "netWrite",
             Self::Shutdown { .. } => "netShutdown",
@@ -407,12 +434,12 @@ pub enum Outcome {
     Accepted {
         /// Its handle.
         connection: Handle,
-        /// The peer's address (loopback, as every listener is).
+        /// The peer's address.
         peer: SocketAddr,
     },
     /// No connection arrived before the deadline.
     AcceptTimedOut,
-    /// A connection was made (`netConnect`).
+    /// A connection was made (`netConnect`), or begun (`netConnectBegin`).
     Connected {
         /// Its handle, which every operation on a connection takes as an accepted one's.
         connection: Handle,
@@ -736,6 +763,19 @@ struct ConnectionEntry {
     line: Arc<Line>,
 }
 
+impl ConnectionEntry {
+    /// A connection over `stream`, of which an admission read `prefix`; `exposed` says that it goes
+    /// beyond loopback, so that no plain byte may pass.
+    fn new(stream: TcpStream, prefix: Vec<u8>, exposed: bool) -> ConnectionEntry {
+        ConnectionEntry {
+            stream: Arc::new(stream),
+            closed: Arc::new(AtomicBool::new(false)),
+            line: Arc::new(Line::new(!prefix.is_empty(), exposed)),
+            prefix: Mutex::new(prefix),
+        }
+    }
+}
+
 /// What an operation on a connection works with: its stream, its closed flag, its line.
 type OpenConnection = (Arc<TcpStream>, Arc<AtomicBool>, Arc<Line>);
 
@@ -744,6 +784,8 @@ struct HandleTable {
     next: u32,
     listeners: HashMap<u32, ListenerEntry>,
     connections: HashMap<u32, ConnectionEntry>,
+    /// Connections begun and not found made yet ([`Operation::Begin`]).
+    attempts: HashMap<u32, Attempt>,
 }
 
 impl HandleTable {
@@ -771,17 +813,11 @@ impl HandleTable {
         handle
     }
 
-    fn insert_connection(&mut self, stream: TcpStream, prefix: Vec<u8>) -> Handle {
+    /// Enters `stream` as [`ConnectionEntry::new`] takes it.
+    fn insert_connection(&mut self, stream: TcpStream, prefix: Vec<u8>, exposed: bool) -> Handle {
         let handle = self.allocate();
-        self.connections.insert(
-            handle.0,
-            ConnectionEntry {
-                stream: Arc::new(stream),
-                closed: Arc::new(AtomicBool::new(false)),
-                line: Arc::new(Line::new(!prefix.is_empty())),
-                prefix: Mutex::new(prefix),
-            },
-        );
+        self.connections
+            .insert(handle.0, ConnectionEntry::new(stream, prefix, exposed));
         handle
     }
 
@@ -844,6 +880,10 @@ impl HandleTable {
             let _ = entry.stream.shutdown(net::Shutdown::Both);
             return Ok(());
         }
+        // Its thread drops what it makes, which nobody has a handle for any more.
+        if self.attempts.remove(&handle.0).is_some() {
+            return Ok(());
+        }
         Err(NetError::invalid_handle(handle.0))
     }
 
@@ -852,6 +892,7 @@ impl HandleTable {
             .listeners
             .keys()
             .chain(self.connections.keys())
+            .chain(self.attempts.keys())
             .copied()
             .collect();
         for handle in handles {
@@ -875,6 +916,14 @@ struct Shared {
     listen_rule: Mutex<Option<AdmissionRule>>,
     /// The host's maker of carriers ([`ServicePool::carry_with`]).
     carriers: Mutex<Option<Arc<dyn Carriers>>>,
+    /// What the host granted ([`ServicePool::grant`]).
+    reach: Mutex<Reach>,
+    /// Loopback addresses held to what holds beyond loopback ([`ServicePool::expose`]).
+    exposed: Mutex<BTreeSet<IpAddr>>,
+    /// Addresses that are far off, and how long a connection there takes ([`ServicePool::distance`]).
+    distances: Mutex<HashMap<IpAddr, Duration>>,
+    /// How many connections are being made ([`Operation::Begin`]).
+    attempting: Arc<AtomicUsize>,
     /// The pending connections ([`Operation::Pending`]).
     places: Arc<Pending>,
     /// The thread that closes them at their deadlines, there since the first rule.
@@ -911,6 +960,10 @@ impl ServicePool {
             max_pending,
             listen_rule: Mutex::new(None),
             carriers: Mutex::new(None),
+            reach: Mutex::new(Reach::default()),
+            exposed: Mutex::new(BTreeSet::new()),
+            distances: Mutex::new(HashMap::new()),
+            attempting: Arc::new(AtomicUsize::new(0)),
             places: Arc::new(Pending::default()),
             deadlines: Mutex::new(None),
         });
@@ -979,15 +1032,16 @@ impl ServicePool {
     /// unanswered, so that no
     /// process but the supervisor learns the greeting, and the supervisor, which forwards nothing
     /// before the greeting, never forwards to another listener that took the port. Only a loopback
-    /// listener is adopted ([`NetErrorKind::RemoteBindingRefused`] otherwise, ADR-008). Answers the
-    /// handle and the bound port.
+    /// listener is adopted, whatever the host granted ([`NetErrorKind::RemoteBindingRefused`]
+    /// otherwise, ADR-008): the secret and the greeting are plain. Answers the handle and the bound
+    /// port.
     pub fn adopt_listener(
         &self,
         listener: TcpListener,
         handshake: Option<Handshake>,
     ) -> Result<(Handle, u16), NetError> {
         let addr = listener.local_addr()?;
-        if !addr.ip().is_loopback() {
+        if self.shared.is_exposed(addr.ip()) {
             return Err(NetError::new(
                 NetErrorKind::RemoteBindingRefused,
                 "adopting a listener on an address other than loopback is refused (ADR-008)",
@@ -1015,6 +1069,37 @@ impl ServicePool {
     /// secures nothing ([`NetErrorKind::Unsupported`]).
     pub fn carry_with(&self, carriers: Arc<dyn Carriers>) {
         *lock(&self.shared.carriers) = Some(carriers);
+    }
+
+    /// Grants the image the addresses of `reach`, in place of what was granted before (the branch
+    /// TESSERA's decision T70; ADR-008): beyond loopback it listens on those of `reach.listen` and
+    /// connects to those of `reach.connect`, each with its port, and to no other. Until a host
+    /// grants some there is none. Loopback needs no grant here: which of its ports a connect may
+    /// reach is the host's to decide ([`listens_on`](Self::listens_on),
+    /// [`grants_connect`](Self::grants_connect)).
+    pub fn grant(&self, reach: Reach) {
+        *lock(&self.shared.reach) = reach;
+    }
+
+    /// Whether `addr` is among the addresses granted for a connect ([`grant`](Self::grant)),
+    /// loopback or not.
+    pub fn grants_connect(&self, addr: SocketAddr) -> bool {
+        lock(&self.shared.reach).connect.contains(&addr)
+    }
+
+    /// Holds the loopback address `address` from now on to what holds beyond loopback: it is
+    /// listened on and connected to only where granted, and its connections carry no plain byte.
+    /// There is no way back and no way to relax the rule for another address, so whoever calls this
+    /// can only forbid more. It is for tests, which open no listener on the network.
+    pub fn expose(&self, address: IpAddr) {
+        lock(&self.shared.exposed).insert(address);
+    }
+
+    /// Makes a connection begun to `address` ([`Operation::Begin`]) take `round_trip` before it is
+    /// made or refused, as one to a distant machine does. It is for tests, whose machines are all
+    /// this one.
+    pub fn distance(&self, address: IpAddr, round_trip: Duration) {
+        lock(&self.shared.distances).insert(address, round_trip);
     }
 
     /// Whether a listener of this pool is bound to `addr` now: one `netListen` bound or the host
@@ -1284,6 +1369,7 @@ impl Shared {
             }
             Operation::Accept { listener, timeout } => self.accept(listener, timeout),
             Operation::Connect { addr, timeout } => self.connect(addr, timeout),
+            Operation::Begin { addr, timeout } => self.begin(addr, timeout),
             Operation::Read {
                 connection,
                 max,
@@ -1322,7 +1408,9 @@ impl Shared {
             Operation::Pending { listener, rule } => self.hold_to(listener, rule),
             Operation::Opened { connection } => {
                 self.places.opened(connection);
-                lock(&self.handles).connection(connection)?;
+                if self.settle(connection)? == Stage::None {
+                    lock(&self.handles).connection(connection)?;
+                }
                 Ok(Outcome::Opened)
             }
         }
@@ -1372,11 +1460,47 @@ impl Shared {
         }
     }
 
+    /// Whether what goes to or comes from `address` leaves loopback, or is held to be so
+    /// ([`ServicePool::expose`]).
+    fn is_exposed(&self, address: IpAddr) -> bool {
+        !address.is_loopback() || lock(&self.exposed).contains(&address)
+    }
+
+    /// Whether a connection between `peer` and this end of `stream` goes beyond loopback; so it does
+    /// where the system does not say what this end's address is.
+    fn goes_beyond(&self, stream: &TcpStream, peer: SocketAddr) -> bool {
+        self.is_exposed(peer.ip())
+            || stream
+                .local_addr()
+                .map_or(true, |own| self.is_exposed(own.ip()))
+    }
+
+    /// Closes the connection, on which a plain operation was asked for though it goes beyond
+    /// loopback: the operation's failure.
+    fn refuse_plain(&self, handle: Handle) -> NetError {
+        // Closed already when another operation was refused first.
+        let _ = lock(&self.handles).close(handle);
+        self.places.closed(handle);
+        NetError::new(
+            NetErrorKind::NotSecured,
+            "a connection beyond loopback carries nothing before it is secured (ADR-008); it is \
+             closed",
+        )
+    }
+
     fn listen(&self, addr: SocketAddr) -> Result<Outcome, NetError> {
-        if !addr.ip().is_loopback() {
+        let exposed = self.is_exposed(addr.ip());
+        if exposed && !lock(&self.reach).listen.contains(&addr) {
             return Err(NetError::new(
                 NetErrorKind::RemoteBindingRefused,
-                "listening on an address other than loopback is refused (ADR-008)",
+                "listening on an address other than loopback is refused unless it is granted \
+                 (ADR-008)",
+            ));
+        }
+        if exposed && lock(&self.listen_rule).is_some() {
+            return Err(NetError::new(
+                NetErrorKind::RemoteBindingRefused,
+                "a listener that reads a request before its accept is on loopback (ADR-008)",
             ));
         }
         let listener = TcpListener::bind(addr)?;
@@ -1474,7 +1598,8 @@ impl Shared {
                 stream.set_nonblocking(false)?;
                 let _ = stream.set_nodelay(true);
                 let accepted = Instant::now();
-                let connection = lock(&self.handles).insert_connection(stream, prefix);
+                let exposed = self.goes_beyond(&stream, peer);
+                let connection = lock(&self.handles).insert_connection(stream, prefix, exposed);
                 if let Some(place) = place {
                     place.hold(connection, accepted);
                 }
@@ -1490,21 +1615,14 @@ impl Shared {
         }
     }
 
-    /// `netConnect` (ADR-T01 F row H4): a connection to the loopback address `addr`, entered in
-    /// the handle table as an accepted connection is. An address other than loopback is refused
-    /// before any attempt, as a listen is (ADR-008), and so is port `0`. With a timeout each
-    /// attempt takes at most a slice ([`WAIT_SLICE`]) and one that ends unanswered is made again,
-    /// so that the deadline and the pool's stop are looked at as every other wait looks at them;
-    /// a timeout of zero makes one attempt of a millisecond. On Windows the attempt is one, for
-    /// the whole time ([`connect_attempt`]). Without a timeout, the one attempt is the operating
-    /// system's blocking connect under its own limit (the module's note). A refusal and an
-    /// attempt not made in time are outcomes; any other failure — no descriptor left, no ephemeral
-    /// port — is the error.
-    fn connect(&self, addr: SocketAddr, timeout: Option<Duration>) -> Result<Outcome, NetError> {
-        if !addr.ip().is_loopback() {
+    /// Refuses a connection to `addr` before any attempt when it is an address other than loopback
+    /// that was not granted, as a listen is refused (ADR-008), and when its port is `0`.
+    fn may_connect(&self, addr: SocketAddr) -> Result<(), NetError> {
+        if self.is_exposed(addr.ip()) && !lock(&self.reach).connect.contains(&addr) {
             return Err(NetError::new(
                 NetErrorKind::RemoteBindingRefused,
-                "connecting to an address other than loopback is refused (ADR-008)",
+                "connecting to an address other than loopback is refused unless it is granted \
+                 (ADR-008)",
             ));
         }
         if addr.port() == 0 {
@@ -1516,6 +1634,20 @@ impl Shared {
         if self.stopping.load(Ordering::Acquire) {
             return Err(pool_shut_down());
         }
+        Ok(())
+    }
+
+    /// `netConnect` (ADR-T01 F row H4): a connection to `addr`, entered in the handle table as an
+    /// accepted connection is, where [`may_connect`](Self::may_connect) admits it. With a timeout each
+    /// attempt takes at most a slice ([`WAIT_SLICE`]) and one that ends unanswered is made again,
+    /// so that the deadline and the pool's stop are looked at as every other wait looks at them;
+    /// a timeout of zero makes one attempt of a millisecond. On Windows the attempt is one, for
+    /// the whole time ([`connect_attempt`]). Without a timeout, the one attempt is the operating
+    /// system's blocking connect under its own limit (the module's note). A refusal and an
+    /// attempt not made in time are outcomes; any other failure — no descriptor left, no ephemeral
+    /// port — is the error.
+    fn connect(&self, addr: SocketAddr, timeout: Option<Duration>) -> Result<Outcome, NetError> {
+        self.may_connect(addr)?;
         let stream = match timeout {
             None => match TcpStream::connect(addr) {
                 Ok(stream) => stream,
@@ -1548,7 +1680,8 @@ impl Shared {
         // `connect_timeout` leaves the stream in blocking mode, which reads and writes rely on,
         // as `connect` does; small writes go out at once, as an accepted connection's do.
         let _ = stream.set_nodelay(true);
-        let connection = lock(&self.handles).insert_connection(stream, Vec::new());
+        let exposed = self.goes_beyond(&stream, addr);
+        let connection = lock(&self.handles).insert_connection(stream, Vec::new(), exposed);
         Ok(Outcome::Connected { connection })
     }
 
@@ -1564,10 +1697,14 @@ impl Shared {
                 format!("a read asks for 1 to {MAX_READ_BYTES} bytes"),
             ));
         }
+        let Some(timeout) = self.made_within(handle, timeout)? else {
+            return Ok(Outcome::ReadTimedOut);
+        };
         let (stream, closed, line) = lock(&self.handles).connection(handle)?;
         let plain = match line.plain() {
             Ok(plain) => plain,
-            Err(secured) => {
+            Err(NotPlain::Refused) => return Err(self.refuse_plain(handle)),
+            Err(NotPlain::Secured(secured)) => {
                 let connection = (handle, &*stream, &*closed);
                 return self.read_secured(secured, connection, max, timeout);
             }
@@ -1636,6 +1773,9 @@ impl Shared {
         bytes: &[u8],
         timeout: Option<Duration>,
     ) -> Result<Outcome, NetError> {
+        let Some(timeout) = self.made_within(handle, timeout)? else {
+            return Ok(Outcome::Written(0));
+        };
         let (stream, closed, line) = lock(&self.handles).connection(handle)?;
         let _plain = match line.plain() {
             Ok(plain) => {
@@ -1644,7 +1784,8 @@ impl Shared {
                 }
                 plain
             }
-            Err(secured) => {
+            Err(NotPlain::Refused) => return Err(self.refuse_plain(handle)),
+            Err(NotPlain::Secured(secured)) => {
                 let connection = (handle, &*stream, &*closed);
                 return self.write_secured(secured, connection, bytes, timeout);
             }
@@ -1695,6 +1836,9 @@ impl Shared {
         bytes: &[u8],
         timeout: Option<Duration>,
     ) -> Result<Outcome, NetError> {
+        let Some(timeout) = self.made_within(handle, timeout)? else {
+            return Ok(Outcome::Written(0));
+        };
         let (stream, closed, line) = lock(&self.handles).connection(handle)?;
         let _plain = match line.plain() {
             Ok(plain) => {
@@ -1703,7 +1847,8 @@ impl Shared {
                 }
                 plain
             }
-            Err(secured) => {
+            Err(NotPlain::Refused) => return Err(self.refuse_plain(handle)),
+            Err(NotPlain::Secured(secured)) => {
                 let connection = (handle, &*stream, &*closed);
                 return self.write_secured(secured, connection, bytes, timeout);
             }
@@ -1769,6 +1914,10 @@ mod tests {
                 timeout: None,
             },
             Operation::Connect {
+                addr: "127.0.0.1:1".parse().unwrap(),
+                timeout: None,
+            },
+            Operation::Begin {
                 addr: "127.0.0.1:1".parse().unwrap(),
                 timeout: None,
             },

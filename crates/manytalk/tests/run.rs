@@ -3,8 +3,10 @@
 
 mod common;
 
+use std::io::{ErrorKind, Read, Write};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Child, Output, Stdio};
 use std::time::{Duration, Instant};
 
 fn manytalk(args: &[&str]) -> Output {
@@ -947,6 +949,311 @@ fn a_connect_reaches_own_listeners_and_granted_ports_alone() {
              s isNil printString , ' ' , closed",
         );
         assert_eq!(own, "'false refused'\n", "{executor:?}");
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// The branch's decision T70, cases M1-01 and M1-02 at the command: a refused form of an address
+/// given to `run --listen` or `--connect` ends it with exit status 2 and one sentence, before the
+/// image loads — there is none here — and every other command refuses both options.
+#[test]
+fn an_address_that_names_no_one_machine_ends_run_before_the_image_loads() {
+    let refused = [
+        "node-2.example:7401",
+        "localhost:7401",
+        "0.0.0.0:7401",
+        "[::]:7401",
+        "224.0.0.1:7401",
+        "[ff02::1]:7401",
+        "255.255.255.255:7401",
+        "192.0.2.7:0",
+        "192.0.2.7:65536",
+        "192.0.2.7:",
+        ":7401",
+        "",
+        "[fe80::1%en0]:7401",
+        "[::ffff:192.0.2.7]:7401",
+        "2001:db8::7:7401",
+        "192.0.2.7",
+    ];
+    for option in ["--listen", "--connect"] {
+        for address in refused {
+            let output = manytalk(&[
+                "run",
+                "--image",
+                "no-such.mtimage",
+                option,
+                address,
+                "--eval",
+                "3",
+            ]);
+            let said = stderr(&output);
+            assert_eq!(output.status.code(), Some(2), "{option} {address}: {said}");
+            let first = said.lines().next().unwrap_or_default();
+            // `--connect` without an address takes a loopback port alone.
+            assert!(
+                first.contains(option)
+                    || option == "--connect"
+                        && !address.contains(':')
+                        && first.contains("is not a port number"),
+                "{option} {address}: {said}"
+            );
+            assert!(!said.contains("no-such.mtimage"), "{said}");
+        }
+        for command in [
+            &["serve", "--image", "no-such.mtimage"][..],
+            &["mcp", "--image", "no-such.mtimage"][..],
+            &["test", "--image", "no-such.mtimage"][..],
+            &["build", "corpus", "-o", "no-such.mtimage"][..],
+            &["verify", "corpus", "no-such.mtimage"][..],
+        ] {
+            let output = manytalk(&[command, &[option, "192.0.2.7:7401"][..]].concat());
+            let said = stderr(&output);
+            assert_eq!(
+                output.status.code(),
+                Some(2),
+                "{command:?} {option}: {said}"
+            );
+            assert!(said.contains(option), "{command:?} {option}: {said}");
+        }
+    }
+}
+
+/// The branch's decision T70, case M1-03: a grant is for one address and one port, whatever the
+/// spelling; anything else is refused before a packet leaves, so the listener here, on the IPv6
+/// loopback address, never sees it. A connection that is begun (`netConnectBegin`) keeps the same
+/// rule, is there at once, and says when it is made and when nobody took it.
+#[test]
+fn a_grant_is_for_one_address_in_any_spelling() {
+    let Some(image) = kernel("address") else {
+        return;
+    };
+    let Ok(other) = std::net::TcpListener::bind(("::1", 0)) else {
+        println!("skipped: no IPv6 loopback address");
+        return;
+    };
+    other.set_nonblocking(true).unwrap();
+    let port = other.local_addr().unwrap().port();
+    let closed = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let grant = format!("[::1]:{port}");
+    for executor in [&[][..], &["--parallel"][..]] {
+        let run = |grants: &[&str], expression: &str| {
+            let output = manytalk(
+                &[
+                    &["run", "--image", image.to_str().unwrap()][..],
+                    grants,
+                    executor,
+                    &["--eval", expression][..],
+                ]
+                .concat(),
+            );
+            assert!(
+                output.status.success(),
+                "{executor:?} {grants:?} {expression}: {}",
+                stderr(&output)
+            );
+            stdout(&output)
+        };
+        // Another address, another port, and an IPv4 address in an IPv6 one's clothes.
+        for (address, port) in [
+            ("127.0.0.1", port),
+            ("::1", closed),
+            ("192.0.2.7", port),
+            ("::ffff:127.0.0.1", port),
+        ] {
+            for selector in ["connectToAddress", "beginConnectToAddress"] {
+                let said = run(
+                    &["--connect", &grant],
+                    &format!(
+                        "[ (NetSocket {selector}: '{address}' port: {port} timeoutMillis: 2000) \
+                         printString ] on: NetError do: [ :e | e return: 'refused' ]"
+                    ),
+                );
+                assert_eq!(said, "'refused'\n", "{executor:?} {selector} {address}");
+            }
+        }
+        assert!(other.accept().is_err(), "a refused connect sent a packet");
+        for (selector, spelling) in [
+            ("connectToAddress", "::1"),
+            ("connectToAddress", "0:0:0:0:0:0:0:1"),
+            ("beginConnectToAddress", "0000::0001"),
+        ] {
+            let said = run(
+                &["--connect", &grant],
+                &format!(
+                    "| s | s := NetSocket {selector}: '{spelling}' port: {port} timeoutMillis: \
+                     5000. NetSocket readyAmong: {{ s }} timeoutMillis: 200. s write: 'hi' \
+                     utf8Encoded. s close. s isNil"
+                ),
+            );
+            assert_eq!(said, "false\n", "{executor:?} {selector} {spelling}");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while let Err(error) = other.accept() {
+                assert!(Instant::now() < deadline, "{selector} {spelling}: {error}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        // Granted, and nobody listens: the socket is there, is reported, and says why.
+        let said = run(
+            &["--connect", &closed.to_string()],
+            &format!(
+                "| s ready | s := NetSocket beginConnectToPort: {closed} timeoutMillis: 5000. \
+                 s secureAs: #initiator. ready := NetSocket readyAmong: {{ s }} timeoutMillis: \
+                 5000. ready size printString , ' ' , s wasNotMade printString , ' ' , \
+                 ([ s isSecured printString ] on: NetError do: [ :e | e return: 'over' ])"
+            ),
+        );
+        assert_eq!(said, "'1 true over'\n", "{executor:?}");
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// A connection to `place` once somebody listens there, within a minute.
+fn arrive(place: SocketAddr) -> TcpStream {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        match TcpStream::connect(place) {
+            // A socket that the system gives the very port it calls is connected to itself.
+            Ok(made) if made.local_addr().unwrap() != place => return made,
+            other => assert!(Instant::now() < deadline, "{place}: {other:?}"),
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// `run` on `image`, granted `place` by `option`.
+fn started(image: &Path, executor: &[&str], option: &str, place: SocketAddr, eval: &str) -> Child {
+    common::manytalk_command()
+        .args(["run", "--image", image.to_str().unwrap()])
+        .args([option, &place.to_string()])
+        .args(executor)
+        .args(["--eval", eval])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the manytalk binary runs")
+}
+
+/// What the image says of `act` on a connection `s` that it makes to `address`, or accepts there
+/// when `accepting`, without securing it; and what its peer, which sends five bytes, receives.
+fn plain_use(
+    image: &Path,
+    executor: &[&str],
+    (address, accepting): (IpAddr, bool),
+    act: &str,
+) -> (String, Vec<u8>) {
+    let listener = TcpListener::bind((address, 0)).expect("an address of this machine");
+    let place = listener.local_addr().unwrap();
+    let port = place.port();
+    let (option, socket) = if accepting {
+        let its = format!("(NetListener onAddress: '{address}' port: {port}) acceptTimeout: 60000");
+        ("--listen", its)
+    } else {
+        let its =
+            format!("NetSocket connectToAddress: '{address}' port: {port} timeoutMillis: 5000");
+        ("--connect", its)
+    };
+    let eval = format!(
+        "| s | s := {socket}. [ {act}. s close. 'passed' ] on: NetError do: [ :e | e return: 'failed' ]"
+    );
+    let (child, mut peer) = if accepting {
+        drop(listener);
+        let child = started(image, executor, option, place, &eval);
+        (child, arrive(place))
+    } else {
+        let child = started(image, executor, option, place, &eval);
+        (child, listener.accept().expect("the image connects").0)
+    };
+    // The image may be done with the connection before either of these.
+    let _ = peer.write_all(b"plain");
+    let mut received = Vec::new();
+    let mut buffer = [0; 64];
+    while let Ok(count @ 1..) = peer.read(&mut buffer) {
+        received.extend_from_slice(&buffer[..count]);
+    }
+    let output = child.wait_with_output().expect("the image's end");
+    assert!(output.status.success(), "{act}: {}", stderr(&output));
+    (stdout(&output), received)
+}
+
+/// The branch's decision T70, cases M1-04 and M1-05: a plain write, a plain read, and both, on a
+/// connection that was not secured, whether the image made it or accepted it. On loopback the bytes
+/// pass, which shows that the case sees them. On an address of a network
+/// ([`common::network_address`]) each fails, the peer receives nothing, and the connection is
+/// closed: the peer reads its end.
+#[test]
+fn a_plain_byte_passes_on_loopback_and_nowhere_else() {
+    let Some(image) = kernel("plain") else {
+        return;
+    };
+    let write = "s write: 'plain' utf8Encoded";
+    let read = "s next: 5 timeout: 5000";
+    let tried = format!("[ {write} ] on: NetError do: [ :e | e return: nil ]. {read}");
+    let network = common::network_address("a plain byte beyond loopback (M1-04, M1-05)");
+    for address in [Some(IpAddr::from([127, 0, 0, 1])), network]
+        .into_iter()
+        .flatten()
+    {
+        let passes = address.is_loopback();
+        for (executor, accepting) in [
+            (&[][..], false),
+            (&[][..], true),
+            (&["--parallel"][..], false),
+            (&["--parallel"][..], true),
+        ] {
+            for (act, sent) in [(write, true), (read, false), (&tried, true)] {
+                let (said, received) = plain_use(&image, executor, (address, accepting), act);
+                let what = format!("{address} {executor:?} {accepting} {act}");
+                let expected = if passes { "'passed'\n" } else { "'failed'\n" };
+                assert_eq!(said, expected, "{what}");
+                let bytes: &[u8] = if passes && sent { b"plain" } else { b"" };
+                assert_eq!(received, bytes, "{what}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// The branch's decision T70, case M1-06: a listener listens on the one address it was given. Nobody
+/// takes a connection to its port on the machine's other addresses: shown between the two loopback
+/// addresses, and between an address of a network ([`common::network_address`]) and loopback.
+#[test]
+fn a_listener_listens_on_its_one_address() {
+    let Some(image) = kernel("one-address") else {
+        return;
+    };
+    let one = IpAddr::from(Ipv6Addr::LOCALHOST);
+    let here = TcpListener::bind((one, 0)).is_ok().then_some(one);
+    if here.is_none() {
+        println!("skipped: no IPv6 loopback address");
+    }
+    let network = common::network_address("a listener on a network address (M1-06)");
+    for address in [here, network].into_iter().flatten() {
+        let other = IpAddr::from([127, 0, 0, 1]);
+        if address == other {
+            continue;
+        }
+        let port = TcpListener::bind((address, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let place = SocketAddr::new(address, port);
+        let eval = format!(
+            "| l | l := NetListener onAddress: '{address}' port: {port}. \
+             (l acceptTimeout: 60000) close. (l acceptTimeout: 60000) isNil"
+        );
+        let child = started(&image, &[], "--listen", place, &eval);
+        drop(arrive(place));
+        let refused = TcpStream::connect((other, port)).expect_err("nobody listens there");
+        assert_eq!(refused.kind(), ErrorKind::ConnectionRefused, "{address}");
+        drop(arrive(place));
+        let output = child.wait_with_output().expect("the image's end");
+        assert_eq!(stdout(&output), "false\n", "{address}: {}", stderr(&output));
     }
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }

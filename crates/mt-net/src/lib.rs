@@ -22,13 +22,21 @@
 //!
 //! # Invariants
 //!
-//! - A listener binds a loopback address only, and a connection (`netConnect`, ADR-T01 F row H4)
-//!   is made to a loopback address only; any other address is refused with
-//!   [`NetErrorKind::RemoteBindingRefused`], and there is no switch that allows one (ADR-008).
-//!   A connection made is held in the handle table as an accepted one is. Which loopback ports
-//!   an image may connect to is its host's grant (the branch TESSERA's decision T32: the CLI
-//!   admits the ports of the pool's own open listeners, [`ServicePool::listens_on`], and the
-//!   ports `manytalk run --connect` names).
+//! - A listener binds a loopback address, and a connection (`netConnect`, ADR-T01 F row H4) is made
+//!   to one, unless the host granted another address with its port ([`ServicePool::grant`],
+//!   [`Reach`]; the branch TESSERA's decision T70): any other is refused with
+//!   [`NetErrorKind::RemoteBindingRefused`] before anything is bound or sent (ADR-008). A connection
+//!   made is held in the handle table as an accepted one is. Which loopback ports an image may
+//!   connect to is its host's grant (T32: the CLI admits the ports of the pool's own open
+//!   listeners, [`ServicePool::listens_on`], and those `manytalk run --connect` names,
+//!   [`ServicePool::grants_connect`]).
+//! - A connection can be begun and answered at once (`netConnectBegin`), so that who waits for many
+//!   machines waits for none: at most [`MAX_ATTEMPTS`] are being made at a time, each on a thread of
+//!   its own that [`ServicePool::shutdown`] does not wait for.
+//! - No plain byte passes on a connection whose own or peer address is not loopback: it is secured
+//!   (`netSecure`) or closed. A plain read, write or shutdown of one fails with
+//!   [`NetErrorKind::NotSecured`] and closes it, nothing sent and nothing given, and no listener on
+//!   such an address reads a request or a secret before its accept answers ([`address`]; T70).
 //! - Every wait inside a pool thread is bounded by a slice ([`WAIT_SLICE`], [`ACCEPT_POLL`]),
 //!   so [`ServicePool::shutdown`] always terminates and closing a handle wakes its users. Two
 //!   waits are bounded otherwise: a connect without a timeout by the operating system's own limit
@@ -65,6 +73,7 @@
 //!   most four, no symbolic link followed. The policy of whether a process has a data directory
 //!   is the host's, as every other.
 
+pub mod address;
 pub mod admission;
 pub mod carrier;
 pub mod clock;
@@ -78,6 +87,7 @@ pub mod pool;
 pub mod sources;
 pub mod sync;
 
+pub use address::{Reach, parse_address, parse_endpoint};
 pub use admission::{
     Admission, AdmissionRule, Admitted, FIRST_REQUEST, MAX_HEAD, PENDING_MAX, PENDING_MIN,
     RESERVED_DESCRIPTORS, descriptor_free, descriptors_exhausted, pending_for,
@@ -92,8 +102,8 @@ pub use handshake::{HANDSHAKE_READ, Handshake, PENDING_HANDSHAKES};
 pub use pending::{MAX_PENDING_DEADLINE, MAX_PENDING_PLACES, PendingRule};
 pub use pool::{
     ACCEPT_POLL, Carrying, Completion, CompletionQueue, EXHAUSTED_BACKOFF, Handle, HostedOperation,
-    MAX_FILE_BYTES, MAX_READ_BYTES, MAX_READY_HANDLES, Operation, OperationId, Outcome,
-    ServicePool, WAIT_SLICE, Waker,
+    MAX_ATTEMPTS, MAX_FILE_BYTES, MAX_READ_BYTES, MAX_READY_HANDLES, Operation, OperationId,
+    Outcome, ServicePool, WAIT_SLICE, Waker,
 };
 pub use sources::{SourceFile, SourceFileKind, source_file};
 pub use sync::SyncNet;

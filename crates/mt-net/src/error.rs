@@ -10,8 +10,12 @@ use std::io;
 /// Why a primitive failed.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum NetErrorKind {
-    /// A listen on an address other than loopback was requested (ADR-008: loopback only).
+    /// A listen on, or a connection to, an address other than loopback that the host did not grant
+    /// was asked for (ADR-008; [`crate::address`]).
     RemoteBindingRefused,
+    /// A connection that goes beyond loopback was read, written or shut down before it was secured
+    /// (ADR-008; the branch TESSERA's decision T70); it is closed.
+    NotSecured,
     /// The handle is unknown, already closed, or of the wrong kind for the operation.
     InvalidHandle,
     /// An argument was out of range (for instance a byte count above the per-call limit).

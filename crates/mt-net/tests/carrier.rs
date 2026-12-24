@@ -6,6 +6,9 @@
 //! sees whether what passed was sealed, whole and in order. It behaves towards the pool as TLS 1.3
 //! does: a handshake of three messages, records of at most 16 KiB, an alert after a failure, a last
 //! word, no reading while plain bytes are held.
+//!
+//! The last tests are those of a connection that is begun and answered at once (row H4's amendment,
+//! slice tessera-network). [`ServicePool::distance`] makes `127.0.0.1` as far off as a test wants.
 
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
@@ -15,8 +18,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mt_net::{
-    BINDING_BYTES, Carrier, CarrierRole, Carriers, Carrying, Handle, Held, MAX_READY_HANDLES,
-    NetError, NetErrorKind, Operation, OperationId, Outcome, PendingRule, ServicePool,
+    BINDING_BYTES, Carrier, CarrierRole, Carriers, Carrying, Handle, Held, MAX_ATTEMPTS,
+    MAX_READY_HANDLES, NetError, NetErrorKind, Operation, OperationId, Outcome, PendingRule,
+    ServicePool,
 };
 
 const PATIENT: Option<Duration> = Some(Duration::from_secs(10));
@@ -988,4 +992,195 @@ fn a_handle_that_never_was_is_reported_as_an_end() {
     let outside = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let own = connect(&pool, outside.local_addr().unwrap().port());
     assert_eq!(ready(&pool, &[own, Handle(77_777)], None), [1]);
+}
+
+/// Begins a connection to `port` and answers its handle, which takes no part of `within`.
+fn begin(pool: &ServicePool, port: u16, within: Duration) -> Handle {
+    let addr = (Ipv4Addr::LOCALHOST, port).into();
+    let timeout = Some(within);
+    let started = Instant::now();
+    match run(pool, Operation::Begin { addr, timeout }) {
+        Ok(Outcome::Connected { connection }) => {
+            assert!(started.elapsed() < within / 2, "the begin waited");
+            connection
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+/// A pool for which `127.0.0.1` is `round_trip` away.
+fn distant_pool(round_trip: u64) -> (ServicePool, Arc<Veils>) {
+    let (pool, veils) = pool(3);
+    let own = Ipv4Addr::LOCALHOST.into();
+    pool.distance(own, Duration::from_millis(round_trip));
+    (pool, veils)
+}
+
+/// A port of loopback on which nothing listens.
+fn silent_port() -> u16 {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+/// What a loop of a machine far off does: it begins a connection and secures it, goes on with its
+/// other connections meanwhile, and hears of the one it began when its handshake is over.
+#[test]
+fn a_connection_is_begun_and_secured_before_it_is_made() {
+    let (pool, _) = distant_pool(300);
+    let (listener, port) = listen(&pool);
+    let (other, mut stranger) = with_stranger(&pool);
+    let began = Instant::now();
+    let near = begin(&pool, port, Duration::from_secs(10));
+    assert_eq!(carrying(&pool, near), Ok(Carrying::Plain));
+    secure(&pool, near, CarrierRole::Initiator).unwrap();
+    assert_eq!(carrying(&pool, near), Ok(Carrying::Handshaking));
+    assert_eq!(
+        kind(secure(&pool, near, CarrierRole::Initiator)),
+        NetErrorKind::InvalidArgument
+    );
+    // Not made: nothing to report, nothing to write to, and the others are waited for as before.
+    assert_eq!(ready(&pool, &[near, other], NOW), []);
+    assert_eq!(
+        run(&pool, write_op(near, b"x", NOW)),
+        Ok(Outcome::Written(0))
+    );
+    assert_eq!(run(&pool, read_op(near, 1, NOW)), Ok(Outcome::ReadTimedOut));
+    let rekeying = run(&pool, Operation::Rekey { connection: near });
+    assert_eq!(kind(rekeying), NetErrorKind::InvalidArgument);
+    stranger.write_all(b"meanwhile").unwrap();
+    assert_eq!(ready(&pool, &[near, other], PATIENT), [1]);
+    assert!(
+        began.elapsed() < Duration::from_millis(300),
+        "the wait took the round trip"
+    );
+    read_all(&pool, other, 9);
+    // Made, it goes on by itself: the wait takes the handshake to its end and says so once.
+    let waiting = submit(
+        &pool,
+        Operation::Ready {
+            handles: vec![other, near],
+            timeout: PATIENT,
+        },
+    );
+    let far = accept(&pool, listener);
+    assert!(began.elapsed() >= Duration::from_millis(300));
+    secure(&pool, far, CarrierRole::Responder).unwrap();
+    run(&pool, write_op(far, b"welcome", PATIENT)).unwrap();
+    assert_eq!(wait(&pool, waiting), Ok(Outcome::Ready(vec![1])));
+    assert_eq!(carrying(&pool, near), Ok(Carrying::Secured));
+    assert_eq!(read_all(&pool, near, 7), b"welcome");
+    run(&pool, write_op(near, b"thanks", PATIENT)).unwrap();
+    assert_eq!(read_all(&pool, far, 6), b"thanks");
+    assert_eq!(ready(&pool, &[near], NOW), []);
+}
+
+/// Without a carrier `netReady` reports the connection itself, once; from then on it is one like any
+/// other. A read or a write waits for it within its own time.
+#[test]
+fn a_plain_connection_is_reported_when_it_is_made() {
+    let (pool, _) = distant_pool(100);
+    let (listener, port) = listen(&pool);
+    let near = begin(&pool, port, Duration::from_secs(10));
+    assert_eq!(ready(&pool, &[near], PATIENT), [0]);
+    assert_eq!(ready(&pool, &[near], NOW), []);
+    let far = accept(&pool, listener);
+    run(&pool, write_op(near, b"plain", PATIENT)).unwrap();
+    assert_eq!(read_all(&pool, far, 5), b"plain");
+    let near = begin(&pool, port, Duration::from_secs(10));
+    run(&pool, write_op(near, b"at once", PATIENT)).unwrap();
+    let far = accept(&pool, listener);
+    assert_eq!(read_all(&pool, far, 7), b"at once");
+}
+
+/// Where nothing listens the connection fails as soon as the refusal is there, and where nobody
+/// answers at the end of its time; each is reported, and answered to whatever is asked.
+#[test]
+fn a_connection_that_is_not_made_is_reported_as_failed() {
+    let failed = |pool: &ServicePool, near: Handle, why: NetErrorKind| {
+        assert_eq!(ready(pool, &[near], PATIENT), [0]);
+        // It stays so, as an end does.
+        assert_eq!(ready(pool, &[near], NOW), [0]);
+        assert_eq!(carrying(pool, near), Ok(Carrying::NotMade));
+        assert_eq!(kind(run(pool, read_op(near, 1, PATIENT))), why);
+        assert_eq!(kind(run(pool, write_op(near, b"x", PATIENT))), why);
+        let rekey = Operation::Rekey { connection: near };
+        assert_eq!(kind(run(pool, rekey)), why);
+        let close = Operation::Close { handle: near };
+        assert_eq!(run(pool, close.clone()), Ok(Outcome::Closed));
+        assert_eq!(kind(run(pool, close)), NetErrorKind::InvalidHandle);
+    };
+    let (near_by, _) = pool(1);
+    let near = begin(&near_by, silent_port(), Duration::from_secs(10));
+    // Securing it answers alike, whether the refusal is there already or not.
+    thread::sleep(Duration::from_millis(20));
+    assert_eq!(
+        secure(&near_by, near, CarrierRole::Initiator),
+        Ok(Outcome::Secured)
+    );
+    failed(&near_by, near, NetErrorKind::ConnectionClosed);
+    // Nobody answers within the time.
+    let (distant, _) = distant_pool(60_000);
+    let (_listener, port) = listen(&distant);
+    let began = Instant::now();
+    let near = begin(&distant, port, Duration::from_millis(200));
+    failed(&distant, near, NetErrorKind::TimedOut);
+    assert!(began.elapsed() >= Duration::from_millis(200));
+    // The connect that waits for its answer spends its time, whatever the caller has to do.
+    let near = begin(&distant, port, Duration::from_millis(400));
+    let began = Instant::now();
+    assert_eq!(
+        kind(run(&distant, read_op(near, 1, None))),
+        NetErrorKind::TimedOut
+    );
+    assert!(began.elapsed() >= Duration::from_millis(200));
+}
+
+/// Closed before it is made, a connection is no longer waited for, and what its thread makes is
+/// dropped: the listener's end sees it end. A pool stops without waiting for one.
+#[test]
+fn a_connection_that_is_closed_or_whose_pool_stops_waits_for_nothing() {
+    let (pool, _) = distant_pool(200);
+    let (listener, port) = listen(&pool);
+    let near = begin(&pool, port, Duration::from_secs(10));
+    let waiting = submit(&pool, read_op(near, 1, None));
+    run(&pool, Operation::Close { handle: near }).unwrap();
+    assert_eq!(kind(wait(&pool, waiting)), NetErrorKind::InvalidHandle);
+    assert_eq!(ready(&pool, &[near], NOW), [0]);
+    let far = accept(&pool, listener);
+    assert_eq!(
+        run(&pool, read_op(far, 1, PATIENT)),
+        Ok(Outcome::Data(Vec::new()))
+    );
+    pool.distance(Ipv4Addr::LOCALHOST.into(), Duration::from_secs(60));
+    begin(&pool, port, Duration::from_secs(60));
+    let started = Instant::now();
+    pool.shutdown();
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+/// So many are being made at a time and no more, and each gives its place back when it is done,
+/// closed or not.
+#[test]
+fn only_so_many_connections_are_being_made() {
+    let (pool, _) = distant_pool(400);
+    let port = silent_port();
+    let addr = (Ipv4Addr::LOCALHOST, port).into();
+    let timeout = PATIENT;
+    let begun: Vec<_> = (0..MAX_ATTEMPTS)
+        .map(|_| run(&pool, Operation::Begin { addr, timeout }).unwrap())
+        .collect();
+    let one_more = run(&pool, Operation::Begin { addr, timeout });
+    assert_eq!(kind(one_more), NetErrorKind::QueueFull);
+    let Outcome::Connected { connection } = begun[0] else {
+        panic!("unexpected {:?}", begun[0]);
+    };
+    run(&pool, Operation::Close { handle: connection }).unwrap();
+    let started = Instant::now();
+    while run(&pool, Operation::Begin { addr, timeout }).is_err() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "none came back"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
 }

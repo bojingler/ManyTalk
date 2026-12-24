@@ -61,8 +61,9 @@ impl SyncNet {
         )
     }
 
-    /// Binds a listener on a loopback address; answers its handle and the bound port. Any
-    /// other address fails with [`NetErrorKind::RemoteBindingRefused`](crate::NetErrorKind).
+    /// Binds a listener on a loopback address, or on one beyond that was granted
+    /// ([`ServicePool::grant`]); answers its handle and the bound port. Any other address fails with
+    /// [`NetErrorKind::RemoteBindingRefused`](crate::NetErrorKind).
     pub fn listen(&self, addr: SocketAddr) -> Result<(Handle, u16), NetError> {
         match self.run(Operation::Listen { addr })? {
             Outcome::Listening { listener, port } => Ok((listener, port)),
@@ -106,9 +107,10 @@ impl SyncNet {
         }
     }
 
-    /// Connects to a loopback address ([`Operation::Connect`]; ADR-T01 F row H4) and answers the
-    /// connection's handle; `Ok(None)` when the connection is refused or not made before
-    /// `timeout` (`None`: the operating system's own limit). Any other address fails with
+    /// Connects to a loopback address, or to one beyond that was granted ([`Operation::Connect`],
+    /// [`ServicePool::grant`]; ADR-T01 F row H4), and answers the connection's handle; `Ok(None)`
+    /// when the connection is refused or not made before `timeout` (`None`: the operating system's
+    /// own limit). Any other address fails with
     /// [`NetErrorKind::RemoteBindingRefused`](crate::NetErrorKind), port `0` with
     /// [`NetErrorKind::InvalidArgument`](crate::NetErrorKind).
     pub fn connect(

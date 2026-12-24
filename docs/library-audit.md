@@ -1596,7 +1596,7 @@ records, clean blocks); what meets this audit:
 | On TESSERA | Where | Meets |
 |---|---|---|
 | `SystemData`: `append:bytes:sync:`, `read:from:count:`, `sizeOf:`, `list:`, `delete:`, `replace:bytes:`, `truncate:to:`, `isGranted`, in one sandboxed data directory the host grants | Web-Server | the file protocols (§5.10): no stream, but the primitives L4 builds its streams on |
-| `NetSocket class >> connectToPort:timeoutMillis:`, outgoing connections (`NetConnectTest`) | Web-Server | L5's network client |
+| `NetSocket class >> connectToPort:timeoutMillis:`, outgoing connections, and `connectToAddress:port:timeoutMillis:` with the forms that begin one and do not wait (`NetConnectTest`) | Web-Server | L5's network client |
 | `SystemClock class >> continuousMicros`, a clock that counts through the machine's sleep | Web-Server | L3: `Time millisecondClockValue`, `millisecondsToRun:` and `DateAndTime clockPrecision` may read it where `monotonicMillis` stops while the machine sleeps |
 | `Sha384 class >> digest:`, `hexDigest:` | Kernel-Text | L6's encodings, beside `Sha1` |
 | `Float >> ieeeBytes`, `Float class >> fromIeeeBytes:` | Kernel-Numbers | not ANSI; `<floatCharacterization>` (L1a) may use them for `fmin` and `fminDenormalized` |

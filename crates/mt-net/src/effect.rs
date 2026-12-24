@@ -75,6 +75,8 @@ pub static PRIMITIVES: &[(&str, PrimitiveEffect)] = &[
     // ADR-T01 F row H4 (slice tessera-hood-connect, branch TESSERA): an outgoing connection to a
     // loopback port, the listener's rule held (ADR-008).
     ("netConnect", PrimitiveEffect::ExternalEffect),
+    // Row H4's amendment (slice tessera-network): the same, begun and answered at once.
+    ("netConnectBegin", PrimitiveEffect::ExternalEffect),
     ("netRead", PrimitiveEffect::ExternalEffect),
     ("netWrite", PrimitiveEffect::ExternalEffect),
     ("netShutdown", PrimitiveEffect::ExternalEffect),
@@ -233,6 +235,7 @@ mod tests {
             "netRekey",
             "netPending",
             "netOpened",
+            "netConnectBegin",
         ] {
             assert_eq!(
                 primitive_effect(name),

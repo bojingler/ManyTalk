@@ -1908,6 +1908,13 @@ impl Session {
         self.net.admit_listens(&self.sched, rule);
     }
 
+    /// Grants the image the addresses of `reach` to listen on and to connect to (the branch
+    /// TESSERA's decisions T32 and T70; [`mt_net::ServicePool::grant`]): `manytalk run`'s, before
+    /// anything runs.
+    pub fn grant_network(&self, reach: mt_net::Reach) {
+        self.net.grant(&self.sched, reach);
+    }
+
     /// Opens `image` and wires the interpreter with `options`.
     pub fn open_with(
         image: &Path,

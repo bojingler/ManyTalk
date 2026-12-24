@@ -33,6 +33,8 @@ enum Waited {
         /// Whether it accepts only while a pending place is free.
         pending: bool,
     },
+    /// A connection that is being made (the module `attempt`), which says nothing by a socket.
+    Attempt(Handle),
 }
 
 impl HandleTable {
@@ -56,6 +58,9 @@ impl HandleTable {
                 closed: Arc::clone(&entry.closed),
                 pending,
             });
+        }
+        if self.attempts.contains_key(&handle.0) {
+            return Ok(Waited::Attempt(handle));
         }
         Ok(match self.connections.get(&handle.0) {
             Some(entry) if lock(&entry.prefix).is_empty() => Waited::Connection {
@@ -98,6 +103,7 @@ impl Waited {
                 let free = !pending || places.has_place();
                 (!(reported && free)).then(|| read(free))
             }
+            Waited::Attempt(_) => Some(read(false)),
         }
     }
 
@@ -116,6 +122,24 @@ impl Waited {
 }
 
 impl Shared {
+    /// What `handle`, whose connection was being made, is waited for as now: ready when that failed,
+    /// and when it is made and nothing was asked of it yet; a connection when it has a carrier, whose
+    /// handshake `netReady` waits for.
+    fn attempted(&self, handle: Handle) -> Result<Waited, NetError> {
+        let stage = match self.settle(handle) {
+            Err(_) => return Ok(Waited::Ready),
+            Ok(Stage::Under { .. }) => return Ok(Waited::Attempt(handle)),
+            Ok(stage) => stage,
+        };
+        let waited = lock(&self.handles).waited(handle)?;
+        Ok(match &waited {
+            Waited::Connection { line, .. } if stage == Stage::Made && line.secured().is_none() => {
+                Waited::Ready
+            }
+            _ => waited,
+        })
+    }
+
     /// The places, from 0, of the `handles` that are ready, waiting at most `timeout` for the first:
     /// none when the time passed.
     pub(super) fn ready(
@@ -129,7 +153,7 @@ impl Shared {
                 format!("a wait takes at most {MAX_READY_HANDLES} connections and listeners"),
             ));
         }
-        let waited = {
+        let mut waited = {
             let table = lock(&self.handles);
             handles
                 .iter()
@@ -141,6 +165,15 @@ impl Shared {
             if self.stopping.load(Ordering::Acquire) {
                 return Err(pool_shut_down());
             }
+            let mut making = false;
+            for waited in &mut waited {
+                if let Waited::Attempt(handle) = *waited {
+                    *waited = self.attempted(handle)?;
+                    making |= matches!(waited, Waited::Attempt(_));
+                }
+            }
+            // No socket tells of a connection being made: it is looked at as often as an accept is.
+            let turn = if making { ACCEPT_POLL } else { WAIT_SLICE };
             let looks: Vec<Option<Interest>> = waited
                 .iter()
                 .map(|waited| waited.look(false, &self.places))
@@ -148,7 +181,7 @@ impl Shared {
             // With one ready the system is only asked about the others, so that a busy connection
             // hides none.
             let wait = match remaining(deadline) {
-                Some(left) if looks.iter().all(Option::is_some) => slice(left, WAIT_SLICE),
+                Some(left) if looks.iter().all(Option::is_some) => slice(left, turn),
                 _ => Duration::ZERO,
             };
             let mut set = SocketSet::new();

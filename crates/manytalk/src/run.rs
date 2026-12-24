@@ -42,10 +42,17 @@
 //!
 //! **Connecting** (the branch's decision T32). `netConnect` reaches a loopback port only when one
 //! of the image's own open listeners is bound to it or when the port was granted at the start:
-//! **`--connect <port>`**, repeatable, a port from 1 to 65535 — a node's peers, a caller's server
-//! ([`crate::host::HostSettings::connect_ports`]). Every other port is refused with a `NetError`
-//! before any attempt. No other command takes the option, so their images reach their own
-//! listeners alone.
+//! **`--connect <port>`**, repeatable, a port from 1 to 65535 — a node's peers, a caller's server.
+//! Every other port is refused with a `NetError` before any attempt. No other command takes the
+//! option, so their images reach their own listeners alone.
+//!
+//! **Beyond loopback** (the branch's decision T70; ADR-008's amendment of slice tessera-network).
+//! `--connect <address>:<port>` grants an address of another machine. **`--listen <address>:<port>`**,
+//! repeatable too, grants one of this machine's that the image may listen on. An address is literal,
+//! an IPv6 one in brackets ([`mt_net::address`]). Without `--listen` an image listens on loopback
+//! alone, whatever it asks for. A connection that goes beyond loopback carries no byte before it is
+//! secured, whatever the image does (`mt_net`'s rule). No other command takes either option: `serve`
+//! and `mcp` listen on loopback, always.
 //!
 //! **A data directory** (ADR-T01 F row H5; slice tessera-hood-data). **`--data-dir <dir>`**, at
 //! most once, grants the image one directory to read and write files in through `SystemData`
@@ -77,6 +84,7 @@
 //! stopped during its build leaves its temporary file, which a later build into the same
 //! directory removes once it is ten minutes old.
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -105,10 +113,13 @@ pub struct RunArgs {
     /// `--build-dir <dir>` (H12, T28): under `--project`, the directory the project's image is
     /// built into instead of `<project>/build/`.
     pub build_dir: Option<PathBuf>,
-    /// `--connect <port>`, repeatable (the branch's decision T32): the loopback ports `netConnect`
-    /// may reach besides those of the image's own listeners
-    /// ([`crate::host::HostSettings::connect_ports`]), in the order given.
-    pub connect: Vec<u16>,
+    /// `--connect <port>` or `--connect <address>:<port>`, repeatable (the branch's decisions T32 and
+    /// T70): what `netConnect` may reach besides the ports of the image's own listeners, a bare port
+    /// `127.0.0.1`'s, in the order given.
+    pub connect: Vec<SocketAddr>,
+    /// `--listen <address>:<port>`, repeatable (T70): where the image may listen beyond loopback, in
+    /// the order given.
+    pub listen: Vec<SocketAddr>,
     /// `--data-dir <dir>`, at most once (ADR-T01 F row H5): the directory the image may read and
     /// write files in ([`crate::host::HostSettings::data_root`]), made when it is missing.
     pub data_dir: Option<PathBuf>,
@@ -188,12 +199,14 @@ pub fn run(args: &RunArgs) -> ExitCode {
         // buffer, which nothing under `run` reads, would grow with every line (H12).
         session.settings.discard_transcript.set(true);
     }
-    // T32: the ports granted besides the image's own listeners', before anything runs.
-    session
-        .settings
-        .connect_ports
-        .borrow_mut()
-        .extend(args.connect.iter().copied());
+    // T32, T70: what is granted besides loopback and the image's own listeners' ports, before
+    // anything runs.
+    if !(args.connect.is_empty() && args.listen.is_empty()) {
+        session.grant_network(mt_net::Reach {
+            listen: args.listen.iter().copied().collect(),
+            connect: args.connect.iter().copied().collect(),
+        });
+    }
     // H5: the data directory, open, before anything runs.
     *session.settings.data_root.borrow_mut() = data_root;
     *session.settings.trust.borrow_mut() = trust;

@@ -6,6 +6,7 @@
 //! went away before the command finished printing (`manytalk inspect <image> | head`; the status a
 //! shell reports for a process `SIGPIPE` stopped, slice WS-K7, [`crate::output`]).
 
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -335,7 +336,8 @@ pub const RUN_USAGE: &str = "\
 Usage: manytalk run --eval <expression> [--image <image>] [runtime options]
        manytalk run [--image <image>] [<image>]
        manytalk run --project <dir> [--kernel <dir>] [--build-dir <dir>] [--eval <expression>]
-       manytalk run ... --no-step-limit [--connect <port>]... [--data-dir <dir>]
+       manytalk run ... --no-step-limit [--listen <address>:<port>]...
+                    [--connect [<address>:]<port>]... [--data-dir <dir>]
                     [--keys-dir <dir>] [--secrets-dir <dir>]
 
 Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
@@ -365,6 +367,12 @@ Options:
                              node's peers, a caller's server. Without it the image connects only
                              to the ports its own open listeners are bound to; every other port
                              signals NetError (ADR-T01, T32)
+  --connect <address>:<port> the same for a port of another machine: 192.0.2.7:7401 or
+                             [2001:db8::7]:7401, a literal address, no name (T70)
+  --listen <address>:<port>  let the image listen on this address of the machine (repeatable; a
+                             literal one, never all of them): without it, on loopback alone. A
+                             connection beyond loopback carries nothing before it is secured with
+                             TLS 1.3 (T70)
   --data-dir <dir>           grant the image the directory <dir> to read and write files in
                              (SystemData; made when missing; at most once): paths relative to
                              it, at most four plain names, no symbolic link followed (ADR-T01 H5).
@@ -1317,14 +1325,23 @@ fn once(slot: &mut Option<PathBuf>, flag: &str, dir: &str) -> Result<(), String>
     Ok(())
 }
 
-/// A port `run --connect` grants (the branch's decision T32): 1 to 65535, as `mcp header --port`
-/// takes one; anything else is a usage error. A port, never an address: the connect reaches
-/// `127.0.0.1` alone.
-fn connect_port(text: &str) -> Result<u16, String> {
+/// What `run --connect` grants (the branch's decisions T32 and T70): a port from 1 to 65535, as `mcp
+/// header --port` takes one, which is `127.0.0.1`'s, or an address with its port; anything else is a
+/// usage error.
+fn connect_address(text: &str) -> Result<SocketAddr, String> {
+    if text.contains([':', '.', '[']) {
+        return network_address("--connect", text);
+    }
     text.parse::<u16>()
         .ok()
         .filter(|port| *port != 0)
+        .map(crate::host::loopback)
         .ok_or_else(|| format!("`{text}` is not a port number (1–65535)"))
+}
+
+/// The address with its port that `option` was given ([`mt_net::parse_endpoint`]; T70).
+fn network_address(option: &str, text: &str) -> Result<SocketAddr, String> {
+    mt_net::parse_endpoint(text).map_err(|why| format!("{option}: {why}"))
 }
 
 fn parse_build(args: &[&String]) -> Result<Command, String> {
@@ -1471,10 +1488,15 @@ fn parse_run(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
                 }
                 run.build_dir = Some(PathBuf::from(dir));
             }
-            // The branch's decision T32: a port `netConnect` may reach, repeatable.
+            // The branch's decisions T32 and T70: what `netConnect` may reach, repeatable, and
+            // where the image may listen beyond loopback.
             "--connect" => {
                 let text = value(args, &mut i, "--connect")?;
-                run.connect.push(connect_port(&text)?);
+                run.connect.push(connect_address(&text)?);
+            }
+            "--listen" => {
+                let text = value(args, &mut i, "--listen")?;
+                run.listen.push(network_address("--listen", &text)?);
             }
             // ADR-T01 F row H5: the data directory, at most once.
             "--data-dir" => {
@@ -2375,6 +2397,7 @@ mod tests {
                 no_step_limit: false,
                 build_dir: None,
                 connect: Vec::new(),
+                listen: Vec::new(),
                 data_dir: None,
                 keys_dir: None,
                 secrets_dir: None,
@@ -2390,6 +2413,7 @@ mod tests {
                 no_step_limit: false,
                 build_dir: None,
                 connect: Vec::new(),
+                listen: Vec::new(),
                 data_dir: None,
                 keys_dir: None,
                 secrets_dir: None,
@@ -2405,6 +2429,7 @@ mod tests {
                 no_step_limit: false,
                 build_dir: None,
                 connect: Vec::new(),
+                listen: Vec::new(),
                 data_dir: None,
                 keys_dir: None,
                 secrets_dir: None,
@@ -2586,7 +2611,7 @@ mod tests {
                 },
                 no_step_limit: true,
                 build_dir: Some(PathBuf::from("nodes/2")),
-                connect: vec![7411, 1, 65535],
+                connect: [7411, 1, 65535].map(crate::host::loopback).to_vec(),
                 ..RunArgs::default()
             })
         );
@@ -2600,18 +2625,9 @@ mod tests {
         .unwrap() else {
             panic!("run parses as run");
         };
-        assert_eq!(image.connect, [80]);
+        assert_eq!(image.connect, [crate::host::loopback(80)]);
         assert_eq!(image.image, Some(PathBuf::from("k.mtimage")));
-        for refused in [
-            "0",
-            "65536",
-            "-1",
-            "x",
-            "",
-            "127.0.0.1:80",
-            "localhost",
-            "80.5",
-        ] {
+        for refused in ["0", "65536", "-1", "x", "", "localhost"] {
             assert_eq!(
                 parse(&args(&["run", "--connect", refused, "--eval", "3"])).unwrap_err(),
                 format!("`{refused}` is not a port number (1–65535)"),
@@ -2638,6 +2654,83 @@ mod tests {
             );
         }
         assert!(RUN_USAGE.contains("--connect <port>"));
+    }
+
+    /// The branch's decision T70, the cases M1-01 and M1-02: `run --listen <address>:<port>` and
+    /// `run --connect <address>:<port>`, repeatable, literal addresses alone; every other form is a
+    /// usage error of one sentence that names the option, and no other command knows either.
+    #[test]
+    fn parses_runs_addresses_beyond_loopback() {
+        let Command::Run(node) = parse(&args(&[
+            "run",
+            "--listen",
+            "192.0.2.7:7401",
+            "--connect",
+            "[2001:DB8:0::8]:7402",
+            "--listen",
+            "[2001:db8::7]:7401",
+            "--connect",
+            "7403",
+            "--connect",
+            "127.0.0.1:7404",
+            "-e",
+            "x",
+        ]))
+        .unwrap() else {
+            panic!("run parses as run");
+        };
+        let at = |text: &str| text.parse::<SocketAddr>().unwrap();
+        assert_eq!(
+            node.listen,
+            [at("192.0.2.7:7401"), at("[2001:db8::7]:7401")]
+        );
+        assert_eq!(
+            node.connect,
+            [
+                at("[2001:db8::8]:7402"),
+                at("127.0.0.1:7403"),
+                at("127.0.0.1:7404")
+            ]
+        );
+        for option in ["--listen", "--connect"] {
+            for refused in [
+                "node-2:7401",
+                "0.0.0.0:7401",
+                "[::]:7401",
+                "224.0.0.1:7401",
+                "[ff02::1]:7401",
+                "255.255.255.255:7401",
+                "192.0.2.7:0",
+                "192.0.2.7:65536",
+                "192.0.2.7:",
+                "192.0.2.7",
+                ":7401",
+                "[fe80::1%en0]:7401",
+                "[::ffff:192.0.2.7]:7401",
+                "80.5",
+            ] {
+                let refusal = parse(&args(&["run", option, refused, "-e", "x"])).unwrap_err();
+                assert!(
+                    refusal.starts_with(&format!("{option}: `")) && !refusal.contains('\n'),
+                    "{option} {refused}: {refusal}"
+                );
+            }
+            for command in [
+                &["test", option, "192.0.2.7:7401"][..],
+                &["serve", option, "192.0.2.7:7401"][..],
+                &["mcp", option, "192.0.2.7:7401"][..],
+                &["build", "corpus", "-o", "k", option, "192.0.2.7:7401"][..],
+                &["verify", "corpus", "k", option, "192.0.2.7:7401"][..],
+            ] {
+                let refusal = parse(&args(command)).unwrap_err();
+                assert!(refusal.contains(option), "{command:?}: {refusal}");
+            }
+            // `inspect` has no options, and says that it takes one path.
+            assert!(parse(&args(&["inspect", option, "192.0.2.7:7401"])).is_err());
+        }
+        // `--listen` names an address, always: a port alone is loopback's, which needs no grant.
+        assert!(parse(&args(&["run", "--listen", "7401", "-e", "x"])).is_err());
+        assert!(RUN_USAGE.contains("--listen <address>:<port>"));
     }
 
     /// ADR-T01 F row H5: `run --data-dir <dir>`, at most once, grants the image a data directory,
@@ -2674,7 +2767,7 @@ mod tests {
                 },
                 no_step_limit: true,
                 build_dir: Some(PathBuf::from("nodes/2")),
-                connect: vec![7411],
+                connect: vec![crate::host::loopback(7411)],
                 data_dir: Some(PathBuf::from("nodes/2/data")),
                 ..RunArgs::default()
             })

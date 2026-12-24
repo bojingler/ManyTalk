@@ -10,17 +10,30 @@ control of the image and of everything the VM process can do on the host.
 
 The baseline protections, as implemented in milestones M1 to M9:
 
-- **Loopback only.** The server binds `127.0.0.1` on the configured port (default 8765). The
-  `netListen` primitive binds loopback and nothing else, and `mt-net` refuses every other
-  address: there is no switch, flag or parameter that allows one (ADR-008). On the branch TESSERA
-  the image also connects out (`netConnect`, ADR-T01 F row H4), under the same rule: to
-  `127.0.0.1` only, the port being the only address it names, every other address refused, and
-  only to a port it is granted (the branch's decision T32): one its own open listeners are bound
-  to, or one `manytalk run --connect <port>` names when the process starts. Every other port —
-  another local service's — is refused before any attempt, and every command but `run` grants
-  none. So code running in the image reaches no loopback service it was not pointed at, and no
-  other host (ADR-008's amendment of slice tessera-hood-connect, and its grant of slice
-  tessera-hood-grant).
+- **Loopback only.** The server binds `127.0.0.1` on the configured port (default 8765), and `mcp`
+  too: no switch, flag or parameter makes either bind another address (ADR-008). On the branch
+  TESSERA the image also connects out (`netConnect`, ADR-T01 F row H4), and only to a port it is
+  granted (the branch's decision T32): one its own open listeners are bound to, or one
+  `manytalk run --connect <port>` names when the process starts. Every other port — another local
+  service's — is refused before any attempt, and every command but `run` grants none. So code
+  running in the image reaches no loopback service it was not pointed at (ADR-008's amendment of
+  slice tessera-hood-connect, and its grant of slice tessera-hood-grant).
+- **Beyond loopback, address by address and never in the clear** (on the branch TESSERA; its decision
+  T70; ADR-008's amendment of slice tessera-network). `manytalk run --listen <address>:<port>` and
+  `--connect <address>:<port>` grant a process one address of the machine to listen on, or one of
+  another machine to connect to. Nothing else does, and no other command takes them.
+  - *An address is literal.* A name, an address that stands for several machines or for all of one's
+    own (`0.0.0.0`, `::`), a zone index and a mapped IPv4 address end the command before the image
+    loads. What was not granted is refused before anything is bound or sent.
+  - *No plain byte.* A connection that is not from loopback to loopback carries nothing before it is
+    secured with TLS 1.3 (below). A read or a write before that fails and closes it. `mt-net` keeps
+    this rule, so no code in the image can break it.
+  - *What it opens.* Whoever reaches a granted port on the network can connect to it, and `rustls`
+    and the image's opening read what they send. The bound on pending connections (below) limits what
+    they hold, and who they are is proved inside the connection, by TESSERA's channels. A program that
+    listens beyond loopback and does not check that serves everybody who can reach it.
+  - *Your firewall* is yours: ManyTalk changes no setting. macOS and Windows may ask when a process
+    first listens on a network address.
 - **A per-launch session token.** 128 bits of operating-system entropy, 32 hex digits, made at
   start (since slice WS-MC3 by `manytalk serve` itself, apart from the image's body, and handed
   to the image). The tool page (`GET /`) is served only with `?token=…`, and the
@@ -141,9 +154,9 @@ The baseline protections, as implemented in milestones M1 to M9:
   statement; machine signatures and the key exchange pair each with a classical algorithm, and both
   must hold. A fix of a crate reaches you as a release of ManyTalk.
 - **Secured connections, when the image asks for them** (on the branch TESSERA; ADR-T01 F row H8,
-  slice tessera-carrier; ADR-008's amendment). Code in the image can carry a loopback connection of
-  its own over TLS 1.3 (`NetSocket >> secureAs:`), one version, one key exchange (X25519MLKEM768),
-  one cipher suite. Neither `serve` nor `mcp` does.
+  slice tessera-carrier; ADR-008's amendment). Code in the image can carry a connection of its own
+  over TLS 1.3 (`NetSocket >> secureAs:`), one version, one key exchange (X25519MLKEM768), one cipher
+  suite; beyond loopback it must. Neither `serve` nor `mcp` does.
   - *It does not say who the other end is.* The certificate is made at the process's start over a key
     of its own and proves nothing, and none is checked. What a connection's two ends can prove to
     each other, they prove over its binding (`exporterFor:`), which no other connection shares; until
@@ -158,7 +171,8 @@ The baseline protections, as implemented in milestones M1 to M9:
   pendingPlaces:deadlineMillis:`): so many connections pending at a time, each closed by the process
   at its deadline unless the image said that it opened. Who only connects, stops in the middle of a
   handshake or sends a byte a second holds one place until then and no thread. While all places are
-  taken a new peer waits, so a local program that keeps them taken can still delay the others.
+  taken a new peer waits, so a program that can reach the port and keeps them taken can still delay
+  the others.
 - **Code modification through the tools** (M7, ADR-021 C, D.8). The browser saves and removes
   methods and defines, changes, versions and removes classes and packages, each change one request
   to `PackageManager`, the image's one writer of code modification, and refused before effect when

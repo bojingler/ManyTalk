@@ -43,10 +43,13 @@ is an actor, and every connection is a task of its own
 ADR-008's amendments). `corpus/Web-Server` also wraps five services for TESSERA's nodes, each an
 external effect refused inside a transaction, but for the check of a signature:
 
-- `NetSocket class >> connectToPort:timeoutMillis:` connects to a port of `127.0.0.1`, the one
-  address it can name, and serves the connection as an accepted one; it answers `nil` when the
-  connection is refused or not made in time, and signals `NetError` for a port the process was not
-  granted.
+- `NetSocket class >> connectToPort:timeoutMillis:` connects to a port of `127.0.0.1`, and
+  `connectToAddress:port:timeoutMillis:` to another address, and both serve the connection as an
+  accepted one; they answer `nil` when the connection is refused or not made in time, and signal
+  `NetError` for a place the process was not granted. `beginConnectToAddress:port:timeoutMillis:`
+  answers at once, over a connection that is still being made. `NetListener class >>
+  onAddress:port:` listens on an address granted for it. Beyond loopback a connection carries
+  nothing before it is secured.
 - A connection can be secured, and one process can wait for many. `NetSocket >> secureAs:` carries it
   through TLS 1.3 before its first byte, `isSecured` tells when the handshake is over, which no
   process waits for, and `exporterFor:` answers what its two ends alone share, over which they prove

@@ -88,16 +88,18 @@ the one writer of code modification (parts [7](syntax-sources-image.md) and
 [10](web-tools-and-mcp.md)), and the web tools with their server
 ([part 10](web-tools-and-mcp.md)).
 
-**The command's grants on the branch TESSERA** (ADR-T01 F rows H5, H8 and H12; the branch's
-decisions T28, T32, T48 and T69). `manytalk run` takes six options for a node that serves until it
-is stopped. `--no-step-limit` runs the evaluation without the step budget
+**The command's grants on the branch TESSERA** (ADR-T01 F rows H4, H5, H8 and H12; the branch's
+decisions T28, T32, T48, T69 and T70). `manytalk run` takes seven options for a node that serves
+until it is stopped. `--no-step-limit` runs the evaluation without the step budget
 (`Session::run_own_unbounded`) until it answers, fails, deadlocks or a signal's default action stops
 the process, and keeps no copy of its Transcript. `--project … --build-dir <dir>` builds the
 project's image into `<dir>` ([part
 7](syntax-sources-image.md#packages-declarations-and-the-image-format)). `--connect <port>`,
-repeatable, grants `netConnect` a loopback port besides those of the image's own open listeners
-(`HostSettings::connect_ports`). `--data-dir <dir>` grants one data directory, made when it is
-missing, opened before anything runs and held open (`HostSettings::data_root`, `mt_net::DataRoot`)
+repeatable, grants `netConnect` a loopback port besides those of the image's own open listeners;
+`--connect <address>:<port>` and `--listen <address>:<port>`, repeatable, grant an address beyond
+loopback to connect to and one to listen on. The pool holds them all (`Session::grant_network`, an
+`mt_net::Reach`; `mt_net::address` reads an address). `--data-dir <dir>` grants one data directory,
+made when it is missing, opened before anything runs and held open (`HostSettings::data_root`, `mt_net::DataRoot`)
 and locked for the process, so that a second process over it is refused. `--keys-dir <dir>` and
 `--secrets-dir <dir>` grant a directory of key pairs and one of enrollment secrets, which the image
 uses by name and never reads (`HostSettings::trust`, `manytalk`'s module `trust` over

@@ -239,10 +239,10 @@ fn files_are_read_through_the_pool() {
 }
 
 #[test]
-fn remote_binding_is_always_refused() {
+fn remote_binding_is_refused_without_a_grant() {
     let net = SyncNet::new(1);
-    // Neither the wildcard address nor a non-loopback one is ever bound (ADR-008): there is no
-    // switch that allows it.
+    // Neither the wildcard address nor a non-loopback one is bound by a pool to which its host
+    // granted none (ADR-008; tests/address.rs has the grants).
     for addr in ["0.0.0.0:0", "[::]:0", "192.0.2.1:0"] {
         let addr: SocketAddr = addr.parse().unwrap();
         let error = net.listen(addr).unwrap_err();

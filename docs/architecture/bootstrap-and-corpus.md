@@ -236,7 +236,7 @@ to 64 slots ascending and a larger table in seven lanes, slots 1, 8, 15 and so o
 The digest and the copies run whole in the one step of their send, unpolled: an entry of 1 MiB,
 the largest a turn hands them, takes milliseconds. The four pure rows and `byteBufferReplaceFrom`
 join the kernel table's third column, so Level 0's speculative attempts run them; the
-stand-in's and the clean blocks' rows are guards there. The host rows `netConnect`,
+stand-in's and the clean blocks' rows are guards there. The host rows `netConnect`, `netConnectBegin`,
 `clockContinuousMicros`, the data directory's seven, the trust suite's ten (H8) and the secured
 connections' seven (H7, H8) join `Web-Server`'s, whose `trustVerify` alone is pure and in the third
 column

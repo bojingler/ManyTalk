@@ -2,13 +2,15 @@
 
 Since slice WS-MV3b (its review's M1) a handle is held by the process that opened, accepted or connected it — an actor's every turn as the actor — and the host refuses every net primitive on it from any other process before effect. handOver: answers a key that passes the handle on (netHandOver), and claim:key: makes the calling process its holder (netClaim), the key spent: the capability is the key, given only to the process meant to take the handle.
 
-On the branch TESSERA (ADR-T01 F row H4; slice tessera-hood-connect) connectToPort:timeoutMillis: makes an outgoing connection (netConnect), to 127.0.0.1 only: the port is the only address the image names, so no other host can be reached, under the rule that binds every listener to loopback (ADR-008). The socket it answers is the one an accepted connection is — read, written, shut down, closed, handed over alike — and the connecting process holds it. A connection refused (nothing listens on the port) or not made in time answers nil, not an error: a peer that is down is normal, and the caller tries again.
+On the branch TESSERA (ADR-T01 F row H4; slice tessera-hood-connect) connectToPort:timeoutMillis: makes an outgoing connection (netConnect) to 127.0.0.1, under the rule that binds a listener to loopback (ADR-008). The socket it answers is the one an accepted connection is — read, written, shut down, closed, handed over alike — and the connecting process holds it. A connection refused (nothing listens on the port) or not made in time answers nil, not an error: a peer that is down is normal, and the caller tries again.
 
 A port must be granted (the branch's decision T32; slice tessera-hood-grant): the image connects to a port one of its own open listeners is bound to — whichever of its processes bound it, from netListen until close — and to the ports granted when its process started, manytalk run --connect <port> (repeatable: a node's peers, a caller's server). Every other port, another program's included, signals NetError before any attempt, naming the rule; never nil, which says try again. Other commands, manytalk test among them, grant no port.
 
 There too (ADR-T01 F row H8; slice tessera-carrier; TESSERA §6.5.4) secureAs: makes a connection carry its bytes through TLS 1.3 from its first byte on: isSecured is true once the handshake is over, and from then on the socket is read and written as before. The handshake never blocks a process: it goes on with every message that reads, writes, asks isSecured or waits in readyAmong:timeoutMillis:. The carrier keeps strangers from reading and changing what passes and proves nothing about who the peer is; exporterFor: answers the 48 bytes both ends share and no other connection has, over which the peers prove themselves. A handshake that fails, a changed record or a connection that ends without the peer's word signals NetError, then and at every later message but close.
 
-And there (ADR-T01 F row H7) one process waits for many connections at once, readyAmong:timeoutMillis:, and opened gives a connection's pending place back (NetListener >> pendingPlaces:deadlineMillis:)."
+And there (ADR-T01 F row H7) one process waits for many connections at once, readyAmong:timeoutMillis:, and opened gives a connection's pending place back (NetListener >> pendingPlaces:deadlineMillis:).
+
+And there (its decision T70; slice tessera-network) connectToAddress:port:timeoutMillis: reaches another machine, where manytalk run --connect granted its address and port. A connection beyond loopback, made or accepted, carries nothing before it is secured: a read, a write or a shutdown before that fails and closes it, the peer having received nothing. beginConnectToPort:timeoutMillis: and beginConnectToAddress:port:timeoutMillis: answer a socket at once, before its connection is made (netConnectBegin), for a loop that keeps connections to several machines and can wait for none: it may be secured at once, readyAmong:timeoutMillis: reports it when its handshake is over — or, not secured, when it is made —, and when it was refused or not made in its time, which wasNotMade tells from any other end."
 Class {
 	#name : #NetSocket,
 	#superclass : #IdentityObject,
@@ -65,6 +67,47 @@ NetSocket class >> primConnect: aPort timeout: milliseconds [
 ]
 
 { #category : #'instance creation' }
+NetSocket class >> connectToAddress: aString port: aPort timeoutMillis: millisecondsOrNil [
+	"As connectToPort:timeoutMillis: to the address aString, a literal IPv4 or IPv6 one without brackets, '192.0.2.7' or '2001:db8::7'; manytalk run --connect must name it with aPort (the branch TESSERA's decision T70). The connection must be secured before a byte passes, unless the address is loopback's. External effect."
+	| handle |
+	handle := self primConnect: aString port: aPort timeout: millisecondsOrNil.
+	handle isNil ifTrue: [ ^ nil ].
+	^ self onHandle: handle
+]
+
+{ #category : #'instance creation' }
+NetSocket class >> beginConnectToPort: aPort timeoutMillis: millisecondsOrNil [
+	"A NetSocket whose connection to 127.0.0.1 at aPort begins now and is made within millisecondsOrNil or not at all (my class comment); nothing is waited for. NetError where the port is not granted, as connectToPort:timeoutMillis:. External effect."
+	^ self beginConnectToAddress: '127.0.0.1' port: aPort timeoutMillis: millisecondsOrNil
+]
+
+{ #category : #'instance creation' }
+NetSocket class >> beginConnectToAddress: aString port: aPort timeoutMillis: millisecondsOrNil [
+	"As beginConnectToPort:timeoutMillis: to the address aString, granted as connectToAddress:port:timeoutMillis: needs it. External effect."
+	^ self onHandle: (self primBeginConnect: aString port: aPort timeout: millisecondsOrNil)
+]
+
+{ #category : #primitives }
+NetSocket class >> primConnect: aString port: aPort timeout: milliseconds [
+	"As primConnect:timeout: to the address aString (netConnect with three arguments)."
+	<primitive: #netConnect>
+	^ NetError signal: 'cannot connect to ', aString printString, ' port ', aPort printString, ': ', self connectRefusal
+]
+
+{ #category : #primitives }
+NetSocket class >> primBeginConnect: aString port: aPort timeout: milliseconds [
+	"The handle of a connection to aString at aPort that begins now (netConnectBegin; ADR-T01 F row H4's amendment)."
+	<primitive: #netConnectBegin>
+	^ NetError signal: 'cannot begin a connection to ', aString printString, ' port ', aPort printString, ': ', self connectRefusal, ', or 64 connections are being made already'
+]
+
+{ #category : #private }
+NetSocket class >> connectRefusal [
+	"What a primitive that connects to an address may have found wrong: the host's reason does not reach the image."
+	^ 'not a literal address, a port from 1 to 65535 and a timeout of nil or at least 0; not granted (manytalk run --connect <address>:<port> grants one, and an own open listener its loopback port); or no descriptor was left'
+]
+
+{ #category : #'instance creation' }
 NetSocket class >> onHandle: aHandle [
 	^ self basicNew setHandle: aHandle
 ]
@@ -117,7 +160,7 @@ NetSocket class >> primSecure: aHandle as: aSymbol [
 
 { #category : #primitives }
 NetSocket class >> primCarrier: aHandle [
-	"nil while the handshake of the connection's carrier runs, 1 once it is over, 0 for a connection without a carrier."
+	"nil while the handshake of the connection's carrier runs, 1 once it is over, 0 for a connection without a carrier, 2 for one that was begun and not made."
 	<primitive: #netCarrier>
 	^ NetError signal: 'the secure carrier of connection ', aHandle printString, ' failed, or the connection is closed'
 ]
@@ -149,7 +192,7 @@ NetSocket class >> primReady: anArray timeout: milliseconds [
 
 { #category : #waiting }
 NetSocket class >> readyAmong: someConnections timeoutMillis: millisecondsOrNil [
-	"Those of someConnections, a sequence of NetSockets and NetListeners, that have something now, in its order, waiting at most millisecondsOrNil (nil without limit, 0 only looks) for the first; empty when none had. A socket has something when a read would answer at once — bytes, the end, a failure — or when its handshake is over and nobody has asked isSecured since; a listener when a connection waits to be accepted and a pending place is free. What a socket has read already and keeps (available) is not looked at: use that up first. One wait, whatever the number, at most 1200 (netReady; ADR-T01 F row H7). External effect."
+	"Those of someConnections, a sequence of NetSockets and NetListeners, that have something now, in its order, waiting at most millisecondsOrNil (nil without limit, 0 only looks) for the first; empty when none had. A socket has something when a read would answer at once — bytes, the end, a failure — or when its handshake is over and nobody has asked isSecured since, and one that was begun when it was not made, or was made and is not to be secured; a listener when a connection waits to be accepted and a pending place is free. What a socket has read already and keeps (available) is not looked at: use that up first. One wait, whatever the number, at most 1200 (netReady; ADR-T01 F row H7). External effect."
 	| handles places |
 	handles := Array new: someConnections size.
 	1 to: handles size do: [ :index | handles at: index put: (someConnections at: index) handle ].
@@ -336,9 +379,19 @@ NetSocket >> secureAs: aSymbol [
 
 { #category : #securing }
 NetSocket >> isSecured [
-	"Whether the connection is secured and its handshake over, taking the handshake as far as what has arrived allows, without waiting; NetError when it failed."
+	"Whether the connection is secured and its handshake over, taking the handshake as far as what has arrived allows, without waiting; NetError when it failed, and for a connection that was begun and not made."
+	| state |
 	open ifFalse: [ ^ NetError signal: 'the connection is closed' ].
-	^ (self class primCarrier: handle) = 1
+	state := self class primCarrier: handle.
+	state = 2 ifTrue: [ ^ NetError signal: 'the connection was refused, or not made in its time' ].
+	^ state = 1
+]
+
+{ #category : #testing }
+NetSocket >> wasNotMade [
+	"Whether I was begun (beginConnectToAddress:port:timeoutMillis:) and my connection was refused, or not made in its time: a peer that is down is normal, as connectToPort:timeoutMillis: answers nil for it. false while it is being made, and once closed."
+	open ifFalse: [ ^ false ].
+	^ [ (self class primCarrier: handle) = 2 ] on: NetError do: [ :error | error return: false ]
 ]
 
 { #category : #securing }

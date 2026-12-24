@@ -14,6 +14,11 @@
 //! write, look (`netCarrier`) and wait (`netReady`) on the connection takes the handshake as far as
 //! the bytes that arrived take it, and sends what an earlier operation could not.
 //!
+//! **Beyond loopback nothing is plain** (the branch TESSERA's decision T70; ADR-008). A line whose
+//! connection goes beyond loopback has no plain use at all ([`Line::plain`]): it takes a carrier,
+//! or the first plain operation on it closes the connection. Every plain read, write and shutdown
+//! asks the line first, so the rule stands in one place.
+//!
 //! On Windows a secured write needs no send timeout (ADR-024 B.12): a non-blocking send that would
 //! block has taken nothing, so what was sent is always known.
 
@@ -47,12 +52,24 @@ pub enum Carrying {
     Handshaking,
     /// Its handshake is over.
     Secured,
+    /// It was begun ([`Operation::Begin`]) and was refused, or was not made in its time.
+    NotMade,
 }
 
 /// What a connection's bytes go through: nothing, until `netSecure` gives it a carrier.
 pub(super) struct Line {
+    /// Whether the connection goes beyond loopback, so that no plain byte may pass over it.
+    exposed: bool,
     plain: Mutex<PlainUse>,
     secured: OnceLock<Secured>,
+}
+
+/// Why an operation on a connection is no plain one ([`Line::plain`]).
+pub(super) enum NotPlain<'a> {
+    /// The connection has a carrier, whose side the operation is for.
+    Secured(&'a Secured),
+    /// It has none and goes beyond loopback: the operation fails, and the connection with it.
+    Refused,
 }
 
 /// The plain use of a connection, which a carrier must not follow nor meet.
@@ -80,9 +97,11 @@ impl Drop for Plain<'_> {
 }
 
 impl Line {
-    /// A plain line, of which bytes were read already when `used`.
-    pub(super) fn new(used: bool) -> Line {
+    /// A plain line, of which bytes were read already when `used`; one that takes nothing but a
+    /// carrier when `exposed`.
+    pub(super) fn new(used: bool, exposed: bool) -> Line {
         Line {
+            exposed,
             plain: Mutex::new(PlainUse { running: 0, used }),
             secured: OnceLock::new(),
         }
@@ -93,11 +112,15 @@ impl Line {
         self.secured.get()
     }
 
-    /// Begins a plain operation, or answers the carrier's side, which the operation is for then.
-    pub(super) fn plain(&self) -> Result<Plain<'_>, &Secured> {
+    /// Begins a plain operation, or answers why it is none: the carrier's side, which the operation
+    /// is for then, or the refusal of a connection that goes beyond loopback.
+    pub(super) fn plain(&self) -> Result<Plain<'_>, NotPlain<'_>> {
         let mut plain = lock(&self.plain);
         if let Some(secured) = self.secured.get() {
-            return Err(secured);
+            return Err(NotPlain::Secured(secured));
+        }
+        if self.exposed {
+            return Err(NotPlain::Refused);
         }
         plain.running += 1;
         Ok(Plain(self))
@@ -390,19 +413,45 @@ fn wait_for(stream: &TcpStream, interest: Interest, slice: Duration) -> Result<(
 impl Shared {
     /// `netSecure`: gives the connection a carrier and starts its handshake.
     pub(super) fn secure(&self, handle: Handle, role: CarrierRole) -> Result<Outcome, NetError> {
-        let (stream, _, line) = lock(&self.handles).connection(handle)?;
-        line.secure(&stream, || match &*lock(&self.carriers) {
-            Some(carriers) => carriers.carrier(role),
-            None => Err(NetError::new(
+        if !self.secure_attempt(handle, role)? {
+            let (stream, _, line) = lock(&self.handles).connection(handle)?;
+            self.give_carrier(&stream, &line, role)?;
+        }
+        Ok(Outcome::Secured)
+    }
+
+    /// Gives the connection over `stream` the end `role` of a carrier.
+    pub(super) fn give_carrier(
+        &self,
+        stream: &TcpStream,
+        line: &Line,
+        role: CarrierRole,
+    ) -> Result<(), NetError> {
+        line.secure(stream, || self.maker()?.carrier(role))
+    }
+
+    /// The host's maker of carriers.
+    pub(super) fn maker(&self) -> Result<Arc<dyn Carriers>, NetError> {
+        lock(&self.carriers).clone().ok_or_else(|| {
+            NetError::new(
                 NetErrorKind::Unsupported,
                 "this host carries no secured connection",
-            )),
-        })?;
-        Ok(Outcome::Secured)
+            )
+        })
     }
 
     /// `netCarrier`: how far the connection's carrier is, taken further by what arrived.
     pub(super) fn carrying(&self, handle: Handle) -> Result<Outcome, NetError> {
+        if self.was_not_made(handle) {
+            return Ok(Outcome::Carrying(Carrying::NotMade));
+        }
+        if let Stage::Under { secured } = self.settle(handle)? {
+            return Ok(Outcome::Carrying(if secured {
+                Carrying::Handshaking
+            } else {
+                Carrying::Plain
+            }));
+        }
         let (stream, _, line) = lock(&self.handles).connection(handle)?;
         let Some(secured) = line.secured() else {
             return Ok(Outcome::Carrying(Carrying::Plain));
@@ -423,6 +472,7 @@ impl Shared {
         handle: Handle,
         act: impl FnOnce(&mut State) -> Result<T, NetError>,
     ) -> Result<T, NetError> {
+        self.is_made(handle)?;
         let (stream, _, line) = lock(&self.handles).connection(handle)?;
         let secured = line.secured().ok_or_else(|| {
             NetError::new(
@@ -545,13 +595,15 @@ impl Shared {
 
     /// `netShutdown`: closes the sending direction, a secured connection's after its last word.
     pub(super) fn shut_down(&self, handle: Handle) -> Result<Outcome, NetError> {
+        self.is_made(handle)?;
         let (stream, _, line) = lock(&self.handles).connection(handle)?;
         match line.plain() {
             Ok(plain) => {
                 plain.used();
                 stream.shutdown(net::Shutdown::Write)?;
             }
-            Err(secured) => secured.shut_down(&stream)?,
+            Err(NotPlain::Refused) => return Err(self.refuse_plain(handle)),
+            Err(NotPlain::Secured(secured)) => secured.shut_down(&stream)?,
         }
         Ok(Outcome::ShutDown)
     }
