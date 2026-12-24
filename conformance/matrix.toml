@@ -9391,8 +9391,8 @@ group = "programming-model"
 text = "A handler that enters a transaction and performs `return:` or `retry` inside it, beside the same handler performing the operation after the transaction has completed: the transaction abandoned and its writes discarded in the first, and its writes published in the second (§18.5)"
 source = "spec/foundation_specification.md:14223"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example51HandlerLeavesItsTransaction>>testCompletingInsideTheTransactionAbandonsItAndAfterItPublishes"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-52"

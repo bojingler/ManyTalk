@@ -100,6 +100,7 @@ answers, and what to write (§1.11; ADR-042; `ArrayLiteralTest` in `corpus/Confo
 | 45 | [A field-for-field copy that fails, beside a `copy` whose hook fails after it](45-copy-that-fails.md) | 1 | 0.10.0 | executable (`Example45CopyThatFails`) |
 | 47 | [A cleanup block that observes a cancelled producer with `value`, beside one with `awaitOutcome`](47-observing-in-a-cleanup.md) | 1 | 0.10.0 | executable (`Example47ObservingInACleanup`) |
 | 50 | [An exception forwarded with `outer`, beside one forwarded with `pass`, under a handler that resumes](50-outer-and-pass.md) | 1 | 0.10.0 | executable (`Example50OuterAndPass`) |
+| 51 | [A handler that completes its exception inside a transaction it has entered, beside one that does so after it](51-handler-leaves-its-transaction.md) | 1 | 0.10.0 | executable (`Example51HandlerLeavesItsTransaction`) |
 | 53 | [An owner that cancels its scope and goes on, beside an owner that is cancelled while it joins](53-owner-cancels-its-scope.md) | 1 | 0.10.0 | executable (`Example53OwnerCancelsItsScope`) |
 | 55 | [A process-local binding whose rule has an external effect, first read outside and inside a transaction](55-rule-with-an-effect.md) | 1 | 0.10.0 | executable (`Example55RuleWithAnEffect`) |
 

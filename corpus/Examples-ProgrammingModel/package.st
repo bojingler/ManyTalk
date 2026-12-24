@@ -53,7 +53,8 @@ tests skip until WS-L2.1's chain has merged and WS-D9.2 fills it. 0.10.0 adds, o
 that the specification's revision of 2026-12-24 requires, those whose facilities exist: 39
 (Example39WrappedPrivateResult), 40 (Example40CleanupWaits), 41 (Example41ScopeFailureHandler), 45
 (Example45CopyThatFails, with the fixture ExampleDraft), 47 (Example47ObservingInACleanup), 50
-(Example50OuterAndPass), 53 (Example53OwnerCancelsItsScope) and 55 (Example55RuleWithAnEffect).
+(Example50OuterAndPass), 51 (Example51HandlerLeavesItsTransaction), 53
+(Example53OwnerCancelsItsScope) and 55 (Example55RuleWithAnEffect).
 Children never capture the test
 case: they report through SharedStorage cells and class-side helpers (ADR-018 B.4), and lendable
 data lives in an explicit OwnedRegion. The remaining examples arrive with the milestones that
