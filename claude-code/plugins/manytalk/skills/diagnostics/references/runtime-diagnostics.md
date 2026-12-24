@@ -22,7 +22,7 @@ with these names ([views.md](views.md)).
 | `leases` | a row per live lease: `{ kind. class. state. holderPid. depth. coverage. transaction. regionKind. regionId }` |
 | `scopes` | a row per live task scope, parallel collection or reduction: `{ kind. state. ownerPid. positions. unsettled. cancelled }` |
 | `attempts`, `attempts: aLimit` | a record per transaction in progress and parallel member inside one, then Level 0's attempts: `{ pid. name. retries. state. waitKind. reads. redo. undo. grants. layers. parent. position. mode. member. outcome. reexecutions. family }` (a Level 0 attempt goes on `{ … kind. class. selector. slot }`) |
-| `ledgerCounts` | fifteen Integers: `{ children. childrenCapacity. endpoints. endpointsCapacity. pendingEndpoints. readyEndpoints. abandonedEndpoints. discardedUnits. regions. sharedStorages. leases. leasesCapacity. scopes. aggregatesCapacity. temporaryFootprints }` |
+| `ledgerCounts` | seventeen Integers: `{ children. childrenCapacity. endpoints. endpointsCapacity. pendingEndpoints. readyEndpoints. abandonedEndpoints. discardedUnits. regions. sharedStorages. leases. leasesCapacity. scopes. aggregatesCapacity. temporaryFootprints. offerChannels. offers }` |
 | `levelZeroMode` | `#disabled`, `#restricted` or `#broad` |
 | `levelZero` | `{ mode. candidates. attempts. accepted. dropped. … }`, every count 0 when disabled |
 | `speculationWindow` | how far parallel members inside a transaction may run ahead (16 by default) |

@@ -234,7 +234,7 @@ function inOrder(keys) {
 const CAPACITY_ORDER = ['children', 'endpoints', 'actors', 'leases', 'aggregates'];
 const LEDGER_ROWS = inOrder(['children', 'childrenCapacity', 'endpoints', 'endpointsCapacity', 'pendingEndpoints',
   'readyEndpoints', 'abandonedEndpoints', 'discardedUnits', 'regions', 'sharedStorages', 'leases', 'leasesCapacity',
-  'scopes', 'aggregatesCapacity', 'temporaryFootprints']);
+  'scopes', 'aggregatesCapacity', 'temporaryFootprints', 'offerChannels', 'offers']);
 const ACTOR_ROWS = inOrder(['existing', 'reclaimed', 'capacity']);
 const WEAK_ROWS = inOrder(['cleared', 'ephemeronsCleared', 'symbolsDropped', 'actorsCollected']);
 const LEVEL0_ROWS = inOrder(['mode', 'candidates', 'attempts', 'accepted', 'dropped', 'droppedByGuard',

@@ -1206,6 +1206,21 @@ fn encode_offering(
     offer: usize,
     summary: &mut Option<usize>,
 ) -> Attempt<(Oop, Option<usize>)> {
+    let source = pins.get(interp, exception);
+    let made = pins.get(interp, offer);
+    if is_well_known(interp, heap, made, w::OFFER_DESCRIPTION) {
+        // A live offer that has lapsed was described when it was posted (`mt_interp::channels`).
+        // That is at the body of a process only, so no rollback discards it.
+        debug_assert!(!matches!(
+            encoder.recipient,
+            Recipient::AbortBoundary { .. }
+        ));
+        let (description, causal_limit) =
+            attempt!(encode_one(interp, heap, process, encoder, source));
+        let made = pins.get(interp, offer);
+        (encoder.placement()).fill(heap, description, fd::LAPSED_OFFER, made)?;
+        return Ok(Ok((description, causal_limit)));
+    }
     let restarts = offers::restarts(interp, heap, process, pins, encoder, offer)?;
     let source = pins.get(interp, exception);
     let (description, causal_limit) = attempt!(encode_one(interp, heap, process, encoder, source));

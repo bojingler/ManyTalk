@@ -223,6 +223,18 @@ pub(crate) fn has_requests(interp: &Interpreter, heap: &Heap, plan: Oop) -> bool
         .any(|&facet| interp.is_array(heap, facet) && heap.len(facet) > 0)
 }
 
+/// Whether `plan` asks its operation to supervise the children (§19.12.8; ADR-041 G). Allocates
+/// nothing.
+pub(crate) fn supervises(interp: &Interpreter, heap: &Heap, plan: Oop) -> bool {
+    let [supervised] = facets(
+        interp,
+        heap,
+        plan,
+        [crate::capture::capture_plan::SUPERVISED],
+    );
+    supervised == interp.true_object()
+}
+
 /// The index of `plan`'s sequential borrow request in its borrowing facet (B.7), if any.
 pub(crate) fn sequential_request(interp: &Interpreter, heap: &Heap, plan: Oop) -> Option<u32> {
     let (borrowing, _) = request_facets(interp, heap, plan);

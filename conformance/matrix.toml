@@ -7072,8 +7072,8 @@ text = "an offer wait inside a cleanup block of a supervised child for which can
 source = "spec/foundation_specification.md:15238"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testACancellationAbandonsTheOfferOfACleanupBlock"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-685"
@@ -7082,8 +7082,8 @@ text = "a supervised collection left through an offer handler while another invo
 source = "spec/foundation_specification.md:15239"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testAnotherOfferInACleanupBlockReplacesTheTransfer"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-686"
@@ -7092,8 +7092,8 @@ text = "the same exit while the other invocation is in an offer wait outside eve
 source = "spec/foundation_specification.md:15240"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testLeavingWithdrawsAnotherOffer"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-687"
@@ -7155,8 +7155,8 @@ text = "in the same arrangement, a signal raised after the inner extent has ende
 source = "spec/foundation_specification.md:15246"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferTest>>testAfterTheInnerExtentTheOuterRestartIsOffered"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-693"
@@ -7165,8 +7165,8 @@ text = "with a local outer restart and an offerable inner restart of the same na
 source = "spec/foundation_specification.md:15247"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferTest>>testAnOfferableInnerRestartHidesALocalOuterOne"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-694"
@@ -7275,8 +7275,8 @@ text = "a pending live offer exposing the failure summary only"
 source = "spec/foundation_specification.md:15258"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferTest>>testAPendingOfferShowsTheSummaryOnly"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-705"
@@ -7315,8 +7315,8 @@ text = "an answer whose argument is a cancellation capability delegating that ca
 source = "spec/foundation_specification.md:15262"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferTest>>testAnAnswerPassesACapabilityAndNothingElse"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-709"
@@ -7547,8 +7547,8 @@ text = "a supervised child suspended at its signal point until answered, with no
 source = "spec/foundation_specification.md:15285"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferTest>>testAChildWaitsAtItsSignalPointUntilItIsAnswered"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-732"
@@ -7557,8 +7557,8 @@ text = "an answer with a restart name the offer does not list, a wrongly typed a
 source = "spec/foundation_specification.md:15286"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferTest>>testAnInvalidAnswerLeavesTheOfferPending"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-733"
@@ -7567,8 +7567,8 @@ text = "an answer by an execution other than the supervising execution failing w
 source = "spec/foundation_specification.md:15287"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferTest>>testOnlyTheSupervisingProcessAnswers"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-734"
@@ -7577,8 +7577,8 @@ text = "an unhandled offer condition declining the offer, and the child failing 
 source = "spec/foundation_specification.md:15288"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferTest>>testAnOfferNobodyHandlesIsDeclined"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-735"
@@ -7587,8 +7587,8 @@ text = "a handler leaving the observation with the offer pending, and the offer 
 source = "spec/foundation_specification.md:15289"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferTest>>testAHandlerThatLeavesLeavesTheOfferPending"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-736"
@@ -7597,8 +7597,8 @@ text = "leaving a supervised collection from an offer handler cancelling and set
 source = "spec/foundation_specification.md:15290"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testLeavingACollectionSettlesEveryInvocationFirst"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-737"
@@ -7607,8 +7607,8 @@ text = "an offer pending at task-scope body exit being abandoned, and implicit j
 source = "spec/foundation_specification.md:15291"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testTheExitOfAScopesBodyAbandonsTheOffer"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-738"
@@ -7617,8 +7617,8 @@ text = "cancellation of a child in an offer wait withdrawing the offer, with a r
 source = "spec/foundation_specification.md:15292"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testAnAnswerAndACancellationAreOrdered"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-739"
@@ -7627,8 +7627,8 @@ text = "an established sibling failure cancelling a child in an offer wait"
 source = "spec/foundation_specification.md:15293"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testAFailedSiblingCancelsAWaitingChild"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-740"
@@ -7637,8 +7637,8 @@ text = "supervising-process termination abandoning the pending offer of an indep
 source = "spec/foundation_specification.md:15294"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testTheEndOfTheSupervisingProcessAbandonsTheOffer"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-741"
@@ -7647,8 +7647,8 @@ text = "observers other than the supervising execution being delivered no offer"
 source = "spec/foundation_specification.md:15295"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferTest>>testOtherObserversGetNoOffer"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-742"
@@ -7657,8 +7657,8 @@ text = "`awaitOutcomeOrOffer` returning a pending offer as data without signalin
 source = "spec/foundation_specification.md:15296"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferTest>>testAnOfferAsDataSignalsNothing"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-743"
@@ -7727,8 +7727,8 @@ text = "answering, declining, or waiting for an offer inside a transaction signa
 source = "spec/foundation_specification.md:15303"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testNothingIsAnsweredInsideATransaction"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-750"
@@ -7737,8 +7737,8 @@ text = "a request for an offer channel on a transaction-compatible collection be
 source = "spec/foundation_specification.md:15304"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testATransactionsCollectionTakesNoChannel"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-751"
@@ -9221,8 +9221,8 @@ group = "programming-model"
 text = "A supervised task-scope child suspended at its signal point while the scope owner answers its offer"
 source = "spec/foundation_specification.md:14205"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example33SupervisedChild>>testTheOwnerAnswersAndTheChildGoesOn", "Examples-ProgrammingModel.Example33SupervisedChild>>testTheOwnerDeclinesAndTheChildFails"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-34"

@@ -123,8 +123,8 @@ use mt_ledger::{
     Settled, Topology, flags,
 };
 use mt_process::{
-    Cancellation, ExitTransfer, FrameKind, Marker, NativeKind, Pending, Process, ProcessKind,
-    ScopePhase, Termination, WaitReason,
+    Cancellation, ExitTransfer, FrameKind, JoinDelivery, Marker, NativeKind, Pending, Process,
+    ProcessKind, ScopePhase, Termination, WaitReason,
 };
 use mt_sched::Reach;
 
@@ -889,6 +889,7 @@ fn fork_blocks(
     }
     let roots = requests.root(interp);
     let callables = interp.scratch.len();
+    let mut supervised = false;
     for (i, &pid) in pids.iter().enumerate().take(n) {
         requests.refresh(interp, roots);
         let closure = interp.scratch[mark + i];
@@ -912,6 +913,8 @@ fn fork_blocks(
                 );
             }
         };
+        // One plan for the whole operation: it supervises all of them or none.
+        supervised = snapshot.supervised;
         let coverage = requests.coverage_of(Some(i as u32));
         let verdict = |interp: &Interpreter, heap: &Heap, value: Oop| {
             validate_structured(heap, &interp.authority, value, pid, &coverage).verdict
@@ -1101,6 +1104,17 @@ fn fork_blocks(
             return Err(VmError::Layout("a fork refused by its open scope"));
         };
         accepted.push((idx, position));
+    }
+    if supervised {
+        // The scope's one channel, for this fork and every later supervised one (§19.12.12).
+        let channel = ledger.channel_of_scope(scope).unwrap_or_else(|| {
+            let channel = ledger.open_channel(owner);
+            ledger.supervise_scope(scope, channel);
+            channel
+        });
+        for &(idx, _) in &accepted {
+            ledger.supervise_child(idx, channel);
+        }
     }
     // One default allocation lease per accepted fork (A9.1), each discounted when its child
     // settles.
@@ -1379,7 +1393,11 @@ fn push_join(interp: &Interpreter, process: &mut Process, call: &PrimCall, scope
     let accepts = process.cancel.mask_depth == 0;
     process.cancel.mask_depth += 1;
     process.push_native(
-        NativeKind::StructuredJoin { scope, accepts },
+        NativeKind::StructuredJoin {
+            scope,
+            accepts,
+            delivery: JoinDelivery::None,
+        },
         Marker::RuntimeCleanup,
         call.arity,
     );
@@ -1478,9 +1496,10 @@ enum ExitAction {
     Cancel,
 }
 
-/// The innermost boundary frame at or above `floor`: where an unwind stops (E.6). Three kinds — a
-/// scope exit frame whose body still runs, a transaction's boundary frame while its attempt is
-/// open, which keeps `Marker::AbortBoundary` from the entry to the commit or the rollback
+/// The innermost boundary frame at or above `floor`: where an unwind stops (E.6). Four kinds — a
+/// scope exit frame whose body still runs, the join of a collection or a reduction whose invoker
+/// handles an offer above it (§19.12.9; ADR-041 J.3), a transaction's boundary frame while its
+/// attempt is open, which keeps `Marker::AbortBoundary` from the entry to the commit or the rollback
 /// (ADR-019 B.5, B.7), and an `atomicNested:` layer's boundary frame while its layer is open, which
 /// keeps the marker from the layer's entry to its merge or discard (ADR-020 B.2, G.3–G.5; WS-T3.1):
 /// `Interpreter::unwind` hands each one the transfer.
@@ -1490,6 +1509,10 @@ pub(crate) fn innermost_boundary(process: &Process, floor: usize) -> Option<usiz
         match frame.kind {
             FrameKind::Native(NativeKind::ScopeExit {
                 phase: ScopePhase::Body,
+                ..
+            })
+            | FrameKind::Native(NativeKind::StructuredJoin {
+                delivery: JoinDelivery::Operation,
                 ..
             }) => true,
             FrameKind::Native(
@@ -1503,26 +1526,45 @@ pub(crate) fn innermost_boundary(process: &Process, floor: usize) -> Option<usiz
 }
 
 impl Interpreter {
-    /// Begins the exit protocol of the scope exit frame at `index` (E.6): the transfer that
-    /// reached it is recorded in the frame, the mask raised (the frame's drop hook releases it),
-    /// the scope closed, and for a body failure or an accepted cancellation the unfinished
-    /// children's cancellation requested. The frame is no longer a boundary. A failure that took
-    /// the place of the owner's cancellation — an exception that escaped a cleanup of it — is F
-    /// with C, so the scope's failure retains the cancellation (§8.9; slices WS-CX and NF1).
+    /// Begins the exit protocol of the frame at `index` (E.6), that of a task scope's exit, or the
+    /// join of a collection or a reduction which the invoker leaves from the handler of an offer
+    /// (§19.12.9; ADR-041 J.3) and which becomes such a frame. The transfer that reached it is
+    /// recorded in the frame and the mask raised (the frame's drop hook releases it); the frame is
+    /// no longer a boundary.
+    ///
+    /// Then in this order: the cancellation of the unfinished children is requested, for a body
+    /// that failed or was cancelled and for every exit from an operation; the channel closes; the
+    /// scope closes, which may record its outcome. A child that waits for an answer is therefore
+    /// cancelled and its offer withdrawn, where the channel's closing would abandon the offer and
+    /// the child fail (§19.12.10).
+    ///
+    /// A failure that took the place of the owner's cancellation — an exception that escaped a
+    /// cleanup of it — is F with C, so the scope's failure retains the cancellation (§8.9; slices
+    /// WS-CX and NF1).
     pub(crate) fn begin_scope_exit(
         &mut self,
         process: &mut Process,
         index: usize,
         transfer: ExitTransfer,
     ) {
-        let FrameKind::Native(NativeKind::ScopeExit { scope, .. }) = process.frames[index].kind
-        else {
-            return;
+        let (scope, operation) = match process.frames[index].kind {
+            FrameKind::Native(NativeKind::ScopeExit { scope, .. }) => (scope, false),
+            FrameKind::Native(NativeKind::StructuredJoin { scope, .. }) => (scope, true),
+            _ => return,
         };
-        let replaced = matches!(
-            transfer,
-            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(_)))
-        ) && process.is_cancelling();
+        let request = match transfer {
+            ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)) => {
+                Some(CancelSource::Body { cancelled: true })
+            }
+            // The invoker's exit cancels the operation and nothing else, as an owner its scope.
+            _ if operation => Some(CancelSource::Scope),
+            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(_))) => {
+                Some(CancelSource::Body {
+                    cancelled: process.is_cancelling(),
+                })
+            }
+            _ => None,
+        };
         let accepts = process.cancel.mask_depth == 0;
         process.cancel.mask_depth += 1;
         process.frames[index].kind = FrameKind::Native(NativeKind::ScopeExit {
@@ -1530,20 +1572,17 @@ impl Interpreter {
             phase: ScopePhase::Exit { transfer, accepts },
         });
         process.frames[index].marker = Marker::RuntimeCleanup;
-        if replaced {
-            // Before the close, which may record the outcome.
-            self.cancel_structured(scope, CancelSource::Body { cancelled: true });
+        if let Some(source) = request {
+            self.cancel_structured(scope, source);
+        }
+        // §19.12.10: a task scope's channel closes with its body, an operation's when it settles. An
+        // invocation that reaches its offer point meanwhile finds the channel open and its request
+        // set, and ends as cancelled: a closed one would make it fail, and the failure would take the
+        // place of the transfer that leaves.
+        if !operation {
+            self.close_scope_channel(scope);
         }
         self.ledger.close_scope(scope);
-        match transfer {
-            ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)) => {
-                self.cancel_structured(scope, CancelSource::Body { cancelled: true });
-            }
-            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(_))) => {
-                self.cancel_structured(scope, CancelSource::Body { cancelled: false });
-            }
-            _ => {}
-        }
     }
 
     /// An `Error` signalled inside a scope's body found no handler above the scope's boundary
@@ -1612,7 +1651,7 @@ impl Interpreter {
             }
             ScopePhase::Exit { accepts, .. } => accepts,
         };
-        match self.await_settled(heap, process, scope, accepts) {
+        match self.await_settled(heap, process, scope, accepts, None) {
             Ok(c_now) => self.finish_scope_exit(heap, process, index, scope, c_now),
             Err(step) => step,
         }
@@ -1621,13 +1660,16 @@ impl Interpreter {
     /// The wait of a join or an exit (E.5): accepts the owner's cancellation as C when the owner
     /// was unmasked as the wait began (`accepts`) — incorporated into the record while the scope
     /// settles, or this observation's alone once its outcome is recorded (`Ok(true)`) — and parks
-    /// until the scope has settled, after `#scopeJoinParked`. `Ok(c_now)` once settled.
+    /// until the scope has settled, after `#scopeJoinParked`. `Ok(c_now)` once settled. The wait of
+    /// the join whose frame is at `join` is a delivery point for the children's offers (§19.12.12),
+    /// that of an exit is none (§19.12.9).
     fn await_settled(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         scope: ScopeIdx,
         accepts: bool,
+        join: Option<usize>,
     ) -> Result<bool, Step> {
         let mut c_now = false;
         let accepted = accepts && process.cancel.is_requested() && process.cancel.accept_in_join();
@@ -1644,6 +1686,11 @@ impl Interpreter {
             Some(ScopeState::Settled) => return Ok(c_now),
             None => return Err(Step::Error(VmError::Layout("a join without its scope"))),
             Some(_) => {}
+        }
+        if let Some(index) = join
+            && let Some(step) = self.deliver_from_join(heap, process, index, scope)
+        {
+            return Err(step);
         }
         if let Some(step) = self.frame_checkpoint(heap, process, "scopeJoinParked") {
             return Err(step);
@@ -1691,6 +1738,11 @@ impl Interpreter {
     /// frame and completes, replaces or delivers. The symbols of the scope's last states come
     /// first: making one may collect, so the transfer is read from the frame and the failure
     /// allocated after them, and nothing allocates between the failure and its signal.
+    ///
+    /// The exit from a collection or a reduction (§19.12.9; ADR-041 J.3) ends the same way, with the
+    /// authority of its plan returned and its endpoints disposed of first (§11.9.8): the handler's
+    /// transfer completes unless the operation has failed, whose failure then replaces it. An error
+    /// that leaves the handler is a transfer like the others, not a failure of the operation.
     fn finish_scope_exit(
         &mut self,
         heap: &mut Heap,
@@ -1700,10 +1752,15 @@ impl Interpreter {
         c_now: bool,
     ) -> Step {
         let ledger = Arc::clone(&self.ledger);
-        let Some(recorded) = ledger.with_scope(scope, |r| r.recorded) else {
+        let Some((recorded, kind)) = ledger.with_scope(scope, |r| (r.recorded, r.kind)) else {
             return Step::Error(VmError::Layout("a scope exit without its scope"));
         };
         let recorded = recorded.unwrap_or(RecordedOutcome::Failed);
+        if kind != ScopeKind::Forks {
+            // Before the outcome becomes visible, as in `deliver_structured`.
+            self.end_operation_plan(scope);
+            self.dispose_endpoints(heap, process, scope);
+        }
         // The record's last words into the handle, below; on the scratch list over the failure's
         // allocation.
         let mark = self.scratch.len();
@@ -1739,7 +1796,9 @@ impl Interpreter {
         };
         let undelivered = (!delivered).then_some(recorded);
         let body_failure = match transfer {
-            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(failed))) => {
+            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(failed)))
+                if kind == ScopeKind::Forks =>
+            {
                 Some(failed.exception)
             }
             _ => None,
@@ -1847,7 +1906,9 @@ fn pop_frame(process: &mut Process) {
 impl Interpreter {
     /// Steps a `StructuredJoin` frame (E.5): a collection's arrives at `#collectionAdmitted` on
     /// its first step; every step accepts the owner's cancellation as C when the owner was
-    /// unmasked as the join began, parks until the operation has settled, and then delivers.
+    /// unmasked as the join began, parks until the operation has settled, and then delivers. An
+    /// offer of a child met on the way is handled above the frame (`delivery`), which is stepped
+    /// again when the handler has returned (§19.12.9).
     pub(crate) fn step_structured_join(
         &mut self,
         heap: &mut Heap,
@@ -1855,7 +1916,11 @@ impl Interpreter {
         index: usize,
         scope: ScopeIdx,
         accepts: bool,
+        delivery: JoinDelivery,
     ) -> Step {
+        if delivery != JoinDelivery::None {
+            self.resume_join_after_delivery(process, index, scope, accepts);
+        }
         let ledger = Arc::clone(&self.ledger);
         let Some((kind, arrived)) = ledger.with_scope(scope, |r| (r.kind, r.arrived)) else {
             return Step::Error(VmError::Layout("a join without its scope"));
@@ -1872,7 +1937,7 @@ impl Interpreter {
         if ledger.with_scope(scope, |r| r.transactional) == Some(true) {
             return self.run_acceptor(heap, process, index, scope, accepts);
         }
-        match self.await_settled(heap, process, scope, accepts) {
+        match self.await_settled(heap, process, scope, accepts, Some(index)) {
             Ok(c_now) => self.deliver_structured(heap, process, index, scope, kind, c_now),
             Err(step) => step,
         }
@@ -2917,6 +2982,17 @@ fn judge_operation(
 ) -> Result<Judged, Out> {
     let count = assignment.judged();
     let empty = assignment == BorrowAssignment::Collection(0);
+    // §19.12.7, §19.12.8: no channel crosses an abort boundary, and creating one is an effect that
+    // no transaction rolls back.
+    if process.txn.is_some() && plans::supervises(interp, heap, call.arg(process, plan_arg)) {
+        return Err(interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::TRANSACTION_EFFECT_ERROR,
+            "a supervised collection or reduction inside a transaction (§19.12.8, §16.6)",
+        ));
+    }
     // The plan's requests, resolved for the positions without effect (B.3 step 1, B.7, C.1): a
     // read-only footprint lent to every invocation one grant the operation holds, a lease per
     // invocation for an allocation request, a sequential lending validated whole.
@@ -3386,6 +3462,10 @@ fn admit_positions(
         ledger.with_scope_mut(scope, |r| r.trace(&mut |o| heap.local_escape(*o)));
     }
     let transactional = frozen.is_some();
+    if captures.supervised {
+        // §19.12.12: one channel for all invocations, which find it through their operation.
+        ledger.supervise_scope(scope, ledger.open_channel(Pid(process.pid)));
+    }
     if let Some(frozen) = frozen {
         // ADR-020 J.2 (slice WS-F4.2): the session's window, 0 for a chained operation (H.5).
         let window = ledger

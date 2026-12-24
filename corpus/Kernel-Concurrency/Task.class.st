@@ -72,6 +72,14 @@ Task class >> execute: aBlock answering: anAnswerPlan [
 ]
 
 { #category : #'instance creation' }
+Task class >> executeSupervised: aBlock [
+	"As execute:, supervised by the current process (§19.12.8): when nobody handles an exception in the
+	child and restarts are on offer, the child waits, and my observations here signal RestartOffered."
+	<boundaryBlock: 1 kind: #independent>
+	^ self execute: aBlock under: CapturePlan supervised
+]
+
+{ #category : #'instance creation' }
 Task class >> execute: aBlock on: aPoolDesignator [
 	"As execute:, with the child eligible for the pool aPoolDesignator only (§6.6): #default, or
 	#secondary when the VM configures that pool (ADR-011 H.1); anything else, or a pool without
@@ -179,6 +187,12 @@ Task >> exception [
 Task >> awaitOutcome [
 	"The terminal outcome as data (§9.8), through the observation handle."
 	^ self observation awaitOutcome
+]
+
+{ #category : #observing }
+Task >> awaitOutcomeOrOffer [
+	"The Outcome or a LiveOffer of my supervised child as data, whichever comes first (§19.12.9)."
+	^ self observation awaitOutcomeOrOffer
 ]
 
 { #category : #printing }

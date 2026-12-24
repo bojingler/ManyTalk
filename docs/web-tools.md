@@ -1366,7 +1366,7 @@ looped.
   ![The JIT: the code region and the exits to the interpreter by
   cause](images/web-tools/system-jit.png)
 
-- **Counts**: the admission ledger's fifteen counts with their capacities, the actors' counts, the
+- **Counts**: the admission ledger's seventeen counts with their capacities, the actors' counts, the
   weak references the collections cleared and, under a Level 0 form, Level 0's counts.
 
   ![Counts: the admission ledger's counts, the actors and the weak
@@ -2164,7 +2164,8 @@ operation.*
                                                    "cancelled": false } ] },
                         "ledger": { "leases": 1, "leasesCapacity": 16384, "temporaryFootprints": 0,
                                     "scopes": 1,
-                                    "aggregatesCapacity": 4096, "regions": 31 } } }
+                                    "aggregatesCapacity": 4096, "offerChannels": 0, "offers": 0,
+                                    "regions": 31 } } }
 ```
 
 `lifecycle.regions` answers `{ kept, limit, regions }` for the regions the session keeps — every
@@ -3289,7 +3290,7 @@ and `jit`, and since slice WS-M2 `methodCache` — and `Actor defaultMailboxCapa
   `lowSpaceCriticals` and `lowestRoomWords` (`RuntimeDiagnostics lowSpace`; ADR-032 E.11).
 
 `collections`, `compactions`, `copyThreads` (its `steps` as `{ threads, words, nanos }` records),
-`ledger` (the fifteen counts of `ledgerCounts` under their names), `actors` (`{ existing, reclaimed,
+`ledger` (the seventeen counts of `ledgerCounts` under their names), `actors` (`{ existing, reclaimed,
 capacity }`), `weakReferences` and `levelZero` (`null` without a Level 0 form) are those readers'
 records under their names, read generically like `diag.collections` (an element a later runtime
 appends as `field<n>`).

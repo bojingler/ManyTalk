@@ -40,7 +40,9 @@ use std::sync::Arc;
 
 use mt_authority::{AccessFault, Recipient};
 use mt_bytecode::layout::{block, method};
-use mt_core::layout::{process_object, task_object, transfer_receiver, well_known_classes};
+use mt_core::layout::{
+    future_object, process_object, task_object, transfer_receiver, well_known_classes,
+};
 use mt_core::{
     AllocationClass, ChildIdx, EndpointIdx, FaultOperation, InjectionPoint, Oop, Pid, PoolId, Tag,
 };
@@ -841,13 +843,14 @@ fn build_workers_record(
     ret(record)
 }
 
-/// `RuntimeDiagnostics class >> ledgerCounts`: a read-only Array of fifteen SmallIntegers
+/// `RuntimeDiagnostics class >> ledgerCounts`: a read-only Array of seventeen SmallIntegers
 /// `{ children. childrenCapacity. endpoints. endpointsCapacity. pendingEndpoints.
 /// readyEndpoints. abandonedEndpoints. discardedUnits. regions. sharedStorages. leases.
-/// leasesCapacity. scopes. aggregatesCapacity. temporaryFootprints }` (ADR-018 J: the last five
-/// appended in M4, so earlier indices keep their meaning; `scopes` counts the live scope records
-/// — task scopes, collections and reductions —, `temporaryFootprints` the live temporary
-/// footprints of every allocation lease, WS-A8).
+/// leasesCapacity. scopes. aggregatesCapacity. temporaryFootprints. offerChannels. offers }`
+/// (ADR-018 J: elements 11 to 15 appended in M4, so earlier indices keep their meaning; `scopes`
+/// counts the live scope records — task scopes, collections and reductions —,
+/// `temporaryFootprints` the live temporary footprints of every allocation lease, WS-A8; ADR-041
+/// I.1: the last two, the offer channels and the offers that lie in the ledger).
 pub fn ledger_counts(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -873,6 +876,8 @@ pub fn ledger_counts(
         interp.ledger.capacities().aggregates,
         // The live temporary footprints (ADR-018 C.7, J; WS-A8).
         interp.authority.read().temporary_footprint_count() as u32,
+        counts.offer_channels,
+        counts.offers,
     ];
     let array = interp.new_array(heap, process, values.len())?;
     for (i, v) in values.iter().enumerate() {
@@ -1222,6 +1227,18 @@ pub fn child_create(
                 );
             }
         };
+    // §19.12.12: a supervised producer in transfer-result mode offers on its transfer receiver,
+    // which no version does yet.
+    let supervised = plan.supervised;
+    if supervised && endpoint.is_some() {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::INVALID_ARGUMENT,
+            "a child in transfer-result mode is not supervised by this version (§19.12.12)",
+        );
+    }
     let built = match capture::build_template(
         interp,
         heap,
@@ -1328,6 +1345,14 @@ pub fn child_create(
         };
         interp.scratch.push(handle);
         let principal = Pid(process.pid);
+        if supervised {
+            rt_set_slot(
+                heap,
+                handle,
+                future_object::SUPERVISOR,
+                small(principal.as_small()),
+            )?;
+        }
         if controlled {
             let mut roots: [&mut dyn Roots; 1] = [process];
             let task = interp.new_task_handle(heap, &mut roots, handle, principal, priority)?;
@@ -1360,6 +1385,10 @@ pub fn child_create(
         },
     );
     drop(reservation);
+    if supervised {
+        let channel = ledger.open_channel(Pid(process.pid));
+        ledger.supervise_child(idx, channel);
+    }
     if let Some(ep) = endpoint {
         // Checked bindable above; nothing ran in between (one acceptance, ADR-011 C.6).
         let bound = ledger.bind_producer(ep, idx);

@@ -16,9 +16,9 @@ nil, pool the pool the process is eligible for, #default or #secondary (the logi
 of §6.6, not a worker; ADR-011 H.1), and inTransaction whether the process runs a transaction —
 inside one of its attempts or at its retry point — as attempts lists it (ADR-019 N, appended in
 M5 so that the earlier indices keep their meaning). ledgerCounts answers the footprint
-snapshot of the admission ledger as ten Integers { children. childrenCapacity. endpoints.
+snapshot of the admission ledger as Integers, ten of M2 { children. childrenCapacity. endpoints.
 endpointsCapacity. pendingEndpoints. readyEndpoints. abandonedEndpoints. discardedUnits. regions.
-sharedStorages }, comparable before and after an operation (X-27.6.10-01 is one equality).
+sharedStorages } and seven after them (its comment), comparable before and after an operation (X-27.6.10-01 is one equality).
 checkpointTrace answers the checkpoint names passed since the last script install (or clear), in
 pass order: the oracle a seed replays. collectGarbage runs a stop-the-world collection led by the
 calling worker and answers the collection count (M2 slice 2, ADR-011 A.2). classTableIncludes:
@@ -417,9 +417,10 @@ RuntimeDiagnostics class >> ledgerCounts [
 	"The footprint snapshot of the admission ledger: { children. childrenCapacity. endpoints.
 	endpointsCapacity. pendingEndpoints. readyEndpoints. abandonedEndpoints. discardedUnits.
 	regions. sharedStorages. leases. leasesCapacity. scopes. aggregatesCapacity.
-	temporaryFootprints } (harness requirement 10; X-27.6.10-01/02, C-6-004; the last five are
-	ADR-018 J's: the live leases and the lease capacity, the live structured operations and the
-	aggregate capacity, the temporary footprints)."
+	temporaryFootprints. offerChannels. offers } (harness requirement 10; X-27.6.10-01/02, C-6-004;
+	the elements 11 to 15 are ADR-018 J's: the live leases and the lease capacity, the live structured
+	operations and the aggregate capacity, the temporary footprints; the last two ADR-041 I.1's: the
+	channels of the children and operations that a process supervises, and their offers)."
 	<primitive: #ledgerCounts>
 	self primitiveFailed
 ]

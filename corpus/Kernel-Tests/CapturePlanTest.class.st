@@ -306,8 +306,9 @@ CapturePlanTest >> testIndependentOperationsTakeSnapshotEntriesOnly [
 
 { #category : #tests }
 CapturePlanTest >> testTheFacetsForRestartOffers [
-	"ADR-041 G: supervision is a facet like the others. It counts for equality, a composition keeps it,
-	and until an operation takes it, every one refuses it before it accepts anything (§6.8.6)."
+	"ADR-041 G: supervision is a facet like the others. It counts for equality and a composition keeps
+	it. An operation that creates a child takes it (§19.12.8), also where the child offers nothing; a
+	safe callable and a generator create none and refuse it before anything exists (§6.9.3)."
 	| supervised names |
 	names := #(total) asCapturePlan.
 	supervised := CapturePlan supervised.
@@ -320,10 +321,12 @@ CapturePlanTest >> testTheFacetsForRestartOffers [
 	self deny: names , supervised = names.
 	self assert: names , supervised equals: supervised , names.
 	self assert: (names , supervised) printString equals: 'CapturePlan(#total supervised)'.
-	self should: [ [ 1 ] futureUnder: supervised ] raise: InvalidCapture.
-	self should: [ Task execute: [ 1 ] under: supervised ] raise: InvalidCapture.
+	self assert: 1 equals: ([ 1 ] futureUnder: supervised) value.
+	self assert: 1 equals: (Task execute: [ 1 ] under: supervised) value.
+	self assert: { 1. 2 } equals: (#(1 2) parallelCollect: [ :each | each ] under: supervised).
+	self assert: 1 equals: (TaskScope run: [ :scope | (scope fork: [ 1 ] under: supervised) value ]).
 	self should: [ [ 1 ] asSafeCallableUnder: supervised ] raise: InvalidCapture.
-	self should: [ #(1 2) parallelCollect: [ :each | each ] under: supervised ] raise: InvalidCapture.
-	TaskScope run: [ :scope | self should: [ scope fork: [ 1 ] under: supervised ] raise: InvalidCapture ].
+	self should: [ [ 1 ] privateSafeCallableUnder: supervised ] raise: InvalidCapture.
+	self should: [ Generator on: [ :yielder | yielder yield: 1 ] under: supervised ] raise: InvalidCapture.
 	self should: [ CapturePlan answering: #skip ] raise: InvalidArgument
 ]

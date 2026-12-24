@@ -369,13 +369,17 @@ pub enum FaultOperation {
     /// `(BeforeCompoundAcceptance, Application, RestartDeclare)`, each array literal of it; a failure
     /// signals `ResourceExhausted` at the send, and the protected block does not run.
     RestartDeclare,
+    /// The posting of a live restart offer, before its description is built and its record reserved:
+    /// `(BeforeCompoundAcceptance, Reporting, OfferPost)` (§19.12.8; ADR-041 I.2). The offer lapses
+    /// then, and the failure says that one was omitted.
+    OfferPost,
     /// Every operation (filter), or no specific operation (call site).
     Any,
 }
 
 impl FaultOperation {
     /// Every operation, `Any` last.
-    pub const ALL: [FaultOperation; 29] = [
+    pub const ALL: [FaultOperation; 30] = [
         FaultOperation::ChildCreate,
         FaultOperation::EndpointCreate,
         FaultOperation::EscrowPublish,
@@ -404,6 +408,7 @@ impl FaultOperation {
         FaultOperation::TransferExtract,
         FaultOperation::TransferPerform,
         FaultOperation::RestartDeclare,
+        FaultOperation::OfferPost,
         FaultOperation::Any,
     ];
 
@@ -439,6 +444,7 @@ impl FaultOperation {
             FaultOperation::TransferExtract => "transferExtract",
             FaultOperation::TransferPerform => "transferPerform",
             FaultOperation::RestartDeclare => "restartDeclare",
+            FaultOperation::OfferPost => "offerPost",
             FaultOperation::Any => "any",
         }
     }
@@ -567,8 +573,9 @@ mod tests {
         assert!(!FaultOperation::EscrowPublish.matches(FaultOperation::ChildCreate));
         // ADR-018 A.3: the nine operations of structured execution, by their corpus symbols,
         // ADR-019 A.3's three of transactions, ADR-020 A.4's nested entry (slice M6.0) and
-        // ADR-040 F's two of a transfer out of a transaction, and ADR-041 D's of a declaration.
-        assert_eq!(FaultOperation::ALL.len(), 29);
+        // ADR-040 F's two of a transfer out of a transaction, and ADR-041's of a declaration (D) and of
+        // an offer's posting (I.2).
+        assert_eq!(FaultOperation::ALL.len(), 30);
         for (symbol, operation) in [
             ("#attemptEntry", FaultOperation::AttemptEntry),
             ("#failureReconstruct", FaultOperation::FailureReconstruct),
@@ -577,6 +584,7 @@ mod tests {
             ("#transferExtract", FaultOperation::TransferExtract),
             ("#transferPerform", FaultOperation::TransferPerform),
             ("#restartDeclare", FaultOperation::RestartDeclare),
+            ("#offerPost", FaultOperation::OfferPost),
         ] {
             assert_eq!(symbol.parse::<FaultOperation>(), Ok(operation));
         }

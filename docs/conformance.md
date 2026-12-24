@@ -1506,7 +1506,8 @@ that yield, one test method per scripted order, scripts named after their orders
   other process-owned objects: a structured child's captures pass the structured boundary rule
   unless the plan lends them (ADR-018 B.4), so helpers children call are class-side methods.
 - **Records.** `RuntimeDiagnostics ledgerCounts` gains `{ leases. leasesCapacity. scopes.
-  aggregatesCapacity. temporaryFootprints }` as elements 11 to 15 (ADR-018 J): a refused
+  aggregatesCapacity. temporaryFootprints }` as elements 11 to 15 (ADR-018 J) and `{ offerChannels.
+  offers }` as 16 and 17 (ADR-041 I.1): a refused
   establishment leaves the whole record unchanged; `RuntimeDiagnostics leases` and `scopes` show
   live leases and structured operations by kind (K).
 - **One writer per log.** An append to a `SharedStorage` log is three cell accesses, and a

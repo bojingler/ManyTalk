@@ -772,8 +772,36 @@ Two rules hold for everything that ends an offer:
   (`ScopeRecord::cancel_members`, `Ledger::request_cancel` and the two clean-ups of a host). Posting
   reads the word under the offers' lock, so no answer is accepted after a request.
 
-The offering process waits on `WaitReason::Offer` (kind `#offer`). A channel goes with the child's
-record or the scope's.
+A channel opens with the acceptance of what it serves and goes with the child's record or the
+scope's. `RuntimeDiagnostics ledgerCounts` counts channels and offers.
+
+**Posting** (`mt_interp::channels`). The offer point's second step pushes an `OfferWait` frame above
+the signal. The frame has the offer described, posts it, parks on `WaitReason::Offer` (kind `#offer`) and
+reads how the offer ended. Nothing has unwound until then, so an answer is a transfer to a restart that
+is still there. A checkpoint stands before the posting (`#offerPosting`) and one after it
+(`#offerPosted`). A script's error there ends the offer and is not offered itself.
+
+**Delivery.** The supervising process is given an offer where it waits for the child, as an ordinary
+send of `LiveOffer >> privateDeliver`, which signals `RestartOffered`. The activation of that method is
+marked `Marker::Delivery`; while it is live its offer is not delivered again.
+
+- **A future, a task, a scoped result.** The observing primitive never parks in a process that
+  supervises. It fails into its method, which loops over the primitive `offerAwait`: an offer or the
+  outcome, whichever is first. `awaitOutcomeOrOffer` answers the same as data.
+- **A join, a collection, a reduction.** The `StructuredJoin` frame looks for an offer before it parks
+  and sends from there (`deliver_from_join`). It gives its cancellation mask up while the handler runs
+  (`JoinDelivery`) and takes it again when it is stepped next.
+- **Leaving a collection from the handler.** The unwinder stops at the collection's frame, which
+  becomes a `ScopeExit` frame. Its exit protocol cancels the operation as an owner cancels a scope,
+  settles the invocations, returns the plan's authority, disposes of the endpoints, and completes the
+  handler's transfer or signals the failure that was established.
+
+**Closing.** `begin_scope_exit` requests the cancellation of the children first, where the body has
+failed or was cancelled, and then closes the channel: their offers end as withdrawn, not as abandoned.
+The channel of a collection or reduction stays open until the operation has settled, so that a callback just
+before its offer point ends as cancelled too when a handler leaves.
+A process that supervised closes its channels in its settlement, before its outcome is published
+(`close_channels_of`).
 
 ### Parallel collections and reductions
 

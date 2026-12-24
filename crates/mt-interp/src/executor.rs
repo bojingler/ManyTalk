@@ -998,8 +998,8 @@ impl<'vm> Executor<'vm> {
     /// or not — the step delivers it; a masked one's step runs too, and where it does not come
     /// back to the checkpoint the hold ends there, as before —, its transaction's doom and its own
     /// turn (`Interpreter::family_calls`). The look is made once for each wake: `last_wait` is
-    /// consumed by a look that lets the step run, but for a join's step, which reads it itself
-    /// (`resume_join_hold`, `run_acceptor`).
+    /// consumed by a look that lets the step run, but for the step of a join or of an offer's wait,
+    /// which reads it itself (`resume_join_hold`, `run_acceptor`, `step_offer_wait`).
     #[cold]
     #[inline(never)]
     fn waits_on(&self, pid: Pid, process: &mut Process) -> Option<WaitReason> {
@@ -1017,7 +1017,11 @@ impl<'vm> Executor<'vm> {
         let joins = process.frames.last().is_some_and(|frame| {
             matches!(
                 frame.kind,
-                FrameKind::Native(NativeKind::StructuredJoin { .. } | NativeKind::ScopeExit { .. })
+                FrameKind::Native(
+                    NativeKind::StructuredJoin { .. }
+                        | NativeKind::ScopeExit { .. }
+                        | NativeKind::OfferWait { .. }
+                )
             )
         });
         if !joins {
@@ -1776,6 +1780,7 @@ impl<'vm> Executor<'vm> {
         // (ADR-019 I.2): settlement does not unwind it, so its access frames' hooks run here and
         // the turn passes to the next one. Nothing while no access of the process ever queued.
         process.leave_access_waits();
+        self.interp.discard_offer_wait(&process);
         self.settle_from(pid, process, raw, SettlePhase::Assemble);
     }
 
@@ -1996,6 +2001,8 @@ impl<'vm> Executor<'vm> {
         let settled = with_payload(settled, self.interp.scratch[mark]);
         let raw = with_raw_oop(raw, self.interp.scratch[mark + 1]);
         self.interp.scratch.truncate(mark);
+        // §19.12.10: nobody will answer the offers of the children this process supervises.
+        self.interp.close_channels_of(pid);
         let turn = process.turn.zip(process.child);
         let mut ready = None;
         if let Some(idx) = process.child {

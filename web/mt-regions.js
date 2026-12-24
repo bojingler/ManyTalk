@@ -23,7 +23,8 @@
 //                                        state, ownerPid, ownerName, positions, unsettled,
 //                                        cancelled }] },
 //                              ledger: { regions, leases, leasesCapacity, scopes,
-//                                        aggregatesCapacity, temporaryFootprints } }
+//                                        aggregatesCapacity, temporaryFootprints,
+//                                        offerChannels, offers } }
 //                                                         RuntimeDiagnostics leases / scopes /
 //                                                         ledgerCounts: diagnostics (§31), kinds,
 //                                                         states, counts and pids, never contents;
@@ -99,6 +100,8 @@ const LEDGER_LABELS = {
   scopes: 'live structured operations',
   aggregatesCapacity: 'aggregate capacity',
   regions: 'live regions',
+  offerChannels: 'offer channels',
+  offers: 'restart offers',
 };
 // The kinds of region lifecycle.regions answers (ADR-018 K, ADR-019 J.9), in the order the page
 // shows their groups, each with its heading and the sentences that say what such a region is and

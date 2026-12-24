@@ -363,7 +363,7 @@ Exception >> primRefuseIfReconstructed [
 	"Signal the runtime's refusal when the receiver is a reconstruction without resumption
 	authority — TransactionBoundaryError for one reconstructed at an abort boundary,
 	ProtectedSemanticsError for one reconstructed from a failure description (ADR-019 L.5) —;
-	the primitive fails for any other exception, and nil is answered."
+	nil for any other exception, signalled or not."
 	<primitive: #exceptionResume>
 	^ nil
 ]

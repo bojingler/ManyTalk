@@ -1466,13 +1466,17 @@ impl Ledger {
 
     /// Records `pid` as waiting for scope `idx` to settle (`WaitReason::Scope`): `false` when the
     /// scope has settled meanwhile or is gone, in which case the caller reads it instead of
-    /// parking. Checked and pushed under the lock settlement takes, so no wake is lost.
+    /// parking. Checked and pushed under the lock settlement takes, so no wake is lost. A `pid`
+    /// already recorded is not recorded twice: a restart offer may wake the owner many times
+    /// before the scope settles (§19.12.9).
     pub fn push_scope_waiter(&self, idx: ScopeIdx, pid: Pid) -> bool {
         self.with_scope_mut(idx, |r| {
             if r.state() != ScopeState::Settling {
                 return false;
             }
-            r.waiters.push(pid);
+            if !r.waiters.as_slice().contains(&pid) {
+                r.waiters.push(pid);
+            }
             true
         })
         .unwrap_or(false)

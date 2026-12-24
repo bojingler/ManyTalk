@@ -189,8 +189,8 @@ ToolSession class >> scopeFieldNames [
 
 { #category : #constants }
 ToolSession class >> structuredLedgerCounts [
-	"The elements of RuntimeDiagnostics ledgerCounts that diag.grants answers, with their names: the live regions (9) and ADR-018 J's five — the live leases, the lease capacity, the live structured operations, the aggregate capacity, the temporary footprints (11 to 15)."
-	^ #(#(9 'regions') #(11 'leases') #(12 'leasesCapacity') #(13 'scopes') #(14 'aggregatesCapacity') #(15 'temporaryFootprints'))
+	"The elements of RuntimeDiagnostics ledgerCounts that diag.grants answers, with their names: the live regions (9) and ADR-018 J's five — the live leases, the lease capacity, the live structured operations, the aggregate capacity, the temporary footprints (11 to 15) — and ADR-041 I.1's two, the offer channels and the offers (16 and 17)."
+	^ #(#(9 'regions') #(11 'leases') #(12 'leasesCapacity') #(13 'scopes') #(14 'aggregatesCapacity') #(15 'temporaryFootprints') #(16 'offerChannels') #(17 'offers'))
 ]
 
 { #category : #constants }
@@ -413,8 +413,8 @@ ToolSession class >> copyThreadStepNames [
 
 { #category : #constants }
 ToolSession class >> ledgerFieldNames [
-	"The names diag.system gives the fifteen counts of RuntimeDiagnostics ledgerCounts (harness requirement 10; ADR-018 J; slice WS-E10.2)."
-	^ #('children' 'childrenCapacity' 'endpoints' 'endpointsCapacity' 'pendingEndpoints' 'readyEndpoints' 'abandonedEndpoints' 'discardedUnits' 'regions' 'sharedStorages' 'leases' 'leasesCapacity' 'scopes' 'aggregatesCapacity' 'temporaryFootprints')
+	"The names diag.system gives the seventeen counts of RuntimeDiagnostics ledgerCounts (harness requirement 10; ADR-018 J, ADR-041 I.1; slice WS-E10.2)."
+	^ #('children' 'childrenCapacity' 'endpoints' 'endpointsCapacity' 'pendingEndpoints' 'readyEndpoints' 'abandonedEndpoints' 'discardedUnits' 'regions' 'sharedStorages' 'leases' 'leasesCapacity' 'scopes' 'aggregatesCapacity' 'temporaryFootprints' 'offerChannels' 'offers')
 ]
 
 { #category : #constants }
@@ -3141,13 +3141,13 @@ ToolSession >> scopesDiagnostics: rows limitedTo: limit names: names [
 
 { #category : #'operations - diagnostics' }
 ToolSession >> structuredLedgerDiagnostics [
-	"The ledger of diag.grants: the counts structuredLedgerCounts names, and any element a later runtime appends to RuntimeDiagnostics ledgerCounts beyond the fifteen of ADR-018 J under count<n>."
+	"The ledger of diag.grants: the counts structuredLedgerCounts names, and any element a later runtime appends to RuntimeDiagnostics ledgerCounts beyond the seventeen it has under count<n>."
 	| counts result |
 	counts := RuntimeDiagnostics ledgerCounts.
 	result := Dictionary new.
 	self class structuredLedgerCounts do: [ :pair |
 		(pair at: 1) <= counts size ifTrue: [ result at: (pair at: 2) put: (self jsonValue: (counts at: (pair at: 1))) ] ].
-	16 to: counts size do: [ :index | result at: 'count', index printString put: (self jsonValue: (counts at: index)) ].
+	18 to: counts size do: [ :index | result at: 'count', index printString put: (self jsonValue: (counts at: index)) ].
 	^ result
 ]
 

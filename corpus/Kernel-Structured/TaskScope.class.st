@@ -59,6 +59,12 @@ Notification or a Warning passes the boundary as usual. After exit, fork:, join,
 other control operations signal ScopeStateError; state, isSettled, isCancelled and
 recordedOutcome still answer (§10.9).
 
+A fork may be supervised (forkSupervised:; §19.12.8): when nobody handles an exception in it and
+restarts are on offer, it waits for my owner to choose one instead of failing. My owner is asked while
+it waits in join, or for a result: RestartOffered is signalled there, for one offer after the other.
+The exit asks nobody: a body that ends without join leaves the pending offers unanswered, and their
+forks fail; one that fails or is cancelled cancels them.
+
 I am runtime-protected (mt_core::layout::task_scope; the slots are reached by the scope*
 primitives) and owner-bound (§8.11.2): every control operation checks the owner before
 inspecting anything (OwnershipError, F-34.3-076) and no boundary passes me. The runtime-internal
@@ -136,6 +142,15 @@ TaskScope >> fork: aBlock answering: anAnswerPlan [
 ]
 
 { #category : #forking }
+TaskScope >> forkSupervised: aBlock [
+	"As fork:, supervised by my owner (§19.12.8): when nobody handles an exception in the child and
+	restarts are on offer, the child waits, and join and the requests for results signal
+	RestartOffered here."
+	<boundaryBlock: 1 kind: #structured>
+	^ self fork: aBlock under: CapturePlan supervised
+]
+
+{ #category : #forking }
 TaskScope >> forkAll: blocks [
 	"Admit one child per block of the Array blocks atomically, all or none, and answer an Array
 	of their ScopedResults in order (§4.16.3)."
@@ -179,7 +194,8 @@ TaskScope >> privateForkAll: blocks plan: aPlanOrNil [
 { #category : #joining }
 TaskScope >> join [
 	"Close the scope, wait until every child has settled and deliver the recorded outcome:
-	the receiver, a ScopeFailure, or outcome-mediated cancellation (§10.5, §10.7, §8.8)."
+	the receiver, a ScopeFailure, or outcome-mediated cancellation (§10.5, §10.7, §8.8). The offers
+	of supervised children are signalled meanwhile (RestartOffered, §19.12.12)."
 	<primitive: #scopeJoin>
 	^ self primitiveFailed
 ]

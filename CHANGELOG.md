@@ -100,12 +100,38 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     the fields. A field without an alternative, and a class without a schema, make a summary without
     fields (`isFallback`), whose `reason` says why. The restarts are on offer all the same. The offer
     crosses every boundary, also where the failure does not.
-  - **A description cannot be answered.** Offers of a waiting child follow. `answer:`,
-    `answer:with:`, `answer:withArguments:` and `decline`, sent to a description, signal
-    `TransactionBoundaryError` for the offer of a transaction, else `OfferStateError`.
+  - **A description cannot be answered.** `answer:`, `answer:with:`, `answer:withArguments:` and
+    `decline`, sent to one, signal `TransactionBoundaryError` for the offer of a transaction, else
+    `OfferStateError`. A waiting child's offer is answered through the next entry.
   - **Known limit.** The specification lets a summary keep every footprint descriptor. ManyTalk keeps that
     of a whole region. The descriptor of a range or a subregion holds the object it covers, and that of a
     shared storage a reference to it, so these are left out like any object of a process (ADR-041 H.2).
+- **A child asks the process that created it, instead of failing: supervised children**
+  (§19.12.8 to §19.12.12; ADR-041 G, I, J). Write `futureSupervised`, `Task executeSupervised:`,
+  `scope forkSupervised:` or `parallelCollectSupervised:`, or give any other form `under: CapturePlan
+  supervised`. When nobody in the child handles an exception and a restart around the signal declares
+  its arguments (`withRestart:offering:do:`), the child now waits at the signal with nothing unwound.
+  The creator is asked where it waits for the child: `value`, `join`, `exception`, `awaitOutcome`, the
+  `join` of a scope and the parallel operation signal `RestartOffered` there. A handler chooses, and
+  the observation goes on:
+
+  ```smalltalk
+  [ files parallelCollectSupervised: [ :file | self load: file ] ]
+      on: RestartOffered
+      do: [ :offered | offered answer: #skipFile ]
+  ```
+
+  `answer:with:` and `answer:withArguments:` pass arguments, `decline` lets the child fail as before,
+  and so does an observation without a handler. A handler that returns instead leaves the observation,
+  and the offer is signalled again at the next one; one that leaves a parallel operation cancels the
+  other callbacks first. `awaitOutcomeOrOffer` of a future or task answers the outcome or the
+  `LiveOffer` as data. An offer that has ended refuses an answer with `OfferStateError`, a name or an
+  argument that does not fit is `InvalidAnswer`, another process gets `OwnershipError`. A scope whose
+  body ends without `join` asks nobody, and the waiting child fails. Without supervision nothing
+  changes.
+- **`RuntimeDiagnostics ledgerCounts` has two more elements**, the offer channels and the offers
+  (ADR-041 I.1), and `processes` shows the wait kind `#offer`. A program that compares the size of the
+  Array writes 17.
 - **A restart outside a transaction, chosen inside it, abandons the transaction** (§18.5; ADR-040 F;
   `docs/programming-model/36-restart-out-of-a-transaction.md`). `[ Transaction atomic: [ … ] ]
   withRestart: #refuse do: [ :reason | reason ]`: when a handler in the transaction sends
@@ -120,6 +146,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 ### Changed
 
 - **0.9.2 accepted** (D216) and released; the roadmap moves to 0.10.0.
+- **A scope whose body was cancelled records `#cancelled`, also when every child had completed**
+  (§10.5, §10.8). It recorded `#successful` when the last child settled before the body's cancellation
+  was accepted. Only a cleanup block of the cancelled owner can see it, with `recordedOutcome`.
 - **An array literal is a value, and equals no mutable array** (§1.11; ADR-042). `#(1 2)` was a
   read-only `Array`, a new object wherever it was written. It is now an instance of `LiteralArray`, a
   value as a String or a Symbol is. What a program sees differently:

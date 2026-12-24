@@ -2,7 +2,7 @@
 //! continuation frames of primitives, markers, and the pending control transfer an unwind
 //! carries.
 
-use mt_core::{AccessWaitIdx, AttemptId, LeaseIdx, Oop, ScopeIdx, Stack};
+use mt_core::{AccessWaitIdx, AttemptId, LeaseIdx, OfferIdx, Oop, ScopeIdx, Stack};
 
 use crate::attempt::RetryWait;
 
@@ -39,8 +39,9 @@ pub enum FrameKind {
 
 /// Frame markers (ADR-003). `Unwind` and `Handler` are set on the activations of methods whose
 /// primitive is `unwindMarker` / `handlerMarker` (`ensure:`, `ifCurtailed:`, `on:do:`), and
-/// `Restart` on those of `restartMarker`'s, the establishments of §5.5 (ADR-040 A), and `Governed` on
-/// those of `planMarker`'s, the blocks that an answer plan governs (ADR-041 E);
+/// `Restart` on those of `restartMarker`'s, the establishments of §5.5 (ADR-040 A), `Governed` on
+/// those of `planMarker`'s, the blocks that an answer plan governs (ADR-041 E), and `Delivery` on those
+/// of `deliveryMarker`'s, the handling of an offer (ADR-041 J);
 /// `RuntimeCleanup` marks native frames with a bounded, non-allocating hook that runs when the
 /// frame is discarded; `AbortBoundary` makes handler search interceptable (§18.2, M5; from M6
 /// also a layer's `NestedBoundary` and a member's `ChildBoundary`, ADR-020 A.2);
@@ -125,6 +126,10 @@ pub enum Marker {
         /// has given up, not by the search.
         body: bool,
     },
+    /// The activation in which the supervising process handles a restart offer (§19.12.9; ADR-041
+    /// J.2), the live offer its receiver: the offer condition is signalled above it. While it is
+    /// live the offer is not delivered again ([`Process::handled_offers`](crate::Process::handled_offers)).
+    Delivery,
 }
 
 /// What a runtime-raised fault completion does with the value a resumed exception answers.
@@ -363,6 +368,21 @@ pub enum NativeKind {
         /// join keeps waiting (§10.7); an owner already masked — a join inside an `ensure:`
         /// cleanup — leaves the request pending (§8.4).
         accepts: bool,
+        /// Whether a restart offer of a child is handled above.
+        delivery: JoinDelivery,
+    },
+    /// The offer wait of a supervised process (§19.12.8; ADR-041 I.2), pushed at its offer point
+    /// above the frame of its signal, which nothing has unwound, its receiver the record of what is
+    /// on offer and then the description made from it: the process parks on `WaitReason::Offer` until the offer has ended. Stepped then,
+    /// the frame goes and the ending decides: the restart of an answer is invoked, a decline or an
+    /// abandonment goes on as unhandled, a withdrawal is the cancellation transfer.
+    OfferWait {
+        /// The offer, once its record is reserved and until the wait has given it up.
+        offer: Option<OfferIdx>,
+        /// The exception whose signal offers.
+        exception: Oop,
+        /// How far the posting is.
+        phase: OfferPhase,
     },
     /// A transaction's boundary frame (ADR-019 A.4, B.4–B.7; §16.1, §17.1, §18.2): `atomicRun`
     /// pushes it over its receiver and argument and activates the block above it, marked
@@ -487,6 +507,39 @@ pub enum NativeKind {
         /// the extent began.
         outer: bool,
     },
+}
+
+/// What a [`NativeKind::StructuredJoin`] frame does with the restart offers of the children it waits
+/// for (§19.12.9, §19.12.12; ADR-041 J).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JoinDelivery {
+    /// None is handled: the frame holds the mask and waits.
+    None,
+    /// The owner of a task scope handles one above the join, under the mask the join was entered
+    /// with. A transfer out of the handler ends the join and nothing else.
+    Join,
+    /// The invoker of a collection or a reduction handles one, under that mask too. A transfer out
+    /// of the handler is an exit from the operation (§19.12.9): the unwinder stops here, as at the
+    /// frame of a scope's exit, which this one becomes.
+    Operation,
+}
+
+/// How far a [`NativeKind::OfferWait`] frame is, so that a hold at a checkpoint resumes after it
+/// (ADR-041 I.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OfferPhase {
+    /// The process has arrived at its offer point and has read nothing of its channel
+    /// (`#offerPoint`).
+    Arrived,
+    /// The description and the record are there, nothing is posted (`#offerPosting`).
+    Posting,
+    /// The offer is pending or has ended (`#offerPosted`).
+    Posted,
+    /// The process waits.
+    Waiting,
+    /// A script's error at one of the checkpoints is signalled above. The offer is given up, and what
+    /// is signalled above finds no offer point.
+    Refused,
 }
 
 /// What a [`NativeKind::RuleExtent`] frame delimits.
@@ -908,7 +961,8 @@ impl NativeKind {
         match self {
             NativeKind::HandlerSearch { exception, .. }
             | NativeKind::HandlerRun { exception, .. }
-            | NativeKind::Forwarded { exception, .. } => visitor(exception),
+            | NativeKind::Forwarded { exception, .. }
+            | NativeKind::OfferWait { exception, .. } => visitor(exception),
             NativeKind::UnwindContinue(pending) => pending.trace(visitor),
             NativeKind::BuildDictionary {
                 dictionary,

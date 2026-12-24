@@ -23,6 +23,13 @@ ValueSequence >> parallelCollect: aBlock answering: anAnswerPlan [
 ]
 
 { #category : #'*Kernel-Structured' }
+ValueSequence >> parallelCollectSupervised: aBlock [
+	"As Collection >> parallelCollectSupervised:."
+	<boundaryBlock: 1 kind: #structured>
+	^ self parallelCollect: aBlock under: CapturePlan supervised
+]
+
+{ #category : #'*Kernel-Structured' }
 ValueSequence >> parallelDo: aBlock [
 	"As Collection >> parallelDo:."
 	<boundaryBlock: 1 kind: #structured>

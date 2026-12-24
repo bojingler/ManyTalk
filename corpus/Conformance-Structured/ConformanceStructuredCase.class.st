@@ -41,10 +41,11 @@ ConformanceStructuredCase class >> faultOf: aBlock [
 	"Evaluate aBlock and answer #ok, or the name of the class of the authority, boundary, plan or
 	scope error it signalled as a Symbol (#OwnershipError, #AccessSuspended, #BoundaryViolation,
 	#InvalidCapture, #InvalidArgument, #InvalidFootprint, #BorrowConflict, #RegionSealed,
-	#ScopeStateError, #NoResult, #TransactionEffectError)."
+	#ScopeStateError, #NoResult, #TransactionEffectError, #InvalidAnswer, #OfferStateError)."
 	^ [ aBlock value. #ok ]
 		on: OwnershipError, BoundaryViolation, InvalidCapture, InvalidArgument, InvalidFootprint,
-			BorrowConflict, RegionSealed, ScopeStateError, NoResult, TransactionEffectError
+			BorrowConflict, RegionSealed, ScopeStateError, NoResult, TransactionEffectError,
+			InvalidAnswer, OfferStateError
 		do: [ :e | e return: e class name asSymbol ]
 ]
 

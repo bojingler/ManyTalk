@@ -1798,6 +1798,10 @@ pub struct LedgerCounts {
     pub leases_capacity: u32,
     /// Lease capacity reserved but not accepted.
     pub reserved_leases: u32,
+    /// Offer channels of supervised children and operations (ADR-041 I.1).
+    pub offer_channels: u32,
+    /// Offers reserved, pending or ended and not yet read by their processes (ADR-041 I.1).
+    pub offers: u32,
 }
 
 /// The admission ledger (ADR-011 C.3, G).
@@ -2733,6 +2737,7 @@ impl Ledger {
             let table = lock(&self.leases);
             (table.slab.len() as u32, table.reserved)
         };
+        let (offer_channels, offers) = self.offer_counts();
         let endpoints = lock(&self.endpoints);
         let count_state =
             |s: EndpointState| endpoints.iter().filter(|e| e.state() == s).count() as u32;
@@ -2751,6 +2756,8 @@ impl Ledger {
             leases,
             leases_capacity: self.capacities.leases,
             reserved_leases,
+            offer_channels: offer_channels as u32,
+            offers: offers as u32,
         }
     }
 

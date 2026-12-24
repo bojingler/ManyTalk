@@ -11,11 +11,13 @@ with three Array facets, each empty when absent, and two for the restarts that a
 - borrowing: the borrow requests (BorrowRequest, M4);
 - allocating: the allocation requests (AllocationRequest, M4);
 - answering: the AnswerPlan that governs the child, or nil (§19.12.6; ADR-041 G);
-- supervised: whether the creator answers the child's offers while the child waits (§19.12.8).
+- supervised: whether the creator answers the child's offers while the child waits (§19.12.8):
+  futures, tasks, forks and the parallel operations take it, a transfer result into a receiver not
+  yet, a safe callable and a generator never.
 
 Futures, tasks, forks, parallel collections and reductions take an answer plan, and each child they
 create is governed by it on its own. A safe callable and a generator create no child of an operation:
-InvalidCapture. No operation supervises yet: InvalidCapture, before acceptance.
+InvalidCapture for both facets.
 
 Construction and composition. The standard form names the cells: [ ... ] futureUnder:
 (CapturePlan snapshotting: #(total)) runs under the plan that snapshots total. An Array of
@@ -292,24 +294,25 @@ CapturePlan >> asCapturePlan [
 
 { #category : #converting }
 CapturePlan >> asIndependentPlan [
-	"Answer myself for an operation that is not a structured child — an independent future or
-	task, or, by asCallablePlan, a generator or a safe callable. A borrow or
-	allocation request is InvalidCapture, signalled before acceptance and before any effect:
+	"Answer myself for an operation that is not a structured child: an independent future or task, or,
+	by asCallablePlan, a generator or a safe callable. A borrow or allocation request is InvalidCapture, signalled before acceptance and before any effect:
 	allocation leases go to structured children only (§4.21.2), a planned future join does not
 	authorize borrowing (§6.8.7), a safe callable rejects borrowed bindings and leases (§6.9.3;
 	ADR-013 §3). My request key is nil exactly when I have snapshot names only, so that a plan of
 	names costs one read of a field here (slice WS-B8.1)."
 	requestKey == nil ifTrue: [ ^ self ].
-	self hasRequests ifFalse: [ ^ self withoutSupervision ].
+	self hasRequests ifFalse: [ ^ self ].
 	^ InvalidCapture signal: 'borrow and allocation requests are accepted only by structured operations (TaskScope fork:under:, the parallel collection operations; spec §4.21.2-4.21.3): an independent future, task or generator and a safe callable take none, not ', self printString
 ]
 
 { #category : #converting }
 CapturePlan >> asCallablePlan [
 	"Answer myself for a safe callable, a generator's included, which takes snapshot entries only: as
-	asIndependentPlan, and InvalidCapture for an answer plan too, which governs the child of an operation
-	(§19.12.6; ADR-041 G)."
+	asIndependentPlan, and InvalidCapture for an answer plan and for supervision too, which are for the
+	child of an operation (§19.12.6, §19.12.8; ADR-041 G)."
 	self asIndependentPlan.
+	supervised ifTrue: [
+		^ InvalidCapture signal: 'supervision is for the child of an operation, and a safe callable and a generator are none (spec §19.12.8): not ', self printString ].
 	answering isNil ifTrue: [ ^ self ].
 	^ InvalidCapture signal: 'an answer plan governs the child of an operation, and a safe callable and a generator are none (spec §19.12.6): not ', self printString
 ]
@@ -333,7 +336,6 @@ CapturePlan >> asStructuredPlanFor: anOperation [
 	(anOperation == #fork or: [ anOperation == #forkAll or: [ anOperation == #collection ] ]) ifFalse: [
 		^ InvalidArgument signal: 'a structured operation is #fork, #forkAll or #collection, not ', anOperation printString ].
 	requestKey == nil ifTrue: [ ^ self ].
-	self withoutSupervision.
 	borrowing do: [ :each |
 		(self namesABinding: each) ifTrue: [
 			^ InvalidCapture signal: 'borrowed bindings of lexical cells are an extension ManyTalk does not provide (spec §6.8.5, ADR-018 B.9): hold the state in an object of a registered region and borrow its footprint, or snapshot the cell; not ', each printString ].
@@ -357,13 +359,6 @@ CapturePlan >> asStructuredPlanFor: anOperation [
 	(leases collect: [ :each | each name ]) asSet size = leases size ifFalse: [
 		^ InvalidArgument signal: 'the allocation requests of a plan have distinct names (ADR-018 C.1)' ].
 	^ self
-]
-
-{ #category : #private }
-CapturePlan >> withoutSupervision [
-	"Myself, or InvalidCapture for a plan that supervises: no operation does yet (ADR-041 G)."
-	supervised ifFalse: [ ^ self ].
-	^ InvalidCapture signal: 'no operation supervises a child yet (spec §19.12.8): not ', self printString
 ]
 
 { #category : #private }

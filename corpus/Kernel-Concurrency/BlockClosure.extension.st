@@ -42,6 +42,15 @@ BlockClosure >> futureAnswering: anAnswerPlan [
 ]
 
 { #category : #'*Kernel-Concurrency' }
+BlockClosure >> futureSupervised [
+	"As future, supervised by the current process (§19.12.8): when nobody handles an exception in the
+	child and restarts are on offer, the child waits, and an observation here signals RestartOffered,
+	whose handler chooses."
+	<boundaryBlock: 0 kind: #independent>
+	^ self futureUnder: CapturePlan supervised
+]
+
+{ #category : #'*Kernel-Concurrency' }
 BlockClosure >> futureTransferTo: aTransferReceiver [
 	"Run the receiver as an independent child in transfer-result mode (spec §4.18.1, §9.5;
 	ADR-011 C.4, C.6): the block answers a TransferResult (TransferResult root:unit:) whose

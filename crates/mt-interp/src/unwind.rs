@@ -570,9 +570,17 @@ impl Interpreter {
             NativeKind::ScopeExit { scope, phase } => {
                 self.step_scope_exit(heap, process, index, scope, phase)
             }
-            NativeKind::StructuredJoin { scope, accepts } => {
-                self.step_structured_join(heap, process, index, scope, accepts)
-            }
+            NativeKind::StructuredJoin {
+                scope,
+                accepts,
+                delivery,
+            } => self.step_structured_join(heap, process, index, scope, accepts, delivery),
+            // ADR-041 I.2: the offer wait of a supervised process at its offer point.
+            NativeKind::OfferWait {
+                offer,
+                exception,
+                phase,
+            } => self.step_offer_wait(heap, process, index, offer, exception, phase),
             // ADR-019 B.4–B.7: a transaction's boundary frame — its body returned, a hold at
             // `#atomicEntered` released, or the exit protocol (`mt_interp::transactions`).
             NativeKind::AtomicBoundary { phase } => {
@@ -1529,8 +1537,7 @@ impl Interpreter {
     }
 
     /// `unhandledException`: the offer point of the process body, or of the transaction whose code
-    /// asks for it (§19.12.4); then reports through the host and terminates the process after its
-    /// cleanups (§8.3).
+    /// asks for it (§19.12.4); then [`end_unhandled`](Self::end_unhandled).
     pub(crate) fn unhandled(
         &mut self,
         heap: &mut Heap,
@@ -1541,6 +1548,17 @@ impl Interpreter {
             Ok(failed) => failed,
             Err(step) => return step,
         };
+        self.end_unhandled(heap, process, failed)
+    }
+
+    /// Reports the unhandled exception through the host and terminates the process after its cleanups
+    /// (§8.3).
+    pub(crate) fn end_unhandled(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        failed: Failed,
+    ) -> Step {
         let report = self.describe_exception(heap, process, failed.exception);
         // The report may wait for its reader: the exception, and what was offered with it, are held
         // in the scratch meanwhile.

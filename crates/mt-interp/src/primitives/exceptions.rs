@@ -124,9 +124,12 @@ fn refuse_discarded(
 /// class) without a record is of the boundary kind by its class: the runtime creates it only at
 /// an abort boundary — the descriptive delivery, the reservation delivered under exhaustion,
 /// which therefore needs no record and so no allocation (L.6–L.7). Otherwise `primResume:`
-/// resumes and `primRefuseIfReconstructed` fails into its body, which answers nil:
-/// `Exception >> resume:` sends it before it consults `isResumable`, so resuming an `Error`
-/// reconstructed at a boundary reports the boundary rather than its non-resumability.
+/// resumes and `primRefuseIfReconstructed` answers nil, from the primitive while the receiver is
+/// signalled in this process and else from its body: `Exception >> resume:` sends it before it
+/// consults `isResumable`, so resuming an `Error` reconstructed at a boundary reports the boundary
+/// rather than its non-resumability. `RestartOffered >> requireSignal`, of the same arity, has
+/// another body: it refuses what `primResume:` would, before an answer takes effect (ADR-041 J.2).
+/// Without an argument nothing is allocated.
 pub fn exception_resume(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -174,8 +177,13 @@ fn resume(
         };
         return Ok(refuse(interp, heap, process, call, class, message));
     }
+    // Without an argument the primitive only asks: nil while the receiver is signalled here.
+    if call.arity == 0 {
+        let signal = process.signal_of(call.receiver(process));
+        return Ok(signal.map_or(PrimResult::Fail, |_| PrimResult::Return(interp.nil)));
+    }
     // `resume:` needs the signal alone, a re-signal the handler that performs it (§5.5.5).
-    if call.arity == 0 || (evaluate && process.find_handler(call.receiver(process)).is_none()) {
+    if evaluate && process.find_handler(call.receiver(process)).is_none() {
         return Ok(PrimResult::Fail);
     }
     answer_signal(interp, heap, process, call, evaluate)

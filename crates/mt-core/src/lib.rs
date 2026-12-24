@@ -20,7 +20,8 @@
 //! `FailureReconstruct` and `SharedRegionCreate` (§27.6.10); ADR-020 A.4 (slice M6.0) the fault
 //! operation `NestedEntry` of a nested abort boundary's reservation (§20.14, §27.6.10 row 3);
 //! ADR-040 F the fault operations `TransferExtract` and `TransferPerform` of a transfer that leaves
-//! a transaction (§18.5); ADR-041 D the fault operation `RestartDeclare` (§19.12.2);
+//! a transaction (§18.5); ADR-041 the fault operations `RestartDeclare` (D, §19.12.2) and `OfferPost`
+//! of a live restart offer (I.2, §19.12.8);
 //! ADR-021 E.4 (d) as built (slice WS-A11.2) the one helper beyond names, [`sync::lock`], the
 //! mutex acquisition that tries before it blocks, which the ledger's, the chunk table's and a
 //! family's slot stripes' hot sections take.

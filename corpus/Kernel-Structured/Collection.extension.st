@@ -58,6 +58,22 @@ Collection >> parallelCollect: aBlock answering: anAnswerPlan [
 ]
 
 { #category : #'*Kernel-Structured' }
+Collection >> parallelCollectSupervised: aBlock [
+	"parallelCollect: supervised by the current process (§19.12.8, §19.12.12): when nobody handles an
+	exception in a callback and restarts are on offer, the callback waits, and RestartOffered is
+	signalled around the operation:
+
+		[ files parallelCollectSupervised: [ :file | self load: file ] ]
+			on: RestartOffered
+			do: [ :offered | offered answer: #skipFile ]
+
+	A handler that does not answer but returns ends the operation: the other callbacks are cancelled
+	and settled first. Refused inside a transaction (TransactionEffectError)."
+	<boundaryBlock: 1 kind: #structured>
+	^ self parallelCollect: aBlock under: CapturePlan supervised
+]
+
+{ #category : #'*Kernel-Structured' }
 Collection >> parallelDo: aBlock [
 	"Evaluate aBlock once per element in parallel structured children and answer the receiver
 	once every invocation has succeeded (§11.6; ADR-018 F.1). Inside a transaction its invocations

@@ -427,7 +427,8 @@ for all its supervised children; an independent future or task has its own.
    deferred in a cleanup block (§8.4). Else the step is left out.
 2. Level 0 settles what is speculative.
 3. The description is built and a record reserved. A failure of either is a lapse with the omission
-   marked.
+   marked. The fault operation `#offerPost` (`BeforeCompoundAcceptance`, `Reporting`) stands before
+   both.
 4. Under the lock, in this order. If the cancellation word is set, nothing is posted: outside a
    cleanup block the offer wait is a cancellation point, so the process takes the cancellation
    transfer from its signal point and ends as cancelled, not as a failure; inside one, step 1's rule
@@ -435,10 +436,32 @@ for all its supervised children; an independent future or task has its own.
    Else the record becomes `Pending`, and the supervisor is woken if it waits. The word comes first
    because the failure of a scope's body sets it and then closes the channel (I.4).
 
-The process then waits in `NativeKind::OfferWait { offer, exception }` with `WaitReason::Offer`. It
-keeps its frames, leases and borrows, and no worker. Woken, it reads the state: the restart of an
-answer is invoked; a decline or an abandonment goes on as unhandled with the lapsed copy of the
-description; a withdrawal is the cancellation transfer.
+The process then waits in `NativeKind::OfferWait { offer, exception, phase }` with
+`WaitReason::Offer`. It keeps its frames, leases and borrows, and no worker. Woken, it reads the
+state: the restart of an answer is invoked; a decline or an abandonment goes on as unhandled with the
+lapsed copy of the description; a withdrawal is the cancellation transfer.
+
+The frame is there before step 1 and does all four. Its receiver is the record of the restarts and,
+from step 3 on, the description. Its phase says whether the process has just arrived, is before the
+posting, after it, or waits, so that a hold at one of the three checkpoints goes on where it stopped:
+`#offerPoint`, before anything of the channel is read, `#offerPosting` and `#offerPosted`. The first
+is there for the order that no other point can fix: a request and the closing of a channel between
+the last cancellation point of a process and its look at the channel. The state decides, never the word: a
+process that was answered applies the answer although a request has arrived since, and takes the
+request at its next cancellation point (§19.12.10, "Exactly one takes effect"). A script's error at
+one of the checkpoints (`InvalidSchedule`) ends the offer before it is signalled, and nothing
+signalled above the frame is offered: the error would arrive at the same checkpoint again, without
+end. The arguments of an
+answer lie in an Array that the answering process has made, empty where there are none, so that the
+offering process allocates nothing between the accepted answer and the restart.
+
+**The description** is the one that the child's failure would carry (section H): the installed failure
+encoder describes the exception with its record, and the offer is taken out of the result. One encoder
+so decides what a summary may say, whether the offer waits or has lapsed. A description is a completed
+value, so its disposition is never written: a copy without one is posted, and when the offer ends
+without an answer, a copy with the disposition goes with the failure. All have the same identity
+(`isSameOfferAs:`), and the encoder takes the last as it is. This happens at the body of a process only,
+never at an abort boundary, so no rollback can discard it.
 
 **I.3 Whoever requests a cancellation ends the offer.** A request has three steps, always in this
 order:
@@ -465,6 +488,22 @@ An abandoned endpoint ends the offer before the word is set (section K).
 who answered or declined, and who closed the channel (I.4). The functions of `offers.rs` wake nobody
 and say whom to wake. No other wake may be relied on for it.
 
+**Every reason to wait, and who wakes when it ends.** A wake ends one park and may arrive while the
+process is parked for something else, at a checkpoint for example. It is spent there. Therefore no
+step takes a wake for the event: each looks at the state again before it parks, and whoever changes
+the state does so before it wakes.
+
+| Waiting | For | Woken by | Where the state is read again |
+|---|---|---|---|
+| Offering process, `WaitReason::Offer` | The end of its offer | Answer, decline: the answering process. Request: its source, after step 2. Closing: whoever closes. | `step_offer_wait`, `take_ended_offer` |
+| Offering process held at `#offerPoint`, `#offerPosting` or `#offerPosted` | The release by the script | The script. A cancellation that can be delivered ends the hold and withdraws its entry | The same step: an offer that ended during the hold is found after it |
+| Supervising process, `WaitReason::Future` | The settlement of the producer | `settle`, through the child's waiters | `offerAwait`, from the handle |
+| The same | An offer | The posting, if the channel notes that the supervisor waits (`awaited`). The note is made in the look that finds no offer, under one lock | `offerAwait`, `next_offer` |
+| Supervising process in a join, `WaitReason::Scope` | The settlement of the scope | The settlement, through the scope's waiters | `await_settled`, before the offers |
+| The same | An offer | The posting, as above | `deliver_from_join`, before every park |
+| Supervising process held at `#scopeJoinParked` or `#awaitOutcomeParked` | The release by the script | The script. A posting in the meantime spends its note and its wake on the hold | The step after the release looks for offers first |
+| Supervising process that waits for something else inside a handler | That | Its own source | A posting finds the note cleared or spends it. The wait resumes with a look when the handler returns |
+
 The alternative, that the waiting process ends its own offer when it next runs, leaves a gap in
 which an answer given after the request is accepted.
 
@@ -473,12 +512,22 @@ which an answer given after the request is accepted.
 
 | Event | Remark |
 |---|---|
-| The body of the scope exits | A failure or a cancellation of the body requests the children's cancellation **before** it closes, so their offers end as withdrawn (question 1). `begin_scope_exit` closes first today and is turned round |
-| The operation settles, the child ends | Nothing can be pending |
+| The body of the scope exits | A failure or a cancellation of the body requests the children's cancellation **before** it closes, so their offers end as withdrawn (question 1). `begin_scope_exit` therefore requests, closes the channel and closes the scope, in this order (it closed the scope first until 0.9.2). A body cancelled after its last child had completed so records Cancelled, as §10.5 asks |
+| The operation settles, the child ends | Nothing can be pending. An exit through a handler requests the cancellation and leaves the channel open, unlike a scope's: an invocation just before its offer point then ends as cancelled. With a closed channel it failed, and the failure replaced the handler's transfer, or did not, as the two happened to meet |
 | The supervising process terminates | In settlement, after its unclaimed endpoints are abandoned and before its outcome is published (Companion §1.1). A process that supervised is marked so; any other pays one test |
 | A `Pending` endpoint is abandoned | Section K |
 
 ### J. Delivery
+
+Settled while it was built:
+
+| Case | What happens |
+|---|---|
+| `awaitOutcomeOrOffer` in the handler of the same offer | Answers that offer. "Not delivered again while its handler is running" is said of the condition; the data delivery answers "a pending offer" |
+| The result of an unsupervised fork | Its wait delivers the offers of the supervised siblings, because the text names the waits on the scope. A settled fork has no wait and delivers nothing |
+| `ScopedResult >> awaitOutcomeOrOffer` | Does not exist: the text gives the data delivery to futures and tasks |
+| `awaitOutcomeOrOffer` of an unsupervised producer | `OwnershipError` for everyone, its creator too: it has no supervising process |
+| `exception` and `result` of a future | Deliver as `value` does. `watchSettlement` waits for nothing and delivers nothing, and a posting is no event for the process that watches |
 
 **J.1 Where.** The wait of a supervised child's observation: `value`, `join` and `awaitOutcome` of
 a future or task by its creator; `join` of a scope and `value` of a scoped result by the owner, for
@@ -502,10 +551,12 @@ privateDeliverOffers [
 ]
 ```
 
-`primAwaitOffer` waits for an offer or the terminal outcome and answers `nil` for the latter. A
-settled or unsupervised observation takes the path of today. The frame of a scope's join and of a
+`primAwaitOffer` waits for an offer or the terminal outcome and answers `nil` for the latter. (In the
+corpus it is `privateAwaitOffer: aBoolean`; `true` is the data delivery of J.4, which leaves out no
+offer.) A settled or unsupervised observation takes the path of today. The frame of a scope's join and of a
 collection sends `privateDeliver` above itself. The handler runs under the cancellation mask that
-the wait was entered with.
+the wait was entered with: the frame gives its own up for as long, which it notes in itself
+(`JoinDelivery`), and takes it again at its next step.
 
 ```smalltalk
 LiveOffer >> privateDeliver [
@@ -521,6 +572,11 @@ LiveOffer >> privateDeliver [
   activation that has ended does not count, although its frame is still there: a supervisor that is
   cancelled while its handler runs, and whose cleanup block waits for the same future, is delivered
   the offer again. If the frame counted, both would wait for ever.
+- **The condition asks its signal first.** `answer:…` and `decline` of a `RestartOffered` that was kept
+  beyond its handler signal `CannotReturn` before any effect, and the offer stays pending: to answer
+  through the condition is also to resume it (§19.12.9), and a signal that has ended cannot be resumed
+  (§5.5.6). The question is `exceptionResume` without an argument, which allocates nothing: a handler
+  may have sealed the selected region. The text does not name the case. The `LiveOffer` takes a later answer, as data.
 - `privateDecline` has no effect unless the offer is still pending. So a resumption without an
   answer and an absent handler decline (F-34.3-734).
 - `RestartOffered` is a resumable direct subclass of `Exception`, whose default action answers
@@ -534,14 +590,19 @@ observation and nothing else. The frame of a collection or reduction stops the u
 exit frame of a scope does: it turns into that frame (`ScopeExit`, with the transfer), which
 requests the cancellation, settles every invocation, disposes of the endpoints and then lets the
 transfer continue or signals the failure that was established (F-34.3-685, F-34.3-686, F-34.3-736).
+The cancellation is recorded as that of an owner who cancels a scope (`CancelSource::Scope`), which
+the operation contains. An error that leaves the handler is one of these transfers and no failure of
+the operation: its own handlers were asked before anything unwound.
 
 **J.4 As data.** `awaitOutcomeOrOffer` of a supervised future or task waits in the same way and
 answers the live offer or the `Outcome`. It signals neither.
 
 **J.5 A live offer** is a runtime object bound to the supervising process, refused at every
 boundary as the other owner-bound handles are. It holds the packed index of the record, whose
-generation makes a stale one harmless, and the description. The checks, in this order, before any
-effect:
+generation makes a stale one harmless, and the description. No program reads a slot of an object of
+the runtime's, so `description` is a primitive (`offerDescription`), and it answers every holder: that
+is all an alias in another process conveys (§19.12.9). An answer or a decline is checked in this order,
+before any effect:
 
 | Check | Error |
 |---|---|
@@ -605,8 +666,12 @@ known deviations of 0.10.0, and R6 shows its part without the ID.)
 |---|---|---|
 | `restartDeclaration` | the check and copy of a declaration | R4 |
 | `planMarker`, `answerPlanMake`, `offerPlanFor` | the plan's activation, `AnswerPlan class`, `OfferDescription` | R5 |
-| `offerAwait`, `offerAnswer`, `offerDecline`, `deliveryMarker` | futures, tasks, scopes, `LiveOffer` | R6 |
+| `offerAwait`, `offerAnswer`, `offerDecline`, `offerDescription`, `deliveryMarker` | futures, tasks, scopes, `LiveOffer` | R6 |
 | `endpointAwaitOffer` | `TransferReceiver` | R7 |
+
+`offerDescription` is a primitive because no program may read a slot of an object that the runtime made.
+It answers every holder (§19.12.9), and it is allowed inside a transaction, where a live offer is neither
+answered nor declined.
 
 **Everything that changes a layout comes with R4**, under runtime layout 14, which the branch shares
 with the array literals (ADR-042). The stages after it change none:

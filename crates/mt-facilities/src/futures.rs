@@ -50,11 +50,11 @@ use crate::support::{
 };
 
 /// The runtime-internal checkpoint a future's observer arrives at before it parks (ADR-011 B.2).
-const AWAIT_PARKED: Option<&str> = Some("awaitOutcomeParked");
+pub(crate) const AWAIT_PARKED: Option<&str> = Some("awaitOutcomeParked");
 
 /// Whether `oop` is a `Future` the runtime made (runtime-protected since slice WS-K34: a
 /// `Future basicNew` named any child to wait on).
-fn is_future(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
+pub(crate) fn is_future(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     is_well_known(interp, heap, oop, w::FUTURE)
         && heap.len(oop) >= fo::SLOT_COUNT
         && heap.tag(oop) == Tag::RUNTIME
@@ -65,7 +65,8 @@ fn is_future(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
 /// must park (or fail: a process outside the scheduler cannot wait), `None` when the handle is
 /// terminal and the caller reads it. A child that settled between the state read and the
 /// registration is terminal too. `checkpoint` names the runtime-internal checkpoint the
-/// observer arrives at before it parks, if any.
+/// observer arrives at before it parks, if any. `again` says that the observer may be registered
+/// already: a supervising process that an offer has woken waits once more for the same producer.
 pub(crate) fn park_while_pending(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -73,6 +74,7 @@ pub(crate) fn park_while_pending(
     call: &PrimCall,
     future: Oop,
     checkpoint: Option<&str>,
+    again: bool,
 ) -> Result<Option<PrimResult>, VmError> {
     let symbols = interp.outcome_symbols();
     let state = handle_state(heap, future)?;
@@ -102,11 +104,35 @@ pub(crate) fn park_while_pending(
     {
         return out.map(Some);
     }
-    if interp.ledger.push_waiter(idx, Pid(process.pid)) {
+    let pid = Pid(process.pid);
+    let registered = if again {
+        interp.ledger.push_waiter_once(idx, pid)
+    } else {
+        interp.ledger.push_waiter(idx, pid)
+    };
+    if registered {
         Ok(Some(PrimResult::Park(WaitReason::Future(idx))))
     } else {
         Ok(None)
     }
+}
+
+/// The wait of an observation of `future` that delivers its producer's offers to the supervising
+/// process (§19.12.12): that process fails into the method body where it would wait, which delivers
+/// them ([`crate::offer_wait`]); every other one parks ([`park_while_pending`]).
+fn observe_while_pending(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    future: Oop,
+) -> Result<Option<PrimResult>, VmError> {
+    if crate::offer_wait::supervises(heap, process, future)
+        && handle_state(heap, future)? == interp.outcome_symbols().pending
+    {
+        return Ok(Some(PrimResult::Fail));
+    }
+    park_while_pending(interp, heap, process, call, future, AWAIT_PARKED, false)
 }
 
 /// The handle's `STATE`, read with acquire ordering: settlement stores it last, behind a
@@ -485,7 +511,7 @@ pub fn future_value(
     if !is_future(interp, heap, future) {
         return fail();
     }
-    if let Some(out) = park_while_pending(interp, heap, process, call, future, AWAIT_PARKED)? {
+    if let Some(out) = observe_while_pending(interp, heap, process, call, future)? {
         return Ok(out);
     }
     let symbols = interp.outcome_symbols();
@@ -524,7 +550,7 @@ pub fn future_exception(
     if !is_future(interp, heap, future) {
         return fail();
     }
-    if let Some(out) = park_while_pending(interp, heap, process, call, future, AWAIT_PARKED)? {
+    if let Some(out) = observe_while_pending(interp, heap, process, call, future)? {
         return Ok(out);
     }
     let symbols = interp.outcome_symbols();
@@ -568,7 +594,7 @@ pub fn future_await_outcome(
     if !is_future(interp, heap, future) || process.txn.is_some() {
         return fail();
     }
-    if let Some(out) = park_while_pending(interp, heap, process, call, future, AWAIT_PARKED)? {
+    if let Some(out) = observe_while_pending(interp, heap, process, call, future)? {
         return Ok(out);
     }
     match outcome_of_receiver(interp, heap, process, call)? {

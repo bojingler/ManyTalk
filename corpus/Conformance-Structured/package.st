@@ -24,6 +24,12 @@ selector selects (F-34.3-713 to F-34.3-720), the bound (F-34.3-711, F-34.3-722) 
 (F-34.3-338, F-34.3-710, F-34.3-724, F-34.3-725), with the failures ConformancePlanFailure, the two below it and
 ConformancePlanWitness, whose class overrides what a handler is asked.
 
+Three classes cover live restart offers (§19.12.8 to §19.12.12; ADR-041 I, J), of scopes and
+collections and of futures and tasks alike. ConformanceOfferTest: a supervised child waits at its signal,
+what its offer shows and to whom, what an answer may be, what the supervising process's handler does.
+ConformanceOfferEndingTest: how an offer ends without an answer. ConformanceOfferWakeTest: that no wake of
+the two waits is lost. ConformanceOfferFailure is the error class that the first two signal.
+
 ConformanceStructuredCase is the shared harness (no tests): SharedStorage logs appended through
 class-side helpers, so that a fork block or a callback never captures the test case, which is
 process-owned and crosses no boundary (ADR-018 B.4); polling waits that yield; the ledger counts

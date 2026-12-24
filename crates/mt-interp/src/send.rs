@@ -824,6 +824,7 @@ impl Interpreter {
             b"handlerMarker" => Resolved::Marker(Marker::Handler { active: false }),
             b"restartMarker" => Resolved::Marker(Marker::Restart),
             b"planMarker" => Resolved::Marker(Marker::Governed { body: false }),
+            b"deliveryMarker" => Resolved::Marker(Marker::Delivery),
             _ => match self.registry.lookup(bytes) {
                 Some(id) => Resolved::Primitive(id),
                 None => Resolved::Unknown,

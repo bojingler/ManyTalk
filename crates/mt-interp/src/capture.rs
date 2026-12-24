@@ -81,6 +81,9 @@ pub struct ResolvedPlan {
     /// The answer plan that governs the child (§19.12.6; ADR-041 G), or `nil`: for the judgement of its
     /// arguments, before the first allocation, which may move it.
     pub answering: Oop,
+    /// The plan asks the operation to supervise the child (§19.12.8; ADR-041 G): its creator
+    /// answers its restart offers. Of a safe callable, which has no child, that is refused.
+    pub supervised: bool,
 }
 
 impl ResolvedPlan {
@@ -129,7 +132,8 @@ pub enum PlanError {
     Answering,
     /// The plan's `answering` facet holds an object that the runtime did not make as an answer plan.
     NotAnAnswerPlan,
-    /// The plan asks to supervise the child, which no operation takes yet (§19.12.8; ADR-041 G).
+    /// A safe callable's plan asks to supervise the child of an operation (§19.12.8; ADR-041 G), or the
+    /// plan's `supervised` facet holds no Boolean.
     Supervised,
     /// The plan is neither `nil`, an Array of Symbols nor a `CapturePlan`.
     NotAPlan,
@@ -252,7 +256,7 @@ pub fn plan_failure_text(heap: &Heap, site: CaptureSite, error: PlanError) -> St
             format!("{prefix}: the plan answers with an object that is no answer plan")
         }
         PlanError::Supervised => {
-            format!("{prefix}: no operation supervises a child yet")
+            format!("{prefix}: only the child of an operation is supervised, or is not")
         }
         PlanError::NotAPlan => {
             format!("{prefix}: the plan is neither nil, an Array of Symbols nor a CapturePlan")
@@ -443,6 +447,7 @@ pub fn resolve_plan(
     };
     // The plan: an Array of names, or a CapturePlan whose borrowing and allocating parts must
     // be empty (nil or an empty Array) in M2.
+    let mut supervised = false;
     let plan_names = match names_of(interp, heap, plan)? {
         Some(names) => names,
         None => {
@@ -455,8 +460,12 @@ pub fn resolve_plan(
             {
                 return Ok(Err(PlanError::NotAPlan));
             }
-            // Whatever is not plainly unsupervised is refused.
-            if rt_slot(heap, plan, capture_plan::SUPERVISED)? != interp.boolean(false) {
+            let flag = rt_slot(heap, plan, capture_plan::SUPERVISED)?;
+            supervised = flag == interp.true_object();
+            // Whatever is neither supervised nor plainly unsupervised is refused.
+            if !(supervised || flag == interp.boolean(false))
+                || (supervised && site == CaptureSite::SafeCallable)
+            {
                 return Ok(Err(PlanError::Supervised));
             }
             answering = rt_slot(heap, plan, capture_plan::ANSWERING)?;
@@ -526,6 +535,7 @@ pub fn resolve_plan(
         references_self,
         has_nlr,
         answering,
+        supervised,
     }))
 }
 

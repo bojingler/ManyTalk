@@ -62,7 +62,8 @@ pub enum OfferState {
 pub struct Answer {
     /// The number of the restart in the offer's list, from 0.
     pub restart: u32,
-    /// The Array of arguments, `Oop::NULL` where there are none.
+    /// The Array of the arguments, empty where the restart takes none: the offering process
+    /// allocates nothing to apply an accepted answer.
     pub arguments: Oop,
 }
 
@@ -460,6 +461,14 @@ impl Ledger {
         self.offers().offer(offer).map(|r| r.state)
     }
 
+    /// The process that waits for an answer to `offer`; `None` once the offer has ended.
+    pub fn offering_process(&self, offer: OfferIdx) -> Option<Pid> {
+        self.offers()
+            .offer(offer)
+            .filter(|r| r.state == OfferState::Pending)
+            .map(|r| r.process)
+    }
+
     /// Accepts `answer` for `offer` (§19.12.9, "Answer linearization"): the offering process, to be
     /// woken, or `None` if the offer has ended, without any effect then. The caller has checked who
     /// answers, the name and the arguments. Allocates nothing.
@@ -649,11 +658,13 @@ mod tests {
                     let offer = post(&ledger, channel, CHILD, in_cleanup);
                     assert_eq!(ledger.offer_state(offer), Some(OfferState::Pending));
                     assert_eq!(ledger.take_ended_offer(offer), None, "still pending");
+                    assert_eq!(ledger.offering_process(offer), Some(CHILD));
                     assert!(first.run(&ledger, channel, offer), "{first:?}");
                     assert!(
                         !second.run(&ledger, channel, offer),
                         "{first:?}, then {second:?}: the offer has ended"
                     );
+                    assert_eq!(ledger.offering_process(offer), None, "nobody waits");
                     let ended = ledger.take_ended_offer(offer).unwrap();
                     assert_eq!(
                         ended,

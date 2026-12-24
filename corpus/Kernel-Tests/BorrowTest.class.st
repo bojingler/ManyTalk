@@ -159,7 +159,7 @@ BorrowTest >> testGrantsAndLeaseDiagnosticsAnswerTheLiveOnes [
 	self assert: #() asArray equals: region grants asArray.
 	self assert: (RuntimeDiagnostics leases isKindOf: Array).
 	counts := RuntimeDiagnostics ledgerCounts.
-	self assert: 15 equals: counts size.
+	self assert: 17 equals: counts size.
 	self assert: RuntimeDiagnostics leases size equals: (counts at: 11).
 	self assert: (counts at: 12) > 0
 ]

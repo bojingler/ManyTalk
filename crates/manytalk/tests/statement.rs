@@ -493,6 +493,7 @@ fn every_primitive_the_image_uses_is_implemented() {
         "unwindMarker",
         "restartMarker",
         "planMarker",
+        "deliveryMarker",
     ];
     let unimplemented: Vec<&str> = report
         .primitive_names

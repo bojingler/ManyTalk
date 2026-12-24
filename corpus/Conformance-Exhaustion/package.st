@@ -24,6 +24,8 @@ first rollback (#transferExtract, #transferPerform). ConformanceRestartExhaustio
 establishment of an offerable restart (§5.5.2; ADR-041 D): a shortage in the copy of its declaration
 establishes nothing (#restartDeclare). ConformanceOfferExhaustionTest covers the offers of a failing
 block (F-34.3-752; §19.12.15; ADR-041 H.3): one that cannot be described is missing with a mark.
+ConformanceLiveOfferExhaustionTest covers a live restart offer that cannot be posted (§19.12.15; ADR-041
+I.2): it lapses, and the failure says that an offer was omitted (#offerPost).
 ConformanceLevel0ExhaustionTest covers stage 8's row 6 of §27.6.10, 'After an ordinary Level 0
 effect is published' (X-27.6.10-06; ADR-028 F.2), under manytalk --level0=broad in the
 fault-injection build: the admission class failing the chain's bookkeeping after a release and

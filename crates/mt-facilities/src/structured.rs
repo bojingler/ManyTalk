@@ -23,7 +23,7 @@
 use mt_core::layout::{scoped_result as sr, well_known_classes as w};
 use mt_core::{Pid, Tag};
 use mt_heap::Heap;
-use mt_interp::{Interpreter, PrimCall, PrimResult, VmError, primitives, structured};
+use mt_interp::{Interpreter, PrimCall, PrimResult, VmError, channels, primitives, structured};
 use mt_process::{FaultCompletion, Process};
 
 use crate::PrimFn;
@@ -83,7 +83,7 @@ pub(crate) const CALLBACK_LEASE_GRANTED: PrimFn = structured::prim_callback_leas
 /// The owner check every observation of a `ScopedResult` makes first (E.7, §10.9):
 /// `OwnershipError` before anything is inspected for any other process. `None` when the
 /// observation may proceed.
-fn owner_check(
+pub(crate) fn owner_check(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -121,6 +121,10 @@ fn owner_check(
 /// authority returned before its outcome became visible (D.3, §4.22.7), and the primitive runs
 /// again. `None` when the observation may proceed: the fork is terminal, and the handle's state
 /// was read with acquire ordering, pairing with the release of `publish_outcome`.
+///
+/// In a scope with an offer channel the request fails into its method body instead of parking,
+/// whichever child it waits for: the owner's wait delivers the offers of all supervised children of
+/// the scope (§19.12.12; [`crate::offer_wait`]).
 fn checked_observation(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -131,7 +135,12 @@ fn checked_observation(
         return Ok(Some(out));
     }
     let handle = call.receiver(process);
-    park_while_pending(interp, heap, process, call, handle, None)
+    if channels::scope_offers(interp, heap, handle)
+        && handle_state(heap, handle)? == interp.outcome_symbols().pending
+    {
+        return Ok(Some(PrimResult::Fail));
+    }
+    park_while_pending(interp, heap, process, call, handle, None, false)
 }
 
 /// `ScopedResult >> value` (`scopedResultValue`, ADR-018 E.7 as amended): the fork's result once

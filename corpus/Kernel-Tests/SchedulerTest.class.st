@@ -352,14 +352,19 @@ SchedulerTest >> testProcessesSnapshotListsTheRunningProcess [
 SchedulerTest >> testLedgerCountsReportTheFootprint [
 	| counts |
 	counts := RuntimeDiagnostics ledgerCounts.
-	self assert: 15 equals: counts size.
+	self assert: 17 equals: counts size.
 	self assert: (counts at: 1) >= 1.
 	self assert: (counts at: 2) >= (counts at: 1).
 	self assert: (counts at: 9) >= 1.
 	"ADR-018 J: the leases and their capacity, the scopes and the aggregates' capacity, the
-	temporary footprints."
+	temporary footprints. ADR-041 I.1: the offer channels and the offers. A scope's channel lies in
+	the ledger until the scope has exited."
 	self assert: (counts at: 12) >= (counts at: 11).
-	self assert: (counts at: 14) >= (counts at: 13)
+	self assert: (counts at: 14) >= (counts at: 13).
+	self assert: (counts at: 17) >= 0.
+	TaskScope run: [ :scope |
+		scope forkSupervised: [ #settled ].
+		self assert: (RuntimeDiagnostics ledgerCounts at: 16) >= 1 ]
 ]
 
 { #category : #tests }

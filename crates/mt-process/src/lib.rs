@@ -68,6 +68,12 @@
 //!   accepts the owner's cancellation itself ([`Cancellation::accept_in_join`]) when the owner
 //!   was unmasked as it began. A child's admission secures a tag credit ([`Process::tag_credit`],
 //!   ADR-018 D.2, G.3).
+//! - **Offer channels** (ADR-041 I.2, J; §19.12.8–19.12.12): a supervised process whose signal
+//!   found no handler waits on [`WaitReason::Offer`] in a [`NativeKind::OfferWait`] frame above
+//!   that signal, nothing unwound ([`OfferPhase`]). In the supervising process an activation marked
+//!   [`Marker::Delivery`] is the handling of one offer ([`Process::handled_offers`]). A join gives
+//!   its mask up while such an activation runs above it ([`JoinDelivery`]); that of a collection or
+//!   a reduction then stops an unwind as a scope's exit frame does.
 //! - **Transactions** (ADR-019 A.4; §16–18; slice M5.0 declared, WS-T1.1 builds the attempts
 //!   over owner-only state): a process inside a transaction carries its attempt record
 //!   ([`Process::attempt`], the module [`attempt`]) beside [`Process::txn`], the one-load test,
@@ -132,8 +138,8 @@ pub use attempt::{
 };
 pub use frame::{
     AtomicPhase, ChildPhase, ExitTransfer, Failed, FaultCompletion, Frame, FrameKind, FrameRef,
-    FrameStack, Level0Phase, Marker, NativeKind, NestedPhase, Pending, ReExecuteWait, RuleScope,
-    ScopePhase, TempLocation, Termination,
+    FrameStack, JoinDelivery, Level0Phase, Marker, NativeKind, NestedPhase, OfferPhase, Pending,
+    ReExecuteWait, RuleScope, ScopePhase, TempLocation, Termination,
 };
 pub use level0::{DropCause, LEVEL0_SLOTS, Level0Issue, Level0Ref, Level0State, Level0Table};
 pub use mt_authority::PendingKey;
@@ -878,8 +884,12 @@ impl Process {
         }
         if let FrameKind::Native(kind) = frame.kind {
             match kind {
+                // A join whose owner handles an offer has lowered its mask (ADR-041 J.2).
                 NativeKind::UnwindContinue(_)
-                | NativeKind::StructuredJoin { .. }
+                | NativeKind::StructuredJoin {
+                    delivery: JoinDelivery::None,
+                    ..
+                }
                 | NativeKind::ScopeExit {
                     phase: ScopePhase::Exit { .. },
                     ..
@@ -1324,6 +1334,17 @@ impl Process {
             abandons |= marker == Marker::AbortBoundary;
             (marker == Marker::Restart).then_some((index, abandons))
         })
+    }
+
+    /// The live offers whose condition the process handles, innermost first (§19.12.9; ADR-041
+    /// J.2): the receivers of the live activations marked [`Marker::Delivery`]. An activation that
+    /// has ended with an exit whose cleanup runs handles nothing any more
+    /// ([`live_frames_below`](Self::live_frames_below)): the offer can be delivered in that cleanup.
+    pub fn handled_offers(&self) -> impl Iterator<Item = Oop> + '_ {
+        self.live_frames_below(self.frames.len())
+            .map(|index| &self.frames[index])
+            .filter(|frame| frame.marker == Marker::Delivery)
+            .map(|frame| frame.receiver)
     }
 
     /// Records a handler activation.
@@ -2801,6 +2822,7 @@ mod tests {
             NativeKind::StructuredJoin {
                 scope,
                 accepts: true,
+                delivery: JoinDelivery::None,
             },
             Marker::RuntimeCleanup,
             int(1),
@@ -2840,6 +2862,57 @@ mod tests {
         p.drop_all_frames();
         assert_eq!(p.cancel.mask_depth, 0, "a body's exit frame holds no mask");
         assert!(!p.tag_credit);
+    }
+
+    #[test]
+    fn a_join_below_the_handler_of_an_offer_holds_no_mask() {
+        // ADR-041 J.2: the handler runs under the mask that the wait was entered with, so the
+        // join's frame has given its own up and must not release it again as it leaves.
+        for (delivery, held) in [
+            (JoinDelivery::None, 1),
+            (JoinDelivery::Join, 0),
+            (JoinDelivery::Operation, 0),
+        ] {
+            let mut p = process();
+            p.cancel.mask_depth = 1 + held;
+            p.push_native_fresh(
+                NativeKind::StructuredJoin {
+                    scope: ScopeIdx::new(1, 0),
+                    accepts: false,
+                    delivery,
+                },
+                Marker::RuntimeCleanup,
+                int(1),
+            );
+            p.drop_all_frames();
+            assert_eq!(p.cancel.mask_depth, 1, "{delivery:?}");
+        }
+    }
+
+    #[test]
+    fn an_offer_is_handled_while_its_delivery_is_live() {
+        // §19.12.9, ADR-041 J.2: innermost first, and not the activations that have ended with an
+        // exit whose cleanup runs above them.
+        let mut p = process();
+        for (marker, receiver) in [
+            (Marker::Delivery, 1),
+            (Marker::None, 2),
+            (Marker::Delivery, 3),
+        ] {
+            p.push_native_fresh(NativeKind::FaultScope, marker, int(receiver));
+        }
+        let handled = |p: &Process| p.handled_offers().collect::<Vec<_>>();
+        assert_eq!(handled(&p), [int(3), int(1)]);
+        p.push_native_fresh(NativeKind::FaultScope, Marker::CancellationCleanup, int(4));
+        assert!(handled(&p).is_empty(), "the transfer has ended both");
+        p.push_native_fresh(NativeKind::FaultScope, Marker::Delivery, int(5));
+        assert_eq!(
+            handled(&p),
+            [int(5)],
+            "one delivered in the cleanup is live"
+        );
+        p.drop_all_frames();
+        assert!(handled(&p).is_empty());
     }
 
     #[test]

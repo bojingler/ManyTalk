@@ -1039,6 +1039,29 @@ ConformanceScopeTest >> testAFailingCleanupInAScopeItsOwnerCancelledIsSignalled 
 	self assert: #(1 'the cleanup fails' true #failed) asArray equals: (self entriesOf: log)
 ]
 
+{ #category : #tests }
+ConformanceScopeTest >> testACancelledBodyIsRecordedAlsoWhenEveryChildHadCompleted [
+	"§10.5 on Successful: 'Every child completed successfully, with no accepted cancellation'. The body
+	is cancelled after its only child has settled, so that the exit has nothing left to wait for; the
+	scope records Cancelled all the same (§10.8)."
+	| log started owner |
+	log := self newLog.
+	started := SharedStorage size: 1 initial: 0.
+	owner := Task execute: [
+		| var theScope |
+		[ TaskScope run: [ :scope |
+			theScope := scope.
+			(scope fork: [ #completed ]) value.
+			started at: 1 put: 1.
+			ConformanceStructuredCase spinUntilCancelled ] ]
+				ensure: [ ConformanceStructuredCase logEntry: theScope recordedOutcome in: log ] ].
+	ConformanceStructuredCase waitForFlag: started.
+	owner cancel.
+	self settle: owner observation.
+	self assert: owner observation isCancelled.
+	self assert: #(#cancelled) asArray equals: (self entriesOf: log)
+]
+
 { #category : #support }
 ConformanceScopeTest >> cancelTheOwnerOfACancelledScopeAt: aSymbol log: aLog [
 	"A Task cancels its scope and waits for the child, which the script holds in its cleanup: in

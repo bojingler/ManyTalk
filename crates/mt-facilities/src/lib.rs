@@ -67,6 +67,7 @@ mod endpoints;
 mod events;
 pub mod failure;
 mod futures;
+mod offer_wait;
 mod offers;
 mod projection;
 mod structured;
@@ -81,7 +82,7 @@ use mt_bytecode::EffectCategory as E;
 use mt_interp::primitives::{EscapeClass, PrimFn};
 pub use mt_interp::primitives::{PrimCall, PrimResult, PrimitiveEntry};
 use mt_interp::transactions::InAttempt;
-use mt_interp::{Interpreter, TxClass};
+use mt_interp::{Interpreter, TxClass, channels};
 
 /// Installs the facilities' half of settlement into `interp` (ADR-011 F.2, C.3): the trusted
 /// encoder that turns a child's unhandled exception into the `FailureDescription` its handle
@@ -233,6 +234,26 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "futureAwaitOutcome",
         E::Suspension,
         futures::future_await_outcome,
+    ),
+    // Restart offers (§19.12.9; ADR-041 M): the wait for one, and the two ways to end it, forbidden
+    // inside a transaction; and the description that a live offer holds.
+    entry("offerAwait", E::Suspension, offer_wait::offer_await),
+    entry(
+        "offerDescription",
+        E::ProcessState,
+        channels::live_offer_description,
+    ),
+    entry_tx(
+        "offerAnswer",
+        E::ProcessState,
+        TxClass::Forbidden,
+        channels::offer_answer,
+    ),
+    entry_tx(
+        "offerDecline",
+        E::ProcessState,
+        TxClass::Forbidden,
+        channels::offer_decline,
     ),
     // The cancellation capability (§8.11.4–8.11.5) and the scheduling permission (§8.11.6)
     entry("taskCancellation", E::Authority, tasks::task_cancellation),
@@ -535,8 +556,9 @@ mod tests {
         // `sharedWatchCell`, `sharedUnwatchCell`, `processUnwatchAll`, `processEventCount`,
         // `processAwaitEvent`, and since slice WS-LS2 the four rows of low space (ADR-032 E.11.4
         // part 2, E.11.10): `lowSpaceAwait`, `lowSpaceWatch`, `lowSpaceUnwatch`,
-        // `lowSpaceChanges`, and `scopeCancel`, a scope's cancellation by its owner (§10.5).
-        assert_eq!(PRIMITIVES.len(), 78);
+        // `lowSpaceChanges`, `scopeCancel`, a scope's cancellation by its owner (§10.5), and the
+        // four rows of restart offers (§19.12.9).
+        assert_eq!(PRIMITIVES.len(), 82);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());

@@ -678,7 +678,7 @@ ToolSessionTest >> testListsScopesAndLeasesAsDiagnostics [
 	self assert: (ledger at: 'leases') equals: (leases at: 'total').
 	self assert: (leases at: 'records') size <= (leases at: 'total').
 	self assert: (leases includesKey: 'maxDepth').
-	#('regions' 'leases' 'leasesCapacity' 'scopes' 'aggregatesCapacity' 'temporaryFootprints') do: [ :key |
+	#('regions' 'leases' 'leasesCapacity' 'scopes' 'aggregatesCapacity' 'temporaryFootprints' 'offerChannels' 'offers') do: [ :key |
 		self assert: (ledger at: key) isInteger ].
 	self assert: (ledger at: 'scopes') >= 1.
 	self assert: (ledger at: 'leasesCapacity') > 0.
@@ -4890,7 +4890,7 @@ ToolSessionTest >> testAnswersTheSystemDiagnosticsInOneReply [
 	self assert: 10 equals: (result at: 'compactions') size.
 	self assert: 12 equals: (result at: 'copyThreads') size.
 	((result at: 'copyThreads') at: 'steps') do: [ :step | self assert: #('nanos' 'threads' 'words') asArray equals: (self keysOf: step) ].
-	self assert: 15 equals: (result at: 'ledger') size.
+	self assert: 17 equals: (result at: 'ledger') size.
 	self assert: #('capacity' 'existing' 'reclaimed') asArray equals: (self keysOf: (result at: 'actors')).
 	self assert: #('actorsCollected' 'cleared' 'ephemeronsCleared' 'symbolsDropped') asArray equals: (self keysOf: (result at: 'weakReferences')).
 	RuntimeDiagnostics levelZeroMode = #disabled

@@ -23,6 +23,12 @@ BlockClosure >> future, futureUnder:, futureTransferTo: and futureTransferTo:und
 CapturePlan per operation, ADR-013; the last two answer the TransferReceiver, §8.11.3, and my
 result is nil: the exclusive result moves through the receiver, §9.5).
 
+The producer may be supervised (BlockClosure >> futureSupervised; §19.12.8): when nobody handles an
+exception in it and restarts are on offer, it waits for the process that created it to choose one.
+Every observation of mine that waits in that process signals RestartOffered then;
+awaitOutcomeOrOffer answers the LiveOffer as data. Every other process waits for the outcome and
+learns nothing of offers.
+
 Waiting on me is a cancellation point for the observer (§9.8.3): a cancellation accepted
 against the observer leaves the wait unperformed and does not cancel the producer."
 Class {
@@ -75,9 +81,10 @@ Future >> isCancelled [
 Future >> value [
 	"Park while pending; then answer the result, signal the producer's failure (a typed
 	reconstruction, or IndependentFailure carrying the FailureDescription, ADR-011 F.3) or signal
-	ProducerCancelled carrying its CancellationDescription (§9.3). Repeatable (§9.3)."
+	ProducerCancelled carrying its CancellationDescription (§9.3). Repeatable (§9.3). In the process
+	that supervises the producer the wait signals its offers (RestartOffered, §19.12.12)."
 	<primitive: #futureValue>
-	self primitiveFailed
+	^ self privateDeliverOffers value
 ]
 
 { #category : #observing }
@@ -95,9 +102,9 @@ Future >> exception [
 	"Park while pending; then nil for a completed producer, the failure without delivering it
 	for a failed one — a fresh, non-resumable reconstruction when the description is typed,
 	the FailureDescription itself otherwise (ADR-011 F.3) — and a fresh ProducerCancelled, not
-	signalled, for a cancelled one (§9.3)."
+	signalled, for a cancelled one (§9.3). In the supervising process the wait signals offers."
 	<primitive: #futureException>
-	self primitiveFailed
+	^ self privateDeliverOffers exception
 ]
 
 { #category : #observing }
@@ -106,9 +113,39 @@ Future >> awaitOutcome [
 	the result, the FailureDescription or the CancellationDescription, never signalling the
 	producer's failure and never delivering its cancellation (F-34.3-107). Repeated observations
 	answer fresh wrappers over the same payload (F-34.3-110). Forbidden in a transaction, even
-	for a terminal producer (§9.8.5)."
+	for a terminal producer (§9.8.5). In the supervising process the wait signals offers."
 	<primitive: #futureAwaitOutcome>
-	^ TransactionEffectError signal: 'awaitOutcome is forbidden inside a transaction'
+	^ self privateDeliverOffers awaitOutcome
+]
+
+{ #category : #observing }
+Future >> awaitOutcomeOrOffer [
+	"Wait until my producer has settled or offers restarts, whichever is first, and answer the Outcome
+	or the LiveOffer as data (§19.12.9): neither the producer's failure nor RestartOffered is
+	signalled. For the process that supervises the producer alone; every other one gets
+	OwnershipError, and so does everyone for a producer created without supervision."
+	| offer |
+	offer := self privateAwaitOffer: true.
+	^ offer isNil
+		ifTrue: [ self awaitOutcome ]
+		ifFalse: [ offer ]
+]
+
+{ #category : #private }
+Future >> privateDeliverOffers [
+	"I am observed by the process that supervises my producer, before that has settled (§19.12.12;
+	ADR-041 J.2): signal its offers here, one at a time, until it has."
+	| var offer |
+	[ (offer := self privateAwaitOffer: false) isNil ] whileFalse: [ offer privateDeliver ]
+]
+
+{ #category : #private }
+Future >> privateAwaitOffer: aBoolean [
+	"Wait for an offer of my producer or for its settlement and answer the LiveOffer or nil; with
+	aBoolean also an offer that is being handled further down. OwnershipError for another process
+	than the supervising one, and for a producer that nobody supervises."
+	<primitive: #offerAwait>
+	^ self primitiveFailed
 ]
 
 { #category : #controlling }

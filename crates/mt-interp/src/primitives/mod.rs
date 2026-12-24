@@ -1694,6 +1694,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         exceptions::exception_is_resumable,
     )
     .safe(),
+    // The handling of an offer (§19.12.9; ADR-041 J.2). The marker is the interpreter's.
+    PrimitiveEntry::placeholder("deliveryMarker", E::Pure),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -2423,7 +2425,7 @@ mod tests {
             (E::Pure, TxClass::Transactional, false)
         );
         assert!(placeholder.fun_in_attempt.is_none() && placeholder.fun_speculative.is_none());
-        // The kernel table's placeholders are the four exception markers, which the interpreter
+        // The kernel table's placeholders are the five exception markers, which the interpreter
         // resolves itself (`send::resolve_primitive`).
         let placeholders: Vec<&str> = PRIMITIVES
             .iter()
@@ -2436,10 +2438,11 @@ mod tests {
                 "handlerMarker",
                 "unwindMarker",
                 "restartMarker",
-                "planMarker"
+                "planMarker",
+                "deliveryMarker"
             ]
         );
-        assert_eq!(implemented_count(), PRIMITIVES.len() - 4);
+        assert_eq!(implemented_count(), PRIMITIVES.len() - 5);
         #[cfg(target_pointer_width = "64")]
         assert_eq!(
             std::mem::size_of::<PrimitiveEntry>(),
@@ -2555,8 +2558,9 @@ mod tests {
         // domain admits an allocation; `writeOnceRuleValue`, `effectsRestricted` and
         // `processLocalRuleValue`, the evaluation of an initialization rule and what a write-once
         // one may do (§4.9.4, §4.9.5, §6.4); the five of the restarts (§5.5, ADR-040 G) and
-        // `restartDeclaration` (§19.12.2, ADR-041 D); and the two of answer plans (§19.12.6, ADR-041 M);
-        // `exceptionIsResumable`, which knows a reconstruction (§18.3, ADR-040 G);
+        // `restartDeclaration` (§19.12.2, ADR-041 D); the two of answer plans (§19.12.6, ADR-041 M) and
+        // `deliveryMarker` (§19.12.9, ADR-041 J.2); `exceptionIsResumable`, which knows a reconstruction
+        // (§18.3, ADR-040 G);
         // without `identityEqual` and `identityHash`, operations of the runtime (§1.7.4).
         assert_eq!(
             PRIMITIVES.len(),
@@ -2591,6 +2595,7 @@ mod tests {
                 + 5
                 + 1
                 + 2
+                + 1
                 + 1
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());

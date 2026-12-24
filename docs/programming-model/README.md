@@ -94,6 +94,7 @@ answers, and what to write (§1.11; ADR-042; `ArrayLiteralTest` in `corpus/Confo
 | 30 | [Graph growth under a structured child's default allocation lease, without an allocation plan](30-default-allocation-growth.md) | 4 | M4 | executable (`Example30DefaultAllocationGrowth`) |
 | 31 | [A handler choosing a named restart within one process, with an `ensure:` block on the way](31-named-restart.md) | 1 | 0.10.0 | executable (`Example31NamedRestart`) |
 | 32 | [An answer plan completing failed callbacks of a parallel collection without cancelling their siblings](32-planned-callbacks.md) | 1 | 0.10.0 | executable (`Example32PlannedCallbacks`) |
+| 33 | [A supervised child of a task scope that waits at its signal while the owner answers its offer](33-supervised-child.md) | 1 | 0.10.0 | executable (`Example33SupervisedChild`) |
 | 34 | [An answer plan choosing an in-scope restart at an abort boundary, so that the transaction continues and commits](34-plan-at-an-abort-boundary.md) | 1 | 0.10.0 | executable (`Example34PlanAtAnAbortBoundary`) |
 | 35 | [Answered re-execution of a transaction from the lapsed offer of its reconstructed failure](35-answered-reexecution.md) | 1 | 0.10.0 | executable (`Example35AnsweredReexecution`) |
 | 36 | [A restart beyond an abort boundary chosen from inside the transaction, abandoning its tentative work](36-restart-out-of-a-transaction.md) | 1 | 0.10.0 | executable (`Example36RestartOutOfATransaction`) |

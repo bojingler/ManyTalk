@@ -20,7 +20,8 @@
 //! kernel's methods do so after the primitive that knows a reconstruction (`IS_RESUMABLE`). Where the
 //! answer is computed, `#resume` is not offered, and hides.
 //!
-//! **What is kept.** The offer lapses: the restarts are recorded in an Array before their frames go,
+//! **What is kept.** An offer that nobody answers lapses (a supervised process waits for an answer
+//! first, `channels`): the restarts are recorded in an Array before their frames go,
 //! `[cut, name, report, declaration, standard, name, …]` ([`RECORD_CUT`], [`RECORD_ROWS`],
 //! [`offered_restart`]), and travel with the exception ([`Failed::offer`]) to the encoder, which
 //! describes the exception and the offer together (`mt_facilities::offers`). For `#resume` the record
@@ -34,7 +35,7 @@ use mt_core::layout::{
 };
 use mt_core::{AllocationClass, FaultOperation, InjectionPoint, Oop};
 use mt_heap::{AllocRequest, Heap};
-use mt_process::{Failed, Marker, Process};
+use mt_process::{Failed, Frame, FrameKind, Marker, NativeKind, Process};
 
 use crate::answer_plans;
 use crate::runtime::{rt_bytes, rt_set_slot, rt_slot};
@@ -78,13 +79,20 @@ impl Interpreter {
     /// The offer point for `exception`, whose signal is about to end the innermost governed block
     /// (§19.12.4): the scope of the innermost transaction or layer, else the body of the process.
     /// Answers the failure that leaves the block, with its offer; `Err` with the step that the
-    /// process goes on with when nothing leaves it.
+    /// process goes on with when nothing leaves it: at the body of a supervised process the offer is
+    /// posted and waits for an answer ([`offer_live`](Self::offer_live)). No channel reaches into a
+    /// transaction (§19.12.7). An error of the posting itself, `InvalidSchedule` at one of its
+    /// checkpoints, is not offered in its turn: it would arrive at the checkpoint again, without end.
     pub(crate) fn offer_point(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         exception: Oop,
     ) -> Result<Failed, Step> {
+        let posting = |f: &Frame| matches!(f.kind, FrameKind::Native(NativeKind::OfferWait { .. }));
+        if process.frames.iter().any(posting) {
+            return Ok(exception.into());
+        }
         let base = (process.frames.iter()).rposition(|f| f.marker == Marker::AbortBoundary);
         let offered =
             (self.offered_restarts(heap, process, exception, base)).map_err(Step::Error)?;
@@ -98,7 +106,11 @@ impl Interpreter {
         {
             return Err(step);
         }
-        (self.record_offer(heap, process, exception, offered)).map_err(Step::Error)
+        let failed = (self.record_offer(heap, process, exception, offered)).map_err(Step::Error)?;
+        if base.is_some() {
+            return Ok(failed);
+        }
+        self.offer_live(process, failed)
     }
 
     /// The restarts that the governed block above the frame `base` — the body of the process without

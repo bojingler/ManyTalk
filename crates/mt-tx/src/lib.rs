@@ -325,6 +325,10 @@ mod tests {
         // `planMarker` and `answerPlanMake`, answer plans (ADR-041 M), an activation's mark and a
         // construction (transactional); `exceptionIsResumable` (ADR-040 G), an immutable read
         // (transactional).
+        // `deliveryMarker` (ADR-041 J.2, M), the marker of an offer's handling, is a placeholder as
+        // the other markers are (transactional); `offerAwait` (a suspension), `offerAnswer` and
+        // `offerDecline` (the state of another process), are forbidden (§19.12.9); `offerDescription`,
+        // a handle's own slot, is transactional.
         // `scopeCancel` (§10.5, §10.6), a task scope's cancellation by its owner, is forbidden as
         // the scope's other rows are. `identityEqual` and `identityHash` are gone (§1.7.4): the send
         // of `==` or `identityHash` is the runtime's own.
@@ -332,7 +336,7 @@ mod tests {
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 324);
+        assert_eq!(entries.len(), 329);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -341,8 +345,8 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 50),
-                ("forbidden", 99),
-                ("transactional", 175),
+                ("forbidden", 102),
+                ("transactional", 177),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -374,6 +378,8 @@ mod tests {
                 ("leaseTemporaryFootprints", T),
                 ("lowSpaceUnwatch", F),
                 ("lowSpaceWatch", F),
+                ("offerAnswer", F),
+                ("offerDecline", F),
                 ("processEventCount", F),
                 ("processUnwatchAll", F),
                 ("processYield", T),

@@ -1432,7 +1432,7 @@ fn diagnostics_answer_processes_and_ledger_counts() {
         1,
         "the running process is pid 1 (the first the scheduler handed out)"
     );
-    assert_eq!(s.int("RuntimeDiagnostics ledgerCounts size"), 15);
+    assert_eq!(s.int("RuntimeDiagnostics ledgerCounts size"), 17);
     assert_eq!(
         s.int("(RuntimeDiagnostics ledgerCounts at: 11)"),
         0,

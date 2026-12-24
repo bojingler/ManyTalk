@@ -869,6 +869,14 @@ exit protocol with the mask raised, then lets the transfer continue or replaces 
 - **Accepted cancellation**: close, propagate, settle, then deliver cancellation, or the scope
   failure when a child failed (§10.8, last two rows).
 
+*Amended for the Foundation's 0.10.0 (ADR-041 I.4; §10.5, §19.12.10).* A body that fails or is
+cancelled requests the children's cancellation first; then the scope's offer channel closes, then the
+scope. Until 0.9.2 the scope was closed before the request. Two things follow. The offer of a waiting
+child ends as withdrawn by the request, not as abandoned by the closing. And a body that is cancelled
+after its last child has completed records the scope as `Cancelled`: closed first, the scope settled at
+once and as `Succeeded`, before the request could reach it. A body that returns closes the channel and
+then the scope, and a child that still waits for an answer fails.
+
 The frame waits for settlement like a join (`WaitReason::Scope`). The scope reaches `Exited`;
 afterwards `fork:`, `join` and the other control operations signal `ScopeStateError`, and owner
 inspection reads the recorded outcome (§10.9).
@@ -1216,7 +1224,9 @@ child's result assembly, where a hold parks the settlement with the mask kept as
 checkpoints do, and records the second without holding once the holder's leases returned and
 before its outcome becomes visible, since the settled process can no longer park — a script
 orders other processes after it, never it after them, and a process the outcome wakes arrives
-after it; WS-F3.6), `#collectionHandoffBeforeAcceptance` and `#collectionHandoffAccepted`.
+after it; WS-F3.6), `#collectionHandoffBeforeAcceptance` and `#collectionHandoffAccepted`. Since
+0.10.0 `#offerPoint`, `#offerPosting` and `#offerPosted`: a supervised child arrives at its offer
+point, is about to post its offer, and has posted it (ADR-041 I.2).
 
 **`#actorClosed`** is arrived at inside `actorClose` right after `Closing` is linearized, the
 queue drained and the waiting senders woken, before the primitive answers. A hold there

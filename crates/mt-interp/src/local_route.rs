@@ -82,6 +82,7 @@ fn native_kind_name(kind: &mt_process::NativeKind) -> &'static str {
         K::Resend { .. } => "nativeResend",
         K::FaultScope => "nativeFaultScope",
         K::ReExecute { .. } => "nativeReExecute",
+        K::OfferWait { .. } => "nativeOfferWait",
         _ => "nativeOther",
     }
 }

@@ -1124,7 +1124,7 @@ SYNTHETIC_GRANTS = {
                     "holderName": "synthetic reader", "depth": 0, "coverage": "subtree"}]},
     "scopes": {"total": 0, "byKind": {}, "byState": {}, "unsettled": 0, "records": []},
     "ledger": {"regions": 3, "leases": 3, "leasesCapacity": 16384, "scopes": 0, "aggregatesCapacity": 4096,
-               "temporaryFootprints": 2, "count16": 5},
+               "temporaryFootprints": 2, "count18": 5},
 }
 
 SYNTHETIC_REGIONS = {
@@ -1238,7 +1238,7 @@ def synthetic_rendering(cdp):
     shown["ok"] = (shown["rows"] == 3 and shown["kinds"] == ["allocation", "exclusive", "readOnly"]
                    and shown["extraHeads"] == ["field7", "field8"] and "4096" in first and "region 77" in first
                    and "9001 'synthetic grower'" in first and (shown["ledger"] or {}).get("temporaryFootprints") == 2
-                   and "temporary footprints" in shown["ledgerText"] and "count16" in shown["ledgerText"]
+                   and "temporary footprints" in shown["ledgerText"] and "count18" in shown["ledgerText"]
                    and "3 live leases" in shown["note"]
                    and shown["grantRows"] == 2 and shown["grantExtraHeads"] == ["field5"]
                    and shown["grantModes"] == ["exclusive", "allocation"]

@@ -228,4 +228,7 @@ pub mod global_names {
     /// Signalled by `classDefine` and `classUpdate` for a definition refused before effect
     /// (ADR-021 C.3; §1.7.1's `InvalidDeclaration`, which `valueClassDeclare`'s body signals).
     pub const INVALID_DECLARATION: &str = "InvalidDeclaration";
+    /// Signalled by `offerAnswer` for a restart that the offer does not list, or arguments that do
+    /// not satisfy its declaration (§19.12.9).
+    pub const INVALID_ANSWER: &str = "InvalidAnswer";
 }
