@@ -70,6 +70,17 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### Under the hood
 
+- **Signatures, private keys by name and the cryptography of a TLS carrier** (TM7's slice 7a; T67 to
+  T69; hood row H8). `manytalk run --keys-dir <dir>` and `--secrets-dir <dir>` grant a process a
+  directory of key pairs and one of enrollment secrets, `manytalk test` scratch ones; an image names
+  a key and never sees it. `SystemTrust` signs, checks, and makes the codes of an enrollment, over
+  ten primitives: ML-DSA-65 with Ed25519 as RFC 10073's composite for machines and issuers,
+  SLH-DSA-SHA2-192s for the trust root, HKDF and HMAC over SHA-384 (§6.5; edition 16's R9). The check
+  of a signature is pure and runs inside a turn. TESSERA's own code uses none of it yet.
+- **The first third-party crates of the shipped program** (T67, T68; ADR-007): RustCrypto, dalek and
+  `rustls`, in the new crate `mt-trust` alone, 59 at most per platform with those the build runs.
+  `THIRD-PARTY-NOTICES.txt` carries their licences, `deny.toml` the closed list, and the gate fails
+  when a dependency changes unrecorded. The release binary grows by 4 %.
 - **The data directory's files are opened without following a link at any moment** (TM7's slice 7.0;
   T48; hood row H5): the granted directory is held open, and each name is opened in the directory
   before it, through `mt_platform::Dir`. A directory swapped for a link while an operation runs

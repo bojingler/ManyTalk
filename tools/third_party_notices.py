@@ -3,12 +3,12 @@
 amends it; slice WS-K48) and, since slice WS-K52 (D161), the repository's. Standard library only,
 on every platform.
 
-The ``manytalk`` executable links no crates.io crate of its own: ``cargo tree -p manytalk -e normal``
-lists ManyTalk's crates alone, and the third-party crates of ``Cargo.lock`` come in through
-``mt-conformance``'s tests and benches, which are never packaged. It does carry the Rust standard
-library, the crates the standard library is built from and core's Unicode data, and those ask for
-their notices to travel with copies. This tool writes that notice, ``THIRD-PARTY-NOTICES.txt``,
-which ``scripts/package.sh`` stages beside ``LICENSE``:
+The ``manytalk`` executable carries the Rust standard library, the crates the standard library is
+built from and core's Unicode data, and since TESSERA's slice 7a (ADR-007's amendment of 2026-12-24;
+its decisions T67 and T68) the crates.io crates of ``crates/mt-trust``, the trust suite. All of them
+ask for their notices to travel with copies. (``Cargo.lock`` names more: those of
+``mt-conformance``'s tests and benches, which are never packaged.) This tool writes that notice,
+``THIRD-PARTY-NOTICES.txt``, which ``scripts/package.sh`` stages beside ``LICENSE``:
 
 - the crates come from a curated list per toolchain and target, ``tools/third_party_notices.toml``
   — the standard library's runtime crates for the target as ``library/Cargo.lock`` at the
@@ -20,7 +20,13 @@ which ``scripts/package.sh`` stages beside ``LICENSE``:
   crates' packages; the standard texts (MIT, Unicode-3.0, the LLVM exception) come from
   ``share/doc/rust/licenses/``;
 - where a crate offers a choice of licences the notice elects MIT, as it does for the standard
-  library's ``Apache-2.0 OR MIT``.
+  library's ``Apache-2.0 OR MIT``;
+- the crates ManyTalk itself links come from a second list, ``tools/third_party_crates.toml``, which
+  ``crates`` writes and nobody edits: per target those ``cargo tree`` links and those that only the
+  build runs (procedural macros, build scripts and what these use), and for each linked one its
+  licence text verbatim from its crates.io package, whose SHA-256 ``Cargo.lock`` pins. The licence is
+  MIT where the crate offers it, else ISC, else BSD-3-Clause, and a crate that offers none of them is
+  refused.
 
 ``write`` refuses — exit status 1, no notice written — when the notice would not cover what the
 binary links:
@@ -33,7 +39,8 @@ binary links:
 - the toolchain's sysroot for the target holds a runtime crate the list lacks, lacks one it names,
   or its rlibs name another version or commit;
 - ``cargo tree -p manytalk -e normal,build --target <target>`` names a crate that is no member of
-  the workspace (the root Cargo.toml's ``members``) and that the list lacks.
+  the workspace (the root Cargo.toml's ``members``) and that the lists lack, or lacks one the second
+  list names for the target.
 
 A binary or a toolchain of another rustc commit than the list's is refused with one message that
 names the refresh (the list's header): ``refresh`` takes the new toolchain's ``rustc -vV`` and
@@ -46,7 +53,9 @@ administrator's decision D161; slice WS-K52): one notice for every target of the
 they share once, each crate naming the targets that link it and an overview naming what each
 target links. ``combined --check`` is ``scripts/check.sh``'s: the tracked file must be what the
 generator writes, a failure otherwise, and a toolchain the list is not for is a warning that names
-the refresh (D154's rule). ``refresh`` regenerates it as well. The archives keep their own
+the refresh (D154's rule). It also compares the second list with ``cargo tree`` for every target, so
+a dependency added, removed or updated fails there until ``crates`` and ``combined`` have run.
+``refresh`` regenerates the notice as well. The archives keep their own
 target's notice, written by ``write`` at packaging.
 
 The notice is plain UTF-8 text with LF line ends, its own lines within 78 columns, the same bytes
@@ -59,6 +68,7 @@ Usage:
         [--list FILE]
     tools/third_party_notices.py combined [--out FILE] [--check] [--sysroot DIR] [--list FILE]
         [--workspace DIR]
+    tools/third_party_notices.py crates [--list FILE] [--workspace DIR]
     tools/third_party_notices.py refresh --cargo-lock FILE [--rustc-version LINE --commit HASH]
         [--sysroot DIR] [--list FILE] [--workspace DIR]
 
@@ -68,7 +78,8 @@ Usage:
     running it; ``check --warn`` prints one warning line for any problem and exits 0;
     ``refresh``'s --rustc-version and --commit stand in for ``rustc --version`` and ``rustc -vV``;
     ``combined`` writes --out, by default THIRD-PARTY-NOTICES.txt in the workspace, as ``refresh``
-    does.
+    does; ``crates`` writes third_party_crates.toml beside the list, for the list's targets, from
+    ``Cargo.lock`` and the packages cargo holds (it asks cargo with --locked).
 
 Exit codes: 0 written (or every check holds, or the list refreshed); 1 a check failed; 2 a bad
 argument.
@@ -78,6 +89,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import json
 import os
 import re
 import subprocess
@@ -90,11 +102,13 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parent
 REPO = TOOLS.parent
 LIST = TOOLS / "third_party_notices.toml"
+CRATES_NAME = "third_party_crates.toml"  # beside the list, written by `crates`
 NOTICE_NAME = "THIRD-PARTY-NOTICES.txt"
 DOC = Path("share") / "doc" / "rust"
 LIBRARY_RECORD = "COPYRIGHT-library.html"
 TOOLCHAIN_RECORD = "COPYRIGHT.html"
 SUPPLEMENT = "the supplement"
+PACKAGE = "its crates.io package"
 RULE = "-" * 78
 DUAL = {"Apache-2.0 OR MIT", "MIT OR Apache-2.0"}
 
@@ -109,6 +123,13 @@ DEPS = re.compile(rb"(?:rust[/\\]deps|registry[/\\]src[/\\][^/\\\x00]{1,200})[/\
 COMMIT = re.compile(rb"/rustc/([0-9a-f]{40})[/\\]")
 RLIB = re.compile(r"^lib(.+)-[0-9a-f]{16}\.rlib$")
 MIT_FILE = re.compile(r"^licen[cs]e[-_]mit(\.(md|txt))?$", re.IGNORECASE)
+# The licences a crate ManyTalk links may be carried under, in the order of election, with the names
+# of the file that holds each one's text.
+ELECTED = {
+    "MIT": MIT_FILE,
+    "ISC": re.compile(r"^licen[cs]e([-_]isc)?(\.(md|txt))?$", re.IGNORECASE),
+    "BSD-3-Clause": re.compile(r"^licen[cs]e([-_]bsd(-3-clause)?)?(\.(md|txt))?$", re.IGNORECASE),
+}
 MIT_TEMPLATE = re.compile(r"^Copyright \(c\) <year> <copyright holders>\s*$", re.MULTILINE)
 
 # The Windows executable's C runtime (.cargo/config.toml's +crt-static; ADR-024 A.4).
@@ -175,6 +196,8 @@ class Target:
     in_tree: list[str]
     crates: list[tuple[str, str]]  # (name, version)
     c_runtime: str = ""
+    linked: list[tuple[str, str]] = field(default_factory=list)  # the crates ManyTalk links
+    built_with: list[tuple[str, str]] = field(default_factory=list)  # those its build alone runs
 
 
 @dataclass
@@ -188,9 +211,17 @@ class Listing:
     targets: dict[str, Target]
     supplement: dict[str, Crate]
     compiler_builtins: dict[str, str]
+    packages: dict[str, Crate] = field(default_factory=dict)  # the linked crates' entries
+    elected: dict[str, str] = field(default_factory=dict)  # and the licence each is carried under
 
 
-def load_list(path: Path) -> Listing:
+def pairs(items: list[str]) -> list[tuple[str, str]]:
+    """``"name version"`` items as (name, version)."""
+    return [(name, version) for name, _, version in (item.partition(" ") for item in items)]
+
+
+def load_list(path: Path, linked: bool = True) -> Listing:
+    """The list, with the second one beside it unless ``linked`` is false (`crates`, which writes it)."""
     with path.open("rb") as handle:
         data = tomllib.load(handle)
     targets = {}
@@ -209,9 +240,29 @@ def load_list(path: Path) -> Listing:
                                 SUPPLEMENT)
     toolchain = data["toolchain"]
     in_tree = data.get("in_tree", {})
-    return Listing(toolchain["rustc"], toolchain["commit"], list(data.get("not_linked", [])),
-                list(in_tree.get("carried", [])), dict(in_tree.get("left_out", {})), targets, supplement,
-                dict(data.get("compiler_builtins", {})))
+    listing = Listing(toolchain["rustc"], toolchain["commit"], list(data.get("not_linked", [])),
+                      list(in_tree.get("carried", [])), dict(in_tree.get("left_out", {})), targets, supplement,
+                      dict(data.get("compiler_builtins", {})))
+    if linked:
+        load_crates(listing, path.with_name(CRATES_NAME))
+    return listing
+
+
+def load_crates(listing: Listing, path: Path) -> None:
+    """The second list, the crates ManyTalk itself links; none when the file is not there."""
+    if not path.is_file():
+        return
+    with path.open("rb") as handle:
+        data = tomllib.load(handle)
+    for triple, spec in data.get("targets", {}).items():
+        if triple in listing.targets:
+            listing.targets[triple].linked = pairs(spec.get("linked", []))
+            listing.targets[triple].built_with = pairs(spec.get("built_with", []))
+    for key, spec in data.get("crates", {}).items():
+        name, _, version = key.partition(" ")
+        listing.packages[key] = Crate(name, version, f"https://crates.io/crates/{name}/{version}", spec["license"],
+                                      spec.get("authors", ""), [(spec["file"], _pre_text(spec["text"]))], PACKAGE)
+        listing.elected[key] = spec["elected"]
 
 
 # --- the toolchain's records -------------------------------------------------------------------
@@ -223,7 +274,12 @@ def _text(fragment: str) -> str:
 def _pre(fragment: str) -> str:
     """A licence text as the record shows it: its lines verbatim, the record's indentation of the
     closing tag and the surrounding blank lines dropped."""
-    text = html.unescape(fragment).replace("\r\n", "\n")
+    return _pre_text(html.unescape(fragment))
+
+
+def _pre_text(text: str) -> str:
+    """A plain licence text without the blanks at its lines' ends and the blank lines around it."""
+    text = text.replace("\r\n", "\n")
     lines = [line.rstrip() for line in text.split("\n")]
     while lines and not lines[0]:
         lines.pop(0)
@@ -330,6 +386,15 @@ def elect_mit(expression: str) -> bool:
     return "MIT" in [part.strip() for part in re.split(r"\s+OR\s+|/", expression)]
 
 
+def offered(expression: str) -> list[str]:
+    """The licences of ELECTED, in its order, that an expression offers: itself, or one alternative
+    of a plain choice; of a compound expression none."""
+    if re.search(r"\b(AND|WITH)\b|[()]", expression):
+        return []
+    choices = [part.strip() for part in re.split(r"\s+OR\s+|/", expression)]
+    return [license for license in ELECTED if license in choices]
+
+
 def mit_text(crate: Crate) -> tuple[str, str] | None:
     for file, text in crate.notices:
         if MIT_FILE.match(file):
@@ -413,13 +478,16 @@ def check_binary(listing: Listing, target: Target, data: bytes, problems: list[s
     if not commits:
         problems.append("the binary names no rustc commit (/rustc/<commit>/library/…): it is no build of the "
                         f"list's toolchain, {listing.rustc}")
-    versions = {name: version for name, version in target.crates}
+    # The standard library and ManyTalk may each link a version of one crate (cfg-if, libc).
+    versions: dict[str, list[str]] = {}
+    for name, version in target.crates + target.linked:
+        versions.setdefault(name, []).append(version)
     for crate, version in sorted(crates):
         if crate not in versions:
             problems.append(f"the binary links the crate {crate} {version}, which the list for {target.triple} lacks")
-        elif versions[crate] != version:
+        elif version not in versions[crate]:
             problems.append(f"the binary links {crate} {version}, the list for {target.triple} {crate} "
-                            f"{versions[crate]}")
+                            f"{' and '.join(versions[crate])}")
     return crates
 
 
@@ -445,26 +513,37 @@ def workspace_members(workspace: Path) -> set[str]:
     return members
 
 
-def check_cargo_tree(target: Target, output: str, workspace: Path, problems: list[str]) -> int:
-    """cargo tree's packages that are no member of the workspace must be in the list; the number
-    of packages. A line reads ``name vX.Y.Z``, with ``(proc-macro)``, its source — a path for a
-    path crate, none for a registry crate — and ``(*)`` for a repeat in parentheses."""
-    versions = {name: version for name, version in target.crates}
+def tree_packages(output: str, workspace: Path) -> tuple[set[str], set[tuple[str, str]]]:
+    """cargo tree's packages: every name, and (name, version) of those that are no member of the
+    workspace. A line reads ``name vX.Y.Z``, with ``(proc-macro)``, its source — a path for a path
+    crate, none for a registry crate — and ``(*)`` for a repeat in parentheses."""
     members = workspace_members(workspace)
-    seen = set()
+    seen, others = set(), set()
     for line in output.splitlines():
         match = re.match(r"^(\S+) v(\S+)(.*)$", line.strip())
         if not match:
             continue
         name, version, rest = match.groups()
         seen.add(name)
-        if any(os.path.isabs(source) and _directory(source) in members
-               for source in re.findall(r"\(([^()]*)\)", rest)):
-            continue
-        if versions.get(name) != version:
-            problems.append(f"cargo tree -p manytalk -e normal,build --target {target.triple} names {name} "
-                            f"{version}, no member of the workspace, which the list lacks: give it a list entry "
-                            "and its licence text")
+        if not any(os.path.isabs(source) and _directory(source) in members
+                   for source in re.findall(r"\(([^()]*)\)", rest)):
+            others.add((name, version))
+    return seen, others
+
+
+def check_cargo_tree(target: Target, output: str, workspace: Path, problems: list[str]) -> int:
+    """cargo tree's packages that are no member of the workspace must be in the lists, and with the
+    second list every crate it names for the target in the tree; the number of packages."""
+    recorded = set(target.linked) | set(target.built_with)
+    listed = recorded or set(target.crates)
+    seen, others = tree_packages(output, workspace)
+    for name, version in sorted(others - listed):
+        problems.append(f"cargo tree -p manytalk -e normal,build --target {target.triple} names {name} "
+                        f"{version}, no member of the workspace, which the list lacks: give it a list entry "
+                        "and its licence text (crates, then combined)")
+    for name, version in sorted(recorded - others):
+        problems.append(f"{CRATES_NAME} names {name} {version} for {target.triple}, which cargo tree does not: "
+                        "write it again (crates, then combined)")
     if "manytalk" not in seen:
         problems.append("cargo tree's output names no manytalk package")
     return len(seen)
@@ -473,14 +552,15 @@ def check_cargo_tree(target: Target, output: str, workspace: Path, problems: lis
 # --- the entries -------------------------------------------------------------------------------
 
 # A copyright line: "Copyright (c) 2014 Alex Crichton", "Copyright 2013-2014 RAD Game Tools …",
-# "Copyright (C) Jonas Schievink …" — not "Copyright notices are retained …", nor a template's.
-COPYRIGHT_LINE = re.compile(r"^[ \t]*Copyright[ \t]*(?:\(c\)|\(C\)|\u00a9|\d).*$", re.MULTILINE)
+# "Copyright (C) Jonas Schievink …", "// Copyright 2015-2016 Brian Smith." — not "Copyright notices
+# are retained …", nor a template's.
+COPYRIGHT_LINE = re.compile(r"^[ \t/]*Copyright[ \t]*(?:\(c\)|\(C\)|\u00a9|\d).*$", re.MULTILINE)
 TEMPLATE = re.compile(r"<year>|\[yyyy\]|<copyright holders>|\[name of copyright owner\]")
 
 
 def copyright_lines(text: str) -> list[str]:
     """A licence text's copyright lines, its templates' placeholders left out."""
-    return [m.group(0).strip() for m in COPYRIGHT_LINE.finditer(text) if not TEMPLATE.search(m.group(0))]
+    return [m.group(0).strip(" \t/") for m in COPYRIGHT_LINE.finditer(text) if not TEMPLATE.search(m.group(0))]
 
 
 def holder(crate: Crate, file: str, text: str) -> tuple[str, str] | None:
@@ -492,7 +572,8 @@ def holder(crate: Crate, file: str, text: str) -> tuple[str, str] | None:
         if other != file and copyright_lines(other_text):
             return copyright_lines(other_text)[0], f"the crate's {other}; its {file} names no holder"
     if crate.authors:
-        return f"its authors, {crate.authors}", f"the record's authors; its {file} names no holder"
+        source = "the package's" if crate.origin == PACKAGE else "the record's"
+        return f"its authors, {crate.authors}", f"{source} authors; its {file} names no holder"
     return "", ""
 
 
@@ -522,6 +603,22 @@ def entries(listing: Listing, target: Target, records: Records, problems: list[s
                             "authors name no copyright holder")
             continue
         chosen.append((crate, text[0], text[1]))
+    return chosen
+
+
+def linked_entries(listing: Listing, target: Target, problems: list[str]) -> list[tuple[Crate, str, str]]:
+    """Each crate ManyTalk links on the target with its text, as `crates` recorded them."""
+    chosen = []
+    for name, version in sorted(target.linked):
+        crate = listing.packages.get(f"{name} {version}")
+        if crate is None:
+            problems.append(f"{name} {version} has no licence text in {CRATES_NAME}: write it again (crates)")
+        elif listing.elected[crate.key] not in offered(crate.license):
+            problems.append(f"{crate.key} is licensed {crate.license}, which offers no {listing.elected[crate.key]}")
+        elif holder(crate, *crate.notices[0]) == ("", ""):
+            problems.append(f"{crate.key}: its licence text and its authors name no copyright holder")
+        else:
+            chosen.append((crate, *crate.notices[0]))
     return chosen
 
 
@@ -600,6 +697,11 @@ def render(listing: Listing, targets: Target | list[Target], records: Records, v
         for crate, file, text in entries(listing, target, records, problems):
             linked.setdefault(crate.key, [crate, file, text, []])[3].append(target)
     chosen = sorted(linked.values(), key=lambda entry: (entry[0].name, entry[0].version))
+    own_linked: dict[str, list] = {}  # the same of the crates ManyTalk links
+    for target in targets:
+        for crate, file, text in linked_entries(listing, target, problems):
+            own_linked.setdefault(crate.key, [crate, file, text, []])[3].append(target)
+    trust = sorted(own_linked.values(), key=lambda entry: (entry[0].name, entry[0].version))
     root, same, own = in_tree_parts(listing, records, problems)
     mit = mit_body(records, problems)
     with_builtins = [target for target in targets if "compiler_builtins" in target.in_tree]
@@ -624,6 +726,8 @@ def render(listing: Listing, targets: Target | list[Target], records: Records, v
     copyright_line = root.copyrights[0] if root and root.copyrights else "The Rust Project Developers"
     # The sections in order, numbered once: (key, title).
     sections = [("std", "The Rust standard library"), ("crates", "Crates built into the standard library")]
+    if trust:
+        sections.append(("linked", "Crates ManyTalk links"))
     if builtins:
         sections.append(("builtins", "compiler_builtins and LLVM's compiler-rt"))
     sections += [(entry.path, f"{own_title(entry)} ({entry.license})") for entry in own]
@@ -641,8 +745,10 @@ def render(listing: Listing, targets: Target | list[Target], records: Records, v
     lines += paragraph("ManyTalk is licensed under the MIT License: see LICENSE beside this file.") + [""]
     lines += paragraph("The manytalk executable also holds code that is not ManyTalk's own: the Rust standard "
                        "library and the crates it is built from, compiled in by the Rust toolchain that built "
-                       "it. Their licences and copyright notices follow. Where a crate offers a choice of "
-                       "licences, ManyTalk elects the MIT License. ManyTalk links no other crate.") + [""]
+                       "it" + (", and the crates.io crates of its trust suite" if trust else "") + ". Their "
+                       "licences and copyright notices follow. Where a crate offers a choice of "
+                       "licences, ManyTalk elects the MIT License"
+                       + (" where it is one of them" if trust else "") + ". ManyTalk links no other crate.") + [""]
     if combined:
         lines += paragraph(f"This file covers the executables of the release archives, {names(targets)}; "
                            "each archive carries beside its LICENSE, under this file's name, the notice for its "
@@ -656,13 +762,16 @@ def render(listing: Listing, targets: Target | list[Target], records: Records, v
     if combined:
         lines += ["", "What each target links:"]
         for target in targets:
-            keys = ["std"] + (["crates"] if target.crates else [])
+            keys = ["std"] + (["crates"] if target.crates else []) + (["linked"] if target.linked else [])
             keys += (["builtins"] if target in with_builtins else []) + [entry.path for entry in own]
             keys += ["crt"] if target.c_runtime else []
             crates = ", ".join(f"{name} {crate_version}" for name, crate_version in sorted(target.crates))
+            also = ", ".join(f"{name} {crate_version}" for name, crate_version in sorted(target.linked))
             lines += wrapped(f"  {target.name} ({target.triple}): sections "
                              + ", ".join(str(number[key]) for key in keys)
-                             + (f"; the crates {crates}" if crates else "") + ".", "      ")
+                             + (f"; the standard library's crates {crates}" if crates and also
+                                else f"; the crates {crates}" if crates else "")
+                             + (f"; ManyTalk's {also}" if also else "") + ".", "      ")
 
     heading(lines, f"{number['std']}. The Rust standard library")
     for target in targets:
@@ -683,20 +792,13 @@ def render(listing: Listing, targets: Target | list[Target], records: Records, v
 
     heading(lines, f"{number['crates']}. Crates built into the standard library")
     lines += paragraph(f"{len(chosen)} crate(s), each under its own copyright, with its own licence text.")
-    for index, (crate, file, text, users) in enumerate(chosen, 1):
-        origin = (f"the toolchain's {crate.origin}" if crate.origin != SUPPLEMENT
-                  else "its crates.io package (the records lack it)")
-        lines += ["", f"{number['crates']}.{index} {crate.name} {crate.version}", f"  {crate.url}"]
-        if combined:
-            lines += wrapped(f"  Linked on: {names(users)}", "      ")
-        lines += wrapped(f"  License: MIT (elected from {crate.license})", "      ")
-        if crate.authors:
-            lines += wrapped(f"  Authors: {crate.authors}", "      ")
-        named = holder(crate, file, text)
-        if named:
-            line = named[0] if named[0].startswith("Copyright") else f"Copyright: {named[0]}"
-            lines += wrapped(f"  {line} ({named[1]})", "      ")
-        lines += wrapped(f"  Text: {file}, from {origin}", "      ") + ["", text]
+    lines += crate_entries(number["crates"], chosen, combined, dict.fromkeys((entry[0].key for entry in chosen), "MIT"))
+
+    if trust:
+        heading(lines, f"{number['linked']}. Crates ManyTalk links")
+        lines += paragraph(f"{len(trust)} crate(s) from crates.io, the algorithms and the carrier of the trust "
+                           "suite, each under its own copyright, with its own licence text.")
+        lines += crate_entries(number["linked"], trust, combined, listing.elected)
 
     if builtins:
         heading(lines, f"{number['builtins']}. compiler_builtins and LLVM's compiler-rt")
@@ -726,6 +828,29 @@ def render(listing: Listing, targets: Target | list[Target], records: Records, v
     return "\n".join(lines).rstrip() + "\n"
 
 
+def crate_entries(section: int, chosen: list, combined: bool, elected: dict[str, str]) -> list[str]:
+    """The entries of a section's crates, each [crate, file, text, targets], under ``elected``."""
+    lines: list[str] = []
+    for index, (crate, file, text, users) in enumerate(chosen, 1):
+        origin = (PACKAGE if crate.origin == PACKAGE else f"the toolchain's {crate.origin}"
+                  if crate.origin != SUPPLEMENT else "its crates.io package (the records lack it)")
+        lines += ["", f"{section}.{index} {crate.name} {crate.version}", f"  {crate.url}"]
+        if combined:
+            lines += wrapped(f"  Linked on: {' and '.join(target.name for target in users)}", "      ")
+        license = elected[crate.key]
+        lines += wrapped(f"  License: {license}" + (f" (elected from {crate.license})"
+                                                    if license != crate.license or crate.origin != PACKAGE else ""),
+                         "      ")
+        if crate.authors:
+            lines += wrapped(f"  Authors: {crate.authors}", "      ")
+        named = holder(crate, file, text)
+        if named:
+            line = named[0] if named[0].startswith("Copyright") else f"Copyright: {named[0]}"
+            lines += wrapped(f"  {line} ({named[1]})", "      ")
+        lines += wrapped(f"  Text: {file}, from {origin}", "      ") + ["", text]
+    return lines
+
+
 def own_title(entry: InTree) -> str:
     return "Core's Unicode data" if entry.path == "library/core/src/unicode" else f"The files of {entry.path}"
 
@@ -746,8 +871,8 @@ def host_triple(workspace: Path) -> str:
     raise Failure("rustc -vV names no host")
 
 
-def run_cargo_tree(workspace: Path, triple: str) -> str:
-    command = ["cargo", "tree", "-p", "manytalk", "-e", "normal,build", "--target", triple, "--prefix", "none",
+def run_cargo_tree(workspace: Path, triple: str, edges: str = "normal,build") -> str:
+    command = ["cargo", "tree", "-p", "manytalk", "-e", edges, "--target", triple, "--prefix", "none",
                "--format", "{p}"]
     result = subprocess.run(command, capture_output=True, text=True, cwd=workspace)
     if result.returncode != 0:
@@ -788,7 +913,7 @@ def write(args: argparse.Namespace) -> int:
                   TOOLCHAIN_RECORD if key in records.crates(TOOLCHAIN_RECORD) else SUPPLEMENT)
         origins[origin] = origins.get(origin, 0) + 1
     print(f"third_party_notices: {triple}, {listing.rustc}: {len(target.in_tree)} in-tree crate(s) and "
-          f"{len(target.crates)} crate(s) — " + ", ".join(f"{origins[origin]} from {origin}" for origin in
+          f"{len(target.crates)} crate(s), {len(target.linked)} of ManyTalk's own — " + ", ".join(f"{origins[origin]} from {origin}" for origin in
                                                        (LIBRARY_RECORD, TOOLCHAIN_RECORD, SUPPLEMENT) if origin in origins)
           + f"; the binary's {len(linked)} crate string(s), the toolchain's {rlibs} runtime rlib(s) and cargo "
           f"tree's {packages} package(s) covered; wrote {out.name} ({len(notice.encode('utf-8'))} bytes)")
@@ -879,10 +1004,21 @@ def first_difference(old: str, new: str) -> int:
     return min(len(old.splitlines()), len(new.splitlines())) + 1
 
 
+def check_linked(listing: Listing, workspace: Path) -> None:
+    """The second list against cargo tree, for every target of the list it speaks of."""
+    problems: list[str] = []
+    for triple, target in sorted(listing.targets.items()):
+        if target.linked or target.built_with:
+            check_cargo_tree(target, run_cargo_tree(workspace, triple), workspace, problems)
+    if problems:
+        raise Failure("the crates ManyTalk links are not those recorded:\n  " + "\n  ".join(problems))
+
+
 def combined(args: argparse.Namespace) -> int:
     """Write the repository's notice, or with --check compare the tracked one with it: a
     difference fails (scripts/check.sh), a toolchain the list is not for warns (D154's rule)."""
     listing = load_list(args.list)
+    check_linked(listing, args.workspace)
     sysroot = args.sysroot or Path(rustc(args.workspace, "--print", "sysroot").strip())
     out = args.out or args.workspace / NOTICE_NAME
     try:
@@ -906,6 +1042,94 @@ def combined(args: argparse.Namespace) -> int:
     os.replace(partial, out)
     print(f"third_party_notices: wrote {out.name} for {', '.join(sorted(listing.targets))}, {listing.rustc} "
           f"({len(notice.encode('utf-8'))} bytes)")
+    return 0
+
+
+# --- the crates ManyTalk links ------------------------------------------------------------------
+
+CRATES_HEADER = """\
+# The crates.io crates the manytalk executable links itself (ADR-007's amendment of 2026-12-24;
+# TESSERA's decisions T67 and T68), for the targets of third_party_notices.toml: generated from
+# Cargo.lock, cargo tree and the packages by `tools/third_party_notices.py crates`, and not edited.
+# `combined --check` (scripts/check.sh) compares it with cargo tree, `write` with the binary too.
+# After a change of a dependency: `crates`, then `combined`, and read both diffs.
+#
+# linked: what the executable holds code of. built_with: what only the build runs — procedural
+# macros, build scripts and what these use —, so no copy of it travels.
+"""
+
+
+def choose_text(package: dict) -> tuple[str, str, str]:
+    """The licence a package is carried under, its file's name and its text."""
+    directory = Path(package["manifest_path"]).parent
+    names = sorted(path.name for path in directory.iterdir() if path.is_file())
+    key = f"{package['name']} {package['version']}"
+    licenses = offered(package.get("license") or "")
+    if not licenses:
+        raise Failure(f"{key} is licensed {package.get('license')}, which offers none of {', '.join(ELECTED)}")
+    for license in licenses:
+        for name in names:
+            if ELECTED[license].match(name):
+                return license, name, _pre_text((directory / name).read_text(encoding="utf-8"))
+    raise Failure(f"{key} carries no text of its licence {licenses[0]}")
+
+
+def crates(args: argparse.Namespace) -> int:
+    """Write the second list from cargo's own view of the workspace."""
+    listing = load_list(args.list, linked=False)
+    command = ["cargo", "metadata", "--format-version", "1", "--locked"]
+    result = subprocess.run(command, capture_output=True, text=True, cwd=args.workspace)
+    if result.returncode != 0:
+        raise Failure(f"{' '.join(command)} failed: {result.stderr.strip()}")
+    packages = {(package["name"], package["version"]): package for package in json.loads(result.stdout)["packages"]}
+    with (args.workspace / "Cargo.lock").open("rb") as handle:
+        checksums = {(package["name"], package["version"]): package.get("checksum")
+                     for package in tomllib.load(handle)["package"]}
+    out = [CRATES_HEADER]
+    every: set[tuple[str, str]] = set()
+    for triple in sorted(listing.targets):
+        _, reached = tree_packages(run_cargo_tree(args.workspace, triple), args.workspace)
+        _, linked = tree_packages(run_cargo_tree(args.workspace, triple, "normal,no-proc-macro"), args.workspace)
+        every |= linked
+        out.append(f"[targets.{triple}]")
+        for name, some in (("linked", linked), ("built_with", reached - linked)):
+            # A crate and its version stay on one line: the blank between them is no place to wrap.
+            items = ", ".join(json.dumps(f"{crate}\0{version}").replace("\\u0000", "\0")
+                              for crate, version in sorted(some))
+            out += [line.replace("\0", " ") for line in
+                    textwrap.wrap(f"{name}\0=\0[{items}]", 98, subsequent_indent=" " * (len(name) + 4),
+                                  break_on_hyphens=False, break_long_words=False)]
+        out.append("")
+    for name, version in sorted(every):
+        package = packages[(name, version)]
+        checksum = checksums.get((name, version))
+        if not checksum:
+            raise Failure(f"{name} {version} has no checksum in Cargo.lock: it is no package of crates.io")
+        license, file, text = choose_text(package)
+        if "'''" in text:
+            raise Failure(f"{name} {version}'s {file} holds ''', which the list cannot quote")
+        out.append(f'[crates."{name} {version}"]')
+        out.append(f"license = {json.dumps(package['license'])}")
+        out.append(f"elected = {json.dumps(license)}")
+        if package.get("authors"):
+            out.append(f"authors = {json.dumps(', '.join(package['authors']), ensure_ascii=False)}")
+        out.append(f"checksum = {json.dumps(checksum)}")
+        out.append(f"file = {json.dumps(file)}")
+        out.append(f"text = '''\n{text}\n'''\n")
+    path = args.list.with_name(CRATES_NAME)
+    partial = path.with_name(path.name + ".partial")
+    partial.write_text("\n".join(out).rstrip() + "\n", encoding="utf-8", newline="\n")
+    os.replace(partial, path)
+    problems: list[str] = []
+    listing = load_list(args.list)
+    for target in listing.targets.values():
+        linked_entries(listing, target, problems)
+    if problems:
+        raise Failure(f"{path.name} is not complete:\n  " + "\n  ".join(dict.fromkeys(problems)))
+    print(f"third_party_notices: wrote {path.name}: "
+          + "; ".join(f"{target.triple} {len(target.linked)} linked, {len(target.built_with)} built with"
+                      for _, target in sorted(listing.targets.items()))
+          + ". Now run python3 tools/third_party_notices.py combined")
     return 0
 
 
@@ -1019,7 +1243,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("write", "check", "combined", "refresh"):
+    for name in ("write", "check", "combined", "crates", "refresh"):
         sub = commands.add_parser(name)
         sub.add_argument("--list", type=Path, default=LIST)
         sub.add_argument("--workspace", type=Path, default=REPO)
@@ -1037,13 +1261,14 @@ def main(argv: list[str] | None = None) -> int:
             sub.add_argument("--target", action="append")
             sub.add_argument("--all", action="store_true")
             sub.add_argument("--warn", action="store_true")
-        else:
+        elif name == "refresh":
             sub.add_argument("--cargo-lock", type=Path, required=True)
             sub.add_argument("--rustc-version")
             sub.add_argument("--commit")
     args = parser.parse_args(argv)
     try:
-        return {"write": write, "check": check, "combined": combined, "refresh": refresh}[args.command](args)
+        commands = {"write": write, "check": check, "combined": combined, "crates": crates, "refresh": refresh}
+        return commands[args.command](args)
     except Failure as failure:
         print(f"third_party_notices: FAILED: {failure}", file=sys.stderr)
         return 1

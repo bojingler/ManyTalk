@@ -10,7 +10,9 @@ ADR-024, a third crate that may hold `unsafe`, `mt-platform` (D52), accepted as 
 function added (the note of 2026-11-24) —, and `mmap` and `munmap` by D130 (ADR-032 D.8; the note of
 2026-11-21); and its amendment for ADR-036 by D164 (1) and (5) — a fourth crate that may hold
 `unsafe`, `mt-jit`, `mt-core`'s stack type and `mt-platform`'s executable memory on macOS — built by
-slice WS-J1a (the note of 2026-12-02), and on Windows by slice WS-J2a (the note of 2026-12-04)
+slice WS-J1a (the note of 2026-12-02), and on Windows by slice WS-J2a (the note of 2026-12-04);
+and, on the branch TESSERA, its amendment for the first third-party crates of the shipped program,
+those of the tooling crate `mt-trust`, by the branch's decisions T67 and T68 (2026-12-24)
 Date: 2026-10-17
 
 ## Context
@@ -36,6 +38,8 @@ would write ourselves.
   default; a third-party crate may be added by amending this ADR with the crate, version, reason
   and the alternative rejected. Candidates already anticipated: none for M0–M1 (the CLI parses
   its own arguments; the web server is written in ManyTalk over `mt-net`'s byte primitives).
+  *Amended 2026-12-24 (TESSERA, slice tessera-hood-trust; T67, T68):* one more tooling crate,
+  `mt-trust`, and the only one that names third-party crates: the last section.*
 - **Dev-dependencies** (tests, benches): allowed without amendment from this list —
   `proptest` (property tests), `loom` (concurrency model checking), `criterion` (benchmarks),
   `stateright` (model checking of protocols). Anything else requires an amendment.
@@ -465,7 +469,8 @@ would write ourselves.
   `RtlLookupFunctionEntry`, `RtlVirtualUnwind`, declared in the test alone. The ACG test's second
   path (error 1655) adds none. No dependency.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
-  is added once the first third-party normal dependency lands.
+  is added once the first third-party normal dependency lands. *It landed on 2026-12-24 (the last
+  section): `deny.toml`.*
 
 ## Consequences
 
@@ -486,3 +491,83 @@ The frozen code region (ADR-033 stage C, `--gc-frozen-code on`) is a mapping of 
 taken from `mt_platform::Mapping`, the semispaces' own since the administrator's decision D130
 (slice WS-K30), and Rust code in `mt-heap`: no crate and no foreign function is added. Windows'
 arm (slice WS-FC2) will take the reservation the semispaces take there (ADR-024 B.6).
+
+## Amendment (the branch TESSERA's decisions T67 and T68; slice tessera-hood-trust, 2026-12-24): the trust suite's crates
+
+TESSERA's security layer (its §6.5, suite `TS-1`; ADR-T01 F row H8) needs post-quantum and classical
+signatures, a hybrid key exchange, authenticated encryption and TLS 1.3. Writing these ourselves would
+be the greater risk, so third-party crates enter the shipped program for the first time. The
+administrator decided which (T67) and that every `manytalk` links them, rather than a build of its
+own behind a feature that every check would build twice (T68).
+
+**One crate names them.** `crates/mt-trust` alone depends on third-party crates; `manytalk` depends
+on it, and no crate of the runtime does. The interpreter's `trustVerify` reaches the algorithms
+through the host (`mt_interp::Host::trust_verify`) and `mt-net`'s pool runs the rest as functions
+the host hands it, so both stay `std`-only. `mt-trust` forbids `unsafe`.
+
+**The direct dependencies**, each with `default-features = false`:
+
+| Crate | Features | What for |
+|---|---|---|
+| `rustls` 0.23.49 | `std` | the TLS 1.3 carrier (TESSERA §6.5.4), over a provider of our own |
+| `ml-kem` 0.3.8 | `zeroize` | the post-quantum half of the group X25519MLKEM768 (FIPS 203) |
+| `ml-dsa` 0.1.3 | `alloc`, `rand_core`, `zeroize` | the post-quantum half of the composite signature (FIPS 204) |
+| `slh-dsa` 0.2.0 | `zeroize` | the trust root's signature, SLH-DSA-SHA2-192s (FIPS 205) |
+| `x25519-dalek` 3.0.0 | `static_secrets`, `zeroize` | the classical half of the group |
+| `ed25519-dalek` 3.0.0 | `fast`, `zeroize` | the classical half of the composite, and the carrier's certificate |
+| `aes-gcm` 0.11.1 | `aes`, `zeroize` | the carrier's one cipher suite |
+| `hkdf` 0.13.0, `hmac` 0.13.0, `sha2` 0.11.3 | `zeroize` where there is one | the key schedule and the enrollment code (edition 16, R9.5) |
+| `zeroize` 1.9.2 | `alloc` | private keys and secrets overwritten after use |
+
+**What was refused.**
+
+- *`rustls` over `aws-lc-rs`*, better proven: it needs a C compiler on every target and a C cross
+  toolchain for the Windows lints; its pages show no SLH-DSA; and signing with a context, which the
+  composite needs, is in its unstable part. *`ring`*: C and assembly as well.
+- *`libcrux`*, partly formally verified: versions 0.0.x, and four advisories against its ML-DSA in
+  2026. *`graviola`*: no ML-DSA.
+- *`rustls-rustcrypto`* as the provider: a pre-release that warns against production use. Ours is one
+  module of `mt-trust`. *`rcgen`* for the certificate: `ring` by default, for a page of DER.
+- *`getrandom`*: entropy is `mt_net::entropy`'s, the operating system's by ADR-007's own wrappers.
+
+**The weak point.** The pages of `ml-kem`, `ml-dsa` and `slh-dsa` each say that they were never
+independently audited. A forged machine signature or a broken channel key needs the classical half
+broken as well, so a flaw in one of the first two does not open the system by itself. The trust root's
+signature has no second half; its key signs seldom and is kept off the machines. Known answers of the
+standards run in `mt-trust`'s tests, and TESSERA's test peer over OpenSSL is a second implementation.
+
+**The closed list.** Beside those eleven these are linked, all from crates.io, and nothing else may
+be: `aead` 0.6.1, `aes` 0.9.4, `block-buffer` 0.12.3, `cfg-if` 1.0.5, `cipher` 0.5.3, `cmov` 0.5.4,
+`const-oid` 0.10.3, `cpubits` 0.1.1, `cpufeatures` 0.3.2, `crypto-common` 0.2.2, `ctr` 0.10.1,
+`ctutils` 0.4.9, `curve25519-dalek` 5.1.0, `der` 0.8.3, `digest` 0.11.3, `ed25519` 3.0.0,
+`ghash` 0.6.0, `hybrid-array` 0.4.16, `inout` 0.2.6, `keccak` 0.2.4, `kem` 0.3.0, `libc` 0.2.191 (of
+our targets on arm64 macOS alone), `module-lattice` 0.2.7, `num-traits` 0.2.19, `once_cell` 1.21.4,
+`pkcs8` 0.11.0, `polyval` 0.7.3, `rand_core` 0.10.1, `rustls-pki-types` 1.16.0,
+`rustls-webpki` 0.103.17, `sha3` 0.12.0, `shake` 0.1.0, `signature` 3.0.0, `spki` 0.8.1,
+`sponge-cursor` 0.1.0, `subtle` 2.6.1, `typenum` 1.20.1, `universal-hash` 0.6.1, `untrusted` 0.9.0
+and `zerocopy` 0.8.63. The build alone runs `autocfg` 1.5.2, `curve25519-dalek-derive` 0.1.1 (on
+x86-64 alone), `proc-macro2` 1.0.107, `quote` 1.0.47, `rustc_version` 0.4.1, `semver` 1.0.28,
+`syn` 2.0.119, `unicode-ident` 1.0.27 and `zerocopy-derive` 0.8.63. No crate holds or builds C code.
+All are under MIT, ISC or BSD-3-Clause, or offer MIT; `unicode-ident` asks for Unicode-3.0 as well.
+
+**Where the list is kept, and what holds it.**
+
+- `Cargo.lock` holds the exact versions and checksums.
+- `tools/third_party_crates.toml` lists the crates of each release target with their licence texts.
+  `tools/third_party_notices.py crates` writes it, and `combined --check`, in `scripts/check.sh`,
+  fails while it differs from `cargo tree`; so no dependency changes unseen.
+- `deny.toml` is `cargo deny`'s configuration: licences, sources, the crates by name, advisories. A
+  test of the tools keeps its names equal to the recorded ones.
+
+**The rule for a change and for advisories.** A crate added, removed or updated is an amendment of
+this section, in the same commit as `Cargo.lock`, the recorded crates, `deny.toml` and the notices.
+Versions do not move by themselves. The advisories (RustSec, through `cargo deny check advisories`)
+are read before every release and when one is published against a crate of the list. A fix that
+concerns us is a new `Cargo.lock` and a release of ManyTalk, since a shipped binary cannot be mended
+otherwise; an advisory that does not concern us is entered in `deny.toml` with its reason.
+
+**What it costs**, measured 2026-12-24 on an Apple M-series Mac with other work running: the release
+binary grows from 7 728 496 to 8 034 800 bytes (4 %), and a clean `cargo build --release -p manytalk`
+from 40 s to 52 s. `cargo tree -p manytalk -e normal,build` names 59 third-party crates on arm64
+macOS, x86-64 Linux and x86-64 Windows and 58 on arm64 Windows, where it named none; a clean machine
+downloads about 5 MB of them before its first build.

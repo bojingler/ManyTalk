@@ -59,14 +59,14 @@
 //! the process ends ([`crate::host::lock_data_directory`]; its lock file `.manytalk+lock`, a name
 //! the image cannot hold), and a second `run` over it, by whatever path, is refused (exit 1).
 //!
-//! **Keys** (ADR-T01 F row H8; slice tessera-hood-trust; the branch's decision T69). **`--keys-dir
-//! <dir>`** and **`--secrets-dir <dir>`**, each at most once, grant the image a directory of key
-//! pairs and one of enrollment secrets, which it uses by name through `SystemTrust` and never reads
-//! ([`crate::trust`]). Each is made when it is missing, for its user alone; an existing one that
-//! others may enter, or another user's, is refused (on Unix; Windows' rights are not looked at),
-//! and so is one that is the other, lies in the data directory or holds it. Each is locked for the
-//! process, as the data directory is. Without an option its primitives fail; checking a signature
-//! needs neither. The keys are not encrypted by ManyTalk (SECURITY.md).
+//! **Keys** (ADR-T01 F row H8; slice tessera-hood-trust; the branch's decision T69).
+//! **`--keys-dir <dir>`** and **`--secrets-dir <dir>`**, each at most once, grant the image a
+//! directory of key pairs and one of enrollment secrets, which it uses by name through `SystemTrust`
+//! and never reads ([`crate::trust`]). Each is made when it is missing, for its user alone; an
+//! existing one that others may enter, or another user's, is refused (on Unix; Windows' rights are
+//! not looked at), and so is one that is the other, lies in the data directory or holds it. Each is
+//! locked for the process, as the data directory is. Without an option its primitives fail; checking
+//! a signature needs neither. The keys are not encrypted by ManyTalk (SECURITY.md).
 //!
 //! **Stopping.** `run` installs no signal handler and reads no standard input: `SIGINT` and
 //! `SIGTERM` (and `SIGKILL`) end the process with the signal's default action, which is its

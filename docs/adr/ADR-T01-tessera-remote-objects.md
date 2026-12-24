@@ -565,7 +565,7 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 | H5 | A data directory for a process: `manytalk run --data-dir <dir>` — at most once, made when it is missing, opened at the start and held (slice tessera-hood-nofollow), locked for the process so that one process holds it (T48, slice tessera-hood-datalock) — and under `manytalk test` a scratch directory of each run's own, removed at its end; every other command grants none. `SystemData`'s class side in Web-Server over seven rows, external effects submitted to the blocking pool as `fileRead` is: `append:bytes:sync:` (`dataAppend`, `sync_data` when asked), `read:from:count:` (`dataRead`, at most 16 MiB a call), `sizeOf:`, `list:`, `delete:`, `replace:bytes:` (`dataReplace`: a temporary file beside it, `sync_all`, a rename, the directory synced) and `truncate:to:` (`dataTruncate`, synced; never lengthens). Paths relative, at most four names of `[A-Za-z0-9._-]`, never `.` or `..`, refused with `SystemDataError` before any I/O; no symbolic link followed. Beside main's journal primitives, which it does not touch; built by slice tessera-hood-data | TM3 | M |
 | H6 | SHA-384 as a primitive (std only): `Sha384 class >> digest:` and `hexDigest:` in Kernel-Text over the pure kernel row `sha384Digest`, transactional, admitted in Level 0's speculative attempts; built by slice tessera-hood-sha384 | TM2–TM3; built in TM1 at the administrator's go-ahead (2026-11-26), since the block form hashes code twice a request | S |
 | H7 | Waiting on many long-lived links without one pool thread each | TM3 or later | M |
-| H8 | The trust suite `TS-1`, TLS 1.3 and addresses beyond loopback: crates under ADR-007, ADR-008 and SECURITY.md | TM7 | L |
+| H8 | The trust suite `TS-1`, TLS 1.3 and addresses beyond loopback: crates under ADR-007, ADR-008 and SECURITY.md. Built by slice tessera-hood-trust (T67 to T69): the crate `mt-trust` with every algorithm, the key directories and the carrier without its socket; `manytalk run --keys-dir <dir>` and `--secrets-dir <dir>`, scratch ones under `manytalk test`; `SystemTrust`'s class side in Web-Server over ten rows, nine external effects on keys and secrets by name, on the blocking pool, and the pure `trustVerify`. To come: the carrier on a connection, and addresses beyond loopback (T70) | TM7 | L |
 | H9 | A `Float` read as, and built from, its eight IEEE 754 bytes, for the float type (E.2) | TM1 | S |
 | H10 | A clean block described as its home method, its index and its captured values, and a closure rebuilt from them, for the block form of a request (TESSERA §1.2; edition 16 R2's block value, R6); the branch's decision T18 | TM1 | S–M |
 | H11 | Bulk byte copies as kernel primitives, so that the encoding (E) copies a byte string in one primitive instead of an image loop: `ByteBuffer >> replaceFrom:to:with:startingAt:` over the row `byteBufferReplaceFrom`, a managed write through the access mode whose range an attempt undo-logs once per 64-bit unit, the inherited loop's result for every input, overlapping ranges of one buffer included; `ByteArray >> copyFrom:to:` over the pure row `byteArrayCopyFrom`; both transactional and in Level 0's third column; built by slice tessera-hood-bytes | TM1, at the administrator's go-ahead (2026-11-26): a transition at the profile's bound took about 6 s to commit, most of it copying bytes | S |
@@ -5646,6 +5646,47 @@ directory for a link in between led the operation elsewhere.
   a link after it was opened, a swap in a loop beside the opens, a pipe, and on Windows a junction
   and the held names. `mt-net`'s `tests/data.rs`: an operation stays in the directory that was
   granted when its path, or a directory of a file's path, becomes a link.
+
+## Implementation notes of slice tessera-hood-trust (H8, the trust suite, its keys by name and its carrier; T67 to T69; 2026-12-24 13:33 to 14:35)
+
+TM7's second hood slice, 7a. The algorithms, the private keys and the TLS state machine are
+Rust's; what TESSERA defines over them — records, roles, openings, enrollment, floors — stays in the
+image. Nothing of `Tessera-*` calls it yet.
+
+- **`crates/mt-trust`** is the one crate that names third-party ones (ADR-007's amendment of this
+  date). `verify` and the signing halves are §6.5.1's two schemes: the composite of RFC 10073,
+  written here over `ml-dsa` and `ed25519-dalek`, both halves of which must hold, and
+  SLH-DSA-SHA2-192s. The context is inside each scheme, never hashed by the caller, and signing is
+  hedged. The code of an enrollment is R9.5's HKDF and HMAC over SHA-384.
+- **Keys by name** (§6.5.3, T69): two directories, one file a key, made for their user alone and
+  refused when others may enter, locked for the process like the data directory (T48), reached through
+  `mt_platform::Dir`. A key is new or refused, complete or absent, read for one operation and
+  overwritten in memory after it. No function answers one, so no log, checkpoint or dump can hold it.
+- **The carrier** (§6.5.4, R9.4) has one version, group, suite and signature scheme, no ticket, no
+  resumption and no early data; its certificate is over a key of its own and proves nothing. It has no
+  socket: a later slice puts it on a connection.
+- **The primitives.** Nine are external effects refused in a transaction, performed on the blocking
+  pool: a root signature takes a quarter of a second. `mt-net` stays `std`-only, so the host hands the
+  pool a function (`Operation::Hosted`). `trustVerify` is pure and runs where `sha384Digest` runs, in
+  an attempt and in Level 0's; the interpreter links no algorithm either, and asks its host
+  (`Host::trust_verify`), the one method of the host an attempt may call. A host without the suite
+  makes the primitive fail, so that a check nobody could make is never taken for a wrong signature.
+- **`trustKeyDestroy` names the directory** beside the key, since a departing machine destroys its
+  secret as well as its key (§6.5.3).
+- **Bounds** stand before any work: a context of 255 bytes, a message of 1 MiB, an info of 4096,
+  exact lengths of keys and signatures. A failure's reason does not reach the image, as with every
+  host primitive, so `SystemTrustError` names the operation and the key and says what it may be.
+- **Measured** in a release build on an Apple M4 Max with other work running, from the image: a
+  composite signature over 1 KiB 0.55 ms, its check 0.13 ms, over 1 MiB 0.85 ms (`sha384Digest` of as
+  much 2.2 ms); a root signature 250 ms, its check 0.21 ms. In Rust: a key pair with its sync 9.5 ms,
+  both ends' handshake in memory 0.29 ms.
+- **Tests.** Known answers from NIST's ACVP files, RFC 10073, RFC 4231, RFC 7748 and Wycheproof, each
+  with refusals; the carrier against other versions, groups, suites and schemes; the directories'
+  rights, lock and damage (`mt-trust`); the options and what the next process finds
+  (`manytalk`'s `tests/run.rs`); `SystemTrustTest` under both executors, two workers, `--level0` and
+  `--level0=broad`. Both halves of a composite, the root's signatures and the handshake were also
+  checked both ways against OpenSSL 4.1.1, by hand. Not run by this slice: any test on Linux or
+  Windows; those targets were linted alone.
 
 ## Implementation notes of slice 7b (the trust layer's records; TM7; 2026-12-24)
 

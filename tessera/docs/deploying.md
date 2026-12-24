@@ -135,6 +135,20 @@ and the same for nodes 2 and 3, with their own id, directories and grants. A nod
   The lock is the operating system's, on the file `.manytalk+lock` in the directory, which the
   image never sees; it goes with the process however the process ends, so a killed node restarts
   over its directory with nothing to clean up. Keep data directories on local disks.
+- **Keys and secrets.** From TM7 on a process signs with a private key of its own, which it uses by
+  name and never holds in its image (§6.5.3; decision T69). `run --keys-dir <dir>` grants the
+  directory of the key pairs and `--secrets-dir <dir>` that of the enrollment secrets, an issuer's
+  master secret among them; the nodes above do not need them yet. Give every process directories of
+  its own, outside its data directory, which `run` enforces. State for your deployment where the two
+  stand (§6.5.3): whoever has both a machine's key and its secret can take its identity over, so
+  keep the secrets where a disclosure of the keys does not reach them, on another disk or volume.
+  Where one disclosure may have reached both, provision the machine again; changing the key is not
+  enough. Keep the secret of an enrolled machine: it enrolls again on it when its credential has
+  fallen below the floor.
+- **Encrypt the disk** the two directories are on. The files are readable by their user alone, and
+  `run` refuses a directory others may enter, but they are not encrypted: whoever reads the disk, a
+  backup or a snapshot has the keys, a destroyed one perhaps as well. Leave the directories out of
+  shared backups.
 - **Data directories from before TM4's slice 4f2** are refused: their log records lack the term
   each entry was accepted in (§6.4.3). Start the nodes on fresh directories.
 

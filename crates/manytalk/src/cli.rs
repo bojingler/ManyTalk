@@ -1305,6 +1305,18 @@ fn value(args: &[&String], i: &mut usize, flag: &str) -> Result<String, String> 
         .ok_or_else(|| format!("{flag} needs a value"))
 }
 
+/// Takes `dir` as the directory `flag` names, which is given at most once and not empty.
+fn once(slot: &mut Option<PathBuf>, flag: &str, dir: &str) -> Result<(), String> {
+    if slot.is_some() {
+        return Err(format!("{flag} is given twice"));
+    }
+    if dir.is_empty() {
+        return Err(format!("{flag} needs a directory"));
+    }
+    *slot = Some(PathBuf::from(dir));
+    Ok(())
+}
+
 /// A port `run --connect` grants (the branch's decision T32): 1 to 65535, as `mcp header --port`
 /// takes one; anything else is a usage error. A port, never an address: the connect reaches
 /// `127.0.0.1` alone.
@@ -1476,21 +1488,13 @@ fn parse_run(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
                 run.data_dir = Some(PathBuf::from(dir));
             }
             // ADR-T01 F row H8: the directories of keys and of secrets, each at most once.
-            flag @ ("--keys-dir" | "--secrets-dir") => {
-                let flag = flag.to_string();
-                let dir = value(args, &mut i, &flag)?;
-                let slot = if flag == "--keys-dir" {
-                    &mut run.keys_dir
-                } else {
-                    &mut run.secrets_dir
-                };
-                if slot.is_some() {
-                    return Err(format!("{flag} is given twice"));
-                }
-                if dir.is_empty() {
-                    return Err(format!("{flag} needs a directory"));
-                }
-                *slot = Some(PathBuf::from(dir));
+            "--keys-dir" => {
+                let dir = value(args, &mut i, "--keys-dir")?;
+                once(&mut run.keys_dir, "--keys-dir", &dir)?;
+            }
+            "--secrets-dir" => {
+                let dir = value(args, &mut i, "--secrets-dir")?;
+                once(&mut run.secrets_dir, "--secrets-dir", &dir)?;
             }
             flag if is_help(flag) => return Ok(Command::Help(Some("run".into()))),
             flag if flag.starts_with('-') => {

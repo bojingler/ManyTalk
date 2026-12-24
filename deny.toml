@@ -1,0 +1,129 @@
+# cargo-deny's configuration for the shipped program (ADR-007's amendment of 2026-12-24; the branch
+# TESSERA's decisions T67 and T68). Run it as docs/development.md says:
+#
+#     cargo deny --manifest-path crates/manytalk/Cargo.toml check
+#
+# From manytalk's manifest the graph is what `manytalk` links and its build runs. The crates of
+# mt-conformance's tests and benches (stateright, proptest, criterion) are not in it: they are never
+# shipped, and ADR-007 allows them by name.
+
+[graph]
+# The three platforms of the release and of the checks, and Windows on arm64, which is linted.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+]
+exclude-dev = true
+
+[advisories]
+version = 2
+yanked = "deny"
+# An advisory that does not concern us is entered here with its reason; one that does is fixed by a
+# new Cargo.lock and a release (ADR-007).
+ignore = []
+
+[licenses]
+version = 2
+# What the notices carry (tools/third_party_notices.py elects MIT, else ISC, else BSD-3-Clause), and
+# Unicode-3.0 for unicode-ident, which the build alone runs.
+allow = ["MIT", "ISC", "BSD-3-Clause", "Unicode-3.0"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true # ManyTalk's own crates name one another by path
+# The closed list, by name; the exact versions are Cargo.lock's. Everything else is refused, `ring`,
+# `aws-lc-rs`, `openssl-sys`, `cc` and `getrandom` among it.
+# tools/tests/test_third_party_notices.py keeps the list equal to tools/third_party_crates.toml.
+allow = [
+    # ManyTalk's own
+    "manytalk",
+    "mt-authority",
+    "mt-boot",
+    "mt-bytecode",
+    "mt-compiler",
+    "mt-core",
+    "mt-facilities",
+    "mt-heap",
+    "mt-interp",
+    "mt-jit",
+    "mt-ledger",
+    "mt-net",
+    "mt-platform",
+    "mt-process",
+    "mt-sched",
+    "mt-syntax",
+    "mt-trust",
+    "mt-tx",
+    "mt-values",
+    # linked
+    "aead",
+    "aes",
+    "aes-gcm",
+    "block-buffer",
+    "cfg-if",
+    "cipher",
+    "cmov",
+    "const-oid",
+    "cpubits",
+    "cpufeatures",
+    "crypto-common",
+    "ctr",
+    "ctutils",
+    "curve25519-dalek",
+    "der",
+    "digest",
+    "ed25519",
+    "ed25519-dalek",
+    "ghash",
+    "hkdf",
+    "hmac",
+    "hybrid-array",
+    "inout",
+    "keccak",
+    "kem",
+    "libc",
+    "ml-dsa",
+    "ml-kem",
+    "module-lattice",
+    "num-traits",
+    "once_cell",
+    "pkcs8",
+    "polyval",
+    "rand_core",
+    "rustls",
+    "rustls-pki-types",
+    "rustls-webpki",
+    "sha2",
+    "sha3",
+    "shake",
+    "signature",
+    "slh-dsa",
+    "spki",
+    "sponge-cursor",
+    "subtle",
+    "typenum",
+    "universal-hash",
+    "untrusted",
+    "x25519-dalek",
+    "zerocopy",
+    "zeroize",
+    # run by the build alone
+    "autocfg",
+    "curve25519-dalek-derive",
+    "proc-macro2",
+    "quote",
+    "rustc_version",
+    "semver",
+    "syn",
+    "unicode-ident",
+    "zerocopy-derive",
+]

@@ -93,7 +93,8 @@ The baseline protections, as implemented in milestones M1 to M9:
   that directory only (paths are canonicalised and must stay under it), and only the nine asset
   files of the page (ten request paths) are ever mapped to files. On the branch TESSERA also through
   the data directory's seven primitives, which `manytalk run --data-dir <dir>` and `manytalk test`
-  grant one directory each (below).
+  grant one directory each, and through the key directories' nine, which never answer what a file
+  holds (both below).
 - **One data directory, on request** (on the branch TESSERA; ADR-T01 F row H5, slice
   tessera-hood-data). `manytalk run --data-dir <dir>` grants the image one directory to read and
   write files in (`SystemData`: append, with a sync when asked, ranged reads of at most 16 MiB a
@@ -111,6 +112,35 @@ The baseline protections, as implemented in milestones M1 to M9:
   every process of the image, as `fileWrite`'s is: point `--data-dir` at a directory the node
   owns, never at one holding other files, which code in the image could then read, replace or
   delete.
+- **Private keys in files, by name, on request** (on the branch TESSERA; ADR-T01 F row H8, its
+  decision T69, slice tessera-hood-trust). `manytalk run --keys-dir <dir>` grants the image a
+  directory of private keys and `--secrets-dir <dir>` one of enrollment secrets; `manytalk test`
+  grants every run scratch ones, removed at its end; `serve`, `mcp` and every other command grant
+  neither.
+  - *Where they are.* One file per key or secret in the directory given, and nowhere else: no
+    primitive answers one, so none is in the image, its heap, a log, a checkpoint or a Transcript. The
+    process reads a key for one operation and overwrites it in memory afterwards.
+  - *Who can read them.* **They are not encrypted by ManyTalk: who reads the file has the key.**
+    The directory is made `0700` and each file `0600`; an existing directory that its group or others
+    may enter, or that is another user's, is refused. That leaves the user the process runs as, with
+    every program they run, the administrator, and whoever holds the disk, a backup or a snapshot.
+    Encrypt the disk, and keep the directories out of backups that others read. An access control
+    list beside the mode is not looked at. On Windows a directory ManyTalk makes is given to its
+    user, `SYSTEM` and the Administrators; the rights of an existing one are not looked at.
+  - *Two directories*, so that they can stand apart: a suspected key can be changed only where its
+    disclosure did not reach the enrollment secret as well; who has both can take the machine's
+    identity over (TESSERA §6.5.3).
+  - *What the image can do.* The grant is the process's, to every process of the image: any code in
+    it can sign with a key by its name, make and destroy keys, though it cannot read or copy one. A
+    key directory may not lie in the data directory or hold it, where the image could.
+  - *Destroying a key* removes its file; what the device keeps of it is not overwritten.
+- **Third-party cryptography** (on the branch TESSERA; ADR-007's amendment of 2026-12-24). The
+  algorithms are those of RustCrypto and dalek and TLS is `rustls`, 59 crates at most per platform,
+  with exact versions, listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). The
+  post-quantum ones (`ml-kem`, `ml-dsa`, `slh-dsa`) were never independently audited, by their own
+  statement; machine signatures and the key exchange pair each with a classical algorithm, and both
+  must hold. A fix of a crate reaches you as a release of ManyTalk. The TLS code is linked and
+  tested but no command opens a TLS connection yet.
 - **Code modification through the tools** (M7, ADR-021 C, D.8). The browser saves and removes
   methods and defines, changes, versions and removes classes and packages, each change one request
   to `PackageManager`, the image's one writer of code modification, and refused before effect when

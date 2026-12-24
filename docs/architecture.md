@@ -255,7 +255,7 @@ takes it back.
 |---|---|
 | `corpus/Examples-ProgrammingModel` · `examples` | Examples that run: the programming model's ([docs/programming-model](programming-model/README.md)) and the example project |
 | `corpus/Web-Assets` | Generated: `web/embed.py` writes it from `web/` (part 10) |
-| `Cargo.lock` · `THIRD-PARTY-NOTICES.txt` | Generated: by cargo, and by `tools/third_party_notices.py` (D161) |
+| `Cargo.lock` · `THIRD-PARTY-NOTICES.txt` · `deny.toml` | Generated: by cargo, and by `tools/third_party_notices.py` (D161); and `cargo deny`'s settings (ADR-007) |
 | `**/*.md` · `docs` · `spec` · `LICENSE` | Documents: the specification, the guides, the records, the corpus's contracts (`PRIMITIVES.md`) and these parts; the plugin's skills and commands are part 10's |
 | `conformance` | The conformance matrix and the stages' plans: data the gates read ([conformance](conformance.md)) |
 | `tools` · `scripts` · `.cargo` · `rust-toolchain.toml` · `.gitignore` · `.gitattributes` | The development's tools, gates, scripts and settings ([the development guide](development.md)); a tool a part describes is in that part |

@@ -8831,6 +8831,8 @@ of 0.6.0 and earlier, and their GitHub releases, stay as published. G.1 is amend
   Windows a line on the C runtime linked statically (ADR-024 A.4), distributable code that asks for
   no notice. ManyTalk's own crates link no crates.io crate (`cargo tree -p manytalk -e normal`); the
   third-party crates of `Cargo.lock` serve `mt-conformance`'s tests and benches and never travel.
+  *Amended 2026-12-24 (the branch TESSERA; ADR-007's amendment of that date):* `mt-trust` links
+  crates.io crates since, and the notice has a section of them, each with its licence text.*
 - **Generated, not tracked.** `scripts/package.sh` writes it for the staged binary with
   `tools/third_party_notices.py`, from the toolchain's own records beside `rustc --print sysroot`
   and the list `tools/third_party_notices.toml`, and stages it with the other contents; the

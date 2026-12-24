@@ -256,7 +256,7 @@ SystemTrust class >> isMac: aMac of: aByteArray with: aMasterName info: anInfo [
 
 { #category : #secrets }
 SystemTrust class >> destroySecret: aName [
-	"Remove the secret aName, as destroyKey: does a pair: a machine's once it is enrolled or departs."
+	"Remove the secret aName, as destroyKey: does a pair: a machine's when it departs or is provisioned again (section 6.5.3). An enrolled machine keeps its secret: it enrolls again on it once its credential has fallen below the floor."
 	self primDestroy: 2 name: (self checkName: aName for: 'destroy a secret')
 ]
 

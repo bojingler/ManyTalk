@@ -14,12 +14,15 @@ notice's own lines within 78 columns. Last, the committed list itself, and again
 toolchain when it is the list's, and the gates that run it. Since slice WS-K52 (D161) the
 repository's notice, ``combined``: every target in one notice, the shared texts once, and
 ``combined --check``, which fails on a tracked file the generator would not write and warns for a
-toolchain the list is not for."""
+toolchain the list is not for. Since TESSERA's slice 7a (ADR-007's amendment of 2026-12-24) the
+crates ManyTalk itself links: ``crates`` writes them with their licence texts from stand-in packages,
+the notice gives them a section of their own, and a crate added, removed or updated is refused."""
 
 from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import subprocess
 import re
@@ -198,7 +201,9 @@ class Toolchain:
         return path
 
 
-class NoticeTests(unittest.TestCase):
+class NoticeCase(unittest.TestCase):
+    """The stand-in toolchain, workspace and binary, and the commands over them."""
+
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -242,6 +247,15 @@ class NoticeTests(unittest.TestCase):
         self.assertEqual(list(self.out.parent.iterdir()), [], "nor a partial one")
         return stderr
 
+    def combined(self, *extra: str) -> tuple[int, str, str]:
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            status = tpn.main(["combined", "--sysroot", str(self.toolchain.root), "--list", str(self.list),
+                               "--workspace", str(self.workspace), *extra])
+        return status, stdout.getvalue(), stderr.getvalue()
+
+
+class NoticeTests(NoticeCase):
     def test_the_notice_covers_the_standard_library_its_crates_unicode_and_compiler_builtins(self):
         status, stdout, stderr = self.write()
         self.assertEqual(status, 0, stderr)
@@ -508,13 +522,6 @@ class NoticeTests(unittest.TestCase):
         self.assertIn("WARNING: scripts/package.sh will refuse to package: x86_64-unknown-linux-gnu: the list has "
                       "no target x86_64-unknown-linux-gnu", stdout)
 
-    def combined(self, *extra: str) -> tuple[int, str, str]:
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            status = tpn.main(["combined", "--sysroot", str(self.toolchain.root), "--list", str(self.list),
-                               "--workspace", str(self.workspace), *extra])
-        return status, stdout.getvalue(), stderr.getvalue()
-
     def test_the_repositorys_notice_covers_every_target_with_the_shared_texts_once(self):
         # D161 (slice WS-K52): THIRD-PARTY-NOTICES.txt beside LICENSE in the repository.
         status, stdout, stderr = self.combined()
@@ -591,6 +598,154 @@ class NoticeTests(unittest.TestCase):
         self.assertTrue(self.out.read_text(encoding="utf-8").startswith("Third-party notices for ManyTalk, macOS arm64\n"))
         result = subprocess.run(command[:3] + ["write"], capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 2, "a missing argument")
+
+
+BSD = ("Copyright (c) 2016-2021 A. Curve. All rights reserved.\n\nRedistribution and use in source and "
+       "binary forms are permitted.\n\nNeither the name of the copyright holder \u2026\n")
+# name, version, licence, authors, the package's files; and what cargo tree says of it.
+PACKAGES = (
+    ("curve", "5.1.0", "BSD-3-Clause", ["A. Curve <a@example.org>"], {"LICENSE": BSD}),
+    ("tls", "0.23.0", "Apache-2.0 OR ISC OR MIT", [],
+     {"LICENSE-APACHE": "Apache License", "LICENSE-ISC": "ISC\n\nCopyright (c) 2016 T. Ls",
+      "LICENSE-MIT": "Copyright (c) 2016 T. Ls\n\nPermission is hereby granted for tls  \n"}),
+    ("web", "0.103.0", "ISC", ["B. S."], {"LICENSE": "// Copyright 2015-2016 B. S.\n//\n// Permission to use web"}),
+    ("cell", "1.21.0", "MIT OR Apache-2.0", ["A. K."], {"LICENSE-MIT": "Permission is hereby granted for cell"}),
+    ("cfg-if", "1.0.5", "MIT/Apache-2.0", [], {"LICENSE-MIT": "Copyright (c) 2014 Alex Crichton\n\nfor cfg-if 1.0.5"}),
+    ("derive", "0.1.0", "MIT", [], {}),
+    ("probe", "1.5.0", "GPL-3.0-only", [], {}),
+)
+LINKED_TREE = TREE + "curve v5.1.0\ntls v0.23.0\nweb v0.103.0\ncell v1.21.0\ncfg-if v1.0.5\n"
+BUILD_TREE = LINKED_TREE + "derive v0.1.0 (proc-macro)\nprobe v1.5.0\ntls v0.23.0 (*)\n"
+
+
+class LinkedCratesTests(NoticeCase):
+    """The crates ManyTalk links (ADR-007's amendment of 2026-12-24), over stand-in packages, a
+    stand-in ``Cargo.lock`` and stand-in answers of cargo."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        lock, self.metadata = ["version = 4\n"], {"packages": []}
+        for name, version, license, authors, files in PACKAGES:
+            directory = self.tmp / "registry" / f"{name}-{version}"
+            directory.mkdir(parents=True)
+            for file, text in files.items():
+                (directory / file).write_text(text, encoding="utf-8")
+            self.metadata["packages"].append({"name": name, "version": version, "license": license, "authors": authors,
+                                              "manifest_path": str(directory / "Cargo.toml")})
+            lock.append(f'[[package]]\nname = "{name}"\nversion = "{version}"\nchecksum = "{"ab" * 32}"\n')
+        self.lock = self.workspace / "Cargo.lock"
+        self.lock.write_text("\n".join(lock), encoding="utf-8")
+        self.trees = {"normal,build": BUILD_TREE, "normal,no-proc-macro": LINKED_TREE}
+        self.record = self.tmp / tpn.CRATES_NAME
+        for name, stand_in in (("run_cargo_tree", self.cargo_tree), ("subprocess", mock.Mock(run=self.cargo_metadata))):
+            patch = mock.patch.object(tpn, name, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def cargo_tree(self, workspace: Path, triple: str, edges: str = "normal,build") -> str:
+        self.assertIn(triple, ("aarch64-apple-darwin", "x86_64-pc-windows-msvc"))
+        return self.trees[edges].replace("WORKSPACE", str(self.workspace))
+
+    def cargo_metadata(self, command, **_):
+        self.assertEqual(command, ["cargo", "metadata", "--format-version", "1", "--locked"])
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(self.metadata), stderr="")
+
+    def crates(self) -> tuple[int, str, str]:
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            status = tpn.main(["crates", "--list", str(self.list), "--workspace", str(self.workspace)])
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def test_the_crates_are_recorded_with_the_elected_licences_text(self):
+        status, stdout, stderr = self.crates()
+        self.assertEqual(status, 0, stderr)
+        self.assertIn("aarch64-apple-darwin 5 linked, 2 built with; x86_64-pc-windows-msvc 5 linked, 2 built with", stdout)
+        with self.record.open("rb") as handle:
+            data = tomllib.load(handle)
+        self.assertEqual(data["targets"]["aarch64-apple-darwin"],
+                         {"linked": ["cell 1.21.0", "cfg-if 1.0.5", "curve 5.1.0", "tls 0.23.0", "web 0.103.0"],
+                          "built_with": ["derive 0.1.0", "probe 1.5.0"]})
+        self.assertEqual({key: (spec["elected"], spec["file"]) for key, spec in data["crates"].items()},
+                         {"cell 1.21.0": ("MIT", "LICENSE-MIT"), "cfg-if 1.0.5": ("MIT", "LICENSE-MIT"),
+                          "curve 5.1.0": ("BSD-3-Clause", "LICENSE"), "tls 0.23.0": ("MIT", "LICENSE-MIT"),
+                          "web 0.103.0": ("ISC", "LICENSE")})
+        self.assertEqual(data["crates"]["tls 0.23.0"]["checksum"], "ab" * 32)
+        self.assertEqual(data["crates"]["curve 5.1.0"]["text"].strip(), BSD.strip(), "verbatim")
+        first = self.record.read_bytes()
+        self.assertEqual(self.crates()[0], 0)
+        self.assertEqual(self.record.read_bytes(), first, "the same bytes again")
+
+    def test_the_notice_has_a_section_of_the_crates_manytalk_links(self):
+        self.assertEqual(self.crates()[0], 0)
+        self.set_tree(BUILD_TREE)
+        self.binary.write_bytes(binary("/rust/deps/cfg-if-1.0.4/src/lib.rs",
+                                       "/home/x/.cargo/registry/src/index.crates.io-1/cfg-if-1.0.5/src/lib.rs",
+                                       "/home/x/.cargo/registry/src/index.crates.io-1/curve-5.1.0/src/lib.rs"))
+        status, stdout, stderr = self.write()
+        self.assertEqual(status, 0, stderr)
+        self.assertIn("5 crate(s), 5 of ManyTalk's own", stdout)
+        notice = self.out.read_text(encoding="utf-8")
+        self.assertIn("  2. Crates built into the standard library\n  3. Crates ManyTalk links\n"
+                      "  4. compiler_builtins and LLVM's compiler-rt\n", notice)
+        self.assertIn("5 crate(s) from crates.io, the algorithms and the carrier of the trust suite", notice)
+        self.assertIn("3.3 curve 5.1.0\n  https://crates.io/crates/curve/5.1.0\n  License: BSD-3-Clause\n"
+                      "  Authors: A. Curve <a@example.org>\n  Text: LICENSE, from its crates.io package\n\n"
+                      + BSD.strip(), notice)
+        self.assertIn("  License: MIT (elected from Apache-2.0 OR ISC OR MIT)\n", notice)
+        self.assertIn("  Copyright: its authors, A. K. (the package's authors; its LICENSE-MIT names\n"
+                      "      no holder)\n", notice)
+        self.assertIn("// Copyright 2015-2016 B. S.\n", notice)
+        self.assertNotIn("(the package's authors; its LICENSE names", notice)
+        # Two versions of one crate, the standard library's and ManyTalk's; what the build runs is not carried.
+        self.assertIn("2.3 cfg-if 1.0.4\n", notice)
+        self.assertIn("3.2 cfg-if 1.0.5\n", notice)
+        for absent in ("derive", "probe 1", str(self.tmp)):
+            self.assertNotIn(absent, notice)
+        self.assertEqual([line for line in notice.splitlines() if len(line) > 78], [])
+        # The repository's notice names the targets that link each.
+        self.assertEqual(self.combined()[0], 0)
+        tracked = (self.workspace / tpn.NOTICE_NAME).read_text(encoding="utf-8")
+        self.assertIn("3.5 web 0.103.0\n  https://crates.io/crates/web/0.103.0\n"
+                      "  Linked on: macOS arm64 and Windows x86_64\n  License: ISC\n", tracked)
+        self.assertRegex(tracked, r"sections 1, 2, 3, 4, 5; the standard\s+library's crates addr2line 0\.27\.1,")
+        self.assertRegex(tracked, r"ManyTalk's\s+cell\s+1\.21\.0,\s+cfg-if\s+1\.0\.5,")
+        self.assertEqual(self.combined("--check")[0], 0)
+
+    def test_a_dependency_added_removed_or_updated_is_refused(self):
+        self.assertEqual(self.crates()[0], 0)
+        self.assertEqual(self.combined()[0], 0)
+        for tree, needle in ((BUILD_TREE + "serde v1.0.228\n", "names serde 1.0.228, no member of the workspace"),
+                             (BUILD_TREE.replace("curve v5.1.0\n", ""),
+                              f"{tpn.CRATES_NAME} names curve 5.1.0 for aarch64-apple-darwin, which cargo tree does not"),
+                             (BUILD_TREE.replace("v5.1.0", "v5.1.1"), "names curve 5.1.1, no member")):
+            self.set_tree(tree)
+            self.assert_refused(needle)
+            self.trees["normal,build"] = tree
+            status, _, stderr = self.combined("--check")
+            self.assertEqual(status, 1)
+            self.assertIn("the crates ManyTalk links are not those recorded", stderr)
+            self.assertIn(needle, stderr)
+        self.set_tree(BUILD_TREE)
+        self.binary.write_bytes(binary("/x/registry/src/index.crates.io-1/curve-5.1.1/src/lib.rs"))
+        self.assert_refused("the binary links curve 5.1.1, the list for aarch64-apple-darwin curve 5.1.0")
+        self.binary.write_bytes(binary("/x/registry/src/index.crates.io-1/derive-0.1.0/src/lib.rs"))
+        self.assert_refused("the binary links the crate derive 0.1.0, which the list")
+
+    def test_a_crate_of_no_licence_to_elect_or_without_its_text_is_refused(self):
+        web = self.metadata["packages"][2]
+        for license, needle in (("GPL-3.0-only", "which offers none of MIT, ISC, BSD-3-Clause"),
+                                ("ISC AND OpenSSL", "which offers none of"), (None, "is licensed None")):
+            web["license"] = license
+            status, _, stderr = self.crates()
+            self.assertEqual(status, 1)
+            self.assertIn("web 0.103.0 is licensed", stderr)
+            self.assertIn(needle, stderr)
+        web["license"] = "ISC"
+        (self.tmp / "registry" / "web-0.103.0" / "LICENSE").unlink()
+        self.assertIn("web 0.103.0 carries no text of its licence ISC", self.crates()[2])
+        self.assertFalse(self.record.exists(), "nothing is written")
+        self.lock.write_text(self.lock.read_text(encoding="utf-8").replace("checksum", "note"), encoding="utf-8")
+        self.assertIn("cell 1.21.0 has no checksum in Cargo.lock", self.crates()[2])
 
 
 LOCK = textwrap.dedent('''
@@ -782,6 +937,38 @@ class CommittedListTests(unittest.TestCase):
         self.assertIn("LLVM-exception", self.listing.compiler_builtins["license"])
         self.assertEqual(self.listing.targets["x86_64-pc-windows-msvc"].c_runtime, "msvc-static")
         self.assertIn("windows_link", self.listing.targets["x86_64-pc-windows-msvc"].in_tree)
+
+    def test_the_recorded_crates_are_those_cargo_lock_pins(self):
+        # ADR-007's amendment of 2026-12-24: the crates of the trust suite, without a toolchain or cargo.
+        with (REPO / "Cargo.lock").open("rb") as handle:
+            pinned = {f"{package['name']} {package['version']}": package.get("checksum")
+                      for package in tomllib.load(handle)["package"]}
+        with tpn.LIST.with_name(tpn.CRATES_NAME).open("rb") as handle:
+            raw = tomllib.load(handle)
+        self.assertEqual(set(raw["targets"]), set(self.listing.targets))
+        linked = {f"{n} {v}" for target in self.listing.targets.values() for n, v in target.linked}
+        self.assertEqual(linked, set(raw["crates"]))
+        for key, spec in raw["crates"].items():
+            self.assertEqual(spec["checksum"], pinned.get(key), key)
+            self.assertIn(spec["elected"], tpn.offered(spec["license"]), key)
+        for target in self.listing.targets.values():
+            names = {name for name, _ in target.linked + target.built_with}
+            self.assertLessEqual({"ml-dsa", "ml-kem", "slh-dsa", "ed25519-dalek", "x25519-dalek", "rustls"}, names)
+            self.assertFalse(names & {"ring", "getrandom", "aws-lc-rs", "openssl-sys", "cc"}, target.triple)
+
+    def test_cargo_denys_closed_list_is_the_recorded_one(self):
+        # ADR-007's amendment of 2026-12-24: cargo-deny is no gate's, so its list is kept here.
+        with (REPO / "deny.toml").open("rb") as handle:
+            deny = tomllib.load(handle)
+        names = deny["bans"]["allow"]
+        self.assertEqual(len(names), len(set(names)))
+        own = {path.parent.name for path in (REPO / "crates").glob("*/Cargo.toml")}
+        recorded = {name for target in self.listing.targets.values() for name, _ in target.linked + target.built_with}
+        self.assertEqual(set(names) - own, recorded)
+        self.assertLessEqual({"manytalk", "mt-trust"}, set(names) & own)
+        self.assertNotIn("mt-conformance", names, "its tests' crates are never shipped")
+        self.assertLessEqual({license for license in self.listing.elected.values()}, set(deny["licenses"]["allow"]))
+        self.assertLessEqual(set(self.listing.targets), set(deny["graph"]["targets"]))
 
     def test_the_gates_run_the_check(self):
         # After the review: scripts/check.sh warns (never fails), the release gate's step 0 checks
