@@ -142,7 +142,8 @@ pub fn exception_resume(
 /// frame dropped too, its handler re-armed, and `aBlock` evaluated in its place, so
 /// that the block's value is the value of the waiting `signal` (or `outer`). Refuses a
 /// reconstruction as `exceptionResume` does; does not ask `isResumable` (ANSI's `resignalAs:`
-/// applies to any exception). Fails while the receiver is not signalled.
+/// applies to any exception). Fails while no handler of the receiver is running, its default action
+/// included: re-signaling is defined relative to the handler that performs it (§5.5.5).
 pub fn exception_resume_evaluating(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -173,7 +174,8 @@ fn resume(
         };
         return Ok(refuse(interp, heap, process, call, class, message));
     }
-    if call.arity == 0 {
+    // `resume:` needs the signal alone, a re-signal the handler that performs it (§5.5.5).
+    if call.arity == 0 || (evaluate && process.find_handler(call.receiver(process)).is_none()) {
         return Ok(PrimResult::Fail);
     }
     answer_signal(interp, heap, process, call, evaluate)

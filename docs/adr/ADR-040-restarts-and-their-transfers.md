@@ -123,7 +123,8 @@ of the first (F-34.3-639), and the first stays resumable through its own excepti
 
 **The default action.** A signal lasts until its expression returns or is unwound (§5.5.5), so it is
 active while its default action runs: `restarts`, `invokeRestart:with:` and `resume:` work there.
-The operations that need a handler find none and signal `CannotReturn`. What the default action
+The operations that need a handler find none and signal `CannotReturn`, `resignalAs:` among them:
+re-signaling is defined relative to the handler that performs it (§5.5.5). What the default action
 answers is the value of the signal expression: of `signal`, of a resumable `outer`, and after a
 `pass` of the signal that was passed (question 1).
 
@@ -351,8 +352,9 @@ Built: A to E, without step 3 of E. What the sections above leave open:
   as its first element.
 - **Every search for a signal's frame is `signal_of`**: `resume:`, `resignalAs:`, `primAnswer:`, the
   inspection and the invocation. `return:`, `retry`, `retryUsing:`, `pass` and `outer` look up the
-  active handler (`find_handler`), as before. `Pending::Resume` names that frame (`signal`, in place
-  of `run`), which may be the activation of a default action.
+  active handler (`find_handler`), as before, and `resignalAs:` does so first: without a running
+  handler it goes nowhere, although the signal may be active (§5.5.5). `Pending::Resume` names that
+  frame (`signal`, in place of `run`), which may be the activation of a default action.
 - **`outer` of a reconstruction is a `pass`**, whatever its class answers for `isResumable`: the
   runtime decides it in `exceptionOuter`.
 - **The arguments are read at the point of call**, into an Array of the runtime in the process's home

@@ -797,9 +797,11 @@ itself, because its body is the default action.
   transfer to an establishing activation. `Pending` stays 32 bytes.
 - **`Process::signal_of`** and **`Process::restarts_below`** read the walk of live frames above, so
   what an exit has ended is no signal and no restart either.
-- **`resume:` and `resignalAs:`** ask for the signal and not for its handler, so they work while the
-  `defaultAction` runs, which the amendment before this one excludes. The other messages that it names
-  need a handler and signal `CannotReturn` there.
+- **`resume:`** asks for the signal and not for its handler, so it works while the `defaultAction`
+  runs, which the amendment before this one excludes. The other messages that it names need a handler
+  and signal `CannotReturn` there. `resignalAs:` is one of them, though it unwinds to the signal's
+  frame as `resume:` does: §5.5.5 defines re-signaling relative to the handler that performs it, so
+  `exceptionResumeEvaluating` asks `find_handler` before `signal_of`.
 
 ## Evidence
 

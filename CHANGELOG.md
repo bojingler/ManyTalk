@@ -98,9 +98,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   write instead**: do what is to be done before `pass`.
 - **`outer` of an exception that is not resumable is `pass`** (§5.5.5), so it does not return either. Of
   a resumable exception it is as before.
-- **`resume:` and `resignalAs:` work in a default action** (§5.5.5, §5.5.6): a signal lasts until its
-  expression ends, so `defaultAction` can resume the exception it is run for. They signalled an
-  `Error`. `return:`, `retry`, `pass` and `outer` need a handler and signal `CannotReturn` there.
+- **`resume:` works in a default action** (§5.5.5, §5.5.6): a signal lasts until its expression ends, so
+  `defaultAction` can resume the exception it is run for. It signalled an `Error`. `return:`, `retry`,
+  `resignalAs:`, `pass` and `outer` need a handler and signal `CannotReturn` there.
 - **The Foundation Specification and the Companion of 2026-12-24.** No section is renumbered and no
   conformance ID changes its meaning. §34.3 gives each required test a class: observable by any
   program (B), of an optional feature (F), or of an implementation path that test instrumentation
@@ -166,11 +166,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   neither operation returns, also for a `Warning` or a `Notification`. When nobody takes one of these,
   its default action's value goes, after `pass`, to the `signal` send as without a transaction, and
   after `outer` to the `atomic:` expression, behind which the handler goes on.
-- **`return:`, `retry`, `retryUsing:`, `isNested`, `pass` and `outer` of an exception signal
-  `CannotReturn` while no handler of it is running, and `resume:` and `resignalAs:` once its signal has
-  ended** (§5.5.6, §8.3, §18.4), an `Error`. All but `pass` and `outer` signalled a plain `Error`, and
+- **`return:`, `retry`, `retryUsing:`, `resignalAs:`, `isNested`, `pass` and `outer` of an exception
+  signal `CannotReturn` while no handler of it is running, and `resume:` once its signal has ended**
+  (§5.5.5, §5.5.6, §8.3, §18.4), an `Error`. All but `pass` and `outer` signalled a plain `Error`, and
   those two ran the exception's default action. The exception was never signalled, its signal has ended,
-  or another process signalled it; or, for the first six, its own `defaultAction` sends the message,
+  or another process signalled it; or, for all but `resume:`, its own `defaultAction` sends the message,
   which runs because no handler took the exception. That is so too in a cleanup of an exit that ended the
   handler.
 - **A cancelled evaluation whose cleanup fails** is told as cancelled with the error as `failure`, as

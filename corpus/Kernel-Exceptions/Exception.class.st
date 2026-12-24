@@ -292,7 +292,9 @@ Exception >> resignalAs: replacementException [
 	and ifCurtailed: blocks among them run, the active handler armed again — and signal
 	replacementException there, in place of the receiver: every handler of that environment sees
 	it, the one that was active included, and what its signal answers is the value of the
-	receiver's signal (or outer), whether or not the receiver is resumable. A reconstruction,
+	receiver's signal (or outer), whether or not the receiver is resumable. While no handler of the
+	receiver is running, in its default action too, the send signals CannotReturn
+	(signalNotActive:): re-signaling belongs to the handler that performs it (§5.5.5). A reconstruction,
 	whose signal point is gone, is refused first, as resume: refuses it. Inside a transaction that
 	the handler has entered, which it abandons, replacementException is one made before it, else
 	TransactionBoundaryError (§18.5)."
@@ -330,8 +332,8 @@ Exception >> signalNotActive: aSelector [
 	action runs, its handler ended with the exit whose cleanup sends the message (§8.3, §18.4), or
 	another process signalled it. There is no on:do: activation to complete, so it signals
 	CannotReturn where it is sent, as a non-local return to a home that has returned does (§5.4),
-	and transfers nothing. The messages that need the signal and no handler — resume:, resignalAs:
-	and those about restarts — work in the default action, and come here in the other cases."
+	and transfers nothing. The messages that need the signal and no handler — resume: and those
+	about restarts — work in the default action, and come here in the other cases."
 	^ CannotReturn signal: aSelector , ': no handler of the exception is running'
 ]
 

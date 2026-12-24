@@ -146,8 +146,9 @@ ExceptionProtocolTest >> testAnExceptionWithoutARunningHandlerCannotReturn [
 	find no handler to complete. Each signals CannotReturn where it is sent, transfers nothing and
 	runs no block; so it does for an exception never signaled, and for a non-resumable one. While
 	the exception's default action runs, which is because no handler took it, those that need a
-	handler do so too: a handler of another class around the signal is none of its own. The signal
-	itself is active then, so that resume:, resume and resignalAs: give it its value."
+	handler do so too, resignalAs: among them (§5.5.5): a handler of another class around the
+	signal is none of its own. The signal itself is active then, so that resume: and resume give it
+	its value."
 	| operations refused var ended var resumed var failed |
 	operations := {
 		#return -> [ :e | e return ]. #return: -> [ :e | e return: 1 ].
@@ -172,7 +173,7 @@ ExceptionProtocolTest >> testAnExceptionWithoutARunningHandlerCannotReturn [
 			[ each value value: e. #went ] on: CannotReturn do: [ :c | c return: c messageText ] ]) signal ]
 			on: Error
 			do: [ :e | e return: e class name ].
-		(#(#resume #resume: #resignalAs:) includes: each key)
+		(#(#resume #resume:) includes: each key)
 			ifTrue: [ self assert: (each key == #resume: ifTrue: [ 1 ]) equals: seen ]
 			ifFalse: [ self assert: (seen endsWith: ': no handler of the exception is running') ] ].
 	"Another signal's handler is no handler of the ended one, and is left alone."

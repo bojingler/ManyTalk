@@ -1,7 +1,7 @@
 "An exception whose default action sends it a completion, the operation I was made with: a block
 taking me (ExceptionProtocolTest). The default action runs because no handler took me, so none is
-running: a completion that needs one signals CannotReturn, and resume: and resignalAs:, which need
-only the signal, work (§5.5.5, §5.5.6)."
+running: a completion that needs one signals CannotReturn, resignalAs: among them, and resume:,
+which needs only the signal, works (§5.5.5, §5.5.6)."
 Class {
 	#name : #SelfCompletingWarningFixture,
 	#superclass : #Warning,
